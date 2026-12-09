@@ -19,7 +19,7 @@ public sealed partial class ComputerManagerWindow
         string root = Path.Combine(Path.GetFullPath(output), "device-sessions-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
         var window = new ComputerManagerWindow(root);
-        window.sessions.ConfigureWindowForVerification = viewer => viewer.ConfigureManagedSessionFixture();
+        window._sessions.ConfigureWindowForVerification = viewer => viewer.ConfigureManagedSessionFixture();
         var hosts = new List<(Process Process, Task Events, SavedComputer Device)>();
         string password = Guid.NewGuid().ToString("N");
         const string user = "session-fixture";
@@ -77,7 +77,7 @@ public sealed partial class ComputerManagerWindow
             while (!condition())
             {
                 foreach (var fixture in hosts)
-                    if (window.sessions.Phase(fixture.Device.Id) == ConnectionPhase.Failed)
+                    if (window._sessions.Phase(fixture.Device.Id) == ConnectionPhase.Failed)
                         throw new IOException(app.Windows.OfType<ViewerWindow>().FirstOrDefault(view => view.Title == fixture.Device.Name)?.ConnectionMessage
                             ?? "Fixture session failed");
                 await Task.Delay(20, ct);
@@ -88,7 +88,7 @@ public sealed partial class ComputerManagerWindow
         {
             try
             {
-                await Until(() => window.collection is not null);
+                await Until(() => window._collection is not null);
                 var options = new ViewerPreferences { FullScreen = false, Gpu = false, Network = 1 };
                 var first = await StartHost("Session A", options);
                 var second = await StartHost("Session B", options with { FramesPerSecond = 60, VideoMaximumHeight = 720 });
@@ -102,38 +102,38 @@ public sealed partial class ComputerManagerWindow
                     RequiredDirectEndpoint = second.Endpoint,
                     VerifiedHostFingerprint = secondPin
                 };
-                await window.Write(() => window.library.Save(first, "", false));
-                await window.Write(() => window.library.Save(second, "", false));
-                await window.Write(() => window.library.Change(value => value with { SaveThumbnails = true }));
+                await window.Write(() => window._library.Save(first, "", false));
+                await window.Write(() => window._library.Save(second, "", false));
+                await window.Write(() => window._library.Change(value => value with { SaveThumbnails = true }));
                 var firstRun = window.Connect(first.Id, password);
                 await window.Connect(first.Id, password);
-                await Until(() => window.sessions.Phase(first.Id) == ConnectionPhase.Connected &&
-                    window.cards[first.Id].Thumbnail is not null);
+                await Until(() => window._sessions.Phase(first.Id) == ConnectionPhase.Connected &&
+                    window._cards[first.Id].Thumbnail is not null);
                 var secondRun = window.Connect(second.Id, password);
-                await Until(() => window.sessions.Phase(second.Id) == ConnectionPhase.Connected &&
-                    window.cards[second.Id].Thumbnail is not null &&
-                    window.collection!.Entries.All(device => device.LastConnectedAt is not null));
+                await Until(() => window._sessions.Phase(second.Id) == ConnectionPhase.Connected &&
+                    window._cards[second.Id].Thumbnail is not null &&
+                    window._collection!.Entries.All(device => device.LastConnectedAt is not null));
                 var visibleSessions = app.Windows.OfType<ViewerWindow>().Where(view => view.IsVisible).ToArray();
                 if (!window.IsVisible || visibleSessions.Length != 2 || visibleSessions.Any(view =>
                     (view.FindName("image") as Image)?.Source is null) ||
-                    window.collection!.Entries.Any(device => device.LastConnectedAt is null))
+                    window._collection!.Entries.Any(device => device.LastConnectedAt is null))
                     throw new IOException("Two independent windows with authorized frames and successful history were expected");
-                if (window.collection!.Entries.Any(device =>
+                if (window._collection!.Entries.Any(device =>
                     !DeviceDirectoryProtocol.IsHash(device.VerifiedHostFingerprint) ||
                     device.VerifiedHostFingerprint != PasswordLoginSettings.ReadServerPin(hosts.Single(host => host.Device.Id == device.Id).Device.TrustKey)))
                     throw new IOException("The managed device did not retain the approved session certificate fingerprint");
-                window.sessions.Close(first.Id);
+                window._sessions.Close(first.Id);
                 await firstRun.WaitAsync(ct);
-                if (window.sessions.Phase(first.Id) != ConnectionPhase.Idle || window.sessions.Phase(second.Id) != ConnectionPhase.Connected)
+                if (window._sessions.Phase(first.Id) != ConnectionPhase.Idle || window._sessions.Phase(second.Id) != ConnectionPhase.Connected)
                     throw new IOException("Disconnect affected a neighboring session");
-                window.sessions.Close(second.Id);
+                window._sessions.Close(second.Id);
                 await secondRun.WaitAsync(ct);
-                await window.Write(() => window.library.Delete(first.Id));
-                await window.thumbnails.Delete(first.Id);
-                if (window.thumbnails.Load(first.Id) is not null || window.thumbnails.Load(second.Id) is null)
+                await window.Write(() => window._library.Delete(first.Id));
+                await window._thumbnails.Delete(first.Id);
+                if (window._thumbnails.Load(first.Id) is not null || window._thumbnails.Load(second.Id) is null)
                     throw new IOException("Deleting one device did not isolate thumbnail cleanup");
                 await window.ClearThumbnails();
-                if (window.thumbnails.Load(second.Id) is not null)
+                if (window._thumbnails.Load(second.Id) is not null)
                     throw new IOException("Cleared thumbnail was retained");
                 Console.WriteLine("PASS managed Viewer password/TLS and Host approval: two independent sessions, pinned direct connection with an unreachable directory, history and thumbnail cleanup, and isolated disconnect");
             }
@@ -144,7 +144,7 @@ public sealed partial class ComputerManagerWindow
             }
             finally
             {
-                await window.sessions.CloseAll();
+                await window._sessions.CloseAll();
                 foreach (var fixture in hosts)
                 {
                     if (fixture.Process.HasExited) continue;

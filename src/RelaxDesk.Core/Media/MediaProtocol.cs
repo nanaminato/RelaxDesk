@@ -3,7 +3,7 @@ using System.Threading.Channels;
 namespace RelaxDesk.Core;
 
 public enum MediaCodec : ushort { DeflateBgra = 1, H264 = 2, H264444 = 3, DeflateBgraTiles = 4, DeflateBgraDelta = 5 }
-public sealed record MediaFrame(MediaCodec Codec, long Sequence, long Timestamp100ns, int Width, int Height,
+public sealed record MediaFrame(MediaCodec Codec, long Sequence, long Timestamp100Ns, int Width, int Height,
     bool KeyFrame, bool HardwareEncoded, long CaptureMicroseconds, long EncodeMicroseconds, byte[] Metadata, byte[] Data,long DisplayGeneration=0,int VideoGeneration=0);
 
 public static class MediaProtocol
@@ -17,7 +17,7 @@ public static class MediaProtocol
         if (frame.Codec is not (MediaCodec.DeflateBgra or MediaCodec.H264 or MediaCodec.H264444 or MediaCodec.DeflateBgraTiles or MediaCodec.DeflateBgraDelta) ||
             (frame.Codec == MediaCodec.DeflateBgraDelta && (frame.KeyFrame || frame.HardwareEncoded)) ||
             (frame.Codec == MediaCodec.DeflateBgraTiles && (!frame.KeyFrame || frame.HardwareEncoded)) ||
-            frame.Sequence <= 0 || frame.Timestamp100ns < 0 ||
+            frame.Sequence <= 0 || frame.Timestamp100Ns < 0 ||
             frame.Width <= 0 || frame.Height <= 0 || (long)frame.Width * frame.Height > 8_294_400 ||
             frame.Metadata.Length > MetadataLimit || frame.Data.Length is <= 0 or > PayloadLimit ||
             frame.CaptureMicroseconds < 0 || frame.EncodeMicroseconds < 0||frame.DisplayGeneration is <0 or >1_000_000||frame.VideoGeneration is <0 or >1_000_000)
@@ -45,7 +45,7 @@ public static class MediaProtocol
         BinaryPrimitives.WriteInt32LittleEndian(header.Slice(24), frame.Data.Length);
         BinaryPrimitives.WriteInt32LittleEndian(header.Slice(28),frame.VideoGeneration);
         BinaryPrimitives.WriteInt64LittleEndian(header.Slice(32), frame.Sequence);
-        BinaryPrimitives.WriteInt64LittleEndian(header.Slice(40), frame.Timestamp100ns);
+        BinaryPrimitives.WriteInt64LittleEndian(header.Slice(40), frame.Timestamp100Ns);
         BinaryPrimitives.WriteInt64LittleEndian(header.Slice(48), frame.CaptureMicroseconds);
         BinaryPrimitives.WriteInt64LittleEndian(header.Slice(56), frame.EncodeMicroseconds);
         BinaryPrimitives.WriteInt64LittleEndian(header.Slice(64), frame.DisplayGeneration);
@@ -106,33 +106,33 @@ public static class MediaProtocol
 
 public sealed class LatestQueue<T>
 {
-    readonly Channel<T> channel;
-    long dropped;
-    public LatestQueue(int capacity = 2, Action<T>? onDrop = null) => channel = Channel.CreateBounded<T>(new BoundedChannelOptions(capacity)
+    readonly Channel<T> _channel;
+    long _dropped;
+    public LatestQueue(int capacity = 2, Action<T>? onDrop = null) => _channel = Channel.CreateBounded<T>(new BoundedChannelOptions(capacity)
     { FullMode = BoundedChannelFullMode.DropOldest, SingleReader = true, SingleWriter = true }, item =>
     {
-        Interlocked.Increment(ref dropped);
+        Interlocked.Increment(ref _dropped);
         onDrop?.Invoke(item);
     });
-    public long Dropped => Interlocked.Read(ref dropped);
-    public int Depth => channel.Reader.Count;
-    public bool Write(T value) => channel.Writer.TryWrite(value);
-    public ValueTask<T> Read(CancellationToken token) => channel.Reader.ReadAsync(token);
-    public bool TryRead(out T? value) => channel.Reader.TryRead(out value);
-    public void Complete(Exception? error = null) => channel.Writer.TryComplete(error);
+    public long Dropped => Interlocked.Read(ref _dropped);
+    public int Depth => _channel.Reader.Count;
+    public bool Write(T value) => _channel.Writer.TryWrite(value);
+    public ValueTask<T> Read(CancellationToken token) => _channel.Reader.ReadAsync(token);
+    public bool TryRead(out T? value) => _channel.Reader.TryRead(out value);
+    public void Complete(Exception? error = null) => _channel.Writer.TryComplete(error);
 }
 
 // A caller allowing sequence gaps must validate the exact reference used by the frame.
 public sealed class VideoContinuity
 {
-    long sequence;
+    long _sequence;
     public bool NeedsKeyFrame { get; private set; } = true;
     public void RequireKeyFrame() => NeedsKeyFrame = true;
     public bool Accept(MediaFrame frame, bool allowSequenceGap = false)
     {
-        if (frame.Sequence <= sequence) throw new InvalidDataException("Replayed/out-of-order media frame");
-        if (!allowSequenceGap && sequence != 0 && frame.Sequence != sequence + 1) NeedsKeyFrame = true;
-        sequence = frame.Sequence;
+        if (frame.Sequence <= _sequence) throw new InvalidDataException("Replayed/out-of-order media frame");
+        if (!allowSequenceGap && _sequence != 0 && frame.Sequence != _sequence + 1) NeedsKeyFrame = true;
+        _sequence = frame.Sequence;
         if (frame.KeyFrame) NeedsKeyFrame = false;
         return !NeedsKeyFrame;
     }

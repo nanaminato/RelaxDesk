@@ -6,22 +6,22 @@ namespace RelaxDesk.Session;
 
 public sealed class ServiceDesktopConnection : IDisposable
 {
-    readonly NamedPipeServerStream pipe;
-    readonly string binding;
-    readonly SemaphoreSlim reader = new(1);
-    readonly object desktopState = new();
-    readonly Action failed;
-    long sequence, epoch, inputEpoch;
-    int closed, kind = (int)ServiceDesktopKind.Transition;
-    public long Epoch => Interlocked.Read(ref epoch);
-    public long InputEpoch => Interlocked.Read(ref inputEpoch);
+    readonly NamedPipeServerStream _pipe;
+    readonly string _binding;
+    readonly SemaphoreSlim _reader = new(1);
+    readonly object _desktopState = new();
+    readonly Action _failed;
+    long _sequence, _epoch, _inputEpoch;
+    int _closed, _kind = (int)ServiceDesktopKind.Transition;
+    public long Epoch => Interlocked.Read(ref _epoch);
+    public long InputEpoch => Interlocked.Read(ref _inputEpoch);
     public DisplaySessionInfo? ConsoleTopology { get; private set; }
     public bool TryConfirmDisplayed(long displayedEpoch)
     {
-        lock (desktopState)
+        lock (_desktopState)
         {
-            if (displayedEpoch <= 0 || displayedEpoch != Epoch || kind == (int)ServiceDesktopKind.Transition) return false;
-            Interlocked.Exchange(ref inputEpoch, displayedEpoch);
+            if (displayedEpoch <= 0 || displayedEpoch != Epoch || _kind == (int)ServiceDesktopKind.Transition) return false;
+            Interlocked.Exchange(ref _inputEpoch, displayedEpoch);
             return true;
         }
     }
@@ -30,7 +30,7 @@ public sealed class ServiceDesktopConnection : IDisposable
         if (!TryConfirmDisplayed(displayedEpoch)) throw new IOException("Unobserved desktop epoch cannot accept input");
     }
     ServiceDesktopConnection(NamedPipeServerStream pipe, Guid grant, Action failed)
-    { this.pipe = pipe; binding = grant.ToString("N"); this.failed = failed; }
+    { this._pipe = pipe; _binding = grant.ToString("N"); this._failed = failed; }
 
     internal static async Task<ServiceDesktopConnection> Accept(NamedPipeServerStream pipe, Guid grant,
         int workerPid, string image, string display, Action failed, CancellationToken cancellation, bool lockedConsole = false)
@@ -85,24 +85,24 @@ public sealed class ServiceDesktopConnection : IDisposable
         if (!AdminInputChannel.ValidDisplay(display)) throw new InvalidDataException("Invalid service capture display");
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
         deadline.CancelAfter(TimeSpan.FromSeconds(2));
-        await reader.WaitAsync(deadline.Token).ConfigureAwait(false);
+        await _reader.WaitAsync(deadline.Token).ConfigureAwait(false);
         try
         {
-            if (Volatile.Read(ref closed) != 0) throw new ObjectDisposedException(nameof(ServiceDesktopConnection));
-            await Wire.Write(pipe, new(ServiceDesktopProtocol.Request, checked(++sequence), Text: display, Origin: binding), deadline.Token).ConfigureAwait(false);
-            var frame = await ServiceDesktopProtocol.Read(pipe, sequence, deadline.Token).ConfigureAwait(false);
-            lock (desktopState)
+            if (Volatile.Read(ref _closed) != 0) throw new ObjectDisposedException(nameof(ServiceDesktopConnection));
+            await Wire.Write(_pipe, new(ServiceDesktopProtocol.Request, checked(++_sequence), Text: display, Origin: _binding), deadline.Token).ConfigureAwait(false);
+            var frame = await ServiceDesktopProtocol.Read(_pipe, _sequence, deadline.Token).ConfigureAwait(false);
+            lock (_desktopState)
             {
                 if (frame.Epoch < Epoch) throw new InvalidDataException("Service desktop epoch replay");
                 if (frame.Epoch != Epoch || frame.Kind == ServiceDesktopKind.Transition)
-                    Interlocked.Exchange(ref inputEpoch, 0);
-                kind = (int)frame.Kind;
-                Interlocked.Exchange(ref epoch, frame.Epoch);
+                    Interlocked.Exchange(ref _inputEpoch, 0);
+                _kind = (int)frame.Kind;
+                Interlocked.Exchange(ref _epoch, frame.Epoch);
             }
             return frame;
         }
-        catch { failed(); throw; }
-        finally { reader.Release(); }
+        catch { _failed(); throw; }
+        finally { _reader.Release(); }
     }
-    public void Dispose() { if (Interlocked.Exchange(ref closed, 1) == 0) pipe.Dispose(); }
+    public void Dispose() { if (Interlocked.Exchange(ref _closed, 1) == 0) _pipe.Dispose(); }
 }

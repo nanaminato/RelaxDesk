@@ -27,10 +27,10 @@ internal sealed class RemoteSystemCursor : IDisposable
     struct BitmapHeader { public uint Size; public int Width, Height; public ushort Planes, Bits; public uint Compression, ImageBytes; public int XPixels, YPixels; public uint Colors, Important; }
     [DllImport("gdi32.dll", SetLastError = true)] static extern nint CreateDIBSection(nint dc, ref BitmapHeader header, uint usage, out nint bits, nint section, uint offset);
 
-    readonly SafeCursorHandle safeHandle;
-    Cursor? wpfCursor;
+    readonly SafeCursorHandle _safeHandle;
+    Cursor? _wpfCursor;
 
-    internal nint Handle => safeHandle.IsClosed ? 0 : safeHandle.DangerousGetHandle();
+    internal nint Handle => _safeHandle.IsClosed ? 0 : _safeHandle.DangerousGetHandle();
     internal int Width { get; }
     internal int Height { get; }
     internal int HotspotX { get; }
@@ -39,8 +39,8 @@ internal sealed class RemoteSystemCursor : IDisposable
     {
         get
         {
-            ObjectDisposedException.ThrowIf(safeHandle.IsClosed, this);
-            return wpfCursor ??= CursorInteropHelper.Create(safeHandle);
+            ObjectDisposedException.ThrowIf(_safeHandle.IsClosed, this);
+            return _wpfCursor ??= CursorInteropHelper.Create(_safeHandle);
         }
     }
 
@@ -223,7 +223,7 @@ internal sealed class RemoteSystemCursor : IDisposable
             var info = new IconInfo { X = (uint)targetHotspotX, Y = (uint)targetHotspotY, Mask = mask, Color = color };
             nint created = CreateIconIndirect(ref info);
             if (created == 0) throw new IOException("Could not create cursor");
-            safeHandle = new SafeCursorHandle(created);
+            _safeHandle = new SafeCursorHandle(created);
         }
         finally
         {
@@ -234,9 +234,9 @@ internal sealed class RemoteSystemCursor : IDisposable
 
     public void Dispose()
     {
-        wpfCursor?.Dispose();
-        wpfCursor = null;
-        if (!safeHandle.IsClosed)
-            safeHandle.Dispose();
+        _wpfCursor?.Dispose();
+        _wpfCursor = null;
+        if (!_safeHandle.IsClosed)
+            _safeHandle.Dispose();
     }
 }

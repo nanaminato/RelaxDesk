@@ -4,32 +4,32 @@ namespace RelaxDesk.Core;
 public sealed class MicrophoneBitrate
 {
     const int ReducedBitrate = 20_000, CongestedBitrate = 16_000;
-    int high, low, backlog;
+    int _high, _low, _backlog;
     public int Current { get; private set; } = MicrophoneProtocol.DefaultBitrate;
 
     public int Observe(double roundTripMilliseconds, bool senderBacklog = false)
     {
         bool validRtt = double.IsFinite(roundTripMilliseconds) && roundTripMilliseconds >= 0;
         if (!validRtt && !senderBacklog) return Current;
-        high = senderBacklog || roundTripMilliseconds >= 240 ? high + 1 : 0;
-        backlog = senderBacklog ? backlog + 1 : 0;
-        low = !senderBacklog && roundTripMilliseconds <= 120 ? low + 1 : 0;
-        if (backlog >= 3 && Current == ReducedBitrate)
+        _high = senderBacklog || roundTripMilliseconds >= 240 ? _high + 1 : 0;
+        _backlog = senderBacklog ? _backlog + 1 : 0;
+        _low = !senderBacklog && roundTripMilliseconds <= 120 ? _low + 1 : 0;
+        if (_backlog >= 3 && Current == ReducedBitrate)
         {
             Current = CongestedBitrate;
-            backlog = 0;
+            _backlog = 0;
         }
-        else if (high >= 3 && Current == MicrophoneProtocol.DefaultBitrate)
+        else if (_high >= 3 && Current == MicrophoneProtocol.DefaultBitrate)
         {
             Current = ReducedBitrate;
-            backlog = 0;
+            _backlog = 0;
         }
-        high = Math.Min(high, 3);
-        backlog = Math.Min(backlog, 3);
-        if (low >= 8)
+        _high = Math.Min(_high, 3);
+        _backlog = Math.Min(_backlog, 3);
+        if (_low >= 8)
         {
             Current = Current == CongestedBitrate ? ReducedBitrate : MicrophoneProtocol.DefaultBitrate;
-            low = 0;
+            _low = 0;
         }
         return Current;
     }

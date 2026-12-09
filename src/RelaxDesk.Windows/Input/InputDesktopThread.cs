@@ -6,18 +6,18 @@ namespace RelaxDesk.Windows;
 // onto Winlogon and return it to unrelated capture, clipboard or UI work.
 internal sealed class InputDesktopThread : IDisposable
 {
-    readonly BlockingCollection<(Action Work, TaskCompletionSource Completion)> commands = new(64);
-    readonly Thread thread;
+    readonly BlockingCollection<(Action Work, TaskCompletionSource Completion)> _commands = new(64);
+    readonly Thread _thread;
     public InputDesktopThread()
     {
-        thread = new Thread(Run) { IsBackground = true, Name = "RelaxDesk input desktop" };
-        thread.Start();
+        _thread = new Thread(Run) { IsBackground = true, Name = "RelaxDesk input desktop" };
+        _thread.Start();
     }
     void Run()
     {
         try
         {
-            foreach (var command in commands.GetConsumingEnumerable())
+            foreach (var command in _commands.GetConsumingEnumerable())
             {
                 try { command.Work(); command.Completion.SetResult(); }
                 catch (Exception error) { command.Completion.SetException(error); }
@@ -28,13 +28,13 @@ internal sealed class InputDesktopThread : IDisposable
     public void Invoke(Action work)
     {
         var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        commands.Add((work, completion));
+        _commands.Add((work, completion));
         completion.Task.GetAwaiter().GetResult();
     }
     public void Dispose()
     {
-        commands.CompleteAdding();
-        thread.Join();
-        commands.Dispose();
+        _commands.CompleteAdding();
+        _thread.Join();
+        _commands.Dispose();
     }
 }

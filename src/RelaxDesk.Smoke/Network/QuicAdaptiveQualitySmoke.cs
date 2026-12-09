@@ -13,28 +13,28 @@ internal static class QuicAdaptiveQualitySmoke
 
     sealed class MediaLink(NetworkImpairmentRelay.SharedBudget budget, TimeSpan delay, double lossProbability) : IAsyncDisposable
     {
-        readonly List<UdpLossRelay> udp = [];
-        bool impaired, disposed;
+        readonly List<UdpLossRelay> _udp = [];
+        bool _impaired, _disposed;
         public NetworkImpairmentRelay.Link? Tcp { get; set; }
 
         public IPEndPoint RouteUdp(IPEndPoint endpoint)
         {
-            lock (udp)
+            lock (_udp)
             {
-                ObjectDisposedException.ThrowIf(disposed, this);
+                ObjectDisposedException.ThrowIf(_disposed, this);
                 var relay = new UdpLossRelay(endpoint, queueDownstream: true);
-                if (impaired) relay.ConfigureDownstream(delay, lossProbability, budget);
-                udp.Add(relay);
+                if (_impaired) relay.ConfigureDownstream(delay, lossProbability, budget);
+                _udp.Add(relay);
                 return relay.Endpoint;
             }
         }
 
         public void SetImpaired(bool value)
         {
-            lock (udp)
+            lock (_udp)
             {
-                impaired = value;
-                foreach (var relay in udp)
+                _impaired = value;
+                foreach (var relay in _udp)
                 {
                     if (value) relay.ConfigureDownstream(delay, lossProbability, budget);
                     else relay.ConfigureDownstream(TimeSpan.Zero);
@@ -45,17 +45,17 @@ internal static class QuicAdaptiveQualitySmoke
 
         public (long UdpBytes, long TcpBytes, long Drops, long Overflow) Read()
         {
-            lock (udp) return (udp.Sum(relay => relay.DownstreamBytes), Tcp?.DownstreamBytes ?? 0,
-                udp.Sum(relay => (long)relay.Dropped), udp.Sum(relay => (long)relay.DelayQueueDrops));
+            lock (_udp) return (_udp.Sum(relay => relay.DownstreamBytes), Tcp?.DownstreamBytes ?? 0,
+                _udp.Sum(relay => (long)relay.Dropped), _udp.Sum(relay => (long)relay.DelayQueueDrops));
         }
 
         public async ValueTask DisposeAsync()
         {
             UdpLossRelay[] relays;
-            lock (udp)
+            lock (_udp)
             {
-                disposed = true;
-                relays = udp.ToArray();
+                _disposed = true;
+                relays = _udp.ToArray();
             }
             foreach (var relay in relays) await relay.DisposeAsync();
         }

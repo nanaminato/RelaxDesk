@@ -25,14 +25,14 @@ public sealed class Desktop : IDisposable
     [StructLayout(LayoutKind.Sequential)] struct Info { public uint Size; public int Width, Height; public ushort Planes, Bits; public uint Compression, ImageSize; public int X, Y; public uint Used, Important, Color; }
     public int Width { get; }
     public int Height { get; }
-    readonly WindowsInputSession input;
-    readonly WindowsDisplaySelection? selection;
-    readonly int originX,originY;
+    readonly WindowsInputSession _input;
+    readonly WindowsDisplaySelection? _selection;
+    readonly int _originX,_originY;
     public Desktop(WindowsDisplaySelection? selection=null)
     {
-        this.selection=selection;input=selection is null?new():new(selection);
+        this._selection=selection;_input=selection is null?new():new(selection);
         SetProcessDPIAware(); Width = selection?.Bounds.Width??GetSystemMetrics(0); Height = selection?.Bounds.Height??GetSystemMetrics(1);
-        originX=selection?.Bounds.X??0;originY=selection?.Bounds.Y??0;
+        _originX=selection?.Bounds.X??0;_originY=selection?.Bounds.Y??0;
         if (Width <= 0 || Height <= 0 || (long)Width * Height > 8_294_400) throw new InvalidOperationException("Unsupported primary display size");
 
     }
@@ -50,7 +50,7 @@ public sealed class Desktop : IDisposable
     byte[] CapturePhysical(bool includePointer)
     {
         EnsureInteractiveDesktop();
-        selection?.EnsureCurrent();
+        _selection?.EnsureCurrent();
         // GDI display DCs are thread-affine. Keep their complete lifetime in this synchronous call.
         nint screen = 0, memory = 0, bitmap = 0, previous = 0;
         try
@@ -60,12 +60,12 @@ public sealed class Desktop : IDisposable
             bitmap = CreateCompatibleBitmap(screen, Width, Height); ValidateHandle(bitmap, 7, "CreateCompatibleBitmap");
             previous = SelectObject(memory, bitmap);
             if (previous == 0 || previous == -1 || GetCurrentObject(memory, 7) != bitmap) throw new IOException("SelectObject did not select capture bitmap");
-            if (!BitBlt(memory, 0, 0, Width, Height, screen, originX, originY, 0x40CC0020))
+            if (!BitBlt(memory, 0, 0, Width, Height, screen, _originX, _originY, 0x40CC0020))
             {
                 int first = Marshal.GetLastWin32Error();
                 // Access denial is a security/session restriction, not a request to retry another desktop.
                 if (first == 5) throw new IOException("BitBlt CAPTUREBLT denied (Win32 5); run in the authorized interactive console session");
-                if (!BitBlt(memory, 0, 0, Width, Height, screen, originX, originY, 0x00CC0020))
+                if (!BitBlt(memory, 0, 0, Width, Height, screen, _originX, _originY, 0x00CC0020))
                     throw new IOException($"BitBlt failed: CAPTUREBLT Win32 {first}; SRCCOPY Win32 {Marshal.GetLastWin32Error()}");
             }
             if (includePointer) DrawPointer(memory);
@@ -91,7 +91,7 @@ public sealed class Desktop : IDisposable
             !GetIconInfo(cursor.Cursor, out var icon)) return;
         try
         {
-            DrawIconEx(memory, cursor.X - originX - icon.HotspotX, cursor.Y - originY - icon.HotspotY,
+            DrawIconEx(memory, cursor.X - _originX - icon.HotspotX, cursor.Y - _originY - icon.HotspotY,
                 cursor.Cursor, 0, 0, 0, 0, 3);
         }
         finally
@@ -106,8 +106,8 @@ public sealed class Desktop : IDisposable
         if (value == 0 || GetObjectType(value) != type) throw new IOException($"{operation}: invalid GDI handle/type; Win32 {error}");
     }
 
-    public void Inject(int code,bool up,int x,int y)=>input.InjectLegacy(code,up,x,y);
-    public void Inject(RelaxDesk.Core.RemoteInput value)=>input.Inject(value);
-    public void ReleaseAll(){try{input.ReleaseAll();}catch(IOException){}}
-    public void Dispose()=>input.Dispose();
+    public void Inject(int code,bool up,int x,int y)=>_input.InjectLegacy(code,up,x,y);
+    public void Inject(RelaxDesk.Core.RemoteInput value)=>_input.Inject(value);
+    public void ReleaseAll(){try{_input.ReleaseAll();}catch(IOException){}}
+    public void Dispose()=>_input.Dispose();
 }

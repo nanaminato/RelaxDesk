@@ -12,14 +12,14 @@ namespace RelaxDesk.HostShell;
 
 internal sealed partial class HostWindow
 {
-    Process? virtualDisplayGuard;
-    NamedPipeServerStream? virtualDisplayPipe;
-    StreamReader? virtualDisplayReader;
-    StreamWriter? virtualDisplayWriter;
-    Task<string>? virtualDisplayEvents;
-    DisplayTopologyLease? virtualDisplayFallback;
-    string? virtualSharingDisplay, virtualSharingIdentity;
-    bool openingVirtualDisplay, privateDisplayPending;
+    Process? _virtualDisplayGuard;
+    NamedPipeServerStream? _virtualDisplayPipe;
+    StreamReader? _virtualDisplayReader;
+    StreamWriter? _virtualDisplayWriter;
+    Task<string>? _virtualDisplayEvents;
+    DisplayTopologyLease? _virtualDisplayFallback;
+    string? _virtualSharingDisplay, _virtualSharingIdentity;
+    bool _openingVirtualDisplay, _privateDisplayPending;
 
     void ConfigureVirtualDisplaySharing()
     {
@@ -29,29 +29,29 @@ internal sealed partial class HostWindow
 
     void UpdateVirtualDisplaySharing()
     {
-        bool available = start.IsEnabled && !Host.Running && !RestartPending && !openingVirtualDisplay &&
-            virtualDisplayGuard is null && !ServiceRequired;
+        bool available = start.IsEnabled && !Host.Running && !RestartPending && !_openingVirtualDisplay &&
+            _virtualDisplayGuard is null && !ServiceRequired;
         StartVirtualDisplay.IsEnabled = StartPrivateDisplay.IsEnabled = available;
     }
 
     async Task StartVirtualDisplaySharing(bool privacy)
     {
-        if (openingVirtualDisplay || virtualDisplayGuard is not null || Host.Running || RestartPending ||
-            closing || ServiceRequired || !start.IsEnabled) return;
+        if (_openingVirtualDisplay || _virtualDisplayGuard is not null || Host.Running || RestartPending ||
+            _closing || ServiceRequired || !start.IsEnabled) return;
         string title = Strings.Get(privacy ? "Host.StartPrivateDisplay" : "Host.StartVirtualDisplay");
         if (MessageBox.Show(this, Strings.Get(privacy ? "Host.PrivateDisplayConfirm" : "Host.VirtualDisplayConfirm"), title,
                 MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes) return;
-        if (Host.Running || closing || !VirtualDisplayGuard.IsUnlockedConsole()) return;
+        if (Host.Running || _closing || !VirtualDisplayGuard.IsUnlockedConsole()) return;
 
-        openingVirtualDisplay = true;
+        _openingVirtualDisplay = true;
         UpdateServiceControls();
         try
         {
-            virtualDisplayFallback = new DisplayTopologyLease();
+            _virtualDisplayFallback = new DisplayTopologyLease();
             string pipeName = VirtualDisplayGuard.PipePrefix + Guid.NewGuid().ToString("N");
             var pipe = new NamedPipeServerStream(pipeName, PipeDirection.InOut, 1, PipeTransmissionMode.Byte,
                 PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
-            virtualDisplayPipe = pipe;
+            _virtualDisplayPipe = pipe;
             var launch = new ProcessStartInfo(Environment.ProcessPath ?? throw new IOException("Host executable unavailable."))
             {
                 UseShellExecute = true, Verb = "runas", WindowStyle = ProcessWindowStyle.Hidden
@@ -63,27 +63,27 @@ internal sealed partial class HostWindow
             launch.ArgumentList.Add(pipeName);
             launch.ArgumentList.Add(Environment.ProcessId.ToString(System.Globalization.CultureInfo.InvariantCulture));
             var guard = Process.Start(launch) ?? throw new IOException("Virtual display recovery process could not start.");
-            virtualDisplayGuard = guard;
+            _virtualDisplayGuard = guard;
 
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(25));
             await pipe.WaitForConnectionAsync(deadline.Token);
             if (!VirtualDisplayGuard.IsExpectedClient(pipe, (uint)guard.Id))
                 throw new IOException("The elevated virtual display process could not be authenticated.");
             var reader = new StreamReader(pipe, Encoding.UTF8, leaveOpen: true);
-            virtualDisplayReader = reader;
-            virtualDisplayWriter = new StreamWriter(pipe, new UTF8Encoding(false), leaveOpen: true) { AutoFlush = true };
+            _virtualDisplayReader = reader;
+            _virtualDisplayWriter = new StreamWriter(pipe, new UTF8Encoding(false), leaveOpen: true) { AutoFlush = true };
             string? ready = await reader.ReadLineAsync(deadline.Token);
             if (ready?.StartsWith("ERROR ", StringComparison.Ordinal) == true)
                 throw new IOException(ready["ERROR ".Length..]);
             const string prefix = @"\\.\DISPLAY";
             if (ready?.Split(' ') is not ["READY", var display, var identity] || !display.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) ||
                 display.Length == prefix.Length || !display[prefix.Length..].All(char.IsAsciiDigit) ||
-                identity.Length != 64 || !identity.All(char.IsAsciiHexDigit) || guard.HasExited || closing)
+                identity.Length != 64 || !identity.All(char.IsAsciiHexDigit) || guard.HasExited || _closing)
                 throw new IOException(Strings.Get("Host.VirtualDisplayTimeout"));
-            virtualSharingDisplay = display;
-            virtualSharingIdentity = identity;
-            privateDisplayPending = privacy;
-            virtualDisplayEvents = reader.ReadToEndAsync();
+            _virtualSharingDisplay = display;
+            _virtualSharingIdentity = identity;
+            _privateDisplayPending = privacy;
+            _virtualDisplayEvents = reader.ReadToEndAsync();
             _ = ObserveVirtualDisplayGuard(guard);
             await StartSharing();
             if (!Host.Running) await EndVirtualDisplay();
@@ -91,20 +91,20 @@ internal sealed partial class HostWindow
         catch (Exception error)
         {
             await EndVirtualDisplay();
-            if (!closing)
+            if (!_closing)
                 detail.Text = error is OperationCanceledException ? Strings.Get("Host.VirtualDisplayTimeout") : error.Message;
         }
         finally
         {
-            openingVirtualDisplay = false;
+            _openingVirtualDisplay = false;
             UpdateServiceControls();
         }
     }
 
     async Task ActivatePrivateDisplay()
     {
-        if (!privateDisplayPending || virtualDisplayWriter is not { } writer) return;
-        privateDisplayPending = false;
+        if (!_privateDisplayPending || _virtualDisplayWriter is not { } writer) return;
+        _privateDisplayPending = false;
         try { await writer.WriteLineAsync("PRIVATE"); }
         catch (IOException) { await StopSharing(); }
         catch (InvalidOperationException) { await StopSharing(); }
@@ -114,26 +114,26 @@ internal sealed partial class HostWindow
     {
         try { await guard.WaitForExitAsync(); }
         catch (InvalidOperationException) { return; }
-        if (ReferenceEquals(virtualDisplayGuard, guard)) await StopSharing();
+        if (ReferenceEquals(_virtualDisplayGuard, guard)) await StopSharing();
     }
 
     async Task EndVirtualDisplay()
     {
-        var guard = virtualDisplayGuard;
-        var pipe = virtualDisplayPipe;
-        var reader = virtualDisplayReader;
-        var writer = virtualDisplayWriter;
-        var events = virtualDisplayEvents;
-        var fallback = virtualDisplayFallback;
-        virtualDisplayGuard = null;
-        virtualDisplayPipe = null;
-        virtualDisplayReader = null;
-        virtualDisplayWriter = null;
-        virtualDisplayEvents = null;
-        virtualDisplayFallback = null;
-        virtualSharingDisplay = null;
-        virtualSharingIdentity = null;
-        privateDisplayPending = false;
+        var guard = _virtualDisplayGuard;
+        var pipe = _virtualDisplayPipe;
+        var reader = _virtualDisplayReader;
+        var writer = _virtualDisplayWriter;
+        var events = _virtualDisplayEvents;
+        var fallback = _virtualDisplayFallback;
+        _virtualDisplayGuard = null;
+        _virtualDisplayPipe = null;
+        _virtualDisplayReader = null;
+        _virtualDisplayWriter = null;
+        _virtualDisplayEvents = null;
+        _virtualDisplayFallback = null;
+        _virtualSharingDisplay = null;
+        _virtualSharingIdentity = null;
+        _privateDisplayPending = false;
         try
         {
             if (guard is null) return;

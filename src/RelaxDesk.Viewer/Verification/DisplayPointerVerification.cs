@@ -20,11 +20,11 @@ public sealed partial class ViewerWindow
         {
             try
             {
-                owner.session = lifetime;
-                owner.inputVersion = InputProtocol.Version;
-                owner.inputAuthorized = true;
-                owner.viewportInputReady = true;
-                owner.preferences = owner.preferences with { WindowsShortcuts = WindowsShortcutMode.Remote };
+                owner._session = lifetime;
+                owner._inputVersion = InputProtocol.Version;
+                owner._inputAuthorized = true;
+                owner._viewportInputReady = true;
+                owner._preferences = owner._preferences with { WindowsShortcuts = WindowsShortcutMode.Remote };
                 owner.LocalKeyDownOverride = key => key is 0xA0 or 0xA2;
 
                 foreach (bool independent in new[] { false, true })
@@ -38,22 +38,22 @@ public sealed partial class ViewerWindow
                     var info = independent
                         ? new DisplaySessionInfo(displays, ["primary", "extension"], "primary", generation)
                         : new DisplaySessionInfo(displays, ["primary", "extension", "all"], "all", generation);
-                    owner.displaySession = new(info);
-                    owner.displaySession.Presented(generation);
-                    owner.videoSettingsSession = independent ? new(VideoSettingsProtocol.Default) : null;
-                    owner.videoSettingsSession?.Presented(new(MediaCodec.H264, 1, 0, width, height, true, false,
+                    owner._displaySession = new(info);
+                    owner._displaySession.Presented(generation);
+                    owner._videoSettingsSession = independent ? new(VideoSettingsProtocol.Default) : null;
+                    owner._videoSettingsSession?.Presented(new(MediaCodec.H264, 1, 0, width, height, true, false,
                         0, 0, [], [], generation, VideoSettingsProtocol.Default.Generation));
                     var regions = independent ? DisplayWindowLayout.CalculateIndependent(info) : DisplayWindowLayout.Calculate(info);
                     var blank = BitmapSource.Create(1, 1, 96, 96, PixelFormats.Bgra32, null, new byte[4], 4);
                     owner.OpenDisplayWindow(regions.Single(region => region.DisplayId == extension.Id), gpu ? null : blank, independent);
-                    var view = owner.displayWindows.Single();
+                    var view = owner._displayWindows.Single();
                     view.IndependentFrame = independent;
                     view.IndependentVideoGeneration = owner.CurrentIndependentVideoGeneration;
                     await Activate(view.Window);
                     Require(owner.DisplayWindowInputReady(view) && !owner.IsActive, "Only the display window must be active");
                     Drain();
 
-                    Require(owner.PreparePointerModifiers(keepHeld: true) is null && owner.outgoing.Depth == 0,
+                    Require(owner.PreparePointerModifiers(keepHeld: true) is null && owner._outgoing.Depth == 0,
                         "The inactive primary window must not send modifiers");
                     view.Surface.Focus();
                     view.Native?.FocusInput();
@@ -61,7 +61,7 @@ public sealed partial class ViewerWindow
                     _ = ComponentDispatcher.RaiseThreadMessage(ref win);
                     win.message = 0x101;
                     _ = ComponentDispatcher.RaiseThreadMessage(ref win);
-                    Require(owner.outgoing.Depth == 0, "The display window must leave Win on the local desktop");
+                    Require(owner._outgoing.Depth == 0, "The display window must leave Win on the local desktop");
 
                     SendPointer(view);
                     var press = Drain();
@@ -83,7 +83,7 @@ public sealed partial class ViewerWindow
                     Require(releases.Length == 2 && releases.Select(packet => packet.Input!.VirtualKey).Order().SequenceEqual([0xA0, 0xA2]),
                         "Deactivation must release each forwarded modifier exactly once");
                     SendPointer(view);
-                    Require(owner.outgoing.Depth == 0, "Background display input must be ignored");
+                    Require(owner._outgoing.Depth == 0, "Background display input must be ignored");
 
                     view.Window.Close();
                     Console.WriteLine($"PASS {(independent ? "independent" : "shared")} {(gpu ? "GPU" : "bitmap")} window: local Win, pointer modifiers, focus release and background input");
@@ -98,7 +98,7 @@ public sealed partial class ViewerWindow
             {
                 owner.LocalKeyDownOverride = null;
                 owner.CloseDisplayWindows();
-                owner.session = null;
+                owner._session = null;
                 owner.Close();
             }
         };
@@ -106,7 +106,7 @@ public sealed partial class ViewerWindow
 
         async Task VerifyVideoChange(DisplayWindow view)
         {
-            var model = owner.videoSettingsSession!;
+            var model = owner._videoSettingsSession!;
             var hostVideo = new HostVideoSettings();
             int previous = model.Current.Generation;
             owner.SendRich(new("button", Button: 1));
@@ -117,7 +117,7 @@ public sealed partial class ViewerWindow
             else
             {
                 var requested = model.Request(15, model.Current.Bitrate);
-                long sequence = ++owner.sequence;
+                long sequence = ++owner._sequence;
                 model.BindRequestSequence(sequence);
                 hostVideo.Request(new(VideoSettingsProtocol.RequestKind, sequence,
                     VideoVersion: VideoSettingsProtocol.Version, VideoSettings: requested));
@@ -128,7 +128,7 @@ public sealed partial class ViewerWindow
                 !owner.CanPresentIndependentFrame(view, generation, previous), "Acknowledgement must gate input and delayed frames from the previous generation");
             owner.SendPointerMove(32000, 32000);
             owner.SendRich(new("button", Button: 2));
-            Require(owner.outgoing.Depth == 0, "The previous generation must not send fresh input");
+            Require(owner._outgoing.Depth == 0, "The previous generation must not send fresh input");
 
             await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
             var releases = Drain();
@@ -136,12 +136,12 @@ public sealed partial class ViewerWindow
                 releases.Count(packet => packet.Input is { Kind: "key", Up: true }) == 2 &&
                 releases.Count(packet => packet.Input is { Kind: "button", Button: 1, Up: true }) == 1 &&
                 releases.All(packet => packet.DisplayId is null && packet.DisplayGeneration == generation) &&
-                owner.richHeld.Count == 0, "Previously held inputs must release without a retired display binding");
+                owner._richHeld.Count == 0, "Previously held inputs must release without a retired display binding");
 
             view.IndependentVideoGeneration = model.Current.Generation;
             view.IndependentFrame = false;
             SendPointer(view);
-            Require(owner.outgoing.Depth == 0 && owner.CanPresentIndependentFrame(view, generation, model.Current.Generation),
+            Require(owner._outgoing.Depth == 0 && owner.CanPresentIndependentFrame(view, generation, model.Current.Generation),
                 "Binding a new stream must wait for its first submission before enabling input");
             view.IndependentFrame = true;
             owner.RefreshIndependentDisplaySettings(previous);
@@ -180,7 +180,7 @@ public sealed partial class ViewerWindow
         Packet[] Drain()
         {
             var packets = new List<Packet>();
-            while (owner.outgoing.TryRead(out var packet)) packets.Add(packet!);
+            while (owner._outgoing.TryRead(out var packet)) packets.Add(packet!);
             return packets.ToArray();
         }
 

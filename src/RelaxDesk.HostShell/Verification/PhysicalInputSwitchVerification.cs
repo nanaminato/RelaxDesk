@@ -24,7 +24,7 @@ internal static class PhysicalInputSwitchVerification
         public readonly Button Button = new() { Content = "RelaxDesk physical input test", Margin = new Thickness(24), Height = 90 };
         public int Downs, Ups, KeyDowns, KeyUps;
         public Action? Updated;
-        bool leftHeld;
+        bool _leftHeld;
         public Target(string label, double left)
         {
             Title = "RelaxDesk input switch probe " + label;
@@ -42,13 +42,13 @@ internal static class PhysicalInputSwitchVerification
             // click. Count each delivered native input message exactly once.
             if (message is 0x201 or 0x203)
             {
-                if (!leftHeld) Downs++;
-                leftHeld = true;
+                if (!_leftHeld) Downs++;
+                _leftHeld = true;
             }
             else if (message == 0x202)
             {
-                if (leftHeld) Ups++;
-                leftHeld = false;
+                if (_leftHeld) Ups++;
+                _leftHeld = false;
             }
             else if (message == 0x100 && key == 0x77 && ((long)flags & (1L << 30)) == 0) KeyDowns++;
             else if (message == 0x101 && key == 0x77) KeyUps++;

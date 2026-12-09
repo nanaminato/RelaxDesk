@@ -18,7 +18,7 @@ internal static class SurfaceProbe
     }
 
     public static Task<string> PlayFirst(MediaFrame frame, Surface surface, CancellationToken ct) =>
-        Decode(frame with { Timestamp100ns = 0 }, null, surface, ct);
+        Decode(frame with { Timestamp100Ns = 0 }, null, surface, ct);
 
     static async Task<string> Decode(MediaFrame first, IVideoFrameChannel? frames, Surface surface, CancellationToken ct)
     {
@@ -88,7 +88,7 @@ internal static class SurfaceProbe
                         input.Clear();
                         if (frame.Data.Length > input.Remaining()) throw new InvalidDataException("AVC sample exceeds codec buffer");
                         input.Put(frame.Data);
-                        decoder.QueueInputBuffer(index, 0, frame.Data.Length, frame.Timestamp100ns / 10, (MediaCodecBufferFlags)0);
+                        decoder.QueueInputBuffer(index, 0, frame.Data.Length, frame.Timestamp100Ns / 10, (MediaCodecBufferFlags)0);
                     }
                     return;
                 }

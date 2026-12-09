@@ -11,22 +11,22 @@ internal enum ComputerReachability { Unknown, Checking, Online, Offline, Unverif
 
 internal sealed class ComputerPresence
 {
-    readonly Dictionary<Guid, (SavedComputer Device, ComputerReachability State, int Failures, TimeSpan? RoundTrip)> states = [];
-    readonly SemaphoreSlim scan = new(1, 1);
-    long generation;
+    readonly Dictionary<Guid, (SavedComputer Device, ComputerReachability State, int Failures, TimeSpan? RoundTrip)> _states = [];
+    readonly SemaphoreSlim _scan = new(1, 1);
+    long _generation;
 
     public void Invalidate()
     {
-        generation++;
-        states.Clear();
+        _generation++;
+        _states.Clear();
     }
 
     public ComputerReachability State(SavedComputer device) =>
-        states.TryGetValue(device.Id, out var current) && SameAddress(device, current.Device)
+        _states.TryGetValue(device.Id, out var current) && SameAddress(device, current.Device)
             ? current.State : ComputerReachability.Unknown;
 
     public TimeSpan? RoundTrip(SavedComputer device) =>
-        states.TryGetValue(device.Id, out var current) && SameAddress(device, current.Device)
+        _states.TryGetValue(device.Id, out var current) && SameAddress(device, current.Device)
             ? current.RoundTrip : null;
 
     static bool SameAddress(SavedComputer device, SavedComputer other) =>
@@ -39,15 +39,15 @@ internal sealed class ComputerPresence
 
     public async Task Refresh(SavedComputer[] devices, Action changed, CancellationToken cancellation)
     {
-        if (!await scan.WaitAsync(0, cancellation)) return;
+        if (!await _scan.WaitAsync(0, cancellation)) return;
         try
         {
-            long observedGeneration = generation;
+            long observedGeneration = _generation;
             var ids = devices.Select(device => device.Id).ToHashSet();
-            foreach (var stale in states.Keys.Where(id => !ids.Contains(id)).ToArray()) states.Remove(stale);
+            foreach (var stale in _states.Keys.Where(id => !ids.Contains(id)).ToArray()) _states.Remove(stale);
             foreach (var device in devices)
-                if (!states.TryGetValue(device.Id, out var current) || !SameAddress(device, current.Device))
-                    states[device.Id] = (device, ComputerReachability.Checking, 0, null);
+                if (!_states.TryGetValue(device.Id, out var current) || !SameAddress(device, current.Device))
+                    _states[device.Id] = (device, ComputerReachability.Checking, 0, null);
             changed();
 
             using var concurrency = new SemaphoreSlim(4);
@@ -57,22 +57,22 @@ internal sealed class ComputerPresence
                 await concurrency.WaitAsync(cancellation);
                 try
                 {
-                    if (generation != observedGeneration) return;
+                    if (_generation != observedGeneration) return;
                     TimeSpan? roundTrip = null;
                     var result = await Task.Run(() => Probe(device, cancellation, networkSlots,
                         measured => roundTrip = measured), cancellation);
-                    if (cancellation.IsCancellationRequested || generation != observedGeneration) return;
-                    var previous = states.GetValueOrDefault(device.Id);
+                    if (cancellation.IsCancellationRequested || _generation != observedGeneration) return;
+                    var previous = _states.GetValueOrDefault(device.Id);
                     int failures = result == ComputerReachability.Offline ? Math.Min(previous.Failures + 1, 2) : 0;
                     if (failures == 1)
                         result = previous.State is ComputerReachability.Checking ? ComputerReachability.Unknown : previous.State;
-                    states[device.Id] = (device, result, failures, roundTrip);
+                    _states[device.Id] = (device, result, failures, roundTrip);
                     changed();
                 }
                 finally { concurrency.Release(); }
             }));
         }
-        finally { scan.Release(); }
+        finally { _scan.Release(); }
     }
 
     internal static async Task<ComputerReachability> Probe(SavedComputer device, CancellationToken cancellation,

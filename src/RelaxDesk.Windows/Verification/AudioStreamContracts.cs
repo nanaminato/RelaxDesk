@@ -96,10 +96,10 @@ public static class AudioStreamContracts
             Check(sender.Packets == 0, "Empty loopback fabricated timed PCM and advanced the capture timeline");
             var actual = Frame(1, false, 31); endpoint.Capture.Enqueue(actual);
             var received = await AudioProtocol.Read(reader, timeout.Token);
-            Check(received.Timestamp100ns == actual.Timestamp100ns && received.Data.SequenceEqual(actual.Data), "Capture changed real sample timing/data");
+            Check(received.Timestamp100Ns == actual.Timestamp100Ns && received.Data.SequenceEqual(actual.Data), "Capture changed real sample timing/data");
             await Task.Delay(100, timeout.Token);
             Check(sender.Packets == 1, "Capture inserted extra silence after a real packet");
-            long baseTs = actual.Timestamp100ns;
+            long baseTs = actual.Timestamp100Ns;
             for (int i = 1; i <= 6; i++)
                 endpoint.Capture.Enqueue(new(i + 1, baseTs + i * 100_000, false, new byte[1920]));
             var firstSilence = await AudioProtocol.Read(reader, timeout.Token);

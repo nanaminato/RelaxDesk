@@ -11,15 +11,15 @@ namespace RelaxDesk.HostShell;
 
 internal sealed partial class HostWindow
 {
-    Window? connectionQrWindow;
+    Window? _connectionQrWindow;
 
     void ShowConnectionQr()
     {
-        if (sharingFingerprint is null || Host.ListeningEndpoint is not { } endpoint || connectionQrWindow is not null)
+        if (_sharingFingerprint is null || Host.ListeningEndpoint is not { } endpoint || _connectionQrWindow is not null)
             return;
 
         string[] addresses = ConnectionQr.DirectAddresses(endpoint.Address, Addresses());
-        var relay = directorySettings is { } server && publishedDeviceId is { } id
+        var relay = _directorySettings is { } server && _publishedDeviceId is { } id
             ? new ConnectionQrRelay(server, id) : null;
         if (addresses.Length == 0 && relay is null)
         {
@@ -59,8 +59,8 @@ internal sealed partial class HostWindow
             ShowInTaskbar = false,
             Content = content
         };
-        connectionQrWindow = dialog;
-        dialog.Closed += (_, _) => connectionQrWindow = null;
+        _connectionQrWindow = dialog;
+        dialog.Closed += (_, _) => _connectionQrWindow = null;
         dialog.ShowDialog();
     }
 }

@@ -173,7 +173,7 @@ public static class CodecVerification
         encode.Sort(); decode.Sort();
         Console.WriteLine($"PASS synthetic H264 hardware_encode={hardware} hardware_decode={decoder.Hardware} resolution={width}x{height} encoded={encode.Count} decoded={decoded} temporal_marker_verified={decoded} encode_p50_ms={Percentile(encode, .50):F2} encode_p95_ms={Percentile(encode, .95):F2} decode_p50_ms={Percentile(decode, .50):F2} decode_p95_ms={Percentile(decode, .95):F2} encoded_bytes={bytes} sampled_psnr_db={psnr:F2}");
     }
-    public static void Compare1080p()
+    public static void Compare1080P()
     {
         var encode = new List<double>(); var decode = new List<double>(); long bytes = 0;
         for (int i = 0; i < 60; i++)

@@ -37,34 +37,34 @@ public sealed partial class ViewerWindow
         public SemaphoreSlim IndependentRepaint { get; } = new(0, 1);
     }
 
-    readonly List<DisplayWindow> displayWindows = [];
-    Action? updateVideoPause;
-    (BitmapSource? Bitmap, long Generation, int? MaximumHeight, int Width, int Height)? displayWindowFrame;
-    DisplayGpuTarget[] displayGpuTargets = [];
-    Action? displayGpuRepaint;
-    Action<nint, RenderTiming?>? displayGpuOutputForVerification;
-    Action<string>? sharedGpuMetricsForVerification;
+    readonly List<DisplayWindow> _displayWindows = [];
+    Action? _updateVideoPause;
+    (BitmapSource? Bitmap, long Generation, int? MaximumHeight, int Width, int Height)? _displayWindowFrame;
+    DisplayGpuTarget[] _displayGpuTargets = [];
+    Action? _displayGpuRepaint;
+    Action<nint, RenderTiming?>? _displayGpuOutputForVerification;
+    Action<string>? _sharedGpuMetricsForVerification;
 
     bool CanOpenDisplayWindows => CanOpenSharedDisplayWindows || IndependentOnlyRegions().Length > 1;
 
     bool CanOpenSharedDisplayWindows =>
-        displaySession is { Ready: true } current && displayWindowFrame is { } frame &&
+        _displaySession is { Ready: true } current && _displayWindowFrame is { } frame &&
         frame.Generation == current.Generation &&
         DisplayWindowLayout.Calculate(current.Snapshot, frame.MaximumHeight).Length > 1;
 
     DisplayWindowRegion[] IndependentOnlyRegions()
     {
-        if (displaySession is not { Ready: true } current || independentDisplayClient?.DirectControlEndpoint is null)
+        if (_displaySession is not { Ready: true } current || _independentDisplayClient?.DirectControlEndpoint is null)
             return [];
         var state = current.Snapshot;
         if (state.Allowed.Length < 2 || state.Allowed.Contains("all") ||
             DisplayTopology.FitsFrame(DisplayTopology.Union(state.Displays))) return [];
-        return DisplayWindowLayout.CalculateIndependent(state, videoSettingsSession?.Current.MaximumHeight).Take(2).ToArray();
+        return DisplayWindowLayout.CalculateIndependent(state, _videoSettingsSession?.Current.MaximumHeight).Take(2).ToArray();
     }
 
     void ToggleDisplayWindows()
     {
-        if (displayWindows.Count != 0)
+        if (_displayWindows.Count != 0)
         {
             CloseDisplayWindows();
             RefreshDisplayMenu();
@@ -75,11 +75,11 @@ public sealed partial class ViewerWindow
         {
             var blank = BitmapSource.Create(1, 1, 96, 96, PixelFormats.Bgra32, null, new byte[4], 4);
             foreach (var region in independent)
-                OpenDisplayWindow(region, gpuViewportActive ? null : blank, independentOnly: true);
+                OpenDisplayWindow(region, _gpuViewportActive ? null : blank, independentOnly: true);
         }
         else
         {
-            if (!CanOpenSharedDisplayWindows || displayWindowFrame is not { } frame || displaySession is not { } current) return;
+            if (!CanOpenSharedDisplayWindows || _displayWindowFrame is not { } frame || _displaySession is not { } current) return;
             foreach (var region in DisplayWindowLayout.Calculate(current.Snapshot, frame.MaximumHeight))
                 OpenDisplayWindow(region, frame.Bitmap);
         }
@@ -88,17 +88,17 @@ public sealed partial class ViewerWindow
 
     void UpdateDisplayWindows(MediaFrame frame, bool gpu)
     {
-        if (displaySession is not { Ready: true } current || current.Generation != frame.DisplayGeneration) return;
+        if (_displaySession is not { Ready: true } current || current.Generation != frame.DisplayGeneration) return;
         var bitmap = gpu ? null : image.Source as BitmapSource;
         if (!gpu && bitmap is null) return;
-        var presentation = (bitmap, frame.DisplayGeneration, videoSettingsSession?.Current.MaximumHeight, frame.Width, frame.Height);
-        if (displayWindowFrame == presentation) return;
+        var presentation = (bitmap, frame.DisplayGeneration, _videoSettingsSession?.Current.MaximumHeight, frame.Width, frame.Height);
+        if (_displayWindowFrame == presentation) return;
         if (current.Snapshot.Selected != "all") return;
-        displayWindowFrame = presentation;
-        if (displayWindows.Count != 0)
+        _displayWindowFrame = presentation;
+        if (_displayWindows.Count != 0)
         {
             var layout = DisplayWindowLayout.Calculate(current.Snapshot, presentation.Item3);
-            foreach (var window in displayWindows.Where(view => !view.Closing).ToArray())
+            foreach (var window in _displayWindows.Where(view => !view.Closing).ToArray())
             {
                 var region = layout.FirstOrDefault(item => item.DisplayId == window.Region.DisplayId);
                 if (region is null || (bitmap is null) != (window.Native is not null))
@@ -125,7 +125,7 @@ public sealed partial class ViewerWindow
             Owner = this, ShowActivated = false, Title = Strings.Format("Viewer.DisplayWindowTitle", region.DisplayId),
             Width = 640, Height = 480, MinWidth = 160, MinHeight = 120,
             WindowStartupLocation = WindowStartupLocation.Manual,
-            Left = Left + 36 * (displayWindows.Count + 1), Top = Top + 36 * (displayWindows.Count + 1),
+            Left = Left + 36 * (_displayWindows.Count + 1), Top = Top + 36 * (_displayWindows.Count + 1),
             Content = container
         };
         var view = new DisplayWindow(window, surface, region) { IndependentOnly = independentOnly };
@@ -157,11 +157,11 @@ public sealed partial class ViewerWindow
                 PreparePointerAction = keepHeld => PrepareDisplayPointerModifiers(view, keepHeld),
                 InputFocusLost = ReleaseHeldInputs,
                 InputCaptureLost = ReleaseMouseButtons,
-                InputBacklogExceeded = () => session?.Cancel(),
+                InputBacklogExceeded = () => _session?.Cancel(),
                 LetWindowsHandleKey = (key, flags, up) => LetWindowsHandleKey(key, flags, up, localWindow: true),
                 RenderInvalidated = () =>
                 {
-                    if (!view.IndependentOnly) displayGpuRepaint?.Invoke();
+                    if (!view.IndependentOnly) _displayGpuRepaint?.Invoke();
                     else if (view.IndependentRepaint.CurrentCount == 0) view.IndependentRepaint.Release();
                 }
             };
@@ -180,7 +180,7 @@ public sealed partial class ViewerWindow
                     stop.Cancel();
                     return;
                 }
-                if (displayGpuRepaint is null || view.FinishClose is null) return;
+                if (_displayGpuRepaint is null || view.FinishClose is null) return;
                 args.Cancel = true;
                 if (view.Closing) return;
                 ReleaseDisplayWindowInputs(view);
@@ -196,8 +196,8 @@ public sealed partial class ViewerWindow
         {
             view.IndependentStop?.Cancel();
             if (Mouse.Captured == view.Surface) Mouse.Capture(null);
-            displayWindows.Remove(view);
-            updateVideoPause?.Invoke();
+            _displayWindows.Remove(view);
+            _updateVideoPause?.Invoke();
             view.Native?.Dispose();
             PublishDisplayGpuTargets();
             RefreshDisplayMenu();
@@ -231,18 +231,18 @@ public sealed partial class ViewerWindow
             if (Move(input, standalone: false)) SendDisplayWindowWheel(view, input.Delta, 0);
             input.Handled = true;
         };
-        displayWindows.Add(view);
-        window.StateChanged += (_, _) => updateVideoPause?.Invoke();
-        window.IsVisibleChanged += (_, _) => updateVideoPause?.Invoke();
+        _displayWindows.Add(view);
+        window.StateChanged += (_, _) => _updateVideoPause?.Invoke();
+        window.IsVisibleChanged += (_, _) => _updateVideoPause?.Invoke();
         window.Show();
         view.Handle = new WindowInteropHelper(window).Handle;
         PublishDisplayGpuTargets();
         if (bitmap is not null || independentOnly)
-            RequestIndependentDisplay(view, videoSettingsSession?.Current.Generation ?? 1);
+            RequestIndependentDisplay(view, _videoSettingsSession?.Current.Generation ?? 1);
 
         void FinishClose()
         {
-            if (!displayWindows.Contains(view)) return;
+            if (!_displayWindows.Contains(view)) return;
             view.FinishClose = null;
             window.Close();
         }
@@ -271,9 +271,9 @@ public sealed partial class ViewerWindow
         !window.Closing &&
         (!window.IndependentOnly || window.IndependentFrame && window.IndependentVideoGeneration == CurrentIndependentVideoGeneration) &&
         window.Handle != 0 && GetForegroundWindow() == window.Handle &&
-        inputVersion == InputProtocol.Version && inputAuthorized && viewportInputReady &&
-        displaySession is { Ready: true } display && display.Generation == window.Region.Generation &&
-        session is { IsCancellationRequested: false };
+        _inputVersion == InputProtocol.Version && _inputAuthorized && _viewportInputReady &&
+        _displaySession is { Ready: true } display && display.Generation == window.Region.Generation &&
+        _session is { IsCancellationRequested: false };
 
     Action? PrepareDisplayPointerModifiers(DisplayWindow view, bool keepHeld) =>
         DisplayWindowInputReady(view) ? SynchronizePointerModifiers(keepHeld) : null;
@@ -299,7 +299,7 @@ public sealed partial class ViewerWindow
         var area = window.Region.VideoRegion;
         window.Brush.ImageSource = bitmap;
         window.Brush.Viewbox = new(area.X, area.Y, area.Width, area.Height);
-        RenderOptions.SetBitmapScalingMode(window.Surface, (sessionVideoPreferences ?? preferences).ScalingFilter switch
+        RenderOptions.SetBitmapScalingMode(window.Surface, (_sessionVideoPreferences ?? _preferences).ScalingFilter switch
         {
             VideoScalingFilter.NearestNeighbor => BitmapScalingMode.NearestNeighbor,
             VideoScalingFilter.Linear => BitmapScalingMode.Linear,
@@ -316,23 +316,23 @@ public sealed partial class ViewerWindow
 
     void CloseDisplayWindows(bool clearFrame = false)
     {
-        if (clearFrame) displayWindowFrame = null;
-        foreach (var window in displayWindows.ToArray()) window.Window.Close();
+        if (clearFrame) _displayWindowFrame = null;
+        foreach (var window in _displayWindows.ToArray()) window.Window.Close();
     }
 
     void PublishDisplayGpuTargets()
     {
-        var frame = displayWindowFrame;
-        var targets = displayWindows.Where(view => !view.IndependentOnly && view.Native is { Handle: not 0 } && view.FinishClose is not null)
+        var frame = _displayWindowFrame;
+        var targets = _displayWindows.Where(view => !view.IndependentOnly && view.Native is { Handle: not 0 } && view.FinishClose is not null)
             .Select(view => new DisplayGpuTarget(view.Native!.Handle, view.Region, frame?.Width ?? 0, frame?.Height ?? 0,
                 view.Closing, view.FinishClose!)).ToArray();
-        Volatile.Write(ref displayGpuTargets, targets);
-        displayGpuRepaint?.Invoke();
+        Volatile.Write(ref _displayGpuTargets, targets);
+        _displayGpuRepaint?.Invoke();
     }
 
     bool FilterDisplayWindowKeyboard(MSG message, ref bool handled)
     {
-        var window = displayWindows.FirstOrDefault(view => view.Window.IsActive &&
+        var window = _displayWindows.FirstOrDefault(view => view.Window.IsActive &&
             (view.Handle == message.hwnd || view.Native?.Handle == message.hwnd));
         if (window is null) return false;
         if (window.Native is { } nativeSurface)

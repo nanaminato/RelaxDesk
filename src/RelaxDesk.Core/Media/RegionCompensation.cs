@@ -287,26 +287,26 @@ public static class RegionCompensationProtocol
 
     public sealed class ReceiverState(Action requestFullRefresh, bool enabled = false)
     {
-        long currentDisplayGeneration;
-        int currentVideoEpoch;
-        long currentBaseFrame;
-        long lastRegionVersion;
-        int surfaceWidth, surfaceHeight;
+        long _currentDisplayGeneration;
+        int _currentVideoEpoch;
+        long _currentBaseFrame;
+        long _lastRegionVersion;
+        int _surfaceWidth, _surfaceHeight;
         public bool Enabled { get; set; } = enabled;
-        public long BaseFrameSequence => currentBaseFrame;
-        public long LastRegionVersion => lastRegionVersion;
+        public long BaseFrameSequence => _currentBaseFrame;
+        public long LastRegionVersion => _lastRegionVersion;
         public long AppliedPackets { get; private set; }
         public long RejectedPackets { get; private set; }
 
         // Every new decoded video frame establishes a fresh base image and invalidates older region versions.
         public void OnVideoFrameDecoded(long sequence, long displayGeneration, int videoEpoch, int width, int height)
         {
-            currentBaseFrame = sequence;
-            currentDisplayGeneration = displayGeneration;
-            currentVideoEpoch = videoEpoch;
-            surfaceWidth = width;
-            surfaceHeight = height;
-            lastRegionVersion = 0;
+            _currentBaseFrame = sequence;
+            _currentDisplayGeneration = displayGeneration;
+            _currentVideoEpoch = videoEpoch;
+            _surfaceWidth = width;
+            _surfaceHeight = height;
+            _lastRegionVersion = 0;
         }
 
         public RegionApplyOutcome TryApply(RegionCompensationPacket packet, Span<byte> baseBgra)
@@ -318,20 +318,20 @@ public static class RegionCompensationProtocol
                 RejectedPackets++;
                 return RegionApplyOutcome.RejectedBoundsOrLimits;
             }
-            if (packet.DisplayGeneration != currentDisplayGeneration || packet.VideoEpoch != currentVideoEpoch ||
-                packet.SurfaceWidth != surfaceWidth || packet.SurfaceHeight != surfaceHeight ||
-                baseBgra.Length != checked(surfaceWidth * surfaceHeight * 4))
+            if (packet.DisplayGeneration != _currentDisplayGeneration || packet.VideoEpoch != _currentVideoEpoch ||
+                packet.SurfaceWidth != _surfaceWidth || packet.SurfaceHeight != _surfaceHeight ||
+                baseBgra.Length != checked(_surfaceWidth * _surfaceHeight * 4))
             {
                 RejectedPackets++;
                 return RegionApplyOutcome.RejectedStaleEpoch;
             }
-            if (packet.BaseFrameSequence != currentBaseFrame || currentBaseFrame <= 0)
+            if (packet.BaseFrameSequence != _currentBaseFrame || _currentBaseFrame <= 0)
             {
                 RejectedPackets++;
-                if (packet.BaseFrameSequence > currentBaseFrame) requestFullRefresh();
+                if (packet.BaseFrameSequence > _currentBaseFrame) requestFullRefresh();
                 return RegionApplyOutcome.RejectedBaseMismatch;
             }
-            if (packet.RegionVersion <= lastRegionVersion)
+            if (packet.RegionVersion <= _lastRegionVersion)
             {
                 RejectedPackets++;
                 return RegionApplyOutcome.RejectedDuplicateOrRegressedVersion;
@@ -366,7 +366,7 @@ public static class RegionCompensationProtocol
                     byte[] copy = new byte[rowBytes * move.Destination.Height];
                     for (int y = 0; y < move.Destination.Height; y++)
                     {
-                        int srcOffset = ((move.SourceY + y) * surfaceWidth + move.SourceX) * 4;
+                        int srcOffset = ((move.SourceY + y) * _surfaceWidth + move.SourceX) * 4;
                         baseBgra.Slice(srcOffset, rowBytes).CopyTo(copy.AsSpan(y * rowBytes, rowBytes));
                     }
                     stagedMoves[i] = copy;
@@ -378,7 +378,7 @@ public static class RegionCompensationProtocol
                     byte[] copy = stagedMoves[i];
                     for (int y = 0; y < dest.Height; y++)
                     {
-                        int dstOffset = ((dest.Top + y) * surfaceWidth + dest.Left) * 4;
+                        int dstOffset = ((dest.Top + y) * _surfaceWidth + dest.Left) * 4;
                         copy.AsSpan(y * rowBytes, rowBytes).CopyTo(baseBgra.Slice(dstOffset, rowBytes));
                     }
                 }
@@ -392,12 +392,12 @@ public static class RegionCompensationProtocol
                 byte[] pixels = decodedPatches[i];
                 for (int y = 0; y < bounds.Height; y++)
                 {
-                    int dstOffset = ((bounds.Top + y) * surfaceWidth + bounds.Left) * 4;
+                    int dstOffset = ((bounds.Top + y) * _surfaceWidth + bounds.Left) * 4;
                     pixels.AsSpan(y * rowBytes, rowBytes).CopyTo(baseBgra.Slice(dstOffset, rowBytes));
                 }
             }
 
-            lastRegionVersion = packet.RegionVersion;
+            _lastRegionVersion = packet.RegionVersion;
             AppliedPackets++;
             return RegionApplyOutcome.Applied;
         }

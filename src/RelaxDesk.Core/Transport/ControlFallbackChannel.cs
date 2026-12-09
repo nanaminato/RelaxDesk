@@ -9,18 +9,18 @@ public sealed class ControlFallbackChannel(Stream primary, Stream standby, bool 
     static readonly Packet Request = new("control-fallback-request-v1", Sequence: 1);
     static readonly Packet Ready = new("control-fallback-ready-v1", Sequence: 1);
     static readonly Packet KeepAlive = new("control-standby-ping-v1");
-    readonly SemaphoreSlim writer = new(1);
-    readonly TaskCompletionSource fault = new(TaskCreationOptions.RunContinuationsAsynchronously);
-    Task<Packet>? standbyPacket;
-    bool requestConsumed;
-    int switched;
-    int standbyLost;
+    readonly SemaphoreSlim _writer = new(1);
+    readonly TaskCompletionSource _fault = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    Task<Packet>? _standbyPacket;
+    bool _requestConsumed;
+    int _switched;
+    int _standbyLost;
 
-    public bool UsesPrimary => Volatile.Read(ref switched) == 0;
+    public bool UsesPrimary => Volatile.Read(ref _switched) == 0;
 
     public async Task Write(Packet packet, CancellationToken cancellation)
     {
-        await writer.WaitAsync(cancellation).ConfigureAwait(false);
+        await _writer.WaitAsync(cancellation).ConfigureAwait(false);
         try
         {
             if (!UsesPrimary)
@@ -28,51 +28,51 @@ public sealed class ControlFallbackChannel(Stream primary, Stream standby, bool 
                 await Wire.Write(standby, packet, cancellation).ConfigureAwait(false);
                 return;
             }
-            if (fault.Task.IsCompleted) return;
+            if (_fault.Task.IsCompleted) return;
             try { await Wire.Write(primary, packet, cancellation).ConfigureAwait(false); }
-            catch (Exception error) when (Volatile.Read(ref standbyLost) == 0 && CanFallback(error, cancellation))
+            catch (Exception error) when (Volatile.Read(ref _standbyLost) == 0 && CanFallback(error, cancellation))
             {
                 // The peer may already have received this packet. Never replay it.
-                fault.TrySetResult();
+                _fault.TrySetResult();
             }
         }
-        finally { writer.Release(); }
+        finally { _writer.Release(); }
     }
 
     public async Task<Packet> Read(CancellationToken cancellation)
     {
         if (!UsesPrimary) return await ReadStandby(cancellation).ConfigureAwait(false);
-        if (Volatile.Read(ref standbyLost) != 0) return await SessionControl.Read(primary, cancellation).ConfigureAwait(false);
+        if (Volatile.Read(ref _standbyLost) != 0) return await SessionControl.Read(primary, cancellation).ConfigureAwait(false);
 
         // A persistent read covers the handoff even if the primary socket still looks healthy.
-        if (standbyPacket is null)
+        if (_standbyPacket is null)
         {
-            standbyPacket = ReadStandbyPacket(lifetime, idle: true);
-            ObserveFault(standbyPacket);
+            _standbyPacket = ReadStandbyPacket(lifetime, idle: true);
+            ObserveFault(_standbyPacket);
             if (!host && keepStandbyAlive) ObserveFault(MaintainStandby());
         }
         var incoming = SessionControl.Read(primary, cancellation);
         try
         {
-            await Task.WhenAny(incoming, standbyPacket, fault.Task).WaitAsync(cancellation).ConfigureAwait(false);
+            await Task.WhenAny(incoming, _standbyPacket, _fault.Task).WaitAsync(cancellation).ConfigureAwait(false);
             if (incoming.IsFaulted && !CanFallback(incoming.Exception!.GetBaseException(), cancellation))
                 return await incoming.ConfigureAwait(false);
-            if (!fault.Task.IsCompleted && standbyPacket.IsFaulted && CanFallback(standbyPacket.Exception!.GetBaseException(), cancellation))
+            if (!_fault.Task.IsCompleted && _standbyPacket.IsFaulted && CanFallback(_standbyPacket.Exception!.GetBaseException(), cancellation))
             {
-                Volatile.Write(ref standbyLost, 1);
+                Volatile.Write(ref _standbyLost, 1);
                 return await incoming.ConfigureAwait(false);
             }
-            if (!standbyPacket.IsCompleted && !fault.Task.IsCompleted)
+            if (!_standbyPacket.IsCompleted && !_fault.Task.IsCompleted)
             {
                 try { return await incoming.ConfigureAwait(false); }
-                catch (Exception error) when (CanFallback(error, cancellation)) { fault.TrySetResult(); }
+                catch (Exception error) when (CanFallback(error, cancellation)) { _fault.TrySetResult(); }
             }
 
-            if (standbyPacket.IsCompleted)
+            if (_standbyPacket.IsCompleted)
             {
-                var marker = await standbyPacket.ConfigureAwait(false);
+                var marker = await _standbyPacket.ConfigureAwait(false);
                 if (marker != (host ? Request : Ready)) throw new InvalidDataException("Invalid control handoff marker");
-                requestConsumed = host;
+                _requestConsumed = host;
             }
             else if (!host)
             {
@@ -80,17 +80,17 @@ public sealed class ControlFallbackChannel(Stream primary, Stream standby, bool 
                 deadline.CancelAfter(TimeSpan.FromSeconds(4));
                 try
                 {
-                    await writer.WaitAsync(deadline.Token).ConfigureAwait(false);
+                    await _writer.WaitAsync(deadline.Token).ConfigureAwait(false);
                     try { await Wire.Write(standby, Request, deadline.Token).ConfigureAwait(false); }
-                    finally { writer.Release(); }
-                    if (await standbyPacket.WaitAsync(deadline.Token).ConfigureAwait(false) != Ready)
+                    finally { _writer.Release(); }
+                    if (await _standbyPacket.WaitAsync(deadline.Token).ConfigureAwait(false) != Ready)
                         throw new InvalidDataException("Invalid Host control handoff marker");
                 }
                 catch (OperationCanceledException error) when (!cancellation.IsCancellationRequested)
                 { throw new IOException("Control handoff did not confirm the standby path", error); }
             }
 
-            await writer.WaitAsync(cancellation).ConfigureAwait(false);
+            await _writer.WaitAsync(cancellation).ConfigureAwait(false);
             try
             {
                 primary.Dispose();
@@ -101,10 +101,10 @@ public sealed class ControlFallbackChannel(Stream primary, Stream standby, bool 
                     deadline.CancelAfter(TimeSpan.FromSeconds(2));
                     await Wire.Write(standby, Ready, deadline.Token).ConfigureAwait(false);
                 }
-                Volatile.Write(ref switched, 1);
+                Volatile.Write(ref _switched, 1);
                 afterCommit?.Invoke();
             }
-            finally { writer.Release(); }
+            finally { _writer.Release(); }
             return await ReadStandby(cancellation).ConfigureAwait(false);
         }
         finally
@@ -121,23 +121,23 @@ public sealed class ControlFallbackChannel(Stream primary, Stream standby, bool 
         {
             while (await timer.WaitForNextTickAsync(lifetime).ConfigureAwait(false))
             {
-                if (!UsesPrimary || fault.Task.IsCompleted || Volatile.Read(ref standbyLost) != 0) return;
-                if (!await writer.WaitAsync(0, lifetime).ConfigureAwait(false)) continue;
+                if (!UsesPrimary || _fault.Task.IsCompleted || Volatile.Read(ref _standbyLost) != 0) return;
+                if (!await _writer.WaitAsync(0, lifetime).ConfigureAwait(false)) continue;
                 try
                 {
-                    if (!UsesPrimary || fault.Task.IsCompleted || Volatile.Read(ref standbyLost) != 0) return;
+                    if (!UsesPrimary || _fault.Task.IsCompleted || Volatile.Read(ref _standbyLost) != 0) return;
                     using var deadline = CancellationTokenSource.CreateLinkedTokenSource(lifetime);
                     deadline.CancelAfter(TimeSpan.FromSeconds(2));
                     await Wire.Write(standby, KeepAlive, deadline.Token).ConfigureAwait(false);
                 }
-                finally { writer.Release(); }
+                finally { _writer.Release(); }
             }
         }
         catch (Exception error) when (error is OperationCanceledException || CanFallback(error, lifetime))
         {
             if (!lifetime.IsCancellationRequested)
             {
-                Volatile.Write(ref standbyLost, 1);
+                Volatile.Write(ref _standbyLost, 1);
                 standby.Dispose();
             }
         }
@@ -157,18 +157,18 @@ public sealed class ControlFallbackChannel(Stream primary, Stream standby, bool 
     async Task<Packet> ReadStandby(CancellationToken cancellation)
     {
         // The Host can commit before receiving a competing Viewer request.
-        if (!host || requestConsumed) standbyPacket = null;
+        if (!host || _requestConsumed) _standbyPacket = null;
         Packet packet;
         try
         {
-            packet = standbyPacket is { } pending
+            packet = _standbyPacket is { } pending
                 ? await pending.WaitAsync(SessionControl.SilenceTimeout, cancellation).ConfigureAwait(false)
                 : await ReadStandbyPacket(cancellation).ConfigureAwait(false);
         }
         catch (TimeoutException error) { throw new IOException("Standby control channel timed out", error); }
-        standbyPacket = null;
-        bool consumeRequest = host && !requestConsumed && packet == Request;
-        requestConsumed = true;
+        _standbyPacket = null;
+        bool consumeRequest = host && !_requestConsumed && packet == Request;
+        _requestConsumed = true;
         if (consumeRequest) packet = await ReadStandbyPacket(cancellation).ConfigureAwait(false);
         if (packet.Kind == Request.Kind || packet.Kind == Ready.Kind) throw new InvalidDataException("Repeated control handoff marker");
         return packet;

@@ -8,21 +8,21 @@ public sealed class ApprovedDirectPathCache
 {
     const int Capacity = 128;
     static readonly TimeSpan Lifetime = TimeSpan.FromMinutes(5);
-    readonly object sync = new();
-    readonly TimeProvider clock;
-    readonly bool allowLoopbackForTests;
-    readonly Dictionary<Guid, Entry> entries = [];
-    long generation;
-    long? defaultNetwork;
-    string[]? defaultLink;
+    readonly object _sync = new();
+    readonly TimeProvider _clock;
+    readonly bool _allowLoopbackForTests;
+    readonly Dictionary<Guid, Entry> _entries = [];
+    long _generation;
+    long? _defaultNetwork;
+    string[]? _defaultLink;
 
     sealed record Entry(string Fingerprint, ConnectionEndpoint Endpoint, long Timestamp);
 
     public ApprovedDirectPathCache() : this(TimeProvider.System) { }
     internal ApprovedDirectPathCache(TimeProvider clock, bool allowLoopbackForTests = false)
     {
-        this.clock = clock;
-        this.allowLoopbackForTests = allowLoopbackForTests;
+        this._clock = clock;
+        this._allowLoopbackForTests = allowLoopbackForTests;
     }
 
     public static ApprovedDirectPathCache Desktop { get; } = CreateDesktop();
@@ -40,43 +40,43 @@ public sealed class ApprovedDirectPathCache
 
     public void ObserveNetwork(long? handle)
     {
-        lock (sync)
+        lock (_sync)
         {
-            if (defaultNetwork == handle) return;
-            defaultNetwork = handle;
-            defaultLink = null;
+            if (_defaultNetwork == handle) return;
+            _defaultNetwork = handle;
+            _defaultLink = null;
             InvalidateLocked();
         }
     }
 
     public void LoseNetwork(long handle)
     {
-        lock (sync)
+        lock (_sync)
         {
-            if (defaultNetwork != handle) return;
-            defaultNetwork = null;
-            defaultLink = null;
+            if (_defaultNetwork != handle) return;
+            _defaultNetwork = null;
+            _defaultLink = null;
             InvalidateLocked();
         }
     }
 
     public void ObserveLink(long handle, IEnumerable<string> linkEntries)
     {
-        lock (sync)
+        lock (_sync)
         {
-            if (defaultNetwork != handle) return;
+            if (_defaultNetwork != handle) return;
             var snapshot = linkEntries.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
-            if (defaultLink is not null && !defaultLink.SequenceEqual(snapshot)) InvalidateLocked();
-            defaultLink = snapshot;
+            if (_defaultLink is not null && !_defaultLink.SequenceEqual(snapshot)) InvalidateLocked();
+            _defaultLink = snapshot;
         }
     }
 
     public void Forget(Guid profile)
     {
-        lock (sync)
+        lock (_sync)
         {
-            entries.Remove(profile);
-            generation++;
+            _entries.Remove(profile);
+            _generation++;
         }
     }
 
@@ -84,55 +84,55 @@ public sealed class ApprovedDirectPathCache
 
     internal void ForgetRejected(Guid profile, string fingerprint, ConnectionEndpoint endpoint, long observedGeneration)
     {
-        lock (sync)
+        lock (_sync)
         {
-            if (generation != observedGeneration || !entries.TryGetValue(profile, out var entry) ||
+            if (_generation != observedGeneration || !_entries.TryGetValue(profile, out var entry) ||
                 entry.Fingerprint != fingerprint || entry.Endpoint != endpoint) return;
-            entries.Remove(profile);
-            generation++;
+            _entries.Remove(profile);
+            _generation++;
         }
     }
 
     internal (long Generation, ConnectionEndpoint? Endpoint) Read(Guid profile, string fingerprint)
     {
-        lock (sync)
+        lock (_sync)
         {
-            if (entries.TryGetValue(profile, out var entry))
+            if (_entries.TryGetValue(profile, out var entry))
             {
-                if (clock.GetElapsedTime(entry.Timestamp) >= Lifetime) entries.Remove(profile);
-                else if (entry.Fingerprint == fingerprint) return (generation, entry.Endpoint);
+                if (_clock.GetElapsedTime(entry.Timestamp) >= Lifetime) _entries.Remove(profile);
+                else if (entry.Fingerprint == fingerprint) return (_generation, entry.Endpoint);
             }
-            return (generation, null);
+            return (_generation, null);
         }
     }
 
     internal bool IsCurrent(long observedGeneration)
     {
-        lock (sync) return generation == observedGeneration;
+        lock (_sync) return _generation == observedGeneration;
     }
 
     internal void Remember(Guid profile, string fingerprint, IPEndPoint endpoint, long observedGeneration)
     {
         if (profile == Guid.Empty || !DeviceDirectoryProtocol.IsHash(fingerprint) || endpoint.Port == 0 ||
             !(DirectTcpCandidates.IsAdvertisable(endpoint.Address) ||
-                allowLoopbackForTests && IPAddress.IsLoopback(endpoint.Address))) return;
-        lock (sync)
+                _allowLoopbackForTests && IPAddress.IsLoopback(endpoint.Address))) return;
+        lock (_sync)
         {
-            if (generation != observedGeneration) return;
-            if (entries.Count == Capacity && !entries.ContainsKey(profile))
-                entries.Remove(entries.MinBy(pair => pair.Value.Timestamp).Key);
-            entries[profile] = new(fingerprint, new(endpoint.Address.ToString(), endpoint.Port), clock.GetTimestamp());
+            if (_generation != observedGeneration) return;
+            if (_entries.Count == Capacity && !_entries.ContainsKey(profile))
+                _entries.Remove(_entries.MinBy(pair => pair.Value.Timestamp).Key);
+            _entries[profile] = new(fingerprint, new(endpoint.Address.ToString(), endpoint.Port), _clock.GetTimestamp());
         }
     }
 
     void Invalidate()
     {
-        lock (sync) InvalidateLocked();
+        lock (_sync) InvalidateLocked();
     }
 
     void InvalidateLocked()
     {
-        entries.Clear();
-        generation++;
+        _entries.Clear();
+        _generation++;
     }
 }

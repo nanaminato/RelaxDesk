@@ -5,41 +5,41 @@ namespace RelaxDesk.Windows;
 // It has no network authority and expires even while the UI is hidden.
 public sealed class TransferQueueRecovery : IAsyncDisposable
 {
-    readonly object sync = new();
-    FileTransferQueue.Job[]? jobs;
-    readonly CancellationTokenSource expiry = new();
-    readonly Task timer;
-    int disposed;
-    readonly DateTimeOffset expires = DateTimeOffset.UtcNow + FileTransferResumeStore.Retention;
+    readonly object _sync = new();
+    FileTransferQueue.Job[]? _jobs;
+    readonly CancellationTokenSource _expiry = new();
+    readonly Task _timer;
+    int _disposed;
+    readonly DateTimeOffset _expires = DateTimeOffset.UtcNow + FileTransferResumeStore.Retention;
     public bool CleanupFailed { get; private set; }
     internal TransferQueueRecovery(FileTransferQueue.Job[] jobs)
     {
-        this.jobs = jobs;
-        timer = Task.Run(async () =>
+        this._jobs = jobs;
+        _timer = Task.Run(async () =>
         {
-            try { await Task.Delay(FileTransferResumeStore.Retention, expiry.Token); await Release(); }
-            catch (OperationCanceledException) when (expiry.IsCancellationRequested) { }
+            try { await Task.Delay(FileTransferResumeStore.Retention, _expiry.Token); await Release(); }
+            catch (OperationCanceledException) when (_expiry.IsCancellationRequested) { }
         });
     }
-    public int Count { get { lock (sync) return DateTimeOffset.UtcNow < expires ? jobs?.Length ?? 0 : 0; } }
+    public int Count { get { lock (_sync) return DateTimeOffset.UtcNow < _expires ? _jobs?.Length ?? 0 : 0; } }
     internal FileTransferQueue.Job[] Take()
     {
-        lock (sync)
+        lock (_sync)
         {
-            if (jobs is null || DateTimeOffset.UtcNow >= expires) throw new InvalidOperationException(Strings.Get("Ui.TransferQueueRecovery.Text427"));
-            var result = jobs; jobs = null; expiry.Cancel(); return result;
+            if (_jobs is null || DateTimeOffset.UtcNow >= _expires) throw new InvalidOperationException(Strings.Get("Ui.TransferQueueRecovery.Text427"));
+            var result = _jobs; _jobs = null; _expiry.Cancel(); return result;
         }
     }
     public async Task ForgetRemote(RelaxDesk.Core.FileTransferClient client, CancellationToken ct)
     {
-        RelaxDesk.Core.TransferResumeState[] states; lock (sync) states = (jobs ?? []).Select(job => job.Resume).OfType<RelaxDesk.Core.TransferResumeState>().ToArray();
+        RelaxDesk.Core.TransferResumeState[] states; lock (_sync) states = (_jobs ?? []).Select(job => job.Resume).OfType<RelaxDesk.Core.TransferResumeState>().ToArray();
         foreach (var state in states) if (!ct.IsCancellationRequested) await client.Forget(state, ct);
     }
     async Task Release()
     {
-        FileTransferQueue.Job[] remaining; lock (sync) { remaining = jobs ?? []; jobs = null; }
+        FileTransferQueue.Job[] remaining; lock (_sync) { remaining = _jobs ?? []; _jobs = null; }
         foreach (var job in remaining) try { await FileTransferQueue.ReleaseResources(job); } catch (Exception) { CleanupFailed = true; }
     }
-    public async ValueTask DisposeAsync() { if (Interlocked.Exchange(ref disposed, 1) != 0) return; expiry.Cancel(); await timer; await Release(); expiry.Dispose(); }
+    public async ValueTask DisposeAsync() { if (Interlocked.Exchange(ref _disposed, 1) != 0) return; _expiry.Cancel(); await _timer; await Release(); _expiry.Dispose(); }
     public override string ToString() => $"TransferQueueRecovery count={Count} [paths/tickets redacted]";
 }

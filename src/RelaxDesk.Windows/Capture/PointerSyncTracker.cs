@@ -22,18 +22,18 @@ public sealed class PointerSyncTracker
     [DllImport("user32.dll")]
     static extern bool GetCursorInfo(ref CursorInfo info);
 
-    readonly Func<bool> globalCursorShowing;
-    bool initialized;
-    long lastGeneration = -1;
-    RemoteCursorMode lastMode = RemoteCursorMode.Default;
-    uint lastType;
-    int lastWidth, lastHeight, lastPitch, lastHotspotX, lastHotspotY;
-    byte[] lastRawShape = [];
-    RemotePointerUpdate? cachedShapeUpdate;
+    readonly Func<bool> _globalCursorShowing;
+    bool _initialized;
+    long _lastGeneration = -1;
+    RemoteCursorMode _lastMode = RemoteCursorMode.Default;
+    uint _lastType;
+    int _lastWidth, _lastHeight, _lastPitch, _lastHotspotX, _lastHotspotY;
+    byte[] _lastRawShape = [];
+    RemotePointerUpdate? _cachedShapeUpdate;
 
     public PointerSyncTracker(Func<bool>? isGlobalCursorShowing = null)
     {
-        globalCursorShowing = isGlobalCursorShowing ?? QueryGlobalCursorShowing;
+        _globalCursorShowing = isGlobalCursorShowing ?? QueryGlobalCursorShowing;
     }
 
     public static bool QueryGlobalCursorShowing()
@@ -42,15 +42,15 @@ public sealed class PointerSyncTracker
         return !GetCursorInfo(ref info) || (info.Flags & CursorShowing) != 0;
     }
 
-    public void Invalidate() => initialized = false;
+    public void Invalidate() => _initialized = false;
 
     public RemotePointerUpdate? ResetToDefault(long displayGeneration)
     {
-        if (initialized && lastGeneration == displayGeneration && lastMode == RemoteCursorMode.Default)
+        if (_initialized && _lastGeneration == displayGeneration && _lastMode == RemoteCursorMode.Default)
             return null;
-        initialized = true;
-        lastGeneration = displayGeneration;
-        lastMode = RemoteCursorMode.Default;
+        _initialized = true;
+        _lastGeneration = displayGeneration;
+        _lastMode = RemoteCursorMode.Default;
         return new RemotePointerUpdate(RemoteCursorMode.Default, DisplayGeneration: displayGeneration);
     }
 
@@ -65,14 +65,14 @@ public sealed class PointerSyncTracker
         if (!isDxgi)
             return ResetToDefault(displayGeneration);
 
-        if (!globalCursorShowing())
+        if (!_globalCursorShowing())
             return TransitionSimple(RemoteCursorMode.Hidden, displayGeneration);
 
         // Global cursor is visible on Windows, so DXGI reported PointerVisible == false
         // either before initial cursor observation on this output or while the physical
         // cursor sits on another monitor in a multi-monitor setup. Keep the active visible
         // cursor on this display instead of falsely hiding the Viewer's local cursor.
-        if (initialized && lastGeneration == displayGeneration && lastMode is RemoteCursorMode.Shape or RemoteCursorMode.Default)
+        if (_initialized && _lastGeneration == displayGeneration && _lastMode is RemoteCursorMode.Shape or RemoteCursorMode.Default)
             return null;
 
         if (metadata.PointerShape.Length != 0)
@@ -91,11 +91,11 @@ public sealed class PointerSyncTracker
 
     RemotePointerUpdate? TransitionSimple(RemoteCursorMode mode, long displayGeneration)
     {
-        if (initialized && lastGeneration == displayGeneration && lastMode == mode)
+        if (_initialized && _lastGeneration == displayGeneration && _lastMode == mode)
             return null;
-        initialized = true;
-        lastGeneration = displayGeneration;
-        lastMode = mode;
+        _initialized = true;
+        _lastGeneration = displayGeneration;
+        _lastMode = mode;
         return new RemotePointerUpdate(mode, DisplayGeneration: displayGeneration);
     }
 
@@ -104,26 +104,26 @@ public sealed class PointerSyncTracker
         int width = (int)metadata.PointerWidth;
         int height = (int)metadata.PointerHeight;
         int pitch = (int)metadata.PointerPitch;
-        bool sameShape = cachedShapeUpdate is not null &&
-            lastType == metadata.PointerType &&
-            lastWidth == width &&
-            lastHeight == height &&
-            lastPitch == pitch &&
-            lastHotspotX == metadata.HotspotX &&
-            lastHotspotY == metadata.HotspotY &&
-            (ReferenceEquals(lastRawShape, metadata.PointerShape) ||
-             lastRawShape.AsSpan().SequenceEqual(metadata.PointerShape));
+        bool sameShape = _cachedShapeUpdate is not null &&
+            _lastType == metadata.PointerType &&
+            _lastWidth == width &&
+            _lastHeight == height &&
+            _lastPitch == pitch &&
+            _lastHotspotX == metadata.HotspotX &&
+            _lastHotspotY == metadata.HotspotY &&
+            (ReferenceEquals(_lastRawShape, metadata.PointerShape) ||
+             _lastRawShape.AsSpan().SequenceEqual(metadata.PointerShape));
 
         if (sameShape)
         {
-            if (initialized && lastGeneration == displayGeneration && lastMode == RemoteCursorMode.Shape)
+            if (_initialized && _lastGeneration == displayGeneration && _lastMode == RemoteCursorMode.Shape)
                 return null;
-            initialized = true;
-            lastGeneration = displayGeneration;
-            lastMode = RemoteCursorMode.Shape;
-            return cachedShapeUpdate!.DisplayGeneration == displayGeneration
-                ? cachedShapeUpdate
-                : (cachedShapeUpdate = cachedShapeUpdate with { DisplayGeneration = displayGeneration });
+            _initialized = true;
+            _lastGeneration = displayGeneration;
+            _lastMode = RemoteCursorMode.Shape;
+            return _cachedShapeUpdate!.DisplayGeneration == displayGeneration
+                ? _cachedShapeUpdate
+                : (_cachedShapeUpdate = _cachedShapeUpdate with { DisplayGeneration = displayGeneration });
         }
 
         if (!PointerProtocol.TryCreateShape(metadata.PointerType, width, height, pitch,
@@ -132,17 +132,17 @@ public sealed class PointerSyncTracker
             return ResetToDefault(displayGeneration);
         }
 
-        initialized = true;
-        lastGeneration = displayGeneration;
-        lastMode = RemoteCursorMode.Shape;
-        lastType = metadata.PointerType;
-        lastWidth = width;
-        lastHeight = height;
-        lastPitch = pitch;
-        lastHotspotX = metadata.HotspotX;
-        lastHotspotY = metadata.HotspotY;
-        lastRawShape = metadata.PointerShape;
-        cachedShapeUpdate = update;
+        _initialized = true;
+        _lastGeneration = displayGeneration;
+        _lastMode = RemoteCursorMode.Shape;
+        _lastType = metadata.PointerType;
+        _lastWidth = width;
+        _lastHeight = height;
+        _lastPitch = pitch;
+        _lastHotspotX = metadata.HotspotX;
+        _lastHotspotY = metadata.HotspotY;
+        _lastRawShape = metadata.PointerShape;
+        _cachedShapeUpdate = update;
         return update;
     }
 

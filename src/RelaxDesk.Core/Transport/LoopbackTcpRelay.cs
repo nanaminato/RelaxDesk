@@ -13,31 +13,31 @@ namespace RelaxDesk.Core;
 public sealed class LoopbackTcpRelay : IAsyncDisposable
 {
     public const int MaxConnections = 8;
-    readonly TcpListener listener;
-    readonly CancellationTokenSource stop = new();
-    readonly List<Task> transfers = new();
-    readonly object sync = new();
-    readonly int targetPort;
-    int accepted, active, disposed, lastTargetSourcePort, listening = 1;
-    Task accept = Task.CompletedTask;
+    readonly TcpListener _listener;
+    readonly CancellationTokenSource _stop = new();
+    readonly List<Task> _transfers = new();
+    readonly object _sync = new();
+    readonly int _targetPort;
+    int _accepted, _active, _disposed, _lastTargetSourcePort, _listening = 1;
+    Task _accept = Task.CompletedTask;
 
     LoopbackTcpRelay(TcpListener listener, int targetPort, int listenPort)
     {
-        this.listener = listener;
-        this.targetPort = targetPort;
+        this._listener = listener;
+        this._targetPort = targetPort;
         ListenPort = listenPort;
     }
 
     public int ListenPort { get; }
-    public int TargetPort => targetPort;
-    public int Accepted => Volatile.Read(ref accepted);
-    public int LastTargetSourcePort => Volatile.Read(ref lastTargetSourcePort);
-    public bool IsListening => Volatile.Read(ref listening) != 0;
+    public int TargetPort => _targetPort;
+    public int Accepted => Volatile.Read(ref _accepted);
+    public int LastTargetSourcePort => Volatile.Read(ref _lastTargetSourcePort);
+    public bool IsListening => Volatile.Read(ref _listening) != 0;
 
     /// <summary>Stops new connections while existing transfers continue.</summary>
     public void StopAccepting()
     {
-        if (Interlocked.Exchange(ref listening, 0) != 0) listener.Stop();
+        if (Interlocked.Exchange(ref _listening, 0) != 0) _listener.Stop();
     }
 
     public static LoopbackTcpRelay Start(int targetPort, int listenPort = 0)
@@ -48,7 +48,7 @@ public sealed class LoopbackTcpRelay : IAsyncDisposable
         listener.Server.NoDelay = true;
         listener.Start(4);
         var relay = new LoopbackTcpRelay(listener, targetPort, ((IPEndPoint)listener.LocalEndpoint).Port);
-        relay.accept = relay.AcceptLoop(relay.stop.Token);
+        relay._accept = relay.AcceptLoop(relay._stop.Token);
         return relay;
     }
 
@@ -57,24 +57,24 @@ public sealed class LoopbackTcpRelay : IAsyncDisposable
         while (IsListening && !token.IsCancellationRequested)
         {
             TcpClient client;
-            try { client = await listener.AcceptTcpClientAsync(token); }
+            try { client = await _listener.AcceptTcpClientAsync(token); }
             catch (Exception error) when (error is OperationCanceledException or ObjectDisposedException or SocketException) { return; }
             if (!IsListening) { client.Dispose(); return; }
-            Interlocked.Increment(ref accepted);
-            if (Interlocked.Increment(ref active) > MaxConnections)
+            Interlocked.Increment(ref _accepted);
+            if (Interlocked.Increment(ref _active) > MaxConnections)
             {
                 // Never fan out more than the bound RDP client count.
-                Interlocked.Decrement(ref active);
+                Interlocked.Decrement(ref _active);
                 client.Dispose();
                 continue;
             }
             client.NoDelay = true;
             var transfer = Transfer(client, token);
-            lock (sync) transfers.Add(transfer);
+            lock (_sync) _transfers.Add(transfer);
             _ = transfer.ContinueWith(completed =>
             {
-                Interlocked.Decrement(ref active);
-                lock (sync) transfers.Remove(completed);
+                Interlocked.Decrement(ref _active);
+                lock (_sync) _transfers.Remove(completed);
             }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
         }
     }
@@ -87,9 +87,9 @@ public sealed class LoopbackTcpRelay : IAsyncDisposable
             int sourcePort = 0;
             try
             {
-                await target.ConnectAsync(IPAddress.Loopback, targetPort, token);
+                await target.ConnectAsync(IPAddress.Loopback, _targetPort, token);
                 sourcePort = ((IPEndPoint)target.Client.LocalEndPoint!).Port;
-                Volatile.Write(ref lastTargetSourcePort, sourcePort);
+                Volatile.Write(ref _lastTargetSourcePort, sourcePort);
                 using var upstream = client.GetStream();
                 using var downstream = target.GetStream();
                 var toTarget = Copy(upstream, downstream, token);
@@ -103,7 +103,7 @@ public sealed class LoopbackTcpRelay : IAsyncDisposable
             catch (Exception error) when (error is OperationCanceledException or IOException or SocketException or ObjectDisposedException) { }
             finally
             {
-                if (sourcePort != 0) Interlocked.CompareExchange(ref lastTargetSourcePort, 0, sourcePort);
+                if (sourcePort != 0) Interlocked.CompareExchange(ref _lastTargetSourcePort, 0, sourcePort);
             }
         }
     }
@@ -125,13 +125,13 @@ public sealed class LoopbackTcpRelay : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
-        if (Interlocked.Exchange(ref disposed, 1) != 0) return;
+        if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
         StopAccepting();
-        await stop.CancelAsync();
-        try { await accept; } catch (Exception error) when (error is OperationCanceledException or SocketException or ObjectDisposedException) { }
+        await _stop.CancelAsync();
+        try { await _accept; } catch (Exception error) when (error is OperationCanceledException or SocketException or ObjectDisposedException) { }
         Task[] pending;
-        lock (sync) pending = transfers.ToArray();
+        lock (_sync) pending = _transfers.ToArray();
         try { await Task.WhenAll(pending); } catch (Exception error) when (error is OperationCanceledException or IOException or SocketException or ObjectDisposedException) { }
-        stop.Dispose();
+        _stop.Dispose();
     }
 }

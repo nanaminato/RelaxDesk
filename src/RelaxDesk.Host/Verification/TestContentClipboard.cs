@@ -6,27 +6,27 @@ namespace RelaxDesk.Host;
 // Explicit loopback test backend only. Never accesses the Windows clipboard.
 internal sealed class TestContentClipboard(bool fail=false,WindowsFileRoot? root=null,bool fileMode=false):IContentClipboard,IFileClipboardPublisher
 {
-    readonly object sync=new();
-    long version=1;int reads;
-    ClipboardContent content=new(Text:"initial isolated content");
+    readonly object _sync=new();
+    long _version=1;int _reads;
+    ClipboardContent _content=new(Text:"initial isolated content");
     public bool TryRead(ClipboardFormats formats,out ClipboardContentSnapshot snapshot)
     {
-        lock(sync)
+        lock(_sync)
         {
         if(fail)throw new IOException("Injected content clipboard failure");
-        if(++reads==3)
+        if(++_reads==3)
         {
             byte[] pixel=[1,2,3,255,4,5,6,128,7,8,9,255,10,11,12,0];
-            content=fileMode?new(Files:new ClipboardFiles(["host-copy"])):new("Host rich 中文 / 日本語",ClipboardImageCodec.Encode(pixel,2,2),"<b>Host 中文</b>");version++;
+            _content=fileMode?new(Files:new ClipboardFiles(["host-copy"])):new("Host rich 中文 / 日本語",ClipboardImageCodec.Encode(pixel,2,2),"<b>Host 中文</b>");_version++;
         }
-        snapshot=new(version,formats.Select(content)?.Own());return true;
+        snapshot=new(_version,formats.Select(_content)?.Own());return true;
         }
     }
     public bool TryWrite(ClipboardContent value,long expectedVersion,out long writtenVersion)
     {
-        lock(sync)
+        lock(_sync)
         {
-        writtenVersion=version;if(expectedVersion!=version)return false;content=value.Own();writtenVersion=++version;
+        writtenVersion=_version;if(expectedVersion!=_version)return false;_content=value.Own();writtenVersion=++_version;
         if(value.Text is "Viewer rich 中文" or "Viewer rich UI 中文")
         {
             int expectedWidth=value.Text=="Viewer rich 中文"?1536:2,expectedHeight=value.Text=="Viewer rich 中文"?1024:2;
@@ -37,11 +37,11 @@ internal sealed class TestContentClipboard(bool fail=false,WindowsFileRoot? root
         Console.WriteLine($"test_clipboard_rich_applied=True text={value.Text is not null} image={value.Png is not null} html={value.Html is not null} clear={value.Clear} content_logged=False");return true;
         }
     }
-    public Task<long> ClipboardVersion(CancellationToken ct){ct.ThrowIfCancellationRequested();lock(sync)return Task.FromResult(version);}
+    public Task<long> ClipboardVersion(CancellationToken ct){ct.ThrowIfCancellationRequested();lock(_sync)return Task.FromResult(_version);}
     public Task<bool> PrepareFiles(ClipboardFiles files,long expectedVersion,CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();if(root is null)throw new IOException("No scoped test root");_=root.ResolveClipboard(files);
-        lock(sync){if(version!=expectedVersion)return Task.FromResult(false);content=new(Files:files.Own());version++;Console.WriteLine("test_clipboard_files_published=True content_logged=False");return Task.FromResult(true);}
+        lock(_sync){if(_version!=expectedVersion)return Task.FromResult(false);_content=new(Files:files.Own());_version++;Console.WriteLine("test_clipboard_files_published=True content_logged=False");return Task.FromResult(true);}
     }
     public void Dispose()=>Console.WriteLine("test_clipboard_rich_disposed=True");
 }

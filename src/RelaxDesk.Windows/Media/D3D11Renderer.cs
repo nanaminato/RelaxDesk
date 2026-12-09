@@ -29,10 +29,10 @@ public sealed class GpuVideoFrame : IDisposable
         public nint Value { get { Verify(); return Handle; } }
         protected override void Destroy(nint handle) => NativeMethods.rd_gpu_frame_destroy(handle);
     }
-    readonly Context context;
-    internal GpuVideoFrame(nint handle) => context = new(handle);
-    internal nint NativeFrame => context.Value;
-    public void Dispose() => context.Dispose();
+    readonly Context _context;
+    internal GpuVideoFrame(nint handle) => _context = new(handle);
+    internal nint NativeFrame => _context.Value;
+    public void Dispose() => _context.Dispose();
 }
 
 public enum VideoScalingFilter { Automatic, Linear, NearestNeighbor }
@@ -47,45 +47,45 @@ public sealed class D3D11Renderer : IDisposable
         public nint Value { get { Verify(); return Handle; } }
         protected override void Destroy(nint handle) => NativeMethods.rd_renderer_destroy(handle);
     }
-    readonly Context context;
-    static readonly byte[] hiddenPointerMetadata = CaptureMetadataCodec.Encode(new CaptureMetadata(0, 0, [], [], 0, 0, false, 0, 0, 0, 0, 0, 0, []));
+    readonly Context _context;
+    static readonly byte[] HiddenPointerMetadata = CaptureMetadataCodec.Encode(new CaptureMetadata(0, 0, [], [], 0, 0, false, 0, 0, 0, 0, 0, 0, []));
     public RenderTiming Timing { get; private set; }
     public bool OutputBlocked { get; private set; }
-    public string Diagnostics() {NativeMethods.Check(NativeMethods.rd_renderer_diagnostics(context.Value,out var json));return Marshal.PtrToStringUTF8(json)??"{}";}
-    public D3D11Renderer(GpuVideoFrame frame, nint hwnd) => context = new(frame, hwnd);
+    public string Diagnostics() {NativeMethods.Check(NativeMethods.rd_renderer_diagnostics(_context.Value,out var json));return Marshal.PtrToStringUTF8(json)??"{}";}
+    public D3D11Renderer(GpuVideoFrame frame, nint hwnd) => _context = new(frame, hwnd);
     public void SetOptions(bool verticalSync, VideoScalingFilter scalingFilter) =>
-        NativeMethods.Check(NativeMethods.rd_renderer_set_options(context.Value, verticalSync ? 1 : 0, (int)scalingFilter));
+        NativeMethods.Check(NativeMethods.rd_renderer_set_options(_context.Value, verticalSync ? 1 : 0, (int)scalingFilter));
 
     public void SetSourceRegion(DisplayBounds? region) =>
-        NativeMethods.Check(NativeMethods.rd_renderer_set_source(context.Value,
+        NativeMethods.Check(NativeMethods.rd_renderer_set_source(_context.Value,
             region?.X ?? 0, region?.Y ?? 0, region?.Width ?? 0, region?.Height ?? 0));
 
     public bool Present(GpuVideoFrame frame, byte[] metadata,ViewportOptions? viewport=null, bool showPointer=true, bool systemPointer=false)
     {
-        if (!showPointer || systemPointer) metadata = hiddenPointerMetadata;
-        if(viewport is not null)NativeMethods.Check(NativeMethods.rd_renderer_set_view(context.Value,viewport.Zoom,viewport.PanX,viewport.PanY));
-        int hr = NativeMethods.rd_renderer_draw(context.Value, frame.NativeFrame, metadata, (uint)metadata.Length);
+        if (!showPointer || systemPointer) metadata = HiddenPointerMetadata;
+        if(viewport is not null)NativeMethods.Check(NativeMethods.rd_renderer_set_view(_context.Value,viewport.Zoom,viewport.PanX,viewport.PanY));
+        int hr = NativeMethods.rd_renderer_draw(_context.Value, frame.NativeFrame, metadata, (uint)metadata.Length);
         NativeMethods.Check(hr);
-        hr = NativeMethods.rd_renderer_present(context.Value, out var timing);
+        hr = NativeMethods.rd_renderer_present(_context.Value, out var timing);
         Timing = timing; NativeMethods.Check(hr); OutputBlocked=hr!=0;return !OutputBlocked;
     }
     public byte[] DrawAndReadBackbufferForTest(GpuVideoFrame frame, int clientWidth, int clientHeight, ViewportOptions? viewport, out double steadyDrawMs)
     {
-        if (viewport is not null) NativeMethods.Check(NativeMethods.rd_renderer_set_view(context.Value, viewport.Zoom, viewport.PanX, viewport.PanY));
-        int hr = NativeMethods.rd_renderer_draw(context.Value, frame.NativeFrame, hiddenPointerMetadata, (uint)hiddenPointerMetadata.Length);
+        if (viewport is not null) NativeMethods.Check(NativeMethods.rd_renderer_set_view(_context.Value, viewport.Zoom, viewport.PanX, viewport.PanY));
+        int hr = NativeMethods.rd_renderer_draw(_context.Value, frame.NativeFrame, HiddenPointerMetadata, (uint)HiddenPointerMetadata.Length);
         NativeMethods.Check(hr);
         if (hr != 0) throw new InvalidOperationException("Renderer window hidden/occluded before backbuffer test read");
         long drawStart = System.Diagnostics.Stopwatch.GetTimestamp();
-        hr = NativeMethods.rd_renderer_draw(context.Value, frame.NativeFrame, hiddenPointerMetadata, (uint)hiddenPointerMetadata.Length);
+        hr = NativeMethods.rd_renderer_draw(_context.Value, frame.NativeFrame, HiddenPointerMetadata, (uint)HiddenPointerMetadata.Length);
         steadyDrawMs = System.Diagnostics.Stopwatch.GetElapsedTime(drawStart).TotalMilliseconds;
         NativeMethods.Check(hr);
         byte[] output = new byte[checked(clientWidth * clientHeight * 4)];
-        NativeMethods.Check(NativeMethods.rd_renderer_read_frame(context.Value, output, (uint)output.Length));
+        NativeMethods.Check(NativeMethods.rd_renderer_read_frame(_context.Value, output, (uint)output.Length));
         return output;
     }
     public byte[] DrawAndReadBackbufferForTest(GpuVideoFrame frame, int clientWidth, int clientHeight, ViewportOptions? viewport = null) =>
         DrawAndReadBackbufferForTest(frame, clientWidth, clientHeight, viewport, out _);
-    public void Dispose() => context.Dispose();
+    public void Dispose() => _context.Dispose();
 }
 
 public static class GraphicsDiagnostics

@@ -16,12 +16,12 @@ public sealed partial class ViewerWindow
 {
     static readonly TimeSpan IndependentRecoveryWindow = TimeSpan.FromSeconds(5);
     static readonly TimeSpan IndependentFirstFrameTimeout = TimeSpan.FromSeconds(5);
-    SessionClient? independentDisplayClient;
-    long independentDisplayClock;
-    Action<string>? independentGpuStartForVerification;
-    Action<string, MediaFrame>? independentBitmapHardwareDecodeForVerification;
-    Action<string>? independentMetricsForVerification;
-    int CurrentIndependentVideoGeneration => videoSettingsSession?.Current.Generation ?? VideoSettingsProtocol.Default.Generation;
+    SessionClient? _independentDisplayClient;
+    long _independentDisplayClock;
+    Action<string>? _independentGpuStartForVerification;
+    Action<string, MediaFrame>? _independentBitmapHardwareDecodeForVerification;
+    Action<string>? _independentMetricsForVerification;
+    int CurrentIndependentVideoGeneration => _videoSettingsSession?.Current.Generation ?? VideoSettingsProtocol.Default.Generation;
 
     sealed class IndependentDisplayMetrics
     {
@@ -45,19 +45,19 @@ public sealed partial class ViewerWindow
 
     void RequestIndependentDisplay(DisplayWindow window, int generation)
     {
-        if (independentDisplayClient?.DirectControlEndpoint is null) return;
+        if (_independentDisplayClient?.DirectControlEndpoint is null) return;
         var region = window.Region;
-        var request = new Packet(DisplayVideoChannel.RequestKind, ++sequence,
+        var request = new Packet(DisplayVideoChannel.RequestKind, ++_sequence,
             DisplayId: region.DisplayId, DisplayGeneration: region.Generation);
-        if (!outgoing.TryWrite(request)) return;
+        if (!_outgoing.TryWrite(request)) return;
         window.IndependentRequest = request;
         window.IndependentVideoGeneration = generation;
     }
 
     void RefreshIndependentDisplaySettings(int generation)
     {
-        if (generation != CurrentIndependentVideoGeneration || session is not { IsCancellationRequested: false } active) return;
-        foreach (var window in displayWindows.Where(view => view.IndependentOnly && !view.Closing &&
+        if (generation != CurrentIndependentVideoGeneration || _session is not { IsCancellationRequested: false } active) return;
+        foreach (var window in _displayWindows.Where(view => view.IndependentOnly && !view.Closing &&
             view.IndependentVideoGeneration != 0 && view.IndependentVideoGeneration != generation &&
             view.DesiredIndependentGeneration != generation).ToArray())
         {
@@ -93,12 +93,12 @@ public sealed partial class ViewerWindow
                 {
                     RequestIndependentDisplay(window, generation);
                     if (window.IndependentRequest is { } request &&
-                        (independentMetricsForVerification is not null || DiagnosticLogSetting.Viewer.Detailed))
+                        (_independentMetricsForVerification is not null || DiagnosticLogSetting.Viewer.Detailed))
                     {
                         long queued = Stopwatch.GetTimestamp();
                         string sample = FormattableString.Invariant(
-                            $"display_rebind_request display={window.Region.DisplayId} display_generation={window.Region.Generation} video_generation={generation} request_sequence={request.Sequence} rebind_start_session_ms={Stopwatch.GetElapsedTime(independentDisplayClock, started).TotalMilliseconds:F3} request_session_ms={Stopwatch.GetElapsedTime(independentDisplayClock, queued).TotalMilliseconds:F3} ready_to_request_ms={Stopwatch.GetElapsedTime(Math.Max(started, window.IndependentRetiredAt), queued).TotalMilliseconds:F3}");
-                        independentMetricsForVerification?.Invoke(sample);
+                            $"display_rebind_request display={window.Region.DisplayId} display_generation={window.Region.Generation} video_generation={generation} request_sequence={request.Sequence} rebind_start_session_ms={Stopwatch.GetElapsedTime(_independentDisplayClock, started).TotalMilliseconds:F3} request_session_ms={Stopwatch.GetElapsedTime(_independentDisplayClock, queued).TotalMilliseconds:F3} ready_to_request_ms={Stopwatch.GetElapsedTime(Math.Max(started, window.IndependentRetiredAt), queued).TotalMilliseconds:F3}");
+                        _independentMetricsForVerification?.Invoke(sample);
                         if (DiagnosticLogSetting.Viewer.Detailed) ViewerSessionLog.Record(sample);
                     }
                 }
@@ -116,25 +116,25 @@ public sealed partial class ViewerWindow
             }
         }
 
-        bool CanRebind() => displayWindows.Contains(window) && !window.Closing && !window.IndependentFrame &&
+        bool CanRebind() => _displayWindows.Contains(window) && !window.Closing && !window.IndependentFrame &&
             window.DesiredIndependentGeneration == generation && CurrentIndependentVideoGeneration == generation &&
-            displaySession?.Generation == window.Region.Generation;
+            _displaySession?.Generation == window.Region.Generation;
     }
 
     async Task ReceiveIndependentDisplay(SessionClient connection, Packet offer, CancellationToken sessionToken)
     {
-        var window = displayWindows.FirstOrDefault(view =>
+        var window = _displayWindows.FirstOrDefault(view =>
             view.IndependentRequest is { } request && request.Sequence == offer.Sequence);
-        if (window?.IndependentRequest is not { } pending || !ReferenceEquals(independentDisplayClient, connection))
+        if (window?.IndependentRequest is not { } pending || !ReferenceEquals(_independentDisplayClient, connection))
             return;
         window.IndependentRequest = null;
         window.IndependentUnavailable = offer == new Packet(DisplayVideoChannel.UnavailableKind, pending.Sequence,
             DisplayId: pending.DisplayId, DisplayGeneration: pending.DisplayGeneration);
         if (offer.Kind != DisplayVideoChannel.OfferKind ||
-            displaySession is not { Ready: true } display || display.Generation != pending.DisplayGeneration)
+            _displaySession is not { Ready: true } display || display.Generation != pending.DisplayGeneration)
             return;
         var layout = display.Snapshot;
-        var settings = videoSettingsSession?.Current ?? VideoSettingsProtocol.Default;
+        var settings = _videoSettingsSession?.Current ?? VideoSettingsProtocol.Default;
         if (settings.Generation != window.IndependentVideoGeneration) return;
         int? maximumHeight = settings.MaximumHeight;
         var region = DisplayWindowLayout.CalculateIndependent(layout, maximumHeight)
@@ -147,7 +147,7 @@ public sealed partial class ViewerWindow
         var frameToken = firstFrameDeadline.Token;
         window.IndependentStop = stop;
         nint nativeHandle = window.Native?.Handle ?? 0;
-        var renderPreferences = sessionVideoPreferences ?? preferences;
+        var renderPreferences = _sessionVideoPreferences ?? _preferences;
         bool preferBitmapHardware = renderPreferences.DecodeMode != VideoDecodeMode.Software && !window.IndependentBitmapHardwareFailed;
         bool? bitmapHardware = null;
         bool bitmapHardwareFailed = false;
@@ -155,7 +155,7 @@ public sealed partial class ViewerWindow
         bool transportLost = false;
         long firstDecodedAt = 0;
         IndependentDisplayMetrics? metrics = null;
-        long timeline = independentDisplayClock;
+        long timeline = _independentDisplayClock;
         double? firstSubmitMilliseconds = null;
         var bitmapBuffers = nativeHandle == 0 ? new BitmapFrameBuffer(PixelFormats.Bgra32) : null;
         try
@@ -172,12 +172,12 @@ public sealed partial class ViewerWindow
             }
             using var attachment = await pendingAttachment;
             firstFrameDeadline.CancelAfter(IndependentFirstFrameTimeout);
-            if (independentMetricsForVerification is not null || DiagnosticLogSetting.Viewer.Detailed) metrics = new();
+            if (_independentMetricsForVerification is not null || DiagnosticLogSetting.Viewer.Detailed) metrics = new();
             await Task.Run(() =>
             {
                 if (nativeHandle != 0)
                 {
-                    independentGpuStartForVerification?.Invoke(region.DisplayId);
+                    _independentGpuStartForVerification?.Invoke(region.DisplayId);
                     PresentIndependentGpu(window, nativeHandle, region, attachment.Channel, renderPreferences,
                         settings.Generation, metrics, MarkFirstDecoded, MarkFirstSubmit, frameToken);
                     return;
@@ -198,8 +198,8 @@ public sealed partial class ViewerWindow
                     bool decoded;
                     try
                     {
-                        if (decoder.Hardware) independentBitmapHardwareDecodeForVerification?.Invoke(region.DisplayId, frame);
-                        decoded = decoder.DecodeInto(frame.Data, frame.Timestamp100ns, pixels);
+                        if (decoder.Hardware) _independentBitmapHardwareDecodeForVerification?.Invoke(region.DisplayId, frame);
+                        decoded = decoder.DecodeInto(frame.Data, frame.Timestamp100Ns, pixels);
                     }
                     catch (ExternalException error) when (decoder.Hardware && !stop.IsCancellationRequested)
                     {
@@ -250,10 +250,10 @@ public sealed partial class ViewerWindow
                 if (metrics.RendererTiming is { } renderer)
                     report += FormattableString.Invariant($" gpu_presents={renderer.Presents} render_readback_bytes={renderer.FullFrameReadbackBytes}");
                 report += FormattableString.Invariant($" request_sequence={pending.Sequence} ") + timing;
-                independentMetricsForVerification?.Invoke(report);
+                _independentMetricsForVerification?.Invoke(report);
                 if (DiagnosticLogSetting.Viewer.Detailed) ViewerSessionLog.Record(report);
             }
-            if (window.IndependentOnly && window.IndependentFrame && displayWindows.Contains(window))
+            if (window.IndependentOnly && window.IndependentFrame && _displayWindows.Contains(window))
                 ReleaseDisplayWindowInputs(window);
             if (bitmapHardwareFailed) window.IndependentBitmapHardwareFailed = true;
             window.IndependentStop = null;
@@ -261,13 +261,13 @@ public sealed partial class ViewerWindow
             window.IndependentFrame = false;
             SignalIndependentBindingChange(window);
             if (window.Closing) window.FinishClose?.Invoke();
-            updateVideoPause?.Invoke();
-            if (!window.IndependentOnly && displayWindows.Contains(window) && displayWindowFrame?.Bitmap is { } fallback)
+            _updateVideoPause?.Invoke();
+            if (!window.IndependentOnly && _displayWindows.Contains(window) && _displayWindowFrame?.Bitmap is { } fallback)
                 SetDisplayWindowBrush(window, fallback);
         }
-        if (sessionToken.IsCancellationRequested || !ReferenceEquals(independentDisplayClient, connection) ||
-            !displayWindows.Contains(window) || window.Closing || displaySession?.Generation != region.Generation ||
-            (videoSettingsSession?.Current.Generation ?? 1) != settings.Generation)
+        if (sessionToken.IsCancellationRequested || !ReferenceEquals(_independentDisplayClient, connection) ||
+            !_displayWindows.Contains(window) || window.Closing || _displaySession?.Generation != region.Generation ||
+            (_videoSettingsSession?.Current.Generation ?? 1) != settings.Generation)
             return;
 
         if (fallbackToBitmap && window.Native is { } native)
@@ -413,7 +413,7 @@ public sealed partial class ViewerWindow
     }
 
     bool CanPresentIndependentFrame(DisplayWindow window, long displayGeneration, int videoGeneration) =>
-        displayWindows.Contains(window) && !window.Closing && displaySession?.Generation == displayGeneration &&
+        _displayWindows.Contains(window) && !window.Closing && _displaySession?.Generation == displayGeneration &&
         CurrentIndependentVideoGeneration == videoGeneration;
 
     void MarkIndependentPresented(DisplayWindow window)
@@ -421,7 +421,7 @@ public sealed partial class ViewerWindow
         if (window.IndependentFrame) return;
         window.IndependentFrame = true;
         SignalIndependentBindingChange(window);
-        updateVideoPause?.Invoke();
+        _updateVideoPause?.Invoke();
     }
 
     static void SignalIndependentBindingChange(DisplayWindow window)
@@ -457,7 +457,7 @@ public sealed partial class ViewerWindow
                         throw new InvalidDataException("Independent GPU frame has an unexpected codec or video generation");
                     metrics?.Pipeline.Frame(MediaProtocol.HeaderSize + frame.Metadata.Length + frame.Data.Length);
                     long started = Stopwatch.GetTimestamp();
-                    var decoded = decoder.DecodeGpu(frame.Data, frame.Timestamp100ns);
+                    var decoded = decoder.DecodeGpu(frame.Data, frame.Timestamp100Ns);
                     double decodeMilliseconds = metrics is null ? 0 : Stopwatch.GetElapsedTime(started).TotalMilliseconds;
                     if (decoded is not null)
                     {
@@ -479,7 +479,7 @@ public sealed partial class ViewerWindow
                 long presentStarted = Stopwatch.GetTimestamp();
                 if (!renderer.Present(retained, [], showPointer: false)) continue;
                 metrics?.Pipeline.Add(newFrame ? "gpu_present" : "gpu_repaint", Stopwatch.GetElapsedTime(presentStarted).TotalMilliseconds);
-                displayGpuOutputForVerification?.Invoke(hwnd, renderer.Timing);
+                _displayGpuOutputForVerification?.Invoke(hwnd, renderer.Timing);
                 if (presented) continue;
                 markFirstSubmit();
                 Dispatcher.InvokeAsync(() =>
@@ -498,7 +498,7 @@ public sealed partial class ViewerWindow
             {
                 if (metrics is not null) metrics.RendererTiming = renderer.Timing;
                 renderer.Dispose();
-                displayGpuOutputForVerification?.Invoke(hwnd, null);
+                _displayGpuOutputForVerification?.Invoke(hwnd, null);
             }
             retained?.Dispose();
         }

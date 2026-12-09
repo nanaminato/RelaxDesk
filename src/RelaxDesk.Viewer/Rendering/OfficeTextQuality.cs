@@ -734,7 +734,7 @@ internal static class OfficeTextQuality
         var drawing = new DrawingVisual();
         using (var context = drawing.RenderOpen())
         {
-            context.DrawRectangle(Brushes.WhiteSmoke, null, new Rect(0, 0, Width, Height));
+            context.DrawRectangle(Brushes.WhiteSmoke, null, new System.Windows.Rect(0, 0, Width, Height));
             var font = new Typeface("Consolas");
             for (int row = 0; row < 24; row++)
             {
@@ -765,8 +765,8 @@ internal static class OfficeTextQuality
         var drawing = new DrawingVisual();
         using (var ctx = drawing.RenderOpen())
         {
-            ctx.DrawRectangle(Brushes.White, null, new Rect(0, 0, dipW, dipH / 2));
-            ctx.DrawRectangle(new SolidColorBrush(Color.FromRgb(30, 30, 30)), null, new Rect(0, dipH / 2, dipW, dipH / 2));
+            ctx.DrawRectangle(Brushes.White, null, new System.Windows.Rect(0, 0, dipW, dipH / 2));
+            ctx.DrawRectangle(new SolidColorBrush(Color.FromRgb(30, 30, 30)), null, new System.Windows.Rect(0, dipH / 2, dipW, dipH / 2));
             var yahei = new Typeface("Microsoft YaHei UI");
             var consolas = new Typeface("Consolas");
             double y = 10;
@@ -808,9 +808,9 @@ internal static class OfficeTextQuality
         double s = dpi / 96.0;
         int Scale(int px) => Math.Max(8, (int)Math.Round(px * s));
 
-        var bmi = new BITMAPINFOHEADER
+        var bmi = new Bitmapinfoheader
         {
-            biSize = (uint)Marshal.SizeOf<BITMAPINFOHEADER>(),
+            biSize = (uint)Marshal.SizeOf<Bitmapinfoheader>(),
             biWidth = w,
             biHeight = -h,
             biPlanes = 1,
@@ -823,7 +823,7 @@ internal static class OfficeTextQuality
         {
             void Fill(int l, int t, int r, int b, uint colorRef)
             {
-                var rc = new RECT { Left = l, Top = t, Right = r, Bottom = b };
+                var rc = new Rect { Left = l, Top = t, Right = r, Bottom = b };
                 nint br = CreateSolidBrush(colorRef);
                 FillRect(dc, ref rc, br);
                 DeleteObject(br);
@@ -981,7 +981,7 @@ internal static class OfficeTextQuality
         var dv = new DrawingVisual();
         using (var ctx = dv.RenderOpen())
         {
-            ctx.DrawRectangle(new SolidColorBrush(Color.FromRgb(15, 23, 42)), null, new Rect(0, 0, totalW, totalH));
+            ctx.DrawRectangle(new SolidColorBrush(Color.FromRgb(15, 23, 42)), null, new System.Windows.Rect(0, 0, totalW, totalH));
             var tf = new Typeface("Segoe UI Semibold");
 
             for (int p = 0; p < panels.Length; p++)
@@ -1013,7 +1013,7 @@ internal static class OfficeTextQuality
                 }
 
                 var bmp = BitmapSource.Create(panelW, panelH, 96, 96, PixelFormats.Bgra32, null, zoomed, panelW * 4);
-                ctx.DrawImage(bmp, new Rect(ox, oy, panelW, panelH));
+                ctx.DrawImage(bmp, new System.Windows.Rect(ox, oy, panelW, panelH));
                 var label = new FormattedText(panels[p].Label, CultureInfo.InvariantCulture, FlowDirection.LeftToRight,
                     tf, 14, Brushes.White, 1.0);
                 ctx.DrawText(label, new Point(ox + 4, 8));
@@ -1108,7 +1108,7 @@ internal static class OfficeTextQuality
     }
 
     [StructLayout(LayoutKind.Sequential)]
-    struct BITMAPINFOHEADER
+    struct Bitmapinfoheader
     {
         public uint biSize;
         public int biWidth, biHeight;
@@ -1119,14 +1119,14 @@ internal static class OfficeTextQuality
     }
 
     [StructLayout(LayoutKind.Sequential)]
-    struct RECT { public int Left, Top, Right, Bottom; }
+    struct Rect { public int Left, Top, Right, Bottom; }
 
     [StructLayout(LayoutKind.Sequential)]
-    struct MSG { public nint hwnd; public uint message; public nint wParam, lParam; public uint time; public int ptX, ptY; }
+    struct Msg { public nint hwnd; public uint message; public nint wParam, lParam; public uint time; public int ptX, ptY; }
 
     [DllImport("gdi32.dll")] static extern nint CreateCompatibleDC(nint hdc);
     [DllImport("gdi32.dll")] static extern bool DeleteDC(nint hdc);
-    [DllImport("gdi32.dll")] static extern nint CreateDIBSection(nint hdc, ref BITMAPINFOHEADER pbmi, uint usage, out nint ppvBits, nint hSection, uint offset);
+    [DllImport("gdi32.dll")] static extern nint CreateDIBSection(nint hdc, ref Bitmapinfoheader pbmi, uint usage, out nint ppvBits, nint hSection, uint offset);
     [DllImport("gdi32.dll")] static extern nint SelectObject(nint hdc, nint h);
     [DllImport("gdi32.dll")] static extern bool DeleteObject(nint ho);
     [DllImport("gdi32.dll")] static extern nint CreateSolidBrush(uint color);
@@ -1138,13 +1138,13 @@ internal static class OfficeTextQuality
     [DllImport("gdi32.dll", CharSet = CharSet.Unicode)] static extern nint CreateFontW(int cHeight, int cWidth, int cEscapement, int cOrientation, int cWeight, uint bItalic, uint bUnderline, uint bStrikeOut, uint iCharSet, uint iOutPrecision, uint iClipPrecision, uint iQuality, uint iPitchAndFamily, string pszFaceName);
     [DllImport("gdi32.dll", CharSet = CharSet.Unicode)] static extern bool TextOutW(nint hdc, int x, int y, string lpString, int c);
     [DllImport("gdi32.dll")] static extern bool GdiFlush();
-    [DllImport("user32.dll")] static extern int FillRect(nint hDC, ref RECT lprc, nint hbr);
+    [DllImport("user32.dll")] static extern int FillRect(nint hDc, ref Rect lprc, nint hbr);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern nint CreateWindowExW(uint exStyle, string className, string windowName, int style, int x, int y, int width, int height, nint parent, nint menu, nint instance, nint param);
     [DllImport("user32.dll")] static extern bool ShowWindow(nint hWnd, int nCmdShow);
     [DllImport("user32.dll")] static extern bool MoveWindow(nint hWnd, int x, int y, int width, int height, bool repaint);
     [DllImport("user32.dll")] static extern bool DestroyWindow(nint hWnd);
-    [DllImport("user32.dll")] static extern bool PeekMessageW(out MSG lpMsg, nint hWnd, uint wMsgFilterMin, uint wMsgFilterMax, uint wRemoveMsg);
-    [DllImport("user32.dll")] static extern bool TranslateMessage(ref MSG lpMsg);
-    [DllImport("user32.dll")] static extern nint DispatchMessageW(ref MSG lpMsg);
+    [DllImport("user32.dll")] static extern bool PeekMessageW(out Msg lpMsg, nint hWnd, uint wMsgFilterMin, uint wMsgFilterMax, uint wRemoveMsg);
+    [DllImport("user32.dll")] static extern bool TranslateMessage(ref Msg lpMsg);
+    [DllImport("user32.dll")] static extern nint DispatchMessageW(ref Msg lpMsg);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern nint GetModuleHandleW(string? lpModuleName);
 }

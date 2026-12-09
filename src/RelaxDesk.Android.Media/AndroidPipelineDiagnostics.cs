@@ -54,14 +54,14 @@ public sealed class AndroidPipelineDiagnostics
                 double gap = clock.GetElapsedTime(previous, now).TotalMilliseconds;
                 Add("arrival_gap", gap);
                 if (gap < 2) bursts++;
-                if (frame.Timestamp100ns >= lastSource)
+                if (frame.Timestamp100Ns >= lastSource)
                 {
-                    double sourceGap = (frame.Timestamp100ns - lastSource) / 10_000d;
+                    double sourceGap = (frame.Timestamp100Ns - lastSource) / 10_000d;
                     Add("source_gap", sourceGap);
                     Add("arrival_excess", Math.Max(0, gap - sourceGap));
                 }
             }
-            lastArrival = now; lastSource = frame.Timestamp100ns;
+            lastArrival = now; lastSource = frame.Timestamp100Ns;
             received++; bytes += frame.Data.Length;
             if (frame.KeyFrame) keys++;
             peak = Math.Max(peak, depth);

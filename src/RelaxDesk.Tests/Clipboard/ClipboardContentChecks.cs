@@ -29,26 +29,26 @@ static class ClipboardContentChecks
     }
     sealed class MemoryClipboard(ClipboardContent initial):IContentClipboard
     {
-        readonly object sync=new();ClipboardContent content=initial.Own();long version=1;
+        readonly object _sync=new();ClipboardContent _content=initial.Own();long _version=1;
         public Action? BeforeRead; public int Reads,Writes,WriteAttempts;public bool Busy,Fail,Disposed;public ClipboardFormats LastFormats;
-        bool localFileSelection;
+        bool _localFileSelection;
         public Func<Guid, Task<byte[]?>>? PullImage;
-        public Guid? ImageOffer { get { lock (sync) return content.ImageOffer; } }
-        public string? Text { get { lock (sync) return content.Text; } }
+        public Guid? ImageOffer { get { lock (_sync) return _content.ImageOffer; } }
+        public string? Text { get { lock (_sync) return _content.Text; } }
         public void ConfigureImagePull(Func<Guid, Task<byte[]?>> pull) => PullImage = pull;
-        public bool IsCurrentImageSource(long candidate) { lock (sync) return version == candidate; }
-        public void Copy(ClipboardContent value,bool files=false){lock(sync){content=value.Own();localFileSelection=files;version++;}}
+        public bool IsCurrentImageSource(long candidate) { lock (_sync) return _version == candidate; }
+        public void Copy(ClipboardContent value,bool files=false){lock(_sync){_content=value.Own();_localFileSelection=files;_version++;}}
         public bool TryRead(ClipboardFormats formats,out ClipboardContentSnapshot snapshot)
-        {Interlocked.Exchange(ref BeforeRead,null)?.Invoke();lock(sync){if(Fail)throw new IOException("private diagnostic must not escape");Reads++;LastFormats=formats;snapshot=new(version,localFileSelection?null:formats.Select(content)?.Own(),localFileSelection);return true;}}
+        {Interlocked.Exchange(ref BeforeRead,null)?.Invoke();lock(_sync){if(Fail)throw new IOException("private diagnostic must not escape");Reads++;LastFormats=formats;snapshot=new(_version,_localFileSelection?null:formats.Select(_content)?.Own(),_localFileSelection);return true;}}
         public bool TryWrite(ClipboardContent value,long expectedVersion,out long writtenVersion)
-        {lock(sync){WriteAttempts++;writtenVersion=version;if(Busy||version!=expectedVersion)return false;Writes++;content=value.Own();localFileSelection=false;writtenVersion=++version;return true;}}
+        {lock(_sync){WriteAttempts++;writtenVersion=_version;if(Busy||_version!=expectedVersion)return false;Writes++;_content=value.Own();_localFileSelection=false;writtenVersion=++_version;return true;}}
         public void Dispose()=>Disposed=true;
     }
     sealed class IdleStream(bool prefix=false):Stream
     {
-        int reads;public bool Disposed;
+        int _reads;public bool Disposed;
         public override bool CanRead=>true;public override bool CanSeek=>false;public override bool CanWrite=>true;public override long Length=>throw new NotSupportedException();public override long Position{get=>throw new NotSupportedException();set=>throw new NotSupportedException();}
-        public override async ValueTask<int> ReadAsync(Memory<byte> buffer,CancellationToken cancellationToken=default){if(prefix&&reads++==0){buffer.Span[0]=1;return 1;}await Task.Delay(Timeout.Infinite,cancellationToken);return 0;}
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer,CancellationToken cancellationToken=default){if(prefix&&_reads++==0){buffer.Span[0]=1;return 1;}await Task.Delay(Timeout.Infinite,cancellationToken);return 0;}
         public override void Flush(){}public override int Read(byte[] buffer,int offset,int count)=>throw new NotSupportedException();public override long Seek(long offset,SeekOrigin origin)=>throw new NotSupportedException();public override void SetLength(long value)=>throw new NotSupportedException();public override void Write(byte[] buffer,int offset,int count){}
         protected override void Dispose(bool disposing){Disposed=true;base.Dispose(disposing);}
     }

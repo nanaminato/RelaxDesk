@@ -8,16 +8,16 @@ namespace RelaxDesk.HostShell;
 
 internal sealed partial class HostWindow
 {
-    string? selectedFileRoot;
+    string? _selectedFileRoot;
     void EnsureDefaultFileRoot()
     {
-        selectedFileRoot = null;
+        _selectedFileRoot = null;
         string path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RelaxDesk", "Transfers");
         try
         {
             Directory.CreateDirectory(path);
             _ = new RelaxDesk.Windows.WindowsFileRoot(path);
-            selectedFileRoot = path;
+            _selectedFileRoot = path;
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         { throw new IOException("Cannot create the file clipboard staging directory",error); }
@@ -32,6 +32,6 @@ internal sealed partial class HostWindow
                 throw new IOException(Strings.Get("Ui.HostFilePermissions.Text465"));
         });
         if (Host.Running||RestartPending) throw new InvalidOperationException(Strings.Get("Ui.HostFilePermissions.Text120"));
-        selectedFileRoot = full;
+        _selectedFileRoot = full;
     }
 }

@@ -7,15 +7,15 @@ namespace RelaxDesk.Core;
 // Never retains messages, Data, Source, stack paths, endpoints or credentials.
 public sealed class ConnectionErrorDetails
 {
-    static readonly HashSet<string> stages = new(StringComparer.Ordinal)
+    static readonly HashSet<string> Stages = new(StringComparer.Ordinal)
     { "configuration", "connect", "authenticating", "awaiting-approval", "negotiating", "session-setup", "control-read", "control-write", "media-read", "media-close", "media-validate", "cpu-decode", "gpu-decode", "gpu-renderer-init", "gpu-present", "cpu-submit", "viewer-update", "legacy", "unknown" };
-    readonly (string Type, int Code, int? NativeCode)[] causes;
+    readonly (string Type, int Code, int? NativeCode)[] _causes;
     public string Stage { get; }
     public string CorrelationId { get; }
     public DateTimeOffset RecordedUtc { get; }
     public bool CausesTruncated { get; }
     ConnectionErrorDetails(string stage, string correlation, DateTimeOffset recorded, (string, int, int?)[] causes, bool truncated)
-    { Stage = stage; CorrelationId = correlation; RecordedUtc = recorded.ToUniversalTime(); this.causes = causes; CausesTruncated = truncated; }
+    { Stage = stage; CorrelationId = correlation; RecordedUtc = recorded.ToUniversalTime(); this._causes = causes; CausesTruncated = truncated; }
     public static ConnectionErrorDetails Capture(Exception error, string stage, string? correlation, DateTimeOffset? now = null)
     {
         ArgumentNullException.ThrowIfNull(error);
@@ -26,17 +26,17 @@ public sealed class ConnectionErrorDetails
             causes.Add((type.Length == 0 ? "Exception" : type, current.HResult, current is System.ComponentModel.Win32Exception native ? native.NativeErrorCode : null)); current = current.InnerException;
         }
         string id = correlation is { Length: 32 } && correlation.All(char.IsAsciiHexDigit) ? correlation.ToLowerInvariant() : "none";
-        return new(stages.Contains(stage) ? stage : "unknown", id, now ?? DateTimeOffset.UtcNow, causes.ToArray(), current is not null);
+        return new(Stages.Contains(stage) ? stage : "unknown", id, now ?? DateTimeOffset.UtcNow, causes.ToArray(), current is not null);
     }
     public string Report()
     {
         var text = new StringBuilder(); text.AppendLine("RelaxDesk diagnostic summary");
         text.AppendLine("recorded_utc=" + RecordedUtc.ToString("O", CultureInfo.InvariantCulture));
         text.AppendLine("stage=" + Stage); text.AppendLine("correlation_id=" + CorrelationId);
-        for (int i = 0; i < causes.Length; i++)
+        for (int i = 0; i < _causes.Length; i++)
         {
-            text.Append($"cause_{i}_type={causes[i].Type} hresult=0x{causes[i].Code.ToString("X8", CultureInfo.InvariantCulture)}");
-            if (causes[i].NativeCode is { } native) text.Append(" native_error=" + native.ToString(CultureInfo.InvariantCulture));
+            text.Append($"cause_{i}_type={_causes[i].Type} hresult=0x{_causes[i].Code.ToString("X8", CultureInfo.InvariantCulture)}");
+            if (_causes[i].NativeCode is { } native) text.Append(" native_error=" + native.ToString(CultureInfo.InvariantCulture));
             text.AppendLine();
         }
         if (CausesTruncated) text.AppendLine("causes_truncated=true");

@@ -17,7 +17,7 @@ internal sealed partial class HostWindow
         var store = new DeviceTrustStore(Path.Combine(output, $"{Guid.NewGuid():N}.json"));
         const string userName = "User06";
         string secret = Convert.ToHexString(RandomNumberGenerator.GetBytes(4));
-        var window = new HostWindow(host, store) { loginVerifierForTests = PasswordVerifier.Create(userName, secret), ShowActivated = false };
+        var window = new HostWindow(host, store) { _loginVerifierForTests = PasswordVerifier.Create(userName, secret), ShowActivated = false };
         window.Loaded += async (_, _) =>
         {
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(40));
@@ -42,7 +42,7 @@ internal sealed partial class HostWindow
             Task<bool> Confirm(string fingerprint, CancellationToken cancellation)
             {
                 confirmations++;
-                return Task.FromResult(fingerprint == window.loginFingerprint.Text);
+                return Task.FromResult(fingerprint == window.LoginFingerprint.Text);
             }
             static SessionClient Client(ECDsa key) => new() { ClientPlatform = "Windows", OpenDeviceKey = () => ECDsa.Create(key.ExportParameters(true)) };
             async Task Expect<T>(Task action) where T : Exception
@@ -68,7 +68,7 @@ internal sealed partial class HostWindow
                     throw new IOException("A five-character username was accepted for setup");
                 }
                 catch (ArgumentException) { }
-                var existing = window.loginVerifierForTests! with { UserName = "user" };
+                var existing = window._loginVerifierForTests! with { UserName = "user" };
                 byte[] supplied = PasswordVerifier.EncodePassword(secret);
                 try { Check(existing.Verify("user", supplied), "An existing account stopped verifying"); }
                 finally { CryptographicOperations.ZeroMemory(supplied); }
@@ -85,7 +85,7 @@ internal sealed partial class HostWindow
                     Task login = Connect(first, secret);
                     await WaitFor(() => window.RequestVisible || login.IsCompleted);
                     Check(window.RequestVisible && !login.IsCompleted, "First valid device did not wait for approval");
-                    Check(window.peer.Text == Strings.Format("Host.Device.Request", "Windows", Strings.Get("Host.Device.LocalSource")),
+                    Check(window.Peer.Text == Strings.Format("Host.Device.Request", "Windows", Strings.Get("Host.Device.LocalSource")),
                         "Approval did not show the client platform and local source");
                     await window.Decide(true);
                     await login;

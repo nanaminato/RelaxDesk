@@ -27,16 +27,16 @@ public sealed class MicrophoneCaptureWorker : IAsyncDisposable
     }
 
     sealed record Settings(string? DeviceId, int Bitrate, double Gain, bool Muted, long Revision = 0);
-    readonly CancellationTokenSource stop;
-    readonly Channel<(MicrophoneFrame Frame, Settings Settings, int Epoch, long CapturedAt)> frames;
-    readonly TaskCompletionSource done = new(TaskCreationOptions.RunContinuationsAsynchronously);
-    Settings settings;
-    double peak;
-    long peakRevision = -1, sentRevision = -1;
-    int disposed, sendStarted, captureEpoch, recovering;
-    int sentEpoch = -1;
-    long sentFrames, opusBytes, queueDrops, staleDrops;
-    readonly TaskCompletionSource sendDone = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    readonly CancellationTokenSource _stop;
+    readonly Channel<(MicrophoneFrame Frame, Settings Settings, int Epoch, long CapturedAt)> _frames;
+    readonly TaskCompletionSource _done = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    Settings _settings;
+    double _peak;
+    long _peakRevision = -1, _sentRevision = -1;
+    int _disposed, _sendStarted, _captureEpoch, _recovering;
+    int _sentEpoch = -1;
+    long _sentFrames, _opusBytes, _queueDrops, _staleDrops;
+    readonly TaskCompletionSource _sendDone = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     public MicrophoneCaptureWorker(string? deviceId, int bitrate, CancellationToken lifetime)
         : this(new Settings(deviceId, bitrate, 1, false), lifetime) { }
@@ -44,35 +44,35 @@ public sealed class MicrophoneCaptureWorker : IAsyncDisposable
     MicrophoneCaptureWorker(Settings initial, CancellationToken lifetime)
     {
         ValidateBitrate(initial.Bitrate);
-        settings = initial;
-        frames = Channel.CreateBounded<(MicrophoneFrame Frame, Settings Settings, int Epoch, long CapturedAt)>(
+        _settings = initial;
+        _frames = Channel.CreateBounded<(MicrophoneFrame Frame, Settings Settings, int Epoch, long CapturedAt)>(
             new BoundedChannelOptions(2) { FullMode = BoundedChannelFullMode.DropOldest, SingleReader = true, SingleWriter = true },
             dropped =>
             {
                 Array.Clear(dropped.Frame.Opus);
-                Interlocked.Increment(ref queueDrops);
+                Interlocked.Increment(ref _queueDrops);
             });
-        stop = CancellationTokenSource.CreateLinkedTokenSource(lifetime);
+        _stop = CancellationTokenSource.CreateLinkedTokenSource(lifetime);
         var worker = new Thread(Capture) { IsBackground = true, Name = "RelaxDesk microphone" };
         worker.SetApartmentState(ApartmentState.STA);
         worker.Start();
     }
 
-    public Task Completion => done.Task;
+    public Task Completion => _done.Task;
     public double Peak
     {
         get
         {
-            var current = Volatile.Read(ref settings);
-            return current.Muted || Recovering || Volatile.Read(ref peakRevision) != current.Revision
-                ? 0 : Volatile.Read(ref peak);
+            var current = Volatile.Read(ref _settings);
+            return current.Muted || Recovering || Volatile.Read(ref _peakRevision) != current.Revision
+                ? 0 : Volatile.Read(ref _peak);
         }
     }
-    public bool Recovering => Volatile.Read(ref recovering) != 0;
-    public bool HasSentCurrentCapture => Volatile.Read(ref sentEpoch) == Volatile.Read(ref captureEpoch) &&
-        Volatile.Read(ref sentRevision) == Volatile.Read(ref settings).Revision;
-    public MicrophoneSendStatistics GetSendStatistics() => new(Interlocked.Read(ref sentFrames),
-        Interlocked.Read(ref opusBytes), Interlocked.Read(ref queueDrops), Interlocked.Read(ref staleDrops));
+    public bool Recovering => Volatile.Read(ref _recovering) != 0;
+    public bool HasSentCurrentCapture => Volatile.Read(ref _sentEpoch) == Volatile.Read(ref _captureEpoch) &&
+        Volatile.Read(ref _sentRevision) == Volatile.Read(ref _settings).Revision;
+    public MicrophoneSendStatistics GetSendStatistics() => new(Interlocked.Read(ref _sentFrames),
+        Interlocked.Read(ref _opusBytes), Interlocked.Read(ref _queueDrops), Interlocked.Read(ref _staleDrops));
     public void SelectDevice(string? id) => Change(value => value with { DeviceId = id });
     public void SetBitrate(int bitrate)
     {
@@ -97,13 +97,13 @@ public sealed class MicrophoneCaptureWorker : IAsyncDisposable
         Settings next;
         do
         {
-            previous = Volatile.Read(ref settings);
+            previous = Volatile.Read(ref _settings);
             next = change(previous);
             if (next == previous) return;
             if (next.DeviceId != previous.DeviceId || next.Gain != previous.Gain || next.Muted != previous.Muted)
                 next = next with { Revision = checked(previous.Revision + 1) };
         }
-        while (!ReferenceEquals(Interlocked.CompareExchange(ref settings, next, previous), previous));
+        while (!ReferenceEquals(Interlocked.CompareExchange(ref _settings, next, previous), previous));
     }
 
     static void ValidateBitrate(int bitrate)
@@ -122,30 +122,30 @@ public sealed class MicrophoneCaptureWorker : IAsyncDisposable
     // screen session or a connection shared with unrelated resources.
     public async Task Send(Stream stream, CancellationToken cancellation)
     {
-        if (Interlocked.CompareExchange(ref sendStarted, 1, 0) != 0)
+        if (Interlocked.CompareExchange(ref _sendStarted, 1, 0) != 0)
             throw new InvalidOperationException("Microphone capture supports one attached stream");
         var writeBuffer = new byte[MicrophoneProtocol.HeaderBytes + MicrophoneProtocol.MaximumPacketBytes];
         try
         {
-            using var linked = CancellationTokenSource.CreateLinkedTokenSource(stop.Token, cancellation);
-            await foreach (var queued in frames.Reader.ReadAllAsync(linked.Token))
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token, cancellation);
+            await foreach (var queued in _frames.Reader.ReadAllAsync(linked.Token))
             {
                 try
                 {
                     // A switch/mute invalidates frames already queued before the
                     // setting change. A write that already began may finish.
-                    var current = Volatile.Read(ref settings);
+                    var current = Volatile.Read(ref _settings);
                     if (queued.Settings.Revision != current.Revision ||
-                        queued.Epoch != Volatile.Read(ref captureEpoch) ||
+                        queued.Epoch != Volatile.Read(ref _captureEpoch) ||
                         Stopwatch.GetElapsedTime(queued.CapturedAt) > TimeSpan.FromMilliseconds(100) ||
-                        IsStaleCapture(queued.Frame.Timestamp100ns, CaptureClock100ns()))
+                        IsStaleCapture(queued.Frame.Timestamp100Ns, CaptureClock100Ns()))
                     {
-                        Interlocked.Increment(ref staleDrops);
+                        Interlocked.Increment(ref _staleDrops);
                         continue;
                     }
                     using var deadline = CancellationTokenSource.CreateLinkedTokenSource(linked.Token);
                     deadline.CancelAfter(TimeSpan.FromMilliseconds(250));
-                    var frame = queued.Epoch == Volatile.Read(ref sentEpoch)
+                    var frame = queued.Epoch == Volatile.Read(ref _sentEpoch)
                         ? queued.Frame : queued.Frame with { Discontinuity = true };
                     // A frame can have been captured before the Viewer locked or
                     // switched desktops and remained queued until afterward.
@@ -156,10 +156,10 @@ public sealed class MicrophoneCaptureWorker : IAsyncDisposable
                     {
                         throw new TimeoutException("The microphone attachment stopped accepting audio frames", error);
                     }
-                    Interlocked.Increment(ref sentFrames);
-                    Interlocked.Add(ref opusBytes, queued.Frame.Opus.Length);
-                    Volatile.Write(ref sentRevision, queued.Settings.Revision);
-                    Volatile.Write(ref sentEpoch, queued.Epoch);
+                    Interlocked.Increment(ref _sentFrames);
+                    Interlocked.Add(ref _opusBytes, queued.Frame.Opus.Length);
+                    Volatile.Write(ref _sentRevision, queued.Settings.Revision);
+                    Volatile.Write(ref _sentEpoch, queued.Epoch);
                 }
                 finally { Array.Clear(queued.Frame.Opus); }
             }
@@ -167,8 +167,8 @@ public sealed class MicrophoneCaptureWorker : IAsyncDisposable
         finally
         {
             Array.Clear(writeBuffer);
-            try { await stop.CancelAsync(); }
-            finally { sendDone.TrySetResult(); }
+            try { await _stop.CancelAsync(); }
+            finally { _sendDone.TrySetResult(); }
         }
     }
 
@@ -186,12 +186,12 @@ public sealed class MicrophoneCaptureWorker : IAsyncDisposable
         Exception? failure = null;
         MicrophonePcmFrame encodeFrame = EncodeFrame;
         using var captureReady = new AutoResetEvent(false);
-        WaitHandle[] captureEvents = [stop.Token.WaitHandle, captureReady];
+        WaitHandle[] captureEvents = [_stop.Token.WaitHandle, captureReady];
         try
         {
-            while (!stop.IsCancellationRequested)
+            while (!_stop.IsCancellationRequested)
             {
-                var requested = Volatile.Read(ref settings);
+                var requested = Volatile.Read(ref _settings);
                 try
                 {
                     bool deviceChanged = active is null || active.DeviceId != requested.DeviceId;
@@ -209,8 +209,8 @@ public sealed class MicrophoneCaptureWorker : IAsyncDisposable
                     bool reopen = endpoint is null || deviceChanged;
                     if (reopen)
                     {
-                        Interlocked.Increment(ref captureEpoch);
-                        Volatile.Write(ref peak, 0);
+                        Interlocked.Increment(ref _captureEpoch);
+                        Volatile.Write(ref _peak, 0);
                         endpoint?.Dispose();
                         endpoint = null;
                         framer.Reset();
@@ -222,7 +222,7 @@ public sealed class MicrophoneCaptureWorker : IAsyncDisposable
                     bool changedCapture = active?.Revision != requested.Revision;
                     if (changedCapture && !reopen)
                     {
-                        Interlocked.Increment(ref captureEpoch);
+                        Interlocked.Increment(ref _captureEpoch);
                         framer.Reset();
                     }
                     if (encoder is null)
@@ -233,28 +233,28 @@ public sealed class MicrophoneCaptureWorker : IAsyncDisposable
                         if (reopen || active?.Bitrate != requested.Bitrate) encoder.SetBitrate(requested.Bitrate);
                     }
                     active = requested;
-                    packetEpoch = Volatile.Read(ref captureEpoch);
+                    packetEpoch = Volatile.Read(ref _captureEpoch);
                     if (endpoint!.ReadMicrophone() is { } packet)
                     {
                         try
                         {
-                            if (stop.IsCancellationRequested) break;
+                            if (_stop.IsCancellationRequested) break;
                             lastPacket = Stopwatch.GetTimestamp();
                             bool discontinuity = packet.Discontinuity || (previousSamples != 0 &&
-                                MicrophonePcmFramer.HasTimestampGap(previousTimestamp, previousSamples, packet.Timestamp100ns));
+                                MicrophonePcmFramer.HasTimestampGap(previousTimestamp, previousSamples, packet.Timestamp100Ns));
                             if (discontinuity)
                             {
-                                packetEpoch = Interlocked.Increment(ref captureEpoch);
+                                packetEpoch = Interlocked.Increment(ref _captureEpoch);
                                 encoder.Reset();
                             }
-                            previousTimestamp = packet.Timestamp100ns;
+                            previousTimestamp = packet.Timestamp100Ns;
                             previousSamples = packet.Samples.Length;
                             retry = 0;
                             recoveryStarted = null;
-                            Volatile.Write(ref recovering, 0);
-                            Volatile.Write(ref peak, framer.Append(packet.Samples, packet.Timestamp100ns, discontinuity,
+                            Volatile.Write(ref _recovering, 0);
+                            Volatile.Write(ref _peak, framer.Append(packet.Samples, packet.Timestamp100Ns, discontinuity,
                                 requested.Gain, requested.Muted, encodeFrame));
-                            Volatile.Write(ref peakRevision, requested.Revision);
+                            Volatile.Write(ref _peakRevision, requested.Revision);
                         }
                         finally { Array.Clear(packet.Samples); }
                     }
@@ -272,44 +272,44 @@ public sealed class MicrophoneCaptureWorker : IAsyncDisposable
         catch (Exception error) { failure = error; }
         finally
         {
-            Interlocked.Increment(ref captureEpoch);
+            Interlocked.Increment(ref _captureEpoch);
             framer.Reset();
             try { endpoint?.Dispose(); }
             catch (Exception error) { failure ??= error; }
             encoder?.Dispose();
-            Volatile.Write(ref peak, 0);
-            Volatile.Write(ref recovering, 0);
-            frames.Writer.TryComplete(failure);
-            if (failure is null) done.TrySetResult();
-            else done.TrySetException(failure);
+            Volatile.Write(ref _peak, 0);
+            Volatile.Write(ref _recovering, 0);
+            _frames.Writer.TryComplete(failure);
+            if (failure is null) _done.TrySetResult();
+            else _done.TrySetException(failure);
         }
 
         // Called synchronously by the framer after the current settings and epoch are set.
         void EncodeFrame(ReadOnlySpan<short> samples, long timestamp)
         {
             long frameSequence = checked(++sequence);
-            if (IsStaleCapture(timestamp, CaptureClock100ns()))
+            if (IsStaleCapture(timestamp, CaptureClock100Ns()))
             {
-                Interlocked.Increment(ref staleDrops);
+                Interlocked.Increment(ref _staleDrops);
                 return;
             }
             var frame = new MicrophoneFrame(frameSequence, timestamp, encoder!.Encode(samples));
-            if (!frames.Writer.TryWrite((frame, active!, packetEpoch, Stopwatch.GetTimestamp())))
+            if (!_frames.Writer.TryWrite((frame, active!, packetEpoch, Stopwatch.GetTimestamp())))
                 Array.Clear(frame.Opus);
         }
 
         void Recover(Settings requested, Exception error)
         {
-            Interlocked.Increment(ref captureEpoch);
-            Volatile.Write(ref recovering, 1);
-            Volatile.Write(ref peak, 0);
+            Interlocked.Increment(ref _captureEpoch);
+            Volatile.Write(ref _recovering, 1);
+            Volatile.Write(ref _peak, 0);
             framer.Reset();
             var unavailable = endpoint;
             endpoint = null;
             unavailable?.Dispose();
             active = requested;
             recoveryStarted ??= Stopwatch.GetTimestamp();
-            if (stop.IsCancellationRequested || Volatile.Read(ref settings).DeviceId != requested.DeviceId)
+            if (_stop.IsCancellationRequested || Volatile.Read(ref _settings).DeviceId != requested.DeviceId)
                 return;
             var remaining = TimeSpan.FromSeconds(10) - Stopwatch.GetElapsedTime(recoveryStarted.Value);
             if (remaining <= TimeSpan.Zero)
@@ -319,26 +319,26 @@ public sealed class MicrophoneCaptureWorker : IAsyncDisposable
         }
     }
 
-    static long CaptureClock100ns() =>
+    static long CaptureClock100Ns() =>
         checked((long)(Stopwatch.GetTimestamp() * (10_000_000d / Stopwatch.Frequency)));
 
-    internal static bool IsStaleCapture(long timestamp100ns, long now100ns) =>
-        now100ns >= timestamp100ns && now100ns - timestamp100ns > TimeSpan.TicksPerMillisecond * 100;
+    internal static bool IsStaleCapture(long timestamp100Ns, long now100Ns) =>
+        now100Ns >= timestamp100Ns && now100Ns - timestamp100Ns > TimeSpan.TicksPerMillisecond * 100;
 
     public async ValueTask DisposeAsync()
     {
-        if (Interlocked.Exchange(ref disposed, 1) != 0) return;
-        int sender = Interlocked.Exchange(ref sendStarted, 2);
+        if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+        int sender = Interlocked.Exchange(ref _sendStarted, 2);
         try
         {
-            await stop.CancelAsync();
+            await _stop.CancelAsync();
             await Completion;
         }
         finally
         {
-            if (sender == 1) await sendDone.Task;
-            while (frames.Reader.TryRead(out var queued)) Array.Clear(queued.Frame.Opus);
-            stop.Dispose();
+            if (sender == 1) await _sendDone.Task;
+            while (_frames.Reader.TryRead(out var queued)) Array.Clear(queued.Frame.Opus);
+            _stop.Dispose();
         }
     }
 }

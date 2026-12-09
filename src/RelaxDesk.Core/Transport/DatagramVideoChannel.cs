@@ -23,7 +23,7 @@ public sealed class DatagramVideoChannel : IVideoFrameChannel
         public readonly int Length = bytes;
         public MediaFrame? Frame { get; private set; } = frame;
         // Allocate a block only when one of its fragments arrives before the header.
-        byte[]?[]? earlyBlocks = frame is null ? new byte[(fragments + FragmentsPerBlock - 1) / FragmentsPerBlock][] : null;
+        byte[]?[]? _earlyBlocks = frame is null ? new byte[(fragments + FragmentsPerBlock - 1) / FragmentsPerBlock][] : null;
         public readonly bool[] Received = new bool[fragments];
         public readonly long Started = started;
         public int Count;
@@ -31,7 +31,7 @@ public sealed class DatagramVideoChannel : IVideoFrameChannel
         public void SetHeader(MediaFrame header, int fragmentBytes)
         {
             Frame = header;
-            if (earlyBlocks is not { } staged) return;
+            if (_earlyBlocks is not { } staged) return;
             for (int index = 1; index < Received.Length; index++)
             {
                 if (!Received[index]) continue;
@@ -39,7 +39,7 @@ public sealed class DatagramVideoChannel : IVideoFrameChannel
                 int offset = (index % FragmentsPerBlock) * fragmentBytes;
                 Copy(block.AsSpan(offset, Math.Min(fragmentBytes, block.Length - offset)), index, fragmentBytes);
             }
-            earlyBlocks = null;
+            _earlyBlocks = null;
         }
 
         public void Copy(ReadOnlySpan<byte> source, int index, int fragmentBytes)
@@ -48,7 +48,7 @@ public sealed class DatagramVideoChannel : IVideoFrameChannel
             {
                 int blockIndex = index / FragmentsPerBlock;
                 int blockBytes = FragmentsPerBlock * fragmentBytes;
-                var block = earlyBlocks![blockIndex] ??= new byte[Math.Min(blockBytes, Length - blockIndex * blockBytes)];
+                var block = _earlyBlocks![blockIndex] ??= new byte[Math.Min(blockBytes, Length - blockIndex * blockBytes)];
                 source.CopyTo(block.AsSpan((index % FragmentsPerBlock) * fragmentBytes));
                 return;
             }
@@ -66,28 +66,28 @@ public sealed class DatagramVideoChannel : IVideoFrameChannel
         }
     }
 
-    readonly Func<ReadOnlyMemory<byte>, CancellationToken, ValueTask> send;
-    readonly Func<CancellationToken, ValueTask<ReadOnlyMemory<byte>>> receive;
-    readonly bool displayGeneration, videoGeneration;
-    readonly TimeProvider clock;
-    readonly int fragmentBytes;
-    readonly bool detectSilence;
-    readonly Action? missingTailDetected;
-    readonly Action<string>? recoveryDiagnostic;
-    int sendSamples, incompleteSamples, completeSamples, lateSamples;
-    long receivedFragments;
-    readonly SortedList<long, Assembly> pending = new(MaxPending);
-    long retiredSequence, lastSentSequence;
-    long lastDelivered, delivered, missing, discardedAssemblies, probedTailSequence;
-    long lastArrival, lastMediaTimestamp;
-    double arrivalJitter = double.NaN;
-    int depth;
+    readonly Func<ReadOnlyMemory<byte>, CancellationToken, ValueTask> _send;
+    readonly Func<CancellationToken, ValueTask<ReadOnlyMemory<byte>>> _receive;
+    readonly bool _displayGeneration, _videoGeneration;
+    readonly TimeProvider _clock;
+    readonly int _fragmentBytes;
+    readonly bool _detectSilence;
+    readonly Action? _missingTailDetected;
+    readonly Action<string>? _recoveryDiagnostic;
+    int _sendSamples, _incompleteSamples, _completeSamples, _lateSamples;
+    long _receivedFragments;
+    readonly SortedList<long, Assembly> _pending = new(MaxPending);
+    long _retiredSequence, _lastSentSequence;
+    long _lastDelivered, _delivered, _missing, _discardedAssemblies, _probedTailSequence;
+    long _lastArrival, _lastMediaTimestamp;
+    double _arrivalJitter = double.NaN;
+    int _depth;
 
     public DatagramVideoStatistics ReadStatistics()
     {
-        double jitter = Volatile.Read(ref arrivalJitter);
-        return new(Interlocked.Read(ref delivered), Interlocked.Read(ref missing), Volatile.Read(ref depth),
-            double.IsNaN(jitter) ? null : jitter, Interlocked.Read(ref discardedAssemblies));
+        double jitter = Volatile.Read(ref _arrivalJitter);
+        return new(Interlocked.Read(ref _delivered), Interlocked.Read(ref _missing), Volatile.Read(ref _depth),
+            double.IsNaN(jitter) ? null : jitter, Interlocked.Read(ref _discardedAssemblies));
     }
 
     public DatagramVideoChannel(int datagramBytes,
@@ -97,22 +97,22 @@ public sealed class DatagramVideoChannel : IVideoFrameChannel
         Action? missingTailDetected = null, Action<string>? recoveryDiagnostic = null)
     {
         if (datagramBytes is < QuicMediaAttachment.MinDatagramBytes or > QuicMediaAttachment.MaxDatagramBytes) throw new ArgumentOutOfRangeException(nameof(datagramBytes));
-        fragmentBytes = datagramBytes - HeaderSize;
-        this.send = send;
-        this.receive = receive;
-        this.displayGeneration = displayGeneration;
-        this.videoGeneration = videoGeneration;
-        this.clock = clock ?? TimeProvider.System;
-        this.detectSilence = detectSilence;
-        this.missingTailDetected = missingTailDetected;
-        this.recoveryDiagnostic = recoveryDiagnostic;
+        _fragmentBytes = datagramBytes - HeaderSize;
+        this._send = send;
+        this._receive = receive;
+        this._displayGeneration = displayGeneration;
+        this._videoGeneration = videoGeneration;
+        this._clock = clock ?? TimeProvider.System;
+        this._detectSilence = detectSilence;
+        this._missingTailDetected = missingTailDetected;
+        this._recoveryDiagnostic = recoveryDiagnostic;
     }
 
     internal void ReportRecoveryRead(string result)
     {
-        if (recoveryDiagnostic is not { } report) return;
-        report($"quic_video_receive result={result} received_datagrams={receivedFragments} complete_frames={delivered} discarded_assemblies={discardedAssemblies} pending_assemblies={pending.Count}");
-        foreach (var (sequence, assembly) in pending)
+        if (_recoveryDiagnostic is not { } report) return;
+        report($"quic_video_receive result={result} received_datagrams={_receivedFragments} complete_frames={_delivered} discarded_assemblies={_discardedAssemblies} pending_assemblies={_pending.Count}");
+        foreach (var (sequence, assembly) in _pending)
             report($"quic_video_pending frame={sequence} received={assembly.Count} expected={assembly.Received.Length} header={assembly.Frame is not null}");
     }
 
@@ -124,26 +124,26 @@ public sealed class DatagramVideoChannel : IVideoFrameChannel
         if (length > MaxFrameBytes) throw new DatagramFrameSizeException();
         byte[] frameHeader = new byte[MediaProtocol.HeaderSize];
         MediaProtocol.WriteHeader(frame, frameHeader);
-        byte[] datagram = new byte[HeaderSize + fragmentBytes];
+        byte[] datagram = new byte[HeaderSize + _fragmentBytes];
         BinaryPrimitives.WriteUInt32LittleEndian(datagram, Magic);
         BinaryPrimitives.WriteInt64LittleEndian(datagram.AsSpan(4), frame.Sequence);
         BinaryPrimitives.WriteInt32LittleEndian(datagram.AsSpan(12), (int)length);
 
-        bool trace = recoveryDiagnostic is not null && sendSamples < 8 && (frame.KeyFrame || frame.Codec != MediaCodec.H264);
+        bool trace = _recoveryDiagnostic is not null && _sendSamples < 8 && (frame.KeyFrame || frame.Codec != MediaCodec.H264);
         int submitted = 0;
         try
         {
-            for (int offset = 0; offset < length; offset += fragmentBytes)
+            for (int offset = 0; offset < length; offset += _fragmentBytes)
             {
                 cancellation.ThrowIfCancellationRequested();
-                int count = (int)Math.Min(fragmentBytes, length - offset);
-                BinaryPrimitives.WriteInt32LittleEndian(datagram.AsSpan(16), offset / fragmentBytes);
+                int count = (int)Math.Min(_fragmentBytes, length - offset);
+                BinaryPrimitives.WriteInt32LittleEndian(datagram.AsSpan(16), offset / _fragmentBytes);
                 int skip = offset;
                 var remaining = datagram.AsSpan(HeaderSize, count);
                 remaining = CopyPart(frameHeader, remaining, ref skip);
                 remaining = CopyPart(frame.Metadata, remaining, ref skip);
                 if (!remaining.IsEmpty) frame.Data.AsSpan(skip, remaining.Length).CopyTo(remaining);
-                await send(datagram.AsMemory(0, HeaderSize + count), cancellation);
+                await _send(datagram.AsMemory(0, HeaderSize + count), cancellation);
                 ++submitted;
             }
         }
@@ -151,11 +151,11 @@ public sealed class DatagramVideoChannel : IVideoFrameChannel
         {
             if (trace)
             {
-                ++sendSamples;
-                recoveryDiagnostic!($"quic_video_send frame={frame.Sequence} bytes={length} submitted={submitted} expected={(length + fragmentBytes - 1) / fragmentBytes}");
+                ++_sendSamples;
+                _recoveryDiagnostic!($"quic_video_send frame={frame.Sequence} bytes={length} submitted={submitted} expected={(length + _fragmentBytes - 1) / _fragmentBytes}");
             }
         }
-        Interlocked.Exchange(ref lastSentSequence, frame.Sequence);
+        Interlocked.Exchange(ref _lastSentSequence, frame.Sequence);
     }
 
     static Span<byte> CopyPart(ReadOnlySpan<byte> source, Span<byte> destination, scoped ref int skip)
@@ -174,60 +174,60 @@ public sealed class DatagramVideoChannel : IVideoFrameChannel
 
     public ValueTask SendHeartbeat(CancellationToken cancellation)
     {
-        long latest = Interlocked.Read(ref lastSentSequence);
-        if (latest <= 0) return send(Heartbeat, cancellation);
+        long latest = Interlocked.Read(ref _lastSentSequence);
+        if (latest <= 0) return _send(Heartbeat, cancellation);
         byte[] probe = new byte[12];
         BinaryPrimitives.WriteUInt32LittleEndian(probe, HeartbeatMagic);
         BinaryPrimitives.WriteInt64LittleEndian(probe.AsSpan(4), latest);
-        return send(probe, cancellation);
+        return _send(probe, cancellation);
     }
 
     public async Task<MediaFrame> Read(CancellationToken cancellation)
     {
-        using var silence = detectSilence ? CancellationTokenSource.CreateLinkedTokenSource(cancellation) : null;
+        using var silence = _detectSilence ? CancellationTokenSource.CreateLinkedTokenSource(cancellation) : null;
         silence?.CancelAfter(SilenceLimit);
         while (true)
         {
             cancellation.ThrowIfCancellationRequested();
             ReadOnlyMemory<byte> message;
-            try { message = await receive(silence?.Token ?? cancellation); }
+            try { message = await _receive(silence?.Token ?? cancellation); }
             catch (OperationCanceledException) when (silence?.IsCancellationRequested == true && !cancellation.IsCancellationRequested)
             { throw new DatagramSilenceException(); }
-            while (pending.Count != 0 && clock.GetElapsedTime(pending.GetValueAtIndex(0).Started) >= AssemblyLifetime)
-                RetireThrough(pending.GetKeyAtIndex(0), RetirementReason.Expired);
+            while (_pending.Count != 0 && _clock.GetElapsedTime(_pending.GetValueAtIndex(0).Started) >= AssemblyLifetime)
+                RetireThrough(_pending.GetKeyAtIndex(0), RetirementReason.Expired);
             if (IsHeartbeat(message.Span, out long latestSent))
             {
                 silence?.CancelAfter(SilenceLimit);
-                if (latestSent > Math.Max(retiredSequence, lastDelivered) &&
-                    pending.Count == 0 && latestSent != probedTailSequence)
+                if (latestSent > Math.Max(_retiredSequence, _lastDelivered) &&
+                    _pending.Count == 0 && latestSent != _probedTailSequence)
                 {
-                    probedTailSequence = latestSent;
-                    missingTailDetected?.Invoke();
+                    _probedTailSequence = latestSent;
+                    _missingTailDetected?.Invoke();
                 }
                 continue;
             }
             cancellation.ThrowIfCancellationRequested();
-            if (recoveryDiagnostic is not null) ++receivedFragments;
+            if (_recoveryDiagnostic is not null) ++_receivedFragments;
             var frame = Add(message.Span);
             if (frame is null) continue;
-            if (lastDelivered != 0) Interlocked.Add(ref missing, frame.Sequence - lastDelivered - 1);
-            long arrival = clock.GetTimestamp();
-            if (lastDelivered != 0 && frame.Sequence - lastDelivered == 1 && frame.Timestamp100ns > lastMediaTimestamp)
+            if (_lastDelivered != 0) Interlocked.Add(ref _missing, frame.Sequence - _lastDelivered - 1);
+            long arrival = _clock.GetTimestamp();
+            if (_lastDelivered != 0 && frame.Sequence - _lastDelivered == 1 && frame.Timestamp100Ns > _lastMediaTimestamp)
             {
-                double receiveInterval = clock.GetElapsedTime(lastArrival, arrival).TotalMilliseconds;
-                double sourceInterval = (frame.Timestamp100ns - lastMediaTimestamp) / 10_000d;
+                double receiveInterval = _clock.GetElapsedTime(_lastArrival, arrival).TotalMilliseconds;
+                double sourceInterval = (frame.Timestamp100Ns - _lastMediaTimestamp) / 10_000d;
                 double sample = Math.Abs(receiveInterval - sourceInterval);
-                Volatile.Write(ref arrivalJitter, double.IsNaN(arrivalJitter) ? sample : arrivalJitter + (sample - arrivalJitter) / 16);
+                Volatile.Write(ref _arrivalJitter, double.IsNaN(_arrivalJitter) ? sample : _arrivalJitter + (sample - _arrivalJitter) / 16);
             }
-            lastArrival = arrival;
-            lastMediaTimestamp = frame.Timestamp100ns;
-            lastDelivered = frame.Sequence;
-            probedTailSequence = 0;
-            Interlocked.Increment(ref delivered);
-            if (recoveryDiagnostic is not null && completeSamples < 8)
+            _lastArrival = arrival;
+            _lastMediaTimestamp = frame.Timestamp100Ns;
+            _lastDelivered = frame.Sequence;
+            _probedTailSequence = 0;
+            Interlocked.Increment(ref _delivered);
+            if (_recoveryDiagnostic is not null && _completeSamples < 8)
             {
-                ++completeSamples;
-                recoveryDiagnostic($"quic_video_complete frame={frame.Sequence} key={frame.KeyFrame}");
+                ++_completeSamples;
+                _recoveryDiagnostic($"quic_video_complete frame={frame.Sequence} key={frame.KeyFrame}");
             }
             return frame;
         }
@@ -248,54 +248,54 @@ public sealed class DatagramVideoChannel : IVideoFrameChannel
 
     MediaFrame? Add(ReadOnlySpan<byte> message)
     {
-        if (message.Length < HeaderSize || message.Length > HeaderSize + fragmentBytes ||
+        if (message.Length < HeaderSize || message.Length > HeaderSize + _fragmentBytes ||
             BinaryPrimitives.ReadUInt32LittleEndian(message) != Magic) return default;
 
         long sequence = BinaryPrimitives.ReadInt64LittleEndian(message[4..]);
         int bytes = BinaryPrimitives.ReadInt32LittleEndian(message[12..]);
         int index = BinaryPrimitives.ReadInt32LittleEndian(message[16..]);
         if (sequence <= 0 || bytes is <= MediaProtocol.HeaderSize or > MaxFrameBytes) return default;
-        int fragments = (bytes + fragmentBytes - 1) / fragmentBytes;
+        int fragments = (bytes + _fragmentBytes - 1) / _fragmentBytes;
         if (index < 0 || index >= fragments) return default;
-        int offset = index * fragmentBytes;
-        if (message.Length != HeaderSize + Math.Min(fragmentBytes, bytes - offset)) return default;
+        int offset = index * _fragmentBytes;
+        if (message.Length != HeaderSize + Math.Min(_fragmentBytes, bytes - offset)) return default;
 
-        if (sequence <= retiredSequence)
+        if (sequence <= _retiredSequence)
         {
-            if (recoveryDiagnostic is not null && lateSamples < 32)
+            if (_recoveryDiagnostic is not null && _lateSamples < 32)
             {
-                ++lateSamples;
-                recoveryDiagnostic($"quic_video_retired_fragment frame={sequence} index={index} expected={fragments}");
+                ++_lateSamples;
+                _recoveryDiagnostic($"quic_video_retired_fragment frame={sequence} index={index} expected={fragments}");
             }
             return default;
         }
 
-        if (!pending.TryGetValue(sequence, out var assembly))
+        if (!_pending.TryGetValue(sequence, out var assembly))
         {
             if (fragments == 1)
             {
-                if (pending.Count == MaxPending && sequence <= pending.GetKeyAtIndex(0)) return default;
+                if (_pending.Count == MaxPending && sequence <= _pending.GetKeyAtIndex(0)) return default;
                 RetireThrough(sequence, RetirementReason.NewerFrameCompleted);
-                return MediaProtocol.ReadDatagramFrame(message[HeaderSize..], sequence, displayGeneration, videoGeneration);
+                return MediaProtocol.ReadDatagramFrame(message[HeaderSize..], sequence, _displayGeneration, _videoGeneration);
             }
-            if (pending.Count == MaxPending)
+            if (_pending.Count == MaxPending)
             {
-                long oldest = pending.GetKeyAtIndex(0);
+                long oldest = _pending.GetKeyAtIndex(0);
                 if (sequence <= oldest) return default;
                 RetireThrough(oldest, RetirementReason.Capacity);
             }
             var frame = index == 0 ? ReadHeader(message[HeaderSize..], sequence, bytes) : null;
-            pending.Add(sequence, assembly = new Assembly(bytes, fragments, clock.GetTimestamp(), frame));
-            Volatile.Write(ref depth, pending.Count);
+            _pending.Add(sequence, assembly = new Assembly(bytes, fragments, _clock.GetTimestamp(), frame));
+            Volatile.Write(ref _depth, _pending.Count);
         }
         if (assembly.Length != bytes) return default;
         // A newer sequence can arrive first and expire before a lower one.
         // Keep its slot until the prefix expires or a frame advances the watermark.
-        if (clock.GetElapsedTime(assembly.Started) >= AssemblyLifetime) return default;
+        if (_clock.GetElapsedTime(assembly.Started) >= AssemblyLifetime) return default;
         if (assembly.Received[index]) return default;
         if (index == 0 && assembly.Frame is null)
-            assembly.SetHeader(ReadHeader(message[HeaderSize..], sequence, bytes), fragmentBytes);
-        assembly.Copy(message[HeaderSize..], index, fragmentBytes);
+            assembly.SetHeader(ReadHeader(message[HeaderSize..], sequence, bytes), _fragmentBytes);
+        assembly.Copy(message[HeaderSize..], index, _fragmentBytes);
         assembly.Received[index] = true;
         if (++assembly.Count != fragments) return default;
         RetireThrough(sequence, RetirementReason.NewerFrameCompleted);
@@ -304,30 +304,30 @@ public sealed class DatagramVideoChannel : IVideoFrameChannel
 
     MediaFrame ReadHeader(ReadOnlySpan<byte> fragment, long sequence, int bytes)
     {
-        var header = MediaProtocol.ReadDatagramHeader(fragment, sequence, bytes, displayGeneration,
-            videoGeneration, out int metadata, out int payload);
+        var header = MediaProtocol.ReadDatagramHeader(fragment, sequence, bytes, _displayGeneration,
+            _videoGeneration, out int metadata, out int payload);
         return header with { Metadata = new byte[metadata], Data = new byte[payload] };
     }
 
     void RetireThrough(long sequence, RetirementReason reason)
     {
-        retiredSequence = sequence;
-        while (pending.Count != 0 && pending.GetKeyAtIndex(0) <= sequence)
+        _retiredSequence = sequence;
+        while (_pending.Count != 0 && _pending.GetKeyAtIndex(0) <= sequence)
         {
-            var assembly = pending.GetValueAtIndex(0);
+            var assembly = _pending.GetValueAtIndex(0);
             if (assembly.Count < assembly.Received.Length)
             {
-                Interlocked.Increment(ref discardedAssemblies);
-                if (recoveryDiagnostic is not null && incompleteSamples < 12)
+                Interlocked.Increment(ref _discardedAssemblies);
+                if (_recoveryDiagnostic is not null && _incompleteSamples < 12)
                 {
-                    ++incompleteSamples;
-                    long ageMs = (long)clock.GetElapsedTime(assembly.Started).TotalMilliseconds;
-                    recoveryDiagnostic($"quic_video_incomplete frame={pending.GetKeyAtIndex(0)} received={assembly.Count} expected={assembly.Received.Length} header={assembly.Frame is not null} reason={reason} age_ms={ageMs} retired_through={sequence}");
+                    ++_incompleteSamples;
+                    long ageMs = (long)_clock.GetElapsedTime(assembly.Started).TotalMilliseconds;
+                    _recoveryDiagnostic($"quic_video_incomplete frame={_pending.GetKeyAtIndex(0)} received={assembly.Count} expected={assembly.Received.Length} header={assembly.Frame is not null} reason={reason} age_ms={ageMs} retired_through={sequence}");
                 }
             }
-            pending.RemoveAt(0);
+            _pending.RemoveAt(0);
         }
-        Volatile.Write(ref depth, pending.Count);
+        Volatile.Write(ref _depth, _pending.Count);
     }
 }
 

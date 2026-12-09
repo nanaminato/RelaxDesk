@@ -1,48 +1,48 @@
 namespace RelaxDesk.Core;
 
-public delegate void MicrophonePcmFrame(ReadOnlySpan<short> samples, long timestamp100ns);
+public delegate void MicrophonePcmFrame(ReadOnlySpan<short> samples, long timestamp100Ns);
 
 /// <summary>Formats shared-mode mono PCM as 20 ms codec calls without retaining old samples across capture gaps.</summary>
 public sealed class MicrophonePcmFramer
 {
-    readonly short[] pending = new short[MicrophoneProtocol.SamplesPerFrame];
-    int buffered;
-    long timestamp;
-    bool wasMuted;
-    double previousGain;
+    readonly short[] _pending = new short[MicrophoneProtocol.SamplesPerFrame];
+    int _buffered;
+    long _timestamp;
+    bool _wasMuted;
+    double _previousGain;
 
-    public double Append(ReadOnlySpan<short> input, long timestamp100ns, bool discontinuity,
+    public double Append(ReadOnlySpan<short> input, long timestamp100Ns, bool discontinuity,
         double gain, bool muted, MicrophonePcmFrame send)
     {
-        if (timestamp100ns < 0 || !double.IsFinite(gain) || gain is < 0 or > 1)
+        if (timestamp100Ns < 0 || !double.IsFinite(gain) || gain is < 0 or > 1)
             throw new ArgumentOutOfRangeException(nameof(gain));
-        if (discontinuity || wasMuted != muted || previousGain != gain) Reset();
-        if (buffered != 0 && !input.IsEmpty)
+        if (discontinuity || _wasMuted != muted || _previousGain != gain) Reset();
+        if (_buffered != 0 && !input.IsEmpty)
         {
             // Some capture endpoints can jump without setting the discontinuity bit.
             // Allow ordinary timestamp jitter while rejecting a gap in a partial frame.
-            if (HasTimestampGap(timestamp, buffered, timestamp100ns)) Reset();
+            if (HasTimestampGap(_timestamp, _buffered, timestamp100Ns)) Reset();
         }
-        wasMuted = muted;
-        previousGain = gain;
+        _wasMuted = muted;
+        _previousGain = gain;
         double peak = 0;
         for (int offset = 0; offset < input.Length;)
         {
-            if (buffered == 0)
-                timestamp = checked(timestamp100ns + (long)offset * 10_000_000 / MicrophoneProtocol.SampleRate);
-            int count = Math.Min(pending.Length - buffered, input.Length - offset);
+            if (_buffered == 0)
+                _timestamp = checked(timestamp100Ns + (long)offset * 10_000_000 / MicrophoneProtocol.SampleRate);
+            int count = Math.Min(_pending.Length - _buffered, input.Length - offset);
             for (int i = 0; i < count; i++)
             {
                 short value = muted ? (short)0 : (short)Math.Round(input[offset + i] * gain);
-                pending[buffered + i] = value;
+                _pending[_buffered + i] = value;
                 peak = Math.Max(peak, Math.Abs((int)value) / 32768d);
             }
-            buffered += count;
+            _buffered += count;
             offset += count;
-            if (buffered != pending.Length) continue;
-            buffered = 0;
-            try { send(pending, timestamp); }
-            finally { Array.Clear(pending); }
+            if (_buffered != _pending.Length) continue;
+            _buffered = 0;
+            try { send(_pending, _timestamp); }
+            finally { Array.Clear(_pending); }
         }
         return peak;
     }
@@ -57,7 +57,7 @@ public sealed class MicrophonePcmFramer
 
     public void Reset()
     {
-        Array.Clear(pending);
-        buffered = 0;
+        Array.Clear(_pending);
+        _buffered = 0;
     }
 }

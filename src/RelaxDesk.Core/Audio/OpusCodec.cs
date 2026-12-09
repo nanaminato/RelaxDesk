@@ -2,37 +2,37 @@ namespace RelaxDesk.Core;
 
 internal sealed class OpusEncoder(int rate, int channels, int application) : IDisposable
 {
-    readonly OpusHandle handle = OpusNative.Open(true, rate, channels, application);
+    readonly OpusHandle _handle = OpusNative.Open(true, rate, channels, application);
 
-    public void SetBitrate(int bitrate) => OpusNative.Check(OpusNative.SetEncoderControl(handle, 4002, bitrate));
+    public void SetBitrate(int bitrate) => OpusNative.Check(OpusNative.SetEncoderControl(_handle, 4002, bitrate));
 
     public void SetLossPercent(int percent)
     {
-        OpusNative.Check(OpusNative.SetEncoderControl(handle, 4012, percent > 0 ? 1 : 0)); // OPUS_SET_INBAND_FEC
-        OpusNative.Check(OpusNative.SetEncoderControl(handle, 4014, percent)); // OPUS_SET_PACKET_LOSS_PERC
+        OpusNative.Check(OpusNative.SetEncoderControl(_handle, 4012, percent > 0 ? 1 : 0)); // OPUS_SET_INBAND_FEC
+        OpusNative.Check(OpusNative.SetEncoderControl(_handle, 4014, percent)); // OPUS_SET_PACKET_LOSS_PERC
     }
 
-    public void Reset() => OpusNative.Check(OpusNative.ResetEncoder(handle, 4028));
+    public void Reset() => OpusNative.Check(OpusNative.ResetEncoder(_handle, 4028));
 
     public unsafe int Encode(ReadOnlySpan<short> samples, Span<byte> packet)
     {
         fixed (short* input = samples)
         fixed (byte* output = packet)
         {
-            int bytes = OpusNative.Encode(handle, input, samples.Length / channels, output, packet.Length);
+            int bytes = OpusNative.Encode(_handle, input, samples.Length / channels, output, packet.Length);
             OpusNative.Check(bytes);
             return bytes;
         }
     }
 
-    public void Dispose() => handle.Dispose();
+    public void Dispose() => _handle.Dispose();
 }
 
 internal sealed class OpusDecoder(int rate, int channels) : IDisposable
 {
-    readonly OpusHandle handle = OpusNative.Open(false, rate, channels);
+    readonly OpusHandle _handle = OpusNative.Open(false, rate, channels);
 
-    public void Reset() => OpusNative.Check(OpusNative.ResetDecoder(handle, 4028));
+    public void Reset() => OpusNative.Check(OpusNative.ResetDecoder(_handle, 4028));
 
     public unsafe void Decode(ReadOnlySpan<byte> packet, Span<short> output, bool fec = false)
     {
@@ -42,7 +42,7 @@ internal sealed class OpusDecoder(int rate, int channels) : IDisposable
         {
             if (!packet.IsEmpty && OpusNative.SampleCount(input, packet.Length, rate) != frames)
                 throw new InvalidDataException("Unexpected Opus packet duration");
-            if (OpusNative.Decode(handle, input, packet.Length, samples, frames, fec ? 1 : 0) != frames)
+            if (OpusNative.Decode(_handle, input, packet.Length, samples, frames, fec ? 1 : 0) != frames)
                 throw new InvalidDataException("Invalid Opus packet");
         }
     }
@@ -53,5 +53,5 @@ internal sealed class OpusDecoder(int rate, int channels) : IDisposable
             return OpusNative.HasFec(input, packet.Length) == 1;
     }
 
-    public void Dispose() => handle.Dispose();
+    public void Dispose() => _handle.Dispose();
 }

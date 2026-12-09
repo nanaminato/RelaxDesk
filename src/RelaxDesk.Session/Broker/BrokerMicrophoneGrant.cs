@@ -12,11 +12,11 @@ internal sealed class BrokerMicrophoneGrant : IDisposable
 {
     const uint Grant = 0x0022A104, Revoke = 0x0022A108;
     internal static bool ReaderIsolationVerified => false;
-    readonly SafeFileHandle device;
+    readonly SafeFileHandle _device;
 
     BrokerMicrophoneGrant(SafeFileHandle device, long remoteHandle, ulong generation)
     {
-        this.device = device;
+        this._device = device;
         RemoteHandle = remoteHandle;
         Generation = generation;
     }
@@ -52,7 +52,7 @@ internal sealed class BrokerMicrophoneGrant : IDisposable
         }
     }
 
-    public void Dispose() => RevokeAndClose(device);
+    public void Dispose() => RevokeAndClose(_device);
 
     static void RevokeAndClose(SafeFileHandle handle)
     {

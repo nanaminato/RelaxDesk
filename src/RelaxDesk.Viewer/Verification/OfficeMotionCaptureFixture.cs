@@ -11,9 +11,9 @@ internal sealed class OfficeMotionCaptureFixture(int sequenceBits = 6, bool inte
     public const int TargetSequenceBits = 12;
     public const int TargetLastSequence = (1 << TargetSequenceBits) - 1;
     const double CellSize = 0.055, MarkerX = 0.08, MarkerY = 0.08, MarkerHeight = 0.10;
-    readonly ImageSource officeScene = OfficeTextQuality.RenderReferenceBitmap();
-    readonly double scrollPerFrame = 0.018 * (OfficeMotionClock.DefaultFrameRate / (double)framesPerSecond);
-    int sequence;
+    readonly ImageSource _officeScene = OfficeTextQuality.RenderReferenceBitmap();
+    readonly double _scrollPerFrame = 0.018 * (OfficeMotionClock.DefaultFrameRate / (double)framesPerSecond);
+    int _sequence;
 
     public int RenderCalls { get; private set; }
 
@@ -21,7 +21,7 @@ internal sealed class OfficeMotionCaptureFixture(int sequenceBits = 6, bool inte
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(number);
         ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(number, 1 << sequenceBits);
-        sequence = number;
+        _sequence = number;
         InvalidateVisual();
     }
 
@@ -39,17 +39,17 @@ internal sealed class OfficeMotionCaptureFixture(int sequenceBits = 6, bool inte
     protected override void OnRender(DrawingContext drawing)
     {
         RenderCalls++;
-        double scroll = ActualHeight * (sequence * scrollPerFrame % 1);
+        double scroll = ActualHeight * (_sequence * _scrollPerFrame % 1);
         if (integerScroll)
         {
             double scale = VisualTreeHelper.GetDpi(this).DpiScaleY;
             scroll = Math.Round(scroll * scale) / scale;
         }
-        drawing.DrawImage(officeScene, new Rect(0, -scroll, ActualWidth, ActualHeight));
-        drawing.DrawImage(officeScene, new Rect(0, ActualHeight - scroll, ActualWidth, ActualHeight));
+        drawing.DrawImage(_officeScene, new Rect(0, -scroll, ActualWidth, ActualHeight));
+        drawing.DrawImage(_officeScene, new Rect(0, ActualHeight - scroll, ActualWidth, ActualHeight));
         for (int cell = 0; cell < sequenceBits + 2; cell++)
         {
-            bool white = IsWhite(sequence, cell, sequenceBits);
+            bool white = IsWhite(_sequence, cell, sequenceBits);
             double x = ActualWidth * (MarkerX + CellSize * cell), y = ActualHeight * MarkerY;
             double height = ActualHeight * MarkerHeight;
             if (inverseMarkerRow) height /= 2;

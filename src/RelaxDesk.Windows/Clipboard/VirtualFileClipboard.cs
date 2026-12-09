@@ -36,36 +36,36 @@ internal sealed class VirtualFileClipboard : IDataObject, IDataObjectAsyncCapabi
     [DllImport("kernel32.dll")] static extern bool GlobalUnlock(nint memory);
     [DllImport("kernel32.dll")] static extern nint GlobalFree(nint memory);
 
-    readonly ClipboardFilePull pull;
-    readonly ClipboardFiles selection;
-    readonly short descriptor = Register("FileGroupDescriptorW");
-    readonly short contents = Register("FileContents");
-    readonly short effect = Register("Preferred DropEffect");
-    readonly object manifestLock = new();
-    ClipboardFilePull.Item[]? manifest;
-    int asyncMode = 1, operation;
-    int valid = 1;
+    readonly ClipboardFilePull _pull;
+    readonly ClipboardFiles _selection;
+    readonly short _descriptor = Register("FileGroupDescriptorW");
+    readonly short _contents = Register("FileContents");
+    readonly short _effect = Register("Preferred DropEffect");
+    readonly object _manifestLock = new();
+    ClipboardFilePull.Item[]? _manifest;
+    int _asyncMode = 1, _operation;
+    int _valid = 1;
 
     internal VirtualFileClipboard(ClipboardFilePull pull, ClipboardFiles selection)
     {
-        this.pull = pull;
-        this.selection = selection.Own();
+        this._pull = pull;
+        this._selection = selection.Own();
     }
 
     internal static void Initialize() => Marshal.ThrowExceptionForHR(OleInitialize(0));
     internal void Publish() => Marshal.ThrowExceptionForHR(OleSetClipboard(this));
     internal bool Current => OleIsCurrentClipboard(this) == 0;
-    internal ClipboardFiles CopySelection() => selection.Own();
+    internal ClipboardFiles CopySelection() => _selection.Own();
     internal void Invalidate()
     {
-        Volatile.Write(ref valid, 0);
+        Volatile.Write(ref _valid, 0);
         if (Current) Marshal.ThrowExceptionForHR(OleSetClipboard(null));
     }
 
     void Check()
     {
-        if (Volatile.Read(ref valid) == 0) throw new IOException("Clipboard selection was replaced");
-        pull.Check();
+        if (Volatile.Read(ref _valid) == 0) throw new IOException("Clipboard selection was replaced");
+        _pull.Check();
     }
 
     static short Register(string format)
@@ -80,11 +80,11 @@ internal sealed class VirtualFileClipboard : IDataObject, IDataObjectAsyncCapabi
 
     public int QueryGetData(ref FORMATETC format)
     {
-        if (Volatile.Read(ref valid) == 0 || format.dwAspect != DVASPECT.DVASPECT_CONTENT)
+        if (Volatile.Read(ref _valid) == 0 || format.dwAspect != DVASPECT.DVASPECT_CONTENT)
             return InvalidFormat;
-        if (format.cfFormat == contents && (format.tymed & TYMED.TYMED_ISTREAM) != 0)
+        if (format.cfFormat == _contents && (format.tymed & TYMED.TYMED_ISTREAM) != 0)
             return format.lindex >= -1 ? 0 : InvalidIndex;
-        if ((format.cfFormat == descriptor || format.cfFormat == effect) &&
+        if ((format.cfFormat == _descriptor || format.cfFormat == _effect) &&
             (format.tymed & TYMED.TYMED_HGLOBAL) != 0 && format.lindex == -1) return 0;
         return InvalidFormat;
     }
@@ -96,17 +96,17 @@ internal sealed class VirtualFileClipboard : IDataObject, IDataObjectAsyncCapabi
         try
         {
             Check();
-            if (format.cfFormat == effect) { medium = GlobalData([1, 0, 0, 0]); return; }
+            if (format.cfFormat == _effect) { medium = GlobalData([1, 0, 0, 0]); return; }
             ClipboardFilePull.Item[] items;
-            lock (manifestLock) items = manifest ??= pull.Describe(selection).GetAwaiter().GetResult();
-            if (format.cfFormat == descriptor) { medium = GlobalData(Descriptors(items)); return; }
+            lock (_manifestLock) items = _manifest ??= _pull.Describe(_selection).GetAwaiter().GetResult();
+            if (format.cfFormat == _descriptor) { medium = GlobalData(Descriptors(items)); return; }
             int index = format.lindex;
             if ((uint)index >= (uint)items.Length || items[index].Entry.Directory)
                 throw new COMException("Invalid virtual file index", InvalidIndex);
             medium = new STGMEDIUM
             {
                 tymed = TYMED.TYMED_ISTREAM,
-                unionmember = Marshal.GetComInterfaceForObject(new ContentStream(pull, items[index], Check), typeof(IStream))
+                unionmember = Marshal.GetComInterfaceForObject(new ContentStream(_pull, items[index], Check), typeof(IStream))
             };
         }
         catch (Exception error) when (error is IOException or InvalidDataException or OperationCanceledException or UnauthorizedAccessException)
@@ -124,8 +124,8 @@ internal sealed class VirtualFileClipboard : IDataObject, IDataObjectAsyncCapabi
         {
             var item = items[index];
             var descriptor = bytes.AsSpan(4 + index * descriptorSize, descriptorSize);
-            const uint Attributes = 4, FileSize = 0x40, Unicode = 0x80000000;
-            BinaryPrimitives.WriteUInt32LittleEndian(descriptor, Attributes | Unicode | (item.Entry.Directory ? 0 : FileSize));
+            const uint attributes = 4, fileSize = 0x40, unicode = 0x80000000;
+            BinaryPrimitives.WriteUInt32LittleEndian(descriptor, attributes | unicode | (item.Entry.Directory ? 0 : fileSize));
             BinaryPrimitives.WriteUInt32LittleEndian(descriptor[36..], item.Entry.Directory ? 0x10u : 0x80u);
             BinaryPrimitives.WriteUInt32LittleEndian(descriptor[64..], (uint)(item.Entry.Length >> 32));
             BinaryPrimitives.WriteUInt32LittleEndian(descriptor[68..], (uint)item.Entry.Length);
@@ -148,7 +148,7 @@ internal sealed class VirtualFileClipboard : IDataObject, IDataObjectAsyncCapabi
     public IEnumFORMATETC EnumFormatEtc(DATADIR direction)
     {
         if (direction != DATADIR.DATADIR_GET) throw new COMException("Write formats unavailable", NotImplemented);
-        FORMATETC[] formats = [Format(descriptor, TYMED.TYMED_HGLOBAL), Format(contents, TYMED.TYMED_ISTREAM, 0), Format(effect, TYMED.TYMED_HGLOBAL)];
+        FORMATETC[] formats = [Format(_descriptor, TYMED.TYMED_HGLOBAL), Format(_contents, TYMED.TYMED_ISTREAM, 0), Format(_effect, TYMED.TYMED_HGLOBAL)];
         Marshal.ThrowExceptionForHR(SHCreateStdEnumFmtEtc((uint)formats.Length, formats, out var result));
         return result;
     }
@@ -169,15 +169,15 @@ internal sealed class VirtualFileClipboard : IDataObject, IDataObjectAsyncCapabi
     public void DUnadvise(int connection) => throw new COMException("Clipboard notifications unsupported", AdvisoryUnsupported);
     public int EnumDAdvise(out IEnumSTATDATA? result) { result = null; return AdvisoryUnsupported; }
 
-    public void SetAsyncMode(bool enabled) => Volatile.Write(ref asyncMode, enabled ? 1 : 0);
-    public void GetAsyncMode(out bool enabled) => enabled = Volatile.Read(ref asyncMode) != 0;
-    public void StartOperation(nint reserved) => Interlocked.Increment(ref operation);
-    public void InOperation(out bool active) => active = Volatile.Read(ref operation) > 0;
+    public void SetAsyncMode(bool enabled) => Volatile.Write(ref _asyncMode, enabled ? 1 : 0);
+    public void GetAsyncMode(out bool enabled) => enabled = Volatile.Read(ref _asyncMode) != 0;
+    public void StartOperation(nint reserved) => Interlocked.Increment(ref _operation);
+    public void InOperation(out bool active) => active = Volatile.Read(ref _operation) > 0;
     public void EndOperation(int result, nint reserved, uint effect)
     {
         int current;
-        do { current = Volatile.Read(ref operation); }
-        while (current > 0 && Interlocked.CompareExchange(ref operation, current - 1, current) != current);
+        do { current = Volatile.Read(ref _operation); }
+        while (current > 0 && Interlocked.CompareExchange(ref _operation, current - 1, current) != current);
     }
 
     // COM consumers can inspect length, request a medium or seek without
@@ -185,22 +185,22 @@ internal sealed class VirtualFileClipboard : IDataObject, IDataObjectAsyncCapabi
     [ComVisible(true), ClassInterface(ClassInterfaceType.None)]
     internal sealed class ContentStream(ClipboardFilePull pull, ClipboardFilePull.Item item, Action check) : IStream
     {
-        ClipboardReadSpool? file;
-        long position;
+        ClipboardReadSpool? _file;
+        long _position;
 
         public void Read(byte[] buffer, int count, nint read)
         {
-            int length = (int)Math.Min(count, Math.Max(0, item.Entry.Length - position));
+            int length = (int)Math.Min(count, Math.Max(0, item.Entry.Length - _position));
             int actual = 0;
-            if (length > 0 || (count > 0 && file is not null))
+            if (length > 0 || (count > 0 && _file is not null))
             {
                 try
                 {
-                    if (file is null) check();
+                    if (_file is null) check();
                     pull.Check();
-                    file ??= pull.Open(item);
-                    actual = file.Read(position, buffer, length);
-                    position += actual;
+                    _file ??= pull.Open(item);
+                    actual = _file.Read(_position, buffer, length);
+                    _position += actual;
                 }
                 catch (Exception error) when (error is IOException or InvalidDataException or OperationCanceledException or UnauthorizedAccessException)
                 {
@@ -212,11 +212,11 @@ internal sealed class VirtualFileClipboard : IDataObject, IDataObjectAsyncCapabi
 
         public void Seek(long displacement, int origin, nint result)
         {
-            long offset = origin switch { 0 => 0, 1 => position, 2 => item.Entry.Length, _ => -1 };
+            long offset = origin switch { 0 => 0, 1 => _position, 2 => item.Entry.Length, _ => -1 };
             if (offset < 0 || displacement < -offset || displacement > long.MaxValue - offset)
                 throw new COMException("Invalid clipboard stream offset", unchecked((int)0x80030001));
-            position = offset + displacement;
-            if (result != 0) Marshal.WriteInt64(result, position);
+            _position = offset + displacement;
+            if (result != 0) Marshal.WriteInt64(result, _position);
         }
 
         public void CopyTo(IStream target, long count, nint read, nint written)

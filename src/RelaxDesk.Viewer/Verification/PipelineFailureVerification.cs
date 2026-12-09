@@ -31,20 +31,20 @@ public sealed partial class ViewerWindow
         var window = new ViewerWindow { ShowActivated = false }; window.host.Text = "127.0.0.1"; window.port.Text = number.ToString();
         window.fingerprint.Text = pin; window.token.Password = token; window.pinnedConnection.IsChecked = true; window.gpuRendering.IsChecked = false;
         Exception original = mode == "cpu-submit" ? new IOException("Injected display IO fixture") : mode == "viewer-update" ? new InvalidOperationException("Injected UI callback fixture") : new InvalidDataException("Injected pipeline stage fixture");
-        window.pipelineFaultForVerification = stage => { if (stage == mode && Volatile.Read(ref window.smokeFrames) >= 3) throw original; };
+        window._pipelineFaultForVerification = stage => { if (stage == mode && Volatile.Read(ref window._smokeFrames) >= 3) throw original; };
         Task? running = null;
         window.Loaded += async (_, _) =>
         {
             try
             {
                 running = window.ConnectVideo(); await running.WaitAsync(deadline.Token);
-                var failure = window.lastPipelineFailure;
+                var failure = window._lastPipelineFailure;
                 if (failure is null || !ReferenceEquals(failure.Error, original) || failure.Stage != mode || failure.Worker != (mode == "cpu-submit" ? "cpu-render" : mode == "viewer-update" ? "ui-state" : "media") || failure.CompletedFrames < 3)
                     throw new IOException("Original stage fault was replaced by sibling cancellation/closure");
-                if (window.connectionPhase != ConnectionPhase.Failed || window.connectionGeneration != 1 || window.connectionRun is not null || window.session is not null || !window.ConnectionPanelVisible)
+                if (window._connectionPhase != ConnectionPhase.Failed || window._connectionGeneration != 1 || window._connectionRun is not null || window._session is not null || !window.ConnectionPanelVisible)
                     throw new IOException("Invalid media/UI fault retried or left active session state");
                 if (!window.status.Text.Contains(mode == "cpu-submit" ? "画面显示失败" : mode == "viewer-update" ? "界面更新失败" : "视频解码失败")) throw new IOException("Pipeline failure misclassified in UI");
-                if (window.connectionError?.Stage != mode || window.connectionError.CorrelationId == "none" || window.errorReport.Text.Contains(original.Message) || window.errorReport.Text.Contains(token) || window.errorReport.Text.Contains(pin))
+                if (window._connectionError?.Stage != mode || window._connectionError.CorrelationId == "none" || window.errorReport.Text.Contains(original.Message) || window.errorReport.Text.Contains(token) || window.errorReport.Text.Contains(pin))
                     throw new IOException("Actual pipeline error detail missing or disclosed sensitive data");
                 await host.WaitForExitAsync(deadline.Token); string output = await logs;
                 if (host.ExitCode != 0 || !output.Contains("session_cleanup native_live_resources=0") || !GraphicsDiagnostics.Resources().Empty)

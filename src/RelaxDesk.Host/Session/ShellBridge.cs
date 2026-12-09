@@ -6,88 +6,88 @@ namespace RelaxDesk.Host;
 // session so delayed UI commands cannot affect a new connection.
 internal sealed class ShellBridge : IDisposable
 {
-    readonly CancellationTokenSource stop;
-    readonly object sync = new();
-    Session? current;
-    Session? pendingConsent;
+    readonly CancellationTokenSource _stop;
+    readonly object _sync = new();
+    Session? _current;
+    Session? _pendingConsent;
     // The UI queues this before editing the trust file. Serializing it with
     // the commit point prevents a later confirmation from kicking another session.
-    readonly HashSet<string> revoked = new(StringComparer.Ordinal);
-    bool revocationOverflow;
+    readonly HashSet<string> _revoked = new(StringComparer.Ordinal);
+    bool _revocationOverflow;
 
     public bool IsDeviceRevoked(string fingerprint)
     {
-        lock (sync) return revocationOverflow || revoked.Contains(fingerprint);
+        lock (_sync) return _revocationOverflow || _revoked.Contains(fingerprint);
     }
 
     public T? IfDeviceNotRevoked<T>(string fingerprint, Func<T?> action) where T : class
     {
-        lock (sync) return revocationOverflow || revoked.Contains(fingerprint) ? default : action();
+        lock (_sync) return _revocationOverflow || _revoked.Contains(fingerprint) ? default : action();
     }
     public ShellBridge(CancellationTokenSource stop, bool readCommands = true)
     {
-        this.stop = stop;
+        this._stop = stop;
         if (readCommands) _ = Task.Run(ReadCommands);
     }
     public static void Emit(string type, string? address = null, int port = 0, string[]? features = null, string? sessionId = null, bool fullControl = false, string? deviceFingerprint = null, string? requestId = null, string? desktopReason = null, string? serverFingerprint = null, bool passwordLogin = false, bool reconnectOnly = false, string? clientPlatform = null)
         => Console.WriteLine("RD_EVENT " + JsonSerializer.Serialize(new { type, address, port, features, sessionId, fullControl, deviceFingerprint, requestId, desktopReason, serverFingerprint, passwordLogin, reconnectOnly, clientPlatform, version = BuildIdentity.Version }));
     public Session Begin()
     {
-        lock (sync)
+        lock (_sync)
         {
-            if (current is not null) throw new InvalidOperationException("Session already active");
-            return current = new Session(this, stop.Token);
+            if (_current is not null) throw new InvalidOperationException("Session already active");
+            return _current = new Session(this, _stop.Token);
         }
     }
     public Session? BeginPendingConsent()
     {
-        lock (sync)
+        lock (_sync)
         {
-            if (pendingConsent is not null || current is not null) return null;
-            return pendingConsent = new Session(this, stop.Token);
+            if (_pendingConsent is not null || _current is not null) return null;
+            return _pendingConsent = new Session(this, _stop.Token);
         }
     }
 
     public Session PromoteConsent(Session scope)
     {
-        lock (sync)
+        lock (_sync)
         {
-            if (!ReferenceEquals(scope, pendingConsent) || current is not null)
+            if (!ReferenceEquals(scope, _pendingConsent) || _current is not null)
                 throw new InvalidOperationException("Consent cannot be promoted.");
-            pendingConsent = null;
-            return current = scope;
+            _pendingConsent = null;
+            return _current = scope;
         }
     }
     async Task ReadCommands()
     {
         try
         {
-            while (!stop.IsCancellationRequested)
+            while (!_stop.IsCancellationRequested)
             {
-                string? line = await Console.In.ReadLineAsync(stop.Token);
+                string? line = await Console.In.ReadLineAsync(_stop.Token);
                 if (line is null or "STOP")
                 {
                     HostSessionLog.Write($"host_cancel source={(line is null ? "shell_stdin_eof" : "shell_stop_command")}");
-                    stop.Cancel();
+                    _stop.Cancel();
                     return;
                 }
                 if (line.Length > 96) continue;
                 string[] parts = line.Split(' ');
                 if (parts.Length != 2) continue;
-                lock (sync)
+                lock (_sync)
                 {
                     if (parts[0] == "REVOKE" && DeviceTrustStore.IsFingerprint(parts[1]))
                     {
-                        if (revoked.Count >= 128) revocationOverflow = true;
-                        else revoked.Add(parts[1]);
-                        if (current?.Device == parts[1])
+                        if (_revoked.Count >= 128) _revocationOverflow = true;
+                        else _revoked.Add(parts[1]);
+                        if (_current?.Device == parts[1])
                         {
                             HostSessionLog.Write("session_cancel source=device_revoked");
-                            current.Lifetime.Cancel();
+                            _current.Lifetime.Cancel();
                         }
                         continue;
                     }
-                    var scope = current?.Id == parts[1] ? current : pendingConsent;
+                    var scope = _current?.Id == parts[1] ? _current : _pendingConsent;
                     if (scope is null || parts[1] != scope.Id) continue;
                     switch (parts[0])
                     {
@@ -111,8 +111,8 @@ internal sealed class ShellBridge : IDisposable
                             if (!decision.HasValue) break;
                             if (decision == ConsentDecision.Allow && scope.Device is { } device)
                             {
-                                if (parts[0] is "APPROVE_NEW" or "APPROVE_REMEMBER") revoked.Remove(device);
-                                else if (revoked.Contains(device) || revocationOverflow) decision = ConsentDecision.Deny;
+                                if (parts[0] is "APPROVE_NEW" or "APPROVE_REMEMBER") _revoked.Remove(device);
+                                else if (_revoked.Contains(device) || _revocationOverflow) decision = ConsentDecision.Deny;
                             }
                             scope.Remember = decision == ConsentDecision.Allow && parts[0] == "APPROVE_REMEMBER";
                             scope.Consent.TryDecide(parts[1], decision.Value);
@@ -123,41 +123,41 @@ internal sealed class ShellBridge : IDisposable
         }
         catch (Exception error) when (error is OperationCanceledException or IOException or ObjectDisposedException) { }
     }
-    public void Dispose() { lock (sync) { current?.Dispose(); pendingConsent?.Dispose(); } }
+    public void Dispose() { lock (_sync) { _current?.Dispose(); _pendingConsent?.Dispose(); } }
 
     internal sealed class Session : IDisposable
     {
-        readonly ShellBridge owner;
+        readonly ShellBridge _owner;
         internal readonly ConsentRequest Consent = new();
         internal readonly CancellationTokenSource Lifetime;
         internal bool Requested;
         internal bool Remember;
         internal string? Device;
-        bool disposed;
-        int windowsDisconnected;
-        internal bool WindowsDisconnected => Volatile.Read(ref windowsDisconnected) != 0;
-        internal void MarkWindowsDisconnected() => Volatile.Write(ref windowsDisconnected, 1);
-        int externalRdpTakeover;
-        internal bool ExternalRdpTakeover => Volatile.Read(ref externalRdpTakeover) != 0;
-        internal void MarkExternalRdpTakeover() => Volatile.Write(ref externalRdpTakeover, 1);
+        bool _disposed;
+        int _windowsDisconnected;
+        internal bool WindowsDisconnected => Volatile.Read(ref _windowsDisconnected) != 0;
+        internal void MarkWindowsDisconnected() => Volatile.Write(ref _windowsDisconnected, 1);
+        int _externalRdpTakeover;
+        internal bool ExternalRdpTakeover => Volatile.Read(ref _externalRdpTakeover) != 0;
+        internal void MarkExternalRdpTakeover() => Volatile.Write(ref _externalRdpTakeover, 1);
         public string Id => Consent.Id;
         public CancellationToken Token => Lifetime.Token;
         internal Session(ShellBridge owner, CancellationToken stop)
-        { this.owner = owner; Lifetime = CancellationTokenSource.CreateLinkedTokenSource(stop); }
+        { this._owner = owner; Lifetime = CancellationTokenSource.CreateLinkedTokenSource(stop); }
         internal bool BindTrustedDevice(string fingerprint)
         {
-            lock (owner.sync)
+            lock (_owner._sync)
             {
-                if (disposed || Requested || owner.revocationOverflow || owner.revoked.Contains(fingerprint)) return false;
+                if (_disposed || Requested || _owner._revocationOverflow || _owner._revoked.Contains(fingerprint)) return false;
                 Device = fingerprint;
                 return true;
             }
         }
         public Task<ConsentDecision> Request(string endpoint, string[] features, bool fullControl, string? deviceFingerprint, CancellationToken cancellation, bool passwordLogin = false, bool reconnectOnly = false, string? clientPlatform = null)
         {
-            lock (owner.sync)
+            lock (_owner._sync)
             {
-                if (disposed || Requested) throw new InvalidOperationException("Consent request is no longer available");
+                if (_disposed || Requested) throw new InvalidOperationException("Consent request is no longer available");
                 Requested = true;
                 Device = deviceFingerprint;
                 Emit("approval-request", endpoint, features: features, sessionId: Id, fullControl: fullControl, deviceFingerprint: deviceFingerprint, passwordLogin: passwordLogin, reconnectOnly: reconnectOnly, clientPlatform: clientPlatform);
@@ -167,12 +167,12 @@ internal sealed class ShellBridge : IDisposable
         }
         public void Dispose()
         {
-            lock (owner.sync)
+            lock (_owner._sync)
             {
-                if (disposed) return;
-                disposed = true;
-                if (ReferenceEquals(owner.current, this)) owner.current = null;
-                if (ReferenceEquals(owner.pendingConsent, this)) owner.pendingConsent = null;
+                if (_disposed) return;
+                _disposed = true;
+                if (ReferenceEquals(_owner._current, this)) _owner._current = null;
+                if (ReferenceEquals(_owner._pendingConsent, this)) _owner._pendingConsent = null;
                 Consent.Dispose(); Lifetime.Cancel(); Lifetime.Dispose();
             }
         }

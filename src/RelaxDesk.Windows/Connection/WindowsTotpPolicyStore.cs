@@ -18,22 +18,22 @@ public sealed class WindowsTotpPolicyStore
     private const int StateLength = 58;
     private const int MaximumFailures = 5;
     private const int FailureWindowSeconds = 300;
-    private readonly TotpAdmission verifier;
-    private readonly TimeProvider clock;
-    private readonly string mutexName;
-    private readonly string keyPath;
-    private readonly SecurityIdentifier owner;
+    private readonly TotpAdmission _verifier;
+    private readonly TimeProvider _clock;
+    private readonly string _mutexName;
+    private readonly string _keyPath;
+    private readonly SecurityIdentifier _owner;
 
     public WindowsTotpPolicyStore(TimeProvider? clock = null) : this(DefaultKeyPath, "", clock) { }
 
     internal WindowsTotpPolicyStore(string keyPath, string fixture, TimeProvider? clock)
     {
-        this.clock = clock ?? TimeProvider.System;
-        verifier = new(this.clock);
+        this._clock = clock ?? TimeProvider.System;
+        _verifier = new(this._clock);
         using var identity = WindowsIdentity.GetCurrent();
-        owner = identity.User ?? throw new System.Security.SecurityException("Admission policy owner SID unavailable.");
-        this.keyPath = keyPath;
-        mutexName = @"Global\RelaxDesk.AdmissionV1." + owner.Value + fixture;
+        _owner = identity.User ?? throw new System.Security.SecurityException("Admission policy owner SID unavailable.");
+        this._keyPath = keyPath;
+        _mutexName = @"Global\RelaxDesk.AdmissionV1." + _owner.Value + fixture;
     }
 
     public TotpPolicySnapshot ReadPolicy() => InTransaction(key =>
@@ -46,7 +46,7 @@ public sealed class WindowsTotpPolicyStore
 
     public bool Bind(byte[] seed, string confirmation)
     {
-        return InTransaction(key => verifier.VerifyAndConsume(seed, confirmation, step =>
+        return InTransaction(key => _verifier.VerifyAndConsume(seed, confirmation, step =>
         {
             Write(key, new(DeviceAdmissionPolicy.TotpForNewDevices, Guid.NewGuid()), seed, step, 0, 0);
             return true;
@@ -65,11 +65,11 @@ public sealed class WindowsTotpPolicyStore
         if (state.Snapshot != expected || state.Snapshot.Policy == DeviceAdmissionPolicy.LocalApproval)
             return false;
 
-        long now = clock.GetUtcNow().ToUnixTimeSeconds();
+        long now = _clock.GetUtcNow().ToUnixTimeSeconds();
         if (now < 0) return false;
         bool inFailureWindow = now < state.FailureUntil;
         if (inFailureWindow && state.Failures == MaximumFailures) return false;
-        bool accepted = verifier.VerifyAndConsume(state.Seed, code, step =>
+        bool accepted = _verifier.VerifyAndConsume(state.Seed, code, step =>
         {
             if (step <= state.LastStep)
                 return false;
@@ -88,7 +88,7 @@ public sealed class WindowsTotpPolicyStore
 
     private T InTransaction<T>(Func<RegistryKey, T> operation)
     {
-        using var mutex = new Mutex(false, mutexName);
+        using var mutex = new Mutex(false, _mutexName);
         try
         {
             if (!mutex.WaitOne(TimeSpan.FromSeconds(2)))
@@ -102,14 +102,14 @@ public sealed class WindowsTotpPolicyStore
         try
         {
             var security = new RegistrySecurity();
-            security.SetOwner(owner);
+            security.SetOwner(_owner);
             security.SetAccessRuleProtection(true, false);
-            security.AddAccessRule(new RegistryAccessRule(owner, RegistryRights.FullControl, AccessControlType.Allow));
-            using var key = Registry.CurrentUser.CreateSubKey(keyPath, RegistryKeyPermissionCheck.ReadWriteSubTree, security);
+            security.AddAccessRule(new RegistryAccessRule(_owner, RegistryRights.FullControl, AccessControlType.Allow));
+            using var key = Registry.CurrentUser.CreateSubKey(_keyPath, RegistryKeyPermissionCheck.ReadWriteSubTree, security);
             var actual = key.GetAccessControl(AccessControlSections.Owner | AccessControlSections.Access);
-            if (!owner.Equals(actual.GetOwner(typeof(SecurityIdentifier))) || !actual.AreAccessRulesProtected ||
+            if (!_owner.Equals(actual.GetOwner(typeof(SecurityIdentifier))) || !actual.AreAccessRulesProtected ||
                 actual.GetAccessRules(true, true, typeof(SecurityIdentifier)).Cast<RegistryAccessRule>()
-                    .Any(rule => rule.AccessControlType == AccessControlType.Allow && !owner.Equals(rule.IdentityReference)))
+                    .Any(rule => rule.AccessControlType == AccessControlType.Allow && !_owner.Equals(rule.IdentityReference)))
                 throw new System.Security.SecurityException("Admission policy key ACL is invalid.");
             return operation(key);
         }

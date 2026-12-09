@@ -16,10 +16,10 @@ public sealed class LocalizationManager
     static readonly Lazy<LocalizationManager> SharedInstance = new(() => CreateDefault());
     public static LocalizationManager Current => SharedInstance.Value;
 
-    readonly object gate = new();
-    readonly Dictionary<string, LanguagePack> packs = new(StringComparer.OrdinalIgnoreCase);
-    readonly string? preferencePath;
-    string currentCode = DefaultLanguageCode;
+    readonly object _gate = new();
+    readonly Dictionary<string, LanguagePack> _packs = new(StringComparer.OrdinalIgnoreCase);
+    readonly string? _preferencePath;
+    string _currentCode = DefaultLanguageCode;
 
     public event EventHandler? LanguageChanged;
 
@@ -29,7 +29,7 @@ public sealed class LocalizationManager
         CultureInfo? systemCulture = null,
         bool loadEmbedded = true)
     {
-        preferencePath = preferenceFilePath;
+        _preferencePath = preferenceFilePath;
         if (loadEmbedded)
             LoadEmbeddedPacks();
         if (externalDirectories is not null)
@@ -39,13 +39,13 @@ public sealed class LocalizationManager
         }
 
         string? saved = TryLoadSavedLanguage();
-        if (!string.IsNullOrWhiteSpace(saved) && packs.ContainsKey(saved))
+        if (!string.IsNullOrWhiteSpace(saved) && _packs.ContainsKey(saved))
         {
-            currentCode = packs[saved].Code;
+            _currentCode = _packs[saved].Code;
         }
         else
         {
-            currentCode = ResolveSystemLanguage(systemCulture ?? CultureInfo.CurrentUICulture);
+            _currentCode = ResolveSystemLanguage(systemCulture ?? CultureInfo.CurrentUICulture);
         }
     }
 
@@ -61,16 +61,16 @@ public sealed class LocalizationManager
 
     public string CurrentLanguageCode
     {
-        get { lock (gate) return currentCode; }
+        get { lock (_gate) return _currentCode; }
     }
 
     public IReadOnlyList<LanguageOption> AvailableLanguages
     {
         get
         {
-            lock (gate)
+            lock (_gate)
             {
-                return packs.Values
+                return _packs.Values
                     .OrderBy(p => p.IsCustom ? 1 : 0)
                     .ThenBy(p => p.Code, StringComparer.OrdinalIgnoreCase)
                     .Select(p => new LanguageOption(p.Code, p.DisplayName, p.IsCustom))
@@ -83,16 +83,16 @@ public sealed class LocalizationManager
     {
         if (string.IsNullOrWhiteSpace(code)) return false;
         string resolved;
-        lock (gate)
+        lock (_gate)
         {
-            if (!packs.TryGetValue(code.Trim(), out var pack)) return false;
+            if (!_packs.TryGetValue(code.Trim(), out var pack)) return false;
             resolved = pack.Code;
-            if (string.Equals(currentCode, resolved, StringComparison.OrdinalIgnoreCase))
+            if (string.Equals(_currentCode, resolved, StringComparison.OrdinalIgnoreCase))
             {
                 if (persist) TrySaveLanguage(resolved);
                 return true;
             }
-            currentCode = resolved;
+            _currentCode = resolved;
         }
         if (persist) TrySaveLanguage(resolved);
         LanguageChanged?.Invoke(this, EventArgs.Empty);
@@ -102,16 +102,16 @@ public sealed class LocalizationManager
     public string Get(string key)
     {
         if (string.IsNullOrEmpty(key)) return string.Empty;
-        lock (gate)
+        lock (_gate)
         {
-            if (packs.TryGetValue(currentCode, out var current) &&
+            if (_packs.TryGetValue(_currentCode, out var current) &&
                 current.Strings.TryGetValue(key, out string? value) &&
                 !string.IsNullOrEmpty(value))
             {
                 return value;
             }
-            if (!string.Equals(currentCode, DefaultLanguageCode, StringComparison.OrdinalIgnoreCase) &&
-                packs.TryGetValue(DefaultLanguageCode, out var fallback) &&
+            if (!string.Equals(_currentCode, DefaultLanguageCode, StringComparison.OrdinalIgnoreCase) &&
+                _packs.TryGetValue(DefaultLanguageCode, out var fallback) &&
                 fallback.Strings.TryGetValue(key, out string? fallbackValue) &&
                 !string.IsNullOrEmpty(fallbackValue))
             {
@@ -137,18 +137,18 @@ public sealed class LocalizationManager
 
     public string ResolveSystemLanguage(CultureInfo culture)
     {
-        lock (gate)
+        lock (_gate)
         {
-            if (packs.Count == 0) return DefaultLanguageCode;
+            if (_packs.Count == 0) return DefaultLanguageCode;
 
             // 1. Exact match (e.g., "zh-CN", "en-US")
-            if (!string.IsNullOrWhiteSpace(culture.Name) && packs.TryGetValue(culture.Name, out var exact))
+            if (!string.IsNullOrWhiteSpace(culture.Name) && _packs.TryGetValue(culture.Name, out var exact))
                 return exact.Code;
 
             // 2. Parent chain match (e.g., "zh-Hans-CN" -> "zh-Hans" -> "zh")
             for (var parent = culture.Parent; parent is not null && !string.IsNullOrEmpty(parent.Name); parent = parent.Parent)
             {
-                if (packs.TryGetValue(parent.Name, out var parentMatch))
+                if (_packs.TryGetValue(parent.Name, out var parentMatch))
                     return parentMatch.Code;
             }
 
@@ -156,10 +156,10 @@ public sealed class LocalizationManager
             string iso = culture.TwoLetterISOLanguageName;
             if (!string.IsNullOrWhiteSpace(iso) && !string.Equals(iso, "iv", StringComparison.OrdinalIgnoreCase))
             {
-                if (packs.TryGetValue(iso, out var isoExact))
+                if (_packs.TryGetValue(iso, out var isoExact))
                     return isoExact.Code;
 
-                var prefixMatch = packs.Values
+                var prefixMatch = _packs.Values
                     .OrderBy(p => p.IsCustom ? 1 : 0)
                     .ThenBy(p => p.Code, StringComparer.OrdinalIgnoreCase)
                     .FirstOrDefault(p => p.Code.StartsWith(iso + "-", StringComparison.OrdinalIgnoreCase));
@@ -168,7 +168,7 @@ public sealed class LocalizationManager
             }
 
             // 4. Fallback to English if completely unmatched
-            return packs.TryGetValue(DefaultLanguageCode, out var english) ? english.Code : DefaultLanguageCode;
+            return _packs.TryGetValue(DefaultLanguageCode, out var english) ? english.Code : DefaultLanguageCode;
         }
     }
 
@@ -229,9 +229,9 @@ public sealed class LocalizationManager
 
     void MergePack(LanguagePack incoming)
     {
-        lock (gate)
+        lock (_gate)
         {
-            if (packs.TryGetValue(incoming.Code, out var existing))
+            if (_packs.TryGetValue(incoming.Code, out var existing))
             {
                 foreach (var kv in incoming.Strings)
                 {
@@ -243,7 +243,7 @@ public sealed class LocalizationManager
             }
             else
             {
-                packs[incoming.Code] = incoming;
+                _packs[incoming.Code] = incoming;
             }
         }
     }
@@ -311,13 +311,13 @@ public sealed class LocalizationManager
 
     string? TryLoadSavedLanguage()
     {
-        if (string.IsNullOrWhiteSpace(preferencePath) || !File.Exists(preferencePath))
+        if (string.IsNullOrWhiteSpace(_preferencePath) || !File.Exists(_preferencePath))
             return null;
         try
         {
-            var info = new FileInfo(preferencePath);
+            var info = new FileInfo(_preferencePath);
             if (info.Length == 0 || info.Length > 4096) return null;
-            using var stream = File.OpenRead(preferencePath);
+            using var stream = File.OpenRead(_preferencePath);
             var pref = JsonSerializer.Deserialize<LanguagePreference>(stream);
             return pref?.LanguageCode?.Trim();
         }
@@ -329,17 +329,17 @@ public sealed class LocalizationManager
 
     void TrySaveLanguage(string code)
     {
-        if (string.IsNullOrWhiteSpace(preferencePath)) return;
+        if (string.IsNullOrWhiteSpace(_preferencePath)) return;
         try
         {
-            string? dir = Path.GetDirectoryName(preferencePath);
+            string? dir = Path.GetDirectoryName(_preferencePath);
             if (!string.IsNullOrWhiteSpace(dir))
                 Directory.CreateDirectory(dir);
-            string temp = preferencePath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            string temp = _preferencePath + "." + Guid.NewGuid().ToString("N") + ".tmp";
             try
             {
                 File.WriteAllBytes(temp, JsonSerializer.SerializeToUtf8Bytes(new LanguagePreference(code)));
-                File.Move(temp, preferencePath, overwrite: true);
+                File.Move(temp, _preferencePath, overwrite: true);
             }
             finally
             {

@@ -3,42 +3,42 @@ using RelaxDesk.Windows;
 namespace RelaxDesk.Viewer;
 public sealed partial class ViewerWindow
 {
-    FileTransferClient? fileClient;
-    FileTransferQueue? fileQueue;
-    (string Pin, string Scope, TransferQueueRecovery Queue)? interruptedFiles;
+    FileTransferClient? _fileClient;
+    FileTransferQueue? _fileQueue;
+    (string Pin, string Scope, TransferQueueRecovery Queue)? _interruptedFiles;
     string[] RequestedFeatures()=>SessionCapabilities.All;
     internal void SelectFileRateForVerification(int index)=>fileRateLimit.SelectedIndex=index;
     void RefreshFileLinkRateCeiling()
     {
-        long ceiling = preferences.AutomaticVideoQuality && videoSettingsSession is { } settings
+        long ceiling = _preferences.AutomaticVideoQuality && _videoSettingsSession is { } settings
             ? FileTransferClient.LinkRateForVideoBitrate(settings.Current.Bitrate) : 0;
-        fileClient?.SetLinkRateCeiling(ceiling);
+        _fileClient?.SetLinkRateCeiling(ceiling);
     }
     async Task StartFileSession(SessionClient connection, System.IO.Stream traffic, CancellationToken ct,
         Action<System.IO.IOException> requestRecovery)
     {
         if(connection.Data is null)throw new System.IO.InvalidDataException("Current session requires the clipboard file channel");
         int rateKiB=fileRateLimit.SelectedIndex switch{1=>4096,2=>1024,3=>256,4=>50*1024,5=>100*1024,6=>250*1024,7=>0,_=>20*1024};
-        fileClient=new(traffic,ct,maximumBytesPerSecond:rateKiB*1024,supportsResume:connection.SupportsFileResume,supportsClipboardFiles:true);
+        _fileClient=new(traffic,ct,maximumBytesPerSecond:rateKiB*1024,supportsResume:connection.SupportsFileResume,supportsClipboardFiles:true);
         RefreshFileLinkRateCeiling();
-        fileQueue=new(fileClient,ct);
+        _fileQueue=new(_fileClient,ct);
         if (connection.SupportsFileRecovery || connection.FileUsesDirectTcp && connection.SupportsFileResume)
-            fileClient.TransportInterrupted += requestRecovery;
-        if (interruptedFiles is not { } interrupted) return;
-        interruptedFiles = null;
+            _fileClient.TransportInterrupted += requestRecovery;
+        if (_interruptedFiles is not { } interrupted) return;
+        _interruptedFiles = null;
         await using var saved = interrupted.Queue;
         if (!connection.SupportsFileResume || connection.VerifiedFingerprint != interrupted.Pin ||
             connection.FileScope != interrupted.Scope || saved.Count == 0) return;
-        try { await fileQueue.Restore(saved, ct); }
+        try { await _fileQueue.Restore(saved, ct); }
         catch (Exception error) when (error is System.IO.IOException or InvalidOperationException or UnauthorizedAccessException)
         { ViewerSessionLog.Record("file-queue-restore-failed", error); }
     }
     async Task EndFileSession(SessionClient? recover = null)
     {
-        var queue = fileQueue;
-        var client = fileClient;
-        fileQueue = null;
-        fileClient = null;
+        var queue = _fileQueue;
+        var client = _fileClient;
+        _fileQueue = null;
+        _fileClient = null;
         try
         {
             if (queue is null) return;
@@ -48,7 +48,7 @@ public sealed partial class ViewerWindow
                 try
                 {
                     var saved = await queue.DetachForRecovery();
-                    if (saved.Count > 0) interruptedFiles = (recover.VerifiedFingerprint, scope, saved);
+                    if (saved.Count > 0) _interruptedFiles = (recover.VerifiedFingerprint, scope, saved);
                     else await saved.DisposeAsync();
                 }
                 catch (Exception error) when (error is System.IO.IOException or InvalidOperationException or UnauthorizedAccessException)
@@ -64,8 +64,8 @@ public sealed partial class ViewerWindow
 
     async Task DiscardInterruptedFiles()
     {
-        if (interruptedFiles is not { } interrupted) return;
-        interruptedFiles = null;
+        if (_interruptedFiles is not { } interrupted) return;
+        _interruptedFiles = null;
         await interrupted.Queue.DisposeAsync();
     }
 }

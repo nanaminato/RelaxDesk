@@ -8,10 +8,10 @@ namespace RelaxDesk.Core;
 
 public sealed class AdmissionRateLimits(TimeProvider? clock = null)
 {
-    readonly TimeProvider time = clock ?? TimeProvider.System;
-    readonly object sync = new();
-    readonly Dictionary<(string Scope, string Key), (long Start, int Count)> counters = new();
-    readonly Dictionary<string, (long Window, long Last, int Count)> failures = new(StringComparer.Ordinal);
+    readonly TimeProvider _time = clock ?? TimeProvider.System;
+    readonly object _sync = new();
+    readonly Dictionary<(string Scope, string Key), (long Start, int Count)> _counters = new();
+    readonly Dictionary<string, (long Window, long Last, int Count)> _failures = new(StringComparer.Ordinal);
     const int Capacity = 2048;
     static readonly TimeSpan Window = TimeSpan.FromMinutes(1);
 
@@ -24,58 +24,58 @@ public sealed class AdmissionRateLimits(TimeProvider? clock = null)
 
     public bool Take(string scope, string key, int limit)
     {
-        lock (sync)
+        lock (_sync)
         {
-            long now = time.GetTimestamp();
+            long now = _time.GetTimestamp();
             var id = (scope, key);
-            if (counters.TryGetValue(id, out var current) && time.GetElapsedTime(current.Start, now) < Window)
+            if (_counters.TryGetValue(id, out var current) && _time.GetElapsedTime(current.Start, now) < Window)
             {
                 if (current.Count >= limit) return false;
-                counters[id] = (current.Start, current.Count + 1);
+                _counters[id] = (current.Start, current.Count + 1);
                 return true;
             }
-            if (counters.Count >= Capacity && !counters.ContainsKey(id))
+            if (_counters.Count >= Capacity && !_counters.ContainsKey(id))
             {
-                foreach (var stale in counters.Where(x => time.GetElapsedTime(x.Value.Start, now) >= Window).ToArray())
-                    counters.Remove(stale.Key);
-                if (counters.Count >= Capacity) return false;
+                foreach (var stale in _counters.Where(x => _time.GetElapsedTime(x.Value.Start, now) >= Window).ToArray())
+                    _counters.Remove(stale.Key);
+                if (_counters.Count >= Capacity) return false;
             }
-            counters[id] = (now, 1);
+            _counters[id] = (now, 1);
             return true;
         }
     }
 
     public bool CanVerifyPassword(string key)
     {
-        lock (sync)
+        lock (_sync)
         {
-            long now = time.GetTimestamp();
-            if (!failures.TryGetValue(key, out var value) || time.GetElapsedTime(value.Window, now) >= Window) return true;
+            long now = _time.GetTimestamp();
+            if (!_failures.TryGetValue(key, out var value) || _time.GetElapsedTime(value.Window, now) >= Window) return true;
             int seconds = value.Count < 3 ? 0 : 1 << Math.Min(value.Count - 2, 4);
-            return time.GetElapsedTime(value.Last, now) >= TimeSpan.FromSeconds(seconds);
+            return _time.GetElapsedTime(value.Last, now) >= TimeSpan.FromSeconds(seconds);
         }
     }
 
     public void PasswordFailed(string key)
     {
-        lock (sync)
+        lock (_sync)
         {
-            long now = time.GetTimestamp();
-            if (!failures.TryGetValue(key, out var current) && failures.Count == Capacity)
+            long now = _time.GetTimestamp();
+            if (!_failures.TryGetValue(key, out var current) && _failures.Count == Capacity)
             {
-                foreach (var stale in failures.Where(x => time.GetElapsedTime(x.Value.Window, now) >= Window).ToArray())
-                    failures.Remove(stale.Key);
-                if (failures.Count == Capacity) return; // hard attempt quotas still apply
+                foreach (var stale in _failures.Where(x => _time.GetElapsedTime(x.Value.Window, now) >= Window).ToArray())
+                    _failures.Remove(stale.Key);
+                if (_failures.Count == Capacity) return; // hard attempt quotas still apply
             }
-            if (current.Count == 0 || time.GetElapsedTime(current.Window, now) >= Window)
-                failures[key] = (now, now, 1);
-            else failures[key] = (current.Window, now, Math.Min(6, current.Count + 1));
+            if (current.Count == 0 || _time.GetElapsedTime(current.Window, now) >= Window)
+                _failures[key] = (now, now, 1);
+            else _failures[key] = (current.Window, now, Math.Min(6, current.Count + 1));
         }
     }
 
     public void ClearPasswordFailures(string key)
     {
-        lock (sync) failures.Remove(key);
+        lock (_sync) _failures.Remove(key);
     }
 
 }
@@ -121,42 +121,42 @@ public sealed class SingleSessionAdmission
         public Task Completion => Finished.Task;
     }
 
-    readonly object sync = new();
-    Lease? active, reserved;
+    readonly object _sync = new();
+    Lease? _active, _reserved;
 
     public bool IsOccupied
     {
-        get { lock (sync) return active is not null || reserved is not null; }
+        get { lock (_sync) return _active is not null || _reserved is not null; }
     }
 
     public Lease? Begin()
     {
-        lock (sync)
-            return active is null && reserved is null ? active = new() : null;
+        lock (_sync)
+            return _active is null && _reserved is null ? _active = new() : null;
     }
 
     public Lease? ReadReady()
     {
-        lock (sync) return reserved is null && active is { Ready: true } ? active : null;
+        lock (_sync) return _reserved is null && _active is { Ready: true } ? _active : null;
     }
 
     public void MarkReady(Lease value)
     {
-        lock (sync) { if (active == value) value.Ready = true; }
+        lock (_sync) { if (_active == value) value.Ready = true; }
     }
 
     public void MarkStopping(Lease value)
     {
-        lock (sync) { if (active == value) value.Ready = false; }
+        lock (_sync) { if (_active == value) value.Ready = false; }
     }
 
     public Lease? ReserveReplacement(Lease expected)
     {
         Lease successor;
-        lock (sync)
+        lock (_sync)
         {
-            if (active != expected || !expected.Ready || reserved is not null) return null;
-            successor = reserved = new();
+            if (_active != expected || !expected.Ready || _reserved is not null) return null;
+            successor = _reserved = new();
         }
         expected.Replaced.Cancel();
         return successor;
@@ -164,27 +164,27 @@ public sealed class SingleSessionAdmission
 
     public bool Promote(Lease successor)
     {
-        lock (sync)
+        lock (_sync)
         {
-            if (active is not null || reserved != successor) return false;
-            reserved = null;
-            active = successor;
+            if (_active is not null || _reserved != successor) return false;
+            _reserved = null;
+            _active = successor;
             return true;
         }
     }
 
     public void End(Lease value, bool clean = true, Action? onIdle = null)
     {
-        lock (sync)
+        lock (_sync)
         {
-            if (active == value)
+            if (_active == value)
             {
-                active = null;
-                if (!clean) reserved = null;
+                _active = null;
+                if (!clean) _reserved = null;
             }
-            if (reserved == value) reserved = null;
+            if (_reserved == value) _reserved = null;
             value.Finished.TrySetResult();
-            if (active is null && reserved is null && clean) onIdle?.Invoke();
+            if (_active is null && _reserved is null && clean) onIdle?.Invoke();
         }
     }
 }

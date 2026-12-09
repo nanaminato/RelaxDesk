@@ -20,7 +20,7 @@ internal static class LockedConsoleRecovery
     [DllImport("sas.dll")]
     static extern void SendSAS(bool asUser);
 
-    static readonly SemaphoreSlim recoveryGate = new(1);
+    static readonly SemaphoreSlim RecoveryGate = new(1);
     internal const int ConsoleReconnectUnsupported = 7042;
     const int TerminalBusy = 7024;
     internal enum Action { AlreadyAttached, Attach }
@@ -58,10 +58,10 @@ internal static class LockedConsoleRecovery
             ReadOccupied, Attach, token => Task.Delay(150, token));
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(TimeSpan.FromSeconds(5));
-        if (!await recoveryGate.WaitAsync(0, deadline.Token))
+        if (!await RecoveryGate.WaitAsync(0, deadline.Token))
             throw new IOException("Another console recovery is already in progress");
         try { await Recover(peer.Identity, platform, policyStillEnabled, peer.EnsureAlive, deadline.Token); }
-        finally { recoveryGate.Release(); }
+        finally { RecoveryGate.Release(); }
     }
 
     internal static async Task Recover(SessionAgentIdentity requester, Platform platform,

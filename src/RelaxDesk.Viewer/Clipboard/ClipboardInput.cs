@@ -5,7 +5,7 @@ public sealed partial class ViewerWindow
     void DisableClipboard()
     {
         StopFileClipboard();
-        if(sessionPermissions is{} gate)SessionCapabilities.RevokeClipboard(gate);
-        richClipboardSession?.Stop();
+        if(_sessionPermissions is{} gate)SessionCapabilities.RevokeClipboard(gate);
+        _richClipboardSession?.Stop();
     }
 }

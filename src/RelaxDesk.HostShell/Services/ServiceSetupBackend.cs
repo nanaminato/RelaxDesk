@@ -31,13 +31,13 @@ internal sealed class ServiceSetupBackend : IServiceSetupBackend
 {
     // Capture the ordinary user's SID before ShellExecute can ask for another
     // administrator account. Never substitute the elevated helper's identity.
-    readonly string owner=CurrentOwner();
+    readonly string _owner=CurrentOwner();
     static string CurrentOwner(){using var identity=WindowsIdentity.GetCurrent();return identity.User!.Value;}
     public Task<ServiceSetupPlan> Prepare(string host,bool uninstall,bool? automatic)=>Task.Run(()=>
     {
         string package=Path.GetFullPath(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(host))!,".."));
         string version=MachineServiceSetup.ValidatePackage(package);
-        return new ServiceSetupPlan(package,owner,version,uninstall,automatic);
+        return new ServiceSetupPlan(package,_owner,version,uninstall,automatic);
     });
     public async Task<int> Run(ServiceSetupPlan plan)
     {
@@ -70,10 +70,10 @@ internal sealed class ServiceSetupBackend : IServiceSetupBackend
     }
     public Task<MachineServiceStatus> Inspect() => Task.Run(() =>
     {
-        var status = MachineServiceSetup.Inspect(owner);
+        var status = MachineServiceSetup.Inspect(_owner);
         if (!status.Installed || status.PendingDelete) return status;
-        status = status with { WorkerDeployment = ServiceDeploymentTrust.InspectElevatedInput(owner) };
-        try { return MachineServiceSetup.InspectLockedConsoleAccess(owner, status); }
+        status = status with { WorkerDeployment = ServiceDeploymentTrust.InspectElevatedInput(_owner) };
+        try { return MachineServiceSetup.InspectLockedConsoleAccess(_owner, status); }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Security.SecurityException) { return status; }
     });
     public Task<SessionAgentClient> Connect(CancellationToken ct)=>SessionAgentClient.Connect(ct);

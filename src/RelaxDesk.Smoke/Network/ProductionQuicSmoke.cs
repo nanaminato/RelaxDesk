@@ -550,9 +550,9 @@ internal static class ProductionQuicSmoke
     }
     sealed class InterruptibleDatagrams(WindowsQuicDatagrams inner) : IQuicDatagrams, IQuicPathStatistics
     {
-        int heartbeats, videoFragments;
-        public int Heartbeats => Volatile.Read(ref heartbeats);
-        public int VideoFragments => Volatile.Read(ref videoFragments);
+        int _heartbeats, _videoFragments;
+        public int Heartbeats => Volatile.Read(ref _heartbeats);
+        public int VideoFragments => Volatile.Read(ref _videoFragments);
         public bool Interrupted { get; set; }
         public volatile bool Blackhole;
         public volatile bool IncompleteFrames;
@@ -565,8 +565,8 @@ internal static class ProductionQuicSmoke
             while (true)
             {
                 var received = await inner.ReceiveAsync(cancellation);
-                if (received.Length is 4 or 12 && received.Span.StartsWith("RDH1"u8)) Interlocked.Increment(ref heartbeats);
-                else if (received.Span.StartsWith("RDF1"u8)) Interlocked.Increment(ref videoFragments);
+                if (received.Length is 4 or 12 && received.Span.StartsWith("RDH1"u8)) Interlocked.Increment(ref _heartbeats);
+                else if (received.Span.StartsWith("RDF1"u8)) Interlocked.Increment(ref _videoFragments);
                 if (Blackhole) await Task.Delay(Timeout.Infinite, cancellation);
                 if (!IncompleteFrames) return received;
                 const int fragmentHeader = 20;

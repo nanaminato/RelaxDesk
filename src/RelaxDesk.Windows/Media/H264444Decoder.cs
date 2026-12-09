@@ -27,26 +27,26 @@ public sealed partial class H264444Codec
     public sealed class Decoder : IDisposable
     {
         const int MaxTagSize = 0xFF_FFFF;
-        readonly H264444Codec codec;
-        readonly int filterThreads;
-        readonly bool packedBgr;
-        readonly int outputPipeBytes;
-        readonly bool allowSixThreads;
-        readonly MemoryStream input = new();
-        Process? process;
-        NamedPipeServerStream? pixelPipe;
-        int width, height, timestamp;
+        readonly H264444Codec _codec;
+        readonly int _filterThreads;
+        readonly bool _packedBgr;
+        readonly int _outputPipeBytes;
+        readonly bool _allowSixThreads;
+        readonly MemoryStream _input = new();
+        Process? _process;
+        NamedPipeServerStream? _pixelPipe;
+        int _width, _height, _timestamp;
         internal int WorkerStarts { get; private set; }
         internal bool MeasureStages { get; set; }
         internal (double FrameHeaderMs, double PixelPipeMs, double ExpandMs)? LastStages { get; private set; }
 
         internal Decoder(H264444Codec codec, int filterThreads, bool packedBgr, int outputPipeBytes, bool allowSixThreads)
         {
-            this.codec = codec;
-            this.filterThreads = filterThreads;
-            this.packedBgr = packedBgr;
-            this.outputPipeBytes = outputPipeBytes;
-            this.allowSixThreads = allowSixThreads;
+            this._codec = codec;
+            this._filterThreads = filterThreads;
+            this._packedBgr = packedBgr;
+            this._outputPipeBytes = outputPipeBytes;
+            this._allowSixThreads = allowSixThreads;
         }
 
         public void DecodeInto(byte[] data, int frameWidth, int frameHeight, byte[] pixels, CancellationToken cancellation,
@@ -58,16 +58,16 @@ public sealed partial class H264444Codec
             if (data.Length > MediaProtocol.PayloadLimit || keyFrame && !Has444Sps(data))
                 throw new InvalidDataException("Invalid H.264 4:4:4 access unit");
             cancellation.ThrowIfCancellationRequested();
-            if (width != frameWidth || height != frameHeight || timestamp > int.MaxValue - 20)
+            if (_width != frameWidth || _height != frameHeight || _timestamp > int.MaxValue - 20)
             {
                 Reset();
-                width = frameWidth;
-                height = frameHeight;
+                _width = frameWidth;
+                _height = frameHeight;
             }
 
             try
             {
-                bool reusedWorker = process is not null;
+                bool reusedWorker = _process is not null;
                 try
                 {
                     DecodeFrame(data, pixels, keyFrame, cancellation);
@@ -87,42 +87,42 @@ public sealed partial class H264444Codec
 
         void DecodeFrame(byte[] data, byte[] pixels, bool keyFrame, CancellationToken cancellation)
         {
-            if (process is null && !keyFrame) throw new IOException("H.264 4:4:4 reference unavailable");
-            if (!WriteInput(data, process is null, keyFrame))
+            if (_process is null && !keyFrame) throw new IOException("H.264 4:4:4 reference unavailable");
+            if (!WriteInput(data, _process is null, keyFrame))
             {
                 // FLV uses a 24-bit tag length; the media protocol permits larger access units.
                 if (!keyFrame) throw new IOException("H.264 4:4:4 predicted frame exceeds the decoder limit");
                 Reset();
-                codec.DecodeSingleFrame(data, pixels, cancellation);
+                _codec.DecodeSingleFrame(data, pixels, cancellation);
                 return;
             }
-            if (process is null)
+            if (_process is null)
             {
-                process = Start();
+                _process = Start();
                 WorkerStarts++;
             }
-            ReadFrameAsync(process, pixels, cancellation).GetAwaiter().GetResult();
-            timestamp += 20;
+            ReadFrameAsync(_process, pixels, cancellation).GetAwaiter().GetResult();
+            _timestamp += 20;
         }
 
         Process Start()
         {
-            var info = CreateStartInfo(codec.executable, "quiet", filterThreads);
+            var info = CreateStartInfo(_codec._executable, "quiet", _filterThreads);
             string[] arguments = ["-probesize", "32", "-analyzeduration", "1",
-                "-threads", CodecThreadCount(width * height, allowSixThreads).ToString(CultureInfo.InvariantCulture),
+                "-threads", CodecThreadCount(_width * _height, _allowSixThreads).ToString(CultureInfo.InvariantCulture),
                 "-thread_type", "slice", "-flags", "+low_delay", "-max_pixels", "8294400",
                 "-drop_changed", "1", "-f", "flv", "-i", "pipe:0", "-copyts", "-map", "0:v",
-                "-c:v", "rawvideo", "-threads", "1", "-pix_fmt", packedBgr ? "bgr24" : "bgra", "-fps_mode", "passthrough",
+                "-c:v", "rawvideo", "-threads", "1", "-pix_fmt", _packedBgr ? "bgr24" : "bgra", "-fps_mode", "passthrough",
                 "-enc_time_base", "1:1000", "-f", "tee",
                 "[f=framecrc:flush_packets=1:onfail=abort]pipe:2|[f=rawvideo:flush_packets=1:onfail=abort]pipe:1"];
             foreach (string argument in arguments) info.ArgumentList.Add(argument);
-            if (outputPipeBytes == 0)
+            if (_outputPipeBytes == 0)
                 return Process.Start(info) ?? throw new IOException("FFmpeg did not start");
 
             // Connect both ends locally before launching FFmpeg with its stdout handle.
             string name = $"RelaxDesk-444-{Guid.NewGuid():N}";
             var pipe = new NamedPipeServerStream(name, PipeDirection.In, 1, PipeTransmissionMode.Byte,
-                PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly, outputPipeBytes, 0);
+                PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly, _outputPipeBytes, 0);
             try
             {
                 using var writer = new NamedPipeClientStream(".", name, PipeDirection.Out, PipeOptions.CurrentUserOnly);
@@ -133,7 +133,7 @@ public sealed partial class H264444Codec
                 info.RedirectStandardOutput = false;
                 info.StandardOutputHandle = output;
                 var worker = Process.Start(info) ?? throw new IOException("FFmpeg did not start");
-                pixelPipe = pipe;
+                _pixelPipe = pipe;
                 return worker;
             }
             catch
@@ -145,12 +145,12 @@ public sealed partial class H264444Codec
 
         bool WriteInput(ReadOnlySpan<byte> data, bool first, bool keyFrame)
         {
-            input.SetLength(0);
+            _input.SetLength(0);
             if (first)
             {
                 // FLV carries one AVC access unit per tag, so FFmpeg need not wait for
                 // the next frame or EOF to find the boundary of an Annex B stream.
-                input.Write("FLV\x01\x01\0\0\0\x09\0\0\0\0"u8);
+                _input.Write("FLV\x01\x01\0\0\0\x09\0\0\0\0"u8);
                 var remaining = data;
                 ReadOnlySpan<byte> sps = default, pps = default, parameterSet;
                 while (ReadNal(ref remaining, out parameterSet))
@@ -163,14 +163,14 @@ public sealed partial class H264444Codec
                     throw new InvalidDataException("Invalid H.264 4:4:4 parameter sets");
                 int configLength = 16 + sps.Length + pps.Length;
                 WriteTagHeader(configLength, packetType: 0, keyFrame: true);
-                input.Write([1, sps[1], sps[2], sps[3], 0xFF, 0xE1]);
+                _input.Write([1, sps[1], sps[2], sps[3], 0xFF, 0xE1]);
                 WriteNal(sps, shortLength: true);
-                input.WriteByte(1);
+                _input.WriteByte(1);
                 WriteNal(pps, shortLength: true);
                 WriteTagEnd(configLength);
             }
 
-            int start = (int)input.Position;
+            int start = (int)_input.Position;
             WriteTagHeader(0, packetType: 1, keyFrame);
             bool hasSlice = false;
             while (ReadNal(ref data, out var nal))
@@ -181,13 +181,13 @@ public sealed partial class H264444Codec
                     if (type != (keyFrame ? 5 : 1)) throw new InvalidDataException("Unexpected H.264 4:4:4 slice type");
                     hasSlice = true;
                 }
-                if (input.Position - start - 11 + 4 + nal.Length > MaxTagSize) return false;
+                if (_input.Position - start - 11 + 4 + nal.Length > MaxTagSize) return false;
                 WriteNal(nal, shortLength: false);
             }
             if (!hasSlice) throw new InvalidDataException("Missing H.264 4:4:4 slice");
-            int length = (int)input.Position - start - 11;
+            int length = (int)_input.Position - start - 11;
             WriteTagEnd(length);
-            var header = input.GetBuffer().AsSpan(start + 1, 3);
+            var header = _input.GetBuffer().AsSpan(start + 1, 3);
             header[0] = (byte)(length >> 16);
             header[1] = (byte)(length >> 8);
             header[2] = (byte)length;
@@ -196,8 +196,8 @@ public sealed partial class H264444Codec
 
         void WriteTagHeader(int length, byte packetType, bool keyFrame)
         {
-            input.Write([9, (byte)(length >> 16), (byte)(length >> 8), (byte)length,
-                (byte)(timestamp >> 16), (byte)(timestamp >> 8), (byte)timestamp, (byte)(timestamp >> 24),
+            _input.Write([9, (byte)(length >> 16), (byte)(length >> 8), (byte)length,
+                (byte)(_timestamp >> 16), (byte)(_timestamp >> 8), (byte)_timestamp, (byte)(_timestamp >> 24),
                 0, 0, 0, keyFrame ? (byte)0x17 : (byte)0x27, packetType, 0, 0, 0]);
         }
 
@@ -206,14 +206,14 @@ public sealed partial class H264444Codec
         void WriteNal(ReadOnlySpan<byte> nal, bool shortLength)
         {
             WriteLength(nal.Length, shortLength);
-            input.Write(nal);
+            _input.Write(nal);
         }
 
         void WriteLength(int length, bool shortLength)
         {
             Span<byte> bytes = stackalloc byte[4];
             BinaryPrimitives.WriteInt32BigEndian(bytes, length);
-            input.Write(shortLength ? bytes[2..] : bytes);
+            _input.Write(shortLength ? bytes[2..] : bytes);
         }
 
         async Task ReadFrameAsync(Process worker, byte[] pixels, CancellationToken cancellation)
@@ -223,28 +223,28 @@ public sealed partial class H264444Codec
             var ct = deadline.Token;
             using var kill = ct.Register(() => Stop(worker));
             long started = MeasureStages ? Stopwatch.GetTimestamp() : 0;
-            var sending = worker.StandardInput.BaseStream.WriteAsync(input.GetBuffer().AsMemory(0, (int)input.Length), ct).AsTask();
+            var sending = worker.StandardInput.BaseStream.WriteAsync(_input.GetBuffer().AsMemory(0, (int)_input.Length), ct).AsTask();
             try
             {
                 string? line;
-                bool dimensionsConfirmed = timestamp != 0;
+                bool dimensionsConfirmed = _timestamp != 0;
                 while ((line = await worker.StandardError.ReadLineAsync(ct).ConfigureAwait(false)) is not null && line.StartsWith('#'))
                 {
-                    if (line == FormattableString.Invariant($"#dimensions 0: {width}x{height}"))
+                    if (line == FormattableString.Invariant($"#dimensions 0: {_width}x{_height}"))
                         dimensionsConfirmed = true;
                 }
                 if (line is null) throw new EndOfStreamException("FFmpeg decoder closed its frame pipe");
-                int outputBytes = packedBgr ? pixels.Length / 4 * 3 : pixels.Length;
+                int outputBytes = _packedBgr ? pixels.Length / 4 * 3 : pixels.Length;
                 string[]? fields = line?.Split(',');
                 if (!dimensionsConfirmed || fields is not { Length: >= 6 } ||
-                    !int.TryParse(fields[2], CultureInfo.InvariantCulture, out int pts) || pts != timestamp ||
+                    !int.TryParse(fields[2], CultureInfo.InvariantCulture, out int pts) || pts != _timestamp ||
                     !int.TryParse(fields[4], CultureInfo.InvariantCulture, out int size) || size != outputBytes)
                     throw new InvalidDataException("Unexpected FFmpeg decoded frame");
                 long headerRead = MeasureStages ? Stopwatch.GetTimestamp() : 0;
-                Stream output = pixelPipe is null ? worker.StandardOutput.BaseStream : pixelPipe;
+                Stream output = _pixelPipe is null ? worker.StandardOutput.BaseStream : _pixelPipe;
                 await output.ReadExactlyAsync(pixels.AsMemory(0, outputBytes), ct).ConfigureAwait(false);
                 long pixelsRead = MeasureStages ? Stopwatch.GetTimestamp() : 0;
-                if (packedBgr) ExpandBgr(pixels, outputBytes);
+                if (_packedBgr) ExpandBgr(pixels, outputBytes);
                 if (MeasureStages)
                     LastStages = (Stopwatch.GetElapsedTime(started, headerRead).TotalMilliseconds,
                         Stopwatch.GetElapsedTime(headerRead, pixelsRead).TotalMilliseconds,
@@ -297,21 +297,21 @@ public sealed partial class H264444Codec
 
         internal void Reset()
         {
-            timestamp = 0;
-            pixelPipe?.Dispose();
-            pixelPipe = null;
-            if (process is null) return;
-            Stop(process);
-            process.Dispose();
-            process = null;
+            _timestamp = 0;
+            _pixelPipe?.Dispose();
+            _pixelPipe = null;
+            if (_process is null) return;
+            Stop(_process);
+            _process.Dispose();
+            _process = null;
         }
 
-        internal void TerminateWorkerForVerification() => H264444Codec.TerminateWorkerForVerification(process);
+        internal void TerminateWorkerForVerification() => H264444Codec.TerminateWorkerForVerification(_process);
 
         public void Dispose()
         {
             Reset();
-            input.Dispose();
+            _input.Dispose();
         }
     }
 }

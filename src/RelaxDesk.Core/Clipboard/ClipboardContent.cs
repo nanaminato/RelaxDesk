@@ -44,29 +44,29 @@ public static class ClipboardContentRules
 public sealed class ClipboardContentState
 {
     public string Origin{get;}=Guid.NewGuid().ToString("N");
-    long clock,revision;string lastOrigin="",digest="";
-    public void Baseline(ClipboardContent content){if(!ClipboardContentRules.Valid(content))throw new InvalidDataException("Invalid clipboard baseline");digest=ClipboardContentRules.Digest(content);}
+    long _clock,_revision;string _lastOrigin="",_digest="";
+    public void Baseline(ClipboardContent content){if(!ClipboardContentRules.Valid(content))throw new InvalidDataException("Invalid clipboard baseline");_digest=ClipboardContentRules.Digest(content);}
     public ClipboardContentUpdate? ObserveLocal(ClipboardContent content, bool repeatImage = false)
     {
-        if(!ClipboardContentRules.Valid(content))return null;string next=ClipboardContentRules.Digest(content);if(next==digest&&!(repeatImage&&content.Png is not null))return null;
-        digest=next;revision=clock=checked(clock+1);lastOrigin=Origin;return new(Origin,revision,content.Own());
+        if(!ClipboardContentRules.Valid(content))return null;string next=ClipboardContentRules.Digest(content);if(next==_digest&&!(repeatImage&&content.Png is not null))return null;
+        _digest=next;_revision=_clock=checked(_clock+1);_lastOrigin=Origin;return new(Origin,_revision,content.Own());
     }
-    internal void ObserveRevision(long incomingRevision) => clock = Math.Max(clock, incomingRevision);
+    internal void ObserveRevision(long incomingRevision) => _clock = Math.Max(_clock, incomingRevision);
     internal void ObserveLocalFileSelection()
     {
-        digest = "";
+        _digest = "";
     }
     // A write this session just made may be observed again if Windows or a
     // clipboard manager bumps the sequence without changing the content. Keep
     // the digest baseline but never turn that observation into a new local copy.
     internal void ObserveEcho(ClipboardContent content)
     {
-        if(ClipboardContentRules.Valid(content)) digest=ClipboardContentRules.Digest(content);
+        if(ClipboardContentRules.Valid(content)) _digest=ClipboardContentRules.Digest(content);
     }
     public bool ShouldApply(ClipboardContentUpdate update)
     {
         if(!ClipboardContentRules.Valid(update))throw new InvalidDataException("Invalid clipboard update");
-        ObserveRevision(update.Revision);return update.Origin!=Origin&&(update.Revision>revision||update.Revision==revision&&string.CompareOrdinal(update.Origin,lastOrigin)>0);
+        ObserveRevision(update.Revision);return update.Origin!=Origin&&(update.Revision>_revision||update.Revision==_revision&&string.CompareOrdinal(update.Origin,_lastOrigin)>0);
     }
-    public void Applied(ClipboardContentUpdate update){if(!ShouldApply(update))return;revision=update.Revision;lastOrigin=update.Origin;digest=ClipboardContentRules.Digest(update.Content);}
+    public void Applied(ClipboardContentUpdate update){if(!ShouldApply(update))return;_revision=update.Revision;_lastOrigin=update.Origin;_digest=ClipboardContentRules.Digest(update.Content);}
 }

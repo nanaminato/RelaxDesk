@@ -70,7 +70,7 @@ public sealed record SavedComputers(int Format, SavedComputer[] Entries, bool Sa
 public sealed class SavedComputerStore(string file)
 {
     public const int CurrentFormat = 2;
-    readonly string path = Path.GetFullPath(file);
+    readonly string _path = Path.GetFullPath(file);
     const int MaximumBytes = 4 * 1024 * 1024;
     const int MaximumEntries = 1000;
 
@@ -125,17 +125,17 @@ public sealed class SavedComputerStore(string file)
         recovered = false;
         try
         {
-            var result = Read(path);
+            var result = Read(_path);
             if (result is not null) return result;
         }
         catch (Exception e) when (e is JsonException or InvalidDataException)
         {
-            var backup = Read(path + ".bak");
+            var backup = Read(_path + ".bak");
             if (backup is null) throw;
             recovered = true;
             return backup;
         }
-        var fallback = Read(path + ".bak");
+        var fallback = Read(_path + ".bak");
         recovered = fallback is not null;
         return fallback;
     }
@@ -162,27 +162,27 @@ public sealed class SavedComputerStore(string file)
 
     FileStream AcquireWriteLock()
     {
-        var directory = Path.GetDirectoryName(path)!;
-        Guard(path);
+        var directory = Path.GetDirectoryName(_path)!;
+        Guard(_path);
         Directory.CreateDirectory(directory);
-        Guard(path);
-        Guard(path + ".lock");
-        return new FileStream(path + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+        Guard(_path);
+        Guard(_path + ".lock");
+        return new FileStream(_path + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
     }
 
     SavedComputers Write(SavedComputers result, bool recovered, bool replaceBackup, bool preserveBackup = false)
     {
         Validate(result);
-        string directory = Path.GetDirectoryName(path)!;
+        string directory = Path.GetDirectoryName(_path)!;
         string temporary = Path.Combine(directory, $"devices-{Guid.NewGuid():N}.tmp");
-        string backup = path + ".bak";
+        string backup = _path + ".bak";
         string backupTemporary = temporary + ".bak";
         try
         {
             var bytes = JsonSerializer.SerializeToUtf8Bytes(result);
             if (bytes.Length > MaximumBytes) throw new InvalidDataException("Device collection is too large");
             WriteTemporary(temporary, bytes);
-            Guard(path);
+            Guard(_path);
             Guard(backup);
             if (replaceBackup)
             {
@@ -190,9 +190,9 @@ public sealed class SavedComputerStore(string file)
                 WriteTemporary(backupTemporary, bytes);
                 File.Move(backupTemporary, backup, overwrite: true);
             }
-            if (File.Exists(path))
-                File.Replace(temporary, path, replaceBackup || recovered || preserveBackup && File.Exists(backup) ? null : backup);
-            else File.Move(temporary, path);
+            if (File.Exists(_path))
+                File.Replace(temporary, _path, replaceBackup || recovered || preserveBackup && File.Exists(backup) ? null : backup);
+            else File.Move(temporary, _path);
             return result;
         }
         finally

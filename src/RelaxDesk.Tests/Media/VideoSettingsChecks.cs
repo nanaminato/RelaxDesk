@@ -1,7 +1,7 @@
 using RelaxDesk.Core;
 internal static class VideoSettingsChecks
 {
-    sealed class Clock:TimeProvider{long value;public override long TimestampFrequency=>1000;public override long GetTimestamp()=>value;public void Advance(int ms)=>value+=ms;}
+    sealed class Clock:TimeProvider{long _value;public override long TimestampFrequency=>1000;public override long GetTimestamp()=>_value;public void Advance(int ms)=>_value+=ms;}
     internal static async Task<int> Run()
     {
         int count=0;void Check(bool value){if(!value)throw new Exception("Video settings contract");count++;}

@@ -10,17 +10,17 @@ namespace RelaxDesk.Viewer;
 
 public sealed partial class ViewerWindow
 {
-    CancellationTokenSource? connectionRun;
-    ConnectionPhase connectionPhase;
-    int connectionGeneration;
+    CancellationTokenSource? _connectionRun;
+    ConnectionPhase _connectionPhase;
+    int _connectionGeneration;
     sealed record ConnectionTarget(string Host, int Port, bool Strict, string Pin, string Token, string[] Features, bool FullScreen = false,int DisplayVersion=DisplayProtocol.TopologyVersion,NetworkMode Network=NetworkMode.Auto,bool FullControl=false,string? UserName=null,DeviceRelayTarget? Relay=null, bool RgbLossless=false, bool H264444=false, IReadOnlyList<ConnectionEndpoint>? AdditionalDirectEndpoints=null, Guid DeviceProfileId=default, ConnectionPathPreference PathPreference=ConnectionPathPreference.Automatic, ConnectionEndpoint? RequiredDirectEndpoint=null, bool RecoverUdpAfterTcpReconnect=false, IReadOnlyList<DeviceRelayTarget>? DirectoryAliases=null)
     { public override string ToString() => "ConnectionTarget [credentials redacted]"; }
     sealed record AttemptResult(Exception? Error, bool Established, string Pin, string[] Features, bool FullScreen, bool Stable,
         bool RequiresTcpRecovery, bool RouteChanged = false);
-    void StopConnection() { connectionRun?.Cancel(); session?.Cancel(); }
+    void StopConnection() { _connectionRun?.Cancel(); _session?.Cancel(); }
     void SetConnectionPhase(ConnectionPhase phase)
     {
-        connectionPhase = phase;
+        _connectionPhase = phase;
         ManagedPhaseChanged?.Invoke(phase);
         if (phase == ConnectionPhase.Connected) ClearConnectionError();
         LocalizedText.Bind(status,"Text",()=>phase switch
@@ -37,15 +37,15 @@ public sealed partial class ViewerWindow
     async Task ConnectVideo(bool fullControl = false,
         Func<ConnectionTarget, string?, CancellationToken, Action, Task<AttemptResult>>? attemptForVerification = null)
     {
-        if (connectionRun is not null) return;
+        if (_connectionRun is not null) return;
         ClearConnectionError();
-        var relay = relayTarget;
+        var relay = _relayTarget;
         ConnectionEndpoint? endpoint;
         int number;
         if (relay is not null) { number = 48200; endpoint = new(relay.DeviceId, number); }
         else if (!int.TryParse(port.Text, out number) || !ConnectionHistory.TryEndpoint(host.Text.Trim(), number, out endpoint))
         { LocalizedText.Bind(status,"Text","Ui.ConnectionLifecycle.Text461"); ShowConnectionError(new FormatException("Invalid endpoint"), "configuration"); return; }
-        var target = new ConnectionTarget(endpoint.Address, number, pinnedConnection.IsChecked == true, fingerprint.Text, token.Password, RequestedFeatures(), fullScreen || startFullScreen.IsChecked == true,DisplayProtocol.TopologyVersion,networkMode.SelectedIndex switch { 1 => NetworkMode.Tcp, 2 => NetworkMode.Udp, _ => NetworkMode.Auto }, fullControl);
+        var target = new ConnectionTarget(endpoint.Address, number, pinnedConnection.IsChecked == true, fingerprint.Text, token.Password, RequestedFeatures(), _fullScreen || startFullScreen.IsChecked == true,DisplayProtocol.TopologyVersion,networkMode.SelectedIndex switch { 1 => NetworkMode.Tcp, 2 => NetworkMode.Udp, _ => NetworkMode.Auto }, fullControl);
         if (relay is not null || !App.VerificationMode || !(IPAddress.TryParse(endpoint.Address, out var address) && IPAddress.IsLoopback(address)) || loginName.Text.Length != 0)
         {
             string name = loginName.Text.Trim();
@@ -54,7 +54,7 @@ public sealed partial class ViewerWindow
                 LocalizedText.Bind(status,"Text","Ui.ConnectionLifecycle.Text462",PasswordVerifier.MinimumPasswordLength,PasswordVerifier.MaximumPasswordLength);
                 return;
             }
-            string pin = smoke?.SavedUserName is not null ? smoke.Fingerprint :
+            string pin = _smoke?.SavedUserName is not null ? _smoke.Fingerprint :
                 RelaxDesk.Windows.PasswordLoginSettings.ReadServerPin(relay is null ? endpoint.ToString() : RelayStorageKey(relay)) ?? "";
             target = target with { UserName = name, Pin = pin,
                 FullControl = true, Relay = relay, Network = relay is not null && target.Network != NetworkMode.Tcp ? NetworkMode.Auto : target.Network };
@@ -63,7 +63,7 @@ public sealed partial class ViewerWindow
         if (pictureMode.SelectedIndex == 1)
             target = target with { RgbLossless = true, Network = NetworkMode.Tcp };
         if (pictureMode.SelectedIndex == 2) target = target with { H264444 = true, Network = NetworkMode.Tcp };
-        if (!target.RgbLossless && !target.H264444 && smoke?.RequireUdp == true) target = target with { Network = NetworkMode.Udp };
+        if (!target.RgbLossless && !target.H264444 && _smoke?.RequireUdp == true) target = target with { Network = NetworkMode.Udp };
         await RunConnection(target, attemptForVerification);
     }
 
@@ -71,11 +71,11 @@ public sealed partial class ViewerWindow
         Func<ConnectionTarget, string?, CancellationToken, Action, Task<AttemptResult>>? attemptForVerification = null)
     {
         bool remember = rememberCredentials.IsChecked == true, credentialSaved = false;
-        ViewerPreferences connectionPreferences = preferences;
+        ViewerPreferences connectionPreferences = _preferences;
         var connectAttempt = attemptForVerification ?? ((attemptTarget, pin, token, connected) =>
             ConnectVideoAttempt(attemptTarget, pin, token, connected, connectionPreferences));
-        using var lifetime = new CancellationTokenSource(); connectionRun = lifetime;
-        connectionEnded = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var lifetime = new CancellationTokenSource(); _connectionRun = lifetime;
+        _connectionEnded = new(TaskCreationOptions.RunContinuationsAsynchronously);
         connect.IsEnabled = connectionCard.IsEnabled = false; disconnect.IsEnabled = true;
         string? approvedPin = null; int retry = 0;
         bool recoveringDesktop = false, recoveringNetwork = false;
@@ -89,11 +89,11 @@ public sealed partial class ViewerWindow
                     retry > 0 ? recoveryBudget.Token : lifetime.Token, () =>
                     {
                         recoveryBudget.CancelAfter(Timeout.InfiniteTimeSpan);
-                        if (smoke?.BitmapProbeCodec is not null) return;
-                        if (!managedComputer && target.Relay is null) QueueConnectionHistory(target.Host, target.Port);
+                        if (_smoke?.BitmapProbeCodec is not null) return;
+                        if (!_managedComputer && target.Relay is null) QueueConnectionHistory(target.Host, target.Port);
                         if (!credentialSaved)
                         {
-                            if (managedComputer) ManagedConnected?.Invoke(managedSessionFingerprint);
+                            if (_managedComputer) ManagedConnected?.Invoke(_managedSessionFingerprint);
                             else SaveConnectedCredential(target, remember);
                             credentialSaved = true;
                         }
@@ -116,7 +116,7 @@ public sealed partial class ViewerWindow
                     target = target with { RecoverUdpAfterTcpReconnect = target.RecoverUdpAfterTcpReconnect ||
                         target.Network == NetworkMode.Auto, Network = NetworkMode.Tcp };
                 bool retryDesktop = target.UserName is not null && ConnectionRecovery.CanRetryDesktop(result.Error, recoveringDesktop);
-                if (approvedPin is null || !PipelineAllowsReconnect || !(retryDesktop || transportRecovery.Retry) || (smoke is not null && !smoke.ReconnectTest))
+                if (approvedPin is null || !PipelineAllowsReconnect || !(retryDesktop || transportRecovery.Retry) || (_smoke is not null && !_smoke.ReconnectTest))
                 {
                     SetConnectionPhase(result.Error is RemoteSessionEndedException ? ConnectionPhase.Disconnected : ConnectionPhase.Failed);
                     LocalizedText.Bind(status,"Text",()=>result.Error switch
@@ -180,10 +180,10 @@ public sealed partial class ViewerWindow
         {
             lifetime.Cancel();
             await DiscardInterruptedFiles();
-            connectionRun = null;
+            _connectionRun = null;
             connect.IsEnabled = connectionCard.IsEnabled = true; disconnect.IsEnabled = false;
-            if (!managedComputer) LoadSavedCredential(endpointChanged: false);
-            connectionEnded.TrySetResult();
+            if (!_managedComputer) LoadSavedCredential(endpointChanged: false);
+            _connectionEnded.TrySetResult();
         }
     }
 }

@@ -9,7 +9,7 @@ public sealed partial class ViewerWindow
 {
     [DllImport("imm32.dll")] static extern uint ImmGetVirtualKey(nint hwnd);
     [DllImport("user32.dll")] static extern nint GetAncestor(nint hwnd, uint flags);
-    readonly HashSet<int> localConnectionKeys = [];
+    readonly HashSet<int> _localConnectionKeys = [];
     protected override void OnSourceInitialized(EventArgs e)
     {
         base.OnSourceInitialized(e);
@@ -32,8 +32,8 @@ public sealed partial class ViewerWindow
     {
         if (!handled && FilterDisplayWindowKeyboard(message, ref handled)) return;
         if (!handled && HandleConnectionKeys(message, Keyboard.Modifiers)) { handled = true; return; }
-        if (handled || !IsActive || !image.IsVisible || session is null || session.IsCancellationRequested || message.hwnd != new WindowInteropHelper(this).Handle) return;
-        if (message.message == 0x20E && inputVersion == InputProtocol.Version)
+        if (handled || !IsActive || !image.IsVisible || _session is null || _session.IsCancellationRequested || message.hwnd != new WindowInteropHelper(this).Handle) return;
+        if (message.message == 0x20E && _inputVersion == InputProtocol.Version)
         {
             int delta = (short)((long)message.wParam >> 16);
             if (delta != 0 && PresentationSource.FromVisual(videoPanel) is not null)
@@ -58,16 +58,16 @@ public sealed partial class ViewerWindow
 
     internal bool HandleConnectionKeys(MSG message, ModifierKeys modifiers, bool auxiliary = false)
     {
-        if (sessionToolbar is null || (!IsActive && !auxiliary) || message.message is not (0x100 or 0x101 or 0x104 or 0x105)) return false;
+        if (_sessionToolbar is null || (!IsActive && !auxiliary) || message.message is not (0x100 or 0x101 or 0x104 or 0x105)) return false;
         nint owner = new WindowInteropHelper(this).Handle;
         if (!auxiliary && message.hwnd != owner && GetAncestor(message.hwnd, 2) != owner) return false;
         int key = (int)message.wParam;
-        if (message.message is 0x101 or 0x105) return localConnectionKeys.Remove(key);
+        if (message.message is 0x101 or 0x105) return _localConnectionKeys.Remove(key);
         bool repeated = ((long)message.lParam & (1L << 30)) != 0;
-        if (repeated && localConnectionKeys.Contains(key)) return true;
-        if (!repeated) localConnectionKeys.Remove(key);
+        if (repeated && _localConnectionKeys.Contains(key)) return true;
+        if (!repeated) _localConnectionKeys.Remove(key);
         if (!IsConnectionShortcut(key, modifiers)) return false;
-        localConnectionKeys.Add(key);
+        _localConnectionKeys.Add(key);
         if (auxiliary) Activate();
         ExecuteConnectionShortcut(key);
         return true;
@@ -81,13 +81,13 @@ public sealed partial class ViewerWindow
         if (key == 0x24)
         {
             ReleaseHeldInputs();
-            sessionToolbar?.OpenSessionMenu();
+            _sessionToolbar?.OpenSessionMenu();
         }
         else ToggleFullScreen();
     }
     void ForwardBitmapKey(KeyEventArgs args, bool up)
     {
-        if (!IsActive || !image.IsVisible || !image.IsKeyboardFocusWithin || session is null || session.IsCancellationRequested) return;
+        if (!IsActive || !image.IsVisible || !image.IsKeyboardFocusWithin || _session is null || _session.IsCancellationRequested) return;
         int code = KeyInterop.VirtualKeyFromKey(args.Key == Key.System ? args.SystemKey : args.Key);
         nint flags = (args.Key == Key.System ? 1 << 29 : 0) | (args.IsRepeat ? 1 << 30 : 0);
         if (LetWindowsHandleKey(code, flags, up)) return;

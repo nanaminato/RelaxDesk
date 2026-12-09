@@ -11,20 +11,20 @@ namespace RelaxDesk.Viewer;
 
 public sealed partial class ViewerWindow
 {
-    volatile bool remotePointerVisible;
-    Action<bool>? pointerPresentationChanged;
-    DispatcherTimer? pointerPresentationTimer;
-    bool remotePointerSyncActive;
-    string? cursorDiagnosticSessionId;
-    RemotePointerUpdate currentPointerUpdate = new(RemoteCursorMode.Default);
-    byte[] currentPointerRawShape = [];
-    RemoteSystemCursor? activeRemoteCursor;
-    (double ScaleX, double ScaleY) activeCursorScale = (1.0, 1.0);
-    CpuBitmapRenderer? activeCpuRenderer;
-    Action<RemotePointerUpdate>? pointerUpdateForVerification;
+    volatile bool _remotePointerVisible;
+    Action<bool>? _pointerPresentationChanged;
+    DispatcherTimer? _pointerPresentationTimer;
+    bool _remotePointerSyncActive;
+    string? _cursorDiagnosticSessionId;
+    RemotePointerUpdate _currentPointerUpdate = new(RemoteCursorMode.Default);
+    byte[] _currentPointerRawShape = [];
+    RemoteSystemCursor? _activeRemoteCursor;
+    (double ScaleX, double ScaleY) _activeCursorScale = (1.0, 1.0);
+    CpuBitmapRenderer? _activeCpuRenderer;
+    Action<RemotePointerUpdate>? _pointerUpdateForVerification;
     internal (double ScaleX, double ScaleY)? CursorScaleOverrideForVerification;
-    internal RemoteSystemCursor? ActiveRemoteCursorForTest => activeRemoteCursor;
-    internal RemoteCursorMode CurrentSyncedCursorModeForTest => currentPointerUpdate.Mode;
+    internal RemoteSystemCursor? ActiveRemoteCursorForTest => _activeRemoteCursor;
+    internal RemoteCursorMode CurrentSyncedCursorModeForTest => _currentPointerUpdate.Mode;
 
     [StructLayout(LayoutKind.Sequential)] struct CursorPoint { public int X, Y; }
     [DllImport("user32.dll")] static extern bool GetCursorPos(out CursorPoint point);
@@ -36,12 +36,12 @@ public sealed partial class ViewerWindow
         // WPF and the native video child do not share mouse tracking. In particular,
         // crossing into non-client areas or another HWND can leave the last hit stale.
         // Recheck while a remote pointer is shown, even when video and mouse messages stop.
-        pointerPresentationTimer = new DispatcherTimer(DispatcherPriority.Input, Dispatcher)
+        _pointerPresentationTimer = new DispatcherTimer(DispatcherPriority.Input, Dispatcher)
         {
             Interval = TimeSpan.FromMilliseconds(50)
         };
-        pointerPresentationTimer.Tick += (_, _) => RefreshPointerPresentation();
-        Closed += (_, _) => { pointerPresentationTimer.Stop(); EndRemotePointerSync(); };
+        _pointerPresentationTimer.Tick += (_, _) => RefreshPointerPresentation();
+        Closed += (_, _) => { _pointerPresentationTimer.Stop(); EndRemotePointerSync(); };
         MouseMove += (_, _) => RefreshPointerPresentation();
         MouseLeave += (_, _) => SetPointerPresentation(false);
         Activated += (_, _) => RefreshPointerPresentation();
@@ -54,41 +54,41 @@ public sealed partial class ViewerWindow
     void BeginRemotePointerSync(bool active, CpuBitmapRenderer cpu, string? diagnosticSessionId = null)
     {
         EndRemotePointerSync();
-        activeCpuRenderer = cpu;
-        remotePointerSyncActive = active;
-        cursorDiagnosticSessionId = diagnosticSessionId;
-        ViewerSessionLog.Cursor(cursorDiagnosticSessionId, "presentation",
+        _activeCpuRenderer = cpu;
+        _remotePointerSyncActive = active;
+        _cursorDiagnosticSessionId = diagnosticSessionId;
+        ViewerSessionLog.Cursor(_cursorDiagnosticSessionId, "presentation",
             detail: active ? "path=control_sync" : "path=legacy_video_metadata");
-        currentPointerUpdate = new(RemoteCursorMode.Default);
-        currentPointerRawShape = [];
-        activeCursorScale = ResolveRemoteCursorScale();
+        _currentPointerUpdate = new(RemoteCursorMode.Default);
+        _currentPointerRawShape = [];
+        _activeCursorScale = ResolveRemoteCursorScale();
         if (active)
         {
-            nativeView?.SetSyncedCursor(true, RemoteCursorMode.Default);
+            _nativeView?.SetSyncedCursor(true, RemoteCursorMode.Default);
             cpu.SetSyncedCursor(true, RemoteCursorMode.Default);
         }
     }
 
     void EndRemotePointerSync()
     {
-        var previous = activeRemoteCursor;
-        activeRemoteCursor = null;
-        currentPointerUpdate = new(RemoteCursorMode.Default);
-        currentPointerRawShape = [];
-        remotePointerSyncActive = false;
-        cursorDiagnosticSessionId = null;
-        nativeView?.SetSyncedCursor(false);
-        activeCpuRenderer?.SetSyncedCursor(false);
-        activeCpuRenderer = null;
+        var previous = _activeRemoteCursor;
+        _activeRemoteCursor = null;
+        _currentPointerUpdate = new(RemoteCursorMode.Default);
+        _currentPointerRawShape = [];
+        _remotePointerSyncActive = false;
+        _cursorDiagnosticSessionId = null;
+        _nativeView?.SetSyncedCursor(false);
+        _activeCpuRenderer?.SetSyncedCursor(false);
+        _activeCpuRenderer = null;
         previous?.Dispose();
     }
 
     internal void ResetSyncedPointerToDefault()
     {
-        if (!remotePointerSyncActive) return;
-        ViewerSessionLog.Cursor(cursorDiagnosticSessionId, "fallback", currentPointerUpdate,
+        if (!_remotePointerSyncActive) return;
+        ViewerSessionLog.Cursor(_cursorDiagnosticSessionId, "fallback", _currentPointerUpdate,
             "reason=display_reset effective_mode=Default");
-        ApplySyncedPointerOnUi(new(RemoteCursorMode.Default, DisplayGeneration: displaySession?.Generation ?? 0), []);
+        ApplySyncedPointerOnUi(new(RemoteCursorMode.Default, DisplayGeneration: _displaySession?.Generation ?? 0), []);
     }
 
     (double ScaleX, double ScaleY) ResolveRemoteCursorScale()
@@ -99,7 +99,7 @@ public sealed partial class ViewerWindow
         double localX = localDpi.PixelsPerInchX > 0 ? localDpi.PixelsPerInchX : 96.0;
         double localY = localDpi.PixelsPerInchY > 0 ? localDpi.PixelsPerInchY : 96.0;
         double remoteX = 96.0, remoteY = 96.0;
-        if (displaySession?.Snapshot is { Unavailable: false, Displays.Length: > 0 } state)
+        if (_displaySession?.Snapshot is { Unavailable: false, Displays.Length: > 0 } state)
         {
             var selected = state.Selected == "all"
                 ? state.Displays.FirstOrDefault(d => d.Primary) ?? state.Displays[0]
@@ -113,31 +113,31 @@ public sealed partial class ViewerWindow
 
     internal void RefreshRemoteCursorDpi()
     {
-        if (!remotePointerSyncActive) return;
+        if (!_remotePointerSyncActive) return;
         var nextScale = ResolveRemoteCursorScale();
-        if (Math.Abs(nextScale.ScaleX - activeCursorScale.ScaleX) < 0.01 &&
-            Math.Abs(nextScale.ScaleY - activeCursorScale.ScaleY) < 0.01)
+        if (Math.Abs(nextScale.ScaleX - _activeCursorScale.ScaleX) < 0.01 &&
+            Math.Abs(nextScale.ScaleY - _activeCursorScale.ScaleY) < 0.01)
             return;
-        activeCursorScale = nextScale;
-        if (currentPointerUpdate.Mode == RemoteCursorMode.Shape && currentPointerRawShape.Length != 0)
-            RebuildSyncedShapeCursor(currentPointerUpdate, currentPointerRawShape, forceRebuild: true);
+        _activeCursorScale = nextScale;
+        if (_currentPointerUpdate.Mode == RemoteCursorMode.Shape && _currentPointerRawShape.Length != 0)
+            RebuildSyncedShapeCursor(_currentPointerUpdate, _currentPointerRawShape, forceRebuild: true);
     }
 
     internal void ApplySyncedPointerOnUi(RemotePointerUpdate update, byte[] rawShape)
     {
-        if (!remotePointerSyncActive) return;
-        if (displaySession is not null)
+        if (!_remotePointerSyncActive) return;
+        if (_displaySession is not null)
         {
-            if (update.DisplayGeneration != 0 && update.DisplayGeneration < displaySession.Generation)
+            if (update.DisplayGeneration != 0 && update.DisplayGeneration < _displaySession.Generation)
             {
-                ViewerSessionLog.Cursor(cursorDiagnosticSessionId, "ignore", update, "reason=stale_display");
+                ViewerSessionLog.Cursor(_cursorDiagnosticSessionId, "ignore", update, "reason=stale_display");
                 return;
             }
-            if (displaySession.Snapshot.Unavailable && update.Mode != RemoteCursorMode.Default)
+            if (_displaySession.Snapshot.Unavailable && update.Mode != RemoteCursorMode.Default)
             {
-                ViewerSessionLog.Cursor(cursorDiagnosticSessionId, "fallback", update,
+                ViewerSessionLog.Cursor(_cursorDiagnosticSessionId, "fallback", update,
                     "reason=display_unavailable effective_mode=Default");
-                update = new(RemoteCursorMode.Default, DisplayGeneration: displaySession.Generation);
+                update = new(RemoteCursorMode.Default, DisplayGeneration: _displaySession.Generation);
                 rawShape = [];
             }
         }
@@ -148,16 +148,16 @@ public sealed partial class ViewerWindow
             return;
         }
 
-        var previous = activeRemoteCursor;
-        activeRemoteCursor = null;
-        currentPointerUpdate = update;
-        currentPointerRawShape = [];
+        var previous = _activeRemoteCursor;
+        _activeRemoteCursor = null;
+        _currentPointerUpdate = update;
+        _currentPointerRawShape = [];
         var effectiveMode = update.Mode is RemoteCursorMode.Hidden or RemoteCursorMode.HostManaged
             ? update.Mode
             : RemoteCursorMode.Default;
-        nativeView?.SetSyncedCursor(true, effectiveMode);
-        activeCpuRenderer?.SetSyncedCursor(true, effectiveMode);
-        ViewerSessionLog.Cursor(cursorDiagnosticSessionId, "apply", update, $"effective_mode={effectiveMode}");
+        _nativeView?.SetSyncedCursor(true, effectiveMode);
+        _activeCpuRenderer?.SetSyncedCursor(true, effectiveMode);
+        ViewerSessionLog.Cursor(_cursorDiagnosticSessionId, "apply", update, $"effective_mode={effectiveMode}");
         previous?.Dispose();
     }
 
@@ -165,22 +165,22 @@ public sealed partial class ViewerWindow
     {
         var scale = ResolveRemoteCursorScale();
         if (!forceRebuild &&
-            activeRemoteCursor is not null &&
-            currentPointerUpdate.Mode == RemoteCursorMode.Shape &&
-            currentPointerUpdate.PointerType == update.PointerType &&
-            currentPointerUpdate.Width == update.Width &&
-            currentPointerUpdate.Height == update.Height &&
-            currentPointerUpdate.Pitch == update.Pitch &&
-            currentPointerUpdate.HotspotX == update.HotspotX &&
-            currentPointerUpdate.HotspotY == update.HotspotY &&
-            Math.Abs(scale.ScaleX - activeCursorScale.ScaleX) < 0.01 &&
-            Math.Abs(scale.ScaleY - activeCursorScale.ScaleY) < 0.01 &&
-            currentPointerRawShape.AsSpan().SequenceEqual(rawShape))
+            _activeRemoteCursor is not null &&
+            _currentPointerUpdate.Mode == RemoteCursorMode.Shape &&
+            _currentPointerUpdate.PointerType == update.PointerType &&
+            _currentPointerUpdate.Width == update.Width &&
+            _currentPointerUpdate.Height == update.Height &&
+            _currentPointerUpdate.Pitch == update.Pitch &&
+            _currentPointerUpdate.HotspotX == update.HotspotX &&
+            _currentPointerUpdate.HotspotY == update.HotspotY &&
+            Math.Abs(scale.ScaleX - _activeCursorScale.ScaleX) < 0.01 &&
+            Math.Abs(scale.ScaleY - _activeCursorScale.ScaleY) < 0.01 &&
+            _currentPointerRawShape.AsSpan().SequenceEqual(rawShape))
         {
-            currentPointerUpdate = update;
-            nativeView?.SetSyncedCursor(true, RemoteCursorMode.Shape, activeRemoteCursor.Handle);
-            activeCpuRenderer?.SetSyncedCursor(true, RemoteCursorMode.Shape, activeRemoteCursor.WpfCursor);
-            ViewerSessionLog.Cursor(cursorDiagnosticSessionId, "apply", update, "effective_mode=Shape reused=True");
+            _currentPointerUpdate = update;
+            _nativeView?.SetSyncedCursor(true, RemoteCursorMode.Shape, _activeRemoteCursor.Handle);
+            _activeCpuRenderer?.SetSyncedCursor(true, RemoteCursorMode.Shape, _activeRemoteCursor.WpfCursor);
+            ViewerSessionLog.Cursor(_cursorDiagnosticSessionId, "apply", update, "effective_mode=Shape reused=True");
             return;
         }
 
@@ -194,26 +194,26 @@ public sealed partial class ViewerWindow
         }
         catch (Exception error) when (error is IOException or InvalidDataException or ArgumentException or OverflowException)
         {
-            ViewerSessionLog.Cursor(cursorDiagnosticSessionId, "fallback", update,
+            ViewerSessionLog.Cursor(_cursorDiagnosticSessionId, "fallback", update,
                 "event=remote-cursor-create-fallback reason=cursor_create effective_mode=Default", error);
-            var old = activeRemoteCursor;
-            activeRemoteCursor = null;
-            currentPointerUpdate = new(RemoteCursorMode.Default, DisplayGeneration: update.DisplayGeneration);
-            currentPointerRawShape = [];
-            nativeView?.SetSyncedCursor(true, RemoteCursorMode.Default);
-            activeCpuRenderer?.SetSyncedCursor(true, RemoteCursorMode.Default);
+            var old = _activeRemoteCursor;
+            _activeRemoteCursor = null;
+            _currentPointerUpdate = new(RemoteCursorMode.Default, DisplayGeneration: update.DisplayGeneration);
+            _currentPointerRawShape = [];
+            _nativeView?.SetSyncedCursor(true, RemoteCursorMode.Default);
+            _activeCpuRenderer?.SetSyncedCursor(true, RemoteCursorMode.Default);
             old?.Dispose();
             return;
         }
 
-        var previous = activeRemoteCursor;
-        activeRemoteCursor = next;
-        activeCursorScale = scale;
-        currentPointerUpdate = update;
-        currentPointerRawShape = rawShape;
-        nativeView?.SetSyncedCursor(true, RemoteCursorMode.Shape, next.Handle);
-        activeCpuRenderer?.SetSyncedCursor(true, RemoteCursorMode.Shape, next.WpfCursor);
-        ViewerSessionLog.Cursor(cursorDiagnosticSessionId, "apply", update,
+        var previous = _activeRemoteCursor;
+        _activeRemoteCursor = next;
+        _activeCursorScale = scale;
+        _currentPointerUpdate = update;
+        _currentPointerRawShape = rawShape;
+        _nativeView?.SetSyncedCursor(true, RemoteCursorMode.Shape, next.Handle);
+        _activeCpuRenderer?.SetSyncedCursor(true, RemoteCursorMode.Shape, next.WpfCursor);
+        ViewerSessionLog.Cursor(_cursorDiagnosticSessionId, "apply", update,
             $"effective_mode=Shape dpi_rebuild={forceRebuild} scale_x={scale.ScaleX} scale_y={scale.ScaleY}");
         previous?.Dispose();
     }
@@ -228,14 +228,14 @@ public sealed partial class ViewerWindow
     void RefreshPointerPresentation(Point point, nint hit, bool foreground)
     {
         bool visible = false;
-        if (desktopView && IsVisible && WindowState != WindowState.Minimized && foreground && !IsLocalPointer(point.X, point.Y))
+        if (_desktopView && IsVisible && WindowState != WindowState.Minimized && foreground && !IsLocalPointer(point.X, point.Y))
         {
             var local = videoPanel.PointFromScreen(new Point(point.X, point.Y));
             var dpi = VisualTreeHelper.GetDpi(videoPanel);
             if (TryViewportLayout(out var layout) && layout.TryNormalize(local.X * dpi.DpiScaleX, local.Y * dpi.DpiScaleY, false, out _, out _))
             {
                 // Reject overlapping windows/popups even when mouse capture routes moves here.
-                visible = nativeView is { IsVisible: true } native
+                visible = _nativeView is { IsVisible: true } native
                     ? hit == native.Handle
                     : hit == new WindowInteropHelper(this).Handle && IsBitmapHit(local);
             }
@@ -256,13 +256,13 @@ public sealed partial class ViewerWindow
 
     void SetPointerPresentation(bool visible)
     {
-        if (remotePointerVisible == visible) return;
-        remotePointerVisible = visible;
-        if (remotePointerSyncActive)
-            ViewerSessionLog.Cursor(cursorDiagnosticSessionId, "visibility",
-                detail: $"remote_presentation_active={visible} mode={currentPointerUpdate.Mode}");
-        if (visible) pointerPresentationTimer?.Start();
-        else pointerPresentationTimer?.Stop();
-        pointerPresentationChanged?.Invoke(visible);
+        if (_remotePointerVisible == visible) return;
+        _remotePointerVisible = visible;
+        if (_remotePointerSyncActive)
+            ViewerSessionLog.Cursor(_cursorDiagnosticSessionId, "visibility",
+                detail: $"remote_presentation_active={visible} mode={_currentPointerUpdate.Mode}");
+        if (visible) _pointerPresentationTimer?.Start();
+        else _pointerPresentationTimer?.Stop();
+        _pointerPresentationChanged?.Invoke(visible);
     }
 }

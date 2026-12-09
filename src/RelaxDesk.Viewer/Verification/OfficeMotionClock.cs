@@ -7,17 +7,17 @@ namespace RelaxDesk.Viewer;
 internal sealed class OfficeMotionClock(Dispatcher dispatcher, Action paint, int framesPerSecond = OfficeMotionClock.DefaultFrameRate) : IDisposable
 {
     public const int DefaultFrameRate = 30;
-    readonly CancellationTokenSource stop = new();
-    Task? worker;
+    readonly CancellationTokenSource _stop = new();
+    Task? _worker;
 
-    public void Start() => worker ??= Task.Factory.StartNew(Run, CancellationToken.None,
+    public void Start() => _worker ??= Task.Factory.StartNew(Run, CancellationToken.None,
         TaskCreationOptions.LongRunning, TaskScheduler.Default);
 
-    public void Stop() => stop.Cancel();
+    public void Stop() => _stop.Cancel();
 
     void Run()
     {
-        var token = stop.Token;
+        var token = _stop.Token;
         using var timer = new VideoFrameWait(token);
         var pacer = new VideoFramePacer();
         pacer.Started();
@@ -39,7 +39,7 @@ internal sealed class OfficeMotionClock(Dispatcher dispatcher, Action paint, int
     public void Dispose()
     {
         Stop();
-        try { worker?.GetAwaiter().GetResult(); }
-        finally { stop.Dispose(); }
+        try { _worker?.GetAwaiter().GetResult(); }
+        finally { _stop.Dispose(); }
     }
 }

@@ -47,53 +47,53 @@ public sealed record SessionAgentIdentity(string User,uint SessionId,int Process
 
 public sealed class SessionAgentLease
 {
-    readonly object sync=new();
-    readonly TaskCompletionSource revoked=new(TaskCreationOptions.RunContinuationsAsynchronously);
-    long sequence;
+    readonly object _sync=new();
+    readonly TaskCompletionSource _revoked=new(TaskCreationOptions.RunContinuationsAsynchronously);
+    long _sequence;
     internal SessionAgentLease(SessionAgentIdentity identity,string nonce){Identity=identity;Nonce=nonce;Id=Guid.NewGuid().ToString("N");}
     public SessionAgentIdentity Identity{get;}
     public string Nonce{get;}
     public string Id{get;}
-    public Task Revoked=>revoked.Task;
+    public Task Revoked=>_revoked.Task;
     public SessionAgentPacket Approval=>new("registered",Nonce,Lease:Id);
     public SessionAgentPacket Accept(SessionAgentPacket packet, Action? secureAttention = null)
     {
-        lock(sync)
+        lock(_sync)
         {
             string kind = secureAttention is not null && packet.Kind == "locked-console-sas" ? packet.Kind : "heartbeat";
-            if(revoked.Task.IsCompleted||sequence==long.MaxValue||packet!=new SessionAgentPacket(kind,Nonce,sequence+1,Id))throw new InvalidDataException("Stale or unauthorized session-agent heartbeat");
+            if(_revoked.Task.IsCompleted||_sequence==long.MaxValue||packet!=new SessionAgentPacket(kind,Nonce,_sequence+1,Id))throw new InvalidDataException("Stale or unauthorized session-agent heartbeat");
             if (kind == "locked-console-sas") secureAttention!();
-            sequence++;return new("alive",Nonce,sequence,Id);
+            _sequence++;return new("alive",Nonce,_sequence,Id);
         }
     }
-    internal void Revoke(){lock(sync)revoked.TrySetResult();}
+    internal void Revoke(){lock(_sync)_revoked.TrySetResult();}
 }
 
 /// <summary>Leases coordinate lifetimes only. They never grant screen, input, clipboard or file access.</summary>
 public sealed class SessionAgentRegistry(string approvedUser)
 {
-    readonly object sync=new();
-    readonly Dictionary<uint,SessionAgentLease> sessions=[];
-    bool stopped;
+    readonly object _sync=new();
+    readonly Dictionary<uint,SessionAgentLease> _sessions=[];
+    bool _stopped;
     public SessionAgentLease Acquire(SessionAgentIdentity identity,SessionAgentPacket packet)
     {
         if(string.IsNullOrWhiteSpace(approvedUser)||identity.User!=approvedUser||identity.SessionId==0||identity.ProcessId<=0||!SessionAgentProtocol.Identifier(packet.Nonce)||packet!=new SessionAgentPacket("register",packet.Nonce))throw new InvalidDataException("Session-agent identity/registration rejected");
-        lock(sync)
+        lock(_sync)
         {
-            if(stopped||sessions.Count>=4||sessions.ContainsKey(identity.SessionId))throw new InvalidDataException("Session-agent slot occupied or broker stopped");
-            var lease=new SessionAgentLease(identity,packet.Nonce);sessions.Add(identity.SessionId,lease);return lease;
+            if(_stopped||_sessions.Count>=4||_sessions.ContainsKey(identity.SessionId))throw new InvalidDataException("Session-agent slot occupied or broker stopped");
+            var lease=new SessionAgentLease(identity,packet.Nonce);_sessions.Add(identity.SessionId,lease);return lease;
         }
     }
     public void Release(SessionAgentLease lease)
     {
-        lock(sync){lease.Revoke();if(sessions.TryGetValue(lease.Identity.SessionId,out var current)&&ReferenceEquals(current,lease))sessions.Remove(lease.Identity.SessionId);}
+        lock(_sync){lease.Revoke();if(_sessions.TryGetValue(lease.Identity.SessionId,out var current)&&ReferenceEquals(current,lease))_sessions.Remove(lease.Identity.SessionId);}
     }
-    public void Invalidate(uint sessionId){lock(sync)if(sessions.TryGetValue(sessionId,out var lease))lease.Revoke();}
+    public void Invalidate(uint sessionId){lock(_sync)if(_sessions.TryGetValue(sessionId,out var lease))lease.Revoke();}
     public bool IsCurrentAgent(SessionAgentIdentity identity)
     {
-        lock (sync) return sessions.TryGetValue(identity.SessionId, out var lease) &&
+        lock (_sync) return _sessions.TryGetValue(identity.SessionId, out var lease) &&
             lease.Identity == identity && !lease.Revoked.IsCompleted;
     }
-    public void Stop(){lock(sync){stopped=true;foreach(var lease in sessions.Values)lease.Revoke();}}
+    public void Stop(){lock(_sync){_stopped=true;foreach(var lease in _sessions.Values)lease.Revoke();}}
 }
 

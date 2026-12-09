@@ -10,8 +10,8 @@ namespace RelaxDesk.Host;
 internal static class ExistingTcpMappings
 {
     static readonly Lock Sync = new();
-    static Task<Mapping[]>? lookup;
-    static long started;
+    static Task<Mapping[]>? _lookup;
+    static long _started;
 
     internal sealed record Mapping(bool Enabled, string Protocol, string InternalClient, int InternalPort,
         string ExternalAddress, int ExternalPort);
@@ -22,12 +22,12 @@ internal static class ExistingTcpMappings
         Task<Mapping[]> pending;
         lock (Sync)
         {
-            if (lookup is null || lookup.IsCompleted && Environment.TickCount64 - started >= 30_000)
+            if (_lookup is null || _lookup.IsCompleted && Environment.TickCount64 - _started >= 30_000)
             {
-                started = Environment.TickCount64;
-                lookup = Task.Run(ReadMappings);
+                _started = Environment.TickCount64;
+                _lookup = Task.Run(ReadMappings);
             }
-            pending = lookup;
+            pending = _lookup;
         }
 
         try

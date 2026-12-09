@@ -41,31 +41,31 @@ public static class ClipboardTextProtocol
 public sealed class ClipboardSyncState
 {
     public string Origin { get; } = Guid.NewGuid().ToString("N");
-    long clock, revision;
-    string lastOrigin = "", digest = "";
+    long _clock, _revision;
+    string _lastOrigin = "", _digest = "";
     public void Baseline(string text)
     {
         if (!ClipboardTextProtocol.ValidText(text)) throw new InvalidDataException("Unsupported clipboard text");
-        digest = ClipboardTextProtocol.Digest(text);
+        _digest = ClipboardTextProtocol.Digest(text);
     }
     public ClipboardTextUpdate? ObserveLocal(string text)
     {
         if (!ClipboardTextProtocol.ValidText(text)) return null;
         string next = ClipboardTextProtocol.Digest(text);
-        if (next == digest) return null;
-        digest = next; revision = clock = checked(clock + 1); lastOrigin = Origin;
-        return new(Origin, revision, text);
+        if (next == _digest) return null;
+        _digest = next; _revision = _clock = checked(_clock + 1); _lastOrigin = Origin;
+        return new(Origin, _revision, text);
     }
     public bool ShouldApply(ClipboardTextUpdate update)
     {
         _ = ClipboardTextProtocol.Encode(update, 1);
-        clock = Math.Max(clock, update.Revision);
-        return update.Origin != Origin && (update.Revision > revision ||
-            update.Revision == revision && string.CompareOrdinal(update.Origin, lastOrigin) > 0);
+        _clock = Math.Max(_clock, update.Revision);
+        return update.Origin != Origin && (update.Revision > _revision ||
+            update.Revision == _revision && string.CompareOrdinal(update.Origin, _lastOrigin) > 0);
     }
     public void Applied(ClipboardTextUpdate update)
     {
         if (!ShouldApply(update)) return;
-        revision = update.Revision; lastOrigin = update.Origin; digest = ClipboardTextProtocol.Digest(update.Text);
+        _revision = update.Revision; _lastOrigin = update.Origin; _digest = ClipboardTextProtocol.Digest(update.Text);
     }
 }

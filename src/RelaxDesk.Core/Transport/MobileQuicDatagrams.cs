@@ -67,36 +67,36 @@ public sealed class MobileQuicDatagrams : IQuicDatagrams, IQuicReliableStreams, 
     [DllImport(Library, EntryPoint = "rd_mobile_quic_statistics", CallingConvention = CallingConvention.Cdecl)]
     static extern int Statistics(Handle handle, out NativeStatistics result);
 
-    static int statisticsUnavailable;
+    static int _statisticsUnavailable;
 
     public QuicPathStatistics? ReadPathStatistics()
     {
-        if (handle.IsClosed || Volatile.Read(ref statisticsUnavailable) != 0) return null;
+        if (_handle.IsClosed || Volatile.Read(ref _statisticsUnavailable) != 0) return null;
         try
         {
-            return Statistics(handle, out var result) == 1
+            return Statistics(_handle, out var result) == 1
                 ? new(result.Rtt, result.Variation, result.Received, result.Reordered, result.QueueDrops,
                     QuicSendStatistics.FromCounters(result.Sent, result.SuspectedLost, result.SpuriousLost)) : null;
         }
         catch (EntryPointNotFoundException)
         {
-            Volatile.Write(ref statisticsUnavailable, 1);
+            Volatile.Write(ref _statisticsUnavailable, 1);
             return null;
         }
         catch (ObjectDisposedException) { return null; }
     }
 
-    readonly Handle handle;
-    readonly byte[] receive = new byte[QuicMediaAttachment.MaxDatagramBytes];
-    readonly byte[] send = new byte[QuicMediaAttachment.MaxDatagramBytes];
+    readonly Handle _handle;
+    readonly byte[] _receive = new byte[QuicMediaAttachment.MaxDatagramBytes];
+    readonly byte[] _send = new byte[QuicMediaAttachment.MaxDatagramBytes];
 
     MobileQuicDatagrams(IPEndPoint endpoint, X509Certificate2 certificate)
     {
         byte[] der = certificate.RawData;
-        int status = Open(endpoint.Address.ToString(), checked((ushort)endpoint.Port), der, (uint)der.Length, out handle);
+        int status = Open(endpoint.Address.ToString(), checked((ushort)endpoint.Port), der, (uint)der.Length, out _handle);
         if (status != 0)
         {
-            handle.Dispose();
+            _handle.Dispose();
             throw new MobileQuicOpenException(status);
         }
     }
@@ -108,11 +108,11 @@ public sealed class MobileQuicDatagrams : IQuicDatagrams, IQuicReliableStreams, 
         while (true)
         {
             cancellation.ThrowIfCancellationRequested();
-            int budget = Budget(handle);
+            int budget = Budget(_handle);
             if (budget < 0)
             {
                 uint? status = null;
-                try { if (FailureStatus(handle, out uint native) == 1) status = native; }
+                try { if (FailureStatus(_handle, out uint native) == 1) status = native; }
                 catch (EntryPointNotFoundException) { }
                 throw new MobileQuicHandshakeException(status);
             }
@@ -123,12 +123,12 @@ public sealed class MobileQuicDatagrams : IQuicDatagrams, IQuicReliableStreams, 
 
     public async ValueTask SendAsync(ReadOnlyMemory<byte> data, CancellationToken cancellation)
     {
-        if (data.Length == 0 || data.Length > send.Length) throw new ArgumentOutOfRangeException(nameof(data));
-        data.CopyTo(send);
+        if (data.Length == 0 || data.Length > _send.Length) throw new ArgumentOutOfRangeException(nameof(data));
+        data.CopyTo(_send);
         while (true)
         {
             cancellation.ThrowIfCancellationRequested();
-            int status = Send(handle, send, (ushort)data.Length);
+            int status = Send(_handle, _send, (ushort)data.Length);
             if (status < 0) throw new IOException("Mobile QUIC send failed");
             if (status > 0) return;
             await Task.Delay(2, cancellation).ConfigureAwait(false);
@@ -141,9 +141,9 @@ public sealed class MobileQuicDatagrams : IQuicDatagrams, IQuicReliableStreams, 
         while (true)
         {
             cancellation.ThrowIfCancellationRequested();
-            int length = Receive(handle, receive, (ushort)receive.Length);
+            int length = Receive(_handle, _receive, (ushort)_receive.Length);
             if (length < 0) throw new IOException("Mobile QUIC receive failed");
-            if (length > 0) return receive.AsMemory(0, length);
+            if (length > 0) return _receive.AsMemory(0, length);
             await Task.Delay(delay, cancellation).ConfigureAwait(false);
             delay = Math.Min(16, delay * 2);
         }
@@ -166,12 +166,12 @@ public sealed class MobileQuicDatagrams : IQuicDatagrams, IQuicReliableStreams, 
 
     sealed class StreamHandle : SafeHandleZeroOrMinusOneIsInvalid
     {
-        readonly Handle owner;
-        public StreamHandle(Handle owner, nint value) : base(true) { this.owner = owner; SetHandle(value); }
+        readonly Handle _owner;
+        public StreamHandle(Handle owner, nint value) : base(true) { this._owner = owner; SetHandle(value); }
         protected override bool ReleaseHandle()
         {
             try { CloseStream(handle); }
-            finally { owner.DangerousRelease(); }
+            finally { _owner.DangerousRelease(); }
             return true;
         }
     }
@@ -183,9 +183,9 @@ public sealed class MobileQuicDatagrams : IQuicDatagrams, IQuicReliableStreams, 
         bool retained = false;
         try
         {
-            handle.DangerousAddRef(ref retained);
-            if (OpenStream(handle, out nint value) != 0) throw new IOException("Could not open mobile QUIC stream");
-            var child = new StreamHandle(handle, value);
+            _handle.DangerousAddRef(ref retained);
+            if (OpenStream(_handle, out nint value) != 0) throw new IOException("Could not open mobile QUIC stream");
+            var child = new StreamHandle(_handle, value);
             retained = false;
             try
             {
@@ -201,17 +201,17 @@ public sealed class MobileQuicDatagrams : IQuicDatagrams, IQuicReliableStreams, 
             catch { child.Dispose(); throw; }
             return ValueTask.FromResult<Stream>(new NativeQuicStream<StreamHandle>(child, ReadStream, WriteStream, WaitStream));
         }
-        finally { if (retained) handle.DangerousRelease(); }
+        finally { if (retained) _handle.DangerousRelease(); }
     }
 
     public void EnableReliableStreams() => throw new NotSupportedException();
     public ValueTask<Stream> AcceptReliableStream(CancellationToken cancellation, ushort? priority = null) => throw new NotSupportedException();
 
-    int disposed;
+    int _disposed;
     public void Dispose()
     {
-        if (Interlocked.Exchange(ref disposed, 1) != 0) return;
-        try { if (Supported.Value is 2 or 3) Stop(handle); }
-        finally { handle.Dispose(); }
+        if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+        try { if (Supported.Value is 2 or 3) Stop(_handle); }
+        finally { _handle.Dispose(); }
     }
 }

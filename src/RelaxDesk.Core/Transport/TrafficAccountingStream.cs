@@ -14,9 +14,9 @@ public sealed class TrafficAccountingCounters
 
 public sealed class TrafficAccountingStream(Stream inner, bool leaveOpen = false, TrafficAccountingCounters? sharedCounters = null) : Stream
 {
-    readonly TrafficAccountingCounters counters = sharedCounters ?? new();
-    public long ReadBytes => Interlocked.Read(ref counters.ReadBytes);
-    public long WrittenBytes => Interlocked.Read(ref counters.WrittenBytes);
+    readonly TrafficAccountingCounters _counters = sharedCounters ?? new();
+    public long ReadBytes => Interlocked.Read(ref _counters.ReadBytes);
+    public long WrittenBytes => Interlocked.Read(ref _counters.WrittenBytes);
     public ChannelTrafficSnapshot Snapshot() => new(ReadBytes, WrittenBytes);
 
     public override bool CanRead => inner.CanRead;
@@ -32,40 +32,40 @@ public sealed class TrafficAccountingStream(Stream inner, bool leaveOpen = false
     public override int Read(byte[] buffer, int offset, int count)
     {
         int n = inner.Read(buffer, offset, count);
-        if (n > 0) Interlocked.Add(ref counters.ReadBytes, n);
+        if (n > 0) Interlocked.Add(ref _counters.ReadBytes, n);
         return n;
     }
 
     public override async Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
     {
         int n = await inner.ReadAsync(buffer, offset, count, cancellationToken);
-        if (n > 0) Interlocked.Add(ref counters.ReadBytes, n);
+        if (n > 0) Interlocked.Add(ref _counters.ReadBytes, n);
         return n;
     }
 
     public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
     {
         int n = await inner.ReadAsync(buffer, cancellationToken);
-        if (n > 0) Interlocked.Add(ref counters.ReadBytes, n);
+        if (n > 0) Interlocked.Add(ref _counters.ReadBytes, n);
         return n;
     }
 
     public override void Write(byte[] buffer, int offset, int count)
     {
         inner.Write(buffer, offset, count);
-        if (count > 0) Interlocked.Add(ref counters.WrittenBytes, count);
+        if (count > 0) Interlocked.Add(ref _counters.WrittenBytes, count);
     }
 
     public override async Task WriteAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
     {
         await inner.WriteAsync(buffer, offset, count, cancellationToken);
-        if (count > 0) Interlocked.Add(ref counters.WrittenBytes, count);
+        if (count > 0) Interlocked.Add(ref _counters.WrittenBytes, count);
     }
 
     public override async ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
     {
         await inner.WriteAsync(buffer, cancellationToken);
-        if (buffer.Length > 0) Interlocked.Add(ref counters.WrittenBytes, buffer.Length);
+        if (buffer.Length > 0) Interlocked.Add(ref _counters.WrittenBytes, buffer.Length);
     }
 
     protected override void Dispose(bool disposing)

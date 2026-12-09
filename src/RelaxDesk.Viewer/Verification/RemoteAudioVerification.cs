@@ -10,14 +10,14 @@ public sealed partial class ViewerWindow
 {
     sealed class MeasuredAudioSink : IAudioEndpoint
     {
-        readonly WindowsAudio endpoint = new(false);
+        readonly WindowsAudio _endpoint = new(false);
         public long Frames; public int Flushes;
-        public bool IsDefaultDevice() => endpoint.IsDefaultDevice();
+        public bool IsDefaultDevice() => _endpoint.IsDefaultDevice();
         public Core.AudioFrame? Read() => throw new InvalidOperationException();
         public int Write(ReadOnlySpan<byte> data)
-        { int written = endpoint.Write(data); Interlocked.Add(ref Frames, written / Core.AudioProtocol.FrameBytes); return written; }
-        public void Flush() { Interlocked.Increment(ref Flushes); endpoint.Flush(); }
-        public void Dispose() => endpoint.Dispose();
+        { int written = _endpoint.Write(data); Interlocked.Add(ref Frames, written / Core.AudioProtocol.FrameBytes); return written; }
+        public void Flush() { Interlocked.Increment(ref Flushes); _endpoint.Flush(); }
+        public void Dispose() => _endpoint.Dispose();
     }
 
     // Explicit opt-in real-host/real-speaker probe, not part of unattended suites.
@@ -41,7 +41,7 @@ public sealed partial class ViewerWindow
             try
             {
                 running = window.ConnectVideo();
-                while (window.audioSession?.Packets < 20 || window.audioSession is null || window.smokeFrames == 0)
+                while (window._audioSession?.Packets < 20 || window._audioSession is null || window._smokeFrames == 0)
                 {
                     if (running.IsCompleted) throw new IOException("Connection ended before playback");
                     await Task.Delay(20, deadline.Token);
@@ -49,16 +49,16 @@ public sealed partial class ViewerWindow
                 // Exclude initial decoder/video anchoring: stale startup audio
                 // is intentionally discarded rather than replayed late.
                 await Task.Delay(TimeSpan.FromSeconds(1), deadline.Token);
-                var startAudio = window.audioSession ?? throw new IOException("Audio disabled during startup");
+                var startAudio = window._audioSession ?? throw new IOException("Audio disabled during startup");
                 long receivedBefore = startAudio.PayloadBytes / Core.AudioProtocol.FrameBytes;
                 long renderedBefore = sink is null ? 0 : Interlocked.Read(ref sink.Frames);
                 await Task.Delay(TimeSpan.FromSeconds(10), deadline.Token);
-                var audio = window.audioSession ?? throw new IOException("Audio disabled during playback");
+                var audio = window._audioSession ?? throw new IOException("Audio disabled during playback");
                 long received = audio.PayloadBytes / Core.AudioProtocol.FrameBytes - receivedBefore;
                 long rendered = (sink is null ? 0 : Interlocked.Read(ref sink.Frames)) - renderedBefore;
                 double ratio = rendered / (double)Math.Max(1, received);
                 Console.WriteLine(JsonSerializer.Serialize(new { receivedFrames = received, renderedFrames = rendered, renderFraction = ratio,
-                    flushes = sink?.Flushes, videoFrames = window.smokeFrames, failure = audio.Failure,
+                    flushes = sink?.Flushes, videoFrames = window._smokeFrames, failure = audio.Failure,
                     renderer = "WPF CPU", synchronizedToVideo = true, startupExcluded = true, samplesSaved = false }));
                 if (received < 400_000 || ratio < .95 || audio.Failure is not null)
                     throw new IOException("Real WPF audio playback did not sustain source frame delivery");

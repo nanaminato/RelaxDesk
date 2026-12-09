@@ -9,14 +9,14 @@ namespace RelaxDesk.Host;
 
 internal sealed class HostMediaIdentity : IDisposable
 {
-    readonly byte[]? pkcs12;
-    readonly byte[]? password;
+    readonly byte[]? _pkcs12;
+    readonly byte[]? _password;
 
-    readonly (int First, int Last) mediaPorts;
+    readonly (int First, int Last) _mediaPorts;
 
     public HostMediaIdentity(bool persistent = false, (int First, int Last) mediaPorts = default, byte? mediaDscp = null)
     {
-        this.mediaPorts = mediaPorts;
+        this._mediaPorts = mediaPorts;
         MediaDscp = mediaDscp;
         if (persistent)
         {
@@ -24,13 +24,13 @@ internal sealed class HostMediaIdentity : IDisposable
             if (WindowsQuicDatagrams.ReadTlsProvider() == QuicTlsProvider.OpenSsl)
             {
                 string secret = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
-                password = Encoding.ASCII.GetBytes(secret + '\0');
-                pkcs12 = Certificate.Export(X509ContentType.Pfx, secret);
+                _password = Encoding.ASCII.GetBytes(secret + '\0');
+                _pkcs12 = Certificate.Export(X509ContentType.Pfx, secret);
             }
             return;
         }
         Certificate = WindowsQuicDatagrams.ReadTlsProvider() == QuicTlsProvider.OpenSsl
-            ? SessionCertificate.CreateWithPkcs12(out pkcs12, out password)
+            ? SessionCertificate.CreateWithPkcs12(out _pkcs12, out _password)
             : SessionCertificate.Create();
     }
 
@@ -73,23 +73,23 @@ internal sealed class HostMediaIdentity : IDisposable
     public WindowsQuicDatagrams Listen(IPAddress address)
     {
         const int addressInUse = unchecked((int)0x80072740);
-        for (int port = mediaPorts.First; ; port++)
+        for (int port = _mediaPorts.First; ; port++)
         {
             try
             {
-                return pkcs12 is null
+                return _pkcs12 is null
                     ? WindowsQuicDatagrams.Listen(address, Certificate, port)
-                    : WindowsQuicDatagrams.ListenWithPkcs12(address, Certificate, pkcs12, password!, port);
+                    : WindowsQuicDatagrams.ListenWithPkcs12(address, Certificate, _pkcs12, _password!, port);
             }
-            catch (IOException error) when (port < mediaPorts.Last &&
+            catch (IOException error) when (port < _mediaPorts.Last &&
                 error.Data["QuicStatus"] is int status && status == addressInUse) { }
         }
     }
 
     public void Dispose()
     {
-        if (pkcs12 is not null) CryptographicOperations.ZeroMemory(pkcs12);
-        if (password is not null) CryptographicOperations.ZeroMemory(password);
+        if (_pkcs12 is not null) CryptographicOperations.ZeroMemory(_pkcs12);
+        if (_password is not null) CryptographicOperations.ZeroMemory(_password);
         Certificate.Dispose();
     }
 }

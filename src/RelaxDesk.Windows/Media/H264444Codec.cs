@@ -15,9 +15,9 @@ public sealed partial class H264444Codec
 
 
     public const string PathVariable = "RELAXDESK_FFMPEG_444";
-    readonly string executable;
+    readonly string _executable;
 
-    H264444Codec(string executable) => this.executable = executable;
+    H264444Codec(string executable) => this._executable = executable;
 
     public static H264444Codec? Probe(bool decode, CancellationToken cancellation)
     {
@@ -56,34 +56,34 @@ public sealed partial class H264444Codec
     }
 
     public Encoder CreateEncoder(bool measureWorkerCpu = false, bool allowSixThreads = false, bool shortGop = false)
-        => new(executable, measureWorkerCpu, allowSixThreads, shortGop);
+        => new(_executable, measureWorkerCpu, allowSixThreads, shortGop);
 
     public sealed class Encoder : IDisposable
     {
-        readonly string executable;
-        readonly bool measureWorkerCpu;
-        readonly bool allowSixThreads;
-        readonly bool shortGop;
-        Process? process;
-        Task<Process?>? refreshWorker;
-        CancellationTokenSource? refreshWorkerStop;
-        byte[]? packedPixels;
-        int width;
-        int height;
+        readonly string _executable;
+        readonly bool _measureWorkerCpu;
+        readonly bool _allowSixThreads;
+        readonly bool _shortGop;
+        Process? _process;
+        Task<Process?>? _refreshWorker;
+        CancellationTokenSource? _refreshWorkerStop;
+        byte[]? _packedPixels;
+        int _width;
+        int _height;
 
         internal Encoder(string executable, bool measureWorkerCpu, bool allowSixThreads, bool shortGop)
         {
-            this.executable = executable;
-            this.measureWorkerCpu = measureWorkerCpu;
-            this.allowSixThreads = allowSixThreads;
-            this.shortGop = shortGop;
+            this._executable = executable;
+            this._measureWorkerCpu = measureWorkerCpu;
+            this._allowSixThreads = allowSixThreads;
+            this._shortGop = shortGop;
         }
 
         public TimeSpan? WorkerCpuTime { get; private set; }
-        public int GopFrames => shortGop ? 15 : 1;
+        public int GopFrames => _shortGop ? 15 : 1;
         internal bool UsedWarmWorker { get; private set; }
 
-        internal bool WaitForWarmWorkerForVerification() => refreshWorker?.GetAwaiter().GetResult() is not null;
+        internal bool WaitForWarmWorkerForVerification() => _refreshWorker?.GetAwaiter().GetResult() is not null;
 
         public byte[] Encode(byte[] bgra, int frameWidth, int frameHeight, CancellationToken cancellation)
             => EncodeAccessUnit(bgra, frameWidth, frameHeight, forceKeyFrame: false, cancellation).Data;
@@ -94,42 +94,42 @@ public sealed partial class H264444Codec
             if (bgra.Length != PixelBytes(frameWidth, frameHeight))
                 throw new InvalidDataException("Invalid BGRA length");
             cancellation.ThrowIfCancellationRequested();
-            bool resized = width != frameWidth || height != frameHeight;
+            bool resized = _width != frameWidth || _height != frameHeight;
             UsedWarmWorker = false;
-            bool newStream = process is null || resized || shortGop && forceKeyFrame;
+            bool newStream = _process is null || resized || _shortGop && forceKeyFrame;
             if (newStream)
             {
                 if (resized)
                 {
-                    packedPixels = null;
+                    _packedPixels = null;
                     DiscardRefreshWorker();
                 }
                 StopWorker();
-                if (refreshWorker is { IsCompletedSuccessfully: true } ready)
+                if (_refreshWorker is { IsCompletedSuccessfully: true } ready)
                 {
-                    process = ready.Result;
-                    refreshWorker = null;
-                    refreshWorkerStop!.Dispose();
-                    refreshWorkerStop = null;
-                    if (process?.HasExited == true) StopWorker();
-                    UsedWarmWorker = process is not null;
+                    _process = ready.Result;
+                    _refreshWorker = null;
+                    _refreshWorkerStop!.Dispose();
+                    _refreshWorkerStop = null;
+                    if (_process?.HasExited == true) StopWorker();
+                    UsedWarmWorker = _process is not null;
                 }
-                process ??= Start(frameWidth, frameHeight);
-                width = frameWidth;
-                height = frameHeight;
+                _process ??= Start(frameWidth, frameHeight);
+                _width = frameWidth;
+                _height = frameHeight;
             }
 
             try
             {
-                packedPixels ??= GC.AllocateUninitializedArray<byte>(bgra.Length / 4 * 3);
-                PackBgr(bgra, packedPixels);
-                byte[] data = EncodeAsync(process!, packedPixels, cancellation).GetAwaiter().GetResult();
+                _packedPixels ??= GC.AllocateUninitializedArray<byte>(bgra.Length / 4 * 3);
+                PackBgr(bgra, _packedPixels);
+                byte[] data = EncodeAsync(_process!, _packedPixels, cancellation).GetAwaiter().GetResult();
                 int sliceType = FirstSliceType(data);
                 bool keyFrame = sliceType == 5;
-                if (keyFrame ? !Has444Sps(data) : sliceType != 1 || !shortGop || newStream)
+                if (keyFrame ? !Has444Sps(data) : sliceType != 1 || !_shortGop || newStream)
                     throw new InvalidDataException("Unexpected H.264 4:4:4 access unit from FFmpeg");
-                if (shortGop && refreshWorker is null && !UsedWarmWorker)
-                    PrepareRefreshWorker(frameWidth, frameHeight, packedPixels.Length, cancellation);
+                if (_shortGop && _refreshWorker is null && !UsedWarmWorker)
+                    PrepareRefreshWorker(frameWidth, frameHeight, _packedPixels.Length, cancellation);
                 return (data, keyFrame);
             }
             catch
@@ -141,20 +141,20 @@ public sealed partial class H264444Codec
 
         Process Start(int frameWidth, int frameHeight, bool warmForRefresh = false)
         {
-            var info = CreateStartInfo(executable, "quiet");
+            var info = CreateStartInfo(_executable, "quiet");
             string gopFrames = GopFrames.ToString(CultureInfo.InvariantCulture);
-            string[] gop = shortGop
+            string[] gop = _shortGop
                 ? ["-g", gopFrames, "-keyint_min", gopFrames, "-sc_threshold", "0", "-bf", "0", "-maxrate", "85M", "-bufsize", "6M"]
                 : ["-g", gopFrames];
             // Frame zero initializes the input and encoder. The first real frame must start a new reference chain.
             string[] refresh = warmForRefresh ? ["-force_key_frames", "expr:eq(n,1)", "-forced-idr", "1"] : [];
             string[] arguments = ["-f", "rawvideo", "-pixel_format", "bgr24", "-video_size",
-                FormattableString.Invariant($"{frameWidth}x{frameHeight}"), "-framerate", shortGop ? "30" : "60",
+                FormattableString.Invariant($"{frameWidth}x{frameHeight}"), "-framerate", _shortGop ? "30" : "60",
                 "-probesize", "32", "-analyzeduration", "1", "-i", "pipe:0", "-map", "0:v",
-                "-c:v", "libx264rgb", "-threads", CodecThreadCount(frameWidth * frameHeight, allowSixThreads).ToString(CultureInfo.InvariantCulture),
+                "-c:v", "libx264rgb", "-threads", CodecThreadCount(frameWidth * frameHeight, _allowSixThreads).ToString(CultureInfo.InvariantCulture),
                 "-pix_fmt", "bgr24", "-profile:v", "high444",
                 // Use CAVLC for the low-latency decode path.
-                "-preset", shortGop ? "veryfast" : "superfast", "-coder", "vlc", "-tune", "zerolatency", "-crf", "11", ..gop, ..refresh,
+                "-preset", _shortGop ? "veryfast" : "superfast", "-coder", "vlc", "-tune", "zerolatency", "-crf", "11", ..gop, ..refresh,
                 "-f", "tee", "[f=framecrc:flush_packets=1:onfail=abort]pipe:2|[f=h264:flush_packets=1:onfail=abort]pipe:1"];
             foreach (string argument in arguments) info.ArgumentList.Add(argument);
             return Process.Start(info) ?? throw new IOException("FFmpeg did not start");
@@ -162,9 +162,9 @@ public sealed partial class H264444Codec
 
         void PrepareRefreshWorker(int frameWidth, int frameHeight, int inputLength, CancellationToken cancellation)
         {
-            refreshWorkerStop = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
-            var stop = refreshWorkerStop.Token;
-            refreshWorker = Task.Run(async () =>
+            _refreshWorkerStop = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+            var stop = _refreshWorkerStop.Token;
+            _refreshWorker = Task.Run(async () =>
             {
                 Process? worker = null;
                 bool warmed = false;
@@ -194,11 +194,11 @@ public sealed partial class H264444Codec
 
         void DiscardRefreshWorker()
         {
-            if (refreshWorker is null) return;
-            using var stop = refreshWorkerStop!;
-            var pending = refreshWorker;
-            refreshWorker = null;
-            refreshWorkerStop = null;
+            if (_refreshWorker is null) return;
+            using var stop = _refreshWorkerStop!;
+            var pending = _refreshWorker;
+            _refreshWorker = null;
+            _refreshWorkerStop = null;
             stop.Cancel();
             if (pending.GetAwaiter().GetResult() is { } worker) CloseWorker(worker);
         }
@@ -250,25 +250,25 @@ public sealed partial class H264444Codec
             catch (Exception error) when (error is InvalidOperationException or Win32Exception) { }
         }
 
-        internal void TerminateWorkerForVerification() => H264444Codec.TerminateWorkerForVerification(process);
+        internal void TerminateWorkerForVerification() => H264444Codec.TerminateWorkerForVerification(_process);
 
         public void Dispose()
         {
-            packedPixels = null;
+            _packedPixels = null;
             try { DiscardRefreshWorker(); }
             finally { StopWorker(); }
         }
 
         void StopWorker()
         {
-            if (process is null) return;
-            CloseWorker(process);
-            process = null;
+            if (_process is null) return;
+            CloseWorker(_process);
+            _process = null;
         }
 
         void CloseWorker(Process worker)
         {
-            if (measureWorkerCpu)
+            if (_measureWorkerCpu)
             {
                 try { WorkerCpuTime = (WorkerCpuTime ?? TimeSpan.Zero) + worker.TotalProcessorTime; }
                 catch (Exception error) when (error is InvalidOperationException or Win32Exception) { }
@@ -410,7 +410,7 @@ public sealed partial class H264444Codec
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
         deadline.CancelAfter(TimeSpan.FromSeconds(5));
         var ct = deadline.Token;
-        var info = CreateStartInfo(executable, "error");
+        var info = CreateStartInfo(_executable, "error");
         foreach (var argument in arguments) info.ArgumentList.Add(argument);
         using var process = Process.Start(info) ?? throw new IOException("FFmpeg did not start");
         using var kill = ct.Register(() =>

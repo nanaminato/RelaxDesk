@@ -178,7 +178,7 @@ internal static class MicrophoneSmoke
                     writer.WriteLine($"qpc_frequency,{Stopwatch.Frequency}");
                     writer.WriteLine("read_started_qpc,buffer_returned_qpc,released_qpc,device_position,clock_100ns,frames,flags");
                     foreach (var packet in timings)
-                        writer.WriteLine($"{packet.ReadStarted},{packet.BufferReturned},{packet.Released},{packet.DevicePosition},{packet.Clock100ns},{packet.Frames},{packet.Flags}");
+                        writer.WriteLine($"{packet.ReadStarted},{packet.BufferReturned},{packet.Released},{packet.DevicePosition},{packet.Clock100Ns},{packet.Frames},{packet.Flags}");
                     using var waitWriter = new StreamWriter(timingPath + ".waits.csv");
                     waitWriter.WriteLine($"thread_id,{nativeThread},anchor_qpc,{anchorQpc},anchor_utc,{anchorUtc:O},qpc_frequency,{Stopwatch.Frequency}");
                     waitWriter.WriteLine("start_qpc,end_qpc,signaled");
@@ -211,36 +211,36 @@ internal static class MicrophoneSmoke
 
     sealed class ToneProbe
     {
-        readonly double[] sine = new double[MicrophoneProtocol.SamplesPerFrame];
-        readonly double[] cosine = new double[MicrophoneProtocol.SamplesPerFrame];
-        int index, consecutiveMisses;
-        double real, imaginary, energy;
+        readonly double[] _sine = new double[MicrophoneProtocol.SamplesPerFrame];
+        readonly double[] _cosine = new double[MicrophoneProtocol.SamplesPerFrame];
+        int _index, _consecutiveMisses;
+        double _real, _imaginary, _energy;
         public int Matches { get; private set; }
         public int MaximumGap { get; private set; }
 
         public ToneProbe(int frequency)
         {
-            for (int i = 0; i < sine.Length; i++)
-                (sine[i], cosine[i]) = Math.SinCos(2 * Math.PI * frequency * i / MicrophoneProtocol.SampleRate);
+            for (int i = 0; i < _sine.Length; i++)
+                (_sine[i], _cosine[i]) = Math.SinCos(2 * Math.PI * frequency * i / MicrophoneProtocol.SampleRate);
         }
 
         public void Append(ReadOnlySpan<short> samples)
         {
             foreach (short value in samples)
             {
-                real += value * cosine[index];
-                imaginary += value * sine[index];
-                energy += (double)value * value;
-                if (++index != sine.Length) continue;
-                if (energy >= sine.Length * 10000d &&
-                    2 * (real * real + imaginary * imaginary) >= energy * sine.Length * 0.65)
+                _real += value * _cosine[_index];
+                _imaginary += value * _sine[_index];
+                _energy += (double)value * value;
+                if (++_index != _sine.Length) continue;
+                if (_energy >= _sine.Length * 10000d &&
+                    2 * (_real * _real + _imaginary * _imaginary) >= _energy * _sine.Length * 0.65)
                 {
                     Matches++;
-                    consecutiveMisses = 0;
+                    _consecutiveMisses = 0;
                 }
-                else MaximumGap = Math.Max(MaximumGap, ++consecutiveMisses);
-                index = 0;
-                real = imaginary = energy = 0;
+                else MaximumGap = Math.Max(MaximumGap, ++_consecutiveMisses);
+                _index = 0;
+                _real = _imaginary = _energy = 0;
             }
         }
     }

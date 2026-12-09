@@ -90,18 +90,18 @@ internal static class ClipboardChecks
     }
     sealed class MemoryClipboard : ITextClipboard
     {
-        readonly object sync = new(); long version = 1; string text = "pre-existing content";
+        readonly object _sync = new(); long _version = 1; string _text = "pre-existing content";
         public int Reads, Writes, WriteAttempts; public bool BusyWrites, Disposed;
-        public string Text { get { lock(sync) return text; } }
-        public void Copy(string value) { lock(sync) { text = value; version++; } }
-        public bool TryRead(out ClipboardSnapshot snapshot) { lock(sync) { Reads++; snapshot = new(version, text); return true; } }
+        public string Text { get { lock(_sync) return _text; } }
+        public void Copy(string value) { lock(_sync) { _text = value; _version++; } }
+        public bool TryRead(out ClipboardSnapshot snapshot) { lock(_sync) { Reads++; snapshot = new(_version, _text); return true; } }
         public bool TryWrite(string value, long expectedVersion, out long writtenVersion)
         {
-            lock(sync)
+            lock(_sync)
             {
-                WriteAttempts++; writtenVersion = version;
-                if (BusyWrites || version != expectedVersion) return false;
-                text = value; writtenVersion = ++version; Writes++; return true;
+                WriteAttempts++; writtenVersion = _version;
+                if (BusyWrites || _version != expectedVersion) return false;
+                _text = value; writtenVersion = ++_version; Writes++; return true;
             }
         }
         public void Dispose() => Disposed = true;

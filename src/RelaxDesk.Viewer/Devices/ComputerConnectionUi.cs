@@ -15,24 +15,24 @@ internal sealed record ComputerEdit(SavedComputer Device, string Password, bool 
 
 public sealed partial class ViewerWindow
 {
-    readonly bool managedComputer;
-    bool managedSession;
-    string? managedName, pendingTrustReset;
-    Action? EditorEndpointChanged;
-    ViewerPreferences? appliedDevicePreferences;
+    readonly bool _managedComputer;
+    bool _managedSession;
+    string? _managedName, _pendingTrustReset;
+    Action? _editorEndpointChanged;
+    ViewerPreferences? _appliedDevicePreferences;
     internal Action<ViewerPreferences, ViewerPreferences>? ManagedPreferencesChanged { get; set; }
     internal Action<string>? ManagedConnected { get; set; }
     internal Action<string, string>? ManagedDisplayChanged { get; set; }
-    string managedSessionFingerprint = "";
+    string _managedSessionFingerprint = "";
     internal Action<ConnectionPhase>? ManagedPhaseChanged { get; set; }
     internal Action<DecodedMedia>? ThumbnailFrame { get; set; }
     internal string ConnectionMessage => status.Text;
-    internal ConnectionPhase CurrentPhase => connectionPhase;
+    internal ConnectionPhase CurrentPhase => _connectionPhase;
 
     void ApplyComputer(SavedComputer device)
     {
-        rememberedDisplay = device.PreferredDisplay;
-        preferences = device.Preferences;
+        _rememberedDisplay = device.PreferredDisplay;
+        _preferences = device.Preferences;
         ApplyPreferences();
         if (device.Endpoint is { } endpoint)
         {
@@ -53,7 +53,7 @@ public sealed partial class ViewerWindow
         if (device is not null) ApplyComputer(device);
         else
         {
-            preferences = defaults;
+            _preferences = defaults;
             ApplyPreferences();
             host.Clear();
         }
@@ -69,10 +69,10 @@ public sealed partial class ViewerWindow
         void EndpointChanged()
         {
             token.Clear();
-            pendingTrustReset = null;
+            _pendingTrustReset = null;
             resetPin.IsEnabled = true;
         }
-        EditorEndpointChanged = EndpointChanged;
+        _editorEndpointChanged = EndpointChanged;
         host.TextChanged += (_, _) => EndpointChanged();
         port.TextChanged += (_, _) => EndpointChanged();
 
@@ -118,7 +118,7 @@ public sealed partial class ViewerWindow
                 return;
             }
             ConnectionEndpoint? endpoint = null;
-            if (relayTarget is null && (!int.TryParse(port.Text, out int tcpPort) ||
+            if (_relayTarget is null && (!int.TryParse(port.Text, out int tcpPort) ||
                 !ConnectionHistory.TryEndpoint(host.Text.Trim(), tcpPort, out endpoint)))
             {
                 connectionOptions.SelectedIndex = 0;
@@ -150,19 +150,19 @@ public sealed partial class ViewerWindow
                 requiredAddress.Focus();
                 return;
             }
-            if (pathPreference == ConnectionPathPreference.RelayOnly && relayTarget is null)
+            if (pathPreference == ConnectionPathPreference.RelayOnly && _relayTarget is null)
             {
                 connectionOptions.SelectedIndex = 0;
                 LocalizedText.Bind(status, "Text", "Devices.RequiredPathUnavailable");
                 path.Focus();
                 return;
             }
-            var record = new SavedComputer(device?.Id ?? Guid.NewGuid(), title, endpoint, relayTarget, user,
-                preferences with { LoginNames = [] }, null,
+            var record = new SavedComputer(device?.Id ?? Guid.NewGuid(), title, endpoint, _relayTarget, user,
+                _preferences with { LoginNames = [] }, null,
                 device?.Favorite ?? false, device?.CreatedAt ?? DateTimeOffset.UtcNow, device?.LastConnectedAt)
                 { AdditionalEndpoints = additional.Length == 0 ? null : additional,
                     PathPreference = pathPreference, RequiredDirectEndpoint = required };
-            if (device is not null && device.Endpoint == endpoint && device.Relay == relayTarget && pendingTrustReset is null)
+            if (device is not null && device.Endpoint == endpoint && device.Relay == _relayTarget && _pendingTrustReset is null)
                 record = record with
                 {
                     AdditionalDirectoryAliases = aliases.Count == 0 ? null : aliases.ToArray(),
@@ -170,7 +170,7 @@ public sealed partial class ViewerWindow
                     PreferredDisplay = device.PreferredDisplay
                 };
             result = new(record, password, rememberCredentials.IsChecked == true, start,
-                pendingTrustReset == record.TrustKey ? pendingTrustReset : null);
+                _pendingTrustReset == record.TrustKey ? _pendingTrustReset : null);
             DialogResult = true;
         }
         save.Click += (_, _) => Commit(false);
@@ -270,7 +270,7 @@ public sealed partial class ViewerWindow
         form.Children.Add(credentialPanel);
 
         var choices = directories.ToList();
-        var draftDirectory = relayTarget?.Directory;
+        var draftDirectory = _relayTarget?.Directory;
         if (device?.VerifiedHostFingerprint is { } pin)
         {
             var list = new ListBox { MaxHeight = 104 };
@@ -305,7 +305,7 @@ public sealed partial class ViewerWindow
                         return;
                     }
                     var key = (alias.Directory.Origin, alias.Directory.ServerId, alias.DeviceId);
-                    if (aliases.Count >= 15 || (relayTarget is { } primary &&
+                    if (aliases.Count >= 15 || (_relayTarget is { } primary &&
                         key == (primary.Directory.Origin, primary.Directory.ServerId, primary.DeviceId)) ||
                         aliases.Any(existing => key == (existing.Directory.Origin, existing.Directory.ServerId, existing.DeviceId))) return;
                     aliases.Add(alias);
@@ -315,9 +315,9 @@ public sealed partial class ViewerWindow
         }
         void UpdateRoute()
         {
-            direct.Visibility = relayTarget is null ? Visibility.Visible : Visibility.Collapsed;
-            useDirect.Visibility = summary.Visibility = relayTarget is null ? Visibility.Collapsed : Visibility.Visible;
-            if (relayTarget is { } target)
+            direct.Visibility = _relayTarget is null ? Visibility.Visible : Visibility.Collapsed;
+            useDirect.Visibility = summary.Visibility = _relayTarget is null ? Visibility.Collapsed : Visibility.Visible;
+            if (_relayTarget is { } target)
                 LocalizedText.Bind(summary, "Text", "Directory.RouteSummary", target.DeviceId,
                     target.Directory.Origin.AbsoluteUri, target.Directory.ServerId.ToString("D"));
         }
@@ -328,14 +328,14 @@ public sealed partial class ViewerWindow
                 saved: server => draftDirectory = server, selected: target =>
             {
                 draftDirectory = target.Directory;
-                if (target != relayTarget) SetRelayTarget(target);
+                if (target != _relayTarget) SetRelayTarget(target);
                 UpdateRoute();
             }, knownServers: choices.ToArray(), rememberServer: async server =>
             {
                 if (rememberDirectory is not null) await rememberDirectory(server);
                 choices.RemoveAll(item => item.Origin == server.Origin && item.ServerId == server.ServerId);
                 choices.Insert(0, server);
-            }, currentDeviceId: relayTarget?.DeviceId).ShowDialog();
+            }, currentDeviceId: _relayTarget?.DeviceId).ShowDialog();
         };
         useDirect.Click += (_, _) =>
         {
@@ -367,10 +367,10 @@ public sealed partial class ViewerWindow
 
     internal async Task StartComputer(SavedComputer device, ViewerCredential credential, Action retry, Action edit)
     {
-        managedSession = true;
-        managedName = device.Name;
+        _managedSession = true;
+        _managedName = device.Name;
         ApplyComputer(device);
-        appliedDevicePreferences = preferences;
+        _appliedDevicePreferences = _preferences;
         SizeToContent = SizeToContent.Manual;
         Height = MinHeight = 300;
         ShowConnectedView(false);
@@ -384,20 +384,20 @@ public sealed partial class ViewerWindow
         tryAgain.Click += (_, _) => retry();
         change.Click += (_, _) => edit();
 
-        var network = preferences.Network switch { 1 => NetworkMode.Tcp, 2 => NetworkMode.Udp, _ => NetworkMode.Auto };
+        var network = _preferences.Network switch { 1 => NetworkMode.Tcp, 2 => NetworkMode.Udp, _ => NetworkMode.Auto };
         var aliases = device.AdditionalDirectoryAliases ?? [];
         var relay = device.Relay ?? (device.PathPreference == ConnectionPathPreference.Automatic ? aliases.FirstOrDefault() : null);
         var directEndpoints = device.AdditionalEndpoints;
         if (device.Endpoint is { } primary && relay is not null)
             directEndpoints = [primary, .. directEndpoints ?? []];
-        if (preferences.RgbLossless || preferences.H264444) network = NetworkMode.Tcp;
+        if (_preferences.RgbLossless || _preferences.H264444) network = NetworkMode.Tcp;
         else if (relay is not null && network != NetworkMode.Tcp) network = NetworkMode.Auto;
 
         var target = new ConnectionTarget(device.Endpoint?.Address ?? device.Relay!.DeviceId,
             device.Endpoint?.Port ?? 48200, false,
             device.VerifiedHostFingerprint ?? PasswordLoginSettings.ReadServerPin(device.TrustKey) ?? "",
-            credential.Password, RequestedFeatures(), preferences.FullScreen, Network: network, FullControl: true,
-            UserName: credential.UserName, Relay: relay, RgbLossless: preferences.RgbLossless, H264444: preferences.H264444,
+            credential.Password, RequestedFeatures(), _preferences.FullScreen, Network: network, FullControl: true,
+            UserName: credential.UserName, Relay: relay, RgbLossless: _preferences.RgbLossless, H264444: _preferences.H264444,
             AdditionalDirectEndpoints: directEndpoints, DeviceProfileId: device.Id, PathPreference: device.PathPreference,
             RequiredDirectEndpoint: device.RequiredDirectEndpoint, DirectoryAliases: aliases);
 

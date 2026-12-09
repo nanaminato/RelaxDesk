@@ -169,7 +169,7 @@ internal static class PhysicalChromaVerification
                     transferMilliseconds = Stopwatch.GetElapsedTime(transferStarted).TotalMilliseconds;
                     if (frame.Sequence != sequence || frame.Codec != mediaCodec ||
                         frame.DisplayGeneration != 1 || frame.VideoGeneration != 1 ||
-                        frame.Width != width || frame.Height != height || frame.Timestamp100ns != timestamp ||
+                        frame.Width != width || frame.Height != height || frame.Timestamp100Ns != timestamp ||
                         frame.KeyFrame != encoded.KeyFrame || frame.HardwareEncoded != (h264?.Hardware == true) ||
                         !frame.Data.AsSpan().SequenceEqual(encoded.Data))
                         throw new IOException("Unexpected physical TLS frame");

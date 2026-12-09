@@ -27,20 +27,20 @@ internal sealed class LockedConsoleChallenge(SessionAgentIdentity requester, str
     TimeProvider clock)
 {
     static readonly TimeSpan Lifetime = TimeSpan.FromSeconds(10);
-    readonly byte[] nonce = RandomNumberGenerator.GetBytes(32);
-    readonly long issued = clock.GetTimestamp();
-    int used;
+    readonly byte[] _nonce = RandomNumberGenerator.GetBytes(32);
+    readonly long _issued = clock.GetTimestamp();
+    int _used;
 
-    public byte[] Nonce => (byte[])nonce.Clone();
+    public byte[] Nonce => (byte[])_nonce.Clone();
 
     public bool TryVerify(SessionAgentIdentity peer, byte[] signature, Func<string, bool> isTrusted)
     {
-        if (Interlocked.Exchange(ref used, 1) != 0 || peer != requester ||
-            clock.GetElapsedTime(issued) >= Lifetime || signature.Length != 64)
+        if (Interlocked.Exchange(ref _used, 1) != 0 || peer != requester ||
+            clock.GetElapsedTime(_issued) >= Lifetime || signature.Length != 64)
             return false;
 
         using var key = DeviceIdentity.Import(deviceKey);
-        return DeviceIdentity.VerifyLockedConsole(key, nonce, tlsFingerprint, signature) &&
+        return DeviceIdentity.VerifyLockedConsole(key, _nonce, tlsFingerprint, signature) &&
             isTrusted(DeviceIdentity.Fingerprint(key));
     }
 }

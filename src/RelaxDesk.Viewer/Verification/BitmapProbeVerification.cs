@@ -74,7 +74,7 @@ public sealed partial class ViewerWindow
                     BitmapProbeMotion = motion, BitmapProbeTransport = shaped, BitmapProbeFrameRate = framesPerSecond,
                     BitmapProbeSteadyState = steadyState
                 });
-            window.sessionDeviceKeyForVerification = () => ECDsa.Create(ECCurve.NamedCurves.nistP256);
+            window._sessionDeviceKeyForVerification = () => ECDsa.Create(ECCurve.NamedCurves.nistP256);
             var output = Task.Run(async () =>
             {
                 var request = await ReadEvent("approval-request");
@@ -140,39 +140,39 @@ public sealed partial class ViewerWindow
 
     sealed class BitmapProbeTransport : ISessionTransport, IDisposable
     {
-        readonly int hostPort;
-        readonly int downstreamMbps;
-        readonly NetworkImpairmentRelay.SharedBudget budget;
-        readonly NetworkImpairmentRelay relay;
+        readonly int _hostPort;
+        readonly int _downstreamMbps;
+        readonly NetworkImpairmentRelay.SharedBudget _budget;
+        readonly NetworkImpairmentRelay _relay;
 
         public BitmapProbeTransport(int hostPort, int downstreamMbps)
         {
-            this.hostPort = hostPort;
-            this.downstreamMbps = downstreamMbps;
-            budget = new(downstreamMbps * 125_000);
-            try { relay = new(hostPort, connections: 1, initialDownstreamBudget: budget); }
-            catch { budget.Dispose(); throw; }
+            this._hostPort = hostPort;
+            this._downstreamMbps = downstreamMbps;
+            _budget = new(downstreamMbps * 125_000);
+            try { _relay = new(hostPort, connections: 1, initialDownstreamBudget: _budget); }
+            catch { _budget.Dispose(); throw; }
         }
 
         public ValueTask<SessionStream> OpenAsync(string host, int port, SessionStreamKind kind, CancellationToken cancellation)
         {
-            if (host != "127.0.0.1" || port != hostPort)
+            if (host != "127.0.0.1" || port != _hostPort)
                 throw new IOException("The motion bandwidth fixture only accepts its own loopback Host");
-            int destination = kind == SessionStreamKind.Video ? relay.Port : port;
+            int destination = kind == SessionStreamKind.Video ? _relay.Port : port;
             return DirectTcpSessionTransport.Instance.OpenAsync(host, destination, kind, cancellation);
         }
 
         public void Report(CancellationToken cancellation)
         {
-            long bytes = relay.Connected(0, cancellation).GetAwaiter().GetResult().DownstreamBytes;
+            long bytes = _relay.Connected(0, cancellation).GetAwaiter().GetResult().DownstreamBytes;
             if (bytes <= 0) throw new IOException("The motion bandwidth fixture did not forward video traffic");
-            Console.WriteLine($"bitmap_motion_link video_downstream_mbps={downstreamMbps} tls_bytes={bytes}");
+            Console.WriteLine($"bitmap_motion_link video_downstream_mbps={_downstreamMbps} tls_bytes={bytes}");
         }
 
         public void Dispose()
         {
-            try { relay.DisposeAsync().AsTask().GetAwaiter().GetResult(); }
-            finally { budget.Dispose(); }
+            try { _relay.DisposeAsync().AsTask().GetAwaiter().GetResult(); }
+            finally { _budget.Dispose(); }
         }
     }
 }

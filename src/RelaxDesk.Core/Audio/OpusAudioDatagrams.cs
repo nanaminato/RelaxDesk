@@ -15,24 +15,24 @@ public sealed class OpusAudioDatagrams
     static readonly TimeSpan Starvation = TimeSpan.FromMilliseconds(60);
     static readonly TimeSpan MaximumAge = TimeSpan.FromMilliseconds(200);
     static readonly TimeSpan Period = TimeSpan.FromMilliseconds(20);
-    readonly object sync = new();
-    readonly SemaphoreSlim activity = new(0, 1);
-    readonly SortedDictionary<long, (Packet Packet, long Arrival)> pending = new();
-    readonly ulong streamId;
-    readonly int budget;
-    readonly SemaphoreSlim probes = new(0, 1);
-    OpusAudioDatagrams? successor;
-    long latestProbe, sourceClockSequence, sourceClockTimestamp;
-    double sourcePacketMs = 20;
-    readonly IQuicDatagrams carrier;
-    readonly byte[] sendBuffer;
-    readonly byte[] heartbeat = new byte[HeaderBytes];
-    readonly TimeProvider clock;
-    long lastArrival, lastArrivalMedia, lastMediaSequence, lastMediaTimestamp, expected, firstArrival, previousTimestamp;
-    long start, lastPlayed, losses, duplicates, reordered, expired;
-    double jitterMs, targetMs = 40, appliedTargetMs = 40;
-    TimeSpan slotInterval = Period;
-    bool haveArrival, started, playing, retired;
+    readonly object _sync = new();
+    readonly SemaphoreSlim _activity = new(0, 1);
+    readonly SortedDictionary<long, (Packet Packet, long Arrival)> _pending = new();
+    readonly ulong _streamId;
+    readonly int _budget;
+    readonly SemaphoreSlim _probes = new(0, 1);
+    OpusAudioDatagrams? _successor;
+    long _latestProbe, _sourceClockSequence, _sourceClockTimestamp;
+    double _sourcePacketMs = 20;
+    readonly IQuicDatagrams _carrier;
+    readonly byte[] _sendBuffer;
+    readonly byte[] _heartbeat = new byte[HeaderBytes];
+    readonly TimeProvider _clock;
+    long _lastArrival, _lastArrivalMedia, _lastMediaSequence, _lastMediaTimestamp, _expected, _firstArrival, _previousTimestamp;
+    long _start, _lastPlayed, _losses, _duplicates, _reordered, _expired;
+    double _jitterMs, _targetMs = 40, _appliedTargetMs = 40;
+    TimeSpan _slotInterval = Period;
+    bool _haveArrival, _started, _playing, _retired;
 
     public readonly record struct Packet(long Sequence, long Timestamp, bool Discontinuity, byte[] Payload, byte[]? Repair = null);
     public readonly record struct Statistics(long Lost, long Duplicate, long Reordered, long Expired, double TargetMs, int BufferedMs);
@@ -40,22 +40,22 @@ public sealed class OpusAudioDatagrams
     public OpusAudioDatagrams(IQuicDatagrams carrier, int budget, string ticket, TimeProvider? clock = null)
     {
         if (!QuicDatagramAttachment.ValidBudget(budget)) throw new ArgumentOutOfRangeException(nameof(budget));
-        this.carrier = carrier;
-        this.budget = budget;
+        this._carrier = carrier;
+        this._budget = budget;
         MaximumPayloadBytes = Math.Min(budget - HeaderBytes, SystemAudioFormat.MaximumOpusBytes);
-        this.clock = clock ?? TimeProvider.System;
-        streamId = BinaryPrimitives.ReadUInt64LittleEndian(SHA256.HashData(Encoding.ASCII.GetBytes(ticket)));
-        sendBuffer = new byte[budget];
-        WritePrefix(sendBuffer);
-        WritePrefix(heartbeat);
+        this._clock = clock ?? TimeProvider.System;
+        _streamId = BinaryPrimitives.ReadUInt64LittleEndian(SHA256.HashData(Encoding.ASCII.GetBytes(ticket)));
+        _sendBuffer = new byte[budget];
+        WritePrefix(_sendBuffer);
+        WritePrefix(_heartbeat);
     }
 
     public static bool CanCarry(int budget, int bitrate) => bitrate != 0 &&
         budget >= (bitrate == 256_000 ? 768 : QuicMediaAttachment.MinDatagramBytes);
 
-    public OpusAudioDatagrams CreateGeneration(string ticket) => new(carrier, budget, ticket, clock);
+    public OpusAudioDatagrams CreateGeneration(string ticket) => new(_carrier, _budget, ticket, _clock);
 
-    internal void RouteTo(OpusAudioDatagrams path) => Volatile.Write(ref successor, path);
+    internal void RouteTo(OpusAudioDatagrams path) => Volatile.Write(ref _successor, path);
 
     public async ValueTask SendProbe(int number, CancellationToken ct)
     {
@@ -63,14 +63,14 @@ public sealed class OpusAudioDatagrams
         WritePrefix(probe);
         BinaryPrimitives.WriteInt64LittleEndian(probe.AsSpan(12), number);
         BinaryPrimitives.WriteUInt32LittleEndian(probe.AsSpan(28), 2);
-        await carrier.SendAsync(probe, ct);
+        await _carrier.SendAsync(probe, ct);
     }
 
     internal async Task WaitForProbe(int number, CancellationToken ct)
     {
-        while (Interlocked.Read(ref latestProbe) < number)
+        while (Interlocked.Read(ref _latestProbe) < number)
         {
-            if (!await probes.WaitAsync(AudioRecoveryProtocol.ProbeTimeout, ct))
+            if (!await _probes.WaitAsync(AudioRecoveryProtocol.ProbeTimeout, ct))
                 throw new IOException("Audio datagram probe expired");
         }
     }
@@ -80,20 +80,20 @@ public sealed class OpusAudioDatagrams
     void WritePrefix(Span<byte> data)
     {
         BinaryPrimitives.WriteUInt32LittleEndian(data, Magic);
-        BinaryPrimitives.WriteUInt64LittleEndian(data[4..], streamId);
+        BinaryPrimitives.WriteUInt64LittleEndian(data[4..], _streamId);
     }
 
-    public ValueTask SendHeartbeat(CancellationToken ct) => carrier.SendAsync(heartbeat, ct);
+    public ValueTask SendHeartbeat(CancellationToken ct) => _carrier.SendAsync(_heartbeat, ct);
 
     public ValueTask Send(ReadOnlyMemory<byte> opus, long sequence, long timestamp, bool discontinuity, CancellationToken ct)
     {
         if (sequence <= 0 || timestamp < 0 || opus.IsEmpty || opus.Length > MaximumPayloadBytes)
             throw new InvalidDataException("Invalid audio datagram");
-        BinaryPrimitives.WriteInt64LittleEndian(sendBuffer.AsSpan(12), sequence);
-        BinaryPrimitives.WriteInt64LittleEndian(sendBuffer.AsSpan(20), timestamp);
-        BinaryPrimitives.WriteUInt32LittleEndian(sendBuffer.AsSpan(28), discontinuity ? 1u : 0u);
-        opus.Span.CopyTo(sendBuffer.AsSpan(HeaderBytes));
-        return carrier.SendAsync(sendBuffer.AsMemory(0, HeaderBytes + opus.Length), ct);
+        BinaryPrimitives.WriteInt64LittleEndian(_sendBuffer.AsSpan(12), sequence);
+        BinaryPrimitives.WriteInt64LittleEndian(_sendBuffer.AsSpan(20), timestamp);
+        BinaryPrimitives.WriteUInt32LittleEndian(_sendBuffer.AsSpan(28), discontinuity ? 1u : 0u);
+        opus.Span.CopyTo(_sendBuffer.AsSpan(HeaderBytes));
+        return _carrier.SendAsync(_sendBuffer.AsMemory(0, HeaderBytes + opus.Length), ct);
     }
 
     // The video channel remains the sole reader of the native receive buffer.
@@ -101,7 +101,7 @@ public sealed class OpusAudioDatagrams
     {
         while (true)
         {
-            var data = await carrier.ReceiveAsync(ct);
+            var data = await _carrier.ReceiveAsync(ct);
             if (!Dispatch(data.Span)) return data;
         }
     }
@@ -112,119 +112,119 @@ public sealed class OpusAudioDatagrams
         {
             while (!ct.IsCancellationRequested)
             {
-                var data = await carrier.ReceiveAsync(ct);
+                var data = await _carrier.ReceiveAsync(ct);
                 Dispatch(data.Span);
             }
         }
         catch (Exception error) when (QuicDatagramAttachment.Recoverable(error) || error is ObjectDisposedException)
         {
             Retire();
-            Volatile.Read(ref successor)?.Retire();
+            Volatile.Read(ref _successor)?.Retire();
         }
     }
 
     internal bool Dispatch(ReadOnlySpan<byte> data)
     {
         if (data.Length < sizeof(uint) || BinaryPrimitives.ReadUInt32LittleEndian(data) != Magic) return false;
-        var route = Volatile.Read(ref successor);
+        var route = Volatile.Read(ref _successor);
         if (route is not null) return route.Dispatch(data);
         if (data.Length < HeaderBytes || data.Length > HeaderBytes + MaximumPayloadBytes ||
-            BinaryPrimitives.ReadUInt64LittleEndian(data[4..]) != streamId) return true;
+            BinaryPrimitives.ReadUInt64LittleEndian(data[4..]) != _streamId) return true;
         long sequence = BinaryPrimitives.ReadInt64LittleEndian(data[12..]);
         long timestamp = BinaryPrimitives.ReadInt64LittleEndian(data[20..]);
         uint flags = BinaryPrimitives.ReadUInt32LittleEndian(data[28..]);
         bool empty = data.Length == HeaderBytes;
         if (flags == 2 && data.Length == HeaderBytes + MaximumPayloadBytes)
         {
-            lock (sync)
+            lock (_sync)
             {
-                if (!retired && timestamp == 0 && sequence == latestProbe + 1 && sequence <= AudioRecoveryProtocol.ProbeCount)
+                if (!_retired && timestamp == 0 && sequence == _latestProbe + 1 && sequence <= AudioRecoveryProtocol.ProbeCount)
                 {
-                    Interlocked.Exchange(ref latestProbe, sequence);
-                    if (probes.CurrentCount == 0) probes.Release();
+                    Interlocked.Exchange(ref _latestProbe, sequence);
+                    if (_probes.CurrentCount == 0) _probes.Release();
                 }
             }
             return true;
         }
         if (empty ? sequence != 0 || timestamp != 0 || flags != 0 : sequence <= 0 ||
             sequence == long.MaxValue || timestamp < 0 || timestamp > long.MaxValue - FrameDuration || flags > 1) return true;
-        lock (sync)
+        lock (_sync)
         {
-            if (retired) return true;
-            long now = clock.GetTimestamp();
+            if (_retired) return true;
+            long now = _clock.GetTimestamp();
             if (empty)
             {
-                lastArrival = now;
-                haveArrival = true;
+                _lastArrival = now;
+                _haveArrival = true;
                 return true;
             }
-            if (pending.ContainsKey(sequence)) { duplicates++; return true; }
-            if (sequence < expected) { expired++; return true; }
-            if (sequence < lastMediaSequence) reordered++;
+            if (_pending.ContainsKey(sequence)) { _duplicates++; return true; }
+            if (sequence < _expected) { _expired++; return true; }
+            if (sequence < _lastMediaSequence) _reordered++;
             else
             {
-                if (flags == 0 && sequence == lastMediaSequence + 1 && lastMediaSequence != 0 && timestamp >= lastMediaTimestamp)
+                if (flags == 0 && sequence == _lastMediaSequence + 1 && _lastMediaSequence != 0 && timestamp >= _lastMediaTimestamp)
                 {
-                    double arrival = clock.GetElapsedTime(lastArrivalMedia, now).TotalMilliseconds;
-                    double media = (timestamp - lastMediaTimestamp) / 10000d;
-                    jitterMs += (Math.Abs(arrival - media) - jitterMs) / 16;
-                    double desired = Math.Clamp(20 + 4 * jitterMs, 20, 120);
-                    targetMs += Math.Clamp(desired - targetMs, -0.25, 4);
+                    double arrival = _clock.GetElapsedTime(_lastArrivalMedia, now).TotalMilliseconds;
+                    double media = (timestamp - _lastMediaTimestamp) / 10000d;
+                    _jitterMs += (Math.Abs(arrival - media) - _jitterMs) / 16;
+                    double desired = Math.Clamp(20 + 4 * _jitterMs, 20, 120);
+                    _targetMs += Math.Clamp(desired - _targetMs, -0.25, 4);
                 }
                 ObserveSourceClock(sequence, timestamp, flags == 1);
-                lastArrivalMedia = now;
-                lastMediaSequence = sequence;
-                lastMediaTimestamp = timestamp;
+                _lastArrivalMedia = now;
+                _lastMediaSequence = sequence;
+                _lastMediaTimestamp = timestamp;
             }
-            lastArrival = now;
-            haveArrival = true;
-            if (pending.Count == 0)
+            _lastArrival = now;
+            _haveArrival = true;
+            if (_pending.Count == 0)
             {
-                firstArrival = now;
-                if (activity.CurrentCount == 0) activity.Release();
-                if (playing && clock.GetElapsedTime(lastPlayed, now) >= Starvation)
-                    playing = false;
+                _firstArrival = now;
+                if (_activity.CurrentCount == 0) _activity.Release();
+                if (_playing && _clock.GetElapsedTime(_lastPlayed, now) >= Starvation)
+                    _playing = false;
             }
-            if (pending.Count >= Capacity)
+            if (_pending.Count >= Capacity)
             {
-                pending.Remove(pending.First().Key);
-                expired++;
+                _pending.Remove(_pending.First().Key);
+                _expired++;
             }
-            pending.Add(sequence, (new(sequence, timestamp, flags == 1, data[HeaderBytes..].ToArray()), now));
+            _pending.Add(sequence, (new(sequence, timestamp, flags == 1, data[HeaderBytes..].ToArray()), now));
         }
         return true;
     }
 
     void ObserveSourceClock(long sequence, long timestamp, bool boundary)
     {
-        if (boundary || sourceClockSequence == 0 || timestamp < sourceClockTimestamp)
+        if (boundary || _sourceClockSequence == 0 || timestamp < _sourceClockTimestamp)
         {
-            sourceClockSequence = sequence;
-            sourceClockTimestamp = timestamp;
-            sourcePacketMs = 20;
+            _sourceClockSequence = sequence;
+            _sourceClockTimestamp = timestamp;
+            _sourcePacketMs = 20;
             return;
         }
-        long packets = sequence - sourceClockSequence;
+        long packets = sequence - _sourceClockSequence;
         if (packets < 100) return;
-        double measuredMs = (timestamp - sourceClockTimestamp) / (10_000d * packets);
+        double measuredMs = (timestamp - _sourceClockTimestamp) / (10_000d * packets);
         if (Math.Abs(measuredMs - 20) <= 0.06)
-            sourcePacketMs += (Math.Clamp(measuredMs, 19.96, 20.04) - sourcePacketMs) * 0.25;
-        sourceClockSequence = sequence;
-        sourceClockTimestamp = timestamp;
+            _sourcePacketMs += (Math.Clamp(measuredMs, 19.96, 20.04) - _sourcePacketMs) * 0.25;
+        _sourceClockSequence = sequence;
+        _sourceClockTimestamp = timestamp;
     }
 
     public Statistics ReadStatistics()
     {
-        lock (sync) return new(losses, duplicates, reordered, expired, targetMs, pending.Count * 20);
+        lock (_sync) return new(_losses, _duplicates, _reordered, _expired, _targetMs, _pending.Count * 20);
     }
 
     public void Retire()
     {
-        lock (sync)
+        lock (_sync)
         {
-            retired = true;
-            pending.Clear();
-            if (activity.CurrentCount == 0) activity.Release();
+            _retired = true;
+            _pending.Clear();
+            if (_activity.CurrentCount == 0) _activity.Release();
         }
     }
 
@@ -235,72 +235,72 @@ public sealed class OpusAudioDatagrams
             ct.ThrowIfCancellationRequested();
             TimeSpan wait;
             bool noPackets;
-            lock (sync)
+            lock (_sync)
             {
-                long now = clock.GetTimestamp();
-                if (!started) { start = now; started = true; }
-                TimeSpan remaining = Timeout - clock.GetElapsedTime(haveArrival ? lastArrival : start, now);
-                if (retired || remaining <= TimeSpan.Zero)
+                long now = _clock.GetTimestamp();
+                if (!_started) { _start = now; _started = true; }
+                TimeSpan remaining = Timeout - _clock.GetElapsedTime(_haveArrival ? _lastArrival : _start, now);
+                if (_retired || remaining <= TimeSpan.Zero)
                     throw new IOException("Audio datagram path stopped receiving packets");
                 if (TryTake(now, out Packet packet)) return packet;
 
-                noPackets = pending.Count == 0;
-                wait = noPackets ? remaining : playing
-                    ? slotInterval - clock.GetElapsedTime(lastPlayed, now)
-                    : TimeSpan.FromMilliseconds(targetMs) - clock.GetElapsedTime(firstArrival, now);
+                noPackets = _pending.Count == 0;
+                wait = noPackets ? remaining : _playing
+                    ? _slotInterval - _clock.GetElapsedTime(_lastPlayed, now)
+                    : TimeSpan.FromMilliseconds(_targetMs) - _clock.GetElapsedTime(_firstArrival, now);
             }
-            if (noPackets) await activity.WaitAsync(wait, ct);
-            else await Task.Delay(wait < TimeSpan.FromMilliseconds(1) ? TimeSpan.FromMilliseconds(1) : wait, clock, ct);
+            if (noPackets) await _activity.WaitAsync(wait, ct);
+            else await Task.Delay(wait < TimeSpan.FromMilliseconds(1) ? TimeSpan.FromMilliseconds(1) : wait, _clock, ct);
         }
     }
 
     internal bool TryTake(long now, out Packet packet)
     {
         packet = default;
-        while (pending.Count != 0 && clock.GetElapsedTime(pending.First().Value.Arrival, now) > MaximumAge)
+        while (_pending.Count != 0 && _clock.GetElapsedTime(_pending.First().Value.Arrival, now) > MaximumAge)
         {
-            pending.Remove(pending.First().Key);
-            expired++;
+            _pending.Remove(_pending.First().Key);
+            _expired++;
         }
-        if (pending.Count == 0)
+        if (_pending.Count == 0)
         {
-            if (playing && clock.GetElapsedTime(lastPlayed, now) >= Starvation)
-                playing = false;
+            if (_playing && _clock.GetElapsedTime(_lastPlayed, now) >= Starvation)
+                _playing = false;
             return false;
         }
 
-        if (playing ? clock.GetElapsedTime(lastPlayed, now) < slotInterval :
-            clock.GetElapsedTime(firstArrival, now).TotalMilliseconds < targetMs)
+        if (_playing ? _clock.GetElapsedTime(_lastPlayed, now) < _slotInterval :
+            _clock.GetElapsedTime(_firstArrival, now).TotalMilliseconds < _targetMs)
             return false;
 
-        var first = pending.First();
-        bool reset = !playing || first.Value.Packet.Discontinuity || first.Key - expected > 3 ||
-            first.Value.Packet.Timestamp < previousTimestamp;
-        if (!reset && first.Key > expected)
+        var first = _pending.First();
+        bool reset = !_playing || first.Value.Packet.Discontinuity || first.Key - _expected > 3 ||
+            first.Value.Packet.Timestamp < _previousTimestamp;
+        if (!reset && first.Key > _expected)
         {
-            previousTimestamp += FrameDuration;
-            packet = new(expected, previousTimestamp, false, [], first.Key == expected + 1 ? first.Value.Packet.Payload : null);
-            expected++;
-            losses++;
+            _previousTimestamp += FrameDuration;
+            packet = new(_expected, _previousTimestamp, false, [], first.Key == _expected + 1 ? first.Value.Packet.Payload : null);
+            _expected++;
+            _losses++;
         }
         else
         {
-            pending.Remove(first.Key);
-            if (reset && expected > 0 && !first.Value.Packet.Discontinuity) losses += first.Key - expected;
+            _pending.Remove(first.Key);
+            if (reset && _expected > 0 && !first.Value.Packet.Discontinuity) _losses += first.Key - _expected;
             packet = first.Value.Packet with { Discontinuity = reset };
-            expected = first.Key + 1;
-            previousTimestamp = first.Value.Packet.Timestamp;
+            _expected = first.Key + 1;
+            _previousTimestamp = first.Value.Packet.Timestamp;
         }
-        lastPlayed = playing && clock.GetElapsedTime(lastPlayed, now) < 2 * Period
-            ? lastPlayed + (long)(slotInterval.TotalSeconds * clock.TimestampFrequency) : now;
+        _lastPlayed = _playing && _clock.GetElapsedTime(_lastPlayed, now) < 2 * Period
+            ? _lastPlayed + (long)(_slotInterval.TotalSeconds * _clock.TimestampFrequency) : now;
 
         // Change playout lead gradually while the endpoint consumes its own queue.
         // Resume a new burst at the current target after a silence or starvation.
-        if (!playing) appliedTargetMs = targetMs;
-        double adjustment = Math.Clamp(targetMs - appliedTargetMs, -0.25, 0.25);
-        appliedTargetMs += adjustment;
-        slotInterval = TimeSpan.FromMilliseconds(sourcePacketMs + adjustment);
-        playing = true;
+        if (!_playing) _appliedTargetMs = _targetMs;
+        double adjustment = Math.Clamp(_targetMs - _appliedTargetMs, -0.25, 0.25);
+        _appliedTargetMs += adjustment;
+        _slotInterval = TimeSpan.FromMilliseconds(_sourcePacketMs + adjustment);
+        _playing = true;
         return true;
     }
 }

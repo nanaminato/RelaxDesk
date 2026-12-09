@@ -2,7 +2,7 @@ using System.Buffers.Binary;
 
 namespace RelaxDesk.Core;
 
-public sealed record AudioFrame(long Sequence,long Timestamp100ns,bool Discontinuity,byte[] Data)
+public sealed record AudioFrame(long Sequence,long Timestamp100Ns,bool Discontinuity,byte[] Data)
 {
     public int Frames=>Data.Length/AudioProtocol.FrameBytes;
 }
@@ -14,7 +14,7 @@ public static class AudioProtocol
     const uint Magic=0x31414452;
     public static void Validate(AudioFrame frame)
     {
-        if(frame.Sequence<=0||frame.Timestamp100ns<0||frame.Data.Length is <=0 or >MaximumFrames*FrameBytes||frame.Data.Length%FrameBytes!=0)
+        if(frame.Sequence<=0||frame.Timestamp100Ns<0||frame.Data.Length is <=0 or >MaximumFrames*FrameBytes||frame.Data.Length%FrameBytes!=0)
             throw new InvalidDataException("Invalid audio frame");
     }
     public static async Task Write(Stream stream,AudioFrame frame,CancellationToken ct=default)
@@ -25,7 +25,7 @@ public static class AudioProtocol
         BinaryPrimitives.WriteUInt16LittleEndian(packet.AsSpan(4), 1);
         BinaryPrimitives.WriteUInt16LittleEndian(packet.AsSpan(6), frame.Discontinuity ? (ushort)1 : (ushort)0);
         BinaryPrimitives.WriteInt64LittleEndian(packet.AsSpan(8), frame.Sequence);
-        BinaryPrimitives.WriteInt64LittleEndian(packet.AsSpan(16), frame.Timestamp100ns);
+        BinaryPrimitives.WriteInt64LittleEndian(packet.AsSpan(16), frame.Timestamp100Ns);
         BinaryPrimitives.WriteInt32LittleEndian(packet.AsSpan(24), frame.Frames);
         BinaryPrimitives.WriteInt32LittleEndian(packet.AsSpan(28), frame.Data.Length);
         frame.Data.CopyTo(packet.AsSpan(HeaderSize));
@@ -76,25 +76,25 @@ public static class AudioProtocol
 // An optional audio failure must be handled by its owner, never a video queue.
 public sealed class AudioJitterBuffer
 {
-    readonly Queue<AudioFrame> queue=new();readonly object sync=new();
-    long sequence,timestamp,discontinuitySequence;int frames;
+    readonly Queue<AudioFrame> _queue=new();readonly object _sync=new();
+    long _sequence,_timestamp,_discontinuitySequence;int _frames;
     public const int CapacityFrames=9600;
     public long Dropped{get;private set;}
-    public int BufferedFrames{get{lock(sync)return frames;}}
-    public long DiscontinuitySequence{get{lock(sync)return discontinuitySequence;}}
+    public int BufferedFrames{get{lock(_sync)return _frames;}}
+    public long DiscontinuitySequence{get{lock(_sync)return _discontinuitySequence;}}
     public void Push(AudioFrame frame)
     {
         AudioProtocol.Validate(frame);
-        lock(sync)
+        lock(_sync)
         {
-            if(frame.Sequence<=sequence||!frame.Discontinuity&&frame.Timestamp100ns<timestamp)throw new InvalidDataException("Replayed or regressed audio");
-            sequence=frame.Sequence;timestamp=frame.Timestamp100ns;
-            if(frame.Discontinuity){Dropped+=queue.Count;queue.Clear();frames=0;discontinuitySequence=frame.Sequence;}
-            while(frames+frame.Frames>CapacityFrames){var old=queue.Dequeue();frames-=old.Frames;Dropped++;}
-            queue.Enqueue(frame);frames+=frame.Frames;
+            if(frame.Sequence<=_sequence||!frame.Discontinuity&&frame.Timestamp100Ns<_timestamp)throw new InvalidDataException("Replayed or regressed audio");
+            _sequence=frame.Sequence;_timestamp=frame.Timestamp100Ns;
+            if(frame.Discontinuity){Dropped+=_queue.Count;_queue.Clear();_frames=0;_discontinuitySequence=frame.Sequence;}
+            while(_frames+frame.Frames>CapacityFrames){var old=_queue.Dequeue();_frames-=old.Frames;Dropped++;}
+            _queue.Enqueue(frame);_frames+=frame.Frames;
         }
     }
-    public bool TryTake(out AudioFrame? frame){lock(sync){if(!queue.TryDequeue(out frame))return false;frames-=frame.Frames;return true;}}
+    public bool TryTake(out AudioFrame? frame){lock(_sync){if(!_queue.TryDequeue(out frame))return false;_frames-=frame.Frames;return true;}}
     // Keep replay state when muting/flushing within a session.
-    public void Flush(){lock(sync){Dropped+=queue.Count;queue.Clear();frames=0;}}
+    public void Flush(){lock(_sync){Dropped+=_queue.Count;_queue.Clear();_frames=0;}}
 }

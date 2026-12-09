@@ -10,28 +10,28 @@ namespace RelaxDesk.Viewer;
 
 public sealed partial class ViewerWindow
 {
-    DeviceRelayTarget? relayTarget;
-    string SessionEndpoint => relayTarget is { } route ? $"{Strings.Get("Directory.DeviceId")} {route.DeviceId}" : host.Text;
+    DeviceRelayTarget? _relayTarget;
+    string SessionEndpoint => _relayTarget is { } route ? $"{Strings.Get("Directory.DeviceId")} {route.DeviceId}" : host.Text;
 
-    bool optionsExpanded, desktopView, managedClipboardBusy;
-    Rect connectionBounds;
-    WindowState connectionWindowState;
-    readonly ConnectionBarPreferences connectionBarPreferences = new();
+    bool _optionsExpanded, _desktopView, _managedClipboardBusy;
+    Rect _connectionBounds;
+    WindowState _connectionWindowState;
+    readonly ConnectionBarPreferences _connectionBarPreferences = new();
 
     void ConfigureInterface()
     {
         InitializeComponent();
         openDirectory.Click += (_, _) =>
         {
-            if (managedComputer || connectionRun is not null) return;
+            if (_managedComputer || _connectionRun is not null) return;
             var preferences = new DirectoryPreferences(host: false);
             new DeviceDirectoryWindow(this, preferences.Write, preferences.Read(), viewer: true, selected: SetRelayTarget).ShowDialog();
         };
         clearRelayTarget.Click += (_, _) => SetRelayTarget(null);
-        optionsButton.Click += (_, _) => SetOptionsExpanded(!optionsExpanded);
+        optionsButton.Click += (_, _) => SetOptionsExpanded(!_optionsExpanded);
         cancelConnection.Click += (_, _) =>
         {
-            if (connectionRun is not null) StopConnection();
+            if (_connectionRun is not null) StopConnection();
             else Close();
         };
         disconnect.IsEnabledChanged += (_, _) => disconnect.Visibility =
@@ -39,37 +39,37 @@ public sealed partial class ViewerWindow
         ConfigureErrorDetails();
         ConfigureViewport();
         ConfigurePointerPresentation();
-        if (!managedComputer) ConfigureConnectionHistory();
+        if (!_managedComputer) ConfigureConnectionHistory();
         resetPin.Click += (_, _) =>
         {
             if (CurrentCredentialEndpoint() is not { } endpoint) return;
             if (MessageBox.Show(this, Strings.Get("Ui.ViewerWindow.Text376"), Strings.Get("Ui.ViewerWindow.Text378"), MessageBoxButton.OKCancel) != MessageBoxResult.OK) return;
-            if (managedComputer)
+            if (_managedComputer)
             {
-                pendingTrustReset = endpoint;
+                _pendingTrustReset = endpoint;
                 resetPin.IsEnabled = false;
                 LocalizedText.Bind(status, "Text", "Devices.PendingTrustReset");
                 return;
             }
             try
             {
-                if (relayTarget is null) PasswordLoginSettings.ClearServerTrust(endpoint);
+                if (_relayTarget is null) PasswordLoginSettings.ClearServerTrust(endpoint);
                 else PasswordLoginSettings.SaveServerPin(endpoint, null);
             }
             catch (Exception error) when (error is System.IO.IOException or UnauthorizedAccessException or System.Security.SecurityException) { LocalizedText.Bind(status,"Text","Ui.ViewerWindow.Text289"); }
         };
-        if (!managedComputer) ConfigureSavedCredentials();
+        if (!_managedComputer) ConfigureSavedCredentials();
         ConfigurePreferences();
         ConfigureLanguageSelector();
     }
 
     void SetRelayTarget(DeviceRelayTarget? target)
     {
-        relayTarget = target;
+        _relayTarget = target;
         directEndpointRow.Visibility = target is null ? Visibility.Visible : Visibility.Collapsed;
         relayEndpointRow.Visibility = target is null ? Visibility.Collapsed : Visibility.Visible;
         connectionHistoryPanel.IsEnabled = target is null;
-        if (managedComputer) EditorEndpointChanged?.Invoke();
+        if (_managedComputer) _editorEndpointChanged?.Invoke();
         else LoadSavedCredential(endpointChanged: true);
         if (target is not null)
         {
@@ -92,10 +92,10 @@ public sealed partial class ViewerWindow
         {
             Dispatcher.BeginInvoke(() =>
             {
-                LocalizedText.Bind(optionsButton,"Content",optionsExpanded ? "Viewer.HideOptions" : "Viewer.ShowOptions");
+                LocalizedText.Bind(optionsButton,"Content",_optionsExpanded ? "Viewer.HideOptions" : "Viewer.ShowOptions");
                 if (!string.Equals(languageSelector.SelectedValue as string, manager.CurrentLanguageCode, StringComparison.OrdinalIgnoreCase))
                     languageSelector.SelectedValue = manager.CurrentLanguageCode;
-                videoMenuState=null;RefreshVideoSettingsMenu();RefreshDisplayMenu();
+                _videoMenuState=null;RefreshVideoSettingsMenu();RefreshDisplayMenu();
                 UpdateViewTitle();
             });
         };
@@ -105,18 +105,18 @@ public sealed partial class ViewerWindow
 
     internal void SetOptionsExpanded(bool expanded)
     {
-        if (expanded == optionsExpanded) return;
+        if (expanded == _optionsExpanded) return;
         if (expanded) { basicConnection.Child = null; generalTab.Content = signInForm; }
         else { generalTab.Content = null; basicConnection.Child = signInForm; }
-        optionsExpanded = expanded;
+        _optionsExpanded = expanded;
         connectionOptions.SelectedIndex = 0;
         connectionOptions.Visibility = expanded ? Visibility.Visible : Visibility.Collapsed;
         basicConnection.Visibility = expanded ? Visibility.Collapsed : Visibility.Visible;
         LocalizedText.Bind(optionsButton,"Content",expanded ? "Viewer.HideOptions" : "Viewer.ShowOptions");
         Height = Math.Min(expanded ? 610 : 480, SystemParameters.WorkArea.Height);
     }
-    SessionToolbar? sessionToolbar;
-    internal SessionToolbar? Toolbar => sessionToolbar;
+    SessionToolbar? _sessionToolbar;
+    internal SessionToolbar? Toolbar => _sessionToolbar;
     internal bool DesktopFillsClient => windowToolbar.Visibility == Visibility.Collapsed && connectionFooter.Visibility == Visibility.Collapsed;
     internal void AddToolbarTestSurface(NativeVideoHost surface) => renderPanel.Children.Add(surface);
     internal bool ConnectionPanelVisible => connectionOverlay.Visibility == Visibility.Visible;
@@ -181,55 +181,55 @@ public sealed partial class ViewerWindow
     {
         if (string.IsNullOrWhiteSpace(invitation.Text)) return;
         var code = RelaxDesk.Core.ConnectionInvitation.Parse(invitation.Text);
-        if (smoke is not null && (code.Host != smoke.Host || code.Port != smoke.Port)) throw new InvalidOperationException("Smoke invitation endpoint mismatch");
+        if (_smoke is not null && (code.Host != _smoke.Host || code.Port != _smoke.Port)) throw new InvalidOperationException("Smoke invitation endpoint mismatch");
         host.Text = code.Host; port.Text = code.Port.ToString(); fingerprint.Text = code.Fingerprint; token.Password = code.Token;
         pinnedConnection.IsChecked = true;
     }
     internal void ShowConnectedView(bool connected)
     {
-        if (connected && !desktopView)
+        if (connected && !_desktopView)
         {
-            connectionBounds = new Rect(Left, Top, Width, Height);
-            connectionWindowState = WindowState;
+            _connectionBounds = new Rect(Left, Top, Width, Height);
+            _connectionWindowState = WindowState;
             MinWidth = 680; MinHeight = 480;
             if (WindowState == WindowState.Normal) { Width = 1100; Height = 750; }
         }
-        connectionOverlay.Visibility = connected || managedSession ? Visibility.Collapsed : Visibility.Visible;
-        windowToolbar.Visibility = connected || managedSession ? Visibility.Collapsed : Visibility.Visible;
+        connectionOverlay.Visibility = connected || _managedSession ? Visibility.Collapsed : Visibility.Visible;
+        windowToolbar.Visibility = connected || _managedSession ? Visibility.Collapsed : Visibility.Visible;
         connectionFooter.Visibility = connected ? Visibility.Collapsed : Visibility.Visible;
         if (connected)
         {
-            if (sessionToolbar is null)
+            if (_sessionToolbar is null)
             {
-                sessionToolbar = new SessionToolbar(this, ToggleFullScreen, () => disconnect.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)),
-                    session is null ? null : SendShortcut, ReleaseHeldInputs, connectionBarPreferences);
-                sessionToolbar.SetProtectedFolderCopy(CanStageProtectedFolderCopy, StageProtectedFolderCopy);
+                _sessionToolbar = new SessionToolbar(this, ToggleFullScreen, () => disconnect.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)),
+                    _session is null ? null : SendShortcut, ReleaseHeldInputs, _connectionBarPreferences);
+                _sessionToolbar.SetProtectedFolderCopy(CanStageProtectedFolderCopy, StageProtectedFolderCopy);
             }
-            sessionToolbar.SetSession(SessionEndpoint, fullScreen);
-            sessionToolbar.SetRemoteShortcuts(inputAuthorized);
-            sessionToolbar.SetTextInput(inputAuthorized&&inputVersion==2?OpenTextInput:null);
-            sessionToolbar.SetSecureAttention(lockedConsoleInput && inputAuthorized ? SendSecureAttention : null);
+            _sessionToolbar.SetSession(SessionEndpoint, _fullScreen);
+            _sessionToolbar.SetRemoteShortcuts(_inputAuthorized);
+            _sessionToolbar.SetTextInput(_inputAuthorized&&_inputVersion==2?OpenTextInput:null);
+            _sessionToolbar.SetSecureAttention(_lockedConsoleInput && _inputAuthorized ? SendSecureAttention : null);
             RefreshMicrophoneMenu();
-            RefreshDisplayMenu();RefreshAudioToolbar();RefreshStatisticsToolbar();RefreshVideoSettingsMenu();sessionToolbar.SetViewport(CurrentViewport,SetViewportZoom);
+            RefreshDisplayMenu();RefreshAudioToolbar();RefreshStatisticsToolbar();RefreshVideoSettingsMenu();_sessionToolbar.SetViewport(CurrentViewport,SetViewportZoom);
         }
         else
         {
-            localConnectionKeys.Clear();
-            sessionToolbar?.Dispose(); sessionToolbar = null;
-            if (fullScreen) ToggleFullScreen();
-            if (desktopView)
+            _localConnectionKeys.Clear();
+            _sessionToolbar?.Dispose(); _sessionToolbar = null;
+            if (_fullScreen) ToggleFullScreen();
+            if (_desktopView)
             {
                 MinWidth = 540; MinHeight = 450;
-                WindowState = connectionWindowState;
-                if (WindowState == WindowState.Normal) { Width = connectionBounds.Width; Height = connectionBounds.Height; Left = connectionBounds.Left; Top = connectionBounds.Top; }
+                WindowState = _connectionWindowState;
+                if (WindowState == WindowState.Normal) { Width = _connectionBounds.Width; Height = _connectionBounds.Height; Left = _connectionBounds.Left; Top = _connectionBounds.Top; }
             }
         }
-        desktopView = connected;
+        _desktopView = connected;
         SetPointerPresentation(false);
-        if (sessionToolbar is not null)
+        if (_sessionToolbar is not null)
         {
-            sessionToolbar.PointerRegionChanged = RefreshPointerPresentation;
-            sessionToolbar.MenuClosed = () => Dispatcher.BeginInvoke(FocusRemoteSurface);
+            _sessionToolbar.PointerRegionChanged = RefreshPointerPresentation;
+            _sessionToolbar.MenuClosed = () => Dispatcher.BeginInvoke(FocusRemoteSurface);
         }
         renderPanel.Background = connected ? Brushes.Black : Background;
         UpdateViewTitle();
@@ -237,18 +237,18 @@ public sealed partial class ViewerWindow
     }
     void UpdateViewTitle()
     {
-        Title = desktopView ? previewing ? Strings.Get("Ui.ViewerWindow.Text044") : Strings.Format("Ui.ViewerWindow.Text058", managedName ?? SessionEndpoint) : managedName ?? Strings.Get("Viewer.WindowTitle");
-        if (desktopView && !previewing && sessionPaths is { } paths)
+        Title = _desktopView ? _previewing ? Strings.Get("Ui.ViewerWindow.Text044") : Strings.Format("Ui.ViewerWindow.Text058", _managedName ?? SessionEndpoint) : _managedName ?? Strings.Get("Viewer.WindowTitle");
+        if (_desktopView && !_previewing && _sessionPaths is { } paths)
             Title = paths.Describe() + " · " + Title;
-        if (desktopView && managedClipboardBusy)
+        if (_desktopView && _managedClipboardBusy)
             Title += " · " + Strings.Get("Devices.ClipboardBusy");
-        if (desktopView && !previewing && fileClipboardStatus.Length > 0)
-            Title += " · " + fileClipboardStatus;
+        if (_desktopView && !_previewing && _fileClipboardStatus.Length > 0)
+            Title += " · " + _fileClipboardStatus;
     }
     internal void StartLocalPreview()
     {
-        if (session is not null) return;
-        StopLocalPreview(); previewing = true; disconnect.IsEnabled = true; ShowConnectedView(true);
+        if (_session is not null) return;
+        StopLocalPreview(); _previewing = true; disconnect.IsEnabled = true; ShowConnectedView(true);
         int frame = 0;
         void Draw()
         {
@@ -256,19 +256,19 @@ public sealed partial class ViewerWindow
             SetViewportVideoSize(960,540);
             LocalizedText.Bind(status,"Text","Ui.ViewerWindow.Text335");
         }
-        Draw(); previewTimer = new() { Interval = TimeSpan.FromMilliseconds(100) }; previewTimer.Tick += (_, _) => Draw(); previewTimer.Start();
+        Draw(); _previewTimer = new() { Interval = TimeSpan.FromMilliseconds(100) }; _previewTimer.Tick += (_, _) => Draw(); _previewTimer.Start();
     }
     internal void StopLocalPreview()
     {
-        if (!previewing) return;
-        previewTimer?.Stop(); previewTimer = null; previewing = false;EndViewport(); image.Source = null; disconnect.IsEnabled = false; ShowConnectedView(false); LocalizedText.Bind(status,"Text","Ui.ViewerWindow.Text506");
+        if (!_previewing) return;
+        _previewTimer?.Stop(); _previewTimer = null; _previewing = false;EndViewport(); image.Source = null; disconnect.IsEnabled = false; ShowConnectedView(false); LocalizedText.Bind(status,"Text","Ui.ViewerWindow.Text506");
     }
-    bool IsLocalPointer(double x, double y) => sessionToolbar?.BlocksPointer(x, y) == true;
+    bool IsLocalPointer(double x, double y) => _sessionToolbar?.BlocksPointer(x, y) == true;
     internal void ToggleFullScreen()
     {
         ReleaseHeldInputs();
-        SetFullScreenPresentation(!fullScreen);
-        sessionToolbar?.SetFullScreen(fullScreen);
+        SetFullScreenPresentation(!_fullScreen);
+        _sessionToolbar?.SetFullScreen(_fullScreen);
         Dispatcher.BeginInvoke(FocusRemoteSurface);
     }
 }

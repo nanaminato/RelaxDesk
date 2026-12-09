@@ -10,7 +10,7 @@ namespace RelaxDesk.Viewer;
 
 public sealed partial class ViewerWindow
 {
-    bool relayControlMigrationForVerification;
+    bool _relayControlMigrationForVerification;
 
     internal static void VerifyRelayDirectControl(Application app, bool reconnect = false, bool fileReattach = false,
         bool rejectApproval = false, bool baseline = false)
@@ -22,18 +22,18 @@ public sealed partial class ViewerWindow
             HostFingerprint.Length: 64 } || password.Length == 0)
             throw new InvalidDataException("Expected a pinned loopback Relay fixture");
 
-        var window = new ViewerWindow { ShowActivated = false, relayControlMigrationForVerification = true };
+        var window = new ViewerWindow { ShowActivated = false, _relayControlMigrationForVerification = true };
         if (Environment.GetEnvironmentVariable("RELAXDESK_TEST_RELAY_LOG") is { } logPath)
             ViewerSessionLog.VerifyAt(new DiagnosticFileLog(logPath));
         window.ConfigureManagedSessionFixture();
         if (fileReattach) window.SelectFileRateForVerification(2);
         using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         var deviceKey = key.ExportParameters(true);
-        window.sessionDeviceKeyForVerification = () => ECDsa.Create(deviceKey);
+        window._sessionDeviceKeyForVerification = () => ECDsa.Create(deviceKey);
         window.gpuRendering.IsChecked = false;
         SessionClient? client = null;
         bool startedOnRelay = false;
-        window.fileConnectionForVerification = observed =>
+        window._fileConnectionForVerification = observed =>
         {
             client = observed;
             startedOnRelay = observed.ReadSessionPaths().Control == SessionPath.Relay;
@@ -59,42 +59,42 @@ public sealed partial class ViewerWindow
                 if (rejectApproval)
                 {
                     await running.WaitAsync(ct);
-                    if (attempt?.Result.Error is not HostConsentRejectedException || window.smokeFrames != 0)
+                    if (attempt?.Result.Error is not HostConsentRejectedException || window._smokeFrames != 0)
                         throw new IOException("Rejected approval did not stop the Viewer before its first frame");
                     Console.WriteLine("PASS WPF Host approval rejection stopped before the first frame");
                     return;
                 }
                 if (baseline)
                 {
-                    await Until(() => window.smokeFrames > 3 && client is not null && Shows(SessionPath.Relay));
+                    await Until(() => window._smokeFrames > 3 && client is not null && Shows(SessionPath.Relay));
                     if (!startedOnRelay || client?.ReadSessionPaths() != new SessionPaths(SessionPath.PeerTcp, SessionPath.Relay) ||
                         client.Data is null || client.UsesMigratedDirectControl)
                         throw new IOException("WPF baseline did not retain direct video, Relay control and a file attachment");
                     Console.WriteLine("PASS WPF baseline presents direct video with Relay control");
                     return;
                 }
-                await Until(() => window.smokeFrames > 0 && client is { UsesMigratedDirectControl: true } && Shows(SessionPath.PeerTcp));
+                await Until(() => window._smokeFrames > 0 && client is { UsesMigratedDirectControl: true } && Shows(SessionPath.PeerTcp));
                 if (!startedOnRelay || client is not { MigratedControlStream: { } direct, Data: { } files })
                     throw new IOException("Viewer did not start on Relay and migrate control");
                 var video = client.Video;
                 var relay = client.Control;
-                string directLabel = window.sessionToolbar!.EndpointText;
-                int before = window.smokeFrames;
+                string directLabel = window._sessionToolbar!.EndpointText;
+                int before = window._smokeFrames;
                 if (fileReattach)
                 {
                     string source = Environment.GetEnvironmentVariable("RELAXDESK_TEST_RELAY_UPLOAD")
                         ?? throw new IOException("Missing fixture upload");
                     if (client.FilePath != SessionPath.PeerTcp)
                         throw new IOException("Fixture file attachment did not use direct TCP");
-                    var queue = window.fileQueue ?? throw new IOException("Fixture session has no file queue");
+                    var queue = window._fileQueue ?? throw new IOException("Fixture session has no file queue");
                     var job = (await queue.EnqueueUploads([source], "", ct)).Single();
                     await Until(() => queue.Snapshot().Any(item => item.Id == job && item.CompletedBytes >= 128 * 1024));
-                    before = window.smokeFrames;
+                    before = window._smokeFrames;
                     files.Dispose();
-                    await Until(() => window.fileQueue is { } resumedQueue && !ReferenceEquals(resumedQueue, queue) &&
+                    await Until(() => window._fileQueue is { } resumedQueue && !ReferenceEquals(resumedQueue, queue) &&
                         resumedQueue.Snapshot().Any(item => item.Id == job && item.State == TransferJobState.Completed));
-                    var resumed = window.fileQueue!.Snapshot().Single(item => item.Id == job);
-                    await Until(() => window.smokeFrames > before + 3 && Shows(SessionPath.PeerTcp));
+                    var resumed = window._fileQueue!.Snapshot().Single(item => item.Id == job);
+                    await Until(() => window._smokeFrames > before + 3 && Shows(SessionPath.PeerTcp));
                     if (resumed.ResumedFrom <= 0 || resumed.ResumedFrom >= new FileInfo(source).Length ||
                         !ReferenceEquals(client.Control, relay) || !ReferenceEquals(client.Video, video) ||
                         !ReferenceEquals(client.MigratedControlStream, direct) || !client.UsesMigratedDirectControl ||
@@ -109,16 +109,16 @@ public sealed partial class ViewerWindow
                     Console.WriteLine("WPF_DIRECT_CONTROL_ACTIVE");
                     if (await Console.In.ReadLineAsync(ct) != "RELAY_STOPPED")
                         throw new IOException("Fixture did not confirm the Relay interruption");
-                    before = window.smokeFrames;
-                    await Until(() => window.smokeFrames > before + 3);
+                    before = window._smokeFrames;
+                    await Until(() => window._smokeFrames > before + 3);
                     if (!ReferenceEquals(client, original) || !client.UsesMigratedDirectControl || attempts != 1)
                         throw new IOException("Standby loss interrupted the active WPF direct session");
-                    before = window.smokeFrames;
+                    before = window._smokeFrames;
                     await direct.ShutdownAsync().WaitAsync(ct);
                     await Until(() => client is not null && !ReferenceEquals(client, original) &&
                         client.ReadSessionPaths() == new SessionPaths(SessionPath.Relay, SessionPath.Relay) &&
-                        Shows(SessionPath.Relay) && window.smokeFrames > before + 3 &&
-                        window.sessionToolbar?.ConnectionTimingText.EndsWith(" ms", StringComparison.Ordinal) == true);
+                        Shows(SessionPath.Relay) && window._smokeFrames > before + 3 &&
+                        window._sessionToolbar?.ConnectionTimingText.EndsWith(" ms", StringComparison.Ordinal) == true);
                     Console.WriteLine("PASS WPF automatically recovered video and control on pinned Relay after both control paths closed");
                     return;
                 }
@@ -126,9 +126,9 @@ public sealed partial class ViewerWindow
                 direct.Dispose();
                 await Until(() => !client.UsesMigratedDirectControl && Shows(SessionPath.Relay));
                 double elapsedMs = Stopwatch.GetElapsedTime(cut).TotalMilliseconds;
-                await Until(() => window.smokeFrames > before + 3);
+                await Until(() => window._smokeFrames > before + 3);
                 if (!ReferenceEquals(client.Video, video) || !ReferenceEquals(client.Data, files) ||
-                    !ReferenceEquals(client.Control, relay) || directLabel == window.sessionToolbar!.EndpointText)
+                    !ReferenceEquals(client.Control, relay) || directLabel == window._sessionToolbar!.EndpointText)
                     throw new IOException("Fallback changed the session attachments or left a stale toolbar label");
                 Console.WriteLine($"PASS WPF Relay direct control returned to the same Relay session in {elapsedMs:F1} ms (including toolbar refresh), with video still presenting");
             }
@@ -147,7 +147,7 @@ public sealed partial class ViewerWindow
             }
 
             bool Shows(SessionPath path) => client?.ReadSessionPaths() is { } paths && paths.Control == path &&
-                window.sessionToolbar?.EndpointText.StartsWith(paths.Describe() + " · ", StringComparison.Ordinal) == true;
+                window._sessionToolbar?.EndpointText.StartsWith(paths.Describe() + " · ", StringComparison.Ordinal) == true;
 
             async Task Until(Func<bool> ready)
             {

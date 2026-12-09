@@ -74,21 +74,21 @@ internal static class VirtualMicrophoneInstall
 
     static bool RegisterAndInstall(string inf)
     {
-        const uint GenerateDeviceId = 1, HardwareIdProperty = 1, RegisterDevice = 0x19, RemoveDevice = 5;
+        const uint generateDeviceId = 1, hardwareIdProperty = 1, registerDevice = 0x19, removeDevice = 5;
         Guid mediaClass = new("4D36E96C-E325-11CE-BFC1-08002BE10318");
         using var devices = SetupDiCreateDeviceInfoList(in mediaClass, 0);
         if (devices.IsInvalid) throw new Win32Exception(Marshal.GetLastWin32Error(), "Create device information list");
         var device = new DeviceInfo { Size = (uint)Marshal.SizeOf<DeviceInfo>() };
         Check(SetupDiCreateDeviceInfoW(devices, "RelaxDeskVirtualMicrophone", in mediaClass,
-            "RelaxDesk Virtual Microphone", 0, GenerateDeviceId, ref device), "Create root virtual microphone device");
+            "RelaxDesk Virtual Microphone", 0, generateDeviceId, ref device), "Create root virtual microphone device");
         byte[] ids = Encoding.Unicode.GetBytes(VirtualMicrophoneDevice.HardwareId + "\0\0");
-        Check(SetupDiSetDeviceRegistryPropertyW(devices, ref device, HardwareIdProperty, ids, (uint)ids.Length),
+        Check(SetupDiSetDeviceRegistryPropertyW(devices, ref device, hardwareIdProperty, ids, (uint)ids.Length),
             "Assign virtual microphone hardware ID");
-        Check(SetupDiCallClassInstaller(RegisterDevice, devices, ref device), "Register virtual microphone device");
+        Check(SetupDiCallClassInstaller(registerDevice, devices, ref device), "Register virtual microphone device");
         if (UpdateDriverForPlugAndPlayDevicesW(0, VirtualMicrophoneDevice.HardwareId, inf, 0, out bool reboot))
             return reboot;
         int error = Marshal.GetLastWin32Error();
-        bool removed = SetupDiCallClassInstaller(RemoveDevice, devices, ref device);
+        bool removed = SetupDiCallClassInstaller(removeDevice, devices, ref device);
         throw new Win32Exception(error, removed ? "Install virtual microphone driver; new device removed" :
             "Install virtual microphone driver; failed to remove the new device");
     }

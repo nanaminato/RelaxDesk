@@ -283,7 +283,7 @@ internal static class MicrophoneChecks
             try { await MicrophoneProtocol.Read(new MemoryStream(complete, 0, length)); Check(false); }
             catch (InvalidDataException) { Check(true); }
         }
-        Check(parsed.Sequence == first.Sequence && parsed.Timestamp100ns == first.Timestamp100ns &&
+        Check(parsed.Sequence == first.Sequence && parsed.Timestamp100Ns == first.Timestamp100Ns &&
             parsed.Opus.SequenceEqual(first.Opus) && parsed.Discontinuity);
 
         byte[] badHeader = stream.ToArray()[..MicrophoneProtocol.HeaderBytes];
@@ -336,12 +336,12 @@ internal static class MicrophoneChecks
         Check(stalled.Take(out frame) == MicrophonePlayout.Decode && frame?.Sequence == 11);
 
         var burst = new MicrophoneJitterBuffer(clock: clock);
-        Check(burst.Push(first with { Timestamp100ns = 0 }));
-        Check(burst.Push(first with { Sequence = 8, Timestamp100ns = 2_000_000 }));
-        Check(burst.Push(first with { Sequence = 9, Timestamp100ns = 2_200_000 }));
+        Check(burst.Push(first with { Timestamp100Ns = 0 }));
+        Check(burst.Push(first with { Sequence = 8, Timestamp100Ns = 2_000_000 }));
+        Check(burst.Push(first with { Sequence = 9, Timestamp100Ns = 2_200_000 }));
         Check(burst.Take(out frame) == MicrophonePlayout.Decode && frame?.Sequence == 8);
-        Check(burst.Push(first with { Sequence = 10, Timestamp100ns = 0, Discontinuity = true }));
-        Check(burst.Push(first with { Sequence = 11, Timestamp100ns = 200_000 }));
+        Check(burst.Push(first with { Sequence = 10, Timestamp100Ns = 0, Discontinuity = true }));
+        Check(burst.Push(first with { Sequence = 11, Timestamp100Ns = 200_000 }));
         Check(burst.Take(out frame) == MicrophonePlayout.Decode && frame?.Sequence == 10);
 
         var cleanupBuffer = new MicrophoneJitterBuffer(capacity: 2);

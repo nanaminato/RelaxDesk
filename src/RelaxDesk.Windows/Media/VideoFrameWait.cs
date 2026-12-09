@@ -9,31 +9,31 @@ public sealed class VideoFrameWait : IDisposable
     const uint HighResolution = 0x00000002;
     const uint TimerModifyState = 0x00000002;
     const uint Synchronize = 0x00100000;
-    readonly WaitHandle cancellation;
-    readonly WaitHandle[]? waits;
+    readonly WaitHandle _cancellation;
+    readonly WaitHandle[]? _waits;
 
     public VideoFrameWait(CancellationToken stop)
     {
-        cancellation = stop.WaitHandle;
+        _cancellation = stop.WaitHandle;
         var native = CreateWaitableTimerExW(0, 0, HighResolution, TimerModifyState | Synchronize);
         if (native.IsInvalid)
         {
             native.Dispose();
             return;
         }
-        waits = [cancellation, new TimerHandle(native)];
+        _waits = [_cancellation, new TimerHandle(native)];
     }
 
     public bool WaitForCancellation(TimeSpan delay)
     {
-        if (delay <= TimeSpan.Zero) return cancellation.WaitOne(0);
+        if (delay <= TimeSpan.Zero) return _cancellation.WaitOne(0);
         long dueTime = -delay.Ticks;
-        if (waits is not null && SetWaitableTimer(waits[1].SafeWaitHandle, in dueTime, 0, 0, 0, false))
-            return WaitHandle.WaitAny(waits) == 0;
-        return cancellation.WaitOne(TimeSpan.FromMilliseconds(Math.Ceiling(delay.TotalMilliseconds)));
+        if (_waits is not null && SetWaitableTimer(_waits[1].SafeWaitHandle, in dueTime, 0, 0, 0, false))
+            return WaitHandle.WaitAny(_waits) == 0;
+        return _cancellation.WaitOne(TimeSpan.FromMilliseconds(Math.Ceiling(delay.TotalMilliseconds)));
     }
 
-    public void Dispose() => waits?[1].Dispose();
+    public void Dispose() => _waits?[1].Dispose();
 
     sealed class TimerHandle : WaitHandle
     {

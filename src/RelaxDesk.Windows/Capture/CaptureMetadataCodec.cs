@@ -13,30 +13,30 @@ public static class CaptureMetadataCodec
           BinaryPrimitives.ReadUInt32LittleEndian(metadata[28..]) == CaptureMetadata.HostManagedPointer));
     public sealed class PointerEncoder
     {
-        byte[] previous = [];
-        byte[]? compressed;
+        byte[] _previous = [];
+        byte[]? _compressed;
 
         public byte[] Encode(CaptureMetadata metadata)
         {
-            if (!metadata.PointerShape.AsSpan().SequenceEqual(previous))
+            if (!metadata.PointerShape.AsSpan().SequenceEqual(_previous))
             {
-                previous = metadata.PointerShape;
-                compressed = null;
-                if (previous.Length is >= 64 and <= MediaProtocol.MetadataLimit)
+                _previous = metadata.PointerShape;
+                _compressed = null;
+                if (_previous.Length is >= 64 and <= MediaProtocol.MetadataLimit)
                 {
-                    byte[] scratch = ArrayPool<byte>.Shared.Rent(previous.Length);
+                    byte[] scratch = ArrayPool<byte>.Shared.Rent(_previous.Length);
                     try
                     {
-                        if (BrotliEncoder.TryCompress(previous, scratch.AsSpan(4, previous.Length - 5), out int bytes, quality: 1, window: 10))
+                        if (BrotliEncoder.TryCompress(_previous, scratch.AsSpan(4, _previous.Length - 5), out int bytes, quality: 1, window: 10))
                         {
-                            BinaryPrimitives.WriteInt32LittleEndian(scratch, previous.Length);
-                            compressed = scratch.AsSpan(0, bytes + 4).ToArray();
+                            BinaryPrimitives.WriteInt32LittleEndian(scratch, _previous.Length);
+                            _compressed = scratch.AsSpan(0, bytes + 4).ToArray();
                         }
                     }
                     finally { ArrayPool<byte>.Shared.Return(scratch); }
                 }
             }
-            return CaptureMetadataCodec.Encode(metadata, compressed);
+            return CaptureMetadataCodec.Encode(metadata, _compressed);
         }
     }
 
@@ -44,8 +44,8 @@ public static class CaptureMetadataCodec
 
     public sealed class NativePointerDecoder
     {
-        byte[] previousCompressed = [];
-        ReadOnlyMemory<byte> previousShape;
+        byte[] _previousCompressed = [];
+        ReadOnlyMemory<byte> _previousShape;
 
         public byte[] Decode(byte[] metadata)
         {
@@ -60,12 +60,12 @@ public static class CaptureMetadataCodec
             BinaryPrimitives.WriteInt32LittleEndian(expanded, 1);
             BinaryPrimitives.WriteInt32LittleEndian(expanded.AsSpan(12), size);
             var destination = expanded.AsSpan(pointerOffset);
-            if (pointer.SequenceEqual(previousCompressed)) previousShape.Span.CopyTo(destination);
+            if (pointer.SequenceEqual(_previousCompressed)) _previousShape.Span.CopyTo(destination);
             else
             {
                 ExpandPointer(pointer, destination);
-                previousCompressed = pointer.ToArray();
-                previousShape = expanded.AsMemory(pointerOffset);
+                _previousCompressed = pointer.ToArray();
+                _previousShape = expanded.AsMemory(pointerOffset);
             }
             return expanded;
         }

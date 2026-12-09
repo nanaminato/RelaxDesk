@@ -5,36 +5,36 @@ namespace RelaxDesk.Host;
 
 internal sealed class HostSessionDeadline : IDisposable
 {
-    readonly CancellationTokenSource? maximum, idle;
-    readonly CancellationTokenSource lifetime;
-    readonly TimeSpan? maximumDuration;
+    readonly CancellationTokenSource? _maximum, _idle;
+    readonly CancellationTokenSource _lifetime;
+    readonly TimeSpan? _maximumDuration;
 
     public HostSessionDeadline(CancellationToken stop, CancellationToken replacement, TimeSpan? maximumDuration, TimeSpan? idleDuration)
     {
-        this.maximumDuration = maximumDuration;
-        maximum = maximumDuration is null ? null : new CancellationTokenSource();
-        idle = idleDuration is null ? null : new CancellationTokenSource();
-        lifetime = CancellationTokenSource.CreateLinkedTokenSource(stop, replacement,
-            maximum?.Token ?? CancellationToken.None, idle?.Token ?? CancellationToken.None);
-        RecordInput = idle is null ? null : () => HostSessionDuration.Start(idle, idleDuration);
+        this._maximumDuration = maximumDuration;
+        _maximum = maximumDuration is null ? null : new CancellationTokenSource();
+        _idle = idleDuration is null ? null : new CancellationTokenSource();
+        _lifetime = CancellationTokenSource.CreateLinkedTokenSource(stop, replacement,
+            _maximum?.Token ?? CancellationToken.None, _idle?.Token ?? CancellationToken.None);
+        RecordInput = _idle is null ? null : () => HostSessionDuration.Start(_idle, idleDuration);
     }
 
-    public CancellationToken Token => lifetime.Token;
+    public CancellationToken Token => _lifetime.Token;
     public Action? RecordInput { get; }
-    public SessionEndReason? EndReason => maximum?.IsCancellationRequested == true ? SessionEndReason.MaximumDuration :
-        idle?.IsCancellationRequested == true ? SessionEndReason.InputIdleTimeout : null;
+    public SessionEndReason? EndReason => _maximum?.IsCancellationRequested == true ? SessionEndReason.MaximumDuration :
+        _idle?.IsCancellationRequested == true ? SessionEndReason.InputIdleTimeout : null;
 
     public void Start()
     {
-        if (maximum is not null) HostSessionDuration.Start(maximum, maximumDuration);
+        if (_maximum is not null) HostSessionDuration.Start(_maximum, _maximumDuration);
         RecordInput?.Invoke();
     }
 
     public void Dispose()
     {
-        lifetime.Dispose();
-        maximum?.Dispose();
-        idle?.Dispose();
+        _lifetime.Dispose();
+        _maximum?.Dispose();
+        _idle?.Dispose();
     }
 }
 

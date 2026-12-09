@@ -21,7 +21,7 @@ public sealed partial class ViewerWindow
         }
 
         var window = new ViewerWindow { ShowActivated = false };
-        window.preferences = window.preferences with { FramesPerSecond = 30, Bitrate = 8_000_000, AutomaticVideoQuality = false };
+        window._preferences = window._preferences with { FramesPerSecond = 30, Bitrate = 8_000_000, AutomaticVideoQuality = false };
         window.ApplyVideoPreferenceValues();
         window.Loaded += async (_, _) =>
         {
@@ -78,13 +78,13 @@ public sealed partial class ViewerWindow
                     window.token.Password = token;
                     window.pinnedConnection.IsChecked = true;
                     window.gpuRendering.IsChecked = gpuMode;
-                    window.requestPointerSyncForVerification = requestSync;
+                    window._requestPointerSyncForVerification = requestSync;
                     window.CursorScaleOverrideForVerification = (1.0, 1.0);
-                    window.pointerUpdateForVerification = update =>
+                    window._pointerUpdateForVerification = update =>
                     {
                         lock (receivedUpdates) receivedUpdates.Add(update);
                     };
-                    window.pointerFrameForVerification = frame =>
+                    window._pointerFrameForVerification = frame =>
                     {
                         var decoded = CaptureMetadataCodec.Decode(frame.Metadata);
                         Interlocked.Add(ref embeddedFramePointerBytes, decoded.PointerShape.Length);
@@ -160,10 +160,10 @@ public sealed partial class ViewerWindow
                     {
                         window.StopConnection();
                         await running;
-                        window.pointerUpdateForVerification = null;
-                        window.pointerFrameForVerification = null;
+                        window._pointerUpdateForVerification = null;
+                        window._pointerFrameForVerification = null;
                         window.CursorScaleOverrideForVerification = null;
-                        window.requestPointerSyncForVerification = true;
+                        window._requestPointerSyncForVerification = true;
                         if (!host.HasExited) host.Kill(true);
                         await host.WaitForExitAsync(ct);
                         try { await approveTask; } catch (OperationCanceledException) { }

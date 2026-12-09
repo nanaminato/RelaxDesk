@@ -25,7 +25,7 @@ internal sealed partial class HostWindow
         bool packageVerified = false;
         try
         {
-            string package = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(application))!, ".."));
+            string package = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(_application))!, ".."));
             string helper = await Task.Run(() => MachineServiceSetup.ValidateMicrophoneMaintenancePackage(package));
             packageVerified = true;
             var startInfo = new ProcessStartInfo(helper)

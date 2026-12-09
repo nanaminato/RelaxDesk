@@ -6,41 +6,41 @@ public enum AudioTiming { Wait,Play,Drop }
 // This is not a hardware Present/speaker timestamp or physical sync proof.
 public sealed class AudioPlaybackClock
 {
-    readonly object sync=new();bool anchored;long video,local;
-    bool videoPaused, awaitingVideo;
+    readonly object _sync=new();bool _anchored;long _video,_local;
+    bool _videoPaused, _awaitingVideo;
     public void SetVideoPaused(bool paused)
     {
-        lock (sync)
+        lock (_sync)
         {
-            videoPaused = paused;
-            awaitingVideo = true;
-            anchored = false;
+            _videoPaused = paused;
+            _awaitingVideo = true;
+            _anchored = false;
         }
     }
 
-    public void Presented(long host100ns,long local100ns)
+    public void Presented(long host100Ns,long local100Ns)
     {
-        if(host100ns<0||local100ns<0)throw new ArgumentOutOfRangeException();
-        lock(sync){if(videoPaused||anchored&&host100ns<=video)return;video=host100ns;local=local100ns;anchored=true;awaitingVideo=false;}
+        if(host100Ns<0||local100Ns<0)throw new ArgumentOutOfRangeException();
+        lock(_sync){if(_videoPaused||_anchored&&host100Ns<=_video)return;_video=host100Ns;_local=local100Ns;_anchored=true;_awaitingVideo=false;}
     }
     // Positive values mean the audio source timeline is ahead at submission.
-    public double? EstimateSubmissionSkewMs(long audio100ns, long local100ns)
+    public double? EstimateSubmissionSkewMs(long audio100Ns, long local100Ns)
     {
-        lock (sync)
-            return anchored ? ((double)audio100ns - video - ((double)local100ns - local)) / 10_000d : null;
+        lock (_sync)
+            return _anchored ? ((double)audio100Ns - _video - ((double)local100Ns - _local)) / 10_000d : null;
     }
 
-    public AudioTiming Decide(long audio100ns, long local100ns) => Decide(audio100ns, local100ns, out _);
+    public AudioTiming Decide(long audio100Ns, long local100Ns) => Decide(audio100Ns, local100Ns, out _);
 
-    public AudioTiming Decide(long audio100ns, long local100ns, out double skewMs)
+    public AudioTiming Decide(long audio100Ns, long local100Ns, out double skewMs)
     {
         skewMs = double.NaN;
-        if(audio100ns<0||local100ns<0)throw new ArgumentOutOfRangeException();
-        lock(sync)
+        if(audio100Ns<0||local100Ns<0)throw new ArgumentOutOfRangeException();
+        lock(_sync)
         {
-            if(awaitingVideo)return AudioTiming.Play;
-            if(!anchored)return AudioTiming.Wait;
-            double difference=(double)audio100ns-video-((double)local100ns-local);
+            if(_awaitingVideo)return AudioTiming.Play;
+            if(!_anchored)return AudioTiming.Wait;
+            double difference=(double)audio100Ns-_video-((double)local100Ns-_local);
             skewMs = difference / 10_000d;
             if(difference>50_000_000)throw new InvalidDataException("Audio timeline outside video session");
             return difference< -1_500_000?AudioTiming.Drop:difference>500_000?AudioTiming.Wait:AudioTiming.Play;

@@ -5,22 +5,22 @@ namespace RelaxDesk.Session;
 
 public sealed class SessionAgentClient:IAsyncDisposable
 {
-    readonly NamedPipeClientStream pipe;
-    readonly string nonce,lease;
-    readonly CancellationTokenSource stop=new();
-    readonly Task running;
-    int healthy=1;
-    int disposed;
-    int secureAttentionPending;
-    bool lockedConsole;
-    SessionAgentClient(NamedPipeClientStream pipe,string nonce,string lease){this.pipe=pipe;this.nonce=nonce;this.lease=lease;running=Run();}
-    public bool Healthy=>Volatile.Read(ref healthy)!=0;
-    public Task Completion=>running;
+    readonly NamedPipeClientStream _pipe;
+    readonly string _nonce,_lease;
+    readonly CancellationTokenSource _stop=new();
+    readonly Task _running;
+    int _healthy=1;
+    int _disposed;
+    int _secureAttentionPending;
+    bool _lockedConsole;
+    SessionAgentClient(NamedPipeClientStream pipe,string nonce,string lease){this._pipe=pipe;this._nonce=nonce;this._lease=lease;_running=Run();}
+    public bool Healthy=>Volatile.Read(ref _healthy)!=0;
+    public Task Completion=>_running;
     public int? InputWorkerPid { get; private init; }
     internal void RequestSecureAttention()
     {
-        if (!lockedConsole || !Healthy) throw new IOException("Locked console service lease unavailable");
-        Interlocked.Exchange(ref secureAttentionPending, 1);
+        if (!_lockedConsole || !Healthy) throw new IOException("Locked console service lease unavailable");
+        Interlocked.Exchange(ref _secureAttentionPending, 1);
     }
     public static async Task<SessionAgentClient> ConnectLockedConsoleInput(Guid grant, string deviceKey, string tlsFingerprint,
         Func<byte[], CancellationToken, Task<byte[]>> prove, Func<CancellationToken, Task<string>> selectDisplay,
@@ -128,7 +128,7 @@ public sealed class SessionAgentClient:IAsyncDisposable
         if (!SessionAgentProtocol.Identifier(response.Lease) || response.Sequence is <= 0 or > int.MaxValue ||
             response != new SessionAgentPacket("input-started", nonce, response.Sequence, response.Lease))
             throw new IOException("Service input launch rejected; update/repair the system service.");
-        return new(pipe, nonce, response.Lease!) { InputWorkerPid = (int)response.Sequence, lockedConsole = lockedConsole };
+        return new(pipe, nonce, response.Lease!) { InputWorkerPid = (int)response.Sequence, _lockedConsole = lockedConsole };
     }
     /// <summary>
     /// Asks the installed broker whether this Windows session may be attached
@@ -180,21 +180,21 @@ public sealed class SessionAgentClient:IAsyncDisposable
             long sequence=0;
             while(true)
             {
-                await Task.Delay(SessionAgentProtocol.HeartbeatInterval,stop.Token);
-                using var deadline=CancellationTokenSource.CreateLinkedTokenSource(stop.Token);deadline.CancelAfter(SessionAgentProtocol.MessageTimeout);
+                await Task.Delay(SessionAgentProtocol.HeartbeatInterval,_stop.Token);
+                using var deadline=CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);deadline.CancelAfter(SessionAgentProtocol.MessageTimeout);
                 if(sequence==long.MaxValue)throw new IOException("Agent sequence exhausted");
-                string kind = Interlocked.Exchange(ref secureAttentionPending, 0) == 0 ? "heartbeat" : "locked-console-sas";
-                await SessionAgentProtocol.Write(pipe,new(kind,nonce,++sequence,lease),deadline.Token);
-                var response=await SessionAgentProtocol.Read(pipe,deadline.Token);
-                if(response==new SessionAgentPacket("stopped",nonce,Lease:lease))throw new IOException("Broker ended the agent lease");
-                if(response!=new SessionAgentPacket("alive",nonce,sequence,lease))throw new IOException("Invalid broker heartbeat acknowledgement");
+                string kind = Interlocked.Exchange(ref _secureAttentionPending, 0) == 0 ? "heartbeat" : "locked-console-sas";
+                await SessionAgentProtocol.Write(_pipe,new(kind,_nonce,++sequence,_lease),deadline.Token);
+                var response=await SessionAgentProtocol.Read(_pipe,deadline.Token);
+                if(response==new SessionAgentPacket("stopped",_nonce,Lease:_lease))throw new IOException("Broker ended the agent lease");
+                if(response!=new SessionAgentPacket("alive",_nonce,sequence,_lease))throw new IOException("Invalid broker heartbeat acknowledgement");
             }
         }
-        finally{Interlocked.Exchange(ref healthy,0);pipe.Dispose();}
+        finally{Interlocked.Exchange(ref _healthy,0);_pipe.Dispose();}
     }
     public async ValueTask DisposeAsync()
     {
-        if(Interlocked.Exchange(ref disposed,1)!=0)return;
-        await stop.CancelAsync();pipe.Dispose();try{await running;}catch(Exception){/* Completion retains the causal worker failure for its observer. */}finally{stop.Dispose();}
+        if(Interlocked.Exchange(ref _disposed,1)!=0)return;
+        await _stop.CancelAsync();_pipe.Dispose();try{await _running;}catch(Exception){/* Completion retains the causal worker failure for its observer. */}finally{_stop.Dispose();}
     }
 }

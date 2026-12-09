@@ -8,8 +8,8 @@ namespace RelaxDesk.Viewer;
 // Passive target for an external camera to observe through either remote client.
 internal sealed class InputLatencyTarget : Window
 {
-    readonly TextBlock status = new() { FontSize = 24, Margin = new Thickness(0, 0, 0, 12) };
-    bool triggered;
+    readonly TextBlock _status = new() { FontSize = 24, Margin = new Thickness(0, 0, 0, 12) };
+    bool _triggered;
 
     internal Border Marker { get; } = new() { Focusable = true };
     internal int Responses { get; private set; }
@@ -23,8 +23,8 @@ internal sealed class InputLatencyTarget : Window
         MinHeight = 270;
 
         var panel = new DockPanel { Margin = new Thickness(20) };
-        DockPanel.SetDock(status, Dock.Top);
-        panel.Children.Add(status);
+        DockPanel.SetDock(_status, Dock.Top);
+        panel.Children.Add(_status);
         panel.Children.Add(Marker);
         Content = panel;
         Activated += (_, _) => Marker.Focus();
@@ -46,15 +46,15 @@ internal sealed class InputLatencyTarget : Window
 
     void Trigger()
     {
-        if (triggered) return;
+        if (_triggered) return;
         Responses++;
         ShowState(true);
     }
 
     void ShowState(bool received)
     {
-        triggered = received;
+        _triggered = received;
         Marker.Background = received ? Brushes.White : Brushes.Black;
-        status.Text = received ? $"Response {Responses} · F7 to reset" : $"Ready for {Responses + 1} · F8 or click the target";
+        _status.Text = received ? $"Response {Responses} · F7 to reset" : $"Ready for {Responses + 1} · F8 or click the target";
     }
 }

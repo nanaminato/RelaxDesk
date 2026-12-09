@@ -77,30 +77,30 @@ public sealed partial class WindowsQuicDatagrams : IQuicDatagrams, IQuicPathStat
 
     public QuicPathStatistics? ReadPathStatistics()
     {
-        if (handle.IsClosed) return null;
+        if (_handle.IsClosed) return null;
         try
         {
-            return Statistics(handle, out var snapshot) == 0
+            return Statistics(_handle, out var snapshot) == 0
                 ? new(snapshot.Rtt, snapshot.Variation, snapshot.Received, snapshot.Reordered, snapshot.QueueDrops, QuicSendStatistics.FromCounters(snapshot.Sent, snapshot.SuspectedLost, snapshot.SpuriousLost))
                 : null;
         }
         catch (Exception error) when (error is ObjectDisposedException or EntryPointNotFoundException) { return null; }
     }
 
-    readonly Handle handle;
-    readonly byte[] input = new byte[QuicMediaAttachment.MaxDatagramBytes];
+    readonly Handle _handle;
+    readonly byte[] _input = new byte[QuicMediaAttachment.MaxDatagramBytes];
     public int Port { get; }
 
     public void SetVideoSendLimit(int limit)
     {
         if (limit is < 8 or > 248) throw new ArgumentOutOfRangeException(nameof(limit));
-        RequireSuccess(VideoSendLimit(handle, (uint)limit), "set video send limit");
+        RequireSuccess(VideoSendLimit(_handle, (uint)limit), "set video send limit");
     }
 
     public byte SetSendDscp(byte requested)
     {
         if (requested > 63) throw new ArgumentOutOfRangeException(nameof(requested));
-        RequireSuccess(SendDscp(handle, requested, out byte effective), "set send DSCP");
+        RequireSuccess(SendDscp(_handle, requested, out byte effective), "set send DSCP");
         return effective;
     }
 
@@ -108,7 +108,7 @@ public sealed partial class WindowsQuicDatagrams : IQuicDatagrams, IQuicPathStat
     {
         try
         {
-            int status = CongestionSettings(handle, out ushort algorithm, out uint initialWindowPackets, out byte pacing);
+            int status = CongestionSettings(_handle, out ushort algorithm, out uint initialWindowPackets, out byte pacing);
             return status < 0 ? null : (algorithm, initialWindowPackets, pacing != 0);
         }
         catch (EntryPointNotFoundException) { return null; }
@@ -120,10 +120,10 @@ public sealed partial class WindowsQuicDatagrams : IQuicDatagrams, IQuicPathStat
         ushort assigned = checked((ushort)port);
         string dll = RuntimeDll;
         int status = pfx is null
-            ? Open(dll, certificate.Handle, address.ToString(), ref assigned, server ? 1 : 0, out handle)
-            : OpenPfx(dll, certificate.Handle, address.ToString(), ref assigned, pfx, (uint)pfx.Length, password!, out handle);
+            ? Open(dll, certificate.Handle, address.ToString(), ref assigned, server ? 1 : 0, out _handle)
+            : OpenPfx(dll, certificate.Handle, address.ToString(), ref assigned, pfx, (uint)pfx.Length, password!, out _handle);
         GC.KeepAlive(certificate);
-        if (status < 0) { handle.Dispose(); RequireSuccess(status, "open"); }
+        if (status < 0) { _handle.Dispose(); RequireSuccess(status, "open"); }
         Port = assigned;
     }
 
@@ -146,7 +146,7 @@ public sealed partial class WindowsQuicDatagrams : IQuicDatagrams, IQuicPathStat
         while (true)
         {
             cancellation.ThrowIfCancellationRequested();
-            int status = Ready(handle, out ushort budget);
+            int status = Ready(_handle, out ushort budget);
             if (status != Retry)
             {
                 RequireSuccess(status, "handshake");
@@ -172,7 +172,7 @@ public sealed partial class WindowsQuicDatagrams : IQuicDatagrams, IQuicPathStat
         while (true)
         {
             cancellation.ThrowIfCancellationRequested();
-            int status = Send(handle, bytes, (ushort)data.Length);
+            int status = Send(_handle, bytes, (ushort)data.Length);
             if (status != Retry) { RequireSuccess(status, "send"); return; }
             if (stallLimit is { } limit)
             {
@@ -191,8 +191,8 @@ public sealed partial class WindowsQuicDatagrams : IQuicDatagrams, IQuicPathStat
         while (true)
         {
             cancellation.ThrowIfCancellationRequested();
-            int status = Receive(handle, input, (ushort)input.Length, out ushort length, 0);
-            if (status != Timeout) { RequireSuccess(status, "receive"); return input.AsMemory(0, length); }
+            int status = Receive(_handle, _input, (ushort)_input.Length, out ushort length, 0);
+            if (status != Timeout) { RequireSuccess(status, "receive"); return _input.AsMemory(0, length); }
             await Task.Delay(2, cancellation);
         }
     }
@@ -207,8 +207,8 @@ public sealed partial class WindowsQuicDatagrams : IQuicDatagrams, IQuicPathStat
 
     public void Dispose()
     {
-        try { if (!handle.IsClosed) StopEndpoint(handle); }
+        try { if (!_handle.IsClosed) StopEndpoint(_handle); }
         catch (Exception error) when (error is ObjectDisposedException or EntryPointNotFoundException) { }
-        finally { handle.Dispose(); }
+        finally { _handle.Dispose(); }
     }
 }

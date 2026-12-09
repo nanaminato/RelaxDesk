@@ -9,17 +9,17 @@ public sealed class DisplayVideoChannel : IVideoFrameChannel
     public const string RequestKind = "display-media-request-v1";
     public const string OfferKind = "display-media-offer-v1";
     public const string UnavailableKind = "display-media-unavailable-v1";
-    readonly DisplayWindowRegion region;
-    readonly TcpTlsVideoChannel video;
+    readonly DisplayWindowRegion _region;
+    readonly TcpTlsVideoChannel _video;
 
     DisplayVideoChannel(Stream stream, DisplayWindowRegion region)
     {
-        this.region = region;
-        video = new(stream, displayGeneration: true, videoGeneration: true);
+        this._region = region;
+        _video = new(stream, displayGeneration: true, videoGeneration: true);
     }
 
-    public string DisplayId => region.DisplayId;
-    public string TransportName => video.TransportName;
+    public string DisplayId => _region.DisplayId;
+    public string TransportName => _video.TransportName;
 
     public static bool MatchesOffer(Packet offer, Packet request, DisplayWindowRegion region) =>
         request.Sequence > 0 && request == new Packet(RequestKind, request.Sequence,
@@ -58,7 +58,7 @@ public sealed class DisplayVideoChannel : IVideoFrameChannel
 
     public async Task<MediaFrame> Read(CancellationToken cancellation)
     {
-        var frame = await video.Read(cancellation).ConfigureAwait(false);
+        var frame = await _video.Read(cancellation).ConfigureAwait(false);
         ValidateFrame(frame);
         return frame;
     }
@@ -66,13 +66,13 @@ public sealed class DisplayVideoChannel : IVideoFrameChannel
     public Task Write(MediaFrame frame, CancellationToken cancellation)
     {
         ValidateFrame(frame);
-        return video.Write(frame, cancellation);
+        return _video.Write(frame, cancellation);
     }
 
     void ValidateFrame(MediaFrame frame)
     {
-        if (frame.DisplayGeneration != region.Generation || frame.VideoGeneration <= 0 ||
-            frame.Width != region.VideoRegion.Width || frame.Height != region.VideoRegion.Height)
+        if (frame.DisplayGeneration != _region.Generation || frame.VideoGeneration <= 0 ||
+            frame.Width != _region.VideoRegion.Width || frame.Height != _region.VideoRegion.Height)
             throw new InvalidDataException("Video frame does not match its bound display layout");
     }
 

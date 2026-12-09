@@ -7,9 +7,9 @@ namespace RelaxDesk.Windows;
 public sealed class VirtualDisplayDevice : IDisposable
 {
     public const string HardwareId = "RelaxDeskVirtualDisplay";
-    nint handle;
+    nint _handle;
 
-    VirtualDisplayDevice(nint handle) => this.handle = handle;
+    VirtualDisplayDevice(nint handle) => this._handle = handle;
 
     public static Task<(VirtualDisplayDevice Device, string InstanceId)> Create(CancellationToken cancellation) =>
         Task.Run(() =>
@@ -31,7 +31,7 @@ public sealed class VirtualDisplayDevice : IDisposable
 
     public void Dispose()
     {
-        nint device = Interlocked.Exchange(ref handle, 0);
+        nint device = Interlocked.Exchange(ref _handle, 0);
         if (device != 0) SwDeviceClose(device);
     }
 

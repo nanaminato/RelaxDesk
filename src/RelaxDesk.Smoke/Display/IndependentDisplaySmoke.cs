@@ -32,20 +32,20 @@ internal static class IndependentDisplaySmoke
             encoder.ReadRateControl() is not { Mode: 0, MeanBitrate: 100_000 })
             throw new IOException("Independent stream did not recover with a CBR keyframe on its original binding");
         using var decoder = new H264Decoder(bounds.Width, bounds.Height, hardware: false);
-        if (decoder.Decode(first.Data, first.Timestamp100ns) is null ||
-            decoder.Decode(recovered.Data, recovered.Timestamp100ns) is null)
+        if (decoder.Decode(first.Data, first.Timestamp100Ns) is null ||
+            decoder.Decode(recovered.Data, recovered.Timestamp100Ns) is null)
             throw new IOException("Independent decoder could not follow the CQ-to-CBR transition");
         Console.WriteLine("PASS independent CQ reached its 100 kbit/s budget and recovered with a CBR keyframe and a 6 FPS ceiling");
     }
 
     sealed class BudgetCapture(int width, int height) : ICaptureBackend
     {
-        readonly byte[] pixels = new byte[width * height * 4];
+        readonly byte[] _pixels = new byte[width * height * 4];
         static readonly CaptureMetadata Metadata = new(0, 0, [], [], 0, 0, false, 0, 0, 0, 0, 0, 0, []);
 
         public string Name => "quality-budget-fixture";
-        public CapturedFrame Capture(int timeoutMilliseconds = 100) => new(width, height, pixels, Metadata);
-        public byte[] ReadPixels(CapturedFrame frame) => pixels;
+        public CapturedFrame Capture(int timeoutMilliseconds = 100) => new(width, height, _pixels, Metadata);
+        public byte[] ReadPixels(CapturedFrame frame) => _pixels;
         public void FillPattern()
         {
             var colors = new byte[width / 8 * (height / 8)];
@@ -54,11 +54,11 @@ internal static class IndependentDisplaySmoke
                 for (int x = 0; x < width; x++)
                 {
                     int index = (y * width + x) * 4;
-                    pixels[index] = pixels[index + 1] = pixels[index + 2] = colors[y / 8 * (width / 8) + x / 8];
+                    _pixels[index] = _pixels[index + 1] = _pixels[index + 2] = colors[y / 8 * (width / 8) + x / 8];
                 }
         }
 
-        public void Clear() => Array.Clear(pixels);
+        public void Clear() => Array.Clear(_pixels);
         public void Dispose() { }
     }
 
@@ -182,7 +182,7 @@ internal static class IndependentDisplaySmoke
             using var decoder = physical is null ? null : new H264Decoder(frames[0].Width, frames[0].Height, hardware: false);
             foreach (var frame in received)
             {
-                byte[]? decoded = decoder?.Decode(frame.Data, frame.Timestamp100ns);
+                byte[]? decoded = decoder?.Decode(frame.Data, frame.Timestamp100Ns);
                 if (physical is null ? !DecodedColorMatches(frame, red) :
                     !frame.KeyFrame || decoded?.Length != frame.Width * frame.Height * 4)
                     throw new IOException($"Decoded frame did not match its bound display: {displayId}");
@@ -209,7 +209,7 @@ internal static class IndependentDisplaySmoke
     static bool DecodedColorMatches(MediaFrame frame, bool red)
     {
         using var decoder = new H264Decoder(Width, Height, hardware: false);
-        var pixels = decoder.Decode(frame.Data, frame.Timestamp100ns) ?? throw new IOException("Missing decoded independent frame");
+        var pixels = decoder.Decode(frame.Data, frame.Timestamp100Ns) ?? throw new IOException("Missing decoded independent frame");
         int center = (Width * (Height / 2) + Width / 2) * 4;
         return pixels[center + (red ? 2 : 0)] > 160 && pixels[center + (red ? 0 : 2)] < 60;
     }

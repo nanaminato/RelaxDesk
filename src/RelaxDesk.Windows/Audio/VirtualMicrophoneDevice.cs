@@ -89,8 +89,8 @@ public static class VirtualMicrophoneDevice
     {
         var key = new DevicePropertyKey(DeviceProperties, 3);
         Span<char> value = stackalloc char[1024];
-        const int BufferSmall = 0x1a;
-        const int NoSuchValue = 0x25;
+        const int bufferSmall = 0x1a;
+        const int noSuchValue = 0x25;
         for (int attempt = 0; attempt < 2; attempt++)
         {
             uint bytes = (uint)value.Length * sizeof(char);
@@ -98,8 +98,8 @@ public static class VirtualMicrophoneDevice
             uint type;
             fixed (char* pointer = value)
                 result = CM_Get_DevNode_PropertyW(node, in key, out type, pointer, ref bytes, 0);
-            if (result == NoSuchValue) return false;
-            if (result == BufferSmall && attempt == 0 &&
+            if (result == noSuchValue) return false;
+            if (result == bufferSmall && attempt == 0 &&
                 bytes > value.Length * sizeof(char) && bytes <= 65536 && bytes % sizeof(char) == 0)
             {
                 value = new char[bytes / sizeof(char)];

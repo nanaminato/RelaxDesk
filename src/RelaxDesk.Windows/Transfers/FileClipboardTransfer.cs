@@ -8,11 +8,11 @@ namespace RelaxDesk.Windows;
 // injection and no virtual OLE file object is involved.
 public sealed class FileClipboardTransfer(FileTransferClient client,FileTransferQueue queue,ILocalFileClipboard local,Func<bool> allowed)
 {
-    ClipboardFiles? uploaded;
-    string[]? downloaded;
-    WindowsFileRoot? downloadRoot;
-    public bool CanPrepareRemote=>uploaded is not null;
-    public bool CanPrepareLocal=>downloaded is not null;
+    ClipboardFiles? _uploaded;
+    string[]? _downloaded;
+    WindowsFileRoot? _downloadRoot;
+    public bool CanPrepareRemote=>_uploaded is not null;
+    public bool CanPrepareLocal=>_downloaded is not null;
     void Check(CancellationToken ct){ct.ThrowIfCancellationRequested();if(!allowed()||!queue.Enabled||!client.Active)throw new IOException(Strings.Get("Ui.FileClipboardTransfer.Text260"));}
     static string Stage()=>"RelaxDesk-Clipboard-"+Guid.NewGuid().ToString("N");
     async Task<TransferJobSnapshot[]> Complete(Guid[] ids,CancellationToken ct)
@@ -40,10 +40,10 @@ public sealed class FileClipboardTransfer(FileTransferClient client,FileTransfer
         long version=await client.ClipboardVersion(ct);Check(ct);string stage=Stage();await client.CreateDirectory(stage,ct);
         Guid[] jobs=await queue.EnqueueUploads(selection.Paths,stage,ct);var completed=await Complete(jobs,ct);Check(ct);
         string[] tops=selection.Paths.Select(path=>stage+"/"+Path.GetFileName(path)).ToArray();
-        uploaded=new(completed.Where(job=>tops.Contains(job.RemotePath,StringComparer.OrdinalIgnoreCase)).Select(job=>job.RemotePath).ToArray());
-        if(!ClipboardFiles.Valid(uploaded)||uploaded.Paths.Length!=selection.Paths.Length)throw new IOException(Strings.Get("Ui.FileClipboardTransfer.Text274"));
+        _uploaded=new(completed.Where(job=>tops.Contains(job.RemotePath,StringComparer.OrdinalIgnoreCase)).Select(job=>job.RemotePath).ToArray());
+        if(!ClipboardFiles.Valid(_uploaded)||_uploaded.Paths.Length!=selection.Paths.Length)throw new IOException(Strings.Get("Ui.FileClipboardTransfer.Text274"));
         if(await local.ClipboardVersion(ct)!=selection.Version)throw new IOException(Strings.Get("Ui.FileClipboardTransfer.Text330"));
-        await client.PrepareClipboard(uploaded,version,ct);
+        await client.PrepareClipboard(_uploaded,version,ct);
     }
     async Task<TransferEntry> Describe(string path,CancellationToken ct)
     {
@@ -62,15 +62,15 @@ public sealed class FileClipboardTransfer(FileTransferClient client,FileTransfer
         var entries=new List<TransferEntry>();foreach(string path in offer.Paths)entries.Add(await Describe(path,ct));
         string stage=Stage();var root=await Task.Run(()=>{var selected=new WindowsFileRoot(destination);selected.CreateDirectory(stage);return new WindowsFileRoot(Path.Combine(destination,stage));},ct);
         string folder=Path.Combine(destination,stage);Guid[] jobs=await queue.EnqueueDownloads(entries.ToArray(),folder,ct);var completed=await Complete(jobs,ct);Check(ct);
-        downloaded=completed.Where(job=>offer.Paths.Contains(job.RemotePath,StringComparer.OrdinalIgnoreCase)).Select(job=>Path.Combine(folder,job.LocalRelativePath!.Replace('/',Path.DirectorySeparatorChar))).ToArray();downloadRoot=root;
-        if(downloaded.Length!=offer.Paths.Length)throw new IOException(Strings.Get("Ui.FileClipboardTransfer.Text075"));
-        _=root.DescribeClipboard(downloaded);if(!await local.PublishFiles(downloaded,prior,ct))throw new IOException(Strings.Get("Ui.FileClipboardTransfer.Text332"));
+        _downloaded=completed.Where(job=>offer.Paths.Contains(job.RemotePath,StringComparer.OrdinalIgnoreCase)).Select(job=>Path.Combine(folder,job.LocalRelativePath!.Replace('/',Path.DirectorySeparatorChar))).ToArray();_downloadRoot=root;
+        if(_downloaded.Length!=offer.Paths.Length)throw new IOException(Strings.Get("Ui.FileClipboardTransfer.Text075"));
+        _=root.DescribeClipboard(_downloaded);if(!await local.PublishFiles(_downloaded,prior,ct))throw new IOException(Strings.Get("Ui.FileClipboardTransfer.Text332"));
     }
     public async Task PrepareRemote(CancellationToken ct)
-    {Check(ct);if(uploaded is null)throw new IOException(Strings.Get("Ui.FileClipboardTransfer.Text183"));long version=await client.ClipboardVersion(ct);Check(ct);await client.PrepareClipboard(uploaded,version,ct);}
+    {Check(ct);if(_uploaded is null)throw new IOException(Strings.Get("Ui.FileClipboardTransfer.Text183"));long version=await client.ClipboardVersion(ct);Check(ct);await client.PrepareClipboard(_uploaded,version,ct);}
     public async Task PrepareLocal(CancellationToken ct)
     {
-        Check(ct);if(downloaded is null||downloadRoot is null)throw new IOException(Strings.Get("Ui.FileClipboardTransfer.Text184"));_=downloadRoot.DescribeClipboard(downloaded);
-        long prior=await local.ClipboardVersion(ct);Check(ct);if(!await local.PublishFiles(downloaded,prior,ct))throw new IOException(Strings.Get("Ui.FileClipboardTransfer.Text135"));
+        Check(ct);if(_downloaded is null||_downloadRoot is null)throw new IOException(Strings.Get("Ui.FileClipboardTransfer.Text184"));_=_downloadRoot.DescribeClipboard(_downloaded);
+        long prior=await local.ClipboardVersion(ct);Check(ct);if(!await local.PublishFiles(_downloaded,prior,ct))throw new IOException(Strings.Get("Ui.FileClipboardTransfer.Text135"));
     }
 }

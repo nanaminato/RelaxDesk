@@ -2,12 +2,12 @@ namespace RelaxDesk.Core;
 
 public sealed class DisplayRefreshBudget
 {
-    readonly Queue<TimeSpan> transitions=[];
-    TimeSpan last;
+    readonly Queue<TimeSpan> _transitions=[];
+    TimeSpan _last;
     public bool TryBegin(TimeSpan elapsed)
     {
-        if(elapsed<last||elapsed<TimeSpan.Zero)throw new InvalidDataException("Topology clock moved backwards");last=elapsed;
-        while(transitions.TryPeek(out var prior)&&elapsed-prior>TimeSpan.FromSeconds(10))transitions.Dequeue();
-        if(transitions.Count>=12)return false;transitions.Enqueue(elapsed);return true;
+        if(elapsed<_last||elapsed<TimeSpan.Zero)throw new InvalidDataException("Topology clock moved backwards");_last=elapsed;
+        while(_transitions.TryPeek(out var prior)&&elapsed-prior>TimeSpan.FromSeconds(10))_transitions.Dequeue();
+        if(_transitions.Count>=12)return false;_transitions.Enqueue(elapsed);return true;
     }
 }

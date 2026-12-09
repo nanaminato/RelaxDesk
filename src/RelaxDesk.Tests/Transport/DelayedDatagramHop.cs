@@ -9,21 +9,21 @@ internal sealed class DelayedDatagramHop : IAsyncDisposable
 {
     readonly record struct Delivery(byte[] Data, IPEndPoint Destination, long ReceivedAt, TimeSpan Delay);
 
-    readonly UdpClient socket = new(new IPEndPoint(IPAddress.Loopback, 0));
-    readonly CancellationTokenSource stop = new();
-    readonly Task worker;
-    int delayMilliseconds;
-    int delayedDownstream, delayedUpstream, dropped;
-    int downstreamLossInterval, injectedDownstreamDrops;
+    readonly UdpClient _socket = new(new IPEndPoint(IPAddress.Loopback, 0));
+    readonly CancellationTokenSource _stop = new();
+    readonly Task _worker;
+    int _delayMilliseconds;
+    int _delayedDownstream, _delayedUpstream, _dropped;
+    int _downstreamLossInterval, _injectedDownstreamDrops;
 
-    public DelayedDatagramHop(IPEndPoint host) => worker = Forward(host);
-    public IPEndPoint Endpoint => (IPEndPoint)socket.Client.LocalEndPoint!;
-    public void SetDelay(int milliseconds) => Volatile.Write(ref delayMilliseconds, milliseconds);
-    public void SetDownstreamLossInterval(int interval) => Volatile.Write(ref downstreamLossInterval, interval);
-    public int DelayedDownstream => Volatile.Read(ref delayedDownstream);
-    public int DelayedUpstream => Volatile.Read(ref delayedUpstream);
-    public int Dropped => Volatile.Read(ref dropped);
-    public int InjectedDownstreamDrops => Volatile.Read(ref injectedDownstreamDrops);
+    public DelayedDatagramHop(IPEndPoint host) => _worker = Forward(host);
+    public IPEndPoint Endpoint => (IPEndPoint)_socket.Client.LocalEndPoint!;
+    public void SetDelay(int milliseconds) => Volatile.Write(ref _delayMilliseconds, milliseconds);
+    public void SetDownstreamLossInterval(int interval) => Volatile.Write(ref _downstreamLossInterval, interval);
+    public int DelayedDownstream => Volatile.Read(ref _delayedDownstream);
+    public int DelayedUpstream => Volatile.Read(ref _delayedUpstream);
+    public int Dropped => Volatile.Read(ref _dropped);
+    public int InjectedDownstreamDrops => Volatile.Read(ref _injectedDownstreamDrops);
 
     async Task Forward(IPEndPoint host)
     {
@@ -38,31 +38,31 @@ internal sealed class DelayedDatagramHop : IAsyncDisposable
             while (true)
             {
                 UdpReceiveResult packet;
-                try { packet = await socket.ReceiveAsync(stop.Token); }
+                try { packet = await _socket.ReceiveAsync(_stop.Token); }
                 catch (SocketException error) when (error.SocketErrorCode == SocketError.ConnectionReset) { continue; }
                 long now = Stopwatch.GetTimestamp();
-                var delay = TimeSpan.FromMilliseconds(Volatile.Read(ref delayMilliseconds));
+                var delay = TimeSpan.FromMilliseconds(Volatile.Read(ref _delayMilliseconds));
                 if (packet.RemoteEndPoint.Equals(host))
                 {
-                    int lossInterval = Volatile.Read(ref downstreamLossInterval);
+                    int lossInterval = Volatile.Read(ref _downstreamLossInterval);
                     if (lossInterval > 0 && ++downstreamSinceDrop == lossInterval)
                     {
                         downstreamSinceDrop = 0;
-                        Interlocked.Increment(ref injectedDownstreamDrops);
+                        Interlocked.Increment(ref _injectedDownstreamDrops);
                         continue;
                     }
                     if (viewer is not null && !incoming.Writer.TryWrite(new(packet.Buffer, viewer, now, delay)))
-                        Interlocked.Increment(ref dropped);
+                        Interlocked.Increment(ref _dropped);
                 }
                 else
                 {
                     viewer ??= packet.RemoteEndPoint;
                     if (packet.RemoteEndPoint.Equals(viewer) && !outgoing.Writer.TryWrite(new(packet.Buffer, host, now, delay)))
-                        Interlocked.Increment(ref dropped);
+                        Interlocked.Increment(ref _dropped);
                 }
             }
         }
-        catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+        catch (OperationCanceledException) when (_stop.IsCancellationRequested) { }
         finally
         {
             incoming.Writer.TryComplete();
@@ -80,25 +80,25 @@ internal sealed class DelayedDatagramHop : IAsyncDisposable
     {
         try
         {
-            await foreach (var packet in reader.ReadAllAsync(stop.Token))
+            await foreach (var packet in reader.ReadAllAsync(_stop.Token))
             {
                 var remaining = packet.Delay - Stopwatch.GetElapsedTime(packet.ReceivedAt);
-                if (remaining > TimeSpan.Zero) await Task.Delay(remaining, stop.Token);
-                await socket.SendAsync(packet.Data.AsMemory(), packet.Destination, stop.Token);
+                if (remaining > TimeSpan.Zero) await Task.Delay(remaining, _stop.Token);
+                await _socket.SendAsync(packet.Data.AsMemory(), packet.Destination, _stop.Token);
                 if (packet.Delay > TimeSpan.Zero && Stopwatch.GetElapsedTime(packet.ReceivedAt) >= packet.Delay - TimeSpan.FromMilliseconds(5))
                 {
-                    if (downstream) Interlocked.Increment(ref delayedDownstream);
-                    else Interlocked.Increment(ref delayedUpstream);
+                    if (downstream) Interlocked.Increment(ref _delayedDownstream);
+                    else Interlocked.Increment(ref _delayedUpstream);
                 }
             }
         }
-        catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+        catch (OperationCanceledException) when (_stop.IsCancellationRequested) { }
     }
 
     public async ValueTask DisposeAsync()
     {
-        await stop.CancelAsync();
-        try { await worker; }
-        finally { socket.Dispose(); stop.Dispose(); }
+        await _stop.CancelAsync();
+        try { await _worker; }
+        finally { _socket.Dispose(); _stop.Dispose(); }
     }
 }

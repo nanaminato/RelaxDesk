@@ -14,22 +14,22 @@ internal sealed class VirtualMicrophoneProducer : IDisposable
     // CTL_CODE(FILE_DEVICE_UNKNOWN, 0x840, METHOD_BUFFERED, FILE_WRITE_ACCESS).
     internal const uint SubmitControlCode = 0x0022A100;
 
-    readonly Request submit;
-    readonly IDisposable owner;
-    readonly ulong generation;
-    readonly Lock sync = new();
-    readonly byte[] request = new byte[VirtualMicrophoneProducerProtocol.HeaderBytes +
+    readonly Request _submit;
+    readonly IDisposable _owner;
+    readonly ulong _generation;
+    readonly Lock _sync = new();
+    readonly byte[] _request = new byte[VirtualMicrophoneProducerProtocol.HeaderBytes +
         MicrophoneProtocol.SamplesPerFrame * sizeof(short)];
-    bool disposed;
+    bool _disposed;
 
     internal VirtualMicrophoneProducer(SafeFileHandle brokerHandle, ulong generation)
         : this(bytes => Send(brokerHandle, bytes), brokerHandle, generation) { }
 
     internal VirtualMicrophoneProducer(Request submit, IDisposable owner, ulong generation)
     {
-        this.submit = submit;
-        this.owner = owner;
-        this.generation = generation;
+        this._submit = submit;
+        this._owner = owner;
+        this._generation = generation;
         try { Lifecycle(VirtualMicrophoneProducerProtocol.Bind); }
         catch
         {
@@ -40,40 +40,40 @@ internal sealed class VirtualMicrophoneProducer : IDisposable
 
     internal void Write(ReadOnlySpan<short> samples)
     {
-        lock (sync)
+        lock (_sync)
         {
-            ObjectDisposedException.ThrowIf(disposed, this);
-            VirtualMicrophoneProducerProtocol.Frame(request, samples, generation);
-            try { submit(request); }
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            VirtualMicrophoneProducerProtocol.Frame(_request, samples, _generation);
+            try { _submit(_request); }
             catch
             {
                 // Closing the broker handle revokes its grant in file cleanup.
                 // A rejected write ends this epoch, including after device resume.
-                disposed = true;
-                request.AsSpan().Clear();
-                owner.Dispose();
+                _disposed = true;
+                _request.AsSpan().Clear();
+                _owner.Dispose();
                 throw;
             }
-            finally { request.AsSpan().Clear(); }
+            finally { _request.AsSpan().Clear(); }
         }
     }
 
     void Lifecycle(byte operation)
     {
-        var header = request.AsSpan(0, VirtualMicrophoneProducerProtocol.HeaderBytes);
-        VirtualMicrophoneProducerProtocol.Lifecycle(header, operation, generation);
-        try { submit(header); }
+        var header = _request.AsSpan(0, VirtualMicrophoneProducerProtocol.HeaderBytes);
+        VirtualMicrophoneProducerProtocol.Lifecycle(header, operation, _generation);
+        try { _submit(header); }
         finally { header.Clear(); }
     }
 
     public void Dispose()
     {
-        lock (sync)
+        lock (_sync)
         {
-            if (disposed) return;
-            disposed = true;
+            if (_disposed) return;
+            _disposed = true;
             try { Lifecycle(VirtualMicrophoneProducerProtocol.Revoke); }
-            finally { owner.Dispose(); }
+            finally { _owner.Dispose(); }
         }
     }
 

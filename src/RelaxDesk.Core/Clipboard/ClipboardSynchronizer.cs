@@ -12,35 +12,35 @@ public interface ITextClipboard : IDisposable
 
 public sealed class ClipboardSynchronizer : IAsyncDisposable
 {
-    readonly object sync = new();
-    readonly AccessGate gate;
-    readonly CancellationTokenSource stop;
-    readonly Task worker;
-    readonly Action<string> diagnostic;
-    ClipboardTextUpdate? pending;
-    long receivedRevision;
-    string receivedOrigin = "";
-    int disposed;
-    public Task Completion => worker;
+    readonly object _sync = new();
+    readonly AccessGate _gate;
+    readonly CancellationTokenSource _stop;
+    readonly Task _worker;
+    readonly Action<string> _diagnostic;
+    ClipboardTextUpdate? _pending;
+    long _receivedRevision;
+    string _receivedOrigin = "";
+    int _disposed;
+    public Task Completion => _worker;
     public ClipboardSynchronizer(Func<ITextClipboard> create, AccessGate gate, Action<ClipboardTextUpdate> send,
         CancellationToken ct, Action<string>? diagnostic = null, int pollMilliseconds = 250)
     {
         if (pollMilliseconds is < 10 or > 1000) throw new ArgumentOutOfRangeException(nameof(pollMilliseconds));
-        this.gate = gate; this.diagnostic = diagnostic ?? (_ => { });
-        stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        worker = Task.Factory.StartNew(() => Run(create, send, pollMilliseconds), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+        this._gate = gate; this._diagnostic = diagnostic ?? (_ => { });
+        _stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        _worker = Task.Factory.StartNew(() => Run(create, send, pollMilliseconds), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
     }
     public bool Receive(ClipboardTextUpdate update)
     {
-        if (Volatile.Read(ref disposed) != 0) return false;
+        if (Volatile.Read(ref _disposed) != 0) return false;
         _ = ClipboardTextProtocol.Encode(update, 1);
-        return gate.TryExecuteFeature(SessionCapabilities.ClipboardText, () =>
+        return _gate.TryExecuteFeature(SessionCapabilities.ClipboardText, () =>
         {
-            if (stop.IsCancellationRequested) return;
-            lock (sync)
+            if (_stop.IsCancellationRequested) return;
+            lock (_sync)
             {
-                if (update.Revision > receivedRevision || update.Revision == receivedRevision && string.CompareOrdinal(update.Origin, receivedOrigin) > 0)
-                { pending = update; receivedRevision = update.Revision; receivedOrigin = update.Origin; }
+                if (update.Revision > _receivedRevision || update.Revision == _receivedRevision && string.CompareOrdinal(update.Origin, _receivedOrigin) > 0)
+                { _pending = update; _receivedRevision = update.Revision; _receivedOrigin = update.Origin; }
             }
         });
     }
@@ -50,57 +50,57 @@ public sealed class ClipboardSynchronizer : IAsyncDisposable
         try
         {
             // Do not even construct the Windows adapter without consent.
-            if (stop.IsCancellationRequested || !gate.Allows(SessionCapabilities.ClipboardText)) return;
+            if (_stop.IsCancellationRequested || !_gate.Allows(SessionCapabilities.ClipboardText)) return;
             clipboard = create();
             var state = new ClipboardSyncState(); long version = -1;
             ClipboardTextUpdate? retry = null; int attempts = 0;
-            while (!stop.IsCancellationRequested && gate.Allows(SessionCapabilities.ClipboardText))
+            while (!_stop.IsCancellationRequested && _gate.Allows(SessionCapabilities.ClipboardText))
             {
                 ClipboardSnapshot? current = null;
-                if (gate.Allows(SessionCapabilities.ClipboardText) && clipboard.TryRead(out var snapshot)) current = snapshot;
+                if (_gate.Allows(SessionCapabilities.ClipboardText) && clipboard.TryRead(out var snapshot)) current = snapshot;
                 if (current is not null)
                 {
                     if (version == -1) { if (current.Text is {} initial && ClipboardTextProtocol.ValidText(initial)) state.Baseline(initial); version = current.Version; }
                     else if (current.Version != version)
                     {
                         version = current.Version;
-                        if (current.Text is {} text && state.ObserveLocal(text) is {} update && !stop.IsCancellationRequested)
-                            gate.TryExecuteFeature(SessionCapabilities.ClipboardText, () => send(update));
+                        if (current.Text is {} text && state.ObserveLocal(text) is {} update && !_stop.IsCancellationRequested)
+                            _gate.TryExecuteFeature(SessionCapabilities.ClipboardText, () => send(update));
                     }
-                    lock (sync) { if (pending is not null) { retry = pending; pending = null; attempts = 0; } }
+                    lock (_sync) { if (_pending is not null) { retry = _pending; _pending = null; attempts = 0; } }
                     if (retry is not null)
                     {
                         if (!state.ShouldApply(retry)) retry = null;
                         else
                         {
                             bool written = false; long writtenVersion = version;
-                            if (!stop.IsCancellationRequested && gate.Allows(SessionCapabilities.ClipboardText))
+                            if (!_stop.IsCancellationRequested && _gate.Allows(SessionCapabilities.ClipboardText))
                                 written = current.Text == retry.Text || clipboard.TryWrite(retry.Text, version, out writtenVersion);
                             if (written) { state.Applied(retry); version = writtenVersion; retry = null; }
-                            else if (++attempts >= 8) { retry = null; diagnostic("clipboard_write_unavailable attempts=8 update_discarded=True"); }
+                            else if (++attempts >= 8) { retry = null; _diagnostic("clipboard_write_unavailable attempts=8 update_discarded=True"); }
                         }
                     }
                 }
-                if (stop.Token.WaitHandle.WaitOne(interval)) break;
+                if (_stop.Token.WaitHandle.WaitOne(interval)) break;
             }
         }
         catch (Exception error)
         {
-            gate.RevokeFeature(SessionCapabilities.ClipboardText);
-            diagnostic($"clipboard_disabled stage=worker error_type={error.GetType().Name} hresult=0x{error.HResult:X8}");
+            _gate.RevokeFeature(SessionCapabilities.ClipboardText);
+            _diagnostic($"clipboard_disabled stage=worker error_type={error.GetType().Name} hresult=0x{error.HResult:X8}");
         }
         finally
         {
             try { clipboard?.Dispose(); }
-            catch (Exception error) { diagnostic($"clipboard_cleanup_error error_type={error.GetType().Name} hresult=0x{error.HResult:X8}"); }
-            lock (sync) pending = null;
+            catch (Exception error) { _diagnostic($"clipboard_cleanup_error error_type={error.GetType().Name} hresult=0x{error.HResult:X8}"); }
+            lock (_sync) _pending = null;
         }
     }
     public async ValueTask DisposeAsync()
     {
-        if (Interlocked.Exchange(ref disposed, 1) != 0) return;
-        stop.Cancel(); lock (sync) pending = null;
-        try { await worker.WaitAsync(TimeSpan.FromSeconds(2)); stop.Dispose(); }
-        catch (TimeoutException) { diagnostic("clipboard_worker_stop_timeout pending_native_call=True"); }
+        if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+        _stop.Cancel(); lock (_sync) _pending = null;
+        try { await _worker.WaitAsync(TimeSpan.FromSeconds(2)); _stop.Dispose(); }
+        catch (TimeoutException) { _diagnostic("clipboard_worker_stop_timeout pending_native_call=True"); }
     }
 }

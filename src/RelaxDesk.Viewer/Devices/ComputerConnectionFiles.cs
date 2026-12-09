@@ -18,7 +18,7 @@ public sealed partial class ComputerManagerWindow
 
     async Task ImportConnection()
     {
-        if (collection is null) return;
+        if (_collection is null) return;
         var picker = new OpenFileDialog { Filter = ConnectionFileFilter, Title = Strings.Get("Devices.ImportConnection") };
         if (picker.ShowDialog(this) != true) return;
         ComputerConnectionFile file;
@@ -29,7 +29,7 @@ public sealed partial class ComputerManagerWindow
             if (stream.Length > ComputerConnectionFile.MaximumBytes)
                 throw new InvalidDataException("Connection file is too large");
             byte[] data = new byte[checked((int)stream.Length)];
-            await stream.ReadExactlyAsync(data, lifetime.Token);
+            await stream.ReadExactlyAsync(data, _lifetime.Token);
             file = ComputerConnectionFile.Decode(data);
         }
         catch (Exception error) when (error is InvalidDataException or System.Text.Json.JsonException)
@@ -42,9 +42,9 @@ public sealed partial class ComputerManagerWindow
 
     async Task ImportConnectionFile(ComputerConnectionFile file)
     {
-        if (shutdown || ConfirmConnectionFile(file) is not { } fingerprint || shutdown) return;
+        if (_shutdown || ConfirmConnectionFile(file) is not { } fingerprint || _shutdown) return;
         var legacy = App.VerificationMode ? null : new DirectoryPreferences(host: false).Read();
-        await Write(() => library.Change(current =>
+        await Write(() => _library.Change(current =>
         {
             var device = file.CreateComputer(fingerprint, ComputerLibrary.DirectoryChoices(current, legacy));
             return current with { Entries = [device, .. current.Entries] };
@@ -141,7 +141,7 @@ public sealed partial class ComputerManagerWindow
         string temporary = Path.Combine(Path.GetDirectoryName(picker.FileName)!, Guid.NewGuid().ToString("N") + ".tmp");
         try
         {
-            await File.WriteAllBytesAsync(temporary, file, lifetime.Token);
+            await File.WriteAllBytesAsync(temporary, file, _lifetime.Token);
             File.Move(temporary, picker.FileName, overwrite: true);
         }
         finally { File.Delete(temporary); }

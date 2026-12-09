@@ -8,43 +8,43 @@ public sealed class ClipboardFilePull
 {
     internal sealed record Item(string Name, TransferEntry Entry);
 
-    readonly FileTransferClient client;
-    readonly AccessGate gate;
-    readonly CancellationToken lifetime;
-    readonly Action<string> diagnostic;
-    readonly string stagingDirectory;
-    readonly Action<ClipboardPasteProgress>? pasteStarted;
-    readonly List<WeakReference<ClipboardReadSpool>> openFiles = [];
+    readonly FileTransferClient _client;
+    readonly AccessGate _gate;
+    readonly CancellationToken _lifetime;
+    readonly Action<string> _diagnostic;
+    readonly string _stagingDirectory;
+    readonly Action<ClipboardPasteProgress>? _pasteStarted;
+    readonly List<WeakReference<ClipboardReadSpool>> _openFiles = [];
 
     public ClipboardFilePull(FileTransferClient client, AccessGate gate, CancellationToken lifetime,
         Action<string> diagnostic, string? stagingDirectory = null, Action<ClipboardPasteProgress>? pasteStarted = null)
     {
-        this.client = client;
-        this.gate = gate;
-        this.lifetime = lifetime;
-        this.diagnostic = diagnostic;
-        this.pasteStarted = pasteStarted;
-        this.stagingDirectory = stagingDirectory ?? Path.Combine(
+        this._client = client;
+        this._gate = gate;
+        this._lifetime = lifetime;
+        this._diagnostic = diagnostic;
+        this._pasteStarted = pasteStarted;
+        this._stagingDirectory = stagingDirectory ?? Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RelaxDesk", "Clipboard");
         lifetime.Register(CloseFiles);
     }
 
     void CloseFiles()
     {
-        lock (openFiles)
+        lock (_openFiles)
         {
-            foreach (var reference in openFiles)
+            foreach (var reference in _openFiles)
                 if (reference.TryGetTarget(out var stream))
-                    try { stream.Finish(new OperationCanceledException(lifetime)); }
-                    catch (IOException error) { diagnostic($"clipboard_paste_cleanup_failed reason={error.GetType().Name}"); }
-            openFiles.Clear();
+                    try { stream.Finish(new OperationCanceledException(_lifetime)); }
+                    catch (IOException error) { _diagnostic($"clipboard_paste_cleanup_failed reason={error.GetType().Name}"); }
+            _openFiles.Clear();
         }
     }
 
     internal void Check()
     {
-        lifetime.ThrowIfCancellationRequested();
-        if (!ClipboardFormats.Granted(gate).Files || !client.Active)
+        _lifetime.ThrowIfCancellationRequested();
+        if (!ClipboardFormats.Granted(_gate).Files || !_client.Active)
             throw new IOException("Clipboard file permission or channel unavailable");
     }
 
@@ -72,7 +72,7 @@ public sealed class ClipboardFilePull
             for (int offset = 0; offset < TransferPaths.MaximumEntries; offset += TransferLimits.ListPage)
             {
                 Check();
-                var entries = await client.List(parent, offset, lifetime).ConfigureAwait(false);
+                var entries = await _client.List(parent, offset, _lifetime).ConfigureAwait(false);
                 foreach (var entry in entries)
                 {
                     if (!entry.Path.StartsWith(parent + "/", StringComparison.Ordinal) ||
@@ -95,11 +95,11 @@ public sealed class ClipboardFilePull
     internal ClipboardReadSpool Open(Item item)
     {
         var spool = new ClipboardReadSpool(item.Entry.Length);
-        lock (openFiles)
+        lock (_openFiles)
         {
             Check();
-            openFiles.RemoveAll(reference => !reference.TryGetTarget(out _));
-            openFiles.Add(new(spool));
+            _openFiles.RemoveAll(reference => !reference.TryGetTarget(out _));
+            _openFiles.Add(new(spool));
         }
         _ = Task.Run(() => Download(item, spool));
         return spool;
@@ -112,12 +112,12 @@ public sealed class ClipboardFilePull
         try
         {
             Check();
-            pasteStarted?.Invoke(paste);
-            diagnostic($"clipboard_paste_start bytes={item.Entry.Length}");
-            Directory.CreateDirectory(stagingDirectory);
-            var root = new WindowsFileRoot(stagingDirectory);
+            _pasteStarted?.Invoke(paste);
+            _diagnostic($"clipboard_paste_start bytes={item.Entry.Length}");
+            Directory.CreateDirectory(_stagingDirectory);
+            var root = new WindowsFileRoot(_stagingDirectory);
             string name = "Clipboard-Pull-" + Guid.NewGuid().ToString("N") + ".tmp";
-            await client.Download(item.Entry.Path, length =>
+            await _client.Download(item.Entry.Path, length =>
             {
                 Check();
                 paste.CheckCancellation();
@@ -125,7 +125,7 @@ public sealed class ClipboardFilePull
                 var sink = root.CreateUpload(name, length, false, transient: true);
                 try { return spool.Attach(sink); }
                 catch { sink.DisposeAsync().AsTask().GetAwaiter().GetResult(); throw; }
-            }, lifetime, progress: progress =>
+            }, _lifetime, progress: progress =>
             {
                 Check();
                 paste.CheckCancellation();
@@ -135,7 +135,7 @@ public sealed class ClipboardFilePull
             Check();
             paste.Finish(ClipboardPasteProgress.Phase.Ready);
             spool.Finish();
-            diagnostic($"clipboard_paste_complete bytes={item.Entry.Length} elapsed_ms={elapsed.ElapsedMilliseconds}");
+            _diagnostic($"clipboard_paste_complete bytes={item.Entry.Length} elapsed_ms={elapsed.ElapsedMilliseconds}");
         }
         catch (Exception error)
         {
@@ -143,7 +143,7 @@ public sealed class ClipboardFilePull
             paste.Finish(reason == "cancelled" || error is OperationCanceledException
                 ? ClipboardPasteProgress.Phase.Cancelled : ClipboardPasteProgress.Phase.Failed);
             spool.Finish(error);
-            diagnostic($"clipboard_paste_failed reason={reason}");
+            _diagnostic($"clipboard_paste_failed reason={reason}");
         }
     }
 }

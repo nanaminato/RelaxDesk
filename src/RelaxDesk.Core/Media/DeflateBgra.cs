@@ -16,8 +16,8 @@ public static class DeflateBgra
     {
         // RFC 1951: a length/distance pair expands to at most 258 bytes
         // and takes at least two bits, even before block overhead.
-        const int MaximumExpansion = 258 * 4;
-        if (tiles is not null && (long)tiles.Length * MaximumExpansion < pixels.Length)
+        const int maximumExpansion = 258 * 4;
+        if (tiles is not null && (long)tiles.Length * maximumExpansion < pixels.Length)
             return (tiles, true);
 
         using var output = new MemoryStream();
@@ -26,10 +26,10 @@ public static class DeflateBgra
             if (tiles is null) zip.Write(pixels);
             else
             {
-                const int ChunkBytes = 64 * 1024;
+                const int chunkBytes = 64 * 1024;
                 while (!pixels.IsEmpty && output.Length < tiles.Length)
                 {
-                    int length = Math.Min(ChunkBytes, pixels.Length);
+                    int length = Math.Min(chunkBytes, pixels.Length);
                     zip.Write(pixels[..length]);
                     pixels = pixels[length..];
                 }

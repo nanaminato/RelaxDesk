@@ -44,55 +44,55 @@ public sealed partial class ViewerWindow
                 await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
                 nint owner = new WindowInteropHelper(window).Handle;
                 Point center = window.videoPanel.PointToScreen(new Point(window.videoPanel.ActualWidth / 2, window.videoPanel.ActualHeight / 2));
-                window.RefreshPointerPresentation(center, owner, true); Check(window.remotePointerVisible);
-                window.RefreshPointerPresentation(center, owner, false); Check(!window.remotePointerVisible);
-                window.RefreshPointerPresentation(center, (nint)123, true); Check(!window.remotePointerVisible);
-                window.RefreshPointerPresentation(window.videoPanel.PointToScreen(new Point(-1, -1)), owner, true); Check(!window.remotePointerVisible);
+                window.RefreshPointerPresentation(center, owner, true); Check(window._remotePointerVisible);
+                window.RefreshPointerPresentation(center, owner, false); Check(!window._remotePointerVisible);
+                window.RefreshPointerPresentation(center, (nint)123, true); Check(!window._remotePointerVisible);
+                window.RefreshPointerPresentation(window.videoPanel.PointToScreen(new Point(-1, -1)), owner, true); Check(!window._remotePointerVisible);
                 // No move/leave or video event: the periodic hit test must still remove
                 // a stale pointer and notify the renderer to repaint its retained frame.
                 int hiddenNotifications = 0;
-                window.pointerPresentationChanged = visible => { if (!visible) hiddenNotifications++; };
-                window.desktopView = false;
+                window._pointerPresentationChanged = visible => { if (!visible) hiddenNotifications++; };
+                window._desktopView = false;
                 window.SetPointerPresentation(true);
-                Check(window.pointerPresentationTimer!.IsEnabled);
+                Check(window._pointerPresentationTimer!.IsEnabled);
                 await Task.Delay(200);
-                Check(!window.remotePointerVisible && hiddenNotifications == 1);
-                Check(!window.pointerPresentationTimer.IsEnabled);
-                window.pointerPresentationChanged = null;
-                window.desktopView = true;
+                Check(!window._remotePointerVisible && hiddenNotifications == 1);
+                Check(!window._pointerPresentationTimer.IsEnabled);
+                window._pointerPresentationChanged = null;
+                window._desktopView = true;
                 Check(window.TryViewportLayout(out var view));
                 if (view.DestinationHeight < window.videoPanel.ActualHeight - 2)
                 {
                     window.RefreshPointerPresentation(window.videoPanel.PointToScreen(new Point(window.videoPanel.ActualWidth / 2, 0)), owner, true);
-                    Check(!window.remotePointerVisible); // Letterbox, outside actual desktop pixels.
+                    Check(!window._remotePointerVisible); // Letterbox, outside actual desktop pixels.
                 }
                 native = new NativeVideoHost { Width = 200, Height = 100 };
                 native.SetVideoSize(960, 540); window.AddToolbarTestSurface(native);
-                window.nativeView = native; window.UpdateLayout();
+                window._nativeView = native; window.UpdateLayout();
                 Point nativeCenter = native.PointToScreen(new Point(100, 50));
-                window.RefreshPointerPresentation(nativeCenter, native.Handle, true); Check(window.remotePointerVisible);
+                window.RefreshPointerPresentation(nativeCenter, native.Handle, true); Check(window._remotePointerVisible);
                 int regions = 0; native.PointerRegionChanged = () => regions++;
                 PointerTestMessage(native.Handle, 0x200, 0, 0);
                 PointerTestMessage(native.Handle, 0x2A3, 0, 0); Check(regions == 2);
                 window.ToggleFullScreen();
                 await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
-                var bar = window.sessionToolbar!;
+                var bar = window._sessionToolbar!;
                 Point toolbar = bar.Surface.PointToScreen(new Point(bar.Surface.ActualWidth / 2, 1));
-                window.RefreshPointerPresentation(toolbar, native.Handle, true); Check(!window.remotePointerVisible);
+                window.RefreshPointerPresentation(toolbar, native.Handle, true); Check(!window._remotePointerVisible);
                 bar.ShortcutMenu.IsOpen = true;
-                window.RefreshPointerPresentation(nativeCenter, native.Handle, true); Check(!window.remotePointerVisible);
+                window.RefreshPointerPresentation(nativeCenter, native.Handle, true); Check(!window._remotePointerVisible);
                 bar.ShortcutMenu.IsOpen = false;
                 window.ToggleFullScreen();
                 await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
                 nativeCenter = native.PointToScreen(new Point(100, 50));
-                window.RefreshPointerPresentation(nativeCenter, native.Handle, true); Check(window.remotePointerVisible);
-                window.StopLocalPreview(); Check(!window.remotePointerVisible && !window.pointerPresentationTimer!.IsEnabled);
+                window.RefreshPointerPresentation(nativeCenter, native.Handle, true); Check(window._remotePointerVisible);
+                window.StopLocalPreview(); Check(!window._remotePointerVisible && !window._pointerPresentationTimer!.IsEnabled);
                 Console.WriteLine($"PASS {checks} cursor presentation checks: native color/alpha/AND/XOR pixels, padded pitch/hotspots/disposal, CPU retained pixels/no trails, inactive/outside/letterbox/occluded regions, native move/leave, fullscreen toolbar/menu, re-entry and disconnect; synthetic hit-test inputs, no desktop cursor injection");
             }
             catch (Exception error) { Console.Error.WriteLine(error); Environment.ExitCode = 1; }
             finally
             {
-                window.nativeView = null;
+                window._nativeView = null;
                 if (native is not null) { window.renderPanel.Children.Remove(native); native.Dispose(); }
                 window.StopLocalPreview(); window.Close();
             }

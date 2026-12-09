@@ -15,37 +15,37 @@ public interface IFileClipboardPublisher
 }
 public sealed partial class WindowsTextClipboard:ILocalFileClipboard,IFileClipboardPublisher
 {
-    readonly WindowsFileRoot? clipboardFileRoot;
-    readonly Action<ClipboardFiles?>? fileOffer;
-    readonly ClipboardFileSources? fileSources;
-    readonly Action<LocalClipboardFiles>? localFilesChanged;
-    readonly Action<ClipboardFiles, long>? remoteFilesReceived;
-    long observedClipboardVersion, publishedFileVersion;
-    readonly object fileCommandSync=new();
-    Action<ClipboardFormats>? fileCommand;
-    Action? cancelFileCommand;
+    readonly WindowsFileRoot? _clipboardFileRoot;
+    readonly Action<ClipboardFiles?>? _fileOffer;
+    readonly ClipboardFileSources? _fileSources;
+    readonly Action<LocalClipboardFiles>? _localFilesChanged;
+    readonly Action<ClipboardFiles, long>? _remoteFilesReceived;
+    long _observedClipboardVersion, _publishedFileVersion;
+    readonly object _fileCommandSync=new();
+    Action<ClipboardFormats>? _fileCommand;
+    Action? _cancelFileCommand;
     async Task<T> ScheduleFileCommand<T>(Func<ClipboardFormats,T> operation,CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();var done=new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
         Action cancel=()=>done.TrySetCanceled();
-        lock(fileCommandSync)
+        lock(_fileCommandSync)
         {
-            if(window==0)throw new ObjectDisposedException(nameof(WindowsTextClipboard));
-            if(fileCommand is not null)throw new IOException("Another clipboard file operation is pending");
-            fileCommand=formats=>
+            if(_window==0)throw new ObjectDisposedException(nameof(WindowsTextClipboard));
+            if(_fileCommand is not null)throw new IOException("Another clipboard file operation is pending");
+            _fileCommand=formats=>
             {
                 if(ct.IsCancellationRequested){done.TrySetCanceled(ct);return;}
                 try{if(!formats.Files)throw new IOException("Clipboard file permission is off");done.TrySetResult(operation(formats));}catch(Exception error){done.TrySetException(error);}
             };
-            cancelFileCommand=cancel;
+            _cancelFileCommand=cancel;
         }
         using var registration=ct.Register(()=>
         {
-            lock(fileCommandSync)
+            lock(_fileCommandSync)
             {
-                if(!ReferenceEquals(cancelFileCommand,cancel))return;
-                fileCommand=null;
-                cancelFileCommand=null;
+                if(!ReferenceEquals(_cancelFileCommand,cancel))return;
+                _fileCommand=null;
+                _cancelFileCommand=null;
             }
             done.TrySetCanceled(ct);
         });
@@ -53,9 +53,9 @@ public sealed partial class WindowsTextClipboard:ILocalFileClipboard,IFileClipbo
     }
     void RunFileCommand(ClipboardFormats formats)
     {
-        Action<ClipboardFormats>? command;lock(fileCommandSync){command=fileCommand;fileCommand=null;cancelFileCommand=null;}command?.Invoke(formats);
+        Action<ClipboardFormats>? command;lock(_fileCommandSync){command=_fileCommand;_fileCommand=null;_cancelFileCommand=null;}command?.Invoke(formats);
     }
-    void CancelFileCommand(){lock(fileCommandSync){fileCommand=null;cancelFileCommand?.Invoke();cancelFileCommand=null;}}
+    void CancelFileCommand(){lock(_fileCommandSync){_fileCommand=null;_cancelFileCommand?.Invoke();_cancelFileCommand=null;}}
     // Explorer, the RDP clipboard service or a clipboard manager can hold the
     // clipboard for a few milliseconds. File commands are interactive, so retry
     // briefly instead of failing a whole copy/paste.
@@ -63,24 +63,24 @@ public sealed partial class WindowsTextClipboard:ILocalFileClipboard,IFileClipbo
     {
         for(int attempt=0;attempt<10;attempt++)
         {
-            if(OpenClipboard(window))return true;
+            if(OpenClipboard(_window))return true;
             Thread.Sleep(10);
         }
         return false;
     }
     void ClearPublishedFiles()
     {
-        if(publishedFileVersion==0&&publishedFileMarker is null)return;
+        if(_publishedFileVersion==0&&_publishedFileMarker is null)return;
         if(!TryOpenClipboard())return;
         try
         {
             // Only a CF_HDROP this adapter published is cleared. Text, HTML or
             // image content that replaced it must remain on the clipboard.
             bool ours=IsClipboardFormatAvailable(15)&&
-                (GetClipboardSequenceNumber()==publishedFileVersion||
-                 publishedFileMarker is not null&&ReadMarker()==publishedFileMarker);
+                (GetClipboardSequenceNumber()==_publishedFileVersion||
+                 _publishedFileMarker is not null&&ReadMarker()==_publishedFileMarker);
             if(ours)EmptyClipboard();
-            publishedFileVersion=0;publishedFileMarker=null;
+            _publishedFileVersion=0;_publishedFileMarker=null;
         }
         finally{CloseClipboard();}
     }
@@ -93,16 +93,16 @@ public sealed partial class WindowsTextClipboard:ILocalFileClipboard,IFileClipbo
     public Task<long> ClipboardVersion(CancellationToken ct)=>ScheduleFileCommand(formats=>
     {
         ReadFileBaseline(formats);
-        return fileClipboardVersion;
+        return _fileClipboardVersion;
     },ct);
-    public bool UsesVirtualFiles => remoteFilePull is not null;
+    public bool UsesVirtualFiles => _remoteFilePull is not null;
 
     public Task<(ClipboardFiles Files, long Version)?> ReadVirtualFileSelection(CancellationToken ct)
         => ScheduleFileCommand<(ClipboardFiles, long)?>(formats =>
         {
             var snapshot = ReadFileBaseline(formats);
-            return virtualFiles is { Current: true } selection && GetClipboardSequenceNumber() == snapshot.Version
-                ? (selection.CopySelection(), fileClipboardVersion)
+            return _virtualFiles is { Current: true } selection && GetClipboardSequenceNumber() == snapshot.Version
+                ? (selection.CopySelection(), _fileClipboardVersion)
                 : null;
         }, ct);
 
@@ -110,25 +110,25 @@ public sealed partial class WindowsTextClipboard:ILocalFileClipboard,IFileClipbo
         => ScheduleFileCommand(formats =>
         {
             var snapshot = ReadFileBaseline(formats);
-            return remoteFilePull is not null && expectedVersion == fileClipboardVersion &&
+            return _remoteFilePull is not null && expectedVersion == _fileClipboardVersion &&
                 PublishVirtualFiles(files, snapshot.Version, out _);
         }, ct);
 
     public Task<bool> PrepareFiles(ClipboardFiles files,long expectedVersion,CancellationToken ct)
     {
-        if(clipboardFileRoot is null||!ClipboardFiles.Valid(files))throw new InvalidDataException("Clipboard file scope unavailable");
+        if(_clipboardFileRoot is null||!ClipboardFiles.Valid(files))throw new InvalidDataException("Clipboard file scope unavailable");
         var owned=files.Own();
         return ScheduleFileCommand(formats=>
         {
             var snapshot=ReadFileBaseline(formats);
-            return (expectedVersion==fileClipboardVersion||expectedVersion==snapshot.Version)&&
+            return (expectedVersion==_fileClipboardVersion||expectedVersion==snapshot.Version)&&
                 TryWrite(new ClipboardContent(Files:owned),snapshot.Version,out _);
         },ct);
     }
     public Task<LocalClipboardFiles?> ReadFiles(CancellationToken ct)=>ScheduleFileCommand<LocalClipboardFiles?>(formats=>
     {
         ReadFileBaseline(formats);
-        return new(fileClipboardVersion,observedFilePaths?.ToArray()??[]);
+        return new(_fileClipboardVersion,_observedFilePaths?.ToArray()??[]);
     },ct);
     public Task<bool> PublishFiles(string[] paths,long expectedVersion,CancellationToken ct)
     {
@@ -137,7 +137,7 @@ public sealed partial class WindowsTextClipboard:ILocalFileClipboard,IFileClipbo
         return ScheduleFileCommand(formats=>
         {
             var snapshot=ReadFileBaseline(formats);
-            if(expectedVersion!=fileClipboardVersion&&expectedVersion!=snapshot.Version)return false;
+            if(expectedVersion!=_fileClipboardVersion&&expectedVersion!=snapshot.Version)return false;
             nint drop=0,tag=0;
             try
             {
@@ -148,18 +148,18 @@ public sealed partial class WindowsTextClipboard:ILocalFileClipboard,IFileClipbo
                     if(GetClipboardSequenceNumber()!=snapshot.Version||!EmptyClipboard())return false;
                     if(SetClipboardData(15,drop)==0){EmptyClipboard();return false;}
                     drop=0;
-                    if(SetClipboardData(Format(ref markerFormat,"RelaxDesk.ClipboardSnapshot"),tag)==0){EmptyClipboard();return false;}
+                    if(SetClipboardData(Format(ref _markerFormat,"RelaxDesk.ClipboardSnapshot"),tag)==0){EmptyClipboard();return false;}
                     tag=0;
                 }
                 finally{CloseClipboard();}
                 // Final sequence only exists after CloseClipboard.
-                publishedFileVersion=GetClipboardSequenceNumber();
-                publishedMarker=marker;
-                publishedFileMarker=marker;
-                publishedText=false;publishedHtml=false;publishedPng=false;
-                publishedTextDigest="";publishedHtmlDigest="";
-                publishedFilePaths=paths.ToArray();
-                cached=null;richCached=null;return true;
+                _publishedFileVersion=GetClipboardSequenceNumber();
+                _publishedMarker=marker;
+                _publishedFileMarker=marker;
+                _publishedText=false;_publishedHtml=false;_publishedPng=false;
+                _publishedTextDigest="";_publishedHtmlDigest="";
+                _publishedFilePaths=paths.ToArray();
+                _cached=null;_richCached=null;return true;
             }
             finally{if(drop!=0)GlobalFree(drop);if(tag!=0)GlobalFree(tag);}
         },ct);

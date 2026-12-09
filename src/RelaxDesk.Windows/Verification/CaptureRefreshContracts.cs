@@ -9,14 +9,14 @@ public static class CaptureRefreshContracts
         public bool Fresh, Fail, WaitForFirstFrame, HasCache = true;
         public int CachedReads;
         public List<int> CaptureWaits { get; } = [];
-        readonly CapturedFrame frame=new(1,1,[1,2,3,4],new(0,1,[],[],0,0,false,0,0,0,0,0,0,[]));
+        readonly CapturedFrame _frame=new(1,1,[1,2,3,4],new(0,1,[],[],0,0,false,0,0,0,0,0,0,[]));
         public CapturedFrame? Capture(int timeoutMilliseconds = 100)
         {
             CaptureWaits.Add(timeoutMilliseconds);
             if (Fail) throw new IOException("Injected capture access loss");
-            return Fresh || (WaitForFirstFrame && timeoutMilliseconds > 0) ? frame : null;
+            return Fresh || (WaitForFirstFrame && timeoutMilliseconds > 0) ? _frame : null;
         }
-        public CapturedFrame? CachedFrame() { CachedReads++; return HasCache ? frame : null; }
+        public CapturedFrame? CachedFrame() { CachedReads++; return HasCache ? _frame : null; }
         public byte[] ReadPixels(CapturedFrame frame)=>frame.Bgra!;public void Dispose(){}
     }
     public static void Run()

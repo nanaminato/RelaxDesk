@@ -21,8 +21,8 @@ internal static class FileTransferSmoke
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(autoRecovery ? 90 + 110 * (downloadRounds - 1) : 45));
         UdpLossRelay? relay = null;
         int quicAttempts = 0;
-        const int SharedDownstreamBytesPerSecond = 512 * 1024;
-        using var budget = new NetworkImpairmentRelay.SharedBudget(SharedDownstreamBytesPerSecond);
+        const int sharedDownstreamBytesPerSecond = 512 * 1024;
+        using var budget = new NetworkImpairmentRelay.SharedBudget(sharedDownstreamBytesPerSecond);
         await using var tcpRelay = budget is not null ? new NetworkImpairmentRelay(port, connections: udp ? 4 : 5) : null;
         NetworkImpairmentRelay.Link? mediaLink = null, fileLink = null, audioLink = null;
         using var client = new SessionClient
@@ -202,9 +202,9 @@ internal static class FileTransferSmoke
                     long audioBytes = (audioLink?.DownstreamBytes ?? 0) - audioBytesBeforeDownload;
                     if (videoBytes <= 0 || fileBytes < payload.Length) throw new IOException("Both streams did not traverse the shared budget");
                     if (exerciseAudio && audioBytes <= 0) throw new IOException("Audio did not traverse the shared budget");
-                    if (videoBytes + fileBytes + audioBytes > downloadClock.Elapsed.TotalSeconds * SharedDownstreamBytesPerSecond + 16 * 1024)
+                    if (videoBytes + fileBytes + audioBytes > downloadClock.Elapsed.TotalSeconds * sharedDownstreamBytesPerSecond + 16 * 1024)
                         throw new IOException("Combined encrypted downstream traffic exceeded the shared budget");
-                    Console.WriteLine($"PASS shared downstream cap={SharedDownstreamBytesPerSecond} B/s: active download video_transport={client.Video.TransportName}, video_forwarded_bytes={videoBytes}, file_tls_bytes={fileBytes}");
+                    Console.WriteLine($"PASS shared downstream cap={sharedDownstreamBytesPerSecond} B/s: active download video_transport={client.Video.TransportName}, video_forwarded_bytes={videoBytes}, file_tls_bytes={fileBytes}");
                     if (exerciseAudio) Console.WriteLine($"PASS shared downstream included TLS audio: audio_tls_bytes={audioBytes}");
                 }
                 byte[] expectedHash = SHA256.HashData(payload);

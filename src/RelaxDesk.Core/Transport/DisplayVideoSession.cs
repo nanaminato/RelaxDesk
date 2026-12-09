@@ -4,36 +4,36 @@ namespace RelaxDesk.Core;
 // scope when the layout changes so no old stream can be published afterward.
 public sealed class DisplayVideoSession(DisplaySessionInfo layout, int? maximumVideoHeight = null) : IDisposable
 {
-    readonly DisplaySessionInfo layout = DisplayProtocol.Validate(layout, allowUnavailable: true);
-    readonly object sync = new();
-    readonly Dictionary<Stream, string?> streams = new(ReferenceEqualityComparer.Instance);
-    bool closed;
+    readonly DisplaySessionInfo _layout = DisplayProtocol.Validate(layout, allowUnavailable: true);
+    readonly object _sync = new();
+    readonly Dictionary<Stream, string?> _streams = new(ReferenceEqualityComparer.Instance);
+    bool _closed;
 
     public Task<Attachment> Open(Stream stream, string displayId, CancellationToken cancellation) =>
-        Attach(stream, displayId, () => DisplayVideoChannel.Open(stream, layout, displayId, maximumVideoHeight, cancellation));
+        Attach(stream, displayId, () => DisplayVideoChannel.Open(stream, _layout, displayId, maximumVideoHeight, cancellation));
 
     public Task<Attachment> Accept(Stream stream, CancellationToken cancellation) =>
-        Attach(stream, null, () => DisplayVideoChannel.Accept(stream, layout, maximumVideoHeight, cancellation));
+        Attach(stream, null, () => DisplayVideoChannel.Accept(stream, _layout, maximumVideoHeight, cancellation));
 
     async Task<Attachment> Attach(Stream stream, string? displayId, Func<Task<DisplayVideoChannel>> bind)
     {
-        lock (sync)
+        lock (_sync)
         {
-            ObjectDisposedException.ThrowIf(closed, this);
-            if (displayId is not null && streams.ContainsValue(displayId))
+            ObjectDisposedException.ThrowIf(_closed, this);
+            if (displayId is not null && _streams.ContainsValue(displayId))
                 throw new InvalidDataException("A video stream is already bound to this display");
-            if (streams.Count >= DisplayTopology.MaximumDisplays || !streams.TryAdd(stream, displayId))
+            if (_streams.Count >= DisplayTopology.MaximumDisplays || !_streams.TryAdd(stream, displayId))
                 throw new InvalidOperationException("No independent display attachment slot");
         }
         try
         {
             var channel = await bind().ConfigureAwait(false);
-            lock (sync)
+            lock (_sync)
             {
-                ObjectDisposedException.ThrowIf(closed, this);
-                if (displayId is null && streams.ContainsValue(channel.DisplayId))
+                ObjectDisposedException.ThrowIf(_closed, this);
+                if (displayId is null && _streams.ContainsValue(channel.DisplayId))
                     throw new InvalidDataException("A video stream is already bound to this display");
-                streams[stream] = channel.DisplayId;
+                _streams[stream] = channel.DisplayId;
                 return new(this, stream, channel);
             }
         }
@@ -46,20 +46,20 @@ public sealed class DisplayVideoSession(DisplaySessionInfo layout, int? maximumV
 
     void Remove(Stream stream)
     {
-        lock (sync)
-            if (!streams.Remove(stream)) return;
+        lock (_sync)
+            if (!_streams.Remove(stream)) return;
         stream.Dispose();
     }
 
     public void Dispose()
     {
         Stream[] detached;
-        lock (sync)
+        lock (_sync)
         {
-            if (closed) return;
-            closed = true;
-            detached = streams.Keys.ToArray();
-            streams.Clear();
+            if (_closed) return;
+            _closed = true;
+            detached = _streams.Keys.ToArray();
+            _streams.Clear();
         }
         List<Exception>? errors = null;
         foreach (var stream in detached)
@@ -72,17 +72,17 @@ public sealed class DisplayVideoSession(DisplaySessionInfo layout, int? maximumV
 
     public sealed class Attachment : IDisposable
     {
-        readonly DisplayVideoSession owner;
-        readonly Stream stream;
+        readonly DisplayVideoSession _owner;
+        readonly Stream _stream;
         public DisplayVideoChannel Channel { get; }
 
         internal Attachment(DisplayVideoSession owner, Stream stream, DisplayVideoChannel channel)
         {
-            this.owner = owner;
-            this.stream = stream;
+            this._owner = owner;
+            this._stream = stream;
             Channel = channel;
         }
 
-        public void Dispose() => owner.Remove(stream);
+        public void Dispose() => _owner.Remove(_stream);
     }
 }

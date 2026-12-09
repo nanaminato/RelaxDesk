@@ -11,9 +11,9 @@ public sealed class DeviceDirectoryClient : IDisposable
         error.HttpRequestError == HttpRequestError.SecureConnectionError ||
         error.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden;
 
-    readonly Uri server;
-    readonly Guid expectedServerId;
-    readonly HttpClient http;
+    readonly Uri _server;
+    readonly Guid _expectedServerId;
+    readonly HttpClient _http;
 
     public DeviceDirectoryClient(DeviceDirectorySettings settings) :
         this(settings.Origin, settings.ServerId, DeviceDirectoryTls.Handler(settings))
@@ -49,9 +49,9 @@ public sealed class DeviceDirectoryClient : IDisposable
             throw new ArgumentException("An HTTPS origin and a directory server ID are required");
         }
 
-        this.server = server;
-        this.expectedServerId = expectedServerId;
-        http = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(10) };
+        this._server = server;
+        this._expectedServerId = expectedServerId;
+        _http = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(10) };
     }
 
     public Task<DeviceDirectoryRegistration?> Register(ECDsa key, string hostFingerprint, CancellationToken cancellation) =>
@@ -93,16 +93,16 @@ public sealed class DeviceDirectoryClient : IDisposable
 
     void VerifyServer(Guid serverId)
     {
-        if (serverId != expectedServerId) throw new AuthenticationException("Unexpected directory server ID");
+        if (serverId != _expectedServerId) throw new AuthenticationException("Unexpected directory server ID");
     }
 
     async Task<T?> Send<T>(string path, object? payload, HttpStatusCode? missing, CancellationToken cancellation) where T : class
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
         deadline.CancelAfter(TimeSpan.FromSeconds(10));
-        using var request = new HttpRequestMessage(payload is null ? HttpMethod.Get : HttpMethod.Post, new Uri(server, path));
+        using var request = new HttpRequestMessage(payload is null ? HttpMethod.Get : HttpMethod.Post, new Uri(_server, path));
         if (payload is not null) request.Content = JsonContent.Create(payload);
-        using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
+        using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
         if (response.StatusCode == missing) return null;
         response.EnsureSuccessStatusCode();
         await response.Content.LoadIntoBufferAsync(4096, deadline.Token);
@@ -110,5 +110,5 @@ public sealed class DeviceDirectoryClient : IDisposable
             throw new InvalidDataException("Missing directory result");
     }
 
-    public void Dispose() => http.Dispose();
+    public void Dispose() => _http.Dispose();
 }

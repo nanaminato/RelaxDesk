@@ -10,17 +10,17 @@ public sealed class FileTransferResumeStore : IAsyncDisposable
     public const int MaximumEntries = 8;
     public const long MaximumRetainedBytes = 64L * 1024 * 1024 * 1024;
     public static readonly TimeSpan Retention = TimeSpan.FromMinutes(5);
-    readonly string directory;
-    readonly object sync = new();
-    readonly List<Entry> entries = [];
-    readonly TimeProvider clock;
-    readonly Action<string>? diagnostic;
+    readonly string _directory;
+    readonly object _sync = new();
+    readonly List<Entry> _entries = [];
+    readonly TimeProvider _clock;
+    readonly Action<string>? _diagnostic;
     public int CleanupFailures { get; private set; }
-    readonly CancellationTokenSource stop = new();
-    readonly Task cleanup;
-    bool disposed;
-    string scope = Guid.NewGuid().ToString("N");
-    WindowsFileRoot root;
+    readonly CancellationTokenSource _stop = new();
+    readonly Task _cleanup;
+    bool _disposed;
+    string _scope = Guid.NewGuid().ToString("N");
+    WindowsFileRoot _root;
     internal sealed class Entry
     {
         public required string Path;
@@ -37,28 +37,28 @@ public sealed class FileTransferResumeStore : IAsyncDisposable
     }
     public FileTransferResumeStore(string directory, TimeProvider? clock = null, Action<string>? diagnostic = null)
     {
-        this.directory = Path.GetFullPath(directory); root = new(this.directory); this.clock = clock ?? TimeProvider.System; this.diagnostic = diagnostic;
-        cleanup = Task.Run(async () =>
+        this._directory = Path.GetFullPath(directory); _root = new(this._directory); this._clock = clock ?? TimeProvider.System; this._diagnostic = diagnostic;
+        _cleanup = Task.Run(async () =>
         {
             using var timer = new PeriodicTimer(TimeSpan.FromSeconds(10));
-            try { while (await timer.WaitForNextTickAsync(stop.Token)) await Prune(); }
-            catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+            try { while (await timer.WaitForNextTickAsync(_stop.Token)) await Prune(); }
+            catch (OperationCanceledException) when (_stop.IsCancellationRequested) { }
         });
     }
     public async Task<string> Scope()
     {
-        if (!root.SameIdentity()) { await Clear(); root = new(directory); }
-        await Prune(); lock (sync) { ObjectDisposedException.ThrowIf(disposed, this); return scope; }
+        if (!_root.SameIdentity()) { await Clear(); _root = new(_directory); }
+        await Prune(); lock (_sync) { ObjectDisposedException.ThrowIf(_disposed, this); return _scope; }
     }
     internal async Task<Entry> Begin(string path, long length, bool overwrite, bool download, string? owner = null)
     {
         await Prune(); path = TransferPaths.Relative(path);
         var entry = new Entry { Path = path, Length = length, Overwrite = overwrite, Download = download, Owner = owner };
-        lock (sync) { ObjectDisposedException.ThrowIf(disposed, this); if (entries.Count >= MaximumEntries) throw new TransferRejectedException("busy"); entries.Add(entry); }
+        lock (_sync) { ObjectDisposedException.ThrowIf(_disposed, this); if (_entries.Count >= MaximumEntries) throw new TransferRejectedException("busy"); _entries.Add(entry); }
         try
         {
-            if (download) { entry.Source = root.OpenRead(path); entry.Length = entry.Source.Stream.Length; }
-            else entry.Upload = root.CreateUpload(path, length, overwrite);
+            if (download) { entry.Source = _root.OpenRead(path); entry.Length = entry.Source.Stream.Length; }
+            else entry.Upload = _root.CreateUpload(path, length, overwrite);
             return entry;
         }
         catch { await Remove(entry); throw; }
@@ -66,10 +66,10 @@ public sealed class FileTransferResumeStore : IAsyncDisposable
     internal async Task<Entry> Resume(string token, string path, long length, bool overwrite, bool download, string? owner = null)
     {
         await Prune(); path = TransferPaths.Relative(path); Entry? found;
-        lock (sync)
+        lock (_sync)
         {
-            ObjectDisposedException.ThrowIf(disposed, this);
-            found = entries.FirstOrDefault(entry => CryptographicOperations.FixedTimeEquals(Convert.FromHexString(entry.Token), Convert.FromHexString(token)));
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            found = _entries.FirstOrDefault(entry => CryptographicOperations.FixedTimeEquals(Convert.FromHexString(entry.Token), Convert.FromHexString(token)));
             if (found is null || found.Active || found.Owner != owner || found.Download != download ||
                 !found.Path.Equals(path, StringComparison.Ordinal) || !download && (found.Length != length || found.Overwrite != overwrite))
                 throw new TransferRejectedException("resume-unavailable");
@@ -80,32 +80,32 @@ public sealed class FileTransferResumeStore : IAsyncDisposable
     internal async Task Suspend(Entry entry, bool allowed)
     {
         bool keep;
-        lock (sync)
+        lock (_sync)
         {
-            keep = allowed && !disposed && entries.Contains(entry);
-            entry.Active = false; entry.Expires = clock.GetUtcNow() + Retention;
-            if (entries.Sum(item => item.Upload?.ReceivedBytes ?? 0) > MaximumRetainedBytes) keep = false;
+            keep = allowed && !_disposed && _entries.Contains(entry);
+            entry.Active = false; entry.Expires = _clock.GetUtcNow() + Retention;
+            if (_entries.Sum(item => item.Upload?.ReceivedBytes ?? 0) > MaximumRetainedBytes) keep = false;
         }
         if (!keep) await Remove(entry);
     }
     internal async Task Remove(Entry entry)
     {
-        lock (sync) entries.Remove(entry);
+        lock (_sync) _entries.Remove(entry);
         await Release(entry);
     }
     internal async Task Forget(string token, string? owner)
     {
-        Entry? entry; lock (sync)
+        Entry? entry; lock (_sync)
         {
-            entry = entries.FirstOrDefault(item => !item.Active && item.Owner == owner &&
+            entry = _entries.FirstOrDefault(item => !item.Active && item.Owner == owner &&
                 CryptographicOperations.FixedTimeEquals(Convert.FromHexString(item.Token), Convert.FromHexString(token)));
-            if (entry is null) throw new TransferRejectedException("resume-unavailable"); entries.Remove(entry);
+            if (entry is null) throw new TransferRejectedException("resume-unavailable"); _entries.Remove(entry);
         }
         await Release(entry);
     }
     async Task Release(Entry entry)
     {
-        void Failed(Exception error) { CleanupFailures++; diagnostic?.Invoke($"file_resume_cleanup_failed error_type={error.GetType().Name} hresult=0x{error.HResult:X8}"); }
+        void Failed(Exception error) { CleanupFailures++; _diagnostic?.Invoke($"file_resume_cleanup_failed error_type={error.GetType().Name} hresult=0x{error.HResult:X8}"); }
         if (entry.Upload is { } upload) { entry.Upload = null; try { await upload.DisposeAsync(); } catch (Exception error) { Failed(error); } }
         if (entry.Source is { } source) { entry.Source = null; try { await source.DisposeAsync(); } catch (Exception error) { Failed(error); } }
         entry.CurrentHash?.Dispose(); entry.PreviousHash?.Dispose(); entry.CurrentHash = entry.PreviousHash = null;
@@ -113,23 +113,23 @@ public sealed class FileTransferResumeStore : IAsyncDisposable
     public async Task Clear()
     {
         Entry[] abandoned;
-        lock (sync)
+        lock (_sync)
         {
             // The Host joins its file worker before clearing/rebinding scope.
-            if (entries.Any(entry => entry.Active)) throw new InvalidOperationException("Cannot clear an active file worker");
-            abandoned = entries.ToArray(); entries.Clear(); scope = Guid.NewGuid().ToString("N");
+            if (_entries.Any(entry => entry.Active)) throw new InvalidOperationException("Cannot clear an active file worker");
+            abandoned = _entries.ToArray(); _entries.Clear(); _scope = Guid.NewGuid().ToString("N");
         }
         foreach (var entry in abandoned) await Release(entry);
     }
     async Task Prune()
     {
         Entry[] expired;
-        lock (sync) { expired = entries.Where(entry => !entry.Active && entry.Expires <= clock.GetUtcNow()).ToArray(); foreach (var entry in expired) entries.Remove(entry); }
+        lock (_sync) { expired = _entries.Where(entry => !entry.Active && entry.Expires <= _clock.GetUtcNow()).ToArray(); foreach (var entry in expired) _entries.Remove(entry); }
         foreach (var entry in expired) await Release(entry);
     }
     public async ValueTask DisposeAsync()
     {
-        lock (sync) { if (disposed) return; disposed = true; }
-        stop.Cancel(); await cleanup; await Clear(); stop.Dispose();
+        lock (_sync) { if (_disposed) return; _disposed = true; }
+        _stop.Cancel(); await _cleanup; await Clear(); _stop.Dispose();
     }
 }

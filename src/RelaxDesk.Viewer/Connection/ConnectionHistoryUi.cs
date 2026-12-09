@@ -8,35 +8,35 @@ namespace RelaxDesk.Viewer;
 
 public sealed partial class ViewerWindow
 {
-    ConnectionHistoryStore? historyStore;
-    readonly CancellationTokenSource historyLifetime=new();
-    int historyGeneration;
+    ConnectionHistoryStore? _historyStore;
+    readonly CancellationTokenSource _historyLifetime=new();
+    int _historyGeneration;
     internal Task HistoryOperation{get;private set;}=Task.CompletedTask;
     void ConfigureConnectionHistory()
     {
         recentConnections.SelectionChanged+=(_,_)=>
         {
-            if(connectionRun is not null||recentConnections.SelectedItem is not ConnectionEndpoint endpoint)return;
+            if(_connectionRun is not null||recentConnections.SelectedItem is not ConnectionEndpoint endpoint)return;
             host.Text=endpoint.Address;port.Text=endpoint.Port.ToString();token.Clear();fingerprint.Clear();invitation.Clear();
             historyNotice.Text = "";
         };
         Loaded+=(_,_)=>HistoryOperation=LoadConnectionHistory();
         clearConnections.Click+=(_,_)=>HistoryOperation=ClearConnectionHistory();
-        Closed+=(_,_)=>{historyLifetime.Cancel();_=HistoryOperation.ContinueWith(_=>historyLifetime.Dispose(),TaskScheduler.Default);};
+        Closed+=(_,_)=>{_historyLifetime.Cancel();_=HistoryOperation.ContinueWith(_=>_historyLifetime.Dispose(),TaskScheduler.Default);};
     }
     void SetHistory(ConnectionEndpoint[] entries){recentConnections.ItemsSource=entries;recentConnections.SelectedIndex=-1;recentConnections.IsEnabled=entries.Length>0;LocalizedText.Bind(connectionHistoryPanel,"Header","Ui.ConnectionHistoryUi.Text307",entries.Length);}
     async Task LoadConnectionHistory()
     {
-        if(historyStore is null&&!App.VerificationMode)historyStore=new(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"RelaxDesk","preferences","connections.json"));
-        if(historyStore is null){rememberConnections.IsChecked=false;clearConnections.IsEnabled=false;return;}
-        int generation=historyGeneration;
+        if(_historyStore is null&&!App.VerificationMode)_historyStore=new(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"RelaxDesk","preferences","connections.json"));
+        if(_historyStore is null){rememberConnections.IsChecked=false;clearConnections.IsEnabled=false;return;}
+        int generation=_historyGeneration;
         string initialHost=host.Text,initialPort=port.Text;
         try
         {
-            var entries=await historyStore.Load(historyLifetime.Token);
-            if(generation!=historyGeneration)return;
+            var entries=await _historyStore.Load(_historyLifetime.Token);
+            if(generation!=_historyGeneration)return;
             SetHistory(entries);
-            if(entries.Length>0&&connectionRun is null&&smoke is null&&rememberConnections.IsChecked==true&&host.Text==initialHost&&port.Text==initialPort)
+            if(entries.Length>0&&_connectionRun is null&&_smoke is null&&rememberConnections.IsChecked==true&&host.Text==initialHost&&port.Text==initialPort)
                 recentConnections.SelectedIndex=0;
         }
         catch(OperationCanceledException){}
@@ -44,20 +44,20 @@ public sealed partial class ViewerWindow
     }
     void QueueConnectionHistory(string address,int number)
     {
-        if(historyStore is null||rememberConnections.IsChecked!=true)return;
+        if(_historyStore is null||rememberConnections.IsChecked!=true)return;
         HistoryOperation=RememberConnection(address,number);
     }
     async Task RememberConnection(string address,int number)
     {
-        int generation=historyGeneration;
-        try{var entries=await historyStore!.Remember(address,number,historyLifetime.Token);if(generation==historyGeneration)SetHistory(entries);}
+        int generation=_historyGeneration;
+        try{var entries=await _historyStore!.Remember(address,number,_historyLifetime.Token);if(generation==_historyGeneration)SetHistory(entries);}
         catch(OperationCanceledException){}
         catch(Exception e){HistoryError(e);}
     }
     async Task ClearConnectionHistory()
     {
-        if(historyStore is null)return;++historyGeneration;clearConnections.IsEnabled=false;
-        try{await historyStore.Clear(historyLifetime.Token);SetHistory([]);LocalizedText.Bind(historyNotice,"Text","Ui.ConnectionHistoryUi.Text483");}
+        if(_historyStore is null)return;++_historyGeneration;clearConnections.IsEnabled=false;
+        try{await _historyStore.Clear(_historyLifetime.Token);SetHistory([]);LocalizedText.Bind(historyNotice,"Text","Ui.ConnectionHistoryUi.Text483");}
         catch(OperationCanceledException){}
         catch(Exception e){HistoryError(e);}
         finally{clearConnections.IsEnabled=true;}

@@ -6,26 +6,26 @@ namespace RelaxDesk.Core;
 // reuses it after fresh authorization or disposes it to delete local partials.
 public sealed class TransferResumeState : IAsyncDisposable
 {
-    readonly bool immutableUploadSource;
-    Stream? sourceIdentity;
-    IncrementalHash? currentHash, previousHash;
-    long currentOffset, previousOffset;
+    readonly bool _immutableUploadSource;
+    Stream? _sourceIdentity;
+    IncrementalHash? _currentHash, _previousHash;
+    long _currentOffset, _previousOffset;
     public long LastPrefixReadBytes { get; internal set; }
-    public TransferResumeState(bool immutableUploadSource = false) { this.immutableUploadSource = immutableUploadSource; }
+    public TransferResumeState(bool immutableUploadSource = false) { this._immutableUploadSource = immutableUploadSource; }
     internal IncrementalHash UploadHash(Stream source, long offset, out bool cached)
     {
         cached = false;
-        if (immutableUploadSource && ReferenceEquals(source, sourceIdentity))
+        if (_immutableUploadSource && ReferenceEquals(source, _sourceIdentity))
         {
-            if (currentHash is not null && currentOffset == offset) { cached = true; source.Position = offset; return currentHash.Clone(); }
-            if (previousHash is not null && previousOffset == offset) { cached = true; source.Position = offset; return previousHash.Clone(); }
+            if (_currentHash is not null && _currentOffset == offset) { cached = true; source.Position = offset; return _currentHash.Clone(); }
+            if (_previousHash is not null && _previousOffset == offset) { cached = true; source.Position = offset; return _previousHash.Clone(); }
         }
         return IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
     }
     internal void BeforeChunk(Stream source, IncrementalHash hash, long offset)
-    { if (immutableUploadSource) { sourceIdentity = source; previousHash?.Dispose(); previousHash = hash.Clone(); previousOffset = offset; } }
+    { if (_immutableUploadSource) { _sourceIdentity = source; _previousHash?.Dispose(); _previousHash = hash.Clone(); _previousOffset = offset; } }
     internal void AfterChunk(IncrementalHash hash, long offset)
-    { if (immutableUploadSource) { currentHash?.Dispose(); currentHash = hash.Clone(); currentOffset = offset; } }
+    { if (_immutableUploadSource) { _currentHash?.Dispose(); _currentHash = hash.Clone(); _currentOffset = offset; } }
     internal string? Token, Relative;
     internal bool Download;
     internal long Length;
@@ -40,7 +40,7 @@ public sealed class TransferResumeState : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         Token = null; Relative = null;
-        currentHash?.Dispose(); previousHash?.Dispose(); currentHash = previousHash = null; sourceIdentity = null;
+        _currentHash?.Dispose(); _previousHash?.Dispose(); _currentHash = _previousHash = null; _sourceIdentity = null;
         if (Interlocked.Exchange(ref Sink, null) is { } sink) await sink.DisposeAsync();
     }
     public override string ToString() => "TransferResumeState [ticket/path redacted]";

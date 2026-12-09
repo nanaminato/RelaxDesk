@@ -5,40 +5,40 @@ namespace RelaxDesk.Windows;
 public sealed class DesktopElevationPause(TimeProvider? clock = null)
 {
     static readonly TimeSpan Limit = TimeSpan.FromSeconds(60);
-    readonly object sync = new();
-    readonly TimeProvider time = clock ?? TimeProvider.System;
-    TaskCompletionSource? parked;
-    bool autoParked;
-    uint origin;
-    bool startedOnPhysicalConsole;
-    long started;
+    readonly object _sync = new();
+    readonly TimeProvider _time = clock ?? TimeProvider.System;
+    TaskCompletionSource? _parked;
+    bool _autoParked;
+    uint _origin;
+    bool _startedOnPhysicalConsole;
+    long _started;
 
-    public bool IsPaused { get { lock (sync) return parked is not null; } }
+    public bool IsPaused { get { lock (_sync) return _parked is not null; } }
 
     public Task Begin(WindowsSessionSnapshot current)
     {
         current.EnsureAllowed();
-        lock (sync)
+        lock (_sync)
         {
-            if (parked is not null) throw new InvalidOperationException("Desktop elevation already pending");
-            origin = current.SessionId!.Value;
-            startedOnPhysicalConsole = current.ConsoleSessionId == origin;
-            started = time.GetTimestamp();
-            parked = new(TaskCreationOptions.RunContinuationsAsynchronously);
-            return parked.Task;
+            if (_parked is not null) throw new InvalidOperationException("Desktop elevation already pending");
+            _origin = current.SessionId!.Value;
+            _startedOnPhysicalConsole = current.ConsoleSessionId == _origin;
+            _started = _time.GetTimestamp();
+            _parked = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            return _parked.Task;
         }
     }
 
     public void CaptureParked()
     {
-        lock (sync) parked?.TrySetResult();
+        lock (_sync) _parked?.TrySetResult();
     }
 
     public void Check(WindowsSessionSnapshot current)
     {
-        lock (sync)
+        lock (_sync)
         {
-            if (parked is null) { current.EnsureAllowed(); return; }
+            if (_parked is null) { current.EnsureAllowed(); return; }
             RequireSameSession(current);
             if (current.Denial is not (null or "input-desktop-unavailable" or "input-desktop-unsupported"))
                 current.EnsureAllowed();
@@ -52,27 +52,27 @@ public sealed class DesktopElevationPause(TimeProvider? clock = null)
     /// </summary>
     public void CheckOrAutoPause(WindowsSessionSnapshot current)
     {
-        lock (sync)
+        lock (_sync)
         {
-            if (parked is null)
+            if (_parked is null)
             {
                 if (current.TemporaryInputDesktopUnavailable && current.SessionId is { } sid)
                 {
-                    origin = sid;
-                    startedOnPhysicalConsole = current.ConsoleSessionId == sid;
-                    started = time.GetTimestamp();
-                    parked = new(TaskCreationOptions.RunContinuationsAsynchronously);
-                    autoParked = true;
+                    _origin = sid;
+                    _startedOnPhysicalConsole = current.ConsoleSessionId == sid;
+                    _started = _time.GetTimestamp();
+                    _parked = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                    _autoParked = true;
                     return;
                 }
                 current.EnsureAllowed();
                 return;
             }
             RequireSameSession(current);
-            if (autoParked && current.Denial is null)
+            if (_autoParked && current.Denial is null)
             {
-                parked = null;
-                autoParked = false;
+                _parked = null;
+                _autoParked = false;
                 return;
             }
             if (current.Denial is not (null or "input-desktop-unavailable" or "input-desktop-unsupported"))
@@ -82,13 +82,13 @@ public sealed class DesktopElevationPause(TimeProvider? clock = null)
 
     public void Resume(WindowsSessionSnapshot current)
     {
-        lock (sync)
+        lock (_sync)
         {
             RequireSameSession(current);
             current.EnsureAllowed();
-            if (parked?.Task.IsCompletedSuccessfully != true)
+            if (_parked?.Task.IsCompletedSuccessfully != true)
                 throw new InvalidOperationException("Capture must acknowledge the desktop pause");
-            parked = null;
+            _parked = null;
         }
     }
 
@@ -105,7 +105,7 @@ public sealed class DesktopElevationPause(TimeProvider? clock = null)
                 Resume(current);
                 return;
             }
-            await Task.Delay(TimeSpan.FromMilliseconds(100), time, cancellation);
+            await Task.Delay(TimeSpan.FromMilliseconds(100), _time, cancellation);
         }
     }
 
@@ -113,9 +113,9 @@ public sealed class DesktopElevationPause(TimeProvider? clock = null)
     {
         if (snapshot.SessionId is null)
             throw new WindowsSessionUnavailableException("session-query-failed");
-        if (snapshot.SessionId != origin || startedOnPhysicalConsole && snapshot.ConsoleSessionId != origin)
+        if (snapshot.SessionId != _origin || _startedOnPhysicalConsole && snapshot.ConsoleSessionId != _origin)
             throw new WindowsSessionUnavailableException("physical-console-session-changed");
-        if (time.GetElapsedTime(started) >= Limit)
+        if (_time.GetElapsedTime(_started) >= Limit)
             throw new WindowsSessionUnavailableException("expected-desktop-transition-expired");
     }
 }

@@ -8,19 +8,19 @@ internal static class FilePacingChecks
 {
     sealed class MemorySink : IIncomingTransferFile
     {
-        readonly MemoryStream bytes = new();
+        readonly MemoryStream _bytes = new();
         public Task Write(long offset, byte[] data, CancellationToken ct)
         {
-            if (offset != bytes.Length) throw new InvalidDataException("Sink offset mismatch");
-            bytes.Write(data); return Task.CompletedTask;
+            if (offset != _bytes.Length) throw new InvalidDataException("Sink offset mismatch");
+            _bytes.Write(data); return Task.CompletedTask;
         }
         public Task Commit(string expectedHash, CancellationToken ct)
         {
-            if (Convert.ToHexString(SHA256.HashData(bytes.ToArray())) != expectedHash)
+            if (Convert.ToHexString(SHA256.HashData(_bytes.ToArray())) != expectedHash)
                 throw new InvalidDataException("Paced download hash mismatch");
             return Task.CompletedTask;
         }
-        public ValueTask DisposeAsync() { bytes.Dispose(); return ValueTask.CompletedTask; }
+        public ValueTask DisposeAsync() { _bytes.Dispose(); return ValueTask.CompletedTask; }
     }
 
     public static async Task<int> Run()

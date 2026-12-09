@@ -7,48 +7,48 @@ namespace RelaxDesk.Viewer;
 
 internal sealed partial class TextInputWindow : Window
 {
-    readonly Func<string,bool> send;
-    bool composing,closed;
-    internal bool Composing=>composing;
+    readonly Func<string,bool> _send;
+    bool _composing,_closed;
+    internal bool Composing=>_composing;
     public TextInputWindow(Window owner,Func<string,bool> send)
     {
-        this.send = send;
+        this._send = send;
         InitializeComponent();
         Owner = owner;
         InputMethod.SetIsInputMethodEnabled(Editor,true);
-        TextCompositionManager.AddPreviewTextInputStartHandler(Editor,(_,_)=>{composing=true;Refresh();});
-        TextCompositionManager.AddPreviewTextInputUpdateHandler(Editor,(_,_)=>{composing=true;Refresh();});
-        TextCompositionManager.AddPreviewTextInputHandler(Editor,(_,_)=>{composing=false;Dispatcher.BeginInvoke(Refresh);});
+        TextCompositionManager.AddPreviewTextInputStartHandler(Editor,(_,_)=>{_composing=true;Refresh();});
+        TextCompositionManager.AddPreviewTextInputUpdateHandler(Editor,(_,_)=>{_composing=true;Refresh();});
+        TextCompositionManager.AddPreviewTextInputHandler(Editor,(_,_)=>{_composing=false;Dispatcher.BeginInvoke(Refresh);});
         Editor.TextChanged+=(_,_)=>Refresh();
         Submit.Click+=(_,_)=>
         {
-            if(closed||composing||!InputProtocol.TextValid(Editor.Text))return;
+            if(_closed||_composing||!InputProtocol.TextValid(Editor.Text))return;
             string committed=Editor.Text;Editor.Clear();Refresh();
             if(!send(committed))LocalizedText.Bind(hint,"Text","Ui.TextInputWindow.Text090");
             Editor.Focus();
         };
-        PreviewKeyDown+=(_,e)=>{if(e.Key==Key.Escape&&!composing){Close();e.Handled=true;}};
+        PreviewKeyDown+=(_,e)=>{if(e.Key==Key.Escape&&!_composing){Close();e.Handled=true;}};
         Loaded+=(_,_)=>Editor.Focus();
-        Closed+=(_,_)=>{closed=true;Editor.Clear();};
+        Closed+=(_,_)=>{_closed=true;Editor.Clear();};
     }
-    void Refresh()=>Submit.IsEnabled=!closed&&!composing&&InputProtocol.TextValid(Editor.Text);
+    void Refresh()=>Submit.IsEnabled=!_closed&&!_composing&&InputProtocol.TextValid(Editor.Text);
 }
 
 public sealed partial class ViewerWindow
 {
-    TextInputWindow? textInput;
+    TextInputWindow? _textInput;
     void OpenTextInput()
     {
-        if(displaySession is not null&&!displaySession.Ready)return;
-        if(!viewportInputReady||!inputAuthorized||inputVersion!=2||session is null||session.IsCancellationRequested)return;
-        ReleaseHeldInputs();if(textInput is not null){textInput.Activate();return;}
-        var current=session;
+        if(_displaySession is not null&&!_displaySession.Ready)return;
+        if(!_viewportInputReady||!_inputAuthorized||_inputVersion!=2||_session is null||_session.IsCancellationRequested)return;
+        ReleaseHeldInputs();if(_textInput is not null){_textInput.Activate();return;}
+        var current=_session;
         var dialog=new TextInputWindow(this,text=>
         {
-            if(!ReferenceEquals(session,current)||current.IsCancellationRequested||!viewportInputReady||!inputAuthorized||inputVersion!=2||displaySession is not null&&!displaySession.Ready)return false;
+            if(!ReferenceEquals(_session,current)||current.IsCancellationRequested||!_viewportInputReady||!_inputAuthorized||_inputVersion!=2||_displaySession is not null&&!_displaySession.Ready)return false;
             SendRich(new("text",Text:text));return !current.IsCancellationRequested;
         });
-        textInput=dialog;dialog.Closed+=(_,_)=>{if(ReferenceEquals(textInput,dialog))textInput=null;};dialog.Show();
+        _textInput=dialog;dialog.Closed+=(_,_)=>{if(ReferenceEquals(_textInput,dialog))_textInput=null;};dialog.Show();
     }
-    void CloseTextInput(){var previous=textInput;textInput=null;previous?.Close();}
+    void CloseTextInput(){var previous=_textInput;_textInput=null;previous?.Close();}
 }

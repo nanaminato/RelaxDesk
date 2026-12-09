@@ -6,7 +6,7 @@ public sealed class MediaFoundationLifetime : IDisposable
 {
     const uint Version = 0x00020070;
     const uint StartupLite = 1;
-    int disposed;
+    int _disposed;
 
     MediaFoundationLifetime() { }
 
@@ -19,7 +19,7 @@ public sealed class MediaFoundationLifetime : IDisposable
 
     public void Dispose()
     {
-        if (Interlocked.Exchange(ref disposed, 1) == 0) MFShutdown();
+        if (Interlocked.Exchange(ref _disposed, 1) == 0) MFShutdown();
     }
 
     [DllImport("mfplat.dll", ExactSpelling = true)]

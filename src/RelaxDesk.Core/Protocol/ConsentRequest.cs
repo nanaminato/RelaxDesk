@@ -6,22 +6,22 @@ public enum ConsentDecision { Deny, Allow }
 // prevents delayed UI/IPC actions from approving a different connection.
 public sealed class ConsentRequest : IDisposable
 {
-    readonly object sync = new();
-    readonly TaskCompletionSource<ConsentDecision> result = new(TaskCreationOptions.RunContinuationsAsynchronously);
-    bool closed;
+    readonly object _sync = new();
+    readonly TaskCompletionSource<ConsentDecision> _result = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    bool _closed;
     public string Id { get; } = Guid.NewGuid().ToString("N");
-    public Task<ConsentDecision> Decision => result.Task;
+    public Task<ConsentDecision> Decision => _result.Task;
     public bool TryDecide(string id, ConsentDecision decision)
     {
-        lock (sync)
+        lock (_sync)
         {
-            if (closed || !Enum.IsDefined(decision) || !string.Equals(Id, id, StringComparison.Ordinal)) return false;
-            closed = true;
-            return result.TrySetResult(decision);
+            if (_closed || !Enum.IsDefined(decision) || !string.Equals(Id, id, StringComparison.Ordinal)) return false;
+            _closed = true;
+            return _result.TrySetResult(decision);
         }
     }
     public void Dispose()
     {
-        lock (sync) { closed = true; result.TrySetCanceled(); }
+        lock (_sync) { _closed = true; _result.TrySetCanceled(); }
     }
 }

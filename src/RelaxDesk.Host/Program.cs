@@ -317,7 +317,7 @@ if (args is ["--capture-diagnose"])
 }
 if (args is ["--codec-benchmark"])
 {
-    try { CodecVerification.Compare1080p(); }
+    try { CodecVerification.Compare1080P(); }
     catch (Exception e) { Console.Error.WriteLine(e.Message); Environment.ExitCode = 1; }
     return;
 }

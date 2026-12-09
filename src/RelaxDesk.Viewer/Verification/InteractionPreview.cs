@@ -14,8 +14,8 @@ public sealed partial class ViewerWindow
         void Record() => File.WriteAllText(Path.Combine(output, "interaction.json"), JsonSerializer.Serialize(new
         {
             synthetic_preview = true, menus, fullscreenClicks, pinClicks,
-            horizontalPosition = window.connectionBarPreferences.HorizontalPosition,
-            pinned = window.connectionBarPreferences.Pinned, fullScreen = window.fullScreen
+            horizontalPosition = window._connectionBarPreferences.HorizontalPosition,
+            pinned = window._connectionBarPreferences.Pinned, fullScreen = window._fullScreen
         }));
         window.Loaded += (_, _) =>
         {

@@ -61,10 +61,10 @@ public sealed record ViewerPreferences
 
 public sealed class ViewerPreferencesStore(string file)
 {
-    readonly string path = Path.GetFullPath(file);
+    readonly string _path = Path.GetFullPath(file);
     void Guard()
     {
-        for (string? current = path; current is not null; current = Path.GetDirectoryName(current))
+        for (string? current = _path; current is not null; current = Path.GetDirectoryName(current))
         {
             try { if ((File.GetAttributes(current) & FileAttributes.ReparsePoint) != 0) throw new IOException("Preferences path is redirected"); }
             catch (FileNotFoundException) { }
@@ -74,8 +74,8 @@ public sealed class ViewerPreferencesStore(string file)
     public ViewerPreferences Load()
     {
         Guard();
-        if (!File.Exists(path)) return ViewerPreferences.OfficeDefaults;
-        using var input = File.OpenRead(path);
+        if (!File.Exists(_path)) return ViewerPreferences.OfficeDefaults;
+        using var input = File.OpenRead(_path);
         if (input.Length > 16_384) throw new InvalidDataException("Preferences file too large");
         var result = JsonSerializer.Deserialize<ViewerPreferences>(input) ?? throw new InvalidDataException("Missing preferences");
         // Format 2 removed optional resource requests; retain fields common to both formats.
@@ -86,12 +86,12 @@ public sealed class ViewerPreferencesStore(string file)
     public void Save(ViewerPreferences value)
     {
         value.Validate(); Guard();
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!); Guard();
-        string temporary = Path.Combine(Path.GetDirectoryName(path)!, "viewer-" + Guid.NewGuid().ToString("N") + ".tmp");
+        Directory.CreateDirectory(Path.GetDirectoryName(_path)!); Guard();
+        string temporary = Path.Combine(Path.GetDirectoryName(_path)!, "viewer-" + Guid.NewGuid().ToString("N") + ".tmp");
         try
         {
             File.WriteAllBytes(temporary, JsonSerializer.SerializeToUtf8Bytes(value));
-            Guard(); File.Move(temporary, path, true);
+            Guard(); File.Move(temporary, _path, true);
         }
         finally { if (File.Exists(temporary)) File.Delete(temporary); }
     }

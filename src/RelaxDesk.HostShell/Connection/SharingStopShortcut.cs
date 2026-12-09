@@ -11,52 +11,52 @@ internal sealed partial class HostWindow
     // Alt, Control, Shift, and no key-repeat notifications.
     const uint StopSharingModifiers = 0x4007;
     const uint EscapeVirtualKey = 0x1B;
-    HwndSource? shortcutSource;
-    bool stopShortcutRegistered;
+    HwndSource? _shortcutSource;
+    bool _stopShortcutRegistered;
 
     void ConfigureStopSharingShortcut()
     {
         SourceInitialized += (_, _) =>
         {
             if (PresentationSource.FromVisual(this) is not HwndSource source) return;
-            shortcutSource = source;
+            _shortcutSource = source;
             source.AddHook(HandleStopSharingShortcut);
             UpdateStopSharingShortcut();
         };
         Closed += (_, _) =>
         {
             ReleaseStopSharingShortcut();
-            if (shortcutSource is { IsDisposed: false } source)
+            if (_shortcutSource is { IsDisposed: false } source)
                 source.RemoveHook(HandleStopSharingShortcut);
-            shortcutSource = null;
+            _shortcutSource = null;
         };
     }
 
     void UpdateStopSharingShortcut()
     {
-        if (shortcutSource is not { IsDisposed: false } source) return;
-        if (sharingRequested || Host.Running || RestartPending)
+        if (_shortcutSource is not { IsDisposed: false } source) return;
+        if (_sharingRequested || Host.Running || RestartPending)
         {
-            if (!stopShortcutRegistered)
-                stopShortcutRegistered = RegisterHotKey(source.Handle, StopSharingHotKeyId,
+            if (!_stopShortcutRegistered)
+                _stopShortcutRegistered = RegisterHotKey(source.Handle, StopSharingHotKeyId,
                     StopSharingModifiers, EscapeVirtualKey);
-            start.ToolTip = stopShortcutRegistered ? "Ctrl+Alt+Shift+Esc" : null;
+            start.ToolTip = _stopShortcutRegistered ? "Ctrl+Alt+Shift+Esc" : null;
         }
         else ReleaseStopSharingShortcut();
     }
 
     void ReleaseStopSharingShortcut()
     {
-        if (!stopShortcutRegistered) return;
-        if (shortcutSource is { IsDisposed: false } source)
+        if (!_stopShortcutRegistered) return;
+        if (_shortcutSource is { IsDisposed: false } source)
             UnregisterHotKey(source.Handle, StopSharingHotKeyId);
-        stopShortcutRegistered = false;
+        _stopShortcutRegistered = false;
         start.ToolTip = null;
     }
 
     nint HandleStopSharingShortcut(nint window, int message, nint keyId, nint modifiers, ref bool handled)
     {
-        if (message != HotKeyMessage || keyId != StopSharingHotKeyId || !stopShortcutRegistered) return 0;
+        if (message != HotKeyMessage || keyId != StopSharingHotKeyId || !_stopShortcutRegistered) return 0;
         handled = true;
         _ = Dispatcher.InvokeAsync(StopSharing);
         return 0;

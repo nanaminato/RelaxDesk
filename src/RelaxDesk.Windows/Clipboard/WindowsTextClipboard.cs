@@ -11,10 +11,10 @@ public sealed class ClipboardWorkerBusyException() : IOException("Previous clipb
 public sealed partial class WindowsTextClipboard : ITextClipboard
 {
     const uint UnicodeText = 13;
-    static int activeWorker;
-    readonly int thread = Environment.CurrentManagedThreadId;
-    nint window;
-    ClipboardSnapshot? cached;
+    static int _activeWorker;
+    readonly int _thread = Environment.CurrentManagedThreadId;
+    nint _window;
+    ClipboardSnapshot? _cached;
     [StructLayout(LayoutKind.Sequential)] struct Message { public nint Window; public uint Id; public nuint WParam; public nint LParam; public uint Time; public int X, Y; public uint Private; }
     [DllImport("user32.dll")] static extern bool PeekMessage(out Message message, nint hwnd, uint minimum, uint maximum, uint remove);
     [DllImport("user32.dll")] static extern bool TranslateMessage(ref Message message);
@@ -45,30 +45,30 @@ public sealed partial class WindowsTextClipboard : ITextClipboard
         ClipboardFileSources? fileSources=null, Action<LocalClipboardFiles>? localFilesChanged=null,
         Action<ClipboardFiles, long>? remoteFilesReceived=null, ClipboardFilePull? remoteFilePull=null)
     {
-        this.remoteFilePull = remoteFilePull;
-        clipboardFileRoot=fileRoot;fileOffer=receiveFileOffer;
-        this.fileSources=fileSources;this.localFilesChanged=localFilesChanged;this.remoteFilesReceived=remoteFilesReceived;
+        this._remoteFilePull = remoteFilePull;
+        _clipboardFileRoot=fileRoot;_fileOffer=receiveFileOffer;
+        this._fileSources=fileSources;this._localFilesChanged=localFilesChanged;this._remoteFilesReceived=remoteFilesReceived;
         // A stalled delayed-rendering owner cannot accumulate one native thread
         // per reconnect. New clipboard sessions fail closed until it returns.
-        if (Interlocked.CompareExchange(ref activeWorker, 1, 0) != 0) throw new ClipboardWorkerBusyException();
+        if (Interlocked.CompareExchange(ref _activeWorker, 1, 0) != 0) throw new ClipboardWorkerBusyException();
         try
         {
-            window = CreateWindowEx(0, "STATIC", "RelaxDesk clipboard worker", 0, 0, 0, 0, 0, -3, 0, 0, 0);
-            if (window == 0) throw new IOException("Clipboard worker window unavailable");
+            _window = CreateWindowEx(0, "STATIC", "RelaxDesk clipboard worker", 0, 0, 0, 0, 0, -3, 0, 0, 0);
+            if (_window == 0) throw new IOException("Clipboard worker window unavailable");
             if (remoteFilePull is not null) VirtualFileClipboard.Initialize();
         }
-        catch { if (window != 0) DestroyWindow(window); Interlocked.Exchange(ref activeWorker, 0); throw; }
+        catch { if (_window != 0) DestroyWindow(_window); Interlocked.Exchange(ref _activeWorker, 0); throw; }
     }
     void Verify()
     {
-        if (thread != Environment.CurrentManagedThreadId) throw new InvalidOperationException("Clipboard adapter is thread-affine");
-        ObjectDisposedException.ThrowIf(window == 0, this);
+        if (_thread != Environment.CurrentManagedThreadId) throw new InvalidOperationException("Clipboard adapter is thread-affine");
+        ObjectDisposedException.ThrowIf(_window == 0, this);
     }
     public unsafe bool TryRead(out ClipboardSnapshot snapshot)
     {
         Verify(); PumpMessages(); Desktop.EnsureInteractiveDesktop(); uint sequence = GetClipboardSequenceNumber(); snapshot = new(sequence, null);
         if (sequence == 0) return false;
-        if (cached?.Version == sequence) { snapshot = cached; return true; }
+        if (_cached?.Version == sequence) { snapshot = _cached; return true; }
         if (!TryOpenClipboard()) return false;
         try
         {
@@ -90,7 +90,7 @@ public sealed partial class WindowsTextClipboard : ITextClipboard
                     finally { GlobalUnlock(memory); }
                 }
             }
-            snapshot = cached = new(GetClipboardSequenceNumber(), text); return true;
+            snapshot = _cached = new(GetClipboardSequenceNumber(), text); return true;
         }
         finally { CloseClipboard(); }
     }
@@ -113,13 +113,13 @@ public sealed partial class WindowsTextClipboard : ITextClipboard
             }
             finally { CloseClipboard(); }
             // The stable sequence number exists only after CloseClipboard.
-            writtenVersion = GetClipboardSequenceNumber(); cached = new(writtenVersion, text); return true;
+            writtenVersion = GetClipboardSequenceNumber(); _cached = new(writtenVersion, text); return true;
         }
         finally { if (memory != 0) GlobalFree(memory); }
     }
     public void Dispose()
     {
-        if (window == 0) return; Verify();
+        if (_window == 0) return; Verify();
         try
         {
             ClearVirtualFiles();
@@ -127,13 +127,13 @@ public sealed partial class WindowsTextClipboard : ITextClipboard
         }
         finally
         {
-            fileSources?.Clear();
-            if (remoteFilePull is not null) VirtualFileClipboard.OleUninitialize();
-            bool destroyed = DestroyWindow(window);
-            GC.KeepAlive(imageWindowProc);
-            imageWindowProc = null;
+            _fileSources?.Clear();
+            if (_remoteFilePull is not null) VirtualFileClipboard.OleUninitialize();
+            bool destroyed = DestroyWindow(_window);
+            GC.KeepAlive(_imageWindowProc);
+            _imageWindowProc = null;
             ForgetDelayedImage();
-            window = 0; cached = null; richCached = null; CancelFileCommand(); Interlocked.Exchange(ref activeWorker, 0);
+            _window = 0; _cached = null; _richCached = null; CancelFileCommand(); Interlocked.Exchange(ref _activeWorker, 0);
             if (!destroyed) throw new IOException("Clipboard worker window destruction failed");
         }
     }

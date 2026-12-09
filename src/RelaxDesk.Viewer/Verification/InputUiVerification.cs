@@ -33,44 +33,44 @@ public sealed partial class ViewerWindow
                 Check(RemoteKeyboardKeys.IsWindowsShortcut(0x73, false, true, false));
                 Check(!RemoteKeyboardKeys.IsWindowsShortcut(0x43, false, false, true));
                 Check(window.RequestedFeatures().SequenceEqual(SessionCapabilities.All));
-                using var lifetime=new CancellationTokenSource();window.session=lifetime;window.inputVersion=2;
-                window.SendRawKey(65,(nint)((30L<<16)|1),false);Check(window.outgoing.Depth==0);
-                window.inputAuthorized=true;
-                window.SendRawKey(65,(nint)((30L<<16)|1),false);Check(window.outgoing.Depth==0);
+                using var lifetime=new CancellationTokenSource();window._session=lifetime;window._inputVersion=2;
+                window.SendRawKey(65,(nint)((30L<<16)|1),false);Check(window._outgoing.Depth==0);
+                window._inputAuthorized=true;
+                window.SendRawKey(65,(nint)((30L<<16)|1),false);Check(window._outgoing.Depth==0);
                 // Isolated non-injecting adapter fixture: authorize a submitted
                 // viewport independently of the renderer tests.
-                window.viewportInputReady=true;
+                window._viewportInputReady=true;
                 var windowsKey = new KeyboardHookData { VirtualKey = 0x5B, ScanCode = 0x5B, Flags = ExtendedKey };
                 window.LocalKeyDownOverride = _ => true;
                 Check(!window.RedirectFullscreenKey(0x100, windowsKey, canRedirect: true) &&
-                    !window.RedirectFullscreenKey(0x101, windowsKey, canRedirect: true) && window.outgoing.Depth == 0);
+                    !window.RedirectFullscreenKey(0x101, windowsKey, canRedirect: true) && window._outgoing.Depth == 0);
                 window.LocalKeyDownOverride = _ => false;
                 Check(window.RedirectFullscreenKey(0x100, windowsKey, canRedirect: true));
-                Check(window.outgoing.TryRead(out var routed) && routed?.Input is { VirtualKey: 0x5B, Up: false });
-                var altScreen = window.fullScreen;
+                Check(window._outgoing.TryRead(out var routed) && routed?.Input is { VirtualKey: 0x5B, Up: false });
+                var altScreen = window._fullScreen;
                 window.ToggleFullScreen();
-                Check(window.fullScreen != altScreen && window.outgoing.TryRead(out routed) &&
+                Check(window._fullScreen != altScreen && window._outgoing.TryRead(out routed) &&
                     routed?.Input is { VirtualKey: 0x5B, Up: true });
                 Check(window.RedirectFullscreenKey(0x100, windowsKey, canRedirect: true) &&
-                    window.RedirectFullscreenKey(0x101, windowsKey, canRedirect: true) && window.outgoing.Depth == 0);
+                    window.RedirectFullscreenKey(0x101, windowsKey, canRedirect: true) && window._outgoing.Depth == 0);
                 window.ToggleFullScreen();
-                window.viewportInputReady = true; // Stand in for the first presented frame after the mode switch.
+                window._viewportInputReady = true; // Stand in for the first presented frame after the mode switch.
                 Check(window.RedirectFullscreenKey(0x100, windowsKey, canRedirect: true));
-                Check(window.outgoing.TryRead(out routed) && routed?.Input is { VirtualKey: 0x5B, Up: false });
+                Check(window._outgoing.TryRead(out routed) && routed?.Input is { VirtualKey: 0x5B, Up: false });
                 Check(window.RedirectFullscreenKey(0x101, windowsKey, canRedirect: false));
-                Check(window.outgoing.TryRead(out routed) && routed?.Input is { VirtualKey: 0x5B, Up: true } &&
-                    window.outgoing.Depth == 0 && window.richHeld.Count == 0);
+                Check(window._outgoing.TryRead(out routed) && routed?.Input is { VirtualKey: 0x5B, Up: true } &&
+                    window._outgoing.Depth == 0 && window._richHeld.Count == 0);
                 window.LocalKeyDownOverride = null;
                 window.SendRawKey(0x11,(nint)((29L<<16)|(1L<<24)|1),false);
-                Check(window.outgoing.TryRead(out var key)&&key?.Input is{VirtualKey:0xA3,ScanCode:29,Extended:true,Up:false});
-                Check(window.richHeld.Count==1);
+                Check(window._outgoing.TryRead(out var key)&&key?.Input is{VirtualKey:0xA3,ScanCode:29,Extended:true,Up:false});
+                Check(window._richHeld.Count==1);
                 window.SendRawKey(0x11,(nint)((29L<<16)|(1L<<24)|(1L<<30)|65),false);
-                int repeats=0;while(window.outgoing.TryRead(out var repeat)){Check(repeat!.Input!.Repeat);repeats+=repeat.Input.RepeatCount;}
-                Check(repeats==65&&window.richHeld.Count==1);
+                int repeats=0;while(window._outgoing.TryRead(out var repeat)){Check(repeat!.Input!.Repeat);repeats+=repeat.Input.RepeatCount;}
+                Check(repeats==65&&window._richHeld.Count==1);
                 window.SendRich(new("button",Button:5));window.ReleaseMouseButtons();
-                Check(window.richHeld.Count==1);Check(window.outgoing.TryRead(out var button)&&button!.Input is{Button:5,Up:false});Check(window.outgoing.TryRead(out button)&&button!.Input is{Button:5,Up:true});
-                window.ReleaseHeldInputs();Check(window.richHeld.Count==0);Check(window.outgoing.TryRead(out key)&&key!.Input is{VirtualKey:0xA3,ScanCode:29,Extended:true,Up:true});
-                window.SendRich(new("wheel",WheelX:-7,WheelY:19));Check(window.outgoing.TryRead(out var wheel)&&wheel!.Input is{WheelX:-7,WheelY:19});
+                Check(window._richHeld.Count==1);Check(window._outgoing.TryRead(out var button)&&button!.Input is{Button:5,Up:false});Check(window._outgoing.TryRead(out button)&&button!.Input is{Button:5,Up:true});
+                window.ReleaseHeldInputs();Check(window._richHeld.Count==0);Check(window._outgoing.TryRead(out key)&&key!.Input is{VirtualKey:0xA3,ScanCode:29,Extended:true,Up:true});
+                window.SendRich(new("wheel",WheelX:-7,WheelY:19));Check(window._outgoing.TryRead(out var wheel)&&wheel!.Input is{WheelX:-7,WheelY:19});
                 // Pointer modifier synchronization: pre-held Ctrl/Shift/Alt must be forwarded
                 // before clicks/wheels without duplicating already-held modifiers, and temporary
                 // sync (when focus cannot be owned) must release in reverse order.
@@ -79,43 +79,43 @@ public sealed partial class ViewerWindow
                 try
                 {
                     var keepCleanup = window.SynchronizePointerModifiers(keepHeld: true);
-                    Check(keepCleanup is null && window.richHeld.IsKeyHeld(0xA0) && window.richHeld.IsKeyHeld(0xA2));
-                    Check(window.outgoing.TryRead(out key) && key!.Input is { Kind: "key", VirtualKey: 0xA0, ScanCode: 0x2A, Extended: false, Up: false });
-                    Check(window.outgoing.TryRead(out key) && key!.Input is { Kind: "key", VirtualKey: 0xA2, ScanCode: 0x1D, Extended: false, Up: false });
+                    Check(keepCleanup is null && window._richHeld.IsKeyHeld(0xA0) && window._richHeld.IsKeyHeld(0xA2));
+                    Check(window._outgoing.TryRead(out key) && key!.Input is { Kind: "key", VirtualKey: 0xA0, ScanCode: 0x2A, Extended: false, Up: false });
+                    Check(window._outgoing.TryRead(out key) && key!.Input is { Kind: "key", VirtualKey: 0xA2, ScanCode: 0x1D, Extended: false, Up: false });
                     // Already held modifiers must not emit duplicate key-downs.
-                    Check(window.SynchronizePointerModifiers(keepHeld: true) is null && window.outgoing.Depth == 0);
+                    Check(window.SynchronizePointerModifiers(keepHeld: true) is null && window._outgoing.Depth == 0);
                     // Adding a new modifier while unfocused wraps only the newly synced modifier.
                     localModifiers.Add(0xA5);
                     var tempCleanup = window.SynchronizePointerModifiers(keepHeld: false);
-                    Check(tempCleanup is not null && window.richHeld.IsKeyHeld(0xA5));
-                    Check(window.outgoing.TryRead(out key) && key!.Input is { Kind: "key", VirtualKey: 0xA5, ScanCode: 0x38, Extended: true, Up: false });
+                    Check(tempCleanup is not null && window._richHeld.IsKeyHeld(0xA5));
+                    Check(window._outgoing.TryRead(out key) && key!.Input is { Kind: "key", VirtualKey: 0xA5, ScanCode: 0x38, Extended: true, Up: false });
                     tempCleanup!();
-                    Check(!window.richHeld.IsKeyHeld(0xA5) && window.richHeld.IsKeyHeld(0xA0) && window.richHeld.IsKeyHeld(0xA2));
-                    Check(window.outgoing.TryRead(out key) && key!.Input is { Kind: "key", VirtualKey: 0xA5, ScanCode: 0x38, Extended: true, Up: true });
+                    Check(!window._richHeld.IsKeyHeld(0xA5) && window._richHeld.IsKeyHeld(0xA0) && window._richHeld.IsKeyHeld(0xA2));
+                    Check(window._outgoing.TryRead(out key) && key!.Input is { Kind: "key", VirtualKey: 0xA5, ScanCode: 0x38, Extended: true, Up: true });
                     window.ReleaseHeldInputs();
-                    while (window.outgoing.TryRead(out _)) { }
+                    while (window._outgoing.TryRead(out _)) { }
                     // Legacy input version temporary modifier sync & release.
-                    window.inputVersion = 0;
+                    window._inputVersion = 0;
                     localModifiers.Clear();
                     localModifiers.Add(0xA1);
                     localModifiers.Add(0xA4);
                     var legacyCleanup = window.SynchronizePointerModifiers(keepHeld: false);
-                    Check(legacyCleanup is not null && window.heldInputs.Contains(0xA1) && window.heldInputs.Contains(0xA4));
-                    Check(window.outgoing.TryRead(out key) && key!.Kind == "input" && key.Code == 0xA1 && !key.Up);
-                    Check(window.outgoing.TryRead(out key) && key!.Kind == "input" && key.Code == 0xA4 && !key.Up);
+                    Check(legacyCleanup is not null && window._heldInputs.Contains(0xA1) && window._heldInputs.Contains(0xA4));
+                    Check(window._outgoing.TryRead(out key) && key!.Kind == "input" && key.Code == 0xA1 && !key.Up);
+                    Check(window._outgoing.TryRead(out key) && key!.Kind == "input" && key.Code == 0xA4 && !key.Up);
                     legacyCleanup!();
-                    Check(!window.heldInputs.Contains(0xA1) && !window.heldInputs.Contains(0xA4));
-                    Check(window.outgoing.TryRead(out key) && key!.Kind == "input" && key.Code == 0xA4 && key.Up);
-                    Check(window.outgoing.TryRead(out key) && key!.Kind == "input" && key.Code == 0xA1 && key.Up);
-                    window.inputVersion = InputProtocol.Version;
+                    Check(!window._heldInputs.Contains(0xA1) && !window._heldInputs.Contains(0xA4));
+                    Check(window._outgoing.TryRead(out key) && key!.Kind == "input" && key.Code == 0xA4 && key.Up);
+                    Check(window._outgoing.TryRead(out key) && key!.Kind == "input" && key.Code == 0xA1 && key.Up);
+                    window._inputVersion = InputProtocol.Version;
                 }
                 finally { window.LocalKeyDownOverride = null; }
                 window.Send(0,false,17,21);window.Send(0,false,29,32);window.Send(256,false);window.Send(0,false,44,55);
-                Check(window.outgoing.Depth==3);Check(window.outgoing.TryRead(out var move)&&move!.Input is{Kind:"move",X:29,Y:32});Check(window.outgoing.TryRead(out button)&&button!.Input is{Button:1,Up:false});Check(window.outgoing.TryRead(out move)&&move!.Input is{Kind:"move",X:44,Y:55});
-                window.ResetInputState();Check(!window.inputAuthorized&&window.inputVersion==0&&window.richHeld.Count==0);
-                window.Send(65,false);Check(window.outgoing.Depth==0);
-                window.inputAuthorized=true;window.Send(65,false);Check(window.outgoing.TryRead(out key)&&key!.Kind=="input"&&key.Code==65);window.ReleaseHeldInputs();while(window.outgoing.TryRead(out _)){}
-                window.inputVersion=2;
+                Check(window._outgoing.Depth==3);Check(window._outgoing.TryRead(out var move)&&move!.Input is{Kind:"move",X:29,Y:32});Check(window._outgoing.TryRead(out button)&&button!.Input is{Button:1,Up:false});Check(window._outgoing.TryRead(out move)&&move!.Input is{Kind:"move",X:44,Y:55});
+                window.ResetInputState();Check(!window._inputAuthorized&&window._inputVersion==0&&window._richHeld.Count==0);
+                window.Send(65,false);Check(window._outgoing.Depth==0);
+                window._inputAuthorized=true;window.Send(65,false);Check(window._outgoing.TryRead(out key)&&key!.Kind=="input"&&key.Code==65);window.ReleaseHeldInputs();while(window._outgoing.TryRead(out _)){}
+                window._inputVersion=2;
                 var texts=new List<string>();dialog=new TextInputWindow(window,text=>{texts.Add(text);return true;});dialog.Show();
                 Check(!dialog.Submit.IsEnabled);
                 dialog.Editor.Text="draft";Check(dialog.Submit.IsEnabled&&texts.Count==0);
@@ -131,8 +131,8 @@ public sealed partial class ViewerWindow
                 dialog.Submit.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Check(texts.Count==1&&texts[0]=="中文 日本語 😀\r\n"&&dialog.Editor.Text.Length==0);
                 dialog.Submit.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Check(texts.Count==1);
                 dialog.Editor.Text="unsent";dialog.Close();Check(dialog.Editor.Text.Length==0&&texts.Count==1);dialog=null;
-                window.OpenTextInput();Check(window.textInput is not null);window.textInput!.Editor.Text="do not replay";
-                window.ResetInputState();Check(window.textInput is null&&!window.inputAuthorized);
+                window.OpenTextInput();Check(window._textInput is not null);window._textInput!.Editor.Text="do not replay";
+                window.ResetInputState();Check(window._textInput is null&&!window._inputAuthorized);
                 Check(KeyboardFocusVerification.RejectsBackgroundPointer(window));
                 var probe = new DesktopInputProbe(new(false, false, 0x2000)) { Owner = window };
                 try
@@ -184,33 +184,33 @@ public sealed partial class ViewerWindow
                 foreach (int version in new[] { 0, InputProtocol.Version })
                 {
                     using var overflowLifetime = new CancellationTokenSource();
-                    window.session = overflowLifetime;
-                    window.inputAuthorized = true;
-                    window.inputVersion = version;
-                    long dropsBefore = window.droppedPointerMoves;
+                    window._session = overflowLifetime;
+                    window._inputAuthorized = true;
+                    window._inputVersion = version;
+                    long dropsBefore = window._droppedPointerMoves;
                     for (int i = 0; i < 256; i++) window.Send(65, false);
-                    Check(window.outgoing.Depth == 256 && !overflowLifetime.IsCancellationRequested);
+                    Check(window._outgoing.Depth == 256 && !overflowLifetime.IsCancellationRequested);
                     window.SendPointerMove(90, 91);
-                    Check(window.outgoing.Depth == 256 && !overflowLifetime.IsCancellationRequested && window.droppedPointerMoves == dropsBefore + 1);
-                    Check(window.outgoing.TryRead(out key) && (version == 0
+                    Check(window._outgoing.Depth == 256 && !overflowLifetime.IsCancellationRequested && window._droppedPointerMoves == dropsBefore + 1);
+                    Check(window._outgoing.TryRead(out key) && (version == 0
                         ? key is { Kind:"input", Code:65 } : key?.Input is { Kind:"key", VirtualKey:65 }));
                     window.Send(65, true);
-                    Check(window.outgoing.Depth == 256 && !overflowLifetime.IsCancellationRequested);
+                    Check(window._outgoing.Depth == 256 && !overflowLifetime.IsCancellationRequested);
                     window.Send(0, false, 17, 21);
-                    Check(overflowLifetime.IsCancellationRequested && window.droppedPointerMoves == dropsBefore + 1);
-                    Check(window.outgoing.TryRead(out key));
+                    Check(overflowLifetime.IsCancellationRequested && window._droppedPointerMoves == dropsBefore + 1);
+                    Check(window._outgoing.TryRead(out key));
                     window.Send(256, false);
-                    Check(window.outgoing.Depth == 255);
-                    while (window.outgoing.TryRead(out _)) { }
-                    window.session = null;
+                    Check(window._outgoing.Depth == 255);
+                    while (window._outgoing.TryRead(out _)) { }
+                    window._session = null;
                 }
-                window.session = lifetime;
-                window.inputAuthorized = true;
-                window.inputVersion = InputProtocol.Version;
+                window._session = lifetime;
+                window._inputAuthorized = true;
+                window._inputVersion = InputProtocol.Version;
                 window.ShowConnectedView(true);
                 window.UpdateLayout();
-                window.viewportInputReady = true;
-                window.preferences = window.preferences with { WindowsShortcuts = WindowsShortcutMode.Local };
+                window._viewportInputReady = true;
+                window._preferences = window._preferences with { WindowsShortcuts = WindowsShortcutMode.Local };
                 var bitmapSource = PresentationSource.FromVisual(window.image) ?? throw new IOException("Bitmap view has no presentation source");
                 foreach (var (preview, bubble) in new[] { (PreviewKeyDownEvent, KeyDownEvent), (PreviewKeyUpEvent, KeyUpEvent) })
                 {
@@ -219,20 +219,20 @@ public sealed partial class ViewerWindow
                     Check(!localKey.Handled);
                     localKey.RoutedEvent = bubble;
                     window.image.RaiseEvent(localKey);
-                    Check(!localKey.Handled && window.outgoing.Depth == 0,
+                    Check(!localKey.Handled && window._outgoing.Depth == 0,
                         "Bitmap key bubbling forwarded a Windows key assigned to the local desktop");
                 }
                 var screenPoint = window.videoPanel.PointToScreen(new Point(20, 10));
                 Check(!window.IsLocalPointer(screenPoint.X, screenPoint.Y));
-                var toolbar = window.sessionToolbar!;
+                var toolbar = window._sessionToolbar!;
                 toolbar.OpenSessionMenu();
                 Check(toolbar.ShortcutMenu.IsOpen);
                 toolbar.ShortcutMenu.IsOpen = false;
                 window.ShowConnectedView(false);
                 Console.WriteLine($"PASS {count} WPF input adapter/committed-text contracts: authorization gate, raw metadata/repeats, balanced held release, mouse barriers, legacy fallback, staged composition/no preedit/no double send, teardown and overflow; standalone motion drops without cancelling and a rejected click position prevents button submission; owned windows/non-injecting queue only, no foreground/physical IME acceptance");
-                window.session=null;window.Close();app.Shutdown();
+                window._session=null;window.Close();app.Shutdown();
             }
-            catch(Exception error){Console.Error.WriteLine(error);Environment.ExitCode=1;dialog?.Close();window.session=null;window.Close();app.Shutdown(1);}
+            catch(Exception error){Console.Error.WriteLine(error);Environment.ExitCode=1;dialog?.Close();window._session=null;window.Close();app.Shutdown(1);}
         };
         app.Run(window);
     }

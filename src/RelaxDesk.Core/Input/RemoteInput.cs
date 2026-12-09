@@ -58,15 +58,15 @@ public static class InputProtocol
 // physical key/button. No text/composition contents are retained here.
 public sealed class PressedRemoteInputs
 {
-    readonly List<RemoteInput> held=[];
+    readonly List<RemoteInput> _held=[];
     static bool Same(RemoteInput a,RemoteInput b)=>a.Kind==b.Kind&&(a.Kind=="button"?a.Button==b.Button:a.ScanCode!=0&&b.ScanCode!=0?a.ScanCode==b.ScanCode&&a.Extended==b.Extended:a.ScanCode==b.ScanCode&&a.VirtualKey==b.VirtualKey&&a.Extended==b.Extended);
-    public int Count=>held.Count;
-    public bool IsKeyHeld(int virtualKey)=>held.Any(input=>input.Kind=="key"&&input.VirtualKey==virtualKey);
+    public int Count=>_held.Count;
+    public bool IsKeyHeld(int virtualKey)=>_held.Any(input=>input.Kind=="key"&&input.VirtualKey==virtualKey);
     public void Update(RemoteInput input)
     {
-        if(input.Kind=="release"){held.Clear();return;}if(input.Kind is not ("key" or "button"))return;
-        int index=held.FindIndex(previous=>Same(previous,input));if(input.Up){if(index>=0)held.RemoveAt(index);}else if(index<0)held.Add(input with{Repeat=false,RepeatCount=1});
+        if(input.Kind=="release"){_held.Clear();return;}if(input.Kind is not ("key" or "button"))return;
+        int index=_held.FindIndex(previous=>Same(previous,input));if(input.Up){if(index>=0)_held.RemoveAt(index);}else if(index<0)_held.Add(input with{Repeat=false,RepeatCount=1});
     }
-    public RemoteInput[] ReleaseButtons(){var result=held.Where(input=>input.Kind=="button").Reverse().Select(input=>input with{Up=true}).ToArray();held.RemoveAll(input=>input.Kind=="button");return result;}
-    public RemoteInput[] ReleaseAll(){var result=held.AsEnumerable().Reverse().Select(input=>input with{Up=true,Repeat=false,RepeatCount=1}).ToArray();held.Clear();return result;}
+    public RemoteInput[] ReleaseButtons(){var result=_held.Where(input=>input.Kind=="button").Reverse().Select(input=>input with{Up=true}).ToArray();_held.RemoveAll(input=>input.Kind=="button");return result;}
+    public RemoteInput[] ReleaseAll(){var result=_held.AsEnumerable().Reverse().Select(input=>input with{Up=true,Repeat=false,RepeatCount=1}).ToArray();_held.Clear();return result;}
 }

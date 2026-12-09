@@ -7,46 +7,46 @@ namespace RelaxDesk.Core;
 public sealed class OutgoingControlQueue(int capacity = 256, TimeProvider? clock = null)
 {
     readonly record struct Entry(Packet Packet, long Timestamp);
-    readonly Entry[] packets = new Entry[capacity > 0 ? capacity : throw new ArgumentOutOfRangeException(nameof(capacity))];
-    readonly TimeProvider time = clock ?? TimeProvider.System;
-    readonly object sync = new();
-    readonly SemaphoreSlim available = new(0);
-    int head, count;
-    long coalescedMoves;
+    readonly Entry[] _packets = new Entry[capacity > 0 ? capacity : throw new ArgumentOutOfRangeException(nameof(capacity))];
+    readonly TimeProvider _time = clock ?? TimeProvider.System;
+    readonly object _sync = new();
+    readonly SemaphoreSlim _available = new(0);
+    int _head, _count;
+    long _coalescedMoves;
     public OutgoingControlQueue Writer => this;
     public OutgoingControlQueue Reader => this;
-    public int Depth { get { lock (sync) return count; } }
-    public long CoalescedMoves => Interlocked.Read(ref coalescedMoves);
+    public int Depth { get { lock (_sync) return _count; } }
+    public long CoalescedMoves => Interlocked.Read(ref _coalescedMoves);
     static bool IsMove(Packet packet) => packet.Kind == "input" && packet.Code == 0||packet.Kind=="input-v2"&&packet.Input?.Kind=="move";
     public bool TryWrite(Packet packet)
     {
-        lock (sync)
+        lock (_sync)
         {
-            int tail = (head + count) % packets.Length;
-            if (count != 0 && IsMove(packet))
+            int tail = (_head + _count) % _packets.Length;
+            if (_count != 0 && IsMove(packet))
             {
-                int previousIndex = tail == 0 ? packets.Length - 1 : tail - 1;
-                var previous = packets[previousIndex].Packet;
+                int previousIndex = tail == 0 ? _packets.Length - 1 : tail - 1;
+                var previous = _packets[previousIndex].Packet;
                 if (IsMove(previous) && previous.Kind == packet.Kind && previous.DisplayGeneration == packet.DisplayGeneration &&
                     previous.DisplayId == packet.DisplayId)
                 {
-                    packets[previousIndex] = new(packet, time.GetTimestamp());
-                    Interlocked.Increment(ref coalescedMoves);
+                    _packets[previousIndex] = new(packet, _time.GetTimestamp());
+                    Interlocked.Increment(ref _coalescedMoves);
                     return true;
                 }
             }
-            if (count == packets.Length) return false;
-            packets[tail] = new(packet, time.GetTimestamp());
-            count++;
-            available.Release();
+            if (_count == _packets.Length) return false;
+            _packets[tail] = new(packet, _time.GetTimestamp());
+            _count++;
+            _available.Release();
             return true;
         }
     }
     public bool TryRead(out Packet? packet)
     {
-        lock (sync)
+        lock (_sync)
         {
-            if (!available.Wait(0)) { packet = null; return false; }
+            if (!_available.Wait(0)) { packet = null; return false; }
             packet = Take().Packet; return true;
         }
     }
@@ -54,20 +54,20 @@ public sealed class OutgoingControlQueue(int capacity = 256, TimeProvider? clock
     {
         while (true)
         {
-            await available.WaitAsync(ct);
+            await _available.WaitAsync(ct);
             Entry entry;
-            lock (sync) entry = Take();
-            sample?.Invoke(entry.Packet, time.GetElapsedTime(entry.Timestamp).TotalMilliseconds);
+            lock (_sync) entry = Take();
+            sample?.Invoke(entry.Packet, _time.GetElapsedTime(entry.Timestamp).TotalMilliseconds);
             yield return entry.Packet;
         }
     }
 
     Entry Take()
     {
-        Entry packet = packets[head];
-        packets[head] = default;
-        head = (head + 1) % packets.Length;
-        count--;
+        Entry packet = _packets[_head];
+        _packets[_head] = default;
+        _head = (_head + 1) % _packets.Length;
+        _count--;
         return packet;
     }
 }

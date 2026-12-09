@@ -86,11 +86,11 @@ internal static class NativeMethods
 internal abstract class ThreadOwned : IDisposable
 {
     protected ThreadOwned() => NativeMethods.CheckVersion();
-    readonly int owner = Environment.CurrentManagedThreadId;
+    readonly int _owner = Environment.CurrentManagedThreadId;
     protected nint Handle;
     protected void Verify()
     {
-        if (Environment.CurrentManagedThreadId != owner) throw new InvalidOperationException("Graphics context is thread-affine");
+        if (Environment.CurrentManagedThreadId != _owner) throw new InvalidOperationException("Graphics context is thread-affine");
         ObjectDisposedException.ThrowIf(Handle == 0, this);
     }
     protected abstract void Destroy(nint handle);

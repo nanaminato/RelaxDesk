@@ -18,47 +18,47 @@ internal sealed class SharedGpuDisplayMetrics(Action<string> report)
         public ulong Busy { get; set; }
     }
 
-    (long Display, int Video, int Width, int Height) generation;
-    DisplayGpuTarget[]? publishedTargets;
-    DisplayGpuTarget[] targets = [];
-    Dictionary<nint, Output> windows = [];
-    Output canvas = new();
-    PipelineMetrics skew = new();
-    long groupNumber, decodedFrames, receivedAt;
-    ulong decodeReadbackBytes;
-    int submittedWindows;
-    long firstWindow, lastWindow;
+    (long Display, int Video, int Width, int Height) _generation;
+    DisplayGpuTarget[]? _publishedTargets;
+    DisplayGpuTarget[] _targets = [];
+    Dictionary<nint, Output> _windows = [];
+    Output _canvas = new();
+    PipelineMetrics _skew = new();
+    long _groupNumber, _decodedFrames, _receivedAt;
+    ulong _decodeReadbackBytes;
+    int _submittedWindows;
+    long _firstWindow, _lastWindow;
 
     public void BeginFrame(DecodedSurface surface, long received, DisplayGpuTarget[] published)
     {
         var frame = surface.Frame;
         var current = (frame.DisplayGeneration, frame.VideoGeneration, frame.Width, frame.Height);
-        if (published != publishedTargets || current != generation)
+        if (published != _publishedTargets || current != _generation)
         {
             var matching = published.Where(target => target.Matches(frame)).ToArray();
-            if (current != generation || !targets.SequenceEqual(matching))
+            if (current != _generation || !_targets.SequenceEqual(matching))
             {
                 Flush();
-                generation = current;
-                targets = matching;
-                windows = matching.ToDictionary(target => target.Hwnd, _ => new Output());
+                _generation = current;
+                _targets = matching;
+                _windows = matching.ToDictionary(target => target.Hwnd, _ => new Output());
             }
-            publishedTargets = published;
+            _publishedTargets = published;
         }
-        receivedAt = received;
-        decodedFrames++;
-        decodeReadbackBytes += surface.Timing.ReadbackBytes;
-        submittedWindows = 0;
+        _receivedAt = received;
+        _decodedFrames++;
+        _decodeReadbackBytes += surface.Timing.ReadbackBytes;
+        _submittedWindows = 0;
     }
 
-    public void RecordCanvas(bool submitted, RenderTiming before, RenderTiming after) => Record(canvas, submitted, before, after);
+    public void RecordCanvas(bool submitted, RenderTiming before, RenderTiming after) => Record(_canvas, submitted, before, after);
 
     public void RecordWindow(nint hwnd, bool submitted, RenderTiming before, RenderTiming after)
     {
-        long completedAt = Record(windows[hwnd], submitted, before, after);
+        long completedAt = Record(_windows[hwnd], submitted, before, after);
         if (!submitted) return;
-        if (submittedWindows++ == 0) firstWindow = completedAt;
-        lastWindow = completedAt;
+        if (_submittedWindows++ == 0) _firstWindow = completedAt;
+        _lastWindow = completedAt;
     }
 
     long Record(Output output, bool submitted, RenderTiming before, RenderTiming after)
@@ -71,34 +71,34 @@ internal sealed class SharedGpuDisplayMetrics(Action<string> report)
         output.Busy += after.Busy - before.Busy;
         if (!submitted) return 0;
         output.Presents++;
-        output.Timing.Add("receive_to_submit", Stopwatch.GetElapsedTime(receivedAt, completedAt).TotalMilliseconds);
+        output.Timing.Add("receive_to_submit", Stopwatch.GetElapsedTime(_receivedAt, completedAt).TotalMilliseconds);
         return completedAt;
     }
 
     public void EndFrame()
     {
-        if (submittedWindows >= 2 && submittedWindows == targets.Length)
-            skew.Add("window_skew", Stopwatch.GetElapsedTime(firstWindow, lastWindow).TotalMilliseconds);
+        if (_submittedWindows >= 2 && _submittedWindows == _targets.Length)
+            _skew.Add("window_skew", Stopwatch.GetElapsedTime(_firstWindow, _lastWindow).TotalMilliseconds);
     }
 
     public void Flush()
     {
-        if (decodedFrames == 0) return;
+        if (_decodedFrames == 0) return;
         string group = FormattableString.Invariant(
-            $"group={++groupNumber} display_generation={generation.Display} video_generation={generation.Video} frame_width={generation.Width} frame_height={generation.Height} window_count={targets.Length}");
+            $"group={++_groupNumber} display_generation={_generation.Display} video_generation={_generation.Video} frame_width={_generation.Width} frame_height={_generation.Height} window_count={_targets.Length}");
         report(FormattableString.Invariant(
-            $"shared_gpu_frame_group {group} decoded_frames={decodedFrames} decode_readback_bytes={decodeReadbackBytes} {Describe(skew, "window_skew")}"));
-        ReportOutput("shared_gpu_canvas", canvas);
-        foreach (var target in targets)
-            ReportOutput($"shared_gpu_window display={Uri.EscapeDataString(target.Region.DisplayId)}", windows[target.Hwnd]);
-        canvas = new();
-        skew = new();
-        decodedFrames = 0;
-        decodeReadbackBytes = 0;
-        publishedTargets = null;
-        targets = [];
-        windows.Clear();
-        generation = default;
+            $"shared_gpu_frame_group {group} decoded_frames={_decodedFrames} decode_readback_bytes={_decodeReadbackBytes} {Describe(_skew, "window_skew")}"));
+        ReportOutput("shared_gpu_canvas", _canvas);
+        foreach (var target in _targets)
+            ReportOutput($"shared_gpu_window display={Uri.EscapeDataString(target.Region.DisplayId)}", _windows[target.Hwnd]);
+        _canvas = new();
+        _skew = new();
+        _decodedFrames = 0;
+        _decodeReadbackBytes = 0;
+        _publishedTargets = null;
+        _targets = [];
+        _windows.Clear();
+        _generation = default;
 
         void ReportOutput(string name, Output output) => report(FormattableString.Invariant(
             $"{name} {group} render_attempts={output.Attempts} gpu_presents={output.Presents} render_readback_bytes={output.ReadbackBytes} hidden={output.Hidden} occluded={output.Occluded} busy={output.Busy} {Describe(output.Timing, "receive_to_submit")}"));

@@ -9,14 +9,14 @@ namespace RelaxDesk.Windows;
 public sealed partial class WindowsTextClipboard:IContentClipboard
 {
     [DllImport("user32.dll",CharSet=CharSet.Unicode)]static extern uint RegisterClipboardFormat(string name);
-    readonly ClipboardFilePull? remoteFilePull;
-    VirtualFileClipboard? virtualFiles;
-    uint pngFormat,htmlFormat,markerFormat;
+    readonly ClipboardFilePull? _remoteFilePull;
+    VirtualFileClipboard? _virtualFiles;
+    uint _pngFormat,_htmlFormat,_markerFormat;
 
     void ClearVirtualFiles()
     {
-        var previous = virtualFiles;
-        virtualFiles = null;
+        var previous = _virtualFiles;
+        _virtualFiles = null;
         previous?.Invalidate();
     }
 
@@ -25,28 +25,28 @@ public sealed partial class WindowsTextClipboard:IContentClipboard
         writtenVersion = expectedVersion;
         if (!ClipboardFilePull.ValidOffer(files)) throw new InvalidDataException("Invalid remote file selection");
         if (GetClipboardSequenceNumber() != expectedVersion) return false;
-        var next = new VirtualFileClipboard(remoteFilePull!, files);
+        var next = new VirtualFileClipboard(_remoteFilePull!, files);
         next.Publish();
         ClearVirtualFiles();
-        virtualFiles = next;
+        _virtualFiles = next;
         writtenVersion = GetClipboardSequenceNumber();
-        observedFilePaths = null;
-        fileSources?.ClearLatest();
+        _observedFilePaths = null;
+        _fileSources?.ClearLatest();
         TrackClipboard(writtenVersion, null);
-        cached = null;
-        richCached = null;
+        _cached = null;
+        _richCached = null;
         return true;
     }
-    ClipboardContentSnapshot? richCached;
-    ClipboardFormats cachedFormats;
-    string? publishedMarker;
-    string? publishedFileMarker;
-    bool publishedText,publishedHtml,publishedPng;
-    string publishedTextDigest="",publishedHtmlDigest="",publishedPngDigest="";
-    string? observedIdentity;
-    long fileClipboardVersion;
-    string[]? observedFilePaths;
-    string[] publishedFilePaths=[];
+    ClipboardContentSnapshot? _richCached;
+    ClipboardFormats _cachedFormats;
+    string? _publishedMarker;
+    string? _publishedFileMarker;
+    bool _publishedText,_publishedHtml,_publishedPng;
+    string _publishedTextDigest="",_publishedHtmlDigest="",_publishedPngDigest="";
+    string? _observedIdentity;
+    long _fileClipboardVersion;
+    string[]? _observedFilePaths;
+    string[] _publishedFilePaths=[];
     static readonly UTF8Encoding StrictUtf8=new(false,true);
     static string TextDigest(string value)=>Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(StrictUtf8.GetBytes(value)));
     uint Format(ref uint value,string name){if(value==0)value=RegisterClipboardFormat(name);if(value==0)throw new IOException("Clipboard format registration unavailable");return value;}
@@ -61,7 +61,7 @@ public sealed partial class WindowsTextClipboard:IContentClipboard
     // reader prove that the current clipboard state came from this adapter.
     string? ReadMarker()
     {
-        if(!ReadMemory(Format(ref markerFormat,"RelaxDesk.ClipboardSnapshot"),256,out var raw)||raw is null)return null;
+        if(!ReadMemory(Format(ref _markerFormat,"RelaxDesk.ClipboardSnapshot"),256,out var raw)||raw is null)return null;
         int end=Array.IndexOf(raw,(byte)0);if(end>=0)raw=raw[..end];
         try{return StrictUtf8.GetString(raw);}catch(System.Text.DecoderFallbackException){return null;}
     }
@@ -80,10 +80,10 @@ public sealed partial class WindowsTextClipboard:IContentClipboard
     {
         // Keep the original sequence as an opaque file-publication token
         // while the visible content remains equivalent.
-        if(observedClipboardVersion!=sequence&&(identity is null||identity!=observedIdentity))
-            fileClipboardVersion=sequence;
-        observedClipboardVersion=sequence;
-        observedIdentity=identity;
+        if(_observedClipboardVersion!=sequence&&(identity is null||identity!=_observedIdentity))
+            _fileClipboardVersion=sequence;
+        _observedClipboardVersion=sequence;
+        _observedIdentity=identity;
     }
     static bool IsStagedFile(string path)
     {
@@ -108,9 +108,9 @@ public sealed partial class WindowsTextClipboard:IContentClipboard
     {
         snapshot=new(0,null);if(!formats.Any)return true;
         PumpMessages();Desktop.EnsureInteractiveDesktop();uint sequence=GetClipboardSequenceNumber();if(sequence==0)return false;
-        if (virtualFiles is not null)
+        if (_virtualFiles is not null)
         {
-            if (formats.Files && virtualFiles.Current)
+            if (formats.Files && _virtualFiles.Current)
             {
                 TrackClipboard(sequence, "virtual-files");
                 snapshot = new(sequence, null, Echo: true);
@@ -119,11 +119,11 @@ public sealed partial class WindowsTextClipboard:IContentClipboard
             ClearVirtualFiles();
             sequence = GetClipboardSequenceNumber();
         }
-        if (delayedImage is not null)
+        if (_delayedImage is not null)
         {
             // Polling our own delayed formats would turn the notification into
             // a network transfer before any application requested the image.
-            if (GetClipboardOwner() == window)
+            if (GetClipboardOwner() == _window)
             {
                 TrackClipboard(sequence, "delayed-image");
                 snapshot = new(sequence, null, Echo: true);
@@ -131,48 +131,48 @@ public sealed partial class WindowsTextClipboard:IContentClipboard
             }
             ForgetDelayedImage();
         }
-        if(richCached?.Version==sequence&&cachedFormats==formats){snapshot=richCached;return true;}
+        if(_richCached?.Version==sequence&&_cachedFormats==formats){snapshot=_richCached;return true;}
         if(!TryOpenClipboard())return false;
         try
         {
             string? text=null,html=null;byte[]? png=null;
             if(CountClipboardFormats()==0)
             {
-                fileSources?.ClearLatest();
-                sequence=GetClipboardSequenceNumber();publishedMarker=null;publishedFilePaths=[];observedFilePaths=null;TrackClipboard(sequence,"clear");
-                snapshot=richCached=new(sequence,new(Clear:true));cachedFormats=formats;return true;
+                _fileSources?.ClearLatest();
+                sequence=GetClipboardSequenceNumber();_publishedMarker=null;_publishedFilePaths=[];_observedFilePaths=null;TrackClipboard(sequence,"clear");
+                snapshot=_richCached=new(sequence,new(Clear:true));_cachedFormats=formats;return true;
             }
-            string? marker=ReadMarker();bool ownMarker=marker is not null&&marker==publishedMarker;
+            string? marker=ReadMarker();bool ownMarker=marker is not null&&marker==_publishedMarker;
             if(formats.Files&&IsClipboardFormatAvailable(15))
             {
                 if(!ReadMemory(15,ClipboardFileFormat.MaximumBytes,out var drop))return false;
                 sequence=GetClipboardSequenceNumber();
                 string[]? paths=null;
                 if(drop is not null)try{paths=ClipboardFileFormat.Decode(drop);}catch(Exception error)when(error is InvalidDataException or IOException or ArgumentException){}
-                bool samePaths=paths is not null&&observedFilePaths is not null&&paths.SequenceEqual(observedFilePaths,StringComparer.OrdinalIgnoreCase);
-                bool echo=paths is not null&&(paths.SequenceEqual(publishedFilePaths,StringComparer.OrdinalIgnoreCase)||paths.Any(IsStagedFile));
+                bool samePaths=paths is not null&&_observedFilePaths is not null&&paths.SequenceEqual(_observedFilePaths,StringComparer.OrdinalIgnoreCase);
+                bool echo=paths is not null&&(paths.SequenceEqual(_publishedFilePaths,StringComparer.OrdinalIgnoreCase)||paths.Any(IsStagedFile));
                 bool localFileSelection=false;
                 ClipboardContent? offered=null;
                 if(!echo&&paths is not null)
                 {
-                    if(samePaths&&cachedFormats.Files)offered=richCached?.Content;
+                    if(samePaths&&_cachedFormats.Files)offered=_richCached?.Content;
                     else try
                     {
-                        localFileSelection=localFilesChanged is not null&&observedClipboardVersion!=0;
-                        if(fileSources is not null)
+                        localFileSelection=_localFilesChanged is not null&&_observedClipboardVersion!=0;
+                        if(_fileSources is not null)
                         {
-                            if(observedClipboardVersion!=0)offered=new(Files:fileSources.Describe(paths));
+                            if(_observedClipboardVersion!=0)offered=new(Files:_fileSources.Describe(paths));
                         }
-                        else if(clipboardFileRoot is not null)offered=new(Files:clipboardFileRoot.DescribeClipboard(paths));
+                        else if(_clipboardFileRoot is not null)offered=new(Files:_clipboardFileRoot.DescribeClipboard(paths));
                     }
                     catch(Exception error)when(error is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException or NotSupportedException){}
                 }
-                if(!echo)publishedFilePaths=[];
-                if(offered is null)fileSources?.ClearLatest();
-                observedFilePaths=paths;
+                if(!echo)_publishedFilePaths=[];
+                if(offered is null)_fileSources?.ClearLatest();
+                _observedFilePaths=paths;
                 TrackClipboard(sequence,paths is null?null:"files:"+System.Text.Json.JsonSerializer.Serialize(paths.Select(path=>path.ToUpperInvariant())));
-                snapshot=richCached=new(sequence,offered,localFileSelection,echo);cachedFormats=formats;
-                if(localFileSelection)localFilesChanged!(new(fileClipboardVersion,paths!));
+                snapshot=_richCached=new(sequence,offered,localFileSelection,echo);_cachedFormats=formats;
+                if(localFileSelection)_localFilesChanged!(new(_fileClipboardVersion,paths!));
                 return true;
             }
             if(formats.Text)
@@ -186,12 +186,12 @@ public sealed partial class WindowsTextClipboard:IContentClipboard
             }
             if(formats.Html)
             {
-                if(!ReadMemory(Format(ref htmlFormat,"HTML Format"),HtmlClipboardFormat.MaximumBytes,out var raw))return false;
+                if(!ReadMemory(Format(ref _htmlFormat,"HTML Format"),HtmlClipboardFormat.MaximumBytes,out var raw))return false;
                 if(raw is not null)HtmlClipboardFormat.TryRead(raw,out html);
             }
             if(formats.Image)
             {
-                if(!ReadMemory(Format(ref pngFormat,"PNG"),ClipboardContentRules.MaximumPngBytes+64,out var raw))return false;
+                if(!ReadMemory(Format(ref _pngFormat,"PNG"),ClipboardContentRules.MaximumPngBytes+64,out var raw))return false;
                 if(raw is not null)try{png=NormalizePng(raw);}catch(Exception error)when(error is InvalidDataException or IOException or OverflowException){}
                 if(png is null)
                 {
@@ -203,20 +203,20 @@ public sealed partial class WindowsTextClipboard:IContentClipboard
                     }
                 }
             }
-            fileSources?.ClearLatest();
+            _fileSources?.ClearLatest();
             var content=new ClipboardContent(text,png,html);bool valid=ClipboardContentRules.Valid(content);
             // Compare canonical PNG bytes to handle clipboard managers that
             // republish the pixels without the private format.
-            bool partsMatch=(text is not null)==publishedText&&(html is not null)==publishedHtml&&(png is not null)==publishedPng;
-            bool textEcho=valid&&publishedMarker is not null&&partsMatch&&
-                (text is null||TextDigest(text)==publishedTextDigest)&&(html is null||TextDigest(html)==publishedHtmlDigest)&&
-                (png is null||ownMarker||Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(png))==publishedPngDigest);
-            if(!textEcho){publishedMarker=null;publishedFilePaths=[];}
-            observedFilePaths=null;
+            bool partsMatch=(text is not null)==_publishedText&&(html is not null)==_publishedHtml&&(png is not null)==_publishedPng;
+            bool textEcho=valid&&_publishedMarker is not null&&partsMatch&&
+                (text is null||TextDigest(text)==_publishedTextDigest)&&(html is null||TextDigest(html)==_publishedHtmlDigest)&&
+                (png is null||ownMarker||Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(png))==_publishedPngDigest);
+            if(!textEcho){_publishedMarker=null;_publishedFilePaths=[];}
+            _observedFilePaths=null;
             TrackClipboard(GetClipboardSequenceNumber(),valid?ClipboardContentRules.Digest(content):null);
-            if (png is not null && !textEcho && pullImage is not null)
-                imageSource = (observedClipboardVersion, GetClipboardOwner());
-            snapshot=richCached=new(observedClipboardVersion,valid?content:null,false,textEcho);cachedFormats=formats;return true;
+            if (png is not null && !textEcho && _pullImage is not null)
+                _imageSource = (_observedClipboardVersion, GetClipboardOwner());
+            snapshot=_richCached=new(_observedClipboardVersion,valid?content:null,false,textEcho);_cachedFormats=formats;return true;
         }
         finally{CloseClipboard();}
     }
@@ -232,26 +232,26 @@ public sealed partial class WindowsTextClipboard:IContentClipboard
     {
         Verify();Desktop.EnsureInteractiveDesktop();writtenVersion=expectedVersion;
         if(!ClipboardContentRules.Valid(content))throw new InvalidDataException("Invalid clipboard content");
-        if (content.Files is not null && remoteFilePull is not null)
+        if (content.Files is not null && _remoteFilePull is not null)
             return PublishVirtualFiles(content.Files, expectedVersion, out writtenVersion);
-        if(content.Files is not null&&clipboardFileRoot is null)
+        if(content.Files is not null&&_clipboardFileRoot is null)
         {
-            if(fileOffer is null&&remoteFilesReceived is null)throw new IOException("File clipboard receiver not configured");
+            if(_fileOffer is null&&_remoteFilesReceived is null)throw new IOException("File clipboard receiver not configured");
             if(GetClipboardSequenceNumber()!=expectedVersion)return false;
-            remoteFilesReceived?.Invoke(content.Files.Own(),fileClipboardVersion);
-            fileOffer?.Invoke(content.Files.Own());return true;
+            _remoteFilesReceived?.Invoke(content.Files.Own(),_fileClipboardVersion);
+            _fileOffer?.Invoke(content.Files.Own());return true;
         }
         string marker=snapshot??("local:"+Guid.NewGuid().ToString("N"));
         string[]? publishedAbsolute=null;
         var prepared=new List<(uint Format,byte[] Bytes)>();
-        if(content.Files is not null){publishedAbsolute=clipboardFileRoot!.ResolveClipboard(content.Files);prepared.Add((15,ClipboardFileFormat.Encode(publishedAbsolute)));}
+        if(content.Files is not null){publishedAbsolute=_clipboardFileRoot!.ResolveClipboard(content.Files);prepared.Add((15,ClipboardFileFormat.Encode(publishedAbsolute)));}
         if(content.Text is not null)prepared.Add((UnicodeText,Encoding.Unicode.GetBytes(content.Text+"\0")));
-        if(content.Html is not null)prepared.Add((Format(ref htmlFormat,"HTML Format"),HtmlClipboardFormat.Create(content.Html)));
+        if(content.Html is not null)prepared.Add((Format(ref _htmlFormat,"HTML Format"),HtmlClipboardFormat.Create(content.Html)));
         if(content.Png is not null)
         {
-            byte[] normalized=NormalizePng(content.Png);prepared.Add((Format(ref pngFormat,"PNG"),normalized));prepared.Add((17,ClipboardImageCodec.PngToDib(normalized)));
+            byte[] normalized=NormalizePng(content.Png);prepared.Add((Format(ref _pngFormat,"PNG"),normalized));prepared.Add((17,ClipboardImageCodec.PngToDib(normalized)));
         }
-        if(prepared.Count>0||content.ImageOffer is not null)prepared.Add((Format(ref markerFormat,"RelaxDesk.ClipboardSnapshot"),StrictUtf8.GetBytes(marker+"\0")));
+        if(prepared.Count>0||content.ImageOffer is not null)prepared.Add((Format(ref _markerFormat,"RelaxDesk.ClipboardSnapshot"),StrictUtf8.GetBytes(marker+"\0")));
         var allocations=new List<(uint Format,nint Memory)>();
         try
         {
@@ -285,16 +285,16 @@ public sealed partial class WindowsTextClipboard:IContentClipboard
             // poll treat this write as a fresh local copy and re-sent it.
             writtenVersion=GetClipboardSequenceNumber();
             ClearVirtualFiles();
-            fileSources?.ClearLatest();
-            publishedMarker=prepared.Count==0?null:marker;
-            publishedText=content.Text is not null;publishedTextDigest=content.Text is null?"":TextDigest(content.Text);
-            publishedHtml=content.Html is not null;publishedHtmlDigest=content.Html is null?"":TextDigest(content.Html);
-            publishedPng=content.Png is not null;
-            publishedPngDigest=publishedPng?Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(prepared.First(entry=>entry.Format==pngFormat).Bytes)):"";
-            publishedFilePaths=publishedAbsolute??[];
-            if(content.Files is not null){publishedFileVersion=writtenVersion;publishedFileMarker=marker;}
-            else publishedFileMarker=null;
-            cached=null;richCached=null;fileOffer?.Invoke(null);return true;
+            _fileSources?.ClearLatest();
+            _publishedMarker=prepared.Count==0?null:marker;
+            _publishedText=content.Text is not null;_publishedTextDigest=content.Text is null?"":TextDigest(content.Text);
+            _publishedHtml=content.Html is not null;_publishedHtmlDigest=content.Html is null?"":TextDigest(content.Html);
+            _publishedPng=content.Png is not null;
+            _publishedPngDigest=_publishedPng?Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(prepared.First(entry=>entry.Format==_pngFormat).Bytes)):"";
+            _publishedFilePaths=publishedAbsolute??[];
+            if(content.Files is not null){_publishedFileVersion=writtenVersion;_publishedFileMarker=marker;}
+            else _publishedFileMarker=null;
+            _cached=null;_richCached=null;_fileOffer?.Invoke(null);return true;
         }
         finally{foreach(var allocation in allocations)if(allocation.Memory!=0)GlobalFree(allocation.Memory);}
     }

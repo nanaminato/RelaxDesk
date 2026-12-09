@@ -4,8 +4,8 @@ internal static class MetricsChecks
 {
     sealed class Clock:TimeProvider
     {
-        long timestamp;public override long TimestampFrequency=>1000;public override long GetTimestamp()=>timestamp;
-        public void Advance(int milliseconds)=>timestamp+=milliseconds;
+        long _timestamp;public override long TimestampFrequency=>1000;public override long GetTimestamp()=>_timestamp;
+        public void Advance(int milliseconds)=>_timestamp+=milliseconds;
     }
     internal static async Task<int> Run()
     {

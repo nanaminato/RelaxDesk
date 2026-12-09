@@ -5,19 +5,19 @@ namespace RelaxDesk.Host;
 // Explicit loopback-only test backend. Never reads/writes the Windows clipboard.
 internal sealed class TestTextClipboard(bool fail = false) : ITextClipboard
 {
-    long version = 1; int reads;
-    string text = "initial test clipboard";
+    long _version = 1; int _reads;
+    string _text = "initial test clipboard";
     public bool TryRead(out ClipboardSnapshot snapshot)
     {
         if (fail) throw new IOException("Injected clipboard backend failure");
-        if (++reads == 3) { text = "Host 中文 / 日本語\r\nclipboard test"; version++; }
-        snapshot = new(version, text); return true;
+        if (++_reads == 3) { _text = "Host 中文 / 日本語\r\nclipboard test"; _version++; }
+        snapshot = new(_version, _text); return true;
     }
     public bool TryWrite(string value, long expectedVersion, out long writtenVersion)
     {
-        writtenVersion = version;
-        if (version != expectedVersion) return false;
-        text = value; writtenVersion = ++version;
+        writtenVersion = _version;
+        if (_version != expectedVersion) return false;
+        _text = value; writtenVersion = ++_version;
         Console.WriteLine("test_clipboard_remote_applied=True content_logged=False"); return true;
     }
     public void Dispose() => Console.WriteLine("test_clipboard_disposed=True");

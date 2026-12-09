@@ -5,11 +5,11 @@ namespace RelaxDesk.Viewer;
 
 public sealed partial class ViewerWindow
 {
-    SessionFailure? lastPipelineFailure;
-    Action<string>? pipelineFaultForVerification;
-    void InjectPipelineFault(string stage) { if (App.VerificationMode) pipelineFaultForVerification?.Invoke(stage); }
-    bool PipelineAllowsReconnect => lastPipelineFailure is null || lastPipelineFailure.Stage is "media-read" or "control-read" or "control-write" or "file-read";
-    string? PipelineFailureText => lastPipelineFailure?.Stage switch
+    SessionFailure? _lastPipelineFailure;
+    Action<string>? _pipelineFaultForVerification;
+    void InjectPipelineFault(string stage) { if (App.VerificationMode) _pipelineFaultForVerification?.Invoke(stage); }
+    bool PipelineAllowsReconnect => _lastPipelineFailure is null || _lastPipelineFailure.Stage is "media-read" or "control-read" or "control-write" or "file-read";
+    string? PipelineFailureText => _lastPipelineFailure?.Stage switch
     {
         "cpu-decode" or "gpu-decode" => Strings.Get("Ui.ViewerPipelineDiagnostics.Text442"),
         "cpu-submit" => Strings.Get("Ui.ViewerPipelineDiagnostics.Text386"),

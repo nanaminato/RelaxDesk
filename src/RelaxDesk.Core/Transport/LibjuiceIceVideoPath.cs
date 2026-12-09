@@ -64,17 +64,17 @@ public sealed class LibjuiceIceVideoPath : IIceVideoPath, IIceCandidateRefresh
     [DllImport(Library, EntryPoint = "juice_send", CallingConvention = CallingConvention.Cdecl)]
     static extern int Send(Agent agent, byte[] data, nuint size);
 
-    readonly Socket proxy = new(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
-    readonly Agent agent;
-    readonly ReceiveNative receive;
-    readonly GatheredNative gathered;
-    readonly TaskCompletionSource gatheringComplete = new(TaskCreationOptions.RunContinuationsAsynchronously);
-    readonly Task uploader;
-    readonly Action<string>? inboundProbe;
-    readonly Action<string>? outboundProbe;
-    int inboundSamples, outboundSamples;
-    IPEndPoint? localPeer;
-    int disposed;
+    readonly Socket _proxy = new(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
+    readonly Agent _agent;
+    readonly ReceiveNative _receive;
+    readonly GatheredNative _gathered;
+    readonly TaskCompletionSource _gatheringComplete = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    readonly Task _uploader;
+    readonly Action<string>? _inboundProbe;
+    readonly Action<string>? _outboundProbe;
+    int _inboundSamples, _outboundSamples;
+    IPEndPoint? _localPeer;
+    int _disposed;
 
     public IPEndPoint LocalProxy { get; }
     public static bool Available => LibraryHandle.Value != 0;
@@ -129,30 +129,30 @@ public sealed class LibjuiceIceVideoPath : IIceVideoPath, IIceCandidateRefresh
     public LibjuiceIceVideoPath(IPEndPoint? localPeer, string? stunHost, ushort stunPort, string? bindAddress = null,
         Action<string>? inboundProbe = null, Action<string>? outboundProbe = null)
     {
-        this.localPeer = localPeer;
-        this.inboundProbe = inboundProbe;
-        this.outboundProbe = outboundProbe;
-        receive = ReceiveFromIce;
-        gathered = (_, _) => gatheringComplete.TrySetResult();
+        this._localPeer = localPeer;
+        this._inboundProbe = inboundProbe;
+        this._outboundProbe = outboundProbe;
+        _receive = ReceiveFromIce;
+        _gathered = (_, _) => _gatheringComplete.TrySetResult();
         nint stun = Marshal.StringToCoTaskMemUTF8(stunHost);
         nint bind = Marshal.StringToCoTaskMemUTF8(bindAddress);
         try
         {
-            proxy.Bind(new IPEndPoint(IPAddress.Loopback, 0));
-            LocalProxy = (IPEndPoint)proxy.LocalEndPoint!;
+            _proxy.Bind(new IPEndPoint(IPAddress.Loopback, 0));
+            LocalProxy = (IPEndPoint)_proxy.LocalEndPoint!;
             var config = new Config
             {
                 StunHost = stun, StunPort = stunPort, BindAddress = bind,
-                OnReceive = Marshal.GetFunctionPointerForDelegate(receive),
-                OnGathered = Marshal.GetFunctionPointerForDelegate(gathered)
+                OnReceive = Marshal.GetFunctionPointerForDelegate(_receive),
+                OnGathered = Marshal.GetFunctionPointerForDelegate(_gathered)
             };
-            agent = Create(ref config);
-            if (agent.IsInvalid) { agent.Dispose(); throw new IOException("ICE agent could not start"); }
-            uploader = ForwardLocal();
+            _agent = Create(ref config);
+            if (_agent.IsInvalid) { _agent.Dispose(); throw new IOException("ICE agent could not start"); }
+            _uploader = ForwardLocal();
         }
         catch
         {
-            proxy.Dispose();
+            _proxy.Dispose();
             throw;
         }
         finally
@@ -169,18 +169,18 @@ public sealed class LibjuiceIceVideoPath : IIceVideoPath, IIceCandidateRefresh
 
     async Task<IceCandidateSnapshot> GatherInitial(CancellationToken cancellation)
     {
-        if (GatherNative(agent) != 0) return new(null, true);
+        if (GatherNative(_agent) != 0) return new(null, true);
         // Use the available host candidates if STUN is slower than the discovery budget.
-        try { await gatheringComplete.Task.WaitAsync(TimeSpan.FromMilliseconds(650), cancellation); }
+        try { await _gatheringComplete.Task.WaitAsync(TimeSpan.FromMilliseconds(650), cancellation); }
         catch (TimeoutException) { }
         cancellation.ThrowIfCancellationRequested();
-        bool complete = gatheringComplete.Task.IsCompleted;
+        bool complete = _gatheringComplete.Task.IsCompleted;
         return new(ReadDescription(), complete);
     }
 
     async Task<string?> IIceCandidateRefresh.Refresh(CancellationToken cancellation)
     {
-        try { await gatheringComplete.Task.WaitAsync(TimeSpan.FromMilliseconds(350), cancellation); }
+        try { await _gatheringComplete.Task.WaitAsync(TimeSpan.FromMilliseconds(350), cancellation); }
         catch (TimeoutException) { }
         cancellation.ThrowIfCancellationRequested();
         return ReadDescription();
@@ -189,18 +189,18 @@ public sealed class LibjuiceIceVideoPath : IIceVideoPath, IIceCandidateRefresh
     string? ReadDescription()
     {
         var buffer = new byte[IceVideoProtocol.NativeDescriptionBufferSize];
-        if (Description(agent, buffer, (nuint)buffer.Length) != 0) return null;
+        if (Description(_agent, buffer, (nuint)buffer.Length) != 0) return null;
         int length = Array.IndexOf(buffer, (byte)0);
         return length > 0 ? Encoding.ASCII.GetString(buffer, 0, length) : null;
     }
 
     public async Task<bool> Nominate(string description, CancellationToken cancellation)
     {
-        if (SetRemote(agent, description) != 0) return false;
+        if (SetRemote(_agent, description) != 0) return false;
         while (true)
         {
             cancellation.ThrowIfCancellationRequested();
-            int state = State(agent);
+            int state = State(_agent);
             if (state == 4) return true; // libjuice COMPLETED means a pair was nominated.
             if (state == 5) return false;
             await Task.Delay(20, cancellation);
@@ -213,10 +213,10 @@ public sealed class LibjuiceIceVideoPath : IIceVideoPath, IIceCandidateRefresh
         EndPoint any = new IPEndPoint(IPAddress.Any, 0);
         try
         {
-            while (Volatile.Read(ref disposed) == 0)
+            while (Volatile.Read(ref _disposed) == 0)
             {
                 SocketReceiveFromResult result;
-                try { result = await proxy.ReceiveFromAsync(data.AsMemory(), SocketFlags.None, any).ConfigureAwait(false); }
+                try { result = await _proxy.ReceiveFromAsync(data.AsMemory(), SocketFlags.None, any).ConfigureAwait(false); }
                 catch (SocketException error) when (error.SocketErrorCode is SocketError.ConnectionReset or
                     SocketError.ConnectionRefused or SocketError.MessageSize)
                 {
@@ -225,13 +225,13 @@ public sealed class LibjuiceIceVideoPath : IIceVideoPath, IIceCandidateRefresh
                     continue;
                 }
                 if (result.RemoteEndPoint is not IPEndPoint source || !IPAddress.IsLoopback(source.Address)) continue;
-                var expected = Interlocked.CompareExchange(ref localPeer, source, null) ?? source;
+                var expected = Interlocked.CompareExchange(ref _localPeer, source, null) ?? source;
                 if (expected.Equals(source) && result.ReceivedBytes > 0)
                 {
-                    int sent = Send(agent, data, (nuint)result.ReceivedBytes);
-                    if (outboundProbe is { } report && outboundSamples < 256)
+                    int sent = Send(_agent, data, (nuint)result.ReceivedBytes);
+                    if (_outboundProbe is { } report && _outboundSamples < 256)
                     {
-                        ++outboundSamples;
+                        ++_outboundSamples;
                         report($"quic_ice_tx status={sent} {PacketFingerprint(data.AsSpan(0, result.ReceivedBytes))}");
                     }
                 }
@@ -242,18 +242,18 @@ public sealed class LibjuiceIceVideoPath : IIceVideoPath, IIceCandidateRefresh
 
     void ReceiveFromIce(nint _, nint data, nuint size, nint user)
     {
-        var peer = Volatile.Read(ref localPeer);
-        if (peer is null || size is 0 or > 2048 || Volatile.Read(ref disposed) != 0) return;
+        var peer = Volatile.Read(ref _localPeer);
+        if (peer is null || size is 0 or > 2048 || Volatile.Read(ref _disposed) != 0) return;
         var buffer = ArrayPool<byte>.Shared.Rent((int)size);
         try
         {
             Marshal.Copy(data, buffer, 0, (int)size);
-            if (inboundProbe is { } report && inboundSamples < 256)
+            if (_inboundProbe is { } report && _inboundSamples < 256)
             {
-                ++inboundSamples;
+                ++_inboundSamples;
                 report($"quic_ice_rx {PacketFingerprint(buffer.AsSpan(0, (int)size))}");
             }
-            proxy.SendTo(buffer, 0, (int)size, SocketFlags.None, peer);
+            _proxy.SendTo(buffer, 0, (int)size, SocketFlags.None, peer);
         }
         catch (Exception error) when (error is ObjectDisposedException or SocketException) { }
         finally { ArrayPool<byte>.Shared.Return(buffer); }
@@ -268,11 +268,11 @@ public sealed class LibjuiceIceVideoPath : IIceVideoPath, IIceCandidateRefresh
 
     public void Dispose()
     {
-        if (Interlocked.Exchange(ref disposed, 1) != 0) return;
-        proxy.Dispose();
-        agent.Dispose();
-        uploader.GetAwaiter().GetResult();
-        GC.KeepAlive(receive);
-        GC.KeepAlive(gathered);
+        if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+        _proxy.Dispose();
+        _agent.Dispose();
+        _uploader.GetAwaiter().GetResult();
+        GC.KeepAlive(_receive);
+        GC.KeepAlive(_gathered);
     }
 }

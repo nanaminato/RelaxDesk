@@ -6,50 +6,50 @@ public sealed class NetworkChangeProbe(TimeProvider? clock = null)
 {
     static readonly TimeSpan QuietPeriod = TimeSpan.FromMilliseconds(500);
     static readonly TimeSpan ReplyLimit = TimeSpan.FromSeconds(4);
-    readonly TimeProvider time = clock ?? TimeProvider.System;
-    readonly Lock sync = new();
-    long? changedAt, queuedAt;
-    long sequence;
+    readonly TimeProvider _time = clock ?? TimeProvider.System;
+    readonly Lock _sync = new();
+    long? _changedAt, _queuedAt;
+    long _sequence;
 
     public bool ChangePending
     {
-        get { lock (sync) return changedAt is not null || queuedAt is not null; }
+        get { lock (_sync) return _changedAt is not null || _queuedAt is not null; }
     }
 
     public void Notify()
     {
-        lock (sync) changedAt = time.GetTimestamp();
+        lock (_sync) _changedAt = _time.GetTimestamp();
     }
 
     public NetworkProbeAction Poll()
     {
-        lock (sync)
+        lock (_sync)
         {
-            long now = time.GetTimestamp();
-            if (queuedAt is { } queued)
-                return time.GetElapsedTime(queued, now) >= ReplyLimit ? NetworkProbeAction.Reconnect : NetworkProbeAction.None;
-            if (changedAt is not { } changed || time.GetElapsedTime(changed, now) < QuietPeriod)
+            long now = _time.GetTimestamp();
+            if (_queuedAt is { } queued)
+                return _time.GetElapsedTime(queued, now) >= ReplyLimit ? NetworkProbeAction.Reconnect : NetworkProbeAction.None;
+            if (_changedAt is not { } changed || _time.GetElapsedTime(changed, now) < QuietPeriod)
                 return NetworkProbeAction.None;
-            changedAt = null;
-            queuedAt = now;
+            _changedAt = null;
+            _queuedAt = now;
             return NetworkProbeAction.Ping;
         }
     }
 
     public void Sent(long wireSequence)
     {
-        lock (sync)
-            if (queuedAt is not null) sequence = wireSequence;
+        lock (_sync)
+            if (_queuedAt is not null) _sequence = wireSequence;
     }
 
     public void Acknowledge(long wireSequence)
     {
-        lock (sync)
+        lock (_sync)
         {
-            if (sequence <= 0 || sequence != wireSequence || queuedAt is not { } queued ||
-                time.GetElapsedTime(queued) >= ReplyLimit) return;
-            queuedAt = null;
-            sequence = 0;
+            if (_sequence <= 0 || _sequence != wireSequence || _queuedAt is not { } queued ||
+                _time.GetElapsedTime(queued) >= ReplyLimit) return;
+            _queuedAt = null;
+            _sequence = 0;
         }
     }
 }

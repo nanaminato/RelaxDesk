@@ -37,102 +37,102 @@ public interface ICaptureBackend : IDisposable
 
 public sealed class GdiCaptureBackend : ICaptureBackend
 {
-    readonly Desktop desktop;
-    CapturedFrame? cached;
-    public GdiCaptureBackend(WindowsDisplaySelection? selection=null)=>desktop=new(selection);
+    readonly Desktop _desktop;
+    CapturedFrame? _cached;
+    public GdiCaptureBackend(WindowsDisplaySelection? selection=null)=>_desktop=new(selection);
     public string Name => "gdi";
     public CapturedFrame? Capture(int timeoutMilliseconds = 100)
     {
-        byte[] pixels = desktop.Capture(includePointer: false);
-        int width = desktop.Width, height = desktop.Height;
-        if (cached is { Bgra: { } previous } && cached.Width == width && cached.Height == height &&
+        byte[] pixels = _desktop.Capture(includePointer: false);
+        int width = _desktop.Width, height = _desktop.Height;
+        if (_cached is { Bgra: { } previous } && _cached.Width == width && _cached.Height == height &&
             pixels.AsSpan().SequenceEqual(previous))
             return null;
-        return cached = new(width, height, pixels,
+        return _cached = new(width, height, pixels,
             new(Stopwatch.GetTimestamp(), 1, [], [], 0, 0, false, 0, 0, 0, 0, 0, 0, []));
     }
-    public CapturedFrame? CachedFrame() => cached;
+    public CapturedFrame? CachedFrame() => _cached;
     public byte[] ReadPixels(CapturedFrame frame) => frame.Bgra ?? throw new InvalidOperationException("No GDI pixels");
-    public void Dispose() { cached = null; desktop.Dispose(); }
+    public void Dispose() { _cached = null; _desktop.Dispose(); }
 }
 
 public sealed class DxgiCaptureBackend : ICaptureBackend
 {
-    CapturedFrame? cached;
-    byte[]? cachedReadback;
-    byte[]? pointerShape;
-    readonly bool reusePointerShape;
-    uint frameRateHint;
-    bool captureCopyMetricsAvailable = true;
-    bool? usesWindowsGraphicsCapture;
-    WindowsCursorShape? windowsCursor;
+    CapturedFrame? _cached;
+    byte[]? _cachedReadback;
+    byte[]? _pointerShape;
+    readonly bool _reusePointerShape;
+    uint _frameRateHint;
+    bool _captureCopyMetricsAvailable = true;
+    bool? _usesWindowsGraphicsCapture;
+    WindowsCursorShape? _windowsCursor;
     sealed class Context : ThreadOwned
     {
         public Context(string? device) {if(device is null)NativeMethods.Check(NativeMethods.rd_capture_create(out Handle));else NativeMethods.Check(NativeMethods.rd_capture_create_display(device,out Handle));}
         internal nint Value { get { Verify(); return Handle; } }
         protected override void Destroy(nint handle) => NativeMethods.rd_capture_destroy(handle);
     }
-    readonly Context context;
+    readonly Context _context;
     public DxgiCaptureBackend(string? device=null, bool reusePointerShape=false)
     {
         WindowsDesktopSwitch.SyncThreadToInputDesktop();
         WindowsSessionAccess.EnsureAllowed();
-        context = new(device);
-        this.reusePointerShape = reusePointerShape;
+        _context = new(device);
+        this._reusePointerShape = reusePointerShape;
     }
-    internal nint NativeContext => context.Value;
+    internal nint NativeContext => _context.Value;
     public string Name => "dxgi";
-    public string ColorStatus { get { NativeMethods.Check(NativeMethods.rd_capture_color_status(context.Value, out var json)); return System.Runtime.InteropServices.Marshal.PtrToStringUTF8(json) ?? "{}"; } }
-    public bool UsesWindowsGraphicsCapture => usesWindowsGraphicsCapture ??=
+    public string ColorStatus { get { NativeMethods.Check(NativeMethods.rd_capture_color_status(_context.Value, out var json)); return System.Runtime.InteropServices.Marshal.PtrToStringUTF8(json) ?? "{}"; } }
+    public bool UsesWindowsGraphicsCapture => _usesWindowsGraphicsCapture ??=
         ColorStatus.Contains("\"capture_api\":\"Windows.Graphics.Capture\"", StringComparison.Ordinal);
 
     public void SetFrameRateHint(int framesPerSecond)
     {
         uint hint = framesPerSecond >= 60 ? (uint)framesPerSecond : 0;
-        if (hint == frameRateHint) return;
-        NativeMethods.Check(NativeMethods.rd_capture_set_frame_rate(context.Value, hint));
-        frameRateHint = hint;
+        if (hint == _frameRateHint) return;
+        NativeMethods.Check(NativeMethods.rd_capture_set_frame_rate(_context.Value, hint));
+        _frameRateHint = hint;
     }
 
     public CaptureMetadata? SampleWgcPointer()
     {
         WindowsSessionAccess.EnsureAllowed();
-        if (cached is null) return null;
-        if (cached.Metadata.PointerType == CaptureMetadata.HostManagedPointer) return cached.Metadata;
-        return (windowsCursor ??= new()).Sample();
+        if (_cached is null) return null;
+        if (_cached.Metadata.PointerType == CaptureMetadata.HostManagedPointer) return _cached.Metadata;
+        return (_windowsCursor ??= new()).Sample();
     }
     byte[] Blob(uint kind, byte[]? previous = null)
     {
-        NativeMethods.Check(NativeMethods.rd_capture_blob(context.Value, kind, out var data, out var bytes));
+        NativeMethods.Check(NativeMethods.rd_capture_blob(_context.Value, kind, out var data, out var bytes));
         return NativeMethods.Copy(data, bytes, previous);
     }
     public CapturedFrame? Capture(int timeoutMilliseconds = 100)
     {
         WindowsDesktopSwitch.SyncThreadToInputDesktop();
         WindowsSessionAccess.EnsureAllowed();
-        int hr = NativeMethods.rd_capture_next(context.Value, checked((uint)timeoutMilliseconds), out var info);
-        try{NativeMethods.Check(hr);}catch{cached=null;cachedReadback=null;throw;}
+        int hr = NativeMethods.rd_capture_next(_context.Value, checked((uint)timeoutMilliseconds), out var info);
+        try{NativeMethods.Check(hr);}catch{_cached=null;_cachedReadback=null;throw;}
         if (hr == 1) return null;
-        cached=null;
-        cachedReadback = null;
+        _cached=null;
+        _cachedReadback = null;
         WindowsSessionAccess.EnsureAllowed();
         // The Host treats these buffers as read-only until it serializes them.
-        byte[] shape = Blob(2, pointerShape);
-        if (reusePointerShape) pointerShape = shape;
+        byte[] shape = Blob(2, _pointerShape);
+        if (_reusePointerShape) _pointerShape = shape;
         var metadata = new CaptureMetadata(info.Timestamp, info.Accumulated, Blob(0), Blob(1), info.PointerX, info.PointerY,
             info.PointerVisible != 0 && shape.Length != 0, info.PointerType, info.PointerWidth, info.PointerHeight, info.PointerPitch,
             info.HotspotX, info.HotspotY, shape);
         ulong copyPixels = 0;
-        if (captureCopyMetricsAvailable)
+        if (_captureCopyMetricsAvailable)
         {
-            try { NativeMethods.Check(NativeMethods.rd_capture_copy_pixels(context.Value, out copyPixels)); }
-            catch (EntryPointNotFoundException) { captureCopyMetricsAvailable = false; }
+            try { NativeMethods.Check(NativeMethods.rd_capture_copy_pixels(_context.Value, out copyPixels)); }
+            catch (EntryPointNotFoundException) { _captureCopyMetricsAvailable = false; }
         }
-        return cached=new(checked((int)info.Width), checked((int)info.Height), null, metadata, copyPixels);
+        return _cached=new(checked((int)info.Width), checked((int)info.Height), null, metadata, copyPixels);
     }
     // rd_capture_next retains its owned texture on WAIT_TIMEOUT; access/device errors
     // invalidate this cache. No borrowed duplication resource escapes the native call.
-    public CapturedFrame? CachedFrame(){WindowsSessionAccess.EnsureAllowed();_=context.Value;return cached is { CopyPixels: > 0 } ? cached with { CopyPixels = 0 } : cached;}
+    public CapturedFrame? CachedFrame(){WindowsSessionAccess.EnsureAllowed();_=_context.Value;return _cached is { CopyPixels: > 0 } ? _cached with { CopyPixels = 0 } : _cached;}
     public byte[] ReadPixels(CapturedFrame frame)
     {
         byte[] pixels = new byte[checked(frame.Width * frame.Height * 4)];
@@ -144,21 +144,21 @@ public sealed class DxgiCaptureBackend : ICaptureBackend
     {
         if (destination.Length != checked(frame.Width * frame.Height * 4))
             throw new ArgumentException("Unexpected capture buffer length", nameof(destination));
-        NativeMethods.Check(NativeMethods.rd_capture_pixels(context.Value, destination, (uint)destination.Length));
+        NativeMethods.Check(NativeMethods.rd_capture_pixels(_context.Value, destination, (uint)destination.Length));
     }
 
     internal bool ReadPixelsForReuse(CapturedFrame frame, byte[] destination)
     {
-        _ = context.Value;
+        _ = _context.Value;
         // This buffer is private to the capture consumer and read-only between captures.
-        bool currentFrame = ReferenceEquals(frame.Metadata, cached?.Metadata);
-        if (currentFrame && ReferenceEquals(cachedReadback, destination)) return true;
+        bool currentFrame = ReferenceEquals(frame.Metadata, _cached?.Metadata);
+        if (currentFrame && ReferenceEquals(_cachedReadback, destination)) return true;
         ReadPixels(frame, destination);
-        if (currentFrame) cachedReadback = destination;
+        if (currentFrame) _cachedReadback = destination;
         return false;
     }
 
-    public void Dispose(){cached=null;cachedReadback=null;pointerShape=null;context.Dispose();}
+    public void Dispose(){_cached=null;_cachedReadback=null;_pointerShape=null;_context.Dispose();}
 }
 
 public static class CaptureFrameRefresh

@@ -57,7 +57,7 @@ public sealed partial class ComputerManagerWindow
         {
             var editor = new ViewerWindow(null, managed: true);
             editor.Loaded += (_, _) => _ = editor.Dispatcher.BeginInvoke(() => interact(editor), DispatcherPriority.ApplicationIdle);
-            return editor.EditComputer(window, device, device is null ? null : window.library.ReadCredential(device), new());
+            return editor.EditComputer(window, device, device is null ? null : window._library.ReadCredential(device), new());
         }
 
         static IEnumerable<T> Children<T>(DependencyObject source) where T : DependencyObject
@@ -74,14 +74,14 @@ public sealed partial class ComputerManagerWindow
         {
             try
             {
-                await Until(() => window.collection is not null);
+                await Until(() => window._collection is not null);
                 Check(window.devices.Items.Count == 0 && window.empty.IsVisible, "first launch displays the empty device list");
                 Snapshot("empty.png");
                 var directory = new DeviceDirectorySettings(new Uri("https://fixture.example/"), Guid.NewGuid(), new string('C', 64));
                 var otherDirectory = directory with { ServerId = Guid.NewGuid(), CertificateSha256 = null };
-                await window.Write(() => window.library.RememberDirectory(directory));
-                await window.Write(() => window.library.RememberDirectory(otherDirectory));
-                await window.Write(() => window.library.RememberDirectory(directory with { CertificateSha256 = null }));
+                await window.Write(() => window._library.RememberDirectory(directory));
+                await window.Write(() => window._library.RememberDirectory(otherDirectory));
+                await window.Write(() => window._library.RememberDirectory(directory with { CertificateSha256 = null }));
                 Check(ComputerLibrary.DirectoryChoices(fixtureStore.Load()!).SequenceEqual([directory, otherDirectory]),
                     "saved servers persist with separate UUIDs and keep a confirmed certificate pin");
                 string? listening;
@@ -107,16 +107,16 @@ public sealed partial class ComputerManagerWindow
                     var save = Children<Button>(editor).Single(button => Equals(button.Content, Strings.Get("Devices.Save")));
                     save.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 }) ?? throw new IOException("Add editor did not save");
-                await window.Write(() => window.library.Save(created.Device, created.Password, created.Remember));
+                await window.Write(() => window._library.Save(created.Device, created.Password, created.Remember));
                 var device = fixtureStore.Load()!.Entries.Single();
                 credentialIds.Add(device.CredentialId!.Value);
-                Check(device.Endpoint?.Port == port && window.library.ReadCredential(device)?.Password == password, "save and Credential Manager round trip");
+                Check(device.Endpoint?.Port == port && window._library.ReadCredential(device)?.Password == password, "save and Credential Manager round trip");
                 await window.ChangeDevice(device.Id, entry => entry with
                 {
                     VerifiedHostFingerprint = fingerprint,
                     AdditionalDirectoryAliases = [new(directory, "100000001", fingerprint), new(otherDirectory, "100000002", fingerprint)]
                 });
-                await window.Write(() => window.library.RememberDirectory(directory with { CertificateSha256 = null, UseSystemProxy = false }));
+                await window.Write(() => window._library.RememberDirectory(directory with { CertificateSha256 = null, UseSystemProxy = false }));
                 var updated = fixtureStore.Load()!;
                 Check(updated.DirectoryServers![0] == directory with { UseSystemProxy = false } &&
                     updated.Entries.Single().AdditionalDirectoryAliases is
@@ -147,7 +147,7 @@ public sealed partial class ComputerManagerWindow
 
                 var offline = device with { Id = Guid.NewGuid(), Name = "Offline Workstation", Endpoint = new("127.0.0.1", 1),
                     Preferences = device.Preferences with { FramesPerSecond = 60, Network = 1, Gpu = false, VideoMaximumHeight = 720 }, Favorite = true };
-                await window.Write(() => window.library.Save(offline, password, true));
+                await window.Write(() => window._library.Save(offline, password, true));
                 var second = fixtureStore.Load()!.Entries.Single(entry => entry.Id == offline.Id);
                 credentialIds.Add(second.CredentialId!.Value);
                 Check(second.Preferences.FramesPerSecond == 60 && device.Preferences.FramesPerSecond != 60 &&
@@ -155,10 +155,10 @@ public sealed partial class ComputerManagerWindow
                 var probeClock = Stopwatch.StartNew();
                 await window.Refresh();
                 Console.WriteLine(FormattableString.Invariant($"initial_status_scan_ms={probeClock.Elapsed.TotalMilliseconds:F1} devices=2"));
-                Check(window.presence.State(device) == ComputerReachability.Online, "actual production admission endpoint answers probe");
-                Check(window.presence.State(second) != ComputerReachability.Offline, "first connection failure is debounced");
+                Check(window._presence.State(device) == ComputerReachability.Online, "actual production admission endpoint answers probe");
+                Check(window._presence.State(second) != ComputerReachability.Offline, "first connection failure is debounced");
                 await window.Refresh();
-                Check(window.presence.State(second) == ComputerReachability.Offline, "second failure marks unreachable");
+                Check(window._presence.State(second) == ComputerReachability.Offline, "second failure marks unreachable");
                 var unreachableDirectory = new DeviceDirectorySettings(new Uri("https://127.0.0.1:1/"), Guid.NewGuid())
                     { UseSystemProxy = false };
                 var fallback = device with
@@ -214,7 +214,7 @@ public sealed partial class ComputerManagerWindow
                 }, timeout.Token) == ComputerReachability.Unverified, "wrong TLS certificate never marks the Host online");
                 Check(window.devices.Items.Count == 2, "both devices shown");
                 Check(window.importConnection.IsEnabled && window.importConnection.IsVisible, "connection file import is available");
-                window.detailId = device.Id;
+                window._detailId = device.Id;
                 window.UpdateDetails();
                 Snapshot("cards.png");
                 var anchor = Children<Button>(window.devices).First(button => button.Style == window.FindResource("DeviceMoreButton"));
@@ -234,7 +234,7 @@ public sealed partial class ComputerManagerWindow
                 window.Render();
                 Check(window.devices.Items.Count == 1, "favorites filters devices");
                 window.all.IsChecked = true;
-                await window.Write(() => window.library.Change(current => current with { ListView = true }));
+                await window.Write(() => window._library.Change(current => current with { ListView = true }));
                 window.Width = 650;
                 await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
                 Snapshot("list-compact.png");
@@ -245,9 +245,9 @@ public sealed partial class ComputerManagerWindow
                 string events = await host.StandardOutput.ReadToEndAsync(timeout.Token);
                 Check(host.ExitCode == 0 && !events.Contains("RD_EVENT", StringComparison.Ordinal), "status probe emitted no approval, capture or session events");
                 await window.Refresh();
-                Check(window.presence.State(device) == ComputerReachability.Online, "brief outage retains reachable state");
+                Check(window._presence.State(device) == ComputerReachability.Online, "brief outage retains reachable state");
                 await window.Refresh();
-                Check(window.presence.State(device) == ComputerReachability.Offline, "stopped Host becomes unreachable");
+                Check(window._presence.State(device) == ComputerReachability.Offline, "stopped Host becomes unreachable");
                 var edited = Editor(second, editor =>
                 {
                     ((TextBox)editor.FindName("port")).Text = "2";
@@ -256,22 +256,22 @@ public sealed partial class ComputerManagerWindow
                     var save = Children<Button>(editor).Single(button => Equals(button.Content, Strings.Get("Devices.Save")));
                     save.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 }) ?? throw new IOException("Edit did not save");
-                await window.Write(() => window.library.Save(edited.Device, edited.Password, edited.Remember));
+                await window.Write(() => window._library.Save(edited.Device, edited.Password, edited.Remember));
                 second = fixtureStore.Load()!.Entries.Single(entry => entry.Id == second.Id);
                 credentialIds.Add(second.CredentialId!.Value);
                 Check(second.Endpoint?.Port == 2 && second.Preferences.FramesPerSecond == 120 &&
                     second.Preferences.VideoMaximumHeight == 720, "edit saves changed settings and preserves unrelated options");
                 var pendingDevice = second with { Id = Guid.NewGuid(), Name = "Prompt", Endpoint = new("127.0.0.1", 3) };
-                await window.Write(() => window.library.Save(pendingDevice, "", false));
+                await window.Write(() => window._library.Save(pendingDevice, "", false));
                 var pendingConnection = window.Connect(pendingDevice.Id);
-                await Until(() => window.prompts.ContainsKey(pendingDevice.Id));
-                window.sessions.Close(pendingDevice.Id);
+                await Until(() => window._prompts.ContainsKey(pendingDevice.Id));
+                window._sessions.Close(pendingDevice.Id);
                 await pendingConnection;
-                Check(!window.prompts.ContainsKey(pendingDevice.Id) && window.sessions.Phase(pendingDevice.Id) == ConnectionPhase.Idle,
+                Check(!window._prompts.ContainsKey(pendingDevice.Id) && window._sessions.Phase(pendingDevice.Id) == ConnectionPhase.Idle,
                     "cancel during credential prompt clears the pending session");
                 var failedPromptConnection = window.Connect(pendingDevice.Id);
-                await Until(() => window.prompts.ContainsKey(pendingDevice.Id));
-                var prompt = (StackPanel)window.prompts[pendingDevice.Id].Content;
+                await Until(() => window._prompts.ContainsKey(pendingDevice.Id));
+                var prompt = (StackPanel)window._prompts[pendingDevice.Id].Content;
                 var rememberPrompt = prompt.Children.OfType<CheckBox>().Single();
                 Check(rememberPrompt.IsChecked != true, "connection prompt requires explicit consent to remember");
                 rememberPrompt.IsChecked = true;
@@ -279,29 +279,29 @@ public sealed partial class ComputerManagerWindow
                 prompt.Children.OfType<StackPanel>().Single().Children.OfType<Button>().Single(button => button.IsDefault)
                     .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 await failedPromptConnection;
-                Check(window.sessions.Phase(pendingDevice.Id) == ConnectionPhase.Failed &&
+                Check(window._sessions.Phase(pendingDevice.Id) == ConnectionPhase.Failed &&
                     fixtureStore.Load()!.Entries.Single(entry => entry.Id == pendingDevice.Id).CredentialId is null,
                     "failed connection leaves the prompted credential unsaved");
-                window.sessions.Close(pendingDevice.Id);
+                window._sessions.Close(pendingDevice.Id);
                 var original = fixtureStore.Load()!.Entries.Single(entry => entry.Id == pendingDevice.Id);
-                await window.Write(() => window.library.Save(original with { UserName = "updated-user" },
+                await window.Write(() => window._library.Save(original with { UserName = "updated-user" },
                     password, remember: true, expected: original));
                 var remembered = fixtureStore.Load()!.Entries.Single(entry => entry.Id == pendingDevice.Id);
                 credentialIds.Add(remembered.CredentialId!.Value);
-                Check(window.library.ReadCredential(remembered) == new ViewerCredential("updated-user", password),
+                Check(window._library.ReadCredential(remembered) == new ViewerCredential("updated-user", password),
                     "remembering a prompted credential persists the submitted username and protected password");
-                await window.Write(() => window.library.Save(original, password, remember: true, expected: original));
+                await window.Write(() => window._library.Save(original, password, remember: true, expected: original));
                 Check(fixtureStore.Load()!.Entries.Single(entry => entry.Id == pendingDevice.Id).CredentialId == remembered.CredentialId,
                     "stale prompt cannot replace a newer credential");
-                await window.Write(() => window.library.Delete(pendingDevice.Id));
+                await window.Write(() => window._library.Delete(pendingDevice.Id));
                 await window.Connect(second.Id);
-                Check(window.sessions.Phase(second.Id) == ConnectionPhase.Failed && window.IsVisible, "failed direct connection leaves manager open");
-                window.sessions.Close(second.Id);
+                Check(window._sessions.Phase(second.Id) == ConnectionPhase.Failed && window.IsVisible, "failed direct connection leaves manager open");
+                window._sessions.Close(second.Id);
                 await window.Connect(second.Id);
-                Check(window.sessions.Phase(second.Id) == ConnectionPhase.Failed, "direct connection can be retried");
-                window.sessions.Close(second.Id);
-                await window.Write(() => window.library.Delete(second.Id));
-                Check(fixtureStore.Load()!.Entries is [{ Name: "Office PC" }] && window.library.ReadCredential(second) is null,
+                Check(window._sessions.Phase(second.Id) == ConnectionPhase.Failed, "direct connection can be retried");
+                window._sessions.Close(second.Id);
+                await window.Write(() => window._library.Delete(second.Id));
+                Check(fixtureStore.Load()!.Entries is [{ Name: "Office PC" }] && window._library.ReadCredential(second) is null,
                     "delete removes configuration and protected credential");
                 File.WriteAllText(Path.Combine(root, "devices.json"), "{broken");
                 Check(fixtureStore.Load()?.Entries is [{ Name: "Office PC" }], "backup recovery does not resurrect a deleted device");

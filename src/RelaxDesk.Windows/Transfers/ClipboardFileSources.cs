@@ -9,16 +9,16 @@ public sealed class ClipboardFileSources
     const int RetainedOffers = 8;
     sealed record Source(WindowsFileRoot Root, TransferEntry Entry);
     sealed record Offer(string Id, Dictionary<string, Source> Sources);
-    readonly object sync = new();
-    readonly List<Offer> offers = [];
-    string? latest;
+    readonly object _sync = new();
+    readonly List<Offer> _offers = [];
+    string? _latest;
 
     public TransferEntry[] Latest()
     {
-        lock(sync)return latest is null?[]:[new(latest,true,0)];
+        lock(_sync)return _latest is null?[]:[new(_latest,true,0)];
     }
 
-    public void ClearLatest(){lock(sync)latest=null;}
+    public void ClearLatest(){lock(_sync)_latest=null;}
 
     public static bool IsOfferPath(string path) => path.StartsWith(Prefix, StringComparison.OrdinalIgnoreCase);
 
@@ -39,26 +39,26 @@ public sealed class ClipboardFileSources
         }
         var files = new ClipboardFiles(sources.Values.Select(source => source.Entry.Path).ToArray());
         if (!ClipboardFiles.Valid(files)) throw new InvalidDataException("Invalid clipboard file list");
-        lock (sync)
+        lock (_sync)
         {
             // Keep recent snapshots resolvable while an already-started paste is
             // still listing or opening them. The list is bounded and cleared at
             // session teardown, so no path survives a disconnect.
-            offers.Add(new Offer(id, sources));
-            latest=id;
-            if (offers.Count > RetainedOffers) offers.RemoveAt(0);
+            _offers.Add(new Offer(id, sources));
+            _latest=id;
+            if (_offers.Count > RetainedOffers) _offers.RemoveAt(0);
         }
         return files;
     }
 
     // Session teardown: drop every snapshot so no path survives a disconnect.
-    public void Clear() { lock (sync) { latest=null;offers.Clear(); } }
+    public void Clear() { lock (_sync) { _latest=null;_offers.Clear(); } }
 
     Offer Find(string path)
     {
-        lock (sync)
+        lock (_sync)
         {
-            var offer = offers.LastOrDefault(candidate =>
+            var offer = _offers.LastOrDefault(candidate =>
                 path.Equals(candidate.Id, StringComparison.OrdinalIgnoreCase) ||
                 path.StartsWith(candidate.Id + "/", StringComparison.OrdinalIgnoreCase));
             if (offer is null) throw new IOException("Clipboard selection is no longer available");

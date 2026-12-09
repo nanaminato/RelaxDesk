@@ -24,52 +24,52 @@ public sealed record PipelineRate(double FramesPerSecond,double ApplicationMegab
 public sealed class PipelineMetrics
 {
     public const int StageLimit=32,SampleLimit=4096;
-    readonly Dictionary<string, Queue<(long At, double Milliseconds)>> stages = [];
-    readonly TimeProvider clock;readonly long started;
-    readonly TimeSpan? cpuStart;
-    long bytes, frames,invalid;
-    readonly object sync = new();
+    readonly Dictionary<string, Queue<(long At, double Milliseconds)>> _stages = [];
+    readonly TimeProvider _clock;readonly long _started;
+    readonly TimeSpan? _cpuStart;
+    long _bytes, _frames,_invalid;
+    readonly object _sync = new();
     public PipelineMetrics(TimeProvider? clock=null)
     {
-        this.clock=clock??TimeProvider.System;started=this.clock.GetTimestamp();
-        try{using var process=Process.GetCurrentProcess();cpuStart=process.TotalProcessorTime;}catch(Exception e)when(e is System.ComponentModel.Win32Exception or InvalidOperationException or PlatformNotSupportedException){}
+        this._clock=clock??TimeProvider.System;_started=this._clock.GetTimestamp();
+        try{using var process=Process.GetCurrentProcess();_cpuStart=process.TotalProcessorTime;}catch(Exception e)when(e is System.ComponentModel.Win32Exception or InvalidOperationException or PlatformNotSupportedException){}
     }
     public void Add(string stage, double milliseconds)
     {
-        if(stage is null||stage.Length is <1 or >64||stage.Any(value=>value is not (>= 'a' and <= 'z' or >= '0' and <= '9' or '_'))||!double.IsFinite(milliseconds)||milliseconds<0){Interlocked.Increment(ref invalid);return;}
-        lock (sync)
+        if(stage is null||stage.Length is <1 or >64||stage.Any(value=>value is not (>= 'a' and <= 'z' or >= '0' and <= '9' or '_'))||!double.IsFinite(milliseconds)||milliseconds<0){Interlocked.Increment(ref _invalid);return;}
+        lock (_sync)
         {
-            if (!stages.TryGetValue(stage, out var values))
-            {if(stages.Count==StageLimit){Interlocked.Increment(ref invalid);return;}stages[stage] = values = new();}
+            if (!_stages.TryGetValue(stage, out var values))
+            {if(_stages.Count==StageLimit){Interlocked.Increment(ref _invalid);return;}_stages[stage] = values = new();}
             // Bounded diagnostics; report whole-session totals plus at most the latest 4096 timings.
             if (values.Count == SampleLimit) values.Dequeue();
-            values.Enqueue((clock.GetTimestamp(), milliseconds));
+            values.Enqueue((_clock.GetTimestamp(), milliseconds));
         }
     }
-    public void Traffic(long length){if(length<0){Interlocked.Increment(ref invalid);return;}Interlocked.Add(ref bytes,length);}
-    public void Frame(int length) { if(length<0){Interlocked.Increment(ref invalid);return;}Interlocked.Increment(ref frames); Traffic(length); }
-    public PipelineCounters ReadCounters() => new(Interlocked.Read(ref frames), Interlocked.Read(ref bytes),
-        Math.Max(clock.GetElapsedTime(started).TotalSeconds, .001));
+    public void Traffic(long length){if(length<0){Interlocked.Increment(ref _invalid);return;}Interlocked.Add(ref _bytes,length);}
+    public void Frame(int length) { if(length<0){Interlocked.Increment(ref _invalid);return;}Interlocked.Increment(ref _frames); Traffic(length); }
+    public PipelineCounters ReadCounters() => new(Interlocked.Read(ref _frames), Interlocked.Read(ref _bytes),
+        Math.Max(_clock.GetElapsedTime(_started).TotalSeconds, .001));
     public PipelineSnapshot Snapshot(long dropped,int depth)
     {
-        double elapsed = Math.Max(clock.GetElapsedTime(started).TotalSeconds, .001);
+        double elapsed = Math.Max(_clock.GetElapsedTime(_started).TotalSeconds, .001);
         KeyValuePair<string,(long At, double Milliseconds)[]>[] samples;
-        lock(sync)samples=stages.Select(pair=>new KeyValuePair<string,(long At, double Milliseconds)[]>(pair.Key,pair.Value.ToArray())).ToArray();
-        long now = clock.GetTimestamp();
+        lock(_sync)samples=_stages.Select(pair=>new KeyValuePair<string,(long At, double Milliseconds)[]>(pair.Key,pair.Value.ToArray())).ToArray();
+        long now = _clock.GetTimestamp();
         var timings = samples.Select(pair =>
         {
             double[] sorted = pair.Value.Select(sample => sample.Milliseconds).Order().ToArray();
             double P(double q) => sorted[Math.Clamp((int)Math.Ceiling(sorted.Length * q) - 1, 0, sorted.Length - 1)];
             return new StageTiming(pair.Key,sorted.Length,P(.5),P(.95))
             {
-                RecentMeanMilliseconds = pair.Value.Where(sample => clock.GetElapsedTime(sample.At, now).TotalSeconds <= 10)
+                RecentMeanMilliseconds = pair.Value.Where(sample => _clock.GetElapsedTime(sample.At, now).TotalSeconds <= 10)
                     .Average(sample => (double?)sample.Milliseconds)
             };
         }).ToArray();
         double? cpu=null;long? memory=null;
-        try{using var process=Process.GetCurrentProcess();if(cpuStart is{} start)cpu=(process.TotalProcessorTime-start).TotalSeconds/elapsed/Environment.ProcessorCount*100;memory=process.WorkingSet64;}
+        try{using var process=Process.GetCurrentProcess();if(_cpuStart is{} start)cpu=(process.TotalProcessorTime-start).TotalSeconds/elapsed/Environment.ProcessorCount*100;memory=process.WorkingSet64;}
         catch(Exception e)when(e is System.ComponentModel.Win32Exception or InvalidOperationException or PlatformNotSupportedException){}
-        return new(Interlocked.Read(ref frames),Interlocked.Read(ref bytes),elapsed,Math.Max(0,dropped),Math.Max(0,depth),cpu,memory,Interlocked.Read(ref invalid),timings);
+        return new(Interlocked.Read(ref _frames),Interlocked.Read(ref _bytes),elapsed,Math.Max(0,dropped),Math.Max(0,depth),cpu,memory,Interlocked.Read(ref _invalid),timings);
     }
     public string Report(long dropped,int depth)
     {

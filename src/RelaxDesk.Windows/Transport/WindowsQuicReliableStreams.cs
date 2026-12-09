@@ -25,7 +25,7 @@ public sealed partial class WindowsQuicDatagrams
     [DllImport(Library, EntryPoint = "rd_quic_stream_close", CallingConvention = CallingConvention.Cdecl)]
     static extern void CloseStream(nint stream);
 
-    public void EnableReliableStreams() => RequireSuccess(EnableStreams(handle), "enable reliable streams");
+    public void EnableReliableStreams() => RequireSuccess(EnableStreams(_handle), "enable reliable streams");
 
     public ValueTask<Stream> OpenReliableStream(CancellationToken cancellation, ushort? priority = null) => GetStream(accept: false, cancellation, priority);
     public ValueTask<Stream> AcceptReliableStream(CancellationToken cancellation, ushort? priority = null) => GetStream(accept: true, cancellation, priority);
@@ -38,12 +38,12 @@ public sealed partial class WindowsQuicDatagrams
             bool retained = false;
             try
             {
-                handle.DangerousAddRef(ref retained);
-                int status = accept ? AcceptStream(handle, out nint value) : OpenStream(handle, out value);
+                _handle.DangerousAddRef(ref retained);
+                int status = accept ? AcceptStream(_handle, out nint value) : OpenStream(_handle, out value);
                 if (status != Retry)
                 {
                     RequireSuccess(status, "get reliable stream");
-                    var child = new StreamHandle(handle, value);
+                    var child = new StreamHandle(_handle, value);
                     retained = false;
                     try
                     {
@@ -62,19 +62,19 @@ public sealed partial class WindowsQuicDatagrams
                     return new NativeQuicStream<StreamHandle>(child, ReadStream, WriteStream, WaitStream);
                 }
             }
-            finally { if (retained) handle.DangerousRelease(); }
+            finally { if (retained) _handle.DangerousRelease(); }
             await Task.Delay(5, cancellation).ConfigureAwait(false);
         }
     }
 
     sealed class StreamHandle : SafeHandleZeroOrMinusOneIsInvalid
     {
-        readonly Handle owner;
-        public StreamHandle(Handle owner, nint value) : base(true) { this.owner = owner; SetHandle(value); }
+        readonly Handle _owner;
+        public StreamHandle(Handle owner, nint value) : base(true) { this._owner = owner; SetHandle(value); }
         protected override bool ReleaseHandle()
         {
             try { CloseStream(handle); }
-            finally { owner.DangerousRelease(); }
+            finally { _owner.DangerousRelease(); }
             return true;
         }
     }

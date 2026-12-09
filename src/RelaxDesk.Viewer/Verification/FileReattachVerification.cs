@@ -12,7 +12,7 @@ namespace RelaxDesk.Viewer;
 
 public sealed partial class ViewerWindow
 {
-    Action<SessionClient>? fileConnectionForVerification;
+    Action<SessionClient>? _fileConnectionForVerification;
 
     internal static void VerifyFileReattach(Application app, string hostPath, string output, bool controlFallback = false, bool ipv6 = false)
     {
@@ -69,7 +69,7 @@ public sealed partial class ViewerWindow
         window.gpuRendering.IsChecked = false;
         window.SelectFileRateForVerification(2);
         SessionClient? connection = null;
-        window.fileConnectionForVerification = observed => connection = observed;
+        window._fileConnectionForVerification = observed => connection = observed;
         Task<AttemptResult>? running = null;
 
         async Task Until(Func<bool> condition)
@@ -91,7 +91,7 @@ public sealed partial class ViewerWindow
                     SessionCapabilities.All, Network: controlFallback ? NetworkMode.Auto : NetworkMode.Tcp,
                     FullControl: true, UserName: user, RgbLossless: true);
                 running = window.ConnectVideoAttempt(target, null, ct, () => { });
-                await Until(() => window.smokeFrames > 0 && window.fileQueue is not null && connection is not null);
+                await Until(() => window._smokeFrames > 0 && window._fileQueue is not null && connection is not null);
                 if (connection is not { SupportsFileRecovery: true, Data: { } oldFile })
                     throw new IOException("Viewer did not negotiate file reattachment");
                 if (connection.DirectControlEndpoint != new ConnectionEndpoint(loopback, port))
@@ -102,12 +102,12 @@ public sealed partial class ViewerWindow
                 {
                     if (!connection.SupportsControlFallback || !connection.ControlUsesQuic || oldVideo.TransportName != "UDP")
                         throw new IOException("Viewer did not negotiate QUIC control fallback");
-                    int before = window.smokeFrames;
+                    int before = window._smokeFrames;
                     long controlCutAt = Stopwatch.GetTimestamp();
                     oldControl.Dispose();
                     await Until(() => !connection.ControlUsesQuic);
                     double handoffMs = Stopwatch.GetElapsedTime(controlCutAt).TotalMilliseconds;
-                    await Until(() => window.smokeFrames > before + 3);
+                    await Until(() => window._smokeFrames > before + 3);
                     if (connection.Video.TransportName != "UDP" || !ReferenceEquals(connection.Video, oldVideo) ||
                         !ReferenceEquals(connection.Data, oldFile) || Volatile.Read(ref approvals) != 1)
                         throw new IOException("WPF did not preserve video and files during control fallback");
@@ -118,24 +118,24 @@ public sealed partial class ViewerWindow
                 }
                 if (oldVideo.TransportName != "TCP/TLS")
                     throw new IOException("Viewer did not establish the expected TCP video stream");
-                var originalQueue = window.fileQueue!;
+                var originalQueue = window._fileQueue!;
                 var id = (await originalQueue.EnqueueUploads([source], "", ct)).Single();
                 await Until(() => originalQueue.Snapshot().Any(job => job.Id == id && job.CompletedBytes >= 128 * 1024));
-                int frameAtCut = window.smokeFrames;
+                int frameAtCut = window._smokeFrames;
                 long cutAt = Stopwatch.GetTimestamp();
                 oldFile.Dispose();
-                await Until(() => window.fileQueue is { } queue && !ReferenceEquals(queue, originalQueue) &&
+                await Until(() => window._fileQueue is { } queue && !ReferenceEquals(queue, originalQueue) &&
                     queue.Snapshot().Any(job => job.Id == id && job.State == TransferJobState.Completed));
-                var restored = window.fileQueue!.Snapshot().Single(job => job.Id == id);
+                var restored = window._fileQueue!.Snapshot().Single(job => job.Id == id);
                 byte[] received = await File.ReadAllBytesAsync(Path.Combine(hostRoot, "transfer.bin"), ct);
                 bool matchingHash = SHA256.HashData(received).SequenceEqual(SHA256.HashData(payload));
                 if (restored.ResumedFrom <= 0 || restored.ResumedFrom >= payload.Length ||
                     !matchingHash ||
                     ReferenceEquals(connection.Data, oldFile) || !ReferenceEquals(connection.Control, oldControl) ||
-                    !ReferenceEquals(connection.Video, oldVideo) || window.smokeFrames <= frameAtCut || Volatile.Read(ref approvals) != 1)
+                    !ReferenceEquals(connection.Video, oldVideo) || window._smokeFrames <= frameAtCut || Volatile.Read(ref approvals) != 1)
                     throw new IOException($"WPF file recovery mismatch: offset={restored.ResumedFrom}, hash={matchingHash}, " +
                         $"new_file={!ReferenceEquals(connection.Data, oldFile)}, same_control={ReferenceEquals(connection.Control, oldControl)}, " +
-                        $"same_video={ReferenceEquals(connection.Video, oldVideo)}, frames_after_cut={window.smokeFrames - frameAtCut}, approvals={Volatile.Read(ref approvals)}");
+                        $"same_video={ReferenceEquals(connection.Video, oldVideo)}, frames_after_cut={window._smokeFrames - frameAtCut}, approvals={Volatile.Read(ref approvals)}");
                 Console.WriteLine($"PASS WPF kept the same upload job, resumed at byte {restored.ResumedFrom}, and matched SHA-256 in {Stopwatch.GetElapsedTime(cutAt).TotalMilliseconds:F1} ms with live video and original control");
                 if (ipv6) Console.WriteLine("PASS WPF IPv6 loopback session retained TCP video and control during file reattachment");
                 await Finish();

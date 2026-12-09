@@ -29,7 +29,7 @@ public sealed partial class ViewerWindow
             {
                 await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
                 double compactHeight = window.Height;
-                Check(window.BasicConnectionReady && !window.optionsExpanded && window.Width == 560);
+                Check(window.BasicConnectionReady && !window._optionsExpanded && window.Width == 560);
                 Check(window.rememberCredentials.IsVisible && window.rememberCredentials.IsChecked != true);
                 window.port.Text = "48200"; window.port.UpdateLayout();
                 Check(window.port.GetRectFromCharacterIndex(4, true).Right <= window.port.ActualWidth - window.port.Padding.Right);

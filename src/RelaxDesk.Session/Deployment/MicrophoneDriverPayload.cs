@@ -134,8 +134,8 @@ internal sealed record MicrophoneDriverPayload(string InfPath, Version Version)
 
     internal static Version ReadInfVersion(string path)
     {
-        const uint InfStyleWin4 = 2;
-        using var inf = SetupOpenInfFileW(path, "MEDIA", InfStyleWin4, 0);
+        const uint infStyleWin4 = 2;
+        using var inf = SetupOpenInfFileW(path, "MEDIA", infStyleWin4, 0);
         if (inf.IsInvalid) throw new Win32Exception(Marshal.GetLastWin32Error(), "Open virtual microphone INF");
         var value = new StringBuilder(96);
         if (!SetupGetLineTextW(0, inf, "Version", "DriverVer", value, (uint)value.Capacity, out _))

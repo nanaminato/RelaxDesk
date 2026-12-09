@@ -63,7 +63,7 @@ public static class SystemAudioCodecBenchmark
                 bytes += wire.Length;
                 wire.Position = 0;
                 var decoded = receiver is null ? await AudioProtocol.Read(wire) : (await receiver.Read(wire, default)).Frame;
-                if (decoded.Sequence != i + 1 || decoded.Timestamp100ns != timestamp || decoded.Discontinuity != boundary ||
+                if (decoded.Sequence != i + 1 || decoded.Timestamp100Ns != timestamp || decoded.Discontinuity != boundary ||
                     decoded.Frames != SystemAudioFormat.FrameSamples || wire.Position != wire.Length ||
                     receiver is null && !decoded.Data.AsSpan().SequenceEqual(pcm))
                     throw new IOException("Unexpected audio codec round trip");

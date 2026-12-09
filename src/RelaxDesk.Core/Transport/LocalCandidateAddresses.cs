@@ -9,13 +9,13 @@ internal sealed class LocalCandidateAddresses
     internal static readonly Lazy<LocalCandidateAddresses> Shared = new(() => new());
     static readonly TimeSpan QuietPeriod = TimeSpan.FromMilliseconds(500);
     static readonly TimeSpan MaximumAge = TimeSpan.FromSeconds(30);
-    readonly object sync = new();
-    readonly TimeProvider clock;
-    readonly Func<IPAddress[]> gather;
-    long? changedAt;
-    long collectedAt;
-    long generation;
-    IPAddress[]? cached;
+    readonly object _sync = new();
+    readonly TimeProvider _clock;
+    readonly Func<IPAddress[]> _gather;
+    long? _changedAt;
+    long _collectedAt;
+    long _generation;
+    IPAddress[]? _cached;
 
     LocalCandidateAddresses() : this(TimeProvider.System, Gather)
     {
@@ -25,37 +25,37 @@ internal sealed class LocalCandidateAddresses
 
     internal LocalCandidateAddresses(TimeProvider clock, Func<IPAddress[]> gather)
     {
-        this.clock = clock;
-        this.gather = gather;
+        this._clock = clock;
+        this._gather = gather;
     }
 
     internal void Invalidate()
     {
-        lock (sync)
+        lock (_sync)
         {
-            changedAt = clock.GetTimestamp();
-            cached = null;
+            _changedAt = _clock.GetTimestamp();
+            _cached = null;
         }
     }
 
     internal (long Generation, IPAddress[] Addresses) Read()
     {
-        lock (sync)
+        lock (_sync)
         {
-            long now = clock.GetTimestamp();
-            if (changedAt is long changed)
+            long now = _clock.GetTimestamp();
+            if (_changedAt is long changed)
             {
-                if (clock.GetElapsedTime(changed, now) < QuietPeriod)
-                    return (generation, gather());
-                generation++;
-                changedAt = null;
+                if (_clock.GetElapsedTime(changed, now) < QuietPeriod)
+                    return (_generation, _gather());
+                _generation++;
+                _changedAt = null;
             }
-            if (cached is null || clock.GetElapsedTime(collectedAt, now) >= MaximumAge)
+            if (_cached is null || _clock.GetElapsedTime(_collectedAt, now) >= MaximumAge)
             {
-                cached = gather();
-                collectedAt = now;
+                _cached = _gather();
+                _collectedAt = now;
             }
-            return (generation, cached);
+            return (_generation, _cached);
         }
     }
 

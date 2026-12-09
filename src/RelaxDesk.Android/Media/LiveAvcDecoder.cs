@@ -193,9 +193,9 @@ internal sealed class LiveAvcDecoder : IDisposable
             if (frame.Data.Length > input.Remaining())
                 throw new InvalidDataException("AVC frame exceeds MediaCodec input buffer capacity.");
             input.Put(frame.Data);
-            codec.QueueInputBuffer(index, 0, frame.Data.Length, frame.Timestamp100ns / 10, MediaCodecBufferFlags.None);
+            codec.QueueInputBuffer(index, 0, frame.Data.Length, frame.Timestamp100Ns / 10, MediaCodecBufferFlags.None);
             if (submittedAt.Count >= 64) submittedAt.Remove(submittedAt.Keys.First());
-            submittedAt[frame.Timestamp100ns / 10] = (Stopwatch.GetTimestamp(), frame with { Data = [], Metadata = [] });
+            submittedAt[frame.Timestamp100Ns / 10] = (Stopwatch.GetTimestamp(), frame with { Data = [], Metadata = [] });
             return true;
         }
         return false;

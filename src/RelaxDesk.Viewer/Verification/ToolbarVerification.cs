@@ -17,10 +17,10 @@ internal static class ToolbarVerification
 
     static bool IsAboveOwner(nint toolbar, nint owner)
     {
-        const uint PreviousInZOrder = 3;
+        const uint previousInZOrder = 3;
         var visited = new HashSet<nint>();
-        for (nint window = GetWindow(owner, PreviousInZOrder); window != 0 && visited.Add(window);
-            window = GetWindow(window, PreviousInZOrder))
+        for (nint window = GetWindow(owner, previousInZOrder); window != 0 && visited.Add(window);
+            window = GetWindow(window, previousInZOrder))
             if (window == toolbar) return true;
         return false;
     }
@@ -235,40 +235,40 @@ public sealed partial class ViewerWindow
 
     internal void VerifyMicrophoneSessionNotifications()
     {
-        const uint SessionChange = 0x02B1;
+        const uint sessionChange = 0x02B1;
         RegisterMicrophoneSessionNotifications();
         try
         {
-            if (microphoneNotificationHandle == 0)
+            if (_microphoneNotificationHandle == 0)
                 throw new InvalidOperationException("The test window could not register for Windows session notifications");
-            nint notificationWindow = microphoneNotificationHandle;
-            nint localSession = (nint)microphoneNotificationSession;
+            nint notificationWindow = _microphoneNotificationHandle;
+            nint localSession = (nint)_microphoneNotificationSession;
             foreach (int reason in new[] { 2, 4, 6, 7, 9, 11 })
             {
                 using var pending = new CancellationTokenSource();
-                microphoneLifetime = pending;
-                microphoneTerminalStatus = null;
-                SendMessageW(notificationWindow, SessionChange, reason, localSession + 1);
-                SendMessageW(notificationWindow, SessionChange, 8, localSession); // Unlock
+                _microphoneLifetime = pending;
+                _microphoneTerminalStatus = null;
+                SendMessageW(notificationWindow, sessionChange, reason, localSession + 1);
+                SendMessageW(notificationWindow, sessionChange, 8, localSession); // Unlock
                 if (pending.IsCancellationRequested) throw new InvalidOperationException("An unrelated session or unlock canceled the microphone");
-                SendMessageW(notificationWindow, SessionChange, reason, localSession);
-                if (!pending.IsCancellationRequested || microphoneTerminalStatus != "Microphone.LocalDesktopUnavailable")
+                SendMessageW(notificationWindow, sessionChange, reason, localSession);
+                if (!pending.IsCancellationRequested || _microphoneTerminalStatus != "Microphone.LocalDesktopUnavailable")
                     throw new InvalidOperationException($"Session event {reason} did not stop the microphone");
-                SendMessageW(notificationWindow, SessionChange, 8, localSession);
-                if (!ReferenceEquals(microphoneLifetime, pending) || !pending.IsCancellationRequested)
+                SendMessageW(notificationWindow, sessionChange, 8, localSession);
+                if (!ReferenceEquals(_microphoneLifetime, pending) || !pending.IsCancellationRequested)
                     throw new InvalidOperationException("Unlock restarted the microphone");
             }
             RemoveMicrophoneSessionNotifications();
             using var afterUnsubscribe = new CancellationTokenSource();
-            microphoneLifetime = afterUnsubscribe;
-            SendMessageW(notificationWindow, SessionChange, 7, localSession);
+            _microphoneLifetime = afterUnsubscribe;
+            SendMessageW(notificationWindow, sessionChange, 7, localSession);
             if (afterUnsubscribe.IsCancellationRequested) throw new InvalidOperationException("Microphone notification remained subscribed");
             Console.WriteLine("PASS microphone HWND notification cancellation and unlock behavior (synthetic notifications)");
         }
         finally
         {
-            microphoneLifetime = null;
-            microphoneTerminalStatus = null;
+            _microphoneLifetime = null;
+            _microphoneTerminalStatus = null;
             RemoveMicrophoneSessionNotifications();
         }
     }

@@ -15,8 +15,8 @@ public interface IResumableIncomingTransferFile : IIncomingTransferFile
 }
 public sealed class TransferControl
 {
-    int paused;
-    public bool Paused { get => Volatile.Read(ref paused) != 0; set => Interlocked.Exchange(ref paused, value ? 1 : 0); }
+    int _paused;
+    public bool Paused { get => Volatile.Read(ref _paused) != 0; set => Interlocked.Exchange(ref _paused, value ? 1 : 0); }
 }
 public sealed record TransferProgress(long Completed, long Total, double BytesPerSecond, double? RemainingSeconds);
 public sealed class TransferRejectedException(string code) : IOException("File operation rejected: " + code)
@@ -29,38 +29,38 @@ public sealed class TransferRejectedException(string code) : IOException("File o
 public sealed class FileTransferClient : IAsyncDisposable
 {
     sealed class ChannelInterrupted(Exception cause) : IOException("File data transport interrupted", cause);
-    readonly Stream data;
-    readonly SemaphoreSlim operation = new(1);
-    readonly CancellationTokenSource lifetime;
-    readonly CancellationToken sessionToken;
-    readonly Task heartbeat;
-    long rate; // Zero disables upload/download pacing; chunk and authorization bounds still apply.
-    long linkRateCeiling; // Zero means no link-adaptive cap.
+    readonly Stream _data;
+    readonly SemaphoreSlim _operation = new(1);
+    readonly CancellationTokenSource _lifetime;
+    readonly CancellationToken _sessionToken;
+    readonly Task _heartbeat;
+    long _rate; // Zero disables upload/download pacing; chunk and authorization bounds still apply.
+    long _linkRateCeiling; // Zero means no link-adaptive cap.
     public bool SupportsResume { get; }
     public bool SupportsClipboardFiles{get;}
-    public long UploadedBytes => Interlocked.Read(ref uploadedBytes);
-    public long DownloadedBytes => Interlocked.Read(ref downloadedBytes);
+    public long UploadedBytes => Interlocked.Read(ref _uploadedBytes);
+    public long DownloadedBytes => Interlocked.Read(ref _downloadedBytes);
     public long EffectiveRateLimitBytesPerSecond
     {
         get
         {
-            long user = Interlocked.Read(ref rate), link = Interlocked.Read(ref linkRateCeiling);
+            long user = Interlocked.Read(ref _rate), link = Interlocked.Read(ref _linkRateCeiling);
             return user == 0 ? link : link == 0 ? user : Math.Min(user, link);
         }
     }
-    long uploadedBytes, downloadedBytes;
-    long sent, received;
-    int disposed, failed;
+    long _uploadedBytes, _downloadedBytes;
+    long _sent, _received;
+    int _disposed, _failed;
     public event Action? Closed;
     public event Action<IOException>? TransportInterrupted;
-    public bool Active => Volatile.Read(ref disposed) == 0 && !lifetime.IsCancellationRequested;
+    public bool Active => Volatile.Read(ref _disposed) == 0 && !_lifetime.IsCancellationRequested;
     void FailChannel(Exception error)
     {
-        if (Interlocked.Exchange(ref failed, 1) != 0) return;
-        try { lifetime.Cancel(); } catch (ObjectDisposedException) { }
-        data.Dispose();
+        if (Interlocked.Exchange(ref _failed, 1) != 0) return;
+        try { _lifetime.Cancel(); } catch (ObjectDisposedException) { }
+        _data.Dispose();
         Closed?.Invoke();
-        if (!sessionToken.IsCancellationRequested && error is ChannelInterrupted interruption)
+        if (!_sessionToken.IsCancellationRequested && error is ChannelInterrupted interruption)
             TransportInterrupted?.Invoke(interruption);
     }
     public void RetireTransportForRecovery() => FailChannel(new ChannelInterrupted(new IOException("Host offered a replacement file channel")));
@@ -68,28 +68,28 @@ public sealed class FileTransferClient : IAsyncDisposable
     public FileTransferClient(Stream data, CancellationToken session, long maximumBytesPerSecond = 20 * 1024 * 1024, bool supportsResume = false,bool supportsClipboardFiles=false)
     {
         if (maximumBytesPerSecond != 0 && (maximumBytesPerSecond is < 64 * 1024 or > MaximumRateBytesPerSecond)) throw new ArgumentOutOfRangeException(nameof(maximumBytesPerSecond));
-        this.data = data; rate = maximumBytesPerSecond; SupportsResume = supportsResume; sessionToken = session; lifetime = CancellationTokenSource.CreateLinkedTokenSource(session);
+        this._data = data; _rate = maximumBytesPerSecond; SupportsResume = supportsResume; _sessionToken = session; _lifetime = CancellationTokenSource.CreateLinkedTokenSource(session);
         SupportsClipboardFiles=supportsClipboardFiles;
-        heartbeat = Task.Run(async () =>
+        _heartbeat = Task.Run(async () =>
         {
             try
             {
                 while (true)
                 {
-                    await Task.Delay(TimeSpan.FromSeconds(5), lifetime.Token);
-                    if (!await operation.WaitAsync(0, lifetime.Token)) continue;
-                    try { await Ping(); } finally { operation.Release(); }
+                    await Task.Delay(TimeSpan.FromSeconds(5), _lifetime.Token);
+                    if (!await _operation.WaitAsync(0, _lifetime.Token)) continue;
+                    try { await Ping(); } finally { _operation.Release(); }
                 }
             }
             catch (Exception error) when (error is IOException or InvalidDataException or OperationCanceledException or ObjectDisposedException)
-            { if (!lifetime.IsCancellationRequested) FailChannel(error); }
+            { if (!_lifetime.IsCancellationRequested) FailChannel(error); }
         });
     }
     public void SetLinkRateCeiling(long bytesPerSecond)
     {
         if (bytesPerSecond < 0 || bytesPerSecond > MaximumRateBytesPerSecond)
             throw new ArgumentOutOfRangeException(nameof(bytesPerSecond));
-        Interlocked.Exchange(ref linkRateCeiling, bytesPerSecond);
+        Interlocked.Exchange(ref _linkRateCeiling, bytesPerSecond);
     }
     // File payload budget, in bytes/s, is one quarter of the video target in bits/s.
     // This is not a link-capacity estimate and excludes JSON/base64/TLS/IP overhead.
@@ -115,17 +115,17 @@ public sealed class FileTransferClient : IAsyncDisposable
     }
     async Task Send(TransferMessage message, CancellationToken ct = default)
     {
-        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token, ct); deadline.CancelAfter(TimeSpan.FromSeconds(15));
-        try { await FileDataProtocol.Write(data, message with { Sequence = ++sent }, deadline.Token); }
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token, ct); deadline.CancelAfter(TimeSpan.FromSeconds(15));
+        try { await FileDataProtocol.Write(_data, message with { Sequence = ++_sent }, deadline.Token); }
         catch (Exception error) when (error is IOException or OperationCanceledException or ObjectDisposedException) { throw new ChannelInterrupted(error); }
     }
     async Task<TransferMessage> Read(CancellationToken ct = default)
     {
-        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token, ct); deadline.CancelAfter(TimeSpan.FromSeconds(30));
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token, ct); deadline.CancelAfter(TimeSpan.FromSeconds(30));
         TransferMessage message;
-        try { message = await FileDataProtocol.Read(data, deadline.Token); }
+        try { message = await FileDataProtocol.Read(_data, deadline.Token); }
         catch (Exception error) when (error is IOException or OperationCanceledException or ObjectDisposedException) { throw new ChannelInterrupted(error); }
-        if (message.Sequence != ++received) throw new InvalidDataException("Replayed/out-of-order file response");
+        if (message.Sequence != ++_received) throw new InvalidDataException("Replayed/out-of-order file response");
         return message;
     }
     async Task<TransferMessage> Response(string id, string kind, CancellationToken ct = default)
@@ -163,7 +163,7 @@ public sealed class FileTransferClient : IAsyncDisposable
         var interval = Stopwatch.StartNew();
         while (control?.Paused == true)
         {
-            ct.ThrowIfCancellationRequested(); lifetime.Token.ThrowIfCancellationRequested();
+            ct.ThrowIfCancellationRequested(); _lifetime.Token.ThrowIfCancellationRequested();
             if (interval.Elapsed.TotalSeconds >= 5) { await Ping(ct); interval.Restart(); }
             await Task.Delay(100, ct);
         }
@@ -176,7 +176,7 @@ public sealed class FileTransferClient : IAsyncDisposable
     public async Task<TransferEntry[]> List(string relative, int offset, CancellationToken ct)
     {
         _ = TransferPaths.Relative(relative, true);
-        await operation.WaitAsync(ct);
+        await _operation.WaitAsync(ct);
         try
         {
             ct.ThrowIfCancellationRequested();
@@ -185,12 +185,12 @@ public sealed class FileTransferClient : IAsyncDisposable
             return (await Response(id, "entries")).Entries!;
         }
         catch (Exception error) when (error is ChannelInterrupted or InvalidDataException) { FailChannel(error); throw; }
-        finally { operation.Release(); }
+        finally { _operation.Release(); }
     }
     public async Task<string?> LatestClipboardOffer(CancellationToken ct)
     {
         if(!SupportsClipboardFiles)throw new InvalidOperationException("File clipboard not negotiated");
-        if(!await operation.WaitAsync(0,ct))return null;
+        if(!await _operation.WaitAsync(0,ct))return null;
         try
         {
             string id=Guid.NewGuid().ToString("N");
@@ -202,7 +202,7 @@ public sealed class FileTransferClient : IAsyncDisposable
             return entry.Path;
         }
         catch(Exception error)when(error is ChannelInterrupted or InvalidDataException){FailChannel(error);throw;}
-        finally{operation.Release();}
+        finally{_operation.Release();}
     }
 
     public async Task<ClipboardFiles> ReadClipboardOffer(string offerId,CancellationToken ct)
@@ -224,7 +224,7 @@ public sealed class FileTransferClient : IAsyncDisposable
     public async Task CreateDirectory(string relative, CancellationToken ct)
     {
         _ = TransferPaths.Relative(relative);
-        await operation.WaitAsync(ct);
+        await _operation.WaitAsync(ct);
         try
         {
             ct.ThrowIfCancellationRequested();
@@ -233,19 +233,19 @@ public sealed class FileTransferClient : IAsyncDisposable
             await Response(id, "result");
         }
         catch (Exception error) when (error is ChannelInterrupted or InvalidDataException) { FailChannel(error); throw; }
-        finally { operation.Release(); }
+        finally { _operation.Release(); }
     }
     public async Task<long> ClipboardVersion(CancellationToken ct)
     {
-        if(!SupportsClipboardFiles)throw new InvalidOperationException("File clipboard not negotiated");await operation.WaitAsync(ct);
+        if(!SupportsClipboardFiles)throw new InvalidOperationException("File clipboard not negotiated");await _operation.WaitAsync(ct);
         try{ct.ThrowIfCancellationRequested();string id=Guid.NewGuid().ToString("N");await Send(new("clipboard-get",id));return (await Response(id,"clipboard-version")).Offset;}
-        catch(Exception error)when(error is ChannelInterrupted or InvalidDataException){FailChannel(error);throw;}finally{operation.Release();}
+        catch(Exception error)when(error is ChannelInterrupted or InvalidDataException){FailChannel(error);throw;}finally{_operation.Release();}
     }
     public async Task PrepareClipboard(ClipboardFiles files,long expectedVersion,CancellationToken ct)
     {
-        if(!SupportsClipboardFiles||!ClipboardFiles.Valid(files)||expectedVersion is <0 or >uint.MaxValue)throw new InvalidDataException("Invalid file clipboard request");await operation.WaitAsync(ct);
+        if(!SupportsClipboardFiles||!ClipboardFiles.Valid(files)||expectedVersion is <0 or >uint.MaxValue)throw new InvalidDataException("Invalid file clipboard request");await _operation.WaitAsync(ct);
         try{ct.ThrowIfCancellationRequested();string id=Guid.NewGuid().ToString("N");await Send(new("clipboard-set",id,Offset:expectedVersion,Clipboard:files.Own()));await Response(id,"result");}
-        catch(Exception error)when(error is ChannelInterrupted or InvalidDataException){FailChannel(error);throw;}finally{operation.Release();}
+        catch(Exception error)when(error is ChannelInterrupted or InvalidDataException){FailChannel(error);throw;}finally{_operation.Release();}
     }
     async Task CommitAcknowledged(string id)
     {
@@ -257,22 +257,22 @@ public sealed class FileTransferClient : IAsyncDisposable
         bool entered = false;
         try
         {
-            await operation.WaitAsync(ct); entered = true; string id = Guid.NewGuid().ToString("N");
+            await _operation.WaitAsync(ct); entered = true; string id = Guid.NewGuid().ToString("N");
             await Send(new("forget", id, ResumeToken: token), ct); await Response(id, "result", ct); return true;
         }
         catch (TransferRejectedException error) when (error.Code == "resume-unavailable") { return true; }
         catch (Exception error) when (error is IOException or OperationCanceledException or ObjectDisposedException)
         { if (entered) FailChannel(error); return false; }
-        finally { if (entered) operation.Release(); await resume.DisposeAsync(); }
+        finally { if (entered) _operation.Release(); await resume.DisposeAsync(); }
     }
     public async Task Upload(string relative, Stream source, bool overwrite, CancellationToken ct, TransferControl? control = null, Action<TransferProgress>? progress = null, TransferResumeState? resume = null)
     {
-        using var job = CancellationTokenSource.CreateLinkedTokenSource(ct, lifetime.Token); ct = job.Token;
+        using var job = CancellationTokenSource.CreateLinkedTokenSource(ct, _lifetime.Token); ct = job.Token;
         relative = TransferPaths.Relative(relative);
         if (!source.CanSeek || source.Length is < 0 or > TransferLimits.MaximumFileBytes) throw new InvalidDataException("Unsupported source stream");
         bool resumable = SupportsResume && resume is not null;
         if (resume is not null) { if (!resumable) await resume.DisposeAsync(); else resume.Bind(relative, false, source.Length); }
-        await operation.WaitAsync(ct); string id = Guid.NewGuid().ToString("N"); bool active = false, success = false;
+        await _operation.WaitAsync(ct); string id = Guid.NewGuid().ToString("N"); bool active = false, success = false;
         try
         {
             long length = source.Length; var clock = Stopwatch.StartNew(); var notification = Stopwatch.StartNew();
@@ -305,7 +305,7 @@ public sealed class FileTransferClient : IAsyncDisposable
                 int size = await source.ReadAsync(buffer.AsMemory(0, (int)Math.Min(chunkSize, length - offset)), ct);
                 if (size == 0) throw new IOException("Source file changed during transfer");
                 if (resumable) resume!.BeforeChunk(source, hash, offset); hash.AppendData(buffer, 0, size); if (resumable) resume!.AfterChunk(hash, offset + size);
-                await Send(new("chunk", id, Offset: offset, Data: buffer.AsSpan(0, size).ToArray())); Interlocked.Add(ref uploadedBytes, size);
+                await Send(new("chunk", id, Offset: offset, Data: buffer.AsSpan(0, size).ToArray())); Interlocked.Add(ref _uploadedBytes, size);
                 var acknowledgement = await Response(id, "progress"); offset += size;
                 if (acknowledgement.Offset != offset) throw new InvalidDataException("Upload acknowledgement offset mismatch");
                 if (notification.ElapsedMilliseconds >= 100 || offset == length) { Report(progress, offset, length, clock, start); notification.Restart(); }
@@ -317,21 +317,21 @@ public sealed class FileTransferClient : IAsyncDisposable
         }
         catch (Exception error)
         {
-            bool transport = error is ChannelInterrupted || sessionToken.IsCancellationRequested || lifetime.IsCancellationRequested;
+            bool transport = error is ChannelInterrupted || _sessionToken.IsCancellationRequested || _lifetime.IsCancellationRequested;
             bool keep = resumable && resume!.Token is not null && transport;
             if (transport) FailChannel(error);
             else if (active) { await Abort(id); keep = false; }
             if (!keep && resume is not null) await resume.DisposeAsync();
             throw;
         }
-        finally { operation.Release(); if (success && resume is not null) resume.Token = null; }
+        finally { _operation.Release(); if (success && resume is not null) resume.Token = null; }
     }
     public async Task Download(string relative, Func<long, IIncomingTransferFile> destination, CancellationToken ct, TransferControl? control = null, Action<TransferProgress>? progress = null, TransferResumeState? resume = null)
     {
-        using var job = CancellationTokenSource.CreateLinkedTokenSource(ct, lifetime.Token); ct = job.Token;
+        using var job = CancellationTokenSource.CreateLinkedTokenSource(ct, _lifetime.Token); ct = job.Token;
         relative = TransferPaths.Relative(relative); bool resumable = SupportsResume && resume is not null;
         if (resume is not null) { if (!resumable) await resume.DisposeAsync(); else resume.Bind(relative, true, 0); }
-        await operation.WaitAsync(ct); string id = Guid.NewGuid().ToString("N"); bool active = false, success = false;
+        await _operation.WaitAsync(ct); string id = Guid.NewGuid().ToString("N"); bool active = false, success = false;
         IIncomingTransferFile? sink = null;
         try
         {
@@ -379,7 +379,7 @@ public sealed class FileTransferClient : IAsyncDisposable
                 }
                 if (message.Kind != "chunk") throw new InvalidDataException("Unexpected download operation");
                 TransferLimits.ValidateChunk(ready.Length, offset, message.Offset, message.Data!.Length); var chunkClock = Stopwatch.StartNew();
-                Interlocked.Add(ref downloadedBytes, message.Data.Length); await sink.Write(offset, message.Data, ct); offset += message.Data.Length;
+                Interlocked.Add(ref _downloadedBytes, message.Data.Length); await sink.Write(offset, message.Data, ct); offset += message.Data.Length;
                 if (notification.ElapsedMilliseconds >= 100 || offset == ready.Length) { Report(progress, offset, ready.Length, clock, start); notification.Restart(); }
                 await WaitPause(control, ct); ct.ThrowIfCancellationRequested();
                 await Pace(message.Data.Length, chunkClock, ct);
@@ -388,7 +388,7 @@ public sealed class FileTransferClient : IAsyncDisposable
         }
         catch (Exception error)
         {
-            bool transport = error is ChannelInterrupted || sessionToken.IsCancellationRequested || lifetime.IsCancellationRequested;
+            bool transport = error is ChannelInterrupted || _sessionToken.IsCancellationRequested || _lifetime.IsCancellationRequested;
             bool keep = resumable && resume!.Token is not null && resume.Sink is not null && transport;
             if (transport) FailChannel(error);
             else if (active) { await Abort(id); keep = false; }
@@ -398,14 +398,14 @@ public sealed class FileTransferClient : IAsyncDisposable
         }
         finally
         {
-            if (sink is not null) await sink.DisposeAsync(); operation.Release();
+            if (sink is not null) await sink.DisposeAsync(); _operation.Release();
             if (success && resume is not null) resume.Token = null;
         }
     }
     public async ValueTask DisposeAsync()
     {
-        if (Interlocked.Exchange(ref disposed, 1) != 0) return;
-        lifetime.Cancel(); try { await heartbeat; } catch (OperationCanceledException) { }
-        lifetime.Dispose();
+        if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+        _lifetime.Cancel(); try { await _heartbeat; } catch (OperationCanceledException) { }
+        _lifetime.Dispose();
     }
 }

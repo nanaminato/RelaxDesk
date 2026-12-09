@@ -29,33 +29,33 @@ public sealed partial class ViewerWindow
     [DllImport("kernel32.dll", EntryPoint = "GetModuleHandleW")]
     static extern nint GetCurrentModule(string? moduleName);
 
-    KeyboardHookCallback? fullscreenKeyboardCallback;
-    nint fullscreenKeyboardHook;
-    nint fullscreenKeyboardOwner;
-    readonly HashSet<(int Key, uint Scan, bool Extended)> capturedKeys = [];
-    readonly HashSet<(int Key, uint Scan, bool Extended)> forwardingKeys = [];
+    KeyboardHookCallback? _fullscreenKeyboardCallback;
+    nint _fullscreenKeyboardHook;
+    nint _fullscreenKeyboardOwner;
+    readonly HashSet<(int Key, uint Scan, bool Extended)> _capturedKeys = [];
+    readonly HashSet<(int Key, uint Scan, bool Extended)> _forwardingKeys = [];
 
-    bool fullscreenShortcutPending;
+    bool _fullscreenShortcutPending;
 
     void InstallFullscreenKeyboard()
     {
-        fullscreenKeyboardOwner = new WindowInteropHelper(this).Handle;
-        fullscreenKeyboardCallback = RouteFullscreenKeyboard;
-        fullscreenKeyboardHook = SetKeyboardHook(LowLevelKeyboardHook, fullscreenKeyboardCallback, GetCurrentModule(null), 0);
-        if (fullscreenKeyboardHook == 0)
+        _fullscreenKeyboardOwner = new WindowInteropHelper(this).Handle;
+        _fullscreenKeyboardCallback = RouteFullscreenKeyboard;
+        _fullscreenKeyboardHook = SetKeyboardHook(LowLevelKeyboardHook, _fullscreenKeyboardCallback, GetCurrentModule(null), 0);
+        if (_fullscreenKeyboardHook == 0)
             System.Diagnostics.Trace.TraceWarning("Fullscreen keyboard redirection unavailable (Win32 {0}).", Marshal.GetLastWin32Error());
     }
 
     void RemoveFullscreenKeyboard()
     {
-        if (fullscreenKeyboardHook != 0) UnhookWindowsHookEx(fullscreenKeyboardHook);
-        fullscreenKeyboardHook = 0;
-        fullscreenKeyboardCallback = null;
+        if (_fullscreenKeyboardHook != 0) UnhookWindowsHookEx(_fullscreenKeyboardHook);
+        _fullscreenKeyboardHook = 0;
+        _fullscreenKeyboardCallback = null;
     }
 
-    bool RoutesWindowsShortcutsToRemote => RedirectWindowsShortcuts(preferences.WindowsShortcuts, fullScreen);
+    bool RoutesWindowsShortcutsToRemote => RedirectWindowsShortcuts(_preferences.WindowsShortcuts, _fullScreen);
 
-    readonly HashSet<int> windowsHandledKeys = [];
+    readonly HashSet<int> _windowsHandledKeys = [];
 
     bool LetWindowsHandleKey(int key, nint flags, bool up) => LetWindowsHandleKey(key, flags, up, localWindow: false);
 
@@ -64,21 +64,21 @@ public sealed partial class ViewerWindow
         // Keep both halves of a press on the same desktop even if the
         // modifier is released first. WPF and the child HWND can see the same message.
         if (up || ((long)flags & (1L << 30)) != 0)
-            return windowsHandledKeys.Contains(key);
+            return _windowsHandledKeys.Contains(key);
 
         bool local = (localWindow || !RoutesWindowsShortcutsToRemote) && RemoteKeyboardKeys.IsLocalWindowsShortcut(key, flags);
-        if (local) windowsHandledKeys.Add(key);
-        else windowsHandledKeys.Remove(key);
+        if (local) _windowsHandledKeys.Add(key);
+        else _windowsHandledKeys.Remove(key);
         return local;
     }
 
     bool CanRedirectFullscreenKeyboard() =>
-        RoutesWindowsShortcutsToRemote && !fullscreenShortcutPending && IsActive && WindowState != WindowState.Minimized &&
-        GetForegroundWindow() == fullscreenKeyboardOwner &&
-        smoke is null && inputAuthorized && viewportInputReady &&
-        session is { IsCancellationRequested: false } &&
-        (displaySession is null || displaySession.Ready) &&
-        (nativeView is { Visibility: Visibility.Visible } ? nativeView.OwnsKeyboard : image.IsVisible && image.IsKeyboardFocusWithin);
+        RoutesWindowsShortcutsToRemote && !_fullscreenShortcutPending && IsActive && WindowState != WindowState.Minimized &&
+        GetForegroundWindow() == _fullscreenKeyboardOwner &&
+        _smoke is null && _inputAuthorized && _viewportInputReady &&
+        _session is { IsCancellationRequested: false } &&
+        (_displaySession is null || _displaySession.Ready) &&
+        (_nativeView is { Visibility: Visibility.Visible } ? _nativeView.OwnsKeyboard : image.IsVisible && image.IsKeyboardFocusWithin);
 
     internal static bool RedirectWindowsShortcuts(WindowsShortcutMode mode, bool isFullScreen) =>
         mode == WindowsShortcutMode.Remote || mode == WindowsShortcutMode.FullScreenOnly && isFullScreen;
@@ -100,19 +100,19 @@ public sealed partial class ViewerWindow
         bool up = message is 0x101 or 0x105;
         bool extended = (key.Flags & ExtendedKey) != 0;
         var identity = (key.VirtualKey, key.ScanCode, extended);
-        bool captured = up ? capturedKeys.Remove(identity) : capturedKeys.Contains(identity);
+        bool captured = up ? _capturedKeys.Remove(identity) : _capturedKeys.Contains(identity);
         if (!captured)
         {
             // A key pressed locally before capture must also be released locally.
             if (up || !canRedirect || IsLocalKeyDown(key.VirtualKey)) return false;
-            capturedKeys.Add(identity);
-            forwardingKeys.Add(identity);
+            _capturedKeys.Add(identity);
+            _forwardingKeys.Add(identity);
         }
 
-        bool forward = up ? forwardingKeys.Remove(identity) : forwardingKeys.Contains(identity);
+        bool forward = up ? _forwardingKeys.Remove(identity) : _forwardingKeys.Contains(identity);
         // After focus changes, swallow the remainder of a captured key press
         // without replaying it into either desktop.
-        if (!forward || fullscreenShortcutPending) return true;
+        if (!forward || _fullscreenShortcutPending) return true;
         if (!canRedirect)
         {
             ReleaseHeldInputs();
@@ -121,14 +121,14 @@ public sealed partial class ViewerWindow
 
         nint flags = (nint)(1L | ((key.ScanCode & 255L) << 16) |
             (extended ? 1L << 24 : 0) | (captured ? 1L << 30 : 0));
-        if (!up && !captured && sessionToolbar is not null && IsConnectionShortcut(key.VirtualKey, CapturedModifiers()))
+        if (!up && !captured && _sessionToolbar is not null && IsConnectionShortcut(key.VirtualKey, CapturedModifiers()))
         {
-            fullscreenShortcutPending = true;
-            var shortcutSession = session;
+            _fullscreenShortcutPending = true;
+            var shortcutSession = _session;
             Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Input, () =>
             {
-                fullscreenShortcutPending = false;
-                if (session == shortcutSession && CanRedirectFullscreenKeyboard() && sessionToolbar is not null)
+                _fullscreenShortcutPending = false;
+                if (_session == shortcutSession && CanRedirectFullscreenKeyboard() && _sessionToolbar is not null)
                     ExecuteConnectionShortcut(key.VirtualKey);
                 else
                     ReleaseHeldInputs();
@@ -142,7 +142,7 @@ public sealed partial class ViewerWindow
     ModifierKeys CapturedModifiers()
     {
         var modifiers = ModifierKeys.None;
-        foreach (var held in forwardingKeys)
+        foreach (var held in _forwardingKeys)
             modifiers |= held.Key switch
             {
                 0x11 or 0xA2 or 0xA3 => ModifierKeys.Control,

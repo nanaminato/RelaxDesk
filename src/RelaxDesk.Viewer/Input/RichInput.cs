@@ -7,10 +7,10 @@ namespace RelaxDesk.Viewer;
 
 public sealed partial class ViewerWindow
 {
-    int inputVersion;
-    bool inputAuthorized;
-    long droppedPointerMoves;
-    readonly PressedRemoteInputs richHeld=new();
+    int _inputVersion;
+    bool _inputAuthorized;
+    long _droppedPointerMoves;
+    readonly PressedRemoteInputs _richHeld=new();
     internal Func<int, bool>? LocalKeyDownOverride;
     static readonly (int VirtualKey, int ScanCode, bool Extended)[] PointerModifiers =
     [
@@ -28,21 +28,21 @@ public sealed partial class ViewerWindow
 
     Action? SynchronizePointerModifiers(bool keepHeld)
     {
-        if (smoke is not null || !inputAuthorized || !viewportInputReady || session is null || session.IsCancellationRequested)
+        if (_smoke is not null || !_inputAuthorized || !_viewportInputReady || _session is null || _session.IsCancellationRequested)
             return null;
-        if (displaySession is not null && !displaySession.Ready)
+        if (_displaySession is not null && !_displaySession.Ready)
             return null;
         List<RemoteInput>? temporaryRich = null;
         List<int>? temporaryLegacy = null;
         foreach (var (vk, scan, extended) in PointerModifiers)
         {
             if (!IsLocalKeyDown(vk)) continue;
-            if (inputVersion == InputProtocol.Version)
+            if (_inputVersion == InputProtocol.Version)
             {
-                if (richHeld.IsKeyHeld(vk)) continue;
+                if (_richHeld.IsKeyHeld(vk)) continue;
                 var down = new RemoteInput("key", VirtualKey: vk, ScanCode: scan, Extended: extended, Up: false);
                 SendRich(down);
-                if (!keepHeld && richHeld.IsKeyHeld(vk))
+                if (!keepHeld && _richHeld.IsKeyHeld(vk))
                 {
                     temporaryRich ??= [];
                     temporaryRich.Add(down with { Up = true });
@@ -50,9 +50,9 @@ public sealed partial class ViewerWindow
             }
             else
             {
-                if (heldInputs.Contains(vk)) continue;
+                if (_heldInputs.Contains(vk)) continue;
                 Send(vk, false);
-                if (!keepHeld && heldInputs.Contains(vk))
+                if (!keepHeld && _heldInputs.Contains(vk))
                 {
                     temporaryLegacy ??= [];
                     temporaryLegacy.Add(vk);
@@ -75,27 +75,27 @@ public sealed partial class ViewerWindow
     }
     void FocusRemoteSurface()
     {
-        if (!desktopView || previewing || smoke is not null || !IsActive || WindowState == WindowState.Minimized) return;
-        if (session is null || session.IsCancellationRequested || sessionToolbar?.ShortcutMenu.IsOpen == true) return;
-        if (nativeView is { Visibility: Visibility.Visible }) nativeView.FocusInput();
+        if (!_desktopView || _previewing || _smoke is not null || !IsActive || WindowState == WindowState.Minimized) return;
+        if (_session is null || _session.IsCancellationRequested || _sessionToolbar?.ShortcutMenu.IsOpen == true) return;
+        if (_nativeView is { Visibility: Visibility.Visible }) _nativeView.FocusInput();
         else if (image.IsVisible) image.Focus();
     }
     void SendRich(RemoteInput input) => SendRich(input, discardOnBacklog: false);
-    bool lockedConsoleInput;
+    bool _lockedConsoleInput;
     void SendSecureAttention()
     {
-        if (lockedConsoleInput) SendRich(new("sas"));
+        if (_lockedConsoleInput) SendRich(new("sas"));
     }
     void SendPointerMove(int x, int y) => Send(0, false, x, y, discardOnBacklog: true);
 
     void SendRich(RemoteInput input, bool discardOnBacklog, bool heldRelease = false)
     {
-        if(smoke is not null||!inputAuthorized||inputVersion!=InputProtocol.Version||session is null||session.IsCancellationRequested)return;
-        if(displaySession is not null&&!displaySession.Ready)return;
-        if(!viewportInputReady)return;
-        if(!InputProtocol.Valid(input)){session.Cancel();return;}
+        if(_smoke is not null||!_inputAuthorized||_inputVersion!=InputProtocol.Version||_session is null||_session.IsCancellationRequested)return;
+        if(_displaySession is not null&&!_displaySession.Ready)return;
+        if(!_viewportInputReady)return;
+        if(!InputProtocol.Valid(input)){_session.Cancel();return;}
         string? displayId = null;
-        if (input.Kind is not ("release" or "sas") && displayWindows.FirstOrDefault(view =>
+        if (input.Kind is not ("release" or "sas") && _displayWindows.FirstOrDefault(view =>
             view.IndependentOnly && view.Window.IsActive) is { } independent)
         {
             // Key/button releases from our held state still apply to the Host
@@ -103,19 +103,19 @@ public sealed partial class ViewerWindow
             if (DisplayWindowInputReady(independent)) displayId = independent.Region.DisplayId;
             else if (!heldRelease) return;
         }
-        if(!outgoing.TryWrite(InputProtocol.Encode(input,++sequence,displaySession?.Generation??0,displayId)))
+        if(!_outgoing.TryWrite(InputProtocol.Encode(input,++_sequence,_displaySession?.Generation??0,displayId)))
         {
-            if (discardOnBacklog) Interlocked.Increment(ref droppedPointerMoves);
-            else session.Cancel();
+            if (discardOnBacklog) Interlocked.Increment(ref _droppedPointerMoves);
+            else _session.Cancel();
             return;
         }
-        richHeld.Update(input);
+        _richHeld.Update(input);
     }
     void SendRawKey(int key,nint flags,bool up)
     {
-        if(inputVersion!=InputProtocol.Version){Send(RemoteKeyboardKeys.Resolve(key,flags),up);return;}
+        if(_inputVersion!=InputProtocol.Version){Send(RemoteKeyboardKeys.Resolve(key,flags),up);return;}
         try{foreach(var input in InputProtocol.KeyMessage(key,(long)flags,up))SendRich(input);}
-        catch(System.IO.InvalidDataException){session?.Cancel();}
+        catch(System.IO.InvalidDataException){_session?.Cancel();}
     }
     bool BitmapPosition(Point point,bool dragging,bool standaloneMove=false)
     {
@@ -166,7 +166,7 @@ public sealed partial class ViewerWindow
         var cleanup = PreparePointerModifiers(IsActive && image.IsKeyboardFocusWithin);
         try
         {
-            if (inputVersion == InputProtocol.Version) SendRich(new("wheel", WheelX: horizontalDelta, WheelY: delta));
+            if (_inputVersion == InputProtocol.Version) SendRich(new("wheel", WheelX: horizontalDelta, WheelY: delta));
             else if (delta != 0) Send(delta > 0 ? 258 : 259, false);
         }
         finally { cleanup?.Invoke(); }
@@ -175,8 +175,8 @@ public sealed partial class ViewerWindow
     void SendPointerButton(MouseButton button,bool up)
     {
         int number=button switch{MouseButton.Left=>1,MouseButton.Right=>2,MouseButton.Middle=>3,MouseButton.XButton1=>4,MouseButton.XButton2=>5,_=>0};
-        if(number==0)return;if(inputVersion==2)SendRich(new("button",Button:number,Up:up));else if(number<=2)Send(number==1?256:257,up);
+        if(number==0)return;if(_inputVersion==2)SendRich(new("button",Button:number,Up:up));else if(number<=2)Send(number==1?256:257,up);
     }
     void ResetInputState()
-    {inputAuthorized=false;inputVersion=0;lockedConsoleInput=false;sessionToolbar?.SetSecureAttention(null);richHeld.ReleaseAll();heldInputs.ReleaseAll();CloseTextInput();}
+    {_inputAuthorized=false;_inputVersion=0;_lockedConsoleInput=false;_sessionToolbar?.SetSecureAttention(null);_richHeld.ReleaseAll();_heldInputs.ReleaseAll();CloseTextInput();}
 }

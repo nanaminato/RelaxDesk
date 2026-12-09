@@ -49,11 +49,11 @@ internal sealed partial class DeviceDirectoryWindow
             {
                 try
                 {
-                    dialog.serverPicker!.SelectedIndex = 1;
-                    if (dialog.useSystemProxy.IsChecked != false)
+                    dialog._serverPicker!.SelectedIndex = 1;
+                    if (dialog._useSystemProxy.IsChecked != false)
                         throw new InvalidOperationException("Saved server proxy preference was not restored");
                     await dialog.Lookup();
-                    dialog.connect.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    dialog._connect.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                     if (chosen is null) dialog.Close();
                 }
                 catch (Exception error) { failure = error; dialog.Close(); }
@@ -64,7 +64,7 @@ internal sealed partial class DeviceDirectoryWindow
 
         void VerifyForm()
         {
-            const string Id = "100000001";
+            const string id = "100000001";
             string hostFingerprint = new('A', 64);
             var settings = new DeviceDirectorySettings(new Uri("https://directory.example/"), Guid.NewGuid());
             var certificate = new DirectoryCertificate(new string('B', 64), DateTime.Today, DateTime.Today.AddDays(1));
@@ -74,11 +74,11 @@ internal sealed partial class DeviceDirectoryWindow
             DeviceDirectorySettings? persisted = null;
             DeviceRelayTarget? selected = null;
             var dialog = new DeviceDirectoryWindow(owner, value => persisted = value, null, viewer,
-                lookupDevice: (configuration, id, _) =>
+                lookupDevice: (configuration, requestedId, _) =>
                 {
-                    if (configuration != pinnedSettings || id != Id) throw new InvalidOperationException("Lookup did not use the confirmed directory certificate");
+                    if (configuration != pinnedSettings || requestedId != id) throw new InvalidOperationException("Lookup did not use the confirmed directory certificate");
                     lookups++;
-                    return Task.FromResult<DeviceDirectoryEntry?>(new(id, "test-key", hostFingerprint));
+                    return Task.FromResult<DeviceDirectoryEntry?>(new(requestedId, "test-key", hostFingerprint));
                 }, selected: viewer ? value => selected = value : null,
                 verifyEndpoint: (configuration, _) => Task.FromResult<DirectoryCertificate?>(
                     configuration == pinnedSettings ? null : certificate),
@@ -88,40 +88,40 @@ internal sealed partial class DeviceDirectoryWindow
             {
                 try
                 {
-                    if (dialog.origin.IsEnabled) throw new InvalidOperationException("Directory should be disabled by default");
-                    dialog.enabled.IsChecked = true;
-                    if (dialog.useSystemProxy.IsChecked != true || !dialog.useSystemProxy.IsEnabled)
+                    if (dialog._origin.IsEnabled) throw new InvalidOperationException("Directory should be disabled by default");
+                    dialog._enabled.IsChecked = true;
+                    if (dialog._useSystemProxy.IsChecked != true || !dialog._useSystemProxy.IsEnabled)
                         throw new InvalidOperationException("Directory should use the system proxy by default");
-                    dialog.useSystemProxy.IsChecked = false;
-                    dialog.origin.Text = "http://directory.example";
-                    dialog.namespaceId.Text = settings.ServerId.ToString("D");
-                    dialog.save.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                    if (dialog.status.Text != Strings.Get("Directory.InvalidSettings") || persisted is not null)
+                    dialog._useSystemProxy.IsChecked = false;
+                    dialog._origin.Text = "http://directory.example";
+                    dialog._namespaceId.Text = settings.ServerId.ToString("D");
+                    dialog._save.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    if (dialog._status.Text != Strings.Get("Directory.InvalidSettings") || persisted is not null)
                         throw new InvalidOperationException("Plain HTTP was not rejected by settings");
-                    dialog.origin.Text = settings.Origin.AbsoluteUri;
+                    dialog._origin.Text = settings.Origin.AbsoluteUri;
                     if (viewer)
                     {
-                        dialog.deviceId.Text = "123";
+                        dialog._deviceId.Text = "123";
                         await dialog.Lookup();
-                        if (dialog.status.Text != Strings.Get("Directory.InvalidId")) throw new InvalidOperationException("Invalid ID accepted");
-                        dialog.deviceId.Text = Id;
+                        if (dialog._status.Text != Strings.Get("Directory.InvalidId")) throw new InvalidOperationException("Invalid ID accepted");
+                        dialog._deviceId.Text = id;
                         await dialog.Lookup();
-                        if (dialog.status.Text != Strings.Get("Directory.CertificateDeclined") ||
-                            lookups != 0 || persisted is not null || dialog.connect.IsEnabled)
+                        if (dialog._status.Text != Strings.Get("Directory.CertificateDeclined") ||
+                            lookups != 0 || persisted is not null || dialog._connect.IsEnabled)
                             throw new InvalidOperationException("A declined certificate must stop the lookup");
                         await dialog.Lookup();
-                        if (dialog.fingerprint.Text != hostFingerprint || dialog.fingerprint.Visibility != Visibility.Visible)
+                        if (dialog._fingerprint.Text != hostFingerprint || dialog._fingerprint.Visibility != Visibility.Visible)
                             throw new InvalidOperationException("Lookup did not show the fingerprint");
-                        if (!dialog.connect.IsEnabled) throw new InvalidOperationException("Online lookup did not enable Relay");
+                        if (!dialog._connect.IsEnabled) throw new InvalidOperationException("Online lookup did not enable Relay");
                         await dialog.Lookup();
                         if (confirmations != 2 || lookups != 2)
                             throw new InvalidOperationException("Lookup did not reuse the confirmed directory certificate");
-                        dialog.connect.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                        dialog._connect.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                     }
                     else
                     {
                         await dialog.Save();
-                        if (persisted is not null || dialog.status.Text != Strings.Get("Directory.CertificateDeclined"))
+                        if (persisted is not null || dialog._status.Text != Strings.Get("Directory.CertificateDeclined"))
                             throw new InvalidOperationException("Declined directory certificate was saved");
                         await dialog.Save();
                     }
@@ -129,7 +129,7 @@ internal sealed partial class DeviceDirectoryWindow
                 catch (Exception error) { failure = error; dialog.Close(); }
             };
             if (dialog.ShowDialog() != true || persisted != pinnedSettings || confirmations != 2 ||
-                (viewer && selected != new DeviceRelayTarget(pinnedSettings, Id, hostFingerprint)))
+                (viewer && selected != new DeviceRelayTarget(pinnedSettings, id, hostFingerprint)))
                 throw new InvalidOperationException("Directory did not save settings or hand off the selected Relay target", failure);
         }
     }

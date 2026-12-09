@@ -14,78 +14,78 @@ public sealed class DirectControlMigration(Stream relay, Stream direct, bool hos
     static readonly Packet Offer = new("direct-control-offer-v1", 1);
     static readonly Packet Accept = new("direct-control-accept-v1", 1);
     static readonly Packet Commit = new("direct-control-commit-v1", 1);
-    readonly SemaphoreSlim writer = new(1);
-    readonly TaskCompletionSource committed = new(TaskCreationOptions.RunContinuationsAsynchronously);
-    bool offered, accepted;
-    ControlFallbackChannel? active;
+    readonly SemaphoreSlim _writer = new(1);
+    readonly TaskCompletionSource _committed = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    bool _offered, _accepted;
+    ControlFallbackChannel? _active;
 
-    public bool UsesDirect => Volatile.Read(ref active)?.UsesPrimary == true;
+    public bool UsesDirect => Volatile.Read(ref _active)?.UsesPrimary == true;
 
     public static bool IsTicket(Packet packet, string kind) => packet.Text is { Length: 64 } ticket &&
         ticket.All(char.IsAsciiHexDigit) && packet == new Packet(kind, 1, Text: ticket);
 
     public async Task OfferAfterFirstFrame(CancellationToken ct)
     {
-        await writer.WaitAsync(ct).ConfigureAwait(false);
+        await _writer.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            if (!host || offered) throw new InvalidOperationException("Unexpected direct control offer");
+            if (!host || _offered) throw new InvalidOperationException("Unexpected direct control offer");
             await WriteMarker(Offer, ct).ConfigureAwait(false);
-            offered = true;
+            _offered = true;
         }
-        finally { writer.Release(); }
+        finally { _writer.Release(); }
     }
 
     public async Task Write(Packet packet, CancellationToken ct)
     {
-        await writer.WaitAsync(ct).ConfigureAwait(false);
+        await _writer.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            if (active is null && (host || !accepted))
+            if (_active is null && (host || !_accepted))
             {
                 await Wire.Write(relay, packet, ct).ConfigureAwait(false);
                 return;
             }
         }
-        finally { writer.Release(); }
+        finally { _writer.Release(); }
 
-        try { await committed.Task.WaitAsync(PrepareLimit, ct).ConfigureAwait(false); }
+        try { await _committed.Task.WaitAsync(PrepareLimit, ct).ConfigureAwait(false); }
         catch (TimeoutException error) { throw new IOException("Direct control migration was not committed", error); }
-        await active!.Write(packet, ct).ConfigureAwait(false);
+        await _active!.Write(packet, ct).ConfigureAwait(false);
     }
 
     public async Task<Packet> Read(CancellationToken ct)
     {
-        while (Volatile.Read(ref active) is null)
+        while (Volatile.Read(ref _active) is null)
         {
-            var packet = await SessionControl.Read(relay, ct, accepted ? PrepareLimit : null).ConfigureAwait(false);
+            var packet = await SessionControl.Read(relay, ct, _accepted ? PrepareLimit : null).ConfigureAwait(false);
             if (packet.Kind != Offer.Kind && packet.Kind != Accept.Kind && packet.Kind != Commit.Kind) return packet;
 
-            await writer.WaitAsync(ct).ConfigureAwait(false);
+            await _writer.WaitAsync(ct).ConfigureAwait(false);
             try
             {
-                if (!host && !accepted && packet == Offer)
+                if (!host && !_accepted && packet == Offer)
                 {
                     await WriteMarker(Accept, ct).ConfigureAwait(false);
-                    accepted = true;
+                    _accepted = true;
                     continue;
                 }
-                if (host && offered && packet == Accept)
+                if (host && _offered && packet == Accept)
                 {
                     releaseHostInput?.Invoke();
                     await WriteMarker(Commit, ct).ConfigureAwait(false);
                 }
-                else if (host || !accepted || packet != Commit)
+                else if (host || !_accepted || packet != Commit)
                     throw new InvalidDataException("Invalid direct control handoff marker");
 
-                Volatile.Write(ref active, new ControlFallbackChannel(direct, relay, host, lifetime,
+                Volatile.Write(ref _active, new ControlFallbackChannel(direct, relay, host, lifetime,
                     releaseHostInput, pathChanged, keepStandbyAlive: true));
-                committed.TrySetResult();
+                _committed.TrySetResult();
                 pathChanged?.Invoke();
             }
-            finally { writer.Release(); }
+            finally { _writer.Release(); }
         }
-        return await active!.Read(ct).ConfigureAwait(false);
+        return await _active!.Read(ct).ConfigureAwait(false);
     }
 
     async Task WriteMarker(Packet marker, CancellationToken ct)

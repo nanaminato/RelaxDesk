@@ -8,16 +8,16 @@ internal static class DisplaySwitchSmoke
 {
     sealed class DecoderWorker:IDisposable
     {
-        readonly System.Collections.Concurrent.BlockingCollection<(MediaFrame Frame,TaskCompletionSource<bool> Done)> queue=new(1);
-        readonly Task worker;
+        readonly System.Collections.Concurrent.BlockingCollection<(MediaFrame Frame,TaskCompletionSource<bool> Done)> _queue=new(1);
+        readonly Task _worker;
         public int Generation;
-        public DecoderWorker()=>worker=Task.Factory.StartNew(()=>
+        public DecoderWorker()=>_worker=Task.Factory.StartNew(()=>
         {
             using var decoder=new MediaDecoder(()=>{},preferHardware:false);
-            foreach(var item in queue.GetConsumingEnumerable())try{bool decoded=decoder.Decode(item.Frame) is not null;Generation=decoder.Generation;item.Done.SetResult(decoded);}catch(Exception error){item.Done.SetException(error);}
+            foreach(var item in _queue.GetConsumingEnumerable())try{bool decoded=decoder.Decode(item.Frame) is not null;Generation=decoder.Generation;item.Done.SetResult(decoded);}catch(Exception error){item.Done.SetException(error);}
         },CancellationToken.None,TaskCreationOptions.LongRunning,TaskScheduler.Default);
-        public Task<bool> Decode(MediaFrame frame){var done=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);queue.Add((frame,done));return done.Task;}
-        public void Dispose(){queue.CompleteAdding();worker.GetAwaiter().GetResult();queue.Dispose();}
+        public Task<bool> Decode(MediaFrame frame){var done=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);_queue.Add((frame,done));return done.Task;}
+        public void Dispose(){_queue.CompleteAdding();_worker.GetAwaiter().GetResult();_queue.Dispose();}
     }
     public static async Task Run(string application, string? sessionDeadline = null)
     {

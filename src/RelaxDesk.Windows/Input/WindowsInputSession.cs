@@ -67,18 +67,18 @@ public sealed class WindowsInputSession : IDisposable
 {
     [DllImport("user32.dll", SetLastError = true)]static extern uint SendInput(uint count,NativeInput[] input,int size);
     [DllImport("user32.dll")]static extern int GetSystemMetrics(int index);
-    static readonly object deferredSync=new();
-    static readonly Dictionary<long,NativeInput> deferred=[];
-    readonly Dictionary<long,NativeInput> held=[];
-    readonly Func<NativeInput[],uint> send;
-    readonly Action ensure;
-    readonly Func<InputGeometry> geometry;
-    readonly Func<InputGeometry>? moveGeometry;
-    readonly bool production;
-    bool disposed;
-    bool releaseBeforeNextInput;
+    static readonly object DeferredSync=new();
+    static readonly Dictionary<long,NativeInput> Deferred=[];
+    readonly Dictionary<long,NativeInput> _held=[];
+    readonly Func<NativeInput[],uint> _send;
+    readonly Action _ensure;
+    readonly Func<InputGeometry> _geometry;
+    readonly Func<InputGeometry>? _moveGeometry;
+    readonly bool _production;
+    bool _disposed;
+    bool _releaseBeforeNextInput;
     sealed class InputRejectedException(string message) : IOException(message);
-    public int HeldCount=>held.Count;
+    public int HeldCount=>_held.Count;
     public int LastRejectedWin32Error { get; private set; }
     static uint SendNativeInput(NativeInput[] batch)
     {
@@ -100,7 +100,7 @@ public sealed class WindowsInputSession : IDisposable
         if (!cachePointerGeometry) return;
         WindowsDisplaySelection? validated = null;
         long checkedAt = 0;
-        moveGeometry = () =>
+        _moveGeometry = () =>
         {
             var current = selection();
             if (!ReferenceEquals(current, validated) || Stopwatch.GetElapsedTime(checkedAt).TotalMilliseconds >= 100)
@@ -114,29 +114,29 @@ public sealed class WindowsInputSession : IDisposable
         };
     }
     internal WindowsInputSession(Func<NativeInput[],uint> send,Action ensure,Func<InputGeometry> geometry,bool production=false)
-    {this.send=send;this.ensure=ensure;this.geometry=geometry;this.production=production;}
+    {this._send=send;this._ensure=ensure;this._geometry=geometry;this._production=production;}
     void Record(NativeInput input)
-    {long id=WindowsInputPlan.Identity(input);if(id==0)return;if(WindowsInputPlan.IsUp(input))held.Remove(id);else held[id]=input;}
+    {long id=WindowsInputPlan.Identity(input);if(id==0)return;if(WindowsInputPlan.IsUp(input))_held.Remove(id);else _held[id]=input;}
     void Apply(NativeInput[] batch)
     {
         if(batch.Length==0)return;
-        uint accepted=send(batch);if(accepted>batch.Length)throw new IOException("Invalid native input result");
+        uint accepted=_send(batch);if(accepted>batch.Length)throw new IOException("Invalid native input result");
         for(int i=0;i<accepted;i++)Record(batch[i]);
-        if(accepted!=batch.Length){LastRejectedWin32Error=production?Marshal.GetLastWin32Error():0;throw new InputRejectedException("Input unavailable or partial (UIPI/desktop restriction)");}
+        if(accepted!=batch.Length){LastRejectedWin32Error=_production?Marshal.GetLastWin32Error():0;throw new InputRejectedException("Input unavailable or partial (UIPI/desktop restriction)");}
         LastRejectedWin32Error=0;
     }
     void FlushDeferred()
     {
-        if(!production)return;
-        lock(deferredSync)
+        if(!_production)return;
+        lock(DeferredSync)
         {
-            var releases=deferred.ToArray();if(releases.Length==0)return;var batch=releases.Select(pair=>pair.Value).ToArray();uint count=send(batch);
+            var releases=Deferred.ToArray();if(releases.Length==0)return;var batch=releases.Select(pair=>pair.Value).ToArray();uint count=_send(batch);
             if(count>batch.Length)throw new IOException("Invalid native cleanup result");
-            for(int i=0;i<Math.Min(count,batch.Length);i++)deferred.Remove(releases[i].Key);
+            for(int i=0;i<Math.Min(count,batch.Length);i++)Deferred.Remove(releases[i].Key);
             if(count!=batch.Length)throw new InputRejectedException("Deferred input cleanup unavailable");
         }
     }
-    readonly object inputSync = new();
+    readonly object _inputSync = new();
 
     public void InjectLegacy(int code,bool up,int x,int y)=>Inject(WindowsInputPlan.Legacy(code,up,x,y));
     public bool TryInjectOrdinaryLegacy(int code, bool up, int x, int y) => TryInjectOrdinary(WindowsInputPlan.Legacy(code, up, x, y));
@@ -145,9 +145,9 @@ public sealed class WindowsInputSession : IDisposable
 
     public bool TryInjectOrdinary(RemoteInput input)
     {
-        lock (inputSync)
+        lock (_inputSync)
         {
-            if (releaseBeforeNextInput)
+            if (_releaseBeforeNextInput)
             {
                 try { ReleaseAll(); }
                 catch (InputRejectedException)
@@ -159,7 +159,7 @@ public sealed class WindowsInputSession : IDisposable
                     try { Inject(input); return true; }
                     catch (InputRejectedException) { return false; }
                 }
-                releaseBeforeNextInput = false;
+                _releaseBeforeNextInput = false;
             }
             try
             {
@@ -170,7 +170,7 @@ public sealed class WindowsInputSession : IDisposable
             {
                 // Never replay a partially accepted command. Only retry releases.
                 try { ReleaseAll(); }
-                catch (InputRejectedException) { releaseBeforeNextInput = true; }
+                catch (InputRejectedException) { _releaseBeforeNextInput = true; }
                 return false;
             }
         }
@@ -178,36 +178,36 @@ public sealed class WindowsInputSession : IDisposable
 
     public void Inject(RemoteInput input)
     {
-        lock (inputSync)
+        lock (_inputSync)
         {
-            ObjectDisposedException.ThrowIf(disposed, this);
-            var resolve = input.Kind == "move" ? moveGeometry ?? geometry : geometry;
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            var resolve = input.Kind == "move" ? _moveGeometry ?? _geometry : _geometry;
             var batch = WindowsInputPlan.Build(input, resolve());
-            ensure();
+            _ensure();
             FlushDeferred();
             if (input.Kind == "release") ReleaseAll(); else Apply(batch);
         }
     }
     public void ReleaseAll()
     {
-        lock (inputSync)
+        lock (_inputSync)
         {
-            if (held.Count == 0) return;
-            ensure();
-            Apply(held.Values.Reverse().Select(WindowsInputPlan.Release).ToArray());
+            if (_held.Count == 0) return;
+            _ensure();
+            Apply(_held.Values.Reverse().Select(WindowsInputPlan.Release).ToArray());
         }
     }
     public void Dispose()
     {
-        lock (inputSync)
+        lock (_inputSync)
         {
-            if (disposed) return;
+            if (_disposed) return;
             try { ReleaseAll(); } catch (IOException) { }
-            if (production && held.Count != 0)
-                lock (deferredSync)
-                    foreach (var pair in held) deferred[pair.Key] = WindowsInputPlan.Release(pair.Value);
-            held.Clear();
-            disposed = true;
+            if (_production && _held.Count != 0)
+                lock (DeferredSync)
+                    foreach (var pair in _held) Deferred[pair.Key] = WindowsInputPlan.Release(pair.Value);
+            _held.Clear();
+            _disposed = true;
         }
     }
 }

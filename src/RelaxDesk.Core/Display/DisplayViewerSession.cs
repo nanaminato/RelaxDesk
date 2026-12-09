@@ -2,62 +2,62 @@ namespace RelaxDesk.Core;
 
 public sealed class DisplayViewerSession
 {
-    readonly object sync=new();
-    DisplaySessionInfo state;
-    string? pending;
-    bool ready;
-    readonly DisplayTopologyAuthorization? authorization;
-    readonly HashSet<string> resumeTargets=[];
+    readonly object _sync=new();
+    DisplaySessionInfo _state;
+    string? _pending;
+    bool _ready;
+    readonly DisplayTopologyAuthorization? _authorization;
+    readonly HashSet<string> _resumeTargets=[];
     public DisplayViewerSession(DisplaySessionInfo initial,bool topologyAware=false)
-    {state=DisplayProtocol.Validate(initial);if(topologyAware){authorization=new(state);resumeTargets.Add(authorization.Preferred);}}
-    public DisplaySessionInfo Snapshot{get{lock(sync)return DisplayProtocol.Validate(state,authorization is not null);}}
-    public long Generation{get{lock(sync)return state.Generation;}}
-    public bool Ready{get{lock(sync)return ready&&pending is null&&!state.Unavailable;}}
-    public bool CanSelect{get{lock(sync)return pending is null&&(ready||state.Unavailable&&state.Allowed.Length>0);}}
+    {_state=DisplayProtocol.Validate(initial);if(topologyAware){_authorization=new(_state);_resumeTargets.Add(_authorization.Preferred);}}
+    public DisplaySessionInfo Snapshot{get{lock(_sync)return DisplayProtocol.Validate(_state,_authorization is not null);}}
+    public long Generation{get{lock(_sync)return _state.Generation;}}
+    public bool Ready{get{lock(_sync)return _ready&&_pending is null&&!_state.Unavailable;}}
+    public bool CanSelect{get{lock(_sync)return _pending is null&&(_ready||_state.Unavailable&&_state.Allowed.Length>0);}}
     public long Begin(string id)
     {
-        lock(sync)
+        lock(_sync)
         {
-            if(!CanSelect||!state.Allowed.Contains(id,StringComparer.Ordinal))throw new InvalidOperationException("Display selection unavailable");
-            if(authorization is not null)resumeTargets.Add(DisplayTopologyAuthorization.Target(state,id));
-            ready=false;pending=id;return state.Generation;
+            if(!CanSelect||!_state.Allowed.Contains(id,StringComparer.Ordinal))throw new InvalidOperationException("Display selection unavailable");
+            if(_authorization is not null)_resumeTargets.Add(DisplayTopologyAuthorization.Target(_state,id));
+            _ready=false;_pending=id;return _state.Generation;
         }
     }
     public void Receive(DisplaySessionInfo update)
     {
         update=DisplayProtocol.Validate(update);
-        lock(sync)
+        lock(_sync)
         {
-            if(pending!=update.Selected||update.Generation!=state.Generation+1||!state.Displays.SequenceEqual(update.Displays)||!state.Allowed.SequenceEqual(update.Allowed))throw new InvalidDataException("Unsolicited display state or changed scope");
-            state=update;pending=null;ready=false;
-            if(authorization is not null){authorization.Prefer(state,state.Selected);resumeTargets.Clear();resumeTargets.Add(authorization.Preferred);}
+            if(_pending!=update.Selected||update.Generation!=_state.Generation+1||!_state.Displays.SequenceEqual(update.Displays)||!_state.Allowed.SequenceEqual(update.Allowed))throw new InvalidDataException("Unsolicited display state or changed scope");
+            _state=update;_pending=null;_ready=false;
+            if(_authorization is not null){_authorization.Prefer(_state,_state.Selected);_resumeTargets.Clear();_resumeTargets.Add(_authorization.Preferred);}
         }
     }
     public void ReceiveTopology(DisplaySessionInfo update)
     {
         update=DisplayProtocol.Validate(update,true);
-        lock(sync)
+        lock(_sync)
         {
-            if(authorization is null||update.Generation!=state.Generation+1)throw new InvalidDataException("Unnegotiated/replayed display topology update");
-            authorization.ValidateScope(update);
+            if(_authorization is null||update.Generation!=_state.Generation+1)throw new InvalidDataException("Unnegotiated/replayed display topology update");
+            _authorization.ValidateScope(update);
             if(!update.Unavailable)
             {
                 string target=DisplayTopologyAuthorization.Target(update,update.Selected);
-                if(!resumeTargets.Contains(target))throw new InvalidDataException("Topology update selected an unrelated display");
-                authorization.Prefer(update,update.Selected);resumeTargets.Clear();resumeTargets.Add(target);
+                if(!_resumeTargets.Contains(target))throw new InvalidDataException("Topology update selected an unrelated display");
+                _authorization.Prefer(update,update.Selected);_resumeTargets.Clear();_resumeTargets.Add(target);
             }
-            state=update;pending=null;ready=false;
+            _state=update;_pending=null;_ready=false;
         }
     }
     public bool AcceptFrame(MediaFrame frame, int? maximumHeight = null)
     {
-        lock(sync)
+        lock(_sync)
         {
-            if(frame.DisplayGeneration<state.Generation)return false;
-            if(frame.DisplayGeneration>state.Generation)
-            {if(authorization is not null||pending is not null&&frame.DisplayGeneration==state.Generation+1)return false;throw new InvalidDataException("Unsolicited media display generation");}
-            if(pending is not null||state.Unavailable)return false;
-            var bounds=DisplayTopology.Select(state.Displays,state.Selected);
+            if(frame.DisplayGeneration<_state.Generation)return false;
+            if(frame.DisplayGeneration>_state.Generation)
+            {if(_authorization is not null||_pending is not null&&frame.DisplayGeneration==_state.Generation+1)return false;throw new InvalidDataException("Unsolicited media display generation");}
+            if(_pending is not null||_state.Unavailable)return false;
+            var bounds=DisplayTopology.Select(_state.Displays,_state.Selected);
             var expected = maximumHeight is null ? (bounds.Width, bounds.Height) :
                 VideoSettingsProtocol.EncodedSize(bounds.Width, bounds.Height, maximumHeight);
             if ((frame.Width, frame.Height) != expected)
@@ -66,5 +66,5 @@ public sealed class DisplayViewerSession
         }
     }
     public bool Presented(long generation)
-    {lock(sync){if(pending is not null||state.Unavailable||state.Generation!=generation||ready)return false;ready=true;return true;}}
+    {lock(_sync){if(_pending is not null||_state.Unavailable||_state.Generation!=generation||_ready)return false;_ready=true;return true;}}
 }

@@ -29,10 +29,10 @@ public sealed partial class ViewerWindow
                 Check(!window.Toolbar!.Surface.IsVisible, "windowed view has no floating bar");
                 double restoreWidth = window.Width, restoreHeight = window.Height;
                 window.WindowState = WindowState.Maximized; await Task.Delay(200);
-                Check(window.fullScreen && window.WindowStyle == WindowStyle.None, "session maximize enters full screen");
+                Check(window._fullScreen && window.WindowStyle == WindowStyle.None, "session maximize enters full screen");
                 window.Toolbar.FullScreenButton.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
                 await Task.Delay(200);
-                Check(!window.fullScreen && window.WindowState == WindowState.Normal && window.WindowStyle != WindowStyle.None,
+                Check(!window._fullScreen && window.WindowState == WindowState.Normal && window.WindowStyle != WindowStyle.None,
                     "connection-bar restore exits to a decorated normal window");
                 Check(Math.Abs(window.Width - restoreWidth) < 1 && Math.Abs(window.Height - restoreHeight) < 1,
                     "maximize/full-screen restore preserves normal bounds");

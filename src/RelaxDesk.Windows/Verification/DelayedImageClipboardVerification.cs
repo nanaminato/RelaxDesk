@@ -48,7 +48,7 @@ public sealed partial class WindowsTextClipboard
                     Interlocked.Increment(ref fetches);
                     return Task.FromResult<byte[]?>(image);
                 });
-                uint png = clipboard.Format(ref clipboard.pngFormat, "PNG");
+                uint png = clipboard.Format(ref clipboard._pngFormat, "PNG");
                 if (!Offer(first: true))
                 {
                     Console.WriteLine("SKIP native clipboard test because the desktop clipboard already contains data");
@@ -66,7 +66,7 @@ public sealed partial class WindowsTextClipboard
                         if (!OpenClipboard(0)) throw new System.ComponentModel.Win32Exception();
                         try
                         {
-                            Check(GetClipboardOwner() == clipboard.window, "fixture still owns the clipboard");
+                            Check(GetClipboardOwner() == clipboard._window, "fixture still owns the clipboard");
                             Check(ReadMemory(UnicodeText, 256, out var text) &&
                                 Encoding.Unicode.GetString(text!).TrimEnd('\0') == "eager text" && fetches == 0,
                                 "text remains available without fetching pixels");
@@ -91,20 +91,20 @@ public sealed partial class WindowsTextClipboard
                 }
                 finally
                 {
-                    if (requireEmptyDesktopClipboard && OpenClipboard(clipboard.window))
+                    if (requireEmptyDesktopClipboard && OpenClipboard(clipboard._window))
                     {
-                        try { if (GetClipboardOwner() == clipboard.window) EmptyClipboard(); }
+                        try { if (GetClipboardOwner() == clipboard._window) EmptyClipboard(); }
                         finally { CloseClipboard(); }
                     }
                 }
 
                 bool Offer(bool first)
                 {
-                    if (!OpenClipboard(clipboard.window)) throw new System.ComponentModel.Win32Exception();
+                    if (!OpenClipboard(clipboard._window)) throw new System.ComponentModel.Win32Exception();
                     try
                     {
                         if (first ? requireEmptyDesktopClipboard && CountClipboardFormats() != 0 :
-                            GetClipboardOwner() != clipboard.window) return false;
+                            GetClipboardOwner() != clipboard._window) return false;
                         if (!EmptyClipboard()) throw new System.ComponentModel.Win32Exception();
                         nint text = Allocate(Encoding.Unicode.GetBytes("eager text\0"));
                         if (SetClipboardData(UnicodeText, text) == 0)

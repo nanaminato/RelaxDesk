@@ -27,7 +27,7 @@ public sealed partial class ViewerWindow
                 Check(store.Read(endpoint) == new ViewerCredential("fixture-user", password));
                 Check(store.Read(otherEndpoint) is null);
                 Check(!store.Read(endpoint)!.ToString().Contains(password));
-                window.credentialStore = store;
+                window._credentialStore = store;
                 window.host.Text = "127.0.0.2";
                 Check(window.loginName.Text == "fixture-user" && window.token.Password == password && window.rememberCredentials.IsChecked == true);
                 window.loginName.Text = "different-user";
@@ -40,7 +40,7 @@ public sealed partial class ViewerWindow
                 var target = new ConnectionTarget("127.0.0.2", 48200, false, "", password, [], UserName: "fixture-user");
                 window.SaveConnectedCredential(target, remember: false);
                 Check(store.Read(endpoint) is null);
-                Check(window.preferences.LoginNames.Single().UserName == "fixture-user");
+                Check(window._preferences.LoginNames.Single().UserName == "fixture-user");
                 window.SaveConnectedCredential(target, remember: true);
                 Check(store.Read(endpoint)?.Password == password);
                 window.SetRelayTarget(relay);
@@ -66,14 +66,14 @@ public sealed partial class ViewerWindow
                 store.Delete(endpoint); store.Delete(endpoint);
                 Check(store.Read(endpoint) is null);
                 string fixture = System.IO.Path.Combine(Environment.CurrentDirectory, "build", "username-fixtures", Guid.NewGuid().ToString("N"), "viewer.json");
-                window.preferencesStore = new ViewerPreferencesStore(fixture);
+                window._preferencesStore = new ViewerPreferencesStore(fixture);
                 window.SaveConnectedCredential(target with { UserName = "上次登录用户" }, remember: false);
-                window.preferencesOperation.GetAwaiter().GetResult();
+                window._preferencesOperation.GetAwaiter().GetResult();
                 Check(store.Read(endpoint) is null);
-                var reloaded = window.preferencesStore.Load();
+                var reloaded = window._preferencesStore.Load();
                 Check(reloaded.LoginNames is [{ Endpoint:endpoint, UserName:"上次登录用户" }]);
                 Check(!System.IO.File.ReadAllText(fixture).Contains(password));
-                var next = new ViewerWindow { preferences = reloaded, credentialStore = store };
+                var next = new ViewerWindow { _preferences = reloaded, _credentialStore = store };
                 try
                 {
                     next.host.Text = "127.0.0.2";
@@ -83,7 +83,7 @@ public sealed partial class ViewerWindow
                     next.port.Text = "48200";
                     Check(next.loginName.Text == "上次登录用户" && next.token.Password.Length == 0);
                     next.loginName.Text = "未登录的新用户名";
-                    Check(next.preferences.LoginNames.Single().UserName == "上次登录用户");
+                    Check(next._preferences.LoginNames.Single().UserName == "上次登录用户");
                 }
                 finally { next.Close(); }
                 Console.WriteLine($"PASS {checks} Windows Credential Manager and WPF credential checks: Unicode roundtrip, endpoint isolation, username mismatch clears password, opt-in save, unchecked deletion, replacement and idempotent deletion; isolated synthetic credentials, no real login");

@@ -9,23 +9,23 @@ public sealed class ClipboardContentSession : IAsyncDisposable
 {
     static readonly TimeSpan HeartbeatInterval = TimeSpan.FromSeconds(5);
     static readonly TimeSpan RecoveryLimit = TimeSpan.FromSeconds(30);
-    readonly AccessGate gate;
-    readonly CancellationTokenSource stop;
-    readonly CancellationToken parent;
-    readonly Action<string> diagnostic;
-    readonly bool filesInitiallyGranted, receiveFiles;
-    readonly Func<CancellationToken, Task<Stream?>>? reattach;
-    readonly Channel<ClipboardContentUpdate> updates = Channel.CreateBounded<ClipboardContentUpdate>(
+    readonly AccessGate _gate;
+    readonly CancellationTokenSource _stop;
+    readonly CancellationToken _parent;
+    readonly Action<string> _diagnostic;
+    readonly bool _filesInitiallyGranted, _receiveFiles;
+    readonly Func<CancellationToken, Task<Stream?>>? _reattach;
+    readonly Channel<ClipboardContentUpdate> _updates = Channel.CreateBounded<ClipboardContentUpdate>(
         new BoundedChannelOptions(1) { FullMode = BoundedChannelFullMode.DropOldest });
-    readonly TaskCompletionSource<bool> fileFallback = new(TaskCreationOptions.RunContinuationsAsynchronously);
-    readonly bool delayedImages;
-    readonly object imageLock = new();
-    (Guid Id, long Version, byte[] Bytes)? offeredImage;
-    Func<long, bool>? sourceIsCurrent;
-    Func<Guid, Task<byte[]?>>? pullImage;
-    int disposed, recovering;
-    public Task<bool> FileFallback => fileFallback.Task;
-    public bool FileFallbackActive => Volatile.Read(ref recovering) != 0;
+    readonly TaskCompletionSource<bool> _fileFallback = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    readonly bool _delayedImages;
+    readonly object _imageLock = new();
+    (Guid Id, long Version, byte[] Bytes)? _offeredImage;
+    Func<long, bool>? _sourceIsCurrent;
+    Func<Guid, Task<byte[]?>>? _pullImage;
+    int _disposed, _recovering;
+    public Task<bool> FileFallback => _fileFallback.Task;
+    public bool FileFallbackActive => Volatile.Read(ref _recovering) != 0;
     public Task Completion { get; }
 
     public ClipboardContentSession(Stream stream, Func<IContentClipboard> create, AccessGate gate, CancellationToken ct,
@@ -33,34 +33,34 @@ public sealed class ClipboardContentSession : IAsyncDisposable
         Func<CancellationToken, Task<Stream?>>? reattach = null, bool delayedImages = false)
     {
         if (pollMilliseconds is < 10 or > 1000) throw new ArgumentOutOfRangeException(nameof(pollMilliseconds));
-        this.gate = gate;
-        parent = ct;
-        this.diagnostic = diagnostic ?? (_ => { });
-        stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        filesInitiallyGranted = ClipboardFormats.Granted(gate).Files;
-        this.receiveFiles = receiveFiles;
-        this.reattach = reattach;
-        this.delayedImages = delayedImages;
+        this._gate = gate;
+        _parent = ct;
+        this._diagnostic = diagnostic ?? (_ => { });
+        _stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        _filesInitiallyGranted = ClipboardFormats.Granted(gate).Files;
+        this._receiveFiles = receiveFiles;
+        this._reattach = reattach;
+        this._delayedImages = delayedImages;
         Completion = Task.Run(() => Run(stream, create, pollMilliseconds));
     }
 
     public void Stop()
     {
-        SessionCapabilities.RevokeClipboard(gate);
-        stop.Cancel();
+        SessionCapabilities.RevokeClipboard(_gate);
+        _stop.Cancel();
     }
 
     async Task Run(Stream initial, Func<IContentClipboard> create, int interval)
     {
-        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
+        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
         IContentClipboard Create()
         {
             var provider = create();
-            if (!delayedImages) return provider;
+            if (!_delayedImages) return provider;
             try
             {
-                provider.ConfigureImagePull(id => Volatile.Read(ref pullImage)?.Invoke(id) ?? Task.FromResult<byte[]?>(null));
-                sourceIsCurrent = provider.IsCurrentImageSource;
+                provider.ConfigureImagePull(id => Volatile.Read(ref _pullImage)?.Invoke(id) ?? Task.FromResult<byte[]?>(null));
+                _sourceIsCurrent = provider.IsCurrentImageSource;
                 return provider;
             }
             catch
@@ -70,14 +70,14 @@ public sealed class ClipboardContentSession : IAsyncDisposable
             }
         }
 
-        await using var worker = new ClipboardContentSynchronizer(Create, gate,
-            update => updates.Writer.TryWrite(update), lifetime.Token, diagnostic, interval,
+        await using var worker = new ClipboardContentSynchronizer(Create, _gate,
+            update => _updates.Writer.TryWrite(update), lifetime.Token, _diagnostic, interval,
             () =>
             {
-                updates.Reader.TryRead(out _);
-                if (delayedImages) lock (imageLock) offeredImage = null;
+                _updates.Reader.TryRead(out _);
+                if (_delayedImages) lock (_imageLock) _offeredImage = null;
             },
-            delayedImages ? PrepareImageOffer : null);
+            _delayedImages ? PrepareImageOffer : null);
         _ = worker.Completion.ContinueWith(_ =>
         {
             try { lifetime.Cancel(); } catch (ObjectDisposedException) { }
@@ -97,15 +97,15 @@ public sealed class ClipboardContentSession : IAsyncDisposable
                 }
                 catch (IOException error) when (!ct.IsCancellationRequested)
                 {
-                    diagnostic($"clipboard_rich_disabled stage=transport error_type={error.GetType().Name} hresult=0x{error.HResult:X8}");
+                    _diagnostic($"clipboard_rich_disabled stage=transport error_type={error.GetType().Name} hresult=0x{error.HResult:X8}");
                 }
 
-                var formats = ClipboardFormats.Granted(gate);
-                if (!formats.Any || (reattach is null && !formats.Files)) break;
+                var formats = ClipboardFormats.Granted(_gate);
+                if (!formats.Any || (_reattach is null && !formats.Files)) break;
 
-                Volatile.Write(ref recovering, 1);
-                if (formats.Files) fileFallback.TrySetResult(true);
-                if (reattach is null)
+                Volatile.Write(ref _recovering, 1);
+                if (formats.Files) _fileFallback.TrySetResult(true);
+                if (_reattach is null)
                 {
                     await Task.Delay(Timeout.Infinite, ct);
                     break;
@@ -116,28 +116,28 @@ public sealed class ClipboardContentSession : IAsyncDisposable
                 using var recoveryDeadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 recoveryDeadline.CancelAfter(RecoveryLimit);
                 var recovery = recoveryDeadline.Token;
-                while (!recovery.IsCancellationRequested && ClipboardFormats.Granted(gate).Any)
+                while (!recovery.IsCancellationRequested && ClipboardFormats.Granted(_gate).Any)
                 {
                     try
                     {
                         await Task.Delay(TimeSpan.FromSeconds(delaySeconds), recovery);
-                        current = await reattach(recovery);
+                        current = await _reattach(recovery);
                         if (current is null) break;
-                        if (recovery.IsCancellationRequested || !ClipboardFormats.Granted(gate).Any)
+                        if (recovery.IsCancellationRequested || !ClipboardFormats.Granted(_gate).Any)
                         {
                             Close(current);
                             current = null;
                             break;
                         }
-                        Volatile.Write(ref recovering, 0);
-                        diagnostic("clipboard_rich_recovered");
+                        Volatile.Write(ref _recovering, 0);
+                        _diagnostic("clipboard_rich_recovered");
                         break;
                     }
                     catch (OperationCanceledException) when (recovery.IsCancellationRequested) { break; }
                     catch (Exception error) when (!recovery.IsCancellationRequested &&
                         error is IOException or SocketException or OperationCanceledException)
                     {
-                        diagnostic($"clipboard_rich_recovery_retry error_type={error.GetType().Name}");
+                        _diagnostic($"clipboard_rich_recovery_retry error_type={error.GetType().Name}");
                         delaySeconds = Math.Min(delaySeconds * 2, 15);
                     }
                 }
@@ -147,37 +147,37 @@ public sealed class ClipboardContentSession : IAsyncDisposable
         catch (Exception error) when (error is not OutOfMemoryException)
         {
             if (!ct.IsCancellationRequested)
-                diagnostic($"clipboard_rich_disabled stage=transport error_type={error.GetType().Name} hresult=0x{error.HResult:X8}");
+                _diagnostic($"clipboard_rich_disabled stage=transport error_type={error.GetType().Name} hresult=0x{error.HResult:X8}");
         }
         finally
         {
-            Volatile.Write(ref recovering, 0);
-            fileFallback.TrySetResult(false);
-            updates.Writer.TryComplete();
-            if (!parent.IsCancellationRequested) SessionCapabilities.RevokeClipboard(gate);
+            Volatile.Write(ref _recovering, 0);
+            _fileFallback.TrySetResult(false);
+            _updates.Writer.TryComplete();
+            if (!_parent.IsCancellationRequested) SessionCapabilities.RevokeClipboard(_gate);
         }
     }
 
     ClipboardContentUpdate PrepareImageOffer(ClipboardContentUpdate update, long version)
     {
-        lock (imageLock)
+        lock (_imageLock)
         {
             if (update.Content.Png is not { } png)
             {
-                offeredImage = null;
+                _offeredImage = null;
                 return update;
             }
             Guid id = Guid.NewGuid();
-            offeredImage = (id, version, png);
+            _offeredImage = (id, version, png);
             return update with { Content = update.Content with { Png = null, ImageOffer = id } };
         }
     }
 
     byte[]? CurrentImage(Guid id)
     {
-        if (!gate.Allows(SessionCapabilities.ClipboardImage)) return null;
-        lock (imageLock)
-            return offeredImage is { } image && image.Id == id && sourceIsCurrent?.Invoke(image.Version) == true ? image.Bytes : null;
+        if (!_gate.Allows(SessionCapabilities.ClipboardImage)) return null;
+        lock (_imageLock)
+            return _offeredImage is { } image && image.Id == id && _sourceIsCurrent?.Invoke(image.Version) == true ? image.Bytes : null;
     }
 
     static void Close(Stream stream)
@@ -191,8 +191,8 @@ public sealed class ClipboardContentSession : IAsyncDisposable
         using var transport = CancellationTokenSource.CreateLinkedTokenSource(parentToken);
         using var close = transport.Token.Register(() => Close(stream));
         var ct = transport.Token;
-        var receiver = new ClipboardContentReceiver(gate, worker.ReceivePrepared);
-        bool heartbeat = reattach is not null;
+        var receiver = new ClipboardContentReceiver(_gate, worker.ReceivePrepared);
+        bool heartbeat = _reattach is not null;
         var writer = new SemaphoreSlim(1, 1);
         long outgoingSequence = 0;
         Task responseWriter = Task.CompletedTask;
@@ -210,7 +210,7 @@ public sealed class ClipboardContentSession : IAsyncDisposable
                     return;
                 }
                 if (update.ImageOperation == ClipboardImageOperation.Response &&
-                    !gate.Allows(SessionCapabilities.ClipboardImage))
+                    !_gate.Allows(SessionCapabilities.ClipboardImage))
                     update = update with { Content = new(Clear: true) };
                 await ClipboardContentWire.Write(stream, update, ++outgoingSequence, ct);
             }
@@ -219,7 +219,7 @@ public sealed class ClipboardContentSession : IAsyncDisposable
 
         async Task<byte[]?> RequestImage(Guid id)
         {
-            if (!gate.Allows(SessionCapabilities.ClipboardImage)) return null;
+            if (!_gate.Allows(SessionCapabilities.ClipboardImage)) return null;
             var answer = new TaskCompletionSource<byte[]?>(TaskCreationOptions.RunContinuationsAsynchronously);
             lock (requestLock)
             {
@@ -266,10 +266,10 @@ public sealed class ClipboardContentSession : IAsyncDisposable
         bool AcceptsImageResponse(Guid id)
         {
             lock (requestLock)
-                return pendingImage is { } request && request.Id == id && gate.Allows(SessionCapabilities.ClipboardImage);
+                return pendingImage is { } request && request.Id == id && _gate.Allows(SessionCapabilities.ClipboardImage);
         }
 
-        if (delayedImages) Volatile.Write(ref pullImage, RequestImage);
+        if (_delayedImages) Volatile.Write(ref _pullImage, RequestImage);
         var read = Task.Run(async () =>
         {
             long sequence = 0;
@@ -277,7 +277,7 @@ public sealed class ClipboardContentSession : IAsyncDisposable
             int servedAttempts = 0;
             while (!ct.IsCancellationRequested)
             {
-                var frame = await ClipboardContentWire.ReadFrame(stream, heartbeat, ct, delayedImages: delayedImages, acceptsImageResponse: AcceptsImageResponse);
+                var frame = await ClipboardContentWire.ReadFrame(stream, heartbeat, ct, delayedImages: _delayedImages, acceptsImageResponse: AcceptsImageResponse);
                 ct.ThrowIfCancellationRequested();
                 if (frame is null) continue;
                 var (candidate, update) = frame.Value;
@@ -302,12 +302,12 @@ public sealed class ClipboardContentSession : IAsyncDisposable
                     {
                         lock (requestLock)
                             if (pendingImage is { } request && request.Id == id)
-                                request.Answer.TrySetResult(gate.Allows(SessionCapabilities.ClipboardImage) ? update.Content.Png : null);
+                                request.Answer.TrySetResult(_gate.Allows(SessionCapabilities.ClipboardImage) ? update.Content.Png : null);
                     }
                     continue;
                 }
-                if (update.Content.Files is not null && !receiveFiles) throw new InvalidDataException("File intent direction rejected");
-                if (update.Content.Files is not null && filesInitiallyGranted && !ClipboardFormats.Granted(gate).Files) continue;
+                if (update.Content.Files is not null && !_receiveFiles) throw new InvalidDataException("File intent direction rejected");
+                if (update.Content.Files is not null && _filesInitiallyGranted && !ClipboardFormats.Granted(_gate).Files) continue;
                 if (!receiver.TryAccept(sequence, update)) throw new InvalidDataException("Unauthorized/replayed clipboard frame");
             }
         });
@@ -319,21 +319,21 @@ public sealed class ClipboardContentSession : IAsyncDisposable
                 if (heartbeat) idle.CancelAfter(HeartbeatInterval);
                 try
                 {
-                    if (!await updates.Reader.WaitToReadAsync(idle.Token)) break;
+                    if (!await _updates.Reader.WaitToReadAsync(idle.Token)) break;
                 }
                 catch (OperationCanceledException) when (heartbeat && !ct.IsCancellationRequested)
                 {
                     await Send(null);
                     continue;
                 }
-                if (!ct.IsCancellationRequested && updates.Reader.TryRead(out var update) && ClipboardFormats.Granted(gate).Allows(update.Content))
+                if (!ct.IsCancellationRequested && _updates.Reader.TryRead(out var update) && ClipboardFormats.Granted(_gate).Allows(update.Content))
                     await Send(update);
             }
         });
         try { await await Task.WhenAny(read, write, worker.Completion); }
         finally
         {
-            Volatile.Write(ref pullImage, null);
+            Volatile.Write(ref _pullImage, null);
             transport.Cancel();
             try
             {
@@ -346,9 +346,9 @@ public sealed class ClipboardContentSession : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
-        if (Interlocked.Exchange(ref disposed, 1) != 0) return;
+        if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
         Stop();
         await Completion;
-        stop.Dispose();
+        _stop.Dispose();
     }
 }

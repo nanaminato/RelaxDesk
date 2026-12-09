@@ -42,10 +42,10 @@ public sealed class WindowsDisplaySelection
     public DisplayBounds Bounds {get;}
     public DisplayBounds VirtualDesktop {get;}
     public bool RequiresGdi {get;}
-    readonly DisplayInfo[] snapshot;
-    readonly Dictionary<string, (DisplayInfo Geometry, uint Bit)> geometryById;
-    public DisplayInfo[] Topology=>snapshot.ToArray();
-    public WindowsDisplaySelection Select(string device)=>new(snapshot,device);
+    readonly DisplayInfo[] _snapshot;
+    readonly Dictionary<string, (DisplayInfo Geometry, uint Bit)> _geometryById;
+    public DisplayInfo[] Topology=>_snapshot.ToArray();
+    public WindowsDisplaySelection Select(string device)=>new(_snapshot,device);
     public WindowsDisplaySelection(string? device):this(WindowsDisplays.Enumerate(),device){}
     public static WindowsDisplaySelection ForSharing(string? device, out bool independentOnly, string? expectedIdentity = null)
     {
@@ -108,13 +108,13 @@ public sealed class WindowsDisplaySelection
     }
     public WindowsDisplaySelection(DisplayInfo[] displays,string? device)
     {
-        snapshot=DisplayTopology.Validate(displays);Bounds=DisplayTopology.Select(snapshot,device);
-        geometryById = new(snapshot.Length, StringComparer.OrdinalIgnoreCase);
-        for (int i = 0; i < snapshot.Length; i++)
-            geometryById.Add(snapshot[i].Id, (WithoutHdr(snapshot[i]), 1u << i));
-        Device=device=="all"?"all":device is null?snapshot.Single(d=>d.Primary).Id:snapshot.Single(d=>d.Id.Equals(device,StringComparison.OrdinalIgnoreCase)).Id;
-        VirtualDesktop=DisplayTopology.Union(snapshot);
-        RequiresGdi=Device=="all"||snapshot.Single(d=>d.Id.Equals(Device,StringComparison.OrdinalIgnoreCase)).Rotation!=0;
+        _snapshot=DisplayTopology.Validate(displays);Bounds=DisplayTopology.Select(_snapshot,device);
+        _geometryById = new(_snapshot.Length, StringComparer.OrdinalIgnoreCase);
+        for (int i = 0; i < _snapshot.Length; i++)
+            _geometryById.Add(_snapshot[i].Id, (WithoutHdr(_snapshot[i]), 1u << i));
+        Device=device=="all"?"all":device is null?_snapshot.Single(d=>d.Primary).Id:_snapshot.Single(d=>d.Id.Equals(device,StringComparison.OrdinalIgnoreCase)).Id;
+        VirtualDesktop=DisplayTopology.Union(_snapshot);
+        RequiresGdi=Device=="all"||_snapshot.Single(d=>d.Id.Equals(Device,StringComparison.OrdinalIgnoreCase)).Rotation!=0;
     }
     public InputGeometry InputGeometry=>new(new(Bounds.X,Bounds.Y,Bounds.Width,Bounds.Height),new(VirtualDesktop.X,VirtualDesktop.Y,VirtualDesktop.Width,VirtualDesktop.Height));
     public void EnsureCurrent()
@@ -130,13 +130,13 @@ public sealed class WindowsDisplaySelection
 
     bool MatchesApproved(DisplayInfo[]? displays)
     {
-        if (displays is null || displays.Length != geometryById.Count) return false;
+        if (displays is null || displays.Length != _geometryById.Count) return false;
         // The approved topology is validated and limited to 32 displays. A
         // matching record for each distinct ID inherits those same invariants.
         uint seen = 0;
         foreach (var display in displays)
         {
-            if (display?.Id is not { } id || !geometryById.TryGetValue(id, out var expected) ||
+            if (display?.Id is not { } id || !_geometryById.TryGetValue(id, out var expected) ||
                 (seen & expected.Bit) != 0 || expected.Geometry != WithoutHdr(display)) return false;
             seen |= expected.Bit;
         }

@@ -54,7 +54,7 @@ public sealed partial class ViewerWindow
         var sampler = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(50) };
         sampler.Tick += (_, _) =>
         {
-            if (!window.remotePointerVisible)
+            if (!window._remotePointerVisible)
             {
                 previousSample = null;
                 return;
@@ -62,8 +62,8 @@ public sealed partial class ViewerWindow
 
             var info = new ProbeCursorInfo { Size = (uint)Marshal.SizeOf<ProbeCursorInfo>() };
             if (!GetCursorInfo(ref info)) return;
-            nint expected = window.activeRemoteCursor?.Handle ?? 0;
-            byte[] rawShape = window.currentPointerRawShape;
+            nint expected = window._activeRemoteCursor?.Handle ?? 0;
+            byte[] rawShape = window._currentPointerRawShape;
             if (!ReferenceEquals(previousShape, rawShape))
             {
                 previousShape = rawShape;
@@ -72,7 +72,7 @@ public sealed partial class ViewerWindow
             string displayed = (info.Flags & 1) == 0 ? "hidden" :
                 expected != 0 && info.Cursor == expected ? "remote_shape" :
                 arrow != 0 && info.Cursor == arrow ? "system_arrow" : "other_cursor";
-            var sample = new ProbeCursorSample(window.currentPointerUpdate.Mode.ToString(), bitmapHash, displayed);
+            var sample = new ProbeCursorSample(window._currentPointerUpdate.Mode.ToString(), bitmapHash, displayed);
             if (sample == previousSample || observations.Count >= 256) return;
             previousSample = sample;
             observations.Add(new { utc = DateTimeOffset.UtcNow, sample.ExpectedMode, sample.BitmapSha256, sample.Displayed });
@@ -93,13 +93,13 @@ public sealed partial class ViewerWindow
                 shapes.Add(key, new { index, pointer.PointerType, pointer.PointerWidth, pointer.PointerHeight, pointer.PointerPitch, bytes = pointer.PointerShape.Length, sha256 = key });
             }
         }
-        window.pointerUpdateForVerification = update =>
+        window._pointerUpdateForVerification = update =>
         {
             if (update.Mode != RemoteCursorMode.Shape) return;
             byte[] raw = PointerProtocol.ExpandShape(update, displayVersion: true);
             RecordShape(new CaptureMetadata(0, 0, [], [], 0, 0, true, update.PointerType, (uint)update.Width, (uint)update.Height, (uint)update.Pitch, update.HotspotX, update.HotspotY, raw));
         };
-        window.pointerFrameForVerification = frame =>
+        window._pointerFrameForVerification = frame =>
         {
             var pointer = CaptureMetadataCodec.Decode(frame.Metadata);
             Interlocked.Increment(ref frames);
@@ -131,8 +131,8 @@ public sealed partial class ViewerWindow
                 sampler.Stop();
                 window.StopConnection();
                 if (running is not null) await running;
-                window.pointerFrameForVerification = null;
-                window.pointerUpdateForVerification = null;
+                window._pointerFrameForVerification = null;
+                window._pointerUpdateForVerification = null;
                 window.Close(); app.Shutdown(Environment.ExitCode);
             }
         };

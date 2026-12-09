@@ -7,19 +7,19 @@ namespace RelaxDesk.Session;
 
 public sealed class SessionBrokerServer
 {
-    readonly string approvedUser,name,serverUser;
-    readonly SessionAgentRegistry registry;
-    readonly SessionAgentRegistry inputRegistry;
-    readonly SessionAgentRegistry microphoneRegistry;
-    readonly Func<NamedPipeServerStream, string, bool>? isTrustedMicrophoneDevice;
-    readonly Action<string> diagnostic;
-    readonly Channel<(uint Session, uint EventType, bool Revoke)> sessionChanges =
+    readonly string _approvedUser,_name,_serverUser;
+    readonly SessionAgentRegistry _registry;
+    readonly SessionAgentRegistry _inputRegistry;
+    readonly SessionAgentRegistry _microphoneRegistry;
+    readonly Func<NamedPipeServerStream, string, bool>? _isTrustedMicrophoneDevice;
+    readonly Action<string> _diagnostic;
+    readonly Channel<(uint Session, uint EventType, bool Revoke)> _sessionChanges =
         Channel.CreateBounded<(uint, uint, bool)>(new BoundedChannelOptions(32){SingleReader=true,FullMode=BoundedChannelFullMode.Wait});
-    readonly CancellationTokenSource stop=new();
-    int started;
-    RdpDirectAttempt? directAttempt;
+    readonly CancellationTokenSource _stop=new();
+    int _started;
+    RdpDirectAttempt? _directAttempt;
 
-    bool DirectTransition(uint session) => Volatile.Read(ref directAttempt) is { Consumed: true } attempt &&
+    bool DirectTransition(uint session) => Volatile.Read(ref _directAttempt) is { Consumed: true } attempt &&
         attempt.Session == session && attempt.Valid;
     public SessionBrokerServer(string approvedUser,string name=LocalAgentPipe.Name,Action<string>? diagnostic=null)
         : this(approvedUser, name, diagnostic, null) { }
@@ -27,60 +27,60 @@ public sealed class SessionBrokerServer
     public SessionBrokerServer(string approvedUser, string name, Action<string>? diagnostic,
         Func<NamedPipeServerStream, string, bool>? isTrustedMicrophoneDevice)
     {
-        this.approvedUser=LocalAgentPipe.CanonicalUser(approvedUser);LocalAgentPipe.ValidateName(name);this.name=name;
-        using var own=WindowsIdentity.GetCurrent();serverUser=own.User?.Value??throw new IOException("Broker user missing");
-        registry=new(this.approvedUser);inputRegistry=new(this.approvedUser);this.diagnostic=diagnostic??(_=>{});
-        microphoneRegistry = new(this.approvedUser);
-        this.isTrustedMicrophoneDevice = isTrustedMicrophoneDevice;
+        this._approvedUser=LocalAgentPipe.CanonicalUser(approvedUser);LocalAgentPipe.ValidateName(name);this._name=name;
+        using var own=WindowsIdentity.GetCurrent();_serverUser=own.User?.Value??throw new IOException("Broker user missing");
+        _registry=new(this._approvedUser);_inputRegistry=new(this._approvedUser);this._diagnostic=diagnostic??(_=>{});
+        _microphoneRegistry = new(this._approvedUser);
+        this._isTrustedMicrophoneDevice = isTrustedMicrophoneDevice;
     }
     // SCM callbacks enqueue only; a full event queue ends all leases rather than dropping a security transition.
-    public void InvalidateSession(uint session){if(!sessionChanges.Writer.TryWrite((session, 0, true)))RequestStop();}
+    public void InvalidateSession(uint session){if(!_sessionChanges.Writer.TryWrite((session, 0, true)))RequestStop();}
     public void OnSessionChange(uint session, uint eventType)
     {
         bool revoke = SessionAgentProtocol.WindowsSessionEventRevokesLease(eventType);
-        if (!sessionChanges.Writer.TryWrite((session, eventType, revoke)) && revoke) RequestStop();
+        if (!_sessionChanges.Writer.TryWrite((session, eventType, revoke)) && revoke) RequestStop();
     }
-    public void RequestStop(){try{_=stop.CancelAsync();}catch(ObjectDisposedException){}}
+    public void RequestStop(){try{_=_stop.CancelAsync();}catch(ObjectDisposedException){}}
     public async Task Run(CancellationToken ct,Action? ready=null)
     {
-        if(Interlocked.Exchange(ref started,1)!=0)throw new InvalidOperationException("Broker is single-use");
-        using var lifetime=CancellationTokenSource.CreateLinkedTokenSource(stop.Token,ct);
+        if(Interlocked.Exchange(ref _started,1)!=0)throw new InvalidOperationException("Broker is single-use");
+        using var lifetime=CancellationTokenSource.CreateLinkedTokenSource(_stop.Token,ct);
         using var slots=new SemaphoreSlim(7);
         var workers=new List<Task>();NamedPipeServerStream? listening=null;
         var events = Task.Run(async () =>
         {
-            await foreach (var change in sessionChanges.Reader.ReadAllAsync(lifetime.Token))
+            await foreach (var change in _sessionChanges.Reader.ReadAllAsync(lifetime.Token))
             {
                 if (change.Revoke)
                 {
                     bool expected = change.EventType is 4 or 7 && DirectTransition(change.Session);
                     if (!expected)
                     {
-                        if (Volatile.Read(ref directAttempt) is { } attempt && attempt.Session == change.Session)
+                        if (Volatile.Read(ref _directAttempt) is { } attempt && attempt.Session == change.Session)
                             attempt.Outcome.TrySetResult(false);
-                        registry.Invalidate(change.Session);
+                        _registry.Invalidate(change.Session);
                     }
-                    inputRegistry.Invalidate(change.Session);
-                    microphoneRegistry.Invalidate(change.Session);
+                    _inputRegistry.Invalidate(change.Session);
+                    _microphoneRegistry.Invalidate(change.Session);
                 }
-                diagnostic($"wts_session_change session={change.Session} event_type={change.EventType} leases_revoked={change.Revoke}");
+                _diagnostic($"wts_session_change session={change.Session} event_type={change.EventType} leases_revoked={change.Revoke}");
             }
         }, lifetime.Token);
         try
         {
             lifetime.Token.ThrowIfCancellationRequested();
-            listening=LocalAgentPipe.CreateServer(name,approvedUser,serverUser,true);ready?.Invoke();
+            listening=LocalAgentPipe.CreateServer(_name,_approvedUser,_serverUser,true);ready?.Invoke();
             while(true)
             {
                 try{await listening.WaitForConnectionAsync(lifetime.Token);}
                 catch(IOException error)when((error.HResult&0xffff) is 109 or 232 or 233)
                 {
                     // A peer may close between CreateFile and ConnectNamedPipe. Keep the name anchored while replacing it.
-                    var abandoned=listening;listening=LocalAgentPipe.CreateServer(name,approvedUser,serverUser,false);abandoned.Dispose();continue;
+                    var abandoned=listening;listening=LocalAgentPipe.CreateServer(_name,_approvedUser,_serverUser,false);abandoned.Dispose();continue;
                 }
                 await slots.WaitAsync(lifetime.Token);
                 var connected=listening;
-                try{listening=LocalAgentPipe.CreateServer(name,approvedUser,serverUser,false);}catch{slots.Release();throw;}
+                try{listening=LocalAgentPipe.CreateServer(_name,_approvedUser,_serverUser,false);}catch{slots.Release();throw;}
                 workers.RemoveAll(task=>task.IsCompleted);
                 workers.Add(Serve());
                 async Task Serve(){try{await Handle(connected,lifetime.Token);}finally{connected.Dispose();slots.Release();}}
@@ -89,10 +89,10 @@ public sealed class SessionBrokerServer
         catch(OperationCanceledException)when(lifetime.IsCancellationRequested){}
         finally
         {
-            await lifetime.CancelAsync();registry.Stop();inputRegistry.Stop();microphoneRegistry.Stop();listening?.Dispose();
+            await lifetime.CancelAsync();_registry.Stop();_inputRegistry.Stop();_microphoneRegistry.Stop();listening?.Dispose();
             try{await events;}catch(OperationCanceledException){}
-            await Task.WhenAll(workers);stop.Dispose();
-            diagnostic("broker_stopped active_agents=0");
+            await Task.WhenAll(workers);_stop.Dispose();
+            _diagnostic("broker_stopped active_agents=0");
         }
     }
     internal static string QuoteArgument(string value)
@@ -132,10 +132,10 @@ public sealed class SessionBrokerServer
             }
             if (registration.Kind is SessionAgentProtocol.RdpDirectRequest or SessionAgentProtocol.RdpDirectConsume)
             {
-                if (name != LocalAgentPipe.Name || !InteractiveSessionLauncher.IsLocalSystem() ||
+                if (_name != LocalAgentPipe.Name || !InteractiveSessionLauncher.IsLocalSystem() ||
                     registration != new SessionAgentPacket(registration.Kind, registration.Nonce))
                     throw new System.Security.SecurityException("Direct RDP transition requires the installed LocalSystem broker");
-                using var requester = LocalAgentPipe.AuthenticateClient(pipe, approvedUser, allowDisconnected: true);
+                using var requester = LocalAgentPipe.AuthenticateClient(pipe, _approvedUser, allowDisconnected: true);
                 if (registration.Kind == SessionAgentProtocol.RdpDirectRequest)
                     await RequestDirectRdp(pipe, requester, registration.Nonce, ct);
                 else
@@ -145,21 +145,21 @@ public sealed class SessionBrokerServer
             bool lockedConsole = registration == new SessionAgentPacket("locked-console-prove", registration.Nonce);
             if (registration.Kind == "rdp-attach-authorize")
             {
-                if (name != LocalAgentPipe.Name || !InteractiveSessionLauncher.IsLocalSystem())
+                if (_name != LocalAgentPipe.Name || !InteractiveSessionLauncher.IsLocalSystem())
                     throw new System.Security.SecurityException("RDP attach authorization requires the installed LocalSystem broker");
-                using var requester = LocalAgentPipe.AuthenticateClient(pipe, approvedUser, allowDisconnected: true);
+                using var requester = LocalAgentPipe.AuthenticateClient(pipe, _approvedUser, allowDisconnected: true);
                 requester.EnsureSession(allowDisconnected: true);
                 bool allowed = registration.Sequence == requester.Identity.SessionId &&
                     requester.Identity.SessionId != InteractiveSessionLauncher.ReadConsoleSessionId() &&
                     ServiceDeploymentTrust.IsLockedConsoleAccessEnabled(requester.Identity.User);
-                diagnostic($"rdp_attach_authorize session={requester.Identity.SessionId} allowed={allowed}");
+                _diagnostic($"rdp_attach_authorize session={requester.Identity.SessionId} allowed={allowed}");
                 await Write(new(allowed ? "rdp-attach-authorized-v1" : "rdp-attach-denied-v1",
                     registration.Nonce, registration.Sequence), ct);
                 return;
             }
-            if (lockedConsole && (name != LocalAgentPipe.Name || !InteractiveSessionLauncher.IsLocalSystem()))
+            if (lockedConsole && (_name != LocalAgentPipe.Name || !InteractiveSessionLauncher.IsLocalSystem()))
                 throw new System.Security.SecurityException("Locked console proof requires the installed LocalSystem broker");
-            using var peer=LocalAgentPipe.AuthenticateClient(pipe,approvedUser,allowDisconnected:lockedConsole);
+            using var peer=LocalAgentPipe.AuthenticateClient(pipe,_approvedUser,allowDisconnected:lockedConsole);
             System.Action? checkLockedConsole = null;
             if (lockedConsole)
             {
@@ -168,9 +168,9 @@ public sealed class SessionBrokerServer
             inputLease = lockedConsole || registration == new SessionAgentPacket("input-register", registration.Nonce);
             if (inputLease)
             {
-                if (name != LocalAgentPipe.Name || !InteractiveSessionLauncher.IsLocalSystem())
+                if (_name != LocalAgentPipe.Name || !InteractiveSessionLauncher.IsLocalSystem())
                     throw new System.Security.SecurityException("Service input launch requires the installed LocalSystem broker.");
-                lease = inputRegistry.Acquire(peer.Identity, new("register", registration.Nonce));
+                lease = _inputRegistry.Acquire(peer.Identity, new("register", registration.Nonce));
                 using var launchDeadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 launchDeadline.CancelAfter(SessionAgentProtocol.MessageTimeout);
                 var display = await Wire.Read(pipe, launchDeadline.Token, 2048);
@@ -179,8 +179,8 @@ public sealed class SessionBrokerServer
                     throw new InvalidDataException("Invalid service input display request");
                 // All executable paths, SID, PID and target session are derived by the broker.
                 // A client can supply only an opaque grant and a bounded display identity.
-                string executable = ServiceDeploymentTrust.ResolveElevatedInput(approvedUser);
-                var request = new AdminInputLaunchRequest(Guid.ParseExact(registration.Nonce, "N"), peer.Identity.ProcessId, approvedUser, display.Text!);
+                string executable = ServiceDeploymentTrust.ResolveElevatedInput(_approvedUser);
+                var request = new AdminInputLaunchRequest(Guid.ParseExact(registration.Nonce, "N"), peer.Identity.ProcessId, _approvedUser, display.Text!);
                 peer.EnsureActive();
                 checkLockedConsole?.Invoke();
                 uint pid = InteractiveSessionLauncher.LaunchInConsoleSession(executable,
@@ -188,13 +188,13 @@ public sealed class SessionBrokerServer
                     string.Join(" ", request.Arguments().Select(QuoteArgument)), peer.Identity.SessionId);
                 inputWorker = System.Diagnostics.Process.GetProcessById(checked((int)pid));
                 await Write(new("input-started", lease.Nonce, pid, lease.Id), ct);
-                diagnostic($"service_input_started session={peer.Identity.SessionId} coordinator_pid={peer.Identity.ProcessId} worker_pid={pid}");
+                _diagnostic($"service_input_started session={peer.Identity.SessionId} coordinator_pid={peer.Identity.ProcessId} worker_pid={pid}");
             }
             else
             {
-                lease=registry.Acquire(peer.Identity,registration);
+                lease=_registry.Acquire(peer.Identity,registration);
                 await Write(lease.Approval,ct);
-            }diagnostic($"agent_registered session={peer.Identity.SessionId} pid={peer.Identity.ProcessId}");
+            }_diagnostic($"agent_registered session={peer.Identity.SessionId} pid={peer.Identity.ProcessId}");
             long lastSecureAttention = 0;
             void SecureAttention()
             {
@@ -204,11 +204,11 @@ public sealed class SessionBrokerServer
                 try
                 {
                     bool submitted = LockedConsoleRecovery.TrySendSecureAttention(pipe, peer);
-                    diagnostic($"locked_console_sas session={peer.Identity.SessionId} submitted={submitted}");
+                    _diagnostic($"locked_console_sas session={peer.Identity.SessionId} submitted={submitted}");
                 }
                 catch (Exception error) when (error is DllNotFoundException or EntryPointNotFoundException or System.ComponentModel.Win32Exception)
                 {
-                    diagnostic($"locked_console_sas_unavailable session={peer.Identity.SessionId} hresult=0x{error.HResult:X8}");
+                    _diagnostic($"locked_console_sas_unavailable session={peer.Identity.SessionId} hresult=0x{error.HResult:X8}");
                 }
             }
             while(true)
@@ -223,7 +223,7 @@ public sealed class SessionBrokerServer
                 await Write(lease.Accept(packet, lockedConsole ? SecureAttention : null),ct);
             }
         }
-        catch(Exception error){diagnostic($"agent_ended session={lease?.Identity.SessionId} input_lease={inputLease} error_type={error.GetType().Name} hresult=0x{error.HResult:X8}");}
+        catch(Exception error){_diagnostic($"agent_ended session={lease?.Identity.SessionId} input_lease={inputLease} error_type={error.GetType().Name} hresult=0x{error.HResult:X8}");}
         finally
         {
             bool workerExited = inputWorker is null;
@@ -242,23 +242,23 @@ public sealed class SessionBrokerServer
                     if (forced) inputWorker.Kill();
                     workerExited = inputWorker.HasExited || inputWorker.WaitForExit(1500);
                     int? exit = workerExited ? inputWorker.ExitCode : null;
-                    diagnostic($"input_worker_released worker_pid={inputWorker.Id} exit_code={exit} forced={forced}");
+                    _diagnostic($"input_worker_released worker_pid={inputWorker.Id} exit_code={exit} forced={forced}");
                 }
                 catch (InvalidOperationException) { }
-                catch (System.ComponentModel.Win32Exception error) { diagnostic($"input_worker_cleanup_failed error={error.NativeErrorCode}"); }
+                catch (System.ComponentModel.Win32Exception error) { _diagnostic($"input_worker_cleanup_failed error={error.NativeErrorCode}"); }
                 finally { inputWorker.Dispose(); }
             }
             if (lease is not null)
             {
                 if (workerExited)
                 {
-                    (inputLease ? inputRegistry : registry).Release(lease);
-                    diagnostic($"agent_released session={lease.Identity.SessionId}");
+                    (inputLease ? _inputRegistry : _registry).Release(lease);
+                    _diagnostic($"agent_released session={lease.Identity.SessionId}");
                 }
                 else
                 {
-                    inputRegistry.Invalidate(lease.Identity.SessionId);
-                    diagnostic($"input_worker_release_unconfirmed session={lease.Identity.SessionId} slot_retained=true");
+                    _inputRegistry.Invalidate(lease.Identity.SessionId);
+                    _diagnostic($"input_worker_release_unconfirmed session={lease.Identity.SessionId} slot_retained=true");
                 }
             }
         }
@@ -278,14 +278,14 @@ public sealed class SessionBrokerServer
             WindowsSessionTable.IsLoopbackPeer(peer))
             throw new System.Security.SecurityException("Direct RDP target no longer eligible");
         var attempt = new RdpDirectAttempt(id, requester, inventory.ConsoleSessionId, peer, check);
-        if (Interlocked.CompareExchange(ref directAttempt, attempt, null) is not null)
+        if (Interlocked.CompareExchange(ref _directAttempt, attempt, null) is not null)
             throw new IOException("An RDP transition is already pending");
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(RdpDirectAttempt.WindowMilliseconds);
         try
         {
             await SessionAgentProtocol.Write(pipe, new(SessionAgentProtocol.RdpDirectGrant, id, attempt.ExpiresAt), ct);
-            diagnostic($"rdp_direct_granted attempt={id} session={session}");
+            _diagnostic($"rdp_direct_granted attempt={id} session={session}");
             var closed = pipe.ReadAsync(new byte[1], deadline.Token).AsTask();
             if (await Task.WhenAny(closed, attempt.Outcome.Task) == closed) return;
             bool success = await attempt.Outcome.Task;
@@ -295,13 +295,13 @@ public sealed class SessionBrokerServer
         {
             await deadline.CancelAsync();
             attempt.Outcome.TrySetResult(false);
-            Interlocked.CompareExchange(ref directAttempt, null, attempt);
+            Interlocked.CompareExchange(ref _directAttempt, null, attempt);
         }
     }
 
     async Task ConsumeDirectRdp(NamedPipeServerStream pipe, AuthenticatedAgent shell, string id, CancellationToken ct)
     {
-        if (!registry.IsCurrentAgent(shell.Identity) || Volatile.Read(ref directAttempt) is not { } attempt ||
+        if (!_registry.IsCurrentAgent(shell.Identity) || Volatile.Read(ref _directAttempt) is not { } attempt ||
             attempt.Id != id || !attempt.Consume(shell))
         {
             await SessionAgentProtocol.Write(pipe, new(SessionAgentProtocol.RdpDirectFailed, id), ct);
@@ -313,7 +313,7 @@ public sealed class SessionBrokerServer
         try
         {
             await SessionAgentProtocol.Write(pipe, new(SessionAgentProtocol.RdpDirectGrant, id, attempt.ExpiresAt), deadline.Token);
-            diagnostic($"rdp_direct_consumed attempt={id} session={attempt.Session}");
+            _diagnostic($"rdp_direct_consumed attempt={id} session={attempt.Session}");
             var result = SessionAgentProtocol.Read(pipe, deadline.Token);
             if (await Task.WhenAny(result, attempt.Outcome.Task) == result)
                 success = await result == new SessionAgentPacket(SessionAgentProtocol.RdpDirectReady, id) &&
@@ -322,26 +322,26 @@ public sealed class SessionBrokerServer
         finally
         {
             attempt.Outcome.TrySetResult(success);
-            diagnostic($"rdp_direct_finished attempt={id} session={attempt.Session} ready={success}");
+            _diagnostic($"rdp_direct_finished attempt={id} session={attempt.Session} ready={success}");
         }
         await SessionAgentProtocol.Write(pipe, new(success ? SessionAgentProtocol.RdpDirectReady : SessionAgentProtocol.RdpDirectFailed, id), ct);
     }
 
     async Task ServeMicrophoneGrant(NamedPipeServerStream pipe, SessionAgentPacket request, CancellationToken cancellation)
     {
-        if (!BrokerMicrophoneGrant.ReaderIsolationVerified || isTrustedMicrophoneDevice is null ||
-            name != LocalAgentPipe.Name || !InteractiveSessionLauncher.IsLocalSystem() ||
+        if (!BrokerMicrophoneGrant.ReaderIsolationVerified || _isTrustedMicrophoneDevice is null ||
+            _name != LocalAgentPipe.Name || !InteractiveSessionLauncher.IsLocalSystem() ||
             request != new SessionAgentPacket(SessionAgentProtocol.MicrophoneGrantRequest, request.Nonce) ||
             !Guid.TryParseExact(request.Nonce, "N", out var epoch) || epoch == Guid.Empty)
             throw new UnauthorizedAccessException("Microphone driver grants are unavailable");
 
-        using var peer = LocalAgentPipe.AuthenticateClient(pipe, approvedUser, allowDisconnected: false, requireLogon: true);
-        var lease = microphoneRegistry.Acquire(peer.Identity, new("register", request.Nonce));
+        using var peer = LocalAgentPipe.AuthenticateClient(pipe, _approvedUser, allowDisconnected: false, requireLogon: true);
+        var lease = _microphoneRegistry.Acquire(peer.Identity, new("register", request.Nonce));
         try
         {
             using var authorization = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
             authorization.CancelAfter(SessionAgentProtocol.MessageTimeout);
-            await BrokerMicrophoneAuthorization.Verify(pipe, fingerprint => isTrustedMicrophoneDevice(pipe, fingerprint),
+            await BrokerMicrophoneAuthorization.Verify(pipe, fingerprint => _isTrustedMicrophoneDevice(pipe, fingerprint),
                 authorization.Token);
             peer.EnsureActive();
             if (lease.Revoked.IsCompleted)
@@ -360,7 +360,7 @@ public sealed class SessionBrokerServer
             try { await closed; }
             catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
         }
-        finally { microphoneRegistry.Release(lease); }
+        finally { _microphoneRegistry.Release(lease); }
     }
 
     async Task<System.Action> VerifyLockedConsoleDevice(NamedPipeServerStream pipe, AuthenticatedAgent requester, CancellationToken ct, bool direct = false)
@@ -377,7 +377,7 @@ public sealed class SessionBrokerServer
         string key = profile.DeviceKey!;
         using var publicKey = DeviceIdentity.Import(key);
         bool Trusted(string fingerprint) =>
-            ServiceDeploymentTrust.ApprovedLockedConsoleDevice(files, approvedUser, fingerprint, pin);
+            ServiceDeploymentTrust.ApprovedLockedConsoleDevice(files, _approvedUser, fingerprint, pin);
         if (!Trusted(DeviceIdentity.Fingerprint(publicKey)))
             throw new System.Security.SecurityException("Locked console device is not machine-authorized");
         var challenge = new LockedConsoleChallenge(requester.Identity, key, pin, TimeProvider.System);
@@ -389,7 +389,7 @@ public sealed class SessionBrokerServer
             proof != new Packet(FullControlProtocol.LockedConsoleProof, Data: signature) ||
             !challenge.TryVerify(requester.Identity, signature, Trusted))
             throw new System.Security.SecurityException("Locked console device proof rejected");
-        diagnostic($"locked_console_device_verified session={requester.Identity.SessionId} pid={requester.Identity.ProcessId}");
+        _diagnostic($"locked_console_device_verified session={requester.Identity.SessionId} pid={requester.Identity.ProcessId}");
         string fingerprint = DeviceIdentity.Fingerprint(publicKey);
         if (direct)
             return () =>
@@ -403,7 +403,7 @@ public sealed class SessionBrokerServer
             catch (Exception error)
             {
                 int? win32 = (error as System.ComponentModel.Win32Exception)?.NativeErrorCode;
-                diagnostic($"locked_console_recovery_failed session={requester.Identity.SessionId} type={error.GetType().Name} hresult=0x{error.HResult:X8} win32={win32}");
+                _diagnostic($"locked_console_recovery_failed session={requester.Identity.SessionId} type={error.GetType().Name} hresult=0x{error.HResult:X8} win32={win32}");
                 if (win32 == LockedConsoleRecovery.ConsoleReconnectUnsupported)
                     await Wire.Write(pipe, new(FullControlProtocol.LockedConsoleUnsupported), token);
                 else if (error is LockedConsoleOccupiedException)
@@ -411,7 +411,7 @@ public sealed class SessionBrokerServer
                 throw;
             }
         }
-        diagnostic($"locked_console_session_recovered session={requester.Identity.SessionId}");
+        _diagnostic($"locked_console_session_recovered session={requester.Identity.SessionId}");
         void CheckLease()
         {
             if (!Trusted(fingerprint) || !LockedConsoleRecovery.IsOriginalConsole(requester))

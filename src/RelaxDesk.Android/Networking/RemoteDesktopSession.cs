@@ -328,7 +328,7 @@ internal sealed class RemoteDesktopSession : IDisposable
             if (DiagnosticLogPreference.Enabled)
             {
                 long now = Stopwatch.GetTimestamp();
-                audioVideoClock.Presented(frame.Timestamp100ns, (long)(now * (10_000_000d / Stopwatch.Frequency)));
+                audioVideoClock.Presented(frame.Timestamp100Ns, (long)(now * (10_000_000d / Stopwatch.Frequency)));
                 long previous = Interlocked.Exchange(ref lastVideoSubmit, now);
                 if (previous > 0)
                 {

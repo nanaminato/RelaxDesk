@@ -121,18 +121,18 @@ public static class Wire
 }
 public sealed class AccessGate
 {
-    readonly object sync = new();
-    bool approved;
-    volatile bool inputAllowed, inputRevoked;
+    readonly object _sync = new();
+    bool _approved;
+    volatile bool _inputAllowed, _inputRevoked;
     // For an already admitted asynchronous write, after it acquires the IPC writer.
-    public bool InputAuthorized => inputAllowed && !inputRevoked;
-    readonly HashSet<string> features = [];
-    public bool Approved { get { lock (sync) return approved; } }
-    private long sequence;
-    int inputVersion;
-    int displayVersion;
-    int videoVersion;
-    bool videoScaling;
+    public bool InputAuthorized => _inputAllowed && !_inputRevoked;
+    readonly HashSet<string> _features = [];
+    public bool Approved { get { lock (_sync) return _approved; } }
+    private long _sequence;
+    int _inputVersion;
+    int _displayVersion;
+    int _videoVersion;
+    bool _videoScaling;
     public void Approve(IEnumerable<string>? grantedFeatures = null,int inputVersion=0,int displayVersion=0,int videoVersion=0, bool allowInput=true, bool videoScaling=false)
     {
         if(inputVersion is not (0 or InputProtocol.Version))throw new InvalidDataException("Unsupported input version");
@@ -140,56 +140,56 @@ public sealed class AccessGate
         if(!VideoSettingsProtocol.Supported(videoVersion)||videoScaling&&(videoVersion!=VideoSettingsProtocol.Version||displayVersion!=DisplayProtocol.TopologyVersion))
             throw new InvalidDataException("Unsupported video version or scaling profile");
         var grants = SessionCapabilities.Validate(grantedFeatures?.ToArray());
-        lock (sync) { approved = true;inputAllowed=allowInput;inputRevoked=false;this.inputVersion=inputVersion;this.displayVersion=displayVersion;this.videoVersion=videoVersion;this.videoScaling=videoScaling; sequence = 0; features.Clear(); foreach (string feature in grants) { features.Add(feature); } }
+        lock (_sync) { _approved = true;_inputAllowed=allowInput;_inputRevoked=false;this._inputVersion=inputVersion;this._displayVersion=displayVersion;this._videoVersion=videoVersion;this._videoScaling=videoScaling; _sequence = 0; _features.Clear(); foreach (string feature in grants) { _features.Add(feature); } }
     }
-    public void Revoke() { lock (sync) { approved = false;inputAllowed=false;inputVersion=0; features.Clear(); } }
-    public void RevokeFeature(string feature) { lock (sync) features.Remove(feature); }
-    public bool Allows(string feature) { lock (sync) return approved && features.Contains(feature); }
+    public void Revoke() { lock (_sync) { _approved = false;_inputAllowed=false;_inputVersion=0; _features.Clear(); } }
+    public void RevokeFeature(string feature) { lock (_sync) _features.Remove(feature); }
+    public bool Allows(string feature) { lock (_sync) return _approved && _features.Contains(feature); }
     public void RevokeInput()
     {
-        lock (sync) inputRevoked = true;
+        lock (_sync) _inputRevoked = true;
     }
 
     public bool Accept(Packet p) => AcceptInput(p, discardRevoked: false);
 
     bool AcceptInput(Packet p, bool discardRevoked)
     {
-        lock (sync)
+        lock (_sync)
         {
             if (p.MicrophoneFormat is not null || p.MicrophoneUnavailable is not null) return false;
-            if(!PointerProtocol.Empty(p)||p.ClipboardPull is not null || p.ClipboardRecovery is not null || p.ClipboardImagePull is not null||!inputAllowed||inputRevoked&&!discardRevoked||p.PointerBrotli is not null||p.Network is not null||p.QuicPort!=0||p.QuicTicket is not null||p.QuicSend is not null||p.DeviceKey is not null||p.QueryVideoQueue is not null||p.VideoQueue is not null || p.AudioSendQueue is not null||!VideoSettingsProtocol.Empty(p))return false;
-            if(p.Kind=="input-v2"){if(!approved||inputVersion!=InputProtocol.Version||p.Sequence<=sequence||!InputProtocol.ValidPacket(p,displayVersion!=0))return false;sequence=p.Sequence;return true;}
-            if(p.Input is not null||p.InputVersion!=0||p.ClipboardTicket is not null||p.AudioTicket is not null||!DisplayProtocol.Empty(p)||displayVersion!=0)return false;
-            if (!approved || p.Sequence <= sequence || p.Kind != "input" || p.Code < 0 || p.Code > 259 || p.X < 0 || p.X > 65535 || p.Y < 0 || p.Y > 65535) return false;
-            sequence = p.Sequence; return true;
+            if(!PointerProtocol.Empty(p)||p.ClipboardPull is not null || p.ClipboardRecovery is not null || p.ClipboardImagePull is not null||!_inputAllowed||_inputRevoked&&!discardRevoked||p.PointerBrotli is not null||p.Network is not null||p.QuicPort!=0||p.QuicTicket is not null||p.QuicSend is not null||p.DeviceKey is not null||p.QueryVideoQueue is not null||p.VideoQueue is not null || p.AudioSendQueue is not null||!VideoSettingsProtocol.Empty(p))return false;
+            if(p.Kind=="input-v2"){if(!_approved||_inputVersion!=InputProtocol.Version||p.Sequence<=_sequence||!InputProtocol.ValidPacket(p,_displayVersion!=0))return false;_sequence=p.Sequence;return true;}
+            if(p.Input is not null||p.InputVersion!=0||p.ClipboardTicket is not null||p.AudioTicket is not null||!DisplayProtocol.Empty(p)||_displayVersion!=0)return false;
+            if (!_approved || p.Sequence <= _sequence || p.Kind != "input" || p.Code < 0 || p.Code > 259 || p.X < 0 || p.X > 65535 || p.Y < 0 || p.Y > 65535) return false;
+            _sequence = p.Sequence; return true;
         }
     }
     public bool AcceptControl(Packet p)
     {
-        lock (sync)
+        lock (_sync)
         {
             if (!PointerProtocol.Empty(p) || p.MicrophoneFormat is not null || p.MicrophoneUnavailable is not null ||
                 p.ClipboardPull is not null || p.ClipboardRecovery is not null || p.ClipboardImagePull is not null || p.VideoQueue is not null || p.AudioSendQueue is not null || p.QueryVideoQueue is not null &&
                 p != new Packet("ping-v2", p.Sequence, QueryVideoQueue: true)) return false;
             if(p.PointerBrotli is not null||p.Network is not null||p.QuicPort!=0||p.QuicTicket is not null||p.QuicSend is not null||p.DeviceKey is not null)return false;
-            if(p.Kind==VideoSettingsProtocol.RequestKind){if(!approved||videoVersion!=VideoSettingsProtocol.Version||p.Sequence<=sequence||!VideoSettingsProtocol.ValidCommand(p, videoScaling))return false;sequence=p.Sequence;return true;}
+            if(p.Kind==VideoSettingsProtocol.RequestKind){if(!_approved||_videoVersion!=VideoSettingsProtocol.Version||p.Sequence<=_sequence||!VideoSettingsProtocol.ValidCommand(p, _videoScaling))return false;_sequence=p.Sequence;return true;}
             if(!VideoSettingsProtocol.Empty(p))return false;
             if (p.Kind is "input" or "input-v2") return Accept(p);
             if(p.Kind is "display-select-v2" or "display-ready-v2" or "display-configured-v2")
-            {if(!approved||displayVersion==0||p.Kind=="display-configured-v2"&&displayVersion!=DisplayProtocol.TopologyVersion||p.Sequence<=sequence||!DisplayProtocol.ValidCommand(p))return false;sequence=p.Sequence;return true;}
+            {if(!_approved||_displayVersion==0||p.Kind=="display-configured-v2"&&_displayVersion!=DisplayProtocol.TopologyVersion||p.Sequence<=_sequence||!DisplayProtocol.ValidCommand(p))return false;_sequence=p.Sequence;return true;}
             if(p.Input is not null||p.InputVersion!=0||p.ClipboardTicket is not null||p.AudioTicket is not null||!DisplayProtocol.Empty(p))return false;
-            if (!approved || p.Sequence <= sequence || p.Kind is not ("keyframe-v2" or "ping-v2")) return false;
-            sequence = p.Sequence; return true;
+            if (!_approved || p.Sequence <= _sequence || p.Kind is not ("keyframe-v2" or "ping-v2")) return false;
+            _sequence = p.Sequence; return true;
         }
     }
     // Revocation serializes with inline injection. Asynchronous forwarding reserves
     // its place here and rechecks authorization before writing to the worker.
     public bool TryExecuteInput(Packet packet, Action inject)
     {
-        lock (sync) { if (!AcceptInput(packet, discardRevoked: true)) return false; if (!inputRevoked) inject(); return true; }
+        lock (_sync) { if (!AcceptInput(packet, discardRevoked: true)) return false; if (!_inputRevoked) inject(); return true; }
     }
     public bool TryExecuteFeature(string feature, Action action)
     {
-        lock (sync) { if (!approved || !features.Contains(feature)) return false; action(); return true; }
+        lock (_sync) { if (!_approved || !_features.Contains(feature)) return false; action(); return true; }
     }
 }

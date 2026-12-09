@@ -14,16 +14,16 @@ public sealed partial class ViewerWindow
 {
     sealed class StatisticsClipboard : IContentClipboard
     {
-        readonly object sync = new();
-        long version = 1;
-        ClipboardContent content = new(Text: "statistics baseline");
+        readonly object _sync = new();
+        long _version = 1;
+        ClipboardContent _content = new(Text: "statistics baseline");
         public int Reads;
         public bool TryRead(ClipboardFormats formats, out ClipboardContentSnapshot snapshot)
-        { lock(sync) { Interlocked.Increment(ref Reads); snapshot = new(version, content.Own()); return true; } }
+        { lock(_sync) { Interlocked.Increment(ref Reads); snapshot = new(_version, _content.Own()); return true; } }
         public bool TryWrite(ClipboardContent value, long expected, out long written)
-        { lock(sync) { written = version; if(expected != version)return false; content = value.Own(); written = ++version; return true; } }
+        { lock(_sync) { written = _version; if(expected != _version)return false; _content = value.Own(); written = ++_version; return true; } }
         public void CopyText()
-        { lock(sync) { content = new(Text: "statistics local change"); version++; } }
+        { lock(_sync) { _content = new(Text: "statistics local change"); _version++; } }
         public void Dispose() { }
     }
     [System.Runtime.InteropServices.DllImport("user32.dll")]
@@ -54,7 +54,7 @@ public sealed partial class ViewerWindow
         });
         var window=new ViewerWindow{ShowActivated=false};window.host.Text="127.0.0.1";window.port.Text=number.ToString();window.fingerprint.Text=pin;window.token.Password=token;window.pinnedConnection.IsChecked=true;window.gpuRendering.IsChecked=false;Task? running=null;
         var clipboard = new StatisticsClipboard();
-        window.fileClipboardVerificationFactory = (_, _) => clipboard;
+        window._fileClipboardVerificationFactory = (_, _) => clipboard;
         window.networkMode.SelectedIndex = oversized || hostWithoutUdp || viewerWithoutUdp ? 0 : udp ? 2 : 1;
         async Task Until(Func<bool> condition){while(!condition())await Task.Delay(20,timeout.Token);}
         window.Loaded+=async(_,_)=>
@@ -65,24 +65,24 @@ public sealed partial class ViewerWindow
                 {
                     window.networkMode.SelectedIndex = 2;
                     await window.ConnectVideo().WaitAsync(timeout.Token);
-                    if (!window.status.Text.Contains("本机无法使用 UDP 媒体") || window.smokeFrames != 0 ||
+                    if (!window.status.Text.Contains("本机无法使用 UDP 媒体") || window._smokeFrames != 0 ||
                         Volatile.Read(ref approvalRequests) != 0)
                         throw new IOException("Forced UDP did not reject unavailable local media before Host approval");
                     window.networkMode.SelectedIndex = 0;
                     Console.WriteLine("PASS WPF forced UDP failed locally without requesting Host approval");
                 }
                 running = window.ConnectVideo();
-                await Until(() => window.smokeFrames > 0 || running.IsCompleted);
-                if (window.smokeFrames == 0)
+                await Until(() => window._smokeFrames > 0 || running.IsCompleted);
+                if (window._smokeFrames == 0)
                 {
                     await running;
-                    throw new IOException($"Viewer stopped before its first frame in {window.lastPipelineFailure?.Stage ?? "connection setup"}",
-                        window.lastPipelineFailure?.Error);
+                    throw new IOException($"Viewer stopped before its first frame in {window._lastPipelineFailure?.Stage ?? "connection setup"}",
+                        window._lastPipelineFailure?.Error);
                 }
                 await Until(()=>Volatile.Read(ref clipboard.Reads)>0);clipboard.CopyText();
-                if(window.sessionToolbar?.StatisticsAction.IsEnabled!=true||window.statisticsWindow is not null)throw new IOException("Statistics auto-opened or missing action");
-                var actual=window.statisticsSource??throw new IOException("Source missing");int snapshots=0;int switchPath=0;
-                window.statisticsSource=()=>
+                if(window._sessionToolbar?.StatisticsAction.IsEnabled!=true||window._statisticsWindow is not null)throw new IOException("Statistics auto-opened or missing action");
+                var actual=window._statisticsSource??throw new IOException("Source missing");int snapshots=0;int switchPath=0;
+                window._statisticsSource=()=>
                 {
                     Interlocked.Increment(ref snapshots);
                     var sample=actual() with { KeyframeRequests = 3 };
@@ -94,12 +94,12 @@ public sealed partial class ViewerWindow
                         _ => sample
                     };
                 };
-                var bar = window.sessionToolbar;
+                var bar = window._sessionToolbar;
                 await Until(() => bar.StatisticsAction.IsEnabled &&
                     !bar.MediaRateText.Contains('—') && bar.ConnectionTimingText.Contains(" ms"));
                 if (!bar.StatisticsHudAction.IsEnabled || bar.StatisticsHud.Visibility != Visibility.Collapsed)
                     throw new IOException("Live connection statistics must be available and off by default");
-                bool wasFullScreen = window.fullScreen;
+                bool wasFullScreen = window._fullScreen;
                 if (!wasFullScreen) window.ToggleFullScreen();
                 double regularHeight = bar.Height;
                 bar.StatisticsHudAction.IsChecked = true;
@@ -116,7 +116,7 @@ public sealed partial class ViewerWindow
                     !window.Title.Contains("视频 直连 · 控制 直连"))
                     throw new IOException("Active route missing from the connection bar or window title");
                 bar.StatisticsAction.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
-                var panel=window.statisticsWindow??throw new IOException("Panel absent after clicking the toolbar readings");
+                var panel=window._statisticsWindow??throw new IOException("Panel absent after clicking the toolbar readings");
                 await Until(() => panel.Updates >= 2 &&
                     panel.LatencySummary.Text.Contains("视频（收帧到提交渲染）：") &&
                     !panel.LatencySummary.Text.Contains("控制（往返）：未采集") &&
@@ -217,11 +217,11 @@ public sealed partial class ViewerWindow
                 if (!panel.DisplayText.Contains("媒体应用数据：等待下一次采样"))
                     throw new IOException("Statistics attributed a mixed-path interval to the new transport");
                 await Until(()=>!panel.DisplayText.Contains("媒体应用数据：等待下一次采样"));
-                panel.Close();await panel.Completion;int stopped=snapshots;await Task.Delay(1100,timeout.Token);if(snapshots!=stopped||window.statisticsWindow is not null)throw new IOException("Closed panel continued sampling");
-                window.statisticsSource=()=>throw new IOException("private statistics diagnostic fixture");window.OpenStatistics();var failed=window.statisticsWindow!;await Until(()=>failed.DisplayText.Contains("统计暂不可用"));int frames=window.smokeFrames;await Until(()=>window.smokeFrames>frames);failed.Close();await failed.Completion;
-                window.statisticsSource=actual;window.OpenStatistics();var last=window.statisticsWindow!;await Until(()=>last.Updates>0);window.StopConnection();await running;await last.Completion;
-                if(window.statisticsSource is not null||window.toolbarStatisticsSource is not null||window.statisticsWindow is not null)throw new IOException("Statistics survived disconnect");
-                if(window.lastChannelTraffic is not { Control: { ReadBytes: > 0, WrittenBytes: > 0 }, VideoReceivedBytes: > 0,
+                panel.Close();await panel.Completion;int stopped=snapshots;await Task.Delay(1100,timeout.Token);if(snapshots!=stopped||window._statisticsWindow is not null)throw new IOException("Closed panel continued sampling");
+                window._statisticsSource=()=>throw new IOException("private statistics diagnostic fixture");window.OpenStatistics();var failed=window._statisticsWindow!;await Until(()=>failed.DisplayText.Contains("统计暂不可用"));int frames=window._smokeFrames;await Until(()=>window._smokeFrames>frames);failed.Close();await failed.Completion;
+                window._statisticsSource=actual;window.OpenStatistics();var last=window._statisticsWindow!;await Until(()=>last.Updates>0);window.StopConnection();await running;await last.Completion;
+                if(window._statisticsSource is not null||window._toolbarStatisticsSource is not null||window._statisticsWindow is not null)throw new IOException("Statistics survived disconnect");
+                if(window._lastChannelTraffic is not { Control: { ReadBytes: > 0, WrittenBytes: > 0 }, VideoReceivedBytes: > 0,
                     Clipboard: { ReadBytes: > 0, WrittenBytes: > 0 } } traffic ||
                     traffic.VideoReceivedBytes < snapshot.Pipeline.ApplicationBytes)
                     throw new IOException("Final application channel counters missing or regressed");

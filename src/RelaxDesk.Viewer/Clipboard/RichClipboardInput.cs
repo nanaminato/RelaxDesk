@@ -7,22 +7,22 @@ namespace RelaxDesk.Viewer;
 
 public sealed partial class ViewerWindow
 {
-    ClipboardContentSession? richClipboardSession;
-    Task? clipboardPullServer;
+    ClipboardContentSession? _richClipboardSession;
+    Task? _clipboardPullServer;
     ChannelWriter<Packet> StartRichClipboard(SessionClient connection,System.IO.Stream traffic,TrafficAccountingCounters counters,AccessGate gate,CancellationToken ct, bool localRelayFixture = false)
     {
         if(connection.ClipboardData is null)throw new System.IO.InvalidDataException("Current session requires the clipboard channel");
-        if (fileClipboardVerificationFactory is not null && !localRelayFixture &&
+        if (_fileClipboardVerificationFactory is not null && !localRelayFixture &&
             (!System.Net.IPAddress.TryParse(connection.DirectControlEndpoint?.Address, out var testAddress) ||
              !System.Net.IPAddress.IsLoopback(testAddress)))
             throw new System.IO.InvalidDataException("Clipboard test provider is loopback-only");
-        fileClipboardLifetime=CancellationTokenSource.CreateLinkedTokenSource(ct);
-        var ready=new TaskCompletionSource<ILocalFileClipboard?>(TaskCreationOptions.RunContinuationsAsynchronously);localFileClipboard=ready;
+        _fileClipboardLifetime=CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var ready=new TaskCompletionSource<ILocalFileClipboard?>(TaskCreationOptions.RunContinuationsAsynchronously);_localFileClipboard=ready;
         var sources = connection.ClipboardPullData is null ? null : new ClipboardFileSources();
-        var pull = sources is null ? null : new ClipboardFilePull(fileClient!, gate, fileClipboardLifetime.Token,
+        var pull = sources is null ? null : new ClipboardFilePull(_fileClient!, gate, _fileClipboardLifetime.Token,
             message => ViewerSessionLog.Record(message), pasteStarted: paste => ShowClipboardPaste(paste, false, ct));
         if (sources is not null)
-            clipboardPullServer = ServeClipboardPull(connection.ClipboardPullData!, sources, gate, fileClipboardLifetime.Token, paste => ShowClipboardPaste(paste, true, ct));
+            _clipboardPullServer = ServeClipboardPull(connection.ClipboardPullData!, sources, gate, _fileClipboardLifetime.Token, paste => ShowClipboardPaste(paste, true, ct));
         IContentClipboard Create()
         {
             try
@@ -34,17 +34,17 @@ public sealed partial class ViewerWindow
                     QueueClipboardCopy(gate,ct,(flow,token)=>flow.Download(files,ClipboardStagingDirectory(),token,version),
                         ClipboardFiles.IsOfferId(root)?root:null);
                 }
-                IContentClipboard provider=fileClipboardVerificationFactory is not null?fileClipboardVerificationFactory(local,Remote):new WindowsTextClipboard(fileSources: sources, localFilesChanged: sources is null ? local : null,
+                IContentClipboard provider=_fileClipboardVerificationFactory is not null?_fileClipboardVerificationFactory(local,Remote):new WindowsTextClipboard(fileSources: sources, localFilesChanged: sources is null ? local : null,
                     remoteFilesReceived: sources is null ? Remote : null, remoteFilePull: pull);
                 ready.TrySetResult(provider as ILocalFileClipboard);return provider;
             }
-            catch (ClipboardWorkerBusyException) when (managedComputer)
+            catch (ClipboardWorkerBusyException) when (_managedComputer)
             {
                 ready.TrySetResult(null);
                 _ = Dispatcher.BeginInvoke(() =>
                 {
                     if (ct.IsCancellationRequested) return;
-                    managedClipboardBusy = true;
+                    _managedClipboardBusy = true;
                     UpdateViewTitle();
                 });
                 throw;
@@ -63,11 +63,11 @@ public sealed partial class ViewerWindow
         }
         var active=new ClipboardContentSession(traffic,Create,gate,ct,message=>ViewerSessionLog.Record(message),
             pollMilliseconds: pull is null ? 250 : 20, reattach:connection.SupportsClipboardRecovery?Reattach:null, delayedImages: connection.SupportsClipboardImagePull);
-        richClipboardSession=active;
-        clipboardOfferPolling=PollClipboardOffers(active,gate,fileClipboardLifetime.Token);
+        _richClipboardSession=active;
+        _clipboardOfferPolling=PollClipboardOffers(active,gate,_fileClipboardLifetime.Token);
         _=active.Completion.ContinueWith(_=>Dispatcher.BeginInvoke(()=>
         {
-            if(!ReferenceEquals(richClipboardSession,active)||ct.IsCancellationRequested)return;
+            if(!ReferenceEquals(_richClipboardSession,active)||ct.IsCancellationRequested)return;
             DisableClipboard();
         }),CancellationToken.None,TaskContinuationOptions.ExecuteSynchronously,TaskScheduler.Default);
         return offers.Writer;
@@ -86,10 +86,10 @@ public sealed partial class ViewerWindow
     async Task EndRichClipboard()
     {
         await EndFileClipboard();
-        var previous = richClipboardSession;
-        richClipboardSession = null;
+        var previous = _richClipboardSession;
+        _richClipboardSession = null;
         if (previous is not null) await previous.DisposeAsync();
-        if (clipboardPullServer is { } worker) await worker;
-        clipboardPullServer = null;
+        if (_clipboardPullServer is { } worker) await worker;
+        _clipboardPullServer = null;
     }
 }

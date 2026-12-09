@@ -14,9 +14,9 @@ public sealed record ViewerCredential(string UserName, string Password)
 public sealed class ViewerCredentialStore
 {
     const uint Generic = 1, NotFound = 1168, PersistLocalMachine = 2;
-    readonly string prefix;
-    public ViewerCredentialStore(string scope = "RelaxDesk.Viewer") => prefix = scope;
-    string Target(string endpoint) => prefix + "/" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(endpoint)));
+    readonly string _prefix;
+    public ViewerCredentialStore(string scope = "RelaxDesk.Viewer") => _prefix = scope;
+    string Target(string endpoint) => _prefix + "/" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(endpoint)));
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
     struct Credential

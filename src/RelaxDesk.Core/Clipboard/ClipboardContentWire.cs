@@ -167,20 +167,20 @@ public static class ClipboardContentWire
 // is the cross-direction Lamport value; it is not the transport sequence.
 public sealed class ClipboardContentReceiver(AccessGate gate,Func<ClipboardContentUpdate,bool> receive)
 {
-    readonly object sync=new();
-    long sequence;
+    readonly object _sync=new();
+    long _sequence;
     public bool TryAccept(long candidate,ClipboardContentUpdate update)
     {
         if(candidate<=0||!ClipboardContentRules.Valid(update))return false;
         var formats=ClipboardFormats.Granted(gate);if(!formats.Allows(update.Content))return false;
         var owned=update with{Content=update.Content.Own()};
-        lock(sync)
+        lock(_sync)
         {
             bool accepted=false;
             gate.TryExecuteFeature(formats.Permission(owned.Content),()=>
             {
-                if(candidate<=sequence||!ClipboardFormats.Granted(gate).Allows(owned.Content)||!receive(owned))return;
-                sequence=candidate;accepted=true;
+                if(candidate<=_sequence||!ClipboardFormats.Granted(gate).Allows(owned.Content)||!receive(owned))return;
+                _sequence=candidate;accepted=true;
             });
             return accepted;
         }

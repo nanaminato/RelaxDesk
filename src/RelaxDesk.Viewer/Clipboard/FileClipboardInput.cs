@@ -8,19 +8,19 @@ namespace RelaxDesk.Viewer;
 
 public sealed partial class ViewerWindow
 {
-    TaskCompletionSource<ILocalFileClipboard?>? localFileClipboard;
-    CancellationTokenSource? fileClipboardLifetime;
-    FileClipboardTransfer? fileClipboardTransfer;
-    Func<Action<LocalClipboardFiles>,Action<ClipboardFiles,long>,IContentClipboard>? fileClipboardVerificationFactory=null;
-    Task? automaticClipboardCopy;
-    Task? clipboardOfferPolling;
-    string? lastClipboardOffer;
-    CancellationTokenSource? activeClipboardCopy;
-    Func<FileClipboardTransfer,CancellationToken,Task>? pendingClipboardCopy;
-    string fileClipboardStatus = "";
+    TaskCompletionSource<ILocalFileClipboard?>? _localFileClipboard;
+    CancellationTokenSource? _fileClipboardLifetime;
+    FileClipboardTransfer? _fileClipboardTransfer;
+    Func<Action<LocalClipboardFiles>,Action<ClipboardFiles,long>,IContentClipboard>? _fileClipboardVerificationFactory=null;
+    Task? _automaticClipboardCopy;
+    Task? _clipboardOfferPolling;
+    string? _lastClipboardOffer;
+    CancellationTokenSource? _activeClipboardCopy;
+    Func<FileClipboardTransfer,CancellationToken,Task>? _pendingClipboardCopy;
+    string _fileClipboardStatus = "";
     void SetFileClipboardStatus(string value)
     {
-        fileClipboardStatus = value;
+        _fileClipboardStatus = value;
         UpdateViewTitle();
     }
 
@@ -32,14 +32,14 @@ public sealed partial class ViewerWindow
     }
 
     bool CanStageProtectedFolderCopy() => FileClipboardAllowed &&
-        fileClipboardLifetime is { IsCancellationRequested: false } &&
-        localFileClipboard?.Task is { IsCompletedSuccessfully: true, Result: WindowsTextClipboard { UsesVirtualFiles: true } } &&
-        automaticClipboardCopy is not { IsCompleted: false };
+        _fileClipboardLifetime is { IsCancellationRequested: false } &&
+        _localFileClipboard?.Task is { IsCompletedSuccessfully: true, Result: WindowsTextClipboard { UsesVirtualFiles: true } } &&
+        _automaticClipboardCopy is not { IsCompleted: false };
 
     void StageProtectedFolderCopy()
     {
-        if (!CanStageProtectedFolderCopy() || sessionPermissions is not { } gate ||
-            fileClipboardLifetime is not { } lifetime) return;
+        if (!CanStageProtectedFolderCopy() || _sessionPermissions is not { } gate ||
+            _fileClipboardLifetime is not { } lifetime) return;
 
         EnqueueClipboardCopy(gate, lifetime.Token, async (flow, ct) =>
         {
@@ -56,17 +56,17 @@ public sealed partial class ViewerWindow
 
     void EnqueueClipboardCopy(AccessGate gate,CancellationToken sessionToken,Func<FileClipboardTransfer,CancellationToken,Task> copy,string? offerId)
     {
-        if(!ReferenceEquals(sessionPermissions,gate)||sessionToken.IsCancellationRequested||
-            !FileClipboardAllowed||fileClipboardLifetime is not {IsCancellationRequested:false} lifetime)return;
+        if(!ReferenceEquals(_sessionPermissions,gate)||sessionToken.IsCancellationRequested||
+            !FileClipboardAllowed||_fileClipboardLifetime is not {IsCancellationRequested:false} lifetime)return;
         if(offerId is not null)
         {
-            if(offerId==lastClipboardOffer)return;
-            lastClipboardOffer=offerId;
+            if(offerId==_lastClipboardOffer)return;
+            _lastClipboardOffer=offerId;
         }
-        pendingClipboardCopy=copy;
-        activeClipboardCopy?.Cancel();
-        if(automaticClipboardCopy is not {IsCompleted:false})
-            automaticClipboardCopy=CopyClipboardFiles(lifetime.Token);
+        _pendingClipboardCopy=copy;
+        _activeClipboardCopy?.Cancel();
+        if(_automaticClipboardCopy is not {IsCompleted:false})
+            _automaticClipboardCopy=CopyClipboardFiles(lifetime.Token);
     }
 
     async Task PollClipboardOffers(ClipboardContentSession clipboard,AccessGate gate,CancellationToken ct)
@@ -74,11 +74,11 @@ public sealed partial class ViewerWindow
         try
         {
             if(!await clipboard.FileFallback.WaitAsync(ct))return;
-            var client=fileClient;
+            var client=_fileClient;
             while(FileClipboardAllowed&&client is {Active:true})
             {
                 await Task.Delay(500,ct);
-                if(!clipboard.FileFallbackActive||!FileClipboardAllowed||automaticClipboardCopy is {IsCompleted:false})continue;
+                if(!clipboard.FileFallbackActive||!FileClipboardAllowed||_automaticClipboardCopy is {IsCompleted:false})continue;
                 string? offerId;
                 try{offerId=await client.LatestClipboardOffer(ct);}
                 catch(TransferRejectedException error)when(error.Code is "access-denied" or "file-io" or "invalid-data")
@@ -87,16 +87,16 @@ public sealed partial class ViewerWindow
                     ViewerSessionLog.Record("file-clipboard-offer-query",error);
                     return;
                 }
-                if(offerId is null||offerId==lastClipboardOffer||automaticClipboardCopy is {IsCompleted:false})continue;
+                if(offerId is null||offerId==_lastClipboardOffer||_automaticClipboardCopy is {IsCompleted:false})continue;
                 try
                 {
                     var local=await LocalFileClipboard(ct);
                     long baseline=await local.ClipboardVersion(ct);
                     var files=await client.ReadClipboardOffer(offerId,ct);
-                    if(automaticClipboardCopy is {IsCompleted:false})continue;
+                    if(_automaticClipboardCopy is {IsCompleted:false})continue;
                     if (local is WindowsTextClipboard { UsesVirtualFiles: true } virtualClipboard)
                     {
-                        if (await virtualClipboard.PrepareVirtualFiles(files, baseline, ct)) lastClipboardOffer = offerId;
+                        if (await virtualClipboard.PrepareVirtualFiles(files, baseline, ct)) _lastClipboardOffer = offerId;
                     }
                     else EnqueueClipboardCopy(gate,ct,(flow,token)=>flow.Download(files,ClipboardStagingDirectory(),token,baseline),offerId);
                 }
@@ -117,16 +117,16 @@ public sealed partial class ViewerWindow
 
     async Task CopyClipboardFiles(CancellationToken ct)
     {
-        while(!ct.IsCancellationRequested&&pendingClipboardCopy is {} copy)
+        while(!ct.IsCancellationRequested&&_pendingClipboardCopy is {} copy)
         {
-            pendingClipboardCopy=null;
+            _pendingClipboardCopy=null;
             using var current=CancellationTokenSource.CreateLinkedTokenSource(ct);
-            activeClipboardCopy=current;
+            _activeClipboardCopy=current;
             try
             {
                 SetFileClipboardStatus(Strings.Get("Ui.FileClipboardInput.Text347"));
                 var flow=await FileClipboardFlow(current.Token);
-                fileQueue!.ClearFinished();
+                _fileQueue!.ClearFinished();
                 await copy(flow,current.Token);
                 if(!current.IsCancellationRequested)SetFileClipboardStatus(Strings.Get("Ui.FileClipboardInput.Text266"));
             }
@@ -139,23 +139,23 @@ public sealed partial class ViewerWindow
                     : "file-clipboard-copy";
                 ViewerSessionLog.Record(operation,error);
             }
-            finally{activeClipboardCopy=null;}
+            finally{_activeClipboardCopy=null;}
         }
     }
-    bool FileClipboardAllowed=>sessionPermissions is{} gate&&ClipboardFormats.Granted(gate).Files&&fileQueue?.Enabled==true&&fileClient?.SupportsClipboardFiles==true&&richClipboardSession is not null;
+    bool FileClipboardAllowed=>_sessionPermissions is{} gate&&ClipboardFormats.Granted(gate).Files&&_fileQueue?.Enabled==true&&_fileClient?.SupportsClipboardFiles==true&&_richClipboardSession is not null;
     async Task<ILocalFileClipboard> LocalFileClipboard(CancellationToken ct)
-    {if(!FileClipboardAllowed||localFileClipboard is null)throw new IOException(Strings.Get("Ui.FileClipboardInput.Text259"));return await localFileClipboard.Task.WaitAsync(ct)??throw new IOException(Strings.Get("Ui.FileClipboardInput.Text257"));}
+    {if(!FileClipboardAllowed||_localFileClipboard is null)throw new IOException(Strings.Get("Ui.FileClipboardInput.Text259"));return await _localFileClipboard.Task.WaitAsync(ct)??throw new IOException(Strings.Get("Ui.FileClipboardInput.Text257"));}
     async Task<FileClipboardTransfer> FileClipboardFlow(CancellationToken ct)
-    {if(fileClipboardTransfer is not null)return fileClipboardTransfer;var local=await LocalFileClipboard(ct);return fileClipboardTransfer??=new(fileClient!,fileQueue!,local,()=>FileClipboardAllowed);}
+    {if(_fileClipboardTransfer is not null)return _fileClipboardTransfer;var local=await LocalFileClipboard(ct);return _fileClipboardTransfer??=new(_fileClient!,_fileQueue!,local,()=>FileClipboardAllowed);}
     void StopFileClipboard()
-    {fileClipboardLifetime?.Cancel();SetFileClipboardStatus("");}
+    {_fileClipboardLifetime?.Cancel();SetFileClipboardStatus("");}
     async Task EndFileClipboard()
     {
-        StopFileClipboard();localFileClipboard?.TrySetResult(null);localFileClipboard=null;
-        pendingClipboardCopy=null;
-        if(clipboardOfferPolling is {} polling){await polling;clipboardOfferPolling=null;}
-        if(automaticClipboardCopy is {} copy){await copy;automaticClipboardCopy=null;}
-        fileClipboardTransfer=null;lastClipboardOffer=null;
-        fileClipboardLifetime?.Dispose();fileClipboardLifetime=null;
+        StopFileClipboard();_localFileClipboard?.TrySetResult(null);_localFileClipboard=null;
+        _pendingClipboardCopy=null;
+        if(_clipboardOfferPolling is {} polling){await polling;_clipboardOfferPolling=null;}
+        if(_automaticClipboardCopy is {} copy){await copy;_automaticClipboardCopy=null;}
+        _fileClipboardTransfer=null;_lastClipboardOffer=null;
+        _fileClipboardLifetime?.Dispose();_fileClipboardLifetime=null;
     }
 }

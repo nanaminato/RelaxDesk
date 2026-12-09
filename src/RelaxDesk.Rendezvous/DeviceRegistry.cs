@@ -8,20 +8,20 @@ namespace RelaxDesk.Rendezvous;
 internal sealed class DeviceRegistry : IDisposable
 {
     const int MaxDevices = 100_000;
-    readonly FileStream storeLock;
-    readonly SqliteConnection database;
-    readonly Func<int> nextId;
+    readonly FileStream _storeLock;
+    readonly SqliteConnection _database;
+    readonly Func<int> _nextId;
 
     public Guid ServerId { get; }
 
     public DeviceRegistry(string path, Func<int>? nextId = null)
     {
-        this.nextId = nextId ?? (() => RandomNumberGenerator.GetInt32(100_000_000, 1_000_000_000));
-        storeLock = new FileStream(path + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
-        database = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = path, Pooling = false }.ToString());
+        this._nextId = nextId ?? (() => RandomNumberGenerator.GetInt32(100_000_000, 1_000_000_000));
+        _storeLock = new FileStream(path + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+        _database = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = path, Pooling = false }.ToString());
         try
         {
-            database.Open();
+            _database.Open();
             Execute("""
                 CREATE TABLE IF NOT EXISTS identity (slot INTEGER PRIMARY KEY CHECK (slot = 1), server_id TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS devices (
@@ -56,7 +56,7 @@ internal sealed class DeviceRegistry : IDisposable
         }
         for (int attempt = 0; attempt < 32; attempt++)
         {
-            string id = nextId().ToString(CultureInfo.InvariantCulture);
+            string id = _nextId().ToString(CultureInfo.InvariantCulture);
             if (Execute("INSERT OR IGNORE INTO devices (id, public_key, host_fingerprint) VALUES ($id, $key, $fp)",
                 ("$id", id), ("$key", publicKey), ("$fp", fingerprint)) == 1)
                 return new(id, publicKey, fingerprint);
@@ -83,7 +83,7 @@ internal sealed class DeviceRegistry : IDisposable
 
     SqliteCommand Command(string sql, params (string Name, string Value)[] parameters)
     {
-        var command = database.CreateCommand();
+        var command = _database.CreateCommand();
         command.CommandText = sql;
         foreach (var (name, value) in parameters) command.Parameters.AddWithValue(name, value);
         return command;
@@ -91,7 +91,7 @@ internal sealed class DeviceRegistry : IDisposable
 
     public void Dispose()
     {
-        database.Dispose();
-        storeLock.Dispose();
+        _database.Dispose();
+        _storeLock.Dispose();
     }
 }

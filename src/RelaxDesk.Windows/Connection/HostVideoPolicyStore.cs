@@ -15,7 +15,7 @@ public sealed class HostVideoPolicyStore(string file)
         WriteIndented = true
     };
 
-    readonly string path = Path.GetFullPath(file);
+    readonly string _path = Path.GetFullPath(file);
 
     public static HostVideoPolicyStore CurrentUser() => new(Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
@@ -25,7 +25,7 @@ public sealed class HostVideoPolicyStore(string file)
     {
         try
         {
-            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+            using var stream = new FileStream(_path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
             if (stream.Length > 4096) throw new InvalidDataException("Host video policy is too large");
             return (JsonSerializer.Deserialize<VideoPolicy>(stream, Options) ??
                 throw new InvalidDataException("Host video policy is empty")).Validate();
@@ -37,13 +37,13 @@ public sealed class HostVideoPolicyStore(string file)
     public void Save(VideoPolicy policy)
     {
         policy.Validate();
-        string parent = Path.GetDirectoryName(path)!;
+        string parent = Path.GetDirectoryName(_path)!;
         Directory.CreateDirectory(parent);
         string temporary = Path.Combine(parent, $"host-video-policy-{Guid.NewGuid():N}.tmp");
         try
         {
             File.WriteAllBytes(temporary, JsonSerializer.SerializeToUtf8Bytes(policy, Options));
-            File.Move(temporary, path, overwrite: true);
+            File.Move(temporary, _path, overwrite: true);
         }
         finally
         {

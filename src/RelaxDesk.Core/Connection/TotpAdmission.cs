@@ -12,13 +12,13 @@ public enum DeviceAdmissionPolicy
 
 public sealed class TotpAttemptLimits(TimeProvider clock)
 {
-    private readonly AdmissionRateLimits limits = new(clock);
+    private readonly AdmissionRateLimits _limits = new(clock);
 
     public bool TryBegin(string source, string account, string device) =>
-        limits.Take("totp-global", "", 60) &&
-        limits.Take("totp-source", source, 20) &&
-        limits.Take("totp-account", account, 10) &&
-        limits.Take("totp-device", device, 5);
+        _limits.Take("totp-global", "", 60) &&
+        _limits.Take("totp-source", source, 20) &&
+        _limits.Take("totp-account", account, 10) &&
+        _limits.Take("totp-device", device, 5);
 }
 
 internal sealed class TotpAdmission(TimeProvider clock)

@@ -106,30 +106,30 @@ internal static class LargeFileResumeSmoke
     }
     sealed class Pair : IAsyncDisposable
     {
-        readonly SessionClient transport; readonly CancellationTokenSource stop; readonly Task control, media, audio;
-        Exception? workerFailure;
-        readonly TaskCompletionSource ready = new(TaskCreationOptions.RunContinuationsAsynchronously); long replies;
-        public Task Ready => ready.Task;
+        readonly SessionClient _transport; readonly CancellationTokenSource _stop; readonly Task _control, _media, _audio;
+        Exception? _workerFailure;
+        readonly TaskCompletionSource _ready = new(TaskCreationOptions.RunContinuationsAsynchronously); long _replies;
+        public Task Ready => _ready.Task;
         public readonly FileTransferClient Files;
         public Pair(SessionClient transport, CancellationToken ct, Action pong, Action frame)
         {
-            this.transport = transport; stop = CancellationTokenSource.CreateLinkedTokenSource(ct); Files = new(transport.Data!, stop.Token, 256L * 1024 * 1024, supportsResume: true);
-            control = Task.Run(async () =>
+            this._transport = transport; _stop = CancellationTokenSource.CreateLinkedTokenSource(ct); Files = new(transport.Data!, _stop.Token, 256L * 1024 * 1024, supportsResume: true);
+            _control = Task.Run(async () =>
             {
                 try
                 {
-                    long sequence = 0; while (true) { await Wire.Write(transport.Control, new("ping-v2", ++sequence), stop.Token); var response = await SessionControl.Read(transport.Control, stop.Token); if (response.Kind != "pong-v2" || response.Sequence != sequence) throw new IOException("Large-file control pong mismatch: " + response.Kind); Interlocked.Increment(ref replies); pong(); await Task.Delay(1000, stop.Token); }
+                    long sequence = 0; while (true) { await Wire.Write(transport.Control, new("ping-v2", ++sequence), _stop.Token); var response = await SessionControl.Read(transport.Control, _stop.Token); if (response.Kind != "pong-v2" || response.Sequence != sequence) throw new IOException("Large-file control pong mismatch: " + response.Kind); Interlocked.Increment(ref _replies); pong(); await Task.Delay(1000, _stop.Token); }
                 }
-                catch (Exception e) when (e is IOException or OperationCanceledException or ObjectDisposedException) { if (!stop.IsCancellationRequested) Interlocked.CompareExchange(ref workerFailure, e, null); }
+                catch (Exception e) when (e is IOException or OperationCanceledException or ObjectDisposedException) { if (!_stop.IsCancellationRequested) Interlocked.CompareExchange(ref _workerFailure, e, null); }
             });
-            media = Task.Run(async () => { try { while (true) { await transport.Video.Read(stop.Token); frame(); ready.TrySetResult(); } } catch (Exception e) when (e is IOException or OperationCanceledException or ObjectDisposedException) { if (!stop.IsCancellationRequested) Interlocked.CompareExchange(ref workerFailure, e, null); ready.TrySetException(e); } });
+            _media = Task.Run(async () => { try { while (true) { await transport.Video.Read(_stop.Token); frame(); _ready.TrySetResult(); } } catch (Exception e) when (e is IOException or OperationCanceledException or ObjectDisposedException) { if (!_stop.IsCancellationRequested) Interlocked.CompareExchange(ref _workerFailure, e, null); _ready.TrySetException(e); } });
             // The current profile includes audio. Consume it even though this
             // fixture does not play samples, so its socket cannot back up.
-            audio = Task.Run(async () => { try { while (true) await AudioProtocol.Read(transport.AudioData!, stop.Token); } catch (Exception e) when (e is IOException or OperationCanceledException or ObjectDisposedException) { if (!stop.IsCancellationRequested) Interlocked.CompareExchange(ref workerFailure, e, null); } });
+            _audio = Task.Run(async () => { try { while (true) await AudioProtocol.Read(transport.AudioData!, _stop.Token); } catch (Exception e) when (e is IOException or OperationCanceledException or ObjectDisposedException) { if (!_stop.IsCancellationRequested) Interlocked.CompareExchange(ref _workerFailure, e, null); } });
         }
         public async Task PongAfterTransfer(CancellationToken ct)
-        { long before = Volatile.Read(ref replies); using var wait = CancellationTokenSource.CreateLinkedTokenSource(ct); wait.CancelAfter(TimeSpan.FromSeconds(5)); while (Volatile.Read(ref replies) == before) { if (Volatile.Read(ref workerFailure) is { } failure) throw new IOException("Large-file session worker failed", failure); await Task.Delay(20, wait.Token); } if (control.IsCompleted || media.IsCompleted || audio.IsCompleted) throw new IOException("Control/media/audio ended during large file IO", Volatile.Read(ref workerFailure)); }
-        public void Cut() { stop.Cancel(); transport.Dispose(); }
-        public async ValueTask DisposeAsync() { Cut(); await Task.WhenAll(control, media, audio); await Files.DisposeAsync(); stop.Dispose(); }
+        { long before = Volatile.Read(ref _replies); using var wait = CancellationTokenSource.CreateLinkedTokenSource(ct); wait.CancelAfter(TimeSpan.FromSeconds(5)); while (Volatile.Read(ref _replies) == before) { if (Volatile.Read(ref _workerFailure) is { } failure) throw new IOException("Large-file session worker failed", failure); await Task.Delay(20, wait.Token); } if (_control.IsCompleted || _media.IsCompleted || _audio.IsCompleted) throw new IOException("Control/media/audio ended during large file IO", Volatile.Read(ref _workerFailure)); }
+        public void Cut() { _stop.Cancel(); _transport.Dispose(); }
+        public async ValueTask DisposeAsync() { Cut(); await Task.WhenAll(_control, _media, _audio); await Files.DisposeAsync(); _stop.Dispose(); }
     }
 }

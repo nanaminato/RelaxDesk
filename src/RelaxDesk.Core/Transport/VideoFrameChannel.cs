@@ -15,8 +15,8 @@ public sealed class TcpTlsVideoChannel(Stream stream, bool displayGeneration, bo
 {
     static readonly TimeSpan LosslessReadIdle = TimeSpan.FromSeconds(2);
     static readonly TimeSpan LosslessReadLimit = TimeSpan.FromSeconds(20);
-    int readingLossless;
-    internal bool ReadingLossless => Volatile.Read(ref readingLossless) != 0;
+    int _readingLossless;
+    internal bool ReadingLossless => Volatile.Read(ref _readingLossless) != 0;
     public string TransportName => "TCP/TLS";
     public Task<MediaFrame> Read(CancellationToken cancellation) =>
         MediaProtocol.Read(stream, cancellation, displayGeneration, videoGeneration, ReadLosslessBody);
@@ -27,13 +27,13 @@ public sealed class TcpTlsVideoChannel(Stream stream, bool displayGeneration, bo
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
         long started = Stopwatch.GetTimestamp();
-        Volatile.Write(ref readingLossless, 1);
+        Volatile.Write(ref _readingLossless, 1);
         try
         {
             await ReadPart(frame.Metadata).ConfigureAwait(false);
             await ReadPart(frame.Data).ConfigureAwait(false);
         }
-        finally { Volatile.Write(ref readingLossless, 0); }
+        finally { Volatile.Write(ref _readingLossless, 0); }
 
         async Task ReadPart(Memory<byte> remaining)
         {

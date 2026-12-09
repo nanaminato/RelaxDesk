@@ -30,37 +30,37 @@ internal static class VideoHostSession
     }
     sealed class IceAttemptNetworkWatch : IDisposable
     {
-        readonly object sync = new();
-        readonly CancellationTokenSource lifetime;
-        bool disposed;
+        readonly object _sync = new();
+        readonly CancellationTokenSource _lifetime;
+        bool _disposed;
 
         public IceAttemptNetworkWatch(CancellationToken session)
         {
-            lifetime = CancellationTokenSource.CreateLinkedTokenSource(session);
+            _lifetime = CancellationTokenSource.CreateLinkedTokenSource(session);
             NetworkChange.NetworkAddressChanged += AddressChanged;
             NetworkChange.NetworkAvailabilityChanged += AvailabilityChanged;
         }
 
-        public CancellationToken Token => lifetime.Token;
+        public CancellationToken Token => _lifetime.Token;
 
         void AddressChanged(object? sender, EventArgs args) => Cancel();
         void AvailabilityChanged(object? sender, NetworkAvailabilityEventArgs args) => Cancel();
 
         public void Cancel()
         {
-            lock (sync)
-                if (!disposed) lifetime.Cancel();
+            lock (_sync)
+                if (!_disposed) _lifetime.Cancel();
         }
 
         public void Dispose()
         {
             NetworkChange.NetworkAddressChanged -= AddressChanged;
             NetworkChange.NetworkAvailabilityChanged -= AvailabilityChanged;
-            lock (sync)
+            lock (_sync)
             {
-                if (disposed) return;
-                disposed = true;
-                lifetime.Dispose();
+                if (_disposed) return;
+                _disposed = true;
+                _lifetime.Dispose();
             }
         }
     }
@@ -2204,10 +2204,10 @@ internal static class VideoHostSession
     }
     sealed class TestDesktopPauseClock : TimeProvider
     {
-        long ticks;
+        long _ticks;
         public override long TimestampFrequency => TimeSpan.TicksPerSecond;
-        public override long GetTimestamp() => Interlocked.Read(ref ticks);
-        public void Expire() => Interlocked.Exchange(ref ticks, TimeSpan.FromSeconds(61).Ticks);
+        public override long GetTimestamp() => Interlocked.Read(ref _ticks);
+        public void Expire() => Interlocked.Exchange(ref _ticks, TimeSpan.FromSeconds(61).Ticks);
     }
 
     static async Task Observe(Task task, string worker, FirstSessionFailure failures, CancellationToken ct)

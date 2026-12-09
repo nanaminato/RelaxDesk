@@ -6,16 +6,16 @@ namespace RelaxDesk.Viewer;
 
 internal sealed class ComputerLibrary(string directory)
 {
-    readonly SavedComputerStore store = new(Path.Combine(directory, "devices.json"));
-    readonly ViewerCredentialStore credentials = new("RelaxDesk.Viewer.Device");
-    readonly ViewerCredentialStore legacyCredentials = new();
+    readonly SavedComputerStore _store = new(Path.Combine(directory, "devices.json"));
+    readonly ViewerCredentialStore _credentials = new("RelaxDesk.Viewer.Device");
+    readonly ViewerCredentialStore _legacyCredentials = new();
 
     public ViewerCredential? ReadCredential(SavedComputer device) => device.CredentialId is { } id &&
-        credentials.Read(id.ToString("N")) is { } value && value.UserName == device.UserName ? value : null;
+        _credentials.Read(id.ToString("N")) is { } value && value.UserName == device.UserName ? value : null;
 
     public async Task<SavedComputers> Load()
     {
-        var existing = await Task.Run(store.Load);
+        var existing = await Task.Run(_store.Load);
         if (existing is not null) return existing;
         ConnectionEndpoint[] history;
         try { history = await new ConnectionHistoryStore(Path.Combine(directory, "connections.json")).Load(); }
@@ -24,7 +24,7 @@ internal sealed class ComputerLibrary(string directory)
             ViewerSessionLog.Record("device-history-import-invalid", error);
             history = [];
         }
-        return await Task.Run(() => store.Update(current => current ?? Import(history)));
+        return await Task.Run(() => _store.Update(current => current ?? Import(history)));
     }
 
     public ViewerPreferences DefaultPreferences()
@@ -49,7 +49,7 @@ internal sealed class ComputerLibrary(string directory)
     }
 
     public ViewerCredential? ReadLegacyCredential(SavedComputer device) => device.Imported && device.Endpoint is { } endpoint
-        && legacyCredentials.Read(endpoint.ToString()) is { } value &&
+        && _legacyCredentials.Read(endpoint.ToString()) is { } value &&
         (device.UserName.Length == 0 || device.UserName == value.UserName) ? value : null;
 
     public Task<SavedComputers> Save(SavedComputer device, string password, bool remember, SavedComputer? expected = null) => Task.Run(() =>
@@ -60,7 +60,7 @@ internal sealed class ComputerLibrary(string directory)
         SavedComputers result;
         try
         {
-            result = store.Update(current =>
+            result = _store.Update(current =>
             {
                 var collection = current ?? throw new InvalidDataException("Device collection unavailable");
                 var old = collection.Entries.FirstOrDefault(entry => entry.Id == device.Id);
@@ -73,7 +73,7 @@ internal sealed class ComputerLibrary(string directory)
                 }
                 previous = old?.CredentialId;
                 if (old?.Imported == true) previousLegacy = old.Endpoint;
-                if (next is { } id) credentials.Save(id.ToString("N"), device.UserName, password);
+                if (next is { } id) _credentials.Save(id.ToString("N"), device.UserName, password);
                 var saved = device with { CredentialId = next, Imported = false, LastConnectedAt = old?.LastConnectedAt ?? device.LastConnectedAt,
                     LegacyHistoryOrder = old?.LegacyHistoryOrder };
                 return collection with { Entries = [.. collection.Entries.Where(entry => entry.Id != device.Id), saved] };
@@ -90,7 +90,7 @@ internal sealed class ComputerLibrary(string directory)
     });
 
     public Task<SavedComputers> Change(Func<SavedComputers, SavedComputers> change, bool replaceBackup = false) =>
-        Task.Run(() => store.Update(current => change(current ?? throw new InvalidDataException("Device collection unavailable")), replaceBackup));
+        Task.Run(() => _store.Update(current => change(current ?? throw new InvalidDataException("Device collection unavailable")), replaceBackup));
 
     public static DeviceDirectorySettings[] DirectoryChoices(SavedComputers collection, DeviceDirectorySettings? legacy = null) =>
         (collection.DirectoryServers ?? []).Concat(collection.Entries.SelectMany(entry =>
@@ -139,13 +139,13 @@ internal sealed class ComputerLibrary(string directory)
 
     void RemoveLegacyCredential(ConnectionEndpoint? endpoint)
     {
-        try { if (endpoint is not null) legacyCredentials.Delete(endpoint.ToString()); }
+        try { if (endpoint is not null) _legacyCredentials.Delete(endpoint.ToString()); }
         catch (Exception error) when (StorageError(error)) { ViewerSessionLog.Record("legacy-device-credential-cleanup", error); }
     }
 
     void RemoveCredential(Guid? key)
     {
-        try { if (key is { } id) credentials.Delete(id.ToString("N")); }
+        try { if (key is { } id) _credentials.Delete(id.ToString("N")); }
         catch (Exception error) when (StorageError(error)) { ViewerSessionLog.Record("device-credential-cleanup", error); }
     }
 

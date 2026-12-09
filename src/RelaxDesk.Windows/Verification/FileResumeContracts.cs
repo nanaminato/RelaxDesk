@@ -11,23 +11,23 @@ public static class FileResumeContracts
 {
     sealed class Clock : TimeProvider
     {
-        DateTimeOffset now = DateTimeOffset.UtcNow;
-        public override DateTimeOffset GetUtcNow() => now;
-        public void Advance(TimeSpan elapsed) => now += elapsed;
+        DateTimeOffset _now = DateTimeOffset.UtcNow;
+        public override DateTimeOffset GetUtcNow() => _now;
+        public void Advance(TimeSpan elapsed) => _now += elapsed;
     }
     sealed class Link : IAsyncDisposable
     {
         public readonly TcpClient Client, Server;
         public readonly FileTransferClient Files;
-        readonly CancellationTokenSource stop = new(TimeSpan.FromSeconds(30));
-        readonly Task worker;
+        readonly CancellationTokenSource _stop = new(TimeSpan.FromSeconds(30));
+        readonly Task _worker;
         public Exception? Error;
         public Link(TcpClient client, TcpClient server, WindowsFileRoot root, FileTransferResumeStore store, string? dropKind = null)
         {
             Client = client; Server = server; Client.NoDelay = Server.NoDelay = true;
             var gate = new AccessGate(); gate.Approve([SessionCapabilities.FileTransfer]);
-            worker = Task.Run(async () => { try { await new FileTransferServer(root, gate, store, () => true).Run(server.GetStream(), stop.Token); } catch (Exception e) when (e is IOException or OperationCanceledException or ObjectDisposedException) { Error = e; } finally { Server.Dispose(); } });
-            Files = new(dropKind is null ? client.GetStream() : new DropEnvelope(client.GetStream(), dropKind), stop.Token, supportsResume: true);
+            _worker = Task.Run(async () => { try { await new FileTransferServer(root, gate, store, () => true).Run(server.GetStream(), _stop.Token); } catch (Exception e) when (e is IOException or OperationCanceledException or ObjectDisposedException) { Error = e; } finally { Server.Dispose(); } });
+            Files = new(dropKind is null ? client.GetStream() : new DropEnvelope(client.GetStream(), dropKind), _stop.Token, supportsResume: true);
         }
         public static async Task<Link> Open(WindowsFileRoot root, FileTransferResumeStore store, string? dropKind = null)
         {
@@ -36,27 +36,27 @@ public static class FileResumeContracts
             finally { listener.Stop(); }
         }
         public void Cut() => Client.Close();
-        public Task Ended => worker;
-        public async ValueTask DisposeAsync() { stop.Cancel(); Client.Dispose(); await worker; await Files.DisposeAsync(); stop.Dispose(); }
+        public Task Ended => _worker;
+        public async ValueTask DisposeAsync() { _stop.Cancel(); Client.Dispose(); await _worker; await Files.DisposeAsync(); _stop.Dispose(); }
     }
     sealed class DropEnvelope(Stream inner, string kind) : Stream
     {
-        readonly byte[] header = new byte[4]; byte[]? body; int copied;
-        bool writingBody;
+        readonly byte[] _header = new byte[4]; byte[]? _body; int _copied;
+        bool _writingBody;
         public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken ct = default)
         {
             int size = await inner.ReadAsync(buffer, ct); if (size == 0) return 0;
-            if (body is null)
+            if (_body is null)
             {
-                buffer.Span[..size].CopyTo(header.AsSpan(copied)); copied += size;
-                if (copied == 4) { int length = BinaryPrimitives.ReadInt32LittleEndian(header); if (length is < 2 or > FileDataProtocol.EnvelopeLimit) throw new InvalidDataException("Test envelope invalid"); body = new byte[length]; copied = 0; }
+                buffer.Span[..size].CopyTo(_header.AsSpan(_copied)); _copied += size;
+                if (_copied == 4) { int length = BinaryPrimitives.ReadInt32LittleEndian(_header); if (length is < 2 or > FileDataProtocol.EnvelopeLimit) throw new InvalidDataException("Test envelope invalid"); _body = new byte[length]; _copied = 0; }
             }
             else
             {
-                buffer.Span[..size].CopyTo(body.AsSpan(copied)); copied += size;
-                if (copied == body.Length)
+                buffer.Span[..size].CopyTo(_body.AsSpan(_copied)); _copied += size;
+                if (_copied == _body.Length)
                 {
-                    using var json = JsonDocument.Parse(body); bool cut = json.RootElement.GetProperty("Kind").GetString() == kind; body = null; copied = 0;
+                    using var json = JsonDocument.Parse(_body); bool cut = json.RootElement.GetProperty("Kind").GetString() == kind; _body = null; _copied = 0;
                     if (cut) { inner.Dispose(); throw new IOException("Injected lost final envelope"); }
                 }
             }
@@ -64,8 +64,8 @@ public static class FileResumeContracts
         }
         public override async ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken ct = default)
         {
-            if (kind == "chunk-write" && writingBody) { using var json = JsonDocument.Parse(buffer); if (json.RootElement.GetProperty("Kind").GetString() == "chunk") { inner.Dispose(); throw new IOException("Injected unsent chunk payload"); } }
-            await inner.WriteAsync(buffer, ct); writingBody = !writingBody;
+            if (kind == "chunk-write" && _writingBody) { using var json = JsonDocument.Parse(buffer); if (json.RootElement.GetProperty("Kind").GetString() == "chunk") { inner.Dispose(); throw new IOException("Injected unsent chunk payload"); } }
+            await inner.WriteAsync(buffer, ct); _writingBody = !_writingBody;
         }
         public override bool CanRead => true; public override bool CanWrite => true; public override bool CanSeek => false;
         public override long Length => throw new NotSupportedException(); public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }

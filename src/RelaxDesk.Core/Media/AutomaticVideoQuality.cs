@@ -12,13 +12,13 @@ public sealed class AutomaticVideoQuality(AutomaticQualityPreference preference 
     const double HostBackpressureWindowFraction = 0.20;
     const int RecoveryWindowsRequired = 3;
 
-    ConnectionQualitySample? previous;
-    VideoSettings? recoveryLimit;
-    double minimumRtt = double.MaxValue, lastChange = double.NegativeInfinity;
-    int badWindows, healthyWindows, cpuLimitedWindows, recoveryWindows;
-    bool recoveryProbe;
-    double lossFloor, quietRtt, quietLoss;
-    int quietWindows;
+    ConnectionQualitySample? _previous;
+    VideoSettings? _recoveryLimit;
+    double _minimumRtt = double.MaxValue, _lastChange = double.NegativeInfinity;
+    int _badWindows, _healthyWindows, _cpuLimitedWindows, _recoveryWindows;
+    bool _recoveryProbe;
+    double _lossFloor, _quietRtt, _quietLoss;
+    int _quietWindows;
 
     public static VideoSettings Initial(int fpsCeiling, int bitrateCeiling, int generation, bool allowScaling = false,
         AutomaticQualityPreference preference = AutomaticQualityPreference.Smoothness)
@@ -36,7 +36,7 @@ public sealed class AutomaticVideoQuality(AutomaticQualityPreference preference 
         if (!double.IsFinite(sample.Seconds) || !double.IsFinite(sample.RttMilliseconds) || sample.Seconds < 0 ||
             sample.TransportRevision < 0 || sample.RttMilliseconds < 0 || sample.Frames < 0 || sample.MediaBytes < 0 || sample.ViewerDrops < 0 ||
             sample.HostQueue is { IsValid: false } || sample.HostSend is { IsValid: false } || sample.CpuLimitedHeight < 0) return null;
-        var before = previous;
+        var before = _previous;
         if (before is null || sample.TransportRevision != before.TransportRevision ||
             sample.UsesDatagramVideo != before.UsesDatagramVideo || sample.Seconds < before.Seconds ||
             sample.Frames < before.Frames || sample.MediaBytes < before.MediaBytes || sample.ViewerDrops < before.ViewerDrops ||
@@ -47,28 +47,28 @@ public sealed class AutomaticVideoQuality(AutomaticQualityPreference preference 
         {
             if (before is not null && (sample.TransportRevision != before.TransportRevision ||
                 sample.UsesDatagramVideo != before.UsesDatagramVideo))
-                recoveryProbe = false;
-            previous = sample;
-            minimumRtt = sample.RttMilliseconds;
-            badWindows = healthyWindows = quietWindows = cpuLimitedWindows = recoveryWindows = 0;
-            lossFloor = 0;
+                _recoveryProbe = false;
+            _previous = sample;
+            _minimumRtt = sample.RttMilliseconds;
+            _badWindows = _healthyWindows = _quietWindows = _cpuLimitedWindows = _recoveryWindows = 0;
+            _lossFloor = 0;
             return null;
         }
         double seconds = sample.Seconds - before.Seconds;
         if (seconds < 4) return null;
-        previous = sample;
-        minimumRtt = Math.Min(minimumRtt, sample.RttMilliseconds);
+        _previous = sample;
+        _minimumRtt = Math.Min(_minimumRtt, sample.RttMilliseconds);
         // A long suspend or an idle desktop supplies no useful capacity evidence.
         long frames = sample.Frames - before.Frames;
         if (seconds > 15 || frames == 0 || sample.MediaBytes == before.MediaBytes)
-        { badWindows = healthyWindows = quietWindows = cpuLimitedWindows = recoveryWindows = 0; return null; }
+        { _badWindows = _healthyWindows = _quietWindows = _cpuLimitedWindows = _recoveryWindows = 0; return null; }
         double loss = 0;
         bool lossMeasured = false;
         if (sample.HostSend is { } sent && before.HostSend is { } old && sent.SentPackets - old.SentPackets >= 16)
         {
             loss = (double)(sent.EstimatedLostPackets - old.EstimatedLostPackets) / (sent.SentPackets - old.SentPackets);
             lossMeasured = true;
-            lossFloor = Math.Min(lossFloor, loss);
+            _lossFloor = Math.Min(_lossFloor, loss);
         }
         // On datagram paths the Host already adjusts the encoder using QUIC feedback.
         bool hostBackpressure = !sample.UsesDatagramVideo && sample.HostQueue is { } hostWait && before.HostQueue is { } priorWait &&
@@ -81,36 +81,36 @@ public sealed class AutomaticVideoQuality(AutomaticQualityPreference preference 
         if (!hostBackpressure && sample.HostQueue is { Depth: 0 } empty && before.HostQueue?.Dropped == empty.Dropped &&
             sample.ViewerDrops == before.ViewerDrops && sample.RttMilliseconds < 1000 && loss < .08)
         {
-            if (quietWindows == 0 || Math.Abs(sample.RttMilliseconds - quietRtt) > 8 || Math.Abs(loss - quietLoss) > .01)
+            if (_quietWindows == 0 || Math.Abs(sample.RttMilliseconds - _quietRtt) > 8 || Math.Abs(loss - _quietLoss) > .01)
             {
-                quietRtt = sample.RttMilliseconds;
-                quietLoss = loss;
-                quietWindows = 0;
+                _quietRtt = sample.RttMilliseconds;
+                _quietLoss = loss;
+                _quietWindows = 0;
             }
-            quietWindows = Math.Min(4, quietWindows + 1);
-            if (quietWindows == 4)
+            _quietWindows = Math.Min(4, _quietWindows + 1);
+            if (_quietWindows == 4)
             {
-                minimumRtt = Math.Max(minimumRtt, Math.Min(quietRtt, sample.RttMilliseconds));
-                if (lossMeasured && loss >= .04 && quietLoss >= .04)
-                    lossFloor = Math.Min(quietLoss, loss);
+                _minimumRtt = Math.Max(_minimumRtt, Math.Min(_quietRtt, sample.RttMilliseconds));
+                if (lossMeasured && loss >= .04 && _quietLoss >= .04)
+                    _lossFloor = Math.Min(_quietLoss, loss);
             }
         }
-        else quietWindows = 0;
+        else _quietWindows = 0;
         bool delayed = sample.RttMilliseconds >= 1000 ||
-            sample.RttMilliseconds > minimumRtt * 1.8 && sample.RttMilliseconds - minimumRtt > 40;
-        bool congestedLoss = loss >= .05 && loss - lossFloor >= .02;
+            sample.RttMilliseconds > _minimumRtt * 1.8 && sample.RttMilliseconds - _minimumRtt > 40;
+        bool congestedLoss = loss >= .05 && loss - _lossFloor >= .02;
         bool bad = delayed || congestedLoss || hostBackpressure || hostDrops || viewerPressure;
         bool cpuLimited = allowScaling && sample.CpuLimitedHeight > 0;
-        cpuLimitedWindows = cpuLimited ? Math.Min(2, cpuLimitedWindows + 1) : 0;
-        badWindows = bad ? badWindows + 1 : 0;
-        bool healthy = !bad && !cpuLimited && loss <= .01 && sample.RttMilliseconds <= minimumRtt + 30;
-        healthyWindows = healthy ? healthyWindows + 1 : 0;
-        if (bad && recoveryProbe) recoveryLimit = null;
+        _cpuLimitedWindows = cpuLimited ? Math.Min(2, _cpuLimitedWindows + 1) : 0;
+        _badWindows = bad ? _badWindows + 1 : 0;
+        bool healthy = !bad && !cpuLimited && loss <= .01 && sample.RttMilliseconds <= _minimumRtt + 30;
+        _healthyWindows = healthy ? _healthyWindows + 1 : 0;
+        if (bad && _recoveryProbe) _recoveryLimit = null;
 
         int fps = current.FramesPerSecond, bitrate = current.Bitrate;
-        int recoveryFps = Math.Min(fpsCeiling, recoveryLimit?.FramesPerSecond ?? fps);
-        int recoveryBitrate = Math.Min(bitrateCeiling, recoveryLimit?.Bitrate ?? bitrate);
-        if (recoveryLimit is not null)
+        int recoveryFps = Math.Min(fpsCeiling, _recoveryLimit?.FramesPerSecond ?? fps);
+        int recoveryBitrate = Math.Min(bitrateCeiling, _recoveryLimit?.Bitrate ?? bitrate);
+        if (_recoveryLimit is not null)
         {
             // Require enough moving video to exercise delivery at the current target.
             bool receiving = frames >= fps * seconds / 2 && sample.MediaBytes - before.MediaBytes >= bitrate * seconds / 32;
@@ -120,53 +120,53 @@ public sealed class AutomaticVideoQuality(AutomaticQualityPreference preference 
             bool stableDatagrams = !sample.UsesDatagramVideo ||
                 (lossMeasured && loss <= .002 && sample.HostSend?.RttMicroseconds is uint senderRtt &&
                  before.HostSend?.RttMicroseconds is uint previousRtt && senderRtt <= previousRtt + Math.Max(8_000, previousRtt * .25));
-            recoveryWindows = healthy && receiving && clearQueue && stableDatagrams && sample.ViewerDrops == before.ViewerDrops
-                ? recoveryWindows + 1 : 0;
-            if (recoveryWindows >= RecoveryWindowsRequired && fps >= recoveryFps && bitrate >= recoveryBitrate)
+            _recoveryWindows = healthy && receiving && clearQueue && stableDatagrams && sample.ViewerDrops == before.ViewerDrops
+                ? _recoveryWindows + 1 : 0;
+            if (_recoveryWindows >= RecoveryWindowsRequired && fps >= recoveryFps && bitrate >= recoveryBitrate)
             {
-                recoveryLimit = null;
-                recoveryProbe = false;
+                _recoveryLimit = null;
+                _recoveryProbe = false;
             }
         }
-        if (sample.Seconds - lastChange < 10) return null;
+        if (sample.Seconds - _lastChange < 10) return null;
         bool saveBandwidth = preference == AutomaticQualityPreference.Bandwidth;
-        bool reducingForCongestion = badWindows >= 2;
+        bool reducingForCongestion = _badWindows >= 2;
         if (reducingForCongestion)
         {
-            if (!recoveryProbe) recoveryLimit ??= current;
+            if (!_recoveryProbe) _recoveryLimit ??= current;
             fps = Math.Max(5, fps * 3 / 4);
             bitrate = Math.Max(VideoSettingsProtocol.MinimumBitrate, saveBandwidth ? bitrate / 2 : bitrate * 3 / 4);
         }
-        else if (cpuLimitedWindows >= 2 && sample.CpuLimitedHeight > 720)
+        else if (_cpuLimitedWindows >= 2 && sample.CpuLimitedHeight > 720)
         {
             int height = sample.CpuLimitedHeight switch { <= 1080 => 720, <= 1440 => 1080, <= 2160 => 1440, _ => 2160 };
             if (current.MaximumHeight is int currentHeight && height >= currentHeight) return null;
-            cpuLimitedWindows = 0;
-            lastChange = sample.Seconds;
+            _cpuLimitedWindows = 0;
+            _lastChange = sample.Seconds;
             return current with { MaximumHeight = height };
         }
-        else if (recoveryLimit is not null && recoveryWindows >= RecoveryWindowsRequired)
+        else if (_recoveryLimit is not null && _recoveryWindows >= RecoveryWindowsRequired)
         {
             fps = Math.Max(fps, Math.Min(recoveryFps, fps + Math.Max(5, fps / 4)));
             bitrate = Math.Max(bitrate, Math.Min(recoveryBitrate, bitrate + Math.Max(250_000, bitrate / 2)));
-            recoveryProbe = true;
+            _recoveryProbe = true;
         }
-        else if (healthyWindows >= (saveBandwidth ? 8 : 6))
+        else if (_healthyWindows >= (saveBandwidth ? 8 : 6))
         {
             fps = Math.Min(fpsCeiling, fps + Math.Max(5, fps / 4));
             bitrate = Math.Min(bitrateCeiling, bitrate + Math.Max(250_000, bitrate / (saveBandwidth ? 8 : 4)));
-            recoveryLimit = null;
-            recoveryProbe = false;
+            _recoveryLimit = null;
+            _recoveryProbe = false;
         }
         else return null;
         fps = Math.Min(fps, fpsCeiling); bitrate = Math.Min(bitrate, bitrateCeiling);
-        badWindows = healthyWindows = recoveryWindows = 0;
+        _badWindows = _healthyWindows = _recoveryWindows = 0;
         int? heightTarget = allowScaling ? HeightForBitrate(bitrate) : null;
         if (allowScaling && (reducingForCongestion || cpuLimited) && current.MaximumHeight is int limit)
             heightTarget = Math.Min(heightTarget ?? limit, limit);
         var target = new VideoSettings(fps, bitrate, current.Generation, heightTarget);
         if (target == current) return null;
-        lastChange = sample.Seconds;
+        _lastChange = sample.Seconds;
         return target;
     }
 

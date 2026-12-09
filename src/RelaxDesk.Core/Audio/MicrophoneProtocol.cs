@@ -2,7 +2,7 @@ using System.Buffers.Binary;
 
 namespace RelaxDesk.Core;
 
-public sealed record MicrophoneFrame(long Sequence, long Timestamp100ns, byte[] Opus, bool Discontinuity = false)
+public sealed record MicrophoneFrame(long Sequence, long Timestamp100Ns, byte[] Opus, bool Discontinuity = false)
 {
     public override string ToString() => $"Microphone frame {Sequence}";
 }
@@ -45,7 +45,7 @@ public static class MicrophoneProtocol
         var message = buffer.Span[..length];
         BinaryPrimitives.WriteUInt32LittleEndian(message, Magic);
         BinaryPrimitives.WriteInt64LittleEndian(message[4..], frame.Sequence);
-        BinaryPrimitives.WriteInt64LittleEndian(message[12..], frame.Timestamp100ns);
+        BinaryPrimitives.WriteInt64LittleEndian(message[12..], frame.Timestamp100Ns);
         BinaryPrimitives.WriteUInt32LittleEndian(message[20..],
             (uint)frame.Opus.Length | (frame.Discontinuity ? DiscontinuityFlag : 0));
         frame.Opus.CopyTo(message[HeaderBytes..]);
@@ -93,7 +93,7 @@ public static class MicrophoneProtocol
 
     internal static void Validate(MicrophoneFrame frame)
     {
-        if (frame.Sequence <= 0 || frame.Timestamp100ns < 0 ||
+        if (frame.Sequence <= 0 || frame.Timestamp100Ns < 0 ||
             frame.Opus is not { Length: >= 1 and <= MaximumPacketBytes })
             throw new InvalidDataException("Invalid microphone frame");
     }
@@ -104,23 +104,23 @@ public enum MicrophonePlayout { Silence, Decode, Conceal }
 /// <summary>Bounded reorder buffer for one authorized capture epoch. Take is called every 20 ms.</summary>
 public sealed class MicrophoneJitterBuffer
 {
-    readonly object sync = new();
-    readonly SortedDictionary<long, (MicrophoneFrame Frame, long ReceivedAt)> packets = new();
-    readonly TimeProvider clock;
+    readonly object _sync = new();
+    readonly SortedDictionary<long, (MicrophoneFrame Frame, long ReceivedAt)> _packets = new();
+    readonly TimeProvider _clock;
     static readonly TimeSpan MaximumAge = TimeSpan.FromMilliseconds(120);
-    readonly int capacity, prefill;
+    readonly int _capacity, _prefill;
     const int MaximumConsecutiveConcealment = 3;
-    long next = 1, newest, newestCaptureTimestamp;
-    bool playing;
-    int missing;
+    long _next = 1, _newest, _newestCaptureTimestamp;
+    bool _playing;
+    int _missing;
 
     public MicrophoneJitterBuffer(int capacity = 6, int prefill = 2, TimeProvider? clock = null)
     {
         if (capacity is < 2 or > 16 || prefill < 1 || prefill > capacity)
             throw new ArgumentOutOfRangeException(nameof(capacity));
-        this.capacity = capacity;
-        this.prefill = prefill;
-        this.clock = clock ?? TimeProvider.System;
+        this._capacity = capacity;
+        this._prefill = prefill;
+        this._clock = clock ?? TimeProvider.System;
     }
 
     public bool Push(MicrophoneFrame frame) => Push(frame, takeOwnership: false);
@@ -136,34 +136,34 @@ public sealed class MicrophoneJitterBuffer
     bool Push(MicrophoneFrame frame, bool takeOwnership)
     {
         MicrophoneProtocol.Validate(frame);
-        lock (sync)
+        lock (_sync)
         {
-            bool startsCapture = frame.Discontinuity && frame.Sequence > newest;
-            if (frame.Sequence > long.MaxValue - 32 || (!startsCapture && frame.Sequence < next) ||
-                packets.ContainsKey(frame.Sequence))
+            bool startsCapture = frame.Discontinuity && frame.Sequence > _newest;
+            if (frame.Sequence > long.MaxValue - 32 || (!startsCapture && frame.Sequence < _next) ||
+                _packets.ContainsKey(frame.Sequence))
                 return false;
             if (startsCapture)
             {
                 ClearPackets();
-                next = frame.Sequence;
-                playing = false;
-                missing = 0;
-                newestCaptureTimestamp = frame.Timestamp100ns;
+                _next = frame.Sequence;
+                _playing = false;
+                _missing = 0;
+                _newestCaptureTimestamp = frame.Timestamp100Ns;
             }
-            else if (frame.Sequence > newest)
-                newestCaptureTimestamp = Math.Max(newestCaptureTimestamp, frame.Timestamp100ns);
-            newest = Math.Max(newest, frame.Sequence);
-            long oldestPlayable = Math.Max(next, newest - capacity + 1);
-            while (packets.Count > 0 && packets.First().Key < oldestPlayable)
+            else if (frame.Sequence > _newest)
+                _newestCaptureTimestamp = Math.Max(_newestCaptureTimestamp, frame.Timestamp100Ns);
+            _newest = Math.Max(_newest, frame.Sequence);
+            long oldestPlayable = Math.Max(_next, _newest - _capacity + 1);
+            while (_packets.Count > 0 && _packets.First().Key < oldestPlayable)
                 DiscardFirst();
             if (frame.Sequence < oldestPlayable) return false;
             var retained = takeOwnership ? frame : frame with { Opus = frame.Opus.ToArray() };
-            packets.Add(frame.Sequence, (retained, clock.GetTimestamp()));
-            if (next < oldestPlayable)
+            _packets.Add(frame.Sequence, (retained, _clock.GetTimestamp()));
+            if (_next < oldestPlayable)
             {
-                next = oldestPlayable;
-                playing = false;
-                missing = 0;
+                _next = oldestPlayable;
+                _playing = false;
+                _missing = 0;
             }
             return true;
         }
@@ -171,45 +171,45 @@ public sealed class MicrophoneJitterBuffer
 
     public MicrophonePlayout Take(out MicrophoneFrame? frame)
     {
-        lock (sync)
+        lock (_sync)
         {
             frame = null;
-            long now = clock.GetTimestamp();
-            long discardThrough = next - 1;
-            foreach (var packet in packets)
+            long now = _clock.GetTimestamp();
+            long discardThrough = _next - 1;
+            foreach (var packet in _packets)
             {
-                var age = clock.GetElapsedTime(packet.Value.ReceivedAt, now);
+                var age = _clock.GetElapsedTime(packet.Value.ReceivedAt, now);
                 // Compare source timestamps only within a capture epoch. A
                 // reliable transport can deliver old and fresh frames together.
-                long captureLag = newestCaptureTimestamp - packet.Value.Frame.Timestamp100ns;
+                long captureLag = _newestCaptureTimestamp - packet.Value.Frame.Timestamp100Ns;
                 if (age < TimeSpan.Zero || age > MaximumAge || captureLag > MaximumAge.Ticks)
                     discardThrough = packet.Key;
             }
-            if (discardThrough >= next)
+            if (discardThrough >= _next)
             {
-                next = discardThrough + 1;
-                while (packets.Count > 0 && packets.First().Key < next)
+                _next = discardThrough + 1;
+                while (_packets.Count > 0 && _packets.First().Key < _next)
                     DiscardFirst();
-                playing = false;
-                missing = 0;
+                _playing = false;
+                _missing = 0;
             }
-            if (!playing)
+            if (!_playing)
             {
-                if (packets.Count < prefill) return MicrophonePlayout.Silence;
-                next = packets.First().Key;
-                playing = true;
+                if (_packets.Count < _prefill) return MicrophonePlayout.Silence;
+                _next = _packets.First().Key;
+                _playing = true;
             }
-            if (packets.Remove(next++, out var found))
+            if (_packets.Remove(_next++, out var found))
             {
                 frame = found.Frame;
-                missing = 0;
+                _missing = 0;
                 return MicrophonePlayout.Decode;
             }
-            if (++missing <= MaximumConsecutiveConcealment) return MicrophonePlayout.Conceal;
-            playing = false;
+            if (++_missing <= MaximumConsecutiveConcealment) return MicrophonePlayout.Conceal;
+            _playing = false;
             // During a capture pause the sender may not have allocated any of
             // the speculative sequence numbers consumed while concealing.
-            if (packets.Count == 0) next = newest + 1;
+            if (_packets.Count == 0) _next = _newest + 1;
             return MicrophonePlayout.Silence;
         }
     }
@@ -217,25 +217,25 @@ public sealed class MicrophoneJitterBuffer
     // Older packets are never made playable again after mute or permission loss.
     public void Flush()
     {
-        lock (sync)
+        lock (_sync)
         {
             ClearPackets();
-            next = Math.Max(next, newest + 1);
-            playing = false;
-            missing = 0;
+            _next = Math.Max(_next, _newest + 1);
+            _playing = false;
+            _missing = 0;
         }
     }
 
     void DiscardFirst()
     {
-        var first = packets.First();
+        var first = _packets.First();
         Array.Clear(first.Value.Frame.Opus);
-        packets.Remove(first.Key);
+        _packets.Remove(first.Key);
     }
 
     void ClearPackets()
     {
-        foreach (var packet in packets.Values) Array.Clear(packet.Frame.Opus);
-        packets.Clear();
+        foreach (var packet in _packets.Values) Array.Clear(packet.Frame.Opus);
+        _packets.Clear();
     }
 }

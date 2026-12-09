@@ -12,33 +12,33 @@ public sealed record MicrophoneScope(Guid ControlSession, uint WindowsSession, s
 // epoch. The endpoint still has to independently enforce reader isolation.
 public sealed class MicrophoneAdmission(TimeProvider? clock = null)
 {
-    readonly object sync = new();
-    readonly TimeProvider time = clock ?? TimeProvider.System;
+    readonly object _sync = new();
+    readonly TimeProvider _time = clock ?? TimeProvider.System;
     static readonly TimeSpan AttachWindow = TimeSpan.FromSeconds(8);
-    MicrophoneOffer? active;
+    MicrophoneOffer? _active;
 
     public MicrophoneOffer? Offer(MicrophoneScope scope, bool hostApproved, bool viewerStarted)
     {
         if (!scope.Valid || !hostApproved || !viewerStarted) return null;
-        lock (sync)
+        lock (_sync)
         {
-            if (active is not null) return null;
-            return active = new(scope, time, AttachWindow);
+            if (_active is not null) return null;
+            return _active = new(scope, _time, AttachWindow);
         }
     }
 
     public bool TryAttach(MicrophoneOffer offer, MicrophoneScope authenticatedScope, string? ticket)
     {
-        lock (sync)
-            return ReferenceEquals(active, offer) && offer.Scope == authenticatedScope &&
+        lock (_sync)
+            return ReferenceEquals(_active, offer) && offer.Scope == authenticatedScope &&
                 offer.TryAttach(ticket);
     }
 
     public bool CanPublish(MicrophoneOffer offer, MicrophoneScope? currentTarget)
     {
-        lock (sync)
+        lock (_sync)
         {
-            if (!ReferenceEquals(active, offer)) return false;
+            if (!ReferenceEquals(_active, offer)) return false;
             if (offer.Scope != currentTarget) offer.Revoke();
             return offer.CanAttach();
         }
@@ -46,9 +46,9 @@ public sealed class MicrophoneAdmission(TimeProvider? clock = null)
 
     public bool CanWrite(MicrophoneOffer offer, MicrophoneScope? currentTarget)
     {
-        lock (sync)
+        lock (_sync)
         {
-            if (!ReferenceEquals(active, offer)) return false;
+            if (!ReferenceEquals(_active, offer)) return false;
             // A desktop or logon that disappears and returns needs fresh consent.
             if (offer.Scope != currentTarget) offer.Revoke();
             return offer.Attached;
@@ -59,19 +59,19 @@ public sealed class MicrophoneAdmission(TimeProvider? clock = null)
     // cannot be applied to a replacement owner of the same endpoint.
     public void Revoke(MicrophoneOffer offer)
     {
-        lock (sync)
+        lock (_sync)
         {
-            if (!ReferenceEquals(active, offer)) return;
+            if (!ReferenceEquals(_active, offer)) return;
             offer.Revoke();
         }
     }
 
     public bool Release(MicrophoneOffer offer)
     {
-        lock (sync)
+        lock (_sync)
         {
-            if (!ReferenceEquals(active, offer) || !offer.Revoked) return false;
-            active = null;
+            if (!ReferenceEquals(_active, offer) || !offer.Revoked) return false;
+            _active = null;
             return true;
         }
     }
@@ -79,39 +79,39 @@ public sealed class MicrophoneAdmission(TimeProvider? clock = null)
 
 public sealed class MicrophoneOffer
 {
-    readonly SessionTicket ticket;
-    readonly TimeProvider clock;
-    readonly long created;
-    readonly TimeSpan window;
+    readonly SessionTicket _ticket;
+    readonly TimeProvider _clock;
+    readonly long _created;
+    readonly TimeSpan _window;
     public MicrophoneScope Scope { get; }
     public Guid Epoch { get; } = Guid.NewGuid();
-    public TimeSpan Remaining => window - clock.GetElapsedTime(created);
-    public string Ticket => ticket.Value;
+    public TimeSpan Remaining => _window - _clock.GetElapsedTime(_created);
+    public string Ticket => _ticket.Value;
     internal bool Attached { get; private set; }
     internal bool Revoked { get; private set; }
 
     internal MicrophoneOffer(MicrophoneScope scope, TimeProvider clock, TimeSpan window)
     {
         Scope = scope;
-        this.clock = clock;
-        this.window = window;
-        created = clock.GetTimestamp();
+        this._clock = clock;
+        this._window = window;
+        _created = clock.GetTimestamp();
         // The monotonic deadline lives here; SessionTicket owns one-use validation.
-        ticket = new(DateTimeOffset.MaxValue);
+        _ticket = new(DateTimeOffset.MaxValue);
     }
 
     internal bool CanAttach()
     {
         if (Attached || Revoked) return false;
         var remaining = Remaining;
-        if (remaining > TimeSpan.Zero && remaining <= window) return true;
+        if (remaining > TimeSpan.Zero && remaining <= _window) return true;
         Revoke();
         return false;
     }
 
     internal bool TryAttach(string? supplied)
     {
-        if (!CanAttach() || !ticket.Consume(supplied, DateTimeOffset.UnixEpoch)) return false;
+        if (!CanAttach() || !_ticket.Consume(supplied, DateTimeOffset.UnixEpoch)) return false;
         Attached = true;
         return true;
     }

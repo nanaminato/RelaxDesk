@@ -11,38 +11,38 @@ internal sealed record HostEvent(string Kind, string? Address = null, string? Se
 
 internal sealed class HostProcess
 {
-    Process? process;
-    Task? completion;
-    StreamWriter? commandInput;
-    bool stopping;
-    readonly SemaphoreSlim commands = new(1);
+    Process? _process;
+    Task? _completion;
+    StreamWriter? _commandInput;
+    bool _stopping;
+    readonly SemaphoreSlim _commands = new(1);
     public string? SessionId { get; private set; }
-    public bool Running => process is not null;
+    public bool Running => _process is not null;
     public IPEndPoint? ListeningEndpoint { get; private set; }
     public int Generation{get;private set;}
-    internal void TerminateForVerification(){var child=process??throw new InvalidOperationException("No owned child");child.Kill(true);}
+    internal void TerminateForVerification(){var child=_process??throw new InvalidOperationException("No owned child");child.Kill(true);}
     public bool Pending { get; private set; }
-    bool fileRootConfigured;
+    bool _fileRootConfigured;
     public event Action<HostEvent>? Changed;
     public event Action<string>? Diagnostic;
     public readonly List<string> Lines = [];
-    readonly List<string> lifecycleLines = [];
+    readonly List<string> _lifecycleLines = [];
     public string[] Snapshot(){lock(Lines)return Lines.ToArray();}
-    internal string[] LifecycleSnapshot(){lock(lifecycleLines)return lifecycleLines.ToArray();}
-    public Task Finished => completion ?? Task.CompletedTask;
-    readonly Lazy<DiagnosticFileLog> lifecycle = new(() => new(Path.Combine(
+    internal string[] LifecycleSnapshot(){lock(_lifecycleLines)return _lifecycleLines.ToArray();}
+    public Task Finished => _completion ?? Task.CompletedTask;
+    readonly Lazy<DiagnosticFileLog> _lifecycle = new(() => new(Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RelaxDesk", "logs", "host-shell.log")));
     internal void RecordLifecycle(string message)
     {
         if (DiagnosticLogSetting.Host.Enabled)
-            lifecycle.Value.TryWrite($"shell_pid={Environment.ProcessId} generation={Generation} {message}");
-        lock (lifecycleLines)
+            _lifecycle.Value.TryWrite($"shell_pid={Environment.ProcessId} generation={Generation} {message}");
+        lock (_lifecycleLines)
         {
-            if (lifecycleLines.Count >= 400) lifecycleLines.RemoveAt(0);
-            lifecycleLines.Add(message);
+            if (_lifecycleLines.Count >= 400) _lifecycleLines.RemoveAt(0);
+            _lifecycleLines.Add(message);
         }
     }
-    internal ValueTask CloseLog() => lifecycle.IsValueCreated ? lifecycle.Value.DisposeAsync() : ValueTask.CompletedTask;
+    internal ValueTask CloseLog() => _lifecycle.IsValueCreated ? _lifecycle.Value.DisposeAsync() : ValueTask.CompletedTask;
     public async Task Start(string application,string ip,int port,string backend="auto",string? fileRoot=null,string? display=null,RelaxDesk.Core.PasswordVerifier? testVerifier=null,bool serviceInput=false, string? displayIdentity=null)
     {
         if(Running) throw new InvalidOperationException(Strings.Get("Ui.HostProcess.Text122"));
@@ -55,12 +55,12 @@ internal sealed class HostProcess
         else start.Environment.Remove("RELAXDESK_SERVICE_INPUT");
         if (testVerifier is not null && backend.StartsWith("test-", StringComparison.Ordinal))
             start.Environment["RELAXDESK_TEST_PASSWORD_VERIFIER"] = JsonSerializer.Serialize(testVerifier);
-        fileRootConfigured=!string.IsNullOrWhiteSpace(fileRoot);
-        if(fileRootConfigured){start.ArgumentList.Add("--file-root");start.ArgumentList.Add(Path.GetFullPath(fileRoot!));}
+        _fileRootConfigured=!string.IsNullOrWhiteSpace(fileRoot);
+        if(_fileRootConfigured){start.ArgumentList.Add("--file-root");start.ArgumentList.Add(Path.GetFullPath(fileRoot!));}
         if(display is not null){start.ArgumentList.Add("--display");start.ArgumentList.Add(display);}
         if(displayIdentity is not null){start.ArgumentList.Add("--display-identity");start.ArgumentList.Add(displayIdentity);}
         foreach(string value in new[]{ip,port.ToString(),backend})start.ArgumentList.Add(value);
-        stopping=false;Pending=false;SessionId=null;Lines.Clear();
+        _stopping=false;Pending=false;SessionId=null;Lines.Clear();
         RestrictedHostLaunch.Child child;
         if (!backend.StartsWith("test-",StringComparison.Ordinal) && RestrictedHostLaunch.Required())
             child=RestrictedHostLaunch.Start(start);
@@ -74,11 +74,11 @@ internal sealed class HostProcess
             }
             catch {ordinary.Dispose();throw;}
         }
-        process=child.Process;
-        commandInput=child.Input;
+        _process=child.Process;
+        _commandInput=child.Input;
         ++Generation;
         RecordLifecycle($"host_started pid={child.Process.Id}");
-        completion=Run(child,Generation);
+        _completion=Run(child,Generation);
         await Task.Yield();
     }
     async Task Run(RestrictedHostLaunch.Child launch,int generation)
@@ -152,50 +152,50 @@ internal sealed class HostProcess
         finally
         {
             int? exit = child.HasExited ? child.ExitCode : null;
-            RecordLifecycle($"host_exited pid={child.Id} exit_code={exit} stop_requested={stopping}");
+            RecordLifecycle($"host_exited pid={child.Id} exit_code={exit} stop_requested={_stopping}");
             if (exit is not null and not 0) Diagnostic?.Invoke($"Host exit_code={exit}");
             ListeningEndpoint = null;
             Pending = false;
             SessionId = null;
-            process = null;
-            commandInput = null;
+            _process = null;
+            _commandInput = null;
             child.Dispose();
-            Emit(new(stopping ? "stopped" : "ended", ExitCode: exit));
+            Emit(new(_stopping ? "stopped" : "ended", ExitCode: exit));
         }
     }
     async Task Send(Process child,string command)
     {
-        await commands.WaitAsync();
+        await _commands.WaitAsync();
         try
         {
-            if(ReferenceEquals(process,child)&&commandInput is {} input)
+            if(ReferenceEquals(_process,child)&&_commandInput is {} input)
             {
                 await input.WriteLineAsync(command);
                 await input.FlushAsync();
             }
         }
         catch(Exception e) when(e is IOException or ObjectDisposedException or InvalidOperationException) { }
-        finally {commands.Release();}
+        finally {_commands.Release();}
     }
     public Task Decide(bool allow,string? expectedSessionId=null,bool newDevice=false,bool remember=false)
     {
-        var child=process;string? id=expectedSessionId??SessionId;
+        var child=_process;string? id=expectedSessionId??SessionId;
         if(child is null||!Pending||id is null||id!=SessionId)return Task.CompletedTask;
         Pending=false;return Send(child,(allow?(remember?"APPROVE_REMEMBER":newDevice?"APPROVE_NEW":"APPROVE"):"DENY")+" "+id);
     }
     public Task RevokeDevice(string fingerprint) =>
-        process is { } child ? Send(child, "REVOKE " + fingerprint) : Task.CompletedTask;
+        _process is { } child ? Send(child, "REVOKE " + fingerprint) : Task.CompletedTask;
     public Task Disconnect(string? expectedSessionId=null)=>SessionCommand("DISCONNECT",expectedSessionId);
     public Task DisconnectForWindowsSessionChange() => SessionCommand("WINDOWS_SESSION_DISCONNECTED", null);
     public Task DisconnectForExternalRdpTakeover() => SessionCommand("EXTERNAL_RDP_TAKEOVER", null);
     Task SessionCommand(string command,string? expectedSessionId)
     {
-        var child=process;string? id=expectedSessionId??SessionId;
+        var child=_process;string? id=expectedSessionId??SessionId;
         return child is null||id is null||id!=SessionId?Task.CompletedTask:Send(child,command+" "+id);
     }
     public async Task Stop()
     {
-        var child=process;if(child is null)return;stopping=true;Pending=false;
+        var child=_process;if(child is null)return;_stopping=true;Pending=false;
         RecordLifecycle("host_stop_requested source=host_shell");
         try {await Send(child,"STOP");}
         catch(Exception e) when(e is IOException or ObjectDisposedException or InvalidOperationException){}

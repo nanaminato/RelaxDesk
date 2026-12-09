@@ -16,23 +16,23 @@ internal sealed class HostAdmission(HostMediaIdentity identity, ShellBridge shel
     DeviceTrustStore? trustStore = null, TimeSpan? maximumSessionDuration = null, TimeSpan? idleSessionDuration = null,
     WindowsTotpPolicyStore? totpPolicyStore = null, bool chromaShortGopFixture = false, string? expectedDisplayIdentity = null)
 {
-    readonly AttachmentRouter attachments = new();
-    readonly SingleSessionAdmission sessions = new();
-    readonly AdmissionRateLimits limits = new();
-    readonly DeviceTrustStore trust = trustStore ?? DeviceTrustStore.CurrentUser();
-    readonly WindowsTotpPolicyStore totpPolicy = totpPolicyStore ?? new();
-    readonly TotpAttemptLimits totpLimits = new(TimeProvider.System);
-    readonly SemaphoreSlim totpInteractions = new(3);
+    readonly AttachmentRouter _attachments = new();
+    readonly SingleSessionAdmission _sessions = new();
+    readonly AdmissionRateLimits _limits = new();
+    readonly DeviceTrustStore _trust = trustStore ?? DeviceTrustStore.CurrentUser();
+    readonly WindowsTotpPolicyStore _totpPolicy = totpPolicyStore ?? new();
+    readonly TotpAttemptLimits _totpLimits = new(TimeProvider.System);
+    readonly SemaphoreSlim _totpInteractions = new(3);
     const int IngressPerSource = 6;
-    readonly SemaphoreSlim ingress = new(16);
-    readonly Dictionary<string, int> ingressBySource = new();
-    readonly SemaphoreSlim passwordWork = new(2);
-    readonly HashSet<Task> workers = new();
-    readonly object sync = new();
-    int inputCleanupFailed;
-    string? lockedDisplayIdentity;
-    IPEndPoint? listeningEndpoint;
-    bool splitStack;
+    readonly SemaphoreSlim _ingress = new(16);
+    readonly Dictionary<string, int> _ingressBySource = new();
+    readonly SemaphoreSlim _passwordWork = new(2);
+    readonly HashSet<Task> _workers = new();
+    readonly object _sync = new();
+    int _inputCleanupFailed;
+    string? _lockedDisplayIdentity;
+    IPEndPoint? _listeningEndpoint;
+    bool _splitStack;
 
     public async Task Run(IPAddress address, int port, bool automatic, CancellationTokenSource lifetime, IPAddress? allowedPeer = null)
     {
@@ -45,7 +45,7 @@ internal sealed class HostAdmission(HostMediaIdentity identity, ShellBridge shel
                     var output = WindowsDisplays.Enumerate(false, true);
                     var selected = Array.Find(output, item => item.Id.Equals(display, StringComparison.OrdinalIgnoreCase));
                     if (selected?.Identity is { } fingerprint && output.Count(item => item.Identity == fingerprint) == 1)
-                        lockedDisplayIdentity = fingerprint;
+                        _lockedDisplayIdentity = fingerprint;
                 }
             }
             catch (DisplayMetadataUnavailableException)
@@ -54,12 +54,12 @@ internal sealed class HostAdmission(HostMediaIdentity identity, ShellBridge shel
             }
         }
         var listeners = HostListenAddress.StartListeners(address, port, automatic, 16);
-        splitStack = listeners.Length == 2;
+        _splitStack = listeners.Length == 2;
         try
         {
             foreach (var listener in listeners)
                 HostSessionLog.Write($"listener_started pid={Environment.ProcessId} family={listener.Server.AddressFamily} dual_mode={listener.Server.AddressFamily == AddressFamily.InterNetworkV6 && listener.Server.DualMode}");
-            listeningEndpoint = (IPEndPoint)listeners[0].LocalEndpoint;
+            _listeningEndpoint = (IPEndPoint)listeners[0].LocalEndpoint;
             Listening();
             await Task.WhenAll(listeners.Select(Accept));
         }
@@ -68,7 +68,7 @@ internal sealed class HostAdmission(HostMediaIdentity identity, ShellBridge shel
             foreach (var listener in listeners) listener.Dispose();
             HostSessionLog.Write($"listener_closed pid={Environment.ProcessId} host_cancelled={stop.IsCancellationRequested}");
             Task[] remaining;
-            lock (sync) remaining = workers.ToArray();
+            lock (_sync) remaining = _workers.ToArray();
             try { await Task.WhenAll(remaining); }
             catch (Exception e) when (Expected(e)) { }
         }
@@ -84,15 +84,15 @@ internal sealed class HostAdmission(HostMediaIdentity identity, ShellBridge shel
                     if (allowedPeer is not null && !allowedPeer.Equals(peer)) { socket.Dispose(); continue; }
                     var key = AdmissionRateLimits.AddressKey(peer);
                     if (!TryAcquireIngress(key)) { socket.Dispose(); continue; }
-                    if (!limits.Take("tls-ip", key, 60) || !limits.Take("tls-global", "", 480))
+                    if (!_limits.Take("tls-ip", key, 60) || !_limits.Take("tls-global", "", 480))
                     { ReleaseIngress(key); socket.Dispose(); continue; }
                     var work = Handle(listener, socket, key);
-                    lock (sync) workers.Add(work);
+                    lock (_sync) _workers.Add(work);
                     _ = work.ContinueWith(completed =>
                     {
                         if (completed.IsFaulted)
                             HostSessionLog.Write($"admission_worker_failure type={completed.Exception!.GetBaseException().GetType().Name}");
-                        lock (sync) workers.Remove(completed);
+                        lock (_sync) _workers.Remove(completed);
                     }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
                 }
             }
@@ -106,28 +106,28 @@ internal sealed class HostAdmission(HostMediaIdentity identity, ShellBridge shel
 
     bool TryAcquireIngress(string key)
     {
-        lock (sync)
+        lock (_sync)
         {
-            int current = ingressBySource.GetValueOrDefault(key);
-            if (current >= IngressPerSource || !ingress.Wait(0)) return false;
-            ingressBySource[key] = current + 1;
+            int current = _ingressBySource.GetValueOrDefault(key);
+            if (current >= IngressPerSource || !_ingress.Wait(0)) return false;
+            _ingressBySource[key] = current + 1;
             return true;
         }
     }
 
     void ReleaseIngress(string key)
     {
-        lock (sync)
+        lock (_sync)
         {
-            int remaining = ingressBySource[key] - 1;
-            if (remaining == 0) ingressBySource.Remove(key);
-            else ingressBySource[key] = remaining;
-            ingress.Release();
+            int remaining = _ingressBySource[key] - 1;
+            if (remaining == 0) _ingressBySource.Remove(key);
+            else _ingressBySource[key] = remaining;
+            _ingress.Release();
         }
     }
 
-    void Listening() => ShellBridge.Emit("listening", listeningEndpoint!.Address.ToString(),
-        listeningEndpoint.Port, serverFingerprint: identity.Certificate.GetCertHashString(HashAlgorithmName.SHA256));
+    void Listening() => ShellBridge.Emit("listening", _listeningEndpoint!.Address.ToString(),
+        _listeningEndpoint.Port, serverFingerprint: identity.Certificate.GetCertHashString(HashAlgorithmName.SHA256));
 
     async Task Handle(TcpListener listener, TcpClient socket, string key)
     {
@@ -168,7 +168,7 @@ internal sealed class HostAdmission(HostMediaIdentity identity, ShellBridge shel
                 if (hello.Kind != FullControlProtocol.PasswordRequest)
                 {
                     if (AttachmentRouter.IsAttachment(hello))
-                        routed = attachments.Route(new(socket, stream, hello));
+                        routed = _attachments.Route(new(socket, stream, hello));
                     else
                         await Status(stream, FullControlProtocol.UpdateRequired, handshake.Token);
                     return;
@@ -200,7 +200,7 @@ internal sealed class HostAdmission(HostMediaIdentity identity, ShellBridge shel
     {
         if (request.DeviceKey is not { Length: > 0 and <= 512 } key ||
             request != new Packet(ApprovedCandidateQuery.RequestKind, DeviceKey: key) ||
-            !limits.Take("candidate-global", "", 60) || !limits.Take("candidate-ip", ip, 12))
+            !_limits.Take("candidate-global", "", 60) || !_limits.Take("candidate-ip", ip, 12))
         {
             await Status(stream, ApprovedCandidateQuery.DeniedKind, cancellation);
             return;
@@ -212,14 +212,14 @@ internal sealed class HostAdmission(HostMediaIdentity identity, ShellBridge shel
             return;
         }
         var listening = (IPEndPoint)listener.LocalEndpoint;
-        bool dualMode = splitStack || listening.AddressFamily == AddressFamily.InterNetworkV6 && listener.Server.DualMode;
+        bool dualMode = _splitStack || listening.AddressFamily == AddressFamily.InterNetworkV6 && listener.Server.DualMode;
         await DirectTcpCandidates.Send(stream, listening, dualMode, cancellation,
             Environment.GetEnvironmentVariable("RELAXDESK_PUBLIC_TCP_ENDPOINTS"), diagnostic: HostSessionLog.Write);
     }
 
     async Task Authenticate(TcpListener listener, TcpClient socket, SslStream tls, Packet hello, string ip, CancellationToken handshake)
     {
-        if (!limits.Take("auth-global", "", 120) || !limits.Take("auth-ip", ip, 20))
+        if (!_limits.Take("auth-global", "", 120) || !_limits.Take("auth-ip", ip, 20))
         { await Status(tls, "admission-rate-limited-v5", handshake); return; }
         if (hello.DeviceKey is not { Length: > 0 and <= 512 } key || hello.DeviceCredential is { Length: > 800 })
         { await Status(tls, FullControlProtocol.PasswordRejected, handshake); return; }
@@ -232,25 +232,25 @@ internal sealed class HostAdmission(HostMediaIdentity identity, ShellBridge shel
         string device = await HostConnection.VerifyDeviceIdentity(tls, identity.Certificate, key, handshake);
         HostSessionLog.Write("admission_step=device-proof-verified");
         string ipFailure = "ip:" + ip, deviceFailure = "device:" + device;
-        if (!limits.CanVerifyPassword(ipFailure) || !limits.CanVerifyPassword(deviceFailure) ||
-            !limits.Take("password-global", "", 60) || !limits.Take("password-ip", ip, 10) ||
-            !limits.Take("password-device", device, 6) || !passwordWork.Wait(0))
+        if (!_limits.CanVerifyPassword(ipFailure) || !_limits.CanVerifyPassword(deviceFailure) ||
+            !_limits.Take("password-global", "", 60) || !_limits.Take("password-ip", ip, 10) ||
+            !_limits.Take("password-device", device, 6) || !_passwordWork.Wait(0))
         { await Status(tls, "admission-rate-limited-v5", handshake); return; }
         bool correct;
         try { correct = await Task.Run(() => password.Verify(hello.Text, hello.Data), handshake); }
         finally
         {
-            passwordWork.Release();
+            _passwordWork.Release();
         }
         if (!correct)
         {
             if (hello.Data is not null) CryptographicOperations.ZeroMemory(hello.Data);
-            limits.PasswordFailed(ipFailure);
-            limits.PasswordFailed(deviceFailure);
+            _limits.PasswordFailed(ipFailure);
+            _limits.PasswordFailed(deviceFailure);
             await Status(tls, FullControlProtocol.PasswordRejected, handshake);
             return;
         }
-        limits.ClearPasswordFailures(deviceFailure);
+        _limits.ClearPasswordFailures(deviceFailure);
         handshake.ThrowIfCancellationRequested();
         if (hello.Data is not null) CryptographicOperations.ZeroMemory(hello.Data);
         HostSessionLog.Write("admission_step=password-verified");
@@ -260,19 +260,19 @@ internal sealed class HostAdmission(HostMediaIdentity identity, ShellBridge shel
         string? sourceAddress = source.ToString();
         hello = hello with { Data = null, Text = null, DeviceKey = null };
 
-        if (Volatile.Read(ref inputCleanupFailed) != 0)
+        if (Volatile.Read(ref _inputCleanupFailed) != 0)
         { await Status(tls, FullControlProtocol.InputUnavailable, handshake); return; }
-        var policy = totpPolicy.ReadPolicy();
+        var policy = _totpPolicy.ReadPolicy();
         bool knownBeforeDecision = await Known(device);
         bool requiresTotp = !knownBeforeDecision && policy.Policy == DeviceAdmissionPolicy.TotpForNewDevices;
         HostSessionLog.Write($"admission_step=policy-evaluated known_device={knownBeforeDecision} totp_required={requiresTotp}");
         TotpAnswer? totpAnswer = null;
         if (requiresTotp)
         {
-            if (hello.ReconnectOnly || (!knownBeforeDecision && sessions.IsOccupied) || shell.IsDeviceRevoked(device))
+            if (hello.ReconnectOnly || (!knownBeforeDecision && _sessions.IsOccupied) || shell.IsDeviceRevoked(device))
             { await Status(tls, TotpExchange.Rejected, handshake); return; }
             if (!CanUseMachineAuthorizedDesktop(device) && !await CheckDesktop(tls, handshake)) return;
-            if (!totpLimits.TryBegin(ip, loginUser!, device) || !totpInteractions.Wait(0))
+            if (!_totpLimits.TryBegin(ip, loginUser!, device) || !_totpInteractions.Wait(0))
             { await Status(tls, "admission-rate-limited-v5", handshake); return; }
             try
             {
@@ -285,7 +285,7 @@ internal sealed class HostAdmission(HostMediaIdentity identity, ShellBridge shel
                 totpAnswer = TotpExchange.ReadResponse(response, challenge.Data!);
                 if (totpAnswer is null) return;
                 deadline.Token.ThrowIfCancellationRequested();
-                if (!totpPolicy.VerifyAndConsume(policy, totpAnswer.Code) ||
+                if (!_totpPolicy.VerifyAndConsume(policy, totpAnswer.Code) ||
                     shell.IsDeviceRevoked(device) || (knownBeforeDecision && !await Known(device)))
                 {
                     HostSessionLog.Write($"totp_denied device={device}");
@@ -295,13 +295,13 @@ internal sealed class HostAdmission(HostMediaIdentity identity, ShellBridge shel
                 await Status(tls, TotpExchange.Accepted, deadline.Token);
                 HostSessionLog.Write("admission_step=totp-accepted");
             }
-            finally { totpInteractions.Release(); }
+            finally { _totpInteractions.Release(); }
         }
         bool needsLocalConsent = !knownBeforeDecision && !requiresTotp;
         if (knownBeforeDecision && !requiresTotp && !CanUseMachineAuthorizedDesktop(device) &&
             !await CheckDesktop(tls, handshake)) return;
         using var pendingConsent = needsLocalConsent ? shell.BeginPendingConsent() : null;
-        if (needsLocalConsent && (hello.ReconnectOnly || sessions.IsOccupied || pendingConsent is null))
+        if (needsLocalConsent && (hello.ReconnectOnly || _sessions.IsOccupied || pendingConsent is null))
         { await Status(tls, "admission-busy-v5", handshake); return; }
         if (pendingConsent is not null)
         {
@@ -319,12 +319,12 @@ internal sealed class HostAdmission(HostMediaIdentity identity, ShellBridge shel
             }
         }
         stop.ThrowIfCancellationRequested();
-        if (totpPolicy.ReadPolicy() != policy || shell.IsDeviceRevoked(device))
+        if (_totpPolicy.ReadPolicy() != policy || shell.IsDeviceRevoked(device))
         {
             if (pendingConsent is not null) ShellBridge.Emit("session-ended", sessionId: pendingConsent.Id);
             return;
         }
-        SingleSessionAdmission.Lease? lease = sessions.Begin();
+        SingleSessionAdmission.Lease? lease = _sessions.Begin();
         bool replacing = lease is null;
         using var decision = CancellationTokenSource.CreateLinkedTokenSource(stop);
         decision.CancelAfter(TimeSpan.FromSeconds(30));
@@ -332,7 +332,7 @@ internal sealed class HostAdmission(HostMediaIdentity identity, ShellBridge shel
         {
             if (lease is null)
             {
-                var current = sessions.ReadReady();
+                var current = _sessions.ReadReady();
                 if (current is null)
                 { await Status(tls, "admission-pending-v5", decision.Token); return; }
                 if (!knownBeforeDecision || !await Known(device) || hello.ReconnectOnly)
@@ -350,7 +350,7 @@ internal sealed class HostAdmission(HostMediaIdentity identity, ShellBridge shel
 
                 decision.Token.ThrowIfCancellationRequested();
                 if (!await CheckDesktop(tls, decision.Token)) return;
-                lease = shell.IfDeviceNotRevoked(device, () => sessions.ReserveReplacement(current));
+                lease = shell.IfDeviceNotRevoked(device, () => _sessions.ReserveReplacement(current));
                 if (lease is null)
                 { await Status(tls, "admission-stale-v5", decision.Token); return; }
                 // The user's decision timeout ends at confirmation. Give the
@@ -358,9 +358,9 @@ internal sealed class HostAdmission(HostMediaIdentity identity, ShellBridge shel
                 HostSessionLog.Write("session_takeover confirmed");
                 decision.CancelAfter(TimeSpan.FromSeconds(12));
                 await current.Completion.WaitAsync(decision.Token);
-                if (Volatile.Read(ref inputCleanupFailed) != 0)
+                if (Volatile.Read(ref _inputCleanupFailed) != 0)
                 { await Status(tls, FullControlProtocol.InputUnavailable, decision.Token); return; }
-                if (!await Known(device) || !sessions.Promote(lease))
+                if (!await Known(device) || !_sessions.Promote(lease))
                 { await Status(tls, "admission-stale-v5", decision.Token); return; }
             }
 
@@ -394,7 +394,7 @@ internal sealed class HostAdmission(HostMediaIdentity identity, ShellBridge shel
                         if (confirm == new Packet("takeover-cancel-v5")) return;
                         if (confirm != new Packet("takeover-confirm-v5", Text: confirm.Text) ||
                             !offer.Consume(confirm.Text, DateTimeOffset.UtcNow) || !await Known(device) ||
-                            totpPolicy.ReadPolicy() != policy || !MachineAuthorizesLockedDevice(device))
+                            _totpPolicy.ReadPolicy() != policy || !MachineAuthorizesLockedDevice(device))
                             throw new AuthenticationException("Invalid RDP takeover confirmation");
 
                         decision.CancelAfter(TimeSpan.FromSeconds(32));
@@ -430,7 +430,7 @@ internal sealed class HostAdmission(HostMediaIdentity identity, ShellBridge shel
                 }
                 if (!replacing && serviceInputEnabled && IsMachineRecoveryCandidate(snapshot) &&
                     (totpAnswer is not null || await Known(device)) && MachineAuthorizesLockedDevice(device) &&
-                    totpPolicy.ReadPolicy() == policy && scope.BindTrustedDevice(device))
+                    _totpPolicy.ReadPolicy() == policy && scope.BindTrustedDevice(device))
                 {
                     using var launch = CancellationTokenSource.CreateLinkedTokenSource(decision.Token, lifetime.Token);
                     try { locked = await StartLockedConsole(tls, key, policy.Revision, launch.Token); }
@@ -451,7 +451,7 @@ internal sealed class HostAdmission(HostMediaIdentity identity, ShellBridge shel
                 string? CommitAdmission()
                 {
                     lifetime.Token.ThrowIfCancellationRequested();
-                    if (totpPolicy.ReadPolicy() != policy || shell.IsDeviceRevoked(device) ||
+                    if (_totpPolicy.ReadPolicy() != policy || shell.IsDeviceRevoked(device) ||
                         (knownBeforeDecision && !Known(device).GetAwaiter().GetResult()))
                         throw new AuthenticationException("Admission changed before session approval.");
                     bool remember = totpAnswer?.RememberDevice == true || pendingConsent?.Remember == true;
@@ -459,7 +459,7 @@ internal sealed class HostAdmission(HostMediaIdentity identity, ShellBridge shel
                     if (remember && !knownBeforeDecision)
                     {
                         credential = DeviceAdmissionCredential.Issue(identity.Certificate, device, DateTimeOffset.UtcNow);
-                        if (shell.IfDeviceNotRevoked(device, () => trust.Save(device, sourceAddress, platform).GetAwaiter().GetResult()) is null)
+                        if (shell.IfDeviceNotRevoked(device, () => _trust.Save(device, sourceAddress, platform).GetAwaiter().GetResult()) is null)
                             throw new AuthenticationException("Device was revoked before session approval.");
                     }
                     if (totpAnswer is not null)
@@ -475,15 +475,15 @@ internal sealed class HostAdmission(HostMediaIdentity identity, ShellBridge shel
                 }
                 if (locked is { } authorized)
                 {
-                    if (totpPolicy.ReadPolicy() != policy || shell.IsDeviceRevoked(device) ||
+                    if (_totpPolicy.ReadPolicy() != policy || shell.IsDeviceRevoked(device) ||
                         (totpAnswer is null && !await Known(device))) { await Status(tls, "denied-v2", lifetime.Token); return; }
                     await HostConnection.RunApproved(listener, socket, tls, identity, hello, backend, null,
-                        scope, lifetime.Token, null, display, attachments, lease, sessions, lockedWorker: authorized.Worker,
+                        scope, lifetime.Token, null, display, _attachments, lease, _sessions, lockedWorker: authorized.Worker,
                         lockedDisplay: authorized.Display, commitAdmission: CommitAdmission, sessionDeadline: lifetime);
                     return;
                 }
                 if (!await CheckDesktop(tls, decision.Token)) return;
-                if (totpPolicy.ReadPolicy() != policy || shell.IsDeviceRevoked(device) ||
+                if (_totpPolicy.ReadPolicy() != policy || shell.IsDeviceRevoked(device) ||
                     (knownBeforeDecision && !await Known(device)) ||
                     (pendingConsent is null && !scope.BindTrustedDevice(device)))
                 {
@@ -496,8 +496,8 @@ internal sealed class HostAdmission(HostMediaIdentity identity, ShellBridge shel
                         identity.Certificate.GetCertHashString(HashAlgorithmName.SHA256), () => Known(device))
                     : null;
                 await HostConnection.RunApproved(listener, socket, tls, identity, hello, backend, fileRoot,
-                    scope, lifetime.Token, resumes, display, attachments, lease, sessions, commitAdmission: CommitAdmission,
-                    splitStack: splitStack, deviceFingerprint: device, microphoneDriver: microphoneDriver,
+                    scope, lifetime.Token, resumes, display, _attachments, lease, _sessions, commitAdmission: CommitAdmission,
+                    splitStack: _splitStack, deviceFingerprint: device, microphoneDriver: microphoneDriver,
                     sessionDeadline: lifetime, chromaShortGopFixture: chromaShortGopFixture, expectedDisplayIdentity: expectedDisplayIdentity);
             }
             finally { ShellBridge.Emit("session-ended", sessionId: scope.Id); }
@@ -506,7 +506,7 @@ internal sealed class HostAdmission(HostMediaIdentity identity, ShellBridge shel
         {
             // Fail closed: no subsequent session may inject into this desktop
             // if the previous remote input release was not confirmed.
-            Volatile.Write(ref inputCleanupFailed, 1);
+            Volatile.Write(ref _inputCleanupFailed, 1);
             ShellBridge.Emit("admission-input-cleanup-failed");
             throw;
         }
@@ -518,8 +518,8 @@ internal sealed class HostAdmission(HostMediaIdentity identity, ShellBridge shel
             {
                 // No state publication from a pending contender can overwrite
                 // the active Host UI. End only the lease held by this worker.
-                bool clean = Volatile.Read(ref inputCleanupFailed) == 0;
-                sessions.End(lease, clean, stop.IsCancellationRequested ? null : Listening);
+                bool clean = Volatile.Read(ref _inputCleanupFailed) == 0;
+                _sessions.End(lease, clean, stop.IsCancellationRequested ? null : Listening);
             }
         }
     }
@@ -574,7 +574,7 @@ internal sealed class HostAdmission(HostMediaIdentity identity, ShellBridge shel
                 HostSessionLog.Write("locked_console_admission_blocked reason=machine-policy-disabled");
                 return null;
             }
-            if (display is not (null or "all") && lockedDisplayIdentity is null)
+            if (display is not (null or "all") && _lockedDisplayIdentity is null)
             {
                 HostSessionLog.Write("locked_console_display_scope_unavailable");
                 return null;
@@ -586,7 +586,7 @@ internal sealed class HostAdmission(HostMediaIdentity identity, ShellBridge shel
                 {
                     try
                     {
-                        selection = await WindowsDisplaySelection.WaitForConsoleOutput(display, TimeSpan.FromSeconds(3), token, lockedDisplayIdentity);
+                        selection = await WindowsDisplaySelection.WaitForConsoleOutput(display, TimeSpan.FromSeconds(3), token, _lockedDisplayIdentity);
                         return selection.Device;
                     }
                     catch (DisplayMetadataUnavailableException) when (display is null)
@@ -638,7 +638,7 @@ internal sealed class HostAdmission(HostMediaIdentity identity, ShellBridge shel
 
     async Task<bool> Known(string device)
     {
-        try { return !shell.IsDeviceRevoked(device) && Array.IndexOf(await trust.Load(), device) >= 0; }
+        try { return !shell.IsDeviceRevoked(device) && Array.IndexOf(await _trust.Load(), device) >= 0; }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or JsonException or System.Security.SecurityException)
         { return false; }
     }

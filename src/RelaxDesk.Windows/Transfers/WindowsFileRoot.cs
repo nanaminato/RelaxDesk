@@ -9,31 +9,31 @@ namespace RelaxDesk.Windows;
 // final files open the reparse point itself, never its target. No elevated access.
 public sealed class WindowsFileRoot
 {
-    readonly string root;
-    readonly string identity;
+    readonly string _root;
+    readonly string _identity;
     public WindowsFileRoot(string selectedDirectory)
     {
-        root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(selectedDirectory));
-        if (!Path.IsPathFullyQualified(root) || root.StartsWith("\\", StringComparison.Ordinal) || new DriveInfo(Path.GetPathRoot(root)!).DriveType is not (DriveType.Fixed or DriveType.Removable or DriveType.Ram) || !Directory.Exists(root)) throw new IOException("A local existing directory must be selected");
-        using var locked = DirectoryLease.Acquire(root, false);
-        if (!FinalName(locked.Last).Equals(Extended(root), StringComparison.OrdinalIgnoreCase)) throw new IOException("Aliased transfer root unsupported");
-        identity = Stamp(Information(locked.Last));
+        _root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(selectedDirectory));
+        if (!Path.IsPathFullyQualified(_root) || _root.StartsWith("\\", StringComparison.Ordinal) || new DriveInfo(Path.GetPathRoot(_root)!).DriveType is not (DriveType.Fixed or DriveType.Removable or DriveType.Ram) || !Directory.Exists(_root)) throw new IOException("A local existing directory must be selected");
+        using var locked = DirectoryLease.Acquire(_root, false);
+        if (!FinalName(locked.Last).Equals(Extended(_root), StringComparison.OrdinalIgnoreCase)) throw new IOException("Aliased transfer root unsupported");
+        _identity = Stamp(Information(locked.Last));
     }
     static string Stamp(FileInformation info) => $"{info.Volume:X8}:{info.IndexHigh:X8}{info.IndexLow:X8}:{info.Created.dwHighDateTime:X8}{info.Created.dwLowDateTime:X8}";
-    public bool SameIdentity() { using var lease=DirectoryLease.Acquire(root,false);return Stamp(Information(lease.Last))==identity; }
+    public bool SameIdentity() { using var lease=DirectoryLease.Acquire(_root,false);return Stamp(Information(lease.Last))==_identity; }
     internal static string Extended(string path) => path.StartsWith(@"\\?\", StringComparison.Ordinal) ? path : @"\\?\" + path;
     internal string Resolve(string relative, bool allowRoot = false)
     {
         string safe = TransferPaths.Relative(relative, allowRoot);
-        string full = safe.Length == 0 ? root : Path.GetFullPath(Path.Combine(root, safe.Replace('/', Path.DirectorySeparatorChar)));
-        string prefix = Path.EndsInDirectorySeparator(root) ? root : root + Path.DirectorySeparatorChar;
-        if (!full.Equals(root, StringComparison.OrdinalIgnoreCase) && !full.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) throw new IOException("Transfer path outside authorized root");
+        string full = safe.Length == 0 ? _root : Path.GetFullPath(Path.Combine(_root, safe.Replace('/', Path.DirectorySeparatorChar)));
+        string prefix = Path.EndsInDirectorySeparator(_root) ? _root : _root + Path.DirectorySeparatorChar;
+        if (!full.Equals(_root, StringComparison.OrdinalIgnoreCase) && !full.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) throw new IOException("Transfer path outside authorized root");
         return full;
     }
     void VerifyIdentity() { if(!SameIdentity())throw new IOException("Selected directory identity changed"); }
     public ClipboardFiles DescribeClipboard(string[] absolutePaths)
     {
-        VerifyIdentity();string prefix=Path.EndsInDirectorySeparator(root)?root:root+Path.DirectorySeparatorChar;
+        VerifyIdentity();string prefix=Path.EndsInDirectorySeparator(_root)?_root:_root+Path.DirectorySeparatorChar;
         var relative=absolutePaths.Select(path=>{string full=Path.GetFullPath(path);if(!full.StartsWith(prefix,StringComparison.OrdinalIgnoreCase))throw new IOException("Clipboard path outside authorized root");return TransferPaths.Relative(full[prefix.Length..]);}).ToArray();
         var result=new ClipboardFiles(relative);if(!ClipboardFiles.Valid(result))throw new InvalidDataException("Invalid scoped clipboard file list");
         foreach(string path in relative)_=InspectClipboardPath(path);return result;
@@ -50,7 +50,7 @@ public sealed class WindowsFileRoot
     }
     public void CreateDirectory(string relative, bool requireNew = false)
     {
-        using var rootLease=DirectoryLease.Acquire(root,false);VerifyIdentity();string directory=Resolve(relative);EnsureSpace(1024*1024);
+        using var rootLease=DirectoryLease.Acquire(_root,false);VerifyIdentity();string directory=Resolve(relative);EnsureSpace(1024*1024);
         if(requireNew)
         {
             if(!CreateDirectory(directory,0))throw new IOException($"Cannot create clipboard staging directory Win32={Marshal.GetLastWin32Error()}");
@@ -102,7 +102,7 @@ public sealed class WindowsFileRoot
     internal IncomingTransferFile CreateUpload(string relative, long expectedBytes, bool overwrite, bool transient)
     {
         if (expectedBytes is < 0 or > TransferLimits.MaximumFileBytes) throw new InvalidDataException("File exceeds transfer limit");
-        using var rootLease=DirectoryLease.Acquire(root,false);VerifyIdentity();
+        using var rootLease=DirectoryLease.Acquire(_root,false);VerifyIdentity();
         string destination = Resolve(relative); EnsureSpace(Math.Max(expectedBytes, 1024 * 1024)); var lease = DirectoryLease.Acquire(Path.GetDirectoryName(destination)!, true);
         try
         {
@@ -115,7 +115,7 @@ public sealed class WindowsFileRoot
     }
     void EnsureSpace(long bytes)
     {
-        var drive = new DriveInfo(Path.GetPathRoot(root)!);
+        var drive = new DriveInfo(Path.GetPathRoot(_root)!);
         if (drive.AvailableFreeSpace < TransferLimits.MinimumFreeBytes || bytes > drive.AvailableFreeSpace - TransferLimits.MinimumFreeBytes) throw new TransferRejectedException("disk-full");
     }
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern SafeFileHandle CreateFile(string name, uint access, uint share, nint security, uint disposition, uint flags, nint template);
@@ -146,8 +146,8 @@ public sealed class WindowsFileRoot
     }
     internal sealed class DirectoryLease : IDisposable
     {
-        readonly List<SafeFileHandle> handles = [];
-        public SafeFileHandle Last => handles[^1];
+        readonly List<SafeFileHandle> _handles = [];
+        public SafeFileHandle Last => _handles[^1];
         public static DirectoryLease Acquire(string path, bool create)
         {
             var lease = new DirectoryLease();
@@ -156,7 +156,7 @@ public sealed class WindowsFileRoot
                 string full = Path.GetFullPath(path), current = Path.GetPathRoot(full)!;
                 void Hold(string directory)
                 {
-                    var handle = Open(directory, 0x80, 1, 3, 0x02200000); lease.handles.Add(handle);
+                    var handle = Open(directory, 0x80, 1, 3, 0x02200000); lease._handles.Add(handle);
                     uint attributes = Information(handle).Attributes;
                     if ((attributes & 0x400) != 0 || (attributes & 0x10) == 0 || !FinalName(handle).Equals(Extended(Path.TrimEndingDirectorySeparator(directory)), StringComparison.OrdinalIgnoreCase)) throw new IOException("Reparse/aliased directory unsupported");
                 }
@@ -172,7 +172,7 @@ public sealed class WindowsFileRoot
             }
             catch { lease.Dispose(); throw; }
         }
-        public void Dispose() { for (int i = handles.Count - 1; i >= 0; i--) handles[i].Dispose(); handles.Clear(); }
+        public void Dispose() { for (int i = _handles.Count - 1; i >= 0; i--) _handles[i].Dispose(); _handles.Clear(); }
     }
 }
 

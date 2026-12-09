@@ -36,20 +36,20 @@ public sealed class H264Encoder : IDisposable
         public nint Value { get { Verify(); return Handle; } }
         protected override void Destroy(nint handle) => NativeMethods.rd_encoder_destroy(handle);
     }
-    readonly Context context;
+    readonly Context _context;
     public bool Hardware { get; }
-    public string Name => Marshal.PtrToStringUTF8(NativeMethods.rd_encoder_name(context.Value)) ?? "unknown";
-    public EncodeTiming Timing { get { NativeMethods.Check(NativeMethods.rd_encoder_timing(context.Value, out var timing)); return timing; } }
+    public string Name => Marshal.PtrToStringUTF8(NativeMethods.rd_encoder_name(_context.Value)) ?? "unknown";
+    public EncodeTiming Timing { get { NativeMethods.Check(NativeMethods.rd_encoder_timing(_context.Value, out var timing)); return timing; } }
     public H264Encoder(DxgiCaptureBackend? capture, int width, int height, bool hardware, int fps = 30, int bitrate = 8_000_000,
         int gopSeconds = 0, VideoRateControlPreference rateControl = VideoRateControlPreference.Auto, int qualityQp = 0)
     {
-        context = new(capture, width, height, hardware, fps, bitrate, gopSeconds, rateControl, qualityQp); Hardware = hardware;
+        _context = new(capture, width, height, hardware, fps, bitrate, gopSeconds, rateControl, qualityQp); Hardware = hardware;
     }
     public int? ReadGopFrames()
     {
         try
         {
-            int result = NativeMethods.rd_encoder_gop_frames(context.Value, out uint frames);
+            int result = NativeMethods.rd_encoder_gop_frames(_context.Value, out uint frames);
             return result == 0 && frames is >= 1 and <= 1440 ? (int)frames : null;
         }
         catch (EntryPointNotFoundException) { return null; }
@@ -59,7 +59,7 @@ public sealed class H264Encoder : IDisposable
     {
         try
         {
-            int result = NativeMethods.rd_encoder_quality_qp(context.Value, out uint qp);
+            int result = NativeMethods.rd_encoder_quality_qp(_context.Value, out uint qp);
             return result == 0 && qp is >= 1 and <= 51 ? (int)qp : null;
         }
         catch (EntryPointNotFoundException) { return null; }
@@ -68,7 +68,7 @@ public sealed class H264Encoder : IDisposable
 
     public int SetBitrateStatus(int bitrate)
     {
-        try { return NativeMethods.rd_encoder_set_bitrate(context.Value, checked((uint)bitrate)); }
+        try { return NativeMethods.rd_encoder_set_bitrate(_context.Value, checked((uint)bitrate)); }
         catch (EntryPointNotFoundException error) { return error.HResult; }
     }
 
@@ -76,7 +76,7 @@ public sealed class H264Encoder : IDisposable
     {
         try
         {
-            if (NativeMethods.rd_encoder_rate_control(context.Value, out uint mode, out uint mean, out uint media,
+            if (NativeMethods.rd_encoder_rate_control(_context.Value, out uint mode, out uint mean, out uint media,
                 out int modeStatus, out int bitrateStatus) == 0)
                 return new(mode, mean, media, modeStatus, bitrateStatus);
         }
@@ -86,17 +86,17 @@ public sealed class H264Encoder : IDisposable
 
     public EncodedVideo? EncodeGpu(long timestamp, bool forceKeyFrame)
     {
-        int hr = NativeMethods.rd_encoder_frame(context.Value, timestamp, forceKeyFrame ? 1 : 0, out var data, out var bytes, out int key, out long time);
+        int hr = NativeMethods.rd_encoder_frame(_context.Value, timestamp, forceKeyFrame ? 1 : 0, out var data, out var bytes, out int key, out long time);
         NativeMethods.Check(hr);
         return hr == 1 ? null : new(NativeMethods.Copy(data, bytes), key != 0, time);
     }
     public EncodedVideo? EncodeBgra(byte[] pixels, long timestamp, bool forceKeyFrame = false)
     {
-        int hr = NativeMethods.rd_encoder_bgra(context.Value, pixels, (uint)pixels.Length, timestamp, forceKeyFrame ? 1 : 0, out var data, out var bytes, out int key, out long time);
+        int hr = NativeMethods.rd_encoder_bgra(_context.Value, pixels, (uint)pixels.Length, timestamp, forceKeyFrame ? 1 : 0, out var data, out var bytes, out int key, out long time);
         NativeMethods.Check(hr);
         return hr == 1 ? null : new(NativeMethods.Copy(data, bytes), key != 0, time);
     }
-    public void Dispose() => context.Dispose();
+    public void Dispose() => _context.Dispose();
 }
 
 // GPU decode/color conversion with one explicit readback for WPF Image; CPU decode remains selectable.
@@ -108,35 +108,35 @@ public sealed class H264Decoder : IDisposable
         public nint Value { get { Verify(); return Handle; } }
         protected override void Destroy(nint handle) => NativeMethods.rd_decoder_destroy(handle);
     }
-    readonly Context context;
-    readonly int size;
+    readonly Context _context;
+    readonly int _size;
     public bool Hardware { get; }
     public H264Decoder(int width, int height, bool hardware = false)
     {
-        size = checked(width * height * 4); context = new(width, height, hardware); Hardware = hardware;
+        _size = checked(width * height * 4); _context = new(width, height, hardware); Hardware = hardware;
     }
-    internal void Flush() => NativeMethods.Check(NativeMethods.rd_decoder_flush(context.Value));
+    internal void Flush() => NativeMethods.Check(NativeMethods.rd_decoder_flush(_context.Value));
     public DecodeTiming Timing
     {
-        get { NativeMethods.Check(NativeMethods.rd_decoder_timing(context.Value, out var timing)); return timing; }
+        get { NativeMethods.Check(NativeMethods.rd_decoder_timing(_context.Value, out var timing)); return timing; }
     }
     public GpuVideoFrame? DecodeGpu(byte[] data, long timestamp)
     {
-        int hr = NativeMethods.rd_decoder_gpu_frame(context.Value, data, (uint)data.Length, timestamp, out var surface);
+        int hr = NativeMethods.rd_decoder_gpu_frame(_context.Value, data, (uint)data.Length, timestamp, out var surface);
         NativeMethods.Check(hr); return hr == 1 ? null : new(surface);
     }
     public byte[]? Decode(byte[] data, long timestamp)
     {
-        var output = new byte[size];
+        var output = new byte[_size];
         return DecodeInto(data, timestamp, output) ? output : null;
     }
 
     internal bool DecodeInto(byte[] data, long timestamp, byte[] output)
     {
-        if (output.Length != size) throw new ArgumentException("Unexpected BGRA buffer size", nameof(output));
-        int hr = NativeMethods.rd_decoder_frame(context.Value, data, (uint)data.Length, timestamp, output, (uint)output.Length);
+        if (output.Length != _size) throw new ArgumentException("Unexpected BGRA buffer size", nameof(output));
+        int hr = NativeMethods.rd_decoder_frame(_context.Value, data, (uint)data.Length, timestamp, output, (uint)output.Length);
         NativeMethods.Check(hr);
         return hr != 1;
     }
-    public void Dispose() => context.Dispose();
+    public void Dispose() => _context.Dispose();
 }

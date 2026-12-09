@@ -34,8 +34,8 @@ internal sealed class WindowsCursorShape
     [DllImport("gdi32.dll")] static extern int GetDIBits(nint dc, nint bitmap, uint start, uint lines, [Out] byte[] bits, ref BitmapInfo info, uint usage);
 
     static readonly CaptureMetadata Hidden = new(0, 0, [], [], 0, 0, false, 0, 0, 0, 0, 0, 0, []);
-    nint previousHandle;
-    CaptureMetadata? previousShape;
+    nint _previousHandle;
+    CaptureMetadata? _previousShape;
 
     // null means the cursor query or shape read failed. A non-null invisible sample means Windows hid it.
     public CaptureMetadata? Sample()
@@ -44,13 +44,13 @@ internal sealed class WindowsCursorShape
         if (!GetCursorInfo(ref info)) return null;
         if ((info.Flags & 1) == 0)
         {
-            previousHandle = 0;
-            previousShape = null;
+            _previousHandle = 0;
+            _previousShape = null;
             return Hidden;
         }
-        if (previousShape is not null && previousHandle == info.Cursor) return previousShape;
-        previousHandle = info.Cursor;
-        return previousShape = ReadShape(info.Cursor);
+        if (_previousShape is not null && _previousHandle == info.Cursor) return _previousShape;
+        _previousHandle = info.Cursor;
+        return _previousShape = ReadShape(info.Cursor);
     }
 
     internal static CaptureMetadata? ReadShape(nint cursor)

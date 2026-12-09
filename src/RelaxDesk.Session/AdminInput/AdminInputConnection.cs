@@ -10,36 +10,36 @@ public sealed class AdminInputConsentDeniedException() : IOException("Local conn
 // worker. It supplies the PID from the launched process, never from the peer.
 public sealed class AdminInputConnection : IAsyncDisposable
 {
-    readonly NamedPipeServerStream pipe;
-    readonly string binding;
-    readonly CancellationTokenSource closed = new();
-    readonly CancellationTokenSource stoppingHeartbeat = new();
-    readonly SemaphoreSlim writer = new(1);
-    readonly Task heartbeat;
-    SessionAgentClient? serviceLease;
-    Task? serviceWatch;
-    long sequence;
-    string? selectedDisplay;
-    int closing;
+    readonly NamedPipeServerStream _pipe;
+    readonly string _binding;
+    readonly CancellationTokenSource _closed = new();
+    readonly CancellationTokenSource _stoppingHeartbeat = new();
+    readonly SemaphoreSlim _writer = new(1);
+    readonly Task _heartbeat;
+    SessionAgentClient? _serviceLease;
+    Task? _serviceWatch;
+    long _sequence;
+    string? _selectedDisplay;
+    int _closing;
 
     AdminInputConnection(NamedPipeServerStream pipe, Guid grant)
     {
-        this.pipe = pipe;
-        binding = grant.ToString("N");
-        heartbeat = RunHeartbeat();
+        this._pipe = pipe;
+        _binding = grant.ToString("N");
+        _heartbeat = RunHeartbeat();
     }
 
-    public Task Completion => heartbeat;
+    public Task Completion => _heartbeat;
     public ServiceDesktopConnection? Desktop { get; internal set; }
     public bool LockedConsole { get; internal set; }
     internal void FailDesktop() => Close();
 
     public bool RequestSecureAttention(long desktopEpoch)
     {
-        if (!LockedConsole || serviceLease is null || Desktop is not { } desktop ||
+        if (!LockedConsole || _serviceLease is null || Desktop is not { } desktop ||
             desktopEpoch <= 0 || desktop.InputEpoch != desktopEpoch || desktop.Epoch != desktopEpoch)
             return false;
-        serviceLease.RequestSecureAttention();
+        _serviceLease.RequestSecureAttention();
         return true;
     }
 
@@ -70,12 +70,12 @@ public sealed class AdminInputConnection : IAsyncDisposable
 
     internal void BindServiceLease(SessionAgentClient lease)
     {
-        serviceLease = lease;
-        serviceWatch = Watch();
+        _serviceLease = lease;
+        _serviceWatch = Watch();
         async Task Watch()
         {
-            try { await lease.Completion.WaitAsync(closed.Token); }
-            catch (OperationCanceledException) when (closed.IsCancellationRequested) { return; }
+            try { await lease.Completion.WaitAsync(_closed.Token); }
+            catch (OperationCanceledException) when (_closed.IsCancellationRequested) { return; }
             catch (Exception) { }
             Close();
         }
@@ -100,22 +100,22 @@ public sealed class AdminInputConnection : IAsyncDisposable
 
     public async Task End(CancellationToken cancellation)
     {
-        stoppingHeartbeat.Cancel();
-        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(closed.Token, cancellation);
+        _stoppingHeartbeat.Cancel();
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(_closed.Token, cancellation);
         deadline.CancelAfter(TimeSpan.FromSeconds(3));
         try
         {
-            await heartbeat.WaitAsync(deadline.Token);
-            await writer.WaitAsync(deadline.Token);
+            await _heartbeat.WaitAsync(deadline.Token);
+            await _writer.WaitAsync(deadline.Token);
             try
             {
-                await Wire.Write(pipe, new("admin-input-end", checked(++sequence), Origin: binding), deadline.Token);
-                if (await Wire.Read(pipe, deadline.Token, 2048) != new Packet("admin-input-ended", sequence, Origin: binding))
+                await Wire.Write(_pipe, new("admin-input-end", checked(++_sequence), Origin: _binding), deadline.Token);
+                if (await Wire.Read(_pipe, deadline.Token, 2048) != new Packet("admin-input-ended", _sequence, Origin: _binding))
                     throw new IOException("Administrator worker did not acknowledge input release");
             }
-            finally { writer.Release(); }
+            finally { _writer.Release(); }
         }
-        catch (OperationCanceledException error) when (!closed.IsCancellationRequested && !cancellation.IsCancellationRequested)
+        catch (OperationCanceledException error) when (!_closed.IsCancellationRequested && !cancellation.IsCancellationRequested)
         {
             throw new IOException("Administrator worker release acknowledgement timed out", error);
         }
@@ -125,28 +125,28 @@ public sealed class AdminInputConnection : IAsyncDisposable
     async Task<bool> Write(string kind, RemoteInput? input, CancellationToken cancellation, string? text = null,
         long desktopEpoch = 0, string? display = null, Func<bool>? stillAuthorized = null)
     {
-        stoppingHeartbeat.Token.ThrowIfCancellationRequested();
-        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(closed.Token, cancellation);
+        _stoppingHeartbeat.Token.ThrowIfCancellationRequested();
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(_closed.Token, cancellation);
         deadline.CancelAfter(TimeSpan.FromSeconds(1));
-        await writer.WaitAsync(deadline.Token);
+        await _writer.WaitAsync(deadline.Token);
         try
         {
-            stoppingHeartbeat.Token.ThrowIfCancellationRequested();
+            _stoppingHeartbeat.Token.ThrowIfCancellationRequested();
             deadline.Token.ThrowIfCancellationRequested();
             if (!CanSend()) return false;
             try
             {
                 // Reserve the writer once, so a topology release cannot overtake
                 // an admitted input between display selection and its write.
-                if (display is not null && selectedDisplay != display)
+                if (display is not null && _selectedDisplay != display)
                 {
-                    await Wire.Write(pipe, new("admin-input-display", checked(++sequence), Text: display, Origin: binding), deadline.Token);
-                    selectedDisplay = display;
+                    await Wire.Write(_pipe, new("admin-input-display", checked(++_sequence), Text: display, Origin: _binding), deadline.Token);
+                    _selectedDisplay = display;
                     if (!CanSend()) return false;
                 }
-                await Wire.Write(pipe, new(kind, checked(++sequence), Text: text, Origin: binding, Input: input,
+                await Wire.Write(_pipe, new(kind, checked(++_sequence), Text: text, Origin: _binding, Input: input,
                     Revision: input is not null && Desktop is not null ? desktopEpoch : 0), deadline.Token);
-                if (kind == "admin-input-display") selectedDisplay = text;
+                if (kind == "admin-input-display") _selectedDisplay = text;
                 return true;
             }
             catch
@@ -156,7 +156,7 @@ public sealed class AdminInputConnection : IAsyncDisposable
                 throw;
             }
         }
-        finally { writer.Release(); }
+        finally { _writer.Release(); }
 
         bool CanSend() => (stillAuthorized?.Invoke() ?? true) &&
             (input is null || Desktop is not { } desktop ||
@@ -165,13 +165,13 @@ public sealed class AdminInputConnection : IAsyncDisposable
 
     async Task RunHeartbeat()
     {
-        using var delay = CancellationTokenSource.CreateLinkedTokenSource(closed.Token, stoppingHeartbeat.Token);
+        using var delay = CancellationTokenSource.CreateLinkedTokenSource(_closed.Token, _stoppingHeartbeat.Token);
         try
         {
             while (true)
             {
                 await Task.Delay(TimeSpan.FromSeconds(1), delay.Token);
-                await Write("admin-input-heartbeat", null, closed.Token);
+                await Write("admin-input-heartbeat", null, _closed.Token);
             }
         }
         catch (OperationCanceledException) when (delay.IsCancellationRequested) { }
@@ -180,18 +180,18 @@ public sealed class AdminInputConnection : IAsyncDisposable
 
     void Close()
     {
-        if (Interlocked.Exchange(ref closing, 1) != 0) return;
-        closed.Cancel();
+        if (Interlocked.Exchange(ref _closing, 1) != 0) return;
+        _closed.Cancel();
         Desktop?.Dispose();
-        pipe.Dispose();
+        _pipe.Dispose();
     }
 
     public async ValueTask DisposeAsync()
     {
         Close();
-        try { await heartbeat; }
+        try { await _heartbeat; }
         catch (Exception error) when (error is IOException or ObjectDisposedException) { }
-        if (serviceWatch is not null) await serviceWatch;
-        if (serviceLease is not null) await serviceLease.DisposeAsync();
+        if (_serviceWatch is not null) await _serviceWatch;
+        if (_serviceLease is not null) await _serviceLease.DisposeAsync();
     }
 }

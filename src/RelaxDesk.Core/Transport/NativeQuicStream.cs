@@ -16,9 +16,9 @@ public sealed class NativeQuicStream<THandle>(THandle stream, Func<THandle, byte
     static readonly NativeQuicReadyCallback OnReady = context =>
         ((TaskCompletionSource)GCHandle.FromIntPtr(context).Target!).TrySetResult();
 
-    readonly object sync = new();
-    readonly TaskCompletionSource?[] waiters = new TaskCompletionSource?[2];
-    bool disposed;
+    readonly object _sync = new();
+    readonly TaskCompletionSource?[] _waiters = new TaskCompletionSource?[2];
+    bool _disposed;
 
     async Task WaitReady(int direction, CancellationToken cancellation)
     {
@@ -27,14 +27,14 @@ public sealed class NativeQuicStream<THandle>(THandle stream, Func<THandle, byte
         bool armed = false;
         try
         {
-            lock (sync)
+            lock (_sync)
             {
-                ObjectDisposedException.ThrowIf(disposed, this);
-                if (waiters[direction] is not null) throw new InvalidOperationException("Concurrent QUIC stream operations in the same direction");
+                ObjectDisposedException.ThrowIf(_disposed, this);
+                if (_waiters[direction] is not null) throw new InvalidOperationException("Concurrent QUIC stream operations in the same direction");
                 int result = armWait(stream, direction, OnReady, GCHandle.ToIntPtr(context));
                 if (result > 0) return;
                 if (result < 0) throw new IOException("QUIC stream readiness registration failed");
-                waiters[direction] = ready;
+                _waiters[direction] = ready;
                 armed = true;
             }
             await ready.Task.WaitAsync(cancellation).ConfigureAwait(false);
@@ -43,10 +43,10 @@ public sealed class NativeQuicStream<THandle>(THandle stream, Func<THandle, byte
         {
             if (armed)
             {
-                lock (sync)
+                lock (_sync)
                 {
-                    if (!disposed) armWait(stream, direction, null, 0);
-                    waiters[direction] = null;
+                    if (!_disposed) armWait(stream, direction, null, 0);
+                    _waiters[direction] = null;
                 }
             }
             context.Free();
@@ -124,18 +124,18 @@ public sealed class NativeQuicStream<THandle>(THandle stream, Func<THandle, byte
     {
         if (disposing)
         {
-            lock (sync)
+            lock (_sync)
             {
-                if (!disposed)
+                if (!_disposed)
                 {
                     // Unregister before closing even if another P/Invoke retains the SafeHandle.
-                    for (int direction = 0; direction < waiters.Length; direction++)
+                    for (int direction = 0; direction < _waiters.Length; direction++)
                     {
-                        if (waiters[direction] is not { } waiter) continue;
+                        if (_waiters[direction] is not { } waiter) continue;
                         armWait(stream, direction, null, 0);
                         waiter.TrySetException(new ObjectDisposedException(GetType().Name));
                     }
-                    disposed = true;
+                    _disposed = true;
                     stream.Dispose();
                 }
             }

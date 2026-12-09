@@ -16,7 +16,7 @@ public static class InteractiveSessionLauncher
     const uint TokenDuplicate = 0x0002;
     const uint TokenQuery = 0x0008;
     const uint TokenAdjustPrivileges = 0x0020;
-    static readonly object launchSync = new();
+    static readonly object LaunchSync = new();
     [StructLayout(LayoutKind.Sequential)]
     struct TokenPrivileges { public uint Count; public uint LuidLow; public int LuidHigh; public uint Attributes; }
     [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
@@ -31,30 +31,30 @@ public static class InteractiveSessionLauncher
 
     sealed class SessionPrivilege : IDisposable
     {
-        readonly SafeAccessTokenHandle token;
-        TokenPrivileges previous;
+        readonly SafeAccessTokenHandle _token;
+        TokenPrivileges _previous;
         public SessionPrivilege()
         {
-            if (!OpenProcessToken(GetCurrentProcess(), TokenQuery | TokenAdjustPrivileges, out token))
+            if (!OpenProcessToken(GetCurrentProcess(), TokenQuery | TokenAdjustPrivileges, out _token))
                 throw new Win32Exception(Marshal.GetLastWin32Error());
             try
             {
                 if (!LookupPrivilegeValue(null, "SeTcbPrivilege", out long luid)) throw new Win32Exception(Marshal.GetLastWin32Error());
                 var enabled = new TokenPrivileges { Count = 1, LuidLow = (uint)luid, LuidHigh = (int)(luid >> 32), Attributes = 2 };
-                if (!AdjustTokenPrivileges(token, false, ref enabled, (uint)Marshal.SizeOf<TokenPrivileges>(), out previous, out _) ||
+                if (!AdjustTokenPrivileges(_token, false, ref enabled, (uint)Marshal.SizeOf<TokenPrivileges>(), out _previous, out _) ||
                     Marshal.GetLastWin32Error() != 0) throw new Win32Exception(Marshal.GetLastWin32Error());
             }
-            catch { token.Dispose(); throw; }
+            catch { _token.Dispose(); throw; }
         }
         public void Dispose()
         {
             try
             {
-                if (previous.Count != 0 &&
-                    (!RestoreTokenPrivileges(token, false, ref previous, 0, 0, 0) || Marshal.GetLastWin32Error() != 0))
+                if (_previous.Count != 0 &&
+                    (!RestoreTokenPrivileges(_token, false, ref _previous, 0, 0, 0) || Marshal.GetLastWin32Error() != 0))
                     throw new Win32Exception(Marshal.GetLastWin32Error());
             }
-            finally { token.Dispose(); }
+            finally { _token.Dispose(); }
         }
     }
     const uint TokenAssignPrimary = 0x0001;
@@ -64,7 +64,7 @@ public static class InteractiveSessionLauncher
     const int SecurityIdentification = 1;
     const int TokenPrimary = 1;
     const int TokenSessionId = 12;
-    const int TokenUIAccess = 26;
+    const int TokenUiAccess = 26;
     const uint CreateUnicodeEnvironment = 0x00000400;
     const uint CreateNoWindow = 0x08000000;
 
@@ -121,7 +121,7 @@ public static class InteractiveSessionLauncher
     internal static SafeAccessTokenHandle QueryInteractiveUserToken(uint session)
     {
         if (!IsLocalSystem()) throw new SecurityException("Interactive user token query requires LocalSystem.");
-        lock (launchSync)
+        lock (LaunchSync)
         {
             using var privilege = new SessionPrivilege();
             if (WTSQueryUserToken(session, out var token)) return token;
@@ -138,7 +138,7 @@ public static class InteractiveSessionLauncher
         if (string.IsNullOrWhiteSpace(executablePath) || !Path.IsPathFullyQualified(executablePath))
             throw new ArgumentException("Executable path must be fully qualified.", nameof(executablePath));
 
-        lock (launchSync)
+        lock (LaunchSync)
         {
             // TokenSessionId requires SeTcbPrivilege enabled on the caller. Keep it
             // scoped to launch and restore the prior process privilege state.
@@ -161,7 +161,7 @@ public static class InteractiveSessionLauncher
                     if (!SetTokenInformation(sessionToken, TokenSessionId, ref sessionId, sizeof(uint)))
                         throw new Win32Exception(Marshal.GetLastWin32Error());
                     uint uiAccess = 1;
-                    if (!SetTokenInformation(sessionToken, TokenUIAccess, ref uiAccess, sizeof(uint)))
+                    if (!SetTokenInformation(sessionToken, TokenUiAccess, ref uiAccess, sizeof(uint)))
                         throw new Win32Exception(Marshal.GetLastWin32Error());
 
                     var startup = new StartupInfo

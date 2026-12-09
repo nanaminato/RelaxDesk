@@ -45,10 +45,16 @@ internal sealed partial class PackageCollector
         string results = Path.Combine(fixture, "runner"); Directory.CreateDirectory(results);
         var collector = new PackageCollector(Environment.CurrentDirectory, results);
         Check(await collector.Exec("small", application, ["--collector-output-fixture", "10"]) == 0, "Small actual child failed");
-        Check(await collector.Exec("overflow", application, ["--collector-output-fixture", (1024 * 1024 + 100).ToString()]) != 0 && collector.steps.Last().status == "FAIL", "Truncated child incorrectly passed");
+        var reportStep = JsonSerializer.SerializeToElement(collector._steps.Last(), JsonOptions);
+        Check(reportStep.GetProperty("name").GetString() == "small" &&
+            reportStep.GetProperty("status").GetString() == "PASS" &&
+            reportStep.GetProperty("exit_code").GetInt32() == 0 &&
+            reportStep.GetProperty("elapsed_seconds").GetDouble() >= 0,
+            "Collector report changed its step fields");
+        Check(await collector.Exec("overflow", application, ["--collector-output-fixture", (1024 * 1024 + 100).ToString()]) != 0 && collector._steps.Last().Status == "FAIL", "Truncated child incorrectly passed");
         Check(new FileInfo(Path.Combine(results, "overflow.stdout.txt")).Length <= 1024 * 1024 + 100, "Collector output file exceeded bound");
         Directory.CreateDirectory(Path.Combine(results, "unwritable.stdout.txt"));
-        Check(await collector.Exec("unwritable", application, ["--collector-output-fixture", "10"]) != 0 && collector.steps.Last().status == "FAIL", "Child exit 0 hid failed evidence write");
+        Check(await collector.Exec("unwritable", application, ["--collector-output-fixture", "10"]) != 0 && collector._steps.Last().Status == "FAIL", "Child exit 0 hid failed evidence write");
         var applications = new OfficeApplications("host", "viewer", "shell", "service", "smoke", "tests");
         var cases = OfficeAcceptanceCases.Create(applications, fixture);
         Check(cases.Any(test => test.Name == "office-windows-session-end" && test.Application == applications.Smoke

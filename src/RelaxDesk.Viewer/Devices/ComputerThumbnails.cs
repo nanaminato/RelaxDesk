@@ -7,8 +7,8 @@ namespace RelaxDesk.Viewer;
 
 internal sealed class ComputerThumbnails(string directory)
 {
-    readonly object sync = new();
-    int generation;
+    readonly object _sync = new();
+    int _generation;
 
     string PathFor(Guid id) => Path.Combine(directory, id.ToString("N") + ".png");
 
@@ -31,7 +31,7 @@ internal sealed class ComputerThumbnails(string directory)
 
     public Task Save(Guid id, DecodedMedia frame)
     {
-        int revision = Volatile.Read(ref generation);
+        int revision = Volatile.Read(ref _generation);
         // Copy the thumbnail before returning control to the renderer that owns the frame.
         int sourceWidth = frame.Frame.Width, sourceHeight = frame.Frame.Height;
         double scale = Math.Min(1, Math.Min(240d / sourceWidth, 135d / sourceHeight));
@@ -47,9 +47,9 @@ internal sealed class ComputerThumbnails(string directory)
             var bitmap = BitmapSource.Create(width, height, 96, 96, PixelFormats.Bgr32, null, bytes, width * 4);
             var encoder = new PngBitmapEncoder();
             encoder.Frames.Add(BitmapFrame.Create(bitmap));
-            lock (sync)
+            lock (_sync)
             {
-                if (revision != generation) return;
+                if (revision != _generation) return;
                 string target = PathFor(id);
                 Guard(target);
                 Directory.CreateDirectory(directory);
@@ -66,9 +66,9 @@ internal sealed class ComputerThumbnails(string directory)
 
     public Task Delete(Guid? device = null) => Task.Run(() =>
     {
-        lock (sync)
+        lock (_sync)
         {
-            Interlocked.Increment(ref generation);
+            Interlocked.Increment(ref _generation);
             Guard(directory);
             if (!Directory.Exists(directory)) return;
             string[] paths = device is { } id ? [PathFor(id)] : Directory.GetFiles(directory, "*.png");

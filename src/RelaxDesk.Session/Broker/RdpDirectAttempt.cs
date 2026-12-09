@@ -9,8 +9,8 @@ internal sealed class RdpDirectAttempt(string id, AuthenticatedAgent requester, 
     public long ExpiresAt { get; } = Environment.TickCount64 + WindowMilliseconds;
     public TaskCompletionSource<bool> Outcome { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     public uint Session => requester.Identity.SessionId;
-    public bool Consumed => Volatile.Read(ref consumed) != 0;
-    int consumed;
+    public bool Consumed => Volatile.Read(ref _consumed) != 0;
+    int _consumed;
 
     public bool Valid
     {
@@ -34,5 +34,5 @@ internal sealed class RdpDirectAttempt(string id, AuthenticatedAgent requester, 
         shell.Identity.SessionId == Session && shell.Identity.User == requester.Identity.User &&
         shell.AuthenticationId == requester.AuthenticationId && Valid && LocalAgentPipe.SessionActive(Session) &&
         originalPeer.Equals(WindowsSessionTable.ReadRdpPeer(Session)) &&
-        Interlocked.CompareExchange(ref consumed, 1, 0) == 0;
+        Interlocked.CompareExchange(ref _consumed, 1, 0) == 0;
 }

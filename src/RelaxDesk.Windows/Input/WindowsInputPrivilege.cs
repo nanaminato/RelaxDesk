@@ -9,7 +9,7 @@ public sealed record WindowsInputToken(bool Elevated, bool UiAccess, int Integri
 
 public static class WindowsInputPrivilege
 {
-    enum TokenInformation { Elevation = 20, IntegrityLevel = 25, UIAccess = 26 }
+    enum TokenInformation { Elevation = 20, IntegrityLevel = 25, UiAccess = 26 }
 
     [DllImport("advapi32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
@@ -43,7 +43,7 @@ public static class WindowsInputPrivilege
 
     static WindowsInputToken ReadToken(SafeAccessTokenHandle token) =>
         new(Read(token, TokenInformation.Elevation, Marshal.ReadInt32) != 0,
-            Read(token, TokenInformation.UIAccess, Marshal.ReadInt32) != 0,
+            Read(token, TokenInformation.UiAccess, Marshal.ReadInt32) != 0,
             Read(token, TokenInformation.IntegrityLevel, ReadIntegrity));
 
     public static void EnsureOrdinaryToken(SafeAccessTokenHandle token)

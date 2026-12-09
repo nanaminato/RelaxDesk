@@ -6,7 +6,7 @@ namespace RelaxDesk.Viewer;
 
 internal sealed class ComputerSessions
 {
-    readonly Dictionary<Guid, Entry> sessions = [];
+    readonly Dictionary<Guid, Entry> _sessions = [];
 
     sealed class Entry(SavedComputer device)
     {
@@ -23,7 +23,7 @@ internal sealed class ComputerSessions
     public event Action<SavedComputer, ViewerPreferences, ViewerPreferences>? PreferencesChanged;
     public event Action<SavedComputer, string, string>? DisplayChanged;
 
-    public ConnectionPhase Phase(Guid id) => sessions.TryGetValue(id, out var entry)
+    public ConnectionPhase Phase(Guid id) => _sessions.TryGetValue(id, out var entry)
         ? entry.Window?.CurrentPhase switch
         {
             ConnectionPhase.Failed => ConnectionPhase.Failed,
@@ -34,14 +34,14 @@ internal sealed class ComputerSessions
 
     public void Close(Guid id)
     {
-        if (!sessions.TryGetValue(id, out var entry)) return;
+        if (!_sessions.TryGetValue(id, out var entry)) return;
         entry.Cancellation.Cancel();
         entry.Window?.Close();
     }
 
     public Task CloseAll()
     {
-        var active = sessions.Values.ToArray();
+        var active = _sessions.Values.ToArray();
         foreach (var entry in active) Close(entry.Device.Id);
         return Task.WhenAll(active.Select(entry => entry.Completion));
     }
@@ -49,7 +49,7 @@ internal sealed class ComputerSessions
     public Task Open(SavedComputer device, Func<CancellationToken, Task<ViewerCredential?>> getCredential,
         Action retry, Action edit, Action<string> notice, Action<DecodedMedia>? thumbnail, Action? credentialAccepted = null)
     {
-        var existing = sessions.Values.FirstOrDefault(entry => entry.Device.Id == device.Id ||
+        var existing = _sessions.Values.FirstOrDefault(entry => entry.Device.Id == device.Id ||
             string.Equals(entry.Device.TrustKey, device.TrustKey, StringComparison.OrdinalIgnoreCase) &&
             entry.Window?.CurrentPhase != ConnectionPhase.Failed);
         if (existing is not null)
@@ -62,7 +62,7 @@ internal sealed class ComputerSessions
             return Task.CompletedTask;
         }
         var entry = new Entry(device);
-        sessions.Add(device.Id, entry);
+        _sessions.Add(device.Id, entry);
         Changed?.Invoke();
         entry.Completion = Run();
         return entry.Completion;
@@ -111,9 +111,9 @@ internal sealed class ComputerSessions
 
         void Remove()
         {
-            if (sessions.TryGetValue(device.Id, out var current) && ReferenceEquals(current, entry))
+            if (_sessions.TryGetValue(device.Id, out var current) && ReferenceEquals(current, entry))
             {
-                sessions.Remove(device.Id);
+                _sessions.Remove(device.Id);
                 entry.Cancellation.Dispose();
                 Changed?.Invoke();
             }

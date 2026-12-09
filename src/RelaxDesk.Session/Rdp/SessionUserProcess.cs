@@ -62,11 +62,11 @@ public static class SessionUserProcess
 
     sealed class PrivilegeScope : IDisposable
     {
-        readonly nint token;
-        readonly List<(long Luid, TokenPrivileges Previous)> enabled = new();
+        readonly nint _token;
+        readonly List<(long Luid, TokenPrivileges Previous)> _enabled = new();
         public PrivilegeScope(params string[] names)
         {
-            if (!OpenProcessToken(GetCurrentProcess(), TokenQuery | TokenAdjustPrivileges, out token))
+            if (!OpenProcessToken(GetCurrentProcess(), TokenQuery | TokenAdjustPrivileges, out _token))
                 throw new Win32Exception(Marshal.GetLastWin32Error());
             try
             {
@@ -78,9 +78,9 @@ public static class SessionUserProcess
                         Count = 1,
                         Privilege = new LuidAndAttributes { Luid = new Luid { Low = (uint)luid, High = (int)(luid >> 32) }, Attributes = 2 }
                     };
-                    if (!AdjustTokenPrivileges(token, false, ref state, (uint)Marshal.SizeOf<TokenPrivileges>(), out var previous, out _))
+                    if (!AdjustTokenPrivileges(_token, false, ref state, (uint)Marshal.SizeOf<TokenPrivileges>(), out var previous, out _))
                         throw new Win32Exception(Marshal.GetLastWin32Error());
-                    enabled.Add((luid, previous));
+                    _enabled.Add((luid, previous));
                 }
             }
             catch { Release(); throw; }
@@ -90,17 +90,17 @@ public static class SessionUserProcess
 
         void Release()
         {
-            foreach (var (luid, _) in enabled)
+            foreach (var (luid, _) in _enabled)
             {
                 var state = new TokenPrivileges
                 {
                     Count = 1,
                     Privilege = new LuidAndAttributes { Luid = new Luid { Low = (uint)luid, High = (int)(luid >> 32) }, Attributes = 0 }
                 };
-                AdjustTokenPrivileges(token, false, ref state, (uint)Marshal.SizeOf<TokenPrivileges>(), out _, out _);
+                AdjustTokenPrivileges(_token, false, ref state, (uint)Marshal.SizeOf<TokenPrivileges>(), out _, out _);
             }
-            enabled.Clear();
-            CloseHandle(token);
+            _enabled.Clear();
+            CloseHandle(_token);
         }
     }
 

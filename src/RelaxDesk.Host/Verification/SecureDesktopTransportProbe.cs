@@ -127,26 +127,26 @@ internal static class SecureDesktopTransportProbe
     }
     sealed class ProbeDecoder : IDisposable
     {
-        readonly System.Collections.Concurrent.BlockingCollection<Action> work = new();
-        readonly Thread thread;
-        readonly MediaDecoder decoder;
+        readonly System.Collections.Concurrent.BlockingCollection<Action> _work = new();
+        readonly Thread _thread;
+        readonly MediaDecoder _decoder;
         public ProbeDecoder(Action keyframe)
         {
-            decoder = new(keyframe, preferHardware:false);
-            thread = new Thread(() => { foreach(var action in work.GetConsumingEnumerable()) action(); }) { IsBackground=true, Name="UAC probe decoder" };
-            thread.Start();
+            _decoder = new(keyframe, preferHardware:false);
+            _thread = new Thread(() => { foreach(var action in _work.GetConsumingEnumerable()) action(); }) { IsBackground=true, Name="UAC probe decoder" };
+            _thread.Start();
         }
         T Invoke<T>(Func<T> action)
         {
             var result = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
-            work.Add(() => {try{result.SetResult(action());}catch(Exception error){result.SetException(error);}});
+            _work.Add(() => {try{result.SetResult(action());}catch(Exception error){result.SetException(error);}});
             return result.Task.GetAwaiter().GetResult();
         }
-        public DecodedMedia? Decode(MediaFrame frame) => Invoke(() => decoder.Decode(frame));
+        public DecodedMedia? Decode(MediaFrame frame) => Invoke(() => _decoder.Decode(frame));
         public void Dispose()
         {
-            try{Invoke(() => {decoder.Dispose();return true;});}
-            finally{work.CompleteAdding();thread.Join();work.Dispose();}
+            try{Invoke(() => {_decoder.Dispose();return true;});}
+            finally{_work.CompleteAdding();_thread.Join();_work.Dispose();}
         }
     }
 

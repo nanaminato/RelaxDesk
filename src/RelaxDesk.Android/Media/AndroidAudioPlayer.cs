@@ -52,10 +52,10 @@ internal sealed class AndroidAudioPlayer : IDisposable
                 var frame = decoder is null
                     ? await AudioProtocol.Read(audioStream, ct).ConfigureAwait(false)
                     : (await decoder.Read(audioStream, ct, datagrams).ConfigureAwait(false)).Frame;
-                if (frame.Sequence <= sequence || !frame.Discontinuity && frame.Timestamp100ns < timestamp)
+                if (frame.Sequence <= sequence || !frame.Discontinuity && frame.Timestamp100Ns < timestamp)
                     throw new InvalidDataException("Replayed or regressed audio");
                 sequence = frame.Sequence;
-                timestamp = frame.Timestamp100ns;
+                timestamp = frame.Timestamp100Ns;
                 if (muted) { drift.Reset(); continue; }
                 if (frame.Discontinuity)
                 {
@@ -110,7 +110,7 @@ internal sealed class AndroidAudioPlayer : IDisposable
                 if (report is not null && firstWrite != 0 && Stopwatch.GetElapsedTime(lastReport, firstWrite) >= TimeSpan.FromSeconds(5))
                 {
                     lastReport = firstWrite;
-                    report(new(sourceFrames, writtenFrames, frame.Timestamp100ns,
+                    report(new(sourceFrames, writtenFrames, frame.Timestamp100Ns,
                         (long)(firstWrite * (10_000_000d / Stopwatch.Frequency)), drift.CorrectionPpm, deviceTimestampSamples, deviceRecoveries));
                 }
             }

@@ -19,8 +19,8 @@ internal sealed record IncomingConnection(TcpClient? Socket, SslStream Stream, P
 // enter its attachment slot. A new control connection never consumes a slot.
 internal sealed class AttachmentRouter
 {
-    readonly object sync = new();
-    readonly Dictionary<(string Kind, string Ticket), Slot> slots = new();
+    readonly object _sync = new();
+    readonly Dictionary<(string Kind, string Ticket), Slot> _slots = new();
 
     internal sealed class Slot(AttachmentRouter owner, string kind, string ticket,
         Packet? expected = null, SessionTicket? oneUse = null) : IDisposable
@@ -30,27 +30,27 @@ internal sealed class AttachmentRouter
             (expected is null || connection.First == expected) &&
             (oneUse is null || oneUse.Consume(connection.First.Text, DateTimeOffset.UtcNow)) &&
             Connection.TrySetResult(connection);
-        bool closed, detached;
+        bool _closed, _detached;
         public void Detach()
         {
-            lock (owner.sync)
+            lock (owner._sync)
             {
-                if (closed || detached || !Connection.Task.IsCompletedSuccessfully)
+                if (_closed || _detached || !Connection.Task.IsCompletedSuccessfully)
                     throw new InvalidOperationException("No attachment to detach");
-                detached = true;
-                owner.slots.Remove((kind, ticket));
+                _detached = true;
+                owner._slots.Remove((kind, ticket));
             }
         }
         public Task<IncomingConnection> Read(CancellationToken ct) => Connection.Task.WaitAsync(ct);
         public void Dispose()
         {
-            lock (owner.sync)
+            lock (owner._sync)
             {
-                if (closed) return;
-                closed = true;
-                owner.slots.Remove((kind, ticket));
+                if (_closed) return;
+                _closed = true;
+                owner._slots.Remove((kind, ticket));
             }
-            if (detached) return;
+            if (_detached) return;
             if (Connection.Task.IsCompletedSuccessfully) Connection.Task.Result.Dispose();
             else Connection.TrySetCanceled();
         }
@@ -70,10 +70,10 @@ internal sealed class AttachmentRouter
 
     Slot Register(string kind, string ticket, Packet? expected = null, SessionTicket? oneUse = null)
     {
-        lock (sync)
+        lock (_sync)
         {
             Slot slot = new(this, kind, ticket, expected, oneUse);
-            slots.Add((kind, ticket), slot);
+            _slots.Add((kind, ticket), slot);
             return slot;
         }
     }
@@ -86,8 +86,8 @@ internal sealed class AttachmentRouter
             !DirectControlMigration.IsTicket(connection.First, DirectControlMigration.BindKind))
             return false;
         if (connection.First.Text is not { Length: 64 } ticket) return false;
-        lock (sync)
-            return slots.TryGetValue((connection.First.Kind, ticket), out var slot)
+        lock (_sync)
+            return _slots.TryGetValue((connection.First.Kind, ticket), out var slot)
                 && slot.TryRoute(connection);
     }
 

@@ -84,9 +84,9 @@ public static class LocalAgentPipe
         {
             if (identity.User?.Value != CanonicalUser(expectedUser))
                 throw new SecurityException("Administrator input coordinator SID mismatch");
-            const int TokenElevation = 20, TokenUiAccess = 26;
-            Check(GetTokenInformation(token, TokenElevation, out uint elevated, sizeof(uint), out uint elevationSize));
-            Check(GetTokenInformation(token, TokenUiAccess, out uint uiAccess, sizeof(uint), out uint uiAccessSize));
+            const int tokenElevation = 20, tokenUiAccess = 26;
+            Check(GetTokenInformation(token, tokenElevation, out uint elevated, sizeof(uint), out uint elevationSize));
+            Check(GetTokenInformation(token, tokenUiAccess, out uint uiAccess, sizeof(uint), out uint uiAccessSize));
             if (elevationSize != sizeof(uint) || uiAccessSize != sizeof(uint) || elevated != 0 || uiAccess != 0 ||
                 CoordinatorIntegrity(token) > 0x2000)
                 throw new SecurityException("Administrator input requires an ordinary coordinator without UIAccess");
@@ -95,13 +95,13 @@ public static class LocalAgentPipe
 
     static uint CoordinatorIntegrity(SafeAccessTokenHandle token)
     {
-        const int TokenIntegrityLevel = 25;
-        _ = QueryTokenBuffer(token, TokenIntegrityLevel, 0, 0, out uint size);
+        const int tokenIntegrityLevel = 25;
+        _ = QueryTokenBuffer(token, tokenIntegrityLevel, 0, 0, out uint size);
         if (size < IntPtr.Size || size > 4096) throw new SecurityException("Coordinator integrity is unavailable");
         nint buffer = Marshal.AllocHGlobal((int)size);
         try
         {
-            Check(QueryTokenBuffer(token, TokenIntegrityLevel, buffer, size, out _));
+            Check(QueryTokenBuffer(token, tokenIntegrityLevel, buffer, size, out _));
             nint sid = Marshal.ReadIntPtr(buffer);
             if (sid == 0) throw new SecurityException("Coordinator integrity SID is missing");
             int count = Marshal.ReadByte(GetSidSubAuthorityCount(sid));
@@ -129,23 +129,23 @@ public static class LocalAgentPipe
 
     internal static uint ReadTokenSessionId(SafeAccessTokenHandle token)
     {
-        const int TokenSessionId = 12;
-        Check(GetTokenInformation(token, TokenSessionId, out uint session, sizeof(uint), out uint written));
+        const int tokenSessionId = 12;
+        Check(GetTokenInformation(token, tokenSessionId, out uint session, sizeof(uint), out uint written));
         if (written != sizeof(uint)) throw new SecurityException("Token Windows session unavailable");
         return session;
     }
 
     internal static long ReadAuthenticationId(SafeAccessTokenHandle token)
     {
-        const int TokenStatistics = 10, AuthenticationOffset = 8;
-        _ = QueryTokenBuffer(token, TokenStatistics, 0, 0, out uint bytes);
+        const int tokenStatistics = 10, authenticationOffset = 8;
+        _ = QueryTokenBuffer(token, tokenStatistics, 0, 0, out uint bytes);
         if (bytes is < 16 or > 1024) throw new SecurityException("Token logon session unavailable");
         nint data = Marshal.AllocHGlobal((int)bytes);
         try
         {
-            Check(QueryTokenBuffer(token, TokenStatistics, data, bytes, out uint written));
+            Check(QueryTokenBuffer(token, tokenStatistics, data, bytes, out uint written));
             if (written < 16) throw new SecurityException("Token logon session unavailable");
-            return Marshal.ReadInt64(data, AuthenticationOffset);
+            return Marshal.ReadInt64(data, authenticationOffset);
         }
         finally { Marshal.FreeHGlobal(data); }
     }
@@ -154,11 +154,11 @@ public static class LocalAgentPipe
     {
         if (ReadAuthenticationId(token) == expected) return true;
         // UAC can represent the same interactive login as a linked pair.
-        const int TokenLinkedToken = 19;
+        const int tokenLinkedToken = 19;
         nint data = Marshal.AllocHGlobal(IntPtr.Size);
         try
         {
-            if (!QueryTokenBuffer(token, TokenLinkedToken, data, (uint)IntPtr.Size, out uint length) ||
+            if (!QueryTokenBuffer(token, tokenLinkedToken, data, (uint)IntPtr.Size, out uint length) ||
                 length != IntPtr.Size)
                 return false;
             using var linked = new SafeAccessTokenHandle(Marshal.ReadIntPtr(data));

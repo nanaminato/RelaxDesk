@@ -88,26 +88,26 @@ public enum ServiceInputDesktop { UserDesktop, UacConsent, LockedConsole }
 // all input stamped while the previous image was visible.
 public sealed class ServiceDesktopEpoch
 {
-    ServiceInputDesktop? desktop;
+    ServiceInputDesktop? _desktop;
     public long Epoch { get; private set; } = 1;
-    public bool Secure => desktop is ServiceInputDesktop.UacConsent or ServiceInputDesktop.LockedConsole;
+    public bool Secure => _desktop is ServiceInputDesktop.UacConsent or ServiceInputDesktop.LockedConsole;
     public bool Observe(ServiceInputDesktop current)
     {
         if (!Enum.IsDefined(current)) throw new InvalidDataException("Unsupported service desktop");
-        if (desktop == current) return false;
-        if (desktop is not null)
+        if (_desktop == current) return false;
+        if (_desktop is not null)
         {
             if (Epoch == 1_000_000) throw new IOException("Desktop epoch exhausted");
             Epoch++;
         }
-        desktop = current;
+        _desktop = current;
         return true;
     }
     public void BeginTransition()
     {
-        if (desktop is null) return;
+        if (_desktop is null) return;
         if (Epoch == 1_000_000) throw new IOException("Desktop epoch exhausted");
-        Epoch++; desktop = null;
+        Epoch++; _desktop = null;
     }
-    public bool Accept(long epoch) => desktop is not null && epoch == Epoch;
+    public bool Accept(long epoch) => _desktop is not null && epoch == Epoch;
 }

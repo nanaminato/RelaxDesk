@@ -11,8 +11,8 @@ namespace RelaxDesk.Viewer;
 
 public sealed partial class ViewerWindow
 {
-    Action<MediaFrame>? videoPresentedForPauseVerification;
-    Action<bool>? videoPauseAcknowledgedForVerification;
+    Action<MediaFrame>? _videoPresentedForPauseVerification;
+    Action<bool>? _videoPauseAcknowledgedForVerification;
 
     [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "SendMessageW")]
     static extern nint SendNoticeMessage(nint window, int message, nint wParam, nint lParam);
@@ -62,10 +62,10 @@ public sealed partial class ViewerWindow
             return await host.StandardOutput.ReadToEndAsync(timeout.Token);
         });
         var window=new ViewerWindow{ShowActivated=false};Task? running=null;TestAudioSink? audio=null;
-        window.chromaStageTimingForVerification = mode == "h264-444";
+        window._chromaStageTimingForVerification = mode == "h264-444";
         int workerTerminated = 0;
         if (mode == "h264-444-decoder-restart")
-            window.decoderForVerification = (decoder, frame) =>
+            window._decoderForVerification = (decoder, frame) =>
             {
                 if (frame.Codec != MediaCodec.H264444 || frame.Sequence < 15 || workerTerminated != 0) return;
                 decoder.TerminateChromaWorkerForVerification();
@@ -82,7 +82,7 @@ public sealed partial class ViewerWindow
         if(mode is "remember" or "video-policy")
         {
             if (mode == "video-policy") window.automaticResolutionReduction.IsChecked = false;
-            window.preferences=window.preferences with{FramesPerSecond=60,Bitrate=20_000_000,AutomaticVideoQuality=mode=="video-policy",
+            window._preferences=window._preferences with{FramesPerSecond=60,Bitrate=20_000_000,AutomaticVideoQuality=mode=="video-policy",
                 VideoMaximumHeight=mode=="video-policy"?2160:null};
             // Match the saved-preference load path; later connection UI changes
             // snapshot these controls back into preferences.
@@ -90,11 +90,11 @@ public sealed partial class ViewerWindow
         }
         if (mode is "h264-444-low-bitrate" or "deflate-low-bitrate")
         {
-            window.preferences = window.preferences with { FramesPerSecond = 30, Bitrate = 100_000, AutomaticVideoQuality = false };
+            window._preferences = window._preferences with { FramesPerSecond = 30, Bitrate = 100_000, AutomaticVideoQuality = false };
             window.ApplyVideoPreferenceValues();
         }
         window.host.Text="127.0.0.1";window.port.Text=number.ToString();window.fingerprint.Text=pin;window.token.Password=token;window.pinnedConnection.IsChecked=true;window.gpuRendering.IsChecked=false;
-        window.allowVideoScalingForVerification = mode is "video-policy" or "window-resolution" or "window-resolution-gpu" or "experience-preset" or "software-resolution-budget" or "automatic";
+        window._allowVideoScalingForVerification = mode is "video-policy" or "window-resolution" or "window-resolution-gpu" or "experience-preset" or "software-resolution-budget" or "automatic";
         if (mode == "software-resolution-budget")
         {
             window.autoConnectionQuality.IsChecked = true;
@@ -118,7 +118,7 @@ public sealed partial class ViewerWindow
             window.videoQualityQp.SelectedValue = mode == "video-quality" ? 28 : 1;
             if (mode == "video-quality-initial-budget")
             {
-                window.preferences = window.preferences with { FramesPerSecond = 30, Bitrate = 100_000, AutomaticVideoQuality = false };
+                window._preferences = window._preferences with { FramesPerSecond = 30, Bitrate = 100_000, AutomaticVideoQuality = false };
                 window.ApplyVideoPreferenceValues();
             }
         }
@@ -142,7 +142,7 @@ public sealed partial class ViewerWindow
         if (mode is "lossless" or "host-rgb-policy")
         {
             window.pictureMode.SelectedIndex = 1;
-            if (!window.preferences.RgbLossless) throw new IOException("Lossless selection was not stored");
+            if (!window._preferences.RgbLossless) throw new IOException("Lossless selection was not stored");
         }
         if(mode=="audio" || minimizeTest){window.AudioSinkForVerification=()=>audio=new(()=>0,0);}
         if (minimizeTest || mode == "static")
@@ -150,8 +150,8 @@ public sealed partial class ViewerWindow
             window.pictureMode.SelectedIndex = 0;
             window.networkMode.SelectedIndex = mode == "minimize-bandwidth-udp" ? 0 : 1;
         }
-        async Task Until(Func<bool> condition){while(!condition()){if(running?.IsCompleted==true || mode is ("video-quality-budget-rgb" or "video-quality-budget-rgb-auto") && window.lastPipelineFailure is not null)throw new IOException("Viewer ended: "+window.status.Text, window.lastPipelineFailure?.Error);await Task.Delay(20,timeout.Token);}}
-        void Click(int category,string label)=>((MenuItem)window.sessionToolbar!.VideoSettingsAction.Items[category]).Items.OfType<MenuItem>().Single(item=>Equals(item.Header,label)).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        async Task Until(Func<bool> condition){while(!condition()){if(running?.IsCompleted==true || mode is ("video-quality-budget-rgb" or "video-quality-budget-rgb-auto") && window._lastPipelineFailure is not null)throw new IOException("Viewer ended: "+window.status.Text, window._lastPipelineFailure?.Error);await Task.Delay(20,timeout.Token);}}
+        void Click(int category,string label)=>((MenuItem)window._sessionToolbar!.VideoSettingsAction.Items[category]).Items.OfType<MenuItem>().Single(item=>Equals(item.Header,label)).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
         window.Loaded+=async(_,_)=>
         {
             try
@@ -160,29 +160,29 @@ public sealed partial class ViewerWindow
                 if (mode == "host-rgb-policy")
                 {
                     await running;
-                    if (window.connectionPhase != ConnectionPhase.Failed || window.smokeFrames != 0 ||
+                    if (window._connectionPhase != ConnectionPhase.Failed || window._smokeFrames != 0 ||
                         window.status.Text != RelaxDesk.Core.Localization.Strings.Get("Admission.VideoPolicyUnavailable"))
                         throw new IOException("Host policy did not reject the explicit RGB lossless session");
                     Console.WriteLine("PASS Host RGB policy rejected the lossless session before media");
                     window.Close(); app.Shutdown(); return;
                 }
-                await Until(() => window.videoSettingsSession?.Ready == true);
+                await Until(() => window._videoSettingsSession?.Ready == true);
                 if (minimizeTest)
                 {
-                    await Until(() => audio?.Writes > 0 && window.statisticsSource is not null);
-                    var statistics = window.statisticsSource!;
+                    await Until(() => audio?.Writes > 0 && window._statisticsSource is not null);
+                    var statistics = window._statisticsSource!;
                     string transport = statistics().Transport;
                     if ((mode == "minimize-bandwidth-udp") != (transport == "UDP"))
                         throw new IOException($"Unexpected video transport {transport}");
                     long receivedBytes = 0;
                     long Bytes() => Interlocked.Read(ref receivedBytes);
                     var pauseAcknowledged = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-                    window.videoPauseAcknowledgedForVerification = paused =>
+                    window._videoPauseAcknowledgedForVerification = paused =>
                     {
                         if (paused) pauseAcknowledged.TrySetResult();
                     };
                     long observedSequence = 0;
-                    window.pointerFrameForVerification = frame =>
+                    window._pointerFrameForVerification = frame =>
                     {
                         Interlocked.Exchange(ref observedSequence, frame.Sequence);
                         Interlocked.Add(ref receivedBytes, MediaProtocol.HeaderSize + frame.Metadata.Length + frame.Data.Length);
@@ -222,7 +222,7 @@ public sealed partial class ViewerWindow
                         long previousSequence = Interlocked.Read(ref observedSequence);
                         var restored = new TaskCompletionSource<double>(TaskCreationOptions.RunContinuationsAsynchronously);
                         long restoreStarted = Stopwatch.GetTimestamp();
-                        window.videoPresentedForPauseVerification = frame =>
+                        window._videoPresentedForPauseVerification = frame =>
                         {
                             if (frame.Sequence > previousSequence && frame.KeyFrame)
                                 restored.TrySetResult(Stopwatch.GetElapsedTime(restoreStarted).TotalMilliseconds);
@@ -232,13 +232,13 @@ public sealed partial class ViewerWindow
                     }
                     samples.Sort();
                     Console.WriteLine(FormattableString.Invariant(
-                        $"PASS minimize bandwidth transport={transport} codec={window.settingsCodec} samples={samples.Count} foreground_4s_rdm2_bytes={totalForegroundBytes} minimized_4s_rdm2_bytes={totalPausedBytes} restore_p50_ms={samples[4]:F2} restore_p95_ms={samples[9]:F2} continuous_system_audio=true"));
+                        $"PASS minimize bandwidth transport={transport} codec={window._settingsCodec} samples={samples.Count} foreground_4s_rdm2_bytes={totalForegroundBytes} minimized_4s_rdm2_bytes={totalPausedBytes} restore_p50_ms={samples[4]:F2} restore_p95_ms={samples[9]:F2} continuous_system_audio=true"));
                     window.StopConnection(); await running;
                     window.Close(); app.Shutdown(); return;
                 }
                 if (sameSizeDecode)
                 {
-                    var model = window.videoSettingsSession!;
+                    var model = window._videoSettingsSession!;
                     bool gpuMode = mode == "same-size-decoder-gpu";
                     var initial = model.Current;
                     foreach (int bitrate in new[] { 6_000_000, 8_000_000, 6_000_000, 8_000_000 })
@@ -247,7 +247,7 @@ public sealed partial class ViewerWindow
                         window.RequestVideoSettings(initial.FramesPerSecond, bitrate, initial.MaximumHeight);
                         await Until(() => model.Ready && model.Current.Generation == nextGeneration && model.Current.Bitrate == bitrate);
                     }
-                    var stats = window.statisticsSource?.Invoke() ?? throw new IOException("Decoder statistics unavailable");
+                    var stats = window._statisticsSource?.Invoke() ?? throw new IOException("Decoder statistics unavailable");
                     var stageName = gpuMode ? "decode_h264_gpu_generation_start" : "decode_h264_generation_start";
                     var decode = stats.Pipeline.Stages.Single(stage => stage.Name == stageName);
                     var reused = stats.Pipeline.Stages.SingleOrDefault(stage => stage.Name == "decode_h264_generation_reuse");
@@ -277,10 +277,10 @@ public sealed partial class ViewerWindow
                 if (mode is "h264-444-low-bitrate" or "deflate-low-bitrate")
                 {
                     var expectedCodec = mode == "h264-444-low-bitrate" ? MediaCodec.H264444 : MediaCodec.DeflateBgra;
-                    await Until(() => window.sessionToolbar?.MediaPathText.Contains("×", StringComparison.Ordinal) == true);
-                    string media = window.sessionToolbar!.MediaPathText;
-                    if (window.settingsCodec != expectedCodec ||
-                        window.videoSettingsSession?.Current is not { FramesPerSecond: 30, Bitrate: 100_000, Generation: 1 } ||
+                    await Until(() => window._sessionToolbar?.MediaPathText.Contains("×", StringComparison.Ordinal) == true);
+                    string media = window._sessionToolbar!.MediaPathText;
+                    if (window._settingsCodec != expectedCodec ||
+                        window._videoSettingsSession?.Current is not { FramesPerSecond: 30, Bitrate: 100_000, Generation: 1 } ||
                         !media.Contains(" · 30 FPS", StringComparison.Ordinal) ||
                         media.Contains(RelaxDesk.Core.Localization.Strings.Get("Viewer.BitratePacingLimited"), StringComparison.Ordinal))
                         throw new IOException("A saved H.264 bitrate incorrectly paced an original picture codec: " + media);
@@ -291,17 +291,17 @@ public sealed partial class ViewerWindow
                 if (mode == "software-encode-budget")
                 {
                     string pacingNotice = RelaxDesk.Core.Localization.Strings.Get("Viewer.SoftwareEncodePacingLimited");
-                    await Until(() => window.sessionToolbar is { } toolbar &&
+                    await Until(() => window._sessionToolbar is { } toolbar &&
                         System.Text.RegularExpressions.Regex.IsMatch(toolbar.MediaPathText, @" · (?:[5-9]|1[0-4]) FPS") &&
                         toolbar.MediaPathText.Contains(pacingNotice, StringComparison.Ordinal));
-                    var beforeRecovery = window.videoSettingsSession!.Current;
+                    var beforeRecovery = window._videoSettingsSession!.Current;
                     if (beforeRecovery.FramesPerSecond != 30)
                         throw new IOException("CPU pacing changed the negotiated frame-rate setting");
-                    Console.WriteLine("PASS CPU pressure reduced the effective software encode rate: " + window.sessionToolbar!.MediaPathText);
-                    await Until(() => window.sessionToolbar is { } toolbar &&
+                    Console.WriteLine("PASS CPU pressure reduced the effective software encode rate: " + window._sessionToolbar!.MediaPathText);
+                    await Until(() => window._sessionToolbar is { } toolbar &&
                         toolbar.MediaPathText.Contains(" · 30 FPS", StringComparison.Ordinal) &&
                         !toolbar.MediaPathText.Contains(pacingNotice, StringComparison.Ordinal));
-                    if (window.videoSettingsSession.Current != beforeRecovery)
+                    if (window._videoSettingsSession.Current != beforeRecovery)
                         throw new IOException("CPU pacing recovery changed the negotiated generation or settings");
                     Console.WriteLine("PASS software encode rate returned to 30 FPS and cleared the CPU pacing notice");
                     window.StopConnection(); await running;
@@ -309,7 +309,7 @@ public sealed partial class ViewerWindow
                 }
                 if (mode == "software-resolution-budget")
                 {
-                    var model = window.videoSettingsSession!;
+                    var model = window._videoSettingsSession!;
                     await Until(() => model is { Ready: true, Current: { MaximumHeight: 1080 } } &&
                         window.image.Source is BitmapSource { PixelWidth: 1920, PixelHeight: 1080 });
                     var initial = model.Current;
@@ -328,9 +328,9 @@ public sealed partial class ViewerWindow
                 {
                     string policyText = RelaxDesk.Core.Localization.Strings.Get(mode == "host-444-policy"
                         ? "Viewer.HostDisallowsH264444" : "Viewer.HostRequiresSoftwareEncoder");
-                    await Until(() => window.sessionToolbar?.MediaPathText.Contains(policyText, StringComparison.Ordinal) == true);
-                    string mediaPath = window.sessionToolbar!.MediaPathText;
-                    if (window.settingsCodec != MediaCodec.H264 || !mediaPath.Contains("Microsoft software H264 MFT", StringComparison.Ordinal) ||
+                    await Until(() => window._sessionToolbar?.MediaPathText.Contains(policyText, StringComparison.Ordinal) == true);
+                    string mediaPath = window._sessionToolbar!.MediaPathText;
+                    if (window._settingsCodec != MediaCodec.H264 || !mediaPath.Contains("Microsoft software H264 MFT", StringComparison.Ordinal) ||
                         mediaPath.Contains(RelaxDesk.Core.Localization.Strings.Get("Viewer.HardwareEncoderUnavailable"), StringComparison.Ordinal))
                         throw new IOException("Host policy override used the wrong encoding path or displayed a hardware fault");
                     window.StopConnection(); await running;
@@ -340,15 +340,15 @@ public sealed partial class ViewerWindow
                 if (mode == "video-quality-initial-budget")
                 {
                     string reason = RelaxDesk.Core.Localization.Strings.Get("Viewer.QualityBudgetExceeded");
-                    await Until(() => window.videoSettingsSession is
+                    await Until(() => window._videoSettingsSession is
                         { Ready: true, Current: { Bitrate: 100_000, Generation: 2 }, PresentedRuntimeFallback: EncoderFallbackReason.QualityBudgetExceeded } &&
-                        window.sessionToolbar?.MediaPathText.Contains("CBR", StringComparison.Ordinal) == true);
+                        window._sessionToolbar?.MediaPathText.Contains("CBR", StringComparison.Ordinal) == true);
                     if (!window.mediaNotice.IsVisible || window.mediaNoticeText.Text != reason)
                         throw new IOException("Presented CBR fallback did not open the quality budget notice");
                     await Until(() => !window.mediaNotice.IsVisible);
-                    int frameCount = Volatile.Read(ref window.smokeFrames);
-                    await Until(() => Volatile.Read(ref window.smokeFrames) > frameCount);
-                    if (window.mediaNotice.IsVisible || window.sessionToolbar?.MediaPathText.Contains(reason, StringComparison.Ordinal) != true)
+                    int frameCount = Volatile.Read(ref window._smokeFrames);
+                    await Until(() => Volatile.Read(ref window._smokeFrames) > frameCount);
+                    if (window.mediaNotice.IsVisible || window._sessionToolbar?.MediaPathText.Contains(reason, StringComparison.Ordinal) != true)
                         throw new IOException("Quality budget notice repeated or disappeared from the persistent media path");
                     window.StopConnection(); await running;
                     Console.WriteLine("PASS unsolicited quality budget fallback presented CBR at generation 2");
@@ -358,29 +358,29 @@ public sealed partial class ViewerWindow
                 {
                     string qp = mode == "video-quality" ? "QP 28" : "QP 1";
                     string budgetLabel = RelaxDesk.Core.Localization.Strings.Get("Viewer.QualityBitrateBudget");
-                    await Until(() => window.sessionToolbar?.MediaPathText.Contains(qp, StringComparison.Ordinal) == true &&
-                        window.sessionToolbar.MediaPathText.Contains(budgetLabel, StringComparison.Ordinal));
+                    await Until(() => window._sessionToolbar?.MediaPathText.Contains(qp, StringComparison.Ordinal) == true &&
+                        window._sessionToolbar.MediaPathText.Contains(budgetLabel, StringComparison.Ordinal));
                     if (mode is "video-quality-budget" or "video-quality-budget-rgb" or "video-quality-budget-rgb-auto")
                     {
-                        if (autoRgb && window.statisticsSource?.Invoke().Transport != "UDP")
+                        if (autoRgb && window._statisticsSource?.Invoke().Transport != "UDP")
                             throw new IOException("Quality budget Auto fixture did not initially use UDP");
-                        int qualityGeneration = window.videoSettingsSession!.Current.Generation;
+                        int qualityGeneration = window._videoSettingsSession!.Current.Generation;
                         window.ChangeVideoSettings(30, VideoSettingsProtocol.MinimumBitrate);
                         bool rgb = mode is "video-quality-budget-rgb" or "video-quality-budget-rgb-auto";
                         string exceeded = RelaxDesk.Core.Localization.Strings.Get(rgb ? "Viewer.SoftwareEncoderUnavailable" : "Viewer.QualityBudgetExceeded");
-                        await Until(() => window.videoSettingsSession is { Ready: true } model &&
+                        await Until(() => window._videoSettingsSession is { Ready: true } model &&
                             model.Current.Generation > qualityGeneration && model.Current.Bitrate == VideoSettingsProtocol.MinimumBitrate &&
-                            window.sessionToolbar?.MediaPathText.Contains(exceeded, StringComparison.Ordinal) == true);
-                        if (window.sessionToolbar!.MediaPathText.Contains("CBR", StringComparison.Ordinal) == rgb ||
-                            window.sessionToolbar.MediaPathText.Contains("QP 1", StringComparison.Ordinal) ||
-                            window.videoSettingsSession?.PresentedRuntimeFallback != EncoderFallbackReason.QualityBudgetExceeded)
+                            window._sessionToolbar?.MediaPathText.Contains(exceeded, StringComparison.Ordinal) == true);
+                        if (window._sessionToolbar!.MediaPathText.Contains("CBR", StringComparison.Ordinal) == rgb ||
+                            window._sessionToolbar.MediaPathText.Contains("QP 1", StringComparison.Ordinal) ||
+                            window._videoSettingsSession?.PresentedRuntimeFallback != EncoderFallbackReason.QualityBudgetExceeded)
                             throw new IOException("Quality budget fallback did not present the expected codec");
-                        if (rgb && (window.settingsCodec != MediaCodec.DeflateBgra ||
+                        if (rgb && (window._settingsCodec != MediaCodec.DeflateBgra ||
                             !window.mediaNotice.IsVisible || window.mediaNoticeText.Text != exceeded))
                             throw new IOException("Quality budget fallback did not present RGB and the matching notice");
                         if (autoRgb)
                         {
-                            var paths = window.statisticsSource?.Invoke();
+                            var paths = window._statisticsSource?.Invoke();
                             if (paths is not { Transport: "TCP/TLS", TransportRevision: > 0, VideoWidth: 2560, VideoHeight: 1440 })
                                 throw new IOException("Oversized RGB fallback did not present through TCP within the original session");
                             Console.WriteLine("PASS Auto presented 1440p RGB after switching from UDP to TCP");
@@ -395,22 +395,22 @@ public sealed partial class ViewerWindow
                 {
                     string rateLabel = RelaxDesk.Core.Localization.Strings.Get("Viewer.PeakVbr");
                     string adjusted = RelaxDesk.Core.Localization.Strings.Get("Viewer.RateControlAdjusted");
-                    await Until(() => window.sessionToolbar?.MediaPathText.Contains(rateLabel, StringComparison.Ordinal) == true);
-                    if (window.sessionToolbar!.MediaPathText.Contains(adjusted, StringComparison.Ordinal))
+                    await Until(() => window._sessionToolbar?.MediaPathText.Contains(rateLabel, StringComparison.Ordinal) == true);
+                    if (window._sessionToolbar!.MediaPathText.Contains(adjusted, StringComparison.Ordinal))
                         throw new IOException("Software encoder did not confirm bounded VBR");
                     window.ChangeVideoSettings(30, 2_000_000);
-                    await Until(() => window.videoSettingsSession is { Ready: true, Current.Bitrate: 2_000_000 } &&
-                        window.sessionToolbar?.MediaPathText.Contains(rateLabel, StringComparison.Ordinal) == true &&
-                        window.sessionToolbar.MediaPathText.Contains("2 Mbps", StringComparison.Ordinal));
+                    await Until(() => window._videoSettingsSession is { Ready: true, Current.Bitrate: 2_000_000 } &&
+                        window._sessionToolbar?.MediaPathText.Contains(rateLabel, StringComparison.Ordinal) == true &&
+                        window._sessionToolbar.MediaPathText.Contains("2 Mbps", StringComparison.Ordinal));
                     window.StopConnection(); await running;
                     Console.WriteLine("PASS MFT confirmed peak VBR before and after changing the configured bitrate");
                     window.Close(); app.Shutdown(); return;
                 }
                 if (mode == "video-gop")
                 {
-                    await Until(() => window.sessionToolbar?.MediaPathText.Contains("GOP 60", StringComparison.Ordinal) == true);
-                    if (window.preferences.VideoGopSeconds != 2 ||
-                        window.sessionToolbar!.MediaPathText.Contains(RelaxDesk.Core.Localization.Strings.Get("Viewer.VideoGopAdjusted"), StringComparison.Ordinal))
+                    await Until(() => window._sessionToolbar?.MediaPathText.Contains("GOP 60", StringComparison.Ordinal) == true);
+                    if (window._preferences.VideoGopSeconds != 2 ||
+                        window._sessionToolbar!.MediaPathText.Contains(RelaxDesk.Core.Localization.Strings.Get("Viewer.VideoGopAdjusted"), StringComparison.Ordinal))
                         throw new IOException("Software encoder did not confirm the requested GOP");
                     window.StopConnection(); await running;
                     Console.WriteLine("PASS requested two-second H.264 GOP reached the software MFT and was read back as 60 frames");
@@ -419,29 +419,29 @@ public sealed partial class ViewerWindow
                 if (mode == "window-resolution-gpu") window.gpuRendering.IsChecked = true;
         if (mode == "experience-preset")
                 {
-                    await Until(() => window.videoSettingsSession is { Ready: true, Current: { FramesPerSecond: 30,
+                    await Until(() => window._videoSettingsSession is { Ready: true, Current: { FramesPerSecond: 30,
                         Bitrate: 6_000_000, MaximumHeight: 1080, Generation: 1 } } &&
-                        window.sessionToolbar?.MediaPathText.Contains("Microsoft software H264 MFT", StringComparison.Ordinal) == true);
-                    if (window.nativeView is not null || window.preferences.ExperiencePreset != RelaxDesk.Windows.VideoExperiencePreset.Compatibility)
+                        window._sessionToolbar?.MediaPathText.Contains("Microsoft software H264 MFT", StringComparison.Ordinal) == true);
+                    if (window._nativeView is not null || window._preferences.ExperiencePreset != RelaxDesk.Windows.VideoExperiencePreset.Compatibility)
                         throw new IOException("Compatibility preset did not preserve its bitmap and saved settings");
                     MenuItem FindPreset(RelaxDesk.Windows.VideoExperiencePreset preset) =>
-                        ((MenuItem)window.sessionToolbar!.VideoSettingsAction.Items[^1]).Items.OfType<MenuItem>()
+                        ((MenuItem)window._sessionToolbar!.VideoSettingsAction.Items[^1]).Items.OfType<MenuItem>()
                             .Single(item => Equals(item.Tag, preset));
                     var saver = FindPreset(RelaxDesk.Windows.VideoExperiencePreset.LowBandwidth);
                     string saverLabel = RelaxDesk.Core.Localization.Strings.Format("Viewer.PresetReconnectOption",
                         RelaxDesk.Core.Localization.Strings.Get("Viewer.Preset.LowBandwidth"));
                     if (!Equals(saver.Header, saverLabel)) throw new IOException("Session preset hid deferred encoder and renderer changes");
                     saver.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
-                    await Until(() => window.videoSettingsSession is { Ready: true, Current: { FramesPerSecond: 15,
+                    await Until(() => window._videoSettingsSession is { Ready: true, Current: { FramesPerSecond: 15,
                         Bitrate: 2_000_000, MaximumHeight: 720, Generation: 2 } } &&
-                        window.sessionToolbar?.MediaPathText.Contains("Microsoft software H264 MFT", StringComparison.Ordinal) == true);
-                    if (!FindPreset(RelaxDesk.Windows.VideoExperiencePreset.LowBandwidth).IsChecked || window.nativeView is not null ||
-                        window.preferences is not { ExperiencePreset: RelaxDesk.Windows.VideoExperiencePreset.LowBandwidth,
+                        window._sessionToolbar?.MediaPathText.Contains("Microsoft software H264 MFT", StringComparison.Ordinal) == true);
+                    if (!FindPreset(RelaxDesk.Windows.VideoExperiencePreset.LowBandwidth).IsChecked || window._nativeView is not null ||
+                        window._preferences is not { ExperiencePreset: RelaxDesk.Windows.VideoExperiencePreset.LowBandwidth,
                             Gpu: true, EncoderPreference: VideoEncoderPreference.Auto })
                         throw new IOException("Live preset did not persist reconnect-only settings without disturbing the active media path");
                     FindPreset(RelaxDesk.Windows.VideoExperiencePreset.Custom).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
-                    if (window.videoSettingsSession is not { Pending: false, Current.Generation: 2 } ||
-                        window.preferences.ExperiencePreset != RelaxDesk.Windows.VideoExperiencePreset.Custom)
+                    if (window._videoSettingsSession is not { Pending: false, Current.Generation: 2 } ||
+                        window._preferences.ExperiencePreset != RelaxDesk.Windows.VideoExperiencePreset.Custom)
                         throw new IOException("Switching to Custom modified the live parameters");
                     window.StopConnection(); await running;
                     Console.WriteLine("PASS experience presets: connection defaults, live settings, labeled deferred media changes and Custom");
@@ -449,7 +449,7 @@ public sealed partial class ViewerWindow
                 }
                 if (mode == "encoder-pending-fallback")
                 {
-                    var model = window.videoSettingsSession!;
+                    var model = window._videoSettingsSession!;
                     var initial = model.Current;
                     const int requestedBitrate = 6_000_000;
                     window.RequestVideoSettings(initial.FramesPerSecond, requestedBitrate);
@@ -457,8 +457,8 @@ public sealed partial class ViewerWindow
                         throw new IOException("Expected a settings request in flight before the injected failure");
                     await Until(() => model.Ready && model.Current.Generation == initial.Generation + 1 &&
                         model.Current.Bitrate == requestedBitrate &&
-                        window.sessionToolbar?.MediaPathText.Contains("Microsoft software H264 MFT", StringComparison.Ordinal) == true &&
-                        window.sessionToolbar.MediaPathText.Contains(
+                        window._sessionToolbar?.MediaPathText.Contains("Microsoft software H264 MFT", StringComparison.Ordinal) == true &&
+                        window._sessionToolbar.MediaPathText.Contains(
                             RelaxDesk.Core.Localization.Strings.Get("Viewer.HardwareEncoderFailed"), StringComparison.Ordinal));
                     window.StopConnection(); await running;
                     Console.WriteLine("PASS pending video settings settled at a software keyframe after hardware encoder failure");
@@ -466,16 +466,16 @@ public sealed partial class ViewerWindow
                 }
                 if (mode is "encoder-runtime-fallback" or "encoder-runtime-fallback-gpu")
                 {
-                    await Until(() => window.videoSettingsSession is { Ready: true, Current.Generation: 2 } &&
-                        window.sessionToolbar?.MediaPathText.Contains(
+                    await Until(() => window._videoSettingsSession is { Ready: true, Current.Generation: 2 } &&
+                        window._sessionToolbar?.MediaPathText.Contains(
                         RelaxDesk.Core.Localization.Strings.Get("Viewer.HardwareEncoderFailed"), StringComparison.Ordinal) == true);
-                    if (!window.sessionToolbar!.MediaPathText.Contains("Microsoft software H264 MFT", StringComparison.Ordinal))
+                    if (!window._sessionToolbar!.MediaPathText.Contains("Microsoft software H264 MFT", StringComparison.Ordinal))
                         throw new IOException("Runtime fallback name did not match the software encoder");
                     GpuMediaNotice? GpuNotice() => window.OwnedWindows.OfType<GpuMediaNotice>().SingleOrDefault();
                     if (mode == "encoder-runtime-fallback-gpu")
                     {
-                        if (!window.gpuViewportActive || GpuNotice() is not { IsVisible: true } notice ||
-                            !window.sessionToolbar.MediaPathText.Contains(
+                        if (!window._gpuViewportActive || GpuNotice() is not { IsVisible: true } notice ||
+                            !window._sessionToolbar.MediaPathText.Contains(
                                 RelaxDesk.Core.Localization.Strings.Get("Viewer.DisplayModeGpu"), StringComparison.Ordinal))
                             throw new IOException("Runtime fallback did not show an owned notice on the GPU path");
                         nint handle = new System.Windows.Interop.WindowInteropHelper(notice).Handle;
@@ -486,8 +486,8 @@ public sealed partial class ViewerWindow
                         RelaxDesk.Core.Localization.Strings.Get("Viewer.HardwareEncoderFailed"))
                         throw new IOException("Presented hardware encoder fallback did not show a session notice");
                     await Until(() => !window.mediaNotice.IsVisible && GpuNotice() is null);
-                    int frameCount = Volatile.Read(ref window.smokeFrames);
-                    await Until(() => Volatile.Read(ref window.smokeFrames) > frameCount);
+                    int frameCount = Volatile.Read(ref window._smokeFrames);
+                    await Until(() => Volatile.Read(ref window._smokeFrames) > frameCount);
                     if (window.mediaNotice.IsVisible || GpuNotice() is not null)
                         throw new IOException("Later software frames reopened the fallback notice");
                     window.StopConnection(); await running;
@@ -498,10 +498,10 @@ public sealed partial class ViewerWindow
                 }
                 if (mode is "software-encode" or "hardware-encode-fallback")
                 {
-                    await Until(() => window.sessionToolbar?.MediaPathText.Contains("Microsoft software H264 MFT", StringComparison.Ordinal) == true);
+                    await Until(() => window._sessionToolbar?.MediaPathText.Contains("Microsoft software H264 MFT", StringComparison.Ordinal) == true);
                     bool fallbackExpected = mode == "hardware-encode-fallback";
-                    string media = window.sessionToolbar?.MediaPathText ?? "";
-                    if (window.settingsCodec != MediaCodec.H264 ||
+                    string media = window._sessionToolbar?.MediaPathText ?? "";
+                    if (window._settingsCodec != MediaCodec.H264 ||
                         !media.Contains(RelaxDesk.Core.Localization.Strings.Get("Ui.SessionToolbar.Text469"), StringComparison.Ordinal) ||
                         media.Contains(RelaxDesk.Core.Localization.Strings.Get("Viewer.HardwareEncoderUnavailable"), StringComparison.Ordinal) != fallbackExpected)
                         throw new IOException("Wrong H.264 encoder path or fallback feedback: " + media);
@@ -514,28 +514,28 @@ public sealed partial class ViewerWindow
                     bool gpuMode = mode == "window-resolution-gpu";
                     var firstFrameTimes = new System.Collections.Concurrent.ConcurrentDictionary<int, long>();
                     if (gpuMode)
-                        window.pointerFrameForVerification = frame =>
+                        window._pointerFrameForVerification = frame =>
                         {
                             if (frame.KeyFrame) firstFrameTimes.TryAdd(frame.VideoGeneration, Stopwatch.GetTimestamp());
                         };
                     bool PresentedSize(int width, int height) => gpuMode
-                        ? window.gpuViewportActive && window.viewportVideoWidth == width && window.viewportVideoHeight == height
+                        ? window._gpuViewportActive && window._viewportVideoWidth == width && window._viewportVideoHeight == height
                         : window.image.Source is BitmapSource bitmap && bitmap.PixelWidth == width && bitmap.PixelHeight == height;
-                    var model = window.videoSettingsSession!;
-                    if (!window.allowVideoScaling) throw new IOException("Host did not negotiate resolution scaling");
-                    if (window.fullScreen) window.ToggleFullScreen();
+                    var model = window._videoSettingsSession!;
+                    if (!window._allowVideoScaling) throw new IOException("Host did not negotiate resolution scaling");
+                    if (window._fullScreen) window.ToggleFullScreen();
                     window.WindowState = WindowState.Normal;
                     window.Width = 600;
                     window.Height = 500;
                     window.SetAutomaticVideoQuality(false);
-                    await Until(() => model.Ready && !window.restoreVideoPreferences);
+                    await Until(() => model.Ready && !window._restoreVideoPreferences);
                     if (!PresentedSize(2560, 1440))
                         throw new IOException("Window resolution fixture did not present its full-size source");
                     int windowGeneration = model.Current.Generation;
                     int deferredGeneration = windowGeneration + 1;
                     int deferredFrames = 0;
                     if (gpuMode)
-                        window.deferGpuPresentForVerification = frame =>
+                        window._deferGpuPresentForVerification = frame =>
                         {
                             if (frame.VideoGeneration != deferredGeneration) return false;
                             Interlocked.Increment(ref deferredFrames);
@@ -544,7 +544,7 @@ public sealed partial class ViewerWindow
                     void ToggleFollow()
                     {
                         string label = RelaxDesk.Core.Localization.Strings.Get("Viewer.FollowWindowResolution");
-                        var item = window.sessionToolbar!.VideoSettingsAction.Items.OfType<MenuItem>()
+                        var item = window._sessionToolbar!.VideoSettingsAction.Items.OfType<MenuItem>()
                             .SelectMany(menu => menu.Items.OfType<MenuItem>()).Single(entry => Equals(entry.Header, label));
                         item.IsChecked = !item.IsChecked;
                         item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
@@ -564,13 +564,13 @@ public sealed partial class ViewerWindow
                     }
                     ToggleFollow();
                     await ObserveTransition("enable-720p", 720, 1280, 720);
-                    await Until(() => window.sessionToolbar?.PresentedVideoForDiagnostics is
+                    await Until(() => window._sessionToolbar?.PresentedVideoForDiagnostics is
                         { Width: 1280, Height: 720, CaptureSize: { Width: 2560, Height: 1440 } });
                     if (!window.TryViewportLayout(out var layout) || layout.DestinationWidth >= 1280 ||
                         layout.DestinationHeight >= 720)
                         throw new IOException("The resolution fixture did not produce a distinct Viewer presentation size");
                     window.OpenStatistics();
-                    var statistics = window.statisticsWindow ?? throw new IOException("Resolution statistics dialog did not open");
+                    var statistics = window._statisticsWindow ?? throw new IOException("Resolution statistics dialog did not open");
                     string sizes = RelaxDesk.Core.Localization.Strings.Format("Viewer.VideoPipelineSizes",
                         "2560 × 1440", "1280 × 720", $"{layout.DestinationWidth} × {layout.DestinationHeight}");
                     await Until(() => statistics.DisplayText.Contains(sizes, StringComparison.Ordinal));
@@ -590,16 +590,16 @@ public sealed partial class ViewerWindow
                     windowGeneration = model.Current.Generation;
                     transition.Restart();
                     ToggleFollow();
-                    await ObserveTransition("disable-native", window.preferences.VideoMaximumHeight, 2560, 1440);
+                    await ObserveTransition("disable-native", window._preferences.VideoMaximumHeight, 2560, 1440);
                     await Until(() => model.Ready);
                     windowGeneration = model.Current.Generation;
                     transition.Restart();
                     window.RequestVideoSettings(model.Current.FramesPerSecond, model.Current.Bitrate, 1440);
                     await ObserveTransition("limit-at-native-height", 1440, 2560, 1440);
-                    var windowStats = window.statisticsSource?.Invoke() ?? throw new IOException("Window statistics unavailable");
+                    var windowStats = window._statisticsSource?.Invoke() ?? throw new IOException("Window statistics unavailable");
                     if (gpuMode && (windowStats.GpuFrames < 5 || windowStats.CpuFrames != 0 || windowStats.ReadbackBytes != 0))
                         throw new IOException("GPU resolution switch fell back or read pixels back to the CPU");
-                    if (gpuMode && window.sessionToolbar?.MediaPathText.Contains(
+                    if (gpuMode && window._sessionToolbar?.MediaPathText.Contains(
                         RelaxDesk.Core.Localization.Strings.Get("Viewer.HardwareDecodingActive"), StringComparison.Ordinal) != true)
                         throw new IOException("Media path did not report the active GPU decoder");
                     string stageName = gpuMode ? "decode_h264_gpu_generation_start" : "decode_h264_generation_start";
@@ -626,7 +626,7 @@ public sealed partial class ViewerWindow
 
                         var restore = Stopwatch.StartNew();
                         window.WindowState = WindowState.Normal;
-                        await Until(() => !model.Pending && window.viewportInputReady && PresentedSize(2560, 1440));
+                        await Until(() => !model.Pending && window._viewportInputReady && PresentedSize(2560, 1440));
                         Console.WriteLine(FormattableString.Invariant(
                             $"PASS minimized GPU window retained its pending configuration until restore, restore_to_presentation_ms={restore.Elapsed.TotalMilliseconds:F1}"));
                     }
@@ -637,16 +637,16 @@ public sealed partial class ViewerWindow
                 if (mode == "video-policy")
                 {
                     const VideoPolicyLimits limits = VideoPolicyLimits.FrameRate | VideoPolicyLimits.Bitrate | VideoPolicyLimits.Resolution;
-                    var model = window.videoSettingsSession!;
-                    if (!window.allowVideoScaling || window.restoreVideoPreferences ||
+                    var model = window._videoSettingsSession!;
+                    if (!window._allowVideoScaling || window._restoreVideoPreferences ||
                         model.Current is not { FramesPerSecond: 15, Bitrate: 2_000_000, MaximumHeight: 720, Generation: 1 } ||
                         model.Limits != limits || window.image.Source is not BitmapSource { PixelWidth: 1280, PixelHeight: 720 })
                         throw new IOException("Host video policy did not constrain initial settings and output geometry");
-                    if (window.fileClient?.EffectiveRateLimitBytesPerSecond != 62_500)
+                    if (window._fileClient?.EffectiveRateLimitBytesPerSecond != 62_500)
                         throw new IOException("Initial file budget did not use the Host's 2 Mbit/s grant");
                     int generationBeforeRequest = model.Current.Generation;
-                    var savedPreferences = window.preferences;
-                    window.preferences = savedPreferences with { AutomaticResolutionReduction = true };
+                    var savedPreferences = window._preferences;
+                    window._preferences = savedPreferences with { AutomaticResolutionReduction = true };
                     try
                     {
                         for (int i = 0; i <= 6; i++)
@@ -654,21 +654,21 @@ public sealed partial class ViewerWindow
                         if (model.Pending || model.Current.Generation != generationBeforeRequest || model.Limits != limits)
                             throw new IOException("Automatic quality requested a generation that the Host policy already capped");
                     }
-                    finally { window.preferences = savedPreferences; }
-                    if (window.fullScreen) window.ToggleFullScreen();
+                    finally { window._preferences = savedPreferences; }
+                    if (window._fullScreen) window.ToggleFullScreen();
                     window.WindowState = WindowState.Normal;
                     window.Width = 600;
                     window.Height = 500;
                     window.UpdateLayout();
                     window.SetViewportZoom(0);
-                    await Until(() => window.viewportInputReady);
-                    int framesBeforeResize = Volatile.Read(ref window.smokeFrames);
+                    await Until(() => window._viewportInputReady);
+                    int framesBeforeResize = Volatile.Read(ref window._smokeFrames);
                     if (!window.TryViewportLayout(out var beforeResize))
                         throw new IOException("Initial viewport missing");
                     window.Width = 860;
                     window.Height = 640;
                     window.UpdateLayout();
-                    await Until(() => window.viewportInputReady && Volatile.Read(ref window.smokeFrames) > framesBeforeResize &&
+                    await Until(() => window._viewportInputReady && Volatile.Read(ref window._smokeFrames) > framesBeforeResize &&
                         window.TryViewportLayout(out var view) && view.DestinationWidth != beforeResize.DestinationWidth);
                     if (model.Current.Generation != generationBeforeRequest || model.Pending ||
                         !window.TryViewportLayout(out var resized) || resized.VideoWidth != 1280 || resized.VideoHeight != 720 ||
@@ -677,14 +677,14 @@ public sealed partial class ViewerWindow
                         x != 32767 || y != 32767)
                         throw new IOException("Window resize changed Host configuration or displaced viewport input");
                     window.SetFollowWindowResolution(true);
-                    await Until(() => window.windowResolutionLimit == 720 && !window.windowResolutionPending);
+                    await Until(() => window._windowResolutionLimit == 720 && !window._windowResolutionPending);
                     window.Width = 1550;
                     window.Height = 900;
                     window.UpdateLayout();
                     int? largerWindowLimit = window.WindowResolutionLimit();
                     if (largerWindowLimit == 720)
                         throw new IOException("Window fixture did not cross the Host's 720p ceiling");
-                    await Until(() => window.windowResolutionLimit == largerWindowLimit && !window.windowResolutionPending);
+                    await Until(() => window._windowResolutionLimit == largerWindowLimit && !window._windowResolutionPending);
                     if (model.Pending || model.Current.Generation != generationBeforeRequest)
                         throw new IOException("Window following requested a generation already capped by the Host");
                     window.SetFollowWindowResolution(false);
@@ -692,11 +692,11 @@ public sealed partial class ViewerWindow
                         throw new IOException("Disabling window following requested an already capped generation");
                     Console.WriteLine("PASS follow-window resize and disable kept the Host-capped 720p generation");
                     window.RequestVideoSettings(120, 40_000_000, 2160);
-                    if (window.fileClient?.EffectiveRateLimitBytesPerSecond != 62_500)
+                    if (window._fileClient?.EffectiveRateLimitBytesPerSecond != 62_500)
                         throw new IOException("An unconfirmed video request changed the file budget");
                     await Until(() => model is { Ready: true } && model.Current.Generation > generationBeforeRequest);
                     if (model.Current is not { FramesPerSecond: 15, Bitrate: 2_000_000, MaximumHeight: 720 } ||
-                        model.Limits != limits || window.sessionToolbar?.VideoSettingsAction.ToolTip is not string notice ||
+                        model.Limits != limits || window._sessionToolbar?.VideoSettingsAction.ToolTip is not string notice ||
                         !notice.Contains("720p", StringComparison.Ordinal))
                         throw new IOException("Host video policy did not clamp and display a live settings request");
                     Console.WriteLine("PASS automatic quality skipped a capped no-op while an explicit request still received Host limits");
@@ -704,32 +704,32 @@ public sealed partial class ViewerWindow
                     window.RequestVideoSettings(15, 100_000, 720);
                     string pacingLimit = RelaxDesk.Core.Localization.Strings.Get("Viewer.BitratePacingLimited");
                     await Until(() => !model.Pending && model.Current is { FramesPerSecond: 15, Bitrate: 100_000 } &&
-                        window.fileClient?.EffectiveRateLimitBytesPerSecond == 3_125 &&
-                        window.sessionToolbar?.MediaPathText.Contains(" · 6 FPS", StringComparison.Ordinal) == true &&
-                        window.sessionToolbar.MediaPathText.Contains(pacingLimit, StringComparison.Ordinal));
+                        window._fileClient?.EffectiveRateLimitBytesPerSecond == 3_125 &&
+                        window._sessionToolbar?.MediaPathText.Contains(" · 6 FPS", StringComparison.Ordinal) == true &&
+                        window._sessionToolbar.MediaPathText.Contains(pacingLimit, StringComparison.Ordinal));
                     await Until(() => model.Ready);
                     window.RequestVideoSettings(15, 2_000_000, 720);
                     await Until(() => !model.Pending && model.Current is { FramesPerSecond: 15, Bitrate: 2_000_000 } &&
-                        window.fileClient?.EffectiveRateLimitBytesPerSecond == 62_500 &&
-                        window.sessionToolbar?.MediaPathText.Contains(" · 15 FPS", StringComparison.Ordinal) == true &&
-                        !window.sessionToolbar.MediaPathText.Contains(pacingLimit, StringComparison.Ordinal));
+                        window._fileClient?.EffectiveRateLimitBytesPerSecond == 62_500 &&
+                        window._sessionToolbar?.MediaPathText.Contains(" · 15 FPS", StringComparison.Ordinal) == true &&
+                        !window._sessionToolbar.MediaPathText.Contains(pacingLimit, StringComparison.Ordinal));
                     Console.WriteLine("PASS bitrate pacing displayed an effective 6 FPS and recovered to the negotiated 15 FPS");
                     Console.WriteLine("PASS adaptive file budget followed initial and live Host grants: 62500, 3125, 62500 bytes/s");
                     window.StopConnection(); await running;
                     Console.WriteLine("PASS Host video policy: initial geometry, local resize and viewport input, live clamp and Viewer reason");
                     window.Close(); app.Shutdown(); return;
                 }
-                if (mode == "software-decode" && (window.gpuViewportActive || window.nativeView is not null ||
-                    window.preferences.DecodeMode != RelaxDesk.Windows.VideoDecodeMode.Software ||
-                    window.settingsCodec != MediaCodec.H264 ||
-                    window.sessionToolbar?.MediaPathText.Contains(
+                if (mode == "software-decode" && (window._gpuViewportActive || window._nativeView is not null ||
+                    window._preferences.DecodeMode != RelaxDesk.Windows.VideoDecodeMode.Software ||
+                    window._settingsCodec != MediaCodec.H264 ||
+                    window._sessionToolbar?.MediaPathText.Contains(
                         RelaxDesk.Core.Localization.Strings.Get("Viewer.SoftwareDecodingActive"), StringComparison.Ordinal) != true))
                     throw new IOException("Software decoding did not select the H.264 bitmap path");
                 if (mode == "h264-444-decoder-restart")
                 {
-                    await Until(() => Volatile.Read(ref window.smokeFrames) >= 30);
-                    if (Volatile.Read(ref workerTerminated) == 0 || window.settingsCodec != MediaCodec.H264444 ||
-                        window.videoSettingsSession?.Current.Generation != 1)
+                    await Until(() => Volatile.Read(ref window._smokeFrames) >= 30);
+                    if (Volatile.Read(ref workerTerminated) == 0 || window._settingsCodec != MediaCodec.H264444 ||
+                        window._videoSettingsSession?.Current.Generation != 1)
                         throw new IOException("Viewer did not resume 4:4:4 at the original generation after worker exit");
                     window.StopConnection(); await running;
                     Console.WriteLine("PASS Viewer restarted the terminated FFmpeg decoder and continued 4:4:4 at generation 1");
@@ -737,23 +737,23 @@ public sealed partial class ViewerWindow
                 }
                 if (mode == "h264-444-backpressure")
                 {
-                    await Until(() => Volatile.Read(ref window.smokeFrames) >= 30);
-                    if (window.settingsCodec != MediaCodec.H264444)
+                    await Until(() => Volatile.Read(ref window._smokeFrames) >= 30);
+                    if (window._settingsCodec != MediaCodec.H264444)
                         throw new IOException("Backpressure fixture did not present H.264 4:4:4");
                     window.StopConnection(); await running;
                     window.Close(); app.Shutdown(); return;
                 }
                 if (mode == "h264-444-runtime-fallback")
                 {
-                    if (window.settingsCodec != MediaCodec.H264444 ||
-                        window.videoSettingsSession is not { Current.Generation: 1 })
+                    if (window._settingsCodec != MediaCodec.H264444 ||
+                        window._videoSettingsSession is not { Current.Generation: 1 })
                         throw new IOException("Runtime fallback fixture did not present 4:4:4 before switching codecs");
                     string reason = RelaxDesk.Core.Localization.Strings.Get("Viewer.Picture444RuntimeFallback");
-                    await Until(() => window.videoSettingsSession is { Ready: true, Current.Generation: 2 } &&
-                        window.settingsCodec == MediaCodec.H264 &&
-                        window.sessionToolbar?.MediaPathText.Contains("4:2:0", StringComparison.Ordinal) == true &&
-                        window.sessionToolbar.MediaPathText.Contains(reason, StringComparison.Ordinal));
-                    if (window.sessionToolbar?.PresentedVideoForDiagnostics is not
+                    await Until(() => window._videoSettingsSession is { Ready: true, Current.Generation: 2 } &&
+                        window._settingsCodec == MediaCodec.H264 &&
+                        window._sessionToolbar?.MediaPathText.Contains("4:2:0", StringComparison.Ordinal) == true &&
+                        window._sessionToolbar.MediaPathText.Contains(reason, StringComparison.Ordinal));
+                    if (window._sessionToolbar?.PresentedVideoForDiagnostics is not
                         { Codec: MediaCodec.H264, Generation: 2, RuntimeFallback: EncoderFallbackReason.HighChromaFailed })
                         throw new IOException("Presented diagnostic path did not follow the 4:4:4 runtime fallback");
                     window.StopConnection(); await running;
@@ -763,8 +763,8 @@ public sealed partial class ViewerWindow
                 if (mode is "h264-444" or "h264-444-fallback" or "h264-444-host-fallback")
                 {
                     bool expected444 = mode == "h264-444";
-                    await Until(() => window.sessionToolbar is not null);
-                    string media = window.sessionToolbar!.MediaPathText;
+                    await Until(() => window._sessionToolbar is not null);
+                    string media = window._sessionToolbar!.MediaPathText;
                     string? reason = mode switch
                     {
                         "h264-444-fallback" => "Viewer.Picture444LocalFallback",
@@ -773,34 +773,34 @@ public sealed partial class ViewerWindow
                     };
                     if (reason is not null && !media.Contains(RelaxDesk.Core.Localization.Strings.Get(reason), StringComparison.Ordinal))
                         throw new IOException("Wrong 4:4:4 fallback reason: " + media);
-                    if (window.settingsCodec != (expected444 ? MediaCodec.H264444 : MediaCodec.H264) ||
+                    if (window._settingsCodec != (expected444 ? MediaCodec.H264444 : MediaCodec.H264) ||
                         !media.Contains(expected444 ? "4:4:4" : "4:2:0", StringComparison.Ordinal) ||
                         window.mediaNotice.IsVisible == expected444)
                         throw new IOException("4:4:4 mode, fallback notice or actual format was incorrect: " + media);
                     if (expected444)
                     {
-                        var initialStatistics = window.statisticsSource?.Invoke() ??
+                        var initialStatistics = window._statisticsSource?.Invoke() ??
                             throw new IOException("Expected 4:4:4 pipeline statistics");
-                        int initialFrames = Volatile.Read(ref window.smokeFrames);
+                        int initialFrames = Volatile.Read(ref window._smokeFrames);
                         int compositionCallbacks = 0;
                         void CountComposition(object? sender, EventArgs args) => compositionCallbacks++;
                         var clock = Stopwatch.StartNew();
                         System.Windows.Media.CompositionTarget.Rendering += CountComposition;
                         try
                         {
-                            await Until(() => Volatile.Read(ref window.smokeFrames) - initialFrames >= 60 ||
-                                window.settingsCodec != MediaCodec.H264444);
+                            await Until(() => Volatile.Read(ref window._smokeFrames) - initialFrames >= 60 ||
+                                window._settingsCodec != MediaCodec.H264444);
                         }
                         finally { System.Windows.Media.CompositionTarget.Rendering -= CountComposition; }
                         clock.Stop();
-                        var statistics = window.statisticsSource?.Invoke() ??
+                        var statistics = window._statisticsSource?.Invoke() ??
                             throw new IOException("Expected 4:4:4 pipeline statistics");
                         var pipeline = statistics.Pipeline;
                         var decode = pipeline.Stages.SingleOrDefault(stage => stage.Name == "decode_h264_444");
-                        if (window.settingsCodec != MediaCodec.H264444 || decode is not { Samples: >= 60 } ||
-                            pipeline.ApplicationBytes <= 0 || window.gpuViewportActive)
+                        if (window._settingsCodec != MediaCodec.H264444 || decode is not { Samples: >= 60 } ||
+                            pipeline.ApplicationBytes <= 0 || window._gpuViewportActive)
                             throw new IOException("Sustained 4:4:4 playback fell back or did not use the bitmap decoder");
-                        int displayed = Volatile.Read(ref window.smokeFrames) - initialFrames;
+                        int displayed = Volatile.Read(ref window._smokeFrames) - initialFrames;
                         Console.WriteLine(FormattableString.Invariant(
                             $"PASS sustained WPF 4:4:4 frames={displayed} fps={displayed / clock.Elapsed.TotalSeconds:F2} decode_p50_ms={decode.P50Milliseconds:F2} decode_p95_ms={decode.P95Milliseconds:F2}"));
                         Console.WriteLine(FormattableString.Invariant(
@@ -809,7 +809,7 @@ public sealed partial class ViewerWindow
                             Console.WriteLine(FormattableString.Invariant(
                                 $"chroma_loopback_stage stage={stage.Name} samples={stage.Samples} p50_ms={stage.P50Milliseconds:F2} p95_ms={stage.P95Milliseconds:F2}"));
                         window.OpenStatistics();
-                        var panel = window.statisticsWindow ?? throw new IOException("Statistics dialog did not open");
+                        var panel = window._statisticsWindow ?? throw new IOException("Statistics dialog did not open");
                         string bundlePath = Path.Combine(Path.GetTempPath(), $"relaxdesk-444-{Guid.NewGuid():N}.zip");
                         try
                         {
@@ -859,36 +859,36 @@ public sealed partial class ViewerWindow
                         }
                         window.WindowState = WindowState.Minimized;
                         await Task.Delay(150, timeout.Token);
-                        var paused = window.statisticsSource!.Invoke();
+                        var paused = window._statisticsSource!.Invoke();
                         await Task.Delay(300, timeout.Token);
-                        if (window.statisticsSource!.Invoke().Received != paused.Received)
+                        if (window._statisticsSource!.Invoke().Received != paused.Received)
                             throw new IOException("4:4:4 continued receiving video while minimized");
-                        if (window.statisticsSource!.Invoke().CpuFrames != paused.CpuFrames)
+                        if (window._statisticsSource!.Invoke().CpuFrames != paused.CpuFrames)
                             throw new IOException("4:4:4 submitted bitmaps while minimized");
                         window.WindowState = WindowState.Normal;
-                        await Until(() => window.statisticsSource!.Invoke().CpuFrames >= paused.CpuFrames + 5);
-                        if (window.settingsCodec != MediaCodec.H264444)
+                        await Until(() => window._statisticsSource!.Invoke().CpuFrames >= paused.CpuFrames + 5);
+                        if (window._settingsCodec != MediaCodec.H264444)
                             throw new IOException("4:4:4 did not resume in the same codec after restoring the window");
                         Console.WriteLine("PASS 4:4:4 bitmap submission pauses while minimized and resumes on restore");
                     }
-                    else if (window.statisticsSource?.Invoke().Pipeline.Stages.Any(stage => stage.Name.StartsWith("decode_h264_444", StringComparison.Ordinal)) != false)
+                    else if (window._statisticsSource?.Invoke().Pipeline.Stages.Any(stage => stage.Name.StartsWith("decode_h264_444", StringComparison.Ordinal)) != false)
                         throw new IOException("4:2:0 fallback reported a 4:4:4 decode sample");
                     window.StopConnection(); await running;
                     Console.WriteLine($"PASS {mode} negotiated and rendered: {media}");
                     window.Close(); app.Shutdown(); return;
                 }
                 if (mode == "lossless" &&
-                    (window.settingsCodec != MediaCodec.DeflateBgra || window.allowVideoScaling ||
-                     window.videoSettingsSession?.Current.MaximumHeight is not null))
+                    (window._settingsCodec != MediaCodec.DeflateBgra || window._allowVideoScaling ||
+                     window._videoSettingsSession?.Current.MaximumHeight is not null))
                     throw new IOException("Lossless selection did not negotiate original-size RGB video");
                 if(mode=="remember")
                 {
-                    await Until(()=>window.videoSettingsSession is{Ready:true,Current:{FramesPerSecond:60,Bitrate:20_000_000,Generation:1}});
-                    await Until(()=>window.sessionToolbar?.VideoSettingsAction.IsEnabled==true);
-                    if(window.restoreVideoPreferences)throw new IOException("Remembered settings not restored exactly once");
+                    await Until(()=>window._videoSettingsSession is{Ready:true,Current:{FramesPerSecond:60,Bitrate:20_000_000,Generation:1}});
+                    await Until(()=>window._sessionToolbar?.VideoSettingsAction.IsEnabled==true);
+                    if(window._restoreVideoPreferences)throw new IOException("Remembered settings not restored exactly once");
                 }
-                if(window.sessionToolbar?.VideoSettingsAction.IsEnabled!=true)throw new IOException("Video settings menu missing");
-                var toolbar=window.sessionToolbar;toolbar.ShortcutMenu.PlacementTarget=toolbar.ShortcutsButton;toolbar.ShortcutMenu.IsOpen=true;
+                if(window._sessionToolbar?.VideoSettingsAction.IsEnabled!=true)throw new IOException("Video settings menu missing");
+                var toolbar=window._sessionToolbar;toolbar.ShortcutMenu.PlacementTarget=toolbar.ShortcutsButton;toolbar.ShortcutMenu.IsOpen=true;
                 var settingsAction = toolbar.VideoSettingsAction;
                 await Until(() => PresentationSource.FromVisual(settingsAction) is not null);
                 settingsAction.IsSubmenuOpen = true;
@@ -899,32 +899,32 @@ public sealed partial class ViewerWindow
                 var image=new RenderTargetBitmap((int)Math.Ceiling(rendered.ActualWidth),(int)Math.Ceiling(rendered.ActualHeight),96,96,System.Windows.Media.PixelFormats.Pbgra32);image.Render(rendered);var png=new PngBitmapEncoder();png.Frames.Add(BitmapFrame.Create(image));string screenshots=Path.Combine(Environment.CurrentDirectory,"build","video-settings-menu-verification");Directory.CreateDirectory(screenshots);using(var file=File.Create(Path.Combine(screenshots,mode+"-"+Guid.NewGuid().ToString("N")+".png")))png.Save(file);toolbar.ShortcutMenu.IsOpen=false;
                 if (mode == "static")
                 {
-                    int baseline = window.smokeFrames;
-                    var initialSettings = window.videoSettingsSession!.Current;
+                    int baseline = window._smokeFrames;
+                    var initialSettings = window._videoSettingsSession!.Current;
                     if (baseline == 0 || !toolbar.RefreshScreenAction.IsEnabled)
                         throw new IOException("Remote refresh action not ready");
                     toolbar.RefreshScreenAction.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
                     toolbar.RefreshScreenAction.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
-                    await Until(() => window.smokeFrames > baseline);
+                    await Until(() => window._smokeFrames > baseline);
                     await Task.Delay(300, timeout.Token);
-                    if (window.smokeFrames != baseline + 1 || window.videoSettingsSession!.Current != initialSettings)
+                    if (window._smokeFrames != baseline + 1 || window._videoSettingsSession!.Current != initialSettings)
                         throw new IOException("Remote refresh should present one new static frame without changing settings");
 
                     await Task.Delay(1_000, timeout.Token);
-                    var beforeMinimize = window.statisticsSource!.Invoke();
+                    var beforeMinimize = window._statisticsSource!.Invoke();
                     window.WindowState = WindowState.Minimized;
                     toolbar.RefreshScreenAction.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
                     await Task.Delay(300, timeout.Token);
-                    var paused = window.statisticsSource!.Invoke();
+                    var paused = window._statisticsSource!.Invoke();
                     if (paused.Received != beforeMinimize.Received || paused.CpuFrames != beforeMinimize.CpuFrames)
                         throw new IOException("Minimized bitmap window did not hold the single refreshed frame");
                     window.WindowState = WindowState.Normal;
-                    await Until(() => window.statisticsSource!.Invoke().CpuFrames > paused.CpuFrames);
-                    if (window.statisticsSource!.Invoke().Received <= paused.Received)
+                    await Until(() => window._statisticsSource!.Invoke().CpuFrames > paused.CpuFrames);
+                    if (window._statisticsSource!.Invoke().Received <= paused.Received)
                         throw new IOException("Restored bitmap window did not receive a fresh frame");
                     Console.WriteLine("PASS manual remote refresh through the session menu on a static TLS connection");
                     Console.WriteLine("PASS restored bitmap window requested and presented a fresh static frame");
-                    if (window.settingsCodec == MediaCodec.DeflateBgra)
+                    if (window._settingsCodec == MediaCodec.DeflateBgra)
                     {
                         // RGB fallback has no encoder bitrate control. The H.264 mode covers that menu.
                         window.StopConnection(); await running;
@@ -932,33 +932,33 @@ public sealed partial class ViewerWindow
                     }
                 }
                 if(mode=="audio")await Until(()=>audio?.Writes>0);
-                if((mode is "deflate" or "lossless")&&((MenuItem)window.sessionToolbar.VideoSettingsAction.Items[1]).IsEnabled)throw new IOException("Deflate advertised bitrate effect");
+                if((mode is "deflate" or "lossless")&&((MenuItem)window._sessionToolbar.VideoSettingsAction.Items[1]).IsEnabled)throw new IOException("Deflate advertised bitrate effect");
                 int generation=1;
                 if(mode=="automatic")
                 {
-                    if (window.videoSettingsSession?.Current is not { FramesPerSecond: 30, Bitrate: 8_000_000, Generation: 1, MaximumHeight: 720 } ||
-                        window.viewportVideoWidth != 1280 || window.viewportVideoHeight != 720)
+                    if (window._videoSettingsSession?.Current is not { FramesPerSecond: 30, Bitrate: 8_000_000, Generation: 1, MaximumHeight: 720 } ||
+                        window._viewportVideoWidth != 1280 || window._viewportVideoHeight != 720)
                         throw new IOException("Automatic startup exceeded the manually saved 720p cap");
                     ConnectionQualitySample Sample(int i,double rtt)=>new(i*5,rtt,i*100,i*1_000_000,0,0);
                     window.ObserveAutomaticVideoQuality(Sample(0,20));window.ObserveAutomaticVideoQuality(Sample(1,150));window.ObserveAutomaticVideoQuality(Sample(2,150));
-                    await Until(()=>window.videoSettingsSession is{Ready:true,Current:{FramesPerSecond:22,Bitrate:6_000_000,Generation:2,MaximumHeight:720}});generation=2;
-                    if(window.preferences is not{FramesPerSecond:144,Bitrate:100_000_000,AutomaticVideoQuality:true})throw new IOException("Automatic adjustment changed saved caps");
-                    if(window.fileClient?.EffectiveRateLimitBytesPerSecond!=187_500)throw new IOException("Automatic file budget did not follow video target");
-                    Click(0,"60 FPS");await Until(()=>window.videoSettingsSession?.Current.Generation==3&&window.videoSettingsSession.Ready);generation=3;
-                    if(window.preferences.AutomaticVideoQuality||!Equals(window.videoFrameRate.SelectedValue,60))throw new IOException("Manual menu did not synchronize Advanced");
-                    if(window.fileClient?.EffectiveRateLimitBytesPerSecond!=20*1024*1024)throw new IOException("Manual quality retained adaptive file ceiling");
+                    await Until(()=>window._videoSettingsSession is{Ready:true,Current:{FramesPerSecond:22,Bitrate:6_000_000,Generation:2,MaximumHeight:720}});generation=2;
+                    if(window._preferences is not{FramesPerSecond:144,Bitrate:100_000_000,AutomaticVideoQuality:true})throw new IOException("Automatic adjustment changed saved caps");
+                    if(window._fileClient?.EffectiveRateLimitBytesPerSecond!=187_500)throw new IOException("Automatic file budget did not follow video target");
+                    Click(0,"60 FPS");await Until(()=>window._videoSettingsSession?.Current.Generation==3&&window._videoSettingsSession.Ready);generation=3;
+                    if(window._preferences.AutomaticVideoQuality||!Equals(window.videoFrameRate.SelectedValue,60))throw new IOException("Manual menu did not synchronize Advanced");
+                    if(window._fileClient?.EffectiveRateLimitBytesPerSecond!=20*1024*1024)throw new IOException("Manual quality retained adaptive file ceiling");
                     string automaticLabel = RelaxDesk.Core.Localization.Strings.Get("Viewer.AutomaticQuality");
-                    var auto = window.sessionToolbar!.VideoSettingsAction.Items.OfType<MenuItem>()
+                    var auto = window._sessionToolbar!.VideoSettingsAction.Items.OfType<MenuItem>()
                         .Single(item => Equals(item.Header, automaticLabel));
                     auto.IsChecked=true;auto.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
-                    await Until(()=>window.videoSettingsSession is{Ready:true,Current:{FramesPerSecond:30,Bitrate:6_000_000,Generation:4,MaximumHeight:720}});generation=4;
-                    if(!window.preferences.AutomaticVideoQuality)throw new IOException("Automatic menu did not synchronize Advanced");
+                    await Until(()=>window._videoSettingsSession is{Ready:true,Current:{FramesPerSecond:30,Bitrate:6_000_000,Generation:4,MaximumHeight:720}});generation=4;
+                    if(!window._preferences.AutomaticVideoQuality)throw new IOException("Automatic menu did not synchronize Advanced");
                 }
                 else foreach(int fps in new[]{120,144,30})
                 {
                     Click(0,$"{fps} FPS");window.ChangeVideoSettings(5,8_000_000);
-                    await Until(()=>window.videoSettingsSession?.Current.Generation==generation+1&&window.videoSettingsSession.Ready);generation++;
-                    if(window.videoSettingsSession!.Current.FramesPerSecond!=fps)throw new IOException("Pending request was replayed or wrong FPS applied");
+                    await Until(()=>window._videoSettingsSession?.Current.Generation==generation+1&&window._videoSettingsSession.Ready);generation++;
+                    if(window._videoSettingsSession!.Current.FramesPerSecond!=fps)throw new IOException("Pending request was replayed or wrong FPS applied");
                     if(mode=="audio"){int count=audio!.Writes;await Until(()=>audio.Writes>count);}
                 }
                 if(mode is not ("deflate" or "lossless" or "automatic"))
@@ -970,16 +970,16 @@ public sealed partial class ViewerWindow
                         var choice = ((MenuItem)toolbar.VideoSettingsAction.Items[1]).Items.OfType<MenuItem>()
                             .Single(item => Equals(item.Tag, bitrate));
                         choice.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
-                        await Until(() => window.videoSettingsSession?.Current.Generation == generation + 1 && window.videoSettingsSession.Ready);
+                        await Until(() => window._videoSettingsSession?.Current.Generation == generation + 1 && window._videoSettingsSession.Ready);
                         generation++;
-                        if (window.videoSettingsSession!.Current.Bitrate != bitrate ||
-                            window.preferences.Bitrate != bitrate || !Equals(window.videoBitrate.SelectedValue, bitrate))
+                        if (window._videoSettingsSession!.Current.Bitrate != bitrate ||
+                            window._preferences.Bitrate != bitrate || !Equals(window.videoBitrate.SelectedValue, bitrate))
                             throw new IOException("Bitrate target not acknowledged and synchronized to preferences");
                     }
                 }
-                else if(mode is "deflate" or "lossless"){window.ChangeVideoSettings(30,2_000_000);if(window.videoSettingsSession!.Pending)throw new IOException("Deflate accepted irrelevant bitrate action");}
-                if(window.smokeFrames<generation)throw new IOException("Settings stalled media");window.StopConnection();await running;
-                if(window.videoSettingsSession is not null||mode=="audio"&&audio?.Disposed!=true)throw new IOException("Settings/audio cleanup missing");
+                else if(mode is "deflate" or "lossless"){window.ChangeVideoSettings(30,2_000_000);if(window._videoSettingsSession!.Pending)throw new IOException("Deflate accepted irrelevant bitrate action");}
+                if(window._smokeFrames<generation)throw new IOException("Settings stalled media");window.StopConnection();await running;
+                if(window._videoSettingsSession is not null||mode=="audio"&&audio?.Disposed!=true)throw new IOException("Settings/audio cleanup missing");
                 Console.WriteLine($"PASS actual WPF video settings mode={mode}: FPS/bitrate/automatic menu, pending/cooldown/keyframe-present confirmation, same-size generation changes, optional audio continuity and clean disconnect; synthetic media, no physical quality claim");window.Close();app.Shutdown();
             }
             catch(Exception e){Console.Error.WriteLine(e);Environment.ExitCode=1;window.StopConnection();if(running is not null)try{await running;}catch{}window.Close();app.Shutdown(1);}

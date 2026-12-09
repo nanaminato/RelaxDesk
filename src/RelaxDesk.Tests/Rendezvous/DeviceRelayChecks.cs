@@ -28,10 +28,10 @@ internal static class DeviceRelayChecks
 {
     sealed class CandidateClock : TimeProvider
     {
-        long timestamp;
+        long _timestamp;
         public override long TimestampFrequency => TimeSpan.TicksPerSecond;
-        public override long GetTimestamp() => timestamp;
-        public void Advance(TimeSpan elapsed) => timestamp += elapsed.Ticks;
+        public override long GetTimestamp() => _timestamp;
+        public void Advance(TimeSpan elapsed) => _timestamp += elapsed.Ticks;
     }
 
     sealed record HostResourceSample(double CpuMs, long WorkingSetBytes, long PrivateBytes, int Handles, int Threads);
@@ -53,25 +53,25 @@ internal static class DeviceRelayChecks
 
     sealed class DownloadSink(byte[] expected) : IIncomingTransferFile
     {
-        readonly MemoryStream received = new(expected.Length);
+        readonly MemoryStream _received = new(expected.Length);
         public Task Write(long offset, byte[] data, CancellationToken cancellation)
         {
             cancellation.ThrowIfCancellationRequested();
-            if (offset != received.Length) throw new InvalidDataException("Download offset mismatch");
-            received.Write(data);
+            if (offset != _received.Length) throw new InvalidDataException("Download offset mismatch");
+            _received.Write(data);
             return Task.CompletedTask;
         }
 
         public Task Commit(string expectedHash, CancellationToken cancellation)
         {
             cancellation.ThrowIfCancellationRequested();
-            var bytes = received.GetBuffer().AsSpan(0, checked((int)received.Length));
+            var bytes = _received.GetBuffer().AsSpan(0, checked((int)_received.Length));
             if (!bytes.SequenceEqual(expected) || Convert.ToHexString(SHA256.HashData(bytes)) != expectedHash)
                 throw new InvalidDataException("QUIC download payload or hash changed");
             return Task.CompletedTask;
         }
 
-        public ValueTask DisposeAsync() => received.DisposeAsync();
+        public ValueTask DisposeAsync() => _received.DisposeAsync();
     }
 
     public static async Task RunContainer(string origin, string certificate, string? hostPath, TimeSpan? soakDuration = null)
@@ -308,7 +308,7 @@ internal static class DeviceRelayChecks
             var frame = new MicrophoneFrame(1, 0, [0xF8, 0xFF, 0xFE], Discontinuity: true);
             await MicrophoneProtocol.Write(viewerStream, frame, ct);
             var received = await MicrophoneProtocol.Read(hostStream, ct);
-            if (received.Sequence != frame.Sequence || received.Timestamp100ns != frame.Timestamp100ns ||
+            if (received.Sequence != frame.Sequence || received.Timestamp100Ns != frame.Timestamp100Ns ||
                 !received.Discontinuity || !received.Opus.AsSpan().SequenceEqual(frame.Opus) ||
                 !microphoneAdmission.CanWrite(offer, target))
                 throw new IOException("Relay changed the microphone frame");

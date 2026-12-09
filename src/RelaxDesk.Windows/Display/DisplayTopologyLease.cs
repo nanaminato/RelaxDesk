@@ -10,17 +10,17 @@ public sealed class DisplayTopologyLease
     const uint Supplied = 0x20, Validate = 0x40, Apply = 0x80, AllowChanges = 0x400;
     const uint DatabaseCurrent = 0x0F;
     const int InsufficientBuffer = 122;
-    readonly DisplayPath[] originalPaths;
-    readonly DisplayMode[] originalModes;
-    DisplayPath? virtualPath;
+    readonly DisplayPath[] _originalPaths;
+    readonly DisplayMode[] _originalModes;
+    DisplayPath? _virtualPath;
 
     public DisplayTopologyLease()
     {
-        (originalPaths, originalModes) = Read(ActivePaths);
-        if (!originalPaths.Any(path => path.Target.Technology != IndirectVirtual &&
+        (_originalPaths, _originalModes) = Read(ActivePaths);
+        if (!_originalPaths.Any(path => path.Target.Technology != IndirectVirtual &&
                 !IsRelaxDeskAdapter(path.Target.Adapter.Low, path.Target.Adapter.High)))
             throw new InvalidOperationException("An active physical display is required to start a virtual display lease.");
-        Check(SetDisplayConfig((uint)originalPaths.Length, originalPaths, (uint)originalModes.Length, originalModes,
+        Check(SetDisplayConfig((uint)_originalPaths.Length, _originalPaths, (uint)_originalModes.Length, _originalModes,
             Supplied | Validate), "The original display configuration could not be validated for restoration");
     }
 
@@ -33,7 +33,7 @@ public sealed class DisplayTopologyLease
             .GroupBy(path => (path.Target.Adapter, path.Target.Id)).ToArray();
         if (candidates.Length == 0) return false;
         if (candidates.Length != 1) throw new InvalidOperationException("The driver must expose one virtual monitor.");
-        var sourcesInUse = originalPaths.Select(path => (path.Source.Adapter, path.Source.Id)).ToHashSet();
+        var sourcesInUse = _originalPaths.Select(path => (path.Source.Adapter, path.Source.Id)).ToHashSet();
         var selected = candidates[0]
             .Where(path => !sourcesInUse.Contains((path.Source.Adapter, path.Source.Id)))
             .OrderByDescending(path => (path.Flags & PathActive) != 0).FirstOrDefault();
@@ -45,8 +45,8 @@ public sealed class DisplayTopologyLease
         selected.Flags = PathActive;
         selected.Source.ModeIndex = InvalidModeIndex;
         selected.Target.ModeIndex = InvalidModeIndex;
-        ApplyTemporary([.. originalPaths, selected], originalModes);
-        virtualPath = selected;
+        ApplyTemporary([.. _originalPaths, selected], _originalModes);
+        _virtualPath = selected;
         var (active, _) = Read(ActivePaths);
         var output = active.Where(path => SameTarget(path, selected)).ToArray();
         if (output.Length != 1 || !MatchesActivePaths(active, selected, privacy: false))
@@ -63,7 +63,7 @@ public sealed class DisplayTopologyLease
 
     public void EnablePrivacy()
     {
-        if (virtualPath is not { } selected || !IsIntact(privacy: false))
+        if (_virtualPath is not { } selected || !IsIntact(privacy: false))
             throw new InvalidOperationException("The virtual display topology changed before privacy mode could start.");
         var (active, modes) = Read(ActivePaths);
         var current = active.Single(path => SameTarget(path, selected));
@@ -99,7 +99,7 @@ public sealed class DisplayTopologyLease
     }
 
     public bool IsIntact(bool privacy) =>
-        virtualPath is { } selected && MatchesActivePaths(Read(ActivePaths).Paths, selected, privacy);
+        _virtualPath is { } selected && MatchesActivePaths(Read(ActivePaths).Paths, selected, privacy);
 
     public static bool IsOnlyActiveDisplay(string identity)
     {
@@ -110,14 +110,14 @@ public sealed class DisplayTopologyLease
 
     bool MatchesActivePaths(DisplayPath[] active, DisplayPath selected, bool privacy) =>
         active.Count(path => SameTarget(path, selected)) == 1 &&
-        (privacy ? active.Length == 1 : active.Length == originalPaths.Length + 1 &&
-            originalPaths.All(original => active.Any(path => SameTarget(path, original))));
+        (privacy ? active.Length == 1 : active.Length == _originalPaths.Length + 1 &&
+            _originalPaths.All(original => active.Any(path => SameTarget(path, original))));
 
     public bool Restore()
     {
         // These flags deliberately omit SAVE_TO_DATABASE. Windows' default
         // topology is preserved as a fallback for unplugged or renumbered outputs.
-        if (SetDisplayConfig((uint)originalPaths.Length, originalPaths, (uint)originalModes.Length, originalModes,
+        if (SetDisplayConfig((uint)_originalPaths.Length, _originalPaths, (uint)_originalModes.Length, _originalModes,
             Supplied | Apply) != 0) return false;
         return MatchesOriginal();
     }
@@ -125,12 +125,12 @@ public sealed class DisplayTopologyLease
     public bool MatchesOriginal()
     {
         var (active, modes) = Read(ActivePaths);
-        return active.Length == originalPaths.Length && originalPaths.All(original =>
+        return active.Length == _originalPaths.Length && _originalPaths.All(original =>
             active.Any(path => SameTarget(path, original) && path.Source.Adapter == original.Source.Adapter &&
                 path.Source.Id == original.Source.Id && path.Target.Rotation == original.Target.Rotation &&
                 path.Target.Scaling == original.Target.Scaling && path.Target.RefreshNumerator == original.Target.RefreshNumerator &&
                 path.Target.RefreshDenominator == original.Target.RefreshDenominator &&
-                SameSourceGeometry(path.Source.ModeIndex, modes, original.Source.ModeIndex, originalModes)));
+                SameSourceGeometry(path.Source.ModeIndex, modes, original.Source.ModeIndex, _originalModes)));
     }
 
     static bool SameSourceGeometry(uint current, DisplayMode[] modes, uint original, DisplayMode[] originalModes)

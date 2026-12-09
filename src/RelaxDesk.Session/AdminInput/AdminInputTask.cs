@@ -95,8 +95,8 @@ internal sealed class AdminInputTask : IAdminInputTaskRegistration
             throw new SecurityException("Invalid scheduled input request");
         dynamic task = Resolve(executable, request.Owner);
         string[] arguments = [fingerprint, .. request.Arguments()];
-        const int UseSessionId = 4;
-        _ = task.RunEx(arguments, UseSessionId, sessionId, null);
+        const int useSessionId = 4;
+        _ = task.RunEx(arguments, useSessionId, sessionId, null);
     }
 
     static object Resolve(string executable, string owner)

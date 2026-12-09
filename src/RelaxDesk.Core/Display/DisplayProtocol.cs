@@ -28,53 +28,53 @@ public static class DisplayProtocol
 // explicitly supplied bounded input/release actions under the same lock.
 public sealed class DisplaySwitchSession
 {
-    readonly object sync=new();
-    DisplaySessionInfo state;
-    string? pending;
-    bool ready;
-    bool suspended;
-    bool configured=true;
-    readonly bool topologyAware;
-    public DisplaySwitchSession(DisplaySessionInfo initial,bool topologyAware=false){this.topologyAware=topologyAware;state=DisplayProtocol.Validate(initial,topologyAware);}
-    public DisplaySessionInfo Snapshot {get{lock(sync)return DisplayProtocol.Validate(state,topologyAware);}}
-    public long Generation {get{lock(sync)return state.Generation;}}
-    public string Selected {get{lock(sync)return state.Selected;}}
-    public bool Unavailable {get{lock(sync)return state.Unavailable;}}
-    public string? Pending {get{lock(sync)return pending;}}
-    public bool Ready {get{lock(sync)return ready&&configured&&pending is null&&!suspended&&!state.Unavailable;}}
-    public bool Configured{get{lock(sync)return configured&&!suspended&&!state.Unavailable;}}
+    readonly object _sync=new();
+    DisplaySessionInfo _state;
+    string? _pending;
+    bool _ready;
+    bool _suspended;
+    bool _configured=true;
+    readonly bool _topologyAware;
+    public DisplaySwitchSession(DisplaySessionInfo initial,bool topologyAware=false){this._topologyAware=topologyAware;_state=DisplayProtocol.Validate(initial,topologyAware);}
+    public DisplaySessionInfo Snapshot {get{lock(_sync)return DisplayProtocol.Validate(_state,_topologyAware);}}
+    public long Generation {get{lock(_sync)return _state.Generation;}}
+    public string Selected {get{lock(_sync)return _state.Selected;}}
+    public bool Unavailable {get{lock(_sync)return _state.Unavailable;}}
+    public string? Pending {get{lock(_sync)return _pending;}}
+    public bool Ready {get{lock(_sync)return _ready&&_configured&&_pending is null&&!_suspended&&!_state.Unavailable;}}
+    public bool Configured{get{lock(_sync)return _configured&&!_suspended&&!_state.Unavailable;}}
     public void Request(string id,long generation,Action release)
     {_=TryRequest(id,generation,release);}
     public bool TryRequest(string id,long generation,Action release)
     {
-        lock(sync)
+        lock(_sync)
         {
-            if(topologyAware&&(generation<state.Generation||suspended))return false;
-            if(!ready&&!(topologyAware&&state.Unavailable)||pending is not null||generation!=state.Generation||!state.Allowed.Contains(id,StringComparer.Ordinal)||state.Generation==1_000_000)throw new InvalidDataException("Unauthorized or concurrent display switch");
-            ready=false;release();pending=id;return true;
+            if(_topologyAware&&(generation<_state.Generation||_suspended))return false;
+            if(!_ready&&!(_topologyAware&&_state.Unavailable)||_pending is not null||generation!=_state.Generation||!_state.Allowed.Contains(id,StringComparer.Ordinal)||_state.Generation==1_000_000)throw new InvalidDataException("Unauthorized or concurrent display switch");
+            _ready=false;release();_pending=id;return true;
         }
     }
     public DisplaySessionInfo Commit(string id,Action activate)
     {
-        lock(sync)
+        lock(_sync)
         {
-            if(pending!=id)throw new InvalidDataException("Display switch has no matching request");
-            activate();state=state with{Selected=id,Generation=state.Generation+1,Unavailable=false};pending=null;configured=!topologyAware;return DisplayProtocol.Validate(state,topologyAware);
+            if(_pending!=id)throw new InvalidDataException("Display switch has no matching request");
+            activate();_state=_state with{Selected=id,Generation=_state.Generation+1,Unavailable=false};_pending=null;_configured=!_topologyAware;return DisplayProtocol.Validate(_state,_topologyAware);
         }
     }
     public DisplaySessionInfo? CommitIfPending(string id,Action activate)
-    {lock(sync){if(suspended||pending!=id)return null;return Commit(id,activate);}}
+    {lock(_sync){if(_suspended||_pending!=id)return null;return Commit(id,activate);}}
     public void SuspendTopology(Action release)
-    {lock(sync){if(!topologyAware)throw new IOException("Display topology refresh was not negotiated");if(suspended)return;ready=false;configured=false;pending=null;suspended=true;release();}}
+    {lock(_sync){if(!_topologyAware)throw new IOException("Display topology refresh was not negotiated");if(_suspended)return;_ready=false;_configured=false;_pending=null;_suspended=true;release();}}
     public DisplaySessionInfo ApplyTopology(DisplaySessionInfo update,Action activate)
     {
         update=DisplayProtocol.Validate(update,true);
-        lock(sync){if(!topologyAware||!suspended||update.Generation!=state.Generation+1)throw new InvalidDataException("Unexpected topology commit");activate();state=update;pending=null;ready=false;configured=false;suspended=false;return DisplayProtocol.Validate(state,true);}
+        lock(_sync){if(!_topologyAware||!_suspended||update.Generation!=_state.Generation+1)throw new InvalidDataException("Unexpected topology commit");activate();_state=update;_pending=null;_ready=false;_configured=false;_suspended=false;return DisplayProtocol.Validate(_state,true);}
     }
     public bool ConfirmConfiguration(long generation)
-    {lock(sync){if(!topologyAware||generation!=state.Generation||pending is not null||suspended||state.Unavailable)return false;configured=true;return true;}}
+    {lock(_sync){if(!_topologyAware||generation!=_state.Generation||_pending is not null||_suspended||_state.Unavailable)return false;_configured=true;return true;}}
     public bool Confirm(long generation)
-    {lock(sync){if(generation!=state.Generation||pending is not null||suspended||state.Unavailable||!configured)return false;ready=true;return true;}}
+    {lock(_sync){if(generation!=_state.Generation||_pending is not null||_suspended||_state.Unavailable||!_configured)return false;_ready=true;return true;}}
     public bool TryInput(long generation,Action inject)
-    {lock(sync){if(!ready||!configured||pending is not null||suspended||state.Unavailable||generation!=state.Generation)return false;inject();return true;}}
+    {lock(_sync){if(!_ready||!_configured||_pending is not null||_suspended||_state.Unavailable||generation!=_state.Generation)return false;inject();return true;}}
 }

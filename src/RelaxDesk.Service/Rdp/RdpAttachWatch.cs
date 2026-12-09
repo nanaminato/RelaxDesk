@@ -100,23 +100,23 @@ static class RdpAttachWatch
 
     sealed class Attachment : IAsyncDisposable
     {
-        readonly LoopbackTcpRelay relay;
-        readonly string hostExe, logPath;
-        readonly uint session;
-        int helperPid;
+        readonly LoopbackTcpRelay _relay;
+        readonly string _hostExe, _logPath;
+        readonly uint _session;
+        int _helperPid;
         Attachment(LoopbackTcpRelay relay, string hostExe, string logPath, uint session)
         {
-            this.relay = relay; this.hostExe = hostExe; this.logPath = logPath; this.session = session;
+            this._relay = relay; this._hostExe = hostExe; this._logPath = logPath; this._session = session;
         }
-        public int HelperPid => helperPid;
+        public int HelperPid => _helperPid;
         public WtsConnectState State { get; private set; }
         public bool? Locked { get; private set; }
         public bool IsAlive
         {
             get
             {
-                if (helperPid <= 0 || !relay.IsListening) return false;
-                try { using var process = System.Diagnostics.Process.GetProcessById(helperPid); return !process.HasExited; }
+                if (_helperPid <= 0 || !_relay.IsListening) return false;
+                try { using var process = System.Diagnostics.Process.GetProcessById(_helperPid); return !process.HasExited; }
                 catch (ArgumentException) { return false; }
             }
         }
@@ -131,8 +131,8 @@ static class RdpAttachWatch
             {
                 string clientArguments = $"--rdp-session-client --relay-port {relay.ListenPort} --placement hidden " +
                     $"--log \"{Path.Combine(Path.GetDirectoryName(logPath)!, "client-watch.log")}\" --max-seconds 86400";
-                attachment.helperPid = checked((int)InteractiveSessionLauncher.LaunchInConsoleSession(hostExe, clientArguments, session));
-                Log(logPath, $"watch_client_launched helper_pid={attachment.helperPid} relay_port={relay.ListenPort}");
+                attachment._helperPid = checked((int)InteractiveSessionLauncher.LaunchInConsoleSession(hostExe, clientArguments, session));
+                Log(logPath, $"watch_client_launched helper_pid={attachment._helperPid} relay_port={relay.ListenPort}");
                 var clock = System.Diagnostics.Stopwatch.StartNew();
                 while (clock.Elapsed < timeout)
                 {
@@ -161,10 +161,10 @@ static class RdpAttachWatch
 
         public async ValueTask DisposeAsync()
         {
-            if (helperPid > 0) SessionUserProcess.TryTerminate(helperPid, TimeSpan.FromSeconds(5));
-            helperPid = 0;
-            await relay.DisposeAsync();
-            Log(logPath, "watch_client_stopped session=" + session);
+            if (_helperPid > 0) SessionUserProcess.TryTerminate(_helperPid, TimeSpan.FromSeconds(5));
+            _helperPid = 0;
+            await _relay.DisposeAsync();
+            Log(_logPath, "watch_client_stopped session=" + _session);
         }
     }
 

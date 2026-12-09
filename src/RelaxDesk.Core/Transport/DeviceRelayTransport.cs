@@ -8,19 +8,19 @@ namespace RelaxDesk.Core;
 
 public sealed class DeviceRelayTransport : ISessionTransport, IDisposable
 {
-    readonly DeviceRelayTarget target;
-    internal DeviceRelayTarget Target => Volatile.Read(ref selectedAlias)?.Target ?? target;
-    DeviceRelayTarget[] aliases = [];
-    DeviceRelayTransport? selectedAlias;
-    readonly HttpClient http;
-    readonly HttpMessageInvoker? sockets;
-    readonly HttpMessageInvoker? pinnedSockets;
-    readonly ECDsa viewerKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
-    readonly TrafficAccountingCounters? videoTraffic;
-    readonly TrafficAccountingCounters? controlTraffic;
-    readonly Func<CancellationToken, Task>? delayControlWriteForTests;
-    long sequence;
-    string? session;
+    readonly DeviceRelayTarget _target;
+    internal DeviceRelayTarget Target => Volatile.Read(ref _selectedAlias)?.Target ?? _target;
+    DeviceRelayTarget[] _aliases = [];
+    DeviceRelayTransport? _selectedAlias;
+    readonly HttpClient _http;
+    readonly HttpMessageInvoker? _sockets;
+    readonly HttpMessageInvoker? _pinnedSockets;
+    readonly ECDsa _viewerKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+    readonly TrafficAccountingCounters? _videoTraffic;
+    readonly TrafficAccountingCounters? _controlTraffic;
+    readonly Func<CancellationToken, Task>? _delayControlWriteForTests;
+    long _sequence;
+    string? _session;
 
     public DeviceRelayTransport(DeviceRelayTarget target, IReadOnlyList<DeviceRelayTarget>? alternatives = null) :
         this(target, DeviceDirectoryTls.Handler(target.Directory), null)
@@ -30,7 +30,7 @@ public sealed class DeviceRelayTransport : ISessionTransport, IDisposable
         {
             if (alternatives.Count > 15 || alternatives.Any(alias => alias is null || !alias.MatchesFingerprint(target.HostFingerprint)))
                 throw new ArgumentException("Directory aliases must share the pinned Host fingerprint", nameof(alternatives));
-            aliases = alternatives.DistinctBy(alias => (alias.Directory.Origin, alias.Directory.ServerId, alias.DeviceId))
+            _aliases = alternatives.DistinctBy(alias => (alias.Directory.Origin, alias.Directory.ServerId, alias.DeviceId))
                 .Where(alias => (alias.Directory.Origin, alias.Directory.ServerId, alias.DeviceId) !=
                     (target.Directory.Origin, target.Directory.ServerId, target.DeviceId)).ToArray();
         }
@@ -44,21 +44,21 @@ public sealed class DeviceRelayTransport : ISessionTransport, IDisposable
     internal DeviceRelayTransport(DeviceRelayTarget target, HttpMessageHandler handler, HttpMessageInvoker? sockets,
         bool measureVideo = false, bool measureControl = false, Func<CancellationToken, Task>? delayControlWriteForTests = null)
     {
-        this.target = target;
-        videoTraffic = measureVideo ? new TrafficAccountingCounters() : null;
-        controlTraffic = measureControl ? new TrafficAccountingCounters() : null;
-        this.delayControlWriteForTests = delayControlWriteForTests;
+        this._target = target;
+        _videoTraffic = measureVideo ? new TrafficAccountingCounters() : null;
+        _controlTraffic = measureControl ? new TrafficAccountingCounters() : null;
+        this._delayControlWriteForTests = delayControlWriteForTests;
         if (sockets is null && target.Directory.CertificateSha256 is not null)
-            pinnedSockets = new HttpMessageInvoker(handler, disposeHandler: false);
-        this.sockets = sockets ?? pinnedSockets;
-        http = new(handler);
+            _pinnedSockets = new HttpMessageInvoker(handler, disposeHandler: false);
+        this._sockets = sockets ?? _pinnedSockets;
+        _http = new(handler);
     }
 
     public async ValueTask<SessionStream> OpenAsync(string host, int port, SessionStreamKind kind, CancellationToken cancellation)
     {
-        if (Volatile.Read(ref selectedAlias) is { } selected)
+        if (Volatile.Read(ref _selectedAlias) is { } selected)
             return await selected.OpenSingle(kind, cancellation).ConfigureAwait(false);
-        if (kind != SessionStreamKind.Control || aliases.Length == 0)
+        if (kind != SessionStreamKind.Control || _aliases.Length == 0)
             return await OpenSingle(kind, cancellation).ConfigureAwait(false);
 
         using var budget = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
@@ -71,7 +71,7 @@ public sealed class DeviceRelayTransport : ISessionTransport, IDisposable
         }
 
         IOException? lastFailure = null;
-        foreach (var alias in aliases)
+        foreach (var alias in _aliases)
         {
             if (budget.IsCancellationRequested) break;
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(budget.Token);
@@ -80,7 +80,7 @@ public sealed class DeviceRelayTransport : ISessionTransport, IDisposable
             try
             {
                 var connection = await route.OpenSingle(kind, deadline.Token).ConfigureAwait(false);
-                Volatile.Write(ref selectedAlias, route);
+                Volatile.Write(ref _selectedAlias, route);
                 return connection;
             }
             catch (Exception error) when (error is IOException or OperationCanceledException)
@@ -89,7 +89,7 @@ public sealed class DeviceRelayTransport : ISessionTransport, IDisposable
             }
             finally
             {
-                if (!ReferenceEquals(Volatile.Read(ref selectedAlias), route)) route.Dispose();
+                if (!ReferenceEquals(Volatile.Read(ref _selectedAlias), route)) route.Dispose();
             }
         }
         cancellation.ThrowIfCancellationRequested();
@@ -106,31 +106,31 @@ public sealed class DeviceRelayTransport : ISessionTransport, IDisposable
         {
             if (kind == SessionStreamKind.Control)
             {
-                var origin = target.Directory.Origin;
-                if (DeviceDirectorySettings.Parse(origin.AbsoluteUri, target.Directory.ServerId.ToString("D")) is null ||
-                    !DeviceDirectoryProtocol.IsDeviceId(target.DeviceId) || !DeviceDirectoryProtocol.IsHash(target.HostFingerprint))
+                var origin = _target.Directory.Origin;
+                if (DeviceDirectorySettings.Parse(origin.AbsoluteUri, _target.Directory.ServerId.ToString("D")) is null ||
+                    !DeviceDirectoryProtocol.IsDeviceId(_target.DeviceId) || !DeviceDirectoryProtocol.IsHash(_target.HostFingerprint))
                     throw new InvalidDataException("Invalid relay target");
                 using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(origin, DeviceRelayProtocol.SessionPath))
                 {
-                    Content = JsonContent.Create(new DeviceRelayRequest(target.Directory.ServerId, target.DeviceId, DeviceIdentity.Export(viewerKey)))
+                    Content = JsonContent.Create(new DeviceRelayRequest(_target.Directory.ServerId, _target.DeviceId, DeviceIdentity.Export(_viewerKey)))
                 };
-                using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token).ConfigureAwait(false);
+                using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token).ConfigureAwait(false);
                 if (response.StatusCode == HttpStatusCode.NotFound) throw new IOException("Device relay is unavailable");
                 response.EnsureSuccessStatusCode();
                 await response.Content.LoadIntoBufferAsync(4096, deadline.Token).ConfigureAwait(false);
                 reservation = await response.Content.ReadFromJsonAsync<DeviceRelaySession>(deadline.Token).ConfigureAwait(false);
-                session = reservation?.Token;
+                _session = reservation?.Token;
             }
-            if (session is null) throw new IOException("Relay control channel has not been opened");
-            var socket = await DeviceRelayProtocol.Open(target.Directory.Origin, DeviceRelayProtocol.ViewerPath,
-                session, deadline.Token, kind, sockets, viewerKey, Interlocked.Increment(ref sequence),
+            if (_session is null) throw new IOException("Relay control channel has not been opened");
+            var socket = await DeviceRelayProtocol.Open(_target.Directory.Origin, DeviceRelayProtocol.ViewerPath,
+                _session, deadline.Token, kind, _sockets, _viewerKey, Interlocked.Increment(ref _sequence),
                 classifyAuthenticationFailure: true).ConfigureAwait(false);
             opened = true;
-            var stream = new RelaySocketStream(socket, kind == SessionStreamKind.Control ? delayControlWriteForTests : null);
+            var stream = new RelaySocketStream(socket, kind == SessionStreamKind.Control ? _delayControlWriteForTests : null);
             var counters = kind switch
             {
-                SessionStreamKind.Video => videoTraffic,
-                SessionStreamKind.Control => controlTraffic,
+                SessionStreamKind.Video => _videoTraffic,
+                SessionStreamKind.Control => _controlTraffic,
                 _ => null
             };
             return new(counters is null ? stream : new TrafficAccountingStream(stream, sharedCounters: counters));
@@ -148,28 +148,28 @@ public sealed class DeviceRelayTransport : ISessionTransport, IDisposable
         }
     }
 
-    internal long VideoRelayReceivedBytes => videoTraffic is null ? 0 : Interlocked.Read(ref videoTraffic.ReadBytes);
-    internal ChannelTrafficSnapshot ControlRelayTraffic => controlTraffic is null ? new(0, 0) :
-        new(Interlocked.Read(ref controlTraffic.ReadBytes), Interlocked.Read(ref controlTraffic.WrittenBytes));
+    internal long VideoRelayReceivedBytes => _videoTraffic is null ? 0 : Interlocked.Read(ref _videoTraffic.ReadBytes);
+    internal ChannelTrafficSnapshot ControlRelayTraffic => _controlTraffic is null ? new(0, 0) :
+        new(Interlocked.Read(ref _controlTraffic.ReadBytes), Interlocked.Read(ref _controlTraffic.WrittenBytes));
 
     async Task ReleaseReservation(string token)
     {
         using var deadline = new CancellationTokenSource(TimeSpan.FromMilliseconds(300));
-        using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(target.Directory.Origin, DeviceRelayProtocol.CancelPath));
+        using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(_target.Directory.Origin, DeviceRelayProtocol.CancelPath));
         request.Headers.Add(DeviceRelayProtocol.TokenHeader, token);
-        request.Headers.Add(DeviceRelayProtocol.ProofHeader, DeviceRelayProtocol.SignCancellation(viewerKey, token));
+        request.Headers.Add(DeviceRelayProtocol.ProofHeader, DeviceRelayProtocol.SignCancellation(_viewerKey, token));
         try
         {
-            using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token).ConfigureAwait(false);
+            using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token).ConfigureAwait(false);
         }
         catch (Exception error) when (error is HttpRequestException or IOException or OperationCanceledException) { }
     }
 
     public void Dispose()
     {
-        Interlocked.Exchange(ref selectedAlias, null)?.Dispose();
-        viewerKey.Dispose();
-        pinnedSockets?.Dispose();
-        http.Dispose();
+        Interlocked.Exchange(ref _selectedAlias, null)?.Dispose();
+        _viewerKey.Dispose();
+        _pinnedSockets?.Dispose();
+        _http.Dispose();
     }
 }

@@ -7,11 +7,11 @@ public sealed record SessionFailure(string Worker, string Stage, long CompletedF
 // A resulting ChannelClosedException must not replace that causal fault.
 public sealed class FirstSessionFailure
 {
-    SessionFailure? first;
-    public SessionFailure? First => Volatile.Read(ref first);
+    SessionFailure? _first;
+    public SessionFailure? First => Volatile.Read(ref _first);
     public bool Record(string worker, string stage, long frames, Exception error)
     {
         while (error is ChannelClosedException or AggregateException && error.InnerException is not null) error = error.InnerException;
-        return Interlocked.CompareExchange(ref first, new(worker, stage, frames, error), null) is null;
+        return Interlocked.CompareExchange(ref _first, new(worker, stage, frames, error), null) is null;
     }
 }

@@ -427,9 +427,9 @@ internal static class DeviceDirectoryChecks
 
     sealed class ManualTime : TimeProvider
     {
-        long now;
+        long _now;
         public override long TimestampFrequency => TimeSpan.TicksPerSecond;
-        public override long GetTimestamp() => Interlocked.Read(ref now);
-        public void Advance(TimeSpan duration) => Interlocked.Add(ref now, duration.Ticks);
+        public override long GetTimestamp() => Interlocked.Read(ref _now);
+        public void Advance(TimeSpan duration) => Interlocked.Add(ref _now, duration.Ticks);
     }
 }

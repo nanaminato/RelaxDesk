@@ -69,7 +69,7 @@ public sealed partial class ComputerManagerWindow
             try
             {
                 using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-                while (window.collection is null) await Task.Delay(20, timeout.Token);
+                while (window._collection is null) await Task.Delay(20, timeout.Token);
                 await Confirm(accept: false);
                 if (store.Load() is { Entries.Length: > 0 }) throw new IOException("Cancelled import wrote a device");
                 await Confirm(accept: true);

@@ -35,7 +35,7 @@ public sealed partial class ViewerWindow
         var independentMetrics = new List<string>();
         if (bitmapDecodeMode is { } requestedDecodeMode) window.videoDecodeMode.SelectedIndex = (int)requestedDecodeMode;
         if (bitmapDecodeFallback)
-            window.independentBitmapHardwareDecodeForVerification = (id, frame) =>
+            window._independentBitmapHardwareDecodeForVerification = (id, frame) =>
             {
                 if (id == "test-left" && frame.Sequence == 4) throw new ExternalException("Synthetic independent hardware decode failure");
             };
@@ -44,17 +44,17 @@ public sealed partial class ViewerWindow
             window.videoGopSeconds.SelectedValue = 2;
             window.videoRateControl.SelectedIndex = (int)VideoRateControlPreference.ConstrainedVariableBitrate;
         }
-        if (oversized) window.independentMetricsForVerification = independentMetrics.Add;
+        if (oversized) window._independentMetricsForVerification = independentMetrics.Add;
         if (gpuFallback)
-            window.independentGpuStartForVerification = id =>
+            window._independentGpuStartForVerification = id =>
             {
                 if (id == "test-left") throw new NotSupportedException("Synthetic GPU initialization failure");
             };
         var gpuPresents = new System.Collections.Concurrent.ConcurrentDictionary<nint, RenderTiming>();
         var gpuRetired = new System.Collections.Concurrent.ConcurrentDictionary<nint, byte>();
         var sharedGpuReports = new System.Collections.Concurrent.ConcurrentQueue<string>();
-        if (gpu && !oversized) window.sharedGpuMetricsForVerification = sharedGpuReports.Enqueue;
-        if (gpu) window.displayGpuOutputForVerification = (hwnd, timing) =>
+        if (gpu && !oversized) window._sharedGpuMetricsForVerification = sharedGpuReports.Enqueue;
+        if (gpu) window._displayGpuOutputForVerification = (hwnd, timing) =>
         {
             if (timing is { } counters) gpuPresents[hwnd] = counters;
             else gpuRetired[hwnd] = 0;
@@ -62,8 +62,8 @@ public sealed partial class ViewerWindow
         var remembered = new List<string>();
         if (!topology && !initializationRace && !oversized)
         {
-            window.rememberedDisplay = new string('B', 64);
-            window.managedSessionFingerprint = pin;
+            window._rememberedDisplay = new string('B', 64);
+            window._managedSessionFingerprint = pin;
             window.ManagedDisplayChanged = (_, selected) => remembered.Add(selected);
         }
         Task? running=null;
@@ -72,27 +72,27 @@ public sealed partial class ViewerWindow
         {
             try
             {
-                running=window.ConnectVideo();await Until(()=>window.displaySession?.Ready==true);
+                running=window.ConnectVideo();await Until(()=>window._displaySession?.Ready==true);
                 if (oversized)
                 {
-                    await Until(() => window.videoSettingsSession is { Ready: true });
-                    if (capped && (window.videoSettingsSession is not { Current.Bitrate: 2_000_000 } policy ||
+                    await Until(() => window._videoSettingsSession is { Ready: true });
+                    if (capped && (window._videoSettingsSession is not { Current.Bitrate: 2_000_000 } policy ||
                         !policy.Limits.HasFlag(VideoPolicyLimits.Bitrate)))
                         throw new IOException("Primary preview did not get one third of the 6 Mbit/s Host cap");
-                    var layout = window.displaySession!.Snapshot;
-                    int initialVideoGeneration = window.videoSettingsSession!.Current.Generation;
-                    bool primaryReady = gpu ? window.gpuViewportActive && window.viewportVideoWidth == 3840 &&
-                        window.viewportVideoHeight == 2160 : window.image.Source is BitmapSource { PixelWidth: 3840, PixelHeight: 2160 };
+                    var layout = window._displaySession!.Snapshot;
+                    int initialVideoGeneration = window._videoSettingsSession!.Current.Generation;
+                    bool primaryReady = gpu ? window._gpuViewportActive && window._viewportVideoWidth == 3840 &&
+                        window._viewportVideoHeight == 2160 : window.image.Source is BitmapSource { PixelWidth: 3840, PixelHeight: 2160 };
                     if (layout.Selected != "test-primary" || layout.Allowed is not ["test-primary", "test-left"] || !primaryReady)
                         throw new IOException("Oversized layout did not share both displays with a primary preview");
-                    window.sessionToolbar!.DisplaysAction.Items.OfType<MenuItem>()
+                    window._sessionToolbar!.DisplaysAction.Items.OfType<MenuItem>()
                         .Single(item => Equals(item.Header, Strings.Get("Viewer.SeparateDisplayWindows")))
                         .RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
-                    var openedWindows = window.displayWindows.ToArray();
+                    var openedWindows = window._displayWindows.ToArray();
                     if (stallFirstFrame)
                     {
-                        var stalled = window.displayWindows.Single(view => view.Region.DisplayId == "test-left");
-                        var unaffected = window.displayWindows.Single(view => view.Region.DisplayId == "test-primary");
+                        var stalled = window._displayWindows.Single(view => view.Region.DisplayId == "test-left");
+                        var unaffected = window._displayWindows.Single(view => view.Region.DisplayId == "test-primary");
                         await Until(() => stalled.IndependentStop is not null && unaffected.IndependentFrame)
                             .WaitAsync(TimeSpan.FromSeconds(5), timeout.Token);
                         var stalledStream = stalled.IndependentStop;
@@ -100,19 +100,19 @@ public sealed partial class ViewerWindow
                         if (stalled.IndependentFrame || window.DisplayWindowInputReady(stalled))
                             throw new IOException("Stalled independent display was enabled before its first frame");
                         await Until(() => stalled.IndependentFrame).WaitAsync(TimeSpan.FromSeconds(10), timeout.Token);
-                        if (!window.displayWindows.Contains(stalled) || stalled.IndependentStop is null ||
+                        if (!window._displayWindows.Contains(stalled) || stalled.IndependentStop is null ||
                             ReferenceEquals(stalled.IndependentStop, stalledStream) ||
                             stalled.IndependentVideoGeneration != initialVideoGeneration ||
                             !unaffected.IndependentFrame || !ReferenceEquals(unaffected.IndependentStop, activeStream))
                             throw new IOException("First-frame timeout did not isolate and recover the stalled stream");
                         Console.WriteLine("PASS stalled independent first frame times out and rebinds without disturbing the other stream");
                     }
-                    await Until(() => window.displayWindows.Count(view => view.IndependentFrame) == 2)
+                    await Until(() => window._displayWindows.Count(view => view.IndependentFrame) == 2)
                         .WaitAsync(TimeSpan.FromSeconds(12), timeout.Token);
                     if (sustainedBitmap)
                     {
                         byte[] marker = new byte[4];
-                        await Until(() => window.displayWindows.All(view =>
+                        await Until(() => window._displayWindows.All(view =>
                         {
                             if (view.Brush.ImageSource is not BitmapSource source) return false;
                             source.CopyPixels(new Int32Rect(1920, 1080, 1, 1), marker, 4, 0);
@@ -120,7 +120,7 @@ public sealed partial class ViewerWindow
                         })).WaitAsync(TimeSpan.FromSeconds(12), timeout.Token);
                         if (bitmapDecodeFallback)
                         {
-                            if (!window.displayWindows.SequenceEqual(openedWindows) ||
+                            if (!window._displayWindows.SequenceEqual(openedWindows) ||
                                 !openedWindows.Single(view => view.Region.DisplayId == "test-left").IndependentBitmapHardwareFailed ||
                                 independentMetrics.Any(report => report.Contains("display=test-primary ")) ||
                                 !independentMetrics.Any(report => report.Contains("display=test-left ") &&
@@ -131,7 +131,7 @@ public sealed partial class ViewerWindow
                         }
                         Console.WriteLine("PASS both independent bitmap windows present the final changed frame");
                     }
-                    foreach (var view in window.displayWindows)
+                    foreach (var view in window._displayWindows)
                     {
                         if (gpu && (!gpuFallback || view.Region.DisplayId != "test-left"))
                         {
@@ -154,15 +154,15 @@ public sealed partial class ViewerWindow
                     }
                     if (gpuFallback)
                     {
-                        var fallbackView = window.displayWindows.Single(view => view.Region.DisplayId == "test-left");
+                        var fallbackView = window._displayWindows.Single(view => view.Region.DisplayId == "test-left");
                         if (fallbackView.Native is not null)
                             throw new IOException("Independent GPU failure left the native child active");
                         Console.WriteLine("PASS one independent display fell back to bitmap while the other kept its GPU swapchain");
                     }
                     if (recoverStream)
                     {
-                        var interrupted = window.displayWindows.Single(view => view.Region.DisplayId == "test-left");
-                        var unaffected = window.displayWindows.Single(view => view.Region.DisplayId == "test-primary");
+                        var interrupted = window._displayWindows.Single(view => view.Region.DisplayId == "test-left");
+                        var unaffected = window._displayWindows.Single(view => view.Region.DisplayId == "test-primary");
                         var originalStream = interrupted.IndependentStop;
                         var otherStream = unaffected.IndependentStop;
                         nint originalHandle = interrupted.Native?.Handle ?? 0;
@@ -170,7 +170,7 @@ public sealed partial class ViewerWindow
                         if (window.DisplayWindowInputReady(interrupted))
                             throw new IOException("Interrupted display was still enabled for input");
                         await Until(() => interrupted.IndependentFrame).WaitAsync(TimeSpan.FromSeconds(5), timeout.Token);
-                        if (!window.displayWindows.Contains(interrupted) || interrupted.IndependentStop is null ||
+                        if (!window._displayWindows.Contains(interrupted) || interrupted.IndependentStop is null ||
                             ReferenceEquals(interrupted.IndependentStop, originalStream) ||
                             interrupted.IndependentVideoGeneration != initialVideoGeneration ||
                             interrupted.Native?.Handle != originalHandle ||
@@ -180,7 +180,7 @@ public sealed partial class ViewerWindow
                     }
                     if (gpu)
                     {
-                        var resized = window.displayWindows.First(view => view.Native is not null);
+                        var resized = window._displayWindows.First(view => view.Native is not null);
                         nint handle = resized.Native!.Handle;
                         var beforeResize = gpuPresents[handle];
                         resized.Window.Width += 100;
@@ -191,15 +191,15 @@ public sealed partial class ViewerWindow
                         Console.WriteLine("PASS static independent GPU frame repainted on resize with zero readback");
                     }
                     foreach (string id in new[] { "test-primary", "test-left", "unauthorized" })
-                        if (!window.outgoing.TryWrite(InputProtocol.Encode(new("move", X: 32000, Y: 32000),
-                            ++window.sequence, layout.Generation, id)))
+                        if (!window._outgoing.TryWrite(InputProtocol.Encode(new("move", X: 32000, Y: 32000),
+                            ++window._sequence, layout.Generation, id)))
                             throw new IOException("Tagged input could not be queued");
-                    await Until(() => window.outgoing.Depth == 0);
+                    await Until(() => window._outgoing.Depth == 0);
                     await Task.Delay(250, timeout.Token);
-                    var retired = window.displayWindows[0];
-                    var surviving = window.displayWindows[1];
+                    var retired = window._displayWindows[0];
+                    var surviving = window._displayWindows[1];
                     retired.Window.Close();
-                    await Until(() => !window.displayWindows.Contains(retired));
+                    await Until(() => !window._displayWindows.Contains(retired));
                     var placeholder = gpu ? null : BitmapSource.Create(1, 1, 96, 96,
                         System.Windows.Media.PixelFormats.Bgra32, null, new byte[4], 4);
                     using (var reopenDeadline = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token))
@@ -209,7 +209,7 @@ public sealed partial class ViewerWindow
                         {
                             reopenDeadline.Token.ThrowIfCancellationRequested();
                             window.OpenDisplayWindow(retired.Region, placeholder, independentOnly: true);
-                            var reopened = window.displayWindows[^1];
+                            var reopened = window._displayWindows[^1];
                             await Until(() => reopened.IndependentFrame || reopened.IndependentUnavailable)
                                 .WaitAsync(reopenDeadline.Token);
                             if (reopened.IndependentFrame) break;
@@ -217,24 +217,24 @@ public sealed partial class ViewerWindow
                             await Task.Delay(100, reopenDeadline.Token);
                         }
                     }
-                    if (!window.displayWindows.Contains(surviving) || !surviving.IndependentFrame)
+                    if (!window._displayWindows.Contains(surviving) || !surviving.IndependentFrame)
                         throw new IOException("Reopening one independent stream disturbed the other display");
                     Console.WriteLine("PASS static independent stream closes and reopens while the second display stays live");
-                    var rebindWindows = window.displayWindows.ToArray();
-                    await Until(() => window.videoSettingsSession is { Ready: true });
-                    var priorSettings = window.videoSettingsSession!.Current;
+                    var rebindWindows = window._displayWindows.ToArray();
+                    await Until(() => window._videoSettingsSession is { Ready: true });
+                    var priorSettings = window._videoSettingsSession!.Current;
                     window.RequestVideoSettings(15, capped ? 7_000_000 : 2_000_000, priorSettings.MaximumHeight);
-                    if (!window.videoSettingsSession.Pending)
+                    if (!window._videoSettingsSession.Pending)
                         throw new IOException("Viewer did not queue the video settings request");
-                    await Until(() => window.videoSettingsSession is { Ready: true } updated &&
+                    await Until(() => window._videoSettingsSession is { Ready: true } updated &&
                         updated.Current.Generation > priorSettings.Generation && updated.Current.FramesPerSecond == 15 &&
                         updated.Current.Bitrate == 2_000_000 && (!capped || updated.Limits.HasFlag(VideoPolicyLimits.Bitrate)) &&
-                        window.displayWindows.SequenceEqual(rebindWindows) &&
+                        window._displayWindows.SequenceEqual(rebindWindows) &&
                         rebindWindows.All(view => view.IndependentFrame &&
                             view.IndependentVideoGeneration == updated.Current.Generation))
                         .WaitAsync(TimeSpan.FromSeconds(10), timeout.Token);
                     Console.WriteLine("PASS settings generation change rebinds both independent streams in their existing windows");
-                    int updatedVideoGeneration = window.videoSettingsSession!.Current.Generation;
+                    int updatedVideoGeneration = window._videoSettingsSession!.Current.Generation;
                     window.StopConnection();
                     await running;
                     await UntilWindowsClosed();
@@ -327,65 +327,65 @@ public sealed partial class ViewerWindow
                     return;
                 }
                 string initialDisplay = topology || initializationRace ? "all" : "test-left";
-                if(window.sessionToolbar?.DisplaysAction.Items.OfType<MenuItem>().Count(item => item.Tag is string)!=4||
-                    window.displaySession!.Snapshot.Selected!=initialDisplay)throw new IOException("Negotiated display selection missing");
+                if(window._sessionToolbar?.DisplaysAction.Items.OfType<MenuItem>().Count(item => item.Tag is string)!=4||
+                    window._displaySession!.Snapshot.Selected!=initialDisplay)throw new IOException("Negotiated display selection missing");
                 if(initializationRace)
                 {
-                    var original=window.session;await Until(()=>window.displaySession!.Ready&&window.displaySession.Generation==2);
-                    if(!ReferenceEquals(original,window.session)||window.displaySession!.Snapshot.Selected!="all")throw new IOException("Capture initialization race restarted or expanded the session");
+                    var original=window._session;await Until(()=>window._displaySession!.Ready&&window._displaySession.Generation==2);
+                    if(!ReferenceEquals(original,window._session)||window._displaySession!.Snapshot.Selected!="all")throw new IOException("Capture initialization race restarted or expanded the session");
                     window.StopConnection();await running;window.Close();Console.WriteLine("PASS production topology initialization-race injection: bounded output-not-found retry, same authorized target/new generation, configuration+frame acknowledgement, same TLS session and resource cleanup; no access-denied retry or physical capture claim");app.Shutdown();return;
                 }
                 if(topology)
                 {
-                    var identity=window.session;
-                    void Select(string id)=>window.sessionToolbar!.DisplaysAction.Items.Cast<MenuItem>().Single(item=>(string)item.Tag==id).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
-                    Select("test-left");await Until(()=>window.displaySession!.Ready&&window.displaySession.Snapshot.Selected=="test-left");
-                    await Until(()=>window.displaySession!.Ready&&window.displaySession.Snapshot.Displays.Single(d=>d.Primary).Bounds.Width==800);
-                    if(window.displaySession!.Snapshot.Selected!="test-left"||window.displaySession.Snapshot.Displays.Single(d=>d.Primary).DpiX!=144)throw new IOException("Topology resize/DPI update lost selected target");
-                    await Until(()=>window.displaySession.Snapshot.Unavailable&&window.displayUnavailable.IsVisible);
-                    long pausedSequence=window.sequence;window.SendRich(new("key",VirtualKey:65));if(window.sequence!=pausedSequence||window.image.Source is not null||!window.displaySession.CanSelect||window.sessionToolbar!.TextInputAction.IsEnabled)throw new IOException("Removed screen retained pixels/input or blocked explicit selection");
-                    Select("test-primary");await Until(()=>window.displaySession.Ready&&window.displaySession.Snapshot.Selected=="test-primary");
+                    var identity=window._session;
+                    void Select(string id)=>window._sessionToolbar!.DisplaysAction.Items.Cast<MenuItem>().Single(item=>(string)item.Tag==id).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                    Select("test-left");await Until(()=>window._displaySession!.Ready&&window._displaySession.Snapshot.Selected=="test-left");
+                    await Until(()=>window._displaySession!.Ready&&window._displaySession.Snapshot.Displays.Single(d=>d.Primary).Bounds.Width==800);
+                    if(window._displaySession!.Snapshot.Selected!="test-left"||window._displaySession.Snapshot.Displays.Single(d=>d.Primary).DpiX!=144)throw new IOException("Topology resize/DPI update lost selected target");
+                    await Until(()=>window._displaySession.Snapshot.Unavailable&&window.displayUnavailable.IsVisible);
+                    long pausedSequence=window._sequence;window.SendRich(new("key",VirtualKey:65));if(window._sequence!=pausedSequence||window.image.Source is not null||!window._displaySession.CanSelect||window._sessionToolbar!.TextInputAction.IsEnabled)throw new IOException("Removed screen retained pixels/input or blocked explicit selection");
+                    Select("test-primary");await Until(()=>window._displaySession.Ready&&window._displaySession.Snapshot.Selected=="test-primary");
                     if(window.displayUnavailable.IsVisible||window.image.Source is null)throw new IOException("Explicit reselection left the paused overlay or blank surface active");
-                    await Until(()=>window.displaySession.Snapshot.Displays.Length==0&&window.displayUnavailable.IsVisible);
-                    if(window.displaySession.CanSelect||window.displaySession.Ready||window.displayDeadline?.IsEnabled==true)throw new IOException("Headless state kept input/frame timeout active");
-                    await Until(()=>window.displaySession.Snapshot.Displays is[{} replacement]&&replacement.Identity==new string('D',64));
-                    if(!window.displaySession.Snapshot.Unavailable||window.displaySession.Snapshot.Allowed.Length!=0||window.image.Source is not null)throw new IOException("Reused display name expanded authorization");
-                    await Until(()=>window.displaySession.Ready&&window.displaySession.Snapshot.Displays.Length==4);
-                    if(window.displaySession.Snapshot.Selected!="test-primary"||window.displaySession.Snapshot.Allowed.Contains("all")||window.displaySession.Snapshot.Allowed.Contains("test-new")||window.image.Source is not BitmapSource resumed||resumed.PixelWidth!=640)throw new IOException("Original screen restoration leaked a newly attached screen");
-                    await Until(()=>window.displaySession.Ready&&window.displaySession.Snapshot.Displays.Length==3&&window.displaySession.Snapshot.Allowed.Contains("all"));
-                    if(!ReferenceEquals(window.session,identity)||window.displayUnavailable.IsVisible||window.displaySession.Snapshot.Selected!="test-primary")throw new IOException("Topology refresh restarted session or changed preferred screen");
+                    await Until(()=>window._displaySession.Snapshot.Displays.Length==0&&window.displayUnavailable.IsVisible);
+                    if(window._displaySession.CanSelect||window._displaySession.Ready||window._displayDeadline?.IsEnabled==true)throw new IOException("Headless state kept input/frame timeout active");
+                    await Until(()=>window._displaySession.Snapshot.Displays is[{} replacement]&&replacement.Identity==new string('D',64));
+                    if(!window._displaySession.Snapshot.Unavailable||window._displaySession.Snapshot.Allowed.Length!=0||window.image.Source is not null)throw new IOException("Reused display name expanded authorization");
+                    await Until(()=>window._displaySession.Ready&&window._displaySession.Snapshot.Displays.Length==4);
+                    if(window._displaySession.Snapshot.Selected!="test-primary"||window._displaySession.Snapshot.Allowed.Contains("all")||window._displaySession.Snapshot.Allowed.Contains("test-new")||window.image.Source is not BitmapSource resumed||resumed.PixelWidth!=640)throw new IOException("Original screen restoration leaked a newly attached screen");
+                    await Until(()=>window._displaySession.Ready&&window._displaySession.Snapshot.Displays.Length==3&&window._displaySession.Snapshot.Allowed.Contains("all"));
+                    if(!ReferenceEquals(window._session,identity)||window.displayUnavailable.IsVisible||window._displaySession.Snapshot.Selected!="test-primary")throw new IOException("Topology refresh restarted session or changed preferred screen");
                     window.StopConnection();await running;window.Close();Console.WriteLine("PASS actual WPF/Host/TLS topology lifecycle: resize/DPI, selected-screen removal, explicit surviving-screen choice, all screens absent, reused name/new identity denied, original target restored without new-screen/all-union leakage, original all-scope recovered; one session, synthetic surfaces/no system input");app.Shutdown();return;
                 }
-                var initialState = window.displaySession.Snapshot;
+                var initialState = window._displaySession.Snapshot;
                 var left = initialState.Displays.Single(display => display.Id == "test-left");
                 var changedId = initialState with
                 {
                     Displays = [left with { Id = "new-id" }],
                     Allowed = ["new-id"]
                 };
-                if (window.displaySession.Generation != 2 || remembered.Count != 0 ||
-                    ResolveRememberedDisplay(changedId, window.rememberedDisplay) != "new-id" ||
-                    ResolveRememberedDisplay(changedId with { Allowed = [] }, window.rememberedDisplay) is not null ||
+                if (window._displaySession.Generation != 2 || remembered.Count != 0 ||
+                    ResolveRememberedDisplay(changedId, window._rememberedDisplay) != "new-id" ||
+                    ResolveRememberedDisplay(changedId with { Allowed = [] }, window._rememberedDisplay) is not null ||
                     ResolveRememberedDisplay(changedId with { Displays = [left with { Id = "new-id", Identity = new string('D', 64) }] },
-                        window.rememberedDisplay) is not null)
+                        window._rememberedDisplay) is not null)
                     throw new IOException("Remembered display must use an authorized physical identity");
                 long expected=2;
                 foreach(string id in new[]{"test-primary","test-portrait","all","test-left","test-primary"})
                 {
-                    var item=window.sessionToolbar.DisplaysAction.Items.OfType<MenuItem>().Single(item=>Equals(item.Tag,id));
+                    var item=window._sessionToolbar.DisplaysAction.Items.OfType<MenuItem>().Single(item=>Equals(item.Tag,id));
                     item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
-                    if(window.sessionToolbar.TextInputAction.IsEnabled||window.sessionToolbar.RemoteKeyItems.OfType<MenuItem>().Any(item=>item.Tag is RemoteShortcut&&item.IsEnabled))throw new IOException("Input menu remained enabled while switching");
-                    if(window.displaySession.Ready)throw new IOException("Input not paused for switch");
-                    long sequence=window.sequence;window.SendRich(new("key",VirtualKey:65));if(window.sequence!=sequence)throw new IOException("Input queued while display pending");
-                    expected++;await Until(()=>window.displaySession.Ready&&window.displaySession.Generation==expected);
-                    var state=window.displaySession.Snapshot;var bounds=DisplayTopology.Select(state.Displays,state.Selected);
+                    if(window._sessionToolbar.TextInputAction.IsEnabled||window._sessionToolbar.RemoteKeyItems.OfType<MenuItem>().Any(item=>item.Tag is RemoteShortcut&&item.IsEnabled))throw new IOException("Input menu remained enabled while switching");
+                    if(window._displaySession.Ready)throw new IOException("Input not paused for switch");
+                    long sequence=window._sequence;window.SendRich(new("key",VirtualKey:65));if(window._sequence!=sequence)throw new IOException("Input queued while display pending");
+                    expected++;await Until(()=>window._displaySession.Ready&&window._displaySession.Generation==expected);
+                    var state=window._displaySession.Snapshot;var bounds=DisplayTopology.Select(state.Displays,state.Selected);
                     var bitmap = window.image.Source as BitmapSource;
                     if (state.Selected != id || (gpu
-                        ? !window.gpuViewportActive || window.viewportVideoWidth != bounds.Width || window.viewportVideoHeight != bounds.Height
+                        ? !window._gpuViewportActive || window._viewportVideoWidth != bounds.Width || window._viewportVideoHeight != bounds.Height
                         : bitmap is null || bitmap.PixelWidth != bounds.Width || bitmap.PixelHeight != bounds.Height))
                         throw new IOException("Presented image does not match selected display");
-                    if(window.sessionToolbar.DisplaysAction.Items.Cast<MenuItem>().Count(item=>item.IsChecked)!=1)throw new IOException("Selected display mark lost");
-                    if (id == "all" && window.sessionToolbar.DisplaysAction.ToolTip is not string { Length: > 0 })
+                    if(window._sessionToolbar.DisplaysAction.Items.Cast<MenuItem>().Count(item=>item.IsChecked)!=1)throw new IOException("Selected display mark lost");
+                    if (id == "all" && window._sessionToolbar.DisplaysAction.ToolTip is not string { Length: > 0 })
                         throw new IOException("Mixed DPI and rotation hint missing on the all-display canvas");
                     if (id == "all")
                     {
@@ -396,25 +396,25 @@ public sealed partial class ViewerWindow
                             TileGpuTestWindow(window, 0);
                             await Task.Delay(TimeSpan.FromSeconds(2), timeout.Token);
                         }
-                        var split = window.sessionToolbar.DisplaysAction.Items.OfType<MenuItem>().Single(item => item.Tag is null);
+                        var split = window._sessionToolbar.DisplaysAction.Items.OfType<MenuItem>().Single(item => item.Tag is null);
                         split.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
                         await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.ApplicationIdle);
                         if (gpu)
                         {
-                            if (window.displayWindows.Count != state.Displays.Length ||
-                                window.displayWindows.Any(view => view.Native is not { Handle: not 0 }))
+                            if (window._displayWindows.Count != state.Displays.Length ||
+                                window._displayWindows.Any(view => view.Native is not { Handle: not 0 }))
                                 throw new IOException("GPU display windows did not create native child surfaces");
-                            for (int index = 0; index < window.displayWindows.Count; index++)
-                                TileGpuTestWindow(window.displayWindows[index].Window, index + 1);
-                            await Until(() => window.displayWindows.All(view => gpuPresents.ContainsKey(view.Native!.Handle)) &&
+                            for (int index = 0; index < window._displayWindows.Count; index++)
+                                TileGpuTestWindow(window._displayWindows[index].Window, index + 1);
+                            await Until(() => window._displayWindows.All(view => gpuPresents.ContainsKey(view.Native!.Handle)) &&
                                 GraphicsDiagnostics.Resources().Renderers == state.Displays.Length + 1);
                             if (gpuPresents.Values.Any(timing => timing.FullFrameReadbackBytes != 0))
                                 throw new IOException("GPU display windows did not retain independent zero-readback swapchains");
                             await Task.Delay(TimeSpan.FromSeconds(2), timeout.Token);
-                            var closing = window.displayWindows[0];
+                            var closing = window._displayWindows[0];
                             nint closingHandle = closing.Native!.Handle;
                             closing.Window.Close();
-                            await Until(() => !window.displayWindows.Contains(closing));
+                            await Until(() => !window._displayWindows.Contains(closing));
                             if (!gpuRetired.ContainsKey(closingHandle))
                                 throw new IOException("GPU child HWND was destroyed before decoder worker retirement");
                             var remaining = GraphicsDiagnostics.Resources();
@@ -429,17 +429,17 @@ public sealed partial class ViewerWindow
                             continue;
                         }
                         bitmap = window.image.Source as BitmapSource;
-                        if (bitmap is null || window.displayWindows.Count != state.Displays.Length || window.displayWindows.Any(view =>
+                        if (bitmap is null || window._displayWindows.Count != state.Displays.Length || window._displayWindows.Any(view =>
                             !view.Window.IsVisible || !view.IndependentFrame && (!ReferenceEquals(view.Brush.ImageSource, bitmap) ||
                                 view.Brush.Viewbox.X != view.Region.VideoRegion.X || view.Brush.Viewbox.Y != view.Region.VideoRegion.Y) ||
                             !TryMapDisplayWindowInput(view, new System.Windows.Point(0, 0), false, out _, out _)))
                             throw new IOException("Separate windows did not share the presented frame and authorized display regions");
-                        await Until(() => window.displayWindows.All(view => view.IndependentRequest is null));
+                        await Until(() => window._displayWindows.All(view => view.IndependentRequest is null));
                         if (independent)
                         {
-                            await Until(() => window.displayWindows.Count(view => view.IndependentFrame) == 2)
+                            await Until(() => window._displayWindows.Count(view => view.IndependentFrame) == 2)
                                 .WaitAsync(TimeSpan.FromSeconds(8), timeout.Token);
-                            foreach (var view in window.displayWindows.Where(view => view.IndependentFrame))
+                            foreach (var view in window._displayWindows.Where(view => view.IndependentFrame))
                             {
                                 var independentBitmap = (BitmapSource)view.Brush.ImageSource;
                                 byte[] pixel = new byte[4];
@@ -449,7 +449,7 @@ public sealed partial class ViewerWindow
                                 if (pixel[red ? 2 : 0] <= 160 || pixel[red ? 0 : 2] >= 60)
                                     throw new IOException("An independent display window received the wrong pixels");
                             }
-                            var independentSources = window.displayWindows.Where(view => view.IndependentFrame)
+                            var independentSources = window._displayWindows.Where(view => view.IndependentFrame)
                                 .ToDictionary(view => view, view => view.Brush.ImageSource);
                             var canvas = (BitmapSource)window.image.Source;
                             var replacement = new WriteableBitmap(canvas.PixelWidth, canvas.PixelHeight,
@@ -461,7 +461,7 @@ public sealed partial class ViewerWindow
                             window.UpdateDisplayWindows(canvasFrame, gpu: false);
                             if (independentSources.Any(entry => !entry.Key.IndependentFrame ||
                                     !ReferenceEquals(entry.Key.Brush.ImageSource, entry.Value)) ||
-                                window.displayWindows.Where(view => !view.IndependentFrame).Any(view =>
+                                window._displayWindows.Where(view => !view.IndependentFrame).Any(view =>
                                     !ReferenceEquals(view.Brush.ImageSource, replacement)))
                                 throw new IOException("Changing the canvas bitmap did not preserve independent streams and refresh shared crops");
                             window.image.Source = canvas;
@@ -470,10 +470,10 @@ public sealed partial class ViewerWindow
                             Console.WriteLine("PASS WPF displayed two independent TLS media streams in their bound windows");
                             Console.WriteLine("PASS canvas bitmap replacement refreshes shared crops and preserves independent bitmap windows");
                         }
-                        else if (window.independentDisplayClient?.DirectControlEndpoint is not null &&
-                            window.displayWindows.Any(view => !view.IndependentUnavailable || view.IndependentFrame))
+                        else if (window._independentDisplayClient?.DirectControlEndpoint is not null &&
+                            window._displayWindows.Any(view => !view.IndependentUnavailable || view.IndependentFrame))
                             throw new IOException("Unavailable independent media replaced the canvas fallback");
-                        foreach (var view in window.displayWindows.Where(view => !view.IndependentFrame))
+                        foreach (var view in window._displayWindows.Where(view => !view.IndependentFrame))
                         {
                             var container = (FrameworkElement)view.Window.Content;
                             int width = (int)container.ActualWidth, height = (int)container.ActualHeight;
@@ -488,20 +488,20 @@ public sealed partial class ViewerWindow
                                 throw new IOException($"Independent window {view.Region.DisplayId} pixel differs from the shared frame region: actual {string.Join(',', actual)}, expected {string.Join(',', source)}, area {region}");
                         }
                     }
-                    else await Until(() => window.displayWindows.Count == 0);
+                    else await Until(() => window._displayWindows.Count == 0);
                     if (remembered.Count != expected - 2 || remembered[^1] != DisplayPreferenceIdentity(state, id))
                         throw new IOException("Display preference saved before the chosen display was presented or missed the selection");
                 }
-                long displayGeneration=window.displaySession.Generation;
-                window.sessionToolbar.ZoomAction.Items.OfType<MenuItem>().Single(item=>item.Tag is int zoom&&zoom==200).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
-                long before=window.sequence;window.SendRich(new("key",VirtualKey:65));if(window.sequence!=before||window.viewportInputReady)throw new IOException("Input escaped while viewport was changing");
-                await Until(()=>window.viewportInputReady);window.horizontalPan.Value=window.horizontalPan.Maximum;await Until(()=>window.viewportInputReady);
-                if(window.displaySession.Generation!=displayGeneration||window.CurrentViewport.Zoom!=200)throw new IOException("Local zoom changed remote screen generation");
-                window.ToggleFullScreen();window.ToggleFullScreen();await Until(()=>window.viewportInputReady);if(!window.displaySession.Ready)throw new IOException("Fullscreen lost display readiness");
+                long displayGeneration=window._displaySession.Generation;
+                window._sessionToolbar.ZoomAction.Items.OfType<MenuItem>().Single(item=>item.Tag is int zoom&&zoom==200).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                long before=window._sequence;window.SendRich(new("key",VirtualKey:65));if(window._sequence!=before||window._viewportInputReady)throw new IOException("Input escaped while viewport was changing");
+                await Until(()=>window._viewportInputReady);window.horizontalPan.Value=window.horizontalPan.Maximum;await Until(()=>window._viewportInputReady);
+                if(window._displaySession.Generation!=displayGeneration||window.CurrentViewport.Zoom!=200)throw new IOException("Local zoom changed remote screen generation");
+                window.ToggleFullScreen();window.ToggleFullScreen();await Until(()=>window._viewportInputReady);if(!window._displaySession.Ready)throw new IOException("Fullscreen lost display readiness");
                 window.SendRich(new("move",X:65535,Y:65535));
                 window.StopConnection();await running;
-                if(window.displaySession is not null||window.displayDeadline is not null||window.sessionToolbar is not null||
-                    window.displayWindows.Count != 0 || !GraphicsDiagnostics.Resources().Empty)throw new IOException("Display UI/state leaked after disconnect");
+                if(window._displaySession is not null||window._displayDeadline is not null||window._sessionToolbar is not null||
+                    window._displayWindows.Count != 0 || !GraphicsDiagnostics.Resources().Empty)throw new IOException("Display UI/state leaked after disconnect");
                 Console.WriteLine($"PASS WPF/Host/TLS display switching and independent {(gpu ? "GPU swapchains, zero frame readbacks and window retirement" : "bitmap crops and input geometry")}; synthetic Host surfaces");
                 window.Close();app.Shutdown();
             }
@@ -509,7 +509,7 @@ public sealed partial class ViewerWindow
         };
         async Task UntilWindowsClosed()
         {
-            while (window.displayWindows.Count != 0 || !GraphicsDiagnostics.Resources().Empty)
+            while (window._displayWindows.Count != 0 || !GraphicsDiagnostics.Resources().Empty)
                 await Task.Delay(20, timeout.Token);
         }
         static ulong ReadCounter(string report, string name)

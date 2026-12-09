@@ -21,33 +21,33 @@ public sealed partial class ViewerWindow
     [DllImport("user32.dll", EntryPoint = "GetMonitorInfoW")] static extern bool GetMonitorInfo(nint monitor, ref MonitorInfo info);
     [DllImport("user32.dll")] internal static extern bool GetWindowRect(nint window, out ScreenRect rect);
     [DllImport("user32.dll")] static extern bool SetWindowPos(nint window, nint after, int x, int y, int width, int height, uint flags);
-    Rect fullscreenRestoreBounds;
-    ResizeMode fullscreenRestoreResize;
-    WindowStyle fullscreenRestoreStyle;
-    bool applyingFullscreenBounds;
-    bool changingFullscreen;
-    nint fullscreenMonitor;
+    Rect _fullscreenRestoreBounds;
+    ResizeMode _fullscreenRestoreResize;
+    WindowStyle _fullscreenRestoreStyle;
+    bool _applyingFullscreenBounds;
+    bool _changingFullscreen;
+    nint _fullscreenMonitor;
 
     void InitializeFullscreenPresentation()
     {
         ((HwndSource)PresentationSource.FromVisual(this)).AddHook(FullscreenMessage);
         StateChanged += (_, _) =>
         {
-            if (changingFullscreen) return;
-            if (desktopView && !fullScreen && WindowState == WindowState.Maximized)
+            if (_changingFullscreen) return;
+            if (_desktopView && !_fullScreen && WindowState == WindowState.Maximized)
             {
                 ToggleFullScreen();
                 return;
             }
-            if (fullScreen && WindowState != WindowState.Minimized)
+            if (_fullScreen && WindowState != WindowState.Minimized)
                 Dispatcher.BeginInvoke(() =>
                 {
-                    if (!fullScreen || WindowState == WindowState.Minimized) return;
+                    if (!_fullScreen || WindowState == WindowState.Minimized) return;
                     if (WindowState != WindowState.Maximized) WindowState = WindowState.Maximized;
                     ApplyFullscreenBounds();
                 }, DispatcherPriority.Loaded);
         };
-        DpiChanged += (_, _) => { if (fullScreen) Dispatcher.BeginInvoke(ApplyFullscreenBounds, DispatcherPriority.Loaded); };
+        DpiChanged += (_, _) => { if (_fullScreen) Dispatcher.BeginInvoke(ApplyFullscreenBounds, DispatcherPriority.Loaded); };
     }
     internal ScreenRect FullscreenMonitorBounds()
     {
@@ -57,7 +57,7 @@ public sealed partial class ViewerWindow
     bool TryFullscreenMonitorBounds(out ScreenRect bounds)
     {
         var info = new MonitorInfo { Size = (uint)Marshal.SizeOf<MonitorInfo>() };
-        nint monitor = fullScreen ? fullscreenMonitor : 0;
+        nint monitor = _fullScreen ? _fullscreenMonitor : 0;
         if (monitor == 0 || !GetMonitorInfo(monitor, ref info))
         {
             monitor = MonitorFromWindow(new WindowInteropHelper(this).Handle, 2);
@@ -66,14 +66,14 @@ public sealed partial class ViewerWindow
                 bounds = default;
                 return false;
             }
-            if (fullScreen) fullscreenMonitor = monitor;
+            if (_fullScreen) _fullscreenMonitor = monitor;
         }
         bounds = info.Monitor;
         return true;
     }
     nint FullscreenMessage(nint hwnd, int message, nint wParam, nint lParam, ref bool handled)
     {
-        if (!fullScreen) return 0;
+        if (!_fullScreen) return 0;
         if (message == 0x007E) // WM_DISPLAYCHANGE
             Dispatcher.BeginInvoke(ApplyFullscreenBounds, DispatcherPriority.Loaded);
         if (message != 0x0024 || !TryFullscreenMonitorBounds(out var bounds)) return 0;
@@ -84,8 +84,8 @@ public sealed partial class ViewerWindow
     }
     void ApplyFullscreenBounds()
     {
-        if (!fullScreen || WindowState == WindowState.Minimized || applyingFullscreenBounds) return;
-        applyingFullscreenBounds = true;
+        if (!_fullScreen || WindowState == WindowState.Minimized || _applyingFullscreenBounds) return;
+        _applyingFullscreenBounds = true;
         try
         {
             if (!TryFullscreenMonitorBounds(out var bounds)) return;
@@ -94,35 +94,35 @@ public sealed partial class ViewerWindow
             SetWindowPos(new WindowInteropHelper(this).Handle, 0, bounds.Left, bounds.Top,
                 bounds.Right - bounds.Left, bounds.Bottom - bounds.Top, 0x34);
         }
-        finally { applyingFullscreenBounds = false; }
+        finally { _applyingFullscreenBounds = false; }
     }
     void SetFullScreenPresentation(bool enabled)
     {
-        if (enabled == fullScreen) return;
-        changingFullscreen = true;
+        if (enabled == _fullScreen) return;
+        _changingFullscreen = true;
         try
         {
             if (enabled)
             {
-                fullscreenMonitor = MonitorFromWindow(new WindowInteropHelper(this).Handle, 2);
+                _fullscreenMonitor = MonitorFromWindow(new WindowInteropHelper(this).Handle, 2);
                 // A session maximize is a full-screen request. Restore must return
                 // to a decorated normal window, never maximize it again.
-                previousWindowState = WindowState.Normal;
-                fullscreenRestoreBounds = WindowState == WindowState.Normal ? new(Left, Top, Width, Height) : RestoreBounds;
-                fullscreenRestoreResize = ResizeMode; fullscreenRestoreStyle = WindowStyle;
-                fullScreen = true;
+                _previousWindowState = WindowState.Normal;
+                _fullscreenRestoreBounds = WindowState == WindowState.Normal ? new(Left, Top, Width, Height) : RestoreBounds;
+                _fullscreenRestoreResize = ResizeMode; _fullscreenRestoreStyle = WindowStyle;
+                _fullScreen = true;
                 WindowState = WindowState.Normal; WindowStyle = WindowStyle.None; ResizeMode = ResizeMode.NoResize;
                 WindowState = WindowState.Maximized; ApplyFullscreenBounds();
             }
             else
             {
-                fullScreen = false; fullscreenMonitor = 0; WindowState = WindowState.Normal;
-                WindowStyle = fullscreenRestoreStyle; ResizeMode = fullscreenRestoreResize;
-                Left = fullscreenRestoreBounds.Left; Top = fullscreenRestoreBounds.Top;
-                Width = fullscreenRestoreBounds.Width; Height = fullscreenRestoreBounds.Height;
-                WindowState = previousWindowState;
+                _fullScreen = false; _fullscreenMonitor = 0; WindowState = WindowState.Normal;
+                WindowStyle = _fullscreenRestoreStyle; ResizeMode = _fullscreenRestoreResize;
+                Left = _fullscreenRestoreBounds.Left; Top = _fullscreenRestoreBounds.Top;
+                Width = _fullscreenRestoreBounds.Width; Height = _fullscreenRestoreBounds.Height;
+                WindowState = _previousWindowState;
             }
         }
-        finally { changingFullscreen = false; }
+        finally { _changingFullscreen = false; }
     }
 }

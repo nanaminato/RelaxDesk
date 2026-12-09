@@ -38,13 +38,13 @@ internal static class DisplayWindowLayoutChecks
         Check(DisplayWindowLayout.Calculate(state with { Selected = "", Unavailable = true }).Length == 0);
         Check(DisplayWindowLayout.Calculate(state with { Allowed = ["primary", "all"] }).Length == 0);
         Check(DisplayWindowLayout.Calculate(state with { Displays = [left with { Bounds = new(-400, -240, 800, 1280) }, primary] }).Length == 0);
-        var dual4k = new[]
+        var dual4K = new[]
         {
             primary with { Bounds = new(0, 0, 3840, 2160) },
             left with { Bounds = new(-3840, 0, 3840, 2160) }
         };
-        Check(DisplayTopology.Select(dual4k, "primary").Width == 3840 && DisplayTopology.Select(dual4k, "left").Width == 3840);
-        var independent = state with { Displays = dual4k, Selected = "primary", Allowed = ["primary", "left"] };
+        Check(DisplayTopology.Select(dual4K, "primary").Width == 3840 && DisplayTopology.Select(dual4K, "left").Width == 3840);
+        var independent = state with { Displays = dual4K, Selected = "primary", Allowed = ["primary", "left"] };
         var streams = DisplayWindowLayout.CalculateIndependent(independent);
         Check(streams.Length == 2 && streams.All(region => region.Generation == 7 &&
             region.VideoRegion == new DisplayBounds(0, 0, 3840, 2160) &&
@@ -58,7 +58,7 @@ internal static class DisplayWindowLayoutChecks
         Check(primaryWindow.TryMapInput(7, primaryFit, 0, 0, false, out x, out y) &&
             HostPixel(x, -3840, 7680) == 0 && y == 0);
         Check(!primaryWindow.TryMapInput(6, primaryFit, 0, 0, false, out _, out _));
-        try { _ = DisplayWindowLayout.Calculate(state with { Displays = dual4k }); }
+        try { _ = DisplayWindowLayout.Calculate(state with { Displays = dual4K }); }
         catch (IOException) { checks++; return Report(checks); }
         throw new InvalidOperationException("An oversized display union was accepted");
     }

@@ -32,7 +32,7 @@ public sealed partial class ViewerWindow
                     return Task.FromResult(new AttemptResult(new EndOfStreamException(), true, pin,
                         SessionCapabilities.All, false, false, !routeChanged, routeChanged));
                 }
-                if (target.Network != NetworkMode.Tcp || previousPin != pin || window.connectionPhase != ConnectionPhase.Reconnecting)
+                if (target.Network != NetworkMode.Tcp || previousPin != pin || window._connectionPhase != ConnectionPhase.Reconnecting)
                     throw new IOException("Recovery did not use pinned TCP with the original Relay route");
                 return Task.FromResult(attempt switch
                 {
@@ -46,8 +46,8 @@ public sealed partial class ViewerWindow
             try
             {
                 await running.WaitAsync(deadline.Token);
-                if (attempts != 3 || window.connectionRun is not null || window.connectionPhase != ConnectionPhase.Disconnected)
-                    throw new IOException($"Viewer recovery lifecycle ended after {attempts} attempts in {window.connectionPhase}");
+                if (attempts != 3 || window._connectionRun is not null || window._connectionPhase != ConnectionPhase.Disconnected)
+                    throw new IOException($"Viewer recovery lifecycle ended after {attempts} attempts in {window._connectionPhase}");
                 string noticeKey = endReason switch
                 {
                     SessionEndReason.MaximumDuration => "Session.MaximumDurationReached",

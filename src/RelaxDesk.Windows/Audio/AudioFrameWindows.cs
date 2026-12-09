@@ -7,12 +7,12 @@ internal sealed class AudioFrameWindows(string stage, Action<string> log)
     public const long WindowTicks = 100_000_000;
     const long TicksPerSecond = 10_000_000;
     const int SampleRate = RelaxDesk.Core.AudioProtocol.Rate;
-    long window = -1;
-    int frames;
+    long _window = -1;
+    int _frames;
 
     public void Advance(long timestamp)
     {
-        if (timestamp / WindowTicks > window) Flush();
+        if (timestamp / WindowTicks > _window) Flush();
     }
 
     public void Add(long timestamp, int frameOffset, int count)
@@ -24,13 +24,13 @@ internal sealed class AudioFrameWindows(string stage, Action<string> log)
         while (count > 0)
         {
             long nextWindow = sample / windowFrames;
-            if (window != nextWindow)
+            if (_window != nextWindow)
             {
                 Flush();
-                window = nextWindow;
+                _window = nextWindow;
             }
             int chunk = Math.Min(count, windowFrames - (int)(sample % windowFrames));
-            frames += chunk;
+            _frames += chunk;
             count -= chunk;
             sample += chunk;
         }
@@ -38,41 +38,41 @@ internal sealed class AudioFrameWindows(string stage, Action<string> log)
 
     public void Flush()
     {
-        if (frames == 0) return;
-        log($"audio_frames stage={stage} source_window_start_100ns={window * WindowTicks} window_seconds=10 frames={frames}");
-        frames = 0;
+        if (_frames == 0) return;
+        log($"audio_frames stage={stage} source_window_start_100ns={_window * WindowTicks} window_seconds=10 frames={_frames}");
+        _frames = 0;
     }
 }
 
 // A write attempt is attributed to the window of its first PCM frame.
 internal sealed class AudioWriteWindows(Action<string> log)
 {
-    long window = -1;
-    long totalUs, maxUs;
-    int attempts, failed, over20ms, over50ms;
+    long _window = -1;
+    long _totalUs, _maxUs;
+    int _attempts, _failed, _over20Ms, _over50Ms;
 
     public void Add(long timestamp, TimeSpan elapsed, bool completed)
     {
         long nextWindow = timestamp / AudioFrameWindows.WindowTicks;
-        if (nextWindow != window)
+        if (nextWindow != _window)
         {
             Flush();
-            window = nextWindow;
+            _window = nextWindow;
         }
         long microseconds = elapsed.Ticks / 10;
-        attempts++;
-        if (!completed) failed++;
-        if (microseconds >= 20_000) over20ms++;
-        if (microseconds >= 50_000) over50ms++;
-        totalUs += microseconds;
-        maxUs = Math.Max(maxUs, microseconds);
+        _attempts++;
+        if (!completed) _failed++;
+        if (microseconds >= 20_000) _over20Ms++;
+        if (microseconds >= 50_000) _over50Ms++;
+        _totalUs += microseconds;
+        _maxUs = Math.Max(_maxUs, microseconds);
     }
 
     public void Flush()
     {
-        if (attempts == 0) return;
-        log($"audio_write source_window_start_100ns={window * AudioFrameWindows.WindowTicks} window_seconds=10 attempts={attempts} failed={failed} total_us={totalUs} max_us={maxUs} writes_ge_20ms={over20ms} writes_ge_50ms={over50ms}");
-        totalUs = maxUs = 0;
-        attempts = failed = over20ms = over50ms = 0;
+        if (_attempts == 0) return;
+        log($"audio_write source_window_start_100ns={_window * AudioFrameWindows.WindowTicks} window_seconds=10 attempts={_attempts} failed={_failed} total_us={_totalUs} max_us={_maxUs} writes_ge_20ms={_over20Ms} writes_ge_50ms={_over50Ms}");
+        _totalUs = _maxUs = 0;
+        _attempts = _failed = _over20Ms = _over50Ms = 0;
     }
 }

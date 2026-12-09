@@ -15,21 +15,21 @@ internal sealed record DisplayGpuTarget(nint Hwnd, DisplayWindowRegion Region, i
 // renderer has released the swapchain and acknowledged retirement.
 internal sealed class DisplayGpuOutput(Action<Action> post, Action<nint, RenderTiming?>? observe) : IDisposable
 {
-    readonly Dictionary<nint, (D3D11Renderer Renderer, DisplayBounds Source)> renderers = [];
-    readonly HashSet<Action> retirementPosted = [];
-    public bool HasBlockedOutput => renderers.Values.Any(entry => entry.Renderer.OutputBlocked);
+    readonly Dictionary<nint, (D3D11Renderer Renderer, DisplayBounds Source)> _renderers = [];
+    readonly HashSet<Action> _retirementPosted = [];
+    public bool HasBlockedOutput => _renderers.Values.Any(entry => entry.Renderer.OutputBlocked);
 
     public void Update(DisplayGpuTarget[] targets, DecodedSurface? frame, ViewerPreferences preferences,
         SharedGpuDisplayMetrics? metrics = null)
     {
-        if (retirementPosted.Count > 0)
-            retirementPosted.RemoveWhere(closed => !targets.Any(target => target.Closed == closed));
+        if (_retirementPosted.Count > 0)
+            _retirementPosted.RemoveWhere(closed => !targets.Any(target => target.Closed == closed));
         foreach (var target in targets)
         {
             if (target.Closing)
             {
                 Remove(target.Hwnd);
-                if (retirementPosted.Add(target.Closed))
+                if (_retirementPosted.Add(target.Closed))
                 {
                     observe?.Invoke(target.Hwnd, null);
                     post(target.Closed);
@@ -38,17 +38,17 @@ internal sealed class DisplayGpuOutput(Action<Action> post, Action<nint, RenderT
             }
             if (frame is null || !target.Matches(frame.Frame)) continue;
             var source = target.Region.VideoRegion;
-            if (!renderers.TryGetValue(target.Hwnd, out var entry))
+            if (!_renderers.TryGetValue(target.Hwnd, out var entry))
             {
                 var renderer = new D3D11Renderer(frame.Surface, target.Hwnd);
-                renderers.Add(target.Hwnd, entry = (renderer, source));
+                _renderers.Add(target.Hwnd, entry = (renderer, source));
                 renderer.SetOptions(preferences.VerticalSync, preferences.ScalingFilter);
                 renderer.SetSourceRegion(source);
             }
             else if (entry.Source != source)
             {
                 entry.Renderer.SetSourceRegion(source);
-                renderers[target.Hwnd] = (entry.Renderer, source);
+                _renderers[target.Hwnd] = (entry.Renderer, source);
             }
             var before = metrics is null ? default : entry.Renderer.Timing;
             bool submitted = entry.Renderer.Present(frame.Surface, frame.Frame.Metadata, showPointer: false);
@@ -60,13 +60,13 @@ internal sealed class DisplayGpuOutput(Action<Action> post, Action<nint, RenderT
 
     void Remove(nint hwnd)
     {
-        if (renderers.Remove(hwnd, out var entry)) entry.Renderer.Dispose();
+        if (_renderers.Remove(hwnd, out var entry)) entry.Renderer.Dispose();
     }
 
     public void Reset()
     {
-        foreach (var entry in renderers.Values) entry.Renderer.Dispose();
-        renderers.Clear();
+        foreach (var entry in _renderers.Values) entry.Renderer.Dispose();
+        _renderers.Clear();
     }
 
     public void Dispose() => Reset();

@@ -6,7 +6,7 @@ public enum RecoveryState { Healthy, Recovering, Recovered, Failed }
 // Owned by the capture/encode worker; no UI or device dependencies.
 public sealed class PipelineRecovery(int maximumAttempts = 3)
 {
-    readonly int maximumAttempts = maximumAttempts > 0 ? maximumAttempts : throw new ArgumentOutOfRangeException(nameof(maximumAttempts));
+    readonly int _maximumAttempts = maximumAttempts > 0 ? maximumAttempts : throw new ArgumentOutOfRangeException(nameof(maximumAttempts));
     public RecoveryState State { get; private set; } = RecoveryState.Healthy;
     public int Attempts { get; private set; }
     public SessionFailure? First { get; private set; }
@@ -17,7 +17,7 @@ public sealed class PipelineRecovery(int maximumAttempts = 3)
     public bool TryBegin(string stage, long frames, Exception error)
     {
         First ??= new("capture-encode", stage, frames, error);
-        if (State == RecoveryState.Failed || Attempts >= maximumAttempts) { State = RecoveryState.Failed; return false; }
+        if (State == RecoveryState.Failed || Attempts >= _maximumAttempts) { State = RecoveryState.Failed; return false; }
         Attempts++;
         State = RecoveryState.Recovering;
         return true;

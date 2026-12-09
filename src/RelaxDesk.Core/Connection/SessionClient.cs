@@ -14,23 +14,23 @@ public sealed class SessionClient : IDisposable
     // Local ICE stage and aggregate counts only.
     public event Action<string>? IceRecoveryDiagnostic;
     public string? DiagnosticSessionId { get; private set; }
-    readonly List<SslStream> ownedStreams = [];
-    readonly CancellationTokenSource lifetime = new();
-    CancellationTokenSource? standbyLifetime;
-    bool disposed;
-    int connectionStarted;
-    int microphoneActive;
-    Func<CancellationToken, Task<SslStream>>? openMicrophone;
-    IPAddress? directPeerAddress;
-    IIceVideoPath? iceVideo;
+    readonly List<SslStream> _ownedStreams = [];
+    readonly CancellationTokenSource _lifetime = new();
+    CancellationTokenSource? _standbyLifetime;
+    bool _disposed;
+    int _connectionStarted;
+    int _microphoneActive;
+    Func<CancellationToken, Task<SslStream>>? _openMicrophone;
+    IPAddress? _directPeerAddress;
+    IIceVideoPath? _iceVideo;
     public ISessionTransport? Transport { get; init; }
     public ConnectionPathPreference PathPreference { get; init; }
     public ConnectionEndpoint? RequiredDirectEndpoint { get; init; }
     public IReadOnlyList<ConnectionEndpoint>? AdditionalDirectEndpoints { get; init; }
     public ApprovedDirectPathCache? DirectPathCache { get; init; }
     public Guid DeviceProfileId { get; init; }
-    bool usingDirectCandidate;
-    ISessionTransport ActiveTransport => usingDirectCandidate ? DirectTcpSessionTransport.Instance :
+    bool _usingDirectCandidate;
+    ISessionTransport ActiveTransport => _usingDirectCandidate ? DirectTcpSessionTransport.Instance :
         Transport ?? DirectTcpSessionTransport.Instance;
     public SslStream? AudioData{get;private set;}
     public string? AudioFailure{get;private set;}
@@ -40,7 +40,7 @@ public sealed class SessionClient : IDisposable
     public int VideoTransportRevision => Video is AutoFallbackVideoChannel automatic ? automatic.TransportRevision : 0;
     public SslStream Media { get; private set; } = null!;
     internal SslStream? DirectVideoStream { get; private set; }
-    IQuicDatagrams? quic;
+    IQuicDatagrams? _quic;
     sealed record RecoveredVideoPath(IQuicDatagrams Datagrams, IIceVideoPath? Ice, OpusAudioDatagrams? AudioRoot) : IDisposable
     {
         public void Dispose()
@@ -50,41 +50,41 @@ public sealed class SessionClient : IDisposable
             finally { Ice?.Dispose(); }
         }
     }
-    RecoveredVideoPath? recoveredVideoPath;
-    DatagramVideoChannel? datagramVideo;
-    QuicSendStatistics? hostSend;
-    VideoQueueStatistics? hostVideoQueue;
-    AudioSendQueueStatistics? hostAudioQueue;
-    public AudioSendQueueStatistics? HostAudioQueue => Volatile.Read(ref hostAudioQueue);
-    public VideoQueueStatistics? HostVideoQueue => Volatile.Read(ref hostVideoQueue);
+    RecoveredVideoPath? _recoveredVideoPath;
+    DatagramVideoChannel? _datagramVideo;
+    QuicSendStatistics? _hostSend;
+    VideoQueueStatistics? _hostVideoQueue;
+    AudioSendQueueStatistics? _hostAudioQueue;
+    public AudioSendQueueStatistics? HostAudioQueue => Volatile.Read(ref _hostAudioQueue);
+    public VideoQueueStatistics? HostVideoQueue => Volatile.Read(ref _hostVideoQueue);
 
     public void ObserveControlPong(Packet pong)
     {
         if (pong.QuicSend is null && pong.VideoQueue is null && pong.VideoFallbackReason is null && pong.AudioSendQueue is null) return;
-        if (pong.Sequence <= 0 || pong.QuicSend is { } sample && (datagramVideo is null || !sample.IsValid) ||
+        if (pong.Sequence <= 0 || pong.QuicSend is { } sample && (_datagramVideo is null || !sample.IsValid) ||
             pong.VideoQueue is { IsValid: false } ||
             pong.AudioSendQueue is { } audioQueue && (SystemAudioOpusBitrate == 0 || !audioQueue.IsValid) ||
             pong.VideoFallbackReason is not (null or "udp-persistent-loss" or "udp-recovered-persistent-loss" or "udp-frame-too-large" or "udp-host-send-interrupted" or TcpVideoFallbackProtocol.Reason) ||
             pong != new Packet("pong-v2", pong.Sequence, QuicSend: pong.QuicSend, VideoQueue: pong.VideoQueue, VideoFallbackReason: pong.VideoFallbackReason, AudioSendQueue: pong.AudioSendQueue))
             throw new InvalidDataException("Invalid Host media statistics");
         if (pong.QuicSend is not null && Video.TransportName == "UDP")
-            Volatile.Write(ref hostSend, pong.QuicSend);
-        if (pong.VideoQueue is not null) Volatile.Write(ref hostVideoQueue, pong.VideoQueue);
-        Volatile.Write(ref hostAudioQueue, pong.AudioSendQueue);
+            Volatile.Write(ref _hostSend, pong.QuicSend);
+        if (pong.VideoQueue is not null) Volatile.Write(ref _hostVideoQueue, pong.VideoQueue);
+        Volatile.Write(ref _hostAudioQueue, pong.AudioSendQueue);
         if (pong.VideoFallbackReason is { } fallback && Video.TransportName == "TCP/TLS")
         {
-            if (Interlocked.CompareExchange(ref videoFallback, fallback, "udp-host-fallback") != "udp-host-fallback" &&
-                Interlocked.CompareExchange(ref videoFallback, fallback, "udp-datagrams-silent") != "udp-datagrams-silent")
-                Interlocked.CompareExchange(ref videoFallback, fallback, "udp-interrupted");
+            if (Interlocked.CompareExchange(ref _videoFallback, fallback, "udp-host-fallback") != "udp-host-fallback" &&
+                Interlocked.CompareExchange(ref _videoFallback, fallback, "udp-datagrams-silent") != "udp-datagrams-silent")
+                Interlocked.CompareExchange(ref _videoFallback, fallback, "udp-interrupted");
         }
     }
 
     public VideoNetworkStatistics? ReadVideoNetworkStatistics()
     {
-        var frames = datagramVideo;
+        var frames = _datagramVideo;
         if (frames is null || Video.TransportName != "UDP") return null;
-        var active = Volatile.Read(ref recoveredVideoPath)?.Datagrams ?? Volatile.Read(ref quic);
-        return new((active as IQuicPathStatistics)?.ReadPathStatistics(), frames.ReadStatistics(), Volatile.Read(ref hostSend));
+        var active = Volatile.Read(ref _recoveredVideoPath)?.Datagrams ?? Volatile.Read(ref _quic);
+        return new((active as IQuicPathStatistics)?.ReadPathStatistics(), frames.ReadStatistics(), Volatile.Read(ref _hostSend));
     }
     public NetworkMode Network { get; init; } = NetworkMode.Auto;
     public Func<IPEndPoint, X509Certificate2, IQuicDatagrams>? ConnectQuic { get; init; }
@@ -93,9 +93,9 @@ public sealed class SessionClient : IDisposable
     public bool RecoverIceAfterTcpReconnect { get; init; }
     public bool RecoverDirectQuicAfterTcpReconnect { get; init; }
     public bool UsesIceVideo => Video?.TransportName == "UDP" &&
-        (Volatile.Read(ref recoveredVideoPath) is { } recovered ? recovered.Ice : Volatile.Read(ref iceVideo)) is not null;
-    bool initialDirectTcpVideo;
-    public bool UsesDirectTcpVideo => initialDirectTcpVideo &&
+        (Volatile.Read(ref _recoveredVideoPath) is { } recovered ? recovered.Ice : Volatile.Read(ref _iceVideo)) is not null;
+    bool _initialDirectTcpVideo;
+    public bool UsesDirectTcpVideo => _initialDirectTcpVideo &&
         (DirectVideoStream is not null ? VideoTransportRevision == 0 : Video?.TransportName != "UDP");
     public SessionPaths ReadSessionPaths()
     {
@@ -105,10 +105,10 @@ public sealed class SessionClient : IDisposable
     }
 
     public SessionPath FilePath => DescribeAttachment(FileUsesQuic, FileUsesDirectTcp);
-    public SessionPath ClipboardPath => DescribeAttachment(Volatile.Read(ref clipboardRecovered) == 0 && ClipboardUsesQuic,
-        Volatile.Read(ref clipboardOnDirectTcp) != 0);
-    public SessionPath AudioPath => DescribeAttachment(AudioUsesDatagrams || Volatile.Read(ref audioRecovered) == 0 && AudioUsesQuic,
-        Volatile.Read(ref audioRecovered) == 0 && AudioUsesDirectTcp);
+    public SessionPath ClipboardPath => DescribeAttachment(Volatile.Read(ref _clipboardRecovered) == 0 && ClipboardUsesQuic,
+        Volatile.Read(ref _clipboardOnDirectTcp) != 0);
+    public SessionPath AudioPath => DescribeAttachment(AudioUsesDatagrams || Volatile.Read(ref _audioRecovered) == 0 && AudioUsesQuic,
+        Volatile.Read(ref _audioRecovered) == 0 && AudioUsesDirectTcp);
 
     SessionPath DescribeAttachment(bool quic, bool directTcp) => ActiveTransport is DeviceRelayTransport
         ? quic ? SessionPath.PeerQuic : directTcp ? SessionPath.PeerTcp : SessionPath.Relay
@@ -116,28 +116,28 @@ public sealed class SessionClient : IDisposable
     public bool RequiresTcpRecovery => ControlUsesQuic || UsesMigratedDirectControl || UsesDirectTcpVideo || FileUsesDirectTcp && SupportsFileResume;
     public bool RequestDirectTcp { get; init; } = true;
     internal bool AllowLoopbackDirectCandidatesForTests { get; init; }
-    string? videoFallback;
+    string? _videoFallback;
     public string? VideoFallback
     {
-        get => Volatile.Read(ref videoFallback);
-        private set => Volatile.Write(ref videoFallback, value);
+        get => Volatile.Read(ref _videoFallback);
+        private set => Volatile.Write(ref _videoFallback, value);
     }
     void CloseQuic()
     {
-        Interlocked.Exchange(ref quic, null)?.Dispose();
-        Interlocked.Exchange(ref iceVideo, null)?.Dispose();
+        Interlocked.Exchange(ref _quic, null)?.Dispose();
+        Interlocked.Exchange(ref _iceVideo, null)?.Dispose();
     }
-    int videoClosed;
-    void CloseRecoveredVideo() => Interlocked.Exchange(ref recoveredVideoPath, null)?.Dispose();
+    int _videoClosed;
+    void CloseRecoveredVideo() => Interlocked.Exchange(ref _recoveredVideoPath, null)?.Dispose();
 
     public void CloseVideo()
     {
-        Volatile.Write(ref videoClosed, 1);
+        Volatile.Write(ref _videoClosed, 1);
         CancellationTokenSource? keepAlive;
-        lock (ownedStreams)
+        lock (_ownedStreams)
         {
-            keepAlive = standbyLifetime;
-            standbyLifetime = null;
+            keepAlive = _standbyLifetime;
+            _standbyLifetime = null;
         }
         using (keepAlive) keepAlive?.Cancel();
         try { CloseRecoveredVideo(); }
@@ -147,11 +147,11 @@ public sealed class SessionClient : IDisposable
     void StartStandbyKeepAlive(TcpVideoStandbyWriter writer)
     {
         CancellationToken token;
-        lock (ownedStreams)
+        lock (_ownedStreams)
         {
-            if (disposed || Volatile.Read(ref videoClosed) != 0) return;
-            standbyLifetime = new();
-            token = standbyLifetime.Token;
+            if (_disposed || Volatile.Read(ref _videoClosed) != 0) return;
+            _standbyLifetime = new();
+            token = _standbyLifetime.Token;
         }
         _ = writer.KeepAlive(token);
     }
@@ -161,8 +161,8 @@ public sealed class SessionClient : IDisposable
     {
         using var probe = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
         probe.CancelAfter(QuicDatagramAttachment.ProbeLimit);
-        using var pinned = new X509Certificate2((standbyControl ?? Control).RemoteCertificate!);
-        var endpoint = recoveryEndpoint ?? iceVideo?.LocalProxy ?? new IPEndPoint(directPeerAddress!, port);
+        using var pinned = new X509Certificate2((_standbyControl ?? Control).RemoteCertificate!);
+        var endpoint = recoveryEndpoint ?? _iceVideo?.LocalProxy ?? new IPEndPoint(_directPeerAddress!, port);
         var candidate = ConnectQuic!(endpoint, pinned);
         try
         {
@@ -182,10 +182,10 @@ public sealed class SessionClient : IDisposable
     public bool RequestClipboardRecovery { get; init; }
     public SystemAudioQuality AudioQuality { get; init; } = SystemAudioQuality.Automatic;
     public bool RequestAudioDatagrams { get; init; }
-    OpusAudioDatagrams? audioDatagramRoot, audioDatagrams;
-    public OpusAudioDatagrams? AudioDatagrams => Volatile.Read(ref audioDatagrams);
-    int audioDatagramDrainStarted;
-    bool negotiatedAudioDatagrams;
+    OpusAudioDatagrams? _audioDatagramRoot, _audioDatagrams;
+    public OpusAudioDatagrams? AudioDatagrams => Volatile.Read(ref _audioDatagrams);
+    int _audioDatagramDrainStarted;
+    bool _negotiatedAudioDatagrams;
     public bool AudioUsesDatagrams => AudioDatagrams is not null;
 
     public bool SupportsSystemOpus { get; init; }
@@ -194,15 +194,15 @@ public sealed class SessionClient : IDisposable
     public bool RequestAudioRecovery { get; init; }
     public bool RequestFileRecovery { get; init; }
     public bool SupportsFileRecovery { get; private set; }
-    int fileRecoveryStarted;
-    Func<CancellationToken, Task<SslStream>>? openFileRecovery;
+    int _fileRecoveryStarted;
+    Func<CancellationToken, Task<SslStream>>? _openFileRecovery;
 
     public async Task<SslStream> ReattachFile(Packet offer, CancellationToken cancellation)
     {
         using var deadline = LinkLifetime(cancellation);
         deadline.CancelAfter(FileRecoveryProtocol.AttachTimeout);
-        if (!SupportsFileRecovery || openFileRecovery is not { } open || !FileRecoveryProtocol.IsOffer(offer) ||
-            Interlocked.Exchange(ref fileRecoveryStarted, 1) != 0)
+        if (!SupportsFileRecovery || _openFileRecovery is not { } open || !FileRecoveryProtocol.IsOffer(offer) ||
+            Interlocked.Exchange(ref _fileRecoveryStarted, 1) != 0)
             throw new AuthenticationException("Invalid file recovery offer");
         var stream = await open(deadline.Token);
         try
@@ -218,25 +218,25 @@ public sealed class SessionClient : IDisposable
         catch { stream.Dispose(); throw; }
     }
 
-    public int AudioRecoveryCount => Volatile.Read(ref audioRecovered);
+    public int AudioRecoveryCount => Volatile.Read(ref _audioRecovered);
 
     public bool SupportsAudioRecovery { get; private set; }
-    long lastAudioOffer;
-    int audioRecovered;
-    Func<CancellationToken, Task<SslStream>>? openAudioRecovery;
+    long _lastAudioOffer;
+    int _audioRecovered;
+    Func<CancellationToken, Task<SslStream>>? _openAudioRecovery;
 
     public async Task<SslStream?> ReattachAudio(Packet offer, CancellationToken cancellation)
     {
         using var deadline = LinkLifetime(cancellation);
         deadline.CancelAfter(AudioRecoveryProtocol.AttachTimeout);
-        long previous = Interlocked.Read(ref lastAudioOffer);
-        if (!SupportsAudioRecovery || openAudioRecovery is not { } open || !AudioRecoveryProtocol.IsOffer(offer, previous) ||
-            Interlocked.CompareExchange(ref lastAudioOffer, offer.Sequence, previous) != previous)
+        long previous = Interlocked.Read(ref _lastAudioOffer);
+        if (!SupportsAudioRecovery || _openAudioRecovery is not { } open || !AudioRecoveryProtocol.IsOffer(offer, previous) ||
+            Interlocked.CompareExchange(ref _lastAudioOffer, offer.Sequence, previous) != previous)
             throw new AuthenticationException("Invalid audio recovery offer");
         bool upgrade = AudioRecoveryProtocol.IsDatagramOffer(offer);
-        if (upgrade && (!negotiatedAudioDatagrams || AudioUsesDatagrams))
+        if (upgrade && (!_negotiatedAudioDatagrams || AudioUsesDatagrams))
             throw new AuthenticationException("Unexpected audio datagram upgrade");
-        var root = offer.Width == 2 ? Volatile.Read(ref recoveredVideoPath)?.AudioRoot : audioDatagramRoot;
+        var root = offer.Width == 2 ? Volatile.Read(ref _recoveredVideoPath)?.AudioRoot : _audioDatagramRoot;
         if (upgrade && root is null) return null;
         SslStream? stream = null;
         OpusAudioDatagrams? next = null;
@@ -259,8 +259,8 @@ public sealed class SessionClient : IDisposable
             }
             if (await Wire.Read(stream, deadline.Token, 8192) != new Packet(AudioRecoveryProtocol.ApprovedKind, offer.Sequence))
                 throw new AuthenticationException("Audio recovery binding rejected");
-            Interlocked.Exchange(ref audioDatagrams, next)?.Retire();
-            Interlocked.Increment(ref audioRecovered);
+            Interlocked.Exchange(ref _audioDatagrams, next)?.Retire();
+            Interlocked.Increment(ref _audioRecovered);
             var bound = stream;
             stream = null;
             return bound;
@@ -284,13 +284,13 @@ public sealed class SessionClient : IDisposable
     public bool SupportsMicrophone { get; private set; }
     public string? MicrophoneUnavailable { get; private set; }
     public bool SupportsClipboardRecovery { get; private set; }
-    string? clipboardHost;
-    int clipboardPort;
-    long lastClipboardOffer;
-    long lastClipboardBind;
-    int clipboardOnDirectTcp;
-    int clipboardRecovered;
-    ConnectionEndpoint? verifiedAttachmentEndpoint;
+    string? _clipboardHost;
+    int _clipboardPort;
+    long _lastClipboardOffer;
+    long _lastClipboardBind;
+    int _clipboardOnDirectTcp;
+    int _clipboardRecovered;
+    ConnectionEndpoint? _verifiedAttachmentEndpoint;
 
     public async Task<DisplayVideoSession.Attachment> AttachDisplayVideo(Packet request, Packet offer,
         DisplayWindowRegion region, DisplayVideoSession scope, CancellationToken cancellation)
@@ -324,7 +324,7 @@ public sealed class SessionClient : IDisposable
 
     async Task<SslStream?> OpenVerifiedDirectAttachment(CancellationToken cancellation)
     {
-        if (Volatile.Read(ref verifiedAttachmentEndpoint) is not { } endpoint) return null;
+        if (Volatile.Read(ref _verifiedAttachmentEndpoint) is not { } endpoint) return null;
         try
         {
             return (await PinnedControlCandidates.Probe([endpoint], VerifiedFingerprint, cancellation))?.Stream;
@@ -332,32 +332,32 @@ public sealed class SessionClient : IDisposable
         catch (AuthenticationException) when (!cancellation.IsCancellationRequested)
         {
             // The candidate is a route hint. No attachment ticket was sent.
-            Interlocked.CompareExchange(ref verifiedAttachmentEndpoint, null, endpoint);
+            Interlocked.CompareExchange(ref _verifiedAttachmentEndpoint, null, endpoint);
             return null;
         }
     }
 
     public bool AcceptClipboardRecoveryOffer(Packet packet)
     {
-        long previous = Interlocked.Read(ref lastClipboardOffer);
+        long previous = Interlocked.Read(ref _lastClipboardOffer);
         return SupportsClipboardRecovery && ClipboardRecoveryProtocol.IsOffer(packet, previous) &&
-            Interlocked.CompareExchange(ref lastClipboardOffer, packet.Sequence, previous) == previous;
+            Interlocked.CompareExchange(ref _lastClipboardOffer, packet.Sequence, previous) == previous;
     }
 
     public async Task<SslStream> ReattachClipboard(Packet offer, CancellationToken ct)
     {
-        if (!SupportsClipboardRecovery || clipboardHost is null || offer.Sequence != Interlocked.Read(ref lastClipboardOffer) ||
-            !ClipboardRecoveryProtocol.IsOffer(offer, Interlocked.Read(ref lastClipboardBind)))
+        if (!SupportsClipboardRecovery || _clipboardHost is null || offer.Sequence != Interlocked.Read(ref _lastClipboardOffer) ||
+            !ClipboardRecoveryProtocol.IsOffer(offer, Interlocked.Read(ref _lastClipboardBind)))
             throw new AuthenticationException("Invalid clipboard recovery offer");
         using var deadline = LinkLifetime(ct);
         deadline.CancelAfter(ClipboardRecoveryProtocol.AttachTimeout);
-        var direct = Volatile.Read(ref clipboardOnDirectTcp) == 0
+        var direct = Volatile.Read(ref _clipboardOnDirectTcp) == 0
             ? await OpenVerifiedDirectAttachment(deadline.Token) : null;
         SslStream tls;
         if (direct is not null) tls = direct;
         else
         {
-            var connection = await ActiveTransport.OpenAsync(clipboardHost, clipboardPort, SessionStreamKind.ClipboardRecovery, deadline.Token);
+            var connection = await ActiveTransport.OpenAsync(_clipboardHost, _clipboardPort, SessionStreamKind.ClipboardRecovery, deadline.Token);
             tls = new SslStream(connection.Stream, false, (_, cert, _, _) =>
                 cert?.GetCertHashString(HashAlgorithmName.SHA256) == VerifiedFingerprint);
         }
@@ -366,15 +366,15 @@ public sealed class SessionClient : IDisposable
             if (direct is null)
                 await tls.AuthenticateAsClientAsync(new SslClientAuthenticationOptions
                     { TargetHost = "RelaxDesk", EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13 }, deadline.Token);
-            long previousBind = Interlocked.Read(ref lastClipboardBind);
-            if (offer.Sequence != Interlocked.Read(ref lastClipboardOffer) || offer.Sequence <= previousBind ||
-                Interlocked.CompareExchange(ref lastClipboardBind, offer.Sequence, previousBind) != previousBind)
+            long previousBind = Interlocked.Read(ref _lastClipboardBind);
+            if (offer.Sequence != Interlocked.Read(ref _lastClipboardOffer) || offer.Sequence <= previousBind ||
+                Interlocked.CompareExchange(ref _lastClipboardBind, offer.Sequence, previousBind) != previousBind)
                 throw new AuthenticationException("Stale clipboard recovery offer");
             await Wire.Write(tls, new(ClipboardRecoveryProtocol.BindKind, offer.Sequence, Text: offer.Text), deadline.Token);
             if (await Wire.Read(tls, deadline.Token, 8192) != new Packet(ClipboardRecoveryProtocol.ApprovedKind, offer.Sequence))
                 throw new AuthenticationException("Clipboard recovery binding rejected");
-            Volatile.Write(ref clipboardOnDirectTcp, direct is null ? 0 : 1);
-            Volatile.Write(ref clipboardRecovered, 1);
+            Volatile.Write(ref _clipboardOnDirectTcp, direct is null ? 0 : 1);
+            Volatile.Write(ref _clipboardRecovered, 1);
             return tls;
         }
         catch { tls.Dispose(); throw; }
@@ -392,61 +392,61 @@ public sealed class SessionClient : IDisposable
     public bool RequestQuicFile { get; init; }
     public bool RequestQuicAttachments { get; init; }
     public bool RequestQuicControl { get; init; }
-    bool quicControlSelected;
-    SslStream? standbyControl;
-    ControlFallbackChannel? controlFallback;
-    DirectControlMigration? directControlMigration;
-    Task? prepareDirectControl;
-    Stream? trackedRelayControl;
+    bool _quicControlSelected;
+    SslStream? _standbyControl;
+    ControlFallbackChannel? _controlFallback;
+    DirectControlMigration? _directControlMigration;
+    Task? _prepareDirectControl;
+    Stream? _trackedRelayControl;
     public bool RequestControlFallback { get; init; }
     public bool RequestDirectControlMigration { get; init; }
-    public bool SupportsControlFallback => controlFallback is not null || prepareDirectControl is not null;
-    public bool UsesMigratedDirectControl => directControlMigration?.UsesDirect == true;
+    public bool SupportsControlFallback => _controlFallback is not null || _prepareDirectControl is not null;
+    public bool UsesMigratedDirectControl => _directControlMigration?.UsesDirect == true;
     internal SslStream? MigratedControlStream { get; private set; }
     public TrafficAccountingCounters? ControlTrafficCounters { get; init; }
     public Action? ControlFallbackCommitted { get; init; }
-    public bool ControlUsesQuic => quicControlSelected && (controlFallback?.UsesPrimary ?? true);
+    public bool ControlUsesQuic => _quicControlSelected && (_controlFallback?.UsesPrimary ?? true);
     public async Task<Packet> ReadControl(CancellationToken cancellation)
     {
-        if (prepareDirectControl is { } preparation) await preparation.WaitAsync(cancellation).ConfigureAwait(false);
-        return await (directControlMigration?.Read(cancellation) ?? controlFallback?.Read(cancellation) ??
-            SessionControl.Read(trackedRelayControl ?? Control, cancellation)).ConfigureAwait(false);
+        if (_prepareDirectControl is { } preparation) await preparation.WaitAsync(cancellation).ConfigureAwait(false);
+        return await (_directControlMigration?.Read(cancellation) ?? _controlFallback?.Read(cancellation) ??
+            SessionControl.Read(_trackedRelayControl ?? Control, cancellation)).ConfigureAwait(false);
     }
 
     public async Task WriteControl(Packet packet, CancellationToken cancellation)
     {
-        if (prepareDirectControl is { } preparation) await preparation.WaitAsync(cancellation).ConfigureAwait(false);
-        await (directControlMigration?.Write(packet, cancellation) ?? controlFallback?.Write(packet, cancellation) ??
-            Wire.Write(trackedRelayControl ?? Control, packet, cancellation)).ConfigureAwait(false);
+        if (_prepareDirectControl is { } preparation) await preparation.WaitAsync(cancellation).ConfigureAwait(false);
+        await (_directControlMigration?.Write(packet, cancellation) ?? _controlFallback?.Write(packet, cancellation) ??
+            Wire.Write(_trackedRelayControl ?? Control, packet, cancellation)).ConfigureAwait(false);
     }
     public bool ClipboardUsesQuic { get; private set; }
-    bool clipboardPullUsesQuic;
+    bool _clipboardPullUsesQuic;
     public bool AudioUsesQuic { get; private set; }
     public bool AudioUsesDirectTcp { get; private set; }
     public bool FileUsesQuic { get; private set; }
     public bool FileUsesDirectTcp { get; private set; }
     public Action? MissingVideoTailDetected { get; set; }
     public bool SupportsQuicRecovery { get; private set; }
-    bool supportsIceRecovery;
-    long lastQuicRecoveryAttempt;
+    bool _supportsIceRecovery;
+    long _lastQuicRecoveryAttempt;
 
     public async Task<Packet> ProbeQuicRecovery(Packet offer, CancellationToken cancellation, Action<Packet>? sendDescription = null)
     {
         using var recoveryLifetime = LinkLifetime(cancellation);
         cancellation = recoveryLifetime.Token;
-        long previous = Interlocked.Read(ref lastQuicRecoveryAttempt);
-        bool valid = supportsIceRecovery ? sendDescription is not null && QuicRecoveryProtocol.IsIceOffer(offer, previous) :
+        long previous = Interlocked.Read(ref _lastQuicRecoveryAttempt);
+        bool valid = _supportsIceRecovery ? sendDescription is not null && QuicRecoveryProtocol.IsIceOffer(offer, previous) :
             QuicRecoveryProtocol.IsOffer(offer, previous);
         if (!SupportsQuicRecovery || Video.TransportName != "TCP/TLS" || !valid ||
-            Interlocked.CompareExchange(ref lastQuicRecoveryAttempt, offer.Sequence, previous) != previous)
+            Interlocked.CompareExchange(ref _lastQuicRecoveryAttempt, offer.Sequence, previous) != previous)
             throw new AuthenticationException("Unexpected QUIC recovery offer");
         IIceVideoPath? recoveryIce = null;
-        var diagnostic = supportsIceRecovery ? IceRecoveryDiagnostic : null;
+        var diagnostic = _supportsIceRecovery ? IceRecoveryDiagnostic : null;
         string stage = "agent";
         void Report(string message) => diagnostic?.Invoke($"{message} attempt={offer.Sequence}");
         try
         {
-            if (supportsIceRecovery)
+            if (_supportsIceRecovery)
             {
                 recoveryIce = OpenRecoveryIceVideo is { } openRecovery ? openRecovery(offer.Sequence - 1) : OpenIceVideo?.Invoke();
                 stage = "gather";
@@ -466,7 +466,7 @@ public sealed class SessionClient : IDisposable
             }
             stage = "quic";
             var (candidate, budget) = await ProbeQuicMedia(offer.QuicPort, offer.QuicTicket!, cancellation, recoveryIce?.LocalProxy);
-            var audioRoot = negotiatedAudioDatagrams && OpusAudioDatagrams.CanCarry(budget, SystemAudioOpusBitrate)
+            var audioRoot = _negotiatedAudioDatagrams && OpusAudioDatagrams.CanCarry(budget, SystemAudioOpusBitrate)
                 ? new OpusAudioDatagrams(candidate, budget, offer.QuicTicket!) : null;
             var receiveVideo = audioRoot is not null ? audioRoot.ReceiveVideo :
                 (Func<CancellationToken, ValueTask<ReadOnlyMemory<byte>>>)candidate.ReceiveAsync;
@@ -475,15 +475,15 @@ public sealed class SessionClient : IDisposable
                 recoveryDiagnostic: diagnostic is null ? null : Report);
             var recovered = new RecoveredVideoPath(candidate, recoveryIce, audioRoot);
             if (Video is not AutoFallbackVideoChannel automatic ||
-                Interlocked.CompareExchange(ref recoveredVideoPath, recovered, null) is not null)
+                Interlocked.CompareExchange(ref _recoveredVideoPath, recovered, null) is not null)
             {
                 candidate.Dispose();
                 throw new InvalidOperationException("No TCP media channel available for QUIC recovery");
             }
             recoveryIce = null;
-            datagramVideo = channel;
-            Volatile.Write(ref hostSend, null);
-            if (Volatile.Read(ref videoClosed) != 0)
+            _datagramVideo = channel;
+            Volatile.Write(ref _hostSend, null);
+            if (Volatile.Read(ref _videoClosed) != 0)
             {
                 CloseRecoveredVideo();
                 cancellation.ThrowIfCancellationRequested();
@@ -607,7 +607,7 @@ public sealed class SessionClient : IDisposable
                     ConnectionStepChanged?.Invoke(channel + "-tls");
                     if (kind == SessionStreamKind.Control && reliableStream is null)
                     {
-                        directPeerAddress = connection.DirectPeerAddress;
+                        _directPeerAddress = connection.DirectPeerAddress;
                         PhaseChanged?.Invoke(ConnectionPhase.Authenticating);
                     }
                 }
@@ -617,21 +617,21 @@ public sealed class SessionClient : IDisposable
             }
             catch
             {
-                if (!provisional) lock (ownedStreams) ownedStreams.Remove(stream);
+                if (!provisional) lock (_ownedStreams) _ownedStreams.Remove(stream);
                 stream.Dispose();
                 throw;
             }
         }
         void Retain(SslStream stream)
         {
-            lock (ownedStreams)
+            lock (_ownedStreams)
             {
-                if (disposed) stream.Dispose();
-                ObjectDisposedException.ThrowIf(disposed, this);
-                ownedStreams.Add(stream);
+                if (_disposed) stream.Dispose();
+                ObjectDisposedException.ThrowIf(_disposed, this);
+                _ownedStreams.Add(stream);
             }
         }
-        if (Interlocked.Exchange(ref connectionStarted, 1) != 0)
+        if (Interlocked.Exchange(ref _connectionStarted, 1) != 0)
             throw new InvalidOperationException("A session client can open only one control connection");
         PhaseChanged?.Invoke(ConnectionPhase.Connecting);
         if (RequiredDirectEndpoint is { } required)
@@ -641,13 +641,13 @@ public sealed class SessionClient : IDisposable
                 throw new RequiredConnectionPathUnavailableException(PathPreference);
             host = required.Address;
             port = required.Port;
-            usingDirectCandidate = true;
+            _usingDirectCandidate = true;
             try { Control = await Open(SessionStreamKind.Control, "control", approvalOnly); }
             catch (Exception error) when (error is SocketException or IOException)
             {
                 throw new RequiredConnectionPathUnavailableException(PathPreference, error);
             }
-            if (directPeerAddress is not null) host = directPeerAddress.ToString();
+            if (_directPeerAddress is not null) host = _directPeerAddress.ToString();
         }
         var cache = DeviceProfileId == Guid.Empty ? null : DirectPathCache;
         var (observedGeneration, cached) = cache?.Read(DeviceProfileId, expected) ?? (0L, null);
@@ -721,10 +721,10 @@ public sealed class SessionClient : IDisposable
             {
                 Retain(chosen.Stream);
                 Control = chosen.Stream;
-                directPeerAddress = chosen.Address;
+                _directPeerAddress = chosen.Address;
                 host = chosen.Address.ToString();
                 port = chosen.Port;
-                usingDirectCandidate = true;
+                _usingDirectCandidate = true;
                 PhaseChanged?.Invoke(ConnectionPhase.Authenticating);
                 ConnectionStepChanged?.Invoke("control-direct-selected");
             }
@@ -736,19 +736,19 @@ public sealed class SessionClient : IDisposable
                 ConnectionStepChanged?.Invoke("control-relay-selected");
             }
         }
-        if (directOnly && Transport is not null && !usingDirectCandidate)
+        if (directOnly && Transport is not null && !_usingDirectCandidate)
             throw new RequiredConnectionPathUnavailableException(PathPreference);
         Control ??= await Open(SessionStreamKind.Control, "control", approvalOnly);
-        if (directPeerAddress is not null) DirectControlEndpoint = new(directPeerAddress.ToString(), port);
-        IIceVideoPath? initialIce = !relayOnly && ConnectQuic is not null && directPeerAddress is null && Network == NetworkMode.Auto
+        if (_directPeerAddress is not null) DirectControlEndpoint = new(_directPeerAddress.ToString(), port);
+        IIceVideoPath? initialIce = !relayOnly && ConnectQuic is not null && _directPeerAddress is null && Network == NetworkMode.Auto
             ? OpenIceVideo?.Invoke() : null;
         if (initialIce is not null)
         {
-            lock (ownedStreams)
+            lock (_ownedStreams)
             {
-                if (disposed) initialIce.Dispose();
-                ObjectDisposedException.ThrowIf(disposed, this);
-                iceVideo = initialIce;
+                if (_disposed) initialIce.Dispose();
+                ObjectDisposedException.ThrowIf(_disposed, this);
+                _iceVideo = initialIce;
             }
         }
         bool requestIce = initialIce is not null;
@@ -760,10 +760,10 @@ public sealed class SessionClient : IDisposable
             ActiveTransport is DeviceRelayTransport;
         bool requestDirectAfterTcpReconnect = userName is not null && reconnectOnly && Network == NetworkMode.Tcp &&
             RecoverDirectQuicAfterTcpReconnect && RequestQuicRecovery && ConnectQuic is not null &&
-            directPeerAddress is not null && ActiveTransport is DirectTcpSessionTransport;
+            _directPeerAddress is not null && ActiveTransport is DirectTcpSessionTransport;
         bool requestDirectTcp = !relayOnly && RequestDirectTcp && ActiveTransport is DeviceRelayTransport && Network == NetworkMode.Auto && !reconnectOnly;
         bool requestDirectControl = RequestDirectControlMigration && requestDirectTcp && userName is not null;
-        var requestedNetwork = ConnectQuic is not null && (directPeerAddress is not null || requestIce) && Network != NetworkMode.Tcp
+        var requestedNetwork = ConnectQuic is not null && (_directPeerAddress is not null || requestIce) && Network != NetworkMode.Tcp
             ? Network : (NetworkMode?)null;
         if (Network == NetworkMode.Udp && requestedNetwork is null)
             throw new UdpMediaUnavailableException(UdpMediaFailure.LocalUnavailable);
@@ -964,8 +964,8 @@ public sealed class SessionClient : IDisposable
         if (refreshMarkers > 1 || iceRefresh && (!requestIceRefresh || approval.IceVideo != true))
             throw new AuthenticationException("Invalid ICE refresh negotiation");
         int recoveryMarkers = approval.Capabilities.Count(value => value == QuicRecoveryProtocol.IceCapability);
-        supportsIceRecovery = recoveryMarkers == 1;
-        if (recoveryMarkers > 1 || supportsIceRecovery && (!(requestIceRecovery || requestIceAfterTcpReconnect) || approval.QuicPort != 0 ||
+        _supportsIceRecovery = recoveryMarkers == 1;
+        if (recoveryMarkers > 1 || _supportsIceRecovery && (!(requestIceRecovery || requestIceAfterTcpReconnect) || approval.QuicPort != 0 ||
             approval.IceVideo is not null || approval.QuicRecovery is not null))
             throw new AuthenticationException("Invalid ICE recovery negotiation");
         string[] audioFormatMarkers = approval.Capabilities.Where(SystemAudioFormat.IsOpusOffer).ToArray();
@@ -981,9 +981,9 @@ public sealed class SessionClient : IDisposable
         int datagramAudioMarkers = approval.Capabilities.Count(value => value == OpusAudioDatagrams.Capability);
         if (datagramAudioMarkers > 1 || datagramAudioMarkers == 1 &&
             (!requestAudioDatagrams || !SupportsAudioRecovery || SystemAudioOpusBitrate == 0 ||
-             approval.QuicPort == 0 && approval.QuicRecovery != true && !supportsIceRecovery))
+             approval.QuicPort == 0 && approval.QuicRecovery != true && !_supportsIceRecovery))
             throw new AuthenticationException("Invalid audio datagram negotiation");
-        negotiatedAudioDatagrams = datagramAudioMarkers == 1;
+        _negotiatedAudioDatagrams = datagramAudioMarkers == 1;
         int fileRecoveryMarkers = approval.Capabilities.Count(value => value == FileRecoveryProtocol.Capability);
         if (fileRecoveryMarkers > 1 || fileRecoveryMarkers == 1 && (!requestFileRecovery || !approval.FileResume || approval.DataTicket is null))
             throw new AuthenticationException("Invalid file recovery negotiation");
@@ -1002,7 +1002,7 @@ public sealed class SessionClient : IDisposable
             throw new AuthenticationException("Invalid direct control migration negotiation");
         int tcpKeepAliveMarkers = approval.Capabilities.Count(value => value == TcpVideoFallbackProtocol.KeepAliveCapability);
         if (tcpKeepAliveMarkers > 1 || tcpKeepAliveMarkers == 1 && (!requestVideoStandbyKeepAlive ||
-            tcpFallbackMarkers != 1 && !supportsIceRecovery && approval.QuicRecovery != true &&
+            tcpFallbackMarkers != 1 && !_supportsIceRecovery && approval.QuicRecovery != true &&
             (requestedNetwork != NetworkMode.Auto || approval.QuicPort == 0)))
             throw new AuthenticationException("Invalid TCP video standby keepalive negotiation");
         int rgbTileMarkers = approval.Capabilities.Count(value => value == LosslessRgbTiles.Capability);
@@ -1097,7 +1097,7 @@ public sealed class SessionClient : IDisposable
         if (approval.QuicFile is not null || approval.QuicAttachments is not null || approval.QuicControl is not null ||
             approval.IceVideo is not null && (approval.IceVideo != true || !requestIce || approval.QuicPort == 0))
             throw new AuthenticationException("Invalid ICE video offer");
-        SupportsQuicRecovery = approval.QuicRecovery == true || supportsIceRecovery;
+        SupportsQuicRecovery = approval.QuicRecovery == true || _supportsIceRecovery;
         if (approval.ClipboardRecovery is not null && (approval.ClipboardRecovery != true || !RequestClipboardRecovery || !richClipboard))
             throw new AuthenticationException("Unexpected clipboard recovery capability");
         SupportsClipboardRecovery = approval.ClipboardRecovery == true;
@@ -1118,8 +1118,8 @@ public sealed class SessionClient : IDisposable
              pullTicket.Length != 64 || !pullTicket.All(char.IsAsciiHexDigit) ||
              new[] { approval.Text, approval.DataTicket, approval.ClipboardTicket, approval.AudioTicket, approval.QuicTicket }.Contains(pullTicket)))
             throw new AuthenticationException("Invalid clipboard pull binding ticket");
-        clipboardHost = host;
-        clipboardPort = port;
+        _clipboardHost = host;
+        _clipboardPort = port;
 
         if (approval.DirectTcp is not null && (approval.DirectTcp != true || !requestDirectTcp))
             throw new AuthenticationException("Unexpected direct TCP capability");
@@ -1133,10 +1133,10 @@ public sealed class SessionClient : IDisposable
             try { path = await DirectTcpCandidates.Probe(endpoints, expected, directTcpStop.Token, AllowLoopbackDirectCandidatesForTests); }
             catch (OperationCanceledException) when (directTcpStop.IsCancellationRequested) { return null; }
             if (path is null) return null;
-            lock (ownedStreams)
+            lock (_ownedStreams)
             {
-                if (disposed) { path.Stream.Dispose(); return null; }
-                ownedStreams.Add(path.Stream);
+                if (_disposed) { path.Stream.Dispose(); return null; }
+                _ownedStreams.Add(path.Stream);
             }
             return path;
         }
@@ -1185,12 +1185,12 @@ public sealed class SessionClient : IDisposable
                 tryQuicControl = selection.QuicControl == true;
                 if (candidate is not null)
                 {
-                    quic = candidate;
+                    _quic = candidate;
                     if (datagramAudioMarkers == 1 && OpusAudioDatagrams.CanCarry(budget, SystemAudioOpusBitrate))
-                        audioDatagrams = audioDatagramRoot = new(candidate, budget, approval.AudioTicket!);
+                        _audioDatagrams = _audioDatagramRoot = new(candidate, budget, approval.AudioTicket!);
                     var receiveVideo = AudioDatagrams is { } datagramAudio
                         ? datagramAudio.ReceiveVideo : (Func<CancellationToken, ValueTask<ReadOnlyMemory<byte>>>)candidate.ReceiveAsync;
-                    Video = datagramVideo = new DatagramVideoChannel(budget, candidate.SendAsync, receiveVideo, DisplayVersion != 0, VideoVersion != 0, detectSilence: true, missingTailDetected: () => MissingVideoTailDetected?.Invoke());
+                    Video = _datagramVideo = new DatagramVideoChannel(budget, candidate.SendAsync, receiveVideo, DisplayVersion != 0, VideoVersion != 0, detectSilence: true, missingTailDetected: () => MissingVideoTailDetected?.Invoke());
                     candidate = null;
                 }
             }
@@ -1199,47 +1199,47 @@ public sealed class SessionClient : IDisposable
         }
         else if (requestedNetwork == NetworkMode.Udp) throw new UdpMediaUnavailableException(UdpMediaFailure.HostUnavailable);
         else if (Network == NetworkMode.Auto)
-            VideoFallback = requestedNetwork is null ? "udp-local-unavailable" : supportsIceRecovery ? null : "udp-not-offered";
+            VideoFallback = requestedNetwork is null ? "udp-local-unavailable" : _supportsIceRecovery ? null : "udp-not-offered";
         if (approval.QuicPort == 0 && requestIce) CloseQuic();
-        if (quic is not null) await directTcpStop.CancelAsync();
+        if (_quic is not null) await directTcpStop.CancelAsync();
 
         IPEndPoint? approvedDirectEndpoint = null;
-        if (quic is null || Network == NetworkMode.Auto)
+        if (_quic is null || Network == NetworkMode.Auto)
         {
-            bool standby = quic is not null;
+            bool standby = _quic is not null;
             var path = await directTcp;
             var directMedia = path?.Stream;
             if (standby) directMedia?.Dispose();
-            initialDirectTcpVideo = !standby && directMedia is not null;
+            _initialDirectTcpVideo = !standby && directMedia is not null;
             Media = (standby ? null : directMedia) ?? await Open(SessionStreamKind.Video, "media");
             await Wire.Write(Media, new Packet("media-v2", Text: approval.Text), ct);
             if ((await Wire.Read(Media, ct)).Kind != "media-approved-v2") throw new AuthenticationException("Media channel rejected");
             if (UsesDirectTcpVideo) approvedDirectEndpoint = path!.Endpoint;
             if (approvedDirectEndpoint is { } verified)
-                Volatile.Write(ref verifiedAttachmentEndpoint, new ConnectionEndpoint(verified.Address.ToString(), verified.Port));
+                Volatile.Write(ref _verifiedAttachmentEndpoint, new ConnectionEndpoint(verified.Address.ToString(), verified.Port));
             var tcpVideo = new TcpTlsVideoChannel(Media, DisplayVersion != 0, VideoVersion != 0);
-            var standbyWriter = tcpKeepAliveMarkers == 1 && !initialDirectTcpVideo && (standby || SupportsQuicRecovery)
+            var standbyWriter = tcpKeepAliveMarkers == 1 && !_initialDirectTcpVideo && (standby || SupportsQuicRecovery)
                 ? new TcpVideoStandbyWriter(Media) : null;
-            CancellationToken audioDrainToken = lifetime.Token;
+            CancellationToken audioDrainToken = _lifetime.Token;
             Video = standby || SupportsQuicRecovery
                 ? new AutoFallbackVideoChannel(standby ? Video : null, tcpVideo, Media, () =>
                 {
                     CloseRecoveredVideo();
-                    if (!ControlUsesQuic && !FileUsesQuic && !ClipboardUsesQuic && !clipboardPullUsesQuic && !AudioUsesQuic && audioDatagramRoot is null)
+                    if (!ControlUsesQuic && !FileUsesQuic && !ClipboardUsesQuic && !_clipboardPullUsesQuic && !AudioUsesQuic && _audioDatagramRoot is null)
                         CloseQuic();
                 }, reason => VideoFallback = reason, SupportsQuicRecovery, standbyWriter: standbyWriter,
                     udpReadStopped: () =>
                     {
-                        if (audioDatagramRoot is { } audio &&
-                            Interlocked.Exchange(ref audioDatagramDrainStarted, 1) == 0)
+                        if (_audioDatagramRoot is { } audio &&
+                            Interlocked.Exchange(ref _audioDatagramDrainStarted, 1) == 0)
                             _ = audio.DrainAfterVideoFallback(audioDrainToken);
                     })
                 : tcpVideo;
             if (standbyWriter is not null) StartStandbyKeepAlive(standbyWriter);
             if (tcpFallbackMarkers == 1)
             {
-                await Wire.Write(Control, new(TcpVideoFallbackProtocol.Select, Width: initialDirectTcpVideo ? 1 : 0), ct);
-                if (initialDirectTcpVideo)
+                await Wire.Write(Control, new(TcpVideoFallbackProtocol.Select, Width: _initialDirectTcpVideo ? 1 : 0), ct);
+                if (_initialDirectTcpVideo)
                 {
                     var offer = await Wire.Read(Control, ct, 2048);
                     if (offer.Text is not { Length: 64 } fallbackTicket || !fallbackTicket.All(char.IsAsciiHexDigit) ||
@@ -1281,7 +1281,7 @@ public sealed class SessionClient : IDisposable
             if (direct is null) return await Open(kind, name, deadline: token);
             Retain(direct);
             if (kind == SessionStreamKind.File) FileUsesDirectTcp = true;
-            if (kind == SessionStreamKind.Clipboard) Volatile.Write(ref clipboardOnDirectTcp, 1);
+            if (kind == SessionStreamKind.Clipboard) Volatile.Write(ref _clipboardOnDirectTcp, 1);
             if (kind == SessionStreamKind.Audio) AudioUsesDirectTcp = true;
             ConnectionStepChanged?.Invoke(name + "-direct-selected");
             return direct;
@@ -1289,7 +1289,7 @@ public sealed class SessionClient : IDisposable
         Task<SslStream?> SelectQuicAttachment(SessionStreamKind kind, string name, string? attachmentKind = null) =>
             QuicAttachment.Select(Control, host: false, async deadline =>
             {
-                if (quic is not IQuicReliableStreams streams) throw new IOException("QUIC reliable streams unavailable");
+                if (_quic is not IQuicReliableStreams streams) throw new IOException("QUIC reliable streams unavailable");
                 ushort? priority = kind switch
                 {
                     SessionStreamKind.Control => QuicAttachment.ControlPriority,
@@ -1324,7 +1324,7 @@ public sealed class SessionClient : IDisposable
         if (approval.ClipboardPull is { } reverseTicket)
         {
             ClipboardPullData = tryQuicAttachments ? await SelectQuicAttachment(SessionStreamKind.ClipboardPull, "clipboard-pull", "clipboard-pull") : null;
-            clipboardPullUsesQuic = ClipboardPullData is not null;
+            _clipboardPullUsesQuic = ClipboardPullData is not null;
             ClipboardPullData ??= await OpenBusinessAttachment(SessionStreamKind.ClipboardPull, "clipboard-pull", ct);
             await Wire.Write(ClipboardPullData, new("clipboard-pull-v1", Text: reverseTicket), ct);
             if (await Wire.Read(ClipboardPullData, ct, 8192) != new Packet("clipboard-pull-approved-v1"))
@@ -1342,27 +1342,27 @@ public sealed class SessionClient : IDisposable
                 if(await Wire.Read(AudioData,audioAttach.Token,8*1024)!=new Packet("audio-approved-v2"))throw new AuthenticationException("Audio binding rejected");
             }
             catch(Exception e)when(!ct.IsCancellationRequested&&e is IOException or AuthenticationException or OperationCanceledException or SocketException)
-            {AudioData?.Dispose();AudioData=null;AudioUsesQuic=false;AudioDatagrams?.Retire();audioDatagrams=audioDatagramRoot=null;AudioFailure=e.GetType().Name;}
+            {AudioData?.Dispose();AudioData=null;AudioUsesQuic=false;AudioDatagrams?.Retire();_audioDatagrams=_audioDatagramRoot=null;AudioFailure=e.GetType().Name;}
         }
         if (tryQuicControl && await SelectQuicAttachment(SessionStreamKind.Control, "session-control", "control") is { } quicControl)
         {
             if (controlFallbackMarkers == 1)
             {
-                standbyControl = Control;
-                controlFallback = new(new TrafficAccountingStream(quicControl, sharedCounters: ControlTrafficCounters),
-                    new TrafficAccountingStream(standbyControl, sharedCounters: ControlTrafficCounters),
-                    host: false, lifetime.Token, afterCommit: ControlFallbackCommitted, keepStandbyAlive: controlKeepAliveMarkers == 1);
+                _standbyControl = Control;
+                _controlFallback = new(new TrafficAccountingStream(quicControl, sharedCounters: ControlTrafficCounters),
+                    new TrafficAccountingStream(_standbyControl, sharedCounters: ControlTrafficCounters),
+                    host: false, _lifetime.Token, afterCommit: ControlFallbackCommitted, keepStandbyAlive: controlKeepAliveMarkers == 1);
             }
             Control = quicControl;
-            quicControlSelected = true;
+            _quicControlSelected = true;
         }
         if (directControlMarkers == 1 && !ControlUsesQuic)
         {
-            await Wire.Write(Control, new(DirectControlMigration.SelectKind, Width: initialDirectTcpVideo ? 1 : 0), ct);
-            if (initialDirectTcpVideo)
+            await Wire.Write(Control, new(DirectControlMigration.SelectKind, Width: _initialDirectTcpVideo ? 1 : 0), ct);
+            if (_initialDirectTcpVideo)
             {
-                trackedRelayControl = new TrafficAccountingStream(Control, leaveOpen: true, sharedCounters: ControlTrafficCounters);
-                prepareDirectControl = PrepareDirectControl(lifetime.Token);
+                _trackedRelayControl = new TrafficAccountingStream(Control, leaveOpen: true, sharedCounters: ControlTrafficCounters);
+                _prepareDirectControl = PrepareDirectControl(_lifetime.Token);
             }
 
             async Task PrepareDirectControl(CancellationToken sessionToken)
@@ -1400,7 +1400,7 @@ public sealed class SessionClient : IDisposable
                 {
                     Retain(direct);
                     MigratedControlStream = direct;
-                    directControlMigration = new(trackedRelayControl!,
+                    _directControlMigration = new(_trackedRelayControl!,
                         new TrafficAccountingStream(direct, sharedCounters: ControlTrafficCounters), host: false, sessionToken,
                         pathChanged: ControlFallbackCommitted);
                 }
@@ -1410,14 +1410,14 @@ public sealed class SessionClient : IDisposable
             }
         }
         if (SupportsMicrophone)
-            Volatile.Write(ref openMicrophone, token => Open(SessionStreamKind.Microphone, "microphone", deadline: token));
+            Volatile.Write(ref _openMicrophone, token => Open(SessionStreamKind.Microphone, "microphone", deadline: token));
         if (SupportsAudioRecovery)
-            openAudioRecovery = token => Open(SessionStreamKind.AudioRecovery, "audio-recovery", deadline: token);
+            _openAudioRecovery = token => Open(SessionStreamKind.AudioRecovery, "audio-recovery", deadline: token);
         if (SupportsFileRecovery)
-            openFileRecovery = token => Open(SessionStreamKind.FileRecovery, "file-recovery", deadline: token);
-        if (approvedDirectEndpoint is null && RequiredDirectEndpoint is null && usingDirectCandidate &&
-            Transport is DeviceRelayTransport && directPeerAddress is not null)
-            approvedDirectEndpoint = new(directPeerAddress, port);
+            _openFileRecovery = token => Open(SessionStreamKind.FileRecovery, "file-recovery", deadline: token);
+        if (approvedDirectEndpoint is null && RequiredDirectEndpoint is null && _usingDirectCandidate &&
+            Transport is DeviceRelayTransport && _directPeerAddress is not null)
+            approvedDirectEndpoint = new(_directPeerAddress, port);
         if (approvedDirectEndpoint is not null)
             cache?.Remember(DeviceProfileId, expected, approvedDirectEndpoint, observedGeneration);
         PhaseChanged?.Invoke(ConnectionPhase.Connected);
@@ -1429,8 +1429,8 @@ public sealed class SessionClient : IDisposable
     {
         ArgumentNullException.ThrowIfNull(send);
         using var linked = LinkLifetime(cancellation);
-        var open = Volatile.Read(ref openMicrophone) ?? throw new InvalidOperationException("Session has no negotiated microphone support");
-        if (Interlocked.CompareExchange(ref microphoneActive, 1, 0) != 0)
+        var open = Volatile.Read(ref _openMicrophone) ?? throw new InvalidOperationException("Session has no negotiated microphone support");
+        if (Interlocked.CompareExchange(ref _microphoneActive, 1, 0) != 0)
             throw new InvalidOperationException("Session already has a microphone attachment");
         SslStream? stream = null;
         try
@@ -1458,37 +1458,37 @@ public sealed class SessionClient : IDisposable
             {
                 if (stream is not null)
                 {
-                    lock (ownedStreams) ownedStreams.Remove(stream);
+                    lock (_ownedStreams) _ownedStreams.Remove(stream);
                     stream.Dispose();
                 }
             }
-            finally { Volatile.Write(ref microphoneActive, 0); }
+            finally { Volatile.Write(ref _microphoneActive, 0); }
         }
     }
 
     CancellationTokenSource LinkLifetime(CancellationToken cancellation)
     {
-        lock (ownedStreams)
+        lock (_ownedStreams)
         {
-            ObjectDisposedException.ThrowIf(disposed, this);
-            return CancellationTokenSource.CreateLinkedTokenSource(cancellation, lifetime.Token);
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            return CancellationTokenSource.CreateLinkedTokenSource(cancellation, _lifetime.Token);
         }
     }
 
     public void Dispose()
     {
         SslStream[] streams;
-        lock (ownedStreams)
+        lock (_ownedStreams)
         {
-            if (disposed) return;
-            disposed = true;
-            streams = ownedStreams.ToArray();
-            ownedStreams.Clear();
+            if (_disposed) return;
+            _disposed = true;
+            streams = _ownedStreams.ToArray();
+            _ownedStreams.Clear();
         }
-        try { lifetime.Cancel(); }
+        try { _lifetime.Cancel(); }
         finally
         {
-            lifetime.Dispose();
+            _lifetime.Dispose();
             CloseVideo();
             foreach (var stream in streams) stream.Dispose();
         }

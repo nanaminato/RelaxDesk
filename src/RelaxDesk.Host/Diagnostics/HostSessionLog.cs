@@ -2,13 +2,13 @@ namespace RelaxDesk.Host;
 
 internal static class HostSessionLog
 {
-    static readonly Lazy<RelaxDesk.Windows.DiagnosticFileLog> log = new(() => new(
+    static readonly Lazy<RelaxDesk.Windows.DiagnosticFileLog> Log = new(() => new(
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RelaxDesk", "logs", "host.log")));
     public static IAsyncDisposable Lifetime { get; } = new LogLifetime();
 
     sealed class LogLifetime : IAsyncDisposable
     {
-        public ValueTask DisposeAsync() => log.IsValueCreated ? log.Value.DisposeAsync() : ValueTask.CompletedTask;
+        public ValueTask DisposeAsync() => Log.IsValueCreated ? Log.Value.DisposeAsync() : ValueTask.CompletedTask;
     }
     // Only structured pipeline errors/recovery call this. Startup credentials,
     // invitations, wire messages and input contents must never be passed here.
@@ -28,5 +28,5 @@ internal static class HostSessionLog
     }
 
     static void WriteToFile(string diagnostic) =>
-        log.Value.TryWrite($"correlation_id={RelaxDesk.Windows.DiagnosticCorrelation.Current} " + diagnostic);
+        Log.Value.TryWrite($"correlation_id={RelaxDesk.Windows.DiagnosticCorrelation.Current} " + diagnostic);
 }

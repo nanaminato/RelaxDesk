@@ -11,15 +11,15 @@ namespace RelaxDesk.Viewer;
 internal sealed class DesktopInputProbe : Window
 {
     internal const string MouseReadySuffix = " · 指针已就位";
-    readonly WindowsInputToken token;
-    int keyDowns, keyUps, buttonDowns, buttonUps;
+    readonly WindowsInputToken _token;
+    int _keyDowns, _keyUps, _buttonDowns, _buttonUps;
 
-    internal DesktopInputProbeResult Result => new(token.Elevated, token.IntegrityRid, keyDowns, keyUps, buttonDowns, buttonUps);
+    internal DesktopInputProbeResult Result => new(_token.Elevated, _token.IntegrityRid, _keyDowns, _keyUps, _buttonDowns, _buttonUps);
     internal Button Target { get; }
 
     public DesktopInputProbe(WindowsInputToken token, bool finishOnKey = false, bool finishOnMouse = false)
     {
-        this.token = token;
+        this._token = token;
         Title = $"RelaxDesk 输入验收 · {(token.Elevated ? "管理员" : "普通")} · 0x{token.IntegrityRid:X4}";
         Width = 470;
         Height = 220;
@@ -27,15 +27,15 @@ internal sealed class DesktopInputProbe : Window
         Topmost = ShowActivated;
 
         var counts = new TextBlock { Margin = new Thickness(0, 12, 0, 0) };
-        void UpdateCounts() => counts.Text = $"F8 按下／释放 {keyDowns}／{keyUps} · 鼠标左键 {buttonDowns}／{buttonUps}";
+        void UpdateCounts() => counts.Text = $"F8 按下／释放 {_keyDowns}／{_keyUps} · 鼠标左键 {_buttonDowns}／{_buttonUps}";
 
         Target = new Button { Content = "在这里测试鼠标左键", Height = 48 };
-        Target.PreviewMouseLeftButtonDown += (_, _) => { buttonDowns++; UpdateCounts(); };
+        Target.PreviewMouseLeftButtonDown += (_, _) => { _buttonDowns++; UpdateCounts(); };
         Target.PreviewMouseLeftButtonUp += (_, _) =>
         {
-            buttonUps++;
+            _buttonUps++;
             UpdateCounts();
-            if (finishOnMouse && buttonDowns == 1 && buttonUps == 1) Dispatcher.BeginInvoke(Close);
+            if (finishOnMouse && _buttonDowns == 1 && _buttonUps == 1) Dispatcher.BeginInvoke(Close);
         };
         if (finishOnMouse)
         {
@@ -46,14 +46,14 @@ internal sealed class DesktopInputProbe : Window
         PreviewKeyDown += (_, input) =>
         {
             if (finishOnKey || input.Key != Key.F8 || input.IsRepeat) return;
-            keyDowns++;
+            _keyDowns++;
             UpdateCounts();
             input.Handled = true;
         };
         PreviewKeyUp += (_, input) =>
         {
             if (finishOnKey || input.Key != Key.F8) return;
-            keyUps++;
+            _keyUps++;
             UpdateCounts();
             input.Handled = true;
         };
@@ -84,12 +84,12 @@ internal sealed class DesktopInputProbe : Window
         nint ObserveNativeKey(nint window, int message, nint key, nint flags, ref bool handled)
         {
             if (key != 0x77) return 0;
-            if (message == 0x100 && ((long)flags & (1L << 30)) == 0) keyDowns++;
-            else if (message == 0x101) keyUps++;
+            if (message == 0x100 && ((long)flags & (1L << 30)) == 0) _keyDowns++;
+            else if (message == 0x101) _keyUps++;
             else return 0;
             UpdateCounts();
             handled = true;
-            if (keyDowns == 1 && keyUps == 1) Dispatcher.BeginInvoke(Close);
+            if (_keyDowns == 1 && _keyUps == 1) Dispatcher.BeginInvoke(Close);
             return 0;
         }
     }

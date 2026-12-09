@@ -19,19 +19,19 @@ public sealed class QuicBitrateController
     // RTT growth above the path floor indicates queueing. It blocks upgrades but
     // never cuts the target by itself, so it cannot fight QUIC congestion control.
     const uint RttInflationMicroseconds = 40_000;
-    QuicSendStatistics? previous;
-    int badWindows, healthyWindows, severeWindows, samplesInWindow;
-    int scale = FullScale;
+    QuicSendStatistics? _previous;
+    int _badWindows, _healthyWindows, _severeWindows, _samplesInWindow;
+    int _scale = FullScale;
     public int AudioBitrate { get; private set; } = 128_000;
     public int AudioLossPercent { get; private set; }
-    uint minimumRtt = uint.MaxValue;
-    bool windowDelayed;
+    uint _minimumRtt = uint.MaxValue;
+    bool _windowDelayed;
 
     // Never exceeds the ceiling; never below min(PolicyFloor, ceiling).
     public int Target(int ceiling)
     {
         if (ceiling <= 0) return 0;
-        long scaled = (long)ceiling * Volatile.Read(ref scale) / FullScale;
+        long scaled = (long)ceiling * Volatile.Read(ref _scale) / FullScale;
         return (int)Math.Clamp(scaled, Math.Min(PolicyFloor, ceiling), ceiling);
     }
 
@@ -42,8 +42,8 @@ public sealed class QuicBitrateController
         return Math.Clamp(targetBitrate / MinimumBitsPerFrame, MinimumFramesPerSecond, requested);
     }
 
-    public bool PreferReliableMedia => severeWindows >= 6;
-    public bool UnderLoss => badWindows > 0 || severeWindows > 0;
+    public bool PreferReliableMedia => _severeWindows >= 6;
+    public bool UnderLoss => _badWindows > 0 || _severeWindows > 0;
 
     public void Observe(QuicPathStatistics path)
     {
@@ -53,48 +53,48 @@ public sealed class QuicBitrateController
     public void Observe(QuicSendStatistics sample, uint rttMicroseconds = 0)
     {
         if (!sample.IsValid) return;
-        var before = previous;
+        var before = _previous;
         if (before is null || sample.SentPackets < before.SentPackets)
         {
-            previous = sample;
-            badWindows = healthyWindows = severeWindows = samplesInWindow = 0;
-            minimumRtt = uint.MaxValue;
-            windowDelayed = false;
+            _previous = sample;
+            _badWindows = _healthyWindows = _severeWindows = _samplesInWindow = 0;
+            _minimumRtt = uint.MaxValue;
+            _windowDelayed = false;
             ObserveRtt(rttMicroseconds);
             return;
         }
         ObserveRtt(rttMicroseconds);
         ulong sent = sample.SentPackets - before.SentPackets;
-        ++samplesInWindow;
-        if (sent < MinimumPackets && samplesInWindow < MaximumSamplesPerWindow) return;
-        previous = sample;
-        samplesInWindow = 0;
-        bool delayed = windowDelayed;
-        windowDelayed = false;
+        ++_samplesInWindow;
+        if (sent < MinimumPackets && _samplesInWindow < MaximumSamplesPerWindow) return;
+        _previous = sample;
+        _samplesInWindow = 0;
+        bool delayed = _windowDelayed;
+        _windowDelayed = false;
         // Too few packets is no evidence of health; never upgrade on silence.
-        if (sent < MinimumPackets) { badWindows = healthyWindows = severeWindows = 0; return; }
+        if (sent < MinimumPackets) { _badWindows = _healthyWindows = _severeWindows = 0; return; }
         ulong lost = sample.EstimatedLostPackets > before.EstimatedLostPackets
             ? sample.EstimatedLostPackets - before.EstimatedLostPackets : 0;
         double ratio = (double)lost / sent;
-        severeWindows = ratio >= 0.25 ? Math.Min(severeWindows + 1, 6) : 0;
-        badWindows = ratio >= 0.05 ? badWindows + 1 : 0;
-        healthyWindows = ratio <= 0.01 && !delayed ? healthyWindows + 1 : 0;
-        if (badWindows >= 2)
+        _severeWindows = ratio >= 0.25 ? Math.Min(_severeWindows + 1, 6) : 0;
+        _badWindows = ratio >= 0.05 ? _badWindows + 1 : 0;
+        _healthyWindows = ratio <= 0.01 && !delayed ? _healthyWindows + 1 : 0;
+        if (_badWindows >= 2)
         {
-            Volatile.Write(ref scale, Math.Max(MinimumScale, scale * 3 / 4));
-            badWindows = 0;
+            Volatile.Write(ref _scale, Math.Max(MinimumScale, _scale * 3 / 4));
+            _badWindows = 0;
         }
-        else if (healthyWindows >= 6)
+        else if (_healthyWindows >= 6)
         {
-            Volatile.Write(ref scale, Math.Min(FullScale, scale + 100));
-            healthyWindows = 0;
+            Volatile.Write(ref _scale, Math.Min(FullScale, _scale + 100));
+            _healthyWindows = 0;
         }
     }
 
     void ObserveRtt(uint rtt)
     {
         if (rtt == 0) return;
-        if (rtt < minimumRtt) minimumRtt = rtt;
-        if (rtt - minimumRtt > Math.Max(RttInflationMicroseconds, minimumRtt)) windowDelayed = true;
+        if (rtt < _minimumRtt) _minimumRtt = rtt;
+        if (rtt - _minimumRtt > Math.Max(RttInflationMicroseconds, _minimumRtt)) _windowDelayed = true;
     }
 }

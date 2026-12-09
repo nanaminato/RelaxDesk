@@ -32,7 +32,7 @@ internal sealed partial class HostWindow
                 window.Changed(new("session-ended", SessionId: sessionId));
                 window.Changed(new("approved", SessionId: sessionId));
                 window.Changed(new("streaming", SessionId: sessionId));
-                Check(window.displayedSessionId == sessionId);
+                Check(window._displayedSessionId == sessionId);
                 Check(window.detail.Text == manager.Get("Ui.HostWindow.Text180"));
                 foreach(string code in new[]{"en","ja","fr","es","zh-CN"})
                 {
@@ -46,9 +46,9 @@ internal sealed partial class HostWindow
                     Check(Equals(window.serviceSettings.RemoveMicrophone.Content, manager.Get("Host.Microphone.Remove")));
                     Check(window.serviceSettings.MicrophoneMaintenanceStatus.Text == manager.Get(RelaxDesk.Windows.VirtualMicrophoneDevice.PlatformSupported
                         ? "Host.Microphone.PackageUnavailable" : "Host.Microphone.PlatformUnsupported"));
-                    Check(Equals(window.trustedDeviceSettings.Forget.Content,manager.Get("Ui.HostTrustedDevices.Text245")));
-                    Check(window.loginOverview.Text==(window.loginSettings.UserName.Text.Length==0
-                        ?manager.Get("Ui.HostLoginUi.Text186"):manager.Format("Ui.HostLoginUi.Text383",window.loginSettings.UserName.Text)));
+                    Check(Equals(window._trustedDeviceSettings.Forget.Content,manager.Get("Ui.HostTrustedDevices.Text245")));
+                    Check(window.loginOverview.Text==(window._loginSettings.UserName.Text.Length==0
+                        ?manager.Get("Ui.HostLoginUi.Text186"):manager.Format("Ui.HostLoginUi.Text383",window._loginSettings.UserName.Text)));
                     if(window.SelectedDisplay is null)Check(window.displayOverview.Text==manager.Get("Ui.DisplaySettings.Text081"));
                     var root=(FrameworkElement)window.Content;
                     var bitmap=new RenderTargetBitmap((int)root.ActualWidth,(int)root.ActualHeight,96,96,PixelFormats.Pbgra32);bitmap.Render(root);

@@ -15,15 +15,15 @@ internal sealed class GpuMediaNotice : Window
     const int ExtendedStyle = -20;
     const int Transparent = 0x20;
     const int NoActivate = 0x08000000;
-    readonly FrameworkElement viewport;
-    readonly Window owner;
-    nint handle;
+    readonly FrameworkElement _viewport;
+    readonly Window _owner;
+    nint _handle;
 
     public GpuMediaNotice(Window owner, FrameworkElement viewport, string warning)
     {
         Owner = owner;
-        this.owner = owner;
-        this.viewport = viewport;
+        this._owner = owner;
+        this._viewport = viewport;
         ShowActivated = false;
         ShowInTaskbar = false;
         Focusable = false;
@@ -52,8 +52,8 @@ internal sealed class GpuMediaNotice : Window
     protected override void OnSourceInitialized(EventArgs e)
     {
         base.OnSourceInitialized(e);
-        handle = new WindowInteropHelper(this).Handle;
-        SetWindowLongPtr(handle, ExtendedStyle, GetWindowLongPtr(handle, ExtendedStyle) | Transparent | NoActivate);
+        _handle = new WindowInteropHelper(this).Handle;
+        SetWindowLongPtr(_handle, ExtendedStyle, GetWindowLongPtr(_handle, ExtendedStyle) | Transparent | NoActivate);
         ((HwndSource)PresentationSource.FromVisual(this)).AddHook(HitTest);
         Position();
     }
@@ -70,20 +70,20 @@ internal sealed class GpuMediaNotice : Window
 
     void Position()
     {
-        if (handle == 0 || !viewport.IsVisible || owner.WindowState == WindowState.Minimized) return;
-        MaxWidth = Math.Clamp(viewport.ActualWidth - 32, 1, 620);
-        Point origin = viewport.PointToScreen(new Point(Math.Max(0, (viewport.ActualWidth - ActualWidth) / 2), 42));
-        SetWindowPos(handle, 0, (int)Math.Round(origin.X), (int)Math.Round(origin.Y), 0, 0,
+        if (_handle == 0 || !_viewport.IsVisible || _owner.WindowState == WindowState.Minimized) return;
+        MaxWidth = Math.Clamp(_viewport.ActualWidth - 32, 1, 620);
+        Point origin = _viewport.PointToScreen(new Point(Math.Max(0, (_viewport.ActualWidth - ActualWidth) / 2), 42));
+        SetWindowPos(_handle, 0, (int)Math.Round(origin.X), (int)Math.Round(origin.Y), 0, 0,
             0x0015); // SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE
     }
 
     protected override void OnClosed(EventArgs e)
     {
-        owner.LocationChanged -= OwnerChanged;
-        owner.SizeChanged -= OwnerChanged;
-        owner.Deactivated -= OwnerDeactivated;
+        _owner.LocationChanged -= OwnerChanged;
+        _owner.SizeChanged -= OwnerChanged;
+        _owner.Deactivated -= OwnerDeactivated;
         SizeChanged -= OwnerChanged;
-        handle = 0;
+        _handle = 0;
         base.OnClosed(e);
     }
 

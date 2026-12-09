@@ -40,15 +40,15 @@ public static class LocalizedText
     {
         public string Key { get; }
         public object?[] Arguments { get; }
-        readonly Func<string>? translate;
-        public string Value => translate?.Invoke() ?? Strings.Format(Key, Arguments);
+        readonly Func<string>? _translate;
+        public string Value => _translate?.Invoke() ?? Strings.Format(Key, Arguments);
         public event PropertyChangedEventHandler? PropertyChanged;
         public Message(string key, object?[] arguments)
         {
             Key = key; Arguments = arguments;
             WeakEventManager<LocalizationManager, EventArgs>.AddHandler(LocalizationManager.Current, nameof(LocalizationManager.LanguageChanged), Changed);
         }
-        public Message(Func<string> factory) : this(string.Empty, []) => translate = factory;
+        public Message(Func<string> factory) : this(string.Empty, []) => _translate = factory;
         void Changed(object? sender, EventArgs args)
         {
             var dispatcher = Application.Current?.Dispatcher;

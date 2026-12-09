@@ -95,7 +95,7 @@ internal static class DatagramVideoChecks
         Check(decoded.Metadata.SequenceEqual(frame.Metadata) && incoming.Count == 0);
         Check(channel.ReadStatistics().FrameArrivalJitterMs is null);
         packets.Clear();
-        await channel.Write(frame with { Sequence = 2, Timestamp100ns = frame.Timestamp100ns + 400_000 }, CancellationToken.None);
+        await channel.Write(frame with { Sequence = 2, Timestamp100Ns = frame.Timestamp100Ns + 400_000 }, CancellationToken.None);
         foreach (var packet in packets) incoming.Enqueue(packet);
         clock.Now += 50;
         _ = await channel.Read(CancellationToken.None);

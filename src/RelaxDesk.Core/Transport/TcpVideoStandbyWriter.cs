@@ -5,13 +5,13 @@ namespace RelaxDesk.Core;
 internal sealed class TcpVideoStandbyWriter(Stream stream)
 {
     static readonly TimeSpan Interval = TimeSpan.FromSeconds(10);
-    readonly SemaphoreSlim writer = new(1);
+    readonly SemaphoreSlim _writer = new(1);
 
     public async Task Write(Packet packet, CancellationToken cancellation)
     {
-        await writer.WaitAsync(cancellation).ConfigureAwait(false);
+        await _writer.WaitAsync(cancellation).ConfigureAwait(false);
         try { await Wire.Write(stream, packet, cancellation).ConfigureAwait(false); }
-        finally { writer.Release(); }
+        finally { _writer.Release(); }
     }
 
     public async Task KeepAlive(CancellationToken cancellation)

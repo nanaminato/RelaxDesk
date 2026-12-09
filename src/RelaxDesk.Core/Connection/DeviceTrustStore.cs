@@ -10,8 +10,8 @@ public sealed class DeviceTrustStore(string file, SemaphoreSlim? operationGate =
 {
     const int MaximumEntries = 32;
     const int MaximumBytes = 64 * 1024;
-    readonly string path = Path.GetFullPath(file);
-    readonly SemaphoreSlim operations = operationGate ?? new(1);
+    readonly string _path = Path.GetFullPath(file);
+    readonly SemaphoreSlim _operations = operationGate ?? new(1);
 
     public static DeviceTrustStore CurrentUser() => ForLocalAppData(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData));
@@ -65,16 +65,16 @@ public sealed class DeviceTrustStore(string file, SemaphoreSlim? operationGate =
 
     async Task<T> Run<T>(Func<T> action)
     {
-        await operations.WaitAsync();
+        await _operations.WaitAsync();
         try { return await Task.Run(action); }
-        finally { operations.Release(); }
+        finally { _operations.Release(); }
     }
 
     TrustedDevice[] Read()
     {
         Guard();
-        if (!File.Exists(path)) return [];
-        using var input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+        if (!File.Exists(_path)) return [];
+        using var input = new FileStream(_path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
         if (input.Length is < 2 or > MaximumBytes) throw new InvalidDataException("Device trust file length invalid");
         var records = JsonSerializer.Deserialize<JsonElement[]>(input) ?? throw new InvalidDataException("Missing device trust records");
         if (records.Length > MaximumEntries) throw new InvalidDataException("Too many device trust records");
@@ -113,7 +113,7 @@ public sealed class DeviceTrustStore(string file, SemaphoreSlim? operationGate =
         byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(entries);
         if (bytes.Length > MaximumBytes) throw new InvalidDataException("Device trust file too large");
         Guard();
-        string directory = Path.GetDirectoryName(path)!;
+        string directory = Path.GetDirectoryName(_path)!;
         Directory.CreateDirectory(directory);
         Guard();
         string temporary = Path.Combine(directory, $"full-control-trust-{Guid.NewGuid():N}.tmp");
@@ -125,7 +125,7 @@ public sealed class DeviceTrustStore(string file, SemaphoreSlim? operationGate =
                 output.Flush(true);
             }
             Guard();
-            File.Move(temporary, path, true);
+            File.Move(temporary, _path, true);
             return entries;
         }
         finally { if (File.Exists(temporary)) File.Delete(temporary); }
@@ -133,8 +133,8 @@ public sealed class DeviceTrustStore(string file, SemaphoreSlim? operationGate =
 
     void Guard()
     {
-        if (Directory.Exists(path)) throw new IOException("Device trust path is a directory");
-        for (string? current = path; current is not null; current = Path.GetDirectoryName(current))
+        if (Directory.Exists(_path)) throw new IOException("Device trust path is a directory");
+        for (string? current = _path; current is not null; current = Path.GetDirectoryName(current))
         {
             try
             {

@@ -11,7 +11,7 @@ namespace RelaxDesk.HostShell;
 
 internal sealed partial class HostWindow
 {
-    private bool CanChangeAuthenticator => !Host.Running && !RestartPending && !sharingRequested && !stoppingSharing;
+    private bool CanChangeAuthenticator => !Host.Running && !RestartPending && !_sharingRequested && !_stoppingSharing;
 
     private void ConfigureAuthenticator()
     {
@@ -75,7 +75,7 @@ internal sealed partial class HostWindow
             CryptographicOperations.ZeroMemory(png);
             var dialog = new AuthenticatorWindow(image, setupKey)
             {
-                Owner = requestWindow?.IsVisible == true ? requestWindow : this
+                Owner = _requestWindow?.IsVisible == true ? _requestWindow : this
             };
             dialog.Enable.Click += (_, _) =>
             {

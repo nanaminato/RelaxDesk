@@ -22,17 +22,17 @@ internal sealed class ServiceFilePolicy
 {
     internal const string SystemSid="S-1-5-18",AdminsSid="S-1-5-32-544",LocalServiceSid="S-1-5-19";
     const FileSystemRights WriteRights=FileSystemRights.Write|FileSystemRights.Delete|FileSystemRights.DeleteSubdirectoriesAndFiles|FileSystemRights.ChangePermissions|FileSystemRights.TakeOwnership;
-    readonly string owner;
-    readonly HashSet<string> trusted;
+    readonly string _owner;
+    readonly HashSet<string> _trusted;
     internal string Root{get;}
     internal bool Fixture{get;}
     internal static string MachineRoot=>Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"RelaxDesk","Broker");
     internal ServiceFilePolicy(string root,bool fixture=false)
     {
         Root=FullPath(root);Fixture=fixture;
-        using var identity=WindowsIdentity.GetCurrent();owner=fixture?identity.User!.Value:AdminsSid;
-        trusted=[SystemSid,AdminsSid,owner];
-        if(!fixture)trusted.Add(((SecurityIdentifier)new NTAccount(@"NT SERVICE\TrustedInstaller").Translate(typeof(SecurityIdentifier))).Value);
+        using var identity=WindowsIdentity.GetCurrent();_owner=fixture?identity.User!.Value:AdminsSid;
+        _trusted=[SystemSid,AdminsSid,_owner];
+        if(!fixture)_trusted.Add(((SecurityIdentifier)new NTAccount(@"NT SERVICE\TrustedInstaller").Translate(typeof(SecurityIdentifier))).Value);
     }
     internal static string FullPath(string path)
     {
@@ -71,11 +71,11 @@ internal sealed class ServiceFilePolicy
     internal void ValidateSecurity(FileSystemSecurity security)
     {
         var descriptor=new RawSecurityDescriptor(security.GetSecurityDescriptorBinaryForm(),0);
-        if(descriptor.Owner is not {} sid||!trusted.Contains(sid.Value)||descriptor.DiscretionaryAcl is null)throw new SecurityException("Deployment owner/DACL is not trusted");
+        if(descriptor.Owner is not {} sid||!_trusted.Contains(sid.Value)||descriptor.DiscretionaryAcl is null)throw new SecurityException("Deployment owner/DACL is not trusted");
         foreach(GenericAce generic in descriptor.DiscretionaryAcl)
         {
             if(generic is not CommonAce rule||rule.IsCallback)throw new SecurityException("Unsupported deployment ACE");
-            if(rule.AceQualifier==AceQualifier.AccessAllowed&&(rule.AceFlags&AceFlags.InheritOnly)==0&&(rule.AccessMask&((int)WriteRights|0x50000000))!=0&&!trusted.Contains(rule.SecurityIdentifier.Value))throw new SecurityException("Untrusted deployment write permission");
+            if(rule.AceQualifier==AceQualifier.AccessAllowed&&(rule.AceFlags&AceFlags.InheritOnly)==0&&(rule.AccessMask&((int)WriteRights|0x50000000))!=0&&!_trusted.Contains(rule.SecurityIdentifier.Value))throw new SecurityException("Untrusted deployment write permission");
         }
     }
     internal void Check(string path)
@@ -90,8 +90,8 @@ internal sealed class ServiceFilePolicy
         NoReparse(path);
         if(Directory.Exists(path)){Check(path);return;}
         string parent=Path.GetDirectoryName(path)??throw new SecurityException("Deployment parent missing");Check(parent);
-        var security=new DirectorySecurity();security.SetOwner(new SecurityIdentifier(owner));security.SetAccessRuleProtection(true,false);
-        foreach(string sid in trusted.Where(value=>value==SystemSid||value==AdminsSid||value==owner))security.AddAccessRule(new(new SecurityIdentifier(sid),FileSystemRights.FullControl,InheritanceFlags.ContainerInherit|InheritanceFlags.ObjectInherit,PropagationFlags.None,AccessControlType.Allow));
+        var security=new DirectorySecurity();security.SetOwner(new SecurityIdentifier(_owner));security.SetAccessRuleProtection(true,false);
+        foreach(string sid in _trusted.Where(value=>value==SystemSid||value==AdminsSid||value==_owner))security.AddAccessRule(new(new SecurityIdentifier(sid),FileSystemRights.FullControl,InheritanceFlags.ContainerInherit|InheritanceFlags.ObjectInherit,PropagationFlags.None,AccessControlType.Allow));
         security.AddAccessRule(new(new SecurityIdentifier(LocalServiceSid),FileSystemRights.ReadAndExecute,InheritanceFlags.ContainerInherit|InheritanceFlags.ObjectInherit,PropagationFlags.None,AccessControlType.Allow));
         new DirectoryInfo(path).Create(security);Check(path);
     }
@@ -114,8 +114,8 @@ internal sealed class ServiceFilePolicy
     internal FileStream CreatePrivateFile(string path)
     {
         NoReparse(path);Check(Path.GetDirectoryName(path)!);
-        string extra=Fixture?$"(A;;FA;;;{owner})":"";
-        var descriptor=new RawSecurityDescriptor($"O:{owner}G:BAD:P(A;;FA;;;SY)(A;;FA;;;BA){extra}");byte[] bytes=new byte[descriptor.BinaryLength];descriptor.GetBinaryForm(bytes,0);
+        string extra=Fixture?$"(A;;FA;;;{_owner})":"";
+        var descriptor=new RawSecurityDescriptor($"O:{_owner}G:BAD:P(A;;FA;;;SY)(A;;FA;;;BA){extra}");byte[] bytes=new byte[descriptor.BinaryLength];descriptor.GetBinaryForm(bytes,0);
         var pinned=GCHandle.Alloc(bytes,GCHandleType.Pinned);
         try
         {

@@ -11,18 +11,18 @@ public static class SystemAudioOpus
 
 internal sealed class SystemAudioOpusSender : IDisposable
 {
-    readonly OpusEncoder encoder = new(AudioProtocol.Rate, AudioProtocol.Channels, 2049); // OPUS_APPLICATION_AUDIO
-    readonly OpusAudioStream wire = new();
-    readonly byte[] pcm = new byte[SystemAudioFormat.PcmBytes];
-    int filled, bitrate, lossPercent, consecutiveDatagramDrops;
-    long sequence, timestamp;
-    bool discontinuity = true;
+    readonly OpusEncoder _encoder = new(AudioProtocol.Rate, AudioProtocol.Channels, 2049); // OPUS_APPLICATION_AUDIO
+    readonly OpusAudioStream _wire = new();
+    readonly byte[] _pcm = new byte[SystemAudioFormat.PcmBytes];
+    int _filled, _bitrate, _lossPercent, _consecutiveDatagramDrops;
+    long _sequence, _timestamp;
+    bool _discontinuity = true;
 
     public void Reset()
     {
-        encoder.Reset();
-        filled = 0;
-        discontinuity = true;
+        _encoder.Reset();
+        _filled = 0;
+        _discontinuity = true;
     }
 
     // The source WASAPI period can differ from the negotiated codec duration.
@@ -32,51 +32,51 @@ internal sealed class SystemAudioOpusSender : IDisposable
     {
         AudioProtocol.Validate(source);
         if (boundary) Reset();
-        if (bitrate != targetBitrate)
+        if (_bitrate != targetBitrate)
         {
-            encoder.SetBitrate(targetBitrate);
-            bitrate = targetBitrate;
+            _encoder.SetBitrate(targetBitrate);
+            _bitrate = targetBitrate;
         }
 
-        if (targetLossPercent != lossPercent)
+        if (targetLossPercent != _lossPercent)
         {
-            encoder.SetLossPercent(targetLossPercent);
-            lossPercent = targetLossPercent;
+            _encoder.SetLossPercent(targetLossPercent);
+            _lossPercent = targetLossPercent;
         }
 
         int offset = 0;
         while (offset < source.Data.Length)
         {
-            if (filled == 0)
-                timestamp = source.Timestamp100ns + (long)(offset / AudioProtocol.FrameBytes) * 10_000_000 / AudioProtocol.Rate;
-            int bytes = Math.Min(pcm.Length - filled, source.Data.Length - offset);
-            source.Data.AsSpan(offset, bytes).CopyTo(pcm.AsSpan(filled));
-            filled += bytes;
+            if (_filled == 0)
+                _timestamp = source.Timestamp100Ns + (long)(offset / AudioProtocol.FrameBytes) * 10_000_000 / AudioProtocol.Rate;
+            int bytes = Math.Min(_pcm.Length - _filled, source.Data.Length - offset);
+            source.Data.AsSpan(offset, bytes).CopyTo(_pcm.AsSpan(_filled));
+            _filled += bytes;
             offset += bytes;
-            if (filled != pcm.Length) continue;
+            if (_filled != _pcm.Length) continue;
 
             int limit = datagrams?.MaximumPayloadBytes ?? SystemAudioFormat.MaximumOpusBytes;
-            int encoded = encoder.Encode(MemoryMarshal.Cast<byte, short>(pcm), wire.Payload.Span[..limit]);
-            filled = 0;
-            sequence++;
+            int encoded = _encoder.Encode(MemoryMarshal.Cast<byte, short>(_pcm), _wire.Payload.Span[..limit]);
+            _filled = 0;
+            _sequence++;
             long started = reportWrite is null ? 0 : Stopwatch.GetTimestamp();
             bool submitted = false;
             try
             {
                 if (datagrams is null)
                 {
-                    await wire.Write(stream, encoded, sequence, timestamp, discontinuity, ct);
+                    await _wire.Write(stream, encoded, _sequence, _timestamp, _discontinuity, ct);
                     submitted = true;
                 }
                 else submitted = await TrySendDatagram(datagrams, encoded, ct);
             }
             finally
             {
-                reportWrite?.Invoke(timestamp, Stopwatch.GetElapsedTime(started), submitted);
+                reportWrite?.Invoke(_timestamp, Stopwatch.GetElapsedTime(started), submitted);
             }
             if (!submitted) continue;
-            sent(timestamp, encoded);
-            discontinuity = false;
+            sent(_timestamp, encoded);
+            _discontinuity = false;
         }
     }
 
@@ -86,26 +86,26 @@ internal sealed class SystemAudioOpusSender : IDisposable
         deadline.CancelAfter(TimeSpan.FromMilliseconds(60));
         try
         {
-            await datagrams.Send(wire.Payload[..encoded], sequence, timestamp, discontinuity, deadline.Token);
-            consecutiveDatagramDrops = 0;
+            await datagrams.Send(_wire.Payload[..encoded], _sequence, _timestamp, _discontinuity, deadline.Token);
+            _consecutiveDatagramDrops = 0;
             return true;
         }
         catch (OperationCanceledException error) when (!ct.IsCancellationRequested)
         {
-            if (discontinuity) encoder.Reset();
-            if (++consecutiveDatagramDrops >= 5)
+            if (_discontinuity) _encoder.Reset();
+            if (++_consecutiveDatagramDrops >= 5)
                 throw new IOException("Audio datagram send queue is stalled", error);
             return false;
         }
     }
 
-    public void Dispose() => encoder.Dispose();
+    public void Dispose() => _encoder.Dispose();
 }
 
 public sealed class SystemAudioOpusReceiver : IDisposable
 {
-    readonly OpusDecoder decoder = new(AudioProtocol.Rate, AudioProtocol.Channels);
-    readonly OpusAudioStream wire = new();
+    readonly OpusDecoder _decoder = new(AudioProtocol.Rate, AudioProtocol.Channels);
+    readonly OpusAudioStream _wire = new();
 
     public async ValueTask<(AudioFrame Frame, int Bytes, bool Fec)> Read(Stream stream, CancellationToken ct, OpusAudioDatagrams? datagrams = null)
     {
@@ -114,18 +114,18 @@ public sealed class SystemAudioOpusReceiver : IDisposable
             var datagram = await datagrams.Read(ct);
             return Decode(datagram.Sequence, datagram.Timestamp, datagram.Discontinuity, datagram.Payload, datagram.Repair);
         }
-        var packet = await wire.Read(stream, ct);
-        return Decode(packet.Sequence, packet.Timestamp, packet.Discontinuity, wire.Payload.Span[..packet.Bytes]);
+        var packet = await _wire.Read(stream, ct);
+        return Decode(packet.Sequence, packet.Timestamp, packet.Discontinuity, _wire.Payload.Span[..packet.Bytes]);
     }
 
     (AudioFrame Frame, int Bytes, bool Fec) Decode(long sequence, long timestamp, bool discontinuity,
         ReadOnlySpan<byte> payload, byte[]? repair = null)
     {
-        if (discontinuity) decoder.Reset();
+        if (discontinuity) _decoder.Reset();
         byte[] pcm = new byte[SystemAudioFormat.PcmBytes];
         bool fec = repair is not null && OpusDecoder.HasFec(repair);
         var samples = MemoryMarshal.Cast<byte, short>(pcm);
-        decoder.Decode(fec ? repair : payload, samples, fec);
+        _decoder.Decode(fec ? repair : payload, samples, fec);
         if (discontinuity)
         {
             const int fadeSamplesPerChannel = AudioProtocol.Rate / 500;
@@ -135,5 +135,5 @@ public sealed class SystemAudioOpusReceiver : IDisposable
         return (new(sequence, timestamp, discontinuity, pcm), payload.Length, fec);
     }
 
-    public void Dispose() => decoder.Dispose();
+    public void Dispose() => _decoder.Dispose();
 }

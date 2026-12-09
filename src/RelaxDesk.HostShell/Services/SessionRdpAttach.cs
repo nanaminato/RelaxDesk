@@ -25,10 +25,10 @@ namespace RelaxDesk.HostShell;
 /// </summary>
 internal static class SessionRdpAttach
 {
-    static readonly SemaphoreSlim gate = new(1);
-    static Attachment? current;
-    static long cooldownUntil, nextPolicyCheck, ownershipLostAt;
-    static int suppressed;
+    static readonly SemaphoreSlim Gate = new(1);
+    static Attachment? _current;
+    static long _cooldownUntil, _nextPolicyCheck, _ownershipLostAt;
+    static int _suppressed;
 
     /// <summary>Test seams. Production defaults read and control the real session.</summary>
     internal static Func<WindowsSessionSnapshot> ReadSession { get; set; } = WindowsSessionAccess.Read;
@@ -41,20 +41,20 @@ internal static class SessionRdpAttach
 
     internal sealed class Attachment(Func<bool> alive, Action release, Func<bool>? ownsSession = null, Action? stopAccepting = null) : IDisposable
     {
-        int disposed;
+        int _disposed;
 
         public bool Alive
         {
             get
             {
-                try { return Volatile.Read(ref disposed) == 0 && alive(); }
+                try { return Volatile.Read(ref _disposed) == 0 && alive(); }
                 catch (Exception error) when (error is InvalidOperationException or ObjectDisposedException) { return false; }
             }
         }
 
         public void Dispose()
         {
-            if (Interlocked.Exchange(ref disposed, 1) != 0) return;
+            if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
             try { release(); }
             catch (Exception error) when (error is InvalidOperationException or ObjectDisposedException or System.ComponentModel.Win32Exception or NotSupportedException) { }
         }
@@ -88,10 +88,10 @@ internal static class SessionRdpAttach
     static bool Enabled() => PolicyEnabled();
 
     /// <summary>True while this shell holds a loopback attachment.</summary>
-    internal static bool IsAttached => Volatile.Read(ref current) is not null;
+    internal static bool IsAttached => Volatile.Read(ref _current) is not null;
 
     /// <summary>Clears the explicit-stop suppression when the user starts sharing.</summary>
-    internal static void Allow() => Volatile.Write(ref suppressed, 0);
+    internal static void Allow() => Volatile.Write(ref _suppressed, 0);
 
     /// <summary>
     /// Stops any live attachment. <paramref name="suppress"/> is true for an
@@ -100,14 +100,14 @@ internal static class SessionRdpAttach
     /// </summary>
     internal static void Stop(bool suppress)
     {
-        if (suppress) Volatile.Write(ref suppressed, 1);
+        if (suppress) Volatile.Write(ref _suppressed, 1);
         Release(suppress ? "session_attach_stopped" : "session_attach_released");
     }
 
     static void Release(string reason)
     {
-        var existing = Interlocked.Exchange(ref current, null);
-        Interlocked.Exchange(ref ownershipLostAt, 0);
+        var existing = Interlocked.Exchange(ref _current, null);
+        Interlocked.Exchange(ref _ownershipLostAt, 0);
         if (existing is null) return;
         existing.Dispose();
         Record(reason);
@@ -120,9 +120,9 @@ internal static class SessionRdpAttach
     internal static void ResetForTests()
     {
         Release("session_attach_reset");
-        Volatile.Write(ref suppressed, 0);
-        Volatile.Write(ref cooldownUntil, 0);
-        Interlocked.Exchange(ref nextPolicyCheck, 0);
+        Volatile.Write(ref _suppressed, 0);
+        Volatile.Write(ref _cooldownUntil, 0);
+        Interlocked.Exchange(ref _nextPolicyCheck, 0);
     }
 
     /// <summary>
@@ -132,7 +132,7 @@ internal static class SessionRdpAttach
     /// </summary>
     internal static bool Maintain()
     {
-        var held = Volatile.Read(ref current);
+        var held = Volatile.Read(ref _current);
         if (held is null) return false;
         if (!held.OwnsSession)
         {
@@ -144,10 +144,10 @@ internal static class SessionRdpAttach
             if (!external)
             {
                 // An external reconnect can briefly leave no attributable TCP row.
-                long since = Interlocked.Read(ref ownershipLostAt);
-                if (since == 0) Interlocked.CompareExchange(ref ownershipLostAt, nowLost, 0);
+                long since = Interlocked.Read(ref _ownershipLostAt);
+                if (since == 0) Interlocked.CompareExchange(ref _ownershipLostAt, nowLost, 0);
                 if (since == 0 || nowLost - since < 1500) return false;
-                Volatile.Write(ref cooldownUntil, nowLost + 10000);
+                Volatile.Write(ref _cooldownUntil, nowLost + 10000);
                 Release(held.Alive ? "session_attach_transport_lost" : "session_attach_helper_failed");
                 return false;
             }
@@ -157,20 +157,20 @@ internal static class SessionRdpAttach
                 File.WriteAllText(YieldPath, DateTimeOffset.UtcNow.ToString("O"));
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
-            Volatile.Write(ref cooldownUntil, Environment.TickCount64 + 120000);
+            Volatile.Write(ref _cooldownUntil, Environment.TickCount64 + 120000);
             Release("session_attach_yielded");
             return true;
         }
-        Interlocked.Exchange(ref ownershipLostAt, 0);
+        Interlocked.Exchange(ref _ownershipLostAt, 0);
         long now = Environment.TickCount64;
-        if (now < Interlocked.Read(ref nextPolicyCheck)) return false;
-        Interlocked.Exchange(ref nextPolicyCheck, now + 10000);
-        if (Volatile.Read(ref suppressed) == 0 && Enabled()) return false;
+        if (now < Interlocked.Read(ref _nextPolicyCheck)) return false;
+        Interlocked.Exchange(ref _nextPolicyCheck, now + 10000);
+        if (Volatile.Read(ref _suppressed) == 0 && Enabled()) return false;
         Release("session_attach_revoked");
         return false;
     }
 
-    static long nextSizeSample;
+    static long _nextSizeSample;
 
     /// <summary>
     /// Keeps the last usable desktop size so the next attach restores it
@@ -179,8 +179,8 @@ internal static class SessionRdpAttach
     internal static void RecordDisplaySize()
     {
         long now = Environment.TickCount64;
-        if (now < Interlocked.Read(ref nextSizeSample)) return;
-        Interlocked.Exchange(ref nextSizeSample, now + 5000);
+        if (now < Interlocked.Read(ref _nextSizeSample)) return;
+        Interlocked.Exchange(ref _nextSizeSample, now + 5000);
         try
         {
             using var desktop = new Desktop();
@@ -204,7 +204,7 @@ internal static class SessionRdpAttach
         catch (Exception error) when (error is IOException or JsonException or UnauthorizedAccessException) { return null; }
     }
 
-    static long disconnectedSince;
+    static long _disconnectedSince;
 
     /// <summary>Attaches the current session when it is disconnected. Idempotent.</summary>
     internal static async Task<bool> EnsureAsync(CancellationToken ct, bool direct = false)
@@ -212,15 +212,15 @@ internal static class SessionRdpAttach
         var snapshot = ReadSession();
         if (!direct && snapshot.Denial is null)
         {
-            Interlocked.Exchange(ref disconnectedSince, 0);
+            Interlocked.Exchange(ref _disconnectedSince, 0);
             return true;
         }
         if (direct ? snapshot.ConnectionState != 0 : snapshot.Denial != "session-not-active")
         {
-            Interlocked.Exchange(ref disconnectedSince, 0);
+            Interlocked.Exchange(ref _disconnectedSince, 0);
             return false;
         }
-        if (Volatile.Read(ref suppressed) != 0)
+        if (Volatile.Read(ref _suppressed) != 0)
         {
             RecordState("session_attach_suppressed");
             return false;
@@ -239,13 +239,13 @@ internal static class SessionRdpAttach
         if (direct && (external is null || WindowsSessionTable.IsLoopbackPeer(external))) return false;
         if (!direct)
         {
-            if (Environment.TickCount64 < Volatile.Read(ref cooldownUntil)) return false;
+            if (Environment.TickCount64 < Volatile.Read(ref _cooldownUntil)) return false;
             // Wait for a transient external reconnect before starting a local client.
             long observedAt = Environment.TickCount64;
-            long since = Interlocked.Read(ref disconnectedSince);
+            long since = Interlocked.Read(ref _disconnectedSince);
             if (since == 0)
             {
-                Interlocked.Exchange(ref disconnectedSince, observedAt);
+                Interlocked.Exchange(ref _disconnectedSince, observedAt);
                 return false;
             }
             if (observedAt - since < 2500) return false;
@@ -263,15 +263,15 @@ internal static class SessionRdpAttach
                 return false;
             }
         }
-        await gate.WaitAsync(ct);
+        await Gate.WaitAsync(ct);
         try
         {
-            if (Volatile.Read(ref suppressed) != 0)
+            if (Volatile.Read(ref _suppressed) != 0)
             {
                 RecordState("session_attach_suppressed");
                 return false;
             }
-            if (current is { } existing)
+            if (_current is { } existing)
             {
                 if (direct) return false;
                 if (existing.OwnsSession && ReadSession().Denial is null) return true;
@@ -282,7 +282,7 @@ internal static class SessionRdpAttach
             if ((direct ? pending.ConnectionState != 0 || !Equals(ReadRdpPeer(session, null), external) :
                     pending.Denial != "session-not-active") || pending.SessionId != session ||
                 pending.ConsoleSessionId != snapshot.ConsoleSessionId) return false;
-            if (!direct && Environment.TickCount64 < Volatile.Read(ref cooldownUntil))
+            if (!direct && Environment.TickCount64 < Volatile.Read(ref _cooldownUntil))
             {
                 Record("session_attach_cooldown");
                 return false;
@@ -310,7 +310,7 @@ internal static class SessionRdpAttach
                 while (clock.Elapsed < TimeSpan.FromSeconds(25))
                 {
                     ct.ThrowIfCancellationRequested();
-                    if (Volatile.Read(ref suppressed) != 0)
+                    if (Volatile.Read(ref _suppressed) != 0)
                     {
                         RecordState("session_attach_suppressed");
                         break;
@@ -338,8 +338,8 @@ internal static class SessionRdpAttach
                             catch (Exception error) when (error is IOException or UnauthorizedAccessException)
                             { Record("session_attach_yield_clear_failed type=" + error.GetType().Name); }
                         }
-                        Volatile.Write(ref cooldownUntil, 0);
-                        current = attachment;
+                        Volatile.Write(ref _cooldownUntil, 0);
+                        _current = attachment;
                         attached = true;
                         Record($"session_attach_ready session={session} elapsed_ms={clock.ElapsedMilliseconds}");
                         return true;
@@ -359,11 +359,11 @@ internal static class SessionRdpAttach
                 if (!attached)
                 {
                     attachment?.Dispose();
-                    Volatile.Write(ref cooldownUntil, Environment.TickCount64 + (direct ? 20000 : 10000));
+                    Volatile.Write(ref _cooldownUntil, Environment.TickCount64 + (direct ? 20000 : 10000));
                 }
             }
         }
-        finally { gate.Release(); }
+        finally { Gate.Release(); }
     }
 
     static Task<Attachment?> StartProductionClient(uint session, int port, string host, CancellationToken ct)
@@ -435,12 +435,12 @@ internal static class SessionRdpAttach
 
     static void Record(string message) => Log?.Invoke(message);
 
-    static long nextStateLog;
+    static long _nextStateLog;
     static void RecordState(string message)
     {
         long now = Environment.TickCount64;
-        if (now < Interlocked.Read(ref nextStateLog)) return;
-        Interlocked.Exchange(ref nextStateLog, now + 10000);
+        if (now < Interlocked.Read(ref _nextStateLog)) return;
+        Interlocked.Exchange(ref _nextStateLog, now + 10000);
         Record(message);
     }
 }

@@ -15,18 +15,18 @@ namespace RelaxDesk.Viewer;
 
 public sealed partial class ComputerManagerWindow : Window
 {
-    readonly ComputerLibrary library;
-    readonly ComputerThumbnails thumbnails;
-    readonly ComputerPresence presence = new();
-    readonly ComputerSessions sessions = new();
-    readonly CancellationTokenSource lifetime = new();
-    readonly SemaphoreSlim writes = new(1, 1);
-    readonly Dictionary<Guid, Card> cards = [];
-    readonly Dictionary<Guid, Window> prompts = [];
-    SavedComputers? collection;
-    Guid? detailId;
-    bool shutdown, exiting, loadingLibrary;
-    Task refreshLoop = Task.CompletedTask;
+    readonly ComputerLibrary _library;
+    readonly ComputerThumbnails _thumbnails;
+    readonly ComputerPresence _presence = new();
+    readonly ComputerSessions _sessions = new();
+    readonly CancellationTokenSource _lifetime = new();
+    readonly SemaphoreSlim _writes = new(1, 1);
+    readonly Dictionary<Guid, Card> _cards = [];
+    readonly Dictionary<Guid, Window> _prompts = [];
+    SavedComputers? _collection;
+    Guid? _detailId;
+    bool _shutdown, _exiting, _loadingLibrary;
+    Task _refreshLoop = Task.CompletedTask;
 
     public static readonly DependencyProperty ListViewProperty =
         DependencyProperty.Register(nameof(ListView), typeof(bool), typeof(ComputerManagerWindow));
@@ -35,13 +35,13 @@ public sealed partial class ComputerManagerWindow : Window
     public ComputerManagerWindow() : this(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         "RelaxDesk", "preferences")) { }
 
-    readonly bool periodicStatusRefresh;
+    readonly bool _periodicStatusRefresh;
 
     internal ComputerManagerWindow(string directory, bool periodicStatusRefresh = true)
     {
-        this.periodicStatusRefresh = periodicStatusRefresh;
-        library = new(directory);
-        thumbnails = new(Path.Combine(directory, "device-thumbnails"));
+        this._periodicStatusRefresh = periodicStatusRefresh;
+        _library = new(directory);
+        _thumbnails = new(Path.Combine(directory, "device-thumbnails"));
         InitializeComponent();
         sort.SelectedIndex = 0;
         SizeChanged += (_, _) => UpdateDetails();
@@ -61,10 +61,10 @@ public sealed partial class ComputerManagerWindow : Window
             };
         }
         if (!App.VerificationMode) DiagnosticLogToggle.Bind(diagnostics, DiagnosticLogSetting.Viewer);
-        sessions.Changed += UpdateStatuses;
-        sessions.Connected += async (device, fingerprint) => await Perform(async () =>
+        _sessions.Changed += UpdateStatuses;
+        _sessions.Connected += async (device, fingerprint) => await Perform(async () =>
         {
-            await Write(() => library.Change(current => current with
+            await Write(() => _library.Change(current => current with
             {
                 Entries = current.Entries.Select(entry => entry.Id == device.Id && entry.TrustKey == device.TrustKey &&
                     entry.VerifiedHostFingerprint == device.VerifiedHostFingerprint &&
@@ -73,10 +73,10 @@ public sealed partial class ComputerManagerWindow : Window
                     : entry).ToArray()
             }));
         });
-        sessions.PreferencesChanged += async (device, before, after) => await Perform(() =>
+        _sessions.PreferencesChanged += async (device, before, after) => await Perform(() =>
             ChangeDevice(device.Id, entry => entry.TrustKey == device.TrustKey
                 ? entry with { Preferences = MergeSessionPreferences(entry.Preferences, before, after) } : entry));
-        sessions.DisplayChanged += async (device, fingerprint, display) => await Perform(() =>
+        _sessions.DisplayChanged += async (device, fingerprint, display) => await Perform(() =>
             ChangeDevice(device.Id, entry => entry.TrustKey == device.TrustKey && entry.VerifiedHostFingerprint == fingerprint
                 ? entry with { PreferredDisplay = display } : entry));
         Loaded += Initialize;
@@ -88,8 +88,8 @@ public sealed partial class ComputerManagerWindow : Window
 
     void QueuePresenceInvalidation() => _ = Dispatcher.InvokeAsync(() =>
     {
-        if (shutdown) return;
-        presence.Invalidate();
+        if (_shutdown) return;
+        _presence.Invalidate();
         UpdateStatuses();
     });
 
@@ -101,49 +101,49 @@ public sealed partial class ComputerManagerWindow : Window
 
     async Task LoadLibrary()
     {
-        if (loadingLibrary || collection is not null) return;
-        loadingLibrary = true;
+        if (_loadingLibrary || _collection is not null) return;
+        _loadingLibrary = true;
         try
         {
-            var loaded = await library.Load();
-            if (shutdown) return;
+            var loaded = await _library.Load();
+            if (_shutdown) return;
             Apply(loaded);
             add.IsEnabled = true;
             importConnection.IsEnabled = true;
-            if (periodicStatusRefresh) refreshLoop = RefreshPeriodically();
+            if (_periodicStatusRefresh) _refreshLoop = RefreshPeriodically();
         }
-        finally { loadingLibrary = false; }
+        finally { _loadingLibrary = false; }
     }
 
     async void FinishClosing(object? sender, CancelEventArgs args)
     {
-        if (exiting) return;
+        if (_exiting) return;
         args.Cancel = true;
-        if (shutdown) return;
-        shutdown = true;
-        lifetime.Cancel();
-        try { await sessions.CloseAll(); }
+        if (_shutdown) return;
+        _shutdown = true;
+        _lifetime.Cancel();
+        try { await _sessions.CloseAll(); }
         catch (Exception error) when (ComputerLibrary.StorageError(error)) { ViewerSessionLog.Record("device-session-close", error); }
-        await refreshLoop;
-        await writes.WaitAsync();
-        writes.Release();
-        lifetime.Dispose();
-        exiting = true;
+        await _refreshLoop;
+        await _writes.WaitAsync();
+        _writes.Release();
+        _lifetime.Dispose();
+        _exiting = true;
         // The first Closing call may still be on the stack when nothing was running.
         _ = Dispatcher.BeginInvoke(Close);
     }
 
     void Apply(SavedComputers value)
     {
-        collection = value;
+        _collection = value;
         saveThumbnails.IsChecked = value.SaveThumbnails;
         ListView = value.ListView;
         LocalizedText.Bind(viewMode, "Content", ListView ? "Devices.Cards" : "Devices.List");
-        foreach (var stale in cards.Keys.Except(value.Entries.Select(device => device.Id)).ToArray()) cards.Remove(stale);
+        foreach (var stale in _cards.Keys.Except(value.Entries.Select(device => device.Id)).ToArray()) _cards.Remove(stale);
         foreach (var device in value.Entries)
         {
-            if (!cards.TryGetValue(device.Id, out var card) || card.Device != device)
-                cards[device.Id] = new Card(device, value.SaveThumbnails ? thumbnails.Load(device.Id) : null);
+            if (!_cards.TryGetValue(device.Id, out var card) || card.Device != device)
+                _cards[device.Id] = new Card(device, value.SaveThumbnails ? _thumbnails.Load(device.Id) : null);
             else if (!value.SaveThumbnails) card.Thumbnail = null;
         }
         UpdateStatuses();
@@ -152,7 +152,7 @@ public sealed partial class ComputerManagerWindow : Window
 
     void Render()
     {
-        if (devices is null || collection is null) return;
+        if (devices is null || _collection is null) return;
         bool showSettings = settings.IsChecked == true;
         bool showRecent = recent.IsChecked == true;
         bool showFavorites = favorites.IsChecked == true;
@@ -160,13 +160,13 @@ public sealed partial class ComputerManagerWindow : Window
         settingsPanel.Visibility = showSettings ? Visibility.Visible : Visibility.Collapsed;
         actions.Visibility = deviceScroll.Visibility = showSettings ? Visibility.Collapsed : Visibility.Visible;
         string query = search.Text.Trim();
-        var filtered = collection.Entries.Where(device =>
+        var filtered = _collection.Entries.Where(device =>
             (!showRecent || device.LastConnectedAt is not null || device.LegacyHistoryOrder is not null) && (!showFavorites || device.Favorite) &&
             (device.Name.Contains(query, StringComparison.CurrentCultureIgnoreCase) ||
              device.Address.Contains(query, StringComparison.OrdinalIgnoreCase)));
         var ordered = showRecent || sort.SelectedIndex == 1 ? filtered.OrderByDescending(device => device.LastConnectedAt).ThenBy(device => device.LegacyHistoryOrder ?? int.MaxValue) :
             filtered.OrderBy(device => device.Name, StringComparer.CurrentCultureIgnoreCase);
-        var shown = ordered.ThenBy(device => device.Name, StringComparer.CurrentCultureIgnoreCase).Select(device => cards[device.Id]).ToArray();
+        var shown = ordered.ThenBy(device => device.Name, StringComparer.CurrentCultureIgnoreCase).Select(device => _cards[device.Id]).ToArray();
         devices.ItemsSource = shown;
         UpdateDetails();
         empty.Visibility = !showSettings && shown.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -176,17 +176,17 @@ public sealed partial class ComputerManagerWindow : Window
 
     void UpdateStatuses()
     {
-        foreach (var card in cards.Values)
+        foreach (var card in _cards.Values)
         {
-            var phase = sessions.Phase(card.Device.Id);
+            var phase = _sessions.Phase(card.Device.Id);
             string key = phase switch
             {
                 ConnectionPhase.Connected => "Connected",
                 ConnectionPhase.Connecting => "Connecting",
                 ConnectionPhase.Failed => "Failed",
-                _ => presence.State(card.Device).ToString()
+                _ => _presence.State(card.Device).ToString()
             };
-            card.SetStatus(key, key == "Online" ? presence.RoundTrip(card.Device) : null);
+            card.SetStatus(key, key == "Online" ? _presence.RoundTrip(card.Device) : null);
         }
     }
 
@@ -196,28 +196,28 @@ public sealed partial class ComputerManagerWindow : Window
         {
             await Refresh();
             using var timer = new PeriodicTimer(TimeSpan.FromSeconds(15));
-            while (await timer.WaitForNextTickAsync(lifetime.Token)) await Refresh();
+            while (await timer.WaitForNextTickAsync(_lifetime.Token)) await Refresh();
         }
-        catch (OperationCanceledException) when (shutdown) { }
+        catch (OperationCanceledException) when (_shutdown) { }
     }
 
-    Task Refresh() => collection is null || shutdown ? Task.CompletedTask :
-        presence.Refresh(collection.Entries.Where(device => sessions.Phase(device.Id) != ConnectionPhase.Connected).ToArray(), UpdateStatuses, lifetime.Token);
+    Task Refresh() => _collection is null || _shutdown ? Task.CompletedTask :
+        _presence.Refresh(_collection.Entries.Where(device => _sessions.Phase(device.Id) != ConnectionPhase.Connected).ToArray(), UpdateStatuses, _lifetime.Token);
 
     async Task Write(Func<Task<SavedComputers>> operation)
     {
-        if (shutdown) return;
-        await writes.WaitAsync();
+        if (_shutdown) return;
+        await _writes.WaitAsync();
         try { Apply(await operation()); }
-        finally { writes.Release(); }
+        finally { _writes.Release(); }
     }
 
     async Task Perform(Func<Task> operation)
     {
-        if (shutdown) return;
+        if (_shutdown) return;
         notice.Text = "";
         try { await operation(); }
-        catch (OperationCanceledException) when (shutdown) { }
+        catch (OperationCanceledException) when (_shutdown) { }
         catch (Exception error) when (ComputerLibrary.StorageError(error))
         {
             ViewerSessionLog.Record("device-operation-failed", error);
@@ -227,25 +227,25 @@ public sealed partial class ComputerManagerWindow : Window
 
     async Task Edit(SavedComputer? device)
     {
-        if (collection is null) return;
+        if (_collection is null) return;
         ViewerCredential? credential = device is null ? null :
             await ReadCredential(device);
-        var defaults = device?.Preferences ?? await Task.Run(library.DefaultPreferences);
-        if (shutdown) return;
+        var defaults = device?.Preferences ?? await Task.Run(_library.DefaultPreferences);
+        if (_shutdown) return;
         var legacyDirectory = App.VerificationMode ? null : new DirectoryPreferences(host: false).Read();
-        var directories = ComputerLibrary.DirectoryChoices(collection, legacyDirectory);
+        var directories = ComputerLibrary.DirectoryChoices(_collection, legacyDirectory);
         if (new ViewerWindow(null, managed: true).EditComputer(this, device, credential, defaults,
-                directories, server => Write(() => library.RememberDirectory(server))) is not { } result) return;
+                directories, server => Write(() => _library.RememberDirectory(server))) is not { } result) return;
         string oldAddress = device?.TrustKey ?? "";
-        await Write(() => library.Save(result.Device, result.Password, result.Remember));
+        await Write(() => _library.Save(result.Device, result.Password, result.Remember));
         if (result.TrustReset is not null || device is not null && oldAddress != result.Device.TrustKey)
             ApprovedDirectPathCache.Desktop.Forget(result.Device.Id);
         if (result.TrustReset is { } reset)
             PasswordLoginSettings.SaveServerPin(reset, null);
         if (device is not null && oldAddress != result.Device.TrustKey)
         {
-            await thumbnails.Delete(device.Id);
-            cards[device.Id].Thumbnail = null;
+            await _thumbnails.Delete(device.Id);
+            _cards[device.Id].Thumbnail = null;
         }
         if (result.Connect) _ = Perform(() => Connect(result.Device.Id, result.Password));
         _ = Perform(Refresh);
@@ -253,7 +253,7 @@ public sealed partial class ComputerManagerWindow : Window
 
     async Task<ViewerCredential?> ReadCredential(SavedComputer device)
     {
-        try { return await Task.Run(() => library.ReadCredential(device) ?? library.ReadLegacyCredential(device)); }
+        try { return await Task.Run(() => _library.ReadCredential(device) ?? _library.ReadLegacyCredential(device)); }
         catch (Exception error) when (ComputerLibrary.StorageError(error))
         {
             ViewerSessionLog.Record("device-credential-load", error);
@@ -264,34 +264,34 @@ public sealed partial class ComputerManagerWindow : Window
 
     async Task Connect(Guid id, string? providedPassword = null)
     {
-        if (collection?.Entries.FirstOrDefault(entry => entry.Id == id) is not { } device) return;
+        if (_collection?.Entries.FirstOrDefault(entry => entry.Id == id) is not { } device) return;
         ViewerCredential? remember = null;
-        await sessions.Open(device, async cancellation =>
+        await _sessions.Open(device, async cancellation =>
         {
             if (providedPassword?.Length > 0) return new ViewerCredential(device.UserName, providedPassword);
             var saved = await ReadCredential(device);
-            if (saved is not null || cancellation.IsCancellationRequested || shutdown) return saved;
+            if (saved is not null || cancellation.IsCancellationRequested || _shutdown) return saved;
             var prompt = await RequestCredential(device, cancellation);
             if (prompt is { Remember: true }) remember = prompt.Value.Credential;
             return prompt?.Credential;
-        }, () => _ = Perform(() => Connect(id)), () => _ = Perform(() => Edit(collection?.Entries.FirstOrDefault(entry => entry.Id == id))),
+        }, () => _ = Perform(() => Connect(id)), () => _ = Perform(() => Edit(_collection?.Entries.FirstOrDefault(entry => entry.Id == id))),
             message => notice.Text = message, frame => _ = SaveThumbnail(device, frame), () =>
             {
                 if (remember is not { } credential) return;
                 remember = null;
-                _ = Perform(() => Write(() => library.Save(device with { UserName = credential.UserName },
+                _ = Perform(() => Write(() => _library.Save(device with { UserName = credential.UserName },
                     credential.Password, remember: true, expected: device)));
             });
     }
 
     async Task SaveThumbnail(SavedComputer device, DecodedMedia frame)
     {
-        if (collection?.SaveThumbnails != true || !cards.TryGetValue(device.Id, out var card) || card.Device.TrustKey != device.TrustKey) return;
+        if (_collection?.SaveThumbnails != true || !_cards.TryGetValue(device.Id, out var card) || card.Device.TrustKey != device.TrustKey) return;
         try
         {
-            await thumbnails.Save(device.Id, frame);
-            if (collection?.SaveThumbnails == true && cards.TryGetValue(device.Id, out var current) && current.Device.TrustKey == device.TrustKey)
-                current.Thumbnail = thumbnails.Load(device.Id);
+            await _thumbnails.Save(device.Id, frame);
+            if (_collection?.SaveThumbnails == true && _cards.TryGetValue(device.Id, out var current) && current.Device.TrustKey == device.TrustKey)
+                current.Thumbnail = _thumbnails.Load(device.Id);
         }
         catch (Exception error) when (ComputerLibrary.StorageError(error)) { ViewerSessionLog.Record("device-thumbnail-save", error); }
     }
@@ -327,11 +327,11 @@ public sealed partial class ComputerManagerWindow : Window
             dialog.Close();
         }, isDefault: true);
         AddAction(buttons, "Common.Cancel", dialog.Close);
-        prompts.Add(device.Id, dialog);
+        _prompts.Add(device.Id, dialog);
         dialog.Closed += (_, _) =>
         {
             password.Clear();
-            prompts.Remove(device.Id);
+            _prompts.Remove(device.Id);
             completion.TrySetResult(result);
         };
         dialog.Loaded += (_, _) => { if (user.Text.Length == 0) user.Focus(); else password.Focus(); };
@@ -407,17 +407,17 @@ public sealed partial class ComputerManagerWindow : Window
             Zoom = before.Zoom != after.Zoom ? after.Zoom : saved.Zoom
         });
 
-    Task ChangeDevice(Guid id, Func<SavedComputer, SavedComputer> change) => Write(() => library.Change(current =>
+    Task ChangeDevice(Guid id, Func<SavedComputer, SavedComputer> change) => Write(() => _library.Change(current =>
         current with { Entries = current.Entries.Select(entry => entry.Id == id ? change(entry) : entry).ToArray() }));
 
     async Task Delete(SavedComputer device)
     {
         if (MessageBox.Show(this, Strings.Format("Devices.DeleteConfirm", device.Name), Strings.Get("Devices.Delete"),
                 MessageBoxButton.OKCancel, MessageBoxImage.Question, MessageBoxResult.Cancel) != MessageBoxResult.OK) return;
-        sessions.Close(device.Id);
-        await Write(() => library.Delete(device.Id));
+        _sessions.Close(device.Id);
+        await Write(() => _library.Delete(device.Id));
         ApprovedDirectPathCache.Desktop.Forget(device.Id);
-        await thumbnails.Delete(device.Id);
+        await _thumbnails.Delete(device.Id);
     }
 
     ContextMenu? ShowDeviceMenu(FrameworkElement control, PlacementMode placement, bool keyboard = false)
@@ -441,11 +441,11 @@ public sealed partial class ComputerManagerWindow : Window
         }
 
         Item("Viewer.Connect", "\uE7F4", () => Connect(device.Id));
-        var phase = sessions.Phase(device.Id);
+        var phase = _sessions.Phase(device.Id);
         if (phase is ConnectionPhase.Connecting or ConnectionPhase.Connected)
             Item(phase == ConnectionPhase.Connected ? "Devices.Disconnect" : "Viewer.CancelConnection", "\uE711", () =>
             {
-                sessions.Close(device.Id);
+                _sessions.Close(device.Id);
                 return Task.CompletedTask;
             });
         Item("Devices.Edit", "\uE713", () => Edit(device));
@@ -455,7 +455,7 @@ public sealed partial class ComputerManagerWindow : Window
         if (ActualWidth >= 790)
             Item("Devices.Details", "\uE946", () =>
             {
-                detailId = device.Id;
+                _detailId = device.Id;
                 UpdateDetails();
                 return Task.CompletedTask;
             });
@@ -470,7 +470,7 @@ public sealed partial class ComputerManagerWindow : Window
     void UpdateDetails()
     {
         if (detailPanel is null) return;
-        if (settings.IsChecked == true || ActualWidth < 790 || detailId is not { } id || !cards.TryGetValue(id, out var card))
+        if (settings.IsChecked == true || ActualWidth < 790 || _detailId is not { } id || !_cards.TryGetValue(id, out var card))
         {
             detailPanel.Visibility = Visibility.Collapsed;
             detailPanel.DataContext = null;
@@ -490,7 +490,7 @@ public sealed partial class ComputerManagerWindow : Window
 
     void CloseDetails(object sender, RoutedEventArgs args)
     {
-        detailId = null;
+        _detailId = null;
         UpdateDetails();
     }
 
@@ -514,31 +514,31 @@ public sealed partial class ComputerManagerWindow : Window
     void SearchChanged(object sender, TextChangedEventArgs args) => Render();
     void SortChanged(object sender, SelectionChangedEventArgs args) => Render();
     async void AddClick(object sender, RoutedEventArgs args) => await Perform(() => Edit(null));
-    async void RefreshClick(object sender, RoutedEventArgs args) => await Perform(collection is null ? LoadLibrary : Refresh);
+    async void RefreshClick(object sender, RoutedEventArgs args) => await Perform(_collection is null ? LoadLibrary : Refresh);
     async void ViewClick(object sender, RoutedEventArgs args) => await Perform(() =>
-        Write(() => library.Change(current => current with { ListView = !current.ListView })));
+        Write(() => _library.Change(current => current with { ListView = !current.ListView })));
     async void ThumbnailSettingClick(object sender, RoutedEventArgs args)
     {
         bool enabled = saveThumbnails.IsChecked == true;
         await Perform(async () =>
         {
-            await Write(() => library.Change(current => current with { SaveThumbnails = enabled }));
+            await Write(() => _library.Change(current => current with { SaveThumbnails = enabled }));
             if (!enabled) await ClearThumbnails();
         });
-        saveThumbnails.IsChecked = collection?.SaveThumbnails == true;
+        saveThumbnails.IsChecked = _collection?.SaveThumbnails == true;
     }
     async void ClearThumbnailsClick(object sender, RoutedEventArgs args) => await Perform(ClearThumbnails);
     async Task ClearThumbnails()
     {
-        await thumbnails.Delete();
-        foreach (var card in cards.Values) card.Thumbnail = null;
+        await _thumbnails.Delete();
+        foreach (var card in _cards.Values) card.Thumbnail = null;
     }
 
     async void DeviceClick(object sender, RoutedEventArgs args)
     {
         if (((FrameworkElement)sender).DataContext is Card card)
         {
-            if (prompts.TryGetValue(card.Device.Id, out var prompt)) prompt.Activate();
+            if (_prompts.TryGetValue(card.Device.Id, out var prompt)) prompt.Activate();
             else await Perform(() => Connect(card.Device.Id));
         }
     }
@@ -561,22 +561,22 @@ public sealed partial class ComputerManagerWindow : Window
         public string Name => Device.Name;
         public string Address => Device.Address;
         public string FavoriteMark => Device.Favorite ? "★" : "";
-        string status = "";
-        public string Status => status;
+        string _status = "";
+        public string Status => _status;
         public Brush StatusColor { get; private set; } = Brushes.SlateGray;
-        ImageSource? preview = thumbnail;
+        ImageSource? _preview = thumbnail;
         public ImageSource? Thumbnail
         {
-            get => preview;
-            set { if (preview != value) { preview = value; PropertyChanged?.Invoke(this, new(nameof(Thumbnail))); } }
+            get => _preview;
+            set { if (_preview != value) { _preview = value; PropertyChanged?.Invoke(this, new(nameof(Thumbnail))); } }
         }
 
         public void SetStatus(string key, TimeSpan? roundTrip = null)
         {
             string text = Strings.Get("Devices." + key);
             if (roundTrip is { } measured) text += $" · RTT {measured.TotalMilliseconds:F1} ms";
-            if (status == text) return;
-            status = text;
+            if (_status == text) return;
+            _status = text;
             StatusColor = key switch
             {
                 "Connected" or "Online" => Brushes.SeaGreen,
