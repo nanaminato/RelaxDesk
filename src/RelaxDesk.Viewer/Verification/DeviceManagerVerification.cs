@@ -80,6 +80,27 @@ public sealed partial class ComputerManagerWindow
                 await Until(() => window._collection is not null);
                 Check(window.devices.Items.Count == 0 && window.empty.IsVisible, "first launch displays the empty device list");
                 Snapshot("empty.png");
+                double originalWidth = window.Width, originalHeight = window.Height;
+                window.settings.IsChecked = true;
+                window.Render();
+                await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                Check(Math.Abs(window.settingsCard.ActualWidth - 540) < 1,
+                    $"wide settings card is capped at 540 DIP (card {window.settingsCard.ActualWidth}, viewport {window.settingsPanel.ViewportWidth})");
+                Check(Children<Label>(window.settingsCard).Any(label => label.Target == window.diagnostics &&
+                        Equals(label.Content, Strings.Get("Diagnostics.LogLevel"))),
+                    "the log level label targets the dropdown");
+                Snapshot("settings.png");
+                window.Width = window.MinWidth;
+                window.Height = window.MinHeight;
+                await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                Check(window.settingsCard.ActualWidth < 540 &&
+                    Math.Abs(window.settingsCard.ActualWidth - window.settingsPanel.ViewportWidth) < 1,
+                    "compact settings card fills the available width");
+                Snapshot("settings-compact.png");
+                window.Width = originalWidth;
+                window.Height = originalHeight;
+                window.all.IsChecked = true;
+                window.Render();
                 var directory = new DeviceDirectorySettings(new Uri("https://fixture.example/"), Guid.NewGuid(), new string('C', 64));
                 var otherDirectory = directory with { ServerId = Guid.NewGuid(), CertificateSha256 = null };
                 await window.Write(() => window._library.RememberDirectory(directory));
@@ -125,6 +146,27 @@ public sealed partial class ComputerManagerWindow
                     updated.Entries.Single().AdditionalDirectoryAliases is
                     [{ Directory.UseSystemProxy: false }, { Directory.UseSystemProxy: true }],
                     "proxy policy persists on matching aliases while retaining the directory certificate pin");
+                Editor(updated.Entries.Single(), editor =>
+                {
+                    var field = Children<Label>(editor).Single(label => Equals(label.Content, Strings.Get("Devices.DirectoryAliases")));
+                    var list = (ListBox)field.Target;
+                    var remove = Children<Button>(editor).Single(button => Equals(button.Content, Strings.Get("Devices.RemoveDirectoryAlias")));
+                    var add = Children<Button>(editor).Single(button => Equals(button.Content, Strings.Get("Devices.AddDirectoryAlias")));
+                    Check(list.Visibility == Visibility.Visible && list.Items.Count == 2 && !remove.IsEnabled,
+                        "populated aliases are visible and require a selection to remove");
+                    for (int remaining = 2; remaining > 0; remaining--)
+                    {
+                        Check(list.Items.Count == remaining, "each removal removes one alias");
+                        list.SelectedIndex = 0;
+                        Check(remove.IsEnabled, "selected alias enables removal");
+                        remove.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    }
+                    Check(list.Visibility == Visibility.Collapsed && add.IsEnabled && !remove.IsEnabled &&
+                        Children<TextBlock>((StackPanel)field.Parent).Any(text => text.Visibility == Visibility.Visible &&
+                            text.Text == Strings.Get("Devices.NoDirectoryAliases")),
+                        "removing the last alias reveals the empty message and keeps adding available");
+                    editor.Close();
+                });
                 await window.ChangeDevice(device.Id, entry => entry with { AdditionalDirectoryAliases = null, VerifiedHostFingerprint = null });
                 Check(device.Preferences is { ExperiencePreset: VideoExperiencePreset.LowBandwidth, FramesPerSecond: 15,
                     Bitrate: 2_000_000, VideoMaximumHeight: 720 }, "device experience preset persisted");

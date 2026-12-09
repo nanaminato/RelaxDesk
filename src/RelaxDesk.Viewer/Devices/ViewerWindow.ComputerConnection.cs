@@ -272,16 +272,22 @@ public sealed partial class ViewerWindow
         if (device?.VerifiedHostFingerprint is { } pin)
         {
             var list = new ListBox { MaxHeight = 104 };
+            var noAliases = LocalizedText.Bind(new TextBlock { TextWrapping = TextWrapping.Wrap }, "Text", "Devices.NoDirectoryAliases");
+            noAliases.SetResourceReference(TextBlock.ForegroundProperty, "ControlTextSecondary");
             var addAlias = LocalizedText.Bind(new Button(), "Content", "Devices.AddDirectoryAlias");
             var removeAlias = LocalizedText.Bind(new Button(), "Content", "Devices.RemoveDirectoryAlias");
             var aliasButtons = new WrapPanel();
             aliasButtons.Children.Add(addAlias);
             aliasButtons.Children.Add(removeAlias);
-            form.Children.Add(Field(list, "Devices.DirectoryAliases"));
+            var aliasField = Field(list, "Devices.DirectoryAliases");
+            aliasField.Children.Add(noAliases);
+            form.Children.Add(aliasField);
             form.Children.Add(aliasButtons);
             void RefreshAliases()
             {
                 list.ItemsSource = aliases.Select(alias => $"{alias.DeviceId} · {alias.Directory.Origin.AbsoluteUri} · {alias.Directory.ServerId:D}").ToArray();
+                list.Visibility = aliases.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+                noAliases.Visibility = aliases.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
                 addAlias.IsEnabled = aliases.Count < 15;
                 removeAlias.IsEnabled = false;
             }

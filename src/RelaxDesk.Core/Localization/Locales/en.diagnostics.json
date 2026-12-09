@@ -2,6 +2,7 @@
   "code": "en",
   "displayName": "English",
   "strings": {
+    "Diagnostics.LogLevel": "Log level",
     "Diagnostics.LevelOff": "File logging off",
     "Diagnostics.LevelStandard": "Standard file logging",
     "Diagnostics.LevelDetailed": "Detailed file logging",

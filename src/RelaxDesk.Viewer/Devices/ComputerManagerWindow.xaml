@@ -275,18 +275,23 @@
                             <Button Content="{ui:Loc Devices.Edit}" Click="EditDetails" Margin="0" />
                         </StackPanel>
                     </Border>
-                    <Border x:Name="settingsPanel" Visibility="Collapsed" MaxWidth="540" HorizontalAlignment="Left" VerticalAlignment="Top"
-                            Background="#FFFFFF" BorderBrush="#E5E5E5" BorderThickness="1" CornerRadius="8" Padding="20">
-                        <StackPanel>
-                            <Label Content="{ui:Loc Common.Language}" Target="{Binding ElementName=languages}" Padding="0" FontWeight="SemiBold"/>
-                            <ComboBox x:Name="languages" DisplayMemberPath="DisplayName" SelectedValuePath="Code" Margin="0,6,0,16" SelectionChanged="LanguageChanged"/>
-                            <ComboBox x:Name="diagnostics" Margin="0,0,0,16"/>
-                            <Border Height="1" Background="#EAEAEA" Margin="0,0,0,14"/>
-                            <CheckBox x:Name="saveThumbnails" Content="{ui:Loc Devices.Thumbnails}" Margin="0,0,0,6" Click="ThumbnailSettingClick"/>
-                            <TextBlock Text="{ui:Loc Devices.ThumbnailNote}" Foreground="#5D5D5D" FontSize="12.5" TextWrapping="Wrap" Margin="0,0,0,12"/>
-                            <Button Content="{ui:Loc Devices.ClearThumbnails}" Click="ClearThumbnailsClick" HorizontalAlignment="Left" Margin="0" />
-                        </StackPanel>
-                    </Border>
+                    <ScrollViewer x:Name="settingsPanel" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                        <Border x:Name="settingsCard" Style="{StaticResource SurfaceCard}" Padding="20" VerticalAlignment="Top"
+                                Width="{Binding ViewportWidth, ElementName=settingsPanel}" MaxWidth="540" HorizontalAlignment="Left">
+                            <StackPanel>
+                                <Label Content="{ui:Loc Common.Language}" Target="{Binding ElementName=languages}" Padding="0" FontWeight="SemiBold"/>
+                                <ComboBox x:Name="languages" DisplayMemberPath="DisplayName" SelectedValuePath="Code" Margin="0,6,0,0" SelectionChanged="LanguageChanged"/>
+                                <Border Height="1" Background="{StaticResource SubtleDivider}" Margin="0,14"/>
+                                <Label Content="{ui:Loc Diagnostics.LogLevel}" Target="{Binding ElementName=diagnostics}" Padding="0" FontWeight="SemiBold"/>
+                                <ComboBox x:Name="diagnostics" Margin="0,6,0,0"/>
+                                <Border Height="1" Background="{StaticResource SubtleDivider}" Margin="0,14"/>
+                                <TextBlock Text="{ui:Loc Devices.DesktopThumbnails}" FontWeight="SemiBold" Margin="0,0,0,8"/>
+                                <CheckBox x:Name="saveThumbnails" Content="{ui:Loc Devices.Thumbnails}" Margin="0,0,0,6" Click="ThumbnailSettingClick"/>
+                                <TextBlock Text="{ui:Loc Devices.ThumbnailNote}" Foreground="{StaticResource ControlTextSecondary}" FontSize="12.5" TextWrapping="Wrap" Margin="0,0,0,12"/>
+                                <Button Content="{ui:Loc Devices.ClearThumbnails}" Click="ClearThumbnailsClick" HorizontalAlignment="Left" Margin="0" />
+                            </StackPanel>
+                        </Border>
+                    </ScrollViewer>
                 </Grid>
             </DockPanel>
         </Border>

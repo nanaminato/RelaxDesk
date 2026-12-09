@@ -2,6 +2,7 @@
   "code": "es",
   "displayName": "Español",
   "strings": {
+    "Diagnostics.LogLevel": "Nivel de registro",
     "Diagnostics.LevelOff": "Registro en archivo desactivado",
     "Diagnostics.LevelStandard": "Registro en archivo estándar",
     "Diagnostics.LevelDetailed": "Registro en archivo detallado",

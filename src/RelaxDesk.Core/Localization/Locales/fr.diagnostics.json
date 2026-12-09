@@ -2,6 +2,7 @@
   "code": "fr",
   "displayName": "Français",
   "strings": {
+    "Diagnostics.LogLevel": "Niveau de journalisation",
     "Diagnostics.LevelOff": "Journalisation sur fichier désactivée",
     "Diagnostics.LevelStandard": "Journalisation sur fichier standard",
     "Diagnostics.LevelDetailed": "Journalisation sur fichier détaillée",

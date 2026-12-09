@@ -2,6 +2,7 @@
   "code": "ja",
   "displayName": "日本語",
   "strings": {
+    "Diagnostics.LogLevel": "ログレベル",
     "Diagnostics.LevelOff": "ファイルログを無効",
     "Diagnostics.LevelStandard": "標準ファイルログ",
     "Diagnostics.LevelDetailed": "詳細ファイルログ",

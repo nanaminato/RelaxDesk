@@ -2,6 +2,7 @@
   "code": "zh-CN",
   "displayName": "简体中文",
   "strings": {
+    "Diagnostics.LogLevel": "日志级别",
     "Diagnostics.LevelOff": "关闭文件日志",
     "Diagnostics.LevelStandard": "标准文件日志",
     "Diagnostics.LevelDetailed": "详细文件日志",
