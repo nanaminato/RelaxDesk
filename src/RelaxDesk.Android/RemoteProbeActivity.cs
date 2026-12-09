@@ -142,6 +142,7 @@ public sealed class RemoteProbeActivity : Activity, ISurfaceHolderCallback
         root.SetBackgroundColor(p.PageBackground);
         status.SetTextColor(p.PrimaryText);
         formCard.Background = AndroidTheme.MakeRounded(p.CardBackground, Dp(12), p.CardStroke, Dp(1));
+        formCard.Elevation = p.IsLight ? Dp(1) : 0f;
 
         foreach (var edit in new[] { address, port, user, password })
         {
@@ -151,10 +152,10 @@ public sealed class RemoteProbeActivity : Activity, ISurfaceHolderCallback
         }
 
         connect.SetTextColor(p.AccentText);
-        connect.Background = AndroidTheme.MakeRounded(p.AccentBg, Dp(18));
+        connect.Background = AndroidTheme.MakeInteractive(p.AccentBg, Dp(8), Color.ParseColor("#33FFFFFF"));
 
         cancel.SetTextColor(p.DangerText);
-        cancel.Background = AndroidTheme.MakeRounded(p.DangerBg, Dp(18));
+        cancel.Background = AndroidTheme.MakeInteractive(p.DangerBg, Dp(8), Color.ParseColor("#33FFFFFF"));
     }
 
     void ApplyResponsiveLayout()

@@ -184,7 +184,7 @@
       android:layout_width="match_parent"
       android:layout_height="wrap_content"
       android:layout_gravity="bottom"
-      android:background="#DC141820"
+      android:background="#F0202020"
       android:scrollbars="none"
       android:visibility="gone">
 
@@ -201,7 +201,7 @@
       android:id="@+id/connect_overlay"
       android:layout_width="match_parent"
       android:layout_height="match_parent"
-      android:background="#F5101318"
+      android:background="#F51C1C1C"
       android:clickable="true"
       android:focusableInTouchMode="true"
       android:padding="16dp">

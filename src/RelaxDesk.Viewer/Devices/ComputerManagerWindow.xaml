@@ -4,25 +4,46 @@
     xmlns:ui="clr-namespace:RelaxDesk.SharedUI"
     Title="RelaxDesk" Icon="/RelaxDesk.Viewer;component/Assets/viewer.ico"
     Width="1060" Height="720" MinWidth="610" MinHeight="420" WindowStartupLocation="CenterScreen"
-    FontFamily="Segoe UI, Microsoft YaHei UI" FontSize="14" Foreground="#19283D"
-    Background="#F6F8FC" UseLayoutRounding="True" SnapsToDevicePixels="True">
+    FontFamily="Segoe UI Variable Text, Segoe UI, Microsoft YaHei UI" FontSize="14" Foreground="#1A1A1A"
+    Background="#F3F3F3" UseLayoutRounding="True" SnapsToDevicePixels="True"
+    TextOptions.TextFormattingMode="Display">
     <Window.Resources>
+        <FontFamily x:Key="IconFont">Segoe Fluent Icons, Segoe MDL2 Assets</FontFamily>
         <Style x:Key="Nav" TargetType="RadioButton">
-            <Setter Property="Padding" Value="12,10" />
-            <Setter Property="Margin" Value="0,0,0,5" />
-            <Setter Property="Foreground" Value="#253850" />
+            <Setter Property="Padding" Value="12,9" />
+            <Setter Property="Margin" Value="0,1" />
+            <Setter Property="Foreground" Value="#1A1A1A" />
             <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="RadioButton">
-                        <Border x:Name="navBorder" CornerRadius="7" Background="{TemplateBinding Background}"
+                        <Border x:Name="navBorder" CornerRadius="4" Background="{TemplateBinding Background}"
                             Padding="{TemplateBinding Padding}" BorderBrush="Transparent" BorderThickness="1">
-                            <ContentPresenter />
+                            <Grid>
+                                <Border x:Name="navIndicator" Width="3" Height="16" CornerRadius="1.5" Background="#0067C0"
+                                        HorizontalAlignment="Left" VerticalAlignment="Center" Margin="-12,0,0,0" Visibility="Collapsed" />
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <TextBlock Text="{TemplateBinding Tag}" FontFamily="{StaticResource IconFont}" FontSize="15"
+                                               Foreground="#5D5D5D" x:Name="navIcon" VerticalAlignment="Center" Margin="0,0,12,0" />
+                                    <ContentPresenter VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Grid>
                         </Border>
                         <ControlTemplate.Triggers>
-                            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="navBorder" Property="Background" Value="#E2EBF8" /></Trigger>
-                            <Trigger Property="IsChecked" Value="True"><Setter TargetName="navBorder" Property="Background" Value="#D7E8FE" /><Setter Property="FontWeight" Value="SemiBold" /></Trigger>
-                            <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="navBorder" Property="BorderBrush" Value="#1869C8" /></Trigger>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="navBorder" Property="Background" Value="#E9E9E9" />
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="navBorder" Property="Background" Value="#EAEAEA" />
+                                <Setter TargetName="navIndicator" Property="Visibility" Value="Visible" />
+                                <Setter TargetName="navIcon" Property="Foreground" Value="#0067C0" />
+                                <Setter Property="FontWeight" Value="SemiBold" />
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="navBorder" Property="BorderBrush" Value="#1A1A1A" />
+                            </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
                 </Setter.Value>
@@ -31,17 +52,26 @@
         <Style x:Key="Card" TargetType="Button">
             <Setter Property="HorizontalContentAlignment" Value="Stretch" />
             <Setter Property="VerticalContentAlignment" Value="Stretch" />
-            <Setter Property="Foreground" Value="#172740" />
+            <Setter Property="Foreground" Value="#1A1A1A" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
-                        <Border x:Name="cardBorder" Background="White" CornerRadius="10" BorderThickness="1" BorderBrush="#DCE5F0">
+                        <Border x:Name="cardBorder" Background="#FFFFFF" CornerRadius="8" BorderThickness="1" BorderBrush="#E5E5E5">
                             <ContentPresenter />
                         </Border>
                         <ControlTemplate.Triggers>
-                            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="cardBorder" Property="BorderBrush" Value="#63A5EC" /><Setter TargetName="cardBorder" Property="Background" Value="#F1F7FF" /></Trigger>
-                            <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="cardBorder" Property="BorderBrush" Value="#0866D1" /></Trigger>
-                            <Trigger Property="IsPressed" Value="True"><Setter TargetName="cardBorder" Property="Background" Value="#E1EEFF" /></Trigger>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="cardBorder" Property="BorderBrush" Value="#C8C8C8" />
+                                <Setter TargetName="cardBorder" Property="Background" Value="#FBFBFB" />
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="cardBorder" Property="BorderBrush" Value="#0067C0" />
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="cardBorder" Property="Background" Value="#F3F3F3" />
+                            </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
                 </Setter.Value>
@@ -50,18 +80,20 @@
         <Style x:Key="DeviceMoreButton" TargetType="Button">
             <Setter Property="Width" Value="32"/>
             <Setter Property="Height" Value="30"/>
-            <Setter Property="Foreground" Value="#3A516C"/>
+            <Setter Property="Foreground" Value="#5D5D5D"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
-                        <Border x:Name="chip" CornerRadius="7" Background="Transparent" BorderBrush="Transparent" BorderThickness="1">
-                            <TextBlock Text="&#xE712;" FontFamily="Segoe MDL2 Assets" FontSize="15"
+                        <Border x:Name="chip" CornerRadius="4" Background="Transparent" BorderBrush="Transparent" BorderThickness="1">
+                            <TextBlock Text="&#xE712;" FontFamily="{StaticResource IconFont}" FontSize="15"
                                        HorizontalAlignment="Center" VerticalAlignment="Center"/>
                         </Border>
                         <ControlTemplate.Triggers>
-                            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="chip" Property="Background" Value="#E4EFFD"/></Trigger>
-                            <Trigger Property="IsPressed" Value="True"><Setter TargetName="chip" Property="Background" Value="#D2E4FC"/></Trigger>
-                            <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="chip" Property="BorderBrush" Value="#1869C8"/></Trigger>
+                            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="chip" Property="Background" Value="#F0F0F0"/><Setter Property="Foreground" Value="#1A1A1A"/></Trigger>
+                            <Trigger Property="IsPressed" Value="True"><Setter TargetName="chip" Property="Background" Value="#E5E5E5"/></Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="chip" Property="BorderBrush" Value="#0067C0"/></Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
                 </Setter.Value>
@@ -69,14 +101,14 @@
         </Style>
         <Style x:Key="DeviceFlyout" TargetType="ContextMenu">
             <Setter Property="OverridesDefaultStyle" Value="True"/>
-            <Setter Property="MinWidth" Value="196"/>
-            <Setter Property="Padding" Value="5"/>
+            <Setter Property="MinWidth" Value="204"/>
+            <Setter Property="Padding" Value="4"/>
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="ContextMenu">
-                        <Border Margin="7,4,7,9" Padding="{TemplateBinding Padding}" CornerRadius="10"
-                                Background="White" BorderBrush="#D7E2EF" BorderThickness="1" UseLayoutRounding="True">
-                            <Border.Effect><DropShadowEffect Color="#263D5C" BlurRadius="12" ShadowDepth="2" Opacity="0.20"/></Border.Effect>
+                        <Border Margin="6,4,10,12" Padding="{TemplateBinding Padding}" CornerRadius="8"
+                                Background="#FFFFFF" BorderBrush="#E5E5E5" BorderThickness="1" UseLayoutRounding="True">
+                            <Border.Effect><DropShadowEffect Color="Black" BlurRadius="16" ShadowDepth="4" Direction="270" Opacity="0.16"/></Border.Effect>
                             <ScrollViewer CanContentScroll="True" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                                 <ItemsPresenter KeyboardNavigation.DirectionalNavigation="Cycle"/>
                             </ScrollViewer>
@@ -86,57 +118,57 @@
             </Setter>
         </Style>
         <Style x:Key="DeviceFlyoutItem" TargetType="MenuItem">
-            <Setter Property="Foreground" Value="#19283D"/>
+            <Setter Property="Foreground" Value="#1A1A1A"/>
             <Setter Property="Padding" Value="10,6"/>
-            <Setter Property="MinHeight" Value="34"/>
+            <Setter Property="MinHeight" Value="32"/>
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="MenuItem">
-                        <Border x:Name="row" Background="Transparent" CornerRadius="6" Padding="{TemplateBinding Padding}"
-                                BorderBrush="Transparent" BorderThickness="1">
+                        <Border x:Name="row" Background="Transparent" CornerRadius="4" Padding="{TemplateBinding Padding}"
+                                Margin="0,1" BorderBrush="Transparent" BorderThickness="1">
                             <DockPanel LastChildFill="True">
-                                <ContentPresenter DockPanel.Dock="Left" ContentSource="Icon" Width="18" Margin="0,0,9,0" VerticalAlignment="Center"/>
+                                <ContentPresenter DockPanel.Dock="Left" ContentSource="Icon" Width="18" Margin="0,0,10,0" VerticalAlignment="Center"/>
                                 <ContentPresenter ContentSource="Header" RecognizesAccessKey="True" VerticalAlignment="Center"/>
                             </DockPanel>
                         </Border>
                         <ControlTemplate.Triggers>
-                            <Trigger Property="IsHighlighted" Value="True"><Setter TargetName="row" Property="Background" Value="#EDF4FE"/></Trigger>
-                            <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="row" Property="BorderBrush" Value="#1869C8"/></Trigger>
-                            <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.48"/></Trigger>
+                            <Trigger Property="IsHighlighted" Value="True"><Setter TargetName="row" Property="Background" Value="#F3F3F3"/></Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="row" Property="BorderBrush" Value="#0067C0"/></Trigger>
+                            <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.45"/></Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
                 </Setter.Value>
             </Setter>
         </Style>
         <Style x:Key="DeviceFlyoutDelete" TargetType="MenuItem" BasedOn="{StaticResource DeviceFlyoutItem}">
-            <Setter Property="Foreground" Value="#A9232D"/>
+            <Setter Property="Foreground" Value="#C42B1C"/>
         </Style>
         <Style x:Key="DeviceFlyoutSeparator" TargetType="Separator">
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Separator">
-                        <Border Background="#E2EAF3" Height="1" Margin="9,4"/>
+                        <Border Background="#EAEAEA" Height="1" Margin="8,4"/>
                     </ControlTemplate>
                 </Setter.Value>
             </Setter>
         </Style>
         <DataTemplate x:Key="DeviceTemplate">
-            <Grid x:Name="tile" Width="236" Margin="0,0,12,12" Background="Transparent" MouseRightButtonUp="DeviceRightClick" PreviewKeyDown="DeviceMenuKeyDown">
+            <Grid x:Name="tile" Width="240" Margin="0,0,12,12" Background="Transparent" MouseRightButtonUp="DeviceRightClick" PreviewKeyDown="DeviceMenuKeyDown">
                 <Button Style="{StaticResource Card}" Click="DeviceClick" AutomationProperties.Name="{Binding Name}">
                     <Grid Margin="12">
                         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-                        <Border x:Name="art" Height="94" CornerRadius="6" Background="#EAF2FF">
+                        <Border x:Name="art" Height="96" CornerRadius="6" Background="#F0F6FC" BorderBrush="#E6EFF8" BorderThickness="1">
                             <Grid ClipToBounds="True">
-                                <TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE7F4;" FontSize="36" Foreground="#2674CD" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                <TextBlock FontFamily="{StaticResource IconFont}" Text="&#xE7F4;" FontSize="34" Foreground="#0067C0" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                                 <Image Source="{Binding Thumbnail}" Stretch="Uniform" />
                             </Grid>
                         </Border>
-                        <TextBlock Grid.Row="1" Text="{Binding Name}" FontSize="16" FontWeight="SemiBold" Margin="0,9,38,0" TextTrimming="CharacterEllipsis" />
-                        <TextBlock Grid.Row="2" Text="{Binding Address}" Foreground="#52647E" FontSize="12" TextTrimming="CharacterEllipsis" />
-                        <StackPanel Grid.Row="3" Orientation="Horizontal" Margin="0,7,36,0">
+                        <TextBlock Grid.Row="1" Text="{Binding Name}" FontSize="15" FontWeight="SemiBold" Margin="0,10,38,0" TextTrimming="CharacterEllipsis" />
+                        <TextBlock Grid.Row="2" Text="{Binding Address}" Foreground="#5D5D5D" FontSize="12" Margin="0,2,36,0" TextTrimming="CharacterEllipsis" />
+                        <StackPanel Grid.Row="3" Orientation="Horizontal" Margin="0,8,36,0">
                             <Ellipse Width="8" Height="8" VerticalAlignment="Center" Fill="{Binding StatusColor}" Margin="0,0,6,0"/>
-                            <TextBlock VerticalAlignment="Center" Text="{Binding Status}" FontSize="12"/>
-                            <TextBlock Margin="8,0,0,0" VerticalAlignment="Center" Text="{Binding FavoriteMark}" Foreground="#986800"/>
+                            <TextBlock VerticalAlignment="Center" Text="{Binding Status}" FontSize="12" Foreground="#5D5D5D"/>
+                            <TextBlock Margin="8,0,0,0" VerticalAlignment="Center" Text="{Binding FavoriteMark}" Foreground="#C19C00"/>
                         </StackPanel>
                     </Grid>
                 </Button>
@@ -152,111 +184,118 @@
             </DataTemplate.Triggers>
         </DataTemplate>
     </Window.Resources>
-    <Grid Background="{Binding Background, RelativeSource={RelativeSource AncestorType={x:Type Window}}}">
-        <Grid.ColumnDefinitions><ColumnDefinition Width="184"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-        <Border BorderBrush="#DCE5F0" BorderThickness="0,0,1,0" Background="#EEF3FA" Padding="12,18">
+    <Grid Background="#F3F3F3">
+        <Grid.ColumnDefinitions><ColumnDefinition Width="212"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+        <!-- Windows 11 NavigationView Pane -->
+        <Border Background="#F3F3F3" Padding="10,18,10,14">
             <StackPanel>
-                <StackPanel Orientation="Horizontal" Margin="10,2,0,32">
-                    <TextBlock Text="&#xE7F4;" FontFamily="Segoe MDL2 Assets" Foreground="#0868D2" FontSize="22" VerticalAlignment="Center" Margin="0,0,9,0"/>
-                    <TextBlock Text="RelaxDesk" FontSize="19" FontWeight="SemiBold"/>
+                <StackPanel Orientation="Horizontal" Margin="10,2,0,24">
+                    <Border Width="28" Height="28" CornerRadius="6" Margin="0,0,10,0" VerticalAlignment="Center">
+                        <Border.Background>
+                            <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                                <GradientStop Color="#0067C0" Offset="0" />
+                                <GradientStop Color="#0078D4" Offset="1" />
+                            </LinearGradientBrush>
+                        </Border.Background>
+                        <TextBlock Text="&#xE7F4;" FontFamily="{StaticResource IconFont}" Foreground="White" FontSize="15"
+                                   HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                    </Border>
+                    <TextBlock Text="RelaxDesk" FontSize="17" FontWeight="SemiBold" VerticalAlignment="Center" Foreground="#1A1A1A"/>
                 </StackPanel>
-                <RadioButton x:Name="all" GroupName="Pages" IsChecked="True" Style="{StaticResource Nav}" Content="{ui:Loc Devices.All}" Click="PageClick"/>
-                <RadioButton x:Name="recent" GroupName="Pages" Style="{StaticResource Nav}" Content="{ui:Loc Devices.Recent}" Click="PageClick"/>
-                <RadioButton x:Name="favorites" GroupName="Pages" Style="{StaticResource Nav}" Content="{ui:Loc Devices.Favorites}" Click="PageClick"/>
-                <Separator Margin="0,13,0,9"/>
-                <RadioButton x:Name="settings" GroupName="Pages" Style="{StaticResource Nav}" Content="{ui:Loc Devices.Settings}" Click="PageClick"/>
+                <RadioButton x:Name="all" GroupName="Pages" IsChecked="True" Style="{StaticResource Nav}" Tag="&#xE7F4;" Content="{ui:Loc Devices.All}" Click="PageClick"/>
+                <RadioButton x:Name="recent" GroupName="Pages" Style="{StaticResource Nav}" Tag="&#xE823;" Content="{ui:Loc Devices.Recent}" Click="PageClick"/>
+                <RadioButton x:Name="favorites" GroupName="Pages" Style="{StaticResource Nav}" Tag="&#xE734;" Content="{ui:Loc Devices.Favorites}" Click="PageClick"/>
+                <Border Height="1" Background="#E5E5E5" Margin="8,12"/>
+                <RadioButton x:Name="settings" GroupName="Pages" Style="{StaticResource Nav}" Tag="&#xE713;" Content="{ui:Loc Devices.Settings}" Click="PageClick"/>
             </StackPanel>
         </Border>
-        <DockPanel Grid.Column="1" Margin="23,20,18,14" LastChildFill="True">
-            <TextBlock x:Name="heading" DockPanel.Dock="Top" Text="{ui:Loc Devices.All}" FontSize="29" FontWeight="SemiBold" Margin="0,0,0,16" />
-            <WrapPanel x:Name="actions" DockPanel.Dock="Top" Margin="0,0,0,8">
-                <Button x:Name="add" Content="{ui:Loc Devices.Add}" Style="{DynamicResource ConnectAction}" IsEnabled="False" Click="AddClick" Margin="0,0,8,7" />
-                <Button x:Name="importConnection" Content="{ui:Loc Devices.ImportConnection}" IsEnabled="False" Click="ImportConnectionClick" Margin="0,0,8,7" />
-                <Button Content="{ui:Loc Devices.Refresh}" Click="RefreshClick" Margin="0,0,8,7" />
-                <Grid Width="190" Margin="0,0,8,7">
-                <TextBox x:Name="search" TextChanged="SearchChanged"
-                    ToolTip="{ui:Loc Devices.Search}" AutomationProperties.Name="{ui:Loc Devices.Search}">
-                    <TextBox.Style>
-                        <Style TargetType="TextBox" BasedOn="{StaticResource {x:Type TextBox}}">
-                            <Style.Triggers>
-                                <MultiTrigger>
-                                    <MultiTrigger.Conditions><Condition Property="Text" Value=""/><Condition Property="IsKeyboardFocused" Value="False"/></MultiTrigger.Conditions>
-                                    <Setter Property="Background" Value="#F0F5FD"/>
-                                </MultiTrigger>
-                            </Style.Triggers>
-                        </Style>
-                    </TextBox.Style>
-                </TextBox>
-                <TextBlock Text="{ui:Loc Devices.Search}" IsHitTestVisible="False" Margin="11,0,8,0"
-                           VerticalAlignment="Center" Foreground="#52647E" TextTrimming="CharacterEllipsis">
-                    <TextBlock.Style>
-                        <Style TargetType="TextBlock">
-                            <Setter Property="Visibility" Value="Collapsed" />
-                            <Style.Triggers>
-                                <MultiDataTrigger>
-                                    <MultiDataTrigger.Conditions>
-                                        <Condition Binding="{Binding Text, ElementName=search}" Value="" />
-                                        <Condition Binding="{Binding IsKeyboardFocused, ElementName=search}" Value="False" />
-                                    </MultiDataTrigger.Conditions>
-                                    <Setter Property="Visibility" Value="Visible" />
-                                </MultiDataTrigger>
-                            </Style.Triggers>
-                        </Style>
-                    </TextBlock.Style>
-                </TextBlock>
-                </Grid>
-                <ComboBox x:Name="sort" MinWidth="106" Margin="0,0,8,7" SelectionChanged="SortChanged" AutomationProperties.Name="{ui:Loc Devices.Sort}">
-                    <ComboBoxItem Content="{ui:Loc Devices.SortName}" />
-                    <ComboBoxItem Content="{ui:Loc Devices.Recent}" />
-                </ComboBox>
-                <Button x:Name="viewMode" Click="ViewClick" Margin="0,0,8,7" Content="{ui:Loc Devices.List}" />
-            </WrapPanel>
-            <TextBlock x:Name="notice" DockPanel.Dock="Bottom" Margin="0,10,0,0" TextWrapping="Wrap" Foreground="#3D536E"/>
-            <Grid>
-                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                <ScrollViewer x:Name="deviceScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                    <ItemsControl x:Name="devices" ItemTemplate="{StaticResource DeviceTemplate}">
-                        <ItemsControl.Style>
-                            <Style TargetType="ItemsControl">
-                                <Setter Property="ItemsPanel"><Setter.Value><ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate></Setter.Value></Setter>
-                                <Style.Triggers>
-                                    <DataTrigger Binding="{Binding ListView, RelativeSource={RelativeSource AncestorType={x:Type Window}}}" Value="True">
-                                        <Setter Property="ItemsPanel"><Setter.Value><ItemsPanelTemplate><StackPanel /></ItemsPanelTemplate></Setter.Value></Setter>
-                                    </DataTrigger>
-                                </Style.Triggers>
-                            </Style>
-                        </ItemsControl.Style>
-                    </ItemsControl>
-                </ScrollViewer>
-                <StackPanel x:Name="empty" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed" Margin="18">
-                    <TextBlock Text="&#xE7F4;" FontFamily="Segoe MDL2 Assets" Foreground="#4C81BC" FontSize="36" HorizontalAlignment="Center" Margin="0,0,0,14"/>
-                    <TextBlock x:Name="emptyText" TextWrapping="Wrap" TextAlignment="Center" Foreground="#425670" />
-                </StackPanel>
-                <Border x:Name="detailPanel" Grid.Column="1" Width="226" Margin="12,0,0,0" Padding="13"
-                        Visibility="Collapsed" Background="White" BorderBrush="#DCE5F0" BorderThickness="1" CornerRadius="10">
-                    <StackPanel>
-                        <DockPanel Margin="0,0,0,12">
-                            <Button DockPanel.Dock="Right" Content="×" ToolTip="{ui:Loc Devices.Close}" AutomationProperties.Name="{ui:Loc Devices.Close}"
-                                    Padding="6,0" Click="CloseDetails" />
-                            <TextBlock Text="{ui:Loc Devices.Details}" FontWeight="SemiBold" VerticalAlignment="Center" />
-                        </DockPanel>
-                        <TextBlock Text="{Binding Name}" FontSize="17" FontWeight="SemiBold" TextWrapping="Wrap" />
-                        <TextBlock Text="{Binding Address}" Foreground="#52647E" TextWrapping="Wrap" />
-                        <TextBlock Text="{Binding Status}" Margin="0,5,0,10" />
-                        <TextBlock x:Name="detailProfile" Foreground="#52647E" TextWrapping="Wrap" Margin="0,0,0,12" />
-                        <Button Content="{ui:Loc Viewer.Connect}" Style="{DynamicResource ConnectAction}" Click="DeviceClick" Margin="0,0,0,6" />
-                        <Button Content="{ui:Loc Devices.Edit}" Click="EditDetails" Margin="0" />
+        <!-- Windows 11 Layered Content Surface -->
+        <Border Grid.Column="1" Background="#F9F9F9" BorderBrush="#E5E5E5" BorderThickness="1,1,0,0" CornerRadius="8,0,0,0" Margin="0,6,0,0">
+            <DockPanel Margin="26,22,22,16" LastChildFill="True">
+                <TextBlock x:Name="heading" DockPanel.Dock="Top" Text="{ui:Loc Devices.All}" FontSize="26" FontWeight="SemiBold" Foreground="#1A1A1A" Margin="0,0,0,16" />
+                <WrapPanel x:Name="actions" DockPanel.Dock="Top" Margin="0,0,0,12">
+                    <Button x:Name="add" Content="{ui:Loc Devices.Add}" Style="{DynamicResource ConnectAction}" IsEnabled="False" Click="AddClick" Margin="0,0,8,7" />
+                    <Button x:Name="importConnection" Content="{ui:Loc Devices.ImportConnection}" IsEnabled="False" Click="ImportConnectionClick" Margin="0,0,8,7" />
+                    <Button Content="{ui:Loc Devices.Refresh}" Click="RefreshClick" Margin="0,0,8,7" />
+                    <Grid Width="204" Margin="0,0,8,7">
+                        <TextBox x:Name="search" TextChanged="SearchChanged"
+                            ToolTip="{ui:Loc Devices.Search}" AutomationProperties.Name="{ui:Loc Devices.Search}" />
+                        <TextBlock Text="{ui:Loc Devices.Search}" IsHitTestVisible="False" Margin="11,0,8,0"
+                                   VerticalAlignment="Center" Foreground="#767676" TextTrimming="CharacterEllipsis">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock">
+                                    <Setter Property="Visibility" Value="Collapsed" />
+                                    <Style.Triggers>
+                                        <MultiDataTrigger>
+                                            <MultiDataTrigger.Conditions>
+                                                <Condition Binding="{Binding Text, ElementName=search}" Value="" />
+                                                <Condition Binding="{Binding IsKeyboardFocused, ElementName=search}" Value="False" />
+                                            </MultiDataTrigger.Conditions>
+                                            <Setter Property="Visibility" Value="Visible" />
+                                        </MultiDataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
+                    </Grid>
+                    <ComboBox x:Name="sort" MinWidth="112" Margin="0,0,8,7" SelectionChanged="SortChanged" AutomationProperties.Name="{ui:Loc Devices.Sort}">
+                        <ComboBoxItem Content="{ui:Loc Devices.SortName}" />
+                        <ComboBoxItem Content="{ui:Loc Devices.Recent}" />
+                    </ComboBox>
+                    <Button x:Name="viewMode" Click="ViewClick" Margin="0,0,8,7" Content="{ui:Loc Devices.List}" />
+                </WrapPanel>
+                <TextBlock x:Name="notice" DockPanel.Dock="Bottom" Margin="0,10,0,0" TextWrapping="Wrap" Foreground="#5D5D5D" FontSize="12.5"/>
+                <Grid>
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                    <ScrollViewer x:Name="deviceScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                        <ItemsControl x:Name="devices" ItemTemplate="{StaticResource DeviceTemplate}">
+                            <ItemsControl.Style>
+                                <Style TargetType="ItemsControl">
+                                    <Setter Property="ItemsPanel"><Setter.Value><ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate></Setter.Value></Setter>
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding ListView, RelativeSource={RelativeSource AncestorType={x:Type Window}}}" Value="True">
+                                            <Setter Property="ItemsPanel"><Setter.Value><ItemsPanelTemplate><StackPanel /></ItemsPanelTemplate></Setter.Value></Setter>
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </ItemsControl.Style>
+                        </ItemsControl>
+                    </ScrollViewer>
+                    <StackPanel x:Name="empty" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed" Margin="18">
+                        <TextBlock Text="&#xE7F4;" FontFamily="{StaticResource IconFont}" Foreground="#0067C0" Opacity="0.7" FontSize="40" HorizontalAlignment="Center" Margin="0,0,0,14"/>
+                        <TextBlock x:Name="emptyText" TextWrapping="Wrap" TextAlignment="Center" Foreground="#5D5D5D" />
                     </StackPanel>
-                </Border>
-                <StackPanel x:Name="settingsPanel" Visibility="Collapsed" MaxWidth="510" HorizontalAlignment="Left">
-                    <Label Content="{ui:Loc Common.Language}" Target="{Binding ElementName=languages}" Padding="0"/>
-                    <ComboBox x:Name="languages" DisplayMemberPath="DisplayName" SelectedValuePath="Code" Margin="0,6,0,15" SelectionChanged="LanguageChanged"/>
-                    <ComboBox x:Name="diagnostics" Margin="0,0,0,16"/>
-                    <CheckBox x:Name="saveThumbnails" Content="{ui:Loc Devices.Thumbnails}" Margin="0,0,0,6" Click="ThumbnailSettingClick"/>
-                    <TextBlock Text="{ui:Loc Devices.ThumbnailNote}" Foreground="#52647E" TextWrapping="Wrap" Margin="0,0,0,10"/>
-                    <Button Content="{ui:Loc Devices.ClearThumbnails}" Click="ClearThumbnailsClick" HorizontalAlignment="Left" />
-                </StackPanel>
-            </Grid>
-        </DockPanel>
+                    <Border x:Name="detailPanel" Grid.Column="1" Width="236" Margin="12,0,0,0" Padding="16"
+                            Visibility="Collapsed" Background="#FFFFFF" BorderBrush="#E5E5E5" BorderThickness="1" CornerRadius="8">
+                        <StackPanel>
+                            <DockPanel Margin="0,0,0,12">
+                                <Button DockPanel.Dock="Right" Content="&#xE8BB;" FontFamily="{StaticResource IconFont}" FontSize="10"
+                                        ToolTip="{ui:Loc Devices.Close}" AutomationProperties.Name="{ui:Loc Devices.Close}"
+                                        Width="28" Height="28" MinHeight="28" Padding="0" Click="CloseDetails" />
+                                <TextBlock Text="{ui:Loc Devices.Details}" FontWeight="SemiBold" VerticalAlignment="Center" />
+                            </DockPanel>
+                            <TextBlock Text="{Binding Name}" FontSize="17" FontWeight="SemiBold" TextWrapping="Wrap" />
+                            <TextBlock Text="{Binding Address}" Foreground="#5D5D5D" FontSize="12.5" Margin="0,2,0,0" TextWrapping="Wrap" />
+                            <TextBlock Text="{Binding Status}" Margin="0,6,0,10" FontSize="12.5" />
+                            <TextBlock x:Name="detailProfile" Foreground="#5D5D5D" FontSize="12.5" TextWrapping="Wrap" Margin="0,0,0,14" />
+                            <Button Content="{ui:Loc Viewer.Connect}" Style="{DynamicResource ConnectAction}" Click="DeviceClick" Margin="0,0,0,8" />
+                            <Button Content="{ui:Loc Devices.Edit}" Click="EditDetails" Margin="0" />
+                        </StackPanel>
+                    </Border>
+                    <Border x:Name="settingsPanel" Visibility="Collapsed" MaxWidth="540" HorizontalAlignment="Left" VerticalAlignment="Top"
+                            Background="#FFFFFF" BorderBrush="#E5E5E5" BorderThickness="1" CornerRadius="8" Padding="20">
+                        <StackPanel>
+                            <Label Content="{ui:Loc Common.Language}" Target="{Binding ElementName=languages}" Padding="0" FontWeight="SemiBold"/>
+                            <ComboBox x:Name="languages" DisplayMemberPath="DisplayName" SelectedValuePath="Code" Margin="0,6,0,16" SelectionChanged="LanguageChanged"/>
+                            <ComboBox x:Name="diagnostics" Margin="0,0,0,16"/>
+                            <Border Height="1" Background="#EAEAEA" Margin="0,0,0,14"/>
+                            <CheckBox x:Name="saveThumbnails" Content="{ui:Loc Devices.Thumbnails}" Margin="0,0,0,6" Click="ThumbnailSettingClick"/>
+                            <TextBlock Text="{ui:Loc Devices.ThumbnailNote}" Foreground="#5D5D5D" FontSize="12.5" TextWrapping="Wrap" Margin="0,0,0,12"/>
+                            <Button Content="{ui:Loc Devices.ClearThumbnails}" Click="ClearThumbnailsClick" HorizontalAlignment="Left" Margin="0" />
+                        </StackPanel>
+                    </Border>
+                </Grid>
+            </DockPanel>
+        </Border>
     </Grid>
 </Window>

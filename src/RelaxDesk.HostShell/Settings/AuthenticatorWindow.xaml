@@ -5,15 +5,15 @@
         Title="{ui:Loc Admission.TotpSettings}" Width="650"
         Icon="/RelaxDesk.HostShell;component/Assets/host.ico"
         SizeToContent="Height" ResizeMode="NoResize" ShowInTaskbar="False"
-        WindowStartupLocation="CenterOwner" Background="#EDF2F9" Foreground="#172740"
-        FontFamily="Segoe UI, Microsoft YaHei UI" FontSize="13"
+        WindowStartupLocation="CenterOwner" Background="#F3F3F3" Foreground="#1A1A1A"
+        FontFamily="Segoe UI Variable Text, Segoe UI, Microsoft YaHei UI" FontSize="13"
         FocusManager.FocusedElement="{Binding ElementName=Code}"
-        UseLayoutRounding="True" SnapsToDevicePixels="True">
+        UseLayoutRounding="True" SnapsToDevicePixels="True" TextOptions.TextFormattingMode="Display">
     <Window.Resources>
         <ResourceDictionary Source="/RelaxDesk.HostShell;component/Themes/ModernTheme.xaml" />
     </Window.Resources>
     <DockPanel Background="{Binding Background, RelativeSource={RelativeSource AncestorType=Window}}">
-        <Border DockPanel.Dock="Bottom" Background="White" BorderBrush="#DCE5F0" BorderThickness="0,1,0,0">
+        <Border DockPanel.Dock="Bottom" Background="#F9F9F9" BorderBrush="#E5E5E5" BorderThickness="0,1,0,0">
             <DockPanel Margin="24,12">
                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
                     <Button Content="{ui:Loc Admission.Cancel}" IsCancel="True" MinWidth="76" Margin="0,0,8,0" />
@@ -26,37 +26,37 @@
             <StackPanel Margin="24,20">
                 <TextBlock Text="{ui:Loc Admission.TotpSettings}" FontSize="24" FontWeight="SemiBold" />
                 <TextBlock Text="{ui:Loc Admission.TotpSetup}" Margin="0,7,0,18"
-                           Foreground="#52647E" TextWrapping="Wrap" />
-                <Border Background="White" BorderBrush="#DCE5F0" BorderThickness="1" CornerRadius="12" Padding="16">
+                           Foreground="#5D5D5D" TextWrapping="Wrap" />
+                <Border Background="#FFFFFF" BorderBrush="#E5E5E5" BorderThickness="1" CornerRadius="8" Padding="16">
                     <Grid>
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="204" />
                             <ColumnDefinition Width="18" />
                             <ColumnDefinition Width="*" />
                         </Grid.ColumnDefinitions>
-                        <Border Background="White" BorderBrush="#DCE5F0" BorderThickness="1"
-                                CornerRadius="10" Padding="8" VerticalAlignment="Center">
+                        <Border Background="White" BorderBrush="#E5E5E5" BorderThickness="1"
+                                CornerRadius="6" Padding="8" VerticalAlignment="Center">
                             <Image x:Name="QrCode" Width="180" Height="180"
                                    RenderOptions.BitmapScalingMode="NearestNeighbor" />
                         </Border>
                         <StackPanel Grid.Column="2" VerticalAlignment="Center">
                             <TextBlock Text="{ui:Loc Admission.TotpManualKey}" FontWeight="SemiBold" />
                             <Border Background="{StaticResource ControlSurface}" BorderBrush="{StaticResource ControlBorder}"
-                                    BorderThickness="1" CornerRadius="8" Padding="10,8" Margin="0,6,0,15">
-                                <TextBlock x:Name="SetupKey" FontFamily="Consolas" FontSize="13" TextWrapping="Wrap" />
+                                    BorderThickness="1" CornerRadius="4" Padding="10,8" Margin="0,6,0,15">
+                                <TextBlock x:Name="SetupKey" FontFamily="Cascadia Mono, Consolas" FontSize="13" TextWrapping="Wrap" />
                             </Border>
-                            <Label Target="{Binding ElementName=Code}" Padding="0" Foreground="#52647E">
+                            <Label Target="{Binding ElementName=Code}" Padding="0" Foreground="#5D5D5D">
                                 <TextBlock Text="{ui:Loc Admission.EnterTotp}" TextWrapping="Wrap" />
                             </Label>
                             <TextBox x:Name="Code" MaxLength="6" InputScope="Digits" MinHeight="38"
-                                     FontFamily="Consolas" FontSize="18" VerticalContentAlignment="Center"
-                                     Background="{StaticResource ControlSurface}" Margin="0,6,0,7" />
+                                     FontFamily="Cascadia Mono, Consolas" FontSize="18" VerticalContentAlignment="Center"
+                                     Background="{StaticResource CardSurface}" Margin="0,6,0,7" />
                         </StackPanel>
                     </Grid>
                 </Border>
                 <Border x:Name="ErrorPanel" Visibility="Collapsed" Margin="0,12,0,0"
-                        CornerRadius="8" Padding="12,9" Background="#FEF2F2" BorderBrush="#FECACA" BorderThickness="1">
-                    <TextBlock Text="{ui:Loc Admission.TotpSaveFailed}" TextWrapping="Wrap" Foreground="#991B1B"
+                        CornerRadius="6" Padding="12,9" Background="#FDE7E9" BorderBrush="#F4C7CC" BorderThickness="1">
+                    <TextBlock Text="{ui:Loc Admission.TotpSaveFailed}" TextWrapping="Wrap" Foreground="#A4262C"
                                AutomationProperties.LiveSetting="Polite" />
                 </Border>
             </StackPanel>

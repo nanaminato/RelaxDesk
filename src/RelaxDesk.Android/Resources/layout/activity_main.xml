@@ -5,16 +5,16 @@
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:orientation="vertical"
-    android:background="#FF121418">
+    android:background="#FF1C1C1C">
 
-  <!-- Clean Microsoft RD Client style Top AppBar: title never wraps on narrow phones -->
+  <!-- Clean Fluent 2 Top AppBar: title never wraps on narrow phones -->
   <LinearLayout
       android:id="@+id/main_app_bar"
       android:layout_width="match_parent"
       android:layout_height="wrap_content"
       android:orientation="horizontal"
       android:gravity="center_vertical"
-      android:background="#FF181B22"
+      android:background="#FF202020"
       android:paddingLeft="18dp"
       android:paddingTop="12dp"
       android:paddingRight="12dp"
@@ -64,7 +64,7 @@
       android:id="@+id/main_app_bar_divider"
       android:layout_width="match_parent"
       android:layout_height="1dp"
-      android:background="#FF252A34" />
+      android:background="#FF333333" />
 
   <ScrollView
       android:id="@+id/main_scroll"

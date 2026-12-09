@@ -4,7 +4,10 @@
         xmlns:ui="clr-namespace:RelaxDesk.SharedUI"
         xmlns:core="clr-namespace:RelaxDesk.Core;assembly=RelaxDesk.Core"
         Title="{ui:Loc Ui.TextInputWindow.Text144}" Width="480" Height="360" MinWidth="360" MinHeight="320"
-        ShowInTaskbar="False" WindowStartupLocation="CenterOwner">
+        ShowInTaskbar="False" WindowStartupLocation="CenterOwner"
+        Background="#F3F3F3" Foreground="#1A1A1A"
+        FontFamily="Segoe UI Variable Text, Segoe UI, Microsoft YaHei UI" FontSize="13.5"
+        UseLayoutRounding="True" SnapsToDevicePixels="True" TextOptions.TextFormattingMode="Display">
     <Window.Resources>
         <ResourceDictionary Source="/RelaxDesk.Viewer;component/Themes/ModernTheme.xaml" />
     </Window.Resources>
@@ -14,10 +17,12 @@
             <RowDefinition />
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
-        <TextBlock x:Name="hint" TextWrapping="Wrap" Margin="0,0,0,12"
+        <TextBlock x:Name="hint" TextWrapping="Wrap" Margin="0,0,0,12" Foreground="#5D5D5D"
                    Text="{ui:Loc Ui.TextInputWindow.Text095}" />
         <TextBox x:Name="Editor" Grid.Row="1" AcceptsReturn="True" AcceptsTab="True" TextWrapping="Wrap"
-                 MinHeight="90" MaxLength="{x:Static core:InputProtocol.MaximumTextUnits}" VerticalScrollBarVisibility="Auto" />
-        <Button x:Name="Submit" Grid.Row="2" Content="{ui:Loc Ui.TextInputWindow.Text143}" IsEnabled="False" Margin="0,12,0,0" />
+                 VerticalContentAlignment="Top" MinHeight="90" MaxLength="{x:Static core:InputProtocol.MaximumTextUnits}"
+                 VerticalScrollBarVisibility="Auto" />
+        <Button x:Name="Submit" Grid.Row="2" Content="{ui:Loc Ui.TextInputWindow.Text143}" IsEnabled="False"
+                Style="{StaticResource PrimaryButton}" HorizontalAlignment="Right" MinWidth="104" Margin="0,12,0,0" />
     </Grid>
 </Window>

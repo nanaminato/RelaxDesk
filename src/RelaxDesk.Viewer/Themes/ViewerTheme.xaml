@@ -5,56 +5,62 @@
     </ResourceDictionary.MergedDictionaries>
 
     <Style TargetType="Button" BasedOn="{StaticResource ModernButton}">
-        <Setter Property="MinHeight" Value="34"/>
+        <Setter Property="MinHeight" Value="32"/>
         <Setter Property="Padding" Value="14,6"/>
         <Setter Property="Margin" Value="4,0"/>
     </Style>
     <Style x:Key="ConnectAction" TargetType="Button" BasedOn="{StaticResource PrimaryButton}">
-        <Setter Property="MinHeight" Value="34"/>
+        <Setter Property="MinHeight" Value="32"/>
         <Setter Property="Padding" Value="16,6"/>
         <Setter Property="Margin" Value="4,0"/>
     </Style>
     <Style TargetType="TextBox" BasedOn="{StaticResource ModernTextBox}">
-        <Setter Property="Background" Value="{StaticResource ControlSurface}"/>
-        <Setter Property="MinHeight" Value="34"/>
-        <Setter Property="Padding" Value="11,6"/>
+        <Setter Property="Background" Value="{StaticResource CardSurface}"/>
+        <Setter Property="MinHeight" Value="32"/>
+        <Setter Property="Padding" Value="10,6"/>
         <Setter Property="Margin" Value="0"/>
         <Setter Property="VerticalContentAlignment" Value="Center"/>
     </Style>
     <Style TargetType="PasswordBox" BasedOn="{StaticResource ModernPasswordBox}">
-        <Setter Property="Background" Value="{StaticResource ControlSurface}"/>
-        <Setter Property="MinHeight" Value="34"/>
-        <Setter Property="Padding" Value="11,6"/>
+        <Setter Property="Background" Value="{StaticResource CardSurface}"/>
+        <Setter Property="MinHeight" Value="32"/>
+        <Setter Property="Padding" Value="10,6"/>
         <Setter Property="Margin" Value="0"/>
         <Setter Property="VerticalContentAlignment" Value="Center"/>
     </Style>
+    <!-- Fluent 2 Pivot TabItem with bottom accent indicator -->
     <Style TargetType="TabItem">
-        <Setter Property="Foreground" Value="{StaticResource ControlText}"/>
+        <Setter Property="Foreground" Value="{StaticResource ControlTextSecondary}"/>
         <Setter Property="Cursor" Value="Hand"/>
-        <Setter Property="Padding" Value="14,8"/>
-        <Setter Property="Margin" Value="0,0,4,0"/>
+        <Setter Property="Padding" Value="14,9"/>
+        <Setter Property="Margin" Value="0,0,2,0"/>
         <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="TabItem">
-                    <Border x:Name="Chrome" CornerRadius="7" Background="Transparent" BorderBrush="Transparent"
+                    <Border x:Name="Chrome" CornerRadius="4" Background="Transparent" BorderBrush="Transparent"
                             BorderThickness="1" Padding="{TemplateBinding Padding}">
-                        <ContentPresenter ContentSource="Header" RecognizesAccessKey="True"/>
+                        <Grid>
+                            <ContentPresenter ContentSource="Header" RecognizesAccessKey="True" VerticalAlignment="Center"/>
+                            <Border x:Name="ActiveBar" Height="2.5" CornerRadius="1.25" Background="{StaticResource ControlAccent}"
+                                    VerticalAlignment="Bottom" Margin="0,0,0,-8" Visibility="Collapsed"/>
+                        </Grid>
                     </Border>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True">
                             <Setter TargetName="Chrome" Property="Background" Value="{StaticResource ControlHover}"/>
+                            <Setter Property="Foreground" Value="{StaticResource ControlText}"/>
                         </Trigger>
                         <Trigger Property="IsSelected" Value="True">
-                            <Setter TargetName="Chrome" Property="Background" Value="{StaticResource ControlSelection}"/>
-                            <Setter Property="Foreground" Value="{StaticResource ControlAccent}"/>
+                            <Setter TargetName="ActiveBar" Property="Visibility" Value="Visible"/>
+                            <Setter Property="Foreground" Value="{StaticResource ControlText}"/>
                             <Setter Property="FontWeight" Value="SemiBold"/>
                         </Trigger>
                         <Trigger Property="IsKeyboardFocused" Value="True">
-                            <Setter TargetName="Chrome" Property="BorderBrush" Value="{StaticResource ControlAccent}"/>
+                            <Setter TargetName="Chrome" Property="BorderBrush" Value="{StaticResource ControlText}"/>
                         </Trigger>
                         <Trigger Property="IsEnabled" Value="False">
-                            <Setter TargetName="Chrome" Property="Opacity" Value="0.5"/>
+                            <Setter TargetName="Chrome" Property="Opacity" Value="0.45"/>
                         </Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
@@ -67,7 +73,7 @@
             <Setter.Value>
                 <ControlTemplate TargetType="Expander">
                     <StackPanel>
-                        <ToggleButton x:Name="HeaderSite" HorizontalAlignment="Left" Padding="9,5" Cursor="Hand"
+                        <ToggleButton x:Name="HeaderSite" HorizontalAlignment="Left" Padding="8,5" Cursor="Hand"
                                       Foreground="{TemplateBinding Foreground}" FontWeight="SemiBold"
                                       Content="{TemplateBinding Header}" ContentTemplate="{TemplateBinding HeaderTemplate}"
                                       ContentTemplateSelector="{TemplateBinding HeaderTemplateSelector}"
@@ -75,11 +81,11 @@
                                       IsChecked="{Binding IsExpanded, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}">
                             <ToggleButton.Template>
                                 <ControlTemplate TargetType="ToggleButton">
-                                    <Border x:Name="Chrome" CornerRadius="7" Background="Transparent" Padding="{TemplateBinding Padding}">
+                                    <Border x:Name="Chrome" CornerRadius="4" Background="Transparent" Padding="{TemplateBinding Padding}">
                                         <StackPanel Orientation="Horizontal">
-                                            <Path x:Name="Chevron" Data="M 1,1 L 5,5 L 9,1" Stroke="{TemplateBinding Foreground}"
-                                                  StrokeThickness="1.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
-                                                  VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                            <TextBlock x:Name="Chevron" Text="&#xE76C;" FontFamily="{StaticResource FluentIconFont}"
+                                                       FontSize="10" Foreground="{StaticResource ControlTextSecondary}"
+                                                       VerticalAlignment="Center" Margin="0,0,8,0"/>
                                             <ContentPresenter RecognizesAccessKey="True"/>
                                         </StackPanel>
                                     </Border>
@@ -88,11 +94,11 @@
                                             <Setter TargetName="Chrome" Property="Background" Value="{StaticResource ControlHover}"/>
                                         </Trigger>
                                         <Trigger Property="IsChecked" Value="True">
-                                            <Setter TargetName="Chevron" Property="Data" Value="M 1,5 L 5,1 L 9,5"/>
+                                            <Setter TargetName="Chevron" Property="Text" Value="&#xE70D;"/>
                                             <Setter TargetName="Chrome" Property="Background" Value="{StaticResource ControlHover}"/>
                                         </Trigger>
                                         <Trigger Property="IsEnabled" Value="False">
-                                            <Setter TargetName="Chrome" Property="Opacity" Value="0.55"/>
+                                            <Setter TargetName="Chrome" Property="Opacity" Value="0.45"/>
                                         </Trigger>
                                     </ControlTemplate.Triggers>
                                 </ControlTemplate>

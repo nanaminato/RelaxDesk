@@ -321,7 +321,8 @@ public sealed class RemoteSessionActivity : Activity, ISurfaceHolderCallback
         AndroidTheme.ApplyWindowChrome(this, immersiveDark: connectOverlay.Visibility != ViewStates.Visible);
 
         connectOverlay.SetBackgroundColor(p.OverlayScrim);
-        connectCard.Background = AndroidTheme.MakeRounded(p.CardBackground, Dp(14), p.CardStroke, Dp(1));
+        connectCard.Background = AndroidTheme.MakeRounded(p.CardBackground, Dp(12), p.CardStroke, Dp(1));
+        connectCard.Elevation = p.IsLight ? Dp(4) : 0f;
         statusText.SetTextColor(p.PrimaryText);
 
         foreach (var edit in new[] { hostInput, portInput, userInput, passInput })
@@ -334,22 +335,26 @@ public sealed class RemoteSessionActivity : Activity, ISurfaceHolderCallback
         rememberPassCheck.ButtonTintList = ColorStateList.ValueOf(p.AccentBg);
 
         backListBtn.SetTextColor(p.ButtonNeutralText);
-        backListBtn.Background = AndroidTheme.MakeRounded(p.ButtonNeutralBg, Dp(18));
+        backListBtn.Background = AndroidTheme.MakeInteractive(p.ButtonNeutralBg, Dp(8), p.RippleColor, p.CardStroke, Dp(1));
         connectBtn.SetTextColor(p.AccentText);
-        connectBtn.Background = AndroidTheme.MakeRounded(p.AccentBg, Dp(18));
+        connectBtn.Background = AndroidTheme.MakeInteractive(p.AccentBg, Dp(8), Color.ParseColor("#33FFFFFF"));
 
-        sessionPill.Background = AndroidTheme.MakeRounded(p.SessionPillBg, Dp(22), p.SessionPillStroke, Dp(1));
-        collapseBtn.SetTextColor(p.PrimaryText);
+        // Fluent 2 dark translucent floating session bar (matches Windows fullscreen SessionToolbar)
+        var sessionRipple = Color.ParseColor("#2EFFFFFF");
+        sessionPill.Background = AndroidTheme.MakeRounded(p.SessionPillBg, Dp(12), p.SessionPillStroke, Dp(1));
+        sessionPill.Elevation = Dp(6);
+        collapseBtn.SetTextColor(p.SessionButtonText);
+        collapseBtn.Background = AndroidTheme.MakeInteractive(Color.Transparent, Dp(6), sessionRipple);
         foreach (var btn in new[] { videoBtn, modeBtn, keysToggleBtn, displayBtn, resetZoomBtn, audioToggleBtn, hudToggleBtn })
         {
-            btn.SetTextColor(p.ButtonNeutralText);
-            btn.Background = AndroidTheme.MakeRounded(p.ButtonNeutralBg, Dp(18));
+            btn.SetTextColor(p.SessionButtonText);
+            btn.Background = AndroidTheme.MakeInteractive(p.SessionButtonBg, Dp(6), sessionRipple);
         }
         disconnectBtn.SetTextColor(p.DangerText);
-        disconnectBtn.Background = AndroidTheme.MakeRounded(p.DangerBg, Dp(18));
+        disconnectBtn.Background = AndroidTheme.MakeInteractive(p.DangerBg, Dp(6), sessionRipple);
 
         hudText.SetTextColor(p.HudText);
-        hudText.Background = AndroidTheme.MakeRounded(p.HudBg, Dp(10), p.CardStroke, Dp(1));
+        hudText.Background = AndroidTheme.MakeRounded(p.HudBg, Dp(8), p.SessionPillStroke, Dp(1));
 
         extraKeysBar.SetBackgroundColor(p.ExtraKeysBarBg);
         foreach (var btn in extraKeyButtons)
@@ -360,7 +365,7 @@ public sealed class RemoteSessionActivity : Activity, ISurfaceHolderCallback
                 || (ReferenceEquals(btn, winBtn) && stickyWin)
                 || ReferenceEquals(btn, sendTextBtn);
             btn.SetTextColor(active ? p.AccentText : p.KeyText);
-            btn.Background = AndroidTheme.MakeRounded(active ? p.AccentBg : p.KeyBg, Dp(14));
+            btn.Background = AndroidTheme.MakeInteractive(active ? p.AccentBg : p.KeyBg, Dp(6), sessionRipple);
         }
     }
 
@@ -520,7 +525,7 @@ public sealed class RemoteSessionActivity : Activity, ISurfaceHolderCallback
         state = !state;
         var p = AndroidTheme.GetPalette(this);
         btn.SetTextColor(state ? p.AccentText : p.KeyText);
-        btn.Background = AndroidTheme.MakeRounded(state ? p.AccentBg : p.KeyBg, Dp(14));
+        btn.Background = AndroidTheme.MakeInteractive(state ? p.AccentBg : p.KeyBg, Dp(6), Color.ParseColor("#2EFFFFFF"));
         session.SendInput(new CoreRemoteInput("key", VirtualKey: vk, ScanCode: scan, Extended: ext, Up: !state));
     }
 
@@ -1456,7 +1461,7 @@ public sealed class RemoteSessionActivity : Activity, ISurfaceHolderCallback
         btn.SetPadding(Dp(12), Dp(6), Dp(12), Dp(6));
         btn.SetMinWidth(Dp(40));
         btn.SetMinHeight(Dp(34));
-        btn.Background = AndroidTheme.MakeRounded(bg, Dp(14));
+        btn.Background = AndroidTheme.MakeInteractive(bg, Dp(6), Color.ParseColor("#2EFFFFFF"));
         var lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent);
         lp.LeftMargin = Dp(4);
         lp.RightMargin = Dp(4);

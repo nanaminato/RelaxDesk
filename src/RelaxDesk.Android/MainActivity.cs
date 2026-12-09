@@ -139,10 +139,10 @@ public sealed partial class MainActivity : Activity
         txtSectionTitle.SetTextColor(p.SecondaryText);
 
         btnAddPc.SetTextColor(p.AccentText);
-        btnAddPc.Background = AndroidTheme.MakeRounded(p.AccentBg, Dp(18));
+        btnAddPc.Background = AndroidTheme.MakeInteractive(p.AccentBg, Dp(8), Color.ParseColor("#33FFFFFF"));
 
         btnMoreMenu.SetTextColor(p.ButtonNeutralText);
-        btnMoreMenu.Background = AndroidTheme.MakeRounded(p.ButtonNeutralBg, Dp(18));
+        btnMoreMenu.Background = AndroidTheme.MakeInteractive(p.ButtonNeutralBg, Dp(8), p.RippleColor, p.CardStroke, Dp(1));
     }
 
     void ApplyResponsiveLayout()
@@ -293,11 +293,12 @@ public sealed partial class MainActivity : Activity
     View InflatePcCard(LayoutInflater inflater, ViewGroup parent, SavedHostEntry entry, ThemePalette p)
     {
         var card = inflater.Inflate(Resource.Layout.item_pc_card, parent, false)!;
-        card.Background = AndroidTheme.MakeRounded(p.CardBackground, Dp(12), p.CardStroke, Dp(1));
+        card.Background = AndroidTheme.MakeInteractive(p.CardBackground, Dp(12), p.RippleColor, p.CardStroke, Dp(1));
+        card.Elevation = p.IsLight ? Dp(1) : 0f;
 
         var badge = card.FindViewById<TextView>(Resource.Id.card_pc_badge)!;
-        badge.Background = AndroidTheme.MakeRounded(p.AccentBg, Dp(14));
-        badge.SetTextColor(p.AccentText);
+        badge.Background = AndroidTheme.MakeRounded(p.AccentSubtleBg, Dp(10));
+        badge.SetTextColor(p.AccentSubtleText);
 
         var nameView = card.FindViewById<TextView>(Resource.Id.card_pc_name)!;
         nameView.Text = string.IsNullOrWhiteSpace(entry.Name) ? entry.Host : entry.Name;
@@ -314,7 +315,7 @@ public sealed partial class MainActivity : Activity
         var editBtn = card.FindViewById<Button>(Resource.Id.card_btn_edit)!;
         editBtn.Text = AndroidStrings.Get("edit");
         editBtn.SetTextColor(p.ButtonNeutralText);
-        editBtn.Background = AndroidTheme.MakeRounded(p.ButtonNeutralBg, Dp(18));
+        editBtn.Background = AndroidTheme.MakeInteractive(p.ButtonNeutralBg, Dp(8), p.RippleColor, p.CardStroke, Dp(1));
         editBtn.Click += (_, _) =>
         {
             if (entry.Relay is not null) ShowDirectoryDialog(entry);

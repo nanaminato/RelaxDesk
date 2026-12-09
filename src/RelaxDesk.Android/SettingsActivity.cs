@@ -2,6 +2,7 @@ using Android.App;
 using Android.Content;
 using Android.Content.PM;
 using Android.Content.Res;
+using Android.Graphics;
 using Android.OS;
 using Android.Views;
 using Android.Widget;
@@ -38,46 +39,101 @@ public sealed class SettingsActivity : Activity
         page.SetOnApplyWindowInsetsListener(new MainActivity.InsetsListener((top, bottom, left, right) =>
             page.SetPadding(left, top, right, bottom)));
 
+        // Fluent 2 Top AppBar with subtle divider
         var bar = new LinearLayout(this);
         bar.SetGravity(GravityFlags.CenterVertical);
         bar.SetBackgroundColor(palette.AppBarBackground);
-        bar.SetPadding(Dp(12), Dp(8), Dp(16), Dp(8));
-        var back = new Button(this) { Text = "‹", TextSize = 24, ContentDescription = AndroidStrings.Get("settings_back") };
-        back.SetTextColor(palette.ButtonNeutralText);
-        back.Background = AndroidTheme.MakeRounded(palette.ButtonNeutralBg, Dp(18));
+        bar.SetPadding(Dp(12), Dp(10), Dp(16), Dp(10));
+        var back = new Button(this) { Text = "‹", TextSize = 22, ContentDescription = AndroidStrings.Get("settings_back") };
+        back.SetTextColor(palette.PrimaryText);
+        back.Background = AndroidTheme.MakeInteractive(palette.ButtonNeutralBg, Dp(8), palette.RippleColor, palette.CardStroke, Dp(1));
+        back.SetPadding(0, 0, 0, 0);
         back.Click += (_, _) => Finish();
-        bar.AddView(back, new LinearLayout.LayoutParams(Dp(48), Dp(48)));
+        bar.AddView(back, new LinearLayout.LayoutParams(Dp(40), Dp(40)));
         var title = new TextView(this) { Text = AndroidStrings.Get("settings_title"), TextSize = 20 };
+        title.SetTypeface(Typeface.Default, TypefaceStyle.Bold);
         title.SetTextColor(palette.PrimaryText);
         title.SetPadding(Dp(14), 0, 0, 0);
         bar.AddView(title);
         page.AddView(bar);
 
+        var divider = new View(this);
+        divider.SetBackgroundColor(palette.AppBarDivider);
+        page.AddView(divider, new LinearLayout.LayoutParams(-1, Dp(1)));
+
         var scroll = new ScrollView(this);
-        var options = new LinearLayout(this) { Orientation = Orientation.Vertical };
-        options.SetPadding(Dp(16), Dp(16), Dp(16), Dp(16));
-        scroll.AddView(options);
+        var shell = new LinearLayout(this) { Orientation = Orientation.Vertical };
+        shell.SetPadding(Dp(16), Dp(16), Dp(16), Dp(24));
+        scroll.AddView(shell);
         page.AddView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
 
-        AddOption("select_language", ShowLanguageDialog);
-        AddOption("select_theme", ShowThemeDialog);
-        AddOption("video_picture_mode", ShowPictureModeDialog);
-        AddOption("audio_quality", ShowAudioQualityDialog);
-        AddOption("diag_title", ShowDiagnosticsMenu);
+        // Grouped Fluent 2 Settings Card
+        var card = new LinearLayout(this) { Orientation = Orientation.Vertical };
+        card.Background = AndroidTheme.MakeRounded(palette.CardBackground, Dp(12), palette.CardStroke, Dp(1));
+        card.Elevation = palette.IsLight ? Dp(1) : 0f;
+        card.ClipToOutline = true;
+        shell.AddView(card, new LinearLayout.LayoutParams(-1, -2));
+
+        string currentLang = AndroidStrings.SupportedLanguages.FirstOrDefault(l => l.Code == AndroidStrings.CurrentLanguage).DisplayName ?? AndroidStrings.CurrentLanguage;
+        string currentTheme = AndroidStrings.Get(AndroidTheme.CurrentMode switch
+        {
+            AppThemeMode.Light => "theme_light",
+            AppThemeMode.Dark => "theme_dark",
+            _ => "theme_system"
+        });
+        string currentPicture = AndroidStrings.Get(OriginalPicturePreference.Read(this) ? "video_original_picture" : "video_standard_picture");
+        string[] audioKeys = ["audio_quality_auto", "audio_quality_saver", "audio_quality_standard", "audio_quality_high", "audio_quality_lossless"];
+        int audioIdx = Math.Clamp((int)AudioQualityPreference.Read(this), 0, audioKeys.Length - 1);
+        string currentAudio = AndroidStrings.Get(audioKeys[audioIdx]);
+
+        bool firstRow = true;
+        AddOption("select_language", currentLang, ShowLanguageDialog);
+        AddOption("select_theme", currentTheme, ShowThemeDialog);
+        AddOption("video_picture_mode", currentPicture, ShowPictureModeDialog);
+        AddOption("audio_quality", currentAudio, ShowAudioQualityDialog);
+        AddOption("diag_title", null, ShowDiagnosticsMenu);
+
         SetContentView(page);
         AndroidTheme.ApplyWindowChrome(this);
         page.RequestApplyInsets();
 
-        void AddOption(string key, Action action)
+        void AddOption(string key, string? subtitleText, Action action)
         {
-            var button = new Button(this) { Text = AndroidStrings.Get(key), Gravity = GravityFlags.Start | GravityFlags.CenterVertical };
-            button.SetAllCaps(false);
-            button.SetTextColor(palette.PrimaryText);
-            button.Background = AndroidTheme.MakeRounded(palette.CardBackground, Dp(12), palette.CardStroke, Dp(1));
-            button.SetPadding(Dp(16), Dp(8), Dp(16), Dp(8));
-            button.SetMinimumHeight(Dp(52));
-            button.Click += (_, _) => action();
-            options.AddView(button, new LinearLayout.LayoutParams(-1, -2) { BottomMargin = Dp(8) });
+            if (!firstRow)
+            {
+                var rowDivider = new View(this);
+                rowDivider.SetBackgroundColor(palette.CardStroke);
+                var divLp = new LinearLayout.LayoutParams(-1, Dp(1)) { LeftMargin = Dp(16), RightMargin = Dp(16) };
+                card.AddView(rowDivider, divLp);
+            }
+            firstRow = false;
+
+            var row = new LinearLayout(this) { Orientation = Orientation.Horizontal, Clickable = true, Focusable = true };
+            row.SetGravity(GravityFlags.CenterVertical);
+            row.SetPadding(Dp(16), Dp(14), Dp(16), Dp(14));
+            row.SetMinimumHeight(Dp(56));
+            row.Background = AndroidTheme.MakeInteractive(Color.Transparent, 0, palette.RippleColor);
+            row.Click += (_, _) => action();
+
+            var textCol = new LinearLayout(this) { Orientation = Orientation.Vertical };
+            var label = new TextView(this) { Text = AndroidStrings.Get(key), TextSize = 15 };
+            label.SetTextColor(palette.PrimaryText);
+            textCol.AddView(label);
+            if (!string.IsNullOrEmpty(subtitleText))
+            {
+                var sub = new TextView(this) { Text = subtitleText, TextSize = 12.5f };
+                sub.SetTextColor(palette.SecondaryText);
+                sub.SetPadding(0, Dp(2), 0, 0);
+                textCol.AddView(sub);
+            }
+            row.AddView(textCol, new LinearLayout.LayoutParams(0, -2, 1f));
+
+            var chevron = new TextView(this) { Text = "›", TextSize = 20 };
+            chevron.SetTextColor(palette.SecondaryText);
+            chevron.SetPadding(Dp(12), 0, 0, 0);
+            row.AddView(chevron, new LinearLayout.LayoutParams(-2, -2));
+
+            card.AddView(row, new LinearLayout.LayoutParams(-1, -2));
         }
     }
 
@@ -90,6 +146,7 @@ public sealed class SettingsActivity : Activity
             {
                 OriginalPicturePreference.Write(this, e.Which == 1);
                 (sender as Dialog)?.Dismiss();
+                ShowSettings();
             })!
             .SetNegativeButton(AndroidStrings.Get("cancel"), (_, _) => { })!
             .Show();
@@ -105,6 +162,7 @@ public sealed class SettingsActivity : Activity
             {
                 AudioQualityPreference.Write(this, (SystemAudioQuality)e.Which);
                 (sender as Dialog)?.Dismiss();
+                ShowSettings();
             })!
             .SetNegativeButton(AndroidStrings.Get("cancel"), (_, _) => { })!
             .Show();
