@@ -106,7 +106,7 @@
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="ContextMenu">
-                        <Border Margin="6,4,10,12" Padding="{TemplateBinding Padding}" CornerRadius="8"
+                        <Border x:Name="FlyoutBorder" Margin="6,4,10,12" Padding="{TemplateBinding Padding}" CornerRadius="8"
                                 Background="#FFFFFF" BorderBrush="#E5E5E5" BorderThickness="1" UseLayoutRounding="True">
                             <Border.Effect><DropShadowEffect Color="Black" BlurRadius="16" ShadowDepth="4" Direction="270" Opacity="0.16"/></Border.Effect>
                             <ScrollViewer CanContentScroll="True" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">

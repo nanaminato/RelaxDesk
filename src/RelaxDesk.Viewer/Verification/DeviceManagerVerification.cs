@@ -266,10 +266,14 @@ public sealed partial class ComputerManagerWindow
                 var flyout = window.ShowDeviceMenu(anchor, System.Windows.Controls.Primitives.PlacementMode.Bottom, keyboard: true)
                     ?? throw new IOException("Device flyout did not open");
                 await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
-                Check(flyout.IsOpen && flyout.Items.OfType<MenuItem>().All(item => item.Icon is TextBlock) &&
-                    Children<Border>(flyout).Any(border => border.CornerRadius.TopLeft == 10),
-                    "device flyout uses the rounded template and action icons");
-                Check(flyout.Items.OfType<MenuItem>().Any(item => Equals(item.Header, Strings.Get("Devices.ExportConnection"))),
+                Check(flyout.IsOpen, "device flyout stays open");
+                Check(flyout.Template.FindName("FlyoutBorder", flyout) is Border border &&
+                    border.IsVisible && border.CornerRadius == new CornerRadius(8),
+                    "device flyout displays the 8-DIP rounded border");
+                var menuActions = flyout.Items.OfType<MenuItem>().ToArray();
+                Check(menuActions.Length > 0 && menuActions.All(item => item.Icon is TextBlock { Text.Length: > 0 }),
+                    "device flyout actions have icon glyphs");
+                Check(menuActions.Any(item => Equals(item.Header, Strings.Get("Devices.ExportConnection"))),
                     "device flyout offers connection file export");
                 flyout.IsOpen = false;
                 window.search.Text = "Office";
