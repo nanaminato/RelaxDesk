@@ -7,9 +7,6 @@
         Background="#F3F3F3" Foreground="#1A1A1A"
         FontFamily="Segoe UI Variable Text, Segoe UI, Microsoft YaHei UI" FontSize="14"
         UseLayoutRounding="True" SnapsToDevicePixels="True" TextOptions.TextFormattingMode="Display">
-    <Window.Resources>
-        <ResourceDictionary Source="/RelaxDesk.HostShell;component/Themes/ModernTheme.xaml" />
-    </Window.Resources>
     <Border Padding="24,20" Background="{Binding Background, RelativeSource={RelativeSource AncestorType=Window}}">
         <ScrollViewer x:Name="PanelScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" />
     </Border>

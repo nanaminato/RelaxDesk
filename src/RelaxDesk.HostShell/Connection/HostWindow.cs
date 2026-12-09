@@ -95,9 +95,9 @@ internal sealed partial class HostWindow:Window
         loginLink.Click += (_, _) => ShowPage(true, loginSection);
         serviceLink.Click += (_, _) => ShowPage(true, serviceSection);
         ShowPage(false);
-        start.Style = (Style)Resources["PrimaryButton"];
-        allow.Style = (Style)Resources["PrimaryButton"];
-        deny.Style = (Style)Resources["DangerButton"];
+        start.Style = (Style)FindResource("PrimaryButton");
+        allow.Style = (Style)FindResource("PrimaryButton");
+        deny.Style = (Style)FindResource("DangerButton");
         System.ComponentModel.DependencyPropertyDescriptor.FromProperty(TextBlock.TextProperty, typeof(TextBlock))
             .AddValueChanged(state, (_, _) => UpdateStatusTone());
         UpdateStatusTone();
@@ -128,7 +128,7 @@ internal sealed partial class HostWindow:Window
         };
         StatusDot.Fill = (System.Windows.Media.Brush)new System.Windows.Media.BrushConverter().ConvertFromString(dot)!;
         StatusHalo.Fill = (System.Windows.Media.Brush)new System.Windows.Media.BrushConverter().ConvertFromString(halo)!;
-        start.Style = (Style)Resources[Host.Running || RestartPending ? "DangerButton" : "PrimaryButton"];
+        start.Style = (Style)FindResource(Host.Running || RestartPending ? "DangerButton" : "PrimaryButton");
     }
     void ConfigureLanguageSelector()
     {
@@ -156,11 +156,11 @@ internal sealed partial class HostWindow:Window
     void SelectSettingsCategory(SettingsCategory category)
     {
         if (!showingSettings) ShowPage(true);
-        settingsCatAll.Style = (Style)Resources[category == SettingsCategory.All ? "SubNavButtonActive" : "SubNavButton"];
-        settingsCatGeneral.Style = (Style)Resources[category == SettingsCategory.General ? "SubNavButtonActive" : "SubNavButton"];
-        settingsCatDisplay.Style = (Style)Resources[category == SettingsCategory.Display ? "SubNavButtonActive" : "SubNavButton"];
-        settingsCatSecurity.Style = (Style)Resources[category == SettingsCategory.Security ? "SubNavButtonActive" : "SubNavButton"];
-        settingsCatSystem.Style = (Style)Resources[category == SettingsCategory.System ? "SubNavButtonActive" : "SubNavButton"];
+        settingsCatAll.Style = (Style)FindResource(category == SettingsCategory.All ? "SubNavButtonActive" : "SubNavButton");
+        settingsCatGeneral.Style = (Style)FindResource(category == SettingsCategory.General ? "SubNavButtonActive" : "SubNavButton");
+        settingsCatDisplay.Style = (Style)FindResource(category == SettingsCategory.Display ? "SubNavButtonActive" : "SubNavButton");
+        settingsCatSecurity.Style = (Style)FindResource(category == SettingsCategory.Security ? "SubNavButtonActive" : "SubNavButton");
+        settingsCatSystem.Style = (Style)FindResource(category == SettingsCategory.System ? "SubNavButtonActive" : "SubNavButton");
         settingsGroupGeneral.Visibility = category is SettingsCategory.All or SettingsCategory.General ? Visibility.Visible : Visibility.Collapsed;
         settingsGroupDisplay.Visibility = category is SettingsCategory.All or SettingsCategory.Display ? Visibility.Visible : Visibility.Collapsed;
         settingsGroupSecurity.Visibility = category is SettingsCategory.All or SettingsCategory.Security ? Visibility.Visible : Visibility.Collapsed;
@@ -172,8 +172,8 @@ internal sealed partial class HostWindow:Window
     {
         showingSettings = settings;
         LocalizedText.Bind(PageTitle,"Text",settings ? "Host.PageTitleSettings" : "Host.PageTitleSharing");
-        (settings ? connectionNavigation : settingsNavigation).Style = (Style)Resources["NavButton"];
-        (settings ? settingsNavigation : connectionNavigation).Style = (Style)Resources["NavButtonActive"];
+        (settings ? connectionNavigation : settingsNavigation).Style = (Style)FindResource("NavButton");
+        (settings ? settingsNavigation : connectionNavigation).Style = (Style)FindResource("NavButtonActive");
         settingsSubNavigation.Visibility = settings ? Visibility.Visible : Visibility.Collapsed;
         SharingContent.Visibility = settings ? Visibility.Collapsed : Visibility.Visible;
         SettingsContent.Visibility = settings ? Visibility.Visible : Visibility.Collapsed;

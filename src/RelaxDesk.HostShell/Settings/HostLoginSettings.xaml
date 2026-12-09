@@ -3,9 +3,6 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:ui="clr-namespace:RelaxDesk.SharedUI"
              xmlns:core="clr-namespace:RelaxDesk.Core;assembly=RelaxDesk.Core">
-    <UserControl.Resources>
-        <ResourceDictionary Source="/RelaxDesk.HostShell;component/Themes/ModernTheme.xaml" />
-    </UserControl.Resources>
     <StackPanel>
         <TextBlock Text="{ui:Loc Host.LoginSettings}" FontSize="20" FontWeight="Bold" Foreground="#0F172A" />
         <TextBlock Text="{ui:Loc Host.LoginDialogHint}" TextWrapping="Wrap" FontSize="13" Foreground="#64748B" Margin="0,4,0,16" />

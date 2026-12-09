@@ -9,9 +9,6 @@
         FontFamily="Segoe UI Variable Text, Segoe UI, Microsoft YaHei UI" FontSize="13"
         FocusManager.FocusedElement="{Binding ElementName=Code}"
         UseLayoutRounding="True" SnapsToDevicePixels="True" TextOptions.TextFormattingMode="Display">
-    <Window.Resources>
-        <ResourceDictionary Source="/RelaxDesk.HostShell;component/Themes/ModernTheme.xaml" />
-    </Window.Resources>
     <DockPanel Background="{Binding Background, RelativeSource={RelativeSource AncestorType=Window}}">
         <Border DockPanel.Dock="Bottom" Background="#F9F9F9" BorderBrush="#E5E5E5" BorderThickness="0,1,0,0">
             <DockPanel Margin="24,12">

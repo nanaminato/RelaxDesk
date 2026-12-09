@@ -4,6 +4,14 @@ namespace RelaxDesk.HostShell;
 
 public sealed class App:Application
 {
+    public App()
+    {
+        Resources.MergedDictionaries.Add(new ResourceDictionary
+        {
+            Source = new Uri("/RelaxDesk.HostShell;component/Themes/ModernTheme.xaml", UriKind.Relative)
+        });
+    }
+
     [STAThread] public static void Main(string[] args)
     {
         if(args is ["--version"]){Console.WriteLine(BuildIdentity.Version);return;}

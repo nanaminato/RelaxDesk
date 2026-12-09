@@ -44,10 +44,14 @@ internal sealed partial class DeviceDirectoryWindow : Window
         Func<DeviceDirectorySettings, Task>? rememberServer = null, string? currentDeviceId = null)
     {
         Owner = owner;
-        Resources.MergedDictionaries.Add(new ResourceDictionary
+        if (viewer)
         {
-            Source = new Uri($"/{typeof(DeviceDirectoryWindow).Assembly.GetName().Name};component/Themes/ModernTheme.xaml", UriKind.Relative)
-        });
+            // The directory uses the shared defaults instead of the Viewer's control overrides.
+            Resources.MergedDictionaries.Add(new ResourceDictionary
+            {
+                Source = new Uri("/RelaxDesk.Viewer;component/Themes/ModernTheme.xaml", UriKind.Relative)
+            });
+        }
         UseLayoutRounding = true;
         this.writeSettings = writeSettings;
         this.saved = saved;

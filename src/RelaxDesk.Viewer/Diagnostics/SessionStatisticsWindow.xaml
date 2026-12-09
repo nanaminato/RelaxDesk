@@ -22,8 +22,7 @@
             </Border>
             <TextBlock x:Name="LatencySummary" Margin="2,12,2,0" Foreground="#1A1A1A" TextWrapping="Wrap" />
             <Expander x:Name="Details" Header="{ui:Loc Ui.SessionStatisticsWindow.Text449}" IsExpanded="True" Margin="0,12,0,0">
-                <Border Background="#FFFFFF" BorderBrush="#E5E5E5" BorderThickness="1" CornerRadius="8"
-                        Margin="0,8,0,0">
+                <Border Style="{StaticResource SurfaceCard}" Margin="0,8,0,0">
                     <ScrollViewer x:Name="ReportScroll" VerticalScrollBarVisibility="Auto">
                         <StackPanel Margin="14">
                             <TextBlock x:Name="ReportText" Text="{ui:Loc Ui.SessionStatisticsWindow.Text368}"

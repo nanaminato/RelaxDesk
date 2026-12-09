@@ -10,9 +10,6 @@
         Background="#F3F3F3" Foreground="#1A1A1A" UseLayoutRounding="True" SnapsToDevicePixels="True">
     <Window.Resources>
         <ResourceDictionary>
-            <ResourceDictionary.MergedDictionaries>
-                <ResourceDictionary Source="/RelaxDesk.Viewer;component/Themes/ViewerTheme.xaml" />
-            </ResourceDictionary.MergedDictionaries>
             <Style x:Key="FieldRow" TargetType="Grid">
                 <Setter Property="Margin" Value="0,0,0,10" />
             </Style>
@@ -97,8 +94,8 @@
                 <ScrollBar x:Name="verticalPan" Grid.Column="1" Orientation="Vertical" Width="12" Visibility="Collapsed" />
             </Grid>
             <ScrollViewer x:Name="connectionOverlay" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                <Border x:Name="connectionCard" Grid.IsSharedSizeScope="True" Margin="20,14,20,8" Background="#FFFFFF"
-                        BorderBrush="#E5E5E5" BorderThickness="1" CornerRadius="8" Padding="4">
+                <Border x:Name="connectionCard" Grid.IsSharedSizeScope="True" Margin="20,14,20,8"
+                        Style="{StaticResource SurfaceCard}" Padding="4">
                     <Grid>
                         <Border x:Name="basicConnection">
                             <StackPanel x:Name="signInForm" Margin="16,13,16,10">

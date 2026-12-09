@@ -64,7 +64,7 @@ internal sealed partial class HostWindow
         UpdateStopSharingShortcut();
         UpdateLocalInputPause();
         LocalizedText.Bind(start,"Content",()=>sharing ? Strings.Get("Host.StopSharing") : Strings.Get("Host.StartSharing"));
-        start.Style = (Style)Resources[sharing ? "DangerButton" : "PrimaryButton"];
+        start.Style = (Style)FindResource(sharing ? "DangerButton" : "PrimaryButton");
         start.IsEnabled = !closing && !stoppingSharing && (sharing ||
             !openingVirtualDisplay && !savingLogin && !checkingInputDeployment && !serviceConnecting && !serviceCleaning && !ServiceSetupBusy && (!ServiceRequired || ServiceReady));
         UpdateVirtualDisplaySharing();
