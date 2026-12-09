@@ -1,6 +1,5 @@
 using System.Runtime.InteropServices;
 using System.Text;
-using RelaxDesk.Windows.Verification;
 
 namespace RelaxDesk.Windows.Clipboard;
 

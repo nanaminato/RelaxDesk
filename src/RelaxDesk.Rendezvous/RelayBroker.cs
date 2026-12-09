@@ -1,7 +1,6 @@
 using System.Net.WebSockets;
 using System.Security.Cryptography;
 using System.Threading.Channels;
-using RelaxDesk.Core;
 using RelaxDesk.Core.Connection;
 using RelaxDesk.Core.Rendezvous;
 using RelaxDesk.Core.Transport;

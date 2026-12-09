@@ -4,7 +4,6 @@ using System.Windows.Media;
 using System.Windows.Threading;
 using RelaxDesk.Core.Display;
 using RelaxDesk.Windows.Media;
-using RelaxDesk.Viewer.Rendering;
 
 namespace RelaxDesk.Viewer.Connection;
 

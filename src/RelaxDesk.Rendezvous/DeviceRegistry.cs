@@ -1,7 +1,6 @@
 using System.Globalization;
 using System.Security.Cryptography;
 using Microsoft.Data.Sqlite;
-using RelaxDesk.Core;
 using RelaxDesk.Core.Rendezvous;
 
 namespace RelaxDesk.Rendezvous;

@@ -9,7 +9,6 @@ using RelaxDesk.Core.Connection;
 using RelaxDesk.Core.Protocol;
 using RelaxDesk.Core.Transport;
 using RelaxDesk.Windows.Transfers;
-using RelaxDesk.Viewer.Verification;
 
 namespace RelaxDesk.Viewer.Connection;
 

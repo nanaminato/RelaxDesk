@@ -3,7 +3,6 @@ using System.Globalization;
 using System.Diagnostics.Metrics;
 using System.Net.WebSockets;
 using System.Text.Json;
-using RelaxDesk.Core;
 using RelaxDesk.Core.Rendezvous;
 using RelaxDesk.Core.Transport;
 

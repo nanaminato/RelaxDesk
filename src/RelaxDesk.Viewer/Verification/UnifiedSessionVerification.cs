@@ -7,7 +7,6 @@ using System.Windows.Controls;
 using RelaxDesk.Core.Clipboard;
 using RelaxDesk.Core.Protocol;
 using RelaxDesk.Windows.Clipboard;
-using RelaxDesk.Viewer.Verification;
 
 namespace RelaxDesk.Viewer.Connection;
 public sealed partial class ViewerWindow

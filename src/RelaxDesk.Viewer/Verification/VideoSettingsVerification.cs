@@ -10,7 +10,6 @@ using RelaxDesk.Core.Media;
 using RelaxDesk.Viewer.Rendering;
 using RelaxDesk.Windows.Connection;
 using RelaxDesk.Windows.Media;
-using RelaxDesk.Viewer.Verification;
 
 namespace RelaxDesk.Viewer.Connection;
 

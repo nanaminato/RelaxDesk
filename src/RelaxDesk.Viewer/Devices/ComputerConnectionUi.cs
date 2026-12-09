@@ -1,12 +1,4 @@
-using RelaxDesk.SharedUI;
-using System.Windows;
-using System.Windows.Controls;
-using System.Windows.Media;
-using RelaxDesk.Core.Connection;
-using RelaxDesk.Core.Rendezvous;
-using RelaxDesk.Core.Transport;
 using RelaxDesk.Windows.Connection;
-using RelaxDesk.Windows.Media;
 
 namespace RelaxDesk.Viewer.Devices;
 

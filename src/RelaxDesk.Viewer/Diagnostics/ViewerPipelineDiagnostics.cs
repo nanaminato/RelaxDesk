@@ -1,6 +1,5 @@
 using RelaxDesk.Core.Localization;
 using RelaxDesk.Core.Protocol;
-using RelaxDesk.Viewer.Diagnostics;
 
 namespace RelaxDesk.Viewer.Connection;
 

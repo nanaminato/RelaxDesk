@@ -3,7 +3,6 @@ using System.Windows.Controls;
 using RelaxDesk.Core.Display;
 using RelaxDesk.Core.Localization;
 using RelaxDesk.Windows.Display;
-using RelaxDesk.HostShell.Settings;
 
 namespace RelaxDesk.HostShell.Connection;
 

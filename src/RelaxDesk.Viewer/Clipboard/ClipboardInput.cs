@@ -1,5 +1,4 @@
 using RelaxDesk.Core.Protocol;
-using RelaxDesk.Viewer.Clipboard;
 
 namespace RelaxDesk.Viewer.Connection;
 public sealed partial class ViewerWindow

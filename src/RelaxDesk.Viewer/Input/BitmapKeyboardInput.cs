@@ -3,7 +3,6 @@ using System.Windows;
 using System.Windows.Input;
 using System.Windows.Interop;
 using RelaxDesk.Core.Input;
-using RelaxDesk.Viewer.Input;
 
 namespace RelaxDesk.Viewer.Connection;
 

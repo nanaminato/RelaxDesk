@@ -5,7 +5,6 @@ using RelaxDesk.Core.Localization;
 using RelaxDesk.Core.Protocol;
 using RelaxDesk.Core.Rendezvous;
 using RelaxDesk.Core.Transport;
-using RelaxDesk.Viewer.Verification;
 
 namespace RelaxDesk.Viewer.Connection;
 

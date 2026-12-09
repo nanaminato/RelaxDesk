@@ -7,7 +7,6 @@ using RelaxDesk.Core.Transport;
 using RelaxDesk.Viewer.Diagnostics;
 using RelaxDesk.Windows.Clipboard;
 using RelaxDesk.Windows.Transfers;
-using RelaxDesk.Viewer.Clipboard;
 
 namespace RelaxDesk.Viewer.Connection;
 

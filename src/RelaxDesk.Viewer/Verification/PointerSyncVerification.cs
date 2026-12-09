@@ -7,7 +7,6 @@ using System.Windows.Input;
 using RelaxDesk.Core.Input;
 using RelaxDesk.Windows.Capture;
 using RelaxDesk.Windows.Media;
-using RelaxDesk.Viewer.Verification;
 
 namespace RelaxDesk.Viewer.Connection;
 

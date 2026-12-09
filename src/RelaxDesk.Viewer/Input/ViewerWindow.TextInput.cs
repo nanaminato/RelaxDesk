@@ -1,7 +1,3 @@
-using RelaxDesk.SharedUI;
-using System.Windows;
-using System.Windows.Input;
-using RelaxDesk.Core.Input;
 using RelaxDesk.Viewer.Input;
 
 namespace RelaxDesk.Viewer.Connection;

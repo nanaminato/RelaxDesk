@@ -9,7 +9,6 @@ using System.Windows.Threading;
 using RelaxDesk.Core.Localization;
 using RelaxDesk.Core.Media;
 using RelaxDesk.Viewer.Session;
-using RelaxDesk.Viewer.Verification;
 
 namespace RelaxDesk.Viewer.Connection;
 

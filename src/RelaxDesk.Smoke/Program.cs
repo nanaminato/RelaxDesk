@@ -4,7 +4,6 @@ using System.Net;
 using System.Net.Security;
 using System.Net.Sockets;
 using System.Security.Cryptography;
-using RelaxDesk.Core;
 using RelaxDesk.Core.Display;
 using RelaxDesk.Core.Input;
 using RelaxDesk.Core.Media;
@@ -18,7 +17,6 @@ using RelaxDesk.Smoke.Packaging;
 using RelaxDesk.Smoke.Session;
 using RelaxDesk.Smoke.Support;
 using RelaxDesk.Smoke.Transfers;
-using RelaxDesk.Windows;
 using RelaxDesk.Windows.Audio;
 using RelaxDesk.Windows.Verification;
 

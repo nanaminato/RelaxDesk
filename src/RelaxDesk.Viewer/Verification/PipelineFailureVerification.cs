@@ -5,7 +5,6 @@ using System.Net.Sockets;
 using System.Windows;
 using RelaxDesk.Core.Connection;
 using RelaxDesk.Windows.Media;
-using RelaxDesk.Viewer.Verification;
 
 namespace RelaxDesk.Viewer.Connection;
 

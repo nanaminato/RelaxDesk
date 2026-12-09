@@ -1,14 +1,4 @@
 using System.Runtime.InteropServices;
-using System.Windows;
-using System.Windows.Controls;
-using System.Windows.Input;
-using System.Windows.Interop;
-using RelaxDesk.Core.Input;
-using RelaxDesk.Core.Localization;
-using RelaxDesk.Core.Media;
-using RelaxDesk.Viewer.Rendering;
-using RelaxDesk.Viewer.Session;
-using RelaxDesk.Viewer.Verification;
 
 namespace RelaxDesk.Viewer.Connection;
 

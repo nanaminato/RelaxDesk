@@ -11,7 +11,6 @@ using RelaxDesk.Core.Connection;
 using RelaxDesk.Core.Localization;
 using RelaxDesk.Core.Media;
 using RelaxDesk.Viewer.Diagnostics;
-using RelaxDesk.Viewer.Verification;
 
 namespace RelaxDesk.Viewer.Connection;
 

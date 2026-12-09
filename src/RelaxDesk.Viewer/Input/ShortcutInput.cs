@@ -1,5 +1,4 @@
 using RelaxDesk.Core.Input;
-using RelaxDesk.Viewer.Input;
 
 namespace RelaxDesk.Viewer.Connection;
 

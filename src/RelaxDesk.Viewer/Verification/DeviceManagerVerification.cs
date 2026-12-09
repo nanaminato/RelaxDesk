@@ -12,7 +12,6 @@ using RelaxDesk.Core.Localization;
 using RelaxDesk.Core.Media;
 using RelaxDesk.Core.Rendezvous;
 using RelaxDesk.Windows.Connection;
-using RelaxDesk.Viewer.Verification;
 
 namespace RelaxDesk.Viewer.Devices;
 

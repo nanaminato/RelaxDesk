@@ -4,7 +4,6 @@ using System.Windows.Controls;
 using RelaxDesk.Core.Localization;
 using RelaxDesk.Core.Media;
 using RelaxDesk.Windows.Connection;
-using RelaxDesk.HostShell.Verification;
 
 namespace RelaxDesk.HostShell.Connection;
 

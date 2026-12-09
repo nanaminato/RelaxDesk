@@ -1,18 +1,4 @@
-using RelaxDesk.SharedUI;
-using System.Diagnostics;
-using System.IO;
-using System.Runtime.InteropServices;
-using System.Windows;
-using System.Windows.Input;
-using Microsoft.Win32;
-using RelaxDesk.Core;
-using RelaxDesk.Core.Audio;
 using RelaxDesk.Core.Connection;
-using RelaxDesk.Core.Localization;
-using RelaxDesk.Core.Media;
-using RelaxDesk.Core.Transport;
-using RelaxDesk.Windows.Audio;
-using RelaxDesk.Windows.Media;
 using RelaxDesk.Viewer.Diagnostics;
 
 namespace RelaxDesk.Viewer.Connection;

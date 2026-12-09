@@ -1,5 +1,4 @@
 using System.Security.Cryptography;
-using RelaxDesk.Core;
 using RelaxDesk.Core.Connection;
 using RelaxDesk.Core.Rendezvous;
 

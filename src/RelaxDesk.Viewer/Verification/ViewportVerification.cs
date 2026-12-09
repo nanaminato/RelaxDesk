@@ -8,7 +8,6 @@ using RelaxDesk.Core.Display;
 using RelaxDesk.Core.Input;
 using RelaxDesk.Viewer.Rendering;
 using RelaxDesk.Windows.Media;
-using RelaxDesk.Viewer.Verification;
 
 namespace RelaxDesk.Viewer.Connection;
 

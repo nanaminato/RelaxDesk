@@ -2,7 +2,6 @@ using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Threading;
-using RelaxDesk.Viewer.Session;
 
 namespace RelaxDesk.Viewer.Connection;
 

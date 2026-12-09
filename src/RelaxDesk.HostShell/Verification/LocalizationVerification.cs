@@ -5,7 +5,6 @@ using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using RelaxDesk.Core.Localization;
 using RelaxDesk.Windows.Audio;
-using RelaxDesk.HostShell.Verification;
 
 namespace RelaxDesk.HostShell.Connection;
 

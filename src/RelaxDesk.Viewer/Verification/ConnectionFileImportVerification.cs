@@ -5,7 +5,6 @@ using System.Windows.Threading;
 using RelaxDesk.Core.Connection;
 using RelaxDesk.Core.Localization;
 using RelaxDesk.Windows.Connection;
-using RelaxDesk.Viewer.Verification;
 
 namespace RelaxDesk.Viewer.Devices;
 

@@ -5,7 +5,6 @@ using System.Windows;
 using RelaxDesk.Core.Audio;
 using RelaxDesk.Windows.Audio;
 using RelaxDesk.Windows.Connection;
-using RelaxDesk.Viewer.Verification;
 
 namespace RelaxDesk.Viewer.Connection;
 

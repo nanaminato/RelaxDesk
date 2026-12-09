@@ -6,7 +6,6 @@ using System.Windows.Threading;
 using RelaxDesk.Core.Connection;
 using RelaxDesk.Core.Localization;
 using RelaxDesk.HostShell.Settings;
-using RelaxDesk.HostShell.Verification;
 
 namespace RelaxDesk.HostShell.Connection;
 

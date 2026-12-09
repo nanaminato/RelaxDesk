@@ -3,7 +3,6 @@ using RelaxDesk.Core.Connection;
 using RelaxDesk.Core.Media;
 using RelaxDesk.Core.Protocol;
 using RelaxDesk.Windows.Connection;
-using RelaxDesk.Viewer.Rendering;
 
 namespace RelaxDesk.Viewer.Connection;
 

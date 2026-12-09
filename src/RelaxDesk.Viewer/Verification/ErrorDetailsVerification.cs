@@ -6,7 +6,6 @@ using System.Windows.Media.Imaging;
 using RelaxDesk.Core.Connection;
 using RelaxDesk.Viewer.Diagnostics;
 using RelaxDesk.Windows.Diagnostics;
-using RelaxDesk.Viewer.Verification;
 
 namespace RelaxDesk.Viewer.Connection;
 

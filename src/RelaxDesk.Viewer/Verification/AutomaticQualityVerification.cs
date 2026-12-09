@@ -3,7 +3,6 @@ using System.Windows;
 using System.Windows.Controls;
 using RelaxDesk.Core.Media;
 using RelaxDesk.Windows.Connection;
-using RelaxDesk.Viewer.Verification;
 
 namespace RelaxDesk.Viewer.Connection;
 
