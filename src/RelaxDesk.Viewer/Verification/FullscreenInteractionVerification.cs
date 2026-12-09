@@ -1,5 +1,7 @@
+using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Interop;
@@ -13,6 +15,19 @@ public sealed partial class ViewerWindow
     private static extern nint FullscreenTestMessage(nint window, int message, nint wParam, nint lParam);
     [DllImport("user32.dll")]
     private static extern nint WindowFromPoint(NativePoint point);
+    [DllImport("user32.dll", EntryPoint = "GetClassNameW", CharSet = CharSet.Unicode)]
+    private static extern int FullscreenTestWindowClass(nint window, StringBuilder name, int capacity);
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongW")]
+    private static extern int FullscreenTestWindowStyle(nint window, int index);
+
+    private static string DescribeFullscreenTestWindow(nint window)
+    {
+        if (window == 0) return "none";
+        var name = new StringBuilder(256);
+        FullscreenTestWindowClass(window, name, name.Capacity);
+        return $"0x{window:X} ({name})";
+    }
+
     internal static void VerifyFullscreenInteraction(Application app, string output)
     {
         var window = new ViewerWindow();
@@ -50,9 +65,28 @@ public sealed partial class ViewerWindow
                 var dpi = System.Windows.Media.VisualTreeHelper.GetDpi(window);
                 Check(Math.Abs(origin.X - monitor.Left) <= 1 && Math.Abs(origin.Y - monitor.Top) <= 1 &&
                     Math.Abs(content.ActualHeight * dpi.DpiScaleY - (monitor.Bottom - monitor.Top)) <= 1, "full-client pixel coverage");
-                var bottomHit = WindowFromPoint(new NativePoint { X = (monitor.Left + monitor.Right) / 2, Y = monitor.Bottom - 2 });
-                Check(bottomHit == new WindowInteropHelper(window).Handle || GetAncestor(bottomHit, 2) == new WindowInteropHelper(window).Handle,
-                    "local taskbar edge must hit Viewer, without global Topmost");
+                nint viewerHandle = new WindowInteropHelper(window).Handle;
+                const int extendedStyle = -20, topmostStyle = 0x8;
+                Check(!window.Topmost && (FullscreenTestWindowStyle(viewerHandle, extendedStyle) & topmostStyle) == 0,
+                    "fullscreen Viewer must remain outside the global topmost band");
+                var bottomEdge = new NativePoint { X = (monitor.Left + monitor.Right) / 2, Y = monitor.Bottom - 2 };
+                window.Activate();
+                var edgeDeadline = Stopwatch.StartNew();
+                nint foreground, bottomHit;
+                bool hitViewer;
+                while (true)
+                {
+                    // Activation and the Shell's taskbar z-order update can complete after layout.
+                    bottomHit = WindowFromPoint(bottomEdge);
+                    foreground = GetForegroundWindow();
+                    hitViewer = bottomHit == viewerHandle || GetAncestor(bottomHit, 2) == viewerHandle;
+                    if ((foreground == viewerHandle && hitViewer) || edgeDeadline.Elapsed >= TimeSpan.FromSeconds(3))
+                        break;
+                    await Task.Delay(50);
+                }
+                Check(foreground == viewerHandle,
+                    $"Viewer must be foreground for the edge hit test (foreground={DescribeFullscreenTestWindow(foreground)}, hit={DescribeFullscreenTestWindow(bottomHit)})");
+                Check(hitViewer, $"local taskbar edge must hit the foreground Viewer (hit={DescribeFullscreenTestWindow(bottomHit)})");
                 Check(bar.Surface.IsVisible && bar.PinButton.IsChecked == true, "default pinned full-screen bar");
                 Check(FullscreenTestMessage(new WindowInteropHelper(bar.Surface).Handle, 0x21, 0, 0) == 3, "no-activate must not eat first click");
 
