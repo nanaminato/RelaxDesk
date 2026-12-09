@@ -863,7 +863,7 @@ public sealed class RemoteSessionActivity : Activity, ISurfaceHolderCallback
                         var delay = ConnectionRecovery.Delay(++retry, outage.Elapsed, Random.Shared.NextDouble());
                         if (delay is null) throw new TimeoutException(AndroidStrings.Get("err_reconnect_exhausted"), error);
                         if (DiagnosticLogPreference.Enabled)
-                            global::Android.Util.Log.Info("RelaxDesk", $"reconnect_wait attempt={retry} desktop={recoveringDesktop}");
+                            global::Android.Util.Log.Info("RelaxDesk", $"reconnect_wait attempt={retry} desktop={recoveringDesktop} delay_ms={(int)delay.Value.TotalMilliseconds}");
                         var replacement = await ReplaceSession(activeSession).ConfigureAwait(false);
                         if (replacement is null) break;
                         activeSession = replacement;
@@ -871,7 +871,13 @@ public sealed class RemoteSessionActivity : Activity, ISurfaceHolderCallback
                         {
                             if (!IsFinishing && !IsDestroyed) statusText.Text = AndroidStrings.Get("status_reconnecting");
                         });
-                        await Task.Delay(delay.Value, cts.Token).ConfigureAwait(false);
+                        bool networkAvailable = false;
+                        if (recoveringNetwork && network is not null)
+                            networkAvailable = await network.WaitForNewDefaultNetwork(delay.Value, cts.Token).ConfigureAwait(false);
+                        else
+                            await Task.Delay(delay.Value, cts.Token).ConfigureAwait(false);
+                        if (DiagnosticLogPreference.Enabled)
+                            global::Android.Util.Log.Info("RelaxDesk", $"reconnect_resume attempt={retry} trigger={(networkAvailable ? "default-network" : "backoff")}");
                     }
                 }
             }

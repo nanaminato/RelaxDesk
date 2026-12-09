@@ -144,7 +144,11 @@ public sealed class SessionClient : IDisposable
     }
 
     private int _videoClosed;
-    private void CloseRecoveredVideo() => Interlocked.Exchange(ref _recoveredVideoPath, null)?.Dispose();
+    private void CloseRecoveredVideo()
+    {
+        Interlocked.Exchange(ref _preparedRecoveryControl, 0);
+        Interlocked.Exchange(ref _recoveredVideoPath, null)?.Dispose();
+    }
 
     public void CloseVideo()
     {
@@ -412,27 +416,30 @@ public sealed class SessionClient : IDisposable
     private SslStream? _standbyControl;
     private ControlFallbackChannel? _controlFallback;
     private DirectControlMigration? _directControlMigration;
+    private DirectControlMigration? _quicRecoveryControl;
+    private Func<IQuicReliableStreams, CancellationToken, Task<SslStream>>? _openRecoveryControl;
     private Task? _prepareDirectControl;
     private Stream? _trackedRelayControl;
     public bool RequestControlFallback { get; init; }
     public bool RequestDirectControlMigration { get; init; }
-    public bool SupportsControlFallback => _controlFallback is not null || _prepareDirectControl is not null;
+    public bool SupportsControlFallback => _controlFallback is not null || _prepareDirectControl is not null || _quicRecoveryControl is not null;
     public bool UsesMigratedDirectControl => _directControlMigration?.UsesDirect == true;
     internal SslStream? MigratedControlStream { get; private set; }
     public TrafficAccountingCounters? ControlTrafficCounters { get; init; }
     public Action? ControlFallbackCommitted { get; init; }
-    public bool ControlUsesQuic => _quicControlSelected && (_controlFallback?.UsesPrimary ?? true);
+    public bool ControlUsesQuic => _quicRecoveryControl?.UsesDirect == true ||
+        _quicControlSelected && (_controlFallback?.UsesPrimary ?? true);
     public async Task<Packet> ReadControl(CancellationToken cancellation)
     {
         if (_prepareDirectControl is { } preparation) await preparation.WaitAsync(cancellation).ConfigureAwait(false);
-        return await (_directControlMigration?.Read(cancellation) ?? _controlFallback?.Read(cancellation) ??
+        return await (_quicRecoveryControl?.Read(cancellation) ?? _directControlMigration?.Read(cancellation) ?? _controlFallback?.Read(cancellation) ??
             SessionControl.Read(_trackedRelayControl ?? Control, cancellation)).ConfigureAwait(false);
     }
 
     public async Task WriteControl(Packet packet, CancellationToken cancellation)
     {
         if (_prepareDirectControl is { } preparation) await preparation.WaitAsync(cancellation).ConfigureAwait(false);
-        await (_directControlMigration?.Write(packet, cancellation) ?? _controlFallback?.Write(packet, cancellation) ??
+        await (_quicRecoveryControl?.Write(packet, cancellation) ?? _directControlMigration?.Write(packet, cancellation) ?? _controlFallback?.Write(packet, cancellation) ??
             Wire.Write(_trackedRelayControl ?? Control, packet, cancellation)).ConfigureAwait(false);
     }
     public bool ClipboardUsesQuic { get; private set; }
@@ -445,6 +452,15 @@ public sealed class SessionClient : IDisposable
     public bool SupportsQuicRecovery { get; private set; }
     private bool _supportsIceRecovery;
     private long _lastQuicRecoveryAttempt;
+    private long _preparedRecoveryControl;
+
+    public Packet? TakeRecoveredControlReady()
+    {
+        long attempt = Volatile.Read(ref _preparedRecoveryControl);
+        return attempt > 0 && Video.TransportName == "UDP" &&
+            Interlocked.CompareExchange(ref _preparedRecoveryControl, 0, attempt) == attempt
+            ? QuicRecoveryProtocol.ControlReady(attempt) : null;
+    }
 
     public async Task<Packet> ProbeQuicRecovery(Packet offer, CancellationToken cancellation, Action<Packet>? sendDescription = null)
     {
@@ -511,7 +527,28 @@ public sealed class SessionClient : IDisposable
                 throw new InvalidOperationException("UDP recovery candidate already staged");
             }
             Report("ice_recovery_quic result=staged");
-            return QuicRecoveryProtocol.Result(offer.Sequence, budget);
+            bool controlReady = false;
+            if (_quicRecoveryControl is { CanStage: true } migration && candidate is IQuicReliableStreams streams)
+            {
+                using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+                deadline.CancelAfter(TimeSpan.FromSeconds(2));
+                SslStream? control = null;
+                try
+                {
+                    control = await _openRecoveryControl!(streams, deadline.Token).ConfigureAwait(false);
+                    await Wire.Write(control, QuicRecoveryProtocol.ControlBind(offer), deadline.Token).ConfigureAwait(false);
+                    if (await Wire.Read(control, deadline.Token, 2048).ConfigureAwait(false) != QuicRecoveryProtocol.ControlBound(offer.Sequence))
+                        throw new AuthenticationException("Recovered QUIC control binding rejected");
+                    migration.Stage(new TrafficAccountingStream(control, sharedCounters: ControlTrafficCounters));
+                    Volatile.Write(ref _preparedRecoveryControl, offer.Sequence);
+                    controlReady = true;
+                    control = null;
+                }
+                catch (Exception error) when (!cancellation.IsCancellationRequested && QuicDatagramAttachment.Recoverable(error))
+                { Report($"quic_control_recovery result=unavailable type={error.GetType().Name}"); }
+                finally { control?.Dispose(); }
+            }
+            return QuicRecoveryProtocol.Result(offer.Sequence, budget, controlReady);
         }
         catch (Exception error) when (!cancellation.IsCancellationRequested && QuicDatagramAttachment.Recoverable(error))
         {
@@ -777,6 +814,8 @@ public sealed class SessionClient : IDisposable
         bool requestDirectAfterTcpReconnect = userName is not null && reconnectOnly && Network == NetworkMode.Tcp &&
             RecoverDirectQuicAfterTcpReconnect && RequestQuicRecovery && ConnectQuic is not null &&
             _directPeerAddress is not null && ActiveTransport is DirectTcpSessionTransport;
+        bool requestRecoveredQuicControl = ClientPlatform == "Android" && requestDirectAfterTcpReconnect &&
+            RequestQuicControl && RequestControlFallback;
         bool requestDirectTcp = !relayOnly && RequestDirectTcp && ActiveTransport is DeviceRelayTransport && Network == NetworkMode.Auto && !reconnectOnly;
         bool requestDirectControl = RequestDirectControlMigration && requestDirectTcp && userName is not null;
         var requestedNetwork = ConnectQuic is not null && (_directPeerAddress is not null || requestIce) && Network != NetworkMode.Tcp
@@ -827,6 +866,7 @@ public sealed class SessionClient : IDisposable
         if (requestIceRecovery) offeredCodecs = [.. offeredCodecs, QuicRecoveryProtocol.IceCapability];
         if (requestIceAfterTcpReconnect) offeredCodecs = [.. offeredCodecs, QuicRecoveryProtocol.IceAfterTcpReconnectCapability];
         if (requestDirectAfterTcpReconnect) offeredCodecs = [.. offeredCodecs, QuicRecoveryProtocol.DirectAfterTcpReconnectCapability];
+        if (requestRecoveredQuicControl) offeredCodecs = [.. offeredCodecs, QuicRecoveryProtocol.ControlCapability];
         bool requestAudioRecovery = userName is not null && RequestAudioRecovery &&
             requestedFeatures.Contains(SessionCapabilities.SystemAudio);
         string? opusOffer = userName is not null && SupportsSystemOpus &&
@@ -1043,12 +1083,16 @@ public sealed class SessionClient : IDisposable
             (!requestChromaShortGop || approval.QuicPort != 0 || !approval.Capabilities.Contains("h264-444")))
             throw new AuthenticationException("Invalid H.264 4:4:4 short GOP negotiation");
         SupportsH264444ShortGop = chromaGopMarkers == 1;
+        int recoveredControlMarkers = approval.Capabilities.Count(value => value == QuicRecoveryProtocol.ControlCapability);
+        if (recoveredControlMarkers > 1 || recoveredControlMarkers == 1 && (!requestRecoveredQuicControl || approval.QuicRecovery != true))
+            throw new AuthenticationException("Invalid QUIC control recovery negotiation");
         string[] acceptedCodecs = approval.Capabilities.Where(value =>
             value != IceVideoProtocol.RefreshCapability && value != QuicRecoveryProtocol.IceCapability &&
             value != OpusAudioDatagrams.Capability && !SystemAudioFormat.IsOpusOffer(value) && value != AudioRecoveryProtocol.Capability && value != TcpVideoFallbackProtocol.Capability &&
             value != TcpVideoFallbackProtocol.KeepAliveCapability && value != FileRecoveryProtocol.Capability &&
             value != ControlFallbackChannel.Capability && value != ControlFallbackChannel.KeepAliveCapability &&
-            value != DirectControlMigration.Capability && value != LosslessRgbTiles.Capability && value != LosslessRgbDelta.Capability &&
+            value != DirectControlMigration.Capability && value != QuicRecoveryProtocol.ControlCapability &&
+            value != LosslessRgbTiles.Capability && value != LosslessRgbDelta.Capability &&
             value != MediaProtocol.H264444SixThreads && value != MediaProtocol.H264444ShortGop &&
             value != VideoPauseProtocol.Capability).ToArray();
         if (acceptedCodecs.Length == 0) throw new InvalidDataException("Host video codecs are missing");
@@ -1373,6 +1417,14 @@ public sealed class SessionClient : IDisposable
             }
             catch(Exception e)when(!ct.IsCancellationRequested&&e is IOException or AuthenticationException or OperationCanceledException or SocketException)
             {AudioData?.Dispose();AudioData=null;AudioUsesQuic=false;AudioDatagrams?.Retire();_audioDatagrams=_audioDatagramRoot=null;AudioFailure=e.GetType().Name;}
+        }
+        if (recoveredControlMarkers == 1)
+        {
+            _openRecoveryControl = async (streams, deadline) => await Open(SessionStreamKind.Control, "recovered-control",
+                deadline: deadline, reliableStream: await streams.OpenReliableStream(deadline, QuicAttachment.ControlPriority));
+            _quicRecoveryControl = new(new TrafficAccountingStream(Control, leaveOpen: true, sharedCounters: ControlTrafficCounters),
+                null, host: false, _lifetime.Token, pathChanged: ControlFallbackCommitted, preserveInputOnPromotion: true,
+                promotionCommitted: () => IceRecoveryDiagnostic?.Invoke("quic_control_recovery result=committed"));
         }
         if (tryQuicControl && await SelectQuicAttachment(SessionStreamKind.Control, "session-control", "control") is { } quicControl)
         {

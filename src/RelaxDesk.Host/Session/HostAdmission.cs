@@ -336,12 +336,31 @@ internal sealed class HostAdmission(HostMediaIdentity identity, ShellBridge shel
             if (pendingConsent is not null) ShellBridge.Emit("session-ended", sessionId: pendingConsent.Id);
             return;
         }
-        SingleSessionAdmission.Lease? lease = _sessions.Begin();
-        bool replacing = lease is null;
+        SingleSessionAdmission.Lease? lease = _sessions.Begin(device);
         using var decision = CancellationTokenSource.CreateLinkedTokenSource(stop);
         decision.CancelAfter(TimeSpan.FromSeconds(30));
         try
         {
+            if (lease is null && hello.ReconnectOnly && knownBeforeDecision &&
+                _sessions.ReadReconnectCompletion(device) is { } completion)
+            {
+                HostSessionLog.Write("admission_reconnect_wait state=previous-session");
+                try { await completion.WaitAsync(TimeSpan.FromSeconds(5), decision.Token); }
+                catch (TimeoutException)
+                {
+                    await Status(tls, "admission-busy-v5", decision.Token);
+                    return;
+                }
+                if (_totpPolicy.ReadPolicy() != policy || !await Known(device))
+                {
+                    await Status(tls, "denied-v2", decision.Token);
+                    return;
+                }
+                lease = shell.IfDeviceNotRevoked(device, () => _sessions.Begin(device));
+                HostSessionLog.Write($"admission_reconnect_wait state={(lease is null ? "occupied" : "released")}");
+            }
+
+            bool replacing = lease is null;
             if (lease is null)
             {
                 var current = _sessions.ReadReady();
@@ -362,7 +381,7 @@ internal sealed class HostAdmission(HostMediaIdentity identity, ShellBridge shel
 
                 decision.Token.ThrowIfCancellationRequested();
                 if (!await CheckDesktop(tls, decision.Token)) return;
-                lease = shell.IfDeviceNotRevoked(device, () => _sessions.ReserveReplacement(current));
+                lease = shell.IfDeviceNotRevoked(device, () => _sessions.ReserveReplacement(current, device));
                 if (lease is null)
                 { await Status(tls, "admission-stale-v5", decision.Token); return; }
                 // The user's decision timeout ends at confirmation. Give the
@@ -376,6 +395,8 @@ internal sealed class HostAdmission(HostMediaIdentity identity, ShellBridge shel
                 { await Status(tls, "admission-stale-v5", decision.Token); return; }
             }
 
+            if (Volatile.Read(ref _inputCleanupFailed) != 0)
+            { await Status(tls, FullControlProtocol.InputUnavailable, decision.Token); return; }
             stop.ThrowIfCancellationRequested();
             using var diagnostic = DiagnosticCorrelation.Begin();
             using var scope = pendingConsent is null ? shell.Begin() : shell.PromoteConsent(pendingConsent);

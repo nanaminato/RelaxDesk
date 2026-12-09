@@ -40,6 +40,51 @@ internal static class ControlFallbackChecks
             throw new IOException("The standby control path did not complete the round trip");
         Console.WriteLine("PASS ambiguous control write reached the old path once and was never replayed on the standby path");
         await DirectClosedBeforeOffer();
+        await RecoveredControlPreservesOrderedInput();
+    }
+
+    private static async Task RecoveredControlPreservesOrderedInput()
+    {
+        using var budget = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        var ct = budget.Token;
+        var original = await OpenPair(ct);
+        var recovered = await OpenPair(ct);
+        using var viewerTcp = original.Viewer;
+        using var hostTcp = original.Host;
+        using var viewerPromoted = recovered.Viewer;
+        using var hostPromoted = recovered.Host;
+        int hostReleases = 0, viewerReleases = 0;
+        var viewer = new DirectControlMigration(viewerTcp.GetStream(), null, false, ct,
+            pathChanged: () => viewerReleases++, preserveInputOnPromotion: true);
+        var host = new DirectControlMigration(hostTcp.GetStream(), null, true, ct,
+            releaseHostInput: () => hostReleases++, preserveInputOnPromotion: true);
+        Packet down = new("input-v2", Sequence: 1), up = new("input-v2", Sequence: 2);
+        await viewer.Write(down, ct);
+        if (await host.Read(ct) != down || host.UsesDirect || viewer.UsesDirect)
+            throw new IOException("The key must go down before recovery on the original carrier");
+        viewer.Stage(viewerPromoted.GetStream());
+        host.Stage(hostPromoted.GetStream());
+        var stillOnTcp = new Packet("ping-v2", Sequence: 1);
+        await viewer.Write(stillOnTcp, ct);
+        if (await host.Read(ct) != stillOnTcp || host.UsesDirect || viewer.UsesDirect)
+            throw new IOException("A prepared control stream replaced TCP before the readiness barrier");
+        var readUp = host.Read(ct);
+        var readReply = viewer.Read(ct);
+        await host.OfferAfterFirstFrame(ct);
+        while (!viewer.UsesDirect) await Task.Delay(5, ct);
+        await viewer.Write(up, ct);
+        if (await readUp != up || !host.UsesDirect || hostReleases != 0 || viewerReleases != 0)
+            throw new IOException("Control recovery reordered the key or triggered a synthetic release");
+        var reply = new Packet("pong-v2", Sequence: 1);
+        await host.Write(reply, ct);
+        if (await readReply != reply) throw new IOException("No round trip on the recovered carrier");
+
+        var ready = QuicRecoveryProtocol.Result(1, 1200, controlReady: true);
+        if (QuicRecoveryProtocol.IsResult(ready, allowControl: false) ||
+            QuicRecoveryProtocol.IsResult(ready with { Width = 0 }, allowControl: true) ||
+            QuicRecoveryProtocol.ReadResult(ready, 1, 1200, allowControl: true) != 1200)
+            throw new IOException("QUIC recovery control readiness must be negotiated with a bound video carrier");
+        Console.WriteLine("PASS staged control recovery preserves a held key and gates the readiness marker on negotiation");
     }
 
     private static async Task DirectClosedBeforeOffer()

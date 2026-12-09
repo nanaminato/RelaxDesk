@@ -114,6 +114,10 @@ dotnet run --project src/RelaxDesk.Tests -c Release -p:RelaxDeskIceTests=true "-
 
 Android 可选的原生 `librelaxdesk_quic_client.so` 实现现有 Host QUIC DATAGRAM 协议，固定控制通道已验证的 Host 证书，并沿用视频绑定票据。设备 ID 连接另外需要 `libjuice.so` 来选 UDP 视频路径。目录设置可选填 STUN 主机，端口默认 3478。原生组件无法加载或 UDP 不通时使用现有 TCP 路径。视频回退时清空旧传输的排队画面，提交解码前检查恢复代次，并等待可重新初始化解码器的关键帧。 Android 原生库 ABI 3 通过 MsQuic 就绪通知在同一 QUIC 连接上驱动音频可靠流，沿用内层 TLS 和音频附件票据。ABI 1 和 2 仍可承载 QUIC 视频，音频走 TCP/TLS 或设备 ID Relay。
 
+Android 在网络中断后保持原 Host 指纹，按有限次数和总时限重连。每次网络恢复退避期间，新默认网络可用的系统回调会提前唤醒该次重试。原默认网络的登记回调沿用普通退避。已知设备以同一设备密钥认证后，Host 可在同一连接上等待该设备的旧会话自行清理，最长 5 秒。继续接入前仍需检查授权和输入清理状态。诊断日志以 `reconnect_wait` 记录计划等待，以 `reconnect_resume` 记录唤醒来源，以 `admission_reconnect_wait` 记录 Host 等待。
+
+直连 QUIC 会话断线并改用 TCP/TLS 重连时，先通过 TCP/TLS 恢复控制和画面。Host 在发送首帧后等待约 5 秒，再尝试附加 QUIC 视频通道。双方协商支持 QUIC 控制恢复时，在恢复的 QUIC 连接上准备独立可靠流，并用固定 Host 证书和本轮恢复票据绑定。Android 收到有效的 QUIC 恢复帧后才在当前控制流确认就绪。TCP/TLS 上的交接标记为两个方向划定输入和控制消息的顺序边界。切换沿用原会话的按键状态，已写出的事件不重发。QUIC 视频或控制未准备完成时，控制继续走 TCP/TLS。切换后原 TCP/TLS 控制流保留为备用链路。
+
 新版原生库在接收首个已验证数据报后提供 MsQuic RTT 和收发计数。统计接口为可选导出，旧版 ABI 1/2 缺少接口时继续使用原有 QUIC 优先策略。共用原生代码的 Linux 回环验证真实 RTT、证书拒绝、关闭及托管互操作，并用旧版 ABI 2 验证缺少统计接口时视频、可靠流及 TCP 回退仍可用。
 
 ARM64 发布构建已重新编译并打包含 RTT 导出的 `librelaxdesk_quic_client.so` 和 `libjuice.so`，确认 APK 内两库的 SHA-256 与构建产物一致。APK 通过 v3 签名检查、`zipalign -c -P 16 4` 及全部 11 个 ARM64 库的 ELF LOAD/RELRO 检查。工具分布在 Windows 和 Linux 时，可在 Windows 检查签名和 ZIP 对齐，再在 Linux 用 `scripts/check-android-apk-pages.py <同一APK> --elf-only` 验证 ELF。ARM64 运行时加载和真实网络仍待实机验收。

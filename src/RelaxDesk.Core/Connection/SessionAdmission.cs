@@ -114,6 +114,8 @@ public sealed class SingleSessionAdmission
 {
     public sealed class Lease
     {
+        internal Lease(string? deviceFingerprint) => DeviceFingerprint = deviceFingerprint;
+        internal string? DeviceFingerprint { get; }
         internal readonly CancellationTokenSource Replaced = new();
         internal readonly TaskCompletionSource Finished = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal bool Ready;
@@ -129,10 +131,18 @@ public sealed class SingleSessionAdmission
         get { lock (_sync) return _active is not null || _reserved is not null; }
     }
 
-    public Lease? Begin()
+    public Lease? Begin(string? deviceFingerprint = null)
     {
         lock (_sync)
-            return _active is null && _reserved is null ? _active = new() : null;
+            return _active is null && _reserved is null ? _active = new(deviceFingerprint) : null;
+    }
+
+    public Task? ReadReconnectCompletion(string deviceFingerprint)
+    {
+        lock (_sync)
+            return _reserved is null && _active is { } current && current.DeviceFingerprint == deviceFingerprint
+                ? current.Completion
+                : null;
     }
 
     public Lease? ReadReady()
@@ -150,13 +160,13 @@ public sealed class SingleSessionAdmission
         lock (_sync) { if (_active == value) value.Ready = false; }
     }
 
-    public Lease? ReserveReplacement(Lease expected)
+    public Lease? ReserveReplacement(Lease expected, string? deviceFingerprint = null)
     {
         Lease successor;
         lock (_sync)
         {
             if (_active != expected || !expected.Ready || _reserved is not null) return null;
-            successor = _reserved = new();
+            successor = _reserved = new(deviceFingerprint);
         }
         expected.Replaced.Cancel();
         return successor;

@@ -73,16 +73,22 @@ internal static class SessionAdmissionChecks
         Check(!DeviceAdmissionCredential.Verify(certificate, device, credential[..^2] + "!!", now), "malformed credential fails");
 
         var sessions = new SingleSessionAdmission();
-        var a = sessions.Begin()!;
+        var a = sessions.Begin(device)!;
         Check(sessions.Begin() is null && sessions.ReadReady() is null, "first approval is exclusive");
         sessions.MarkReady(a);
         Check(sessions.ReadReady() == a && !a.Replacement.IsCancellationRequested, "observation/cancel leaves first session active");
+        var reconnectCompletion = sessions.ReadReconnectCompletion(device);
+        Check(reconnectCompletion is { IsCompleted: false } && reconnectCompletion == a.Completion &&
+              sessions.ReadReconnectCompletion(new('B', 64)) is null && !a.Replacement.IsCancellationRequested,
+            "only the same device can observe cleanup without triggering replacement");
         var contenders = await Task.WhenAll(Enumerable.Range(0, 32).Select(_ => Task.Run(() => sessions.ReserveReplacement(a))));
         var b = contenders.Single(x => x is not null)!;
         Check(a.Replacement.IsCancellationRequested && sessions.ReadReady() is null, "one reservation signals replacement");
+        Check(sessions.ReadReconnectCompletion(device) is null, "reconnect cannot wait on a session already reserved for takeover");
         Check(!sessions.Promote(b) && sessions.Begin() is null, "no grant before old cleanup");
         sessions.End(a);
         await a.Completion;
+        Check(reconnectCompletion?.IsCompletedSuccessfully == true, "reconnect waiter is released by ordinary cleanup");
         Check(sessions.Promote(b), "cleanup releases exactly the reserved successor");
         sessions.MarkReady(b);
         Check(sessions.ReserveReplacement(a) is null && !b.Replacement.IsCancellationRequested, "stale consent cannot replace later session");

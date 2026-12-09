@@ -2,9 +2,10 @@ using RelaxDesk.Core.Protocol;
 
 namespace RelaxDesk.Core.Transport;
 
-/// <summary>Commits a previously authenticated direct stream while keeping Relay available as standby.</summary>
-public sealed class DirectControlMigration(Stream relay, Stream direct, bool host, CancellationToken lifetime,
-    Action? releaseHostInput = null, Action? pathChanged = null)
+/// <summary>Commits a previously authenticated direct stream while retaining the original control stream as standby.</summary>
+public sealed class DirectControlMigration(Stream relay, Stream? direct, bool host, CancellationToken lifetime,
+    Action? releaseHostInput = null, Action? pathChanged = null, bool preserveInputOnPromotion = false,
+    Action? promotionCommitted = null)
 {
     public const string Capability = "direct-control-migration-v1";
     public const string SelectKind = "direct-control-select-v1";
@@ -19,9 +20,17 @@ public sealed class DirectControlMigration(Stream relay, Stream direct, bool hos
     private readonly SemaphoreSlim _writer = new(1);
     private readonly TaskCompletionSource _committed = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private bool _offered, _accepted;
+    private Stream? _direct = direct;
     private ControlFallbackChannel? _active;
 
     public bool UsesDirect => Volatile.Read(ref _active)?.UsesPrimary == true;
+    public bool CanStage => !Volatile.Read(ref _offered) && !Volatile.Read(ref _accepted);
+
+    public void Stage(Stream stream)
+    {
+        if (!CanStage) throw new InvalidOperationException("Control migration already started");
+        Volatile.Write(ref _direct, stream);
+    }
 
     public static bool IsTicket(Packet packet, string kind) => packet.Text is { Length: 64 } ticket &&
         ticket.All(char.IsAsciiHexDigit) && packet == new Packet(kind, 1, Text: ticket);
@@ -31,7 +40,7 @@ public sealed class DirectControlMigration(Stream relay, Stream direct, bool hos
         await _writer.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            if (!host || _offered) throw new InvalidOperationException("Unexpected direct control offer");
+            if (!host || _offered || _direct is null) throw new InvalidOperationException("Unexpected direct control offer");
             await WriteMarker(Offer, ct).ConfigureAwait(false);
             _offered = true;
         }
@@ -68,12 +77,12 @@ public sealed class DirectControlMigration(Stream relay, Stream direct, bool hos
             {
                 switch (host)
                 {
-                    case false when !_accepted && packet == Offer:
+                    case false when !_accepted && Volatile.Read(ref _direct) is not null && packet == Offer:
                         await WriteMarker(Accept, ct).ConfigureAwait(false);
                         _accepted = true;
                         continue;
                     case true when _offered && packet == Accept:
-                        releaseHostInput?.Invoke();
+                        if (!preserveInputOnPromotion) releaseHostInput?.Invoke();
                         await WriteMarker(Commit, ct).ConfigureAwait(false);
                         break;
                     default:
@@ -84,10 +93,11 @@ public sealed class DirectControlMigration(Stream relay, Stream direct, bool hos
                     }
                 }
 
-                Volatile.Write(ref _active, new ControlFallbackChannel(direct, relay, host, lifetime,
+                Volatile.Write(ref _active, new ControlFallbackChannel(_direct!, relay, host, lifetime,
                     releaseHostInput, pathChanged, keepStandbyAlive: true));
+                promotionCommitted?.Invoke();
                 _committed.TrySetResult();
-                pathChanged?.Invoke();
+                if (!preserveInputOnPromotion) pathChanged?.Invoke();
             }
             finally { _writer.Release(); }
         }

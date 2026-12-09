@@ -478,7 +478,7 @@ internal sealed class RemoteDesktopSession : IDisposable
         long writtenSequence = 0;
         await foreach (var packet in controlQueue.ReadAllAsync(ct).ConfigureAwait(false))
         {
-            var ordered = packet.Kind is QuicRecoveryProtocol.IceDescriptionKind or QuicRecoveryProtocol.ResultKind
+            var ordered = packet.Kind is QuicRecoveryProtocol.IceDescriptionKind or QuicRecoveryProtocol.ResultKind or QuicRecoveryProtocol.ControlReadyKind
                 ? packet : packet with { Sequence = ++writtenSequence };
             if (ordered.Kind == VideoSettingsProtocol.RequestKind)
                 (videoSettings ?? throw new InvalidDataException("Missing video settings session")).BindRequestSequence(ordered.Sequence);
@@ -732,6 +732,8 @@ internal sealed class RemoteDesktopSession : IDisposable
                     global::Android.Util.Log.Warn("RelaxDesk", $"DisplaySession rejected frame #{rxCount} dGen={frame.DisplayGeneration}");
                 continue;
             }
+            if (client.TakeRecoveredControlReady() is { } ready && !controlQueue.TryWrite(ready))
+                throw new IOException("QUIC control readiness could not be queued");
 
             if (frame.Width != lastW || frame.Height != lastH)
             {

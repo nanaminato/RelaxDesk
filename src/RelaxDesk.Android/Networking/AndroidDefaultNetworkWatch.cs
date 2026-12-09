@@ -5,11 +5,22 @@ using RelaxDesk.Core.Transport;
 
 namespace RelaxDesk.Mobile;
 
-internal sealed class AndroidDefaultNetworkWatch : ConnectivityManager.NetworkCallback
+internal sealed class AndroidDefaultNetworkWatch : IDisposable
 {
+    sealed class Callback(AndroidDefaultNetworkWatch watch) : ConnectivityManager.NetworkCallback
+    {
+        public override void OnAvailable(Network network) => watch.OnAvailable(network);
+        public override void OnLost(Network network) => watch.OnLost(network);
+        public override void OnLinkPropertiesChanged(Network network, LinkProperties properties) =>
+            watch.OnLinkPropertiesChanged(network, properties);
+    }
+
     internal static readonly ApprovedDirectPathCache DirectPaths = new();
     readonly ConnectivityManager manager;
+    readonly Callback callback;
     readonly DefaultNetworkChange changes;
+    readonly long? initialNetworkHandle;
+    readonly TaskCompletionSource newDefaultNetwork = new(TaskCreationOptions.RunContinuationsAsynchronously);
     readonly Func<bool> presented;
     readonly Action notify;
     int closed;
@@ -19,9 +30,11 @@ internal sealed class AndroidDefaultNetworkWatch : ConnectivityManager.NetworkCa
         this.manager = manager;
         this.presented = presented;
         this.notify = notify;
+        callback = new(this);
         using var initial = manager.ActiveNetwork;
-        changes = new(initial?.NetworkHandle);
-        DirectPaths.ObserveNetwork(initial?.NetworkHandle);
+        initialNetworkHandle = initial?.NetworkHandle;
+        changes = new(initialNetworkHandle);
+        DirectPaths.ObserveNetwork(initialNetworkHandle);
     }
 
     public static AndroidDefaultNetworkWatch? Start(Context context, Func<bool> presented, Action notify)
@@ -30,7 +43,7 @@ internal sealed class AndroidDefaultNetworkWatch : ConnectivityManager.NetworkCa
         var watch = new AndroidDefaultNetworkWatch(manager, presented, notify);
         try
         {
-            manager.RegisterDefaultNetworkCallback(watch);
+            manager.RegisterDefaultNetworkCallback(watch.callback);
             return watch;
         }
         catch (Exception error) when (error is Java.Lang.SecurityException or Java.Lang.IllegalArgumentException)
@@ -40,21 +53,34 @@ internal sealed class AndroidDefaultNetworkWatch : ConnectivityManager.NetworkCa
         }
     }
 
-    public override void OnAvailable(Network network)
+    void OnAvailable(Network network)
     {
         if (Volatile.Read(ref closed) != 0) return;
-        DirectPaths.ObserveNetwork(network.NetworkHandle);
-        if (changes.Observe(network.NetworkHandle, presented())) notify();
+        long handle = network.NetworkHandle;
+        DirectPaths.ObserveNetwork(handle);
+        if (changes.Observe(handle, presented())) notify();
+        // RegisterDefaultNetworkCallback also reports the existing network.
+        if (handle != initialNetworkHandle) newDefaultNetwork.TrySetResult();
     }
 
-    public override void OnLost(Network network)
+    public async Task<bool> WaitForNewDefaultNetwork(TimeSpan delay, CancellationToken cancellation)
+    {
+        try
+        {
+            await newDefaultNetwork.Task.WaitAsync(delay, cancellation).ConfigureAwait(false);
+            return true;
+        }
+        catch (TimeoutException) { return false; }
+    }
+
+    void OnLost(Network network)
     {
         if (Volatile.Read(ref closed) != 0) return;
         DirectPaths.LoseNetwork(network.NetworkHandle);
         if (changes.Lose(network.NetworkHandle, presented())) notify();
     }
 
-    public override void OnLinkPropertiesChanged(Network network, LinkProperties linkProperties)
+    void OnLinkPropertiesChanged(Network network, LinkProperties linkProperties)
     {
         if (Volatile.Read(ref closed) != 0 || linkProperties.LinkAddresses is not { } addresses) return;
         var snapshot = addresses.Select(address => address.ToString()!)
@@ -67,13 +93,14 @@ internal sealed class AndroidDefaultNetworkWatch : ConnectivityManager.NetworkCa
         if (changes.ObserveLink(network.NetworkHandle, snapshot, presented())) notify();
     }
 
-    protected override void Dispose(bool disposing)
+    public void Dispose()
     {
-        if (disposing && Interlocked.Exchange(ref closed, 1) == 0)
+        if (Interlocked.Exchange(ref closed, 1) == 0)
         {
-            try { manager.UnregisterNetworkCallback(this); }
+            // A callback already queued by Android can still enter after unregistering.
+            // Keep its Java peer valid until the runtime collects it.
+            try { manager.UnregisterNetworkCallback(callback); }
             catch (Java.Lang.IllegalArgumentException) { }
         }
-        base.Dispose(disposing);
     }
 }

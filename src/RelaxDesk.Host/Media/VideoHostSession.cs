@@ -214,6 +214,8 @@ internal static class VideoHostSession
             hello.Kind == FullControlProtocol.PasswordRequest && hello.ReconnectOnly &&
             hello.Network is null && hello.IceVideo is null &&
             hello.Capabilities?.Contains(QuicRecoveryProtocol.DirectAfterTcpReconnectCapability) == true;
+        bool recoverQuicControl = directAfterTcpReconnect &&
+            hello.Capabilities?.Contains(QuicRecoveryProtocol.ControlCapability) == true;
         bool iceRecovery = !lockedConsole && backend != "test-udp-unavailable" &&
             Environment.GetEnvironmentVariable("RELAXDESK_DISABLE_BACKGROUND_ICE") != "1" &&
             (iceAfterTcpReconnect || hello.IceVideo == true &&
@@ -393,6 +395,7 @@ internal static class VideoHostSession
         if (fileRecovery && dataTicket is not null) approvedCodecs = [.. approvedCodecs, FileRecoveryProtocol.Capability];
         if (offerTcpFallback) approvedCodecs = [.. approvedCodecs, TcpVideoFallbackProtocol.Capability];
         if (offerDirectControl) approvedCodecs = [.. approvedCodecs, DirectControlMigration.Capability];
+        if (recoverQuicControl) approvedCodecs = [.. approvedCodecs, QuicRecoveryProtocol.ControlCapability];
         if (offerStandbyKeepAlive) approvedCodecs = [.. approvedCodecs, TcpVideoFallbackProtocol.KeepAliveCapability];
 
         bool supportsVideoPause = hello.Capabilities?.Contains(VideoPauseProtocol.Capability) == true;
@@ -548,7 +551,11 @@ internal static class VideoHostSession
                 null or "clipboard-pull" => QuicAttachment.FilePriority,
                 _ => null
             };
-            var carrier = await datagrams!.AcceptReliableStream(deadline, priority);
+            return await AcceptQuicTls(datagrams!, priority, deadline);
+        }, attach.Token, kind, allowQuic);
+        async Task<SslStream> AcceptQuicTls(WindowsQuicDatagrams path, ushort? priority, CancellationToken deadline)
+        {
+            var carrier = await path.AcceptReliableStream(deadline, priority);
             var tls = new SslStream(carrier);
             try
             {
@@ -559,7 +566,7 @@ internal static class VideoHostSession
                 return tls;
             }
             catch { tls.Dispose(); throw; }
-        }, attach.Token, kind, allowQuic);
+        }
         async Task<IncomingConnection> ReadAttachment(SslStream? quicStream, AttachmentRouter.Slot? slot, CancellationToken cancellation)
         {
             if (quicStream is null) return await Attach(slot, 8192, cancellation);
@@ -708,12 +715,14 @@ internal static class VideoHostSession
         var controlCounters = new TrafficAccountingCounters();
         var controlTraffic = new TrafficAccountingStream(quicControl ?? control, leaveOpen: quicControl is null, sharedCounters: controlCounters);
         ControlFallbackChannel? controlFallback = null;
+        DirectControlMigration? quicRecoveryControl = null;
         var directControlReady = prepareDirectControl
             ? new TaskCompletionSource<DirectControlMigration?>(TaskCreationOptions.RunContinuationsAsynchronously) : null;
         async Task WriteControlPacket(Packet packet, CancellationToken token)
         {
             var migration = directControlReady is null ? null : await directControlReady.Task.WaitAsync(token);
-            await (migration?.Write(packet, token) ?? controlFallback?.Write(packet, token) ?? Wire.Write(controlTraffic, packet, token));
+            await (quicRecoveryControl?.Write(packet, token) ?? migration?.Write(packet, token) ??
+                controlFallback?.Write(packet, token) ?? Wire.Write(controlTraffic, packet, token));
         }
         var fileCounters = new TrafficAccountingCounters();
         var dataTraffic = data is null ? null : new TrafficAccountingStream(data, sharedCounters: fileCounters);
@@ -1077,10 +1086,35 @@ internal static class VideoHostSession
         string? hostFallbackReason = null;
         RecoveryProbe? currentProbe = null;
         long lastRecoveryOffer = 0;
+        long preparedRecoveryControl = 0;
         int recoveryAborted = 0;
         RecoveredPath? recoveryVideo = null;
         var firstFrameSent = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var firstStandbyFrameSent = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        async Task<SslStream?> PrepareRecoveredControl(WindowsQuicDatagrams candidate, Packet offer, CancellationToken cancellation)
+        {
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+            deadline.CancelAfter(TimeSpan.FromSeconds(2));
+            SslStream? stream = null;
+            try
+            {
+                candidate.EnableReliableStreams();
+                stream = await AcceptQuicTls(candidate, QuicAttachment.ControlPriority, deadline.Token);
+                var binding = await Wire.Read(stream, deadline.Token, 2048);
+                if (binding != QuicRecoveryProtocol.ControlBind(offer))
+                    throw new AuthenticationException("Invalid recovered QUIC control binding");
+                await Wire.Write(stream, QuicRecoveryProtocol.ControlBound(offer.Sequence), deadline.Token);
+                var bound = stream;
+                stream = null;
+                return bound;
+            }
+            catch (Exception error) when (!cancellation.IsCancellationRequested && QuicDatagramAttachment.Recoverable(error))
+            {
+                HostSessionLog.Write($"quic_control_recovery result=unavailable type={error.GetType().Name}");
+                return null;
+            }
+            finally { stream?.Dispose(); }
+        }
         async Task WatchQuicRecovery()
         {
             if (recoverVideo)
@@ -1126,8 +1160,9 @@ internal static class VideoHostSession
                         var current = new RecoveryProbe(attempt);
                         Volatile.Write(ref currentProbe, current);
                         Interlocked.Exchange(ref lastRecoveryOffer, attempt);
-                        await WriteControl(description is null ? QuicRecoveryProtocol.Offer(attempt, candidate.Port, recoveryTicket.Value) :
-                            QuicRecoveryProtocol.IceOffer(attempt, candidate.Port, recoveryTicket.Value, description));
+                        var recoveryOffer = description is null ? QuicRecoveryProtocol.Offer(attempt, candidate.Port, recoveryTicket.Value) :
+                            QuicRecoveryProtocol.IceOffer(attempt, candidate.Port, recoveryTicket.Value, description);
+                        await WriteControl(recoveryOffer);
                         if (synthetic && attempt == 1 && Environment.GetEnvironmentVariable("RELAXDESK_TEST_ICE_NETWORK_CHANGE") == "1")
                             network?.Cancel();
                         if (recoveryIce is not null)
@@ -1170,10 +1205,12 @@ internal static class VideoHostSession
                             ApplyMediaDscp(candidate);
                         }
                         catch (Exception error) when (!attemptToken.IsCancellationRequested && QuicDatagramAttachment.Recoverable(error)) { }
+                        using var recoveredControl = bound != 0 && quicRecoveryControl is { CanStage: true }
+                            ? await PrepareRecoveredControl(candidate, recoveryOffer, attemptToken) : null;
                         try
                         {
                             var result = await current.Result.Task.WaitAsync(TimeSpan.FromSeconds(2), attemptToken);
-                            int budget = QuicRecoveryProtocol.ReadResult(result, attempt, bound);
+                            int budget = QuicRecoveryProtocol.ReadResult(result, attempt, bound, recoverQuicControl);
                             HostSessionLog.Write($"udp_recovery_probe budget={budget}");
                             if (budget != 0)
                             {
@@ -1181,6 +1218,11 @@ internal static class VideoHostSession
                                 attemptToken.ThrowIfCancellationRequested();
                                 Volatile.Write(ref recoveryAborted, 0);
                                 Volatile.Write(ref hostFallbackReason, null);
+                                if (result.Code == 1 && recoveredControl is not null)
+                                {
+                                    quicRecoveryControl!.Stage(new TrafficAccountingStream(recoveredControl, sharedCounters: controlCounters));
+                                    Volatile.Write(ref preparedRecoveryControl, attempt);
+                                }
                                 Volatile.Write(ref recoveryVideo, new RecoveredPath(candidate, new DatagramVideoChannel(budget,
                                     candidate.SendRecoveredVideoAsync, candidate.ReceiveAsync, displayVersion != 0, video is not null,
                                     recoveryDiagnostic: message => HostSessionLog.Write($"{message} attempt={attempt}")), budget));
@@ -1198,6 +1240,7 @@ internal static class VideoHostSession
                     }
                     finally
                     {
+                        Interlocked.CompareExchange(ref preparedRecoveryControl, 0, attempt);
                         if (cancelledOffer is null) Volatile.Write(ref currentProbe, null);
                     }
                 }
@@ -1335,6 +1378,9 @@ internal static class VideoHostSession
         if (offerControlFallback && quicControl is not null)
             controlFallback = new(controlTraffic, new TrafficAccountingStream(control, leaveOpen: true, sharedCounters: controlCounters),
                 host: true, session.Token, ReleaseControlInput, keepStandbyAlive: offerControlKeepAlive);
+        if (recoverQuicControl)
+            quicRecoveryControl = new(controlTraffic, null, host: true, session.Token, ReleaseControlInput,
+                preserveInputOnPromotion: true, promotionCommitted: () => HostSessionLog.Write("quic_control_recovery result=committed"));
         bool elevatedInputForwarded = false;
         string? elevatedDisplay = displaySelection?.Device;
         Func<bool> canForwardInput = () => gate.InputAuthorized && !desktopPause.IsPaused;
@@ -1592,10 +1638,21 @@ internal static class VideoHostSession
             }
             while (true)
             {
-                var packet = await (directControlMigration?.Read(session.Token) ?? controlFallback?.Read(session.Token) ??
+                var packet = await (quicRecoveryControl?.Read(session.Token) ?? directControlMigration?.Read(session.Token) ?? controlFallback?.Read(session.Token) ??
                     SessionControl.Read(controlTraffic, session.Token));
                 switch (packet.Kind)
                 {
+                    case QuicRecoveryProtocol.ControlReadyKind:
+                        if (!recoverQuicControl || packet.Sequence <= 0 || packet.Sequence > Interlocked.Read(ref lastRecoveryOffer) ||
+                            packet != QuicRecoveryProtocol.ControlReady(packet.Sequence))
+                            throw new InvalidDataException("Invalid QUIC control readiness");
+                        if (Interlocked.CompareExchange(ref preparedRecoveryControl, 0, packet.Sequence) == packet.Sequence &&
+                            Volatile.Read(ref recoveryVideo) is not null)
+                        {
+                            await quicRecoveryControl!.OfferAfterFirstFrame(session.Token);
+                            HostSessionLog.Write($"quic_control_recovery result=offered attempt={packet.Sequence}");
+                        }
+                        continue;
                     case QuicRecoveryProtocol.IceDescriptionKind:
                     {
                         var pendingIce = Volatile.Read(ref currentProbe);
@@ -1608,8 +1665,7 @@ internal static class VideoHostSession
                     }
                     case QuicRecoveryProtocol.ResultKind:
                     {
-                        if (packet.Sequence <= 0 || packet != QuicRecoveryProtocol.Result(packet.Sequence, packet.Width) ||
-                            packet.Width != 0 && !QuicDatagramAttachment.ValidBudget(packet.Width))
+                        if (!QuicRecoveryProtocol.IsResult(packet, recoverQuicControl))
                             throw new InvalidDataException("Invalid QUIC recovery result");
                         var probe = Volatile.Read(ref currentProbe);
                         if (packet.Sequence > Interlocked.Read(ref lastRecoveryOffer) ||
