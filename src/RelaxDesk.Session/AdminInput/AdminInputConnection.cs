@@ -26,7 +26,7 @@ public sealed class AdminInputConnection : IAsyncDisposable
 
     private AdminInputConnection(NamedPipeServerStream pipe, Guid grant)
     {
-        this._pipe = pipe;
+        _pipe = pipe;
         _binding = grant.ToString("N");
         _heartbeat = RunHeartbeat();
     }

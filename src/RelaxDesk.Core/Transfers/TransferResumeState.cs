@@ -11,7 +11,7 @@ public sealed class TransferResumeState : IAsyncDisposable
     private IncrementalHash? _currentHash, _previousHash;
     private long _currentOffset, _previousOffset;
     public long LastPrefixReadBytes { get; internal set; }
-    public TransferResumeState(bool immutableUploadSource = false) { this._immutableUploadSource = immutableUploadSource; }
+    public TransferResumeState(bool immutableUploadSource = false) { _immutableUploadSource = immutableUploadSource; }
     internal IncrementalHash UploadHash(Stream source, long offset, out bool cached)
     {
         cached = false;

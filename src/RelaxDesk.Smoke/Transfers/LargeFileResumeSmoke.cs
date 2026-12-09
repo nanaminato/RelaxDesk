@@ -123,7 +123,7 @@ internal static class LargeFileResumeSmoke
         public readonly FileTransferClient Files;
         public Pair(SessionClient transport, CancellationToken ct, Action pong, Action frame)
         {
-            this._transport = transport; _stop = CancellationTokenSource.CreateLinkedTokenSource(ct); Files = new(transport.Data!, _stop.Token, 256L * 1024 * 1024, supportsResume: true);
+            _transport = transport; _stop = CancellationTokenSource.CreateLinkedTokenSource(ct); Files = new(transport.Data!, _stop.Token, 256L * 1024 * 1024, supportsResume: true);
             _control = Task.Run(async () =>
             {
                 try

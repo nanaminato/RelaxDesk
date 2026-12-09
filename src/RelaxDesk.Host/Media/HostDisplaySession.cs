@@ -25,8 +25,8 @@ internal sealed class HostDisplaySession
     public HostDisplaySession(WindowsDisplaySelection? initial,string? syntheticSelection=null,int requestedVersion=DisplayProtocol.TopologyVersion,bool scripted=false,DisplayInfo[]? syntheticTopology=null,bool fixedTopology=false,
         bool independentOnly=false)
     {
-        _synthetic=initial is null;this._scripted=scripted;_active=initial;
-        this._fixedTopology=fixedTopology;
+        _synthetic=initial is null;_scripted=scripted;_active=initial;
+        _fixedTopology=fixedTopology;
         _catalog=initial?.Topology??syntheticTopology??[
             new("test-primary",new(0,0,640,360),0,96,96,true,false,new string('A',64)),
             new("test-left",new(-640,0,640,360),0,144,144,false,false,new string('B',64)),

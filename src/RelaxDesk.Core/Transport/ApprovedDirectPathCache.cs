@@ -23,8 +23,8 @@ public sealed class ApprovedDirectPathCache
     public ApprovedDirectPathCache() : this(TimeProvider.System) { }
     internal ApprovedDirectPathCache(TimeProvider clock, bool allowLoopbackForTests = false)
     {
-        this._clock = clock;
-        this._allowLoopbackForTests = allowLoopbackForTests;
+        _clock = clock;
+        _allowLoopbackForTests = allowLoopbackForTests;
     }
 
     public static ApprovedDirectPathCache Desktop { get; } = CreateDesktop();

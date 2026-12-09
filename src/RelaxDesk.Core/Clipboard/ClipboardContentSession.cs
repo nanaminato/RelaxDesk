@@ -36,14 +36,14 @@ public sealed class ClipboardContentSession : IAsyncDisposable
         Func<CancellationToken, Task<Stream?>>? reattach = null, bool delayedImages = false)
     {
         if (pollMilliseconds is < 10 or > 1000) throw new ArgumentOutOfRangeException(nameof(pollMilliseconds));
-        this._gate = gate;
+        _gate = gate;
         _parent = ct;
-        this._diagnostic = diagnostic ?? (_ => { });
+        _diagnostic = diagnostic ?? (_ => { });
         _stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
         _filesInitiallyGranted = ClipboardFormats.Granted(gate).Files;
-        this._receiveFiles = receiveFiles;
-        this._reattach = reattach;
-        this._delayedImages = delayedImages;
+        _receiveFiles = receiveFiles;
+        _reattach = reattach;
+        _delayedImages = delayedImages;
         Completion = Task.Run(() => Run(stream, create, pollMilliseconds));
     }
 

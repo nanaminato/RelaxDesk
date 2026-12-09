@@ -36,8 +36,8 @@ public sealed partial class WindowsAudio:IAudioEndpoint
         bool raw = false, bool exclusive = false)
     {
         if(Thread.CurrentThread.GetApartmentState()!=ApartmentState.STA)throw new InvalidOperationException("Audio requires an owned STA thread");
-        WindowsSessionAccess.EnsureAllowed();this._capture=capture;
-        this._microphone=microphone;this._exclusive=exclusive;_selectedDevice=deviceId;
+        WindowsSessionAccess.EnsureAllowed();_capture=capture;
+        _microphone=microphone;_exclusive=exclusive;_selectedDevice=deviceId;
         try
         {
             _enumeratorObject=CreateEnumerator();

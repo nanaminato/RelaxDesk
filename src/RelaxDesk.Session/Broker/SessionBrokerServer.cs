@@ -35,11 +35,11 @@ public sealed class SessionBrokerServer
     public SessionBrokerServer(string approvedUser, string name, Action<string>? diagnostic,
         Func<NamedPipeServerStream, string, bool>? isTrustedMicrophoneDevice)
     {
-        this._approvedUser=LocalAgentPipe.CanonicalUser(approvedUser);LocalAgentPipe.ValidateName(name);this._name=name;
+        _approvedUser=LocalAgentPipe.CanonicalUser(approvedUser);LocalAgentPipe.ValidateName(name);_name=name;
         using var own=WindowsIdentity.GetCurrent();_serverUser=own.User?.Value??throw new IOException("Broker user missing");
-        _registry=new(this._approvedUser);_inputRegistry=new(this._approvedUser);this._diagnostic=diagnostic??(_=>{});
-        _microphoneRegistry = new(this._approvedUser);
-        this._isTrustedMicrophoneDevice = isTrustedMicrophoneDevice;
+        _registry=new(_approvedUser);_inputRegistry=new(_approvedUser);_diagnostic=diagnostic??(_=>{});
+        _microphoneRegistry = new(_approvedUser);
+        _isTrustedMicrophoneDevice = isTrustedMicrophoneDevice;
     }
     // SCM callbacks enqueue only; a full event queue ends all leases rather than dropping a security transition.
     public void InvalidateSession(uint session){if(!_sessionChanges.Writer.TryWrite((session, 0, true)))RequestStop();}
@@ -168,7 +168,7 @@ public sealed class SessionBrokerServer
             if (lockedConsole && (_name != LocalAgentPipe.Name || !InteractiveSessionLauncher.IsLocalSystem()))
                 throw new System.Security.SecurityException("Locked console proof requires the installed LocalSystem broker");
             using var peer=LocalAgentPipe.AuthenticateClient(pipe,_approvedUser,allowDisconnected:lockedConsole);
-            System.Action? checkLockedConsole = null;
+            Action? checkLockedConsole = null;
             if (lockedConsole)
             {
                 checkLockedConsole = await VerifyLockedConsoleDevice(pipe, peer, ct);
@@ -371,7 +371,7 @@ public sealed class SessionBrokerServer
         finally { _microphoneRegistry.Release(lease); }
     }
 
-    private async Task<System.Action> VerifyLockedConsoleDevice(NamedPipeServerStream pipe, AuthenticatedAgent requester, CancellationToken ct, bool direct = false)
+    private async Task<Action> VerifyLockedConsoleDevice(NamedPipeServerStream pipe, AuthenticatedAgent requester, CancellationToken ct, bool direct = false)
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(TimeSpan.FromSeconds(10));

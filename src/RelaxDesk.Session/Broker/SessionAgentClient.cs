@@ -15,7 +15,7 @@ public sealed class SessionAgentClient:IAsyncDisposable
     private int _disposed;
     private int _secureAttentionPending;
     private bool _lockedConsole;
-    private SessionAgentClient(NamedPipeClientStream pipe,string nonce,string lease){this._pipe=pipe;this._nonce=nonce;this._lease=lease;_running=Run();}
+    private SessionAgentClient(NamedPipeClientStream pipe,string nonce,string lease){_pipe=pipe;_nonce=nonce;_lease=lease;_running=Run();}
     public bool Healthy=>Volatile.Read(ref _healthy)!=0;
     public Task Completion=>_running;
     public int? InputWorkerPid { get; private init; }

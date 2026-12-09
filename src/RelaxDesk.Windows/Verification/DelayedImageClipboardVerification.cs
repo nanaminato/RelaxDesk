@@ -65,32 +65,32 @@ public sealed partial class WindowsTextClipboard
                 }
                 try
                 {
-                    Check(WindowsTextClipboard.IsClipboardFormatAvailable(png) && WindowsTextClipboard.IsClipboardFormatAvailable(WindowsTextClipboard.DibV5), "both formats are advertised");
+                    Check(IsClipboardFormatAvailable(png) && IsClipboardFormatAvailable(DibV5), "both formats are advertised");
                     Check(fetches == 0, "format availability did not fetch pixels");
 
                     var paste = Task.Run(() =>
                     {
                         if (desktop != 0 && !SetThreadDesktop(desktop)) throw new System.ComponentModel.Win32Exception();
-                        if (!WindowsTextClipboard.OpenClipboard(0)) throw new System.ComponentModel.Win32Exception();
+                        if (!OpenClipboard(0)) throw new System.ComponentModel.Win32Exception();
                         try
                         {
-                            Check(WindowsTextClipboard.GetClipboardOwner() == clipboard._window, "fixture still owns the clipboard");
-                            Check(WindowsTextClipboard.ReadMemory(WindowsTextClipboard.UnicodeText, 256, out var text) &&
+                            Check(GetClipboardOwner() == clipboard._window, "fixture still owns the clipboard");
+                            Check(ReadMemory(UnicodeText, 256, out var text) &&
                                 Encoding.Unicode.GetString(text!).TrimEnd('\0') == "eager text" && fetches == 0,
                                 "text remains available without fetching pixels");
-                            Check(WindowsTextClipboard.ReadMemory(png, 4096, out var bytes) && bytes is not null &&
-                                ClipboardImageCodec.DecodePng(WindowsTextClipboard.NormalizePng(bytes), out _, out _).SequenceEqual(pixels),
+                            Check(ReadMemory(png, 4096, out var bytes) && bytes is not null &&
+                                ClipboardImageCodec.DecodePng(NormalizePng(bytes), out _, out _).SequenceEqual(pixels),
                                 "GetClipboardData renders PNG");
-                            Check(WindowsTextClipboard.ReadMemory(WindowsTextClipboard.DibV5, 4096, out var dib) && dib is not null &&
+                            Check(ReadMemory(DibV5, 4096, out var dib) && dib is not null &&
                                 ClipboardImageCodec.DecodePng(ClipboardImageCodec.DibToPng(dib), out _, out _).SequenceEqual(pixels),
                                 "DIBV5 renders from the same PNG");
                         }
-                        finally { WindowsTextClipboard.CloseClipboard(); }
+                        finally { CloseClipboard(); }
                     });
                     var clock = System.Diagnostics.Stopwatch.StartNew();
                     while (!paste.IsCompleted && clock.Elapsed < TimeSpan.FromSeconds(10))
                     {
-                        WindowsTextClipboard.PumpMessages();
+                        PumpMessages();
                         Thread.Sleep(2);
                     }
                     paste.WaitAsync(TimeSpan.FromSeconds(1)).GetAwaiter().GetResult();
@@ -99,31 +99,31 @@ public sealed partial class WindowsTextClipboard
                 }
                 finally
                 {
-                    if (requireEmptyDesktopClipboard && WindowsTextClipboard.OpenClipboard(clipboard._window))
+                    if (requireEmptyDesktopClipboard && OpenClipboard(clipboard._window))
                     {
-                        try { if (WindowsTextClipboard.GetClipboardOwner() == clipboard._window) WindowsTextClipboard.EmptyClipboard(); }
-                        finally { WindowsTextClipboard.CloseClipboard(); }
+                        try { if (GetClipboardOwner() == clipboard._window) EmptyClipboard(); }
+                        finally { CloseClipboard(); }
                     }
                 }
 
                 bool Offer(bool first)
                 {
-                    if (!WindowsTextClipboard.OpenClipboard(clipboard._window)) throw new System.ComponentModel.Win32Exception();
+                    if (!OpenClipboard(clipboard._window)) throw new System.ComponentModel.Win32Exception();
                     try
                     {
-                        if (first ? requireEmptyDesktopClipboard && WindowsTextClipboard.CountClipboardFormats() != 0 :
-                            WindowsTextClipboard.GetClipboardOwner() != clipboard._window) return false;
-                        if (!WindowsTextClipboard.EmptyClipboard()) throw new System.ComponentModel.Win32Exception();
-                        nint text = WindowsTextClipboard.Allocate(Encoding.Unicode.GetBytes("eager text\0"));
-                        if (WindowsTextClipboard.SetClipboardData(WindowsTextClipboard.UnicodeText, text) == 0)
+                        if (first ? requireEmptyDesktopClipboard && CountClipboardFormats() != 0 :
+                            GetClipboardOwner() != clipboard._window) return false;
+                        if (!EmptyClipboard()) throw new System.ComponentModel.Win32Exception();
+                        nint text = Allocate(Encoding.Unicode.GetBytes("eager text\0"));
+                        if (SetClipboardData(UnicodeText, text) == 0)
                         {
-                            WindowsTextClipboard.GlobalFree(text);
+                            GlobalFree(text);
                             throw new System.ComponentModel.Win32Exception();
                         }
                         clipboard.RegisterDelayedImage(id);
                         return true;
                     }
-                    finally { WindowsTextClipboard.CloseClipboard(); }
+                    finally { CloseClipboard(); }
                 }
             }
             Check(fetches == 1, "destroying an unread offer did not transfer it");

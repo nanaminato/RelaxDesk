@@ -75,7 +75,7 @@ internal sealed partial class HostWindow
     private void UpdateLockedAccessDevices()
     {
         var selected = serviceSettings.LockedAccessDevice.SelectedValue as string;
-        serviceSettings.LockedAccessDevice.ItemsSource = Enumerable.Select<string, HostWindow.TrustedDeviceChoice>(_trusted, fingerprint => new HostWindow.TrustedDeviceChoice(fingerprint, TrustedDeviceLabel(fingerprint))).ToArray();
+        serviceSettings.LockedAccessDevice.ItemsSource = Enumerable.Select<string, TrustedDeviceChoice>(_trusted, fingerprint => new TrustedDeviceChoice(fingerprint, TrustedDeviceLabel(fingerprint))).ToArray();
         serviceSettings.LockedAccessDevice.SelectedValue =
             new[] { selected, _serviceSnapshot?.LockedConsoleDevice, _activeDeviceFingerprint }
                 .FirstOrDefault(device => device is not null && MemoryExtensions.Contains(_trusted, device)) ??

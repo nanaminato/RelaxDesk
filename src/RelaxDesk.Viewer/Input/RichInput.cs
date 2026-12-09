@@ -102,7 +102,7 @@ public sealed partial class ViewerWindow
         if(!_viewportInputReady)return;
         if(!InputProtocol.Valid(input)){_session.Cancel();return;}
         string? displayId = null;
-        if (input.Kind is not ("release" or "sas") && Enumerable.FirstOrDefault<ViewerWindow.DisplayWindow>(_displayWindows, view =>
+        if (input.Kind is not ("release" or "sas") && Enumerable.FirstOrDefault<DisplayWindow>(_displayWindows, view =>
             view.IndependentOnly && view.Window.IsActive) is { } independent)
         {
             // Key/button releases from our held state still apply to the Host

@@ -72,7 +72,7 @@ public sealed class FileTransferClient : IAsyncDisposable
     public FileTransferClient(Stream data, CancellationToken session, long maximumBytesPerSecond = 20 * 1024 * 1024, bool supportsResume = false,bool supportsClipboardFiles=false)
     {
         if (maximumBytesPerSecond != 0 && (maximumBytesPerSecond is < 64 * 1024 or > MaximumRateBytesPerSecond)) throw new ArgumentOutOfRangeException(nameof(maximumBytesPerSecond));
-        this._data = data; _rate = maximumBytesPerSecond; SupportsResume = supportsResume; _sessionToken = session; _lifetime = CancellationTokenSource.CreateLinkedTokenSource(session);
+        _data = data; _rate = maximumBytesPerSecond; SupportsResume = supportsResume; _sessionToken = session; _lifetime = CancellationTokenSource.CreateLinkedTokenSource(session);
         SupportsClipboardFiles=supportsClipboardFiles;
         _heartbeat = Task.Run(async () =>
         {

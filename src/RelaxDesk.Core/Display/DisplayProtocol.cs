@@ -37,7 +37,7 @@ public sealed class DisplaySwitchSession
     private bool _suspended;
     private bool _configured=true;
     private readonly bool _topologyAware;
-    public DisplaySwitchSession(DisplaySessionInfo initial,bool topologyAware=false){this._topologyAware=topologyAware;_state=DisplayProtocol.Validate(initial,topologyAware);}
+    public DisplaySwitchSession(DisplaySessionInfo initial,bool topologyAware=false){_topologyAware=topologyAware;_state=DisplayProtocol.Validate(initial,topologyAware);}
     public DisplaySessionInfo Snapshot {get{lock(_sync)return DisplayProtocol.Validate(_state,_topologyAware);}}
     public long Generation {get{lock(_sync)return _state.Generation;}}
     public string Selected {get{lock(_sync)return _state.Selected;}}

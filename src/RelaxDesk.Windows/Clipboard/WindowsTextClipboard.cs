@@ -67,9 +67,9 @@ public sealed partial class WindowsTextClipboard : ITextClipboard
         ClipboardFileSources? fileSources=null, Action<LocalClipboardFiles>? localFilesChanged=null,
         Action<ClipboardFiles, long>? remoteFilesReceived=null, ClipboardFilePull? remoteFilePull=null)
     {
-        this._remoteFilePull = remoteFilePull;
+        _remoteFilePull = remoteFilePull;
         _clipboardFileRoot=fileRoot;_fileOffer=receiveFileOffer;
-        this._fileSources=fileSources;this._localFilesChanged=localFilesChanged;this._remoteFilesReceived=remoteFilesReceived;
+        _fileSources=fileSources;_localFilesChanged=localFilesChanged;_remoteFilesReceived=remoteFilesReceived;
         // A stalled delayed-rendering owner cannot accumulate one native thread
         // per reconnect. New clipboard sessions fail closed until it returns.
         if (Interlocked.CompareExchange(ref _activeWorker, 1, 0) != 0) throw new ClipboardWorkerBusyException();

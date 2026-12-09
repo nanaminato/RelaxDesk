@@ -64,10 +64,10 @@ public sealed class HostVideoSettings
     public HostVideoSettings(TimeProvider? time = null, VideoPolicy? policy = null, VideoSettings? initialRequest = null)
     {
         _clock = time ?? TimeProvider.System;
-        this._policy = (policy ?? new()).Validate();
+        _policy = (policy ?? new()).Validate();
         if (!VideoSettingsProtocol.ValidInitialRequest(initialRequest, allowScaling: true))
             throw new InvalidDataException("Invalid initial video settings request");
-        (_current, InitialLimits) = this._policy.Apply(initialRequest ?? VideoSettingsProtocol.Default);
+        (_current, InitialLimits) = _policy.Apply(initialRequest ?? VideoSettingsProtocol.Default);
         _currentLimits = InitialLimits;
     }
     public VideoSettings Current{get{lock(_sync)return _current;}}

@@ -17,7 +17,7 @@ internal sealed class DeviceRegistry : IDisposable
 
     public DeviceRegistry(string path, Func<int>? nextId = null)
     {
-        this._nextId = nextId ?? (() => RandomNumberGenerator.GetInt32(100_000_000, 1_000_000_000));
+        _nextId = nextId ?? (() => RandomNumberGenerator.GetInt32(100_000_000, 1_000_000_000));
         _storeLock = new FileStream(path + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
         _database = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = path, Pooling = false }.ToString());
         try

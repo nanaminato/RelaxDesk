@@ -83,7 +83,7 @@ internal static class ServiceSetupSmoke
         Check(!AdminInputTask.HasExpectedPermissions(taskAcl.Replace("D:PAI", "D:AI"), own));
         Check(!AdminInputTask.HasExpectedPermissions(taskAcl.Replace("0x1200a9", "FA"), own));
         Check(!AdminInputTask.HasExpectedPermissions(taskAcl + "(A;;GR;;;WD)", own));
-        async Task Reject(Func<Task> action,[System.Runtime.CompilerServices.CallerLineNumber]int line=0){bool rejected=false;try{await action();}catch(Exception error)when(error is IOException or InvalidDataException or SecurityException or UnauthorizedAccessException or ArgumentException or System.Text.Json.JsonException){rejected=true;}Check(rejected,line);}
+        async Task Reject(Func<Task> action,[System.Runtime.CompilerServices.CallerLineNumber]int line=0){bool rejected=false;try{await action();}catch(Exception error)when(error is IOException or InvalidDataException or SecurityException or UnauthorizedAccessException or ArgumentException or JsonException){rejected=true;}Check(rejected,line);}
         void RejectPolicy(Action action,[System.Runtime.CompilerServices.CallerLineNumber]int line=0){bool rejected=false;try{action();}catch(Exception error)when(error is SecurityException or InvalidDataException){rejected=true;}Check(rejected,line);}
         string serviceFolder=Path.GetDirectoryName(Path.GetFullPath(application))!;
         string Payload(string name,string version)

@@ -68,7 +68,7 @@ public sealed partial class WindowsTextClipboard:IContentClipboard
     {
         if(!ReadMemory(Format(ref _markerFormat,"RelaxDesk.ClipboardSnapshot"),256,out var raw)||raw is null)return null;
         int end=Array.IndexOf(raw,(byte)0);if(end>=0)raw=raw[..end];
-        try{return StrictUtf8.GetString(raw);}catch(System.Text.DecoderFallbackException){return null;}
+        try{return StrictUtf8.GetString(raw);}catch(DecoderFallbackException){return null;}
     }
 
     private static byte[] NormalizePng(byte[] allocated)

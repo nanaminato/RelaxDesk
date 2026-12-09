@@ -33,7 +33,7 @@ public sealed class PipelineMetrics
     private readonly object _sync = new();
     public PipelineMetrics(TimeProvider? clock=null)
     {
-        this._clock=clock??TimeProvider.System;_started=this._clock.GetTimestamp();
+        _clock=clock??TimeProvider.System;_started=_clock.GetTimestamp();
         try{using var process=Process.GetCurrentProcess();_cpuStart=process.TotalProcessorTime;}catch(Exception e)when(e is System.ComponentModel.Win32Exception or InvalidOperationException or PlatformNotSupportedException){}
     }
     public void Add(string stage, double milliseconds)

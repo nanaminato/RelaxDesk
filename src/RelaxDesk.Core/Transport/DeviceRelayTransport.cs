@@ -45,13 +45,13 @@ public sealed class DeviceRelayTransport : ISessionTransport, IDisposable
     internal DeviceRelayTransport(DeviceRelayTarget target, HttpMessageHandler handler, HttpMessageInvoker? sockets,
         bool measureVideo = false, bool measureControl = false, Func<CancellationToken, Task>? delayControlWriteForTests = null)
     {
-        this._target = target;
+        _target = target;
         _videoTraffic = measureVideo ? new TrafficAccountingCounters() : null;
         _controlTraffic = measureControl ? new TrafficAccountingCounters() : null;
-        this._delayControlWriteForTests = delayControlWriteForTests;
+        _delayControlWriteForTests = delayControlWriteForTests;
         if (sockets is null && target.Directory.CertificateSha256 is not null)
             _pinnedSockets = new HttpMessageInvoker(handler, disposeHandler: false);
-        this._sockets = sockets ?? _pinnedSockets;
+        _sockets = sockets ?? _pinnedSockets;
         _http = new(handler);
     }
 

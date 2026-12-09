@@ -23,7 +23,7 @@ static class SessionCapabilityReport
     {
         var report = new Dictionary<string, object?>
         {
-            ["version"] = RelaxDesk.Core.BuildIdentity.Display,
+            ["version"] = Core.BuildIdentity.Display,
             ["utc"] = DateTimeOffset.UtcNow,
             ["process"] = Environment.ProcessId,
             ["uac"] = "NOT_TESTED",

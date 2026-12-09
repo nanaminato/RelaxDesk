@@ -34,7 +34,7 @@ public sealed class ServiceDesktopConnection : IDisposable
     }
 
     private ServiceDesktopConnection(NamedPipeServerStream pipe, Guid grant, Action failed)
-    { this._pipe = pipe; _binding = grant.ToString("N"); this._failed = failed; }
+    { _pipe = pipe; _binding = grant.ToString("N"); _failed = failed; }
 
     internal static async Task<ServiceDesktopConnection> Accept(NamedPipeServerStream pipe, Guid grant,
         int workerPid, string image, string display, Action failed, CancellationToken cancellation, bool lockedConsole = false)

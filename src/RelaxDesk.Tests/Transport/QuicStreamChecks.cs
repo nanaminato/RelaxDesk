@@ -90,7 +90,7 @@ internal static class QuicStreamChecks
         await Check(() => throw new HttpRequestException(HttpRequestError.SecureConnectionError), false);
         HttpResponseMessage Created() => new(HttpStatusCode.OK)
         {
-            Content = System.Net.Http.Json.JsonContent.Create(new DeviceRelaySession(new string('A', 64)))
+            Content = JsonContent.Create(new DeviceRelaySession(new string('A', 64)))
         };
         await Check(Created, false, HttpStatusCode.Unauthorized);
         await Check(Created, false, HttpStatusCode.Forbidden);

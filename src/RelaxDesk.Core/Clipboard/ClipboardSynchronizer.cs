@@ -28,7 +28,7 @@ public sealed class ClipboardSynchronizer : IAsyncDisposable
         CancellationToken ct, Action<string>? diagnostic = null, int pollMilliseconds = 250)
     {
         if (pollMilliseconds is < 10 or > 1000) throw new ArgumentOutOfRangeException(nameof(pollMilliseconds));
-        this._gate = gate; this._diagnostic = diagnostic ?? (_ => { });
+        _gate = gate; _diagnostic = diagnostic ?? (_ => { });
         _stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
         _worker = Task.Factory.StartNew(() => Run(create, send, pollMilliseconds), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
     }

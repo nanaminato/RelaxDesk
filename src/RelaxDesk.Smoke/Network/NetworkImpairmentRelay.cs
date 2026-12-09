@@ -96,8 +96,8 @@ namespace RelaxDesk.Smoke.Network
         {
             if (connections is < 1 or > 5) throw new ArgumentOutOfRangeException(nameof(connections));
             _links = Enumerable.Range(0, connections).Select(_ => NewLink()).ToArray();
-            this._initialDownstreamBudget = initialDownstreamBudget;
-            this._destination = destination; _listener.Start(); _accepting = Accept();
+            _initialDownstreamBudget = initialDownstreamBudget;
+            _destination = destination; _listener.Start(); _accepting = Accept();
         }
 
         private async Task Accept()

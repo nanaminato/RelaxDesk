@@ -49,8 +49,8 @@ public sealed class DeviceDirectoryClient : IDisposable
             throw new ArgumentException("An HTTPS origin and a directory server ID are required");
         }
 
-        this._server = server;
-        this._expectedServerId = expectedServerId;
+        _server = server;
+        _expectedServerId = expectedServerId;
         _http = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(10) };
     }
 

@@ -23,8 +23,8 @@ public sealed class LoopbackTcpRelay : IAsyncDisposable
 
     private LoopbackTcpRelay(TcpListener listener, int targetPort, int listenPort)
     {
-        this._listener = listener;
-        this._targetPort = targetPort;
+        _listener = listener;
+        _targetPort = targetPort;
         ListenPort = listenPort;
     }
 

@@ -17,7 +17,7 @@ public sealed partial class ViewerWindow
         var directory = new DeviceDirectorySettings(new Uri("https://relay.example:8443"), Guid.NewGuid());
         var relay = new DeviceRelayTarget(directory, "920607170", new string('A', 64));
         var otherRelay = relay with { Directory = directory with { ServerId = Guid.NewGuid() } };
-        string relayKey = ViewerWindow.RelayStorageKey(relay);
+        string relayKey = RelayStorageKey(relay);
         int checks = 0;
         void Check(bool value) { if (!value) throw new InvalidOperationException($"Saved credential check {checks + 1} failed"); checks++; }
         window.Loaded += (_, _) =>
@@ -39,7 +39,7 @@ public sealed partial class ViewerWindow
                 Check(window.token.Password == password);
                 window.rememberCredentials.IsChecked = false;
                 Check(store.Read(endpoint) is null);
-                var target = new ViewerWindow.ConnectionTarget("127.0.0.2", 48200, false, "", password, [], UserName: "fixture-user");
+                var target = new ConnectionTarget("127.0.0.2", 48200, false, "", password, [], UserName: "fixture-user");
                 window.SaveConnectedCredential(target, remember: false);
                 Check(store.Read(endpoint) is null);
                 Check(Enumerable.Single<ViewerLoginName>(window._preferences.LoginNames).UserName == "fixture-user");

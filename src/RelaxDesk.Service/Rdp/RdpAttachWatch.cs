@@ -109,7 +109,7 @@ static class RdpAttachWatch
 
         private Attachment(LoopbackTcpRelay relay, string hostExe, string logPath, uint session)
         {
-            this._relay = relay; this._hostExe = hostExe; this._logPath = logPath; this._session = session;
+            _relay = relay; _hostExe = hostExe; _logPath = logPath; _session = session;
         }
         public int HelperPid => _helperPid;
         public WtsConnectState State { get; private set; }

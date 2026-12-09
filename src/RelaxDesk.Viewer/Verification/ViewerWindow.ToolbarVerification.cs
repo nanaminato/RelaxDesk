@@ -14,7 +14,7 @@ namespace RelaxDesk.Viewer.Connection;
 
 public sealed partial class ViewerWindow
 {
-    [System.Runtime.InteropServices.DllImport("user32.dll", ExactSpelling = true)]
+    [DllImport("user32.dll", ExactSpelling = true)]
     private static extern nint SendMessageW(nint window, uint message, nint wParam, nint lParam);
 
     internal void VerifyMicrophoneSessionNotifications()

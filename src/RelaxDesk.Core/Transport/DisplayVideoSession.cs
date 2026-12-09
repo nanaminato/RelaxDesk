@@ -80,8 +80,8 @@ public sealed class DisplayVideoSession(DisplaySessionInfo layout, int? maximumV
 
         internal Attachment(DisplayVideoSession owner, Stream stream, DisplayVideoChannel channel)
         {
-            this._owner = owner;
-            this._stream = stream;
+            _owner = owner;
+            _stream = stream;
             Channel = channel;
         }
 

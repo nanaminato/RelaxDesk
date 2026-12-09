@@ -16,7 +16,7 @@ internal sealed class HostMediaIdentity : IDisposable
 
     public HostMediaIdentity(bool persistent = false, (int First, int Last) mediaPorts = default, byte? mediaDscp = null)
     {
-        this._mediaPorts = mediaPorts;
+        _mediaPorts = mediaPorts;
         MediaDscp = mediaDscp;
         if (persistent)
         {

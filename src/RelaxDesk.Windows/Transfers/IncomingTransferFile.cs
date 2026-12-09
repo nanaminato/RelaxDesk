@@ -19,7 +19,7 @@ public sealed class IncomingTransferFile : IResumableIncomingTransferFile
     public string PrefixHash => Convert.ToHexString(_hash.GetCurrentHash());
     internal IncomingTransferFile(string destination, long expectedBytes, bool overwrite, IDisposable directoryLease, Action checkSpace, bool transient)
     {
-        this._destination = destination; ExpectedBytes = expectedBytes; this._overwrite = overwrite; this._directoryLease = directoryLease; this._checkSpace = checkSpace; this._transient = transient;
+        _destination = destination; ExpectedBytes = expectedBytes; _overwrite = overwrite; _directoryLease = directoryLease; _checkSpace = checkSpace; _transient = transient;
         _temporary = Path.Combine(Path.GetDirectoryName(destination)!, ".relaxdesk-" + Guid.NewGuid().ToString("N") + ".partial");
         var handle = WindowsFileRoot.Open(_temporary, transient ? 0xC0010000u : 0xC0000000u, 0, 1, transient ? 0x4C200000u : 0x48200000u);
         try { _stream = new FileStream(handle, FileAccess.ReadWrite, transient ? 1 : TransferLimits.ChunkBytes, true); _hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256); }

@@ -121,7 +121,7 @@ public sealed class WindowsInputSession : IDisposable
         };
     }
     internal WindowsInputSession(Func<NativeInput[],uint> send,Action ensure,Func<InputGeometry> geometry,bool production=false)
-    {this._send=send;this._ensure=ensure;this._geometry=geometry;this._production=production;}
+    {_send=send;_ensure=ensure;_geometry=geometry;_production=production;}
 
     private void Record(NativeInput input)
     {long id=WindowsInputPlan.Identity(input);if(id==0)return;if(WindowsInputPlan.IsUp(input))_held.Remove(id);else _held[id]=input;}

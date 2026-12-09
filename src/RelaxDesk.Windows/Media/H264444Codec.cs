@@ -16,7 +16,7 @@ public sealed partial class H264444Codec
     public const string PathVariable = "RELAXDESK_FFMPEG_444";
     private readonly string _executable;
 
-    private H264444Codec(string executable) => this._executable = executable;
+    private H264444Codec(string executable) => _executable = executable;
 
     public static H264444Codec? Probe(bool decode, CancellationToken cancellation)
     {
@@ -72,10 +72,10 @@ public sealed partial class H264444Codec
 
         internal Encoder(string executable, bool measureWorkerCpu, bool allowSixThreads, bool shortGop)
         {
-            this._executable = executable;
-            this._measureWorkerCpu = measureWorkerCpu;
-            this._allowSixThreads = allowSixThreads;
-            this._shortGop = shortGop;
+            _executable = executable;
+            _measureWorkerCpu = measureWorkerCpu;
+            _allowSixThreads = allowSixThreads;
+            _shortGop = shortGop;
         }
 
         public TimeSpan? WorkerCpuTime { get; private set; }
@@ -220,7 +220,7 @@ public sealed partial class H264444Codec
                     while (line is not null && line.StartsWith('#'));
                     string[]? fields = line?.Split(',');
                     if (fields is not { Length: >= 6 } ||
-                        !int.TryParse(fields[4], System.Globalization.CultureInfo.InvariantCulture, out int size) ||
+                        !int.TryParse(fields[4], CultureInfo.InvariantCulture, out int size) ||
                         size <= 0 || size > MediaProtocol.PayloadLimit)
                         throw new InvalidDataException("Invalid FFmpeg encoded packet size");
                     var output = new byte[size];
@@ -399,7 +399,7 @@ public sealed partial class H264444Codec
             RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true
         };
         foreach (var argument in new[] { "-hide_banner", "-loglevel", logLevel, "-nostdin", "-filter_threads",
-            filterThreads.ToString(System.Globalization.CultureInfo.InvariantCulture), "-protocol_whitelist", "pipe" })
+            filterThreads.ToString(CultureInfo.InvariantCulture), "-protocol_whitelist", "pipe" })
             info.ArgumentList.Add(argument);
         return info;
     }

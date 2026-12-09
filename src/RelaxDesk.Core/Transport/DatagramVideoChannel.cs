@@ -100,14 +100,14 @@ public sealed class DatagramVideoChannel : IVideoFrameChannel
     {
         if (datagramBytes is < QuicMediaAttachment.MinDatagramBytes or > QuicMediaAttachment.MaxDatagramBytes) throw new ArgumentOutOfRangeException(nameof(datagramBytes));
         _fragmentBytes = datagramBytes - HeaderSize;
-        this._send = send;
-        this._receive = receive;
-        this._displayGeneration = displayGeneration;
-        this._videoGeneration = videoGeneration;
-        this._clock = clock ?? TimeProvider.System;
-        this._detectSilence = detectSilence;
-        this._missingTailDetected = missingTailDetected;
-        this._recoveryDiagnostic = recoveryDiagnostic;
+        _send = send;
+        _receive = receive;
+        _displayGeneration = displayGeneration;
+        _videoGeneration = videoGeneration;
+        _clock = clock ?? TimeProvider.System;
+        _detectSilence = detectSilence;
+        _missingTailDetected = missingTailDetected;
+        _recoveryDiagnostic = recoveryDiagnostic;
     }
 
     internal void ReportRecoveryRead(string result)

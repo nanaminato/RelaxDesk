@@ -45,7 +45,7 @@ public sealed partial class ComputerManagerWindow : Window
 
     internal ComputerManagerWindow(string directory, bool periodicStatusRefresh = true)
     {
-        this._periodicStatusRefresh = periodicStatusRefresh;
+        _periodicStatusRefresh = periodicStatusRefresh;
         _library = new(directory);
         _thumbnails = new(Path.Combine(directory, "device-thumbnails"));
         InitializeComponent();

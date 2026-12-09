@@ -27,9 +27,9 @@ internal sealed class ClipboardPasteWindow : Window
 
     internal ClipboardPasteWindow(Window owner, ClipboardPasteProgress paste, bool sending, CancellationToken session)
     {
-        this._paste = paste;
-        this._sending = sending;
-        this._session = session;
+        _paste = paste;
+        _sending = sending;
+        _session = session;
         Owner = owner;
         Title = Text(sending ? "Sending" : "Receiving");
         ShowActivated = false;

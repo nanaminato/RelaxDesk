@@ -54,11 +54,11 @@ public sealed class AudioStreamSession:IAsyncDisposable
     public AudioStreamSession(Stream stream,bool sending,Func<IAudioEndpoint> factory,CancellationToken parent,Action<string>? log=null,bool synchronizeVideo=false,Action<string>? frameDiagnostic=null,int opusBitrate=0,OpusAudioDatagrams? datagrams=null,Action<double>? estimatedSkewMeasured=null,AudioPlaybackClock? playbackClock=null)
     {
         _useOpus = opusBitrate != 0;
-        this._datagrams = datagrams;
-        this._estimatedSkewMeasured = estimatedSkewMeasured;
+        _datagrams = datagrams;
+        _estimatedSkewMeasured = estimatedSkewMeasured;
         _clock = playbackClock ?? new();
         _targetBitrate = opusBitrate;
-        this._stream=stream;this._sending=sending;this._factory=factory;this._log=log;this._synchronizeVideo=synchronizeVideo;_lifetime=CancellationTokenSource.CreateLinkedTokenSource(parent);
+        _stream=stream;_sending=sending;_factory=factory;_log=log;_synchronizeVideo=synchronizeVideo;_lifetime=CancellationTokenSource.CreateLinkedTokenSource(parent);
         if (frameDiagnostic is not null)
         {
             void Report(string line)
@@ -383,7 +383,7 @@ public sealed class AudioStreamSession:IAsyncDisposable
                             int written;
                             try{written=endpoint.Write(samples);}catch(System.Runtime.InteropServices.COMException e)when(unchecked((uint)e.HResult)==0x88890004){invalidated=true;lastCheck=0;continue;}
                             if(written<0||written>samples.Length||written%4!=0)throw new IOException("Invalid audio render progress");
-                            this._written?.Add(pending.Timestamp100Ns, offset / AudioProtocol.FrameBytes,
+                            _written?.Add(pending.Timestamp100Ns, offset / AudioProtocol.FrameBytes,
                                 written / AudioProtocol.FrameBytes);
                             offset+=written;if(offset==playbackSamples.Length)pending=null;
                             // Refill available WASAPI capacity immediately, even

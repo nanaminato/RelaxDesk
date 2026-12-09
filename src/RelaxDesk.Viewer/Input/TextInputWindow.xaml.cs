@@ -12,7 +12,7 @@ internal sealed partial class TextInputWindow : Window
     internal bool Composing=>_composing;
     public TextInputWindow(Window owner,Func<string,bool> send)
     {
-        this._send = send;
+        _send = send;
         InitializeComponent();
         Owner = owner;
         InputMethod.SetIsInputMethodEnabled(Editor,true);

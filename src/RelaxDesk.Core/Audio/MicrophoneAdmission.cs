@@ -95,8 +95,8 @@ public sealed class MicrophoneOffer
     internal MicrophoneOffer(MicrophoneScope scope, TimeProvider clock, TimeSpan window)
     {
         Scope = scope;
-        this._clock = clock;
-        this._window = window;
+        _clock = clock;
+        _window = window;
         _created = clock.GetTimestamp();
         // The monotonic deadline lives here; SessionTicket owns one-use validation.
         _ticket = new(DateTimeOffset.MaxValue);

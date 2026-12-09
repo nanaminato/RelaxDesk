@@ -65,7 +65,7 @@ internal sealed partial class SessionStatisticsWindow:Window
         Func<VideoPixelSize?> presentationSize)
     {
         InitializeComponent();
-        Owner=owner;this._source=source;this._connection=connection;this._latestRtt=latestRtt;this._videoPath=videoPath;this._presentationSize=presentationSize;
+        Owner=owner;_source=source;_connection=connection;_latestRtt=latestRtt;_videoPath=videoPath;_presentationSize=presentationSize;
         EndpointLabel.Text = connection.Endpoint;
         ReportScroll.MaxHeight = Math.Clamp(owner.ActualHeight - 190, 190, 460);
         CommandBindings.Add(new CommandBinding(ApplicationCommands.Copy, (_, _) => CopyReport()));

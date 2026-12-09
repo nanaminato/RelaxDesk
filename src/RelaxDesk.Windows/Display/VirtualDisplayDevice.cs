@@ -9,7 +9,7 @@ public sealed class VirtualDisplayDevice : IDisposable
     public const string HardwareId = "RelaxDeskVirtualDisplay";
     private nint _handle;
 
-    private VirtualDisplayDevice(nint handle) => this._handle = handle;
+    private VirtualDisplayDevice(nint handle) => _handle = handle;
 
     public static Task<(VirtualDisplayDevice Device, string InstanceId)> Create(CancellationToken cancellation) =>
         Task.Run(() =>

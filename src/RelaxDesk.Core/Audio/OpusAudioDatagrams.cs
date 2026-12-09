@@ -41,10 +41,10 @@ public sealed class OpusAudioDatagrams
     public OpusAudioDatagrams(IQuicDatagrams carrier, int budget, string ticket, TimeProvider? clock = null)
     {
         if (!QuicDatagramAttachment.ValidBudget(budget)) throw new ArgumentOutOfRangeException(nameof(budget));
-        this._carrier = carrier;
-        this._budget = budget;
+        _carrier = carrier;
+        _budget = budget;
         MaximumPayloadBytes = Math.Min(budget - HeaderBytes, SystemAudioFormat.MaximumOpusBytes);
-        this._clock = clock ?? TimeProvider.System;
+        _clock = clock ?? TimeProvider.System;
         _streamId = BinaryPrimitives.ReadUInt64LittleEndian(SHA256.HashData(Encoding.ASCII.GetBytes(ticket)));
         _sendBuffer = new byte[budget];
         WritePrefix(_sendBuffer);

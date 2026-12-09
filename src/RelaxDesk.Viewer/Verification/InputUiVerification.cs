@@ -26,8 +26,8 @@ public sealed partial class ViewerWindow
             {
                 foreach (var mode in Enum.GetValues<WindowsShortcutMode>())
                 {
-                    Check(ViewerWindow.RedirectWindowsShortcuts(mode, false) == (mode == WindowsShortcutMode.Remote));
-                    Check(ViewerWindow.RedirectWindowsShortcuts(mode, true) == (mode != WindowsShortcutMode.Local));
+                    Check(RedirectWindowsShortcuts(mode, false) == (mode == WindowsShortcutMode.Remote));
+                    Check(RedirectWindowsShortcuts(mode, true) == (mode != WindowsShortcutMode.Local));
                 }
                 Check(new ViewerPreferences().WindowsShortcuts == WindowsShortcutMode.FullScreenOnly);
                 Check(RemoteKeyboardKeys.IsWindowsShortcut(0x5B, false, false, false));
@@ -43,7 +43,7 @@ public sealed partial class ViewerWindow
                 // Isolated non-injecting adapter fixture: authorize a submitted
                 // viewport independently of the renderer tests.
                 window._viewportInputReady=true;
-                var windowsKey = new ViewerWindow.KeyboardHookData { VirtualKey = 0x5B, ScanCode = 0x5B, Flags = ViewerWindow.ExtendedKey };
+                var windowsKey = new KeyboardHookData { VirtualKey = 0x5B, ScanCode = 0x5B, Flags = ExtendedKey };
                 window.LocalKeyDownOverride = _ => true;
                 Check(!window.RedirectFullscreenKey(0x100, windowsKey, canRedirect: true) &&
                     !window.RedirectFullscreenKey(0x101, windowsKey, canRedirect: true) && window._outgoing.Depth == 0);
@@ -142,11 +142,11 @@ public sealed partial class ViewerWindow
                 {
                     probe.Show();
                     var source = PresentationSource.FromVisual(probe) ?? throw new IOException("Input target did not create an HWND");
-                    probe.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, source, 0, Key.F7) { RoutedEvent = UIElement.PreviewKeyDownEvent });
-                    probe.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, source, 0, Key.F8) { RoutedEvent = UIElement.PreviewKeyDownEvent });
-                    probe.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, source, 0, Key.F8) { RoutedEvent = UIElement.PreviewKeyUpEvent });
-                    probe.Target.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, 0, MouseButton.Left) { RoutedEvent = UIElement.PreviewMouseLeftButtonDownEvent });
-                    probe.Target.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, 0, MouseButton.Left) { RoutedEvent = UIElement.PreviewMouseLeftButtonUpEvent });
+                    probe.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, source, 0, Key.F7) { RoutedEvent = PreviewKeyDownEvent });
+                    probe.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, source, 0, Key.F8) { RoutedEvent = PreviewKeyDownEvent });
+                    probe.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, source, 0, Key.F8) { RoutedEvent = PreviewKeyUpEvent });
+                    probe.Target.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, 0, MouseButton.Left) { RoutedEvent = PreviewMouseLeftButtonDownEvent });
+                    probe.Target.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, 0, MouseButton.Left) { RoutedEvent = PreviewMouseLeftButtonUpEvent });
                     Check(probe.Result == new DesktopInputProbeResult(false, 0x2000, 1, 1, 1, 1));
                 }
                 finally { probe.Close(); }
@@ -156,9 +156,9 @@ public sealed partial class ViewerWindow
                     latencyTarget.Show();
                     var source = PresentationSource.FromVisual(latencyTarget) ?? throw new IOException("Latency target did not create an HWND");
                     void Press(Key key) => latencyTarget.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, source, 0, key)
-                    { RoutedEvent = UIElement.PreviewKeyDownEvent });
+                    { RoutedEvent = PreviewKeyDownEvent });
                     void Click() => latencyTarget.Marker.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, 0, MouseButton.Left)
-                    { RoutedEvent = UIElement.PreviewMouseLeftButtonDownEvent });
+                    { RoutedEvent = PreviewMouseLeftButtonDownEvent });
                     bool IsMarker(byte luminance)
                     {
                         latencyTarget.UpdateLayout();
@@ -215,7 +215,7 @@ public sealed partial class ViewerWindow
                 window._viewportInputReady = true;
                 window._preferences = window._preferences with { WindowsShortcuts = WindowsShortcutMode.Local };
                 var bitmapSource = PresentationSource.FromVisual(window.image) ?? throw new IOException("Bitmap view has no presentation source");
-                foreach (var (preview, bubble) in new[] { (UIElement.PreviewKeyDownEvent, UIElement.KeyDownEvent), (UIElement.PreviewKeyUpEvent, UIElement.KeyUpEvent) })
+                foreach (var (preview, bubble) in new[] { (PreviewKeyDownEvent, KeyDownEvent), (PreviewKeyUpEvent, KeyUpEvent) })
                 {
                     var localKey = new KeyEventArgs(Keyboard.PrimaryDevice, bitmapSource, 0, Key.LWin) { RoutedEvent = preview };
                     window.image.RaiseEvent(localKey);

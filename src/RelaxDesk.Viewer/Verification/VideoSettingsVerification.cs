@@ -166,7 +166,7 @@ public sealed partial class ViewerWindow
                 {
                     await running;
                     if (window._connectionPhase != ConnectionPhase.Failed || window._smokeFrames != 0 ||
-                        window.status.Text != RelaxDesk.Core.Localization.Strings.Get("Admission.VideoPolicyUnavailable"))
+                        window.status.Text != Core.Localization.Strings.Get("Admission.VideoPolicyUnavailable"))
                         throw new IOException("Host policy did not reject the explicit RGB lossless session");
                     Console.WriteLine("PASS Host RGB policy rejected the lossless session before media");
                     window.Close(); app.Shutdown(); return;
@@ -287,7 +287,7 @@ public sealed partial class ViewerWindow
                     if (window._settingsCodec != expectedCodec ||
                         window._videoSettingsSession?.Current is not { FramesPerSecond: 30, Bitrate: 100_000, Generation: 1 } ||
                         !media.Contains(" · 30 FPS", StringComparison.Ordinal) ||
-                        media.Contains(RelaxDesk.Core.Localization.Strings.Get("Viewer.BitratePacingLimited"), StringComparison.Ordinal))
+                        media.Contains(Core.Localization.Strings.Get("Viewer.BitratePacingLimited"), StringComparison.Ordinal))
                         throw new IOException("A saved H.264 bitrate incorrectly paced an original picture codec: " + media);
                     window.StopConnection(); await running;
                     Console.WriteLine($"PASS {mode}: saved bitrate preserved without reducing the 30 FPS ceiling");
@@ -295,7 +295,7 @@ public sealed partial class ViewerWindow
                 }
                 if (mode == "software-encode-budget")
                 {
-                    string pacingNotice = RelaxDesk.Core.Localization.Strings.Get("Viewer.SoftwareEncodePacingLimited");
+                    string pacingNotice = Core.Localization.Strings.Get("Viewer.SoftwareEncodePacingLimited");
                     await Until(() => window._sessionToolbar is { } toolbar &&
                         System.Text.RegularExpressions.Regex.IsMatch((string)toolbar.MediaPathText, @" · (?:[5-9]|1[0-4]) FPS") &&
                         toolbar.MediaPathText.Contains(pacingNotice, StringComparison.Ordinal));
@@ -331,12 +331,12 @@ public sealed partial class ViewerWindow
                 }
                 if (mode is "host-encoder-policy" or "host-444-policy")
                 {
-                    string policyText = RelaxDesk.Core.Localization.Strings.Get(mode == "host-444-policy"
+                    string policyText = Core.Localization.Strings.Get(mode == "host-444-policy"
                         ? "Viewer.HostDisallowsH264444" : "Viewer.HostRequiresSoftwareEncoder");
                     await Until(() => window._sessionToolbar?.MediaPathText.Contains(policyText, StringComparison.Ordinal) == true);
                     string mediaPath = window._sessionToolbar!.MediaPathText;
                     if (window._settingsCodec != MediaCodec.H264 || !mediaPath.Contains("Microsoft software H264 MFT", StringComparison.Ordinal) ||
-                        mediaPath.Contains(RelaxDesk.Core.Localization.Strings.Get("Viewer.HardwareEncoderUnavailable"), StringComparison.Ordinal))
+                        mediaPath.Contains(Core.Localization.Strings.Get("Viewer.HardwareEncoderUnavailable"), StringComparison.Ordinal))
                         throw new IOException("Host policy override used the wrong encoding path or displayed a hardware fault");
                     window.StopConnection(); await running;
                     Console.WriteLine($"PASS {mode}: Host policy reported for the actual software H.264 stream");
@@ -344,7 +344,7 @@ public sealed partial class ViewerWindow
                 }
                 if (mode == "video-quality-initial-budget")
                 {
-                    string reason = RelaxDesk.Core.Localization.Strings.Get("Viewer.QualityBudgetExceeded");
+                    string reason = Core.Localization.Strings.Get("Viewer.QualityBudgetExceeded");
                     await Until(() => window._videoSettingsSession is
                         { Ready: true, Current: { Bitrate: 100_000, Generation: 2 }, PresentedRuntimeFallback: EncoderFallbackReason.QualityBudgetExceeded } &&
                         window._sessionToolbar?.MediaPathText.Contains("CBR", StringComparison.Ordinal) == true);
@@ -362,7 +362,7 @@ public sealed partial class ViewerWindow
                 if (mode is "video-quality" or "video-quality-budget" or "video-quality-budget-rgb" or "video-quality-budget-rgb-auto")
                 {
                     string qp = mode == "video-quality" ? "QP 28" : "QP 1";
-                    string budgetLabel = RelaxDesk.Core.Localization.Strings.Get("Viewer.QualityBitrateBudget");
+                    string budgetLabel = Core.Localization.Strings.Get("Viewer.QualityBitrateBudget");
                     await Until(() => window._sessionToolbar?.MediaPathText.Contains(qp, StringComparison.Ordinal) == true &&
                         window._sessionToolbar.MediaPathText.Contains(budgetLabel, StringComparison.Ordinal));
                     if (mode is "video-quality-budget" or "video-quality-budget-rgb" or "video-quality-budget-rgb-auto")
@@ -372,7 +372,7 @@ public sealed partial class ViewerWindow
                         int qualityGeneration = window._videoSettingsSession!.Current.Generation;
                         window.ChangeVideoSettings(30, VideoSettingsProtocol.MinimumBitrate);
                         bool rgb = mode is "video-quality-budget-rgb" or "video-quality-budget-rgb-auto";
-                        string exceeded = RelaxDesk.Core.Localization.Strings.Get(rgb ? "Viewer.SoftwareEncoderUnavailable" : "Viewer.QualityBudgetExceeded");
+                        string exceeded = Core.Localization.Strings.Get(rgb ? "Viewer.SoftwareEncoderUnavailable" : "Viewer.QualityBudgetExceeded");
                         await Until(() => window._videoSettingsSession is { Ready: true } model &&
                             model.Current.Generation > qualityGeneration && model.Current.Bitrate == VideoSettingsProtocol.MinimumBitrate &&
                             window._sessionToolbar?.MediaPathText.Contains(exceeded, StringComparison.Ordinal) == true);
@@ -398,8 +398,8 @@ public sealed partial class ViewerWindow
                 }
                 if (mode == "video-rate-control")
                 {
-                    string rateLabel = RelaxDesk.Core.Localization.Strings.Get("Viewer.PeakVbr");
-                    string adjusted = RelaxDesk.Core.Localization.Strings.Get("Viewer.RateControlAdjusted");
+                    string rateLabel = Core.Localization.Strings.Get("Viewer.PeakVbr");
+                    string adjusted = Core.Localization.Strings.Get("Viewer.RateControlAdjusted");
                     await Until(() => window._sessionToolbar?.MediaPathText.Contains(rateLabel, StringComparison.Ordinal) == true);
                     if (window._sessionToolbar!.MediaPathText.Contains(adjusted, StringComparison.Ordinal))
                         throw new IOException("Software encoder did not confirm bounded VBR");
@@ -415,7 +415,7 @@ public sealed partial class ViewerWindow
                 {
                     await Until(() => window._sessionToolbar?.MediaPathText.Contains("GOP 60", StringComparison.Ordinal) == true);
                     if (window._preferences.VideoGopSeconds != 2 ||
-                        window._sessionToolbar!.MediaPathText.Contains(RelaxDesk.Core.Localization.Strings.Get("Viewer.VideoGopAdjusted"), StringComparison.Ordinal))
+                        window._sessionToolbar!.MediaPathText.Contains(Core.Localization.Strings.Get("Viewer.VideoGopAdjusted"), StringComparison.Ordinal))
                         throw new IOException("Software encoder did not confirm the requested GOP");
                     window.StopConnection(); await running;
                     Console.WriteLine("PASS requested two-second H.264 GOP reached the software MFT and was read back as 60 frames");
@@ -433,8 +433,8 @@ public sealed partial class ViewerWindow
                         ((MenuItem)window._sessionToolbar!.VideoSettingsAction.Items[^1]).Items.OfType<MenuItem>()
                             .Single(item => Equals(item.Tag, preset));
                     var saver = FindPreset(VideoExperiencePreset.LowBandwidth);
-                    string saverLabel = RelaxDesk.Core.Localization.Strings.Format("Viewer.PresetReconnectOption",
-                        RelaxDesk.Core.Localization.Strings.Get("Viewer.Preset.LowBandwidth"));
+                    string saverLabel = Core.Localization.Strings.Format("Viewer.PresetReconnectOption",
+                        Core.Localization.Strings.Get("Viewer.Preset.LowBandwidth"));
                     if (!Equals(saver.Header, saverLabel)) throw new IOException("Session preset hid deferred encoder and renderer changes");
                     saver.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
                     await Until(() => window._videoSettingsSession is { Ready: true, Current: { FramesPerSecond: 15,
@@ -464,7 +464,7 @@ public sealed partial class ViewerWindow
                         model.Current.Bitrate == requestedBitrate &&
                         window._sessionToolbar?.MediaPathText.Contains("Microsoft software H264 MFT", StringComparison.Ordinal) == true &&
                         window._sessionToolbar.MediaPathText.Contains(
-                            RelaxDesk.Core.Localization.Strings.Get("Viewer.HardwareEncoderFailed"), StringComparison.Ordinal));
+                            Core.Localization.Strings.Get("Viewer.HardwareEncoderFailed"), StringComparison.Ordinal));
                     window.StopConnection(); await running;
                     Console.WriteLine("PASS pending video settings settled at a software keyframe after hardware encoder failure");
                     window.Close(); app.Shutdown(); return;
@@ -473,7 +473,7 @@ public sealed partial class ViewerWindow
                 {
                     await Until(() => window._videoSettingsSession is { Ready: true, Current.Generation: 2 } &&
                         window._sessionToolbar?.MediaPathText.Contains(
-                        RelaxDesk.Core.Localization.Strings.Get("Viewer.HardwareEncoderFailed"), StringComparison.Ordinal) == true);
+                        Core.Localization.Strings.Get("Viewer.HardwareEncoderFailed"), StringComparison.Ordinal) == true);
                     if (!window._sessionToolbar!.MediaPathText.Contains("Microsoft software H264 MFT", StringComparison.Ordinal))
                         throw new IOException("Runtime fallback name did not match the software encoder");
                     GpuMediaNotice? GpuNotice() => Enumerable.OfType<GpuMediaNotice>(window.OwnedWindows).SingleOrDefault();
@@ -481,14 +481,14 @@ public sealed partial class ViewerWindow
                     {
                         if (!window._gpuViewportActive || GpuNotice() is not { IsVisible: true } notice ||
                             !window._sessionToolbar.MediaPathText.Contains(
-                                RelaxDesk.Core.Localization.Strings.Get("Viewer.DisplayModeGpu"), StringComparison.Ordinal))
+                                Core.Localization.Strings.Get("Viewer.DisplayModeGpu"), StringComparison.Ordinal))
                             throw new IOException("Runtime fallback did not show an owned notice on the GPU path");
                         nint handle = new System.Windows.Interop.WindowInteropHelper(notice).Handle;
                         if (SendNoticeMessage(handle, 0x84, 0, 0) != -1)
                             throw new IOException("GPU notice intercepted the native hit test");
                     }
                     else if (!window.mediaNotice.IsVisible || window.mediaNoticeText.Text !=
-                        RelaxDesk.Core.Localization.Strings.Get("Viewer.HardwareEncoderFailed"))
+                        Core.Localization.Strings.Get("Viewer.HardwareEncoderFailed"))
                         throw new IOException("Presented hardware encoder fallback did not show a session notice");
                     await Until(() => !window.mediaNotice.IsVisible && GpuNotice() is null);
                     int frameCount = Volatile.Read(ref window._smokeFrames);
@@ -507,8 +507,8 @@ public sealed partial class ViewerWindow
                     bool fallbackExpected = mode == "hardware-encode-fallback";
                     string media = window._sessionToolbar?.MediaPathText ?? "";
                     if (window._settingsCodec != MediaCodec.H264 ||
-                        !media.Contains(RelaxDesk.Core.Localization.Strings.Get("Ui.SessionToolbar.Text469"), StringComparison.Ordinal) ||
-                        media.Contains(RelaxDesk.Core.Localization.Strings.Get("Viewer.HardwareEncoderUnavailable"), StringComparison.Ordinal) != fallbackExpected)
+                        !media.Contains(Core.Localization.Strings.Get("Ui.SessionToolbar.Text469"), StringComparison.Ordinal) ||
+                        media.Contains(Core.Localization.Strings.Get("Viewer.HardwareEncoderUnavailable"), StringComparison.Ordinal) != fallbackExpected)
                         throw new IOException("Wrong H.264 encoder path or fallback feedback: " + media);
                     window.StopConnection(); await running;
                     Console.WriteLine($"PASS {mode}: negotiated and presented H.264 software encoding");
@@ -548,7 +548,7 @@ public sealed partial class ViewerWindow
                         };
                     void ToggleFollow()
                     {
-                        string label = RelaxDesk.Core.Localization.Strings.Get("Viewer.FollowWindowResolution");
+                        string label = Core.Localization.Strings.Get("Viewer.FollowWindowResolution");
                         var item = Enumerable.OfType<MenuItem>(window._sessionToolbar!.VideoSettingsAction.Items)
                             .SelectMany(menu => menu.Items.OfType<MenuItem>()).Single(entry => Equals(entry.Header, label));
                         item.IsChecked = !item.IsChecked;
@@ -576,7 +576,7 @@ public sealed partial class ViewerWindow
                         throw new IOException("The resolution fixture did not produce a distinct Viewer presentation size");
                     window.OpenStatistics();
                     var statistics = window._statisticsWindow ?? throw new IOException("Resolution statistics dialog did not open");
-                    string sizes = RelaxDesk.Core.Localization.Strings.Format("Viewer.VideoPipelineSizes",
+                    string sizes = Core.Localization.Strings.Format("Viewer.VideoPipelineSizes",
                         "2560 × 1440", "1280 × 720", $"{layout.DestinationWidth} × {layout.DestinationHeight}");
                     await Until(() => statistics.DisplayText.Contains(sizes, StringComparison.Ordinal));
                     statistics.Close();
@@ -605,7 +605,7 @@ public sealed partial class ViewerWindow
                     if (gpuMode && (windowStats.GpuFrames < 5 || windowStats.CpuFrames != 0 || windowStats.ReadbackBytes != 0))
                         throw new IOException("GPU resolution switch fell back or read pixels back to the CPU");
                     if (gpuMode && window._sessionToolbar?.MediaPathText.Contains(
-                        RelaxDesk.Core.Localization.Strings.Get("Viewer.HardwareDecodingActive"), StringComparison.Ordinal) != true)
+                        Core.Localization.Strings.Get("Viewer.HardwareDecodingActive"), StringComparison.Ordinal) != true)
                         throw new IOException("Media path did not report the active GPU decoder");
                     string stageName = gpuMode ? "decode_h264_gpu_generation_start" : "decode_h264_generation_start";
                     var firstDecodes = Enumerable.SingleOrDefault<StageTiming>(windowStats.Pipeline.Stages, stage => stage.Name == stageName);
@@ -707,7 +707,7 @@ public sealed partial class ViewerWindow
                     Console.WriteLine("PASS automatic quality skipped a capped no-op while an explicit request still received Host limits");
                     await Until(() => model.Ready);
                     window.RequestVideoSettings(15, 100_000, 720);
-                    string pacingLimit = RelaxDesk.Core.Localization.Strings.Get("Viewer.BitratePacingLimited");
+                    string pacingLimit = Core.Localization.Strings.Get("Viewer.BitratePacingLimited");
                     await Until(() => !model.Pending && model.Current is { FramesPerSecond: 15, Bitrate: 100_000 } &&
                         window._fileClient?.EffectiveRateLimitBytesPerSecond == 3_125 &&
                         window._sessionToolbar?.MediaPathText.Contains(" · 6 FPS", StringComparison.Ordinal) == true &&
@@ -728,7 +728,7 @@ public sealed partial class ViewerWindow
                     window._preferences.DecodeMode != VideoDecodeMode.Software ||
                     window._settingsCodec != MediaCodec.H264 ||
                     window._sessionToolbar?.MediaPathText.Contains(
-                        RelaxDesk.Core.Localization.Strings.Get("Viewer.SoftwareDecodingActive"), StringComparison.Ordinal) != true))
+                        Core.Localization.Strings.Get("Viewer.SoftwareDecodingActive"), StringComparison.Ordinal) != true))
                     throw new IOException("Software decoding did not select the H.264 bitmap path");
                 if (mode == "h264-444-decoder-restart")
                 {
@@ -753,7 +753,7 @@ public sealed partial class ViewerWindow
                     if (window._settingsCodec != MediaCodec.H264444 ||
                         window._videoSettingsSession is not { Current.Generation: 1 })
                         throw new IOException("Runtime fallback fixture did not present 4:4:4 before switching codecs");
-                    string reason = RelaxDesk.Core.Localization.Strings.Get("Viewer.Picture444RuntimeFallback");
+                    string reason = Core.Localization.Strings.Get("Viewer.Picture444RuntimeFallback");
                     await Until(() => window._videoSettingsSession is { Ready: true, Current.Generation: 2 } &&
                         window._settingsCodec == MediaCodec.H264 &&
                         window._sessionToolbar?.MediaPathText.Contains("4:2:0", StringComparison.Ordinal) == true &&
@@ -776,7 +776,7 @@ public sealed partial class ViewerWindow
                         "h264-444-host-fallback" => "Viewer.Picture444HostFallback",
                         _ => null
                     };
-                    if (reason is not null && !media.Contains(RelaxDesk.Core.Localization.Strings.Get(reason), StringComparison.Ordinal))
+                    if (reason is not null && !media.Contains(Core.Localization.Strings.Get(reason), StringComparison.Ordinal))
                         throw new IOException("Wrong 4:4:4 fallback reason: " + media);
                     if (window._settingsCodec != (expected444 ? MediaCodec.H264444 : MediaCodec.H264) ||
                         !media.Contains(expected444 ? "4:4:4" : "4:2:0", StringComparison.Ordinal) ||
@@ -952,7 +952,7 @@ public sealed partial class ViewerWindow
                     Click(0,"60 FPS");await Until(()=>window._videoSettingsSession?.Current.Generation==3&&window._videoSettingsSession.Ready);generation=3;
                     if(window._preferences.AutomaticVideoQuality||!Equals(window.videoFrameRate.SelectedValue,60))throw new IOException("Manual menu did not synchronize Advanced");
                     if(window._fileClient?.EffectiveRateLimitBytesPerSecond!=20*1024*1024)throw new IOException("Manual quality retained adaptive file ceiling");
-                    string automaticLabel = RelaxDesk.Core.Localization.Strings.Get("Viewer.AutomaticQuality");
+                    string automaticLabel = Core.Localization.Strings.Get("Viewer.AutomaticQuality");
                     var auto = Enumerable.OfType<MenuItem>(window._sessionToolbar!.VideoSettingsAction.Items)
                         .Single(item => Equals(item.Header, automaticLabel));
                     auto.IsChecked=true;auto.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));

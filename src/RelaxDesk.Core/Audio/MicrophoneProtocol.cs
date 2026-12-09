@@ -118,9 +118,9 @@ public sealed class MicrophoneJitterBuffer
     {
         if (capacity is < 2 or > 16 || prefill < 1 || prefill > capacity)
             throw new ArgumentOutOfRangeException(nameof(capacity));
-        this._capacity = capacity;
-        this._prefill = prefill;
-        this._clock = clock ?? TimeProvider.System;
+        _capacity = capacity;
+        _prefill = prefill;
+        _clock = clock ?? TimeProvider.System;
     }
 
     public bool Push(MicrophoneFrame frame) => Push(frame, takeOwnership: false);

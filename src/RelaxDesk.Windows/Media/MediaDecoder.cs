@@ -75,13 +75,13 @@ public sealed class MediaDecoder : IDisposable
         H264444Codec? highChroma = null, CancellationToken cancellation = default, bool losslessRgbDelta = false,
         bool allowChromaSixThreads = false, bool chromaShortGop = false)
     {
-        this._requestKeyFrame = requestKeyFrame;
-        this._diagnostic = diagnostic ?? (_ => { });
+        _requestKeyFrame = requestKeyFrame;
+        _diagnostic = diagnostic ?? (_ => { });
         _disableHardware = !preferHardware;
         _chroma444 = highChroma?.CreateDecoder(allowSixThreads: allowChromaSixThreads);
-        this._cancellation = cancellation;
-        this._losslessRgbDelta = losslessRgbDelta;
-        this._chromaShortGop = chromaShortGop;
+        _cancellation = cancellation;
+        _losslessRgbDelta = losslessRgbDelta;
+        _chromaShortGop = chromaShortGop;
     }
     internal void EnableChromaStageTiming()
     {

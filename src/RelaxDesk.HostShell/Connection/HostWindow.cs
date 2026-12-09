@@ -448,7 +448,7 @@ internal sealed partial class HostWindow:Window
                 LocalizedText.Bind(detail,"Text","Ui.HostWindow.Text456");
                 break;
             case "approval-request":_desktopNotice=null;_displayedSessionId=change.SessionId;_fullControlRequest = change.FullControl;_passwordLoginRequest=change.PasswordLogin; _activeInput = _nativeApproval = false;
-                LocalizedText.Bind(Peer, "Text", "Host.Device.Request", HostWindow.FormatClientPlatform(change.ClientPlatform), HostWindow.FormatClientAddress(change.Address));
+                LocalizedText.Bind(Peer, "Text", "Host.Device.Request", FormatClientPlatform(change.ClientPlatform), FormatClientAddress(change.Address));
                 Peer.ToolTip = change.DeviceFingerprint;
                 LocalizedText.Bind(ConsentAccess,"Text","Session.AllAccess");
                 Allow.IsEnabled=Deny.IsEnabled=true;ApplyDeviceTrust(change);

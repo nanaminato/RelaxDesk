@@ -130,9 +130,9 @@ public sealed class LibjuiceIceVideoPath : IIceVideoPath, IIceCandidateRefresh
     public LibjuiceIceVideoPath(IPEndPoint? localPeer, string? stunHost, ushort stunPort, string? bindAddress = null,
         Action<string>? inboundProbe = null, Action<string>? outboundProbe = null)
     {
-        this._localPeer = localPeer;
-        this._inboundProbe = inboundProbe;
-        this._outboundProbe = outboundProbe;
+        _localPeer = localPeer;
+        _inboundProbe = inboundProbe;
+        _outboundProbe = outboundProbe;
         _receive = ReceiveFromIce;
         _gathered = (_, _) => _gatheringComplete.TrySetResult();
         nint stun = Marshal.StringToCoTaskMemUTF8(stunHost);

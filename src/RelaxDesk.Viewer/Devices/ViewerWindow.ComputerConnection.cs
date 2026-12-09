@@ -47,7 +47,7 @@ public sealed partial class ViewerWindow
         Owner = owner;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         ShowInTaskbar = false;
-        LocalizedText.Bind(this, nameof(Window.Title), device is null ? "Devices.Add" : "Devices.Edit");
+        LocalizedText.Bind(this, nameof(Title), device is null ? "Devices.Add" : "Devices.Edit");
         if (device is not null) ApplyComputer(device);
         else
         {
@@ -391,7 +391,7 @@ public sealed partial class ViewerWindow
         if (_preferences.RgbLossless || _preferences.H264444) network = NetworkMode.Tcp;
         else if (relay is not null && network != NetworkMode.Tcp) network = NetworkMode.Auto;
 
-        var target = new ViewerWindow.ConnectionTarget(device.Endpoint?.Address ?? device.Relay!.DeviceId,
+        var target = new ConnectionTarget(device.Endpoint?.Address ?? device.Relay!.DeviceId,
             device.Endpoint?.Port ?? 48200, false,
             device.VerifiedHostFingerprint ?? PasswordLoginSettings.ReadServerPin(device.TrustKey) ?? "",
             credential.Password, RequestedFeatures(), _preferences.FullScreen, Network: network, FullControl: true,

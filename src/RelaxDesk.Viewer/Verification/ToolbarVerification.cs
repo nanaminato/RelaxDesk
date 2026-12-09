@@ -140,7 +140,7 @@ internal static class ToolbarVerification
                     if (!testBar.MediaPathText.Contains(software.Name, StringComparison.Ordinal) ||
                         testBar.MediaPathText.Contains(hardware.Name, StringComparison.Ordinal))
                         throw new Exception("Software encoder status did not follow the presented frame");
-                    string runtimeReason = RelaxDesk.Core.Localization.Strings.Get("Viewer.HardwareEncoderFailed");
+                    string runtimeReason = Strings.Get("Viewer.HardwareEncoderFailed");
                     if (testBar.MediaPathText.Contains(runtimeReason, StringComparison.Ordinal))
                         throw new Exception("Diagnostic status alone supplied the runtime fallback reason");
                     testBar.SetMediaPath(media with { Sequence = 5, VideoGeneration = 2, HardwareEncoded = false }, false,
@@ -165,8 +165,8 @@ internal static class ToolbarVerification
                         throw new Exception("Future encoder status history displaced the displayed frame's details");
                     testBar.SetMediaPath(media with { Codec = MediaCodec.DeflateBgra, VideoGeneration = 2 }, false,
                         runtimeFallback: EncoderFallbackReason.QualityBudgetExceeded);
-                    if (!testBar.MediaPathText.Contains(RelaxDesk.Core.Localization.Strings.Get("Viewer.SoftwareEncoderUnavailable"), StringComparison.Ordinal) ||
-                        testBar.MediaPathText.Contains(RelaxDesk.Core.Localization.Strings.Get("Viewer.QualityBudgetExceeded"), StringComparison.Ordinal))
+                    if (!testBar.MediaPathText.Contains(Strings.Get("Viewer.SoftwareEncoderUnavailable"), StringComparison.Ordinal) ||
+                        testBar.MediaPathText.Contains(Strings.Get("Viewer.QualityBudgetExceeded"), StringComparison.Ordinal))
                         throw new Exception("RGB fallback was mislabeled as CBR");
                     testBar.SetSession("new session", true);
                     if (testBar.MediaPathText != "等待首帧" || testBar.PresentedVideoForDiagnostics is not null)

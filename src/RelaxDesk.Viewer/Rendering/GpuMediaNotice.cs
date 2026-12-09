@@ -22,8 +22,8 @@ internal sealed class GpuMediaNotice : Window
     public GpuMediaNotice(Window owner, FrameworkElement viewport, string warning)
     {
         Owner = owner;
-        this._owner = owner;
-        this._viewport = viewport;
+        _owner = owner;
+        _viewport = viewport;
         ShowActivated = false;
         ShowInTaskbar = false;
         Focusable = false;

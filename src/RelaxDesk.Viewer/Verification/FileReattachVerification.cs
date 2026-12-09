@@ -73,7 +73,7 @@ public sealed partial class ViewerWindow
         window.SelectFileRateForVerification(2);
         SessionClient? connection = null;
         window._fileConnectionForVerification = observed => connection = observed;
-        Task<ViewerWindow.AttemptResult>? running = null;
+        Task<AttemptResult>? running = null;
 
         async Task Until(Func<bool> condition)
         {
@@ -90,7 +90,7 @@ public sealed partial class ViewerWindow
             try
             {
                 string pin = await ready.Task.WaitAsync(ct);
-                var target = new ViewerWindow.ConnectionTarget(loopback, port, true, pin, password,
+                var target = new ConnectionTarget(loopback, port, true, pin, password,
                     SessionCapabilities.All, Network: controlFallback ? NetworkMode.Auto : NetworkMode.Tcp,
                     FullControl: true, UserName: user, RgbLossless: true);
                 running = window.ConnectVideoAttempt(target, null, ct, () => { });

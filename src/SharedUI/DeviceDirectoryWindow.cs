@@ -53,14 +53,14 @@ internal sealed partial class DeviceDirectoryWindow : Window
             });
         }
         UseLayoutRounding = true;
-        this._writeSettings = writeSettings;
-        this._saved = saved;
-        this._selected = selected;
-        this._lookupDevice = lookupDevice ?? LookupOnServer;
-        this._verifyEndpoint = verifyEndpoint ?? DeviceDirectoryClient.VerifyEndpoint;
-        this._confirmCertificate = confirmCertificate ?? ConfirmCertificate;
-        this._knownServers = knownServers;
-        this._rememberServer = rememberServer;
+        _writeSettings = writeSettings;
+        _saved = saved;
+        _selected = selected;
+        _lookupDevice = lookupDevice ?? LookupOnServer;
+        _verifyEndpoint = verifyEndpoint ?? DeviceDirectoryClient.VerifyEndpoint;
+        _confirmCertificate = confirmCertificate ?? ConfirmCertificate;
+        _knownServers = knownServers;
+        _rememberServer = rememberServer;
         _remembered = current;
         LocalizedText.Bind(this, nameof(Title), "Directory.Title");
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
@@ -136,7 +136,7 @@ internal sealed partial class DeviceDirectoryWindow : Window
         _connect.Click += (_, _) =>
         {
             if (_relayTarget is not { } target) return;
-            this._selected?.Invoke(target);
+            _selected?.Invoke(target);
             DialogResult = true;
         };
         Closed += (_, _) => _query?.Cancel();

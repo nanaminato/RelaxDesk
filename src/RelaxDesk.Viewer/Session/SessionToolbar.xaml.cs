@@ -158,7 +158,7 @@ internal sealed partial class SessionToolbar : Window, IDisposable
         }
         if (formatFallback is not null) _mediaPath += Environment.NewLine + Strings.Get(formatFallback);
         if (encoderFallback is not null) _mediaPath += Environment.NewLine + Strings.Get(encoderFallback);
-        this.ToolTip = _mediaPath;
+        ToolTip = _mediaPath;
     }
 
     private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromMilliseconds(100) };
@@ -191,7 +191,7 @@ internal sealed partial class SessionToolbar : Window, IDisposable
     internal Func<PixelPoint?>? TestPointer;
     public Window Surface => this;
     internal bool BlocksPointer(double x, double y) => !_disposed &&
-        (ShortcutMenu.IsOpen || (this.IsVisible && x >= _left && x < _left + _width && y >= _top && y < _top + _height));
+        (ShortcutMenu.IsOpen || (IsVisible && x >= _left && x < _left + _width && y >= _top && y < _top + _height));
     internal Button FullScreenButton => full;
     internal ToggleButton PinButton => pin;
     internal Button MinimizeButton => minimize;
@@ -298,7 +298,7 @@ internal sealed partial class SessionToolbar : Window, IDisposable
         }
         if(setAutomatic is not null)
         {
-            var auto=new MenuItem{Header=RelaxDesk.Core.Localization.Strings.Get("Viewer.AutomaticQuality"),IsCheckable=true,IsChecked=automatic};
+            var auto=new MenuItem{Header=Strings.Get("Viewer.AutomaticQuality"),IsCheckable=true,IsChecked=automatic};
             auto.Click+=(_,_)=>{ShortcutMenu.IsOpen=false;setAutomatic(auto.IsChecked);};videoSettings.Items.Add(auto);
         }
         if (presets is not null)
@@ -491,9 +491,9 @@ internal sealed partial class SessionToolbar : Window, IDisposable
     }
     public SessionToolbar(Window owner, Action toggle, Action disconnect, Action<RemoteShortcut>? shortcut = null,Action? releaseInput=null, ConnectionBarPreferences? preferences=null)
     {
-        this._owner = owner;
-        this._preferences = preferences ?? new();
-        this._releaseInput=releaseInput;
+        _owner = owner;
+        _preferences = preferences ?? new();
+        _releaseInput=releaseInput;
         InitializeComponent();
         Owner = owner;
         Width = MaximumWidth;
@@ -503,9 +503,9 @@ internal sealed partial class SessionToolbar : Window, IDisposable
         pin.Checked += (_, _) => { pin.Content = PinnedGlyph; LocalizedText.Bind(pin,"ToolTip","Ui.SessionToolbar.Text147"); Reveal(); };
         pin.Unchecked += (_, _) => { pin.Content = PinGlyph; LocalizedText.Bind(pin,"ToolTip","Ui.SessionToolbar.Text157"); Reveal(); };
         LocalizedText.Bind(pin,"ToolTip","Ui.SessionToolbar.Text157");
-        pin.IsChecked = this._preferences.Pinned;
-        pin.Checked += (_, _) => this._preferences.Pinned = true;
-        pin.Unchecked += (_, _) => this._preferences.Pinned = false;
+        pin.IsChecked = _preferences.Pinned;
+        pin.Checked += (_, _) => _preferences.Pinned = true;
+        pin.Unchecked += (_, _) => _preferences.Pinned = false;
         minimize.Click += (_, _) => owner.WindowState = WindowState.Minimized;
         LocalizedText.Bind(minimize,"ToolTip","Ui.SessionToolbar.Text306");
         DisconnectButton.Click += (_, _) => disconnect();
@@ -544,7 +544,7 @@ internal sealed partial class SessionToolbar : Window, IDisposable
         dragRegion.MouseMove += (_, _) => { if (_dragging && GetCursorPos(out var point)) MoveDrag(point.X); };
         dragRegion.MouseLeftButtonUp += (_, e) => { EndDrag(); e.Handled = true; };
         dragRegion.LostMouseCapture += (_, _) => _dragging = false;
-        this.SourceInitialized += (_, _) =>
+        SourceInitialized += (_, _) =>
         {
             _handle = new WindowInteropHelper(this).Handle;
             SetStyle(_handle, -20, GetStyle(_handle, -20) | (nint)0x08000000);
@@ -605,8 +605,8 @@ internal sealed partial class SessionToolbar : Window, IDisposable
         System.Windows.Automation.AutomationProperties.SetName(full, value ? Strings.Get("Ui.SessionToolbar.Text473") : Strings.Get("Ui.SessionToolbar.Text116"));
         pin.Visibility = minimize.Visibility = value ? Visibility.Visible : Visibility.Collapsed;
         EndDrag(); _edgeSince = null;
-        if (value) { if (!this.IsVisible) this.Show(); Reveal(); }
-        else { ShortcutMenu.IsOpen = false; _expanded = false; this.Hide(); }
+        if (value) { if (!IsVisible) Show(); Reveal(); }
+        else { ShortcutMenu.IsOpen = false; _expanded = false; Hide(); }
     }
     internal void OpenSessionMenu()
     {
@@ -666,12 +666,12 @@ internal sealed partial class SessionToolbar : Window, IDisposable
         RefreshConnectionInfo();
         if (!_owner.IsVisible || _owner.WindowState == WindowState.Minimized || !ViewerOwnsForeground())
         {
-            EndDrag(); ShortcutMenu.IsOpen = false; this.Hide(); _edgeSince = null;
+            EndDrag(); ShortcutMenu.IsOpen = false; Hide(); _edgeSince = null;
             return;
         }
-        if (!_isFullScreen) { this.Hide(); return; }
-        if (!this.IsVisible) { this.Show(); UpdatePosition(force: true); }
-        if (ShortcutMenu.IsOpen || _dragging || this.IsMouseCaptureWithin)
+        if (!_isFullScreen) { Hide(); return; }
+        if (!IsVisible) { Show(); UpdatePosition(force: true); }
+        if (ShortcutMenu.IsOpen || _dragging || IsMouseCaptureWithin)
         {
             _keepUntil = DateTime.UtcNow.AddSeconds(1); return;
         }
@@ -725,8 +725,8 @@ internal sealed partial class SessionToolbar : Window, IDisposable
         // Collapsed, the 2-pixel strip acts as an accent hint marking where the bar can be revealed.
         chrome.Background = (Brush)FindResource(_expanded ? "BarBackground" : "BarHandle");
         chrome.BorderThickness = _expanded ? new Thickness(1, 0, 1, 1) : new Thickness(0);
-        this.Width = nextWidth / dpi.DpiScaleX; this.Height = nextHeight / dpi.DpiScaleY;
-        this.UpdateLayout();
+        Width = nextWidth / dpi.DpiScaleX; Height = nextHeight / dpi.DpiScaleY;
+        UpdateLayout();
         if (SetWindowPos(_handle, 0, nextLeft, nextTop, nextWidth, nextHeight, 0x214))
             (_left, _top, _width, _height) = (nextLeft, nextTop, nextWidth, nextHeight);
     }
@@ -734,6 +734,6 @@ internal sealed partial class SessionToolbar : Window, IDisposable
     {
         if (_disposed) return; _disposed = true; _timer.Stop(); _timer.Tick -= Tick;
         _owner.LocationChanged -= OwnerChanged; _owner.SizeChanged -= OwnerChanged; _owner.StateChanged -= OwnerChanged; _owner.Closed -= OwnerClosed;
-        ShortcutMenu.IsOpen = false; this.Close();
+        ShortcutMenu.IsOpen = false; Close();
     }
 }

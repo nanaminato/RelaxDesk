@@ -1143,7 +1143,7 @@ public sealed class SessionClient : IDisposable
         var directTcp = approval.DirectTcp == true
             ? ProbeDirectTcp(await DirectTcpCandidates.Receive(Control, ct)) : Task.FromResult<DirectTcpCandidates.VerifiedPath?>(null);
 
-        async Task<DirectTcpCandidates.VerifiedPath?> ProbeDirectTcp(System.Net.IPEndPoint[] endpoints)
+        async Task<DirectTcpCandidates.VerifiedPath?> ProbeDirectTcp(IPEndPoint[] endpoints)
         {
             DirectTcpCandidates.VerifiedPath? path;
             try { path = await DirectTcpCandidates.Probe(endpoints, expected, directTcpStop.Token, AllowLoopbackDirectCandidatesForTests); }

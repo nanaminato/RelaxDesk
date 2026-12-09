@@ -11,7 +11,7 @@ internal sealed class HostSessionDeadline : IDisposable
 
     public HostSessionDeadline(CancellationToken stop, CancellationToken replacement, TimeSpan? maximumDuration, TimeSpan? idleDuration)
     {
-        this._maximumDuration = maximumDuration;
+        _maximumDuration = maximumDuration;
         _maximum = maximumDuration is null ? null : new CancellationTokenSource();
         _idle = idleDuration is null ? null : new CancellationTokenSource();
         _lifetime = CancellationTokenSource.CreateLinkedTokenSource(stop, replacement,

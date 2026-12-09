@@ -84,7 +84,7 @@ public sealed class DxgiCaptureBackend : ICaptureBackend
         WindowsDesktopSwitch.SyncThreadToInputDesktop();
         WindowsSessionAccess.EnsureAllowed();
         _context = new(device);
-        this._reusePointerShape = reusePointerShape;
+        _reusePointerShape = reusePointerShape;
     }
     internal nint NativeContext => _context.Value;
     public string Name => "dxgi";

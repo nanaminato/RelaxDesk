@@ -19,7 +19,7 @@ internal sealed class DesktopInputProbe : Window
 
     public DesktopInputProbe(WindowsInputToken token, bool finishOnKey = false, bool finishOnMouse = false)
     {
-        this._token = token;
+        _token = token;
         Title = $"RelaxDesk 输入验收 · {(token.Elevated ? "管理员" : "普通")} · 0x{token.IntegrityRid:X4}";
         Width = 470;
         Height = 220;

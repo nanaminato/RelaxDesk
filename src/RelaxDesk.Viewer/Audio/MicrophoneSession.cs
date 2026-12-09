@@ -157,7 +157,7 @@ public sealed partial class ViewerWindow
                 UnauthorizedAccessException => "Microphone.Permission",
                 WindowsSessionUnavailableException => "Microphone.LocalDesktopUnavailable",
                 MicrophoneDeviceUnavailableException => "Microphone.DeviceUnavailable",
-                System.Runtime.InteropServices.COMException { HResult: unchecked((int)0x80070005) } => "Microphone.Permission",
+                COMException { HResult: unchecked((int)0x80070005) } => "Microphone.Permission",
                 TimeoutException => "Microphone.Timeout",
                 _ => "Microphone.Failed"
             };

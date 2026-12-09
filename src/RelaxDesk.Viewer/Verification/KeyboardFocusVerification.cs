@@ -54,7 +54,7 @@ internal static class KeyboardFocusVerification
         void Send(int key, bool up, int x, int y) { if (key >= 256) return; packets.Add(new("input", ++sequence, Code:key, Up:up)); held.Update(key,up); }
         viewport.Input = Send;
         viewport.InputFocusLost = () => { foreach (int key in held.ReleaseAll()) Send(key,true,0,0); };
-        var grid = new System.Windows.Controls.DockPanel(); System.Windows.Controls.DockPanel.SetDock(local, System.Windows.Controls.Dock.Top); grid.Children.Add(local); grid.Children.Add(viewport);
+        var grid = new DockPanel(); DockPanel.SetDock(local, Dock.Top); grid.Children.Add(local); grid.Children.Add(viewport);
         var window = new Window { Title = "RelaxDesk keyboard message verification", Width = 600, Height = 400, Content = grid, Topmost = true };
         void Check(bool value, string name) { if (!value) throw new InvalidOperationException(name); checks++; }
         window.Loaded += async (_,_) =>

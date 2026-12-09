@@ -49,7 +49,7 @@ public sealed class FileTransferQueue : IAsyncDisposable
     private long _version;
     public event Action? Changed;
     public FileTransferQueue(FileTransferClient client, CancellationToken session)
-    { this._client = client; _stop = CancellationTokenSource.CreateLinkedTokenSource(session); client.Closed += DataClosed; _worker = Task.Run(Run); }
+    { _client = client; _stop = CancellationTokenSource.CreateLinkedTokenSource(session); client.Closed += DataClosed; _worker = Task.Run(Run); }
 
     private void DataClosed() => StopQueue(Strings.Get("Ui.FileTransferQueue.Text269"), _client.SupportsResume);
     public bool Enabled { get { lock (_sync) return !_disabled && !_stop.IsCancellationRequested; } }

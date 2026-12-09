@@ -360,7 +360,7 @@ public sealed partial class ViewerWindow
             int key = (int)message.wParam;
             bool up = message.message is 0x101 or 0x105;
             if (LetWindowsHandleKey(key, message.lParam, up, localWindow: true)) return true;
-            if (key == 0xE5) key = (int)ViewerWindow.ImmGetVirtualKey(message.hwnd);
+            if (key == 0xE5) key = (int)ImmGetVirtualKey(message.hwnd);
             if (DisplayWindowInputReady(window) && key is > 0 and < 255 and not 0xE5) SendRawKey(key, message.lParam, up);
             handled = true;
         }

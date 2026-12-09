@@ -495,7 +495,7 @@ public sealed partial class ViewerWindow
                     if (CanPresentIndependentFrame(window, region.Generation, videoGeneration))
                         MarkIndependentPresented(window);
                 },
-                    System.Windows.Threading.DispatcherPriority.Render, cancellation).Task.GetAwaiter().GetResult();
+                    DispatcherPriority.Render, cancellation).Task.GetAwaiter().GetResult();
                 presented = true;
             }
         }

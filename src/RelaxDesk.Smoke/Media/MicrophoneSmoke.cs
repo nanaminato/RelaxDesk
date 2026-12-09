@@ -436,7 +436,7 @@ internal static class MicrophoneSmoke
                         bound = true;
                         break;
                     case VirtualMicrophoneProducerProtocol.Write when bound:
-                        var pcm = System.Runtime.InteropServices.MemoryMarshal.Cast<byte, short>(
+                        var pcm = MemoryMarshal.Cast<byte, short>(
                             bytes[VirtualMicrophoneProducerProtocol.HeaderBytes..]);
                         staleTone.Append(pcm);
                         currentTone.Append(pcm);

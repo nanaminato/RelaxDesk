@@ -83,7 +83,7 @@ internal sealed partial class HostWindow
                 var expectedLabel = Strings.Format("Host.Device.Row", "Android", "192.0.2.25", deviceId[^8..]);
                 if (window.TrustedDeviceLabel(deviceId) != expectedLabel ||
                     window.serviceSettings.LockedAccessDevice.SelectedValue is not string selected || selected != deviceId ||
-                    ((HostWindow.TrustedDeviceChoice)window.serviceSettings.LockedAccessDevice.SelectedItem).Label != expectedLabel)
+                    ((TrustedDeviceChoice)window.serviceSettings.LockedAccessDevice.SelectedItem).Label != expectedLabel)
                     throw new IOException("Trust list and locked access selector do not show the same device details");
 
                 using var qr = new MemoryStream(QRCoder.PngByteQRCodeHelper.GetQRCode("RelaxDesk UI preview",

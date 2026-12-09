@@ -26,8 +26,8 @@ internal sealed class LocalCandidateAddresses
 
     internal LocalCandidateAddresses(TimeProvider clock, Func<IPAddress[]> gather)
     {
-        this._clock = clock;
-        this._gather = gather;
+        _clock = clock;
+        _gather = gather;
     }
 
     internal void Invalidate()

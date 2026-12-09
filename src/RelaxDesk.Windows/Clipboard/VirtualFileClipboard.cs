@@ -58,8 +58,8 @@ internal sealed class VirtualFileClipboard : IDataObject, IDataObjectAsyncCapabi
 
     internal VirtualFileClipboard(ClipboardFilePull pull, ClipboardFiles selection)
     {
-        this._pull = pull;
-        this._selection = selection.Own();
+        _pull = pull;
+        _selection = selection.Own();
     }
 
     internal static void Initialize() => Marshal.ThrowExceptionForHR(OleInitialize(0));

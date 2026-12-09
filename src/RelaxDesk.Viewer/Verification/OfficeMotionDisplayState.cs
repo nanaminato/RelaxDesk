@@ -22,7 +22,7 @@ internal sealed class OfficeMotionDisplayState : IDisposable
 
     public OfficeMotionDisplayState(Window window)
     {
-        this._window = window;
+        _window = window;
         window.SourceInitialized += Attach;
     }
 

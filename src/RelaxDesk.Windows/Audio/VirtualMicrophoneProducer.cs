@@ -29,9 +29,9 @@ internal sealed class VirtualMicrophoneProducer : IDisposable
 
     internal VirtualMicrophoneProducer(Request submit, IDisposable owner, ulong generation)
     {
-        this._submit = submit;
-        this._owner = owner;
-        this._generation = generation;
+        _submit = submit;
+        _owner = owner;
+        _generation = generation;
         try { Lifecycle(VirtualMicrophoneProducerProtocol.Bind); }
         catch
         {

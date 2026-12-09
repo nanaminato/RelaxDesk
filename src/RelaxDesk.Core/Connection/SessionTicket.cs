@@ -9,7 +9,7 @@ public sealed class SessionTicket
     private readonly DateTimeOffset _expires;
     private bool _used;
     public string Value { get; } = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
-    public SessionTicket(DateTimeOffset expires) => this._expires = expires;
+    public SessionTicket(DateTimeOffset expires) => _expires = expires;
     public bool Consume(string? supplied, DateTimeOffset now)
     {
         lock (_sync)

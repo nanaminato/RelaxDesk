@@ -54,7 +54,7 @@ public sealed class Desktop : IDisposable
     private readonly int _originX,_originY;
     public Desktop(WindowsDisplaySelection? selection=null)
     {
-        this._selection=selection;_input=selection is null?new():new(selection);
+        _selection=selection;_input=selection is null?new():new(selection);
         SetProcessDPIAware(); Width = selection?.Bounds.Width??GetSystemMetrics(0); Height = selection?.Bounds.Height??GetSystemMetrics(1);
         _originX=selection?.Bounds.X??0;_originY=selection?.Bounds.Y??0;
         if (Width <= 0 || Height <= 0 || (long)Width * Height > 8_294_400) throw new InvalidOperationException("Unsupported primary display size");

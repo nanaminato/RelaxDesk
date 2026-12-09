@@ -31,7 +31,7 @@ internal sealed class ShellBridge : IDisposable
     }
     public ShellBridge(CancellationTokenSource stop, bool readCommands = true)
     {
-        this._stop = stop;
+        _stop = stop;
         if (readCommands) _ = Task.Run(ReadCommands);
     }
     public static void Emit(string type, string? address = null, int port = 0, string[]? features = null, string? sessionId = null, bool fullControl = false, string? deviceFingerprint = null, string? requestId = null, string? desktopReason = null, string? serverFingerprint = null, bool passwordLogin = false, bool reconnectOnly = false, string? clientPlatform = null)
@@ -149,7 +149,7 @@ internal sealed class ShellBridge : IDisposable
         public string Id => Consent.Id;
         public CancellationToken Token => Lifetime.Token;
         internal Session(ShellBridge owner, CancellationToken stop)
-        { this._owner = owner; Lifetime = CancellationTokenSource.CreateLinkedTokenSource(stop); }
+        { _owner = owner; Lifetime = CancellationTokenSource.CreateLinkedTokenSource(stop); }
         internal bool BindTrustedDevice(string fingerprint)
         {
             lock (_owner._sync)

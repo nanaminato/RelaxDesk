@@ -168,7 +168,7 @@ public sealed class MobileQuicDatagrams : IQuicDatagrams, IQuicReliableStreams, 
     private sealed class StreamHandle : SafeHandleZeroOrMinusOneIsInvalid
     {
         private readonly Handle _owner;
-        public StreamHandle(Handle owner, nint value) : base(true) { this._owner = owner; SetHandle(value); }
+        public StreamHandle(Handle owner, nint value) : base(true) { _owner = owner; SetHandle(value); }
         protected override bool ReleaseHandle()
         {
             try { CloseStream(handle); }

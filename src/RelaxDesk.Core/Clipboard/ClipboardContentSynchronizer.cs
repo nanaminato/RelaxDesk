@@ -42,7 +42,7 @@ public sealed class ClipboardContentSynchronizer:IAsyncDisposable
     public ClipboardContentSynchronizer(Func<IContentClipboard> create,AccessGate gate,Action<ClipboardContentUpdate> send,CancellationToken ct,Action<string>? diagnostic=null,int pollMilliseconds=250,Action? discardOutgoing=null, Func<ClipboardContentUpdate,long,ClipboardContentUpdate>? prepareOutgoing=null)
     {
         if(pollMilliseconds is <10 or >1000)throw new ArgumentOutOfRangeException(nameof(pollMilliseconds));
-        this._gate=gate;this._diagnostic=diagnostic??(_=>{});_stop=CancellationTokenSource.CreateLinkedTokenSource(ct);
+        _gate=gate;_diagnostic=diagnostic??(_=>{});_stop=CancellationTokenSource.CreateLinkedTokenSource(ct);
         if (OperatingSystem.IsWindows())
         {
             var finished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);

@@ -16,7 +16,7 @@ public sealed class TransferQueueRecovery : IAsyncDisposable
     public bool CleanupFailed { get; private set; }
     internal TransferQueueRecovery(FileTransferQueue.Job[] jobs)
     {
-        this._jobs = jobs;
+        _jobs = jobs;
         _timer = Task.Run(async () =>
         {
             try { await Task.Delay(FileTransferResumeStore.Retention, _expiry.Token); await Release(); }

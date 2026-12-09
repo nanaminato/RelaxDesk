@@ -24,7 +24,7 @@ internal sealed partial class PackageCollector
 
     private PackageCollector(string root, string? sourceOutput = null)
     {
-        this._root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
+        _root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
         _output = sourceOutput is null ? App($"logs/home-{DateTime.Now:yyyyMMdd-HHmmss}-{Guid.NewGuid().ToString("N")[..6]}") : Path.GetFullPath(sourceOutput);
     }
 

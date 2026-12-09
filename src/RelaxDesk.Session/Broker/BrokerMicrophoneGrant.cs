@@ -18,7 +18,7 @@ internal sealed class BrokerMicrophoneGrant : IDisposable
 
     private BrokerMicrophoneGrant(SafeFileHandle device, long remoteHandle, ulong generation)
     {
-        this._device = device;
+        _device = device;
         RemoteHandle = remoteHandle;
         Generation = generation;
     }

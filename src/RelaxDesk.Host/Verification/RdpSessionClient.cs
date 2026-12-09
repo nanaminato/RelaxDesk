@@ -306,7 +306,7 @@ static class RdpSessionClient
             new FileInfo(path).SetAccessControl(security);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException
-            or ArgumentException or System.Security.Principal.IdentityNotMappedException) { }
+            or ArgumentException or IdentityNotMappedException) { }
     }
 
     private static int SafeExitCode(Process process, string log)

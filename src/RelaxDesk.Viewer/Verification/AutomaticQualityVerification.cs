@@ -69,9 +69,9 @@ public sealed partial class ViewerWindow
                 window.automaticQualityPreference.SelectedIndex = (int)AutomaticQualityPreference.Smoothness;
                 window.automaticResolutionReduction.IsChecked = true;
                 var capped = window._preferences with { VideoMaximumHeight = 720 };
-                Check(ViewerWindow.PreferredVideoSettings(capped, 1, true, out int? adaptiveHeight) is
+                Check(PreferredVideoSettings(capped, 1, true, out int? adaptiveHeight) is
                     { FramesPerSecond: 30, Bitrate: 8_000_000, MaximumHeight: 720 } && adaptiveHeight == 1080);
-                Check(ViewerWindow.PreferredVideoSettings(capped, 1, false, out adaptiveHeight).MaximumHeight is null && adaptiveHeight is null);
+                Check(PreferredVideoSettings(capped, 1, false, out adaptiveHeight).MaximumHeight is null && adaptiveHeight is null);
                 var devices = new SavedComputerStore(Path.Combine(fixtureDirectory, "devices.json"));
                 devices.Update(_ => new(SavedComputerStore.CurrentFormat, [
                     new(Guid.NewGuid(), "Software encoder", new("127.0.0.1", 45830), null, "", window._preferences, null, false, DateTimeOffset.UtcNow)

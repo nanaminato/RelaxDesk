@@ -270,7 +270,7 @@ static class LoopbackRelayChecks
             {
                 using var rejected = (await PinnedControlCandidates.Probe([invalidControl], pin, directDeadline.Token))?.Stream;
             }
-            catch (System.Security.Authentication.AuthenticationException) { identityRejected = true; }
+            catch (AuthenticationException) { identityRejected = true; }
             await wrong;
             Check(identityRejected, "A wrong certificate was treated as ordinary direct unavailability");
 
@@ -346,7 +346,7 @@ static class LoopbackRelayChecks
                     await tls.AuthenticateAsServerAsync(new SslServerAuthenticationOptions { ServerCertificate = tlsCertificate }, directDeadline.Token);
                     await tls.WriteAsync(new byte[] { marker }, directDeadline.Token);
                 }
-                catch (Exception error) when (marker == 17 && error is IOException or System.Security.Authentication.AuthenticationException) { }
+                catch (Exception error) when (marker == 17 && error is IOException or AuthenticationException) { }
             }
         }
 

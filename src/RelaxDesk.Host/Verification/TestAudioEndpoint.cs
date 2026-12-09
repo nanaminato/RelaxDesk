@@ -8,7 +8,7 @@ namespace RelaxDesk.Host.Verification;
 internal sealed class TestAudioEndpoint:IAudioEndpoint
 {
     private readonly bool _fail;
-    public TestAudioEndpoint(bool fail){this._fail=fail;HostSessionLog.Write("test_audio_open");}
+    public TestAudioEndpoint(bool fail){_fail=fail;HostSessionLog.Write("test_audio_open");}
     private long _last,_sequence;
     private bool _disposed;
     public bool IsDefaultDevice()=>!_disposed;

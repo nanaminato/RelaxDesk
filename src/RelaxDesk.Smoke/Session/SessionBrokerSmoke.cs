@@ -348,7 +348,7 @@ internal static class SessionBrokerSmoke
                     Check(info.FileName == fixtureExecutable && info.UseShellExecute && info.Verb == "runas");
                     Check(info.WorkingDirectory == Path.GetDirectoryName(fixtureExecutable));
                     Check(info.ArgumentList.SequenceEqual([launchGrant.ToString("N"), Environment.ProcessId.ToString(), own, "all"]));
-                    throw new System.ComponentModel.Win32Exception(1223);
+                    throw new Win32Exception(1223);
                 }, CancellationToken.None);
             throw new IOException("Expected local elevation cancellation");
         }
@@ -365,7 +365,7 @@ internal static class SessionBrokerSmoke
             {
                 launchEntered.SetResult();
                 dismissPrompt.Task.GetAwaiter().GetResult();
-                throw new System.ComponentModel.Win32Exception(1223);
+                throw new Win32Exception(1223);
             }, launchCancellation.Token);
             try
             {
@@ -385,13 +385,13 @@ internal static class SessionBrokerSmoke
         string name="RelaxDesk.Test."+Guid.NewGuid().ToString("N");
         using var child=Process.Start(ChildProcess.Create(application,"--pipe-contract-server",name,"--owner-sid",own))??throw new IOException("Broker child launch failed");
         using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(35));Task<string>? logs=null;SessionAgentClient? active=null;bool passed=false;
-        async Task Deny(Func<Task> work){bool rejected=false;try{await work();}catch(Exception error)when(error is IOException or SecurityException or InvalidDataException or System.ComponentModel.Win32Exception){rejected=true;}Check(rejected);}
+        async Task Deny(Func<Task> work){bool rejected=false;try{await work();}catch(Exception error)when(error is IOException or SecurityException or InvalidDataException or Win32Exception){rejected=true;}Check(rejected);}
         try
         {
             Check(await child.StandardOutput.ReadLineAsync(deadline.Token)=="BROKER_READY");logs=child.StandardOutput.ReadToEndAsync(deadline.Token);
             await Deny(async()=>{using var pipe=await LocalAgentPipe.Connect(name,deadline.Token);LocalAgentPipe.AuthenticateServer(pipe,child.Id+1);});
             await Deny(async()=>{using var pipe=await LocalAgentPipe.Connect(name,deadline.Token);LocalAgentPipe.AuthenticateServer(pipe);});
-            bool duplicateServer=false;try{using var other=LocalAgentPipe.CreateServer(name,own,own,true);}catch(System.ComponentModel.Win32Exception){duplicateServer=true;}Check(duplicateServer);
+            bool duplicateServer=false;try{using var other=LocalAgentPipe.CreateServer(name,own,own,true);}catch(Win32Exception){duplicateServer=true;}Check(duplicateServer);
             for(int i=0;i<16;i++){using var abandoned=await LocalAgentPipe.Connect(name,deadline.Token);}
             active=await SessionAgentClient.ConnectTest(name,child.Id,deadline.Token);Check(active.Healthy);
             await Deny(async()=>{await using var duplicate=await SessionAgentClient.ConnectTest(name,child.Id,deadline.Token);});

@@ -17,7 +17,7 @@ public sealed class ConnectionErrorDetails
     public bool CausesTruncated { get; }
 
     private ConnectionErrorDetails(string stage, string correlation, DateTimeOffset recorded, (string, int, int?)[] causes, bool truncated)
-    { Stage = stage; CorrelationId = correlation; RecordedUtc = recorded.ToUniversalTime(); this._causes = causes; CausesTruncated = truncated; }
+    { Stage = stage; CorrelationId = correlation; RecordedUtc = recorded.ToUniversalTime(); _causes = causes; CausesTruncated = truncated; }
     public static ConnectionErrorDetails Capture(Exception error, string stage, string? correlation, DateTimeOffset? now = null)
     {
         ArgumentNullException.ThrowIfNull(error);

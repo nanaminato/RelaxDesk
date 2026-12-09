@@ -19,7 +19,7 @@ public sealed class DisplayVideoChannel : IVideoFrameChannel
 
     private DisplayVideoChannel(Stream stream, DisplayWindowRegion region)
     {
-        this._region = region;
+        _region = region;
         _video = new(stream, displayGeneration: true, videoGeneration: true);
     }
 

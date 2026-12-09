@@ -55,11 +55,11 @@ internal static class ConnectionFileVerification
             file.Preferences.FramesPerSecond == 60 && file.UserName == profile.UserName);
         string preview = ComputerManagerWindow.DescribeConnectionFileRoutes(file);
         Check(preview.Contains(direct.ToString(), StringComparison.Ordinal) &&
-            preview.Contains($"{RelaxDesk.Core.Localization.Strings.Get("Devices.RequiredEndpoint")} · {backup}", StringComparison.Ordinal) &&
-            preview.Contains($"{RelaxDesk.Core.Localization.Strings.Get("Devices.AdditionalAddresses")}{Environment.NewLine}{backup}", StringComparison.Ordinal) &&
+            preview.Contains($"{Core.Localization.Strings.Get("Devices.RequiredEndpoint")} · {backup}", StringComparison.Ordinal) &&
+            preview.Contains($"{Core.Localization.Strings.Get("Devices.AdditionalAddresses")}{Environment.NewLine}{backup}", StringComparison.Ordinal) &&
             preview.Contains(directory.Origin.AbsoluteUri, StringComparison.Ordinal) &&
             preview.Contains(relay.DeviceId, StringComparison.Ordinal) &&
-            preview.Contains(RelaxDesk.Core.Localization.Strings.Get("Devices.SpecifiedDirect"), StringComparison.Ordinal));
+            preview.Contains(Core.Localization.Strings.Get("Devices.SpecifiedDirect"), StringComparison.Ordinal));
         Check(!preview.Contains(hostPin, StringComparison.Ordinal) && !preview.Contains(directoryPin, StringComparison.Ordinal));
         Reject(() => file.CreateComputer("", []));
         Reject(() => file.CreateComputer(directoryPin, []));
@@ -84,7 +84,7 @@ internal static class ConnectionFileVerification
         var relayFile = ComputerConnectionFile.Decode(ComputerConnectionFile.From(relayOnly, null).Encode());
         Check(relayFile.CreateComputer(hostPin, [directory]).Relay == relay);
         Check(ComputerManagerWindow.DescribeConnectionFileRoutes(relayFile).Contains(
-            RelaxDesk.Core.Localization.Strings.Get("Devices.RelayOnly"), StringComparison.Ordinal));
+            Core.Localization.Strings.Get("Devices.RelayOnly"), StringComparison.Ordinal));
         var noPin = profile with { VerifiedHostFingerprint = null, AdditionalDirectoryAliases = null };
         var unpinned = ComputerConnectionFile.Decode(ComputerConnectionFile.From(noPin, null).Encode());
         Check(unpinned.HostFingerprint is null && unpinned.CreateComputer(hostPin, []).VerifiedHostFingerprint == hostPin);

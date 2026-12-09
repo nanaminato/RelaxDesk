@@ -25,7 +25,7 @@ public sealed class DiagnosticFileLog : IAsyncDisposable
     {
         if (maximumBytes is < 8192 or > 16 * 1024 * 1024 || archives is < 1 or > 8 || capacity is < 1 or > 256)
             throw new ArgumentOutOfRangeException(nameof(maximumBytes));
-        _path = Path.GetFullPath(file); this._maximumBytes = maximumBytes; this._archives = archives;
+        _path = Path.GetFullPath(file); _maximumBytes = maximumBytes; _archives = archives;
         _queue = Channel.CreateBounded<Entry>(new BoundedChannelOptions(capacity) { FullMode = BoundedChannelFullMode.Wait, SingleReader = true });
         _worker = Task.Run(Consume);
     }

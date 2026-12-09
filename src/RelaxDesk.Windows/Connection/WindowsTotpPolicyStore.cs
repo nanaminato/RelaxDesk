@@ -28,11 +28,11 @@ public sealed class WindowsTotpPolicyStore
 
     internal WindowsTotpPolicyStore(string keyPath, string fixture, TimeProvider? clock)
     {
-        this._clock = clock ?? TimeProvider.System;
-        _verifier = new(this._clock);
+        _clock = clock ?? TimeProvider.System;
+        _verifier = new(_clock);
         using var identity = WindowsIdentity.GetCurrent();
         _owner = identity.User ?? throw new System.Security.SecurityException("Admission policy owner SID unavailable.");
-        this._keyPath = keyPath;
+        _keyPath = keyPath;
         _mutexName = @"Global\RelaxDesk.AdmissionV1." + _owner.Value + fixture;
     }
 

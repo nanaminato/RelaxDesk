@@ -48,11 +48,11 @@ public sealed partial class ViewerWindow
         {
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(35));
             var ct = deadline.Token;
-            var target = new ViewerWindow.ConnectionTarget(route.DeviceId, 48200, true, route.HostFingerprint, password,
+            var target = new ConnectionTarget(route.DeviceId, 48200, true, route.HostFingerprint, password,
                 SessionCapabilities.All, FullControl: true, UserName: "relay-fixture", Relay: route, RgbLossless: true);
             int attempts = 0;
-            Task<ViewerWindow.AttemptResult>? attempt = null;
-            Task<ViewerWindow.AttemptResult> Connect(ViewerWindow.ConnectionTarget active, string? pin, CancellationToken token, Action connected)
+            Task<AttemptResult>? attempt = null;
+            Task<AttemptResult> Connect(ConnectionTarget active, string? pin, CancellationToken token, Action connected)
             {
                 if (++attempts > 1 && (active.Network != NetworkMode.Tcp || pin != route.HostFingerprint || active.Relay != route))
                     throw new IOException("WPF did not retry with the same pinned Relay identity and TCP");

@@ -151,8 +151,8 @@ public sealed partial class ViewerWindow
 
         public BitmapProbeTransport(int hostPort, int downstreamMbps)
         {
-            this._hostPort = hostPort;
-            this._downstreamMbps = downstreamMbps;
+            _hostPort = hostPort;
+            _downstreamMbps = downstreamMbps;
             _budget = new(downstreamMbps * 125_000);
             try { _relay = new(hostPort, connections: 1, initialDownstreamBudget: _budget); }
             catch { _budget.Dispose(); throw; }

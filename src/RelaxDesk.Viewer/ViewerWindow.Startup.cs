@@ -63,7 +63,7 @@ public sealed partial class ViewerWindow : Window
 
     internal ViewerWindow(ViewerSmokeSettings? smoke, bool managed)
     {
-        this._smoke = smoke;
+        _smoke = smoke;
         _managedComputer = managed;
         ConfigureInterface();
         connect.Click += async (_, _) =>
@@ -779,7 +779,7 @@ public sealed partial class ViewerWindow : Window
             Task recoveryProbe = Task.CompletedTask;
             Task audioRecovery = Task.CompletedTask;
             _independentDisplayClient = connection;
-            _independentDisplayClock = System.Diagnostics.Stopwatch.GetTimestamp();
+            _independentDisplayClock = Stopwatch.GetTimestamp();
             var control = Task.Run(() => Observe(async () =>
             {
                 while (true)

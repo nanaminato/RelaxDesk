@@ -46,7 +46,7 @@ internal static class DiagnosticLogVerification
                 if (!await log.Flush()) throw new IOException("Bundle log fixture did not flush");
                 string zipPath = Path.Combine(root, "diagnostics.zip");
                 var sample = new SessionDiagnosticSample(new(3, 6, 1, 0, 0, null, null, 0, []), 3, 2, 1, 0, 640, 360, null, null);
-                await Task.Run(() => Diagnostics.SessionDiagnosticBundle.Write(zipPath, sample, id, log.FilePath,
+                await Task.Run(() => SessionDiagnosticBundle.Write(zipPath, sample, id, log.FilePath,
                     () => throw new ExternalException(secret)));
                 using (var zip = ZipFile.OpenRead(zipPath))
                 {

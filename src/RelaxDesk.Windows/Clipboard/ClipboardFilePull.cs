@@ -22,12 +22,12 @@ public sealed class ClipboardFilePull
     public ClipboardFilePull(FileTransferClient client, AccessGate gate, CancellationToken lifetime,
         Action<string> diagnostic, string? stagingDirectory = null, Action<ClipboardPasteProgress>? pasteStarted = null)
     {
-        this._client = client;
-        this._gate = gate;
-        this._lifetime = lifetime;
-        this._diagnostic = diagnostic;
-        this._pasteStarted = pasteStarted;
-        this._stagingDirectory = stagingDirectory ?? Path.Combine(
+        _client = client;
+        _gate = gate;
+        _lifetime = lifetime;
+        _diagnostic = diagnostic;
+        _pasteStarted = pasteStarted;
+        _stagingDirectory = stagingDirectory ?? Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RelaxDesk", "Clipboard");
         lifetime.Register(CloseFiles);
     }

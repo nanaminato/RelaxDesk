@@ -78,7 +78,7 @@ public sealed partial class ViewerWindow
 
     private bool CanRedirectFullscreenKeyboard() =>
         RoutesWindowsShortcutsToRemote && !_fullscreenShortcutPending && IsActive && WindowState != WindowState.Minimized &&
-        ViewerWindow.GetForegroundWindow() == _fullscreenKeyboardOwner &&
+        GetForegroundWindow() == _fullscreenKeyboardOwner &&
         _smoke is null && _inputAuthorized && _viewportInputReady &&
         _session is { IsCancellationRequested: false } &&
         (_displaySession is null || _displaySession.Ready) &&

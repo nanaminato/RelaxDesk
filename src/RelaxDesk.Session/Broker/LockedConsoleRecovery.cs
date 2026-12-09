@@ -26,7 +26,7 @@ internal static class LockedConsoleRecovery
     internal enum Action { AlreadyAttached, Attach }
 
     internal sealed record Platform(Func<uint?> Console, Func<uint, string?> Owner, Func<uint, int?> State,
-        Func<uint, bool?> Occupied, System.Action<uint, uint> Attach, Func<CancellationToken, Task> Wait);
+        Func<uint, bool?> Occupied, Action<uint, uint> Attach, Func<CancellationToken, Task> Wait);
 
     internal static Action Decide(SessionAgentIdentity requester, string? sessionOwner, uint console, int? sourceState,
         int? destinationState, bool? destinationOccupied)

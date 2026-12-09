@@ -37,7 +37,7 @@ public sealed class FileTransferResumeStore : IAsyncDisposable
     }
     public FileTransferResumeStore(string directory, TimeProvider? clock = null, Action<string>? diagnostic = null)
     {
-        this._directory = Path.GetFullPath(directory); _root = new(this._directory); this._clock = clock ?? TimeProvider.System; this._diagnostic = diagnostic;
+        _directory = Path.GetFullPath(directory); _root = new(_directory); _clock = clock ?? TimeProvider.System; _diagnostic = diagnostic;
         _cleanup = Task.Run(async () =>
         {
             using var timer = new PeriodicTimer(TimeSpan.FromSeconds(10));

@@ -233,7 +233,7 @@ if (args is ["--input-token-diagnose" or "--restricted-host-desktop-diagnose"])
         WindowsInputPrivilege.EnsureOrdinaryProcess();
         if (args[0] == "--restricted-host-desktop-diagnose") WindowsSessionAccess.EnsureAllowed();
         Console.WriteLine("ordinary_input_token=allowed");
-        using var process = System.Diagnostics.Process.GetCurrentProcess();
+        using var process = Process.GetCurrentProcess();
         Console.WriteLine($"input_token_session={process.SessionId}");
     }
     catch (IOException error)

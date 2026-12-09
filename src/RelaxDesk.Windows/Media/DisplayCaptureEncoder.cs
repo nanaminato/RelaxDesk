@@ -46,19 +46,19 @@ public sealed class DisplayCaptureEncoder : IDisposable
         bool failDuringEncodeForVerification = false, VideoRateControlPreference rateControl = VideoRateControlPreference.Auto,
         int qualityQp = 0)
     {
-        this._capture = capture;
-        this._region = region;
-        this._videoGeneration = videoGeneration;
-        this._fps = fps;
-        this._bitrate = bitrate;
+        _capture = capture;
+        _region = region;
+        _videoGeneration = videoGeneration;
+        _fps = fps;
+        _bitrate = bitrate;
         _bitrateFrameLimit = QuicBitrateController.FramesPerSecond(fps, bitrate);
-        this._gopSeconds = gopSeconds;
-        this._rateControl = rateControl;
-        this._qualityQp = qualityQp;
-        this._diagnostic = diagnostic;
+        _gopSeconds = gopSeconds;
+        _rateControl = rateControl;
+        _qualityQp = qualityQp;
+        _diagnostic = diagnostic;
         _preferHardware = hardware;
-        this._failHardwareForVerification = failHardwareForVerification;
-        this._failDuringEncodeForVerification = failDuringEncodeForVerification;
+        _failHardwareForVerification = failHardwareForVerification;
+        _failDuringEncodeForVerification = failDuringEncodeForVerification;
         _scaled = region.VideoRegion.Width != region.DisplayBounds.Width ||
             region.VideoRegion.Height != region.DisplayBounds.Height;
         if (capture is DxgiCaptureBackend dxgi) dxgi.SetFrameRateHint(fps);

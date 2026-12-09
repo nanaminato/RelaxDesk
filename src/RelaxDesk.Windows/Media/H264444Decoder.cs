@@ -41,11 +41,11 @@ public sealed partial class H264444Codec
 
         internal Decoder(H264444Codec codec, int filterThreads, bool packedBgr, int outputPipeBytes, bool allowSixThreads)
         {
-            this._codec = codec;
-            this._filterThreads = filterThreads;
-            this._packedBgr = packedBgr;
-            this._outputPipeBytes = outputPipeBytes;
-            this._allowSixThreads = allowSixThreads;
+            _codec = codec;
+            _filterThreads = filterThreads;
+            _packedBgr = packedBgr;
+            _outputPipeBytes = outputPipeBytes;
+            _allowSixThreads = allowSixThreads;
         }
 
         public void DecodeInto(byte[] data, int frameWidth, int frameHeight, byte[] pixels, CancellationToken cancellation,
