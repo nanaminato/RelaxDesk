@@ -498,8 +498,15 @@ internal static class OfficeTextQuality
             {
                 byte[] src = f < 3 ? prevBgra : targetBgra;
                 if (encoder.EncodeBgra(src, f * 333333L, f == 0) is not { } pkt) continue;
-                if (f == 3) trans = pkt.Data.Length;
-                else if (f > 3) extra += pkt.Data.Length;
+                switch (f)
+                {
+                    case 3:
+                        trans = pkt.Data.Length;
+                        break;
+                    case > 3:
+                        extra += pkt.Data.Length;
+                        break;
+                }
                 if (decoder.Decode(pkt.Data, pkt.Timestamp) is { } px) last = px;
             }
             return (last ?? throw new InvalidOperationException("Settle sequence failed"), trans, extra);

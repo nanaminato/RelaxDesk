@@ -373,7 +373,7 @@ public sealed class AudioStreamSession:IAsyncDisposable
                             ReadOnlySpan<byte> samples = playbackSamples.Span.Slice(offset, Math.Min(playbackSamples.Length - offset,
                                 AudioProtocol.MaximumFrames * AudioProtocol.FrameBytes));
                             double gain = Volatile.Read(ref _volume);
-                            if (gain != 1)
+                            if (!AudioProtocol.IsUnityGain(gain))
                             {
                                 gainBuffer ??= new byte[AudioProtocol.MaximumFrames * AudioProtocol.FrameBytes];
                                 Span<byte> output = gainBuffer.AsSpan(0, samples.Length);

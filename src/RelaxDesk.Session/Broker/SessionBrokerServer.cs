@@ -127,29 +127,29 @@ public sealed class SessionBrokerServer
             SessionAgentPacket registration;
             using(var deadline=CancellationTokenSource.CreateLinkedTokenSource(ct))
             {deadline.CancelAfter(SessionAgentProtocol.MessageTimeout);registration=await SessionAgentProtocol.Read(pipe,deadline.Token);}
-            if (registration.Kind == SessionAgentProtocol.MicrophoneGrantRequest)
+            switch (registration.Kind)
             {
-                await ServeMicrophoneGrant(pipe, registration, ct);
-                return;
+                case SessionAgentProtocol.MicrophoneGrantRequest:
+                    await ServeMicrophoneGrant(pipe, registration, ct);
+                    return;
+                case "rdp-takeover":
+                    // Older clients can still send this request during a rolling update.
+                    await Write(new("rdp-takeover-denied-v1", registration.Nonce, registration.Sequence), ct);
+                    return;
+                case SessionAgentProtocol.RdpDirectRequest or SessionAgentProtocol.RdpDirectConsume:
+                {
+                    if (_name != LocalAgentPipe.Name || !InteractiveSessionLauncher.IsLocalSystem() ||
+                        registration != new SessionAgentPacket(registration.Kind, registration.Nonce))
+                        throw new System.Security.SecurityException("Direct RDP transition requires the installed LocalSystem broker");
+                    using var requester = LocalAgentPipe.AuthenticateClient(pipe, _approvedUser, allowDisconnected: true);
+                    if (registration.Kind == SessionAgentProtocol.RdpDirectRequest)
+                        await RequestDirectRdp(pipe, requester, registration.Nonce, ct);
+                    else
+                        await ConsumeDirectRdp(pipe, requester, registration.Nonce, ct);
+                    return;
+                }
             }
-            if (registration.Kind == "rdp-takeover")
-            {
-                // Older clients can still send this request during a rolling update.
-                await Write(new("rdp-takeover-denied-v1", registration.Nonce, registration.Sequence), ct);
-                return;
-            }
-            if (registration.Kind is SessionAgentProtocol.RdpDirectRequest or SessionAgentProtocol.RdpDirectConsume)
-            {
-                if (_name != LocalAgentPipe.Name || !InteractiveSessionLauncher.IsLocalSystem() ||
-                    registration != new SessionAgentPacket(registration.Kind, registration.Nonce))
-                    throw new System.Security.SecurityException("Direct RDP transition requires the installed LocalSystem broker");
-                using var requester = LocalAgentPipe.AuthenticateClient(pipe, _approvedUser, allowDisconnected: true);
-                if (registration.Kind == SessionAgentProtocol.RdpDirectRequest)
-                    await RequestDirectRdp(pipe, requester, registration.Nonce, ct);
-                else
-                    await ConsumeDirectRdp(pipe, requester, registration.Nonce, ct);
-                return;
-            }
+
             bool lockedConsole = registration == new SessionAgentPacket("locked-console-prove", registration.Nonce);
             if (registration.Kind == "rdp-attach-authorize")
             {

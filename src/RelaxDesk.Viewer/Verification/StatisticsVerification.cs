@@ -187,12 +187,16 @@ public sealed partial class ViewerWindow
                 if (snapshot.Transport != (udp ? "UDP" : "TCP/TLS") || (
                     (snapshot.HostQueue is not { IsValid: true } || !panel.DiagnosticReport.Contains("Host 已编码队列") || !panel.DiagnosticReport.Contains("队列丢弃"))))
                     throw new IOException("Host queue statistics missing or wrong negotiated transport");
-                if (udp && (snapshot.Network is not { Quic: not null, Frames.FrameArrivalJitterMs: not null } ||
-                    !panel.DiagnosticReport.Contains("QUIC RTT") || !panel.DiagnosticReport.Contains("含发送端跳帧") ||
-                    !panel.DiagnosticReport.Contains("视频帧到达抖动") || !panel.DiagnosticReport.Contains("UDP 接收队列丢弃")))
-                    throw new IOException("UDP statistics or measurement scope missing");
-                if (!udp && (snapshot.Network is not null || panel.DiagnosticReport.Contains("QUIC RTT")))
-                    throw new IOException("TCP session displayed UDP-only measurements");
+                switch (udp)
+                {
+                    case true when (snapshot.Network is not { Quic: not null, Frames.FrameArrivalJitterMs: not null } ||
+                                    !panel.DiagnosticReport.Contains("QUIC RTT") || !panel.DiagnosticReport.Contains("含发送端跳帧") ||
+                                    !panel.DiagnosticReport.Contains("视频帧到达抖动") || !panel.DiagnosticReport.Contains("UDP 接收队列丢弃")):
+                        throw new IOException("UDP statistics or measurement scope missing");
+                    case false when (snapshot.Network is not null || panel.DiagnosticReport.Contains("QUIC RTT")):
+                        throw new IOException("TCP session displayed UDP-only measurements");
+                }
+
                 if (oversized)
                 {
                     await Until(() => panel.DisplayText.Contains("视频帧超出 UDP 上限后回退"));

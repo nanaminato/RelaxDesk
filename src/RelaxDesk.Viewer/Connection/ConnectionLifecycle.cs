@@ -71,9 +71,16 @@ public sealed partial class ViewerWindow
                 FullControl = true, Relay = relay, Network = relay is not null && target.Network != NetworkMode.Tcp ? NetworkMode.Auto : target.Network };
             token.Clear();
         }
-        if (pictureMode.SelectedIndex == 1)
-            target = target with { RgbLossless = true, Network = NetworkMode.Tcp };
-        if (pictureMode.SelectedIndex == 2) target = target with { H264444 = true, Network = NetworkMode.Tcp };
+        switch (pictureMode.SelectedIndex)
+        {
+            case 1:
+                target = target with { RgbLossless = true, Network = NetworkMode.Tcp };
+                break;
+            case 2:
+                target = target with { H264444 = true, Network = NetworkMode.Tcp };
+                break;
+        }
+
         if (!target.RgbLossless && !target.H264444 && _smoke?.RequireUdp == true) target = target with { Network = NetworkMode.Udp };
         await RunConnection(target, attemptForVerification);
     }

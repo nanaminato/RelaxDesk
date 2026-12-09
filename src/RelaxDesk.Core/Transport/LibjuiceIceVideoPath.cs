@@ -202,9 +202,16 @@ public sealed class LibjuiceIceVideoPath : IIceVideoPath, IIceCandidateRefresh
         {
             cancellation.ThrowIfCancellationRequested();
             int state = State(_agent);
-            if (state == 4) return true; // libjuice COMPLETED means a pair was nominated.
-            if (state == 5) return false;
-            await Task.Delay(20, cancellation);
+            switch (state)
+            {
+                case 4:
+                    return true; // libjuice COMPLETED means a pair was nominated.
+                case 5:
+                    return false;
+                default:
+                    await Task.Delay(20, cancellation);
+                    break;
+            }
         }
     }
 

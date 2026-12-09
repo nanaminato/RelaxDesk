@@ -21,10 +21,16 @@ internal static class HostMediaPorts
     {
         if (string.IsNullOrEmpty(text)) return default;
         string[] parts = text.Split('-', 3, StringSplitOptions.TrimEntries);
-        if (parts is [var single] && Port(single, out int port)) return (port, port);
-        if (parts is [var start, var end] && Port(start, out int first) && Port(end, out int last) &&
-            last >= first && last - first < 32) return (first, last);
-        throw new ArgumentException($"{Variable} must be a UDP port or an ascending range of up to 32 UDP ports.");
+        switch (parts)
+        {
+            case [var single] when Port(single, out int port):
+                return (port, port);
+            case [var start, var end] when Port(start, out int first) && Port(end, out int last) &&
+                                           last >= first && last - first < 32:
+                return (first, last);
+            default:
+                throw new ArgumentException($"{Variable} must be a UDP port or an ascending range of up to 32 UDP ports.");
+        }
     }
 
     private static bool Port(string text, out int port) =>

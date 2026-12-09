@@ -109,10 +109,17 @@ internal sealed class HostProcess
                     }
                     if (type is "approval-request" or "native-approval-request" or "locked-console-approved" or "approved")
                         Pending = type == "approval-request";
-                    if (type == "approval-request" && generation == Generation)
-                        RecordLifecycle("admission_step=approval-request-received");
-                    if (type == "listening" || type == "session-ended" && id == SessionId)
-                    { SessionId = null; Pending = false; }
+                    switch (type)
+                    {
+                        case "approval-request" when generation == Generation:
+                            RecordLifecycle("admission_step=approval-request-received");
+                            break;
+                        case "listening":
+                        case "session-ended" when id == SessionId:
+                            SessionId = null; Pending = false;
+                            break;
+                    }
+
                     if (type == "listening" && IPAddress.TryParse(address, out var ip) &&
                         data.RootElement.GetProperty("port").TryGetInt32(out int port) && port is > 0 and <= 65535)
                         ListeningEndpoint = new(ip, port);

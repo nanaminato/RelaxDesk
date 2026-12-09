@@ -43,11 +43,19 @@ public static class InputProtocol
     public static RemoteInput[] KeyMessage(int key,long flags,bool up)
     {
         int scan=(int)((flags>>16)&255);bool extended=(flags&(1L<<24))!=0;key=ResolveKey(key,scan,extended);
-        // Pause has an E1 sequence, not the ordinary E0 + make-code encoding.
-        if(key==0x13){scan=0;extended=false;}
-        // Windows WH_KEYBOARD_LL sets LLKHF_EXTENDED on Right Shift (0xA1 / scan 0x36),
-        // whereas WM_KEYDOWN and SendInput treat scan 0x36 as non-extended.
-        if(key==0xA1)extended=false;
+        switch (key)
+        {
+            // Pause has an E1 sequence, not the ordinary E0 + make-code encoding.
+            case 0x13:
+                scan=0;extended=false;
+                break;
+            // Windows WH_KEYBOARD_LL sets LLKHF_EXTENDED on Right Shift (0xA1 / scan 0x36),
+            // whereas WM_KEYDOWN and SendInput treat scan 0x36 as non-extended.
+            case 0xA1:
+                extended=false;
+                break;
+        }
+
         int count=up?1:Math.Max(1,(int)(flags&65535));if(count>MaximumMessageRepeats)throw new InvalidDataException("Keyboard repeat backlog exceeds bound");
         var result=new List<RemoteInput>();bool repeat=!up&&(flags&(1L<<30))!=0;
         while(count>0){int part=Math.Min(count,MaximumRepeat);var input=new RemoteInput("key",VirtualKey:key,ScanCode:scan,Extended:extended,Up:up,RepeatCount:part,Repeat:repeat);if(!Valid(input))return [];result.Add(input);count-=part;repeat=true;}

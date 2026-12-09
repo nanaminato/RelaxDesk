@@ -85,9 +85,15 @@ internal sealed class WindowsServiceRegistrationStore:IServiceRegistrationStore
         using var manager=Manager(1);using var service=OpenService(manager,name,1|4|0x20000);
         if(service.IsInvalid)
         {
-            int error=Marshal.GetLastWin32Error();if(error==1060)return null;
-            if(error==1072)return new("","",0,0,0,new RawSecurityDescriptor("D:P"),true);
-            throw new Win32Exception(error);
+            int error=Marshal.GetLastWin32Error();switch (error)
+            {
+                case 1060:
+                    return null;
+                case 1072:
+                    return new("","",0,0,0,new RawSecurityDescriptor("D:P"),true);
+                default:
+                    throw new Win32Exception(error);
+            }
         }
         Check(QueryServiceStatusEx(service,0,out var status,(uint)Marshal.SizeOf<Status>(),out _));
         _=QueryServiceConfig(service,0,0,out uint bytes);if(bytes<(uint)Marshal.SizeOf<Config>()||bytes>8192)throw new SecurityException("Invalid service configuration size");
@@ -130,7 +136,17 @@ internal sealed class WindowsServiceRegistrationStore:IServiceRegistrationStore
     {
         using(var service=OpenExpected(expected,0x10))if(!StartService(service,0,0)&&Marshal.GetLastWin32Error()!=1056)throw new Win32Exception(Marshal.GetLastWin32Error());
         using var deadline=CancellationTokenSource.CreateLinkedTokenSource(ct);deadline.CancelAfter(TimeSpan.FromSeconds(10));
-        while(true){var current=Read();if(current is null||current.PendingDelete||!Same(current,expected))throw new SecurityException("Service changed during start");if(current.State==4)return;if(current.State==1)throw new IOException("Service stopped during startup; inspect Event Log");await Task.Delay(100,deadline.Token);}
+        while(true){var current=Read();if(current is null||current.PendingDelete||!Same(current,expected))throw new SecurityException("Service changed during start");switch (current.State)
+        {
+            case 4:
+                return;
+            case 1:
+                throw new IOException("Service stopped during startup; inspect Event Log");
+            default:
+                await Task.Delay(100,deadline.Token);
+                break;
+        }
+        }
     }
     public void Delete(ServiceRegistration expected){using var service=OpenExpected(expected,0x10000);if(!DeleteService(service)&&Marshal.GetLastWin32Error()!=1072)throw new Win32Exception(Marshal.GetLastWin32Error());}
     public async Task<bool> WaitDeleted(CancellationToken ct)

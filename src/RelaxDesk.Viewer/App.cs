@@ -67,18 +67,19 @@ public sealed class App : Application
     public static void Main(string[] args)
     {
         VerificationMode=args.Any(value=>value.StartsWith("--",StringComparison.Ordinal));
-        if (args is ["--version"]) { Console.WriteLine(BuildIdentity.Version); return; }
-        if (args is ["--ice-runtime-check"])
+        switch (args)
         {
-            LibjuiceIceVideoPath.VerifyRuntime().GetAwaiter().GetResult();
-            Console.WriteLine("PASS libjuice loopback gathering");
-            return;
+            case ["--version"]:
+                Console.WriteLine(BuildIdentity.Version); return;
+            case ["--ice-runtime-check"]:
+                LibjuiceIceVideoPath.VerifyRuntime().GetAwaiter().GetResult();
+                Console.WriteLine("PASS libjuice loopback gathering");
+                return;
+            case ["--h264-444-probe"]:
+                Environment.ExitCode = H264444Codec.Probe(decode: true, CancellationToken.None) is null ? 1 : 0;
+                return;
         }
-        if (args is ["--h264-444-probe"])
-        {
-            Environment.ExitCode = H264444Codec.Probe(decode: true, CancellationToken.None) is null ? 1 : 0;
-            return;
-        }
+
         ViewerSmokeSettings? smoke = null;
         if (args is ["--render-smoke"])
         {
@@ -165,157 +166,305 @@ public sealed class App : Application
             {
                 Source = new Uri("/RelaxDesk.Viewer;component/Themes/ViewerTheme.xaml", UriKind.Relative)
             });
-            if (args is ["--desktop-input-probe"] or ["--elevated-key-probe"] or ["--elevated-mouse-probe"])
+            switch (args)
             {
-                WindowsSessionAccess.EnsureAllowed();
-                bool keyProbe = args[0] == "--elevated-key-probe";
-                bool mouseProbe = args[0] == "--elevated-mouse-probe";
-                if (keyProbe || mouseProbe) WindowsInputPrivilege.EnsureElevatedProcess();
-                var probe = new DesktopInputProbe(WindowsInputPrivilege.ReadProcessToken(), finishOnKey: keyProbe, finishOnMouse: mouseProbe);
-                app.Run(probe);
-                Console.WriteLine(JsonSerializer.Serialize(probe.Result));
-                if (keyProbe) Environment.ExitCode = probe.Result switch
+                case ["--desktop-input-probe"] or ["--elevated-key-probe"] or ["--elevated-mouse-probe"]:
                 {
-                    { KeyDowns: 1, KeyUps: 1 } => 0,
-                    { KeyDowns: 0, KeyUps: 0 } => 1,
-                    _ => 2
-                };
-                if (mouseProbe) Environment.ExitCode = probe.Result switch
+                    WindowsSessionAccess.EnsureAllowed();
+                    bool keyProbe = args[0] == "--elevated-key-probe";
+                    bool mouseProbe = args[0] == "--elevated-mouse-probe";
+                    if (keyProbe || mouseProbe) WindowsInputPrivilege.EnsureElevatedProcess();
+                    var probe = new DesktopInputProbe(WindowsInputPrivilege.ReadProcessToken(), finishOnKey: keyProbe, finishOnMouse: mouseProbe);
+                    app.Run(probe);
+                    Console.WriteLine(JsonSerializer.Serialize(probe.Result));
+                    if (keyProbe) Environment.ExitCode = probe.Result switch
+                    {
+                        { KeyDowns: 1, KeyUps: 1 } => 0,
+                        { KeyDowns: 0, KeyUps: 0 } => 1,
+                        _ => 2
+                    };
+                    if (mouseProbe) Environment.ExitCode = probe.Result switch
+                    {
+                        { ButtonDowns: 1, ButtonUps: 1 } => 0,
+                        { ButtonDowns: 0, ButtonUps: 0 } => 1,
+                        _ => 2
+                    };
+                    break;
+                }
+                case ["--input-latency-target"]:
+                    app.Run(new InputLatencyTarget());
+                    break;
+                default:
                 {
-                    { ButtonDowns: 1, ButtonUps: 1 } => 0,
-                    { ButtonDowns: 0, ButtonUps: 0 } => 1,
-                    _ => 2
-                };
-            }
-            else if (args is ["--input-latency-target"])
-                app.Run(new InputLatencyTarget());
-            else if (args.FirstOrDefault() == "--office-motion-target")
-            {
-                if (args.Length == 1) OfficeMotionTarget.Run(app, motionFrameRate ?? OfficeMotionClock.DefaultFrameRate);
-                else
-                {
-                    Console.Error.WriteLine("Usage: --office-motion-target [--fps <30|60>]");
-                    Environment.ExitCode = 2;
+                    if (args.FirstOrDefault() == "--office-motion-target")
+                    {
+                        if (args.Length == 1) OfficeMotionTarget.Run(app, motionFrameRate ?? OfficeMotionClock.DefaultFrameRate);
+                        else
+                        {
+                            Console.Error.WriteLine("Usage: --office-motion-target [--fps <30|60>]");
+                            Environment.ExitCode = 2;
+                        }
+                    }
+                    else switch (args)
+                    {
+                        case ["--error-details-contracts",var errorFixtures]:
+                            ViewerWindow.VerifyErrorDetails(app,errorFixtures);
+                            break;
+                        case ["--directory-ui-contracts"]:
+                            DeviceDirectoryWindow.Verify(app, new ViewerWindow(), "openDirectory", viewer: true);
+                            break;
+                        case ["--office-text-quality", "software" or "hardware"]:
+                            OfficeTextQuality.Run(args[1] == "hardware");
+                            break;
+                        case ["--multi-display-encoding-probe", "software" or "hardware"]:
+                            MultiDisplayEncodingProbe.Run(args[1] == "hardware");
+                            break;
+                        case ["--office-motion-quality", "software" or "hardware"]:
+                            OfficeTextQuality.Run(args[1] == "hardware", scrolling: true);
+                            break;
+                        case ["--office-codec-reference", var codecReference]:
+                            OfficeTextQuality.ExportReference(codecReference);
+                            break;
+                        case ["--text-quality-suite", var textQualityDir]:
+                            OfficeTextQuality.RunSuite(textQualityDir);
+                            break;
+                        case ["--quic-recovery-lifecycle"]:
+                            ViewerWindow.VerifyQuicRecoveryLifecycle(app);
+                            break;
+                        case ["--quic-recovery-lifecycle", "maximum-duration" or "input-idle"]:
+                            ViewerWindow.VerifyQuicRecoveryLifecycle(app, endReason: args[1] == "maximum-duration"
+                                ? SessionEndReason.MaximumDuration : SessionEndReason.InputIdleTimeout);
+                            break;
+                        case ["--network-change-recovery-lifecycle"]:
+                            ViewerWindow.VerifyQuicRecoveryLifecycle(app, routeChanged: true);
+                            break;
+                        case ["--pipeline-failure-contracts",var pipelineHost,var pipelineStage]:
+                            ViewerWindow.VerifyPipelineFailure(app,pipelineHost,pipelineStage);
+                            break;
+                        case ["--diagnostic-log-contracts",var diagnosticFixtures]:
+                            DiagnosticLogVerification.Run(app,diagnosticFixtures);
+                            break;
+                        case ["--viewport-contracts"]:
+                            ViewerWindow.VerifyViewport(app);
+                            break;
+                        case ["--physical-444-bitmap-contracts"]:
+                            PhysicalChromaVerification.Run(app);
+                            break;
+                        case ["--physical-444-bitmap-tls"]:
+                            PhysicalChromaVerification.Run(app, tlsLoopback: true);
+                            break;
+                        default:
+                        {
+                            if (args.FirstOrDefault() == "--physical-bitmap-motion-tls")
+                            {
+                                if (args is ["--physical-bitmap-motion-tls", "h264" or "h264-444"])
+                                    PhysicalChromaVerification.Run(app, tlsLoopback: true, motionCodec: args[1] == "h264" ? MediaCodec.H264 : MediaCodec.H264444);
+                                else
+                                {
+                                    Console.Error.WriteLine("Usage: --physical-bitmap-motion-tls <h264|h264-444>");
+                                    Environment.ExitCode = 2;
+                                }
+                            }
+                            else if (args is ["--bitmap-probe-contracts", var bitmapHost, "h264" or "h264-444" or "h264-444-1440p" or "h264-444-policy" or "h264-hardware-policy" or "rgb"])
+                                ViewerWindow.VerifyBitmapProbe(app, bitmapHost, args[^1], steadyState: steadyBitmap);
+                            else if (args.FirstOrDefault() == "--physical-host-bitmap-motion-tls")
+                            {
+                                switch (args)
+                                {
+                                    case ["--physical-host-bitmap-motion-tls", var motionHost, "h264" or "h264-hardware" or "h264-software" or "h264-444" or "rgb" or "rgb-full" or "rgb-refresh"]:
+                                        ViewerWindow.VerifyBitmapProbe(app, motionHost, args[^1], physicalMotion: true, framesPerSecond: motionFrameRate, steadyState: steadyBitmap);
+                                        break;
+                                    case ["--physical-host-bitmap-motion-tls", var shapedHost, "h264" or "h264-hardware" or "h264-software" or "h264-444" or "rgb" or "rgb-full", "--downstream-mbps", var rate] when
+                                        int.TryParse(rate, out int mbps) && mbps is > 0 and <= 1000:
+                                        ViewerWindow.VerifyBitmapProbe(app, shapedHost, args[2], physicalMotion: true, downstreamMbps: mbps, framesPerSecond: motionFrameRate, steadyState: steadyBitmap);
+                                        break;
+                                    default:
+                                        Console.Error.WriteLine("Usage: --physical-host-bitmap-motion-tls <Host.exe|Host.dll> <h264|h264-hardware|h264-software|h264-444|rgb|rgb-full> [--downstream-mbps <1-1000>] [--steady-state] [--fps <30|60>] or <Host.exe|Host.dll> rgb-refresh [--steady-state] [--fps <30|60>]");
+                                        Environment.ExitCode = 2;
+                                        break;
+                                }
+                            }
+                            else switch (args)
+                            {
+                                case ["--physical-444-decoder-restart"]:
+                                    PhysicalChromaVerification.Run(app, restartDecoder: true);
+                                    break;
+                                case ["--unified-session-contracts",var unifiedHost,var unifiedOutput]:
+                                    ViewerWindow.VerifyUnifiedSession(app,unifiedHost,unifiedOutput);
+                                    break;
+                                case ["--file-reattach-contracts", var fileReattachHost, var fileReattachOutput]:
+                                    ViewerWindow.VerifyFileReattach(app, fileReattachHost, fileReattachOutput);
+                                    break;
+                                case ["--control-fallback-contracts", var controlFallbackHost, var controlFallbackOutput]:
+                                    ViewerWindow.VerifyFileReattach(app, controlFallbackHost, controlFallbackOutput, controlFallback: true);
+                                    break;
+                                case ["--file-reattach-contracts" or "--control-fallback-contracts", var ipv6Host, var ipv6Output, "ipv6"]:
+                                    ViewerWindow.VerifyFileReattach(app, ipv6Host, ipv6Output, controlFallback: args[0] == "--control-fallback-contracts", ipv6: true);
+                                    break;
+                                case ["--relay-direct-control-contracts"]:
+                                    ViewerWindow.VerifyRelayDirectControl(app);
+                                    break;
+                                case ["--relay-direct-control-contracts", "reconnect"]:
+                                    ViewerWindow.VerifyRelayDirectControl(app, reconnect: true);
+                                    break;
+                                case ["--relay-direct-control-contracts", "reject-approval"]:
+                                    ViewerWindow.VerifyRelayDirectControl(app, rejectApproval: true);
+                                    break;
+                                case ["--relay-direct-control-contracts", "baseline"]:
+                                    ViewerWindow.VerifyRelayDirectControl(app, baseline: true);
+                                    break;
+                                case ["--relay-direct-control-contracts", "file-reattach"]:
+                                    ViewerWindow.VerifyRelayDirectControl(app, fileReattach: true);
+                                    break;
+                                case ["--audio-session-contracts",var audioHost]:
+                                    ViewerWindow.VerifyAudioSession(app,audioHost);
+                                    break;
+                                case ["--remote-audio-probe",var audioAddress,var audioPort,var audioUser]:
+                                    ViewerWindow.VerifyRemoteAudio(app,audioAddress,int.Parse(audioPort),audioUser);
+                                    break;
+                                case ["--history-contracts",var historyHost,var historyFixtures]:
+                                    ViewerWindow.VerifyConnectionHistory(app,historyHost,historyFixtures);
+                                    break;
+                                case ["--statistics-contracts",var statisticsHost,var statisticsFixtures]:
+                                    ViewerWindow.VerifyStatistics(app,statisticsHost,statisticsFixtures);
+                                    break;
+                                case ["--statistics-contracts",var udpStatisticsHost,var udpStatisticsFixtures,"udp"]:
+                                    ViewerWindow.VerifyStatistics(app,udpStatisticsHost,udpStatisticsFixtures,udp:true);
+                                    break;
+                                case ["--statistics-contracts",var fallbackStatisticsHost,var fallbackStatisticsFixtures,"oversized"]:
+                                    ViewerWindow.VerifyStatistics(app,fallbackStatisticsHost,fallbackStatisticsFixtures,oversized:true);
+                                    break;
+                                case ["--statistics-contracts",var tcpOnlyStatisticsHost,var tcpOnlyStatisticsFixtures,"host-without-udp"]:
+                                    ViewerWindow.VerifyStatistics(app,tcpOnlyStatisticsHost,tcpOnlyStatisticsFixtures,hostWithoutUdp:true);
+                                    break;
+                                case ["--statistics-contracts",var missingUdpHost,var missingUdpFixtures,"viewer-without-udp"]:
+                                    ViewerWindow.VerifyStatistics(app,missingUdpHost,missingUdpFixtures,viewerWithoutUdp:true);
+                                    break;
+                                case ["--localization-contracts",var languageOutput]:
+                                    ViewerWindow.VerifyLocalization(app,languageOutput);
+                                    break;
+                                case ["--automatic-quality-contracts",var qualityFixtures]:
+                                    ViewerWindow.VerifyAutomaticQuality(app,qualityFixtures);
+                                    break;
+                                case ["--pointer-contracts"]:
+                                    ViewerWindow.VerifyPointerPresentation(app);
+                                    break;
+                                case ["--pointer-sync-contracts",var pointerSyncHost]:
+                                    ViewerWindow.VerifyPointerSync(app,pointerSyncHost);
+                                    break;
+                                case ["--remote-pointer-probe",var pointerAddress,var pointerPort,var pointerUser,var pointerOutput,"gpu" or "cpu"]:
+                                    ViewerWindow.VerifyRemotePointer(app,pointerAddress,int.Parse(pointerPort),pointerUser,pointerOutput,args[^1]=="gpu");
+                                    break;
+                                case ["--video-settings-contracts",var settingsHost,var settingsMode]:
+                                    ViewerWindow.VerifyVideoSettings(app,settingsHost,settingsMode);
+                                    break;
+                                case ["--topology-race-contracts",var raceHost]:
+                                    ViewerWindow.VerifyDisplaySession(app,raceHost,initializationRace:true);
+                                    break;
+                                case ["--topology-session-contracts",var topologyHost]:
+                                    ViewerWindow.VerifyDisplaySession(app,topologyHost,true);
+                                    break;
+                                case ["--display-session-contracts",var displayHost]:
+                                    ViewerWindow.VerifyDisplaySession(app,displayHost);
+                                    break;
+                                case ["--independent-display-window-contracts", var independentDisplayHost]:
+                                    ViewerWindow.VerifyDisplaySession(app, independentDisplayHost, independent: true);
+                                    break;
+                                case ["--dual-4k-display-window-contracts", var dual4KDisplayHost]:
+                                    ViewerWindow.VerifyDisplaySession(app, dual4KDisplayHost, independent: true, oversized: true);
+                                    break;
+                                case ["--dual-4k-display-window-contracts", var sustainedBitmapHost, "sustained"]:
+                                    ViewerWindow.VerifyDisplaySession(app, sustainedBitmapHost, independent: true, oversized: true, sustainedBitmap: true);
+                                    break;
+                                case ["--dual-4k-display-window-contracts", var bitmapDecodeHost, "sustained-software" or "sustained-hardware" or "sustained-hardware-fallback"]:
+                                    ViewerWindow.VerifyDisplaySession(app, bitmapDecodeHost, independent: true, oversized: true, sustainedBitmap: true,
+                                        bitmapDecodeMode: args[^1] == "sustained-software" ? VideoDecodeMode.Software : VideoDecodeMode.HardwarePreferred,
+                                        bitmapDecodeFallback: args[^1] == "sustained-hardware-fallback");
+                                    break;
+                                case ["--dual-4k-gpu-window-contracts", var dual4KGpuHost]:
+                                    ViewerWindow.VerifyDisplaySession(app, dual4KGpuHost, gpu: true, independent: true, oversized: true);
+                                    break;
+                                case ["--dual-4k-gpu-fallback-contracts", var dual4KFallbackHost]:
+                                    ViewerWindow.VerifyDisplaySession(app, dual4KFallbackHost, gpu: true, independent: true, oversized: true, gpuFallback: true);
+                                    break;
+                                case ["--dual-4k-stream-recovery-contracts", var dual4KRecoveryHost]:
+                                    ViewerWindow.VerifyDisplaySession(app, dual4KRecoveryHost, gpu: true, independent: true, oversized: true, recoverStream: true);
+                                    break;
+                                case ["--dual-4k-first-frame-timeout-contracts", var dual4KStallHost]:
+                                    ViewerWindow.VerifyDisplaySession(app, dual4KStallHost, gpu: true, independent: true, oversized: true, stallFirstFrame: true);
+                                    break;
+                                case ["--dual-4k-first-frame-timeout-contracts", var dual4KStallBitmapHost, "bitmap"]:
+                                    ViewerWindow.VerifyDisplaySession(app, dual4KStallBitmapHost, independent: true, oversized: true, stallFirstFrame: true);
+                                    break;
+                                case ["--dual-4k-bitrate-budget-contracts", var dual4KBudgetHost]:
+                                    ViewerWindow.VerifyDisplaySession(app, dual4KBudgetHost, independent: true, oversized: true, capped: true);
+                                    break;
+                                case ["--gpu-display-session-contracts",var gpuDisplayHost]:
+                                    ViewerWindow.VerifyDisplaySession(app,gpuDisplayHost,gpu:true);
+                                    break;
+                                case ["--input-ui-contracts"]:
+                                    ViewerWindow.VerifyInputUi(app);
+                                    break;
+                                case ["--display-pointer-input-contracts"]:
+                                    ViewerWindow.VerifyDisplayPointerInput(app);
+                                    break;
+                                case ["--hwnd-contracts"]:
+                                    HwndLifecycleVerification.Run(app);
+                                    break;
+                                case ["--toolbar-contracts"]:
+                                    ToolbarVerification.Run(app);
+                                    break;
+                                case ["--interaction-preview", var interactionOutput]:
+                                    ViewerWindow.RunInteractionPreview(app, interactionOutput);
+                                    break;
+                                case ["--fullscreen-contracts", var fullscreenOutput]:
+                                    ViewerWindow.VerifyFullscreenInteraction(app, fullscreenOutput);
+                                    break;
+                                case ["--device-session-contracts", var sessionHost, var sessionOutput]:
+                                    ComputerManagerWindow.VerifySessions(app, sessionHost, sessionOutput);
+                                    break;
+                                case ["--device-manager-contracts", var statusHost, var deviceOutput]:
+                                    ComputerManagerWindow.Verify(app, statusHost, deviceOutput);
+                                    break;
+                                case ["--credential-contracts"]:
+                                    ViewerWindow.VerifySavedCredentials(app);
+                                    break;
+                                case ["--connection-file-contracts"]:
+                                    ConnectionFileVerification.Run();
+                                    break;
+                                case ["--connection-file-ui-contracts", var connectionOutput]:
+                                    ComputerManagerWindow.VerifyConnectionFileImport(app, connectionOutput);
+                                    break;
+                                case ["--design-contracts", var designOutput]:
+                                    ViewerWindow.VerifyDesign(app, designOutput);
+                                    break;
+                                case ["--clipboard-paste-window"]:
+                                    ClipboardPasteWindowVerification.Run(app);
+                                    break;
+                                case ["--keyboard-contracts"]:
+                                    KeyboardFocusVerification.Run(app);
+                                    break;
+                                case ["--ui-contracts"]:
+                                    ViewerUiVerification.Run(app, null);
+                                    break;
+                                case ["--ui-contracts", var output]:
+                                    ViewerUiVerification.Run(app, output);
+                                    break;
+                                default:
+                                {
+                                    if (smoke is not null) app.Run(new ViewerWindow(smoke));
+                                    else app.Run(new ComputerManagerWindow());
+                                    break;
+                                }
+                            }
+
+                            break;
+                        }
+                    }
+
+                    break;
                 }
             }
-            else if(args is ["--error-details-contracts",var errorFixtures])ViewerWindow.VerifyErrorDetails(app,errorFixtures);
-            else if (args is ["--directory-ui-contracts"]) DeviceDirectoryWindow.Verify(app, new ViewerWindow(), "openDirectory", viewer: true);
-            else if(args is ["--office-text-quality", "software" or "hardware"])OfficeTextQuality.Run(args[1] == "hardware");
-            else if (args is ["--multi-display-encoding-probe", "software" or "hardware"]) MultiDisplayEncodingProbe.Run(args[1] == "hardware");
-            else if(args is ["--office-motion-quality", "software" or "hardware"])OfficeTextQuality.Run(args[1] == "hardware", scrolling: true);
-            else if(args is ["--office-codec-reference", var codecReference])OfficeTextQuality.ExportReference(codecReference);
-            else if(args is ["--text-quality-suite", var textQualityDir])OfficeTextQuality.RunSuite(textQualityDir);
-            else if (args is ["--quic-recovery-lifecycle"]) ViewerWindow.VerifyQuicRecoveryLifecycle(app);
-            else if (args is ["--quic-recovery-lifecycle", "maximum-duration" or "input-idle"])
-                ViewerWindow.VerifyQuicRecoveryLifecycle(app, endReason: args[1] == "maximum-duration"
-                    ? SessionEndReason.MaximumDuration : SessionEndReason.InputIdleTimeout);
-            else if (args is ["--network-change-recovery-lifecycle"]) ViewerWindow.VerifyQuicRecoveryLifecycle(app, routeChanged: true);
-            else if(args is ["--pipeline-failure-contracts",var pipelineHost,var pipelineStage])ViewerWindow.VerifyPipelineFailure(app,pipelineHost,pipelineStage);
-            else if(args is ["--diagnostic-log-contracts",var diagnosticFixtures])DiagnosticLogVerification.Run(app,diagnosticFixtures);
-            else if(args is ["--viewport-contracts"])ViewerWindow.VerifyViewport(app);
-            else if (args is ["--physical-444-bitmap-contracts"]) PhysicalChromaVerification.Run(app);
-            else if (args is ["--physical-444-bitmap-tls"]) PhysicalChromaVerification.Run(app, tlsLoopback: true);
-            else if (args.FirstOrDefault() == "--physical-bitmap-motion-tls")
-            {
-                if (args is ["--physical-bitmap-motion-tls", "h264" or "h264-444"])
-                    PhysicalChromaVerification.Run(app, tlsLoopback: true, motionCodec: args[1] == "h264" ? MediaCodec.H264 : MediaCodec.H264444);
-                else
-                {
-                    Console.Error.WriteLine("Usage: --physical-bitmap-motion-tls <h264|h264-444>");
-                    Environment.ExitCode = 2;
-                }
-            }
-            else if (args is ["--bitmap-probe-contracts", var bitmapHost, "h264" or "h264-444" or "h264-444-1440p" or "h264-444-policy" or "h264-hardware-policy" or "rgb"])
-                ViewerWindow.VerifyBitmapProbe(app, bitmapHost, args[^1], steadyState: steadyBitmap);
-            else if (args.FirstOrDefault() == "--physical-host-bitmap-motion-tls")
-            {
-                if (args is ["--physical-host-bitmap-motion-tls", var motionHost, "h264" or "h264-hardware" or "h264-software" or "h264-444" or "rgb" or "rgb-full" or "rgb-refresh"])
-                    ViewerWindow.VerifyBitmapProbe(app, motionHost, args[^1], physicalMotion: true, framesPerSecond: motionFrameRate, steadyState: steadyBitmap);
-                else if (args is ["--physical-host-bitmap-motion-tls", var shapedHost, "h264" or "h264-hardware" or "h264-software" or "h264-444" or "rgb" or "rgb-full", "--downstream-mbps", var rate] &&
-                    int.TryParse(rate, out int mbps) && mbps is > 0 and <= 1000)
-                    ViewerWindow.VerifyBitmapProbe(app, shapedHost, args[2], physicalMotion: true, downstreamMbps: mbps, framesPerSecond: motionFrameRate, steadyState: steadyBitmap);
-                else
-                {
-                    Console.Error.WriteLine("Usage: --physical-host-bitmap-motion-tls <Host.exe|Host.dll> <h264|h264-hardware|h264-software|h264-444|rgb|rgb-full> [--downstream-mbps <1-1000>] [--steady-state] [--fps <30|60>] or <Host.exe|Host.dll> rgb-refresh [--steady-state] [--fps <30|60>]");
-                    Environment.ExitCode = 2;
-                }
-            }
-            else if (args is ["--physical-444-decoder-restart"]) PhysicalChromaVerification.Run(app, restartDecoder: true);
-            else if(args is ["--unified-session-contracts",var unifiedHost,var unifiedOutput])ViewerWindow.VerifyUnifiedSession(app,unifiedHost,unifiedOutput);
-            else if (args is ["--file-reattach-contracts", var fileReattachHost, var fileReattachOutput])
-                ViewerWindow.VerifyFileReattach(app, fileReattachHost, fileReattachOutput);
-            else if (args is ["--control-fallback-contracts", var controlFallbackHost, var controlFallbackOutput])
-                ViewerWindow.VerifyFileReattach(app, controlFallbackHost, controlFallbackOutput, controlFallback: true);
-            else if (args is ["--file-reattach-contracts" or "--control-fallback-contracts", var ipv6Host, var ipv6Output, "ipv6"])
-                ViewerWindow.VerifyFileReattach(app, ipv6Host, ipv6Output, controlFallback: args[0] == "--control-fallback-contracts", ipv6: true);
-            else if (args is ["--relay-direct-control-contracts"])
-                ViewerWindow.VerifyRelayDirectControl(app);
-            else if (args is ["--relay-direct-control-contracts", "reconnect"])
-                ViewerWindow.VerifyRelayDirectControl(app, reconnect: true);
-            else if (args is ["--relay-direct-control-contracts", "reject-approval"])
-                ViewerWindow.VerifyRelayDirectControl(app, rejectApproval: true);
-            else if (args is ["--relay-direct-control-contracts", "baseline"])
-                ViewerWindow.VerifyRelayDirectControl(app, baseline: true);
-            else if (args is ["--relay-direct-control-contracts", "file-reattach"])
-                ViewerWindow.VerifyRelayDirectControl(app, fileReattach: true);
-            else if(args is ["--audio-session-contracts",var audioHost])ViewerWindow.VerifyAudioSession(app,audioHost);
-            else if(args is ["--remote-audio-probe",var audioAddress,var audioPort,var audioUser])ViewerWindow.VerifyRemoteAudio(app,audioAddress,int.Parse(audioPort),audioUser);
-            else if(args is ["--history-contracts",var historyHost,var historyFixtures])ViewerWindow.VerifyConnectionHistory(app,historyHost,historyFixtures);
-            else if(args is ["--statistics-contracts",var statisticsHost,var statisticsFixtures])ViewerWindow.VerifyStatistics(app,statisticsHost,statisticsFixtures);
-            else if(args is ["--statistics-contracts",var udpStatisticsHost,var udpStatisticsFixtures,"udp"])ViewerWindow.VerifyStatistics(app,udpStatisticsHost,udpStatisticsFixtures,udp:true);
-            else if(args is ["--statistics-contracts",var fallbackStatisticsHost,var fallbackStatisticsFixtures,"oversized"])ViewerWindow.VerifyStatistics(app,fallbackStatisticsHost,fallbackStatisticsFixtures,oversized:true);
-            else if(args is ["--statistics-contracts",var tcpOnlyStatisticsHost,var tcpOnlyStatisticsFixtures,"host-without-udp"])ViewerWindow.VerifyStatistics(app,tcpOnlyStatisticsHost,tcpOnlyStatisticsFixtures,hostWithoutUdp:true);
-            else if(args is ["--statistics-contracts",var missingUdpHost,var missingUdpFixtures,"viewer-without-udp"])ViewerWindow.VerifyStatistics(app,missingUdpHost,missingUdpFixtures,viewerWithoutUdp:true);
-            else if(args is ["--localization-contracts",var languageOutput])ViewerWindow.VerifyLocalization(app,languageOutput);
-            else if(args is ["--automatic-quality-contracts",var qualityFixtures])ViewerWindow.VerifyAutomaticQuality(app,qualityFixtures);
-            else if(args is ["--pointer-contracts"])ViewerWindow.VerifyPointerPresentation(app);
-            else if(args is ["--pointer-sync-contracts",var pointerSyncHost])ViewerWindow.VerifyPointerSync(app,pointerSyncHost);
-            else if(args is ["--remote-pointer-probe",var pointerAddress,var pointerPort,var pointerUser,var pointerOutput,"gpu" or "cpu"])ViewerWindow.VerifyRemotePointer(app,pointerAddress,int.Parse(pointerPort),pointerUser,pointerOutput,args[^1]=="gpu");
-            else if(args is ["--video-settings-contracts",var settingsHost,var settingsMode])ViewerWindow.VerifyVideoSettings(app,settingsHost,settingsMode);
-            else if(args is ["--topology-race-contracts",var raceHost])ViewerWindow.VerifyDisplaySession(app,raceHost,initializationRace:true);
-            else if(args is ["--topology-session-contracts",var topologyHost])ViewerWindow.VerifyDisplaySession(app,topologyHost,true);
-            else if(args is ["--display-session-contracts",var displayHost])ViewerWindow.VerifyDisplaySession(app,displayHost);
-            else if (args is ["--independent-display-window-contracts", var independentDisplayHost])
-                ViewerWindow.VerifyDisplaySession(app, independentDisplayHost, independent: true);
-            else if (args is ["--dual-4k-display-window-contracts", var dual4KDisplayHost])
-                ViewerWindow.VerifyDisplaySession(app, dual4KDisplayHost, independent: true, oversized: true);
-            else if (args is ["--dual-4k-display-window-contracts", var sustainedBitmapHost, "sustained"])
-                ViewerWindow.VerifyDisplaySession(app, sustainedBitmapHost, independent: true, oversized: true, sustainedBitmap: true);
-            else if (args is ["--dual-4k-display-window-contracts", var bitmapDecodeHost, "sustained-software" or "sustained-hardware" or "sustained-hardware-fallback"])
-                ViewerWindow.VerifyDisplaySession(app, bitmapDecodeHost, independent: true, oversized: true, sustainedBitmap: true,
-                    bitmapDecodeMode: args[^1] == "sustained-software" ? VideoDecodeMode.Software : VideoDecodeMode.HardwarePreferred,
-                    bitmapDecodeFallback: args[^1] == "sustained-hardware-fallback");
-            else if (args is ["--dual-4k-gpu-window-contracts", var dual4KGpuHost])
-                ViewerWindow.VerifyDisplaySession(app, dual4KGpuHost, gpu: true, independent: true, oversized: true);
-            else if (args is ["--dual-4k-gpu-fallback-contracts", var dual4KFallbackHost])
-                ViewerWindow.VerifyDisplaySession(app, dual4KFallbackHost, gpu: true, independent: true, oversized: true, gpuFallback: true);
-            else if (args is ["--dual-4k-stream-recovery-contracts", var dual4KRecoveryHost])
-                ViewerWindow.VerifyDisplaySession(app, dual4KRecoveryHost, gpu: true, independent: true, oversized: true, recoverStream: true);
-            else if (args is ["--dual-4k-first-frame-timeout-contracts", var dual4KStallHost])
-                ViewerWindow.VerifyDisplaySession(app, dual4KStallHost, gpu: true, independent: true, oversized: true, stallFirstFrame: true);
-            else if (args is ["--dual-4k-first-frame-timeout-contracts", var dual4KStallBitmapHost, "bitmap"])
-                ViewerWindow.VerifyDisplaySession(app, dual4KStallBitmapHost, independent: true, oversized: true, stallFirstFrame: true);
-            else if (args is ["--dual-4k-bitrate-budget-contracts", var dual4KBudgetHost])
-                ViewerWindow.VerifyDisplaySession(app, dual4KBudgetHost, independent: true, oversized: true, capped: true);
-            else if(args is ["--gpu-display-session-contracts",var gpuDisplayHost])ViewerWindow.VerifyDisplaySession(app,gpuDisplayHost,gpu:true);
-            else if(args is ["--input-ui-contracts"])ViewerWindow.VerifyInputUi(app);
-            else if (args is ["--display-pointer-input-contracts"]) ViewerWindow.VerifyDisplayPointerInput(app);
-            else if (args is ["--hwnd-contracts"]) HwndLifecycleVerification.Run(app);
-            else if (args is ["--toolbar-contracts"]) ToolbarVerification.Run(app);
-            else if (args is ["--interaction-preview", var interactionOutput]) ViewerWindow.RunInteractionPreview(app, interactionOutput);
-            else if (args is ["--fullscreen-contracts", var fullscreenOutput]) ViewerWindow.VerifyFullscreenInteraction(app, fullscreenOutput);
-            else if (args is ["--device-session-contracts", var sessionHost, var sessionOutput]) ComputerManagerWindow.VerifySessions(app, sessionHost, sessionOutput);
-            else if (args is ["--device-manager-contracts", var statusHost, var deviceOutput]) ComputerManagerWindow.Verify(app, statusHost, deviceOutput);
-            else if (args is ["--credential-contracts"]) ViewerWindow.VerifySavedCredentials(app);
-            else if (args is ["--connection-file-contracts"]) ConnectionFileVerification.Run();
-            else if (args is ["--connection-file-ui-contracts", var connectionOutput]) ComputerManagerWindow.VerifyConnectionFileImport(app, connectionOutput);
-            else if (args is ["--design-contracts", var designOutput]) ViewerWindow.VerifyDesign(app, designOutput);
-            else if (args is ["--clipboard-paste-window"]) ClipboardPasteWindowVerification.Run(app);
-            else if (args is ["--keyboard-contracts"]) KeyboardFocusVerification.Run(app);
-            else if (args is ["--ui-contracts"]) ViewerUiVerification.Run(app, null);
-            else if (args is ["--ui-contracts", var output]) ViewerUiVerification.Run(app, output);
-            else if (smoke is not null) app.Run(new ViewerWindow(smoke));
-            else app.Run(new ComputerManagerWindow());
         }
         finally { ViewerSessionLog.Close(); if (previousDpi != 0) SetThreadDpiAwarenessContext(previousDpi); }
     }

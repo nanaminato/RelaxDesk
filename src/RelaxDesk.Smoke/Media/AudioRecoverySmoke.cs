@@ -301,12 +301,17 @@ internal static class AudioRecoverySmoke
                     while (true)
                     {
                         var packet = await SessionControl.Read(control, ct);
-                        if (packet.Kind == "pong-v2") pongs++;
-                        if (packet.Kind == AudioRecoveryProtocol.OfferKind)
+                        switch (packet.Kind)
                         {
-                            if (!AudioRecoveryProtocol.IsDatagramOffer(packet))
-                                throw new IOException("Unexpected second reliable fallback");
-                            return packet;
+                            case "pong-v2":
+                                pongs++;
+                                break;
+                            case AudioRecoveryProtocol.OfferKind:
+                            {
+                                if (!AudioRecoveryProtocol.IsDatagramOffer(packet))
+                                    throw new IOException("Unexpected second reliable fallback");
+                                return packet;
+                            }
                         }
                     }
                 }

@@ -15,8 +15,14 @@ public sealed class DirectoryPreferences(bool host)
             using var key = Registry.CurrentUser.OpenSubKey(KeyPath);
             if (key?.GetValue(_valueName) is not string[] { Length: 2 or 3 or 4 } values ||
                 DeviceDirectorySettings.Parse(values[0], values[1]) is not { } settings) return null;
-            if (values.Length == 2) return settings;
-            if (values.Length == 4 && values[3] != "direct") return null;
+            switch (values.Length)
+            {
+                case 2:
+                    return settings;
+                case 4 when values[3] != "direct":
+                    return null;
+            }
+
             string? pin = values.Length == 4 && values[2] == "-" ? null : values[2];
             if (pin is not null && (pin.Length != 64 || !pin.All(char.IsAsciiHexDigit))) return null;
             return settings with { CertificateSha256 = pin?.ToUpperInvariant(), UseSystemProxy = values.Length != 4 };

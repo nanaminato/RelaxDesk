@@ -32,8 +32,16 @@ internal static class LocalInputConsoleVerification
         window.PreviewKeyDown += (_, e) =>
         {
             if (e.IsRepeat) return;
-            if (e.Key == Key.F8) Report($"key F8 delivered during {stage}");
-            if (e.Key == Key.F7) Report($"key F7 delivered during {stage}");
+            switch (e.Key)
+            {
+                case Key.F8:
+                    Report($"key F8 delivered during {stage}");
+                    break;
+                case Key.F7:
+                    Report($"key F7 delivered during {stage}");
+                    break;
+            }
+
             if (e.Key != Key.F9 || hooks is not null) return;
             hooks = new LocalInputHooks(TimeSpan.FromSeconds(60), async () =>
             {

@@ -1594,238 +1594,247 @@ internal static class VideoHostSession
             {
                 var packet = await (directControlMigration?.Read(session.Token) ?? controlFallback?.Read(session.Token) ??
                     SessionControl.Read(controlTraffic, session.Token));
-                if (packet.Kind == QuicRecoveryProtocol.IceDescriptionKind)
+                switch (packet.Kind)
                 {
-                    var pendingIce = Volatile.Read(ref currentProbe);
-                    if (!iceRecovery || !QuicRecoveryProtocol.IsIceDescription(packet) ||
-                        packet.Sequence > Interlocked.Read(ref lastRecoveryOffer) ||
-                        pendingIce?.Attempt == packet.Sequence &&
-                        !pendingIce.IceDescription.TrySetResult(IceVideoProtocol.FilterDescription(packet.Text)))
-                        throw new InvalidDataException("Unexpected ICE recovery description");
-                    continue;
-                }
-                if (packet.Kind == QuicRecoveryProtocol.ResultKind)
-                {
-                    if (packet.Sequence <= 0 || packet != QuicRecoveryProtocol.Result(packet.Sequence, packet.Width) ||
-                        packet.Width != 0 && !QuicDatagramAttachment.ValidBudget(packet.Width))
-                        throw new InvalidDataException("Invalid QUIC recovery result");
-                    var probe = Volatile.Read(ref currentProbe);
-                    if (packet.Sequence > Interlocked.Read(ref lastRecoveryOffer) ||
-                        probe?.Attempt == packet.Sequence && !probe.Result.TrySetResult(packet))
-                        throw new InvalidDataException("Unexpected QUIC recovery result");
-                    continue;
-                }
-                if (packet.Kind is "input" or "input-v2")
-                {
-                    if (synthetic && displays is null && elevated is null) throw new AuthenticationException("Input disabled in synthetic video test");
-                    Task<bool>? forwarding = null;
-                    string? nextElevatedDisplay = null;
-                    if (!gate.TryExecuteInput(packet, () => {
-                        session.Token.ThrowIfCancellationRequested();
-                        if (desktopPause.IsPaused) return;
-                        void Inject()
-                        {
-                            if (packet.DisplayId is { } targetId)
-                            {
-                                lock (independentInputSync)
+                    case QuicRecoveryProtocol.IceDescriptionKind:
+                    {
+                        var pendingIce = Volatile.Read(ref currentProbe);
+                        if (!iceRecovery || !QuicRecoveryProtocol.IsIceDescription(packet) ||
+                            packet.Sequence > Interlocked.Read(ref lastRecoveryOffer) ||
+                            pendingIce?.Attempt == packet.Sequence &&
+                            !pendingIce.IceDescription.TrySetResult(IceVideoProtocol.FilterDescription(packet.Text)))
+                            throw new InvalidDataException("Unexpected ICE recovery description");
+                        continue;
+                    }
+                    case QuicRecoveryProtocol.ResultKind:
+                    {
+                        if (packet.Sequence <= 0 || packet != QuicRecoveryProtocol.Result(packet.Sequence, packet.Width) ||
+                            packet.Width != 0 && !QuicDatagramAttachment.ValidBudget(packet.Width))
+                            throw new InvalidDataException("Invalid QUIC recovery result");
+                        var probe = Volatile.Read(ref currentProbe);
+                        if (packet.Sequence > Interlocked.Read(ref lastRecoveryOffer) ||
+                            probe?.Attempt == packet.Sequence && !probe.Result.TrySetResult(packet))
+                            throw new InvalidDataException("Unexpected QUIC recovery result");
+                        continue;
+                    }
+                    case "input" or "input-v2":
+                    {
+                        if (synthetic && displays is null && elevated is null) throw new AuthenticationException("Input disabled in synthetic video test");
+                        Task<bool>? forwarding = null;
+                        string? nextElevatedDisplay = null;
+                        if (!gate.TryExecuteInput(packet, () => {
+                                session.Token.ThrowIfCancellationRequested();
+                                if (desktopPause.IsPaused) return;
+                                void Inject()
                                 {
-                                    if (!independentOnly || elevated is not null ||
-                                        !independentInputTargets.TryGetValue(targetId, out var target) ||
-                                        target.Generation != packet.DisplayGeneration) return;
-                                    inputTarget = target.Selection;
-                                    try
+                                    if (packet.DisplayId is { } targetId)
                                     {
-                                        if (inputDesktop!.TryInjectOrdinary(packet.Input!))
+                                        lock (independentInputSync)
+                                        {
+                                            if (!independentOnly || elevated is not null ||
+                                                !independentInputTargets.TryGetValue(targetId, out var target) ||
+                                                target.Generation != packet.DisplayGeneration) return;
+                                            inputTarget = target.Selection;
+                                            try
+                                            {
+                                                if (inputDesktop!.TryInjectOrdinary(packet.Input!))
+                                                {
+                                                    recordInputActivity?.Invoke();
+                                                    if (synthetic) HostSessionLog.Write($"test_independent_display_input display={targetId}");
+                                                }
+                                            }
+                                            finally { inputTarget = null; }
+                                        }
+                                        return;
+                                    }
+                                    if (packet.Input?.Kind == "sas")
+                                    {
+                                        if (elevated?.LockedConsole == true &&
+                                            Volatile.Read(ref desktopBinding) is { } sasBinding &&
+                                            sasBinding.DisplayGeneration == packet.DisplayGeneration &&
+                                            elevated.RequestSecureAttention(sasBinding.Epoch))
+                                            recordInputActivity?.Invoke();
+                                        return;
+                                    }
+                                    if (synthetic && elevated is null)
+                                    {
+                                        if (packet.Input is { } fixtureInput) inputDesktop!.Inject(fixtureInput);
+                                        else inputDesktop!.InjectLegacy(packet.Code, packet.Up, packet.X, packet.Y);
+                                        recordInputActivity?.Invoke();
+                                        HostSessionLog.Write($"test_display_input generation={packet.DisplayGeneration}");
+                                        return;
+                                    }
+                                    if (elevated is not null)
+                                    {
+                                        long inputEpoch = 0;
+                                        if (elevated.Desktop is not null)
+                                        {
+                                            var binding = Volatile.Read(ref desktopBinding);
+                                            if (binding is null || binding.DisplayGeneration != packet.DisplayGeneration) return;
+                                            inputEpoch = binding.Epoch;
+                                        }
+                                        var device = (displays?.Active ?? displaySelection)?.Device;
+                                        if (device != elevatedDisplay) nextElevatedDisplay = device;
+                                        // Start the writer reservation while display and input admission
+                                        // are ordered, then await the pipe after leaving both locks.
+                                        forwarding = elevated.Send(packet.Input ?? throw new InvalidDataException("Administrator input requires rich input"),
+                                            session.Token, inputEpoch, nextElevatedDisplay, canForwardInput);
+                                    }
+                                    else
+                                    {
+                                        bool accepted = packet.Input is { } rich ? inputDesktop!.TryInjectOrdinary(rich) :
+                                            inputDesktop!.TryInjectOrdinaryLegacy(packet.Code,packet.Up,packet.X,packet.Y);
+                                        if (accepted)
                                         {
                                             recordInputActivity?.Invoke();
-                                            if (synthetic) HostSessionLog.Write($"test_independent_display_input display={targetId}");
+                                            if (Interlocked.Exchange(ref firstInputApplied, 1) == 0)
+                                                HostSessionLog.Write("input_first_applied");
+                                        }
+                                        bool blocked = !accepted;
+                                        if (blocked != ordinaryInputBlocked)
+                                        {
+                                            ordinaryInputBlocked = blocked;
+                                            HostSessionLog.Write(blocked
+                                                ? "ordinary_input_temporarily_blocked " + WindowsInputPrivilege.ForegroundDiagnostic()
+                                                : "ordinary_input_restored");
+                                            if (shellSessionId is not null)
+                                                ShellBridge.Emit(blocked ? "ordinary-input-blocked" : "ordinary-input-restored", sessionId: shellSessionId);
                                         }
                                     }
-                                    finally { inputTarget = null; }
                                 }
-                                return;
-                            }
-                            if (packet.Input?.Kind == "sas")
+                                try{if(displays is null)Inject();else if(!displays.Switch.TryInput(packet.DisplayGeneration,Inject)&&Interlocked.Increment(ref ignoredDisplayInputs)==1)HostSessionLog.Write("display_input_ignored reason=stale-or-switching");}
+                                catch(DisplayTopologyChangedException changed)when(displays?.TopologyEnabled==true){displays.Observe(changed.Displays,ReleaseDisplayInput);}
+                                catch(DisplayMetadataUnavailableException)when(displays?.TopologyEnabled==true){displays.MetadataUnavailable(ReleaseDisplayInput);}
+                            })) throw new AuthenticationException("Input authorization revoked");
+                        if (forwarding is not null)
+                        {
+                            try
                             {
-                                if (elevated?.LockedConsole == true &&
-                                    Volatile.Read(ref desktopBinding) is { } sasBinding &&
-                                    sasBinding.DisplayGeneration == packet.DisplayGeneration &&
-                                    elevated.RequestSecureAttention(sasBinding.Epoch))
-                                    recordInputActivity?.Invoke();
-                                return;
-                            }
-                            if (synthetic && elevated is null)
-                            {
-                                if (packet.Input is { } fixtureInput) inputDesktop!.Inject(fixtureInput);
-                                else inputDesktop!.InjectLegacy(packet.Code, packet.Up, packet.X, packet.Y);
-                                recordInputActivity?.Invoke();
-                                HostSessionLog.Write($"test_display_input generation={packet.DisplayGeneration}");
-                                return;
-                            }
-                            if (elevated is not null)
-                            {
-                                long inputEpoch = 0;
-                                if (elevated.Desktop is not null)
+                                if (await forwarding)
                                 {
-                                    var binding = Volatile.Read(ref desktopBinding);
-                                    if (binding is null || binding.DisplayGeneration != packet.DisplayGeneration) return;
-                                    inputEpoch = binding.Epoch;
+                                    recordInputActivity?.Invoke();
+                                    elevatedDisplay = nextElevatedDisplay ?? elevatedDisplay;
+                                    if (!elevatedInputForwarded)
+                                    {
+                                        elevatedInputForwarded = true;
+                                        HostSessionLog.Write("admin_input_first_forwarded");
+                                    }
                                 }
-                                var device = (displays?.Active ?? displaySelection)?.Device;
-                                if (device != elevatedDisplay) nextElevatedDisplay = device;
-                                // Start the writer reservation while display and input admission
-                                // are ordered, then await the pipe after leaving both locks.
-                                forwarding = elevated.Send(packet.Input ?? throw new InvalidDataException("Administrator input requires rich input"),
-                                    session.Token, inputEpoch, nextElevatedDisplay, canForwardInput);
                             }
+                            catch (Exception error) when (!session.IsCancellationRequested && error is IOException or ObjectDisposedException or OperationCanceledException)
+                            {
+                                failures.Record("admin-input", "input-forward", 0, error);
+                                throw;
+                            }
+                        }
+                        continue;
+                    }
+                    case MicrophoneControl.QueryStatus when microphoneUnavailable is not null:
+                    {
+                        if (!MicrophoneControl.IsStatusQuery(packet, lastMicrophoneRequest))
+                            throw new InvalidDataException("Invalid microphone status query");
+                        lastMicrophoneRequest = packet.Sequence;
+                        await WriteControl(new(MicrophoneControl.Status, packet.Sequence, Text: GetMicrophoneUnavailable()));
+                        continue;
+                    }
+                    case MicrophoneControl.Start or MicrophoneControl.Stop when
+                        hello.MicrophoneFormat == MicrophoneProtocol.Format:
+                    {
+                        if (packet.Kind == MicrophoneControl.Stop && packet.Sequence != fixtureMicrophoneRequest &&
+                            packet.Sequence > 0 && packet.Sequence <= lastMicrophoneRequest &&
+                            packet == new Packet(MicrophoneControl.Stop, packet.Sequence))
+                            continue;
+                        if (!MicrophoneControl.IsRequest(packet, lastMicrophoneRequest,
+                                packet.Kind == MicrophoneControl.Stop
+                                    ? (microphoneAvailable ? fixtureMicrophoneRequest : lastMicrophoneRequest) : 0))
+                            throw new InvalidDataException("Invalid microphone control event");
+                        if (packet.Kind == MicrophoneControl.Start)
+                        {
+                            lastMicrophoneRequest = packet.Sequence;
+                            if (!microphoneAvailable)
+                                await WriteControl(new(MicrophoneControl.Status, packet.Sequence, Text: GetMicrophoneUnavailable()));
+                            // Cancellation starts cleanup but does not release the
+                            // attachment lease. Keep reading desktop controls while it drains.
+                            else if (!fixtureMicrophoneWorker.IsCompleted)
+                                await WriteControl(new(MicrophoneControl.Status, packet.Sequence, Text: "busy"));
                             else
                             {
-                                bool accepted = packet.Input is { } rich ? inputDesktop!.TryInjectOrdinary(rich) :
-                                    inputDesktop!.TryInjectOrdinaryLegacy(packet.Code,packet.Up,packet.X,packet.Y);
-                                if (accepted)
-                                {
-                                    recordInputActivity?.Invoke();
-                                    if (Interlocked.Exchange(ref firstInputApplied, 1) == 0)
-                                        HostSessionLog.Write("input_first_applied");
-                                }
-                                bool blocked = !accepted;
-                                if (blocked != ordinaryInputBlocked)
-                                {
-                                    ordinaryInputBlocked = blocked;
-                                    HostSessionLog.Write(blocked
-                                        ? "ordinary_input_temporarily_blocked " + WindowsInputPrivilege.ForegroundDiagnostic()
-                                        : "ordinary_input_restored");
-                                    if (shellSessionId is not null)
-                                        ShellBridge.Emit(blocked ? "ordinary-input-blocked" : "ordinary-input-restored", sessionId: shellSessionId);
-                                }
+                                await fixtureMicrophoneWorker;
+                                fixtureMicrophoneLifetime?.Dispose();
+                                fixtureMicrophoneLifetime = CancellationTokenSource.CreateLinkedTokenSource(session.Token);
+                                fixtureMicrophoneRequest = packet.Sequence;
+                                fixtureMicrophoneWorker = RunMicrophone(packet.Sequence, fixtureMicrophoneLifetime.Token);
                             }
                         }
-                        try{if(displays is null)Inject();else if(!displays.Switch.TryInput(packet.DisplayGeneration,Inject)&&Interlocked.Increment(ref ignoredDisplayInputs)==1)HostSessionLog.Write("display_input_ignored reason=stale-or-switching");}
-                        catch(DisplayTopologyChangedException changed)when(displays?.TopologyEnabled==true){displays.Observe(changed.Displays,ReleaseDisplayInput);}
-                        catch(DisplayMetadataUnavailableException)when(displays?.TopologyEnabled==true){displays.MetadataUnavailable(ReleaseDisplayInput);}
-                    })) throw new AuthenticationException("Input authorization revoked");
-                    if (forwarding is not null)
-                    {
-                        try
-                        {
-                            if (await forwarding)
-                            {
-                                recordInputActivity?.Invoke();
-                                elevatedDisplay = nextElevatedDisplay ?? elevatedDisplay;
-                                if (!elevatedInputForwarded)
-                                {
-                                    elevatedInputForwarded = true;
-                                    HostSessionLog.Write("admin_input_first_forwarded");
-                                }
-                            }
-                        }
-                        catch (Exception error) when (!session.IsCancellationRequested && error is IOException or ObjectDisposedException or OperationCanceledException)
-                        {
-                            failures.Record("admin-input", "input-forward", 0, error);
-                            throw;
-                        }
-                    }
-                    continue;
-                }
-                if (packet.Kind == MicrophoneControl.QueryStatus && microphoneUnavailable is not null)
-                {
-                    if (!MicrophoneControl.IsStatusQuery(packet, lastMicrophoneRequest))
-                        throw new InvalidDataException("Invalid microphone status query");
-                    lastMicrophoneRequest = packet.Sequence;
-                    await WriteControl(new(MicrophoneControl.Status, packet.Sequence, Text: GetMicrophoneUnavailable()));
-                    continue;
-                }
-                if (packet.Kind is MicrophoneControl.Start or MicrophoneControl.Stop &&
-                    hello.MicrophoneFormat == MicrophoneProtocol.Format)
-                {
-                    if (packet.Kind == MicrophoneControl.Stop && packet.Sequence != fixtureMicrophoneRequest &&
-                        packet.Sequence > 0 && packet.Sequence <= lastMicrophoneRequest &&
-                        packet == new Packet(MicrophoneControl.Stop, packet.Sequence))
+                        else fixtureMicrophoneLifetime?.Cancel();
                         continue;
-                    if (!MicrophoneControl.IsRequest(packet, lastMicrophoneRequest,
-                            packet.Kind == MicrophoneControl.Stop
-                                ? (microphoneAvailable ? fixtureMicrophoneRequest : lastMicrophoneRequest) : 0))
-                        throw new InvalidDataException("Invalid microphone control event");
-                    if (packet.Kind == MicrophoneControl.Start)
-                    {
-                        lastMicrophoneRequest = packet.Sequence;
-                        if (!microphoneAvailable)
-                            await WriteControl(new(MicrophoneControl.Status, packet.Sequence, Text: GetMicrophoneUnavailable()));
-                        // Cancellation starts cleanup but does not release the
-                        // attachment lease. Keep reading desktop controls while it drains.
-                        else if (!fixtureMicrophoneWorker.IsCompleted)
-                            await WriteControl(new(MicrophoneControl.Status, packet.Sequence, Text: "busy"));
-                        else
-                        {
-                            await fixtureMicrophoneWorker;
-                            fixtureMicrophoneLifetime?.Dispose();
-                            fixtureMicrophoneLifetime = CancellationTokenSource.CreateLinkedTokenSource(session.Token);
-                            fixtureMicrophoneRequest = packet.Sequence;
-                            fixtureMicrophoneWorker = RunMicrophone(packet.Sequence, fixtureMicrophoneLifetime.Token);
-                        }
                     }
-                    else fixtureMicrophoneLifetime?.Cancel();
-                    continue;
+                    case DisplayVideoChannel.RequestKind:
+                        await RequestIndependentDisplay(packet);
+                        continue;
+                    case VideoPauseProtocol.Request:
+                    {
+                        if (!supportsVideoPause || !VideoPauseProtocol.ValidRequest(packet) ||
+                            packet.Sequence <= lastVideoPauseRequest)
+                            throw new InvalidDataException("Invalid video pause request");
+                        lastVideoPauseRequest = packet.Sequence;
+                        long revision = packet.Up ? -packet.Sequence : packet.Sequence;
+                        if (packet.DisplayId is null)
+                            Volatile.Write(ref videoPauseRevision, revision);
+                        else if (packet.DisplayGeneration == displays?.Switch.Generation &&
+                                 displayWorkers.TryGetValue(packet.DisplayId, out var displayWorker) && !displayWorker.IsCompleted)
+                            independentVideoPause[packet.DisplayId] = revision;
+                        await WriteControl(VideoPauseProtocol.Response(packet));
+                        continue;
+                    }
                 }
-                if (packet.Kind == DisplayVideoChannel.RequestKind)
-                {
-                    await RequestIndependentDisplay(packet);
-                    continue;
-                }
-                if (packet.Kind == VideoPauseProtocol.Request)
-                {
-                    if (!supportsVideoPause || !VideoPauseProtocol.ValidRequest(packet) ||
-                        packet.Sequence <= lastVideoPauseRequest)
-                        throw new InvalidDataException("Invalid video pause request");
-                    lastVideoPauseRequest = packet.Sequence;
-                    long revision = packet.Up ? -packet.Sequence : packet.Sequence;
-                    if (packet.DisplayId is null)
-                        Volatile.Write(ref videoPauseRevision, revision);
-                    else if (packet.DisplayGeneration == displays?.Switch.Generation &&
-                        displayWorkers.TryGetValue(packet.DisplayId, out var displayWorker) && !displayWorker.IsCompleted)
-                        independentVideoPause[packet.DisplayId] = revision;
-                    await WriteControl(VideoPauseProtocol.Response(packet));
-                    continue;
-                }
+
                 if (!gate.AcceptControl(packet)) throw new InvalidDataException("Unauthorized control event");
-                if(packet.Kind==VideoSettingsProtocol.RequestKind)video!.Request(packet);
-                else if (packet.Kind == "display-select-v2")
+                switch (packet.Kind)
                 {
-                    displays!.Request(packet.DisplayId!, packet.DisplayGeneration, ReleaseDisplayInput);
-                }
-                else if(packet.Kind=="display-configured-v2")displays!.Switch.ConfirmConfiguration(packet.DisplayGeneration);
-                else if(packet.Kind=="display-ready-v2")
-                {
-                    if (displays!.Switch.Confirm(packet.DisplayGeneration) && elevated?.Desktop is { } serviceDesktop &&
-                        Volatile.Read(ref desktopBinding) is { } binding && binding.DisplayGeneration == packet.DisplayGeneration &&
-                        binding.Epoch == serviceDesktop.Epoch)
-                        serviceDesktop.TryConfirmDisplayed(binding.Epoch);
-                }
-                else if (packet.Kind == "keyframe-v2")
-                {
-                    Interlocked.Exchange(ref forceIndependentRgb, 1);
-                    Interlocked.Exchange(ref forceKeyFrame, 1);
-                }
-                else if (packet.Kind == "ping-v2")
-                {
-                    var source = Volatile.Read(ref activeRecovered)?.Datagrams ??
-                        (quicBudget != 0 && Volatile.Read(ref fallbackRequested) == 0 ? datagrams : null);
-                    var path = source?.ReadPathStatistics();
-                    var sendStats = path?.Send;
-                    if (sendStats is not null)
-                        sendStats = sendStats with
-                        {
-                            VideoQueueDepth = queue.Depth,
-                            VideoQueueDrops = queue.Dropped,
-                            RttMicroseconds = path is { RttMicroseconds: > 0 } measured ? measured.RttMicroseconds : null
-                        };
-                    var queueSample = packet.QueryVideoQueue == true ? new VideoQueueStatistics(queue.Depth, queue.Dropped,
-                        (long)Stopwatch.GetElapsedTime(0, Interlocked.Read(ref captureBackpressureTicks)).TotalMilliseconds) : null;
-                    var fallbackReason = packet.QueryVideoQueue == true && sendStats is null ? Volatile.Read(ref hostFallbackReason) : null;
-                    var audioQueue = packet.QueryVideoQueue == true && opusFormat is not null
-                        ? Volatile.Read(ref activeAudio)?.ReadSendQueue() : null;
-                    await WriteControl(new Packet("pong-v2", packet.Sequence, QuicSend: sendStats, VideoQueue: queueSample,
-                        VideoFallbackReason: fallbackReason, AudioSendQueue: audioQueue));
+                    case VideoSettingsProtocol.RequestKind:
+                        video!.Request(packet);
+                        break;
+                    case "display-select-v2":
+                        displays!.Request(packet.DisplayId!, packet.DisplayGeneration, ReleaseDisplayInput);
+                        break;
+                    case "display-configured-v2":
+                        displays!.Switch.ConfirmConfiguration(packet.DisplayGeneration);
+                        break;
+                    case "display-ready-v2":
+                    {
+                        if (displays!.Switch.Confirm(packet.DisplayGeneration) && elevated?.Desktop is { } serviceDesktop &&
+                            Volatile.Read(ref desktopBinding) is { } binding && binding.DisplayGeneration == packet.DisplayGeneration &&
+                            binding.Epoch == serviceDesktop.Epoch)
+                            serviceDesktop.TryConfirmDisplayed(binding.Epoch);
+                        break;
+                    }
+                    case "keyframe-v2":
+                        Interlocked.Exchange(ref forceIndependentRgb, 1);
+                        Interlocked.Exchange(ref forceKeyFrame, 1);
+                        break;
+                    case "ping-v2":
+                    {
+                        var source = Volatile.Read(ref activeRecovered)?.Datagrams ??
+                                     (quicBudget != 0 && Volatile.Read(ref fallbackRequested) == 0 ? datagrams : null);
+                        var path = source?.ReadPathStatistics();
+                        var sendStats = path?.Send;
+                        if (sendStats is not null)
+                            sendStats = sendStats with
+                            {
+                                VideoQueueDepth = queue.Depth,
+                                VideoQueueDrops = queue.Dropped,
+                                RttMicroseconds = path is { RttMicroseconds: > 0 } measured ? measured.RttMicroseconds : null
+                            };
+                        var queueSample = packet.QueryVideoQueue == true ? new VideoQueueStatistics(queue.Depth, queue.Dropped,
+                            (long)Stopwatch.GetElapsedTime(0, Interlocked.Read(ref captureBackpressureTicks)).TotalMilliseconds) : null;
+                        var fallbackReason = packet.QueryVideoQueue == true && sendStats is null ? Volatile.Read(ref hostFallbackReason) : null;
+                        var audioQueue = packet.QueryVideoQueue == true && opusFormat is not null
+                            ? Volatile.Read(ref activeAudio)?.ReadSendQueue() : null;
+                        await WriteControl(new Packet("pong-v2", packet.Sequence, QuicSend: sendStats, VideoQueue: queueSample,
+                            VideoFallbackReason: fallbackReason, AudioSendQueue: audioQueue));
+                        break;
+                    }
                 }
             }
         }, session.Token);

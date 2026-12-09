@@ -179,18 +179,22 @@ public sealed class OpusAudioDatagrams
             }
             _lastArrival = now;
             _haveArrival = true;
-            if (_pending.Count == 0)
+            switch (_pending.Count)
             {
-                _firstArrival = now;
-                if (_activity.CurrentCount == 0) _activity.Release();
-                if (_playing && _clock.GetElapsedTime(_lastPlayed, now) >= Starvation)
-                    _playing = false;
+                case 0:
+                {
+                    _firstArrival = now;
+                    if (_activity.CurrentCount == 0) _activity.Release();
+                    if (_playing && _clock.GetElapsedTime(_lastPlayed, now) >= Starvation)
+                        _playing = false;
+                    break;
+                }
+                case >= Capacity:
+                    _pending.Remove(_pending.First().Key);
+                    _expired++;
+                    break;
             }
-            if (_pending.Count >= Capacity)
-            {
-                _pending.Remove(_pending.First().Key);
-                _expired++;
-            }
+
             _pending.Add(sequence, (new(sequence, timestamp, flags == 1, data[HeaderBytes..].ToArray()), now));
         }
         return true;

@@ -51,15 +51,21 @@ public sealed partial class ViewerWindow
             return;
         }
         if (!image.IsKeyboardFocusWithin) return;
-        if (message.message is 0x100 or 0x101 or 0x104 or 0x105)
+        switch (message.message)
         {
-            int code = (int)message.wParam;
-            if (LetWindowsHandleKey(code, message.lParam, message.message is 0x101 or 0x105)) return;
-            if (code == 0xE5) code = (int)ImmGetVirtualKey(message.hwnd);
-            if (code is > 0 and < 255 && code != 0xE5) SendRawKey(code,message.lParam,message.message is 0x101 or 0x105);
-            handled = true;
+            case 0x100 or 0x101 or 0x104 or 0x105:
+            {
+                int code = (int)message.wParam;
+                if (LetWindowsHandleKey(code, message.lParam, message.message is 0x101 or 0x105)) return;
+                if (code == 0xE5) code = (int)ImmGetVirtualKey(message.hwnd);
+                if (code is > 0 and < 255 && code != 0xE5) SendRawKey(code,message.lParam,message.message is 0x101 or 0x105);
+                handled = true;
+                break;
+            }
+            case 0x102 or 0x103 or 0x106 or 0x107 or 0x286:
+                handled = true;
+                break;
         }
-        else if (message.message is 0x102 or 0x103 or 0x106 or 0x107 or 0x286) handled = true;
     }
 
     internal bool HandleConnectionKeys(MSG message, ModifierKeys modifiers, bool auxiliary = false)
@@ -70,8 +76,15 @@ public sealed partial class ViewerWindow
         int key = (int)message.wParam;
         if (message.message is 0x101 or 0x105) return _localConnectionKeys.Remove(key);
         bool repeated = ((long)message.lParam & (1L << 30)) != 0;
-        if (repeated && _localConnectionKeys.Contains(key)) return true;
-        if (!repeated) _localConnectionKeys.Remove(key);
+        switch (repeated)
+        {
+            case true when _localConnectionKeys.Contains(key):
+                return true;
+            case false:
+                _localConnectionKeys.Remove(key);
+                break;
+        }
+
         if (!IsConnectionShortcut(key, modifiers)) return false;
         _localConnectionKeys.Add(key);
         if (auxiliary) Activate();

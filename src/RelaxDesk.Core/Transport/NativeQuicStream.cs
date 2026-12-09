@@ -32,10 +32,17 @@ public sealed class NativeQuicStream<THandle>(THandle stream, Func<THandle, byte
                 ObjectDisposedException.ThrowIf(_disposed, this);
                 if (_waiters[direction] is not null) throw new InvalidOperationException("Concurrent QUIC stream operations in the same direction");
                 int result = armWait(stream, direction, OnReady, GCHandle.ToIntPtr(context));
-                if (result > 0) return;
-                if (result < 0) throw new IOException("QUIC stream readiness registration failed");
-                _waiters[direction] = ready;
-                armed = true;
+                switch (result)
+                {
+                    case > 0:
+                        return;
+                    case < 0:
+                        throw new IOException("QUIC stream readiness registration failed");
+                    default:
+                        _waiters[direction] = ready;
+                        armed = true;
+                        break;
+                }
             }
             await ready.Task.WaitAsync(cancellation).ConfigureAwait(false);
         }
@@ -69,10 +76,18 @@ public sealed class NativeQuicStream<THandle>(THandle stream, Func<THandle, byte
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 int result = read(stream, buffer, (uint)capacity);
-                if (result == -2) return 0;
-                if (result < 0) throw new IOException("QUIC reliable stream read failed");
-                if (result > 0) { buffer.AsMemory(0, result).CopyTo(destination); return result; }
-                await WaitReady(0, cancellationToken).ConfigureAwait(false);
+                switch (result)
+                {
+                    case -2:
+                        return 0;
+                    case < 0:
+                        throw new IOException("QUIC reliable stream read failed");
+                    case > 0:
+                        buffer.AsMemory(0, result).CopyTo(destination); return result;
+                    default:
+                        await WaitReady(0, cancellationToken).ConfigureAwait(false);
+                        break;
+                }
             }
         }
         finally

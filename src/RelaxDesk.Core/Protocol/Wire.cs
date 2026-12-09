@@ -75,24 +75,29 @@ public static class Wire
 
     private static async Task WriteBody(Stream stream, byte[] body, CancellationToken ct)
     {
-        if (body.Length > Limit) throw new InvalidDataException("Packet too large");
-        if (body.Length <= CombinedWriteLimit)
+        switch (body.Length)
         {
-            int length = sizeof(int) + body.Length;
-            byte[] message = ArrayPool<byte>.Shared.Rent(length);
-            try
+            case > Limit:
+                throw new InvalidDataException("Packet too large");
+            case <= CombinedWriteLimit:
             {
-                BinaryPrimitives.WriteInt32LittleEndian(message, body.Length);
-                body.CopyTo(message, sizeof(int));
-                await stream.WriteAsync(message.AsMemory(0, length), ct);
+                int length = sizeof(int) + body.Length;
+                byte[] message = ArrayPool<byte>.Shared.Rent(length);
+                try
+                {
+                    BinaryPrimitives.WriteInt32LittleEndian(message, body.Length);
+                    body.CopyTo(message, sizeof(int));
+                    await stream.WriteAsync(message.AsMemory(0, length), ct);
+                }
+                finally
+                {
+                    System.Security.Cryptography.CryptographicOperations.ZeroMemory(message.AsSpan(0, length));
+                    ArrayPool<byte>.Shared.Return(message);
+                }
+                return;
             }
-            finally
-            {
-                System.Security.Cryptography.CryptographicOperations.ZeroMemory(message.AsSpan(0, length));
-                ArrayPool<byte>.Shared.Return(message);
-            }
-            return;
         }
+
         byte[] header = new byte[4]; BinaryPrimitives.WriteInt32LittleEndian(header, body.Length);
         await stream.WriteAsync(header, ct); await stream.WriteAsync(body, ct);
     }
@@ -183,9 +188,16 @@ public sealed class AccessGate
             if(p.PointerBrotli is not null||p.Network is not null||p.QuicPort!=0||p.QuicTicket is not null||p.QuicSend is not null||p.DeviceKey is not null)return false;
             if(p.Kind==VideoSettingsProtocol.RequestKind){if(!_approved||_videoVersion!=VideoSettingsProtocol.Version||p.Sequence<=_sequence||!VideoSettingsProtocol.ValidCommand(p, _videoScaling))return false;_sequence=p.Sequence;return true;}
             if(!VideoSettingsProtocol.Empty(p))return false;
-            if (p.Kind is "input" or "input-v2") return Accept(p);
-            if(p.Kind is "display-select-v2" or "display-ready-v2" or "display-configured-v2")
-            {if(!_approved||_displayVersion==0||p.Kind=="display-configured-v2"&&_displayVersion!=DisplayProtocol.TopologyVersion||p.Sequence<=_sequence||!DisplayProtocol.ValidCommand(p))return false;_sequence=p.Sequence;return true;}
+            switch (p.Kind)
+            {
+                case "input" or "input-v2":
+                    return Accept(p);
+                case "display-select-v2" or "display-ready-v2" or "display-configured-v2":
+                {
+                    if(!_approved||_displayVersion==0||p.Kind=="display-configured-v2"&&_displayVersion!=DisplayProtocol.TopologyVersion||p.Sequence<=_sequence||!DisplayProtocol.ValidCommand(p))return false;_sequence=p.Sequence;return true;
+                }
+            }
+
             if(p.Input is not null||p.InputVersion!=0||p.ClipboardTicket is not null||p.AudioTicket is not null||!DisplayProtocol.Empty(p))return false;
             if (!_approved || p.Sequence <= _sequence || p.Kind is not ("keyframe-v2" or "ping-v2")) return false;
             _sequence = p.Sequence; return true;

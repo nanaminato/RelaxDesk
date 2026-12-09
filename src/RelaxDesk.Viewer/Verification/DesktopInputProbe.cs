@@ -84,9 +84,17 @@ internal sealed class DesktopInputProbe : Window
         nint ObserveNativeKey(nint window, int message, nint key, nint flags, ref bool handled)
         {
             if (key != 0x77) return 0;
-            if (message == 0x100 && ((long)flags & (1L << 30)) == 0) _keyDowns++;
-            else if (message == 0x101) _keyUps++;
-            else return 0;
+            switch (message)
+            {
+                case 0x100 when ((long)flags & (1L << 30)) == 0:
+                    _keyDowns++;
+                    break;
+                case 0x101:
+                    _keyUps++;
+                    break;
+                default:
+                    return 0;
+            }
             UpdateCounts();
             handled = true;
             if (_keyDowns == 1 && _keyUps == 1) Dispatcher.BeginInvoke(Close);

@@ -63,14 +63,18 @@ public sealed partial class ViewerWindow
     private nint HandleMicrophoneSessionNotification(nint hwnd, int message, nint reason, nint sessionId, ref bool handled)
     {
         const int destroy = 0x0002, sessionChange = 0x02B1, remoteControlChanged = 0x9;
-        if (message == destroy) RemoveMicrophoneSessionNotifications();
-        else if (message == sessionChange && sessionId.ToInt64() == _microphoneNotificationSession &&
-            (reason == remoteControlChanged || SessionAgentProtocol.WindowsSessionEventRevokesLease(reason.ToInt64())) &&
-            _microphoneLifetime is { IsCancellationRequested: false } pending)
+        switch (message)
         {
-            _microphoneTerminalStatus = "Microphone.LocalDesktopUnavailable";
-            QueueMicrophoneStop(_microphoneRequest);
-            pending.Cancel();
+            case destroy:
+                RemoveMicrophoneSessionNotifications();
+                break;
+            case sessionChange when sessionId.ToInt64() == _microphoneNotificationSession &&
+                                    (reason == remoteControlChanged || SessionAgentProtocol.WindowsSessionEventRevokesLease(reason.ToInt64())) &&
+                                    _microphoneLifetime is { IsCancellationRequested: false } pending:
+                _microphoneTerminalStatus = "Microphone.LocalDesktopUnavailable";
+                QueueMicrophoneStop(_microphoneRequest);
+                pending.Cancel();
+                break;
         }
         return 0;
     }
@@ -134,20 +138,27 @@ public sealed partial class ViewerWindow
             if (connection.SupportsMicrophone) RegisterMicrophoneSessionNotifications();
             var packet = await reply.Task.WaitAsync(TimeSpan.FromSeconds(30), lifetime.Token);
             lifetime.Token.ThrowIfCancellationRequested();
-            if (packet.Kind == MicrophoneControl.Offer && connection.SupportsMicrophone)
-                await MicrophoneCaptureWorker.RunForSession(connection, packet.Text!, _microphoneDeviceId, MicrophoneProtocol.DefaultBitrate,
-                    _microphoneGain, _microphoneMuted, capture =>
-                    {
-                        _microphoneCapture = capture;
-                        _microphoneBitrate = new();
-                        _microphoneQueueDrops = 0;
-                        capture.SelectDevice(_microphoneDeviceId);
-                        capture.SetGain(_microphoneGain, _microphoneMuted);
-                        _microphoneStatus = "Microphone.Active";
-                        RefreshMicrophoneMenu();
-                    }, lifetime.Token);
-            else if (packet.Kind == MicrophoneControl.Status) result = StatusResource(packet.Text);
-            else throw new InvalidDataException("Host offered microphone capture without negotiating support");
+            switch (packet.Kind)
+            {
+                case MicrophoneControl.Offer when connection.SupportsMicrophone:
+                    await MicrophoneCaptureWorker.RunForSession(connection, packet.Text!, _microphoneDeviceId, MicrophoneProtocol.DefaultBitrate,
+                        _microphoneGain, _microphoneMuted, capture =>
+                        {
+                            _microphoneCapture = capture;
+                            _microphoneBitrate = new();
+                            _microphoneQueueDrops = 0;
+                            capture.SelectDevice(_microphoneDeviceId);
+                            capture.SetGain(_microphoneGain, _microphoneMuted);
+                            _microphoneStatus = "Microphone.Active";
+                            RefreshMicrophoneMenu();
+                        }, lifetime.Token);
+                    break;
+                case MicrophoneControl.Status:
+                    result = StatusResource(packet.Text);
+                    break;
+                default:
+                    throw new InvalidDataException("Host offered microphone capture without negotiating support");
+            }
         }
         catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
         catch (Exception error)

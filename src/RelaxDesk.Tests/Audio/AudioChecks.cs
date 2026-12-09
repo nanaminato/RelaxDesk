@@ -21,6 +21,11 @@ internal static class AudioChecks
         }
         var half=AudioProtocol.Gain(sample.Data,0.5,false);Check(BinaryPrimitives.ReadInt16LittleEndian(half)==-16384&&BinaryPrimitives.ReadInt16LittleEndian(half.AsSpan(2))==16384);
         Check(AudioProtocol.Gain(sample.Data,1,false).SequenceEqual(sample.Data));Check(AudioProtocol.Gain(sample.Data,1,true).All(value=>value==0));Check(AudioProtocol.Gain(sample.Data,0,false).All(value=>value==0));
+        Check(AudioProtocol.IsUnityGain(double.BitDecrement(1)) && !AudioProtocol.IsUnityGain(double.BitIncrement(1)));
+        Check(AudioProtocol.Gain(sample.Data,double.BitDecrement(1),false).SequenceEqual(sample.Data));
+        Check(AudioProtocol.IsSilent(AudioProtocol.Gain(sample.Data,double.Epsilon,false)));
+        Check(!AudioProtocol.IsUnityGain(0.9999) && !AudioProtocol.Gain(sample.Data,0.9999,false).SequenceEqual(sample.Data));
+        Check(BinaryPrimitives.ReadInt16LittleEndian(AudioProtocol.Gain(sample.Data,0.0001,false)) == -3);
         Check(!AudioProtocol.IsSilent(sample.Data)&&AudioProtocol.IsSilent(new byte[1920])&&AudioProtocol.IsSilent([]));
         foreach(double gain in new[]{-1,1.01,double.NaN,double.PositiveInfinity}){try{AudioProtocol.Gain(sample.Data,gain,false);throw new Exception("Invalid gain accepted");}catch(ArgumentException){count++;}}
         var buffer=new AudioJitterBuffer();for(int i=1;i<=100;i++)buffer.Push(sample with{Sequence=i,Timestamp100Ns=i,Discontinuity=false});

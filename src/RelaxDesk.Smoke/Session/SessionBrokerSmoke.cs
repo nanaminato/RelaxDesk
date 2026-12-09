@@ -481,22 +481,40 @@ internal static class SessionBrokerSmoke
                 {
                     if (source != requester.SessionId || target != 1) throw new IOException("Unexpected attachment route");
                     attachments++;
-                    if (scenario == "unsupported") throw new Win32Exception(LockedConsoleRecovery.ConsoleReconnectUnsupported);
-                    if (scenario == "busy" && attachments == 1) throw new Win32Exception(7024);
-                    console = null;
+                    switch (scenario)
+                    {
+                        case "unsupported":
+                            throw new Win32Exception(LockedConsoleRecovery.ConsoleReconnectUnsupported);
+                        case "busy" when attachments == 1:
+                            throw new Win32Exception(7024);
+                        default:
+                            console = null;
+                            break;
+                    }
                 },
                 _ =>
                 {
                     waits++;
-                    if (scenario == "initial-handoff")
+                    switch (scenario)
                     {
-                        console = waits == 1 ? 1 : requester.SessionId;
-                        state = waits == 1 ? 4 : 0;
+                        case "initial-handoff":
+                            console = waits == 1 ? 1 : requester.SessionId;
+                            state = waits == 1 ? 4 : 0;
+                            break;
+                        case "revoked":
+                            enabled = false;
+                            break;
+                        case "cancelled":
+                            cancellation.Cancel();
+                            break;
+                        case "other-console":
+                            console = 3;
+                            break;
+                        case "other-owner":
+                            owner = "S-1-5-21-1-2-3-1002";
+                            break;
                     }
-                    if (scenario == "revoked") enabled = false;
-                    if (scenario == "cancelled") cancellation.Cancel();
-                    if (scenario == "other-console") console = 3;
-                    if (scenario == "other-owner") owner = "S-1-5-21-1-2-3-1002";
+
                     if (scenario is "recover" or "other-owner" || scenario == "busy" && attachments == 2)
                     {
                         console = requester.SessionId;

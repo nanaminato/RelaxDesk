@@ -66,19 +66,23 @@ public sealed class DirectControlMigration(Stream relay, Stream direct, bool hos
             await _writer.WaitAsync(ct).ConfigureAwait(false);
             try
             {
-                if (!host && !_accepted && packet == Offer)
+                switch (host)
                 {
-                    await WriteMarker(Accept, ct).ConfigureAwait(false);
-                    _accepted = true;
-                    continue;
+                    case false when !_accepted && packet == Offer:
+                        await WriteMarker(Accept, ct).ConfigureAwait(false);
+                        _accepted = true;
+                        continue;
+                    case true when _offered && packet == Accept:
+                        releaseHostInput?.Invoke();
+                        await WriteMarker(Commit, ct).ConfigureAwait(false);
+                        break;
+                    default:
+                    {
+                        if (host || !_accepted || packet != Commit)
+                            throw new InvalidDataException("Invalid direct control handoff marker");
+                        break;
+                    }
                 }
-                if (host && _offered && packet == Accept)
-                {
-                    releaseHostInput?.Invoke();
-                    await WriteMarker(Commit, ct).ConfigureAwait(false);
-                }
-                else if (host || !_accepted || packet != Commit)
-                    throw new InvalidDataException("Invalid direct control handoff marker");
 
                 Volatile.Write(ref _active, new ControlFallbackChannel(direct, relay, host, lifetime,
                     releaseHostInput, pathChanged, keepStandbyAlive: true));

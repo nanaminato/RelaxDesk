@@ -56,37 +56,44 @@ static class RdpAttachWatch
                 var target = snapshot.Find(session);
                 if (target is null) { Log(logPath, "watch_target_missing session=" + session); break; }
                 if (snapshot.ConsoleSessionId == session) { Log(logPath, "watch_refused reason=physical-console-session"); break; }
-                if (target.State == WtsConnectState.Disconnected)
+                switch (target.State)
                 {
-                    if (attachment is { } stale) { await stale.DisposeAsync(); attachment = null; }
-                    Log(logPath, $"watch_attach_start session={session}");
-                    try
+                    case WtsConnectState.Disconnected:
                     {
-                        attachment = await Attachment.Start(session, hostExe, logPath, TimeSpan.FromSeconds(30), stop.Token);
-                        Log(logPath, $"watch_attached session={session} state={attachment.State} locked={attachment.Locked} helper_pid={attachment.HelperPid}");
+                        if (attachment is { } stale) { await stale.DisposeAsync(); attachment = null; }
+                        Log(logPath, $"watch_attach_start session={session}");
+                        try
+                        {
+                            attachment = await Attachment.Start(session, hostExe, logPath, TimeSpan.FromSeconds(30), stop.Token);
+                            Log(logPath, $"watch_attached session={session} state={attachment.State} locked={attachment.Locked} helper_pid={attachment.HelperPid}");
+                        }
+                        catch (Exception error)
+                        {
+                            Log(logPath, $"watch_attach_failed type={error.GetType().Name} message={error.Message}");
+                            await Task.Delay(TimeSpan.FromSeconds(5), stop.Token);
+                        }
+
+                        break;
                     }
-                    catch (Exception error)
+                    case WtsConnectState.Active:
                     {
-                        Log(logPath, $"watch_attach_failed type={error.GetType().Name} message={error.Message}");
-                        await Task.Delay(TimeSpan.FromSeconds(5), stop.Token);
+                        switch (attachment)
+                        {
+                            case { } current when !current.IsAlive:
+                                Log(logPath, "watch_client_lost");
+                                await current.DisposeAsync();
+                                attachment = null;
+                                break;
+                            case null:
+                                Log(logPath, "watch_session_active_external");
+                                break;
+                        }
+
+                        break;
                     }
-                }
-                else if (target.State == WtsConnectState.Active)
-                {
-                    if (attachment is { } current && !current.IsAlive)
-                    {
-                        Log(logPath, "watch_client_lost");
-                        await current.DisposeAsync();
-                        attachment = null;
-                    }
-                    else if (attachment is null)
-                    {
-                        Log(logPath, "watch_session_active_external");
-                    }
-                }
-                else
-                {
-                    Log(logPath, "watch_state=" + target.State);
+                    default:
+                        Log(logPath, "watch_state=" + target.State);
+                        break;
                 }
                 await Task.Delay(interval, stop.Token);
             }

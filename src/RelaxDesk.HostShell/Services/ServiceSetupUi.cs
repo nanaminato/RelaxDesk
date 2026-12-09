@@ -215,9 +215,16 @@ internal sealed partial class HostWindow
                 step = Strings.Get("Ui.ServiceSetupUi.Text467");
                 LocalizedText.Bind(ServiceSetupNotice,"Text","Host.CheckingSystemService");var current=await SetupBackend.Inspect();
                 if(current.PendingDelete){LocalizedText.Bind(ServiceSetupNotice,"Text","Ui.ServiceSetupUi.Text319");return;}
-                if(current.Installed&&current.State==4){await CompleteServiceEnable();return;}
-                if(current.Installed&&current.State!=1){LocalizedText.Bind(ServiceSetupNotice,"Text","Ui.ServiceSetupUi.Text317");return;}
-                LocalizedText.Bind(ServiceSetupNotice,"Text","Ui.ServiceSetupUi.Text348");
+                switch (current.Installed)
+                {
+                    case true when current.State==4:
+                        await CompleteServiceEnable();return;
+                    case true when current.State!=1:
+                        LocalizedText.Bind(ServiceSetupNotice,"Text","Ui.ServiceSetupUi.Text317");return;
+                    default:
+                        LocalizedText.Bind(ServiceSetupNotice,"Text","Ui.ServiceSetupUi.Text348");
+                        break;
+                }
             }
             step = Strings.Get("Ui.ServiceSetupUi.Text343");
             bool? automatic=ServiceStartup.SelectedIndex==0?null:ServiceStartup.SelectedIndex==2;

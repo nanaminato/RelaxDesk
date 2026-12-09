@@ -69,8 +69,15 @@ internal static class LocalConnectionConsent
             Content = Strings.Get("Consent.FullControlBody") + fingerprint,
             Callback = (window, notification, value, _, _) =>
             {
-                if (notification == Timer && Unavailable()) SendMessage(window, ClickButton, No, 0);
-                if (notification == ButtonClicked && value == Yes && Unavailable()) return 1;
+                switch (notification)
+                {
+                    case Timer when Unavailable():
+                        SendMessage(window, ClickButton, No, 0);
+                        break;
+                    case ButtonClicked when value == Yes && Unavailable():
+                        return 1;
+                }
+
                 return 0;
             }
         };

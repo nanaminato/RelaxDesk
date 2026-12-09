@@ -154,18 +154,44 @@ public sealed partial class ViewerWindow : Window
         if (_smoke?.IdleRepaintTest == true && count == 1)
         {
             int step = 0; var timer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
-            timer.Tick += (_, _) => { step++; if (step == 1) { Width = 960; Height = 640; } if (step == 2) WindowState = WindowState.Minimized; if (step == 3) WindowState = WindowState.Normal; if (step == 4) { Width = 1280; Height = 800; } if (step == 5) { timer.Stop(); Close(); } }; timer.Start();
+            timer.Tick += (_, _) => { step++; switch (step)
+            {
+                case 1:
+                    Width = 960; Height = 640;
+                    break;
+                case 2:
+                    WindowState = WindowState.Minimized;
+                    break;
+                case 3:
+                    WindowState = WindowState.Normal;
+                    break;
+                case 4:
+                    Width = 1280; Height = 800;
+                    break;
+                case 5:
+                    timer.Stop(); Close();
+                    break;
+            }
+            }; timer.Start();
         }
         if (_smoke?.ExerciseWindow == true)
         {
-            if (count == 10) { Width = 960; Height = 640; }
-            if (count == 20)
+            switch (count)
             {
-                WindowState = WindowState.Minimized;
-                var restore = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(300) };
-                restore.Tick += (_, _) => { restore.Stop(); WindowState = WindowState.Normal; }; restore.Start();
+                case 10:
+                    Width = 960; Height = 640;
+                    break;
+                case 20:
+                {
+                    WindowState = WindowState.Minimized;
+                    var restore = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(300) };
+                    restore.Tick += (_, _) => { restore.Stop(); WindowState = WindowState.Normal; }; restore.Start();
+                    break;
+                }
+                case 30:
+                    Width = 1280; Height = 800;
+                    break;
             }
-            if (count == 30) { Width = 1280; Height = 800; }
         }
         if (_smoke?.CloseWhileStreaming == true && count >= _smoke.Frames) Close();
     }
@@ -327,17 +353,21 @@ public sealed partial class ViewerWindow : Window
         {
             long presentedAt = videoSettingsTest ? Stopwatch.GetTimestamp() : 0;
             if (gpu) Interlocked.Increment(ref gpuFrames); else Interlocked.Increment(ref cpuFrames);
-            if (!gpu && frame.Codec == MediaCodec.H264 && frame.VideoGeneration > lastTimedCpuVideoGeneration)
+            switch (gpu)
             {
-                lastTimedCpuVideoGeneration = frame.VideoGeneration;
-                metrics.Add("decode_h264_generation_start", decodeMs);
+                case false when frame.Codec == MediaCodec.H264 && frame.VideoGeneration > lastTimedCpuVideoGeneration:
+                    lastTimedCpuVideoGeneration = frame.VideoGeneration;
+                    metrics.Add("decode_h264_generation_start", decodeMs);
+                    break;
+                case true when frame.Codec == MediaCodec.H264 && frame.VideoGeneration > lastTimedGpuVideoGeneration:
+                {
+                    lastTimedGpuVideoGeneration = frame.VideoGeneration;
+                    metrics.Add("decode_h264_gpu_generation_start", decodeMs);
+                    if (receivedAt != 0) metrics.Add("gpu_generation_first_submit", Stopwatch.GetElapsedTime(receivedAt).TotalMilliseconds);
+                    break;
+                }
             }
-            if (gpu && frame.Codec == MediaCodec.H264 && frame.VideoGeneration > lastTimedGpuVideoGeneration)
-            {
-                lastTimedGpuVideoGeneration = frame.VideoGeneration;
-                metrics.Add("decode_h264_gpu_generation_start", decodeMs);
-                if (receivedAt != 0) metrics.Add("gpu_generation_first_submit", Stopwatch.GetElapsedTime(receivedAt).TotalMilliseconds);
-            }
+
             if (connectedAt != 0 && Interlocked.Exchange(ref firstFrameLogged, 1) == 0)
             {
                 var paths = connection.ReadSessionPaths();
@@ -430,15 +460,21 @@ public sealed partial class ViewerWindow : Window
                 }
                 else if (autoRecoveryTest)
                 {
-                    if (transport == "TCP/TLS")
+                    switch (transport)
                     {
-                        if (recoveryTcpFrames++ == 0) firstRecoveryTcpFrame = Stopwatch.GetTimestamp();
+                        case "TCP/TLS":
+                        {
+                            if (recoveryTcpFrames++ == 0) firstRecoveryTcpFrame = Stopwatch.GetTimestamp();
+                            break;
+                        }
+                        case "UDP":
+                        {
+                            if (recoveryUdpFrames++ == 0 && recoveryTcpFrames > 0)
+                                recoveryFrameIntervalMs = Stopwatch.GetElapsedTime(firstRecoveryTcpFrame).TotalMilliseconds;
+                            break;
+                        }
                     }
-                    else if (transport == "UDP")
-                    {
-                        if (recoveryUdpFrames++ == 0 && recoveryTcpFrames > 0)
-                            recoveryFrameIntervalMs = Stopwatch.GetElapsedTime(firstRecoveryTcpFrame).TotalMilliseconds;
-                    }
+
                     if (recoveryTcpFrames >= 5 && recoveryUdpFrames >= 5 && Interlocked.Read(ref heartbeatReplies) >= 2)
                         cancellation.Cancel();
                 }
@@ -787,149 +823,155 @@ public sealed partial class ViewerWindow : Window
                     var packet = await (connection.SupportsControlFallback
                         ? connection.ReadControl(cancellation.Token) : SessionControl.Read(controlTraffic, cancellation.Token));
                     if(ConnectionRecovery.IsExplicitEnd(packet))throw new RemoteSessionEndedException(packet.EndReason);
-                    if (packet.Kind is DisplayVideoChannel.OfferKind or DisplayVideoChannel.UnavailableKind)
+                    switch (packet.Kind)
                     {
-                        _ = Dispatcher.InvokeAsync(() => ReceiveIndependentDisplay(connection, packet, cancellation.Token));
-                        continue;
-                    }
-                    if (packet.Kind is MicrophoneControl.Offer or MicrophoneControl.Status)
-                    {
-                        long request = Interlocked.Read(ref _microphoneReplySequence);
-                        if (!MicrophoneControl.IsReply(packet, request, connection.SupportsMicrophone,
-                            connection.MicrophoneUnavailable is not null))
+                        case DisplayVideoChannel.OfferKind or DisplayVideoChannel.UnavailableKind:
+                            _ = Dispatcher.InvokeAsync(() => ReceiveIndependentDisplay(connection, packet, cancellation.Token));
                             continue;
-                        _ = Dispatcher.BeginInvoke(() =>
+                        case MicrophoneControl.Offer or MicrophoneControl.Status:
                         {
-                            if (ReferenceEquals(_microphoneConnection, connection)) HandleMicrophoneReply(packet);
-                        });
-                        continue;
-                    }
-                    if (packet.Kind == "pong-v2")
-                    {
-                        Interlocked.Increment(ref heartbeatReplies);
-                        if (roundTrip.Reply(packet.Sequence) is { } rtt)
-                        {
-                            connection.ObserveControlPong(packet);
-                            if (packet == new Packet("pong-v2", packet.Sequence, QuicSend: packet.QuicSend,
-                                VideoQueue: packet.VideoQueue, VideoFallbackReason: packet.VideoFallbackReason, AudioSendQueue: packet.AudioSendQueue))
-                                networkProbe.Acknowledge(packet.Sequence);
-                            metrics.Add("control_rtt", rtt);
-                            Volatile.Write(ref latestControlRtt, rtt);
-                            var counters=metrics.ReadCounters();
-                            var network = connection.ReadVideoNetworkStatistics();
-                            var quality=new ConnectionQualitySample(counters.ElapsedSeconds,rtt,Volatile.Read(ref receivedFrames),counters.ApplicationBytes,
-                                decoded.Dropped+Interlocked.Read(ref skipped),connection.VideoTransportRevision,connection.HostVideoQueue,network?.HostSend,
-                                UsesDatagramVideo: network is not null);
+                            long request = Interlocked.Read(ref _microphoneReplySequence);
+                            if (!MicrophoneControl.IsReply(packet, request, connection.SupportsMicrophone,
+                                    connection.MicrophoneUnavailable is not null))
+                                continue;
                             _ = Dispatcher.BeginInvoke(() =>
                             {
-                                if (!ReferenceEquals(_session, cancellation) || cancellation.IsCancellationRequested) return;
-                                if (!videoSettingsTest && !videoPaused) ObserveAutomaticVideoQuality(quality);
-                                ObserveMicrophoneQuality(rtt);
+                                if (ReferenceEquals(_microphoneConnection, connection)) HandleMicrophoneReply(packet);
                             });
+                            continue;
                         }
-                        continue;
-                    }
-                    if (packet.Kind == ClipboardRecoveryProtocol.OfferKind)
-                    {
-                        if (!connection.AcceptClipboardRecoveryOffer(packet))
-                            throw new InvalidDataException("Unexpected clipboard recovery offer");
-                        if (ClipboardFormats.Granted(permissionGate).Any) clipboardOffers?.TryWrite(packet);
-                        continue;
-                    }
-                    if (packet.Kind == AudioRecoveryProtocol.OfferKind)
-                    {
-                        if (connection.SupportsAudioRecovery && audioRecovery.IsCompleted &&
-                            AudioRecoveryProtocol.IsOffer(packet, 0) && permissionGate.Allows(SessionCapabilities.SystemAudio))
-                            audioRecovery = RecoverAudio(connection, packet, permissionGate, audioCounters, metrics, cancellation.Token);
-                        continue;
-                    }
-                    if (packet.Kind == FileRecoveryProtocol.OfferKind)
-                    {
-                        if (!connection.SupportsFileRecovery || !FileRecoveryProtocol.IsOffer(packet) ||
-                            Interlocked.Exchange(ref fileOfferReceived, 1) != 0)
-                            throw new InvalidDataException("Unexpected file recovery offer");
-                        if (permissionGate.Allows(SessionCapabilities.FileTransfer))
+                        case "pong-v2":
                         {
-                            fileRecovery = Observe(() => Dispatcher.InvokeAsync(async () =>
+                            Interlocked.Increment(ref heartbeatReplies);
+                            if (roundTrip.Reply(packet.Sequence) is { } rtt)
                             {
-                                var replacement = await connection.ReattachFile(packet, cancellation.Token);
-                                cancellation.Token.ThrowIfCancellationRequested();
-                                _fileClient?.RetireTransportForRecovery();
-                                _pendingClipboardCopy = null;
-                                _activeClipboardCopy?.Cancel();
-                                if (_automaticClipboardCopy is { } copy) await copy;
-                                _fileClipboardTransfer = null;
-                                await EndFileSession(connection);
-                                cancellation.Token.ThrowIfCancellationRequested();
-                                fileTraffic = new(replacement, sharedCounters: fileCounters);
-                                await StartFileSession(connection, fileTraffic, cancellation.Token, error => Failed("file", "file-read", error));
-                                fileRecovered.TrySetResult();
-                            }).Task.Unwrap(), "file", "file-read");
+                                connection.ObserveControlPong(packet);
+                                if (packet == new Packet("pong-v2", packet.Sequence, QuicSend: packet.QuicSend,
+                                        VideoQueue: packet.VideoQueue, VideoFallbackReason: packet.VideoFallbackReason, AudioSendQueue: packet.AudioSendQueue))
+                                    networkProbe.Acknowledge(packet.Sequence);
+                                metrics.Add("control_rtt", rtt);
+                                Volatile.Write(ref latestControlRtt, rtt);
+                                var counters=metrics.ReadCounters();
+                                var network = connection.ReadVideoNetworkStatistics();
+                                var quality=new ConnectionQualitySample(counters.ElapsedSeconds,rtt,Volatile.Read(ref receivedFrames),counters.ApplicationBytes,
+                                    decoded.Dropped+Interlocked.Read(ref skipped),connection.VideoTransportRevision,connection.HostVideoQueue,network?.HostSend,
+                                    UsesDatagramVideo: network is not null);
+                                _ = Dispatcher.BeginInvoke(() =>
+                                {
+                                    if (!ReferenceEquals(_session, cancellation) || cancellation.IsCancellationRequested) return;
+                                    if (!videoSettingsTest && !videoPaused) ObserveAutomaticVideoQuality(quality);
+                                    ObserveMicrophoneQuality(rtt);
+                                });
+                            }
+                            continue;
                         }
-                        continue;
-                    }
-                    if (packet.Kind is QuicRecoveryProtocol.OfferKind or QuicRecoveryProtocol.IceOfferKind)
-                    {
-                        if (!connection.SupportsQuicRecovery || !recoveryProbe.IsCompletedSuccessfully)
-                            throw new InvalidDataException("Unexpected QUIC recovery offer");
-                        recoveryProbe = Task.Run(() => Observe(async () =>
+                        case ClipboardRecoveryProtocol.OfferKind:
                         {
-                            var result = await connection.ProbeQuicRecovery(packet, cancellation.Token, description =>
+                            if (!connection.AcceptClipboardRecoveryOffer(packet))
+                                throw new InvalidDataException("Unexpected clipboard recovery offer");
+                            if (ClipboardFormats.Granted(permissionGate).Any) clipboardOffers?.TryWrite(packet);
+                            continue;
+                        }
+                        case AudioRecoveryProtocol.OfferKind:
+                        {
+                            if (connection.SupportsAudioRecovery && audioRecovery.IsCompleted &&
+                                AudioRecoveryProtocol.IsOffer(packet, 0) && permissionGate.Allows(SessionCapabilities.SystemAudio))
+                                audioRecovery = RecoverAudio(connection, packet, permissionGate, audioCounters, metrics, cancellation.Token);
+                            continue;
+                        }
+                        case FileRecoveryProtocol.OfferKind:
+                        {
+                            if (!connection.SupportsFileRecovery || !FileRecoveryProtocol.IsOffer(packet) ||
+                                Interlocked.Exchange(ref fileOfferReceived, 1) != 0)
+                                throw new InvalidDataException("Unexpected file recovery offer");
+                            if (permissionGate.Allows(SessionCapabilities.FileTransfer))
                             {
-                                if (!_outgoing.TryWrite(description)) throw new IOException("ICE recovery description could not be queued");
-                            });
-                            if (!_outgoing.TryWrite(result)) throw new IOException("QUIC recovery result could not be queued");
-                        }, "media", "quic-recovery"));
-                        continue;
+                                fileRecovery = Observe(() => Dispatcher.InvokeAsync(async () =>
+                                {
+                                    var replacement = await connection.ReattachFile(packet, cancellation.Token);
+                                    cancellation.Token.ThrowIfCancellationRequested();
+                                    _fileClient?.RetireTransportForRecovery();
+                                    _pendingClipboardCopy = null;
+                                    _activeClipboardCopy?.Cancel();
+                                    if (_automaticClipboardCopy is { } copy) await copy;
+                                    _fileClipboardTransfer = null;
+                                    await EndFileSession(connection);
+                                    cancellation.Token.ThrowIfCancellationRequested();
+                                    fileTraffic = new(replacement, sharedCounters: fileCounters);
+                                    await StartFileSession(connection, fileTraffic, cancellation.Token, error => Failed("file", "file-read", error));
+                                    fileRecovered.TrySetResult();
+                                }).Task.Unwrap(), "file", "file-read");
+                            }
+                            continue;
+                        }
+                        case QuicRecoveryProtocol.OfferKind or QuicRecoveryProtocol.IceOfferKind:
+                        {
+                            if (!connection.SupportsQuicRecovery || !recoveryProbe.IsCompletedSuccessfully)
+                                throw new InvalidDataException("Unexpected QUIC recovery offer");
+                            recoveryProbe = Task.Run(() => Observe(async () =>
+                            {
+                                var result = await connection.ProbeQuicRecovery(packet, cancellation.Token, description =>
+                                {
+                                    if (!_outgoing.TryWrite(description)) throw new IOException("ICE recovery description could not be queued");
+                                });
+                                if (!_outgoing.TryWrite(result)) throw new IOException("QUIC recovery result could not be queued");
+                            }, "media", "quic-recovery"));
+                            continue;
+                        }
                     }
+
                     if (VideoSettingsProtocol.IsState(packet.Kind))
                     {
                         if (ReceiveVideoSettings(packet, cancellation.Token))
                             _ = Dispatcher.BeginInvoke((Action)RequestKeyFrame);
                         continue;
                     }
-                    if (packet.Kind == VideoEncoderStatusProtocol.Kind)
+                    switch (packet.Kind)
                     {
-                        if (!VideoEncoderStatusProtocol.Valid(packet))
-                            throw new InvalidDataException("Invalid video encoder status");
-                        var encoder = packet.EncoderStatus!.Value;
-                        if (_smoke?.BitmapProbeFrameRate is not null)
-                            Console.WriteLine($"bitmap_probe_encoder sequence={packet.Sequence} rate_limit_fps={encoder.FrameRateLimit} software_pacing_limited={encoder.SoftwarePacingLimited} bitrate_pacing_limited={encoder.BitratePacingLimited}");
-                        _ = Dispatcher.BeginInvoke(() =>
+                        case VideoEncoderStatusProtocol.Kind:
                         {
-                            if (ReferenceEquals(_session, cancellation) && !cancellation.IsCancellationRequested)
-                                _sessionToolbar?.SetEncoderStatus(packet.Sequence, encoder);
-                        });
-                        continue;
-                    }
-                    if (packet.Kind == PointerProtocol.UpdateKind)
-                    {
-                        if (!connection.SupportsPointerSync || !PointerProtocol.ValidPacket(packet, connection.DisplayVersion != 0))
-                        {
-                            ViewerSessionLog.Cursor(connection.DiagnosticSessionId, "reject", detail: "reason=invalid_pointer_packet");
-                            throw new InvalidDataException("Unnegotiated or malformed pointer update");
-                        }
-                        var pointerUpdate = packet.Pointer!;
-                        ViewerSessionLog.Cursor(connection.DiagnosticSessionId, "receive", pointerUpdate);
-                        byte[] rawShape = [];
-                        if (pointerUpdate.Mode == RemoteCursorMode.Shape)
-                        {
-                            try { rawShape = PointerProtocol.ExpandShape(pointerUpdate, connection.DisplayVersion != 0); }
-                            catch (InvalidDataException error)
+                            if (!VideoEncoderStatusProtocol.Valid(packet))
+                                throw new InvalidDataException("Invalid video encoder status");
+                            var encoder = packet.EncoderStatus!.Value;
+                            if (_smoke?.BitmapProbeFrameRate is not null)
+                                Console.WriteLine($"bitmap_probe_encoder sequence={packet.Sequence} rate_limit_fps={encoder.FrameRateLimit} software_pacing_limited={encoder.SoftwarePacingLimited} bitrate_pacing_limited={encoder.BitratePacingLimited}");
+                            _ = Dispatcher.BeginInvoke(() =>
                             {
-                                ViewerSessionLog.Cursor(connection.DiagnosticSessionId, "fallback", pointerUpdate,
-                                    "reason=shape_decode effective_mode=Default", error);
-                                pointerUpdate = new RemotePointerUpdate(RemoteCursorMode.Default, DisplayGeneration: pointerUpdate.DisplayGeneration);
-                            }
+                                if (ReferenceEquals(_session, cancellation) && !cancellation.IsCancellationRequested)
+                                    _sessionToolbar?.SetEncoderStatus(packet.Sequence, encoder);
+                            });
+                            continue;
                         }
-                        _pointerUpdateForVerification?.Invoke(pointerUpdate);
-                        _ = Dispatcher.BeginInvoke(() =>
+                        case PointerProtocol.UpdateKind:
                         {
-                            if (ReferenceEquals(_session, cancellation) && !cancellation.IsCancellationRequested)
-                                ApplySyncedPointerOnUi(pointerUpdate, rawShape);
-                        }, System.Windows.Threading.DispatcherPriority.Send);
-                        continue;
+                            if (!connection.SupportsPointerSync || !PointerProtocol.ValidPacket(packet, connection.DisplayVersion != 0))
+                            {
+                                ViewerSessionLog.Cursor(connection.DiagnosticSessionId, "reject", detail: "reason=invalid_pointer_packet");
+                                throw new InvalidDataException("Unnegotiated or malformed pointer update");
+                            }
+                            var pointerUpdate = packet.Pointer!;
+                            ViewerSessionLog.Cursor(connection.DiagnosticSessionId, "receive", pointerUpdate);
+                            byte[] rawShape = [];
+                            if (pointerUpdate.Mode == RemoteCursorMode.Shape)
+                            {
+                                try { rawShape = PointerProtocol.ExpandShape(pointerUpdate, connection.DisplayVersion != 0); }
+                                catch (InvalidDataException error)
+                                {
+                                    ViewerSessionLog.Cursor(connection.DiagnosticSessionId, "fallback", pointerUpdate,
+                                        "reason=shape_decode effective_mode=Default", error);
+                                    pointerUpdate = new RemotePointerUpdate(RemoteCursorMode.Default, DisplayGeneration: pointerUpdate.DisplayGeneration);
+                                }
+                            }
+                            _pointerUpdateForVerification?.Invoke(pointerUpdate);
+                            _ = Dispatcher.BeginInvoke(() =>
+                            {
+                                if (ReferenceEquals(_session, cancellation) && !cancellation.IsCancellationRequested)
+                                    ApplySyncedPointerOnUi(pointerUpdate, rawShape);
+                            }, System.Windows.Threading.DispatcherPriority.Send);
+                            continue;
+                        }
                     }
+
                     if (packet == new Packet("desktop-paused-v2"))
                     {
                         _ = Dispatcher.BeginInvoke(() =>
@@ -941,49 +983,62 @@ public sealed partial class ViewerWindow : Window
                         continue;
                     }
                     if (packet == new Packet("desktop-resumed-v2")) continue;
-                    if(packet.Kind is "display-state-v2" or "display-topology-v2")
+                    switch (packet.Kind)
                     {
-                        if(_displaySession is null||packet.DisplayState is null||packet!=new Packet(packet.Kind,DisplayState:packet.DisplayState))throw new InvalidDataException("Unnegotiated or malformed display update");
-                        if(packet.Kind=="display-topology-v2")
+                        case "display-state-v2" or "display-topology-v2":
                         {
-                            if(connection.DisplayVersion!=DisplayProtocol.TopologyVersion)throw new InvalidDataException("Unnegotiated topology update");_displaySession.ReceiveTopology(packet.DisplayState);
-                            _=Dispatcher.BeginInvoke(()=>{if(ReferenceEquals(_session,cancellation)&&!cancellation.IsCancellationRequested)ApplyDisplayTopology(packet.DisplayState,cpu);});
+                            if(_displaySession is null||packet.DisplayState is null||packet!=new Packet(packet.Kind,DisplayState:packet.DisplayState))throw new InvalidDataException("Unnegotiated or malformed display update");
+                            if(packet.Kind=="display-topology-v2")
+                            {
+                                if(connection.DisplayVersion!=DisplayProtocol.TopologyVersion)throw new InvalidDataException("Unnegotiated topology update");_displaySession.ReceiveTopology(packet.DisplayState);
+                                _=Dispatcher.BeginInvoke(()=>{if(ReferenceEquals(_session,cancellation)&&!cancellation.IsCancellationRequested)ApplyDisplayTopology(packet.DisplayState,cpu);});
+                            }
+                            else
+                            {
+                                _displaySession.Receive(packet.DisplayState);
+                                _ = Dispatcher.BeginInvoke(()=>{
+                                    if(!ReferenceEquals(_session,cancellation)||cancellation.IsCancellationRequested||_displaySession?.Generation!=packet.DisplayState.Generation)return;
+                                    RefreshRemoteCursorDpi();
+                                    if(connection.DisplayVersion==DisplayProtocol.TopologyVersion)ApplyDisplayTopology(packet.DisplayState,cpu);
+                                    else{RefreshDisplayMenu();if(!_outgoing.TryWrite(new("keyframe-v2",++_sequence)))cancellation.Cancel();}
+                                });
+                            }
+
+                            break;
                         }
-                        else
+                        case VideoPauseProtocol.Acknowledgement when connection.SupportsVideoPause:
                         {
-                            _displaySession.Receive(packet.DisplayState);
-                            _ = Dispatcher.BeginInvoke(()=>{
-                                if(!ReferenceEquals(_session,cancellation)||cancellation.IsCancellationRequested||_displaySession?.Generation!=packet.DisplayState.Generation)return;
-                                RefreshRemoteCursorDpi();
-                                if(connection.DisplayVersion==DisplayProtocol.TopologyVersion)ApplyDisplayTopology(packet.DisplayState,cpu);
-                                else{RefreshDisplayMenu();if(!_outgoing.TryWrite(new("keyframe-v2",++_sequence)))cancellation.Cancel();}
+                            if (!VideoPauseProtocol.ValidResponse(packet) ||
+                                packet.Sequence <= acknowledgedVideoPause || packet.Sequence > Volatile.Read(ref videoPauseSequence))
+                                throw new InvalidDataException("Invalid video pause acknowledgement");
+                            acknowledgedVideoPause = packet.Sequence;
+                            if (packet.DisplayId is null && DiagnosticLogSetting.Viewer.Detailed)
+                                ViewerSessionLog.Record($"video_pause acknowledged={packet.Up} revision={packet.Sequence} video_rx_bytes={Interlocked.Read(ref videoReceivedBytes)}",
+                                    correlationId: diagnosticId);
+                            _videoPauseAcknowledgedForVerification?.Invoke(packet.Up);
+                            break;
+                        }
+                        case "component-unavailable-v5" when packet.Features is [var feature] && connection.Features.Contains(feature):
+                            permissionGate.RevokeFeature(feature);
+                            _ = Dispatcher.BeginInvoke(() =>
+                            {
+                                if (!ReferenceEquals(_sessionPermissions, permissionGate)) return;
+                                if(SessionCapabilities.IsClipboard(feature)){StopFileClipboard();SessionCapabilities.RevokeClipboard(permissionGate);_richClipboardSession?.Stop();}
+                                else switch (feature)
+                                {
+                                    case SessionCapabilities.FileTransfer:
+                                        StopFileClipboard();_fileQueue?.Interrupt();
+                                        break;
+                                    case SessionCapabilities.SystemAudio:
+                                        _audioSession?.Stop();RefreshAudioToolbar();
+                                        break;
+                                }
+                                LocalizedText.Bind(status,"Text","Session.ComponentUnavailable");
                             });
-                        }
+                            break;
+                        default:
+                            throw new InvalidDataException("Unexpected control response");
                     }
-                    else if (packet.Kind == VideoPauseProtocol.Acknowledgement && connection.SupportsVideoPause)
-                    {
-                        if (!VideoPauseProtocol.ValidResponse(packet) ||
-                            packet.Sequence <= acknowledgedVideoPause || packet.Sequence > Volatile.Read(ref videoPauseSequence))
-                            throw new InvalidDataException("Invalid video pause acknowledgement");
-                        acknowledgedVideoPause = packet.Sequence;
-                        if (packet.DisplayId is null && DiagnosticLogSetting.Viewer.Detailed)
-                            ViewerSessionLog.Record($"video_pause acknowledged={packet.Up} revision={packet.Sequence} video_rx_bytes={Interlocked.Read(ref videoReceivedBytes)}",
-                                correlationId: diagnosticId);
-                        _videoPauseAcknowledgedForVerification?.Invoke(packet.Up);
-                    }
-                    else if (packet.Kind == "component-unavailable-v5" && packet.Features is [var feature] && connection.Features.Contains(feature))
-                    {
-                        permissionGate.RevokeFeature(feature);
-                        _ = Dispatcher.BeginInvoke(() =>
-                        {
-                            if (!ReferenceEquals(_sessionPermissions, permissionGate)) return;
-                            if(SessionCapabilities.IsClipboard(feature)){StopFileClipboard();SessionCapabilities.RevokeClipboard(permissionGate);_richClipboardSession?.Stop();}
-                            else if(feature==SessionCapabilities.FileTransfer){StopFileClipboard();_fileQueue?.Interrupt();}
-                            else if(feature==SessionCapabilities.SystemAudio){_audioSession?.Stop();RefreshAudioToolbar();}
-                            LocalizedText.Bind(status,"Text","Session.ComponentUnavailable");
-                        });
-                    }
-                    else throw new InvalidDataException("Unexpected control response");
                 }
             }, "control-read", "control-read"));
             var receiver = Task.Factory.StartNew(() =>
@@ -1163,8 +1218,16 @@ public sealed partial class ViewerWindow : Window
                                 sharedGpuMetrics?.BeginFrame(surface, receivedAt, targets);
                                 var canvasBefore = sharedGpuMetrics is null ? default : renderer.Timing;
                                 bool shown = !deferred && renderer.Present(surface.Surface, frame.Metadata,drawnViewport,showPointer:_remotePointerVisible,systemPointer:true);
-                                if (!deferred) sharedGpuMetrics?.RecordCanvas(shown, canvasBefore, renderer.Timing);
-                                if (deferred) repaintSignal.Set();
+                                switch (deferred)
+                                {
+                                    case false:
+                                        sharedGpuMetrics?.RecordCanvas(shown, canvasBefore, renderer.Timing);
+                                        break;
+                                    case true:
+                                        repaintSignal.Set();
+                                        break;
+                                }
+
                                 gpuOutputs.Update(targets, surface, connectionPreferences, sharedGpuMetrics);
                                 sharedGpuMetrics?.EndFrame();
                                 if(_smoke is not null && receivedFrames==1)Console.WriteLine("render_environment="+renderer.Diagnostics());

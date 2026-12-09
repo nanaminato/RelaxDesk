@@ -166,43 +166,45 @@ internal static class SessionAdmissionChecks
                         await Wire.Write(ssl, new("admission-desktop-unavailable-v5"), ct);
                     return;
                 }
-                if (mode is "locked-console" or "locked-console-unsupported" or "locked-console-active")
+                switch (mode)
                 {
-                    var lockedChallenge = RandomNumberGenerator.GetBytes(32);
-                    await Wire.Write(ssl, new(FullControlProtocol.LockedConsoleChallenge, Data: lockedChallenge), ct);
-                    var lockedProof = await Wire.Read(ssl, ct, 2048);
-                    if (lockedProof != new Packet(FullControlProtocol.LockedConsoleProof, Data: lockedProof.Data) ||
-                        lockedProof.Data is not { Length: 64 } signature ||
-                        !DeviceIdentity.VerifyLockedConsole(publicKey, lockedChallenge, pin, signature) ||
-                        DeviceIdentity.Verify(publicKey, lockedChallenge, pin, signature))
-                        throw new IOException("Incorrect locked console proof or signature scope");
-                    if (mode != "locked-console-active")
+                    case "locked-console" or "locked-console-unsupported" or "locked-console-active":
                     {
-                        await Wire.Write(ssl, new(mode == "locked-console" ? "admission-desktop-unavailable-v5" :
-                            FullControlProtocol.LockedConsoleUnsupported), ct);
+                        var lockedChallenge = RandomNumberGenerator.GetBytes(32);
+                        await Wire.Write(ssl, new(FullControlProtocol.LockedConsoleChallenge, Data: lockedChallenge), ct);
+                        var lockedProof = await Wire.Read(ssl, ct, 2048);
+                        if (lockedProof != new Packet(FullControlProtocol.LockedConsoleProof, Data: lockedProof.Data) ||
+                            lockedProof.Data is not { Length: 64 } signature ||
+                            !DeviceIdentity.VerifyLockedConsole(publicKey, lockedChallenge, pin, signature) ||
+                            DeviceIdentity.Verify(publicKey, lockedChallenge, pin, signature))
+                            throw new IOException("Incorrect locked console proof or signature scope");
+                        if (mode != "locked-console-active")
+                        {
+                            await Wire.Write(ssl, new(mode == "locked-console" ? "admission-desktop-unavailable-v5" :
+                                FullControlProtocol.LockedConsoleUnsupported), ct);
+                            return;
+                        }
+                        string ticket = new('D', 64);
+                        var topology = new DisplaySessionInfo(
+                            [new("one", new(0,0,2,2), 0,96,96,true,false,new string('A',64))], ["one","all"], "one", 1);
+                        await Wire.Write(ssl, new(FullControlProtocol.Approved, Text: ticket, Capabilities: ["deflate"],
+                            InputVersion: InputProtocol.Version, DisplayVersion: DisplayProtocol.TopologyVersion, DisplayState: topology,
+                            VideoVersion: VideoSettingsProtocol.Version, VideoSettings: VideoSettingsProtocol.Default,
+                            LockedConsoleSas: true), ct);
+                        using var mediaSocket = await listener.AcceptTcpClientAsync(ct);
+                        using var media = new SslStream(mediaSocket.GetStream());
+                        await media.AuthenticateAsServerAsync(new SslServerAuthenticationOptions { ServerCertificate = certificate }, ct);
+                        if (await Wire.Read(media, ct, 2048) != new Packet("media-v2", Text: ticket))
+                            throw new IOException("Locked console media binding missing");
+                        await Wire.Write(media, new("media-approved-v2"), ct);
+                        await RunLockedConsoleHost(ssl, media, topology, ct);
                         return;
                     }
-                    string ticket = new('D', 64);
-                    var topology = new DisplaySessionInfo(
-                        [new("one", new(0,0,2,2), 0,96,96,true,false,new string('A',64))], ["one","all"], "one", 1);
-                    await Wire.Write(ssl, new(FullControlProtocol.Approved, Text: ticket, Capabilities: ["deflate"],
-                        InputVersion: InputProtocol.Version, DisplayVersion: DisplayProtocol.TopologyVersion, DisplayState: topology,
-                        VideoVersion: VideoSettingsProtocol.Version, VideoSettings: VideoSettingsProtocol.Default,
-                        LockedConsoleSas: true), ct);
-                    using var mediaSocket = await listener.AcceptTcpClientAsync(ct);
-                    using var media = new SslStream(mediaSocket.GetStream());
-                    await media.AuthenticateAsServerAsync(new SslServerAuthenticationOptions { ServerCertificate = certificate }, ct);
-                    if (await Wire.Read(media, ct, 2048) != new Packet("media-v2", Text: ticket))
-                        throw new IOException("Locked console media binding missing");
-                    await Wire.Write(media, new("media-approved-v2"), ct);
-                    await RunLockedConsoleHost(ssl, media, topology, ct);
-                    return;
+                    case "wrong-password" or "rate-limit":
+                        await Wire.Write(ssl, new(mode == "wrong-password" ? FullControlProtocol.PasswordRejected : "admission-rate-limited-v5"), ct);
+                        return;
                 }
-                if (mode is "wrong-password" or "rate-limit")
-                {
-                    await Wire.Write(ssl, new(mode == "wrong-password" ? FullControlProtocol.PasswordRejected : "admission-rate-limited-v5"), ct);
-                    return;
-                }
+
                 await Wire.Write(ssl, new(direct ? "rdp-takeover-offer-v1" : "takeover-offer-v5", Text: offer), ct);
                 if (reconnecting) return;
                 var reply = await Wire.Read(ssl, ct, 2048);

@@ -25,10 +25,16 @@ public static class VirtualMicrophoneDevice
             installedVersion is null)
             return VirtualMicrophoneDriverAction.Unavailable;
         int comparison = packageVersion.CompareTo(installedVersion);
-        if (comparison < 0) return VirtualMicrophoneDriverAction.NewerInstalled;
-        if (comparison > 0) return VirtualMicrophoneDriverAction.Upgrade;
-        return state == VirtualMicrophoneDeviceState.Started
-            ? VirtualMicrophoneDriverAction.AlreadyCurrent : VirtualMicrophoneDriverAction.Repair;
+        switch (comparison)
+        {
+            case < 0:
+                return VirtualMicrophoneDriverAction.NewerInstalled;
+            case > 0:
+                return VirtualMicrophoneDriverAction.Upgrade;
+            default:
+                return state == VirtualMicrophoneDeviceState.Started
+                    ? VirtualMicrophoneDriverAction.AlreadyCurrent : VirtualMicrophoneDriverAction.Repair;
+        }
     }
 
     public static unsafe (VirtualMicrophoneDeviceState State, uint Problem, Version? DriverVersion, string? PublishedInf, string? InstanceId) ReadState(
@@ -43,8 +49,14 @@ public static class VirtualMicrophoneDevice
 
             var buffer = new char[length];
             fixed (char* list = buffer) result = CM_Get_Device_ID_ListW("ROOT", list, length, filter);
-            if (result == 0x1a) continue; // The device list changed after sizing.
-            if (result == 0x0d) return (VirtualMicrophoneDeviceState.NotPresent, 0, null, null, null);
+            switch (result)
+            {
+                case 0x1a:
+                    continue; // The device list changed after sizing.
+                case 0x0d:
+                    return (VirtualMicrophoneDeviceState.NotPresent, 0, null, null, null);
+            }
+
             if (result != 0) break;
             string? instance = null;
             uint node = 0;
@@ -99,13 +111,16 @@ public static class VirtualMicrophoneDevice
             uint type;
             fixed (char* pointer = value)
                 result = CM_Get_DevNode_PropertyW(node, in key, out type, pointer, ref bytes, 0);
-            if (result == noSuchValue) return false;
-            if (result == bufferSmall && attempt == 0 &&
-                bytes > value.Length * sizeof(char) && bytes <= 65536 && bytes % sizeof(char) == 0)
+            switch (result)
             {
-                value = new char[bytes / sizeof(char)];
-                continue;
+                case noSuchValue:
+                    return false;
+                case bufferSmall when attempt == 0 &&
+                                      bytes > value.Length * sizeof(char) && bytes <= 65536 && bytes % sizeof(char) == 0:
+                    value = new char[bytes / sizeof(char)];
+                    continue;
             }
+
             if (result != 0 || type != 0x2012 || bytes > value.Length * sizeof(char) || bytes % sizeof(char) != 0)
                 return null;
             return MatchHardwareIds(value[..((int)bytes / sizeof(char))]);

@@ -239,33 +239,40 @@ internal static class SessionRdpAttach
             return false;
         }
         var external = direct ? ReadRdpPeer(session, null) : null;
-        if (direct && (external is null || WindowsSessionTable.IsLoopbackPeer(external))) return false;
-        if (!direct)
+        switch (direct)
         {
-            if (Environment.TickCount64 < Volatile.Read(ref _cooldownUntil)) return false;
-            // Wait for a transient external reconnect before starting a local client.
-            long observedAt = Environment.TickCount64;
-            long since = Interlocked.Read(ref _disconnectedSince);
-            if (since == 0)
-            {
-                Interlocked.Exchange(ref _disconnectedSince, observedAt);
+            case true when (external is null || WindowsSessionTable.IsLoopbackPeer(external)):
                 return false;
-            }
-            if (observedAt - since < 2500) return false;
-            try
+            case false:
             {
-                if (!await Authorize(session, ct))
+                if (Environment.TickCount64 < Volatile.Read(ref _cooldownUntil)) return false;
+                // Wait for a transient external reconnect before starting a local client.
+                long observedAt = Environment.TickCount64;
+                long since = Interlocked.Read(ref _disconnectedSince);
+                if (since == 0)
                 {
-                    Record("session_attach_denied");
+                    Interlocked.Exchange(ref _disconnectedSince, observedAt);
                     return false;
                 }
-            }
-            catch (Exception error) when (error is not OperationCanceledException)
-            {
-                Record("session_attach_broker_unavailable type=" + error.GetType().Name);
-                return false;
+                if (observedAt - since < 2500) return false;
+                try
+                {
+                    if (!await Authorize(session, ct))
+                    {
+                        Record("session_attach_denied");
+                        return false;
+                    }
+                }
+                catch (Exception error) when (error is not OperationCanceledException)
+                {
+                    Record("session_attach_broker_unavailable type=" + error.GetType().Name);
+                    return false;
+                }
+
+                break;
             }
         }
+
         await Gate.WaitAsync(ct);
         try
         {

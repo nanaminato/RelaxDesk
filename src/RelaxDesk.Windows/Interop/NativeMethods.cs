@@ -75,8 +75,14 @@ internal static class NativeMethods
     }
     internal static unsafe byte[] Copy(nint data, uint bytes, byte[]? previous = null)
     {
-        if (bytes > 32 * 1024 * 1024) throw new InvalidDataException("Native buffer exceeds cap");
-        if (bytes == 0) return [];
+        switch (bytes)
+        {
+            case > 32 * 1024 * 1024:
+                throw new InvalidDataException("Native buffer exceeds cap");
+            case 0:
+                return [];
+        }
+
         if (data == 0) throw new InvalidDataException("Native buffer is missing");
         if (previous is not null && previous.Length == bytes && new ReadOnlySpan<byte>((void*)data, (int)bytes).SequenceEqual(previous))
             return previous;

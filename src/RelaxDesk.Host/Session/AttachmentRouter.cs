@@ -87,11 +87,14 @@ internal sealed class AttachmentRouter
 
     public bool Route(IncomingConnection connection)
     {
-        if (connection.First.Kind == MicrophoneAttachment.BindKind && !MicrophoneAttachment.IsBinding(connection.First))
-            return false;
-        if (connection.First.Kind == DirectControlMigration.BindKind &&
-            !DirectControlMigration.IsTicket(connection.First, DirectControlMigration.BindKind))
-            return false;
+        switch (connection.First.Kind)
+        {
+            case MicrophoneAttachment.BindKind when !MicrophoneAttachment.IsBinding(connection.First):
+            case DirectControlMigration.BindKind when
+                !DirectControlMigration.IsTicket(connection.First, DirectControlMigration.BindKind):
+                return false;
+        }
+
         if (connection.First.Text is not { Length: 64 } ticket) return false;
         lock (_sync)
             return _slots.TryGetValue((connection.First.Kind, ticket), out var slot)

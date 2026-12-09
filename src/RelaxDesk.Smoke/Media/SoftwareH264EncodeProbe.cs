@@ -54,15 +54,17 @@ internal static class SoftwareH264EncodeProbe
             int offset = (y * width + x) * 4;
             int gray = 8 + pixels[offset] % 240;
             pixels[offset] = pixels[offset + 1] = pixels[offset + 2] = (byte)gray;
-            if (pattern == PixelPattern.NearGray || (pattern == PixelPattern.Mixed && x % 11 < 6))
+            switch (pattern)
             {
-                pixels[offset] = (byte)(gray + x % 5 - 2);
-                pixels[offset + 2] = (byte)(gray + y % 7 - 3);
-            }
-            else if (pattern is PixelPattern.ColorFringes or PixelPattern.Mixed)
-            {
-                pixels[offset] = x % 2 == 0 ? (byte)255 : (byte)0;
-                pixels[offset + 2] = x % 2 == 0 ? (byte)0 : (byte)255;
+                case PixelPattern.NearGray:
+                case PixelPattern.Mixed when x % 11 < 6:
+                    pixels[offset] = (byte)(gray + x % 5 - 2);
+                    pixels[offset + 2] = (byte)(gray + y % 7 - 3);
+                    break;
+                case PixelPattern.ColorFringes or PixelPattern.Mixed:
+                    pixels[offset] = x % 2 == 0 ? (byte)255 : (byte)0;
+                    pixels[offset + 2] = x % 2 == 0 ? (byte)0 : (byte)255;
+                    break;
             }
         }
     }

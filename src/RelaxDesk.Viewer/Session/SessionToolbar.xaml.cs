@@ -29,6 +29,7 @@ internal sealed class ConnectionBarPreferences
 internal sealed partial class SessionToolbar : Window, IDisposable
 {
     private const double MaximumWidth = 480;
+    private const double AudioPresetTolerance = 0.001;
     internal const double ExpandedHeight = 40;
     private const string PinGlyph = "\uE718", PinnedGlyph = "\uE840";
     private const string FullScreenGlyph = "\uE740", BackToWindowGlyph = "\uE73F";
@@ -75,8 +76,15 @@ internal sealed partial class SessionToolbar : Window, IDisposable
 
     public void SetEncoderStatus(long frameSequence, VideoEncoderStatus status)
     {
-        if (_encoderHistory.Count > 0 && frameSequence <= _encoderHistory[^1].Sequence) return;
-        if (_encoderHistory.Count == 8) _encoderHistory.RemoveAt(0);
+        switch (_encoderHistory.Count)
+        {
+            case > 0 when frameSequence <= _encoderHistory[^1].Sequence:
+                return;
+            case 8:
+                _encoderHistory.RemoveAt(0);
+                break;
+        }
+
         _encoderHistory.Add((frameSequence, status));
         if (_lastEncoderFrame is { } presented && frameSequence <= presented.Sequence) RefreshMediaPath(presented);
     }
@@ -145,17 +153,24 @@ internal sealed partial class SessionToolbar : Window, IDisposable
             if (info.Policy.HasFlag(EncoderPolicyApplied.StandardChroma))
                 formatFallback = "Viewer.HostDisallowsH264444";
         }
-        if (frame.RuntimeFallback == EncoderFallbackReason.HardwareFailed)
-            encoderFallback = "Viewer.HardwareEncoderFailed";
-        if (frame.RuntimeFallback == EncoderFallbackReason.HighChromaFailed)
-            formatFallback = "Viewer.Picture444RuntimeFallback";
-        if (frame.RuntimeFallback == EncoderFallbackReason.QualityBudgetExceeded)
+        switch (frame.RuntimeFallback)
         {
-            if (frame.Codec != MediaCodec.H264)
-                encoderFallback = "Viewer.SoftwareEncoderUnavailable";
-            else if (details?.QualityBudgetExceeded != true)
-                _mediaPath += Environment.NewLine + Strings.Get("Viewer.QualityBudgetExceeded");
+            case EncoderFallbackReason.HardwareFailed:
+                encoderFallback = "Viewer.HardwareEncoderFailed";
+                break;
+            case EncoderFallbackReason.HighChromaFailed:
+                formatFallback = "Viewer.Picture444RuntimeFallback";
+                break;
+            case EncoderFallbackReason.QualityBudgetExceeded:
+            {
+                if (frame.Codec != MediaCodec.H264)
+                    encoderFallback = "Viewer.SoftwareEncoderUnavailable";
+                else if (details?.QualityBudgetExceeded != true)
+                    _mediaPath += Environment.NewLine + Strings.Get("Viewer.QualityBudgetExceeded");
+                break;
+            }
         }
+
         if (formatFallback is not null) _mediaPath += Environment.NewLine + Strings.Get(formatFallback);
         if (encoderFallback is not null) _mediaPath += Environment.NewLine + Strings.Get(encoderFallback);
         ToolTip = _mediaPath;
@@ -451,7 +466,7 @@ internal sealed partial class SessionToolbar : Window, IDisposable
         foreach (int percent in new[] { 0, 25, 50, 75, 100 })
         {
             double value = percent / 100d;
-            var level = LocalizedText.Bind(new MenuItem { IsCheckable = true, IsChecked = gain == value },
+            var level = LocalizedText.Bind(new MenuItem { IsCheckable = true, IsChecked = Math.Abs(gain - value) < AudioPresetTolerance },
                 "Header", "Ui.SessionToolbar.Text505", percent);
             level.Click += (_, _) => adjust(value, muted);
             microphone.Items.Add(level);
@@ -462,7 +477,7 @@ internal sealed partial class SessionToolbar : Window, IDisposable
     {
         audio.IsEnabled=enabled;LocalizedText.Bind(audio,"Header",()=>!enabled?Strings.Get("Ui.SessionToolbar.Text165"):muted?Strings.Get("Ui.SessionToolbar.Text163"):Strings.Format("Ui.SessionToolbar.Text162",volume*100));audio.Items.Clear();if(!enabled)return;
         var mute=LocalizedText.Bind(new MenuItem{IsCheckable=true,IsChecked=muted},"Header","Ui.SessionToolbar.Text504");mute.Click+=(_,_)=>adjust(volume,!muted);audio.Items.Add(mute);
-        foreach(int percent in new[]{0,25,50,75,100}){var item=LocalizedText.Bind(new MenuItem{IsCheckable=true,IsChecked=Math.Abs(volume-percent/100d)<0.001},"Header","Ui.SessionToolbar.Text505",percent);item.Click+=(_,_)=>adjust(percent/100d,muted);audio.Items.Add(item);}
+        foreach(int percent in new[]{0,25,50,75,100}){var item=LocalizedText.Bind(new MenuItem{IsCheckable=true,IsChecked=Math.Abs(volume-percent/100d)<AudioPresetTolerance},"Header","Ui.SessionToolbar.Text505",percent);item.Click+=(_,_)=>adjust(percent/100d,muted);audio.Items.Add(item);}
     }
     internal MenuItem RefreshScreenAction => refreshScreen;
     private Action? _requestScreenRefresh;

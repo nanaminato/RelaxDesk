@@ -110,14 +110,19 @@ internal static class SecureDesktopTransportProbe
             while(true)
             {
                 var packet=await SessionControl.Read(client.Control,lifetime.Token);
-                if(packet.Kind=="display-topology-v2")
+                switch (packet.Kind)
                 {
-                    display!.ReceiveTopology(packet.DisplayState!);
-                    await WriteControl(new("display-configured-v2",DisplayGeneration:packet.DisplayState!.Generation));
+                    case "display-topology-v2":
+                        display!.ReceiveTopology(packet.DisplayState!);
+                        await WriteControl(new("display-configured-v2",DisplayGeneration:packet.DisplayState!.Generation));
+                        break;
+                    case "component-unavailable-v5":
+                        continue;
+                    case "session-ended-v2":
+                        throw new IOException("Production session ended during UAC probe");
+                    default:
+                        throw new InvalidDataException("Unexpected production probe control message");
                 }
-                else if(packet.Kind=="component-unavailable-v5")continue;
-                else if(packet.Kind=="session-ended-v2")throw new IOException("Production session ended during UAC probe");
-                else throw new InvalidDataException("Unexpected production probe control message");
             }
         }
         async Task Serve()

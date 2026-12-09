@@ -12,6 +12,10 @@ public static class AudioProtocol
 {
     public const int Rate=48000,Channels=2,FrameBytes=4,MaximumFrames=4800,HeaderSize=40;
     private const uint Magic=0x31414452;
+    // Below half a PCM16 sample even at full scale, so rounding gives the same output.
+    private const double PcmGainTolerance = 0.5 / -(double)short.MinValue;
+
+    public static bool IsUnityGain(double gain) => gain <= 1 && 1 - gain < PcmGainTolerance;
     public static void Validate(AudioFrame frame)
     {
         if(frame.Sequence<=0||frame.Timestamp100Ns<0||frame.Data.Length is <=0 or >MaximumFrames*FrameBytes||frame.Data.Length%FrameBytes!=0)
@@ -55,9 +59,9 @@ public static class AudioProtocol
         if (!double.IsFinite(volume) || volume is < 0 or > 1 || data.Length % FrameBytes != 0 ||
             data.Length > MaximumFrames * FrameBytes || output.Length != data.Length)
             throw new ArgumentException("Invalid audio gain");
-        if (muted || volume == 0)
+        if (muted || volume < PcmGainTolerance)
             output.Clear();
-        else if (volume == 1)
+        else if (IsUnityGain(volume))
             data.CopyTo(output);
         else
         {

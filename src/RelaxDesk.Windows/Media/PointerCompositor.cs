@@ -33,12 +33,15 @@ public static class PointerCompositor
             else
             {
                 int source = y * pitch + x * 4, alpha = pointer.PointerShape[source + 3];
-                if (pointer.PointerType == 4 && alpha is not (0 or 255)) throw new InvalidDataException("Invalid masked pointer alpha");
-                if (pointer.PointerType == 4 && alpha == 255 && (pointer.PointerShape[source] & pointer.PointerShape[source + 1] & pointer.PointerShape[source + 2]) == 255)
+                switch (pointer.PointerType)
                 {
-                    InvertLuminance(bgra, target);
-                    continue;
+                    case 4 when alpha is not (0 or 255):
+                        throw new InvalidDataException("Invalid masked pointer alpha");
+                    case 4 when alpha == 255 && (pointer.PointerShape[source] & pointer.PointerShape[source + 1] & pointer.PointerShape[source + 2]) == 255:
+                        InvertLuminance(bgra, target);
+                        continue;
                 }
+
                 for (int channel = 0; channel < 3; channel++)
                     bgra[target + channel] = pointer.PointerType == 4
                         ? (alpha == 0 ? pointer.PointerShape[source + channel] : (byte)(bgra[target + channel] ^ pointer.PointerShape[source + channel]))

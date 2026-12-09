@@ -44,21 +44,31 @@ internal static class PhysicalInputSwitchVerification
 
         private nint CountNativeInput(nint window, int message, nint key, nint flags, ref bool handled)
         {
-            // WPF can re-raise routed button events while synthesizing a double
-            // click. Count each delivered native input message exactly once.
-            if (message is 0x201 or 0x203)
+            switch (message)
             {
-                if (!_leftHeld) Downs++;
-                _leftHeld = true;
+                // WPF can re-raise routed button events while synthesizing a double
+                // click. Count each delivered native input message exactly once.
+                case 0x201 or 0x203:
+                {
+                    if (!_leftHeld) Downs++;
+                    _leftHeld = true;
+                    break;
+                }
+                case 0x202:
+                {
+                    if (_leftHeld) Ups++;
+                    _leftHeld = false;
+                    break;
+                }
+                case 0x100 when key == 0x77 && ((long)flags & (1L << 30)) == 0:
+                    KeyDowns++;
+                    break;
+                case 0x101 when key == 0x77:
+                    KeyUps++;
+                    break;
+                default:
+                    return 0;
             }
-            else if (message == 0x202)
-            {
-                if (_leftHeld) Ups++;
-                _leftHeld = false;
-            }
-            else if (message == 0x100 && key == 0x77 && ((long)flags & (1L << 30)) == 0) KeyDowns++;
-            else if (message == 0x101 && key == 0x77) KeyUps++;
-            else return 0;
             Updated?.Invoke();
             return 0;
         }

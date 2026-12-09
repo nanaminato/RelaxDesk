@@ -76,7 +76,7 @@ public sealed partial class ViewerWindow
                 await Task.Delay(200);
                 Snapshot(window.Toolbar.Surface, "fullscreen-bar");
                 Snapshot(window.Toolbar.Surface, "connection-bar");
-                Check(window.Toolbar.Surface.ActualHeight == SessionToolbar.ExpandedHeight);
+                Check(Math.Abs(window.Toolbar.Surface.ActualHeight - SessionToolbar.ExpandedHeight) < 0.5);
                 Check(window.Toolbar.PinButton.IsVisible && window.WindowStyle == WindowStyle.None);
                 window.Toolbar.OpenSessionMenu();
                 await Task.Delay(300);

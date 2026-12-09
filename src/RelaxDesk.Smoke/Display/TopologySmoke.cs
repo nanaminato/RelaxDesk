@@ -57,17 +57,30 @@ internal static class TopologySmoke
                 if(state.Unavailable)
                 {
                     unavailable.Add(current);await Send(InputProtocol.Encode(new("move"),++sequence,current));
-                    if(transitions==2)
+                    switch (transitions)
                     {
-                        if(!state.Allowed.Contains("test-primary"))throw new IOException("Surviving authorized screen missing");
-                        await Send(new("display-select-v2",++sequence,DisplayId:"test-primary",DisplayGeneration:current));selected=await State("display-state-v2");current=selected.Generation;await Ready(selected);
+                        case 2:
+                        {
+                            if(!state.Allowed.Contains("test-primary"))throw new IOException("Surviving authorized screen missing");
+                            await Send(new("display-select-v2",++sequence,DisplayId:"test-primary",DisplayGeneration:current));selected=await State("display-state-v2");current=selected.Generation;await Ready(selected);
+                            break;
+                        }
+                        case 3 or 4 when state.Allowed.Length!=0:
+                            throw new IOException("Headless/reused device identity expanded scope");
                     }
-                    else if(transitions is 3 or 4&&state.Allowed.Length!=0)throw new IOException("Headless/reused device identity expanded scope");
                 }
                 else
                 {
-                    if(transitions==5&&(state.Allowed.Contains("test-new")||state.Allowed.Contains("all")||state.Selected!="test-primary"))throw new IOException("New monitor leaked through the original all-screen grant");
-                    if(transitions==6&&!state.Allowed.Contains("all"))throw new IOException("Original all-screen scope did not recover");await Ready(state);
+                    switch (transitions)
+                    {
+                        case 5 when (state.Allowed.Contains("test-new")||state.Allowed.Contains("all")||state.Selected!="test-primary"):
+                            throw new IOException("New monitor leaked through the original all-screen grant");
+                        case 6 when !state.Allowed.Contains("all"):
+                            throw new IOException("Original all-screen scope did not recover");
+                        default:
+                            await Ready(state);
+                            break;
+                    }
                 }
                 if(!(await files.List("",0,timeout.Token)).Any(entry=>entry.Path=="check.txt"))throw new IOException("Authorized file channel failed during topology changes");lists++;
                 await Send(new("ping-v2",++sequence));

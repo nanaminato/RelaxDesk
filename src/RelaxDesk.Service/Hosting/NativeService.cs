@@ -48,15 +48,21 @@ internal static class NativeService
         {
             try
             {
-                if(control is 1 or 5){Interlocked.Exchange(ref stopRequested,1);State(3);broker?.RequestStop();return 0;}
-                if(control==4)return 0;
-                if(control==14)
+                switch (control)
                 {
-                    if(data==0||Marshal.ReadInt32(data)!=8){broker?.RequestStop();return 0;}
-                    broker?.OnSessionChange(unchecked((uint)Marshal.ReadInt32(data,4)),eventType);
-                    return 0;
+                    case 1 or 5:
+                        Interlocked.Exchange(ref stopRequested,1);State(3);broker?.RequestStop();return 0;
+                    case 4:
+                        return 0;
+                    case 14:
+                    {
+                        if(data==0||Marshal.ReadInt32(data)!=8){broker?.RequestStop();return 0;}
+                        broker?.OnSessionChange(unchecked((uint)Marshal.ReadInt32(data,4)),eventType);
+                        return 0;
+                    }
+                    default:
+                        return 120;
                 }
-                return 120;
             }
             catch{broker?.RequestStop();return 1064;}
         };

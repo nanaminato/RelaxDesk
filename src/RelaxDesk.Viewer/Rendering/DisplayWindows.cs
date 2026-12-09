@@ -355,16 +355,22 @@ public sealed partial class ViewerWindow
             handled = true;
             return true;
         }
-        if (message.message is 0x100 or 0x101 or 0x104 or 0x105)
+        switch (message.message)
         {
-            int key = (int)message.wParam;
-            bool up = message.message is 0x101 or 0x105;
-            if (LetWindowsHandleKey(key, message.lParam, up, localWindow: true)) return true;
-            if (key == 0xE5) key = (int)ImmGetVirtualKey(message.hwnd);
-            if (DisplayWindowInputReady(window) && key is > 0 and < 255 and not 0xE5) SendRawKey(key, message.lParam, up);
-            handled = true;
+            case 0x100 or 0x101 or 0x104 or 0x105:
+            {
+                int key = (int)message.wParam;
+                bool up = message.message is 0x101 or 0x105;
+                if (LetWindowsHandleKey(key, message.lParam, up, localWindow: true)) return true;
+                if (key == 0xE5) key = (int)ImmGetVirtualKey(message.hwnd);
+                if (DisplayWindowInputReady(window) && key is > 0 and < 255 and not 0xE5) SendRawKey(key, message.lParam, up);
+                handled = true;
+                break;
+            }
+            case 0x102 or 0x103 or 0x106 or 0x107 or 0x286:
+                handled = true;
+                break;
         }
-        else if (message.message is 0x102 or 0x103 or 0x106 or 0x107 or 0x286) handled = true;
         return true;
     }
 

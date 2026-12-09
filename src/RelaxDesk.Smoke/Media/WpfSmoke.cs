@@ -21,9 +21,17 @@ internal static class WpfSmoke
         string backend = videoSettings ? "test-video-settings-static" : mode == "approval-fallback-cpu" ? "test-runtime-fallback" : mode is "deflate" or "gpu-fallback" ? "test-deflate" : mode == "software" ? "test-software" : (mode == "desktop-gpu" || desktopSample || desktopRecovery) ? "dxgi" : mode == "gpu-resolution" ? "test-resolution" : mode is "gpu-idle" or "cpu-idle-long" ? "test-idle" : "test-hardware";
         bool gpu = mode.StartsWith("gpu", StringComparison.Ordinal) || mode == "desktop-gpu" || desktopSample || desktopRecovery;
         if (mode == "desktop-gpu" || desktopSample || desktopRecovery) frames = 1;
-        if (mode == "gpu-close") frames = 10;
-        if (mode == "gpu-idle") frames = 1;
-        if (mode == "cpu-idle-long") frames = 1;
+        switch (mode)
+        {
+            case "gpu-close":
+                frames = 10;
+                break;
+            case "gpu-idle":
+            case "cpu-idle-long":
+                frames = 1;
+                break;
+        }
+
         if (videoSettings) frames = 2;
         var reservation = new TcpListener(IPAddress.Loopback, 0); reservation.Start(); int port = ((IPEndPoint)reservation.LocalEndpoint).Port; reservation.Stop();
         var start = ChildProcess.Create(hostPath, "127.0.0.1", port.ToString(), backend);

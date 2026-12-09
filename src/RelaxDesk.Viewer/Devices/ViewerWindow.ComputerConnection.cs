@@ -140,21 +140,21 @@ public sealed partial class ViewerWindow
             }
             var pathPreference = (ConnectionPathPreference)path.SelectedValue;
             ConnectionEndpoint? required = null;
-            if (pathPreference == ConnectionPathPreference.SpecifiedDirect &&
-                !DirectEndpointList.TryParseSingle(requiredAddress.Text, out required))
+            switch (pathPreference)
             {
-                connectionOptions.SelectedIndex = 0;
-                LocalizedText.Bind<TextBlock>(status, "Text", "Devices.RequiredEndpointInvalid");
-                requiredAddress.Focus();
-                return;
+                case ConnectionPathPreference.SpecifiedDirect when
+                    !DirectEndpointList.TryParseSingle(requiredAddress.Text, out required):
+                    connectionOptions.SelectedIndex = 0;
+                    LocalizedText.Bind<TextBlock>(status, "Text", "Devices.RequiredEndpointInvalid");
+                    requiredAddress.Focus();
+                    return;
+                case ConnectionPathPreference.RelayOnly when _relayTarget is null:
+                    connectionOptions.SelectedIndex = 0;
+                    LocalizedText.Bind<TextBlock>(status, "Text", "Devices.RequiredPathUnavailable");
+                    path.Focus();
+                    return;
             }
-            if (pathPreference == ConnectionPathPreference.RelayOnly && _relayTarget is null)
-            {
-                connectionOptions.SelectedIndex = 0;
-                LocalizedText.Bind<TextBlock>(status, "Text", "Devices.RequiredPathUnavailable");
-                path.Focus();
-                return;
-            }
+
             var record = new SavedComputer(device?.Id ?? Guid.NewGuid(), title, endpoint, _relayTarget, user,
                 _preferences with { LoginNames = [] }, null,
                 device?.Favorite ?? false, device?.CreatedAt ?? DateTimeOffset.UtcNow, device?.LastConnectedAt)

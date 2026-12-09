@@ -64,23 +64,25 @@ internal sealed class DeviceDirectory(DeviceRegistry registry, TimeProvider time
                 : registry.FindActive(request.PublicKey);
             if (entry is null) return null;
 
-            if (request.Operation == DeviceDirectoryOperation.RelayHost)
+            switch (request.Operation)
             {
-                return FindLive(entry.DeviceId, now) is not null && relay.Authorize(entry.DeviceId) is { } token
-                    ? new(entry.DeviceId, token) : null;
+                case DeviceDirectoryOperation.RelayHost:
+                    return FindLive(entry.DeviceId, now) is not null && relay.Authorize(entry.DeviceId) is { } token
+                        ? new(entry.DeviceId, token) : null;
+                case DeviceDirectoryOperation.Revoke:
+                    registry.Revoke(request.PublicKey);
+                    _leases.Remove(entry.DeviceId);
+                    relay.Revoke(entry.DeviceId);
+                    break;
+                default:
+                {
+                    if (request.Operation == DeviceDirectoryOperation.Heartbeat && FindLive(entry.DeviceId, now) is null)
+                        return null;
+                    _leases[entry.DeviceId] = new(entry, now);
+                    break;
+                }
             }
-            if (request.Operation == DeviceDirectoryOperation.Revoke)
-            {
-                registry.Revoke(request.PublicKey);
-                _leases.Remove(entry.DeviceId);
-                relay.Revoke(entry.DeviceId);
-            }
-            else
-            {
-                if (request.Operation == DeviceDirectoryOperation.Heartbeat && FindLive(entry.DeviceId, now) is null)
-                    return null;
-                _leases[entry.DeviceId] = new(entry, now);
-            }
+
             return new(entry.DeviceId);
         }
     }

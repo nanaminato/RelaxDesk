@@ -23,8 +23,16 @@ internal static class VideoSmoke
         if (mode == "--video-desktop") targetFrames = 1;
         if (targetFrames is < 1 or > 1800) throw new ArgumentOutOfRangeException(nameof(targetFrames));
         string backend = mode == "--video-producer-failure" ? "test-producer-failure" : mode == "--video-runtime-fallback" ? "test-runtime-fallback" : mode == "--video-idle-control" ? "test-idle" : mode == "--video-software" ? "test-software" : mode is "--video-hardware" or "--video-recovery" ? "test-hardware" : "dxgi";
-        if (mode is "--video-capture-recovery" or "--video-capture-exhausted") backend = mode[8..].Insert(0, "test-");
-        if (mode == "--video-control-timeout") backend = "test-idle";
+        switch (mode)
+        {
+            case "--video-capture-recovery" or "--video-capture-exhausted":
+                backend = mode[8..].Insert(0, "test-");
+                break;
+            case "--video-control-timeout":
+                backend = "test-idle";
+                break;
+        }
+
         // The low-entropy H.264 fixture can fit in socket buffers for the
         // entire deadline. Deflate forces actual backpressure on the sender.
         if (mode == "--video-stalled" || microphoneNegotiation) backend = "test-deflate";
@@ -297,32 +305,36 @@ internal static class VideoSmoke
                 Console.WriteLine("PASS Host microphone status refresh and start denial issue no ticket and preserve video");
                 return;
             }
-            if (mode == "--video-control-timeout")
+            switch (mode)
             {
-                _ = await MediaProtocol.Read(client.Media, timeout.Token);
-                var silence = Stopwatch.StartNew();
-                // Leave both sockets open, send no heartbeat. This is not a TCP FIN test.
-                await process.WaitForExitAsync(timeout.Token);
-                string text = await process.StandardOutput.ReadToEndAsync(timeout.Token); Console.WriteLine(text);
-                if (process.ExitCode != 0 || silence.Elapsed.TotalSeconds is < 18 or > 26 || !text.Contains("worker=control-read") || !text.Contains("control channel timed out") || !text.Contains("session_cleanup native_live_resources=0 input_release_attempted=True")) throw new IOException("Silent control peer was not cleaned up within its deadline");
-                Console.WriteLine($"PASS open silent control/media sockets -> bounded disconnect {silence.Elapsed.TotalSeconds:F2}s -> worker join/resource release; no real input injection"); return;
-            }
-            if (mode is "--video-producer-failure" or "--video-capture-exhausted")
-            {
-                int frames = 0;
-                try { while (true) { _ = await MediaProtocol.Read(client.Media, timeout.Token); frames++; } }
-                catch (IOException) { }
-                client.Dispose(); await process.WaitForExitAsync(timeout.Token);
-                string text = await process.StandardOutput.ReadToEndAsync(timeout.Token); Console.WriteLine(text);
-                if (mode == "--video-capture-exhausted")
+                case "--video-control-timeout":
                 {
-                    if (process.ExitCode != 0 || frames != 4 || !text.Contains("state=Failed attempt=3") || !text.Contains("first_reason=Injected capture access loss attempt 1") || !text.Contains("terminal_stage=capture-frame") || text.Split("state=Recovering").Length != 4 || !text.Contains("session_cleanup native_live_resources=0"))
-                        throw new IOException("Capture retry budget/original failure/cleanup was not preserved");
-                    Console.WriteLine("PASS capture recovery exhausted after three attempts; initial and terminal causes retained; bounded host exit"); return;
+                    _ = await MediaProtocol.Read(client.Media, timeout.Token);
+                    var silence = Stopwatch.StartNew();
+                    // Leave both sockets open, send no heartbeat. This is not a TCP FIN test.
+                    await process.WaitForExitAsync(timeout.Token);
+                    string text = await process.StandardOutput.ReadToEndAsync(timeout.Token); Console.WriteLine(text);
+                    if (process.ExitCode != 0 || silence.Elapsed.TotalSeconds is < 18 or > 26 || !text.Contains("worker=control-read") || !text.Contains("control channel timed out") || !text.Contains("session_cleanup native_live_resources=0 input_release_attempted=True")) throw new IOException("Silent control peer was not cleaned up within its deadline");
+                    Console.WriteLine($"PASS open silent control/media sockets -> bounded disconnect {silence.Elapsed.TotalSeconds:F2}s -> worker join/resource release; no real input injection"); return;
                 }
-                if (process.ExitCode != 0 || frames != 4 || !text.Contains("session_end worker=capture-encode stage=encode-submit completed_frames=4") || !text.Contains("error_type=InvalidDataException") || !text.Contains("Session ended: Injected producer failure after four frames")) throw new IOException("Producer failure was lost/misattributed");
-                Console.WriteLine("PASS four-frame producer fault preserves original stage/type/message instead of ChannelClosedException; joined and cleanly disconnected"); return;
+                case "--video-producer-failure" or "--video-capture-exhausted":
+                {
+                    int frames = 0;
+                    try { while (true) { _ = await MediaProtocol.Read(client.Media, timeout.Token); frames++; } }
+                    catch (IOException) { }
+                    client.Dispose(); await process.WaitForExitAsync(timeout.Token);
+                    string text = await process.StandardOutput.ReadToEndAsync(timeout.Token); Console.WriteLine(text);
+                    if (mode == "--video-capture-exhausted")
+                    {
+                        if (process.ExitCode != 0 || frames != 4 || !text.Contains("state=Failed attempt=3") || !text.Contains("first_reason=Injected capture access loss attempt 1") || !text.Contains("terminal_stage=capture-frame") || text.Split("state=Recovering").Length != 4 || !text.Contains("session_cleanup native_live_resources=0"))
+                            throw new IOException("Capture retry budget/original failure/cleanup was not preserved");
+                        Console.WriteLine("PASS capture recovery exhausted after three attempts; initial and terminal causes retained; bounded host exit"); return;
+                    }
+                    if (process.ExitCode != 0 || frames != 4 || !text.Contains("session_end worker=capture-encode stage=encode-submit completed_frames=4") || !text.Contains("error_type=InvalidDataException") || !text.Contains("Session ended: Injected producer failure after four frames")) throw new IOException("Producer failure was lost/misattributed");
+                    Console.WriteLine("PASS four-frame producer fault preserves original stage/type/message instead of ChannelClosedException; joined and cleanly disconnected"); return;
+                }
             }
+
             if (mode == "--video-idle-control" || desktopIdle)
             {
                 _ = await client.Video.Read(timeout.Token);
@@ -388,8 +400,14 @@ internal static class VideoSmoke
                 while (decoded < targetFrames)
                 {
                     var frame = MediaProtocol.Read(client.Media, running.Token).GetAwaiter().GetResult();
-                    if (mode == "--video-capture-recovery" && frame.Sequence == 5 && !frame.KeyFrame) throw new IOException("First frame after capture rebuild was not IDR");
-                    if (mode == "--video-recovery" && !gap && decoded == 15) { gap = true; continue; }
+                    switch (mode)
+                    {
+                        case "--video-capture-recovery" when frame.Sequence == 5 && !frame.KeyFrame:
+                            throw new IOException("First frame after capture rebuild was not IDR");
+                        case "--video-recovery" when !gap && decoded == 15:
+                            gap = true; continue;
+                    }
+
                     if (frame.Codec != MediaCodec.H264) throw new InvalidDataException("H264 was not selected");
                     var pixels = decoder.Decode(frame);
                     if (pixels is null) continue;
@@ -404,12 +422,20 @@ internal static class VideoSmoke
                     if (pixels.Pixels.Length != checked(frame.Width * frame.Height * 4)) throw new InvalidDataException("Decoded size mismatch");
                 }
                 Console.WriteLine($"PASS authenticated production Host -> shared Viewer decoder; mode={mode} hardware_encode={gpuEncoder} hardware_decode={gpuDecoder} " + metrics.Report(0, 0));
-                if (mode == "--video-runtime-fallback")
+                switch (mode)
                 {
-                    if (!sawHardware || !sawSoftwareAfterHardware || lastGeneration < 2) throw new IOException("Hardware runtime failure did not recover via a fresh software H264 stream");
-                    Console.WriteLine("PASS hardware encoder runtime failure -> one software H264 fallback -> decoder reinitialization -> continued authenticated video");
+                    case "--video-runtime-fallback":
+                    {
+                        if (!sawHardware || !sawSoftwareAfterHardware || lastGeneration < 2) throw new IOException("Hardware runtime failure did not recover via a fresh software H264 stream");
+                        Console.WriteLine("PASS hardware encoder runtime failure -> one software H264 fallback -> decoder reinitialization -> continued authenticated video");
+                        break;
+                    }
+                    case "--video-recovery":
+                    {
+                        if (!recovered) throw new InvalidDataException("No recovery after simulated gap"); Console.WriteLine("PASS simulated media sequence gap -> authenticated keyframe request -> decoder reset/IDR recovery");
+                        break;
+                    }
                 }
-                if (mode == "--video-recovery") { if (!recovered) throw new InvalidDataException("No recovery after simulated gap"); Console.WriteLine("PASS simulated media sequence gap -> authenticated keyframe request -> decoder reset/IDR recovery"); }
             }, running.Token, TaskCreationOptions.LongRunning, TaskScheduler.Default);
             var first = await Task.WhenAny(receive, ping);
             try { await first; }

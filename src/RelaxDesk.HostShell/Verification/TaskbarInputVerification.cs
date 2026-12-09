@@ -55,7 +55,19 @@ internal static class TaskbarInputVerification
                 nint handle=new WindowInteropHelper(this).Handle;
                 SetAppId(handle,AppId);
                 ((HwndSource)PresentationSource.FromVisual(this)).AddHook((nint w,int msg,nint key,nint flags,ref bool handled)=>
-                {if(key==0x77&&msg==0x100&&((long)flags&(1L<<30))==0)Downs++;else if(key==0x77&&msg==0x101)Ups++;return 0;});
+                {
+                    switch (key)
+                    {
+                        case 0x77 when msg==0x100 && ((long)flags&(1L<<30))==0:
+                            Downs++;
+                            break;
+                        case 0x77 when msg==0x101:
+                            Ups++;
+                            break;
+                    }
+
+                    return 0;
+                });
             };
             Closing+=(_,_)=>{nint handle=new WindowInteropHelper(this).Handle;if(handle!=0)SetAppId(handle,null);};
         }
@@ -94,12 +106,19 @@ internal static class TaskbarInputVerification
                                 (data.Name.Contains("RelaxDesk.HostShell",StringComparison.OrdinalIgnoreCase)||
                                  data.AutomationId.Contains("RelaxDesk.TaskbarAcceptance.",StringComparison.OrdinalIgnoreCase)))
                             .OrderBy(data=>data.BoundingRectangle.Left).ToArray();
-                        // Unique AppUserModelIDs make two independent one-window groups.
-                        // Server labels them with the executable name, not Window.Title.
-                        if(matching.Length==2)return matching.Select(data=>new Point(data.BoundingRectangle.Left+data.BoundingRectangle.Width/2,
-                            data.BoundingRectangle.Top+data.BoundingRectangle.Height/2)).ToArray();
-                        if(matching.Length>2)throw new IOException("Other RelaxDesk taskbar windows are present; probe will not activate an unrelated group");
-                        await Task.Delay(50,deadline.Token);
+                        switch (matching.Length)
+                        {
+                            // Unique AppUserModelIDs make two independent one-window groups.
+                            // Server labels them with the executable name, not Window.Title.
+                            case 2:
+                                return matching.Select(data=>new Point(data.BoundingRectangle.Left+data.BoundingRectangle.Width/2,
+                                    data.BoundingRectangle.Top+data.BoundingRectangle.Height/2)).ToArray();
+                            case > 2:
+                                throw new IOException("Other RelaxDesk taskbar windows are present; probe will not activate an unrelated group");
+                            default:
+                                await Task.Delay(50,deadline.Token);
+                                break;
+                        }
                     }
                 }
                 var centers=await ButtonCenters();

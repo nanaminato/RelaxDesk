@@ -32,9 +32,16 @@ internal static class H264444FilterProbe
             }
             var unit = encoder.EncodeAccessUnit(input, width, height, forceKeyFrame: sequence == 20, deadline.Token);
             if (unit.KeyFrame != (sequence is 1 or 16 or 20)) throw new IOException($"Unexpected IDR cadence at frame {sequence}");
-            if (sequence == 1 && !encoder.WaitForWarmWorkerForVerification()) throw new IOException("Refresh worker did not warm up");
-            if (sequence == 20 && !encoder.UsedWarmWorker) throw new IOException("The refresh did not use the warm worker");
-            if (sequence == 17) continue; // Drop the first reference after a periodic IDR.
+            switch (sequence)
+            {
+                case 1 when !encoder.WaitForWarmWorkerForVerification():
+                    throw new IOException("Refresh worker did not warm up");
+                case 20 when !encoder.UsedWarmWorker:
+                    throw new IOException("The refresh did not use the warm worker");
+                case 17:
+                    continue; // Drop the first reference after a periodic IDR.
+            }
+
             var frame = new MediaFrame(MediaCodec.H264444, sequence, sequence, width, height, unit.KeyFrame, false, 0, 0, metadata, unit.Data);
             using var decoded = decoder.DecodePooled(frame);
             if (sequence is 18 or 19)

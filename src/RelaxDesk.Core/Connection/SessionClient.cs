@@ -952,10 +952,14 @@ public sealed class SessionClient : IDisposable
             approval = await Wire.Read(Control, ct);
         }
         if (approval == new Packet(FullControlProtocol.PasswordRejected)) throw new PasswordLoginRejectedException();
-        if (lockedConsole && approval == new Packet(FullControlProtocol.LockedConsoleUnsupported))
-            throw new HostAdmissionException(FullControlProtocol.LockedConsoleUnsupported);
-        if (lockedConsole && approval == new Packet(FullControlProtocol.LockedConsoleOccupied))
-            throw new HostAdmissionException(FullControlProtocol.LockedConsoleOccupied);
+        switch (lockedConsole)
+        {
+            case true when approval == new Packet(FullControlProtocol.LockedConsoleUnsupported):
+                throw new HostAdmissionException(FullControlProtocol.LockedConsoleUnsupported);
+            case true when approval == new Packet(FullControlProtocol.LockedConsoleOccupied):
+                throw new HostAdmissionException(FullControlProtocol.LockedConsoleOccupied);
+        }
+
         if (approval.Kind is FullControlProtocol.UpdateRequired or VideoSettingsProtocol.PolicyUnavailableKind or TotpExchange.Rejected or "admission-busy-v5" or "admission-pending-v5" or "admission-rate-limited-v5" or "admission-stale-v5" or "admission-desktop-unavailable-v5" or "admission-rdp-taken-over-v1" or "admission-rdp-takeover-failed-v1")
         {
             if (approval != new Packet(approval.Kind)) throw new InvalidDataException("Invalid admission status");
@@ -1296,9 +1300,19 @@ public sealed class SessionClient : IDisposable
             var direct = await OpenVerifiedDirectAttachment(token);
             if (direct is null) return await Open(kind, name, deadline: token);
             Retain(direct);
-            if (kind == SessionStreamKind.File) FileUsesDirectTcp = true;
-            if (kind == SessionStreamKind.Clipboard) Volatile.Write(ref _clipboardOnDirectTcp, 1);
-            if (kind == SessionStreamKind.Audio) AudioUsesDirectTcp = true;
+            switch (kind)
+            {
+                case SessionStreamKind.File:
+                    FileUsesDirectTcp = true;
+                    break;
+                case SessionStreamKind.Clipboard:
+                    Volatile.Write(ref _clipboardOnDirectTcp, 1);
+                    break;
+                case SessionStreamKind.Audio:
+                    AudioUsesDirectTcp = true;
+                    break;
+            }
+
             ConnectionStepChanged?.Invoke(name + "-direct-selected");
             return direct;
         }

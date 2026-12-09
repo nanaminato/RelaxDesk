@@ -161,9 +161,15 @@ internal sealed class RelayBroker(TimeProvider time, RelayLimits limits)
         lock (_sync)
         {
             _pending.Remove(tunnel.Ticket);
-            if (tunnel.Kind == SessionStreamKind.Control) RemoveGroup(session);
-            else if (tunnel.Kind is SessionStreamKind.ClipboardRecovery or SessionStreamKind.AudioRecovery or SessionStreamKind.Microphone)
-                tunnel.Group.Opened.Remove(tunnel.Kind);
+            switch (tunnel.Kind)
+            {
+                case SessionStreamKind.Control:
+                    RemoveGroup(session);
+                    break;
+                case SessionStreamKind.ClipboardRecovery or SessionStreamKind.AudioRecovery or SessionStreamKind.Microphone:
+                    tunnel.Group.Opened.Remove(tunnel.Kind);
+                    break;
+            }
         }
         tunnel.Done.TrySetResult();
     }

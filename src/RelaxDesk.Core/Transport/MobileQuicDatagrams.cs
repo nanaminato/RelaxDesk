@@ -110,15 +110,21 @@ public sealed class MobileQuicDatagrams : IQuicDatagrams, IQuicReliableStreams, 
         {
             cancellation.ThrowIfCancellationRequested();
             int budget = Budget(_handle);
-            if (budget < 0)
+            switch (budget)
             {
-                uint? status = null;
-                try { if (FailureStatus(_handle, out uint native) == 1) status = native; }
-                catch (EntryPointNotFoundException) { }
-                throw new MobileQuicHandshakeException(status);
+                case < 0:
+                {
+                    uint? status = null;
+                    try { if (FailureStatus(_handle, out uint native) == 1) status = native; }
+                    catch (EntryPointNotFoundException) { }
+                    throw new MobileQuicHandshakeException(status);
+                }
+                case > 0:
+                    return budget;
+                default:
+                    await Task.Delay(5, cancellation).ConfigureAwait(false);
+                    break;
             }
-            if (budget > 0) return budget;
-            await Task.Delay(5, cancellation).ConfigureAwait(false);
         }
     }
 
@@ -130,9 +136,16 @@ public sealed class MobileQuicDatagrams : IQuicDatagrams, IQuicReliableStreams, 
         {
             cancellation.ThrowIfCancellationRequested();
             int status = Send(_handle, _send, (ushort)data.Length);
-            if (status < 0) throw new IOException("Mobile QUIC send failed");
-            if (status > 0) return;
-            await Task.Delay(2, cancellation).ConfigureAwait(false);
+            switch (status)
+            {
+                case < 0:
+                    throw new IOException("Mobile QUIC send failed");
+                case > 0:
+                    return;
+                default:
+                    await Task.Delay(2, cancellation).ConfigureAwait(false);
+                    break;
+            }
         }
     }
 
@@ -143,10 +156,17 @@ public sealed class MobileQuicDatagrams : IQuicDatagrams, IQuicReliableStreams, 
         {
             cancellation.ThrowIfCancellationRequested();
             int length = Receive(_handle, _receive, (ushort)_receive.Length);
-            if (length < 0) throw new IOException("Mobile QUIC receive failed");
-            if (length > 0) return _receive.AsMemory(0, length);
-            await Task.Delay(delay, cancellation).ConfigureAwait(false);
-            delay = Math.Min(16, delay * 2);
+            switch (length)
+            {
+                case < 0:
+                    throw new IOException("Mobile QUIC receive failed");
+                case > 0:
+                    return _receive.AsMemory(0, length);
+                default:
+                    await Task.Delay(delay, cancellation).ConfigureAwait(false);
+                    delay = Math.Min(16, delay * 2);
+                    break;
+            }
         }
     }
 

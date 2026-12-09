@@ -151,8 +151,16 @@ internal sealed class BitmapSessionProbe(MediaCodec expectedCodec, ProductionMot
         {
             if (frame.HardwareEncoded) _hardwareEncodeFrames++;
             if (decoded.HardwareDecoded) _hardwareDecodeFrames++;
-            if (frame.Codec == MediaCodec.DeflateBgraTiles) _rgbTiles++;
-            if (frame.Codec == MediaCodec.DeflateBgraDelta) _rgbDeltas++;
+            switch (frame.Codec)
+            {
+                case MediaCodec.DeflateBgraTiles:
+                    _rgbTiles++;
+                    break;
+                case MediaCodec.DeflateBgraDelta:
+                    _rgbDeltas++;
+                    break;
+            }
+
             _metrics.Frame(MediaProtocol.HeaderSize + frame.Metadata.Length + frame.Data.Length);
             _metrics.Add("decode", decoded.DecodeMilliseconds);
             _metrics.Add("bitmap_submit", submitMilliseconds);

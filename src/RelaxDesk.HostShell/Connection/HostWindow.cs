@@ -65,12 +65,18 @@ internal sealed partial class HostWindow:Window
             : [HostListenAddress.AllIPv4]))
         {
             var choice = new Button { Content = address,Padding = new(10, 5, 10, 5),FontSize = 12 };
-            if (address == HostListenAddress.Automatic)
-                LocalizedText.Bind(choice,"Content","Host.ListenAutomatic");
-            else if (address == HostListenAddress.AllIPv4)
-                LocalizedText.Bind(choice,"Content","Host.ListenAllIPv4");
-            else if (address == HostListenAddress.AllIPv6)
-                LocalizedText.Bind(choice,"Content","Host.ListenAllIPv6");
+            switch (address)
+            {
+                case HostListenAddress.Automatic:
+                    LocalizedText.Bind(choice,"Content","Host.ListenAutomatic");
+                    break;
+                case HostListenAddress.AllIPv4:
+                    LocalizedText.Bind(choice,"Content","Host.ListenAllIPv4");
+                    break;
+                case HostListenAddress.AllIPv6:
+                    LocalizedText.Bind(choice,"Content","Host.ListenAllIPv6");
+                    break;
+            }
             choice.Click += (_, _) => { if (ip.IsEnabled && !Host.Running && !RestartPending) ip.Text = address; };
             var choices = address == HostListenAddress.Automatic || address == primaryAddress
                 ? addressChoices : additionalAddressChoices;

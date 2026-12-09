@@ -318,17 +318,26 @@ internal static class DeviceDirectoryChecks
         };
         listener.SetMeasurementEventCallback<long>((instrument, count, tags, _) =>
         {
-            if (instrument.Name == "relaxdesk.relay.active_tunnels")
-                activeSamples.Enqueue(Interlocked.Add(ref activeTunnels, count));
-            else if (instrument.Name == "relaxdesk.relay.forwarded_bytes")
+            switch (instrument.Name)
             {
-                Interlocked.Add(ref forwardedBytes, count);
-                if (tags.Length == 2 && tags[0] is { Key: "channel", Value: string channel } &&
-                    tags[1] is { Key: "direction", Value: string direction })
-                    bytesByPath.AddOrUpdate((channel, direction), count, (_, before) => before + count);
+                case "relaxdesk.relay.active_tunnels":
+                    activeSamples.Enqueue(Interlocked.Add(ref activeTunnels, count));
+                    break;
+                case "relaxdesk.relay.forwarded_bytes":
+                {
+                    Interlocked.Add(ref forwardedBytes, count);
+                    if (tags.Length == 2 && tags[0] is { Key: "channel", Value: string channel } &&
+                        tags[1] is { Key: "direction", Value: string direction })
+                        bytesByPath.AddOrUpdate((channel, direction), count, (_, before) => before + count);
+                    break;
+                }
+                default:
+                {
+                    if (tags.Length == 1 && tags[0] is { Key: "outcome", Value: string outcome })
+                        outcomes.AddOrUpdate(outcome, count, (_, before) => before + count);
+                    break;
+                }
             }
-            else if (tags.Length == 1 && tags[0] is { Key: "outcome", Value: string outcome })
-                outcomes.AddOrUpdate(outcome, count, (_, before) => before + count);
         });
         listener.Start();
         bool verifyQuota = hostPath is null && soakDuration is null;

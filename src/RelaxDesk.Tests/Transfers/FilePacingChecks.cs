@@ -84,20 +84,33 @@ internal static class FilePacingChecks
                 : client.Upload("fixture.bin", new MemoryStream(payload), false, operation.Token);
             await firstChunk.Task.WaitAsync(timeout.Token);
             if (mode == "download-reduce") client.SetLinkRateCeiling(1562);
-            if (mode == "release") { client.SetLinkRateCeiling(0); await transfer; Check(clock.Elapsed.TotalSeconds < 3); }
-            else if (mode is "cancel" or "download-cancel")
+            switch (mode)
             {
-                operation.Cancel();
-                try { await transfer; throw new Exception("Paced transfer ignored cancellation"); }
-                catch (OperationCanceledException) { checks++; }
-                Check(clock.Elapsed.TotalSeconds < 3);
-            }
-            else
-            {
-                await transfer;
-                Check(clock.Elapsed.TotalSeconds >= payload.Length / (mode == "download-reduce" ? 1562d : 3125d) * .9);
-                if (mode == "upload") Check(largestChunk <= 3125 / 4);
-                if (mode == "download-heartbeat") Check(pings >= 1);
+                case "release":
+                    client.SetLinkRateCeiling(0); await transfer; Check(clock.Elapsed.TotalSeconds < 3);
+                    break;
+                case "cancel" or "download-cancel":
+                    operation.Cancel();
+                    try { await transfer; throw new Exception("Paced transfer ignored cancellation"); }
+                    catch (OperationCanceledException) { checks++; }
+                    Check(clock.Elapsed.TotalSeconds < 3);
+                    break;
+                default:
+                {
+                    await transfer;
+                    Check(clock.Elapsed.TotalSeconds >= payload.Length / (mode == "download-reduce" ? 1562d : 3125d) * .9);
+                    switch (mode)
+                    {
+                        case "upload":
+                            Check(largestChunk <= 3125 / 4);
+                            break;
+                        case "download-heartbeat":
+                            Check(pings >= 1);
+                            break;
+                    }
+
+                    break;
+                }
             }
             await server.WaitAsync(timeout.Token);
             Check(clientStream.ReadBytes > 0 && clientStream.WrittenBytes > 0);

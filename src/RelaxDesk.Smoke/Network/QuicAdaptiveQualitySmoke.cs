@@ -179,36 +179,46 @@ internal static class QuicAdaptiveQualitySmoke
                 }
                 else if (auto && packet.Kind == QuicRecoveryProtocol.OfferKind && probe is null)
                     probe = client.ProbeQuicRecovery(packet, ct);
-                else if (packet.Kind == "pong-v2" && ping != 0 && packet.Sequence == ping)
+                else switch (packet.Kind)
                 {
-                    client.ObserveControlPong(packet);
-                    double rtt = Stopwatch.GetElapsedTime(pingAt).TotalMilliseconds;
-                    metrics.Add("control_rtt", rtt);
-                    ping = 0;
-                    pongs++;
-                    var network = client.ReadVideoNetworkStatistics();
-                    var hostQueue = client.HostVideoQueue;
-                    if (hostQueue is not null) metrics.Add("host_queue_depth", hostQueue.Depth);
-                    if (network?.Quic is { RttMicroseconds: > 0 } path)
-                        metrics.Add("quic_rtt", path.RttMicroseconds / 1000d);
-                    double? hostRtt = network?.HostSend?.RttMicroseconds / 1000d;
-                    if (hostRtt is double measured) metrics.Add("host_quic_rtt", measured);
-                    double qualityRtt = useHostRtt ? hostRtt ?? rtt : rtt;
-                    if (adaptive && settings.Ready && quality.Observe(new(total.Elapsed.TotalSeconds, qualityRtt, frames, bytes, 0,
-                                client.VideoTransportRevision, hostQueue, network?.HostSend, UsesDatagramVideo: network is not null),
-                            settings.Current, FpsCeiling, BitrateCeiling, allowScaling: true) is { } target)
+                    case "pong-v2" when ping != 0 && packet.Sequence == ping:
                     {
-                        var requested = settings.Request(target.FramesPerSecond, target.Bitrate, target.MaximumHeight);
-                        settings.BindRequestSequence(++sequence);
-                        await Wire.Write(client.Control, new(VideoSettingsProtocol.RequestKind, sequence,
-                            VideoVersion: VideoSettingsProtocol.Version, VideoSettings: requested), ct);
-                        Console.WriteLine(JsonSerializer.Serialize(new { phase = Phases[phase], seconds = total.Elapsed.TotalSeconds, requested, hostQueue }));
+                        client.ObserveControlPong(packet);
+                        double rtt = Stopwatch.GetElapsedTime(pingAt).TotalMilliseconds;
+                        metrics.Add("control_rtt", rtt);
+                        ping = 0;
+                        pongs++;
+                        var network = client.ReadVideoNetworkStatistics();
+                        var hostQueue = client.HostVideoQueue;
+                        if (hostQueue is not null) metrics.Add("host_queue_depth", hostQueue.Depth);
+                        if (network?.Quic is { RttMicroseconds: > 0 } path)
+                            metrics.Add("quic_rtt", path.RttMicroseconds / 1000d);
+                        double? hostRtt = network?.HostSend?.RttMicroseconds / 1000d;
+                        if (hostRtt is double measured) metrics.Add("host_quic_rtt", measured);
+                        double qualityRtt = useHostRtt ? hostRtt ?? rtt : rtt;
+                        if (adaptive && settings.Ready && quality.Observe(new(total.Elapsed.TotalSeconds, qualityRtt, frames, bytes, 0,
+                                    client.VideoTransportRevision, hostQueue, network?.HostSend, UsesDatagramVideo: network is not null),
+                                settings.Current, FpsCeiling, BitrateCeiling, allowScaling: true) is { } target)
+                        {
+                            var requested = settings.Request(target.FramesPerSecond, target.Bitrate, target.MaximumHeight);
+                            settings.BindRequestSequence(++sequence);
+                            await Wire.Write(client.Control, new(VideoSettingsProtocol.RequestKind, sequence,
+                                VideoVersion: VideoSettingsProtocol.Version, VideoSettings: requested), ct);
+                            Console.WriteLine(JsonSerializer.Serialize(new { phase = Phases[phase], seconds = total.Elapsed.TotalSeconds, requested, hostQueue }));
+                        }
+
+                        break;
+                    }
+                    case VideoEncoderStatusProtocol.Kind when VideoEncoderStatusProtocol.Valid(packet):
+                        encoder = packet.EncoderStatus;
+                        break;
+                    default:
+                    {
+                        if (packet.Kind is not ("component-unavailable-v5" or PointerProtocol.UpdateKind))
+                            throw new IOException("Unexpected control reply during QUIC quality measurement");
+                        break;
                     }
                 }
-                else if (packet.Kind == VideoEncoderStatusProtocol.Kind && VideoEncoderStatusProtocol.Valid(packet))
-                    encoder = packet.EncoderStatus;
-                else if (packet.Kind is not ("component-unavailable-v5" or PointerProtocol.UpdateKind))
-                    throw new IOException("Unexpected control reply during QUIC quality measurement");
                 control = SessionControl.Read(client.Control, ct);
             }
             if (probe?.IsCompleted == true)

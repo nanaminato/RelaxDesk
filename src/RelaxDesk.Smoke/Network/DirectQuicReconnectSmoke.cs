@@ -67,72 +67,81 @@ internal static class DirectQuicReconnectSmoke
                 viewer.SupportsQuicRecovery != expectUpgrade)
                 throw new IOException("Initial reconnect frame or negotiated capability did not match expectations");
 
-            if (mode == "cancel")
+            switch (mode)
             {
-                deadline.CancelAfter(TimeSpan.FromSeconds(4));
-                viewer.Dispose();
-                var ended = await ReadEvent("session-ended");
-                if (ended.GetProperty("sessionId").GetString() != approval.GetProperty("sessionId").GetString() ||
-                    udp is not null)
-                    throw new IOException("Closing the TCP session did not cancel its pending QUIC upgrade");
-                await ReadEvent("listening");
-                Console.WriteLine("PASS Closing the TCP reconnect cancels the pending QUIC upgrade and Host listens again");
-                return;
-            }
-
-            if (mode == "probe-failure")
-            {
-                var offer = await ReadRecoveryOffer();
-                var rejected = await viewer.ProbeQuicRecovery(offer, ct);
-                if (rejected != QuicRecoveryProtocol.Result(offer.Sequence, 0))
-                    throw new IOException("Failed direct QUIC probe reported a usable attachment");
-                await Wire.Write(control, rejected, ct);
-                var nextTcp = await viewer.Video.Read(ct);
-                if (nextTcp.Sequence <= firstTcp.Sequence ||
-                    viewer.ReadSessionPaths() != new SessionPaths(SessionPath.DirectTcp, SessionPath.DirectTcp))
-                    throw new IOException("Failed direct QUIC probe interrupted TCP video");
-            }
-            else if (expectUpgrade)
-            {
-                var offer = await ReadRecoveryOffer();
-                var accepted = await viewer.ProbeQuicRecovery(offer, ct);
-                if (accepted.Width <= 0) throw new IOException("Direct QUIC recovery attachment did not bind");
-                await Wire.Write(control, accepted, ct);
-                MediaFrame upgraded;
-                do { upgraded = await viewer.Video.Read(ct); }
-                while (viewer.ReadSessionPaths().Video != SessionPath.DirectQuic);
-                var fault = udp ?? throw new IOException("QUIC recovery did not open the UDP fixture");
-                fault.EnableLoss(every: 1);
-                MediaFrame fallback;
-                do { fallback = await viewer.Video.Read(ct); }
-                while (viewer.ReadSessionPaths().Video != SessionPath.DirectTcp);
-                if (fault.Dropped == 0 || !fallback.KeyFrame || fallback.Sequence <= upgraded.Sequence)
-                    throw new IOException("The original TCP video stream did not deliver a fresh key frame after the UDP fault");
-                Console.WriteLine("PASS Loss of recovered direct QUIC video restores the original TCP video stream");
-
-                await fault.DisposeAsync();
-                udp = null;
-                var retryOffer = ReadRecoveryOffer();
-                Task<MediaFrame> next = viewer.Video.Read(ct);
-                int tcpFrames = 0;
-                while (await Task.WhenAny(retryOffer, next) == next)
+                case "cancel":
                 {
-                    if ((await next).Sequence > fallback.Sequence) tcpFrames++;
-                    next = viewer.Video.Read(ct);
+                    deadline.CancelAfter(TimeSpan.FromSeconds(4));
+                    viewer.Dispose();
+                    var ended = await ReadEvent("session-ended");
+                    if (ended.GetProperty("sessionId").GetString() != approval.GetProperty("sessionId").GetString() ||
+                        udp is not null)
+                        throw new IOException("Closing the TCP session did not cancel its pending QUIC upgrade");
+                    await ReadEvent("listening");
+                    Console.WriteLine("PASS Closing the TCP reconnect cancels the pending QUIC upgrade and Host listens again");
+                    return;
                 }
-                var retry = await retryOffer;
-                if (tcpFrames == 0 || retry.Sequence <= offer.Sequence || retry.QuicTicket == offer.QuicTicket)
-                    throw new IOException("Direct QUIC retry did not preserve TCP video and use a fresh offer and ticket");
-                var retryResult = await viewer.ProbeQuicRecovery(retry, ct);
-                if (retryResult.Width <= 0) throw new IOException("Second direct QUIC attachment did not bind");
-                await Wire.Write(control, retryResult, ct);
-                var restored = await next;
-                while (viewer.ReadSessionPaths().Video != SessionPath.DirectQuic)
-                    restored = await viewer.Video.Read(ct);
-                if (!restored.KeyFrame || restored.Sequence <= fallback.Sequence)
-                    throw new IOException("The second direct QUIC upgrade did not deliver a fresh key frame");
-                Console.WriteLine("PASS Direct video upgrades again with a fresh QUIC ticket after TCP fallback");
+                case "probe-failure":
+                {
+                    var offer = await ReadRecoveryOffer();
+                    var rejected = await viewer.ProbeQuicRecovery(offer, ct);
+                    if (rejected != QuicRecoveryProtocol.Result(offer.Sequence, 0))
+                        throw new IOException("Failed direct QUIC probe reported a usable attachment");
+                    await Wire.Write(control, rejected, ct);
+                    var nextTcp = await viewer.Video.Read(ct);
+                    if (nextTcp.Sequence <= firstTcp.Sequence ||
+                        viewer.ReadSessionPaths() != new SessionPaths(SessionPath.DirectTcp, SessionPath.DirectTcp))
+                        throw new IOException("Failed direct QUIC probe interrupted TCP video");
+                    break;
+                }
+                default:
+                {
+                    if (expectUpgrade)
+                    {
+                        var offer = await ReadRecoveryOffer();
+                        var accepted = await viewer.ProbeQuicRecovery(offer, ct);
+                        if (accepted.Width <= 0) throw new IOException("Direct QUIC recovery attachment did not bind");
+                        await Wire.Write(control, accepted, ct);
+                        MediaFrame upgraded;
+                        do { upgraded = await viewer.Video.Read(ct); }
+                        while (viewer.ReadSessionPaths().Video != SessionPath.DirectQuic);
+                        var fault = udp ?? throw new IOException("QUIC recovery did not open the UDP fixture");
+                        fault.EnableLoss(every: 1);
+                        MediaFrame fallback;
+                        do { fallback = await viewer.Video.Read(ct); }
+                        while (viewer.ReadSessionPaths().Video != SessionPath.DirectTcp);
+                        if (fault.Dropped == 0 || !fallback.KeyFrame || fallback.Sequence <= upgraded.Sequence)
+                            throw new IOException("The original TCP video stream did not deliver a fresh key frame after the UDP fault");
+                        Console.WriteLine("PASS Loss of recovered direct QUIC video restores the original TCP video stream");
+
+                        await fault.DisposeAsync();
+                        udp = null;
+                        var retryOffer = ReadRecoveryOffer();
+                        Task<MediaFrame> next = viewer.Video.Read(ct);
+                        int tcpFrames = 0;
+                        while (await Task.WhenAny(retryOffer, next) == next)
+                        {
+                            if ((await next).Sequence > fallback.Sequence) tcpFrames++;
+                            next = viewer.Video.Read(ct);
+                        }
+                        var retry = await retryOffer;
+                        if (tcpFrames == 0 || retry.Sequence <= offer.Sequence || retry.QuicTicket == offer.QuicTicket)
+                            throw new IOException("Direct QUIC retry did not preserve TCP video and use a fresh offer and ticket");
+                        var retryResult = await viewer.ProbeQuicRecovery(retry, ct);
+                        if (retryResult.Width <= 0) throw new IOException("Second direct QUIC attachment did not bind");
+                        await Wire.Write(control, retryResult, ct);
+                        var restored = await next;
+                        while (viewer.ReadSessionPaths().Video != SessionPath.DirectQuic)
+                            restored = await viewer.Video.Read(ct);
+                        if (!restored.KeyFrame || restored.Sequence <= fallback.Sequence)
+                            throw new IOException("The second direct QUIC upgrade did not deliver a fresh key frame");
+                        Console.WriteLine("PASS Direct video upgrades again with a fresh QUIC ticket after TCP fallback");
+                    }
+
+                    break;
+                }
             }
+
             await Wire.Write(control, new("ping-v2", 2), ct);
             Packet reply;
             do { reply = await SessionControl.Read(control, ct); }

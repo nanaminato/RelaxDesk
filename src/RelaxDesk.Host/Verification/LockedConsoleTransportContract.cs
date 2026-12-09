@@ -153,12 +153,16 @@ internal static class LockedConsoleTransportContract
                 _ => {}, (_, epoch) =>
                 {
                     received.Enqueue(epoch);
-                    if (epoch == 1)
+                    switch (epoch)
                     {
-                        Interlocked.Exchange(ref unlocked, 1);
-                        lockedInput.TrySetResult();
+                        case 1:
+                            Interlocked.Exchange(ref unlocked, 1);
+                            lockedInput.TrySetResult();
+                            break;
+                        case 2:
+                            ordinaryInput.TrySetResult();
+                            break;
                     }
-                    else if (epoch == 2) ordinaryInput.TrySetResult();
                 });
         }
 

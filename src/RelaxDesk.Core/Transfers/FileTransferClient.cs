@@ -377,19 +377,21 @@ public sealed class FileTransferClient : IAsyncDisposable
             {
                 var message = await Read();
                 if (message.Id != id) throw new InvalidDataException("Download request mismatch");
-                if (message.Kind == "result" && message.Error is { } rejection)
+                switch (message.Kind)
                 {
-                    active = false;
-                    throw new TransferRejectedException(rejection);
+                    case "result" when message.Error is { } rejection:
+                        active = false;
+                        throw new TransferRejectedException(rejection);
+                    case "complete":
+                    {
+                        if (offset != ready.Length || message.Length != offset) throw new InvalidDataException("Download size mismatch");
+                        if (!resumable) active = false;
+                        ct.ThrowIfCancellationRequested(); await sink.Commit(message.Hash!, ct); success = true; active = false;
+                        if (resumable) { resume!.Sink = null; await sink.DisposeAsync(); sink = null; await resume.DisposeAsync(); await CommitAcknowledged(id); }
+                        Report(progress, offset, ready.Length, clock, start); return;
+                    }
                 }
-                if (message.Kind == "complete")
-                {
-                    if (offset != ready.Length || message.Length != offset) throw new InvalidDataException("Download size mismatch");
-                    if (!resumable) active = false;
-                    ct.ThrowIfCancellationRequested(); await sink.Commit(message.Hash!, ct); success = true; active = false;
-                    if (resumable) { resume!.Sink = null; await sink.DisposeAsync(); sink = null; await resume.DisposeAsync(); await CommitAcknowledged(id); }
-                    Report(progress, offset, ready.Length, clock, start); return;
-                }
+
                 if (message.Kind != "chunk") throw new InvalidDataException("Unexpected download operation");
                 TransferLimits.ValidateChunk(ready.Length, offset, message.Offset, message.Data!.Length); var chunkClock = Stopwatch.StartNew();
                 Interlocked.Add(ref _downloadedBytes, message.Data.Length); await sink.Write(offset, message.Data, ct); offset += message.Data.Length;
@@ -405,8 +407,18 @@ public sealed class FileTransferClient : IAsyncDisposable
             bool keep = resumable && resume!.Token is not null && resume.Sink is not null && transport;
             if (transport) FailChannel(error);
             else if (active) { await Abort(id); keep = false; }
-            if (!keep && resume is not null) { bool owned = ReferenceEquals(resume.Sink, sink); await resume.DisposeAsync(); if (owned) sink = null; }
-            if (keep) sink = null;
+            switch (keep)
+            {
+                case false when resume is not null:
+                {
+                    bool owned = ReferenceEquals(resume.Sink, sink); await resume.DisposeAsync(); if (owned) sink = null;
+                    break;
+                }
+                case true:
+                    sink = null;
+                    break;
+            }
+
             throw;
         }
         finally

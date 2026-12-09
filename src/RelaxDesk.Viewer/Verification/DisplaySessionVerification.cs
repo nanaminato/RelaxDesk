@@ -389,109 +389,117 @@ public sealed partial class ViewerWindow
                         : bitmap is null || bitmap.PixelWidth != bounds.Width || bitmap.PixelHeight != bounds.Height))
                         throw new IOException("Presented image does not match selected display");
                     if(Enumerable.Cast<MenuItem>(window._sessionToolbar.DisplaysAction.Items).Count(item=>item.IsChecked)!=1)throw new IOException("Selected display mark lost");
-                    if (id == "all" && window._sessionToolbar.DisplaysAction.ToolTip is not string { Length: > 0 })
-                        throw new IOException("Mixed DPI and rotation hint missing on the all-display canvas");
-                    if (id == "all")
+                    switch (id)
                     {
-                        if (gpu)
+                        case "all" when window._sessionToolbar.DisplaysAction.ToolTip is not string { Length: > 0 }:
+                            throw new IOException("Mixed DPI and rotation hint missing on the all-display canvas");
+                        case "all":
                         {
-                            window.MinWidth = 160;
-                            window.MinHeight = 120;
-                            TileGpuTestWindow(window, 0);
-                            await Task.Delay(TimeSpan.FromSeconds(2), timeout.Token);
-                        }
-                        var split = Enumerable.OfType<MenuItem>(window._sessionToolbar.DisplaysAction.Items).Single(item => item.Tag is null);
-                        split.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
-                        await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.ApplicationIdle);
-                        if (gpu)
-                        {
-                            if (window._displayWindows.Count != state.Displays.Length ||
-                                Enumerable.Any<DisplayWindow>(window._displayWindows, view => view.Native is not { Handle: not 0 }))
-                                throw new IOException("GPU display windows did not create native child surfaces");
-                            for (int index = 0; index < window._displayWindows.Count; index++)
-                                TileGpuTestWindow(window._displayWindows[index].Window, index + 1);
-                            await Until(() => Enumerable.All<DisplayWindow>(window._displayWindows, view => gpuPresents.ContainsKey(view.Native!.Handle)) &&
-                                GraphicsDiagnostics.Resources().Renderers == state.Displays.Length + 1);
-                            if (gpuPresents.Values.Any(timing => timing.FullFrameReadbackBytes != 0))
-                                throw new IOException("GPU display windows did not retain independent zero-readback swapchains");
-                            await Task.Delay(TimeSpan.FromSeconds(2), timeout.Token);
-                            var closing = window._displayWindows[0];
-                            nint closingHandle = closing.Native!.Handle;
-                            closing.Window.Close();
-                            await Until(() => !window._displayWindows.Contains(closing));
-                            if (!gpuRetired.ContainsKey(closingHandle))
-                                throw new IOException("GPU child HWND was destroyed before decoder worker retirement");
-                            var remaining = GraphicsDiagnostics.Resources();
-                            if (remaining.Renderers > state.Displays.Length)
-                                throw new IOException($"GPU display window retirement left {remaining.Renderers} renderers, expected at most {state.Displays.Length}");
-                            await Until(() => GraphicsDiagnostics.Resources().Renderers == state.Displays.Length);
-                            await Until(() => sharedGpuReports.Count(report =>
-                                report.StartsWith("shared_gpu_window ", StringComparison.Ordinal) &&
-                                report.Contains($" display_generation={state.Generation} ") &&
-                                report.Contains($" window_count={state.Displays.Length} ")) == state.Displays.Length);
-                            VerifySharedGpuMetrics(sharedGpuReports.ToArray(), state);
-                            continue;
-                        }
-                        bitmap = window.image.Source as BitmapSource;
-                        if (bitmap is null || window._displayWindows.Count != state.Displays.Length || Enumerable.Any<DisplayWindow>(window._displayWindows, view =>
-                            !view.Window.IsVisible || !view.IndependentFrame && (!ReferenceEquals(view.Brush.ImageSource, bitmap) ||
-                                view.Brush.Viewbox.X != view.Region.VideoRegion.X || view.Brush.Viewbox.Y != view.Region.VideoRegion.Y) ||
-                            !TryMapDisplayWindowInput(view, new Point(0, 0), false, out _, out _)))
-                            throw new IOException("Separate windows did not share the presented frame and authorized display regions");
-                        await Until(() => Enumerable.All<DisplayWindow>(window._displayWindows, view => view.IndependentRequest is null));
-                        if (independent)
-                        {
-                            await Until(() => Enumerable.Count<DisplayWindow>(window._displayWindows, view => view.IndependentFrame) == 2)
-                                .WaitAsync(TimeSpan.FromSeconds(8), timeout.Token);
-                            foreach (var view in Enumerable.Where<DisplayWindow>(window._displayWindows, view => view.IndependentFrame))
+                            if (gpu)
                             {
-                                var independentBitmap = (BitmapSource)view.Brush.ImageSource;
-                                byte[] pixel = new byte[4];
-                                independentBitmap.CopyPixels(new Int32Rect(independentBitmap.PixelWidth / 2,
-                                    independentBitmap.PixelHeight / 2, 1, 1), pixel, 4, 0);
-                                bool red = view.Region.DisplayId == "test-primary";
-                                if (pixel[red ? 2 : 0] <= 160 || pixel[red ? 0 : 2] >= 60)
-                                    throw new IOException("An independent display window received the wrong pixels");
+                                window.MinWidth = 160;
+                                window.MinHeight = 120;
+                                TileGpuTestWindow(window, 0);
+                                await Task.Delay(TimeSpan.FromSeconds(2), timeout.Token);
                             }
-                            var independentSources = Enumerable.ToDictionary(Enumerable.Where<DisplayWindow>(window._displayWindows, view => view.IndependentFrame), view => view, view => view.Brush.ImageSource);
-                            var canvas = (BitmapSource)window.image.Source;
-                            var replacement = new WriteableBitmap(canvas.PixelWidth, canvas.PixelHeight,
-                                canvas.DpiX, canvas.DpiY, canvas.Format, canvas.Palette);
-                            var canvasFrame = new MediaFrame(MediaCodec.H264, 1, 0, canvas.PixelWidth, canvas.PixelHeight,
-                                true, false, 0, 0, [], [], state.Generation);
-                            // A busy WPF buffer can change the primary BitmapSource without changing the layout.
-                            window.image.Source = replacement;
-                            window.UpdateDisplayWindows(canvasFrame, gpu: false);
-                            if (Enumerable.Any(independentSources, entry => !entry.Key.IndependentFrame ||
-                                                                            !ReferenceEquals(entry.Key.Brush.ImageSource, entry.Value)) ||
-                                Enumerable.Any(Enumerable.Where<DisplayWindow>(window._displayWindows, view => !view.IndependentFrame), view =>
-                                    !ReferenceEquals(view.Brush.ImageSource, replacement)))
-                                throw new IOException("Changing the canvas bitmap did not preserve independent streams and refresh shared crops");
-                            window.image.Source = canvas;
-                            window.UpdateDisplayWindows(canvasFrame, gpu: false);
-                            bitmap = canvas;
-                            Console.WriteLine("PASS WPF displayed two independent TLS media streams in their bound windows");
-                            Console.WriteLine("PASS canvas bitmap replacement refreshes shared crops and preserves independent bitmap windows");
+                            var split = Enumerable.OfType<MenuItem>(window._sessionToolbar.DisplaysAction.Items).Single(item => item.Tag is null);
+                            split.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                            await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                            if (gpu)
+                            {
+                                if (window._displayWindows.Count != state.Displays.Length ||
+                                    Enumerable.Any<DisplayWindow>(window._displayWindows, view => view.Native is not { Handle: not 0 }))
+                                    throw new IOException("GPU display windows did not create native child surfaces");
+                                for (int index = 0; index < window._displayWindows.Count; index++)
+                                    TileGpuTestWindow(window._displayWindows[index].Window, index + 1);
+                                await Until(() => Enumerable.All<DisplayWindow>(window._displayWindows, view => gpuPresents.ContainsKey(view.Native!.Handle)) &&
+                                                  GraphicsDiagnostics.Resources().Renderers == state.Displays.Length + 1);
+                                if (gpuPresents.Values.Any(timing => timing.FullFrameReadbackBytes != 0))
+                                    throw new IOException("GPU display windows did not retain independent zero-readback swapchains");
+                                await Task.Delay(TimeSpan.FromSeconds(2), timeout.Token);
+                                var closing = window._displayWindows[0];
+                                nint closingHandle = closing.Native!.Handle;
+                                closing.Window.Close();
+                                await Until(() => !window._displayWindows.Contains(closing));
+                                if (!gpuRetired.ContainsKey(closingHandle))
+                                    throw new IOException("GPU child HWND was destroyed before decoder worker retirement");
+                                var remaining = GraphicsDiagnostics.Resources();
+                                if (remaining.Renderers > state.Displays.Length)
+                                    throw new IOException($"GPU display window retirement left {remaining.Renderers} renderers, expected at most {state.Displays.Length}");
+                                await Until(() => GraphicsDiagnostics.Resources().Renderers == state.Displays.Length);
+                                await Until(() => sharedGpuReports.Count(report =>
+                                    report.StartsWith("shared_gpu_window ", StringComparison.Ordinal) &&
+                                    report.Contains($" display_generation={state.Generation} ") &&
+                                    report.Contains($" window_count={state.Displays.Length} ")) == state.Displays.Length);
+                                VerifySharedGpuMetrics(sharedGpuReports.ToArray(), state);
+                                continue;
+                            }
+                            bitmap = window.image.Source as BitmapSource;
+                            if (bitmap is null || window._displayWindows.Count != state.Displays.Length || Enumerable.Any<DisplayWindow>(window._displayWindows, view =>
+                                    !view.Window.IsVisible || !view.IndependentFrame && (!ReferenceEquals(view.Brush.ImageSource, bitmap) ||
+                                        view.Brush.Viewbox.X != view.Region.VideoRegion.X || view.Brush.Viewbox.Y != view.Region.VideoRegion.Y) ||
+                                    !TryMapDisplayWindowInput(view, new Point(0, 0), false, out _, out _)))
+                                throw new IOException("Separate windows did not share the presented frame and authorized display regions");
+                            await Until(() => Enumerable.All<DisplayWindow>(window._displayWindows, view => view.IndependentRequest is null));
+                            if (independent)
+                            {
+                                await Until(() => Enumerable.Count<DisplayWindow>(window._displayWindows, view => view.IndependentFrame) == 2)
+                                    .WaitAsync(TimeSpan.FromSeconds(8), timeout.Token);
+                                foreach (var view in Enumerable.Where<DisplayWindow>(window._displayWindows, view => view.IndependentFrame))
+                                {
+                                    var independentBitmap = (BitmapSource)view.Brush.ImageSource;
+                                    byte[] pixel = new byte[4];
+                                    independentBitmap.CopyPixels(new Int32Rect(independentBitmap.PixelWidth / 2,
+                                        independentBitmap.PixelHeight / 2, 1, 1), pixel, 4, 0);
+                                    bool red = view.Region.DisplayId == "test-primary";
+                                    if (pixel[red ? 2 : 0] <= 160 || pixel[red ? 0 : 2] >= 60)
+                                        throw new IOException("An independent display window received the wrong pixels");
+                                }
+                                var independentSources = Enumerable.ToDictionary(Enumerable.Where<DisplayWindow>(window._displayWindows, view => view.IndependentFrame), view => view, view => view.Brush.ImageSource);
+                                var canvas = (BitmapSource)window.image.Source;
+                                var replacement = new WriteableBitmap(canvas.PixelWidth, canvas.PixelHeight,
+                                    canvas.DpiX, canvas.DpiY, canvas.Format, canvas.Palette);
+                                var canvasFrame = new MediaFrame(MediaCodec.H264, 1, 0, canvas.PixelWidth, canvas.PixelHeight,
+                                    true, false, 0, 0, [], [], state.Generation);
+                                // A busy WPF buffer can change the primary BitmapSource without changing the layout.
+                                window.image.Source = replacement;
+                                window.UpdateDisplayWindows(canvasFrame, gpu: false);
+                                if (Enumerable.Any(independentSources, entry => !entry.Key.IndependentFrame ||
+                                        !ReferenceEquals(entry.Key.Brush.ImageSource, entry.Value)) ||
+                                    Enumerable.Any(Enumerable.Where<DisplayWindow>(window._displayWindows, view => !view.IndependentFrame), view =>
+                                        !ReferenceEquals(view.Brush.ImageSource, replacement)))
+                                    throw new IOException("Changing the canvas bitmap did not preserve independent streams and refresh shared crops");
+                                window.image.Source = canvas;
+                                window.UpdateDisplayWindows(canvasFrame, gpu: false);
+                                bitmap = canvas;
+                                Console.WriteLine("PASS WPF displayed two independent TLS media streams in their bound windows");
+                                Console.WriteLine("PASS canvas bitmap replacement refreshes shared crops and preserves independent bitmap windows");
+                            }
+                            else if (window._independentDisplayClient?.DirectControlEndpoint is not null &&
+                                     Enumerable.Any<DisplayWindow>(window._displayWindows, view => !view.IndependentUnavailable || view.IndependentFrame))
+                                throw new IOException("Unavailable independent media replaced the canvas fallback");
+                            foreach (var view in Enumerable.Where<DisplayWindow>(window._displayWindows, view => !view.IndependentFrame))
+                            {
+                                var container = (FrameworkElement)view.Window.Content;
+                                int width = (int)container.ActualWidth, height = (int)container.ActualHeight;
+                                var rendered = new RenderTargetBitmap(width, height, 96, 96, System.Windows.Media.PixelFormats.Pbgra32);
+                                rendered.Render(container);
+                                byte[] actual = new byte[4], source = new byte[4];
+                                var center = view.Surface.TranslatePoint(new(view.Surface.ActualWidth / 2, view.Surface.ActualHeight / 2), container);
+                                rendered.CopyPixels(new Int32Rect((int)center.X, (int)center.Y, 1, 1), actual, 4, 0);
+                                var region = view.Region.VideoRegion;
+                                bitmap!.CopyPixels(new Int32Rect(region.X + region.Width / 2, region.Y + region.Height / 2, 1, 1), source, 4, 0);
+                                if (Enumerable.Range(0, 3).Any(channel => Math.Abs(actual[channel] - source[channel]) > 15))
+                                    throw new IOException($"Independent window {view.Region.DisplayId} pixel differs from the shared frame region: actual {string.Join(',', actual)}, expected {string.Join(',', source)}, area {region}");
+                            }
+
+                            break;
                         }
-                        else if (window._independentDisplayClient?.DirectControlEndpoint is not null &&
-                            Enumerable.Any<DisplayWindow>(window._displayWindows, view => !view.IndependentUnavailable || view.IndependentFrame))
-                            throw new IOException("Unavailable independent media replaced the canvas fallback");
-                        foreach (var view in Enumerable.Where<DisplayWindow>(window._displayWindows, view => !view.IndependentFrame))
-                        {
-                            var container = (FrameworkElement)view.Window.Content;
-                            int width = (int)container.ActualWidth, height = (int)container.ActualHeight;
-                            var rendered = new RenderTargetBitmap(width, height, 96, 96, System.Windows.Media.PixelFormats.Pbgra32);
-                            rendered.Render(container);
-                            byte[] actual = new byte[4], source = new byte[4];
-                            var center = view.Surface.TranslatePoint(new(view.Surface.ActualWidth / 2, view.Surface.ActualHeight / 2), container);
-                            rendered.CopyPixels(new Int32Rect((int)center.X, (int)center.Y, 1, 1), actual, 4, 0);
-                            var region = view.Region.VideoRegion;
-                            bitmap!.CopyPixels(new Int32Rect(region.X + region.Width / 2, region.Y + region.Height / 2, 1, 1), source, 4, 0);
-                            if (Enumerable.Range(0, 3).Any(channel => Math.Abs(actual[channel] - source[channel]) > 15))
-                                throw new IOException($"Independent window {view.Region.DisplayId} pixel differs from the shared frame region: actual {string.Join(',', actual)}, expected {string.Join(',', source)}, area {region}");
-                        }
+                        default:
+                            await Until(() => window._displayWindows.Count == 0);
+                            break;
                     }
-                    else await Until(() => window._displayWindows.Count == 0);
+
                     if (remembered.Count != expected - 2 || remembered[^1] != DisplayPreferenceIdentity(state, id))
                         throw new IOException("Display preference saved before the chosen display was presented or missed the selection");
                 }
