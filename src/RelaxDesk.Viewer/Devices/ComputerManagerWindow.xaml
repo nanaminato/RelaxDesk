@@ -190,16 +190,9 @@
         <Border Background="#F3F3F3" Padding="10,18,10,14">
             <StackPanel>
                 <StackPanel Orientation="Horizontal" Margin="10,2,0,24">
-                    <Border Width="28" Height="28" CornerRadius="6" Margin="0,0,10,0" VerticalAlignment="Center">
-                        <Border.Background>
-                            <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
-                                <GradientStop Color="#0067C0" Offset="0" />
-                                <GradientStop Color="#0078D4" Offset="1" />
-                            </LinearGradientBrush>
-                        </Border.Background>
-                        <TextBlock Text="&#xE7F4;" FontFamily="{StaticResource IconFont}" Foreground="White" FontSize="15"
-                                   HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                    </Border>
+                    <Image Width="30" Height="30" Margin="0,0,10,0" VerticalAlignment="Center"
+                           Source="/RelaxDesk.Viewer;component/Assets/viewer-logo.png"
+                           RenderOptions.BitmapScalingMode="HighQuality" />
                     <TextBlock Text="RelaxDesk" FontSize="17" FontWeight="SemiBold" VerticalAlignment="Center" Foreground="#1A1A1A"/>
                 </StackPanel>
                 <RadioButton x:Name="all" GroupName="Pages" IsChecked="True" Style="{StaticResource Nav}" Tag="&#xE7F4;" Content="{ui:Loc Devices.All}" Click="PageClick"/>

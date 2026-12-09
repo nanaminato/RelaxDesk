@@ -31,25 +31,9 @@
                     <ColumnDefinition />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
-                <Viewbox Width="38" Height="38" VerticalAlignment="Center" HorizontalAlignment="Left">
-                    <Grid Width="64" Height="64">
-                        <Border CornerRadius="14">
-                            <Border.Background>
-                                <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
-                                    <GradientStop Color="#0067C0" Offset="0" />
-                                    <GradientStop Color="#0078D4" Offset="1" />
-                                </LinearGradientBrush>
-                            </Border.Background>
-                        </Border>
-                        <Border Width="40" Height="28" VerticalAlignment="Top" Margin="0,13,0,0"
-                                CornerRadius="4" Background="#24FFFFFF" BorderBrush="White" BorderThickness="3">
-                            <Path Stroke="White" StrokeThickness="3" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
-                                  Data="M 10,16 L 24,6 M 16,6 L 24,6 L 24,14" />
-                        </Border>
-                        <Border Width="3" Height="7" VerticalAlignment="Bottom" Margin="0,0,0,15" Background="White" CornerRadius="1.5" />
-                        <Border Width="20" Height="3" VerticalAlignment="Bottom" Margin="0,0,0,13" Background="White" CornerRadius="1.5" />
-                    </Grid>
-                </Viewbox>
+                <Image Width="40" Height="40" VerticalAlignment="Center" HorizontalAlignment="Left"
+                       Source="/RelaxDesk.Viewer;component/Assets/viewer-logo.png"
+                       RenderOptions.BitmapScalingMode="HighQuality" />
                 <StackPanel Grid.Column="1" VerticalAlignment="Center">
                     <TextBlock Text="RelaxDesk" FontSize="22" FontWeight="SemiBold" Foreground="#1A1A1A"
                                ToolTip="{x:Static core:BuildIdentity.Display}" />

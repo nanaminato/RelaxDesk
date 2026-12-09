@@ -20,5 +20,6 @@
     <Compile Include="../SharedUI/DeviceDirectoryWindowVerification.cs" Link="SharedUI/DeviceDirectoryWindowVerification.cs" />
     <Page Include="../SharedUI/ModernTheme.xaml" Link="Themes/ModernTheme.xaml" />
     <Resource Include="Assets\host.ico" />
+    <Resource Include="Assets\host-logo.png" />
   </ItemGroup>
 </Project>

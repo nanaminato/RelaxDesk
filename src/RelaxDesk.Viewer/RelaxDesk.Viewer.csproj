@@ -21,5 +21,6 @@
     <Compile Include="../RelaxDesk.Smoke/Network/NetworkImpairmentRelay.cs" Link="Verification/NetworkImpairmentRelay.cs" />
     <Page Include="../SharedUI/ModernTheme.xaml" Link="Themes/ModernTheme.xaml" />
     <Resource Include="Assets\viewer.ico" />
+    <Resource Include="Assets\viewer-logo.png" />
   </ItemGroup>
 </Project>
