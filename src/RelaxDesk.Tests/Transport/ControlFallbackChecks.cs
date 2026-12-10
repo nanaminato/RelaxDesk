@@ -41,6 +41,53 @@ internal static class ControlFallbackChecks
         Console.WriteLine("PASS ambiguous control write reached the old path once and was never replayed on the standby path");
         await DirectClosedBeforeOffer();
         await RecoveredControlPreservesOrderedInput();
+        await FallbackReplaysOnlyUnreceivedInput();
+        DirectControlBackoff();
+    }
+
+    private static void DirectControlBackoff()
+    {
+        var intervals = Enumerable.Range(11, 5)
+            .Select(attempt => QuicRecoveryProtocol.DirectControlRetryInterval(attempt, 10).TotalSeconds);
+        if (!intervals.SequenceEqual([3d, 6d, 12d, 15d, 15d]) ||
+            QuicRecoveryProtocol.DirectControlRetryInterval(2, 0) != TimeSpan.FromSeconds(15) ||
+            QuicRecoveryProtocol.DirectControlRetryInterval(long.MaxValue, 1) != TimeSpan.FromSeconds(15) ||
+            QuicRecoveryProtocol.DirectControlRetryInterval(15, 14) != TimeSpan.FromSeconds(3))
+            throw new IOException("Direct control retry must back off to a fixed cap and reset after a verified recovery");
+        Console.WriteLine("PASS direct control retry grows to a 15-second cap and resets after confirmed recovery");
+    }
+
+    private static async Task FallbackReplaysOnlyUnreceivedInput()
+    {
+        using var budget = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        var ct = budget.Token;
+        var primary = await OpenPair(ct);
+        var standby = await OpenPair(ct);
+        using var viewerPrimary = primary.Viewer;
+        using var hostPrimary = primary.Host;
+        using var viewerStandby = standby.Viewer;
+        using var hostStandby = standby.Host;
+        using var interrupted = new LostWriteReceipt(viewerPrimary.GetStream());
+        int releases = 0;
+        var host = new ControlFallbackChannel(hostPrimary.GetStream(), hostStandby.GetStream(), true, ct,
+            beforeHostCommit: () => releases++, preserveInput: true);
+        var viewer = new ControlFallbackChannel(interrupted, viewerStandby.GetStream(), false, ct,
+            afterCommit: () => releases++, preserveInput: true);
+        var down = new Packet("input-v2", Sequence: 1);
+        var up = new Packet("input-v2", Sequence: 2);
+        var firstRead = host.Read(ct);
+        await viewer.Write(down, ct);
+        if (await firstRead != down)
+            throw new IOException("The unacknowledged key down did not reach the Host");
+        await viewer.Write(up, ct);
+        var response = viewer.Read(ct);
+        if (await host.Read(ct) != up || host.UsesPrimary || viewer.UsesPrimary || releases != 0)
+            throw new IOException("Fallback duplicated the delivered key down, lost the key up or reset held input");
+        var reply = new Packet("pong-v2", Sequence: 3);
+        await host.Write(reply, ct);
+        if (await response != reply)
+            throw new IOException("Control did not stay available after fallback");
+        Console.WriteLine("PASS confirmed input is not replayed and pending key release crosses the TCP fallback");
     }
 
     private static async Task RecoveredControlPreservesOrderedInput()
@@ -78,6 +125,33 @@ internal static class ControlFallbackChecks
         var reply = new Packet("pong-v2", Sequence: 1);
         await host.Write(reply, ct);
         if (await readReply != reply) throw new IOException("No round trip on the recovered carrier");
+
+        viewerPromoted.Dispose();
+        hostPromoted.Dispose();
+        var tcpRead = host.Read(ct);
+        var tcpReply = viewer.Read(ct);
+        while (viewer.UsesDirect) await Task.Delay(5, ct);
+        var ping = new Packet("ping-v2", Sequence: 3);
+        await viewer.Write(ping, ct);
+        if (await tcpRead != ping) throw new IOException("Original TCP control did not resume");
+        await host.Write(reply, ct);
+        if (await tcpReply != reply || !host.CanStage || !viewer.CanStage)
+            throw new IOException("Fallback did not rearm the same session");
+
+        var nextPair = await OpenPair(ct);
+        using var viewerNext = nextPair.Viewer;
+        using var hostNext = nextPair.Host;
+        viewer.Stage(viewerNext.GetStream());
+        host.Stage(hostNext.GetStream());
+        var nextRead = host.Read(ct);
+        var nextReply = viewer.Read(ct);
+        await host.OfferAfterFirstFrame(ct);
+        while (!viewer.UsesDirect) await Task.Delay(5, ct);
+        await viewer.Write(ping with { Sequence = 4 }, ct);
+        if (await nextRead != ping with { Sequence = 4 } || !host.UsesDirect || hostReleases != 0 || viewerReleases != 0)
+            throw new IOException("The same session could not commit a second reliable carrier");
+        await host.Write(reply, ct);
+        if (await nextReply != reply) throw new IOException("Second promotion did not carry the response");
 
         var ready = QuicRecoveryProtocol.Result(1, 1200, controlReady: true);
         if (QuicRecoveryProtocol.IsResult(ready, allowControl: false) ||

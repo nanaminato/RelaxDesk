@@ -5,7 +5,8 @@ namespace RelaxDesk.Core.Transport;
 
 /// <summary>One-way handoff from the initial QUIC control stream to its original authenticated TLS stream.</summary>
 public sealed class ControlFallbackChannel(Stream primary, Stream standby, bool host, CancellationToken lifetime,
-    Action? beforeHostCommit = null, Action? afterCommit = null, bool keepStandbyAlive = false)
+    Action? beforeHostCommit = null, Action? afterCommit = null, bool keepStandbyAlive = false,
+    bool preserveInput = false)
 {
     public const string Capability = "control-fallback-v1";
     public const string KeepAliveCapability = "control-standby-keepalive-v1";
@@ -18,6 +19,12 @@ public sealed class ControlFallbackChannel(Stream primary, Stream standby, bool 
     private bool _requestConsumed;
     private int _switched;
     private int _standbyLost;
+    private readonly Queue<Packet> _inputJournal = new();
+    private long _lastInputDelivered, _lastInputSent, _lastInputAcknowledged;
+
+    private static bool IsInput(Packet packet) => packet.Kind is "input" or "input-v2";
+    private static Packet InputAck(long sequence) => new("control-input-ack-v1", Sequence: sequence);
+    private Packet ReadyMarker(long sequence) => preserveInput ? Ready with { DisplayGeneration = sequence } : Ready;
 
     public bool UsesPrimary => Volatile.Read(ref _switched) == 0;
 
@@ -30,6 +37,13 @@ public sealed class ControlFallbackChannel(Stream primary, Stream standby, bool 
             {
                 await Wire.Write(standby, packet, cancellation).ConfigureAwait(false);
                 return;
+            }
+            if (preserveInput && !host && IsInput(packet))
+            {
+                if (_inputJournal.Count >= 4096) throw new IOException("Unacknowledged control input limit reached");
+                _inputJournal.Enqueue(packet);
+                _lastInputSent = packet.Sequence;
+                if (_inputJournal.Count >= 1024) _fault.TrySetResult();
             }
             if (_fault.Task.IsCompleted) return;
             try { await Wire.Write(primary, packet, cancellation).ConfigureAwait(false); }
@@ -44,7 +58,55 @@ public sealed class ControlFallbackChannel(Stream primary, Stream standby, bool 
 
     public async Task<Packet> Read(CancellationToken cancellation)
     {
+        while (true)
+        {
+            var packet = await ReadNext(cancellation).ConfigureAwait(false);
+            if (!preserveInput) return packet;
+            if (host)
+            {
+                if (IsInput(packet) && UsesPrimary) _lastInputDelivered = packet.Sequence;
+                return packet;
+            }
+            if (packet.Kind != "control-input-ack-v1") return packet;
+            await _writer.WaitAsync(cancellation).ConfigureAwait(false);
+            try
+            {
+                if (!UsesPrimary || packet != InputAck(packet.Sequence) || packet.Sequence <= _lastInputAcknowledged ||
+                    packet.Sequence > _lastInputSent)
+                    throw new InvalidDataException("Invalid QUIC control input acknowledgement");
+                AcknowledgeInput(packet.Sequence);
+            }
+            finally { _writer.Release(); }
+        }
+    }
+
+    private void AcknowledgeInput(long sequence)
+    {
+        _lastInputAcknowledged = sequence;
+        while (_inputJournal.TryPeek(out var packet) && packet.Sequence <= sequence)
+            _inputJournal.Dequeue();
+    }
+
+    private long ReadReady(Packet marker)
+    {
+        long sequence = marker.DisplayGeneration;
+        if (marker != ReadyMarker(sequence) || sequence < 0)
+            throw new InvalidDataException("Invalid Host control handoff marker");
+        return sequence;
+    }
+
+    private async Task<Packet> ReadNext(CancellationToken cancellation)
+    {
         if (!UsesPrimary) return await ReadStandby(cancellation).ConfigureAwait(false);
+        // The Host calls Read again only after handling the previous packet.
+        if (preserveInput && host && _lastInputDelivered > _lastInputAcknowledged)
+        {
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+            deadline.CancelAfter(TimeSpan.FromSeconds(2));
+            try { await Write(InputAck(_lastInputDelivered), deadline.Token).ConfigureAwait(false); }
+            catch (OperationCanceledException) when (!cancellation.IsCancellationRequested) { _fault.TrySetResult(); }
+            _lastInputAcknowledged = _lastInputDelivered;
+        }
         if (Volatile.Read(ref _standbyLost) != 0) return await SessionControl.Read(primary, cancellation).ConfigureAwait(false);
 
         // A persistent read covers the handoff even if the primary socket still looks healthy.
@@ -71,10 +133,12 @@ public sealed class ControlFallbackChannel(Stream primary, Stream standby, bool 
                 catch (Exception error) when (CanFallback(error, cancellation)) { _fault.TrySetResult(); }
             }
 
+            long confirmedInput = 0;
             if (_standbyPacket.IsCompleted)
             {
                 var marker = await _standbyPacket.ConfigureAwait(false);
-                if (marker != (host ? Request : Ready)) throw new InvalidDataException("Invalid control handoff marker");
+                if (!host) confirmedInput = ReadReady(marker);
+                else if (marker != Request) throw new InvalidDataException("Invalid control handoff marker");
                 _requestConsumed = host;
             }
             else if (!host)
@@ -86,8 +150,7 @@ public sealed class ControlFallbackChannel(Stream primary, Stream standby, bool 
                     await _writer.WaitAsync(deadline.Token).ConfigureAwait(false);
                     try { await Wire.Write(standby, Request, deadline.Token).ConfigureAwait(false); }
                     finally { _writer.Release(); }
-                    if (await _standbyPacket.WaitAsync(deadline.Token).ConfigureAwait(false) != Ready)
-                        throw new InvalidDataException("Invalid Host control handoff marker");
+                    confirmedInput = ReadReady(await _standbyPacket.WaitAsync(deadline.Token).ConfigureAwait(false));
                 }
                 catch (OperationCanceledException error) when (!cancellation.IsCancellationRequested)
                 { throw new IOException("Control handoff did not confirm the standby path", error); }
@@ -99,13 +162,23 @@ public sealed class ControlFallbackChannel(Stream primary, Stream standby, bool 
                 primary.Dispose();
                 if (host)
                 {
-                    beforeHostCommit?.Invoke();
+                    if (!preserveInput) beforeHostCommit?.Invoke();
                     using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
                     deadline.CancelAfter(TimeSpan.FromSeconds(2));
-                    await Wire.Write(standby, Ready, deadline.Token).ConfigureAwait(false);
+                    await Wire.Write(standby, ReadyMarker(_lastInputDelivered), deadline.Token).ConfigureAwait(false);
+                }
+                else if (preserveInput)
+                {
+                    if (confirmedInput < _lastInputAcknowledged || confirmedInput > _lastInputSent)
+                        throw new InvalidDataException("Invalid fallback input watermark");
+                    AcknowledgeInput(confirmedInput);
+                    using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+                    deadline.CancelAfter(TimeSpan.FromSeconds(4));
+                    while (_inputJournal.TryDequeue(out var packet))
+                        await Wire.Write(standby, packet, deadline.Token).ConfigureAwait(false);
                 }
                 Volatile.Write(ref _switched, 1);
-                afterCommit?.Invoke();
+                if (!preserveInput) afterCommit?.Invoke();
             }
             finally { _writer.Release(); }
             return await ReadStandby(cancellation).ConfigureAwait(false);

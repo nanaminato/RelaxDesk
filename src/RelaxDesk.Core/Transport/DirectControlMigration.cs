@@ -18,7 +18,7 @@ public sealed class DirectControlMigration(Stream relay, Stream? direct, bool ho
     private static readonly Packet Accept = new("direct-control-accept-v1", 1);
     private static readonly Packet Commit = new("direct-control-commit-v1", 1);
     private readonly SemaphoreSlim _writer = new(1);
-    private readonly TaskCompletionSource _committed = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private TaskCompletionSource _committed = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private bool _offered, _accepted;
     private Stream? _direct = direct;
     private ControlFallbackChannel? _active;
@@ -49,20 +49,28 @@ public sealed class DirectControlMigration(Stream relay, Stream? direct, bool ho
 
     public async Task Write(Packet packet, CancellationToken ct)
     {
-        await _writer.WaitAsync(ct).ConfigureAwait(false);
-        try
+        while (true)
         {
-            if (_active is null && (host || !_accepted))
+            Task committed;
+            await _writer.WaitAsync(ct).ConfigureAwait(false);
+            try
             {
-                await Wire.Write(relay, packet, ct).ConfigureAwait(false);
-                return;
+                if (_active is { } active)
+                {
+                    await active.Write(packet, ct).ConfigureAwait(false);
+                    return;
+                }
+                if (host || !_accepted)
+                {
+                    await Wire.Write(relay, packet, ct).ConfigureAwait(false);
+                    return;
+                }
+                committed = _committed.Task;
             }
+            finally { _writer.Release(); }
+            try { await committed.WaitAsync(PrepareLimit, ct).ConfigureAwait(false); }
+            catch (TimeoutException error) { throw new IOException("Direct control migration was not committed", error); }
         }
-        finally { _writer.Release(); }
-
-        try { await _committed.Task.WaitAsync(PrepareLimit, ct).ConfigureAwait(false); }
-        catch (TimeoutException error) { throw new IOException("Direct control migration was not committed", error); }
-        await _active!.Write(packet, ct).ConfigureAwait(false);
     }
 
     public async Task<Packet> Read(CancellationToken ct)
@@ -94,14 +102,29 @@ public sealed class DirectControlMigration(Stream relay, Stream? direct, bool ho
                 }
 
                 Volatile.Write(ref _active, new ControlFallbackChannel(_direct!, relay, host, lifetime,
-                    releaseHostInput, pathChanged, keepStandbyAlive: true));
+                    releaseHostInput, pathChanged, keepStandbyAlive: true, preserveInput: preserveInputOnPromotion));
                 promotionCommitted?.Invoke();
                 _committed.TrySetResult();
                 if (!preserveInputOnPromotion) pathChanged?.Invoke();
             }
             finally { _writer.Release(); }
         }
-        return await _active!.Read(ct).ConfigureAwait(false);
+        var active = _active!;
+        var next = await active.Read(ct).ConfigureAwait(false);
+        if (preserveInputOnPromotion && !active.UsesPrimary)
+        {
+            await _writer.WaitAsync(ct).ConfigureAwait(false);
+            try
+            {
+                _committed = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                _direct = null;
+                Volatile.Write(ref _active, null);
+                Volatile.Write(ref _accepted, false);
+                Volatile.Write(ref _offered, false);
+            }
+            finally { _writer.Release(); }
+        }
+        return next;
     }
 
     private async Task WriteMarker(Packet marker, CancellationToken ct)

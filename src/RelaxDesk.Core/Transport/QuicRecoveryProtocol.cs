@@ -10,12 +10,23 @@ public static class QuicRecoveryProtocol
     public const string IceCapability = "ice-recovery-v2";
     public const string IceAfterTcpReconnectCapability = "ice-after-tcp-reconnect-v2";
     public const string DirectAfterTcpReconnectCapability = "quic-after-direct-tcp-reconnect-v1";
-    public const string ControlCapability = "quic-control-recovery-v1";
+    public const string ControlCapability = "quic-control-recovery-v2";
     public const string ControlReadyKind = "quic-control-recovery-ready-v1";
     public const string IceOfferKind = "quic-ice-recovery-offer-v2";
     public const string IceDescriptionKind = "quic-ice-recovery-description-v2";
     public static readonly TimeSpan IceNominationLimit = TimeSpan.FromSeconds(40);
     public static readonly TimeSpan MinimumRetryInterval = TimeSpan.FromSeconds(15);
+    public static TimeSpan DirectControlRetryInterval(long attempt, long lastConfirmedAttempt)
+    {
+        if (lastConfirmedAttempt <= 0 || attempt <= lastConfirmedAttempt) return MinimumRetryInterval;
+        return (attempt - lastConfirmedAttempt) switch
+        {
+            1 => TimeSpan.FromSeconds(3),
+            2 => TimeSpan.FromSeconds(6),
+            3 => TimeSpan.FromSeconds(12),
+            _ => MinimumRetryInterval
+        };
+    }
     public static readonly TimeSpan FirstFrameLimit = TimeSpan.FromSeconds(5);
 
     public static Packet Offer(long attempt, int port, string ticket) =>

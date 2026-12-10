@@ -1087,6 +1087,7 @@ internal static class VideoHostSession
         RecoveryProbe? currentProbe = null;
         long lastRecoveryOffer = 0;
         long preparedRecoveryControl = 0;
+        long lastConfirmedRecoveryControl = 0;
         int recoveryAborted = 0;
         RecoveredPath? recoveryVideo = null;
         var firstFrameSent = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -1137,8 +1138,10 @@ internal static class VideoHostSession
                     }
                     // An initial attachment failure has not switched away from
                     // a live UDP path. Retry it sooner, then use the normal cooldown.
-                    var interval = iceRecovery && attempt == 1 ? TimeSpan.Zero : quicBudget == 0 && attempt == 1
-                        ? TimeSpan.FromSeconds(5) : QuicRecoveryProtocol.MinimumRetryInterval;
+                    var interval = iceRecovery && attempt == 1 ? TimeSpan.Zero :
+                        quicBudget == 0 && attempt == 1 ? TimeSpan.FromSeconds(5) :
+                        recoverQuicControl ? QuicRecoveryProtocol.DirectControlRetryInterval(attempt, Volatile.Read(ref lastConfirmedRecoveryControl)) :
+                        QuicRecoveryProtocol.MinimumRetryInterval;
                     await Task.Delay(interval, session.Token);
                     using var network = iceRecovery ? new IceAttemptNetworkWatch(session.Token) : null;
                     var attemptToken = network?.Token ?? session.Token;
@@ -1649,6 +1652,7 @@ internal static class VideoHostSession
                         if (Interlocked.CompareExchange(ref preparedRecoveryControl, 0, packet.Sequence) == packet.Sequence &&
                             Volatile.Read(ref recoveryVideo) is not null)
                         {
+                            Volatile.Write(ref lastConfirmedRecoveryControl, packet.Sequence);
                             await quicRecoveryControl!.OfferAfterFirstFrame(session.Token);
                             HostSessionLog.Write($"quic_control_recovery result=offered attempt={packet.Sequence}");
                         }
