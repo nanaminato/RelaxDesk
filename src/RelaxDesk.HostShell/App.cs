@@ -15,6 +15,7 @@ public sealed class App:Application
         {
             Source = new Uri("/RelaxDesk.HostShell;component/Themes/ModernTheme.xaml", UriKind.Relative)
         });
+        DesktopAppearance.Initialize(this, "Host");
     }
 
     [STAThread] public static void Main(string[] args)

@@ -8,7 +8,7 @@
         Icon="/RelaxDesk.Viewer;component/Assets/viewer.ico"
         Width="560" Height="480" MinWidth="540" MinHeight="460"
         WindowStartupLocation="CenterScreen" FontFamily="Segoe UI Variable Text, Segoe UI, Microsoft YaHei UI" FontSize="13"
-        Background="#F3F3F3" Foreground="#1A1A1A" UseLayoutRounding="True" SnapsToDevicePixels="True">
+        Background="{DynamicResource AppBackground}" Foreground="{DynamicResource ControlText}" UseLayoutRounding="True" SnapsToDevicePixels="True">
     <Window.Resources>
         <ResourceDictionary>
             <Style x:Key="FieldRow" TargetType="Grid">
@@ -22,7 +22,7 @@
         </ResourceDictionary>
     </Window.Resources>
     <DockPanel Background="{Binding Background, RelativeSource={RelativeSource AncestorType=Window}}">
-        <Border x:Name="windowToolbar" DockPanel.Dock="Top" Height="78" Background="#FFFFFF" BorderBrush="#E5E5E5" BorderThickness="0,0,0,1">
+        <Border x:Name="windowToolbar" DockPanel.Dock="Top" Height="78" Background="{DynamicResource CardSurface}" BorderBrush="{DynamicResource CardBorder}" BorderThickness="0,0,0,1">
             <Grid Margin="24,0">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="52" />
@@ -33,16 +33,16 @@
                        Source="/RelaxDesk.Viewer;component/Assets/viewer-logo.png"
                        RenderOptions.BitmapScalingMode="HighQuality" />
                 <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                    <TextBlock Text="RelaxDesk" FontSize="22" FontWeight="SemiBold" Foreground="#1A1A1A"
+                    <TextBlock Text="RelaxDesk" FontSize="22" FontWeight="SemiBold" Foreground="{DynamicResource ControlText}"
                                ToolTip="{x:Static core:BuildIdentity.Display}" />
-                    <TextBlock Text="{ui:Loc Viewer.WindowTitle}" FontSize="11.5" Foreground="#5D5D5D" Margin="0,1,0,0" />
+                    <TextBlock Text="{ui:Loc Viewer.WindowTitle}" FontSize="11.5" Foreground="{DynamicResource ControlTextSecondary}" Margin="0,1,0,0" />
                 </StackPanel>
                 <Button x:Name="openDirectory" Grid.Column="2" VerticalAlignment="Center"
                         Content="{ui:Loc Directory.ViewerEntry}" />
             </Grid>
         </Border>
-        <StackPanel x:Name="connectionFooter" DockPanel.Dock="Bottom" Background="#F9F9F9">
-            <Border Height="1" Background="#E5E5E5" />
+        <StackPanel x:Name="connectionFooter" DockPanel.Dock="Bottom" Background="{DynamicResource LayerSurface}">
+            <Border Height="1" Background="{DynamicResource CardBorder}" />
             <DockPanel Margin="20,12,20,8">
                 <Button x:Name="optionsButton" Content="{ui:Loc Viewer.ShowOptions}" MinWidth="96" />
                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
@@ -52,7 +52,7 @@
                 </StackPanel>
             </DockPanel>
             <StackPanel Margin="24,0,24,6">
-                <TextBlock x:Name="status" TextWrapping="Wrap" Foreground="#5D5D5D" FontSize="12" />
+                <TextBlock x:Name="status" TextWrapping="Wrap" Foreground="{DynamicResource ControlTextSecondary}" FontSize="12" />
                 <Expander x:Name="errorDetails" Header="{ui:Loc Viewer.ErrorDetails}" Visibility="Collapsed" Margin="0,8,0,0">
                     <StackPanel>
                         <TextBox x:Name="errorReport" IsReadOnly="True" TextWrapping="Wrap" MaxHeight="190"
@@ -81,14 +81,14 @@
                         <Image x:Name="image" Stretch="Fill" Focusable="True" HorizontalAlignment="Left" VerticalAlignment="Top" UseLayoutRounding="True" SnapsToDevicePixels="True" />
                     </Canvas>
                     <Border x:Name="displayUnavailable" Visibility="Collapsed" HorizontalAlignment="Center" VerticalAlignment="Center"
-                            MaxWidth="480" Padding="24" Background="White" CornerRadius="10">
-                        <TextBlock TextWrapping="Wrap" Foreground="DimGray"><Run Text="{ui:Loc Viewer.DisplayUnavailableTitle}" /><LineBreak /><LineBreak /><Run Text="{ui:Loc Viewer.DisplayUnavailableBody}" /></TextBlock>
+                            MaxWidth="480" Padding="24" Background="{DynamicResource CardSurface}" CornerRadius="10">
+                        <TextBlock TextWrapping="Wrap" Foreground="{DynamicResource ControlTextSecondary}"><Run Text="{ui:Loc Viewer.DisplayUnavailableTitle}" /><LineBreak /><LineBreak /><Run Text="{ui:Loc Viewer.DisplayUnavailableBody}" /></TextBlock>
                     </Border>
                 </Grid>
                 <Border x:Name="mediaNotice" Visibility="Collapsed" Panel.ZIndex="1" IsHitTestVisible="False"
                         HorizontalAlignment="Center" VerticalAlignment="Top" Margin="16,48,16,0" MaxWidth="620"
-                        Background="#F2202020" BorderBrush="#33FFFFFF" BorderThickness="1" CornerRadius="8" Padding="14,9">
-                    <TextBlock x:Name="mediaNoticeText" Foreground="White" TextWrapping="Wrap"
+                        Background="{DynamicResource CardSurface}" BorderBrush="{DynamicResource CardBorder}" BorderThickness="1" CornerRadius="8" Padding="14,9">
+                    <TextBlock x:Name="mediaNoticeText" Foreground="{DynamicResource ControlText}" TextWrapping="Wrap"
                                AutomationProperties.LiveSetting="Polite" />
                 </Border>
                 <ScrollBar x:Name="horizontalPan" Grid.Row="1" Orientation="Horizontal" Height="12" Visibility="Collapsed" />
@@ -139,7 +139,7 @@
                                 </Grid>
                                 <CheckBox x:Name="rememberCredentials" Content="{ui:Loc Viewer.RememberCredentials}" Margin="88,4,0,7"
                                           ToolTip="{ui:Loc Viewer.RememberCredentialsTip}" />
-                                <TextBlock Text="{ui:Loc Viewer.FirstConnectHint}" Foreground="#5D5D5D" FontSize="12" TextWrapping="Wrap" Margin="0,8,0,4" />
+                                <TextBlock Text="{ui:Loc Viewer.FirstConnectHint}" Foreground="{DynamicResource ControlTextSecondary}" FontSize="12" TextWrapping="Wrap" Margin="0,8,0,4" />
                                 <Expander x:Name="connectionHistoryPanel" Header="{ui:Loc Viewer.RecentConnections}" Margin="0,8,0,0">
                                     <StackPanel>
                                         <ComboBox x:Name="recentConnections" MinHeight="30" />
@@ -175,7 +175,7 @@
                                         <ComboBoxItem Content="{ui:Loc Viewer.PictureH264444}" />
                                     </ComboBox>
                                     <TextBlock Text="{ui:Loc Viewer.PictureLosslessHint}" TextWrapping="Wrap"
-                                               Foreground="#5D5D5D" Margin="0,0,0,12" />
+                                               Foreground="{DynamicResource ControlTextSecondary}" Margin="0,0,0,12" />
                                     <Label Content="{ui:Loc Viewer.VideoResolution}" Target="{Binding ElementName=videoMaximumHeight}"
                                            Padding="0" Margin="0,0,0,6" />
                                     <ComboBox x:Name="videoMaximumHeight" SelectedValuePath="Tag" Margin="0,0,0,12" />

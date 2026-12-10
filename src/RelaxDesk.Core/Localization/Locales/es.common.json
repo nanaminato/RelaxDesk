@@ -2,6 +2,11 @@
   "code": "es",
   "displayName": "Español",
   "strings": {
+    "Appearance.Title": "Tema de apariencia",
+    "Appearance.Light": "Claro",
+    "Appearance.Dark": "Oscuro",
+    "Appearance.Forest": "Verde bosque",
+    "Appearance.Peach": "Rosa melocotón",
     "Common.Language": "Idioma",
     "Common.LanguageHint": "Elige el idioma de la interfaz.",
     "Common.Cancel": "Cancelar",

@@ -4,6 +4,7 @@ using Android.Content.Res;
 using Android.Graphics;
 using Android.Graphics.Drawables;
 using Android.Views;
+using RelaxDesk.Core.Presentation;
 
 namespace RelaxDesk.Mobile;
 
@@ -11,7 +12,9 @@ internal enum AppThemeMode
 {
     System,
     Light,
-    Dark
+    Dark,
+    Forest,
+    Peach
 }
 
 internal readonly record struct ThemePalette(
@@ -44,76 +47,50 @@ internal readonly record struct ThemePalette(
     Color HudText,
     Color RippleColor);
 
-/// <summary>
-/// Manages Light / Dark / Follow-System theme preference and Fluent 2 semantic color palettes
-/// for all RelaxDesk Android activities and dialogs.
-/// </summary>
 internal static class AndroidTheme
 {
     const string PrefsName = "relaxdesk_settings_v1";
     const string KeyTheme = "theme_mode";
 
-    // Microsoft Fluent 2 Dark Theme tokens (neutral charcoal canvas, #0078D4 / #60CDFF accent)
-    static readonly ThemePalette DarkPalette = new(
-        IsLight: false,
-        PageBackground: Color.ParseColor("#FF1C1C1C"),
-        AppBarBackground: Color.ParseColor("#FF202020"),
-        AppBarDivider: Color.ParseColor("#FF333333"),
-        CardBackground: Color.ParseColor("#FF2B2B2B"),
-        CardStroke: Color.ParseColor("#FF3A3A3A"),
-        PrimaryText: Color.ParseColor("#FFFFFFFF"),
-        SecondaryText: Color.ParseColor("#FFC5C5C5"),
-        HintText: Color.ParseColor("#FF8E8E8E"),
-        ButtonNeutralBg: Color.ParseColor("#FF363636"),
-        ButtonNeutralText: Color.White,
-        AccentBg: Color.ParseColor("#FF0078D4"),
-        AccentText: Color.White,
-        AccentSubtleBg: Color.ParseColor("#FF1E3A56"),
-        AccentSubtleText: Color.ParseColor("#FF60CDFF"),
-        DangerBg: Color.ParseColor("#FFC42B1C"),
-        DangerText: Color.White,
-        OverlayScrim: Color.ParseColor("#F51C1C1C"),
-        SessionPillBg: Color.ParseColor("#F2202020"),
-        SessionPillStroke: Color.ParseColor("#33FFFFFF"),
-        SessionButtonBg: Color.ParseColor("#1FFFFFFF"),
-        SessionButtonText: Color.White,
-        ExtraKeysBarBg: Color.ParseColor("#F0202020"),
-        KeyBg: Color.ParseColor("#FF333333"),
-        KeyText: Color.White,
-        HudBg: Color.ParseColor("#EB202020"),
-        HudText: Color.ParseColor("#FF6CCB5F"),
-        RippleColor: Color.ParseColor("#29FFFFFF"));
+    static readonly ThemePalette LightPalette = MakePalette(AppearanceTheme.Light);
+    static readonly ThemePalette DarkPalette = MakePalette(AppearanceTheme.Dark);
+    static readonly ThemePalette ForestPalette = MakePalette(AppearanceTheme.Forest);
+    static readonly ThemePalette PeachPalette = MakePalette(AppearanceTheme.Peach);
 
-    // Microsoft Fluent 2 Light Theme tokens (Windows 11 neutral Mica #F3F3F3 canvas, #0067C0 accent)
-    static readonly ThemePalette LightPalette = new(
-        IsLight: true,
-        PageBackground: Color.ParseColor("#FFF3F3F3"),
-        AppBarBackground: Color.ParseColor("#FFFFFFFF"),
-        AppBarDivider: Color.ParseColor("#FFE5E5E5"),
-        CardBackground: Color.ParseColor("#FFFFFFFF"),
-        CardStroke: Color.ParseColor("#FFE5E5E5"),
-        PrimaryText: Color.ParseColor("#FF1A1A1A"),
-        SecondaryText: Color.ParseColor("#FF5D5D5D"),
-        HintText: Color.ParseColor("#FF767676"),
-        ButtonNeutralBg: Color.ParseColor("#FFF0F0F0"),
-        ButtonNeutralText: Color.ParseColor("#FF1A1A1A"),
-        AccentBg: Color.ParseColor("#FF0067C0"),
-        AccentText: Color.White,
-        AccentSubtleBg: Color.ParseColor("#FFEBF3FC"),
-        AccentSubtleText: Color.ParseColor("#FF0067C0"),
-        DangerBg: Color.ParseColor("#FFC42B1C"),
-        DangerText: Color.White,
-        OverlayScrim: Color.ParseColor("#F2F3F3F3"),
-        SessionPillBg: Color.ParseColor("#F2202020"),
-        SessionPillStroke: Color.ParseColor("#33FFFFFF"),
-        SessionButtonBg: Color.ParseColor("#1FFFFFFF"),
-        SessionButtonText: Color.White,
-        ExtraKeysBarBg: Color.ParseColor("#F0202020"),
-        KeyBg: Color.ParseColor("#FF333333"),
-        KeyText: Color.White,
-        HudBg: Color.ParseColor("#EB202020"),
-        HudText: Color.ParseColor("#FF6CCB5F"),
-        RippleColor: Color.ParseColor("#1A000000"));
+    static ThemePalette MakePalette(AppearanceTheme theme)
+    {
+        var p = AppearancePalette.For(theme);
+        bool light = theme != AppearanceTheme.Dark;
+        return new(
+            IsLight: light,
+            PageBackground: Color.ParseColor(p.Background),
+            AppBarBackground: Color.ParseColor(p.Surface),
+            AppBarDivider: Color.ParseColor(p.Border),
+            CardBackground: Color.ParseColor(p.Surface),
+            CardStroke: Color.ParseColor(p.Border),
+            PrimaryText: Color.ParseColor(p.Text),
+            SecondaryText: Color.ParseColor(p.Secondary),
+            HintText: Color.ParseColor(p.Muted),
+            ButtonNeutralBg: Color.ParseColor(p.Button),
+            ButtonNeutralText: Color.ParseColor(p.Text),
+            AccentBg: Color.ParseColor(p.Accent),
+            AccentText: Color.White,
+            AccentSubtleBg: Color.ParseColor(p.Selection),
+            AccentSubtleText: Color.ParseColor(p.AccentText),
+            DangerBg: Color.ParseColor("#C42B1C"),
+            DangerText: Color.White,
+            OverlayScrim: Color.ParseColor(p.Background),
+            SessionPillBg: Color.ParseColor(p.Surface),
+            SessionPillStroke: Color.ParseColor(p.Border),
+            SessionButtonBg: Color.ParseColor(p.Button),
+            SessionButtonText: Color.ParseColor(p.Text),
+            ExtraKeysBarBg: Color.ParseColor(p.Layer),
+            KeyBg: Color.ParseColor(p.Button),
+            KeyText: Color.ParseColor(p.Text),
+            HudBg: Color.ParseColor(p.Surface),
+            HudText: Color.ParseColor(p.AccentText),
+            RippleColor: Color.ParseColor(light ? "#1A000000" : "#29FFFFFF"));
+    }
 
     static AppThemeMode currentMode = AppThemeMode.System;
 
@@ -127,6 +104,8 @@ internal static class AndroidTheme
         {
             "light" => AppThemeMode.Light,
             "dark" => AppThemeMode.Dark,
+            "forest" => AppThemeMode.Forest,
+            "peach" => AppThemeMode.Peach,
             _ => AppThemeMode.System
         };
     }
@@ -140,6 +119,8 @@ internal static class AndroidTheme
         {
             AppThemeMode.Light => "light",
             AppThemeMode.Dark => "dark",
+            AppThemeMode.Forest => "forest",
+            AppThemeMode.Peach => "peach",
             _ => "system"
         });
         editor?.Apply();
@@ -147,12 +128,26 @@ internal static class AndroidTheme
 
     public static bool IsLight(Context context) => currentMode switch
     {
-        AppThemeMode.Light => true,
+        AppThemeMode.Light or AppThemeMode.Forest or AppThemeMode.Peach => true,
         AppThemeMode.Dark => false,
         _ => ((context.Resources?.Configuration?.UiMode ?? UiMode.NightUndefined) & UiMode.NightMask) != UiMode.NightYes
     };
 
-    public static ThemePalette GetPalette(Context context) => IsLight(context) ? LightPalette : DarkPalette;
+    public static ThemePalette GetPalette(Context context) => currentMode switch
+    {
+        AppThemeMode.Forest => ForestPalette,
+        AppThemeMode.Peach => PeachPalette,
+        _ => IsLight(context) ? LightPalette : DarkPalette
+    };
+
+    public static string LabelKey(AppThemeMode mode) => mode switch
+    {
+        AppThemeMode.Light => "theme_light",
+        AppThemeMode.Dark => "theme_dark",
+        AppThemeMode.Forest => "theme_forest",
+        AppThemeMode.Peach => "theme_peach",
+        _ => "theme_system"
+    };
 
     public static AlertDialog.Builder CreateDialogBuilder(Context context)
     {

@@ -67,8 +67,8 @@ internal sealed partial class DeviceDirectoryWindow : Window
         Width = 510;
         SizeToContent = SizeToContent.Height;
         ResizeMode = ResizeMode.NoResize;
-        Background = (System.Windows.Media.Brush)FindResource("AppBackground");
-        Foreground = (System.Windows.Media.Brush)FindResource("ControlText");
+        SetResourceReference(BackgroundProperty, "AppBackground");
+        SetResourceReference(ForegroundProperty, "ControlText");
         FontFamily = owner.FontFamily;
         FontSize = owner.FontSize;
         var content = new StackPanel { Margin = new(20) };

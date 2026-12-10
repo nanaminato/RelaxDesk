@@ -80,6 +80,8 @@
   "delete": "削除",
   "select_language": "表示言語を選択",
   "select_theme": "外観テーマ",
+  "theme_forest": "フォレストグリーン",
+  "theme_peach": "ピーチピンク",
   "theme_system": "システムに従う",
   "theme_light": "ライト",
   "theme_dark": "ダーク",

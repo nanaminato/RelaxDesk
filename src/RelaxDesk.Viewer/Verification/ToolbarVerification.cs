@@ -4,9 +4,12 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
+using System.Windows.Media;
 using RelaxDesk.Core.Input;
 using RelaxDesk.Core.Localization;
 using RelaxDesk.Core.Media;
+using RelaxDesk.Core.Presentation;
+using RelaxDesk.SharedUI;
 using RelaxDesk.Viewer.Rendering;
 using RelaxDesk.Viewer.Session;
 
@@ -59,6 +62,18 @@ internal static class ToolbarVerification
                 Point edge = bar.Surface.PointToScreen(new Point(bar.Surface.ActualWidth / 2, 1));
                 pointer = new() { X = (int)edge.X, Y = (int)edge.Y }; await Task.Delay(400);
                 if (!bar.Expanded) throw new Exception("Top-edge hover did not reveal toolbar");
+                var chrome = (Border)bar.Surface.FindName("chrome");
+                var endpoint = (TextBlock)bar.Surface.FindName("endpoint");
+                foreach (var theme in Enum.GetValues<AppearanceTheme>())
+                {
+                    DesktopAppearance.Apply(app, theme);
+                    var palette = AppearancePalette.For(theme);
+                    if (chrome.Background is not SolidColorBrush surface || surface.Color.ToString() != $"#FF{palette.Surface[1..]}" ||
+                        endpoint.Foreground is not SolidColorBrush foreground || foreground.Color.ToString() != $"#FF{palette.Text[1..]}" ||
+                        window.Background is not SolidColorBrush background || background.Color.ToString() != $"#FF{palette.Background[1..]}")
+                        throw new Exception($"Fullscreen toolbar and Viewer window did not apply the {theme} palette");
+                }
+                DesktopAppearance.Apply(app, AppearanceTheme.Light);
                 var button = bar.DisconnectButton;
                 Point center = button.PointToScreen(new Point(button.ActualWidth / 2, button.ActualHeight / 2));
                 var point = new SessionToolbar.PixelPoint { X = (int)center.X, Y = (int)center.Y };

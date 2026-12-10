@@ -738,7 +738,7 @@ internal sealed partial class SessionToolbar : Window, IDisposable
         if (!force && (_left, _top, _width, _height) == (nextLeft, nextTop, nextWidth, nextHeight)) return;
         bar.Visibility = _expanded ? Visibility.Visible : Visibility.Hidden;
         // Collapsed, the 2-pixel strip acts as an accent hint marking where the bar can be revealed.
-        chrome.Background = (Brush)FindResource(_expanded ? "BarBackground" : "BarHandle");
+        chrome.SetResourceReference(Border.BackgroundProperty, _expanded ? "CardSurface" : "ControlAccent");
         chrome.BorderThickness = _expanded ? new Thickness(1, 0, 1, 1) : new Thickness(0);
         Width = nextWidth / dpi.DpiScaleX; Height = nextHeight / dpi.DpiScaleY;
         UpdateLayout();

@@ -2,6 +2,11 @@
   "code": "fr",
   "displayName": "Français",
   "strings": {
+    "Appearance.Title": "Thème d’apparence",
+    "Appearance.Light": "Clair",
+    "Appearance.Dark": "Sombre",
+    "Appearance.Forest": "Vert forêt",
+    "Appearance.Peach": "Rose pêche",
     "Common.Language": "Langue",
     "Common.LanguageHint": "Choisissez la langue d'affichage.",
     "Common.Cancel": "Annuler",

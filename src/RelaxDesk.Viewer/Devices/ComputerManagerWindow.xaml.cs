@@ -49,6 +49,7 @@ public sealed partial class ComputerManagerWindow : Window
         _library = new(directory);
         _thumbnails = new(Path.Combine(directory, "device-thumbnails"));
         InitializeComponent();
+        DesktopAppearance.Configure(appearanceSelector);
         sort.SelectedIndex = 0;
         SizeChanged += (_, _) => UpdateDetails();
         var localization = LocalizationManager.Current;

@@ -76,12 +76,7 @@ public sealed class SettingsActivity : Activity
         shell.AddView(card, new LinearLayout.LayoutParams(-1, -2));
 
         string currentLang = AndroidStrings.SupportedLanguages.FirstOrDefault(l => l.Code == AndroidStrings.CurrentLanguage).DisplayName ?? AndroidStrings.CurrentLanguage;
-        string currentTheme = AndroidStrings.Get(AndroidTheme.CurrentMode switch
-        {
-            AppThemeMode.Light => "theme_light",
-            AppThemeMode.Dark => "theme_dark",
-            _ => "theme_system"
-        });
+        string currentTheme = AndroidStrings.Get(AndroidTheme.LabelKey(AndroidTheme.CurrentMode));
         string currentPicture = AndroidStrings.Get(OriginalPicturePreference.Read(this) ? "video_original_picture" : "video_standard_picture");
         string[] audioKeys = ["audio_quality_auto", "audio_quality_saver", "audio_quality_standard", "audio_quality_high", "audio_quality_lossless"];
         int audioIdx = Math.Clamp((int)AudioQualityPreference.Read(this), 0, audioKeys.Length - 1);
@@ -187,29 +182,14 @@ public sealed class SettingsActivity : Activity
 
     void ShowThemeDialog()
     {
-        string[] labels =
-        [
-            AndroidStrings.Get("theme_system"),
-            AndroidStrings.Get("theme_light"),
-            AndroidStrings.Get("theme_dark")
-        ];
-        int checkedIndex = AndroidTheme.CurrentMode switch
-        {
-            AppThemeMode.Light => 1,
-            AppThemeMode.Dark => 2,
-            _ => 0
-        };
+        var modes = Enum.GetValues<AppThemeMode>();
+        string[] labels = modes.Select(mode => AndroidStrings.Get(AndroidTheme.LabelKey(mode))).ToArray();
+        int checkedIndex = Array.IndexOf(modes, AndroidTheme.CurrentMode);
         AndroidTheme.CreateDialogBuilder(this)
             .SetTitle(AndroidStrings.Get("select_theme"))!
             .SetSingleChoiceItems(labels, checkedIndex, (sender, e) =>
             {
-                var mode = e.Which switch
-                {
-                    1 => AppThemeMode.Light,
-                    2 => AppThemeMode.Dark,
-                    _ => AppThemeMode.System
-                };
-                AndroidTheme.SetMode(this, mode);
+                AndroidTheme.SetMode(this, modes[e.Which]);
                 (sender as Dialog)?.Dismiss();
                 ShowSettings();
             })!

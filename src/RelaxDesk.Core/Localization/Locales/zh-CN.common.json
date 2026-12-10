@@ -2,6 +2,11 @@
   "code": "zh-CN",
   "displayName": "简体中文",
   "strings": {
+    "Appearance.Title": "外观主题",
+    "Appearance.Light": "明亮",
+    "Appearance.Dark": "黑暗",
+    "Appearance.Forest": "林间绿",
+    "Appearance.Peach": "蜜桃粉",
     "Common.Language": "界面语言",
     "Common.LanguageHint": "选择界面显示语言。",
     "Common.Cancel": "取消",

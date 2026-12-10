@@ -4,7 +4,7 @@
         Icon="/RelaxDesk.HostShell;component/Assets/host.ico"
         Width="660" Height="490" MinWidth="460" MinHeight="320"
         ShowInTaskbar="False" WindowStartupLocation="CenterOwner"
-        Background="#F3F3F3" Foreground="#1A1A1A"
+        Background="{DynamicResource AppBackground}" Foreground="{DynamicResource ControlText}"
         FontFamily="Segoe UI Variable Text, Segoe UI, Microsoft YaHei UI" FontSize="14"
         UseLayoutRounding="True" SnapsToDevicePixels="True" TextOptions.TextFormattingMode="Display">
     <Border Padding="24,20" Background="{Binding Background, RelativeSource={RelativeSource AncestorType=Window}}">

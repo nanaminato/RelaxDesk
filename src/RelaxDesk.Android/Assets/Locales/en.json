@@ -80,6 +80,8 @@
   "delete": "Delete",
   "select_language": "Select Language",
   "select_theme": "Appearance",
+  "theme_forest": "Forest Green",
+  "theme_peach": "Peach Pink",
   "theme_system": "Follow System",
   "theme_light": "Light",
   "theme_dark": "Dark",

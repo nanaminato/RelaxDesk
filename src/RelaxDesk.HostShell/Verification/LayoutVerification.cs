@@ -5,7 +5,9 @@ using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using RelaxDesk.Core.Connection;
 using RelaxDesk.Core.Localization;
+using RelaxDesk.Core.Presentation;
 using RelaxDesk.HostShell.Settings;
+using RelaxDesk.SharedUI;
 
 namespace RelaxDesk.HostShell.Connection;
 
@@ -21,6 +23,22 @@ internal sealed partial class HostWindow
             try
             {
                 Directory.CreateDirectory(output);
+                window.ShowPage(true);
+                var themes = Enum.GetValues<AppearanceTheme>();
+                if (window.appearanceSelector.Items.Count != themes.Length ||
+                    window.appearanceSelector.Items.OfType<System.Windows.Controls.ComboBoxItem>()
+                        .Any(item => item.Content is not string caption || caption.StartsWith("Appearance.", StringComparison.Ordinal)))
+                    throw new IOException("Host appearance settings did not offer every theme");
+                foreach (var theme in themes)
+                {
+                    DesktopAppearance.Apply(app, theme);
+                    var palette = AppearancePalette.For(theme);
+                    if (window.Background is not SolidColorBrush background || background.Color.ToString() != $"#FF{palette.Background[1..]}" ||
+                        window.appearanceSelector.Background is not SolidColorBrush surface || surface.Color.ToString() != $"#FF{palette.Surface[1..]}")
+                        throw new IOException($"Host settings did not apply the {theme} palette");
+                }
+                DesktopAppearance.Apply(app, AppearanceTheme.Light);
+                window.ShowPage(false);
                 if (window.moreListenAddresses.IsExpanded || window.addressChoices.Children.Count is < 1 or > 2 ||
                     window.additionalAddressChoices.IsVisible)
                     throw new IOException("Only the automatic and preferred IPv4 choices should be visible by default");
@@ -114,7 +132,7 @@ internal sealed partial class HostWindow
                 }
                 finally { authenticator.Close(); }
 
-                Console.WriteLine("PASS Host layout: connection/settings at default and minimum width, bounded horizontal content and scrollable height, authenticator form and error feedback; no sharing started");
+                Console.WriteLine("PASS Host layout: all four appearance palettes, connection/settings at default and minimum width, bounded horizontal content, authenticator form and error feedback; no sharing started");
             }
             catch (Exception error) { Console.Error.WriteLine(error); Environment.ExitCode = 1; }
             finally { window.Close(); File.Delete(trustFile); }

@@ -159,9 +159,7 @@ public sealed class RemoteSessionActivity : Activity, ISurfaceHolderCallback
         stage.GenericMotion += OnStageGenericMotion;
 
         zoomText = new TextView(this) { TextSize = 22f, Visibility = ViewStates.Gone, Clickable = false };
-        zoomText.SetTextColor(Color.White);
         zoomText.SetPadding(Dp(16), Dp(8), Dp(16), Dp(8));
-        zoomText.Background = AndroidTheme.MakeRounded(Color.Argb(210, 20, 24, 32), Dp(12));
         ((FrameLayout)sessionRoot).AddView(zoomText, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent, GravityFlags.Center));
 
         hudText = FindViewById<TextView>(Resource.Id.session_hud)!;
@@ -343,8 +341,7 @@ public sealed class RemoteSessionActivity : Activity, ISurfaceHolderCallback
         connectBtn.SetTextColor(p.AccentText);
         connectBtn.Background = AndroidTheme.MakeInteractive(p.AccentBg, Dp(8), Color.ParseColor("#33FFFFFF"));
 
-        // Fluent 2 dark translucent floating session bar (matches Windows fullscreen SessionToolbar)
-        var sessionRipple = Color.ParseColor("#2EFFFFFF");
+        var sessionRipple = p.RippleColor;
         sessionPill.Background = AndroidTheme.MakeRounded(p.SessionPillBg, Dp(12), p.SessionPillStroke, Dp(1));
         sessionPill.Elevation = Dp(6);
         collapseBtn.SetTextColor(p.SessionButtonText);
@@ -359,6 +356,8 @@ public sealed class RemoteSessionActivity : Activity, ISurfaceHolderCallback
 
         hudText.SetTextColor(p.HudText);
         hudText.Background = AndroidTheme.MakeRounded(p.HudBg, Dp(8), p.SessionPillStroke, Dp(1));
+        zoomText.SetTextColor(p.PrimaryText);
+        zoomText.Background = AndroidTheme.MakeRounded(p.SessionPillBg, Dp(12), p.SessionPillStroke, Dp(1));
 
         extraKeysBar.SetBackgroundColor(p.ExtraKeysBarBg);
         foreach (var btn in extraKeyButtons)
@@ -369,7 +368,8 @@ public sealed class RemoteSessionActivity : Activity, ISurfaceHolderCallback
                 || (ReferenceEquals(btn, winBtn) && stickyWin)
                 || ReferenceEquals(btn, sendTextBtn);
             btn.SetTextColor(active ? p.AccentText : p.KeyText);
-            btn.Background = AndroidTheme.MakeInteractive(active ? p.AccentBg : p.KeyBg, Dp(6), sessionRipple);
+            btn.Background = AndroidTheme.MakeInteractive(active ? p.AccentBg : p.KeyBg, Dp(6),
+                active ? Color.ParseColor("#2EFFFFFF") : sessionRipple);
         }
     }
 

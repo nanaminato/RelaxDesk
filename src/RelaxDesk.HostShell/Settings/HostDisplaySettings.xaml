@@ -3,7 +3,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:ui="clr-namespace:RelaxDesk.SharedUI">
     <StackPanel>
-        <TextBlock Text="{ui:Loc Ui.HostDisplaySettings.Text121}" FontSize="12" FontWeight="SemiBold" Foreground="#475569" Margin="0,0,0,6" />
+        <TextBlock Text="{ui:Loc Ui.HostDisplaySettings.Text121}" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource ControlTextSecondary}" Margin="0,0,0,6" />
         <DockPanel>
             <Button x:Name="Refresh" DockPanel.Dock="Right" Content="{ui:Loc Ui.HostDisplaySettings.Text132}" Style="{StaticResource CompactButton}" Margin="10,0,0,0" VerticalAlignment="Center" />
             <ComboBox x:Name="Choice" MinHeight="34" Padding="10,6" VerticalContentAlignment="Center" SelectedIndex="0">
@@ -11,6 +11,6 @@
             </ComboBox>
         </DockPanel>
         <TextBlock x:Name="Hint" Text="{ui:Loc Ui.HostDisplaySettings.Text492}"
-                   TextWrapping="Wrap" FontSize="12" Foreground="#64748B" Margin="0,8,0,0" />
+                   TextWrapping="Wrap" FontSize="12" Foreground="{DynamicResource ControlTextSecondary}" Margin="0,8,0,0" />
     </StackPanel>
 </UserControl>

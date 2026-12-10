@@ -2,6 +2,11 @@
   "code": "ja",
   "displayName": "日本語",
   "strings": {
+    "Appearance.Title": "外観テーマ",
+    "Appearance.Light": "ライト",
+    "Appearance.Dark": "ダーク",
+    "Appearance.Forest": "フォレストグリーン",
+    "Appearance.Peach": "ピーチピンク",
     "Common.Language": "言語",
     "Common.LanguageHint": "表示言語を選択します。",
     "Common.Cancel": "キャンセル",

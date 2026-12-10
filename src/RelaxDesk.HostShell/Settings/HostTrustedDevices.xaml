@@ -3,11 +3,11 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:ui="clr-namespace:RelaxDesk.SharedUI">
     <StackPanel>
-        <TextBlock Text="{ui:Loc Host.TrustedDevices}" FontSize="20" FontWeight="Bold" Foreground="#0F172A" />
+        <TextBlock Text="{ui:Loc Host.TrustedDevices}" FontSize="20" FontWeight="Bold" Foreground="{DynamicResource ControlText}" />
         <TextBlock Text="{ui:Loc Ui.HostTrustedDevices.Text196}"
-                   TextWrapping="Wrap" FontSize="13" Foreground="#64748B" Margin="0,4,0,16" />
+                   TextWrapping="Wrap" FontSize="13" Foreground="{DynamicResource ControlTextSecondary}" Margin="0,4,0,16" />
 
-        <Border Background="White" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="12" Padding="8">
+        <Border Background="{DynamicResource CardSurface}" BorderBrush="{DynamicResource CardBorder}" BorderThickness="1" CornerRadius="12" Padding="8">
             <ListBox x:Name="Devices" BorderThickness="0" Background="Transparent"
                      MinHeight="170" MaxHeight="260" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                      FontFamily="Cascadia Mono, Consolas, Segoe UI" FontSize="12">
@@ -15,7 +15,7 @@
                     <Style TargetType="ListBoxItem">
                         <Setter Property="Padding" Value="12,10" />
                         <Setter Property="Margin" Value="0,2" />
-                        <Setter Property="Foreground" Value="#1E293B" />
+                        <Setter Property="Foreground" Value="{DynamicResource ControlText}" />
                         <Setter Property="Template">
                             <Setter.Value>
                                 <ControlTemplate TargetType="ListBoxItem">
@@ -24,12 +24,12 @@
                                     </Border>
                                     <ControlTemplate.Triggers>
                                         <Trigger Property="IsMouseOver" Value="True">
-                                            <Setter TargetName="Bd" Property="Background" Value="#F8FAFC" />
+                                            <Setter TargetName="Bd" Property="Background" Value="{DynamicResource LayerSurface}" />
                                         </Trigger>
                                         <Trigger Property="IsSelected" Value="True">
-                                            <Setter TargetName="Bd" Property="Background" Value="#EFF6FF" />
-                                            <Setter TargetName="Bd" Property="BorderBrush" Value="#93C5FD" />
-                                            <Setter Property="Foreground" Value="#1E3A8A" />
+                                            <Setter TargetName="Bd" Property="Background" Value="{DynamicResource ControlSelection}" />
+                                            <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource ControlAccent}" />
+                                            <Setter Property="Foreground" Value="{DynamicResource ControlAccentText}" />
                                         </Trigger>
                                     </ControlTemplate.Triggers>
                                 </ControlTemplate>
@@ -46,6 +46,6 @@
             <Button x:Name="ClearTrusted" Content="{ui:Loc Admission.ClearTrustedDevices}" Style="{StaticResource CompactButton}" Margin="0,2,0,2" />
         </WrapPanel>
 
-        <TextBlock x:Name="Notice" TextWrapping="Wrap" FontSize="12" Foreground="#475569" Margin="0,10,0,0" />
+        <TextBlock x:Name="Notice" TextWrapping="Wrap" FontSize="12" Foreground="{DynamicResource ControlTextSecondary}" Margin="0,10,0,0" />
     </StackPanel>
 </UserControl>

@@ -6,19 +6,16 @@
         xmlns:input="clr-namespace:RelaxDesk.Core.Input;assembly=RelaxDesk.Core"
         Title="{ui:Loc Ui.TextInputWindow.Text144}" Width="480" Height="360" MinWidth="360" MinHeight="320"
         ShowInTaskbar="False" WindowStartupLocation="CenterOwner"
-        Background="#F3F3F3" Foreground="#1A1A1A"
+        Background="{DynamicResource AppBackground}" Foreground="{DynamicResource ControlText}"
         FontFamily="Segoe UI Variable Text, Segoe UI, Microsoft YaHei UI" FontSize="13.5"
         UseLayoutRounding="True" SnapsToDevicePixels="True" TextOptions.TextFormattingMode="Display">
-    <Window.Resources>
-        <ResourceDictionary Source="/RelaxDesk.Viewer;component/Themes/ModernTheme.xaml" />
-    </Window.Resources>
     <Grid Margin="20">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition />
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
-        <TextBlock x:Name="hint" TextWrapping="Wrap" Margin="0,0,0,12" Foreground="#5D5D5D"
+        <TextBlock x:Name="hint" TextWrapping="Wrap" Margin="0,0,0,12" Foreground="{DynamicResource ControlTextSecondary}"
                    Text="{ui:Loc Ui.TextInputWindow.Text095}" />
         <TextBox x:Name="Editor" Grid.Row="1" AcceptsReturn="True" AcceptsTab="True" TextWrapping="Wrap"
                  VerticalContentAlignment="Top" MinHeight="90" MaxLength="{x:Static input:InputProtocol.MaximumTextUnits}"

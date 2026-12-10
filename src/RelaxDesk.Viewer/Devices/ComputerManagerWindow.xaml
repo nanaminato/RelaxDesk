@@ -4,15 +4,15 @@
     xmlns:ui="clr-namespace:RelaxDesk.SharedUI"
     Title="RelaxDesk" Icon="/RelaxDesk.Viewer;component/Assets/viewer.ico"
     Width="1060" Height="720" MinWidth="610" MinHeight="420" WindowStartupLocation="CenterScreen"
-    FontFamily="Segoe UI Variable Text, Segoe UI, Microsoft YaHei UI" FontSize="14" Foreground="#1A1A1A"
-    Background="#F3F3F3" UseLayoutRounding="True" SnapsToDevicePixels="True"
+    FontFamily="Segoe UI Variable Text, Segoe UI, Microsoft YaHei UI" FontSize="14" Foreground="{DynamicResource ControlText}"
+    Background="{DynamicResource AppBackground}" UseLayoutRounding="True" SnapsToDevicePixels="True"
     TextOptions.TextFormattingMode="Display">
     <Window.Resources>
         <FontFamily x:Key="IconFont">Segoe Fluent Icons, Segoe MDL2 Assets</FontFamily>
         <Style x:Key="Nav" TargetType="RadioButton">
             <Setter Property="Padding" Value="12,9" />
             <Setter Property="Margin" Value="0,1" />
-            <Setter Property="Foreground" Value="#1A1A1A" />
+            <Setter Property="Foreground" Value="{DynamicResource ControlText}" />
             <Setter Property="Background" Value="Transparent" />
             <Setter Property="Cursor" Value="Hand" />
             <Setter Property="FocusVisualStyle" Value="{x:Null}" />
@@ -22,27 +22,27 @@
                         <Border x:Name="navBorder" CornerRadius="4" Background="{TemplateBinding Background}"
                             Padding="{TemplateBinding Padding}" BorderBrush="Transparent" BorderThickness="1">
                             <Grid>
-                                <Border x:Name="navIndicator" Width="3" Height="16" CornerRadius="1.5" Background="#0067C0"
+                                <Border x:Name="navIndicator" Width="3" Height="16" CornerRadius="1.5" Background="{DynamicResource ControlAccent}"
                                         HorizontalAlignment="Left" VerticalAlignment="Center" Margin="-12,0,0,0" Visibility="Collapsed" />
                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                     <TextBlock Text="{TemplateBinding Tag}" FontFamily="{StaticResource IconFont}" FontSize="15"
-                                               Foreground="#5D5D5D" x:Name="navIcon" VerticalAlignment="Center" Margin="0,0,12,0" />
+                                               Foreground="{DynamicResource ControlTextSecondary}" x:Name="navIcon" VerticalAlignment="Center" Margin="0,0,12,0" />
                                     <ContentPresenter VerticalAlignment="Center" />
                                 </StackPanel>
                             </Grid>
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="navBorder" Property="Background" Value="#E9E9E9" />
+                                <Setter TargetName="navBorder" Property="Background" Value="{DynamicResource ControlHover}" />
                             </Trigger>
                             <Trigger Property="IsChecked" Value="True">
-                                <Setter TargetName="navBorder" Property="Background" Value="#EAEAEA" />
+                                <Setter TargetName="navBorder" Property="Background" Value="{DynamicResource ControlPressed}" />
                                 <Setter TargetName="navIndicator" Property="Visibility" Value="Visible" />
-                                <Setter TargetName="navIcon" Property="Foreground" Value="#0067C0" />
+                                <Setter TargetName="navIcon" Property="Foreground" Value="{DynamicResource ControlAccent}" />
                                 <Setter Property="FontWeight" Value="SemiBold" />
                             </Trigger>
                             <Trigger Property="IsKeyboardFocused" Value="True">
-                                <Setter TargetName="navBorder" Property="BorderBrush" Value="#1A1A1A" />
+                                <Setter TargetName="navBorder" Property="BorderBrush" Value="{DynamicResource ControlText}" />
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -52,25 +52,25 @@
         <Style x:Key="Card" TargetType="Button">
             <Setter Property="HorizontalContentAlignment" Value="Stretch" />
             <Setter Property="VerticalContentAlignment" Value="Stretch" />
-            <Setter Property="Foreground" Value="#1A1A1A" />
+            <Setter Property="Foreground" Value="{DynamicResource ControlText}" />
             <Setter Property="Cursor" Value="Hand" />
             <Setter Property="FocusVisualStyle" Value="{x:Null}" />
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
-                        <Border x:Name="cardBorder" Background="#FFFFFF" CornerRadius="8" BorderThickness="1" BorderBrush="#E5E5E5">
+                        <Border x:Name="cardBorder" Background="{DynamicResource CardSurface}" CornerRadius="8" BorderThickness="1" BorderBrush="{DynamicResource CardBorder}">
                             <ContentPresenter />
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="cardBorder" Property="BorderBrush" Value="#C8C8C8" />
-                                <Setter TargetName="cardBorder" Property="Background" Value="#FBFBFB" />
+                                <Setter TargetName="cardBorder" Property="BorderBrush" Value="{DynamicResource ControlBorder}" />
+                                <Setter TargetName="cardBorder" Property="Background" Value="{DynamicResource ControlSurface}" />
                             </Trigger>
                             <Trigger Property="IsKeyboardFocused" Value="True">
-                                <Setter TargetName="cardBorder" Property="BorderBrush" Value="#0067C0" />
+                                <Setter TargetName="cardBorder" Property="BorderBrush" Value="{DynamicResource ControlAccent}" />
                             </Trigger>
                             <Trigger Property="IsPressed" Value="True">
-                                <Setter TargetName="cardBorder" Property="Background" Value="#F3F3F3" />
+                                <Setter TargetName="cardBorder" Property="Background" Value="{DynamicResource AppBackground}" />
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -80,7 +80,7 @@
         <Style x:Key="DeviceMoreButton" TargetType="Button">
             <Setter Property="Width" Value="32"/>
             <Setter Property="Height" Value="30"/>
-            <Setter Property="Foreground" Value="#5D5D5D"/>
+            <Setter Property="Foreground" Value="{DynamicResource ControlTextSecondary}"/>
             <Setter Property="Cursor" Value="Hand"/>
             <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
             <Setter Property="Template">
@@ -91,9 +91,9 @@
                                        HorizontalAlignment="Center" VerticalAlignment="Center"/>
                         </Border>
                         <ControlTemplate.Triggers>
-                            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="chip" Property="Background" Value="#F0F0F0"/><Setter Property="Foreground" Value="#1A1A1A"/></Trigger>
-                            <Trigger Property="IsPressed" Value="True"><Setter TargetName="chip" Property="Background" Value="#E5E5E5"/></Trigger>
-                            <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="chip" Property="BorderBrush" Value="#0067C0"/></Trigger>
+                            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="chip" Property="Background" Value="{DynamicResource ControlHover}"/><Setter Property="Foreground" Value="{DynamicResource ControlText}"/></Trigger>
+                            <Trigger Property="IsPressed" Value="True"><Setter TargetName="chip" Property="Background" Value="{DynamicResource CardBorder}"/></Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="chip" Property="BorderBrush" Value="{DynamicResource ControlAccent}"/></Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
                 </Setter.Value>
@@ -107,7 +107,7 @@
                 <Setter.Value>
                     <ControlTemplate TargetType="ContextMenu">
                         <Border x:Name="FlyoutBorder" Margin="6,4,10,12" Padding="{TemplateBinding Padding}" CornerRadius="8"
-                                Background="#FFFFFF" BorderBrush="#E5E5E5" BorderThickness="1" UseLayoutRounding="True">
+                                Background="{DynamicResource CardSurface}" BorderBrush="{DynamicResource CardBorder}" BorderThickness="1" UseLayoutRounding="True">
                             <Border.Effect><DropShadowEffect Color="Black" BlurRadius="16" ShadowDepth="4" Direction="270" Opacity="0.16"/></Border.Effect>
                             <ScrollViewer CanContentScroll="True" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                                 <ItemsPresenter KeyboardNavigation.DirectionalNavigation="Cycle"/>
@@ -118,7 +118,7 @@
             </Setter>
         </Style>
         <Style x:Key="DeviceFlyoutItem" TargetType="MenuItem">
-            <Setter Property="Foreground" Value="#1A1A1A"/>
+            <Setter Property="Foreground" Value="{DynamicResource ControlText}"/>
             <Setter Property="Padding" Value="10,6"/>
             <Setter Property="MinHeight" Value="32"/>
             <Setter Property="Template">
@@ -132,8 +132,8 @@
                             </DockPanel>
                         </Border>
                         <ControlTemplate.Triggers>
-                            <Trigger Property="IsHighlighted" Value="True"><Setter TargetName="row" Property="Background" Value="#F3F3F3"/></Trigger>
-                            <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="row" Property="BorderBrush" Value="#0067C0"/></Trigger>
+                            <Trigger Property="IsHighlighted" Value="True"><Setter TargetName="row" Property="Background" Value="{DynamicResource AppBackground}"/></Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="row" Property="BorderBrush" Value="{DynamicResource ControlAccent}"/></Trigger>
                             <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.45"/></Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -141,13 +141,13 @@
             </Setter>
         </Style>
         <Style x:Key="DeviceFlyoutDelete" TargetType="MenuItem" BasedOn="{StaticResource DeviceFlyoutItem}">
-            <Setter Property="Foreground" Value="#C42B1C"/>
+            <Setter Property="Foreground" Value="{DynamicResource DangerText}"/>
         </Style>
         <Style x:Key="DeviceFlyoutSeparator" TargetType="Separator">
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Separator">
-                        <Border Background="#EAEAEA" Height="1" Margin="8,4"/>
+                        <Border Background="{DynamicResource ControlPressed}" Height="1" Margin="8,4"/>
                     </ControlTemplate>
                 </Setter.Value>
             </Setter>
@@ -157,18 +157,18 @@
                 <Button Style="{StaticResource Card}" Click="DeviceClick" AutomationProperties.Name="{Binding Name}">
                     <Grid Margin="12">
                         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-                        <Border x:Name="art" Height="96" CornerRadius="6" Background="#F0F6FC" BorderBrush="#E6EFF8" BorderThickness="1">
+                        <Border x:Name="art" Height="96" CornerRadius="6" Background="{DynamicResource ControlSelection}" BorderBrush="{DynamicResource CardBorder}" BorderThickness="1">
                             <Grid ClipToBounds="True">
-                                <TextBlock FontFamily="{StaticResource IconFont}" Text="&#xE7F4;" FontSize="34" Foreground="#0067C0" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                <TextBlock FontFamily="{StaticResource IconFont}" Text="&#xE7F4;" FontSize="34" Foreground="{DynamicResource ControlAccentText}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                                 <Image Source="{Binding Thumbnail}" Stretch="Uniform" />
                             </Grid>
                         </Border>
                         <TextBlock Grid.Row="1" Text="{Binding Name}" FontSize="15" FontWeight="SemiBold" Margin="0,10,38,0" TextTrimming="CharacterEllipsis" />
-                        <TextBlock Grid.Row="2" Text="{Binding Address}" Foreground="#5D5D5D" FontSize="12" Margin="0,2,36,0" TextTrimming="CharacterEllipsis" />
+                        <TextBlock Grid.Row="2" Text="{Binding Address}" Foreground="{DynamicResource ControlTextSecondary}" FontSize="12" Margin="0,2,36,0" TextTrimming="CharacterEllipsis" />
                         <StackPanel Grid.Row="3" Orientation="Horizontal" Margin="0,8,36,0">
                             <Ellipse Width="8" Height="8" VerticalAlignment="Center" Fill="{Binding StatusColor}" Margin="0,0,6,0"/>
-                            <TextBlock VerticalAlignment="Center" Text="{Binding Status}" FontSize="12" Foreground="#5D5D5D"/>
-                            <TextBlock Margin="8,0,0,0" VerticalAlignment="Center" Text="{Binding FavoriteMark}" Foreground="#C19C00"/>
+                            <TextBlock VerticalAlignment="Center" Text="{Binding Status}" FontSize="12" Foreground="{DynamicResource ControlTextSecondary}"/>
+                            <TextBlock Margin="8,0,0,0" VerticalAlignment="Center" Text="{Binding FavoriteMark}" Foreground="{DynamicResource WarningText}"/>
                         </StackPanel>
                     </Grid>
                 </Button>
@@ -184,28 +184,28 @@
             </DataTemplate.Triggers>
         </DataTemplate>
     </Window.Resources>
-    <Grid Background="#F3F3F3">
+    <Grid Background="{DynamicResource AppBackground}">
         <Grid.ColumnDefinitions><ColumnDefinition Width="212"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
         <!-- Windows 11 NavigationView Pane -->
-        <Border Background="#F3F3F3" Padding="10,18,10,14">
+        <Border Background="{DynamicResource AppBackground}" Padding="10,18,10,14">
             <StackPanel>
                 <StackPanel Orientation="Horizontal" Margin="10,2,0,24">
                     <Image Width="30" Height="30" Margin="0,0,10,0" VerticalAlignment="Center"
                            Source="/RelaxDesk.Viewer;component/Assets/viewer-logo.png"
                            RenderOptions.BitmapScalingMode="HighQuality" />
-                    <TextBlock Text="RelaxDesk" FontSize="17" FontWeight="SemiBold" VerticalAlignment="Center" Foreground="#1A1A1A"/>
+                    <TextBlock Text="RelaxDesk" FontSize="17" FontWeight="SemiBold" VerticalAlignment="Center" Foreground="{DynamicResource ControlText}"/>
                 </StackPanel>
                 <RadioButton x:Name="all" GroupName="Pages" IsChecked="True" Style="{StaticResource Nav}" Tag="&#xE7F4;" Content="{ui:Loc Devices.All}" Click="PageClick"/>
                 <RadioButton x:Name="recent" GroupName="Pages" Style="{StaticResource Nav}" Tag="&#xE823;" Content="{ui:Loc Devices.Recent}" Click="PageClick"/>
                 <RadioButton x:Name="favorites" GroupName="Pages" Style="{StaticResource Nav}" Tag="&#xE734;" Content="{ui:Loc Devices.Favorites}" Click="PageClick"/>
-                <Border Height="1" Background="#E5E5E5" Margin="8,12"/>
+                <Border Height="1" Background="{DynamicResource CardBorder}" Margin="8,12"/>
                 <RadioButton x:Name="settings" GroupName="Pages" Style="{StaticResource Nav}" Tag="&#xE713;" Content="{ui:Loc Devices.Settings}" Click="PageClick"/>
             </StackPanel>
         </Border>
         <!-- Windows 11 Layered Content Surface -->
-        <Border Grid.Column="1" Background="#F9F9F9" BorderBrush="#E5E5E5" BorderThickness="1,1,0,0" CornerRadius="8,0,0,0" Margin="0,6,0,0">
+        <Border Grid.Column="1" Background="{DynamicResource LayerSurface}" BorderBrush="{DynamicResource CardBorder}" BorderThickness="1,1,0,0" CornerRadius="8,0,0,0" Margin="0,6,0,0">
             <DockPanel Margin="26,22,22,16" LastChildFill="True">
-                <TextBlock x:Name="heading" DockPanel.Dock="Top" Text="{ui:Loc Devices.All}" FontSize="26" FontWeight="SemiBold" Foreground="#1A1A1A" Margin="0,0,0,16" />
+                <TextBlock x:Name="heading" DockPanel.Dock="Top" Text="{ui:Loc Devices.All}" FontSize="26" FontWeight="SemiBold" Foreground="{DynamicResource ControlText}" Margin="0,0,0,16" />
                 <WrapPanel x:Name="actions" DockPanel.Dock="Top" Margin="0,0,0,12">
                     <Button x:Name="add" Content="{ui:Loc Devices.Add}" Style="{DynamicResource ConnectAction}" IsEnabled="False" Click="AddClick" Margin="0,0,8,7" />
                     <Button x:Name="importConnection" Content="{ui:Loc Devices.ImportConnection}" IsEnabled="False" Click="ImportConnectionClick" Margin="0,0,8,7" />
@@ -214,7 +214,7 @@
                         <TextBox x:Name="search" TextChanged="SearchChanged"
                             ToolTip="{ui:Loc Devices.Search}" AutomationProperties.Name="{ui:Loc Devices.Search}" />
                         <TextBlock Text="{ui:Loc Devices.Search}" IsHitTestVisible="False" Margin="11,0,8,0"
-                                   VerticalAlignment="Center" Foreground="#767676" TextTrimming="CharacterEllipsis">
+                                   VerticalAlignment="Center" Foreground="{DynamicResource ControlTextSecondary}" TextTrimming="CharacterEllipsis">
                             <TextBlock.Style>
                                 <Style TargetType="TextBlock">
                                     <Setter Property="Visibility" Value="Collapsed" />
@@ -237,7 +237,7 @@
                     </ComboBox>
                     <Button x:Name="viewMode" Click="ViewClick" Margin="0,0,8,7" Content="{ui:Loc Devices.List}" />
                 </WrapPanel>
-                <TextBlock x:Name="notice" DockPanel.Dock="Bottom" Margin="0,10,0,0" TextWrapping="Wrap" Foreground="#5D5D5D" FontSize="12.5"/>
+                <TextBlock x:Name="notice" DockPanel.Dock="Bottom" Margin="0,10,0,0" TextWrapping="Wrap" Foreground="{DynamicResource ControlTextSecondary}" FontSize="12.5"/>
                 <Grid>
                     <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                     <ScrollViewer x:Name="deviceScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
@@ -255,11 +255,11 @@
                         </ItemsControl>
                     </ScrollViewer>
                     <StackPanel x:Name="empty" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed" Margin="18">
-                        <TextBlock Text="&#xE7F4;" FontFamily="{StaticResource IconFont}" Foreground="#0067C0" Opacity="0.7" FontSize="40" HorizontalAlignment="Center" Margin="0,0,0,14"/>
-                        <TextBlock x:Name="emptyText" TextWrapping="Wrap" TextAlignment="Center" Foreground="#5D5D5D" />
+                        <TextBlock Text="&#xE7F4;" FontFamily="{StaticResource IconFont}" Foreground="{DynamicResource ControlAccentText}" Opacity="0.7" FontSize="40" HorizontalAlignment="Center" Margin="0,0,0,14"/>
+                        <TextBlock x:Name="emptyText" TextWrapping="Wrap" TextAlignment="Center" Foreground="{DynamicResource ControlTextSecondary}" />
                     </StackPanel>
                     <Border x:Name="detailPanel" Grid.Column="1" Width="236" Margin="12,0,0,0" Padding="16"
-                            Visibility="Collapsed" Background="#FFFFFF" BorderBrush="#E5E5E5" BorderThickness="1" CornerRadius="8">
+                            Visibility="Collapsed" Background="{DynamicResource CardSurface}" BorderBrush="{DynamicResource CardBorder}" BorderThickness="1" CornerRadius="8">
                         <StackPanel>
                             <DockPanel Margin="0,0,0,12">
                                 <Button DockPanel.Dock="Right" Content="&#xE8BB;" FontFamily="{StaticResource IconFont}" FontSize="10"
@@ -268,9 +268,9 @@
                                 <TextBlock Text="{ui:Loc Devices.Details}" FontWeight="SemiBold" VerticalAlignment="Center" />
                             </DockPanel>
                             <TextBlock Text="{Binding Name}" FontSize="17" FontWeight="SemiBold" TextWrapping="Wrap" />
-                            <TextBlock Text="{Binding Address}" Foreground="#5D5D5D" FontSize="12.5" Margin="0,2,0,0" TextWrapping="Wrap" />
+                            <TextBlock Text="{Binding Address}" Foreground="{DynamicResource ControlTextSecondary}" FontSize="12.5" Margin="0,2,0,0" TextWrapping="Wrap" />
                             <TextBlock Text="{Binding Status}" Margin="0,6,0,10" FontSize="12.5" />
-                            <TextBlock x:Name="detailProfile" Foreground="#5D5D5D" FontSize="12.5" TextWrapping="Wrap" Margin="0,0,0,14" />
+                            <TextBlock x:Name="detailProfile" Foreground="{DynamicResource ControlTextSecondary}" FontSize="12.5" TextWrapping="Wrap" Margin="0,0,0,14" />
                             <Button Content="{ui:Loc Viewer.Connect}" Style="{DynamicResource ConnectAction}" Click="DeviceClick" Margin="0,0,0,8" />
                             <Button Content="{ui:Loc Devices.Edit}" Click="EditDetails" Margin="0" />
                         </StackPanel>
@@ -281,13 +281,16 @@
                             <StackPanel>
                                 <Label Content="{ui:Loc Common.Language}" Target="{Binding ElementName=languages}" Padding="0" FontWeight="SemiBold"/>
                                 <ComboBox x:Name="languages" DisplayMemberPath="DisplayName" SelectedValuePath="Code" Margin="0,6,0,0" SelectionChanged="LanguageChanged"/>
-                                <Border Height="1" Background="{StaticResource SubtleDivider}" Margin="0,14"/>
+                                <Border Height="1" Background="{DynamicResource SubtleDivider}" Margin="0,14"/>
+                                <Label Content="{ui:Loc Appearance.Title}" Target="{Binding ElementName=appearanceSelector}" Padding="0" FontWeight="SemiBold"/>
+                                <ComboBox x:Name="appearanceSelector" Margin="0,6,0,0"/>
+                                <Border Height="1" Background="{DynamicResource SubtleDivider}" Margin="0,14"/>
                                 <Label Content="{ui:Loc Diagnostics.LogLevel}" Target="{Binding ElementName=diagnostics}" Padding="0" FontWeight="SemiBold"/>
                                 <ComboBox x:Name="diagnostics" Margin="0,6,0,0"/>
-                                <Border Height="1" Background="{StaticResource SubtleDivider}" Margin="0,14"/>
+                                <Border Height="1" Background="{DynamicResource SubtleDivider}" Margin="0,14"/>
                                 <TextBlock Text="{ui:Loc Devices.DesktopThumbnails}" FontWeight="SemiBold" Margin="0,0,0,8"/>
                                 <CheckBox x:Name="saveThumbnails" Content="{ui:Loc Devices.Thumbnails}" Margin="0,0,0,6" Click="ThumbnailSettingClick"/>
-                                <TextBlock Text="{ui:Loc Devices.ThumbnailNote}" Foreground="{StaticResource ControlTextSecondary}" FontSize="12.5" TextWrapping="Wrap" Margin="0,0,0,12"/>
+                                <TextBlock Text="{ui:Loc Devices.ThumbnailNote}" Foreground="{DynamicResource ControlTextSecondary}" FontSize="12.5" TextWrapping="Wrap" Margin="0,0,0,12"/>
                                 <Button Content="{ui:Loc Devices.ClearThumbnails}" Click="ClearThumbnailsClick" HorizontalAlignment="Left" Margin="0" />
                             </StackPanel>
                         </Border>

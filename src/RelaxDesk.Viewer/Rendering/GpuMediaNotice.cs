@@ -33,16 +33,20 @@ internal sealed class GpuMediaNotice : Window
         AllowsTransparency = true;
         Background = Brushes.Transparent;
         SizeToContent = SizeToContent.WidthAndHeight;
-        var text = new TextBlock { Foreground = Brushes.White, TextWrapping = TextWrapping.Wrap };
+        var text = new TextBlock { TextWrapping = TextWrapping.Wrap };
+        text.SetResourceReference(TextBlock.ForegroundProperty, "ControlText");
         AutomationProperties.SetLiveSetting(text, AutomationLiveSetting.Polite);
         LocalizedText.Bind(text, "Text", warning);
-        Content = new Border
+        var notice = new Border
         {
-            Background = new SolidColorBrush(Color.FromArgb(0xE6, 0x17, 0x27, 0x40)),
+            BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(8),
             Padding = new Thickness(12, 8, 12, 8),
             Child = text
         };
+        notice.SetResourceReference(Border.BackgroundProperty, "CardSurface");
+        notice.SetResourceReference(Border.BorderBrushProperty, "CardBorder");
+        Content = notice;
         owner.LocationChanged += OwnerChanged;
         owner.SizeChanged += OwnerChanged;
         owner.Deactivated += OwnerDeactivated;

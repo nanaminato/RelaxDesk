@@ -12,7 +12,8 @@ internal sealed partial class HostPanelWindow : Window
         else
             Owner = owner;
         Title = title;
-        Background = owner.Background;
+        SetResourceReference(BackgroundProperty, "AppBackground");
+        SetResourceReference(ForegroundProperty, "ControlText");
         FontSize = owner.FontSize;
         FontFamily = owner.FontFamily;
         PanelScroll.Content = body;

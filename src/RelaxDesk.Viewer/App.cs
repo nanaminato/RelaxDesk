@@ -146,6 +146,7 @@ public sealed class App : Application
             {
                 Source = new Uri("/RelaxDesk.Viewer;component/Themes/ViewerTheme.xaml", UriKind.Relative)
             });
+            DesktopAppearance.Initialize(app, "Viewer");
             switch (args)
             {
                 case ["--desktop-input-probe"] or ["--elevated-key-probe"] or ["--elevated-mouse-probe"]:

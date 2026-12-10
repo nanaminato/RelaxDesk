@@ -94,6 +94,7 @@ internal sealed partial class HostWindow:Window
         ConfigureSettingsWindow(openDevices, "Host.TrustedDevices", _trustedDeviceSettings);
         ConfigureSettingsWindow(openLogs, "Host.DiagnosticsAndLogs", CreateDiagnosticsPanel());
         ConfigureLanguageSelector();
+        DesktopAppearance.Configure(appearanceSelector);
         ConfigureDirectoryPresence();
         ConfigureStopSharingShortcut();
         ConfigureLocalInputPause();
@@ -230,14 +231,14 @@ internal sealed partial class HostWindow:Window
         header.Children.Add(copyButton);
 
         var titles = new StackPanel();
-        titles.Children.Add(LocalizedText.Bind(new TextBlock
+        titles.Children.Add(LocalizedText.Bind(new TextBlock { FontSize = 20, FontWeight = FontWeights.Bold },
+            "Text", "Host.DiagnosticsAndLogs"));
+        var subtitle = LocalizedText.Bind(new TextBlock
         {
-            FontSize = 20,FontWeight = FontWeights.Bold,Foreground = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(15, 23, 42))
-        },"Text","Host.DiagnosticsAndLogs"));
-        titles.Children.Add(LocalizedText.Bind(new TextBlock
-        {
-            FontSize = 13,TextWrapping = TextWrapping.Wrap,Foreground = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(100, 116, 139)),Margin = new Thickness(0, 4, 0, 0)
-        },"Text","Ui.HostWindow.Text178"));
+            FontSize = 13, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 0)
+        }, "Text", "Ui.HostWindow.Text178");
+        subtitle.SetResourceReference(TextBlock.ForegroundProperty, "ControlTextSecondary");
+        titles.Children.Add(subtitle);
         header.Children.Add(titles);
         panel.Children.Add(header);
         var fileLogging = new ComboBox { Margin = new Thickness(0, 0, 0, 12) };

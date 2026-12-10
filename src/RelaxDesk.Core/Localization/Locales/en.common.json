@@ -2,6 +2,11 @@
   "code": "en",
   "displayName": "English",
   "strings": {
+    "Appearance.Title": "Appearance theme",
+    "Appearance.Light": "Light",
+    "Appearance.Dark": "Dark",
+    "Appearance.Forest": "Forest Green",
+    "Appearance.Peach": "Peach Pink",
     "Common.Language": "Language",
     "Common.LanguageHint": "Choose display language.",
     "Common.Cancel": "Cancel",

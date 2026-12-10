@@ -5,28 +5,28 @@
              xmlns:ui="clr-namespace:RelaxDesk.SharedUI"
              xmlns:connection="clr-namespace:RelaxDesk.Core.Connection;assembly=RelaxDesk.Core">
     <StackPanel>
-        <TextBlock Text="{ui:Loc Host.LoginSettings}" FontSize="20" FontWeight="Bold" Foreground="#0F172A" />
-        <TextBlock Text="{ui:Loc Host.LoginDialogHint}" TextWrapping="Wrap" FontSize="13" Foreground="#64748B" Margin="0,4,0,16" />
+        <TextBlock Text="{ui:Loc Host.LoginSettings}" FontSize="20" FontWeight="Bold" Foreground="{DynamicResource ControlText}" />
+        <TextBlock Text="{ui:Loc Host.LoginDialogHint}" TextWrapping="Wrap" FontSize="13" Foreground="{DynamicResource ControlTextSecondary}" Margin="0,4,0,16" />
 
-        <Border Background="White" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="12" Padding="18,16">
+        <Border Background="{DynamicResource CardSurface}" BorderBrush="{DynamicResource CardBorder}" BorderThickness="1" CornerRadius="12" Padding="18,16">
             <StackPanel>
-                <TextBlock x:Name="UserNameLabel" FontSize="12" FontWeight="SemiBold" Foreground="#475569" Margin="0,0,0,4" TextWrapping="Wrap" />
+                <TextBlock x:Name="UserNameLabel" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource ControlTextSecondary}" Margin="0,0,0,4" TextWrapping="Wrap" />
                 <TextBox x:Name="UserName" MaxLength="{x:Static connection:PasswordVerifier.MaximumUserNameLength}" Padding="10,8" Margin="0,0,0,12" />
-                <TextBlock x:Name="PasswordLabel" FontSize="12" FontWeight="SemiBold" Foreground="#475569" Margin="0,0,0,4" TextWrapping="Wrap" />
+                <TextBlock x:Name="PasswordLabel" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource ControlTextSecondary}" Margin="0,0,0,4" TextWrapping="Wrap" />
                 <PasswordBox x:Name="Password" MaxLength="{x:Static connection:PasswordVerifier.MaximumPasswordLength}" Padding="10,8" Margin="0,0,0,14" />
                 <DockPanel>
                     <Button x:Name="Save" DockPanel.Dock="Right" Content="{ui:Loc Ui.HostLoginSettings.Text098}"
                             Style="{StaticResource PrimaryButton}" Padding="18,8" FontSize="13" Margin="12,0,0,0" />
-                    <TextBlock x:Name="Notice" TextWrapping="Wrap" FontSize="12.5" Foreground="#475569" VerticalAlignment="Center" />
+                    <TextBlock x:Name="Notice" TextWrapping="Wrap" FontSize="12.5" Foreground="{DynamicResource ControlTextSecondary}" VerticalAlignment="Center" />
                 </DockPanel>
             </StackPanel>
         </Border>
 
-        <Border Background="White" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="12" Padding="18,14" Margin="0,14,0,0">
+        <Border Background="{DynamicResource CardSurface}" BorderBrush="{DynamicResource CardBorder}" BorderThickness="1" CornerRadius="12" Padding="18,14" Margin="0,14,0,0">
             <StackPanel>
-                <TextBlock Text="{ui:Loc Ui.HostLoginSettings.Text149}" FontSize="12" FontWeight="SemiBold" Foreground="#475569" Margin="0,0,0,6" />
+                <TextBlock Text="{ui:Loc Ui.HostLoginSettings.Text149}" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource ControlTextSecondary}" Margin="0,0,0,6" />
                 <TextBox x:Name="Fingerprint" Text="{ui:Loc Ui.HostLoginSettings.Text230}" TextWrapping="Wrap" IsReadOnly="True"
-                         FontFamily="Cascadia Mono, Consolas" FontSize="12" Background="#F8FAFC" Padding="10,8" Margin="0" />
+                         FontFamily="Cascadia Mono, Consolas" FontSize="12" Background="{DynamicResource LayerSurface}" Padding="10,8" Margin="0" />
             </StackPanel>
         </Border>
     </StackPanel>

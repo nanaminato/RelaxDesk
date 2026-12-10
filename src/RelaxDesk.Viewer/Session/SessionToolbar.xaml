@@ -13,8 +13,8 @@
     <Window.Resources>
         <ResourceDictionary Source="SessionToolbarStyles.xaml" />
     </Window.Resources>
-    <Border x:Name="chrome" Background="{StaticResource BarBackground}" CornerRadius="0,0,8,8"
-            BorderBrush="{StaticResource SurfaceStroke}" BorderThickness="1,0,1,1" ClipToBounds="True">
+    <Border x:Name="chrome" Background="{DynamicResource CardSurface}" CornerRadius="0,0,8,8"
+            BorderBrush="{DynamicResource CardBorder}" BorderThickness="1,0,1,1" ClipToBounds="True">
         <Border.Tag>
             <ContextMenu x:Name="ShortcutMenu" Style="{StaticResource FluentContextMenu}">
                 <MenuItem x:Name="remoteKeys" Header="{ui:Loc Ui.SessionToolbar.Text476}">
@@ -65,8 +65,8 @@
                             <StackPanel Orientation="Horizontal">
                                 <TextBlock Text="{ui:Loc Ui.SessionToolbar.Text435}" VerticalAlignment="Center" Margin="0,0,8,0" />
                                 <TextBox x:Name="customZoom" Width="60" MaxLength="3" MinHeight="28" Margin="0" Padding="8,3"
-                                         VerticalContentAlignment="Center" Background="#0FFFFFFF" Foreground="White"
-                                         BorderBrush="#33FFFFFF" CaretBrush="White" />
+                                         VerticalContentAlignment="Center" Background="{DynamicResource ControlSurface}" Foreground="{DynamicResource ControlText}"
+                                         BorderBrush="{DynamicResource CardBorder}" CaretBrush="{DynamicResource ControlText}" />
                                 <Button x:Name="applyCustomZoom" Content="{ui:Loc Ui.SessionToolbar.Text228}" Padding="10,3"
                                         Margin="6,0,0,0" MinHeight="28" Style="{StaticResource PrimaryButton}" />
                             </StackPanel>
@@ -106,13 +106,13 @@
                 <Border DockPanel.Dock="Left" Style="{StaticResource BarDivider}" />
                 <Border x:Name="dragRegion" Background="Transparent" Cursor="SizeWE" CornerRadius="4" ToolTip="{ui:Loc Ui.SessionToolbar.Text190}">
                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="8,0">
-                        <Ellipse Width="7" Height="7" Fill="{StaticResource SuccessFill}" VerticalAlignment="Center" Margin="0,1,8,0" />
-                        <TextBlock x:Name="endpoint" Foreground="{StaticResource TextPrimary}" FontWeight="SemiBold" VerticalAlignment="Center"
+                        <Ellipse Width="7" Height="7" Fill="{DynamicResource SuccessText}" VerticalAlignment="Center" Margin="0,1,8,0" />
+                        <TextBlock x:Name="endpoint" Foreground="{DynamicResource ControlText}" FontWeight="SemiBold" VerticalAlignment="Center"
                                    MaxWidth="260" TextTrimming="CharacterEllipsis" TextAlignment="Center" />
                     </StackPanel>
                 </Border>
             </DockPanel>
-            <TextBlock x:Name="statisticsHud" Visibility="Collapsed" Foreground="{StaticResource TextSecondary}" Background="#0AFFFFFF"
+            <TextBlock x:Name="statisticsHud" Visibility="Collapsed" Foreground="{DynamicResource ControlTextSecondary}" Background="{DynamicResource LayerSurface}"
                        FontSize="11" FontFamily="Cascadia Mono, Consolas, Segoe UI" Height="24" Padding="10,5,10,0"
                        TextAlignment="Center" TextTrimming="CharacterEllipsis" />
         </StackPanel>

@@ -4,33 +4,30 @@
         xmlns:ui="clr-namespace:RelaxDesk.SharedUI"
         Title="{ui:Loc Ui.SessionStatisticsWindow.Text043}" Width="620" MinWidth="460"
         SizeToContent="Height" ResizeMode="NoResize" ShowInTaskbar="False"
-        WindowStartupLocation="CenterOwner" Background="#F3F3F3" Foreground="#1A1A1A"
+        WindowStartupLocation="CenterOwner" Background="{DynamicResource AppBackground}" Foreground="{DynamicResource ControlText}"
         FontFamily="Segoe UI Variable Text, Segoe UI, Microsoft YaHei UI" FontSize="13.5"
         UseLayoutRounding="True" SnapsToDevicePixels="True" TextOptions.TextFormattingMode="Display">
-    <Window.Resources>
-        <ResourceDictionary Source="/RelaxDesk.Viewer;component/Themes/ModernTheme.xaml" />
-    </Window.Resources>
-    <Border Background="#F3F3F3" Padding="18">
+    <Border Background="{DynamicResource AppBackground}" Padding="18">
         <StackPanel>
-            <Border Background="#202020" BorderBrush="#33FFFFFF" BorderThickness="1" CornerRadius="8" Padding="16,13">
+            <Border Background="{DynamicResource CardSurface}" BorderBrush="{DynamicResource CardBorder}" BorderThickness="1" CornerRadius="8" Padding="16,13">
                 <StackPanel>
-                    <TextBlock x:Name="EndpointLabel" Foreground="White" FontSize="16" FontWeight="SemiBold"
+                    <TextBlock x:Name="EndpointLabel" Foreground="{DynamicResource ControlText}" FontSize="16" FontWeight="SemiBold"
                                TextTrimming="CharacterEllipsis" />
-                    <TextBlock x:Name="Summary" Foreground="#C5FFFFFF" Margin="0,4,0,0" FontSize="12.5"
+                    <TextBlock x:Name="Summary" Foreground="{DynamicResource ControlTextSecondary}" Margin="0,4,0,0" FontSize="12.5"
                                Text="{ui:Loc Ui.SessionStatisticsWindow.Text364}" TextWrapping="Wrap" />
                 </StackPanel>
             </Border>
-            <TextBlock x:Name="LatencySummary" Margin="2,12,2,0" Foreground="#1A1A1A" TextWrapping="Wrap" />
+            <TextBlock x:Name="LatencySummary" Margin="2,12,2,0" Foreground="{DynamicResource ControlText}" TextWrapping="Wrap" />
             <Expander x:Name="Details" Header="{ui:Loc Ui.SessionStatisticsWindow.Text449}" IsExpanded="True" Margin="0,12,0,0">
                 <Border Style="{StaticResource SurfaceCard}" Margin="0,8,0,0">
                     <ScrollViewer x:Name="ReportScroll" VerticalScrollBarVisibility="Auto">
                         <StackPanel Margin="14">
                             <TextBlock x:Name="ReportText" Text="{ui:Loc Ui.SessionStatisticsWindow.Text368}"
-                                       Foreground="#1A1A1A" TextWrapping="Wrap" FontSize="12.5"
+                                       Foreground="{DynamicResource ControlText}" TextWrapping="Wrap" FontSize="12.5"
                                        FontFamily="Cascadia Mono, Consolas, Segoe UI Variable Text, Segoe UI" />
                             <Expander x:Name="PerformanceDetails" Header="{ui:Loc Viewer.PerformanceDetails}"
                                       Margin="0,12,0,0" Visibility="Collapsed">
-                                <TextBlock x:Name="PerformanceText" Foreground="#1A1A1A" TextWrapping="Wrap"
+                                <TextBlock x:Name="PerformanceText" Foreground="{DynamicResource ControlText}" TextWrapping="Wrap"
                                            Margin="0,8,0,0" FontSize="12.5"
                                            FontFamily="Cascadia Mono, Consolas, Segoe UI Variable Text, Segoe UI" />
                             </Expander>
@@ -45,7 +42,7 @@
                 <Button Content="{ui:Loc Ui.SessionStatisticsWindow.Text394}" MinWidth="86" IsDefault="True" IsCancel="True" Click="CloseDetails"
                         Style="{DynamicResource PrimaryButton}" />
             </WrapPanel>
-            <TextBlock x:Name="CopyStatus" Text="{ui:Loc Ui.SessionStatisticsWindow.Text023}" Foreground="#5D5D5D"
+            <TextBlock x:Name="CopyStatus" Text="{ui:Loc Ui.SessionStatisticsWindow.Text023}" Foreground="{DynamicResource ControlTextSecondary}"
                        FontSize="12" VerticalAlignment="Center" TextWrapping="Wrap" />
         </StackPanel>
     </Border>

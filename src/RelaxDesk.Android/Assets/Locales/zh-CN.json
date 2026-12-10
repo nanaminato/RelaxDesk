@@ -80,6 +80,8 @@
   "delete": "删除",
   "select_language": "选择界面语言",
   "select_theme": "外观主题",
+  "theme_forest": "林间绿",
+  "theme_peach": "蜜桃粉",
   "theme_system": "跟随系统",
   "theme_light": "浅色",
   "theme_dark": "深色",

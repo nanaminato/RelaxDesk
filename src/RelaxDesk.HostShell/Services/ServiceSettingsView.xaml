@@ -4,12 +4,12 @@
              xmlns:ui="clr-namespace:RelaxDesk.SharedUI">
     <StackPanel>
         <!-- Status Banner + Quick Actions -->
-        <Border Background="#F8FAFC" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="10" Padding="14,12">
+        <Border Background="{DynamicResource LayerSurface}" BorderBrush="{DynamicResource CardBorder}" BorderThickness="1" CornerRadius="10" Padding="14,12">
             <StackPanel>
                 <TextBlock x:Name="CoordinationStatus" Text="{ui:Loc Ui.ServiceSettingsView.Text187}"
-                           TextWrapping="Wrap" FontSize="13.5" Foreground="#0F172A" FontWeight="SemiBold" />
+                           TextWrapping="Wrap" FontSize="13.5" Foreground="{DynamicResource ControlText}" FontWeight="SemiBold" />
                 <TextBlock x:Name="Installation" Text="{ui:Loc Ui.ServiceSettingsView.Text185}"
-                           TextWrapping="Wrap" FontSize="12" Foreground="#64748B" Margin="0,4,0,0" />
+                           TextWrapping="Wrap" FontSize="12" Foreground="{DynamicResource ControlTextSecondary}" Margin="0,4,0,0" />
                 <WrapPanel Margin="0,10,0,0" VerticalAlignment="Center">
                     <Button x:Name="EnableService" Content="{ui:Loc Ui.ServiceSetupUi.Text156}" Style="{StaticResource PrimaryButton}" Padding="16,7" FontSize="13" Margin="0,2,8,2" />
                     <Button x:Name="ConnectService" Content="{ui:Loc Ui.ServiceSettingsView.Text488}" Style="{StaticResource CompactButton}" IsEnabled="False" Margin="0,2,8,2" />
@@ -19,14 +19,14 @@
         </Border>
 
         <CheckBox x:Name="UseService" Style="{StaticResource ToggleSwitch}" Content="{ui:Loc Ui.ServiceSettingsView.Text096}"
-                  Margin="2,12,0,2" Foreground="#1E293B" FontSize="13" />
+                  Margin="2,12,0,2" Foreground="{DynamicResource ControlText}" FontSize="13" />
 
-        <Border Height="1" Background="#EDF2F7" Margin="0,12,0,12" />
+        <Border Height="1" Background="{DynamicResource CardBorder}" Margin="0,12,0,12" />
 
         <!-- Unattended Locked Console Access -->
         <StackPanel>
-            <TextBlock Text="{ui:Loc Host.LockedAccess.Title}" FontSize="13.5" FontWeight="SemiBold" Foreground="#0F172A" />
-            <TextBlock x:Name="LockedAccessStatus" TextWrapping="Wrap" FontSize="12.5" Foreground="#64748B" Margin="0,3,0,8" />
+            <TextBlock Text="{ui:Loc Host.LockedAccess.Title}" FontSize="13.5" FontWeight="SemiBold" Foreground="{DynamicResource ControlText}" />
+            <TextBlock x:Name="LockedAccessStatus" TextWrapping="Wrap" FontSize="12.5" Foreground="{DynamicResource ControlTextSecondary}" Margin="0,3,0,8" />
             <ComboBox x:Name="LockedAccessDevice" DisplayMemberPath="Label" SelectedValuePath="Fingerprint"
                       AutomationProperties.Name="{ui:Loc Host.TrustedDevices}" />
             <WrapPanel Margin="0,8,0,0">
@@ -35,12 +35,12 @@
             </WrapPanel>
         </StackPanel>
 
-        <Border Height="1" Background="#EDF2F7" Margin="0,14,0,12" />
+        <Border Height="1" Background="{DynamicResource CardBorder}" Margin="0,14,0,12" />
 
         <!-- Service Installation & Startup Policy -->
         <StackPanel>
-            <TextBlock Text="{ui:Loc Host.ServiceMaintenanceSection}" FontSize="13.5" FontWeight="SemiBold" Foreground="#0F172A" Margin="0,0,0,8" />
-            <TextBlock Text="{ui:Loc Ui.ServiceSettingsView.Text154}" FontSize="12" FontWeight="SemiBold" Foreground="#475569" Margin="0,0,0,5" />
+            <TextBlock Text="{ui:Loc Host.ServiceMaintenanceSection}" FontSize="13.5" FontWeight="SemiBold" Foreground="{DynamicResource ControlText}" Margin="0,0,0,8" />
+            <TextBlock Text="{ui:Loc Ui.ServiceSettingsView.Text154}" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource ControlTextSecondary}" Margin="0,0,0,5" />
             <ComboBox x:Name="Startup" SelectedIndex="0" MinWidth="260" MinHeight="34" Padding="10,6"
                       VerticalContentAlignment="Center" HorizontalAlignment="Left">
                 <ComboBoxItem Content="{ui:Loc Ui.ServiceSettingsView.Text101}" />
@@ -51,20 +51,20 @@
                 <Button x:Name="InstallService" Content="{ui:Loc Ui.ServiceSettingsView.Text173}" Style="{StaticResource CompactButton}" MinWidth="160" Margin="0,2,8,2" />
                 <Button x:Name="UninstallService" Content="{ui:Loc Ui.ServiceSettingsView.Text141}" Style="{StaticResource DangerButton}" Padding="14,7" FontSize="13" MinWidth="112" Margin="0,2,0,2" />
             </WrapPanel>
-            <TextBlock x:Name="Progress" TextWrapping="Wrap" FontSize="12" Foreground="#64748B" Margin="0,8,0,0"
+            <TextBlock x:Name="Progress" TextWrapping="Wrap" FontSize="12" Foreground="{DynamicResource ControlTextSecondary}" Margin="0,8,0,0"
                        Text="{ui:Loc Ui.ServiceSettingsView.Text431}" />
         </StackPanel>
 
-        <Border Height="1" Background="#EDF2F7" Margin="0,14,0,12" />
+        <Border Height="1" Background="{DynamicResource CardBorder}" Margin="0,14,0,12" />
 
         <!-- Virtual Microphone Driver -->
         <StackPanel>
-            <TextBlock Text="{ui:Loc Host.VirtualMicrophoneTitle}" FontSize="13.5" FontWeight="SemiBold" Foreground="#0F172A" Margin="0,0,0,6" />
+            <TextBlock Text="{ui:Loc Host.VirtualMicrophoneTitle}" FontSize="13.5" FontWeight="SemiBold" Foreground="{DynamicResource ControlText}" Margin="0,0,0,6" />
             <WrapPanel>
                 <Button x:Name="InstallMicrophone" Content="{ui:Loc Host.Microphone.Install}" Style="{StaticResource CompactButton}" Margin="0,2,8,2" />
                 <Button x:Name="RemoveMicrophone" Content="{ui:Loc Host.Microphone.Remove}" Style="{StaticResource CompactButton}" Margin="0,2,0,2" />
             </WrapPanel>
-            <TextBlock x:Name="MicrophoneMaintenanceStatus" TextWrapping="Wrap" FontSize="12" Foreground="#64748B" Margin="0,6,0,0">
+            <TextBlock x:Name="MicrophoneMaintenanceStatus" TextWrapping="Wrap" FontSize="12" Foreground="{DynamicResource ControlTextSecondary}" Margin="0,6,0,0">
                 <TextBlock.Style>
                     <Style TargetType="TextBlock">
                         <Style.Triggers>
