@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using System.Text;
+using RelaxDesk.Core.Clipboard;
 
 namespace RelaxDesk.Windows.Clipboard;
 
@@ -49,6 +50,12 @@ public sealed partial class WindowsTextClipboard
             int fetches = 0;
             using (var clipboard = new WindowsTextClipboard())
             {
+                if (station != 0)
+                {
+                    Check(GetClipboardSequenceNumber() == 0, "private clipboard starts at sequence zero");
+                    Check(clipboard.ReadDesktopContent(new(Text: true, Image: false, Html: false), out var empty) &&
+                        empty is { Version: 0, Content.Clear: true }, "sequence zero is a readable empty clipboard");
+                }
                 clipboard.ConfigureImagePull(request =>
                 {
                     if (request != id) throw new IOException("Wrong delayed image offer");

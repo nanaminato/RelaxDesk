@@ -90,8 +90,9 @@ public sealed partial class WindowsTextClipboard : ITextClipboard
     public unsafe bool TryRead(out ClipboardSnapshot snapshot)
     {
         Verify(); PumpMessages(); Desktop.EnsureInteractiveDesktop(); uint sequence = GetClipboardSequenceNumber(); snapshot = new(sequence, null);
-        if (sequence == 0) return false;
-        if (_cached?.Version == sequence) { snapshot = _cached; return true; }
+        // An untouched clipboard can have sequence zero. OpenClipboard
+        // determines whether this desktop's clipboard is accessible.
+        if (sequence != 0 && _cached?.Version == sequence) { snapshot = _cached; return true; }
         if (!TryOpenClipboard()) return false;
         try
         {

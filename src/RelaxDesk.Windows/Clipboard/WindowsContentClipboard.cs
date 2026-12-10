@@ -46,6 +46,7 @@ public sealed partial class WindowsTextClipboard:IContentClipboard
     private string? _publishedMarker;
     private string? _publishedFileMarker;
     private bool _publishedText,_publishedHtml,_publishedPng;
+    private bool _hasObservedClipboard;
     private string _publishedTextDigest="",_publishedHtmlDigest="",_publishedPngDigest="";
     private string? _observedIdentity;
     private long _fileClipboardVersion;
@@ -91,6 +92,7 @@ public sealed partial class WindowsTextClipboard:IContentClipboard
             _fileClipboardVersion=sequence;
         _observedClipboardVersion=sequence;
         _observedIdentity=identity;
+        _hasObservedClipboard = true;
     }
 
     private static bool IsStagedFile(string path)
@@ -116,7 +118,17 @@ public sealed partial class WindowsTextClipboard:IContentClipboard
     private bool ReadContent(ClipboardFormats formats,out ClipboardContentSnapshot snapshot)
     {
         snapshot=new(0,null);if(!formats.Any)return true;
-        PumpMessages();Desktop.EnsureInteractiveDesktop();uint sequence=GetClipboardSequenceNumber();if(sequence==0)return false;
+        PumpMessages();
+        Desktop.EnsureInteractiveDesktop();
+        return ReadDesktopContent(formats, out snapshot);
+    }
+
+    private bool ReadDesktopContent(ClipboardFormats formats, out ClipboardContentSnapshot snapshot)
+    {
+        snapshot = new(0, null);
+        // Sequence zero can mean an untouched clipboard or denied access.
+        // Establish the baseline only after OpenClipboard succeeds.
+        uint sequence = GetClipboardSequenceNumber();
         if (_virtualFiles is not null)
         {
             if (formats.Files && _virtualFiles.Current)
@@ -140,7 +152,7 @@ public sealed partial class WindowsTextClipboard:IContentClipboard
             }
             ForgetDelayedImage();
         }
-        if(_richCached?.Version==sequence&&_cachedFormats==formats){snapshot=_richCached;return true;}
+        if(sequence!=0&&_richCached?.Version==sequence&&_cachedFormats==formats){snapshot=_richCached;return true;}
         if(!TryOpenClipboard())return false;
         try
         {
@@ -167,10 +179,10 @@ public sealed partial class WindowsTextClipboard:IContentClipboard
                     if(samePaths&&_cachedFormats.Files)offered=_richCached?.Content;
                     else try
                     {
-                        localFileSelection=_localFilesChanged is not null&&_observedClipboardVersion!=0;
+                        localFileSelection=_localFilesChanged is not null&&_hasObservedClipboard;
                         if(_fileSources is not null)
                         {
-                            if(_observedClipboardVersion!=0)offered=new(Files:_fileSources.Describe(paths));
+                            if(_hasObservedClipboard)offered=new(Files:_fileSources.Describe(paths));
                         }
                         else if(_clipboardFileRoot is not null)offered=new(Files:_clipboardFileRoot.DescribeClipboard(paths));
                     }

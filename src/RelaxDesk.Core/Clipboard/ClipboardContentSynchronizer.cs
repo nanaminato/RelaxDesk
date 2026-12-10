@@ -88,6 +88,7 @@ public sealed class ClipboardContentSynchronizer:IAsyncDisposable
         {
             if(_stop.IsCancellationRequested||!ClipboardFormats.Granted(_gate).Any)return;
             clipboard=create();var state=new ClipboardContentState();long version=-1;ClipboardFormats previous=ClipboardFormats.Granted(_gate);ClipboardContentUpdate? retry=null;int attempts=0;
+            bool textFromBaseline = false;
             while(!_stop.IsCancellationRequested)
             {
                 var formats=ClipboardFormats.Granted(_gate);if(!formats.Any)break;
@@ -99,7 +100,12 @@ public sealed class ClipboardContentSynchronizer:IAsyncDisposable
                     // revision already received, even when that write is still pending.
                     if(retry is not null)state.ObserveRevision(retry.Revision);
                     var content=formats.Select(snapshot.Content);
-                    if(version==-1){if(ClipboardContentRules.Valid(content))state.Baseline(content!);version=snapshot.Version;}
+                    if (version == -1)
+                    {
+                        if (ClipboardContentRules.Valid(content)) state.Baseline(content!);
+                        textFromBaseline = content?.Text is not null && !snapshot.Echo;
+                        version = snapshot.Version;
+                    }
                     else if(version!=snapshot.Version)
                     {
                         version=snapshot.Version;
@@ -113,7 +119,12 @@ public sealed class ClipboardContentSynchronizer:IAsyncDisposable
                         }
                         else
                         {
-                            var update=content is null?null:state.ObserveLocal(content, repeatImage: prepareOutgoing is not null);
+                            // Only establish the initial snapshot locally. A later
+                            // copy can republish that text with a new Windows sequence.
+                            var update = content is null ? null : state.ObserveLocal(content,
+                                repeatImage: prepareOutgoing is not null,
+                                repeatText: textFromBaseline && !snapshot.LocalFileSelection);
+                            if (update is not null || snapshot.LocalFileSelection) textFromBaseline = false;
                             if(retry is not null&&(snapshot.LocalFileSelection||update is not null))
                                 _diagnostic($"clipboard_rich_collision local_version={version} queued_remote_revision={retry.Revision}");
                             if(update is not null&&!_stop.IsCancellationRequested&&ClipboardFormats.Granted(_gate)==formats)
@@ -143,7 +154,7 @@ public sealed class ClipboardContentSynchronizer:IAsyncDisposable
                             string marker=$"{retry.Origin}:{retry.Revision}:{Guid.NewGuid():N}";
                             if(!_stop.IsCancellationRequested&&ClipboardFormats.Granted(_gate)==formats)
                                 written=content is not null&&ClipboardContentRules.Valid(content)&&ClipboardContentRules.Digest(content)==ClipboardContentRules.Digest(retry.Content)||clipboard.TryWrite(retry.Content,version,out writtenVersion,marker);
-                            if(written){discardOutgoing?.Invoke();state.Applied(retry);version=writtenVersion;retry=null;}
+                            if(written){discardOutgoing?.Invoke();state.Applied(retry);version=writtenVersion;retry=null;textFromBaseline=false;}
                             else if(++attempts>=8){retry=null;_diagnostic("clipboard_rich_write_unavailable attempts=8 update_discarded=True");}
                         }
                     }

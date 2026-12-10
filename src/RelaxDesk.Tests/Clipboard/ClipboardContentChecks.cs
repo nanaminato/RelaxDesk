@@ -34,11 +34,11 @@ static class ClipboardContentChecks
         return new byte[]{137,80,78,71,13,10,26,10}.Concat(Chunk("IHDR",header)).Concat(Chunk("IDAT",compressed.ToArray())).Concat(Chunk("IEND",[])).ToArray();
     }
 
-    private sealed class MemoryClipboard(ClipboardContent initial):IContentClipboard
+    private sealed class MemoryClipboard(ClipboardContent initial, long initialVersion = 1):IContentClipboard
     {
         private readonly object _sync=new();
         private ClipboardContent _content=initial.Own();
-        private long _version=1;
+        private long _version=initialVersion;
         public Action? BeforeRead; public int Reads,Writes,WriteAttempts;public bool Busy,Fail,Disposed;public ClipboardFormats LastFormats;
         private bool _localFileSelection;
         public Func<Guid, Task<byte[]?>>? PullImage;
@@ -344,9 +344,26 @@ static class ClipboardContentChecks
         await using(var worker=new ClipboardContentSynchronizer(()=>busy,busyGate,_=>{},default,messages.Enqueue,10))
         {await Until(()=>busy.Reads>=2);Check(worker.Receive(new(origin,1,new(Html:"private retry"))));await Until(()=>busy.WriteAttempts==8);await Task.Delay(40);Check(busy.Writes==0&&messages.Count==1&&!messages.Single().Contains("private retry"));}
         Check(busy.Disposed);
-        var initialGate=new AccessGate();initialGate.Approve([SessionCapabilities.ClipboardText]);var initialMemory=new MemoryClipboard(new(Text:"baseline"));using var entered=new ManualResetEventSlim();using var proceed=new ManualResetEventSlim();
+        var recopyGate = new AccessGate();
+        recopyGate.Approve([SessionCapabilities.ClipboardText]);
+        var recopy = new MemoryClipboard(new(Text: "text already on the Viewer clipboard"));
+        var recopied = new ConcurrentQueue<ClipboardContentUpdate>();
+        await using (var worker = new ClipboardContentSynchronizer(() => recopy, recopyGate, recopied.Enqueue,
+            default, pollMilliseconds: 10))
+        {
+            await Until(() => recopy.Reads >= 2);
+            Check(recopied.IsEmpty);
+            recopy.Copy(new(Text: "text already on the Viewer clipboard"));
+            await Until(() => recopied.Count == 1);
+            Check(recopied.Single().Content.Text == "text already on the Viewer clipboard");
+            int reads = recopy.Reads;
+            recopy.Copy(new(Text: "text already on the Viewer clipboard"));
+            await Until(() => recopy.Reads >= reads + 3);
+            Check(recopied.Count == 1);
+        }
+        var initialGate=new AccessGate();initialGate.Approve([SessionCapabilities.ClipboardText]);var initialMemory=new MemoryClipboard(new(Clear:true), initialVersion: 0);using var entered=new ManualResetEventSlim();using var proceed=new ManualResetEventSlim();
         await using(var worker=new ClipboardContentSynchronizer(()=>{entered.Set();if(!proceed.Wait(TimeSpan.FromSeconds(2)))throw new IOException("test start timeout");return initialMemory;},initialGate,_=>throw new IOException("Unexpected initial dump"),default,pollMilliseconds:10))
-        {await Until(()=>entered.IsSet);Check(worker.Receive(new(origin,1,new(Clear:true))));proceed.Set();await Until(()=>initialMemory.Writes==1);Check(initialMemory.WriteAttempts==1);}
+        {await Until(()=>entered.IsSet);Check(worker.Receive(new(origin,1,new(Text:"first remote paste"))));proceed.Set();await Until(()=>initialMemory.Writes==1);Check(initialMemory.WriteAttempts==1&&initialMemory.Text=="first remote paste");}
         var failedGate=new AccessGate();failedGate.Approve([SessionCapabilities.ClipboardHtml]);var failed=new MemoryClipboard(new(Html:"x")){Fail=true};
         await using(var worker=new ClipboardContentSynchronizer(()=>failed,failedGate,_=>{},default,messages.Enqueue,10)){await worker.Completion.WaitAsync(TimeSpan.FromSeconds(2));}
         Check(failed.Disposed&&!failedGate.Allows(SessionCapabilities.ClipboardHtml)&&failedGate.Approved);Check(messages.All(value=>!value.Contains("private diagnostic")));

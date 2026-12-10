@@ -47,9 +47,12 @@ public sealed class ClipboardContentState
     private long _clock,_revision;
     private string _lastOrigin="",_digest="";
     public void Baseline(ClipboardContent content){if(!ClipboardContentRules.Valid(content))throw new InvalidDataException("Invalid clipboard baseline");_digest=ClipboardContentRules.Digest(content);}
-    public ClipboardContentUpdate? ObserveLocal(ClipboardContent content, bool repeatImage = false)
+    public ClipboardContentUpdate? ObserveLocal(ClipboardContent content, bool repeatImage = false, bool repeatText = false)
     {
-        if(!ClipboardContentRules.Valid(content))return null;string next=ClipboardContentRules.Digest(content);if(next==_digest&&!(repeatImage&&content.Png is not null))return null;
+        if (!ClipboardContentRules.Valid(content)) return null;
+        string next = ClipboardContentRules.Digest(content);
+        if (next == _digest && !(repeatImage && content.Png is not null) && !(repeatText && content.Text is not null))
+            return null;
         _digest=next;_revision=_clock=checked(_clock+1);_lastOrigin=Origin;return new(Origin,_revision,content.Own());
     }
     internal void ObserveRevision(long incomingRevision) => _clock = Math.Max(_clock, incomingRevision);
