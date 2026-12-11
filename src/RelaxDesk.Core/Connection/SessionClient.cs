@@ -563,6 +563,7 @@ public sealed class SessionClient : IDisposable
     public bool OfferLosslessRgbTiles { get; init; }
     public bool SupportsLosslessRgbDelta { get; private set; }
     public bool SupportsLosslessRgbTiles { get; private set; }
+    public bool OfferHevc { get; init; }
     public bool OfferH264444 { get; init; }
     public bool OfferH264444SixThreads { get; init; }
     public bool SupportsH264444SixThreads { get; private set; }
@@ -845,6 +846,7 @@ public sealed class SessionClient : IDisposable
         byte[]? secret = userName is null ? null : PasswordVerifier.EncodePassword(password!);
         string[] offeredCodecs = DeflateOnly ? ["deflate"] : H264Only ? ["h264"] :
             OfferH264444 ? ["h264", "deflate", "h264-444"] : ["h264", "deflate"];
+        bool requestHevc = OfferHevc && !DeflateOnly && !H264Only && !OfferH264444;
         bool requestChromaSixThreads = userName is not null && OfferH264444SixThreads && offeredCodecs.Contains("h264-444");
         if (requestChromaSixThreads) offeredCodecs = [.. offeredCodecs, MediaProtocol.H264444SixThreads];
         bool requestChromaShortGop = userName is not null && OfferH264444ShortGop && Network == NetworkMode.Tcp &&
@@ -900,7 +902,7 @@ public sealed class SessionClient : IDisposable
                 DeviceKey: deviceKey is null ? null : DeviceIdentity.Export(deviceKey), QuicRecovery: requestQuicRecovery ? true : null,
                 QuicFile: requestQuicFile ? true : null, QuicAttachments: requestQuicAttachments ? true : null, QuicControl: requestQuicControl ? true : null,
                 DeviceCredential: userName is null || (deviceCredential is null && confirmTakeover is null) ? null : deviceCredential ?? "",
-                RdpTakeover: confirmRdpTakeover is not null && !reconnectOnly, ClientPlatform: ClientPlatform), ct);
+                RdpTakeover: confirmRdpTakeover is not null && !reconnectOnly, ClientPlatform: ClientPlatform, Hevc: requestHevc), ct);
         }
         finally { if (secret is not null) CryptographicOperations.ZeroMemory(secret); }
         PhaseChanged?.Invoke(ConnectionPhase.AwaitingApproval);
@@ -1095,6 +1097,8 @@ public sealed class SessionClient : IDisposable
             value != LosslessRgbTiles.Capability && value != LosslessRgbDelta.Capability &&
             value != MediaProtocol.H264444SixThreads && value != MediaProtocol.H264444ShortGop &&
             value != VideoPauseProtocol.Capability).ToArray();
+        if (acceptedCodecs.Contains(MediaProtocol.Hevc) && (!requestHevc || !acceptedCodecs.Contains("h264")))
+            throw new InvalidDataException("Invalid HEVC negotiation");
         if (acceptedCodecs.Length == 0) throw new InvalidDataException("Host video codecs are missing");
         if (DeflateOnly && (acceptedCodecs is not ["deflate"] || approval.VideoScaling is not null ||
             approval.VideoSettings?.MaximumHeight is not null))
@@ -1139,7 +1143,7 @@ public sealed class SessionClient : IDisposable
         VideoLimits = approval.VideoLimits;
         if(approval.FileResume&&(!requestResume||!Features.Contains(SessionCapabilities.FileTransfer)||approval.FileScope is not {Length:32}||!Guid.TryParseExact(approval.FileScope,"N",out _))||!approval.FileResume&&approval.FileScope is not null)throw new AuthenticationException("Unrequested/invalid file resume scope");
         SupportsFileResume=approval.FileResume;FileScope=approval.FileScope;
-        if (Capabilities.Any(c => c is not ("h264" or "deflate") && !(OfferH264444 && c == "h264-444"))) throw new InvalidDataException("Unknown negotiated capability");
+        if (Capabilities.Any(c => c is not ("h264" or "deflate") && !(OfferH264444 && c == "h264-444") && !(requestHevc && c == MediaProtocol.Hevc))) throw new InvalidDataException("Unknown negotiated capability");
         if(approval.Text is not {Length:64} || !approval.Text.All(char.IsAsciiHexDigit) ||
             (lockedConsole ? approval.DataTicket is not null :
                 approval.DataTicket is not {Length:64} || !approval.DataTicket.All(char.IsAsciiHexDigit) || approval.DataTicket==approval.Text))

@@ -131,7 +131,7 @@ public sealed class DatagramVideoChannel : IVideoFrameChannel
         BinaryPrimitives.WriteInt64LittleEndian(datagram.AsSpan(4), frame.Sequence);
         BinaryPrimitives.WriteInt32LittleEndian(datagram.AsSpan(12), (int)length);
 
-        bool trace = _recoveryDiagnostic is not null && _sendSamples < 8 && (frame.KeyFrame || frame.Codec != MediaCodec.H264);
+        bool trace = _recoveryDiagnostic is not null && _sendSamples < 8 && (frame.KeyFrame || !MediaProtocol.IsStandardVideo(frame.Codec));
         int submitted = 0;
         try
         {

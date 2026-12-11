@@ -132,10 +132,10 @@ public static class CodecVerification
         }
     }
     // Synthetic codec validation is deliberately independent of screen capture and remote input.
-    public static void Run(bool hardware, int width = 1280, int height = 720)
+    public static void Run(bool hardware, int width = 1280, int height = 720, bool hevc = false)
     {
-        using var encoder = new H264Encoder(null, width, height, hardware);
-        using var decoder = new H264Decoder(width, height, hardware);
+        using var encoder = new H264Encoder(null, width, height, hardware, hevc: hevc);
+        using var decoder = new H264Decoder(width, height, hardware, hevc: hevc);
         var encode = new List<double>(); var decode = new List<double>();
         long bytes = 0; int decoded = 0; double squared = 0; long compared = 0;
         for (int index = 0; index < 60; index++)
@@ -145,7 +145,7 @@ public static class CodecVerification
             StampTemporalMarker(pixels, width, index);
             var timer = Stopwatch.StartNew();
             EncodedVideo? packet;
-            try { packet = encoder.EncodeBgra(pixels, index * 333333L); }
+            try { packet = encoder.EncodeBgra(pixels, index * 333333L, forceKeyFrame: hevc && index == 0); }
             catch (ExternalException e) { throw new InvalidDataException($"Encode failed at synthetic frame {index}: {e.Message}", e); }
             encode.Add(timer.Elapsed.TotalMilliseconds);
             if (packet is null) continue;
@@ -173,7 +173,7 @@ public static class CodecVerification
         double psnr = 10 * Math.Log10(255 * 255 / Math.Max(squared / compared, 0.000001));
         if (psnr < 25) throw new InvalidDataException($"Decoded color PSNR too low: {psnr:F2}");
         encode.Sort(); decode.Sort();
-        Console.WriteLine($"PASS synthetic H264 hardware_encode={hardware} hardware_decode={decoder.Hardware} resolution={width}x{height} encoded={encode.Count} decoded={decoded} temporal_marker_verified={decoded} encode_p50_ms={Percentile(encode, .50):F2} encode_p95_ms={Percentile(encode, .95):F2} decode_p50_ms={Percentile(decode, .50):F2} decode_p95_ms={Percentile(decode, .95):F2} encoded_bytes={bytes} sampled_psnr_db={psnr:F2}");
+        Console.WriteLine($"PASS synthetic {(hevc ? "HEVC" : "H264")} hardware_encode={hardware} hardware_decode={decoder.Hardware} resolution={width}x{height} encoded={encode.Count} decoded={decoded} temporal_marker_verified={decoded} encode_p50_ms={Percentile(encode, .50):F2} encode_p95_ms={Percentile(encode, .95):F2} decode_p50_ms={Percentile(decode, .50):F2} decode_p95_ms={Percentile(decode, .95):F2} encoded_bytes={bytes} sampled_psnr_db={psnr:F2}");
     }
     public static void Compare1080P()
     {

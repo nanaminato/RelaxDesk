@@ -339,6 +339,9 @@ internal static class VideoHostSession
         bool clipboardRecovery = hello.ClipboardRecovery == true && clipboardTicket is not null && attachments is not null;
         bool pointerSync = hello.PointerSync == true;
         bool configuredVideo = hello.VideoVersion == VideoSettingsProtocol.Version;
+        if (hello.Hevc && !lockedConsole && !synthetic && highChroma is null && capabilities.Contains("h264") &&
+            !videoPolicy.ForceSoftwareEncoder && hello.VideoProfile?.Encoder != VideoEncoderPreference.SoftwareOnly)
+            capabilities = [.. capabilities, MediaProtocol.Hevc];
         bool videoScaling = highChroma is null && capabilities.Contains("h264") && hello.VideoScaling == true && configuredVideo && pointerSync && !lockedConsole;
         if (videoPolicy.MaximumHeight is not null && !videoScaling ||
             videoPolicy.MaximumBitrate is not null && (highChroma is not null || !capabilities.Contains("h264")))
@@ -1081,6 +1084,7 @@ internal static class VideoHostSession
         long lastVideoPauseRequest = 0;
         var independentVideoPause = new System.Collections.Concurrent.ConcurrentDictionary<string, long>(StringComparer.Ordinal);
         int forceKeyFrame = 1;
+        int disableHevc = 0;
         int forceIndependentRgb = 0;
         int fallbackRequested = 0;
         string? hostFallbackReason = null;
@@ -1870,6 +1874,8 @@ internal static class VideoHostSession
                         break;
                     }
                     case "keyframe-v2":
+                        if (packet.Hevc && capabilities.Contains(MediaProtocol.Hevc))
+                            Interlocked.Exchange(ref disableHevc, 1);
                         Interlocked.Exchange(ref forceIndependentRgb, 1);
                         Interlocked.Exchange(ref forceKeyFrame, 1);
                         break;
@@ -1941,7 +1947,7 @@ internal static class VideoHostSession
                     (highChromaBlocked ? EncoderPolicyApplied.StandardChroma : EncoderPolicyApplied.None),
                 reportEncoder: encoderStatusQueue is null ? null : packet => encoderStatusQueue.Write(packet),
                 reportCaptureSize: hello.Capabilities?.Contains(VideoEncoderStatusProtocol.CaptureSizeCapability) == true,
-                reportQueueWait: ticks => Interlocked.Add(ref captureBackpressureTicks, ticks), chromaPacer: chromaPacer, readPauseRevision: () => Volatile.Read(ref videoPauseRevision)),
+                reportQueueWait: ticks => Interlocked.Add(ref captureBackpressureTicks, ticks), chromaPacer: chromaPacer, disableHevc: () => Volatile.Read(ref disableHevc) != 0, readPauseRevision: () => Volatile.Read(ref videoPauseRevision)),
             session.Token, TaskCreationOptions.LongRunning, TaskScheduler.Default);
         var sender = Task.Run(async () =>
         {
@@ -2004,7 +2010,8 @@ internal static class VideoHostSession
                         Interlocked.Exchange(ref forceKeyFrame, 1);
                         continue;
                     }
-                    bool independentlyDecodable = frame.Codec is not (MediaCodec.H264 or MediaCodec.H264444) || frame.KeyFrame;
+                    bool independentlyDecodable = frame.KeyFrame ||
+                        (!MediaProtocol.IsStandardVideo(frame.Codec) && frame.Codec != MediaCodec.H264444);
                     var candidate = Volatile.Read(ref recoveryVideo);
                     if (candidate is not null && Volatile.Read(ref recoveryAborted) != 0)
                     {
@@ -2017,7 +2024,7 @@ internal static class VideoHostSession
                         usingRecoveredUdp = true;
                     if (Volatile.Read(ref fallbackRequested) != 0 && !usingStandby)
                     {
-                        if (frame.Codec == MediaCodec.H264 && !frame.KeyFrame)
+                        if (MediaProtocol.IsStandardVideo(frame.Codec) && !frame.KeyFrame)
                         {
                             Interlocked.Exchange(ref forceKeyFrame, 1);
                             continue;
@@ -2091,7 +2098,7 @@ internal static class VideoHostSession
                     {
                         RequestTcpFallback(directTcpStandby ? TcpVideoFallbackProtocol.Reason :
                             error is DatagramFrameSizeException ? "udp-frame-too-large" : "udp-host-send-interrupted");
-                        if (error is not DatagramFrameSizeException || (frame.Codec == MediaCodec.H264 && !frame.KeyFrame))
+                        if (error is not DatagramFrameSizeException || (MediaProtocol.IsStandardVideo(frame.Codec) && !frame.KeyFrame))
                             continue;
                         // The length check runs before any UDP fragment is sent.
                         usingStandby = true;
@@ -2321,7 +2328,7 @@ internal static class VideoHostSession
         return safe.Length == 0 ? "H.264 MFT" : safe;
     }
 
-    private static void Produce(LatestQueue<QueuedFrame> queue, string backend, string[] capabilities, Func<bool> requestedKeyFrame, Action<string, long, Exception> failed, CancellationToken ct,WindowsDisplaySelection? displaySelection,HostDisplaySession? displays,Action<DisplaySessionInfo,bool> displayChanged,Action releaseInput,bool commonClock=false,HostVideoSettings? video=null,Action<Packet>? videoChanged=null,Func<int,int>? bitrateTarget=null,DesktopElevationPause? desktopPause=null, bool compressPointer=false, ServiceDesktopConnection? serviceDesktop=null,Action<long,long>? desktopChanged=null, Action<RemotePointerUpdate,string>? pointerUpdated=null, H264444Codec? highChroma=null, bool requireBitrateTarget=false, VideoEncoderPreference encoderPreference=VideoEncoderPreference.Auto, int gopSeconds=0, VideoRateControlPreference rateControl=VideoRateControlPreference.Auto, int qualityQp=0, EncoderPolicyApplied encoderPolicy=EncoderPolicyApplied.None, Action<Packet>? reportEncoder=null, Action<long>? reportQueueWait=null, ChromaCapturePacer? chromaPacer=null, bool reportCaptureSize=false, Func<long>? readPauseRevision=null)
+    private static void Produce(LatestQueue<QueuedFrame> queue, string backend, string[] capabilities, Func<bool> requestedKeyFrame, Action<string, long, Exception> failed, CancellationToken ct,WindowsDisplaySelection? displaySelection,HostDisplaySession? displays,Action<DisplaySessionInfo,bool> displayChanged,Action releaseInput,bool commonClock=false,HostVideoSettings? video=null,Action<Packet>? videoChanged=null,Func<int,int>? bitrateTarget=null,DesktopElevationPause? desktopPause=null, bool compressPointer=false, ServiceDesktopConnection? serviceDesktop=null,Action<long,long>? desktopChanged=null, Action<RemotePointerUpdate,string>? pointerUpdated=null, H264444Codec? highChroma=null, bool requireBitrateTarget=false, VideoEncoderPreference encoderPreference=VideoEncoderPreference.Auto, int gopSeconds=0, VideoRateControlPreference rateControl=VideoRateControlPreference.Auto, int qualityQp=0, EncoderPolicyApplied encoderPolicy=EncoderPolicyApplied.None, Action<Packet>? reportEncoder=null, Action<long>? reportQueueWait=null, ChromaCapturePacer? chromaPacer=null, bool reportCaptureSize=false, Func<long>? readPauseRevision=null, Func<bool>? disableHevc=null)
     {
         long desktopEpoch = serviceDesktop?.Epoch ?? 0;
         int configuredBitrate = 0, rejectedBitrate = 0, bitrateStatus = 0;
@@ -2356,6 +2363,7 @@ internal static class VideoHostSession
         bool injectedCaptureLoss = false,injectedTopologyRace=false;
         MediaCodec codec = backend is not ("test-deflate" or "test-oversized-udp" or "test-microphone") && capabilities.Contains("h264") ? MediaCodec.H264 : MediaCodec.DeflateBgra;
         MediaCodec preferredCodec = codec;
+        bool tryHevc = codec == MediaCodec.H264 && capabilities.Contains(MediaProtocol.Hevc);
         bool losslessTiles = capabilities.Contains(LosslessRgbTiles.Capability);
         bool losslessDelta = capabilities.Contains(LosslessRgbDelta.Capability);
         var encodeMetrics = new PipelineMetrics(); long uploaded = 0; uint accepted = 0; int gpuSamples = 0;
@@ -2537,7 +2545,7 @@ internal static class VideoHostSession
                     int desiredBitrate = bitrateTarget?.Invoke(activeVideo.Bitrate) ?? activeVideo.Bitrate;
                     int effectiveFps = activeVideo.FramesPerSecond;
                     // 4:4:4 CRF and RGB lossless do not encode to the H.264 bitrate target.
-                    if (codec == MediaCodec.H264 && (highChroma is null || serviceSecure))
+                    if (MediaProtocol.IsStandardVideo(codec) && (highChroma is null || serviceSecure))
                         effectiveFps = QuicBitrateController.FramesPerSecond(effectiveFps, desiredBitrate);
                     bool bitratePacingLimited = effectiveFps < activeVideo.FramesPerSecond;
                     bool softwarePacingLimited = encoder is { Hardware: false } && !serviceSecure && softwareEncodeRate.Limit < effectiveFps;
@@ -2550,7 +2558,7 @@ internal static class VideoHostSession
                     }
                     // RGB and 4:4:4 can skip unsent captures. Keep at most one pending
                     // frame behind the sender to limit capture and encode work on a slow link.
-                    int queueLimit = highChroma is null && codec == MediaCodec.H264
+                    int queueLimit = highChroma is null && MediaProtocol.IsStandardVideo(codec)
                         ? QuicSendStatistics.HostVideoQueueCapacity : 1;
                     if (!serviceSecure && queue.Depth >= queueLimit)
                     {
@@ -2586,7 +2594,7 @@ internal static class VideoHostSession
                     bool forceRequested = requestedKeyFrame();
                     forceNextKeyFrame |= forceRequested;
                     long currentDrops = queue.Dropped;
-                    if (currentDrops != previousDrops && codec == MediaCodec.H264) queueKeyFramePending = true;
+                    if (currentDrops != previousDrops && MediaProtocol.IsStandardVideo(codec)) queueKeyFramePending = true;
                     previousDrops = currentDrops;
                     bool forceForQueueDrop = queueKeyFramePending && clock.ElapsedMilliseconds >= nextQueueKeyFrame;
                     bool refresh = forceRequested || forceNextKeyFrame || forceForQueueDrop || video?.Pending is not null;
@@ -2604,7 +2612,7 @@ internal static class VideoHostSession
                     var frame = serviceSecure ? new CapturedFrame(serviceFrame!.Width,serviceFrame.Height,serviceFrame.Pixels,
                         new(Stopwatch.GetTimestamp(),1,[],[],serviceFrame.PointerX-displaySelection!.Bounds.X,serviceFrame.PointerY-displaySelection.Bounds.Y,false,CaptureMetadata.HostManagedPointer,0,0,0,0,0,[])) : synthetic ? backend is ("test-video-settings-static" or "test-desktop-pause" or "test-pointer-sync")&&sequence>0?(refresh?staticFrame:null):new CapturedFrame(testWidth, testHeight, CodecVerification.Pattern(testWidth, testHeight, (int)(sequence % 200)), backend == "test-pointer-sync" ? SyntheticPointerMetadata(1) : new(Stopwatch.GetTimestamp(), 1, [], [], 0, 0, false, 0, 0, 0, 0, 0, 0, []))
                         : CaptureFrameRefresh.Read(capture!, refresh, captureWaitMilliseconds);
-                    if (frame is null && !synthetic && !serviceSecure && !refresh && pendingStaticSettleFrames > 0 && codec == MediaCodec.H264 && encoder is not null && capture?.CachedFrame() is { } settleFrame)
+                    if (frame is null && !synthetic && !serviceSecure && !refresh && pendingStaticSettleFrames > 0 && MediaProtocol.IsStandardVideo(codec) && encoder is not null && capture?.CachedFrame() is { } settleFrame)
                     {
                         frame = settleFrame;
                         pendingStaticSettleFrames--;
@@ -2690,9 +2698,17 @@ internal static class VideoHostSession
                     var (encodedWidth, encodedHeight) = VideoSettingsProtocol.EncodedSize(frame.Width, frame.Height, activeVideo.MaximumHeight);
                     bool scaled = encodedWidth != frame.Width || encodedHeight != frame.Height;
                     if (encoder is not null && (encoderSourceWidth != frame.Width || encoderSourceHeight != frame.Height)) { encoder.Dispose(); encoder = null; softwareEncodeRate.Reset(); force = true; }
+                    if (codec == MediaCodec.Hevc && (serviceSecure || disableHevc?.Invoke() == true))
+                    {
+                        tryHevc = false;
+                        HostSessionLog.Write("hevc_disabled fallback=h264");
+                        encoder?.Dispose(); encoder = null;
+                        codec = MediaCodec.H264;
+                        force = true;
+                    }
                     if (serviceSecure && codec == MediaCodec.H264444) codec = MediaCodec.H264;
                     stage = "encoder-init";
-                    if (encoder is null && codec == MediaCodec.H264 && (highChroma is null || serviceSecure))
+                    if (encoder is null && MediaProtocol.IsStandardVideo(codec) && (highChroma is null || serviceSecure))
                     {
                         softwareEncodeRate.Reset();
                         long encoderInitStarted = Stopwatch.GetTimestamp();
@@ -2700,9 +2716,26 @@ internal static class VideoHostSession
                             !(simulateQualityFallbackFailure && qualitySwitchPending) &&
                             encoderPreference != VideoEncoderPreference.SoftwareOnly &&
                             (synthetic || capture is DxgiCaptureBackend || encoderPreference == VideoEncoderPreference.HardwarePreferred);
+                        codec = MediaCodec.H264;
                         if (tryHardware)
                         {
-                            try { encoder = new(capture as DxgiCaptureBackend, encodedWidth, encodedHeight, hardware: true,
+                            if (tryHevc && !serviceSecure && capture is DxgiCaptureBackend && disableHevc?.Invoke() != true)
+                            {
+                                try
+                                {
+                                    encoder = new(capture as DxgiCaptureBackend, encodedWidth, encodedHeight, hardware: true,
+                                        fps: activeVideo.FramesPerSecond, bitrate: desiredBitrate, gopSeconds: gopSeconds, rateControl: activeRateControl,
+                                        qualityQp: activeRateControl == VideoRateControlPreference.ConstantQuality ? qualityQp : 0, hevc: true);
+                                    codec = MediaCodec.Hevc;
+                                }
+                                catch (Exception error) when (error is ExternalException or DllNotFoundException or EntryPointNotFoundException or BadImageFormatException)
+                                {
+                                    tryHevc = false;
+                                    codec = MediaCodec.H264;
+                                    HostSessionLog.Write($"hevc_unavailable fallback=h264 reason={error.Message}");
+                                }
+                            }
+                            try { encoder ??= new(capture as DxgiCaptureBackend, encodedWidth, encodedHeight, hardware: true,
                                 fps: activeVideo.FramesPerSecond, bitrate: desiredBitrate, gopSeconds: gopSeconds, rateControl: activeRateControl,
                                 qualityQp: activeRateControl == VideoRateControlPreference.ConstantQuality ? qualityQp : 0); }
                             catch (Exception error) when (error is ExternalException or DllNotFoundException or BadImageFormatException)
@@ -2766,7 +2799,7 @@ internal static class VideoHostSession
                             {
                                 replacement = new(capture as DxgiCaptureBackend, encodedWidth, encodedHeight,
                                     encoder.Hardware, activeVideo.FramesPerSecond, desiredBitrate, gopSeconds, activeRateControl,
-                                    activeRateControl == VideoRateControlPreference.ConstantQuality ? qualityQp : 0);
+                                    activeRateControl == VideoRateControlPreference.ConstantQuality ? qualityQp : 0, hevc: codec == MediaCodec.Hevc);
                             }
                             finally
                             {
@@ -2861,7 +2894,7 @@ internal static class VideoHostSession
                         softwareEncodeRate.Observe(Stopwatch.GetElapsedTime(encodeSubmitStarted).TotalMilliseconds))
                         HostSessionLog.WriteSample($"software_encode_pacing fps_limit={softwareEncodeRate.Limit}");
                     if (encoded is null) continue;
-                    if (qualityBudget is not null && codec == MediaCodec.H264 && encoder is not null &&
+                    if (qualityBudget is not null && MediaProtocol.IsStandardVideo(codec) && encoder is not null &&
                         activeRateControl == VideoRateControlPreference.ConstantQuality)
                     {
                         if (!ReferenceEquals(budgetEncoder, encoder))
@@ -2947,7 +2980,7 @@ internal static class VideoHostSession
                     if (!isStaticSettle)
                     {
                         if (encoded.KeyFrame) pendingStaticSettleFrames = 0;
-                        else if (hasDesktopChange && codec == MediaCodec.H264) pendingStaticSettleFrames = 6;
+                        else if (hasDesktopChange && MediaProtocol.IsStandardVideo(codec)) pendingStaticSettleFrames = 6;
                     }
                     encodeMetrics.Add(synthetic ? "generate" : "acquire", captureMs);
                     if (encoder is not null)
@@ -2964,7 +2997,7 @@ internal static class VideoHostSession
                     byte[] wireMetadata = pointerEncoder?.Encode(frameMetadata) ?? CaptureMetadataCodec.Encode(frameMetadata);
                     if (capture is DxgiCaptureBackend)
                         dxgiWirePointerBytes += BinaryPrimitives.ReadInt32LittleEndian(wireMetadata.AsSpan(12));
-                    var packet = new MediaFrame(tiledRgb ? MediaCodec.DeflateBgraTiles : codec, ++sequence, encoded.Timestamp, encodedWidth, encodedHeight, encoded.KeyFrame, codec == MediaCodec.H264 && encoder?.Hardware == true,
+                    var packet = new MediaFrame(tiledRgb ? MediaCodec.DeflateBgraTiles : codec, ++sequence, encoded.Timestamp, encodedWidth, encodedHeight, encoded.KeyFrame, MediaProtocol.IsStandardVideo(codec) && encoder?.Hardware == true,
                         (long)(captureMs * 1000), (long)(encodeMs * 1000), wireMetadata, encoded.Data,displays?.Switch.Generation??0,video is null?0:activeVideo.Generation);
                     if (reportEncoder is not null && packet.VideoGeneration > 0)
                     {
@@ -2986,17 +3019,17 @@ internal static class VideoHostSession
                         var status = new VideoEncoderStatus(VideoEncoderStatusProtocol.BaseCodec(packet.Codec), packet.HardwareEncoded,
                             codec == MediaCodec.H264444 ? "FFmpeg libx264rgb" : reportedEncoderName ?? "Deflate",
                             packet.Width, packet.Height, packet.VideoGeneration, effectiveFps,
-                            codec == MediaCodec.H264 && encoder is not null ? configuredBitrate : null, rateMode,
-                            codec == MediaCodec.H264444 ? highChromaEncoder?.GopFrames : codec == MediaCodec.H264 ? reportedGopFrames : null,
+                            MediaProtocol.IsStandardVideo(codec) && encoder is not null ? configuredBitrate : null, rateMode,
+                            codec == MediaCodec.H264444 ? highChromaEncoder?.GopFrames : MediaProtocol.IsStandardVideo(codec) ? reportedGopFrames : null,
                             codec == MediaCodec.H264444 ? EncoderFallbackReason.None : encoderFallback,
-                            codec == MediaCodec.H264 ? encoderPolicy : encoderPolicy & EncoderPolicyApplied.StandardChroma,
-                            GopAdjusted: codec == MediaCodec.H264 && gopSeconds != 0 &&
+                            MediaProtocol.IsStandardVideo(codec) ? encoderPolicy : encoderPolicy & EncoderPolicyApplied.StandardChroma,
+                            GopAdjusted: MediaProtocol.IsStandardVideo(codec) && gopSeconds != 0 &&
                                 reportedGopFrames != activeVideo.FramesPerSecond * gopSeconds,
-                            RateControlAdjusted: codec == MediaCodec.H264 && rateControl != VideoRateControlPreference.Auto &&
+                            RateControlAdjusted: MediaProtocol.IsStandardVideo(codec) && rateControl != VideoRateControlPreference.Auto &&
                                 rateMode != requestedRateMode,
-                            QualityQp: codec == MediaCodec.H264 ? reportedQualityQp : null,
-                            QualityBudgetExceeded: codec == MediaCodec.H264 && qualityBudgetExceeded,
-                            SoftwarePacingLimited: codec == MediaCodec.H264 && !packet.HardwareEncoded && softwarePacingLimited,
+                            QualityQp: MediaProtocol.IsStandardVideo(codec) ? reportedQualityQp : null,
+                            QualityBudgetExceeded: MediaProtocol.IsStandardVideo(codec) && qualityBudgetExceeded,
+                            SoftwarePacingLimited: MediaProtocol.IsStandardVideo(codec) && !packet.HardwareEncoded && softwarePacingLimited,
                             BitratePacingLimited: bitratePacingLimited,
                             CaptureWidth: reportCaptureSize ? frame.Width : 0,
                             CaptureHeight: reportCaptureSize ? frame.Height : 0);
@@ -3044,6 +3077,14 @@ internal static class VideoHostSession
                     EmitPointer(pointerTracker?.ResetToDefault(CurrentDisplayGeneration()));
                     forceNextKeyFrame = true;
                     if (ct.WaitHandle.WaitOne(250)) break;
+                }
+                catch (ExternalException error) when (stage == "encode-submit" && codec == MediaCodec.Hevc && !ct.IsCancellationRequested)
+                {
+                    HostSessionLog.Write($"hevc_encode_failed fallback=h264 reason={error.Message}");
+                    tryHevc = false;
+                    codec = MediaCodec.H264;
+                    forceNextKeyFrame = true;
+                    encoder?.Dispose(); encoder = null;
                 }
                 catch (ExternalException error) when (stage == "encode-submit" && encoder?.Hardware == true && !forceSoftware && !ct.IsCancellationRequested && error.HResult is not (unchecked((int)0x887A0026) or unchecked((int)0x887A0005) or unchecked((int)0x887A0007)))
                 {

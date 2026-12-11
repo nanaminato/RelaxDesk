@@ -13,7 +13,7 @@ RelaxDesk 用于在像素级别远程共享并控制**当前物理桌面**，致
 ## 核心特性
 
 - **物理桌面共享**：直接控制当前登录的 Windows 交互式桌面，不创建独立的 RDP 登录会话。
-- **低延迟画面与 HDR 适配**：支持 DXGI Desktop Duplication / Windows Graphics Capture（HDR 屏幕自动使用 FP16 采集并做 SDR 映射）与 Media Foundation 硬件 H.264 编解码，保留 GDI 兼容回退。
+- **低延迟画面与 HDR 适配**：支持 DXGI Desktop Duplication / Windows Graphics Capture（HDR 屏幕自动使用 FP16 采集并做 SDR 映射）与 Media Foundation 硬件编解码。Windows 标准画面模式在两端具备相应硬件能力时尝试 H.265，失败时自动回退 H.264，采集保留 GDI 兼容回退。
 - **原生化连接体验**：连接端（Viewer）启动后显示本机保存的远程计算机，支持搜索、收藏、最近连接、卡片和列表视图。独立会话窗口提供顶部 Fluent 风格连接栏、多显示器切换、自适应缩放 / 1:1 物理像素 / 自定义缩放与平移，以及本地输入法文字提交。
 - **外观主题**：Windows 连接端、受控端和 Android 可在「设置 → 外观主题」选择明亮、黑暗、林间绿或蜜桃粉。主题会即时应用到操作界面和会话工具栏，并保存在本机。Android 也支持跟随系统。
 - **完整办公能力**：

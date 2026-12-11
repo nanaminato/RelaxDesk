@@ -90,7 +90,7 @@ public sealed partial class ViewerWindow
         var state=(model?.Current,model?.Pending??false,model?.Ready??false,settingsCodec: _settingsCodec,_preferences.AutomaticVideoQuality,
             model?.Limits??VideoPolicyLimits.None,_preferences.ExperiencePreset,VideoPresetRequiresReconnect(_preferences),followWindowResolution: _followWindowResolution);
         if(_videoMenuState==state)return;_videoMenuState=state;
-        _sessionToolbar.SetVideoSettings(state.Item1,state.Item3,state.Item2,_settingsCodec==MediaCodec.H264,ChangeVideoSettings,
+        _sessionToolbar.SetVideoSettings(state.Item1,state.Item3,state.Item2,MediaProtocol.IsStandardVideo(_settingsCodec),ChangeVideoSettings,
             _preferences.AutomaticVideoQuality,SetAutomaticVideoQuality, _allowVideoScaling ? ChangeVideoResolution : null, state.Item6,
             new(state.Item7, state.Item8, ChangeSessionPreset,
                 preset => VideoPresetRequiresReconnect(VideoExperiencePresets.Apply(_preferences, preset))),
@@ -100,9 +100,9 @@ public sealed partial class ViewerWindow
     {
         var model = _videoSettingsSession;
         if (model is null || !model.Ready || _session is null || _session.IsCancellationRequested) return;
-        if (_settingsCodec != MediaCodec.H264 && bitrate != model.Current.Bitrate) return;
+        if (!MediaProtocol.IsStandardVideo(_settingsCodec) && bitrate != model.Current.Bitrate) return;
         VideoSettingsProtocol.Validate(new(fps, bitrate, model.Current.Generation));
-        _preferences = _preferences with { FramesPerSecond=fps, Bitrate=_settingsCodec==MediaCodec.H264?bitrate:_preferences.Bitrate, AutomaticVideoQuality=false };
+        _preferences = _preferences with { FramesPerSecond=fps, Bitrate=MediaProtocol.IsStandardVideo(_settingsCodec)?bitrate:_preferences.Bitrate, AutomaticVideoQuality=false };
         _automaticQuality = new(); _videoMenuState = null;
         ApplyVideoPreferenceValues(); SavePreferences();
         RequestVideoSettings(fps, bitrate, _allowVideoScaling ? _preferences.VideoMaximumHeight : null);
@@ -125,7 +125,7 @@ public sealed partial class ViewerWindow
     {
         var model=_videoSettingsSession;if(model is null||!model.Ready||_session is null||_session.IsCancellationRequested)return;
         var current = model.Current;
-        if(_settingsCodec!=MediaCodec.H264)bitrate=current.Bitrate;
+        if(!MediaProtocol.IsStandardVideo(_settingsCodec))bitrate=current.Bitrate;
         if (_allowVideoScaling && _preferences.AutomaticVideoQuality && _preferences.VideoMaximumHeight is int cap)
             maximumHeight = Math.Min(maximumHeight ?? cap, cap);
         if (_followWindowResolution && _windowResolutionLimit is int windowLimit)

@@ -3,20 +3,23 @@ using System.Threading.Channels;
 
 namespace RelaxDesk.Core.Media;
 
-public enum MediaCodec : ushort { DeflateBgra = 1, H264 = 2, H264444 = 3, DeflateBgraTiles = 4, DeflateBgraDelta = 5 }
+public enum MediaCodec : ushort { DeflateBgra = 1, H264 = 2, H264444 = 3, DeflateBgraTiles = 4, DeflateBgraDelta = 5, Hevc = 6 }
 public sealed record MediaFrame(MediaCodec Codec, long Sequence, long Timestamp100Ns, int Width, int Height,
     bool KeyFrame, bool HardwareEncoded, long CaptureMicroseconds, long EncodeMicroseconds, byte[] Metadata, byte[] Data,long DisplayGeneration=0,int VideoGeneration=0);
 
 public static class MediaProtocol
 {
     public const int HeaderSize = 72, PayloadLimit = 32 * 1024 * 1024, MetadataLimit = 1024 * 1024;
+    public const string Hevc = "hevc";
+    public static bool IsStandardVideo(MediaCodec? codec) => codec is MediaCodec.H264 or MediaCodec.Hevc;
     public const string H264444SixThreads = "h264-444-six-threads";
     public const string H264444ShortGop = "h264-444-short-gop-test";
     private const uint Magic = 0x324D4452; // RDM2
 
     private static void Validate(MediaFrame frame)
     {
-        if (frame.Codec is not (MediaCodec.DeflateBgra or MediaCodec.H264 or MediaCodec.H264444 or MediaCodec.DeflateBgraTiles or MediaCodec.DeflateBgraDelta) ||
+        if (frame.Codec is not (MediaCodec.DeflateBgra or MediaCodec.H264 or MediaCodec.H264444 or MediaCodec.DeflateBgraTiles or MediaCodec.DeflateBgraDelta or MediaCodec.Hevc) ||
+            (frame.Codec == MediaCodec.Hevc && (!frame.HardwareEncoded || ((frame.Width | frame.Height) & 1) != 0)) ||
             (frame.Codec == MediaCodec.DeflateBgraDelta && (frame.KeyFrame || frame.HardwareEncoded)) ||
             (frame.Codec == MediaCodec.DeflateBgraTiles && (!frame.KeyFrame || frame.HardwareEncoded)) ||
             frame.Sequence <= 0 || frame.Timestamp100Ns < 0 ||

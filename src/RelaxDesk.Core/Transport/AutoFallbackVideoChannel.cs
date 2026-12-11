@@ -98,7 +98,7 @@ internal sealed class AutoFallbackVideoChannel(
                 }
                 break;
             }
-            if (!recovered.KeyFrame && recovered.Codec == MediaCodec.H264)
+            if (!recovered.KeyFrame && MediaProtocol.IsStandardVideo(recovered.Codec))
                 throw new InvalidDataException("TCP fallback did not begin with a key frame");
             closeUdp();
             reportFallback(initialDirectTcp ? TcpVideoFallbackProtocol.Reason : reason);
@@ -146,7 +146,7 @@ internal sealed class AutoFallbackVideoChannel(
                 break;
             }
             _pendingRecovery = null;
-            if (recovered.Sequence <= _lastTcpSequence || (recovered.Codec == MediaCodec.H264 && !recovered.KeyFrame)) continue;
+            if (recovered.Sequence <= _lastTcpSequence || (MediaProtocol.IsStandardVideo(recovered.Codec) && !recovered.KeyFrame)) continue;
             (candidate as DatagramVideoChannel)?.ReportRecoveryRead("selected");
             ResetRecovery();
             _lastUdpSequence = recovered.Sequence;

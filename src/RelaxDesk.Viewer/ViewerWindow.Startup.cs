@@ -255,7 +255,10 @@ public sealed partial class ViewerWindow : Window
         bool requestVideoScaling = !target.RgbLossless && highChroma is null && _requestPointerSyncForVerification &&
             (!App.VerificationMode || _allowVideoScalingForVerification);
         var initialVideo = PreferredVideoSettings(connectionPreferences, 1, requestVideoScaling, out int? initialAutomaticHeight);
-        using var connection = new SessionClient { RequestedInitialVideoSettings = initialVideo, RequestedVideoProfile = requestedVideoProfile, RequestEncoderStatus = true, RequestVideoPause = true, AllowLoopbackDirectCandidatesForTests = localRelayFixture, ClientPlatform = "Windows", OfferMicrophone = MicrophoneOpusEncoder.IsPackaged, SupportsSystemOpus = SystemAudioOpus.IsPackaged, RequestAudioDatagrams = true, AudioQuality = _preferences.AudioQuality, DeflateOnly = target.RgbLossless, OfferLosslessRgbTiles = target.RgbLossless && _smoke?.BitmapProbeRgbFullFrames != true, OfferH264444 = highChroma is not null, OfferH264444SixThreads = H264444Codec.CanUseSixThreads, OfferH264444ShortGop = _smoke?.BitmapProbeChromaShortGop == true, Transport = _smoke?.BitmapProbeTransport ?? relay, PathPreference = target.PathPreference, RequiredDirectEndpoint = target.RequiredDirectEndpoint, AdditionalDirectEndpoints = target.AdditionalDirectEndpoints, DeviceProfileId = target.DeviceProfileId, DirectPathCache = ApprovedDirectPathCache.Desktop, RequestTotp = RequestTotpCode, OpenIceVideo = relay is null ? null : () => LibjuiceIceVideoPath.TryOpen(), OpenRecoveryIceVideo = relay is null ? null : attempt => LibjuiceIceVideoPath.TryOpen(stunAttempt: attempt), RecoverDirectQuicAfterTcpReconnect = target.RecoverUdpAfterTcpReconnect && relay is null, RecoverIceAfterTcpReconnect = target.RecoverUdpAfterTcpReconnect && LibjuiceIceVideoPath.Available, RequestedFeatures = target.Features,RequestPointerCompression=true,RequestPointerSync=_requestPointerSyncForVerification,RequestVideoScaling=requestVideoScaling,RequestClipboardRecovery=true,RequestAudioRecovery=true,RequestFileRecovery=true,RequestControlFallback=true,RequestDirectControlMigration=true,ControlTrafficCounters=controlCounters,ControlFallbackCommitted=OnControlFallback,RequestClipboardImagePull=_fileClipboardVerificationFactory is null,RequestClipboardPull=_fileClipboardVerificationFactory is null,RequestQuicRecovery=_smoke is null || autoRecoveryTest,RequestQuicFile=canOfferUdp,RequestQuicAttachments=canOfferUdp,RequestQuicControl=canOfferUdp && target.UserName is not null && _smoke is null,Network=target.Network,OpenDeviceKey=target.FullControl ? _sessionDeviceKeyForVerification ?? WindowsDeviceKey.Open : null,ConnectQuic=canOfferUdp || target.RecoverUdpAfterTcpReconnect && WindowsQuicDatagrams.ReadTlsProvider() is not null ? OpenQuic : null,RequestedDisplayVersion=target.DisplayVersion,RequestedVideoVersion=VideoSettingsProtocol.Version }; using var abort = cancellation.Token.Register(connection.Dispose);
+        bool offerHevc = _smoke is null && !target.RgbLossless && !target.H264444 &&
+            connectionPreferences.DecodeMode != VideoDecodeMode.Software &&
+            await Task.Run(H264Decoder.CanDecodeHevc, cancellation.Token);
+        using var connection = new SessionClient { OfferHevc = offerHevc, RequestedInitialVideoSettings = initialVideo, RequestedVideoProfile = requestedVideoProfile, RequestEncoderStatus = true, RequestVideoPause = true, AllowLoopbackDirectCandidatesForTests = localRelayFixture, ClientPlatform = "Windows", OfferMicrophone = MicrophoneOpusEncoder.IsPackaged, SupportsSystemOpus = SystemAudioOpus.IsPackaged, RequestAudioDatagrams = true, AudioQuality = _preferences.AudioQuality, DeflateOnly = target.RgbLossless, OfferLosslessRgbTiles = target.RgbLossless && _smoke?.BitmapProbeRgbFullFrames != true, OfferH264444 = highChroma is not null, OfferH264444SixThreads = H264444Codec.CanUseSixThreads, OfferH264444ShortGop = _smoke?.BitmapProbeChromaShortGop == true, Transport = _smoke?.BitmapProbeTransport ?? relay, PathPreference = target.PathPreference, RequiredDirectEndpoint = target.RequiredDirectEndpoint, AdditionalDirectEndpoints = target.AdditionalDirectEndpoints, DeviceProfileId = target.DeviceProfileId, DirectPathCache = ApprovedDirectPathCache.Desktop, RequestTotp = RequestTotpCode, OpenIceVideo = relay is null ? null : () => LibjuiceIceVideoPath.TryOpen(), OpenRecoveryIceVideo = relay is null ? null : attempt => LibjuiceIceVideoPath.TryOpen(stunAttempt: attempt), RecoverDirectQuicAfterTcpReconnect = target.RecoverUdpAfterTcpReconnect && relay is null, RecoverIceAfterTcpReconnect = target.RecoverUdpAfterTcpReconnect && LibjuiceIceVideoPath.Available, RequestedFeatures = target.Features,RequestPointerCompression=true,RequestPointerSync=_requestPointerSyncForVerification,RequestVideoScaling=requestVideoScaling,RequestClipboardRecovery=true,RequestAudioRecovery=true,RequestFileRecovery=true,RequestControlFallback=true,RequestDirectControlMigration=true,ControlTrafficCounters=controlCounters,ControlFallbackCommitted=OnControlFallback,RequestClipboardImagePull=_fileClipboardVerificationFactory is null,RequestClipboardPull=_fileClipboardVerificationFactory is null,RequestQuicRecovery=_smoke is null || autoRecoveryTest,RequestQuicFile=canOfferUdp,RequestQuicAttachments=canOfferUdp,RequestQuicControl=canOfferUdp && target.UserName is not null && _smoke is null,Network=target.Network,OpenDeviceKey=target.FullControl ? _sessionDeviceKeyForVerification ?? WindowsDeviceKey.Open : null,ConnectQuic=canOfferUdp || target.RecoverUdpAfterTcpReconnect && WindowsQuicDatagrams.ReadTlsProvider() is not null ? OpenQuic : null,RequestedDisplayVersion=target.DisplayVersion,RequestedVideoVersion=VideoSettingsProtocol.Version }; using var abort = cancellation.Token.Register(connection.Dispose);
         string attemptStage = "connect";
         connection.ConnectionStepChanged += step => ViewerSessionLog.Record($"connection_step={step}");
         connection.IceRecoveryDiagnostic += message => ViewerSessionLog.Record(message, correlationId: diagnosticId);
@@ -327,7 +330,7 @@ public sealed partial class ViewerWindow : Window
             try
             {
                 await Task.Delay(1_500, cancellation.Token);
-                if (_videoSettingsSession is not { Ready: true } model || _settingsCodec != MediaCodec.H264)
+                if (_videoSettingsSession is not { Ready: true } model || !MediaProtocol.IsStandardVideo(_settingsCodec))
                     throw new IOException("Video settings probe requires a ready H.264 session");
                 var current = model.Current;
                 int minimum = VideoSettingsProtocol.MinimumBitrate;
@@ -1037,6 +1040,25 @@ public sealed partial class ViewerWindow : Window
             var receiver = Task.Factory.StartNew(() =>
             {
                 void KeyFrame() => Dispatcher.BeginInvoke((Action)RequestKeyFrame);
+                bool hevcRejected = false;
+                long hevcPendingSince = 0;
+                void RejectHevc(string reason)
+                {
+                    if (hevcRejected) return;
+                    hevcRejected = true;
+                    Diagnostic($"HEVC decode fallback to H.264: {reason}");
+                    _ = Dispatcher.BeginInvoke(() =>
+                    {
+                        if (!_outgoing.Writer.TryWrite(new Packet("keyframe-v2", ++_sequence, Hevc: true)))
+                            cancellation.Cancel();
+                    });
+                }
+
+                void TrackHevcOutput(MediaFrame frame, bool decoded)
+                {
+                    if (frame.Codec != MediaCodec.Hevc || decoded) hevcPendingSince = 0;
+                    else if (hevcPendingSince == 0) hevcPendingSince = Stopwatch.GetTimestamp();
+                }
                 connection.MissingVideoTailDetected = KeyFrame;
                 void Diagnostic(string message) => Dispatcher.BeginInvoke(() => {if(ReferenceEquals(_session,cancellation)&&!cancellation.IsCancellationRequested)status.Text = message;});
                 bool detailedMetrics = DiagnosticLogSetting.Viewer.Detailed;
@@ -1125,7 +1147,11 @@ public sealed partial class ViewerWindow : Window
                             pendingRead = connection.Video.Read(cancellation.Token);
                             ioNotification = pendingRead.ContinueWith(_ => ioReady.Set(), CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
                         }
-                        int signal = WaitHandle.WaitAny(wake, renderer?.OutputBlocked == true || gpuOutputs.HasBlockedOutput ? 100 : Timeout.Infinite);
+                        if (!hevcRejected && hevcPendingSince != 0 && Stopwatch.GetElapsedTime(hevcPendingSince).TotalSeconds >= 2)
+                            RejectHevc("no decoded frames");
+                        bool pollOutput = renderer?.OutputBlocked == true || gpuOutputs.HasBlockedOutput ||
+                            (!hevcRejected && hevcPendingSince != 0);
+                        int signal = WaitHandle.WaitAny(wake, pollOutput ? 100 : Timeout.Infinite);
                         if (signal == 2) break;
                         if (signal is 1 or WaitHandle.WaitTimeout)
                         {
@@ -1157,11 +1183,12 @@ public sealed partial class ViewerWindow : Window
                         Interlocked.Add(ref videoReceivedBytes, frameBytes); metrics.Traffic(frameBytes);
                         metrics.Add("capture",frame.CaptureMicroseconds/1000d);metrics.Add("encode",frame.EncodeMicroseconds/1000d);
                         if(!AcceptVideoFrame(frame)){Interlocked.Increment(ref skipped);continue;}
-                        string capability = frame.Codec switch { MediaCodec.H264 => "h264", MediaCodec.H264444 => "h264-444", _ => "deflate" };
+                        string capability = frame.Codec switch { MediaCodec.H264 => "h264", MediaCodec.Hevc => MediaProtocol.Hevc, MediaCodec.H264444 => "h264-444", _ => "deflate" };
                         if (!connection.Capabilities.Contains(capability) ||
                             (frame.Codec == MediaCodec.DeflateBgraTiles && !connection.SupportsLosslessRgbTiles) ||
                             (frame.Codec == MediaCodec.DeflateBgraDelta && !connection.SupportsLosslessRgbDelta))
                             throw new InvalidDataException("Unnegotiated codec");
+                        if (frame.Codec == MediaCodec.Hevc && hevcRejected) continue;
                         if (_smoke?.SimulateGap == true && !simulatedGap && receivedFrames == 15) { simulatedGap = true; continue; }
                         if (bitmapProbe?.SkipRgbReference(frame) == true) continue;
                         if (bitmapProbe?.SkipChromaReference(frame, receivedAt) == true) continue;
@@ -1175,7 +1202,10 @@ public sealed partial class ViewerWindow : Window
                                 if (_smoke?.SimulateDeviceLoss == true && simulatedLosses < 3 && gpuFrames >= 10 * (simulatedLosses + 1)) { simulatedLosses++; throw new System.Runtime.InteropServices.ExternalException("Simulated device removal for recovery test", unchecked((int)0x887A0005)); }
                                 retained?.Dispose(); retained = null;
                                 stage = "gpu-decode"; InjectPipelineFault(stage);
-                                var surface = decoder.DecodeSurface(frame); if (surface is null) continue; retained = surface;
+                                var surface = decoder.DecodeSurface(frame);
+                                TrackHevcOutput(frame, surface is not null);
+                                if (surface is null) continue;
+                                retained = surface;
                                 if (decoder.ReusedFirstFrame) metrics.Add("decode_h264_generation_reuse", surface.DecodeMilliseconds);
                                 retainedSubmitted = false;
                                 retainedReceivedAt = receivedAt;
@@ -1233,13 +1263,21 @@ public sealed partial class ViewerWindow : Window
                             }
                             catch (Exception e) when (e is System.Runtime.InteropServices.ExternalException or NotSupportedException)
                             {
-                                RecoverGpu(e);
+                                if (frame.Codec == MediaCodec.Hevc && stage == "gpu-decode") RejectHevc(e.Message);
+                                else RecoverGpu(e);
                                 continue;
                             }
                         }
                         stage = "cpu-decode"; InjectPipelineFault(stage);
                         _decoderForVerification?.Invoke(decoder, frame);
-                        var pixels = decoder.DecodePooled(frame);
+                        DecodedMedia? pixels;
+                        try { pixels = decoder.DecodePooled(frame); }
+                        catch (System.Runtime.InteropServices.ExternalException error) when (frame.Codec == MediaCodec.Hevc)
+                        {
+                            RejectHevc(error.Message);
+                            continue;
+                        }
+                        TrackHevcOutput(frame, pixels is not null);
                         if (pixels is not null)
                         {
                             bitmapProbe?.RecordChromaDecode(pixels, receivedAt);

@@ -395,7 +395,7 @@ struct nv12_input {
 struct encoder_context {
     resource_counter tracked{1};
     runtime lifetime;capture_context* capture=nullptr;std::unique_ptr<capture_context> synthetic;UINT width,height,fps,gop_seconds,rate_control,quality_qp;
-    bool hardware=false,input_ready=false,hlsl_color=false,peak_vbr=false,quality_mode=false;
+    bool hevc=false,hevc_started=false,hardware=false,input_ready=false,hlsl_color=false,peak_vbr=false,quality_mode=false;
     ComPtr<IMFActivate> activation;
     ComPtr<IMFTransform> transform;ComPtr<IMFMediaEventGenerator> events;ComPtr<mft_events> event_pump;
     bool manager_bound=false,streaming=false;
@@ -481,7 +481,7 @@ struct encoder_context {
         hardware=hw;capture=c;
         if(hw){
             if(!capture){synthetic=std::make_unique<capture_context>();synthetic->graphics.create();capture=synthetic.get();}
-            MFT_REGISTER_TYPE_INFO input{MFMediaType_Video,MFVideoFormat_NV12},output{MFMediaType_Video,MFVideoFormat_H264};
+            MFT_REGISTER_TYPE_INFO input{MFMediaType_Video,MFVideoFormat_NV12},output{MFMediaType_Video,hevc ? MFVideoFormat_HEVC : MFVideoFormat_H264};
             IMFActivate** activations=nullptr;UINT count=0;
             check(MFTEnumEx(MFT_CATEGORY_VIDEO_ENCODER,MFT_ENUM_FLAG_HARDWARE|MFT_ENUM_FLAG_SORTANDFILTER,&input,&output,&activations,&count),"enumerate hardware H264 MFT");
             struct activation_list{IMFActivate** p;UINT n;~activation_list(){for(UINT i=0;i<n;++i)p[i]->Release();CoTaskMemFree(p);}} list{activations,count};
@@ -574,12 +574,17 @@ struct encoder_context {
         HRESULT gop_status = codec_property(transform.Get(), CODECAPI_AVEncMPVGOPSize, requested_gop);
         if (FAILED(gop_status) && requested_gop != default_gop)
             gop_status = codec_property(transform.Get(), CODECAPI_AVEncMPVGOPSize, default_gop);
-        auto output=video_type(MFVideoFormat_H264,width,height,fps);check(output->SetUINT32(MF_MT_AVG_BITRATE,bitrate),"bitrate");
-        // Prefer High Profile (8x8 transform improves sharp text stroke energy compaction); fall back to Main if rejected.
-        check(output->SetUINT32(MF_MT_MPEG2_PROFILE,eAVEncH264VProfile_High),"H264 High profile");
-        if(FAILED(transform->SetOutputType(0,output.Get(),0))){
-            check(output->SetUINT32(MF_MT_MPEG2_PROFILE,eAVEncH264VProfile_Main),"H264 Main profile");
-            check(transform->SetOutputType(0,output.Get(),0),"encoder output H264");
+        auto output=video_type(hevc ? MFVideoFormat_HEVC : MFVideoFormat_H264,width,height,fps);check(output->SetUINT32(MF_MT_AVG_BITRATE,bitrate),"bitrate");
+        if (hevc) {
+            check(output->SetUINT32(MF_MT_MPEG2_PROFILE,eAVEncH265VProfile_Main_420_8),"HEVC Main profile");
+            check(transform->SetOutputType(0,output.Get(),0),"encoder output HEVC");
+        } else {
+            // Prefer High Profile for sharp strokes, falling back to Main if rejected.
+            check(output->SetUINT32(MF_MT_MPEG2_PROFILE,eAVEncH264VProfile_High),"H264 High profile");
+            if (FAILED(transform->SetOutputType(0,output.Get(),0))) {
+                check(output->SetUINT32(MF_MT_MPEG2_PROFILE,eAVEncH264VProfile_Main),"H264 Main profile");
+                check(transform->SetOutputType(0,output.Get(),0),"encoder output H264");
+            }
         }
         auto input=video_type(MFVideoFormat_NV12,width,height,fps);check(input->SetUINT32(MF_MT_VIDEO_PRIMARIES,MFVideoPrimaries_BT709),"primaries");check(input->SetUINT32(MF_MT_YUV_MATRIX,MFVideoTransferMatrix_BT709),"matrix");check(input->SetUINT32(MF_MT_VIDEO_NOMINAL_RANGE,MFNominalRange_16_235),"range");check(transform->SetInputType(0,input.Get(),0),"encoder input NV12");
         if (probe == settings_probe::changed_gop) {
@@ -612,6 +617,35 @@ struct encoder_context {
         check(transform->ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM,0),"start encoder stream");
     }
     MediaEventType event_until(ULONGLONG deadline){return event_pump->next(deadline);}
+    static unsigned hevc_nal_flags(const std::vector<uint8_t>& data) {
+        unsigned flags=0;
+        for (size_t i=0;i+4<data.size();++i) {
+            if (data[i]!=0 || data[i+1]!=0 || data[i+2]!=1) continue;
+            const auto type=(data[i+3]>>1)&63;
+            if (type>=32 && type<=34) flags|=1u<<(type-32);
+            if (type>=16 && type<=21) flags|=8;
+        }
+        return flags;
+    }
+    void prepare_hevc_access_unit(int* key) {
+        const auto flags=hevc_nal_flags(encoded);
+        *key=(flags&8)!=0;
+        if (!hevc_started && !*key)
+            check(MF_E_INVALID_STREAM_DATA,"HEVC did not start with a random access picture");
+        if (*key && (flags&7)!=7) {
+            ComPtr<IMFMediaType> type;
+            check(transform->GetOutputCurrentType(0,&type),"HEVC output media type");
+            UINT bytes=0;
+            check(type->GetBlobSize(MF_MT_MPEG_SEQUENCE_HEADER,&bytes),"HEVC parameter sets unavailable");
+            if (bytes>65536) check(MF_E_INVALID_STREAM_DATA,"HEVC sequence header too large");
+            std::vector<uint8_t> header(bytes);
+            check(type->GetBlob(MF_MT_MPEG_SEQUENCE_HEADER,header.data(),bytes,nullptr),"HEVC sequence header");
+            if (((flags|hevc_nal_flags(header))&7)!=7)
+                check(MF_E_INVALID_STREAM_DATA,"HEVC random access picture lacks Annex B parameter sets");
+            encoded.insert(encoded.begin(),header.begin(),header.end());
+        }
+        hevc_started=true;
+    }
     HRESULT encode(IMFSample* sample,int64_t time,bool force,const uint8_t** data,UINT* bytes,int* key,int64_t* output_time){
         lifetime.verify();*bytes=0;*data=nullptr;*key=0;
         if(force)codec_property(transform.Get(),CODECAPI_AVEncVideoForceKeyFrame,1);
@@ -625,10 +659,14 @@ struct encoder_context {
         for(int attempt=0;attempt<2;++attempt){try{output=transform_output(transform.Get());break;}catch(failure e){
             if(e.hr==MF_E_TRANSFORM_STREAM_CHANGE){ComPtr<IMFMediaType> type;check(transform->GetOutputAvailableType(0,0,&type),"encoder changed output type");check(transform->SetOutputType(0,type.Get(),0),"encoder accept output change");
                 if(events){while(true){auto event=event_until(deadline);if(event==METransformNeedInput)input_ready=true;if(event==METransformHaveOutput)break;}}continue;}
-            if(e.hr==MF_E_TRANSFORM_NEED_MORE_INPUT)return S_FALSE;throw;}}
+            if(e.hr==MF_E_TRANSFORM_NEED_MORE_INPUT && !hevc)return S_FALSE;throw;}}
         timing.output_wait_ms=elapsed_ms(output_wait_start);if(!output)return S_FALSE;auto pack_start=ticks();
         ComPtr<IMFMediaBuffer> buffer;check(output->ConvertToContiguousBuffer(&buffer),"encoded contiguous buffer");BYTE* p=nullptr;DWORD n=0;check(buffer->Lock(&p,nullptr,&n),"encoded Lock");
         try{encoded.assign(p,p+n);}catch(...){buffer->Unlock();throw;}check(buffer->Unlock(),"encoded Unlock");UINT32 clean=0;output->GetUINT32(MFSampleExtension_CleanPoint,&clean);*key=clean!=0;check(output->GetSampleTime(output_time),"encoded timestamp");
+        if (hevc) {
+            if (*output_time!=time) check(MF_E_INVALID_STREAM_DATA,"HEVC encoder reordered the frame");
+            prepare_hevc_access_unit(key);
+        }
         *data=encoded.data();*bytes=static_cast<UINT>(encoded.size());timing.pack_ms=elapsed_ms(pack_start);return S_OK;
     }
     UINT input_width=0,input_height=0;
@@ -758,7 +796,7 @@ struct encoder_context {
 struct decoder_context {
     resource_counter tracked{2};
     rd_decode_timing timing{};
-    runtime lifetime;UINT width,height,coded_width=0,coded_height=0;LONG stride=0;bool hardware,hlsl_decode=false,hlsl_checked=false;ComPtr<IMFTransform> transform;gpu graphics;
+    runtime lifetime;UINT width,height,coded_width=0,coded_height=0;LONG stride=0;bool hevc,hardware,hlsl_decode=false,hlsl_checked=false;ComPtr<IMFTransform> transform;gpu graphics;
     ComPtr<IMFDXGIDeviceManager> manager;ComPtr<ID3D11VideoDevice> video;ComPtr<ID3D11VideoContext> video_commands;
     ComPtr<ID3D11VideoProcessorEnumerator> enumerator;ComPtr<ID3D11VideoProcessor> processor;
     ComPtr<ID3D11Texture2D> converted,staging,nv12_copy;
@@ -768,15 +806,39 @@ struct decoder_context {
     ComPtr<ID3D11Buffer> decode_cb;ComPtr<ID3D11RasterizerState> decode_rs;
     std::vector<uint16_t> luma_sums;
     UINT copy_w=0,copy_h=0;
-    decoder_context(UINT w,UINT h,bool gpu_decode):width(w),height(h),hardware(gpu_decode){
-        check(CoCreateInstance(CLSID_CMSH264DecoderMFT,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&transform)),"H264 decoder");
+    decoder_context(UINT w,UINT h,bool gpu_decode,bool use_hevc=false):width(w),height(h),hevc(use_hevc),hardware(gpu_decode){
+        if (hevc) {
+            MFT_REGISTER_TYPE_INFO input{MFMediaType_Video,MFVideoFormat_HEVC};
+            IMFActivate** activations=nullptr;
+            UINT count=0;
+            check(MFTEnumEx(MFT_CATEGORY_VIDEO_DECODER,MFT_ENUM_FLAG_SYNCMFT|MFT_ENUM_FLAG_SORTANDFILTER,
+                &input,nullptr,&activations,&count),"enumerate HEVC decoder");
+            struct activation_list{IMFActivate** p;UINT n;~activation_list(){for(UINT i=0;i<n;++i)p[i]->Release();CoTaskMemFree(p);}} list{activations,count};
+            for (UINT i=0;i<count && !transform;++i)
+                activations[i]->ActivateObject(IID_PPV_ARGS(&transform));
+            if (!transform) check(MF_E_TOPO_CODEC_NOT_FOUND,"HEVC decoder unavailable");
+        } else check(CoCreateInstance(CLSID_CMSH264DecoderMFT,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&transform)),"H264 decoder");
         if(hardware){graphics.create();ComPtr<IMFAttributes> attributes;check(transform->GetAttributes(&attributes),"decoder attributes");UINT32 aware=0;check(attributes->GetUINT32(MF_SA_D3D11_AWARE,&aware),"decoder D3D11 aware");if(!aware)check(MF_E_UNSUPPORTED_D3D_TYPE,"decoder lacks D3D11 support");
+            if (hevc) check(attributes->SetUINT32(MF_LOW_LATENCY,TRUE),"HEVC low latency attribute");
             UINT token=0;check(MFCreateDXGIDeviceManager(&token,&manager),"decoder device manager");check(manager->ResetDevice(graphics.device.Get(),token),"decoder ResetDevice");check(transform->ProcessMessage(MFT_MESSAGE_SET_D3D_MANAGER,reinterpret_cast<ULONG_PTR>(manager.Get())),"decoder D3D manager");
             ComPtr<IMFAttributes> out_attr;if(SUCCEEDED(transform->GetOutputStreamAttributes(0,&out_attr))&&out_attr){UINT32 binds=0;out_attr->GetUINT32(MF_SA_D3D11_BINDFLAGS,&binds);out_attr->SetUINT32(MF_SA_D3D11_BINDFLAGS,binds|D3D11_BIND_SHADER_RESOURCE);}
         }
         // Inbox H264 decoder uses VT_UI4, unlike the encoder's VT_BOOL (documented exception).
-        codec_property(transform.Get(),CODECAPI_AVLowLatencyMode,1);
-        auto input=video_type(MFVideoFormat_H264,w,h,30);check(transform->SetInputType(0,input.Get(),0),"decoder input H264");select_output();start(transform.Get());
+        codec_property(transform.Get(),CODECAPI_AVLowLatencyMode,1,hevc);
+        if (hevc) {
+            ComPtr<ID3D11VideoDevice> device;
+            check(graphics.device.As(&device),"HEVC video device");
+            // D3D11_DECODER_PROFILE_HEVC_VLD_MAIN is declared in d3d11.h.
+            constexpr GUID main_profile{0x5b11d51b,0x2f4c,0x4452,{0xbc,0xc3,0x09,0xf2,0xa1,0x16,0x0c,0xc0}};
+            D3D11_VIDEO_DECODER_DESC desc{main_profile,w,h,DXGI_FORMAT_NV12};
+            UINT configs=0;
+            check(device->GetVideoDecoderConfigCount(&desc,&configs),"HEVC DXVA configuration");
+            if (!configs) check(MF_E_UNSUPPORTED_D3D_TYPE,"HEVC DXVA unavailable at this size");
+        }
+        auto input=video_type(hevc ? MFVideoFormat_HEVC : MFVideoFormat_H264,w,h,30);
+        if (hevc) check(input->SetUINT32(MF_MT_MPEG2_PROFILE,eAVEncH265VProfile_Main_420_8),"HEVC decoder profile");
+        check(transform->SetInputType(0,input.Get(),0),"decoder input type");
+        select_output();start(transform.Get());
     }
     ~decoder_context(){shutdown(transform.Get());}
     void init_hlsl_decode(const D3D11_TEXTURE2D_DESC& source){
@@ -888,6 +950,11 @@ struct decoder_context {
         if(discontinuity)check(input->SetUINT32(MFSampleExtension_Discontinuity,TRUE),"decoder sample discontinuity");
         check(transform->ProcessInput(0,input.Get(),0),"decoder ProcessInput");discontinuity=false;timing.submit_ms=elapsed_ms(submit_start);auto output_start=ticks();
         ComPtr<IMFSample> output;for(int attempt=0;attempt<2;++attempt){try{output=transform_output(transform.Get());break;}catch(failure e){if(e.hr==MF_E_TRANSFORM_STREAM_CHANGE){select_output();continue;}if(e.hr==MF_E_TRANSFORM_NEED_MORE_INPUT)return nullptr;throw;}}
+        if (hevc && output) {
+            LONGLONG decoded_time=0;
+            check(output->GetSampleTime(&decoded_time),"HEVC decoded timestamp");
+            if (decoded_time!=time) check(MF_E_INVALID_STREAM_DATA,"HEVC decoder reordered the frame");
+        }
         timing.output_ms=elapsed_ms(output_start);return output;
     }
     HRESULT decode(const uint8_t* data,UINT bytes,int64_t time,uint8_t* bgra,UINT capacity){
@@ -1031,7 +1098,7 @@ RD int32_t rd_encoder_rate_control(void* encoder, uint32_t* mode, uint32_t* mean
     *bitrate_status = context->rate_mean_status;
     return S_OK;
 }
-RD int32_t rd_encoder_create_tuned(void* capture, uint32_t width, uint32_t height, uint32_t fps, uint32_t bitrate,
+static int32_t create_video_encoder(bool hevc, void* capture, uint32_t width, uint32_t height, uint32_t fps, uint32_t bitrate,
     int hardware, uint32_t gop_seconds, uint32_t rate_control, uint32_t quality_qp, void** encoder) {
     if (!encoder || !width || !height || (width & 1) || (height & 1) || width > 7680 || height > 4320 ||
         fps < 1 || fps > 144 || bitrate < 100000 || bitrate > 100000000 || gop_seconds > 10 ||
@@ -1039,9 +1106,18 @@ RD int32_t rd_encoder_create_tuned(void* capture, uint32_t width, uint32_t heigh
     *encoder = nullptr;
     return guarded([&] {
         auto instance = std::make_unique<encoder_context>(width, height, fps, gop_seconds, rate_control, quality_qp);
+        instance->hevc = hevc;
         instance->initialize(static_cast<capture_context*>(capture), hardware != 0, bitrate);
         *encoder = instance.release();
     });
+}
+RD int32_t rd_encoder_create_tuned(void* capture, uint32_t width, uint32_t height, uint32_t fps, uint32_t bitrate,
+    int hardware, uint32_t gop_seconds, uint32_t rate_control, uint32_t quality_qp, void** encoder) {
+    return create_video_encoder(false,capture,width,height,fps,bitrate,hardware,gop_seconds,rate_control,quality_qp,encoder);
+}
+RD int32_t rd_hevc_encoder_create(void* capture, uint32_t width, uint32_t height, uint32_t fps, uint32_t bitrate,
+    uint32_t gop_seconds, uint32_t rate_control, uint32_t quality_qp, void** encoder) {
+    return create_video_encoder(true,capture,width,height,fps,bitrate,1,gop_seconds,rate_control,quality_qp,encoder);
 }
 RD int32_t rd_encoder_create_profile(void* capture, uint32_t width, uint32_t height, uint32_t fps, uint32_t bitrate,
     int hardware, uint32_t gop_seconds, uint32_t rate_control, void** encoder) {
@@ -1090,6 +1166,11 @@ RD int32_t rd_encoder_bgra(void* encoder,const uint8_t* data,uint32_t bytes,int6
 RD void rd_encoder_destroy(void* encoder){delete static_cast<encoder_context*>(encoder);}
 RD const char* rd_encoder_name(void* encoder){return encoder?static_cast<encoder_context*>(encoder)->name.c_str():"none";}
 RD int32_t rd_decoder_create(uint32_t w,uint32_t h,int hardware,void** decoder){if(!decoder||!w||!h||(w&1)||(h&1)||static_cast<uint64_t>(w)*h>33177600)return E_INVALIDARG;*decoder=nullptr;return guarded([&]{*decoder=new decoder_context(w,h,hardware!=0);});}
+RD int32_t rd_hevc_decoder_create(uint32_t w,uint32_t h,void** decoder){
+    if(!decoder||w<48||h<48||(w&1)||(h&1)||w>4096||h>2304)return E_INVALIDARG;
+    *decoder=nullptr;
+    return guarded([&]{*decoder=new decoder_context(w,h,true,true);});
+}
 RD int32_t rd_decoder_flush(void* decoder) {
     if(!decoder)return E_INVALIDARG;
     return guarded([&]{static_cast<decoder_context*>(decoder)->flush();});

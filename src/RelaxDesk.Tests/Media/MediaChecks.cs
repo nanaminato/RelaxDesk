@@ -56,6 +56,13 @@ internal static class MediaChecks
             else BinaryPrimitives.WriteInt32LittleEndian(bad.AsSpan(offset), -1);
             await Reject(bad);
         }
+        using var hevcWire = new MemoryStream();
+        await MediaProtocol.Write(hevcWire, frame with { Codec = MediaCodec.Hevc });
+        byte[] hevcBytes = hevcWire.ToArray();
+        hevcWire.Position = 0;
+        Check((await MediaProtocol.Read(hevcWire)) is { Codec: MediaCodec.Hevc, HardwareEncoded: true, KeyFrame: true });
+        hevcBytes[8] &= 1; // Clear the hardware flag.
+        await Reject(hevcBytes);
         var random = new Random(1957);
         for (int n = 0; n < 100; n++)
         {

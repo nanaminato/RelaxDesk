@@ -47,6 +47,8 @@ RD void rd_capture_destroy(void* context);
 RD int32_t rd_encoder_set_bitrate(void* encoder, uint32_t bitrate);
 RD int32_t rd_encoder_rate_control(void* encoder, uint32_t* mode, uint32_t* mean_bitrate,
     uint32_t* media_bitrate, int32_t* mode_status, int32_t* bitrate_status);
+RD int32_t rd_hevc_encoder_create(void* capture, uint32_t width, uint32_t height, uint32_t fps, uint32_t bitrate,
+    uint32_t gop_seconds, uint32_t rate_control, uint32_t quality_qp, void** encoder);
 RD int32_t rd_encoder_create(void* capture, uint32_t width, uint32_t height, uint32_t fps, uint32_t bitrate, int hardware, void** encoder);
 RD int32_t rd_encoder_create_with_gop(void* capture, uint32_t width, uint32_t height, uint32_t fps, uint32_t bitrate,
     int hardware, uint32_t gop_seconds, void** encoder);
@@ -61,6 +63,7 @@ RD int32_t rd_encoder_bgra(void* encoder, const uint8_t* data, uint32_t bytes, i
 RD void rd_encoder_destroy(void* encoder);
 RD const char* rd_encoder_name(void* encoder);
 RD int32_t rd_encoder_timing(void* encoder, rd_encode_timing* timing);
+RD int32_t rd_hevc_decoder_create(uint32_t width, uint32_t height, void** decoder);
 RD int32_t rd_decoder_create(uint32_t width, uint32_t height, int hardware, void** decoder);
 RD int32_t rd_decoder_flush(void* decoder);
 RD int32_t rd_decoder_frame(void* decoder, const uint8_t* data, uint32_t bytes, int64_t time_100ns, uint8_t* bgra, uint32_t capacity);

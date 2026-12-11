@@ -359,6 +359,10 @@ switch (args)
         catch (Exception e) { Console.Error.WriteLine(e.Message); Environment.ExitCode = 1; }
         return;
     }
+    case ["--codec-test", "hevc"]:
+        try { CodecVerification.Run(hardware: true, hevc: true); }
+        catch (Exception error) { Console.Error.WriteLine(error.Message); Environment.ExitCode = 1; }
+        return;
     case ["--codec-test", var mode]:
         try { if (mode is not ("hardware" or "software")) throw new ArgumentException("Use hardware or software"); CodecVerification.Run(mode == "hardware"); }
         catch (Exception e) { Console.Error.WriteLine(e.Message); Environment.ExitCode = 1; }

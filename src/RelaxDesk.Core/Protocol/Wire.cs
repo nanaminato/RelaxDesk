@@ -45,7 +45,8 @@ public record Packet(string Kind, long Sequence = 0, int Width = 0, int Height =
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] VideoPolicyLimits VideoLimits = VideoPolicyLimits.None,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] VideoProfile? VideoProfile = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool RequestEncoderStatus = false,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] VideoEncoderStatus? EncoderStatus = null)
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] VideoEncoderStatus? EncoderStatus = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Hevc = false)
 {
     public override string ToString() => $"Packet kind={Kind} sequence={Sequence} (payload redacted)";
 }
