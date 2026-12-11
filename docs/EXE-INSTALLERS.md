@@ -1,6 +1,6 @@
 # Windows 安装、升级与卸载
 
-Host 与 Viewer 使用独立的 Windows x64 包：`RelaxDesk-Host-Setup-x64.exe` 和 `RelaxDesk-Viewer-Setup-x64.exe`。日常包需要目标机安装 .NET 11 Desktop Runtime（x64）。正式发布用自包含包，目标机无需另装 .NET。两个包都随附 FFmpeg，应用从自身目录自动识别。源码构建要求见[项目 README](../README.md)。
+Host 与 Viewer 使用独立的 Windows x64 包：`RelaxDesk-Host-Setup-x64.exe` 和 `RelaxDesk-Viewer-Setup-x64.exe`。未明确要求自包含时，默认构建依赖 .NET 的包，目标机需要安装 .NET 11 Desktop Runtime（x64）。明确要求自包含时，才将 .NET 运行时打入包内。两个包都随附 FFmpeg，应用从自身目录自动识别。源码构建要求见[项目 README](../README.md)。
 
 RelaxPack 安装向导提供英语、简体中文、繁体中文和日语。桌面与开始菜单快捷方式使用固定名称 `RelaxDesk Host` 和 `RelaxDesk Viewer`。
 
@@ -36,7 +36,7 @@ RelaxPack 安装向导提供英语、简体中文、繁体中文和日语。桌�
 
 ## 从源码构建标准 RelaxPack 安装包
 
-在 Windows x64 上从仓库根目录执行以下命令。发布时先用 `-SelfContained` 生成两个角色 ZIP，再交给独立的 RelaxPack CLI 和安装引擎。
+在 Windows x64 上从仓库根目录执行以下命令。先生成两个默认依赖 .NET 的角色 ZIP，再交给独立的 RelaxPack CLI 和安装引擎。明确要求自包含时，在 `package-roles.ps1` 命令加上 `-SelfContained`。
 
 ```powershell
 git clone https://github.com/nanaminato/RelaxPack.git build/RelaxPack
@@ -45,7 +45,7 @@ git -C build/RelaxPack checkout --detach $relaxPackRevision
 $roles = 'build/release-roles'
 git clone --depth 1 --branch v1.6.1 https://github.com/xiph/opus.git build/opus/source
 ./scripts/build-microphone-opus.ps1
-./scripts/package-roles.ps1 -OutputDirectory $roles -SelfContained -OpusDirectory build/opus/codec
+./scripts/package-roles.ps1 -OutputDirectory $roles -OpusDirectory build/opus/codec
 ./scripts/package-installers.ps1 -RoleDirectory $roles -OutputDirectory build/release-installers -RelaxPackSourceDirectory build/RelaxPack
 ```
 
@@ -117,7 +117,7 @@ $installers = "build/installers-$rev-$stamp"
 
 Host 和 Viewer 角色包默认构建并包含 libjuice 1.7.6。两份包的清单都记录 DLL 的 SHA-256，并附上许可证及固定源码版本。包验证会分别从解包目录运行 `--ice-runtime-check`，通过各自的 DLL 收集一个回环候选。`-SkipIce` 可关闭 ICE 打包。
 
-.NET 依赖模式为默认设置。正式发布时给第一条命令加 `-SelfContained`，让 Host 和 Viewer 携带 .NET 运行时。Host 的特权服务和输入辅助进程按现有部署契约始终携带自己的运行时。第一步生成两个便携 ZIP 和对应的 `.sha256` 文件。已有同一提交的两个 ZIP 和校验文件时，可以把 `$roles` 指向该目录并直接做第二步。两个输出路径都必须是 `build/` 下尚不存在的目录。打包失败后重试时使用新的输出路径。
+.NET 依赖模式为默认设置。明确要求自包含时给第一条命令加 `-SelfContained`，让 Host 和 Viewer 携带 .NET 运行时。Host 的特权服务和输入辅助进程按现有部署契约始终携带自己的运行时。第一步生成两个便携 ZIP 和对应的 `.sha256` 文件。已有同一提交的两个 ZIP 和校验文件时，可以把 `$roles` 指向该目录并直接做第二步。两个输出路径都必须是 `build/` 下尚不存在的目录。打包失败后重试时使用新的输出路径。
 
 第一个脚本会缓存并校验 FFmpeg 9.1 Essentials ZIP。发布者网站下载失败时会尝试同一发布者的 GitHub Release，两处下载都必须通过同一个固定的 SHA-256 校验。离线构建可用 `-FfmpegArchive` 指定同一归档。FFmpeg 的许可证和构建说明随包附带。公开分发时还需安排可获得与该二进制对应的完整源码，参考 [FFmpeg 许可说明](https://ffmpeg.org/legal.html)。
 

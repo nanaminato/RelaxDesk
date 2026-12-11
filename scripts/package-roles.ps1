@@ -8,7 +8,7 @@ Native C++ build directory relative to the repository, default build/native-role
 .PARAMETER SkipNativeBuild
 Reuses RelaxDesk.Native.dll from the native build directory.
 .PARAMETER SelfContained
-Includes the .NET runtime with the published Host and Viewer.
+Includes the .NET runtime with the published Host and Viewer. Omit by default for framework-dependent role packages.
 .PARAMETER FfmpegArchive
 Local copy of the reviewed FFmpeg ZIP. Otherwise uses the build/dependencies cache or downloads it.
 .PARAMETER MsQuicOpenSslPackage
