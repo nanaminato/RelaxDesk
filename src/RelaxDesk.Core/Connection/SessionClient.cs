@@ -846,7 +846,7 @@ public sealed class SessionClient : IDisposable
         byte[]? secret = userName is null ? null : PasswordVerifier.EncodePassword(password!);
         string[] offeredCodecs = DeflateOnly ? ["deflate"] : H264Only ? ["h264"] :
             OfferH264444 ? ["h264", "deflate", "h264-444"] : ["h264", "deflate"];
-        bool requestHevc = OfferHevc && !DeflateOnly && !H264Only && !OfferH264444;
+        bool requestHevc = OfferHevc && !DeflateOnly && !OfferH264444;
         bool requestChromaSixThreads = userName is not null && OfferH264444SixThreads && offeredCodecs.Contains("h264-444");
         if (requestChromaSixThreads) offeredCodecs = [.. offeredCodecs, MediaProtocol.H264444SixThreads];
         bool requestChromaShortGop = userName is not null && OfferH264444ShortGop && Network == NetworkMode.Tcp &&
@@ -1103,7 +1103,7 @@ public sealed class SessionClient : IDisposable
         if (DeflateOnly && (acceptedCodecs is not ["deflate"] || approval.VideoScaling is not null ||
             approval.VideoSettings?.MaximumHeight is not null))
             throw new InvalidDataException("Host did not accept original-size RGB lossless video");
-        if (H264Only && acceptedCodecs is not ["h264"])
+        if (H264Only && acceptedCodecs.Where(codec => codec != MediaProtocol.Hevc).ToArray() is not ["h264"])
             throw new InvalidDataException("Host did not accept the H.264-only codec offer");
         if (approval.DeviceCredential is { } issued)
         {

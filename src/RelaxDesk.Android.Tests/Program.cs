@@ -97,6 +97,33 @@ Reject(() => gate.Accept(Frame(12)), "Old generation accepted");
 Reject(() => gate.Accept(Frame(12) with { Codec = MediaCodec.DeflateBgra }), "Deflate accepted");
 Check(gate.Accept(Frame(12, true) with { VideoGeneration = 2, DisplayGeneration = 2, Width = 800 }) == FrameAction.Reconfigure, "Size change config");
 
+byte[] hevcParameterSets = [0,0,0,1,0x40,1,0x80,0,0,0,1,0x42,1,0x80,0,0,0,1,0x44,1,0x80];
+byte[] hevcBootstrap = [..hevcParameterSets,0,0,1,0x26,1,0x80];
+byte[] hevcDelta = [0,0,1,2,1,0x80];
+Check(HevcAccessUnit.TryGetCodecSpecificData(hevcBootstrap, out byte[] hevcCsd) &&
+      hevcCsd.SequenceEqual(hevcParameterSets), "HEVC configuration concatenates VPS/SPS/PPS");
+Check(!HevcAccessUnit.HasBootstrap(hevcBootstrap.AsSpan(4)), "HEVC configuration requires VPS");
+Check(!HevcAccessUnit.HasBootstrap([..hevcParameterSets, ..hevcDelta]), "HEVC delta cannot bootstrap");
+Check(!HevcAccessUnit.HasBootstrap([..hevcParameterSets, 0,0,1,0x26,0,0x80]), "Invalid HEVC temporal ID");
+MediaFrame Hevc(long n, bool key = false) => Frame(n, key) with
+{
+    Codec = MediaCodec.Hevc, HardwareEncoded = true, Data = key ? hevcBootstrap : hevcDelta
+};
+Reject(() => new AvcFrameGate().Accept(Hevc(1, true)), "Unnegotiated HEVC accepted");
+var hevcGate = new AvcFrameGate(allowHevc: true);
+Check(hevcGate.Accept(Hevc(1, true)) == FrameAction.Reconfigure, "Negotiated HEVC starts from a random access frame");
+Check(hevcGate.Accept(Hevc(2)) == FrameAction.Decode, "Continuous HEVC decode");
+Check(hevcGate.Accept(Frame(3)) == FrameAction.Drop, "Fallback waits for an H.264 keyframe");
+Check(hevcGate.Accept(Frame(4, true)) == FrameAction.Reconfigure, "Fallback reconfigures as H.264");
+var hevcQueue = new BoundedAvcQueue(allowHevc: true);
+Check(hevcQueue.TryEnqueue(Hevc(1, true), out _), "Queue negotiates HEVC");
+Check(hevcQueue.TryDequeue(out var firstHevc), "HEVC is queued for decoding");
+hevcQueue.RejectHevc();
+Check(!hevcQueue.IsCurrent(firstHevc), "Rejecting HEVC invalidates queued decode work");
+Check(!hevcQueue.TryEnqueue(Hevc(2, true), out _), "Rejecting HEVC ignores in-flight HEVC");
+Check(hevcQueue.TryEnqueue(Frame(3, true), out _) && hevcQueue.TryDequeue(out var fallback) &&
+      fallback.Action == FrameAction.Reconfigure, "H.264 bootstrap survives HEVC rejection");
+
 using var stream = new MemoryStream();
 await MediaProtocol.Write(stream, Frame(1, true));
 await MediaProtocol.Write(stream, Frame(2));

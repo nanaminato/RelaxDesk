@@ -19,7 +19,7 @@ namespace RelaxDesk.Mobile;
 
 /// <summary>
 /// Manages a continuous authenticated RelaxDesk v5 remote desktop session on Android:
-/// decoupled network receive -> bounded AVC queue -> hardware MediaCodec -> Surface,
+/// decoupled network receive -> bounded video queue -> hardware MediaCodec -> Surface,
 /// plus serialized low-latency input, heartbeat RTT measurement, and independent cursor updates.
 /// </summary>
 internal sealed class RemoteDesktopSession : IDisposable
@@ -36,7 +36,7 @@ internal sealed class RemoteDesktopSession : IDisposable
     Surface? currentSurface;
 
     BoundedAvcQueue? videoQueue;
-    LiveAvcDecoder? decoder;
+    LiveVideoDecoder? decoder;
     AndroidAudioPlayer? audioPlayer;
     readonly object audioLock = new();
     string? audioPathStatus;
@@ -237,6 +237,7 @@ internal sealed class RemoteDesktopSession : IDisposable
             RecoverIceAfterTcpReconnect = preferTcp && datagrams,
             RecoverDirectQuicAfterTcpReconnect = recoverDirectQuic && datagrams,
             H264Only = !OriginalPicture,
+            OfferHevc = !OriginalPicture && LiveVideoDecoder.CanDecodeHevc(),
             DeflateOnly = OriginalPicture,
             OfferLosslessRgbTiles = OriginalPicture,
             RequestPointerSync = true,
@@ -365,14 +366,23 @@ internal sealed class RemoteDesktopSession : IDisposable
         {
             // Six compressed frames absorb measured arrival bursts. The queue's
             // 50 ms residence cap still discards stalled dependency chains.
+            bool hevcNegotiated = client.Capabilities.Contains(MediaProtocol.Hevc);
             videoQueue = new BoundedAvcQueue(capacity: 6, onKeyFrameNeeded: RequestKeyFrame,
-                onFrameDropped: telemetry.RecordDrop);
+                onFrameDropped: telemetry.RecordDrop, allowHevc: hevcNegotiated);
             lock (surfaceLock)
             {
-                decoder = new LiveAvcDecoder(telemetry, diagnostics, () =>
+                decoder = new LiveVideoDecoder(telemetry, diagnostics, () =>
                 {
                     videoQueue?.RequestRecovery();
                     RequestKeyFrame();
+                }, () =>
+                {
+                    videoQueue?.RejectHevc();
+                    long seq = Interlocked.Increment(ref sequence);
+                    if (!controlQueue.TryWrite(new Packet("keyframe-v2", Sequence: seq, Hevc: true)))
+                        activeCts.Cancel();
+                    if (DiagnosticLogPreference.Enabled)
+                        global::Android.Util.Log.Info("RelaxDesk", $"hevc_decode_failed fallback=h264 correlation_id={diagnosticId}");
                 }, Presented);
                 decoder.SetSurface(currentSurface);
             }
@@ -716,6 +726,8 @@ internal sealed class RemoteDesktopSession : IDisposable
             rxCount++;
             if (rxCount <= 3 && DiagnosticLogPreference.Enabled)
                 global::Android.Util.Log.Info("RelaxDesk", $"Rx frame #{rxCount}: seq={frame.Sequence} codec={frame.Codec} {frame.Width}x{frame.Height} key={frame.KeyFrame} bytes={frame.Data.Length} dGen={frame.DisplayGeneration} vGen={frame.VideoGeneration}");
+            if (frame.Codec == MediaCodec.Hevc && !client.Capabilities.Contains(MediaProtocol.Hevc))
+                throw new InvalidDataException("Unnegotiated HEVC frame");
             Interlocked.Add(ref mediaBytes, frame.Data.Length);
             long losslessStarted = 0;
             if (lossless is not null)

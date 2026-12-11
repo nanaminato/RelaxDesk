@@ -20,7 +20,7 @@ public readonly record struct QueuedVideoFrame(
     long RecoveryGeneration = 0);
 
 /// <summary>
-/// Bounded, low-latency, dependency-aware H.264 frame queue.
+/// Bounded, low-latency, dependency-aware video frame queue.
 /// Never drops arbitrary P-frames without entering keyframe recovery;
 /// prevents unbounded latency growth under network jitter or decoder stalls.
 /// </summary>
@@ -29,14 +29,14 @@ public sealed class BoundedAvcQueue
     readonly object gateLock = new();
     readonly Queue<QueuedVideoFrame> queue;
     readonly SemaphoreSlim signal = new(0);
-    readonly AvcFrameGate frameGate = new();
+    readonly AvcFrameGate frameGate;
     readonly int capacity;
     readonly TimeProvider clock;
     readonly TimeSpan maximumResidence;
     readonly Action? onKeyFrameNeeded;
     readonly Action<VideoDropReason>? onFrameDropped;
 
-    bool completed;
+    bool completed, hevcRejected;
     bool awaitingKeyFrame = true;
     long droppedOverflow;
     long droppedExpired;
@@ -49,11 +49,12 @@ public sealed class BoundedAvcQueue
         int capacity = 2,
         Action? onKeyFrameNeeded = null,
         Action<VideoDropReason>? onFrameDropped = null,
-        TimeSpan? maximumResidence = null, TimeProvider? clock = null)
+        TimeSpan? maximumResidence = null, TimeProvider? clock = null, bool allowHevc = false)
     {
         if (capacity < 1 || capacity > 8)
             throw new ArgumentOutOfRangeException(nameof(capacity), "Low-latency video queue capacity must be between 1 and 8.");
         this.capacity = capacity;
+        frameGate = new(allowHevc);
         this.clock = clock ?? TimeProvider.System;
         this.maximumResidence = maximumResidence ?? TimeSpan.FromMilliseconds(50);
         if (this.maximumResidence <= TimeSpan.Zero || this.maximumResidence > TimeSpan.FromMilliseconds(100))
@@ -77,11 +78,16 @@ public sealed class BoundedAvcQueue
     /// Resets continuity (e.g. after Surface recreation or decoder error) and
     /// requires a fresh SPS/PPS/IDR bootstrap frame before decoding resumes.
     /// </summary>
-    public void RequestRecovery()
+    public void RequestRecovery() => Reset(rejectHevc: false);
+
+    public void RejectHevc() => Reset(rejectHevc: true);
+
+    void Reset(bool rejectHevc)
     {
         bool notify = false;
         lock (gateLock)
         {
+            hevcRejected |= rejectHevc;
             Interlocked.Increment(ref recoveryGeneration);
             if (queue.Count > 0)
             {
@@ -95,7 +101,7 @@ public sealed class BoundedAvcQueue
                 notify = true;
             }
         }
-        if (notify) onKeyFrameNeeded?.Invoke();
+        if (notify && !rejectHevc) onKeyFrameNeeded?.Invoke();
     }
 
     /// <summary>
@@ -109,7 +115,7 @@ public sealed class BoundedAvcQueue
 
         lock (gateLock)
         {
-            if (completed)
+            if (completed || (hevcRejected && frame.Codec == MediaCodec.Hevc))
             {
                 dropReason = VideoDropReason.StaleGeneration;
                 return false;
@@ -147,7 +153,7 @@ public sealed class BoundedAvcQueue
             // delta frames until a clean keyframe with SPS/PPS arrives.
             if (awaitingKeyFrame)
             {
-                if (!frame.KeyFrame || !AvcAccessUnit.HasBootstrap(frame.Data))
+                if (!frame.KeyFrame || !AvcFrameGate.HasBootstrap(frame))
                 {
                     Interlocked.Increment(ref droppedAwaitingKey);
                     dropReason = VideoDropReason.AwaitingKeyFrame;

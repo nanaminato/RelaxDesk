@@ -4,27 +4,30 @@ using Android.OS;
 using Android.Views;
 using RelaxDesk.Core.Media;
 using RelaxDesk.Mobile.Media;
+using MediaCodec = RelaxDesk.Core.Media.MediaCodec;
 using PlatformCodec = Android.Media.MediaCodec;
 
 namespace RelaxDesk.Mobile;
 
 /// <summary>
-/// Continuous, low-latency hardware H.264 decoder rendering directly to an Android Surface.
+/// Continuous, low-latency hardware H.264 and HEVC decoder rendering directly to an Android Surface.
 /// Zero Bitmap creation and zero CPU pixel readback on the presentation path.
 /// </summary>
-internal sealed class LiveAvcDecoder : IDisposable
+internal sealed class LiveVideoDecoder : IDisposable
 {
-    const string Mime = "video/avc";
+    const string AvcMime = "video/avc", HevcMime = "video/hevc";
     readonly object surfaceLock = new();
     readonly AndroidPipelineTelemetry telemetry;
     readonly AndroidPipelineDiagnostics diagnostics;
-    readonly Action onRecoveryNeeded;
+    readonly Action onRecoveryNeeded, onHevcRejected;
     readonly Action<MediaFrame> onPresented;
     readonly PlatformCodec.BufferInfo bufferInfo = new();
 
     Surface? activeSurface;
     PlatformCodec? decoder;
     string activeCodecName = "-";
+    MediaCodec configuredCodec;
+    long hevcPendingSince;
     int configuredWidth;
     int configuredHeight;
     int configuredVideoGeneration;
@@ -33,12 +36,40 @@ internal sealed class LiveAvcDecoder : IDisposable
     readonly Dictionary<long, (long Timestamp, MediaFrame Frame)> submittedAt = new();
     bool disposed;
 
-    public LiveAvcDecoder(AndroidPipelineTelemetry telemetry, AndroidPipelineDiagnostics diagnostics, Action onRecoveryNeeded, Action<MediaFrame> onPresented)
+    public LiveVideoDecoder(AndroidPipelineTelemetry telemetry, AndroidPipelineDiagnostics diagnostics, Action onRecoveryNeeded, Action onHevcRejected, Action<MediaFrame> onPresented)
     {
         this.telemetry = telemetry;
         this.diagnostics = diagnostics;
         this.onRecoveryNeeded = onRecoveryNeeded;
+        this.onHevcRejected = onHevcRejected;
         this.onPresented = onPresented;
+    }
+
+    public static bool CanDecodeHevc()
+    {
+        try
+        {
+            using var codec = FindDecoder(HevcMime, 640, 360);
+            return codec is not null;
+        }
+        catch (Exception error) when (error is Java.Lang.IllegalArgumentException or Java.Lang.IllegalStateException)
+        {
+            return false;
+        }
+    }
+
+    static MediaCodecInfo? FindDecoder(string mime, int width, int height)
+    {
+        using var list = new MediaCodecList(MediaCodecListKind.RegularCodecs);
+        foreach (var info in list.GetCodecInfos() ?? [])
+        {
+            if (info.IsEncoder || !info.IsHardwareAccelerated ||
+                info.GetSupportedTypes()?.Contains(mime, StringComparer.OrdinalIgnoreCase) != true)
+                continue;
+            if (info.GetCapabilitiesForType(mime)?.VideoCapabilities?.IsSizeSupported(width, height) == true)
+                return info;
+        }
+        return null;
     }
 
     public string ActiveCodecName => activeCodecName;
@@ -71,20 +102,22 @@ internal sealed class LiveAvcDecoder : IDisposable
                                       configuredDisplayGeneration != frame.DisplayGeneration ||
                                       configuredVideoGeneration != frame.VideoGeneration ||
                                       configuredWidth != frame.Width ||
-                                      configuredHeight != frame.Height;
+                                      configuredHeight != frame.Height || configuredCodec != frame.Codec;
 
                 byte[] sps = [], pps = [];
                 if (needsConfigure || queued.Action == FrameAction.Reconfigure)
                 {
-                    if (!AvcAccessUnit.TryGetCodecSpecificData(frame.Data, out sps, out pps))
-                    { onRecoveryNeeded(); return; }
+                    bool validBootstrap = frame.Codec == MediaCodec.Hevc
+                        ? HevcAccessUnit.TryGetCodecSpecificData(frame.Data, out sps)
+                        : AvcAccessUnit.TryGetCodecSpecificData(frame.Data, out sps, out pps);
+                    if (!validBootstrap) { onRecoveryNeeded(); return; }
                     needsConfigure |= !sps.AsSpan().SequenceEqual(configuredSps) || !pps.AsSpan().SequenceEqual(configuredPps);
                 }
 
                 if (needsConfigure)
                 {
                     long configureStarted = Stopwatch.GetTimestamp();
-                    ConfigureDecoderLocked(surface, frame.Width, frame.Height, sps, pps);
+                    ConfigureDecoderLocked(surface, frame, sps, pps);
                     diagnostics.Add("configure", Stopwatch.GetElapsedTime(configureStarted).TotalMilliseconds);
                     diagnostics.Configured();
                     configuredVideoGeneration = frame.VideoGeneration;
@@ -97,8 +130,7 @@ internal sealed class LiveAvcDecoder : IDisposable
                 if (!SubmitInputLocked(decoder, frame, ct))
                 {
                     // Decoder input remained stalled; reset and request a fresh IDR.
-                    ReleaseDecoderLocked();
-                    onRecoveryNeeded();
+                    RecoverLocked(frame.Codec);
                     return;
                 }
                 telemetry.RecordSubmitted(queued.EnqueuedTimestamp);
@@ -110,36 +142,45 @@ internal sealed class LiveAvcDecoder : IDisposable
             {
 #if DEBUG
                 if (DiagnosticLogPreference.Enabled)
-                    global::Android.Util.Log.Warn("RelaxDeskCodec", $"LiveAvcDecoder error ({ex.ErrorCode}): {ex.DiagnosticInfo}");
+                    global::Android.Util.Log.Warn("RelaxDeskCodec", $"LiveVideoDecoder error ({ex.ErrorCode}): {ex.DiagnosticInfo}");
 #else
                 _ = ex;
 #endif
-                diagnostics.Recovery();
-                ReleaseDecoderLocked();
-                onRecoveryNeeded();
+                RecoverLocked(frame.Codec);
+            }
+            catch (Exception error) when (frame.Codec == MediaCodec.Hevc &&
+                error is NotSupportedException or InvalidDataException or Java.Lang.IllegalArgumentException or Java.Lang.IllegalStateException or Java.IO.IOException)
+            {
+                RecoverLocked(frame.Codec);
             }
         }
     }
 
-    void ConfigureDecoderLocked(Surface surface, int width, int height, byte[] sps, byte[] pps)
+    void RecoverLocked(MediaCodec codec)
+    {
+        diagnostics.Recovery();
+        ReleaseDecoderLocked();
+        if (codec == MediaCodec.Hevc) onHevcRejected();
+        else onRecoveryNeeded();
+    }
+
+    void ConfigureDecoderLocked(Surface surface, MediaFrame frame, byte[] csd0, byte[] csd1)
     {
         ReleaseDecoderLocked();
 
-        using var list = new MediaCodecList(MediaCodecListKind.RegularCodecs);
-        var candidate = list.GetCodecInfos()!
-            .Where(info => !info.IsEncoder && info.IsHardwareAccelerated &&
-                           info.GetSupportedTypes()!.Contains(Mime, StringComparer.OrdinalIgnoreCase))
-            .FirstOrDefault(info => info.GetCapabilitiesForType(Mime)?.VideoCapabilities?.IsSizeSupported(width, height) == true)
-            ?? throw new NotSupportedException($"No hardware H.264 decoder supports {width}x{height}");
+        int width = frame.Width, height = frame.Height;
+        string mime = frame.Codec == MediaCodec.Hevc ? HevcMime : AvcMime;
+        using var candidate = FindDecoder(mime, width, height)
+            ?? throw new NotSupportedException($"No hardware {frame.Codec} decoder supports {width}x{height}");
 
-        using var format = MediaFormat.CreateVideoFormat(Mime, width, height);
+        using var format = MediaFormat.CreateVideoFormat(mime, width, height);
         format.SetInteger(MediaFormat.KeyMaxInputSize, Math.Max(2 * 1024 * 1024, width * height));
         format.SetInteger(MediaFormat.KeyPriority, 0); // Realtime priority
 
         bool lowLatency = false;
         if (OperatingSystem.IsAndroidVersionAtLeast(30))
         {
-            var caps = candidate.GetCapabilitiesForType(Mime);
+            var caps = candidate.GetCapabilitiesForType(mime);
             if (caps?.IsFeatureSupported("low-latency") == true)
             {
                 format.SetInteger(MediaFormat.KeyLowLatency, 1);
@@ -147,10 +188,10 @@ internal sealed class LiveAvcDecoder : IDisposable
             }
         }
 
-        using var spsBuf = Java.Nio.ByteBuffer.Wrap(sps)!;
-        using var ppsBuf = Java.Nio.ByteBuffer.Wrap(pps)!;
-        format.SetByteBuffer("csd-0", spsBuf);
-        format.SetByteBuffer("csd-1", ppsBuf);
+        using var sequence = Java.Nio.ByteBuffer.Wrap(csd0)!;
+        using var picture = csd1.Length == 0 ? null : Java.Nio.ByteBuffer.Wrap(csd1);
+        format.SetByteBuffer("csd-0", sequence);
+        if (picture is not null) format.SetByteBuffer("csd-1", picture);
 
         var codec = PlatformCodec.CreateByCodecName(candidate.Name!);
         try
@@ -158,7 +199,8 @@ internal sealed class LiveAvcDecoder : IDisposable
             codec.Configure(format, surface, null, MediaCodecConfigFlags.None);
             codec.Start();
             decoder = codec;
-            activeCodecName = candidate.Name ?? "hw-avc";
+            activeCodecName = candidate.Name ?? mime;
+            configuredCodec = frame.Codec;
             configuredWidth = width;
             configuredHeight = height;
             if (DiagnosticLogPreference.Enabled)
@@ -191,9 +233,11 @@ internal sealed class LiveAvcDecoder : IDisposable
             if (input is null) return false;
             input.Clear();
             if (frame.Data.Length > input.Remaining())
-                throw new InvalidDataException("AVC frame exceeds MediaCodec input buffer capacity.");
+                throw new InvalidDataException("Frame exceeds MediaCodec input buffer capacity.");
             input.Put(frame.Data);
             codec.QueueInputBuffer(index, 0, frame.Data.Length, frame.Timestamp100Ns / 10, MediaCodecBufferFlags.None);
+            if (configuredCodec == MediaCodec.Hevc && hevcPendingSince == 0)
+                hevcPendingSince = Stopwatch.GetTimestamp();
             if (submittedAt.Count >= 64) submittedAt.Remove(submittedAt.Keys.First());
             submittedAt[frame.Timestamp100Ns / 10] = (Stopwatch.GetTimestamp(), frame with { Data = [], Metadata = [] });
             return true;
@@ -215,6 +259,7 @@ internal sealed class LiveAvcDecoder : IDisposable
             codec.ReleaseOutputBuffer(index, render);
             if (render)
             {
+                hevcPendingSince = 0;
                 long surfaceSubmitted = Stopwatch.GetTimestamp();
                 bool known = submittedAt.Remove(bufferInfo.PresentationTimeUs, out var submitted);
                 double ms = known ? Stopwatch.GetElapsedTime(submitted.Timestamp, surfaceSubmitted).TotalMilliseconds : 0;
@@ -232,12 +277,19 @@ internal sealed class LiveAvcDecoder : IDisposable
         lock (surfaceLock)
         {
             if (disposed || decoder is null) return;
-            try { DrainOutputLocked(decoder); }
+            try
+            {
+                DrainOutputLocked(decoder);
+                if (hevcPendingSince != 0 && Stopwatch.GetElapsedTime(hevcPendingSince) >= TimeSpan.FromSeconds(2))
+                    RecoverLocked(MediaCodec.Hevc);
+            }
             catch (PlatformCodec.CodecException)
             {
-                diagnostics.Recovery();
-                ReleaseDecoderLocked();
-                onRecoveryNeeded();
+                RecoverLocked(configuredCodec);
+            }
+            catch (Java.Lang.IllegalStateException) when (configuredCodec == MediaCodec.Hevc)
+            {
+                RecoverLocked(MediaCodec.Hevc);
             }
         }
     }
@@ -246,6 +298,8 @@ internal sealed class LiveAvcDecoder : IDisposable
     {
         var codec = decoder;
         decoder = null;
+        configuredCodec = default;
+        hevcPendingSince = 0;
         configuredWidth = 0;
         configuredHeight = 0;
         configuredVideoGeneration = 0;

@@ -105,8 +105,8 @@ Android 原画与 Host 在密码认证的 TCP 会话中协商 `rgb-tiles-v1`。H
 `rgb-delta-v1` 允许 Android 原画在同一有序 TCP/TLS 视频流上额外协商帧间复用。Host 从当前帧采样少量纹理行寻找整数平移，逐块核对全部 BGRA 字节，引用上一张完整写入的视频帧。只有差分小于独立帧才发送，连续发送至多 30 张差分后发送独立帧。差分绑定参考序号、显示代次和画质代次。Host 在队列出队后选择参考，因此被队列丢弃的采集帧不会成为基准。Android 在视频流中顺序更新参考，即使 Surface 暂不可用。参考失配时等待下一张独立帧。小数像素重采样、渐变和其他颜色变化可以使整块无法复用。
 
 
-### Windows HEVC 协商与回退
+### HEVC 协商与回退
 
-Windows Viewer 成功打开 HEVC D3D11 解码器后，在连接请求中设置可选的 `hevc` 字段。Host 接受时在批准能力列表中同时保留 `h264` 并加入 `hevc`。视频流使用独立的媒体编码 ID，并携带 Annex B HEVC 访问单元。随机访问帧携带 VPS、SPS 和 PPS。Host 在实际采集分辨率初始化硬件编码器。Viewer 在实际分辨率初始化解码器，无法使用时通过已认证控制通道发送带 `hevc` 字段的 `keyframe-v2`，令 Host 在本会话停用 HEVC 并刷新为 H.264 关键帧。普通关键帧请求不会停用 HEVC。
+Windows Viewer 成功打开 HEVC D3D11 解码器后，在连接请求中设置可选的 `hevc` 字段。Host 接受时在批准能力列表中同时保留 `h264` 并加入 `hevc`。视频流使用独立的媒体编码 ID，并携带 Annex B HEVC 访问单元。随机访问帧携带 VPS、SPS 和 PPS。Host 在实际采集分辨率初始化硬件编码器。Viewer 在实际分辨率初始化解码器，无法使用时通过已认证控制通道发送带 `hevc` 字段的 `keyframe-v2`，令 Host 在本会话停用 HEVC 并刷新为 H.264 关键帧。普通关键帧请求不会停用 HEVC。Android 在选出支持 HEVC 的硬件 MediaCodec 后使用相同协商，在收到包含 VPS/SPS/PPS 的关键帧后配置 Surface 解码。编解码切换会丢弃旧参考链。Android 解码失败时在原控制连接请求 H.264，并忽略仍在途的 HEVC 帧。
 
 在具备兼容设备的 Windows 上运行 `RelaxDesk.Host.exe --codec-test hevc`，记录 720p 合成画面的编解码耗时及样本画质。双机验收时用标准画面模式确认工具栏显示 H.265，再用旧版对端、仅软件解码或缺少 HEVC 能力的设备复测 H.264。切换显示器或传输分辨率时核对首帧和输入。记录 GPU、驱动、Windows 版本、协商结果及切换前后的首帧时间。

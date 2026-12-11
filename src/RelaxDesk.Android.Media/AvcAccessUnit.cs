@@ -5,31 +5,36 @@ namespace RelaxDesk.Mobile.Media;
 public enum FrameAction { Drop, Decode, Reconfigure }
 
 /// <summary>Single-reader AVC decoder admission; reset on surface/stream replacement.</summary>
-public sealed class AvcFrameGate
+public sealed class AvcFrameGate(bool allowHevc = false)
 {
     long sequence, display;
     int video, width, height;
     bool needsKey = true;
+    MediaCodec codec;
 
     public FrameAction Accept(MediaFrame frame)
     {
-        if (frame.Codec != MediaCodec.H264)
+        if (frame.Codec != MediaCodec.H264 && !(allowHevc && frame.Codec == MediaCodec.Hevc))
             throw new InvalidDataException("Android probe requires H.264");
         if (frame.Sequence <= sequence || frame.DisplayGeneration < display || frame.VideoGeneration < video)
             throw new InvalidDataException("Stale media frame");
         needsKey |= sequence == 0 || frame.Sequence != sequence + 1 ||
             display != frame.DisplayGeneration || video != frame.VideoGeneration ||
-            width != frame.Width || height != frame.Height;
+            width != frame.Width || height != frame.Height || codec != frame.Codec;
         sequence = frame.Sequence;
         display = frame.DisplayGeneration;
         video = frame.VideoGeneration;
         width = frame.Width;
         height = frame.Height;
+        codec = frame.Codec;
         if (!needsKey) return FrameAction.Decode;
-        if (!frame.KeyFrame || !AvcAccessUnit.HasBootstrap(frame.Data)) return FrameAction.Drop;
+        if (!frame.KeyFrame || !HasBootstrap(frame)) return FrameAction.Drop;
         needsKey = false;
         return FrameAction.Reconfigure;
     }
+
+    internal static bool HasBootstrap(MediaFrame frame) => frame.Codec == MediaCodec.Hevc
+        ? HevcAccessUnit.HasBootstrap(frame.Data) : AvcAccessUnit.HasBootstrap(frame.Data);
 }
 
 public static class AvcAccessUnit
@@ -84,7 +89,7 @@ public static class AvcAccessUnit
         return false;
     }
 
-    static int FindStart(ReadOnlySpan<byte> data, int offset, out int nal)
+    internal static int FindStart(ReadOnlySpan<byte> data, int offset, out int nal)
     {
         for (int i = offset + 2; i < data.Length; i++)
             if (data[i] == 1 && data[i - 1] == 0 && data[i - 2] == 0)
