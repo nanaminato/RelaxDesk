@@ -279,6 +279,7 @@ public sealed partial class ViewerWindow : Window
         _pointerPresentationChanged = visible => { cpu.SetPointerVisible(visible); repaintSignal.Set(); };
         int receivedFrames = 0; bool budgetComplete = false;
         int firstFrameLogged = 0;
+        System.Windows.Media.Imaging.BitmapSource? reconnectFrame = null;
         var pipelineFailures = new FirstSessionFailure(); _lastPipelineFailure = null;
         var pipelineFailed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         void Failed(string worker, string stage, Exception error)
@@ -309,6 +310,8 @@ public sealed partial class ViewerWindow : Window
         System.Windows.Threading.DispatcherTimer? heartbeat = null;
         System.Windows.Threading.DispatcherTimer? routeHeartbeat = null;
         var networkProbe = new NetworkChangeProbe();
+        var stall = new VideoStallRecovery();
+        long inputPackets = 0;
         void NetworkChanged(object? sender, EventArgs args) => networkProbe.Notify();
         async Task HideMediaNotice(string warning)
         {
@@ -442,6 +445,11 @@ public sealed partial class ViewerWindow : Window
                     statisticsProbe = _statisticsWindow;
                 }
                 UpdateDisplayWindows(frame, gpu);
+                if (_displaySession is not { Ready: false })
+                {
+                    FinishReconnectView(resumed: true);
+                    RestoreReconnectDisplays();
+                }
                 if (videoSettingsTest)
                 {
                     videoSettingsProbe ??= ProbeVideoSettings(frame);
@@ -651,6 +659,7 @@ public sealed partial class ViewerWindow : Window
                 foreach (string feature in SessionCapabilities.All) permissionGate.RevokeFeature(feature);
             }
             _lockedConsoleInput = connection.SupportsLockedConsoleSas;
+            if (_lockedConsoleInput) _reconnectCover?.ClearFrame();
             StartDisplaySession(connection);
             BeginVideoSettings(connection, connectionPreferences with { RgbLossless = target.RgbLossless, H264444 = target.H264444 },
                 initialAutomaticHeight);
@@ -767,7 +776,40 @@ public sealed partial class ViewerWindow : Window
                         routeHeartbeat.Stop();
                         return;
                     }
-                    if (action != NetworkProbeAction.Ping) return;
+                    if (action != NetworkProbeAction.Ping)
+                    {
+                        bool enabled = !videoPaused && IsVisible && WindowState != WindowState.Minimized &&
+                            !networkProbe.ChangePending && Volatile.Read(ref firstFrameLogged) != 0;
+                        long received = Volatile.Read(ref receivedFrames);
+                        long shown = Interlocked.Read(ref gpuFrames) + Interlocked.Read(ref cpuFrames);
+                        var decision = stall.Poll(Environment.TickCount64, enabled, received, shown,
+                            Interlocked.Read(ref inputPackets), _sequence + 1);
+                        if (decision == VideoStallAction.None) return;
+                        if (decision != VideoStallAction.Healthy)
+                            ViewerSessionLog.Record($"weak_network action={decision} gap_ms={stall.GapMilliseconds} probe_rtt_ms={stall.ProbeRttMilliseconds ?? -1} received={received} presented={shown} transport={connection.Video.TransportName}",
+                                correlationId: diagnosticId);
+                        switch (decision)
+                        {
+                            case VideoStallAction.Probe:
+                                if (!_outgoing.TryWrite(new Packet("ping-v2", ++_sequence, QueryVideoQueue: true)))
+                                    stall.CancelProbe();
+                                break;
+                            case VideoStallAction.Refresh:
+                                // A full queue must not disconnect a session just for an optional refresh.
+                                if (_outgoing.TryWrite(new Packet("keyframe-v2", ++_sequence)))
+                                    Interlocked.Increment(ref keyframeRequests);
+                                break;
+                            case VideoStallAction.SlowReply:
+                                ReduceVideoAfterStall(metrics.ReadCounters().ElapsedSeconds);
+                                break;
+                            case VideoStallAction.Reconnect:
+                                routeHeartbeat.Stop();
+                                Failed("control", "control-read", new VideoStallException());
+                                break;
+                        }
+                        return;
+                    }
+                    stall.CancelProbe();
                     var ping = new Packet("ping-v2", ++_sequence, QueryVideoQueue: true);
                     networkProbe.Sent(ping.Sequence);
                     roundTrip.Sent(ping.Sequence);
@@ -809,7 +851,12 @@ public sealed partial class ViewerWindow : Window
         RefreshPointerPresentation();
         FocusRemoteSurface();
 
-            void ObserveQueue(Packet packet, double elapsed) => metrics.Add(packet.Kind is "input" or "input-v2" ? "input_queue" : "control_queue", elapsed);
+            void ObserveQueue(Packet packet, double elapsed)
+            {
+                bool input = packet.Kind is "input" or "input-v2";
+                if (input) Interlocked.Increment(ref inputPackets);
+                metrics.Add(input ? "input_queue" : "control_queue", elapsed);
+            }
             var writer = Task.Run(() => Observe(async () =>
             {
                 await foreach (var packet in _outgoing.Reader.ReadAllAsync(cancellation.Token, ObserveQueue))
@@ -847,12 +894,14 @@ public sealed partial class ViewerWindow : Window
                         case "pong-v2":
                         {
                             Interlocked.Increment(ref heartbeatReplies);
+                            bool validPong = packet == new Packet("pong-v2", packet.Sequence, QuicSend: packet.QuicSend,
+                                VideoQueue: packet.VideoQueue, VideoFallbackReason: packet.VideoFallbackReason, AudioSendQueue: packet.AudioSendQueue);
+                            if (validPong && stall.Acknowledge(packet.Sequence, Environment.TickCount64, packet.VideoQueue is { Depth: > 0 }))
+                                continue;
                             if (roundTrip.Reply(packet.Sequence) is { } rtt)
                             {
                                 connection.ObserveControlPong(packet);
-                                if (packet == new Packet("pong-v2", packet.Sequence, QuicSend: packet.QuicSend,
-                                        VideoQueue: packet.VideoQueue, VideoFallbackReason: packet.VideoFallbackReason, AudioSendQueue: packet.AudioSendQueue))
-                                    networkProbe.Acknowledge(packet.Sequence);
+                                if (validPong) networkProbe.Acknowledge(packet.Sequence);
                                 metrics.Add("control_rtt", rtt);
                                 Volatile.Write(ref latestControlRtt, rtt);
                                 var counters=metrics.ReadCounters();
@@ -1320,6 +1369,10 @@ public sealed partial class ViewerWindow : Window
                     try { connection.CloseVideo(); } catch (Exception error) { Failed("media", "media-close", error); }
                     if (pendingRead is not null) { try { pendingRead.GetAwaiter().GetResult(); } catch (Exception) { } }
                     if (ioNotification is not null) { try { ioNotification.GetAwaiter().GetResult(); } catch (Exception) { } }
+                    if (_smoke is null && !lifetime.IsCancellationRequested && !_lockedConsoleInput &&
+                        retainedSubmitted && retained is not null && renderer is not null &&
+                        pipelineFailures.First is { } failure && ConnectionRecovery.IsTransient(failure.Error))
+                        reconnectFrame = SnapshotVideo(renderer, retained.Surface, hwnd);
                     gpuOutputs.Dispose();
                     retained?.Dispose(); renderer?.Dispose(); decoder.Dispose();
                     sharedGpuMetrics?.Flush();
@@ -1366,6 +1419,16 @@ public sealed partial class ViewerWindow : Window
                 NetworkChange.NetworkAddressChanged -= NetworkChanged;
                 NetworkChange.NetworkAvailabilityChanged -= NetworkChanged;
             }
+            if (_connectionRun is not null && established && !lifetime.IsCancellationRequested && PipelineAllowsReconnect &&
+                attemptError is not null && ConnectionRecovery.IsTransient(attemptError))
+            {
+                var still = _lockedConsoleInput ? null : reconnectFrame ??
+                    (image.Visibility == Visibility.Visible ? image.Source as System.Windows.Media.Imaging.BitmapSource : null);
+                BeginReconnectView(still);
+            }
+            else if (attemptError is RemoteSessionEndedException or AuthenticationException &&
+                attemptError is not HostAdmissionException { Reason: "admission-busy-v5" })
+                _reconnectCover?.ClearFrame();
             decoded.Complete();
             while (decoded.TryRead(out var abandoned)) abandoned.Frame.Dispose();
             _sessionToolbar?.SetScreenRefresh(null);
@@ -1395,7 +1458,8 @@ public sealed partial class ViewerWindow : Window
             if (established && _smoke is null) ViewerSessionLog.Record("channel_traffic " + _lastChannelTraffic.Report());
             if (established && _smoke is null && App.VerificationMode) Console.WriteLine("channel_traffic " + _lastChannelTraffic.Report());
             _gpuViewportActive=false;if (_nativeView is not null) { videoPanel.Children.Remove(_nativeView); _nativeView.Dispose(); _nativeView = null; }
-            _session = null; ShowConnectedView(false);
+            _session = null;
+            if (_reconnectCover is null) ShowConnectedView(false);
             string report = $"renderer={(gpuFrames > 0 && cpuFrames == 0 ? "d3d11" : "cpu-or-fallback")} gpu_frames={gpuFrames} cpu_frames={cpuFrames} full_frame_readback_bytes={readbackBytes} received_frames={receivedFrames} resizes={resizeCount} renderer_generations={rendererGenerations} keyframe_requests={keyframeRequests} simulated_device_losses={simulatedLosses} idle_repaints={idleRepaints} hidden={hiddenPresents} occluded={occludedPresents} gpu_busy={busyPresents} file_tx_bytes={viewerFileTx} file_rx_bytes={viewerFileRx} audio_rx_bytes={viewerAudioRx} " + _lastChannelTraffic.Report() + " " + metrics.Report(decoded.Dropped + skipped, decoded.Depth);
             if (_smoke is not null && !_smoke.ReconnectTest)
             {

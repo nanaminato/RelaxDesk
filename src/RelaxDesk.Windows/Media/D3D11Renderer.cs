@@ -74,6 +74,27 @@ public sealed class D3D11Renderer : IDisposable
         hr = NativeMethods.rd_renderer_present(_context.Value, out var timing);
         Timing = timing; NativeMethods.Check(hr); OutputBlocked=hr!=0;return !OutputBlocked;
     }
+    // Only called on the renderer thread during transport teardown, before releasing the
+    // retained surface. Redraw without presenting: the swap chain has already flipped.
+    public byte[]? Snapshot(GpuVideoFrame frame, int width, int height)
+    {
+        if (width <= 0 || height <= 0 || (long)width * height > 16_777_216) return null;
+        // Present can still own the swap-chain slot. Bound the retry to the render
+        // worker and stop if the window stays hidden or the device stays busy.
+        long started = Environment.TickCount64;
+        while (true)
+        {
+            int result = NativeMethods.rd_renderer_draw(_context.Value, frame.NativeFrame, HiddenPointerMetadata, (uint)HiddenPointerMetadata.Length);
+            NativeMethods.Check(result);
+            if (result == 0) break;
+            if (Environment.TickCount64 - started >= 40) return null;
+            Thread.Sleep(4);
+        }
+        byte[] output = new byte[width * height * 4];
+        NativeMethods.Check(NativeMethods.rd_renderer_read_frame(_context.Value, output, (uint)output.Length));
+        return output;
+    }
+
     public byte[] DrawAndReadBackbufferForTest(GpuVideoFrame frame, int clientWidth, int clientHeight, ViewportOptions? viewport, out double steadyDrawMs)
     {
         if (viewport is not null) NativeMethods.Check(NativeMethods.rd_renderer_set_view(_context.Value, viewport.Zoom, viewport.PanX, viewport.PanY));

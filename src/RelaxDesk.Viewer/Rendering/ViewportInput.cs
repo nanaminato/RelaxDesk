@@ -10,7 +10,8 @@ namespace RelaxDesk.Viewer.Connection;
 public sealed partial class ViewerWindow
 {
     private ViewportOptions _viewport=new(100,0,0);
-    private bool _viewportInputReady,_updatingViewport;
+    private bool _viewportInputReady { get => field && _reconnectCover is null; set; }
+    private bool _updatingViewport;
     private int _viewportVideoWidth,_viewportVideoHeight;
     private ViewportOptions CurrentViewport=>Volatile.Read(ref _viewport);
 

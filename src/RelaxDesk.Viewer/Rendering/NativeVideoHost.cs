@@ -77,6 +77,8 @@ public sealed class NativeVideoHost : HwndHost
     private struct Rect { public int Left, Top, Right, Bottom; }
     [DllImport("user32.dll")]
     private static extern bool GetClientRect(nint hwnd, out Rect rect);
+    internal static (int Width, int Height) ClientSize(nint hwnd) =>
+        GetClientRect(hwnd, out var rect) ? (rect.Right, rect.Bottom) : default;
     [DllImport("user32.dll")]
     private static extern nint SetFocus(nint hwnd);
     [DllImport("user32.dll")]

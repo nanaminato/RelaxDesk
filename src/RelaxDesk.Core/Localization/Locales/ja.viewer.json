@@ -11,6 +11,7 @@
     "Viewer.ShowOptions": "オプションの表示 ▾",
     "Viewer.HideOptions": "オプションの非表示 ▴",
     "Viewer.Connect": "接続(_C)",
+    "Viewer.Reconnecting": "接続が切れました。再接続しています…",
     "Viewer.CancelConnection": "接続をキャンセル",
     "Viewer.Disconnect": "切断",
     "Viewer.ErrorDetails": "エラーの詳細",

@@ -1,0 +1,123 @@
+using System.Net;
+using System.Net.Sockets;
+using RelaxDesk.Core.Connection;
+using RelaxDesk.Core.Protocol;
+using RelaxDesk.Core.Media;
+using static RelaxDesk.Core.Connection.VideoStallAction;
+
+namespace RelaxDesk.Tests.Media;
+
+internal static class VideoStallChecks
+{
+    public static async Task<int> Run()
+    {
+        int count = 0;
+        void Check(bool ok, string scenario)
+        {
+            if (!ok) throw new InvalidDataException($"Video stall recovery: {scenario}");
+            count++;
+        }
+
+        VideoStallRecovery Moving()
+        {
+            var state = new VideoStallRecovery();
+            state.Poll(0, true, 1, 1, 0, 1);
+            state.Poll(250, true, 2, 2, 0, 1);
+            state.Poll(500, true, 3, 3, 0, 1);
+            return state;
+        }
+
+        var idle = new VideoStallRecovery();
+        idle.Poll(0, true, 0, 0, 0, 1);
+        Check(idle.Poll(9000, true, 0, 0, 2, 1) == None, "no first frame");
+        idle.Poll(9250, true, 1, 1, 2, 1);
+        Check(idle.Poll(30000, true, 1, 1, 2, 1) == None, "static desktop");
+        Check(idle.Poll(30250, true, 1, 1, 3, 2) == Probe, "input after idle");
+        Check(!idle.Acknowledge(1, 30255, false), "unrelated heartbeat");
+        Check(idle.Acknowledge(2, 30260, false) && !idle.Acknowledge(2, 30270, true), "one matching reply");
+        Check(idle.Poll(30500, true, 1, 1, 3, 3) == Healthy, "static with quick pong");
+        Check(idle.Poll(31000, true, 1, 1, 4, 3) == None, "rate limited");
+        Check(idle.Poll(35500, true, 1, 1, 4, 3) == Probe, "new activity");
+        idle.CancelProbe();
+        Check(idle.Poll(41500, true, 1, 1, 4, 4) == None, "full control queue");
+
+        var paused = Moving();
+        Check(paused.Poll(1000, true, 3, 3, 0, 7) == Probe, "motion stopped");
+        Check(paused.Poll(1250, false, 3, 3, 0, 8) == None && !paused.Acknowledge(7, 1300, false), "pause cancels");
+        Check(paused.Poll(12000, true, 3, 3, 1, 8) == None, "resume resets baseline");
+
+        var decoder = Moving();
+        Check(decoder.Poll(1000, true, 6, 3, 0, 9) == Probe, "receive without output");
+        Check(decoder.Poll(1250, true, 8, 3, 0, 10) == Refresh, "request keyframe");
+        Check(decoder.Poll(6000, true, 20, 3, 0, 10) == Unresolved, "live media prevents reconnect");
+
+        foreach (int duration in new[] { 500, 1000, 3000, 5000, 10000 })
+        {
+            var state = Moving();
+            int refreshes = 0;
+            for (int gap = 250; gap < duration; gap += 250)
+            {
+                var action = state.Poll(500 + gap, true, 3, 3, 0, 42);
+                if (action == Refresh) refreshes++;
+                if (action == Reconnect)
+                {
+                    Check(duration == 10000 && gap == 5500, "bounded dual silence");
+                    break;
+                }
+                if (gap == 500) Check(action == Probe, "probe deadline");
+            }
+            Check(refreshes == (duration >= 3000 ? 1 : 0), "one refresh per interruption");
+            if (duration <= 5000)
+                Check(state.Poll(500 + duration, true, 4, 4, 1, 43) == (duration > 500 ? Resumed : None), "output restored");
+            Check(!state.Acknowledge(42, 510 + duration, false), "stale reply ignored");
+        }
+
+        var slow = Moving();
+        slow.Poll(1000, true, 3, 3, 0, 5);
+        Check(slow.Acknowledge(5, 1850, false) && slow.Poll(2000, true, 3, 3, 0, 6) == Refresh, "slow reply");
+        Check(slow.Poll(2250, true, 3, 3, 0, 6) == SlowReply, "slow control and no media");
+        Check(slow.Poll(2500, true, 3, 3, 0, 6) == None, "one adaptation per stall");
+        var quality = new AutomaticVideoQuality();
+        Check(quality.ReduceAfterStall(3, VideoSettingsProtocol.Default, true) is
+            { FramesPerSecond: 22, Bitrate: 4_000_000, MaximumHeight: 720 }, "bounded quality reduction");
+        Check(quality.ReduceAfterStall(17, VideoSettingsProtocol.Default, true) is null, "quality cooldown");
+        Check(quality.ReduceAfterStall(18, VideoSettingsProtocol.Default, false) is { MaximumHeight: null }, "scaling disabled");
+        Check(quality.ReduceAfterStall(34, new(5, 100_000, 1, 720), true) is null, "quality floor");
+        Check(slow.Poll(6000, true, 3, 3, 0, 6) == Unresolved, "responsive control prevents reconnect");
+        var adaptive = new AutomaticVideoQuality();
+        var reduced = adaptive.ReduceAfterStall(0, VideoSettingsProtocol.Default, true)!;
+        VideoSettings? raised = null;
+        for (int i = 0; i <= 3; i++)
+            raised = adaptive.Observe(new(i * 5, 20, i * 110, i * 2_000_000, 0, 0, new(0, 0, 0)),
+                reduced, 30, 8_000_000, true);
+        Check(raised is { FramesPerSecond: > 22 and <= 30, Bitrate: > 4_000_000 and <= 8_000_000 },
+            "stable delivery restores quality within saved limits");
+        Check(slow.ProbeRttMilliseconds == 850, "probe telemetry");
+        var failure = new VideoStallException();
+        Check(!ConnectionRecovery.EvaluateTransportFailure(failure, false, false, false).Retry, "pin required");
+        var retry = ConnectionRecovery.EvaluateTransportFailure(failure, true, false, false);
+        Check(retry.Retry && retry.RecoveringNetwork && !retry.ForceTcp, "preserve chosen route");
+        Check(ConnectionRecovery.EvaluateTransportFailure(new HostAdmissionException("admission-busy-v5"),
+            true, false, retry.RecoveringNetwork).Retry, "previous session still closing");
+
+        // Send real wire packets over loopback. The synthetic clock controls the stall, not socket timing.
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        using var viewer = new TcpClient();
+        await viewer.ConnectAsync((IPEndPoint)listener.LocalEndpoint, timeout.Token);
+        using var host = await listener.AcceptTcpClientAsync(timeout.Token);
+        var loop = Moving();
+        Check(loop.Poll(1000, true, 3, 3, 0, 22) == Probe, "loopback probe");
+        await Wire.Write(viewer.GetStream(), new Packet("ping-v2", 22, QueryVideoQueue: true), timeout.Token);
+        var ping = await SessionControl.Read(host.GetStream(), timeout.Token);
+        Check(ping is { Kind: "ping-v2", QueryVideoQueue: true }, "queue query on wire");
+        await Wire.Write(host.GetStream(), new Packet("pong-v2", ping.Sequence, VideoQueue: new(1, 0, 0)), timeout.Token);
+        var pong = await SessionControl.Read(viewer.GetStream(), timeout.Token);
+        Check(loop.Acknowledge(pong.Sequence, 1050, pong.VideoQueue is { Depth: > 0 }) &&
+            loop.Poll(1250, true, 3, 3, 0, 23) == Refresh, "host backlog");
+        await Wire.Write(viewer.GetStream(), new Packet("keyframe-v2", 23), timeout.Token);
+        Check((await SessionControl.Read(host.GetStream(), timeout.Token)).Kind == "keyframe-v2", "refresh on wire");
+        return count;
+    }
+}

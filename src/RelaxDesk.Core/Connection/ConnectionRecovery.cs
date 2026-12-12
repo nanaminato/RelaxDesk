@@ -57,7 +57,7 @@ public static class ConnectionRecovery
         bool transient = IsTransient(error);
         bool routeRecovery = DefaultNetworkChange.CanRetry(error, routeChanged, hasApprovedPin);
         bool carrierLost = requiresTcpRecovery && transient;
-        bool recovering = recoveringNetwork || routeRecovery || carrierLost;
+        bool recovering = recoveringNetwork || routeRecovery || carrierLost || error is VideoStallException;
         bool retryBusy = recovering && error is HostAdmissionException { Reason: "admission-busy-v5" };
         return new(transient || routeRecovery || retryBusy, carrierLost || routeRecovery && usesRelay, recovering);
     }

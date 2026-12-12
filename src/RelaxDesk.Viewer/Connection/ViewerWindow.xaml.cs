@@ -136,6 +136,7 @@ public sealed partial class ViewerWindow
     private Task<TotpAnswer?> RequestTotpCode(CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
+        _reconnectCover?.ClearFrame();
         var panel = new StackPanel { Width = 400, Margin = new Thickness(20) };
         panel.Children.Add(new TextBlock { Text = Strings.Get("Admission.EnterTotp"), TextWrapping = TextWrapping.Wrap });
         var input = new TextBox { MaxLength = 6, Margin = new Thickness(0, 10, 0, 8) };

@@ -50,11 +50,15 @@ public sealed partial class ViewerWindow
             var target = new ConnectionTarget(route.DeviceId, 48200, true, route.HostFingerprint, password,
                 SessionCapabilities.All, FullControl: true, UserName: "relay-fixture", Relay: route, RgbLossless: true);
             int attempts = 0;
+            bool reconnectCovered = false;
             Task<AttemptResult>? attempt = null;
             Task<AttemptResult> Connect(ConnectionTarget active, string? pin, CancellationToken token, Action connected)
             {
                 if (++attempts > 1 && (active.Network != NetworkMode.Tcp || pin != route.HostFingerprint || active.Relay != route))
                     throw new IOException("WPF did not retry with the same pinned Relay identity and TCP");
+                if (attempts > 1)
+                    reconnectCovered |= window._desktopView && window._reconnectCover is { IsVisible: true, HasFrame: true } &&
+                        !window._viewportInputReady;
                 return attempt = window.ConnectVideoAttempt(active, pin, token, connected);
             }
             Task running = reconnect ? window.RunConnection(target, Connect) : Connect(target, null, ct, () => { });
@@ -111,6 +115,8 @@ public sealed partial class ViewerWindow
                 if (reconnect)
                 {
                     var original = client;
+                    var originalToolbar = window._sessionToolbar;
+                    var originalBounds = window.RestoreBounds;
                     Console.WriteLine("WPF_DIRECT_CONTROL_ACTIVE");
                     if (await Console.In.ReadLineAsync(ct) != "RELAY_STOPPED")
                         throw new IOException("Fixture did not confirm the Relay interruption");
@@ -124,7 +130,11 @@ public sealed partial class ViewerWindow
                         client.ReadSessionPaths() == new SessionPaths(SessionPath.Relay, SessionPath.Relay) &&
                         Shows(SessionPath.Relay) && window._smokeFrames > before + 3 &&
                         window._sessionToolbar?.ConnectionTimingText.EndsWith(" ms", StringComparison.Ordinal) == true);
+                    if (!reconnectCovered || window._reconnectCover is not null || !window._desktopView ||
+                        originalToolbar != window._sessionToolbar || window.RestoreBounds != originalBounds)
+                        throw new IOException("Reconnection did not preserve the original Viewer and frozen frame");
                     Console.WriteLine("PASS WPF automatically recovered video and control on pinned Relay after both control paths closed");
+                    Console.WriteLine("PASS reconnect retained the frozen image, toolbar and original window bounds");
                     return;
                 }
                 long cut = Stopwatch.GetTimestamp();

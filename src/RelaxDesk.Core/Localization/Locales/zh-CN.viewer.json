@@ -11,6 +11,7 @@
     "Viewer.ShowOptions": "显示选项 ▾",
     "Viewer.HideOptions": "隐藏选项 ▴",
     "Viewer.Connect": "连接(_C)",
+    "Viewer.Reconnecting": "网络连接中断，正在重新连接…",
     "Viewer.CancelConnection": "取消连接",
     "Viewer.Disconnect": "断开连接",
     "Viewer.ErrorDetails": "错误详情",

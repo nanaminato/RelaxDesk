@@ -26,7 +26,12 @@ public sealed partial class ViewerWindow
     private sealed record AttemptResult(Exception? Error, bool Established, string Pin, string[] Features, bool FullScreen, bool Stable,
         bool RequiresTcpRecovery, bool RouteChanged = false);
 
-    private void StopConnection() { _connectionRun?.Cancel(); _session?.Cancel(); }
+    private void StopConnection()
+    {
+        _reconnectCover?.ClearFrame();
+        _connectionRun?.Cancel();
+        _session?.Cancel();
+    }
 
     private void SetConnectionPhase(ConnectionPhase phase)
     {
@@ -197,6 +202,8 @@ public sealed partial class ViewerWindow
         finally
         {
             lifetime.Cancel();
+            FinishReconnectView(resumed: false);
+            _reconnectDisplays.Clear();
             await DiscardInterruptedFiles();
             _connectionRun = null;
             connect.IsEnabled = connectionCard.IsEnabled = true; disconnect.IsEnabled = false;

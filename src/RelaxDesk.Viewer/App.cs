@@ -209,6 +209,12 @@ public sealed class App : Application
                         case ["--text-quality-suite", var textQualityDir]:
                             OfficeTextQuality.RunSuite(textQualityDir);
                             break;
+                        case ["--reconnect-gpu-contracts"]:
+                            ViewerWindow.VerifyReconnectGpu(app);
+                            break;
+                        case ["--reconnect-view-contracts"]:
+                            ViewerWindow.VerifyReconnectView(app);
+                            break;
                         case ["--quic-recovery-lifecycle"]:
                             ViewerWindow.VerifyQuicRecoveryLifecycle(app);
                             break;

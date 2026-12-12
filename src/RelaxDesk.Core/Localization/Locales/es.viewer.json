@@ -11,6 +11,7 @@
     "Viewer.ShowOptions": "Mostrar opciones ▾",
     "Viewer.HideOptions": "Ocultar opciones ▴",
     "Viewer.Connect": "_Conectar",
+    "Viewer.Reconnecting": "Conexión interrumpida. Reconectando…",
     "Viewer.CancelConnection": "Cancelar conexión",
     "Viewer.Disconnect": "Desconectar",
     "Viewer.ErrorDetails": "Detalles del error",

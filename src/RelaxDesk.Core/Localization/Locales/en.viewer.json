@@ -11,6 +11,7 @@
     "Viewer.ShowOptions": "Show Options ▾",
     "Viewer.HideOptions": "Hide Options ▴",
     "Viewer.Connect": "_Connect",
+    "Viewer.Reconnecting": "Connection lost. Reconnecting…",
     "Viewer.CancelConnection": "Cancel Connection",
     "Viewer.Disconnect": "Disconnect",
     "Viewer.ErrorDetails": "Error Details",

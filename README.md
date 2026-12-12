@@ -129,6 +129,7 @@ dotnet run --project src/RelaxDesk.Tests -c Release
   - [被控端使用说明](packaging/roles/HOST.zh-CN.md) / [连接端使用说明](packaging/roles/VIEWER.zh-CN.md)
   - [独立 EXE 安装包说明](docs/EXE-INSTALLERS.md) / [从源码构建 EXE 安装包](docs/EXE-INSTALLERS.md#从源码构建-exe-安装包) / [系统服务设置 UI](docs/SERVICE-SETUP-UI.md)
   - [近期性能实测与限制](benchmarks/README.md)
+  - [弱网快速恢复机制](docs/WEAK-NETWORK-RECOVERY.md)
   - [弱网与 MSTSC 对比测试指南](docs/WEAK-NETWORK-TESTING.md)
 - **架构与项目说明**
   - [Architecture](docs/ARCHITECTURE.md) / [Roadmap](docs/ROADMAP.md) / [Benchmark Plan](docs/BENCHMARKS.md)

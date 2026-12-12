@@ -19,6 +19,8 @@ using RelaxDesk.Tests.Transport;
 
 switch (args)
 {
+    case ["--weak-network-recovery"]:
+        Console.WriteLine($"PASS {await VideoStallChecks.Run()} weak network recovery checks"); return;
     case ["--short-optimizations"]:
         await ShortOptimizationChecks.Run(report: true); return;
     case ["--pipeline-metrics"]:
@@ -447,6 +449,7 @@ count += await ConsentChecks.Run();
 count += await SessionAgentChecks.Run();
 count += await ServiceDesktopChecks.Run();
 count += RecoveryChecks.Run();
+count += await VideoStallChecks.Run();
 count += WorkerRestartChecks.Run();
 count += await AudioChecks.Run();
 count += await AudioDatagramChecks.Run();

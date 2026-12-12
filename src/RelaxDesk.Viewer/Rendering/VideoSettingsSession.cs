@@ -224,6 +224,16 @@ public sealed partial class ViewerWindow
         RequestVideoSettings(target.FramesPerSecond, target.Bitrate, target.MaximumHeight);
     }
 
+    private void ReduceVideoAfterStall(double seconds)
+    {
+        if (!_preferences.AutomaticVideoQuality || _restoreVideoPreferences ||
+            _videoSettingsSession is not { Ready: true } model || !MediaProtocol.IsStandardVideo(_settingsCodec)) return;
+        var target = _automaticQuality.ReduceAfterStall(seconds, model.Current, AllowAutomaticScaling);
+        if (target is null) return;
+        if (AllowAutomaticScaling) _automaticResolutionLimit = target.MaximumHeight;
+        RequestVideoSettings(target.FramesPerSecond, target.Bitrate, target.MaximumHeight, automaticAdjustment: true);
+    }
+
     private void ObserveAutomaticVideoQuality(ConnectionQualitySample sample)
     {
         if(!_preferences.AutomaticVideoQuality||_restoreVideoPreferences||_videoSettingsSession is not { Ready:true } model||_settingsCodec is null)return;

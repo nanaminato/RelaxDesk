@@ -113,6 +113,8 @@ public sealed partial class ViewerWindow
                 window._allowVideoScaling = true;
                 window._videoSettingsSession = new(VideoSettingsProtocol.Default, clock, allowScaling: true);
                 window._videoSettingsSession.Presented(Frame(1));
+                window.ReduceVideoAfterStall(20);
+                Check(window._outgoing.Depth == 0); // Preserve manual quality.
                 window._videoMenuState = null;
                 window.RefreshVideoSettingsMenu();
                 var resolution = (MenuItem)window._sessionToolbar.VideoSettingsAction.Items[2];
@@ -148,6 +150,16 @@ public sealed partial class ViewerWindow
                 window._allowVideoScaling = true;
                 window._settingsCodec = MediaCodec.H264;
                 window._preferences = window._preferences with { AutomaticResolutionReduction = true, VideoMaximumHeight = null };
+                window._videoSettingsSession = new(VideoSettingsProtocol.Default, clock, allowScaling: true);
+                window._videoSettingsSession.Presented(Frame(1));
+                window.ReduceVideoAfterStall(20);
+                Check(window._outgoing.TryRead(out command) && command?.VideoSettings is
+                    { FramesPerSecond: 22, Bitrate: 4_000_000, MaximumHeight: 720 });
+                window.ReduceVideoAfterStall(40);
+                Check(window._outgoing.Depth == 0);
+                window.EndVideoSettings();
+                window._allowVideoScaling = true;
+                window._settingsCodec = MediaCodec.H264;
                 window._videoSettingsSession = new(new(22, 2_000_000, 1, 720), clock, allowScaling: true);
                 window._videoSettingsSession.Presented(Frame(1));
                 window._followWindowResolution = true;

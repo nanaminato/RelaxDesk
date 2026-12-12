@@ -30,6 +30,24 @@ public sealed class AutomaticVideoQuality(AutomaticQualityPreference preference 
             allowScaling ? HeightForBitrate(bitrate) : null));
     }
 
+    // A confirmed slow probe can arrive before the regular sampler has any media bytes.
+    internal VideoSettings? ReduceAfterStall(double seconds, VideoSettings current, bool allowScaling)
+    {
+        if (!double.IsFinite(seconds) || seconds < 0 || seconds - _lastChange < 15) return null;
+        int bitrate = Math.Max(VideoSettingsProtocol.MinimumBitrate, current.Bitrate / 2);
+        int fps = Math.Max(5, current.FramesPerSecond * 3 / 4);
+        int? height = current.MaximumHeight;
+        if (allowScaling && HeightForBitrate(bitrate) is int limit)
+            height = Math.Min(height ?? limit, limit);
+        var target = current with { FramesPerSecond = fps, Bitrate = bitrate, MaximumHeight = height };
+        if (current == target) return null;
+        _recoveryLimit ??= current;
+        _recoveryProbe = false;
+        _badWindows = _healthyWindows = _quietWindows = _cpuLimitedWindows = _recoveryWindows = 0;
+        _lastChange = seconds;
+        return target;
+    }
+
     public VideoSettings? Observe(ConnectionQualitySample sample, VideoSettings current, int fpsCeiling, int bitrateCeiling,
         bool allowScaling = false)
     {
