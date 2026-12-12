@@ -124,7 +124,7 @@ Build with stable SDK 11.0.100 (run `./scripts/build-native.ps1` first): `dotnet
 
 ## License
 
-**Not yet selected.** Please agree on an open-source license before distributing code or incorporating third-party implementations. No license grant is implied by a public repository alone.
+RelaxDesk is licensed under the [Zero-Clause BSD License (0BSD)](LICENSE). Third-party components retain their respective licenses.
 
 ## Project status
 

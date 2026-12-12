@@ -1,6 +1,6 @@
 # RelaxDesk 远程办公测试包（实验版，Windows x64）
 
-本指南对应本目录 `package.json` 的版本与提交。请两端使用同一完整包，解压到新的可写本地目录；不要直接在 ZIP 中启动或只复制 EXE。随包包含 .NET 运行时，不需要 SDK、Visual Studio、Git 或 Python。程序未经代码签名；第三方声明见 `ThirdParty/`。RelaxDesk 尚未指定项目许可证。
+本指南对应本目录 `package.json` 的版本与提交。请两端使用同一完整包，解压到新的可写本地目录；不要直接在 ZIP 中启动或只复制 EXE。随包包含 .NET 运行时，不需要 SDK、Visual Studio、Git 或 Python。程序未经代码签名；第三方声明见 `ThirdParty/`。RelaxDesk 采用 [0BSD（零条款 BSD 许可证）](https://opensource.org/license/0bsd)。
 
 当前是待真机验收的完整办公候选版。自动化通过不代表 Windows Home、可见桌面、真实输入、声音可听或办公性能通过。历史版本记录见仓库文档，不能据此判断当前包功能。
 

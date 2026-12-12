@@ -140,4 +140,4 @@ dotnet run --project src/RelaxDesk.Tests -c Release
 
 ## 许可证
 
-**尚未选定开源许可证。** 在项目所有者明确选定并提交许可证前，本仓库不默示任何开源授权。
+RelaxDesk 采用 [0BSD（零条款 BSD 许可证）](LICENSE)。第三方组件保留各自的许可证。
