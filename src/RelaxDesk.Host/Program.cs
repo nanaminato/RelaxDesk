@@ -344,6 +344,9 @@ switch (args)
         try { Console.WriteLine(GraphicsDiagnostics.CaptureJson()); }
         catch (Exception e) { Console.Error.WriteLine(e.Message); Environment.ExitCode = 1; }
         return;
+    case ["--gpu-scale-probe"]:
+        GpuScaleProbe.Run();
+        return;
     case ["--codec-benchmark"]:
         try { CodecVerification.Compare1080P(); }
         catch (Exception e) { Console.Error.WriteLine(e.Message); Environment.ExitCode = 1; }

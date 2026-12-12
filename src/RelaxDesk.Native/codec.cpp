@@ -670,6 +670,10 @@ struct encoder_context {
         *data=encoded.data();*bytes=static_cast<UINT>(encoded.size());timing.pack_ms=elapsed_ms(pack_start);return S_OK;
     }
     UINT input_width=0,input_height=0;
+    // The view retains its texture. Rebuild on capture resource replacement.
+    ComPtr<ID3D11VideoProcessorInputView> processor_input;
+    ID3D11Texture2D* processor_source = nullptr;
+    bool processor_configured = false;
     std::array<nv12_input, 4> input_surfaces;
     uint32_t input_surfaces_created = 0;
 
@@ -778,17 +782,28 @@ struct encoder_context {
             if(profile_open){ctx->End(color_end.Get());ctx->End(disjoint.Get());profile_open=false;profile_pending=true;}
             timing.color_submit_ms=elapsed_ms(color_submit_start);
         }else{
-            D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC in{};in.ViewDimension=D3D11_VPIV_DIMENSION_TEXTURE2D;
-            ComPtr<ID3D11VideoProcessorInputView> input;check(video->CreateVideoProcessorInputView(capture->texture.Get(),enumerator.Get(),&in,&input),"BGRA processor input");
-            RECT source_area{0,0,static_cast<LONG>(input_width),static_cast<LONG>(input_height)};
-            RECT output_area{0,0,static_cast<LONG>(width),static_cast<LONG>(height)};
-            video_commands->VideoProcessorSetStreamSourceRect(processor.Get(),0,TRUE,&source_area);
-            video_commands->VideoProcessorSetStreamDestRect(processor.Get(),0,TRUE,&output_area);
-            video_commands->VideoProcessorSetOutputTargetRect(processor.Get(),TRUE,&output_area);
-            D3D11_VIDEO_PROCESSOR_COLOR_SPACE rgb{};rgb.RGB_Range=0;rgb.YCbCr_Matrix=1;rgb.Nominal_Range=2;
-            D3D11_VIDEO_PROCESSOR_COLOR_SPACE yuv{};yuv.YCbCr_Matrix=1;yuv.Nominal_Range=1;
-            video_commands->VideoProcessorSetStreamColorSpace(processor.Get(),0,&rgb);video_commands->VideoProcessorSetOutputColorSpace(processor.Get(),&yuv);
-            D3D11_VIDEO_PROCESSOR_STREAM stream{};stream.Enable=TRUE;stream.pInputSurface=input.Get();timing.surface_setup_ms=elapsed_ms(setup_start);auto color_submit_start=ticks();if(profile_open)capture->graphics.commands->End(color_start.Get());check(video_commands->VideoProcessorBlt(processor.Get(),slot->output.Get(),0,1,&stream),"GPU BGRA -> NV12");if(profile_open){capture->graphics.commands->End(color_end.Get());capture->graphics.commands->End(disjoint.Get());profile_open=false;profile_pending=true;}timing.color_submit_ms=elapsed_ms(color_submit_start);
+            if (processor_source != capture->texture.Get()) {
+                D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC desc{};
+                desc.ViewDimension = D3D11_VPIV_DIMENSION_TEXTURE2D;
+                ComPtr<ID3D11VideoProcessorInputView> view;
+                check(video->CreateVideoProcessorInputView(capture->texture.Get(), enumerator.Get(), &desc, &view),
+                      "BGRA processor input");
+                processor_input = std::move(view);
+                processor_source = capture->texture.Get();
+            }
+            // Dimensions and color space are immutable for this encoder's private processor.
+            if (!processor_configured) {
+                RECT source_area{0,0,static_cast<LONG>(input_width),static_cast<LONG>(input_height)};
+                RECT output_area{0,0,static_cast<LONG>(width),static_cast<LONG>(height)};
+                video_commands->VideoProcessorSetStreamSourceRect(processor.Get(),0,TRUE,&source_area);
+                video_commands->VideoProcessorSetStreamDestRect(processor.Get(),0,TRUE,&output_area);
+                video_commands->VideoProcessorSetOutputTargetRect(processor.Get(),TRUE,&output_area);
+                D3D11_VIDEO_PROCESSOR_COLOR_SPACE rgb{};rgb.RGB_Range=0;rgb.YCbCr_Matrix=1;rgb.Nominal_Range=2;
+                D3D11_VIDEO_PROCESSOR_COLOR_SPACE yuv{};yuv.YCbCr_Matrix=1;yuv.Nominal_Range=1;
+                video_commands->VideoProcessorSetStreamColorSpace(processor.Get(),0,&rgb);video_commands->VideoProcessorSetOutputColorSpace(processor.Get(),&yuv);
+                processor_configured = true;
+            }
+            D3D11_VIDEO_PROCESSOR_STREAM stream{};stream.Enable=TRUE;stream.pInputSurface=processor_input.Get();timing.surface_setup_ms=elapsed_ms(setup_start);auto color_submit_start=ticks();if(profile_open)capture->graphics.commands->End(color_start.Get());check(video_commands->VideoProcessorBlt(processor.Get(),slot->output.Get(),0,1,&stream),"GPU BGRA -> NV12");if(profile_open){capture->graphics.commands->End(color_end.Get());capture->graphics.commands->End(disjoint.Get());profile_open=false;profile_pending=true;}timing.color_submit_ms=elapsed_ms(color_submit_start);
         }
         return sample;
     }
