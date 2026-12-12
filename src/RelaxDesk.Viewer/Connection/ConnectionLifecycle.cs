@@ -73,10 +73,10 @@ public sealed partial class ViewerWindow
         }
         switch (pictureMode.SelectedIndex)
         {
-            case 1:
+            case 3:
                 target = target with { RgbLossless = true, Network = NetworkMode.Tcp };
                 break;
-            case 2:
+            case 4:
                 target = target with { H264444 = true, Network = NetworkMode.Tcp };
                 break;
         }

@@ -25,6 +25,7 @@ public static class VideoExperiencePresets
             Bitrate = bitrate,
             VideoMaximumHeight = height,
             AutomaticVideoQuality = automatic,
+            CodecPreference = VideoCodecPreference.Auto,
             RgbLossless = false,
             H264444 = chroma444,
             EncoderPreference = encoder,

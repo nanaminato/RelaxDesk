@@ -7,6 +7,8 @@ using RelaxDesk.Windows.Media;
 
 namespace RelaxDesk.Windows.Connection;
 
+public enum VideoCodecPreference { Auto, Hevc, H264 }
+
 public enum VideoDecodeMode { Auto, HardwarePreferred, Software }
 
 public enum WindowsShortcutMode { FullScreenOnly, Local, Remote }
@@ -40,6 +42,7 @@ public sealed record ViewerPreferences
     public AutomaticQualityPreference AutomaticQualityPreference { get; init; }
     public bool AutomaticResolutionReduction { get; init; } = true;
     public SystemAudioQuality AudioQuality { get; init; }
+    public VideoCodecPreference CodecPreference { get; init; }
     public bool RgbLossless { get; init; }
     public bool H264444 { get; init; }
     public string? MicrophoneDeviceId { get; init; }
@@ -49,7 +52,7 @@ public sealed record ViewerPreferences
 
     public void Validate()
     {
-        if (Format != 2 || Network is < 0 or > 2 || FileRate is < 0 or > 7 || !Enum.IsDefined(AudioQuality) ||
+        if (!Enum.IsDefined(CodecPreference) || Format != 2 || Network is < 0 or > 2 || FileRate is < 0 or > 7 || !Enum.IsDefined(AudioQuality) ||
             !Enum.IsDefined(AutomaticQualityPreference) || !Enum.IsDefined(WindowsShortcuts) || !Enum.IsDefined(ScalingFilter) || !Enum.IsDefined(DecodeMode) || !new VideoProfile(EncoderPreference, VideoGopSeconds, VideoRateControl, VideoQualityQp).IsValid || !Enum.IsDefined(ExperiencePreset) || !new ViewportOptions(Zoom).Valid)
             throw new InvalidDataException("Invalid Viewer preferences");
         VideoSettingsProtocol.Validate(new(FramesPerSecond, Bitrate, 1, VideoMaximumHeight));

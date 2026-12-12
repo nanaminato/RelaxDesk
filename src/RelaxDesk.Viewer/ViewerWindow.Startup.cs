@@ -91,7 +91,7 @@ public sealed partial class ViewerWindow : Window
             if (smoke.BitmapProbeCodec is { } probeCodec)
             {
                 if (smoke.BitmapProbeRemoteMotion) Topmost = false;
-                pictureMode.SelectedIndex = probeCodec switch { MediaCodec.DeflateBgra => 1, MediaCodec.H264444 => 2, _ => 0 };
+                pictureMode.SelectedIndex = probeCodec switch { MediaCodec.DeflateBgra => 3, MediaCodec.H264444 => 4, _ => 0 };
                 autoConnectionQuality.IsChecked = false;
                 startFullScreen.IsChecked = false;
             }
@@ -255,7 +255,10 @@ public sealed partial class ViewerWindow : Window
         bool requestVideoScaling = !target.RgbLossless && highChroma is null && _requestPointerSyncForVerification &&
             (!App.VerificationMode || _allowVideoScalingForVerification);
         var initialVideo = PreferredVideoSettings(connectionPreferences, 1, requestVideoScaling, out int? initialAutomaticHeight);
+        var codecPreference = _smoke is null && !target.RgbLossless && !target.H264444
+            ? connectionPreferences.CodecPreference : VideoCodecPreference.Auto;
         bool offerHevc = _smoke is null && !target.RgbLossless && !target.H264444 &&
+            codecPreference != VideoCodecPreference.H264 && encoderPreference != VideoEncoderPreference.SoftwareOnly &&
             connectionPreferences.DecodeMode != VideoDecodeMode.Software &&
             await Task.Run(H264Decoder.CanDecodeHevc, cancellation.Token);
         using var connection = new SessionClient { OfferHevc = offerHevc, RequestedInitialVideoSettings = initialVideo, RequestedVideoProfile = requestedVideoProfile, RequestEncoderStatus = true, RequestVideoPause = true, AllowLoopbackDirectCandidatesForTests = localRelayFixture, ClientPlatform = "Windows", OfferMicrophone = MicrophoneOpusEncoder.IsPackaged, SupportsSystemOpus = SystemAudioOpus.IsPackaged, RequestAudioDatagrams = true, AudioQuality = _preferences.AudioQuality, DeflateOnly = target.RgbLossless, OfferLosslessRgbTiles = target.RgbLossless && _smoke?.BitmapProbeRgbFullFrames != true, OfferH264444 = highChroma is not null, OfferH264444SixThreads = H264444Codec.CanUseSixThreads, OfferH264444ShortGop = _smoke?.BitmapProbeChromaShortGop == true, Transport = _smoke?.BitmapProbeTransport ?? relay, PathPreference = target.PathPreference, RequiredDirectEndpoint = target.RequiredDirectEndpoint, AdditionalDirectEndpoints = target.AdditionalDirectEndpoints, DeviceProfileId = target.DeviceProfileId, DirectPathCache = ApprovedDirectPathCache.Desktop, RequestTotp = RequestTotpCode, OpenIceVideo = relay is null ? null : () => LibjuiceIceVideoPath.TryOpen(), OpenRecoveryIceVideo = relay is null ? null : attempt => LibjuiceIceVideoPath.TryOpen(stunAttempt: attempt), RecoverDirectQuicAfterTcpReconnect = target.RecoverUdpAfterTcpReconnect && relay is null, RecoverIceAfterTcpReconnect = target.RecoverUdpAfterTcpReconnect && LibjuiceIceVideoPath.Available, RequestedFeatures = target.Features,RequestPointerCompression=true,RequestPointerSync=_requestPointerSyncForVerification,RequestVideoScaling=requestVideoScaling,RequestClipboardRecovery=true,RequestAudioRecovery=true,RequestFileRecovery=true,RequestControlFallback=true,RequestDirectControlMigration=true,ControlTrafficCounters=controlCounters,ControlFallbackCommitted=OnControlFallback,RequestClipboardImagePull=_fileClipboardVerificationFactory is null,RequestClipboardPull=_fileClipboardVerificationFactory is null,RequestQuicRecovery=_smoke is null || autoRecoveryTest,RequestQuicFile=canOfferUdp,RequestQuicAttachments=canOfferUdp,RequestQuicControl=canOfferUdp && target.UserName is not null && _smoke is null,Network=target.Network,OpenDeviceKey=target.FullControl ? _sessionDeviceKeyForVerification ?? WindowsDeviceKey.Open : null,ConnectQuic=canOfferUdp || target.RecoverUdpAfterTcpReconnect && WindowsQuicDatagrams.ReadTlsProvider() is not null ? OpenQuic : null,RequestedDisplayVersion=target.DisplayVersion,RequestedVideoVersion=VideoSettingsProtocol.Version }; using var abort = cancellation.Token.Register(connection.Dispose);
@@ -578,6 +581,8 @@ public sealed partial class ViewerWindow : Window
         CompositionTarget.Rendering += RenderPendingBitmap;
         try
         {
+            if (codecPreference == VideoCodecPreference.Hevc && !offerHevc)
+                throw new NotSupportedException(Strings.Get("Viewer.CodecUnavailable"));
             LocalizedText.Bind(status,"Text","Viewer.StatusConnecting");
             using(var connecting=CancellationTokenSource.CreateLinkedTokenSource(cancellation.Token))
             {
@@ -620,6 +625,9 @@ public sealed partial class ViewerWindow : Window
             else if(previousPin is not null)await connection.ConnectByPinnedApproval(target.Host,target.Port,previousPin,connecting.Token);
             else if(target.Strict)await connection.Connect(target.Host,target.Port,target.Pin,target.Token,connecting.Token);
             else await connection.ConnectByApproval(target.Host,target.Port,connecting.Token);
+            if (codecPreference == VideoCodecPreference.Hevc && !connection.Capabilities.Contains(MediaProtocol.Hevc) ||
+                codecPreference == VideoCodecPreference.H264 && !connection.Capabilities.Contains("h264"))
+                throw new NotSupportedException(Strings.Get("Viewer.CodecUnavailable"));
                 }
                 catch(OperationCanceledException error)when(!cancellation.IsCancellationRequested)
                 {throw new IOException("Timed out waiting for Host connection/approval",error);}
@@ -1044,6 +1052,8 @@ public sealed partial class ViewerWindow : Window
                 long hevcPendingSince = 0;
                 void RejectHevc(string reason)
                 {
+                    if (codecPreference == VideoCodecPreference.Hevc)
+                        throw new NotSupportedException(Strings.Get("Viewer.CodecUnavailable"));
                     if (hevcRejected) return;
                     hevcRejected = true;
                     Diagnostic($"HEVC decode fallback to H.264: {reason}");
@@ -1188,6 +1198,9 @@ public sealed partial class ViewerWindow : Window
                             (frame.Codec == MediaCodec.DeflateBgraTiles && !connection.SupportsLosslessRgbTiles) ||
                             (frame.Codec == MediaCodec.DeflateBgraDelta && !connection.SupportsLosslessRgbDelta))
                             throw new InvalidDataException("Unnegotiated codec");
+                        if (codecPreference == VideoCodecPreference.Hevc && frame.Codec != MediaCodec.Hevc ||
+                            codecPreference == VideoCodecPreference.H264 && frame.Codec != MediaCodec.H264)
+                            throw new NotSupportedException(Strings.Get("Viewer.CodecUnavailable"));
                         if (frame.Codec == MediaCodec.Hevc && hevcRejected) continue;
                         if (_smoke?.SimulateGap == true && !simulatedGap && receivedFrames == 15) { simulatedGap = true; continue; }
                         if (bitmapProbe?.SkipRgbReference(frame) == true) continue;

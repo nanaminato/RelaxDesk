@@ -89,7 +89,7 @@ public sealed partial class ViewerWindow
             videoScalingFilter.SelectedIndex = (int)_preferences.ScalingFilter;
             videoDecodeMode.SelectedIndex = (int)_preferences.DecodeMode;
             audioQuality.SelectedIndex = (int)_preferences.AudioQuality;
-            pictureMode.SelectedIndex = _preferences.H264444 ? 2 : _preferences.RgbLossless ? 1 : 0;
+            pictureMode.SelectedIndex = _preferences.H264444 ? 4 : _preferences.RgbLossless ? 3 : (int)_preferences.CodecPreference;
             ApplyVideoPreferenceValues();
             if (applyViewport) _viewport = new(_preferences.Zoom, 0, 0);
             _microphoneDeviceId = _preferences.MicrophoneDeviceId;
@@ -166,8 +166,14 @@ public sealed partial class ViewerWindow
             ScalingFilter = videoScalingFilter.SelectedIndex >= 0 ? (VideoScalingFilter)videoScalingFilter.SelectedIndex : _preferences.ScalingFilter,
             DecodeMode = videoDecodeMode.SelectedIndex >= 0 ? (VideoDecodeMode)videoDecodeMode.SelectedIndex : _preferences.DecodeMode,
             AudioQuality = audioQuality.SelectedIndex >= 0 ? (SystemAudioQuality)audioQuality.SelectedIndex : _preferences.AudioQuality,
-            RgbLossless = pictureMode.SelectedIndex == 1,
-            H264444 = pictureMode.SelectedIndex == 2,
+            CodecPreference = pictureMode.SelectedIndex switch
+            {
+                1 => VideoCodecPreference.Hevc,
+                2 => VideoCodecPreference.H264,
+                _ => VideoCodecPreference.Auto
+            },
+            RgbLossless = pictureMode.SelectedIndex == 3,
+            H264444 = pictureMode.SelectedIndex == 4,
             AutomaticQualityPreference = automaticQualityPreference.SelectedIndex >= 0 ? (AutomaticQualityPreference)automaticQualityPreference.SelectedIndex : _preferences.AutomaticQualityPreference,
             AutomaticResolutionReduction = automaticResolutionReduction.IsChecked == true,
             AutomaticVideoQuality = autoConnectionQuality.IsChecked == true,

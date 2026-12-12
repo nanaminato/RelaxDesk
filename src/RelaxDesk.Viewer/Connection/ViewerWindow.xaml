@@ -171,6 +171,8 @@
                                            Padding="0" Margin="0,0,0,6" />
                                     <ComboBox x:Name="pictureMode" SelectedIndex="0" Margin="0,0,0,12">
                                         <ComboBoxItem Content="{ui:Loc Viewer.PictureStandard}" />
+                                        <ComboBoxItem Content="{ui:Loc Viewer.PictureHevc}" />
+                                        <ComboBoxItem Content="{ui:Loc Viewer.PictureH264}" />
                                         <ComboBoxItem Content="{ui:Loc Viewer.PictureLossless}" />
                                         <ComboBoxItem Content="{ui:Loc Viewer.PictureH264444}" />
                                     </ComboBox>

@@ -162,11 +162,11 @@ public sealed partial class ViewerWindow
                 window.videoDecodeMode.SelectedIndex = (int)VideoDecodeMode.Software;
                 break;
             case "h264-444" or "h264-444-fallback" or "h264-444-host-fallback" or "h264-444-runtime-fallback" or "h264-444-backpressure" or "h264-444-decoder-restart" or "h264-444-low-bitrate" or "host-444-policy":
-                window.pictureMode.SelectedIndex = 2;
+                window.pictureMode.SelectedIndex = 4;
                 break;
             case "lossless" or "host-rgb-policy":
             {
-                window.pictureMode.SelectedIndex = 1;
+                window.pictureMode.SelectedIndex = 3;
                 if (!window._preferences.RgbLossless) throw new IOException("Lossless selection was not stored");
                 break;
             }

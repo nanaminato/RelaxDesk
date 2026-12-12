@@ -390,8 +390,11 @@ public sealed partial class ComputerManagerWindow : Window
             await ChangeDevice(device.Id, entry => entry with { Name = name.Text.Trim() });
     }
 
-    private static ViewerPreferences MergeSessionPreferences(ViewerPreferences saved, ViewerPreferences before, ViewerPreferences after) =>
-        VideoExperiencePresets.WithMatchingPreset(saved with
+    private static ViewerPreferences MergeSessionPreferences(ViewerPreferences saved, ViewerPreferences before, ViewerPreferences after)
+    {
+        bool pictureChanged = before.CodecPreference != after.CodecPreference ||
+            before.RgbLossless != after.RgbLossless || before.H264444 != after.H264444;
+        return VideoExperiencePresets.WithMatchingPreset(saved with
         {
             ExperiencePreset = before.ExperiencePreset != after.ExperiencePreset ? after.ExperiencePreset : saved.ExperiencePreset,
             VerticalSync = before.VerticalSync != after.VerticalSync ? after.VerticalSync : saved.VerticalSync,
@@ -403,8 +406,9 @@ public sealed partial class ComputerManagerWindow : Window
             VideoGopSeconds = before.VideoGopSeconds != after.VideoGopSeconds ? after.VideoGopSeconds : saved.VideoGopSeconds,
             WindowsShortcuts = before.WindowsShortcuts != after.WindowsShortcuts ? after.WindowsShortcuts : saved.WindowsShortcuts,
             DecodeMode = before.DecodeMode != after.DecodeMode ? after.DecodeMode : saved.DecodeMode,
-            RgbLossless = before.RgbLossless != after.RgbLossless ? after.RgbLossless : saved.RgbLossless,
-            H264444 = before.H264444 != after.H264444 ? after.H264444 : saved.H264444,
+            CodecPreference = pictureChanged ? after.CodecPreference : saved.CodecPreference,
+            RgbLossless = pictureChanged ? after.RgbLossless : saved.RgbLossless,
+            H264444 = pictureChanged ? after.H264444 : saved.H264444,
             FramesPerSecond = before.FramesPerSecond != after.FramesPerSecond ? after.FramesPerSecond : saved.FramesPerSecond,
             Bitrate = before.Bitrate != after.Bitrate ? after.Bitrate : saved.Bitrate,
             VideoMaximumHeight = before.VideoMaximumHeight != after.VideoMaximumHeight ? after.VideoMaximumHeight : saved.VideoMaximumHeight,
@@ -413,6 +417,7 @@ public sealed partial class ComputerManagerWindow : Window
             AutomaticVideoQuality = before.AutomaticVideoQuality != after.AutomaticVideoQuality ? after.AutomaticVideoQuality : saved.AutomaticVideoQuality,
             Zoom = before.Zoom != after.Zoom ? after.Zoom : saved.Zoom
         });
+    }
 
     private Task ChangeDevice(Guid id, Func<SavedComputer, SavedComputer> change) => Write(() => _library.Change(current =>
         current with { Entries = current.Entries.Select(entry => entry.Id == id ? change(entry) : entry).ToArray() }));

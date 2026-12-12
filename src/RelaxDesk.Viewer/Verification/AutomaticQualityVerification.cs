@@ -29,7 +29,14 @@ public sealed partial class ViewerWindow
                 var store = new ViewerPreferencesStore(Path.Combine(fixtureDirectory, "viewer.json"));
                 window._preferencesStore = store;
                 Check(store.Load() is { ExperiencePreset: VideoExperiencePreset.Office, AutomaticVideoQuality: true });
+                foreach (var codec in new[] { VideoCodecPreference.Hevc, VideoCodecPreference.H264 })
+                {
+                    window.pictureMode.SelectedIndex = (int)codec;
+                    await window._preferencesOperation;
+                    Check(store.Load().CodecPreference == codec);
+                }
                 window.experiencePreset.SelectedValue = VideoExperiencePreset.TextClarity;
+                Check(window._preferences.CodecPreference == VideoCodecPreference.Auto && window.pictureMode.SelectedIndex == 4);
                 Check(window._preferences is { H264444: true, Bitrate: 16_000_000, Zoom: 100 });
                 window.experiencePreset.SelectedValue = VideoExperiencePreset.Motion;
                 Check(window._preferences is { H264444: false, FramesPerSecond: 60, Bitrate: 30_000_000,
