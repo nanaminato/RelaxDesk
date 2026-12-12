@@ -38,6 +38,7 @@ public sealed class BoundedAvcQueue
 
     bool completed, hevcRejected;
     bool awaitingKeyFrame = true;
+    long? lastKeyRequest;
     long droppedOverflow;
     long droppedExpired;
     long droppedAwaitingKey;
@@ -101,7 +102,21 @@ public sealed class BoundedAvcQueue
                 notify = true;
             }
         }
-        if (notify && !rejectHevc) onKeyFrameNeeded?.Invoke();
+        if (notify && !rejectHevc) RequestBootstrap();
+    }
+
+    // Lost bootstrap frames can leave valid deltas arriving indefinitely.
+    // Keep the callback outside the queue lock and rate-limit this recovery episode.
+    void RequestBootstrap()
+    {
+        lock (gateLock)
+        {
+            if (completed || !awaitingKeyFrame) return;
+            long now = clock.GetTimestamp();
+            if (lastKeyRequest is long previous && clock.GetElapsedTime(previous, now) < TimeSpan.FromSeconds(1)) return;
+            lastKeyRequest = now;
+        }
+        onKeyFrameNeeded?.Invoke();
     }
 
     /// <summary>
@@ -162,6 +177,7 @@ public sealed class BoundedAvcQueue
                 }
                 action = FrameAction.Reconfigure;
                 awaitingKeyFrame = false;
+                lastKeyRequest = null;
                 needKeyNotify = false;
             }
 
@@ -195,7 +211,7 @@ public sealed class BoundedAvcQueue
         }
 
     Done:
-        if (needKeyNotify) onKeyFrameNeeded?.Invoke();
+        if (needKeyNotify || dropReason == VideoDropReason.AwaitingKeyFrame) RequestBootstrap();
         return false;
     }
 
@@ -204,28 +220,32 @@ public sealed class BoundedAvcQueue
         while (true)
         {
             await signal.WaitAsync(ct).ConfigureAwait(false);
+            bool expired;
             lock (gateLock)
             {
-                if (ExpireBacklog()) onKeyFrameNeeded?.Invoke();
+                expired = ExpireBacklog();
                 if (queue.Count > 0)
                     return queue.Dequeue();
                 if (completed)
                     return null;
             }
+            if (expired) RequestBootstrap();
         }
     }
 
     public bool TryDequeue(out QueuedVideoFrame item)
     {
+        bool expired;
         lock (gateLock)
         {
-            if (ExpireBacklog()) onKeyFrameNeeded?.Invoke();
+            expired = ExpireBacklog();
             if (queue.Count > 0)
             {
                 item = queue.Dequeue();
                 return true;
             }
         }
+        if (expired) RequestBootstrap();
         item = default;
         return false;
     }

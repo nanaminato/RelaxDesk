@@ -16,6 +16,15 @@ internal static class AndroidQueueBurstTests
         byte[] key = [0,0,0,1,0x67,0x42,0,0,1,0x68,0xce,0,0,0,1,0x65,0x88];
         MediaFrame Frame(int n, bool idr=false) => new(MediaCodec.H264,n,n*166666L,640,360,idr,true,1000,2000,[],idr?key:[0,0,1,0x41,0x9a],1,1);
         var clock = new Clock(); int requests = 0;
+        var retryClock = new Clock();
+        int retries = 0;
+        var startup = new BoundedAvcQueue(clock: retryClock, onKeyFrameNeeded: () => retries++);
+        Check(!startup.TryEnqueue(Frame(2), out _) && retries == 1, "recover lost initial IDR");
+        retryClock.Milliseconds = 999;
+        Check(!startup.TryEnqueue(Frame(3), out _) && retries == 1, "suppress duplicate requests");
+        retryClock.Milliseconds = 1000;
+        Check(!startup.TryEnqueue(Frame(4), out _) && retries == 2, "retry lost replacement IDR");
+        Check(startup.TryEnqueue(Frame(5, true), out _) && retries == 2, "resume at fresh IDR");
         var telemetry = new AndroidPipelineTelemetry();
         var queue = new BoundedAvcQueue(6,()=>requests++,telemetry.RecordDrop,clock:clock);
         // Six compressed frames arriving in one burst remain a continuous GOP.
