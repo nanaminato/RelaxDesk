@@ -1,5 +1,8 @@
 # Benchmark Plan
 
+[2026-12-12 短测：视频写入分配、GPU 缩放和采集等待](SHORT-OPTIMIZATIONS.md#短时验证)
+
+
 ## The “80% of MSTSC” goal
 
 “80% performance” is not a standardized metric. It is a provisional product goal, **not a result**. Establish a reproducible multidimensional comparison for office/productivity tasks: input responsiveness, frame pacing, text clarity, bandwidth and host/client resources. Do not average incompatible values into one misleading number.

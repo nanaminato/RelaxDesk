@@ -19,6 +19,8 @@ using RelaxDesk.Tests.Transport;
 
 switch (args)
 {
+    case ["--short-optimizations"]:
+        await ShortOptimizationChecks.Run(report: true); return;
     case ["--pipeline-metrics"]:
         Console.WriteLine($"PASS {await MetricsChecks.Run()} pipeline metrics checks"); return;
     case ["--display-window-layout"]:
@@ -258,6 +260,7 @@ await ControlFallbackChecks.Run();
 await SessionAttachmentChecks.Run();
 await LoopbackRelayChecks.Run();
 int count = await SessionAdmissionChecks.Run();
+count += await ShortOptimizationChecks.Run();
 TotpAdmissionChecks.Run();
 Console.WriteLine($"PASS {count} session admission checks");
 void Check(bool result) { if (!result) throw new Exception($"Test {count + 1} failed"); count++; }
