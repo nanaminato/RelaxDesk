@@ -127,7 +127,7 @@
     "Viewer.Picture444LocalFallback": "H.264 4:4:4 unavailable: the Viewer FFmpeg probe failed. Using a compatible format.",
     "Viewer.Picture444HostFallback": "H.264 4:4:4 unavailable: the Host did not offer a compatible encoder. Using a compatible format.",
     "Viewer.Picture444RuntimeFallback": "The Host switched from H.264 4:4:4 to a compatible format.",
-    "Viewer.PictureLosslessHint": "RGB lossless preserves captured pixels at original resolution over TCP. It uses more bandwidth.",
+    "Viewer.PictureLosslessHint": "RGB lossless preserves captured pixels at original resolution. It uses more bandwidth.",
     "Viewer.AutomaticQualityPreference": "Adaptive quality preference",
     "Viewer.AutomaticSmoothness": "Favor smoothness",
     "Viewer.AutomaticBandwidth": "Favor lower data use",

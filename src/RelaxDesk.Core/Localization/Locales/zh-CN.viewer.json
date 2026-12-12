@@ -127,7 +127,7 @@
     "Viewer.Picture444LocalFallback": "Viewer 的 FFmpeg 4:4:4 探测未通过，已回退至兼容格式。",
     "Viewer.Picture444HostFallback": "Host 未提供可用的 H.264 4:4:4 编码器，已回退至兼容格式。",
     "Viewer.Picture444RuntimeFallback": "Host 已从 H.264 4:4:4 切换至兼容格式。",
-    "Viewer.PictureLosslessHint": "RGB 无损通过 TCP 保留原始分辨率和采集像素，占用更多带宽。",
+    "Viewer.PictureLosslessHint": "RGB 无损保留原始分辨率和采集像素，占用更多带宽。",
     "Viewer.AutomaticQualityPreference": "自适应画质偏好",
     "Viewer.AutomaticSmoothness": "流畅优先",
     "Viewer.AutomaticBandwidth": "省流优先",

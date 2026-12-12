@@ -1,3 +1,4 @@
+using RelaxDesk.Core.Transport;
 using System.Net;
 using System.Net.Sockets;
 using RelaxDesk.Core.Connection;
@@ -9,6 +10,13 @@ namespace RelaxDesk.Tests.Media;
 
 internal static class VideoStallChecks
 {
+    private sealed class Source(Func<CancellationToken, Task<MediaFrame>> read) : IVideoFrameChannel
+    {
+        public string TransportName => "TCP/TLS";
+        public Task<MediaFrame> Read(CancellationToken cancellation) => read(cancellation);
+        public Task Write(MediaFrame frame, CancellationToken cancellation) => throw new NotSupportedException();
+    }
+
     public static async Task<int> Run()
     {
         int count = 0;
@@ -27,6 +35,51 @@ internal static class VideoStallChecks
             return state;
         }
 
+        var stuck = Moving();
+        Check(stuck.Poll(1000, true, 3, 3, 0, 10) == Probe, "probe stalled TCP");
+        Check(stuck.Acknowledge(10, 1050, false, behind: true), "host ahead");
+        Check(stuck.Poll(1250, true, 3, 3, 0, 11) == Refresh, "request independent frame first");
+        Check(stuck.Poll(2750, true, 3, 3, 0, 11) == None, "give refresh time");
+        Check(stuck.Poll(3000, true, 3, 3, 0, 11) == Rebind, "replace only video when still behind");
+
+        var sample = new MediaFrame(MediaCodec.H264444, 1, 50, 1280, 720, true, false, 0, 0, [], new byte[6200]);
+        new Random(42).NextBytes(sample.Data);
+        foreach (var codec in new[] { MediaCodec.H264, MediaCodec.Hevc, MediaCodec.H264444,
+                     MediaCodec.DeflateBgra, MediaCodec.DeflateBgraTiles })
+        {
+            var pieces = new List<ReadOnlyMemory<byte>>();
+            var channel = new DatagramVideoChannel(1200,
+                (bytes, _) => { pieces.Add(bytes.ToArray()); return ValueTask.CompletedTask; },
+                _ => { var part = pieces[^1]; pieces.RemoveAt(pieces.Count - 1); return ValueTask.FromResult(part); });
+            var test = sample with { Codec = codec, HardwareEncoded = codec == MediaCodec.Hevc };
+            await channel.Write(test, default);
+            pieces.RemoveAt(1);
+            pieces.Reverse();
+            var partial = pieces.ToArray();
+            pieces.Clear();
+            await channel.Write(test with { Sequence = 2 }, default);
+            pieces.AddRange(partial);
+            var intact = await channel.Read(default);
+            Check(intact.Sequence == 2 && intact.Codec == codec && intact.Data.SequenceEqual(test.Data), $"loss/reorder {codec}");
+            try
+            {
+                await channel.Write(test with { Codec = MediaCodec.DeflateBgraDelta, KeyFrame = false, HardwareEncoded = false }, default);
+                Check(false, "unreliable delta");
+            }
+            catch (InvalidDataException) { Check(true, "rejected unreliable delta"); }
+        }
+
+        Check(!MediaProtocol.CanStartPath(sample with { KeyFrame = false }), "no 444 inter frame at switch");
+        var retired = false;
+        var wait = new TaskCompletionSource<MediaFrame>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var path = new ReplaceableTcpVideo(new Source(token => wait.Task.WaitAsync(token)), () => retired = true);
+        var pending = path.Read(default);
+        var offer = new Packet(TcpVideoRebindProtocol.Offer, 5, Text: new string('A', 64));
+        Check(!path.Accept(offer) && path.Request(5) && !path.Request(6), "one requested replacement");
+        Check(!path.Accept(offer with { Sequence = 4 }) && !path.Accept(offer with { Text = "bad" }), "reject invalid offer");
+        Check(path.Accept(offer) && !path.Accept(offer), "reject replay");
+        path.Publish(new Source(_ => Task.FromResult(sample)));
+        Check(await pending.WaitAsync(TimeSpan.FromSeconds(1)) == sample && retired && path.Revision == 1, "replace blocked read");
         var idle = new VideoStallRecovery();
         idle.Poll(0, true, 0, 0, 0, 1);
         Check(idle.Poll(9000, true, 0, 0, 2, 1) == None, "no first frame");

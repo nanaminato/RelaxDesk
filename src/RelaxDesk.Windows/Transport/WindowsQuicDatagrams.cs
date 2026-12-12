@@ -161,7 +161,7 @@ public sealed partial class WindowsQuicDatagrams : IQuicDatagrams, IQuicPathStat
     public ValueTask SendAsync(ReadOnlyMemory<byte> data, CancellationToken cancellation) =>
         SendAsync(data, cancellation, null);
 
-    public ValueTask SendRecoveredVideoAsync(ReadOnlyMemory<byte> data, CancellationToken cancellation) =>
+    public ValueTask SendVideoWithStallLimitAsync(ReadOnlyMemory<byte> data, CancellationToken cancellation) =>
         SendAsync(data, cancellation, DatagramVideoChannel.HeartbeatInterval);
 
     private async ValueTask SendAsync(ReadOnlyMemory<byte> data, CancellationToken cancellation, TimeSpan? stallLimit)
@@ -179,7 +179,7 @@ public sealed partial class WindowsQuicDatagrams : IQuicDatagrams, IQuicPathStat
                 // Time only a queue stall. Each accepted fragment starts a new budget.
                 blockedAt ??= Stopwatch.GetTimestamp();
                 if (Stopwatch.GetElapsedTime(blockedAt.Value) >= limit)
-                    throw new IOException("Recovered QUIC video send queue stopped making progress");
+                    throw new IOException("QUIC video send queue stopped making progress");
             }
             await Task.Delay(2, cancellation);
         }

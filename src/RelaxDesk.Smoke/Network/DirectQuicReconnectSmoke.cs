@@ -16,7 +16,10 @@ internal static class DirectQuicReconnectSmoke
 {
     public static async Task Run(string hostPath, string mode)
     {
-        bool offerUpgrade = mode != "tcp";
+        bool forceLoss = mode is "rgb-fallback" or "444-fallback";
+        bool codecUdp = forceLoss || mode is "rgb-udp" or "444-udp";
+        bool rgb = mode is "rgb-udp" or "rgb-fallback";
+        bool offerUpgrade = !codecUdp && mode is not ("tcp" or "rebind");
         bool expectUpgrade = mode is "upgrade" or "cancel" or "probe-failure";
         var fixture = Directory.CreateTempSubdirectory("relaxdesk-quic-reconnect-");
         var listener = new TcpListener(IPAddress.Loopback, 0);
@@ -34,7 +37,11 @@ internal static class DirectQuicReconnectSmoke
         UdpLossRelay? udp = null;
         using var viewer = new SessionClient
         {
-            Network = NetworkMode.Tcp,
+            Network = forceLoss ? NetworkMode.Auto : codecUdp ? NetworkMode.Udp : NetworkMode.Tcp,
+            DeflateOnly = rgb,
+            OfferLosslessRgbTiles = rgb,
+            OfferH264444 = codecUdp && !rgb,
+            RequestTcpVideoRebind = mode == "rebind",
             RequestQuicRecovery = true,
             RecoverDirectQuicAfterTcpReconnect = offerUpgrade,
             RequestFileResume = false,
@@ -42,6 +49,7 @@ internal static class DirectQuicReconnectSmoke
             ConnectQuic = (endpoint, certificate) =>
             {
                 if (mode == "probe-failure") throw new IOException("Injected QUIC attachment failure");
+                if (codecUdp && !forceLoss) return WindowsQuicDatagrams.Connect(endpoint, certificate);
                 udp = new UdpLossRelay(endpoint);
                 return WindowsQuicDatagrams.Connect(udp.Endpoint, certificate);
             }
@@ -63,6 +71,50 @@ internal static class DirectQuicReconnectSmoke
             if (viewer.DisplayState is { } display)
                 await Wire.Write(control, new("display-ready-v2", 1, DisplayGeneration: display.Generation), ct);
             var firstTcp = await viewer.Video.Read(ct);
+            if (codecUdp)
+            {
+                if (viewer.Video.TransportName != "UDP" ||
+                    (rgb ? !viewer.SupportsLosslessRgbTiles || viewer.SupportsLosslessRgbDelta ||
+                        firstTcp.Codec is not (MediaCodec.DeflateBgra or MediaCodec.DeflateBgraTiles)
+                        : firstTcp.Codec != MediaCodec.H264444))
+                    throw new IOException($"Unexpected {firstTcp.Codec} over {viewer.Video.TransportName}");
+                if (forceLoss)
+                {
+                    var timer = Stopwatch.StartNew();
+                    udp!.EnableLoss(every: 1);
+                    MediaFrame resumed;
+                    do { resumed = await viewer.Video.Read(ct); } while (viewer.Video.TransportName == "UDP");
+                    if (viewer.Video.TransportName != "TCP/TLS" || !MediaProtocol.CanStartPath(resumed) ||
+                        resumed.Sequence <= firstTcp.Sequence || (rgb
+                            ? resumed.Codec is not (MediaCodec.DeflateBgra or MediaCodec.DeflateBgraTiles)
+                            : resumed.Codec != MediaCodec.H264444))
+                        throw new IOException("Incorrect fallback boundary");
+                    Console.WriteLine($"PASS {mode} QUIC to TCP/TLS elapsed_ms={timer.ElapsedMilliseconds} codec={resumed.Codec}");
+                    return;
+                }
+                Console.WriteLine($"PASS {mode} pinned QUIC frame {firstTcp.Codec} bytes={firstTcp.Data.Length}");
+                return;
+            }
+            if (mode == "rebind")
+            {
+                await Wire.Write(control, new("ping-v2", 2, QueryVideoQueue: true, Text: TcpVideoRebindProtocol.Capability), ct);
+                Packet probe;
+                do { probe = await SessionControl.Read(control, ct); } while (probe.Kind != "pong-v2" || probe.Sequence != 2);
+                if (!long.TryParse(probe.Text, out var written) || written < firstTcp.Sequence)
+                    throw new IOException("Missing Host send progress");
+                if (!viewer.BeginVideoRebind(3)) throw new IOException("Rebind not negotiated");
+                await Wire.Write(control, new("keyframe-v2", 3, Text: TcpVideoRebindProtocol.Capability), ct);
+                Packet offer;
+                do { offer = await SessionControl.Read(control, ct); } while (offer.Kind != TcpVideoRebindProtocol.Offer);
+                await viewer.RebindVideo(offer, ct);
+                var frame = await viewer.Video.Read(ct);
+                if (frame.Sequence <= firstTcp.Sequence || !MediaProtocol.CanStartPath(frame) || viewer.VideoTransportRevision != 1)
+                    throw new IOException("Invalid replacement frame");
+                await Wire.Write(control, new("ping-v2", 4), ct);
+                do { offer = await SessionControl.Read(control, ct); } while (offer.Kind != "pong-v2" || offer.Sequence != 4);
+                Console.WriteLine("PASS authenticated TCP video replacement with original control connection");
+                return;
+            }
             if (viewer.ReadSessionPaths() != new SessionPaths(SessionPath.DirectTcp, SessionPath.DirectTcp) ||
                 viewer.SupportsQuicRecovery != expectUpgrade)
                 throw new IOException("Initial reconnect frame or negotiated capability did not match expectations");

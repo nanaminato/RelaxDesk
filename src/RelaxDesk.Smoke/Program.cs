@@ -72,7 +72,7 @@ switch (args)
         await SystemAudioCodecBenchmark.Run(); return;
     case [var audioRecoveryHost, "--audio-recovery-smoke"]:
         await AudioRecoverySmoke.Run(audioRecoveryHost); return;
-    case [var reconnectHost, "--direct-quic-reconnect", "upgrade" or "legacy" or "tcp" or "cancel" or "probe-failure"]:
+    case [var reconnectHost, "--direct-quic-reconnect", "upgrade" or "legacy" or "tcp" or "cancel" or "probe-failure" or "rebind" or "rgb-udp" or "444-udp" or "rgb-fallback" or "444-fallback"]:
         await DirectQuicReconnectSmoke.Run(reconnectHost, args[2]);
         return;
     case ["--audio-stream-contracts"]:

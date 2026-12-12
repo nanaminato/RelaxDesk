@@ -127,7 +127,7 @@
     "Viewer.Picture444LocalFallback": "Viewer の FFmpeg 4:4:4 テストに失敗したため、互換形式を使用します。",
     "Viewer.Picture444HostFallback": "Host が 4:4:4 エンコーダーを提供しないため、互換形式を使用します。",
     "Viewer.Picture444RuntimeFallback": "Host は H.264 4:4:4 から互換形式に切り替えました。",
-    "Viewer.PictureLosslessHint": "RGB 可逆は元の解像度を保持し、TCP で転送します。帯域幅の使用量が増えます。",
+    "Viewer.PictureLosslessHint": "RGB 可逆は元の解像度を保持して転送します。帯域幅の使用量が増えます。",
     "Viewer.AutomaticQualityPreference": "自動画質の優先設定",
     "Viewer.AutomaticSmoothness": "滑らかさを優先",
     "Viewer.AutomaticBandwidth": "データ節約を優先",

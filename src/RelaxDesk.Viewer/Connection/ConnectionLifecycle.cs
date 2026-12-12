@@ -79,14 +79,14 @@ public sealed partial class ViewerWindow
         switch (pictureMode.SelectedIndex)
         {
             case 3:
-                target = target with { RgbLossless = true, Network = NetworkMode.Tcp };
+                target = target with { RgbLossless = true };
                 break;
             case 4:
-                target = target with { H264444 = true, Network = NetworkMode.Tcp };
+                target = target with { H264444 = true };
                 break;
         }
 
-        if (!target.RgbLossless && !target.H264444 && _smoke?.RequireUdp == true) target = target with { Network = NetworkMode.Udp };
+        if (_smoke?.RequireUdp == true) target = target with { Network = NetworkMode.Udp };
         await RunConnection(target, attemptForVerification);
     }
 

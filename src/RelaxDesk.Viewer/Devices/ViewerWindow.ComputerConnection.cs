@@ -394,8 +394,7 @@ public sealed partial class ViewerWindow
         var directEndpoints = device.AdditionalEndpoints;
         if (device.Endpoint is { } primary && relay is not null)
             directEndpoints = [primary, .. directEndpoints ?? []];
-        if (_preferences.RgbLossless || _preferences.H264444) network = NetworkMode.Tcp;
-        else if (relay is not null && network != NetworkMode.Tcp) network = NetworkMode.Auto;
+        if (relay is not null && network != NetworkMode.Tcp) network = NetworkMode.Auto;
 
         var target = new ConnectionTarget(device.Endpoint?.Address ?? device.Relay!.DeviceId,
             device.Endpoint?.Port ?? 48200, false,

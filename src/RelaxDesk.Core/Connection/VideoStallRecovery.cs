@@ -2,7 +2,7 @@ namespace RelaxDesk.Core.Connection;
 
 internal sealed class VideoStallException() : IOException("Video and control probe stalled");
 
-internal enum VideoStallAction { None, Probe, Healthy, Refresh, SlowReply, Resumed, Unresolved, Reconnect }
+internal enum VideoStallAction { None, Probe, Healthy, Refresh, SlowReply, Resumed, Unresolved, Rebind, Reconnect }
 
 // One instance per connection. The UI samples cumulative counters; the control reader
 // acknowledges only the dedicated probe. All times use the same monotonic millisecond clock.
@@ -11,7 +11,7 @@ internal sealed class VideoStallRecovery
     private readonly Lock _sync = new();
     private long _received, _presented, _inputs, _lastOutput, _lastReceive, _nextProbe;
     private long _sequence, _started;
-    private bool _enabled, _moving, _armed, _refresh, _queued, _slowReported;
+    private bool _enabled, _moving, _armed, _refresh, _queued, _slowReported, _behind;
     private long? _reply;
     public long GapMilliseconds { get; private set; }
 
@@ -25,13 +25,14 @@ internal sealed class VideoStallRecovery
         lock (_sync) _sequence = 0;
     }
 
-    public bool Acknowledge(long sequence, long now, bool queued)
+    public bool Acknowledge(long sequence, long now, bool queued, bool behind = false)
     {
         lock (_sync)
         {
             if (_sequence == 0 || sequence != _sequence || _reply.HasValue) return false;
             _reply = now;
             _queued = queued;
+            _behind = behind;
             return true;
         }
     }
@@ -70,7 +71,7 @@ internal sealed class VideoStallRecovery
             {
                 _armed |= input || incoming;
                 if (!_armed || GapMilliseconds < 500 || now < _nextProbe) return VideoStallAction.None;
-                _armed = _refresh = _queued = _slowReported = false;
+                _armed = _refresh = _queued = _slowReported = _behind = false;
                 _reply = null;
                 _sequence = nextSequence;
                 _started = now;
@@ -84,7 +85,12 @@ internal sealed class VideoStallRecovery
                 _sequence = 0;
                 return VideoStallAction.Reconnect;
             }
-            if (!_refresh && ((_reply ?? now) - _started >= 750 || _queued || _lastReceive > _lastOutput))
+            if (_behind && _refresh && elapsed >= 2000 && _lastReceive <= _started)
+            {
+                _sequence = 0;
+                return VideoStallAction.Rebind;
+            }
+            if (!_refresh && (_behind || (_reply ?? now) - _started >= 750 || _queued || _lastReceive > _lastOutput))
             {
                 _refresh = true;
                 return VideoStallAction.Refresh;

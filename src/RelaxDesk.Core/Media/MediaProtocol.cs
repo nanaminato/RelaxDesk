@@ -12,6 +12,13 @@ public static class MediaProtocol
 {
     public const int HeaderSize = 72, PayloadLimit = 32 * 1024 * 1024, MetadataLimit = 1024 * 1024;
     public const string Hevc = "hevc";
+    public static bool CanStartPath(MediaFrame frame) => frame.Codec switch
+    {
+        MediaCodec.DeflateBgra or MediaCodec.DeflateBgraTiles => true,
+        MediaCodec.DeflateBgraDelta => false,
+        _ => frame.KeyFrame
+    };
+
     public static bool IsStandardVideo(MediaCodec? codec) => codec is MediaCodec.H264 or MediaCodec.Hevc;
     public const string H264444SixThreads = "h264-444-six-threads";
     public const string H264444ShortGop = "h264-444-short-gop-test";

@@ -218,7 +218,7 @@ internal sealed class RemoteDesktopSession : IDisposable
 
         using var relay = relayTarget is null ? null : new DeviceRelayTransport(relayTarget, directoryAliases);
         bool recoverDirectQuic = reconnectOnly && preferTcp && relay is null;
-        bool datagrams = !OriginalPicture && allowLocalCandidates && MobileQuicDatagrams.Available && (!preferTcp || recoverDirectQuic ||
+        bool datagrams = allowLocalCandidates && MobileQuicDatagrams.Available && (!preferTcp || recoverDirectQuic ||
             reconnectOnly && relay is not null && pathPreference == ConnectionPathPreference.Automatic && LibjuiceIceVideoPath.Available);
         AndroidVideoPreferences offeredPreferences;
         lock (videoSettingsLock) offeredPreferences = videoPreferences;
@@ -231,7 +231,7 @@ internal sealed class RemoteDesktopSession : IDisposable
             AdditionalDirectEndpoints = additionalDirectEndpoints,
             DirectPathCache = directPathCache,
             DeviceProfileId = deviceProfileId,
-            Network = preferTcp || OriginalPicture ? NetworkMode.Tcp : NetworkMode.Auto,
+            Network = preferTcp ? NetworkMode.Tcp : NetworkMode.Auto,
             ConnectQuic = datagrams ? MobileQuicDatagrams.Connect : null,
             RequestQuicRecovery = datagrams,
             RequestQuicAttachments = datagrams && MobileQuicDatagrams.ReliableStreamsAvailable,

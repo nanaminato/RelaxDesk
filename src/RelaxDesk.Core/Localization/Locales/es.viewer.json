@@ -127,7 +127,7 @@
     "Viewer.Picture444LocalFallback": "Falló la prueba FFmpeg 4:4:4 del Viewer. Se usa un formato compatible.",
     "Viewer.Picture444HostFallback": "El Host no ofreció un codificador 4:4:4 válido. Se usa un formato compatible.",
     "Viewer.Picture444RuntimeFallback": "El Host cambió de H.264 4:4:4 a un formato compatible.",
-    "Viewer.PictureLosslessHint": "El modo RGB sin pérdida conserva los píxeles a la resolución original por TCP y consume más ancho de banda.",
+    "Viewer.PictureLosslessHint": "El modo RGB sin pérdida conserva los píxeles a la resolución original y consume más ancho de banda.",
     "Viewer.AutomaticQualityPreference": "Preferencia de calidad adaptativa",
     "Viewer.AutomaticSmoothness": "Priorizar fluidez",
     "Viewer.AutomaticBandwidth": "Priorizar el ahorro de datos",

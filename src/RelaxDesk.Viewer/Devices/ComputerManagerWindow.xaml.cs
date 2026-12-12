@@ -491,7 +491,7 @@ public sealed partial class ComputerManagerWindow : Window
         detailPanel.DataContext = card;
         detailPanel.Visibility = Visibility.Visible;
         var options = card.Device.Preferences;
-        string transport = options.RgbLossless || options.H264444 || options.Network == 1 ? "TCP" :
+        string transport = options.Network == 1 ? "TCP" :
             options.Network == 2 && card.Device.Relay is null ? "UDP" : Strings.Get("Common.Automatic");
         string height = options.VideoMaximumHeight is int limit ? $"{limit}p" : Strings.Get("Common.Automatic");
         string Label(string key) => Strings.Get(key).TrimEnd(' ', ':', '\uFF1A');

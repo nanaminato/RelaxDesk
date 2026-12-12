@@ -35,7 +35,7 @@ Android 连接端与 Windows 共用[弱网停帧检测和恢复策略](WEAK-NETW
 
 会话工具栏的「显示」设置可切换流量速率单位。默认显示 `kb/s · Mb/s`，也可选择 `KB/s · MB/s`。选择会保存到本机，并适用于指标面板的上行与下行。
 
-当前 Android 视频使用 TCP/TLS 和原生 MediaCodec H.264 解码，尚未提供 Windows Viewer 的 QUIC 视频路径。硬件解码与低延迟选项取决于设备支持；Deflate 视频不受支持。
+标准视频和 RGB 原画均可使用 TCP/TLS 或可用的 QUIC 数据报路径。原画在 UDP 上只接受独立的 Deflate 整帧或分块。详见[弱网恢复](WEAK-NETWORK-RECOVERY.md)。
 
 画质菜单可选帧率上限、H.264 目标码率和自动调节；设置保存在本机。目标不是实际交付值，较高档位需 Host 支持。已有画面、输入及 AudioTrack 播放路径；不要将 Windows 的文件/剪贴板集成功能推定为 Android 已提供相同体验。
 

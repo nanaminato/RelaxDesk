@@ -123,6 +123,8 @@ public sealed class DatagramVideoChannel : IVideoFrameChannel
     public async Task Write(MediaFrame frame, CancellationToken cancellation)
     {
         long length = (long)MediaProtocol.HeaderSize + frame.Metadata.Length + frame.Data.Length;
+        if (frame.Codec == MediaCodec.DeflateBgraDelta)
+            throw new InvalidDataException("RGB deltas require ordered reliable delivery");
         if (length > MaxFrameBytes) throw new DatagramFrameSizeException();
         int headerOffset = HeaderSize + _fragmentBytes;
         byte[] datagram = System.Buffers.ArrayPool<byte>.Shared.Rent(headerOffset + MediaProtocol.HeaderSize);
@@ -199,7 +201,8 @@ public sealed class DatagramVideoChannel : IVideoFrameChannel
                 RetireThrough(_pending.GetKeyAtIndex(0), RetirementReason.Expired);
             if (IsHeartbeat(message.Span, out long latestSent))
             {
-                silence?.CancelAfter(SilenceLimit);
+                // A live sender with undeliverable frames must not keep a broken video path alive.
+                if (latestSent <= _lastDelivered) silence?.CancelAfter(SilenceLimit);
                 if (latestSent > Math.Max(_retiredSequence, _lastDelivered) &&
                     _pending.Count == 0 && latestSent != _probedTailSequence)
                 {
@@ -308,6 +311,8 @@ public sealed class DatagramVideoChannel : IVideoFrameChannel
     {
         var header = MediaProtocol.ReadDatagramHeader(fragment, sequence, bytes, _displayGeneration,
             _videoGeneration, out int metadata, out int payload);
+        if (header.Codec == MediaCodec.DeflateBgraDelta)
+            throw new InvalidDataException("Unexpected RGB delta datagram");
         return header with { Metadata = new byte[metadata], Data = new byte[payload] };
     }
 

@@ -144,11 +144,11 @@ internal static class VideoHostSession
         }
         var originalDesktop = synthetic ? null : WindowsSessionAccess.Read();
         bool lockedConsole = elevated?.LockedConsole == true;
-        if (!lockedConsole && capabilities is ["deflate"] && hello.Network is null &&
+        if (!lockedConsole && capabilities is ["deflate"] &&
             hello.Capabilities?.Contains(LosslessRgbTiles.Capability) == true)
             {
             capabilities = [.. capabilities, LosslessRgbTiles.Capability];
-            if (hello.Capabilities.Contains(LosslessRgbDelta.Capability))
+            if (hello.Network is null && hello.Capabilities.Contains(LosslessRgbDelta.Capability))
                 capabilities = [.. capabilities, LosslessRgbDelta.Capability];
         }
         void CheckServiceDesktop(WindowsSessionSnapshot snapshot)
@@ -388,6 +388,10 @@ internal static class VideoHostSession
             hello.Capabilities?.Contains(OpusAudioDatagrams.Capability) == true;
         if (offerAudioDatagrams) approvedCodecs = [.. approvedCodecs, OpusAudioDatagrams.Capability];
         if (opusFormat is not null) approvedCodecs = [.. approvedCodecs, opusFormat];
+        bool canRebind = hello.Kind == FullControlProtocol.PasswordRequest &&
+            (attachments is not null || backend == "test-software") && !lockedConsole && !offerQuic && !recoverVideo &&
+            !offerDirectTcp && hello.Capabilities?.Contains(TcpVideoRebindProtocol.Capability) == true;
+        if (canRebind) approvedCodecs = [.. approvedCodecs, TcpVideoRebindProtocol.Capability];
         if (audioRecovery) approvedCodecs = [.. approvedCodecs, AudioRecoveryProtocol.Capability];
         bool offerControlFallback = hello.QuicControl == true && !lockedConsole &&
             hello.Capabilities?.Contains(ControlFallbackChannel.Capability) == true;
@@ -540,7 +544,9 @@ internal static class VideoHostSession
         var standbyMedia = relayVideoConnection?.Stream ?? media;
         bool directTcpStandby = relayVideoConnection is not null;
         IVideoFrameChannel videoChannel = quicBudget != 0
-            ? new DatagramVideoChannel(quicBudget, datagrams!.SendAsync, datagrams!.ReceiveAsync, displayVersion != 0, video is not null)
+            ? new DatagramVideoChannel(quicBudget,
+                hello.Network == NetworkMode.Auto ? datagrams!.SendVideoWithStallLimitAsync : datagrams!.SendAsync,
+                datagrams!.ReceiveAsync, displayVersion != 0, video is not null)
             : new TcpTlsVideoChannel(media!, displayVersion != 0, video is not null);
         IVideoFrameChannel? standbyVideo = (directTcpStandby || quicBudget != 0 || recoverVideo) && standbyMedia is not null
             ? new TcpTlsVideoChannel(standbyMedia, displayVersion != 0, video is not null) : null;
@@ -649,7 +655,7 @@ internal static class VideoHostSession
         using var session = CancellationTokenSource.CreateLinkedTokenSource(stop);
         using var quicControl = tryQuicControl ? await SelectQuicAttachment("control") : null;
         bool prepareDirectControl = offerDirectControl && quicControl is null;
-        bool stopAttachmentListener = attachments is null && !fixtureDisplays && !microphoneFixture && !fileRecovery && !audioRecovery;
+        bool stopAttachmentListener = attachments is null && !canRebind && !fixtureDisplays && !microphoneFixture && !fileRecovery && !audioRecovery;
         if (stopAttachmentListener && !prepareDirectControl) listener.Stop();
         async Task<IncomingConnection?> PrepareDirectControl()
         {
@@ -1084,9 +1090,13 @@ internal static class VideoHostSession
         long lastVideoPauseRequest = 0;
         var independentVideoPause = new System.Collections.Concurrent.ConcurrentDictionary<string, long>(StringComparer.Ordinal);
         int forceKeyFrame = 1;
+        long lastVideoWritten = 0;
+        TcpTlsVideoChannel? replacement = null;
+        using var replacementOwner = new ReplacementOwner();
         int disableHevc = 0;
         int forceIndependentRgb = 0;
         int fallbackRequested = 0;
+        using var initialUdpLifetime = CancellationTokenSource.CreateLinkedTokenSource(session.Token);
         string? hostFallbackReason = null;
         RecoveryProbe? currentProbe = null;
         long lastRecoveryOffer = 0;
@@ -1231,7 +1241,7 @@ internal static class VideoHostSession
                                     Volatile.Write(ref preparedRecoveryControl, attempt);
                                 }
                                 Volatile.Write(ref recoveryVideo, new RecoveredPath(candidate, new DatagramVideoChannel(budget,
-                                    candidate.SendRecoveredVideoAsync, candidate.ReceiveAsync, displayVersion != 0, video is not null,
+                                    candidate.SendVideoWithStallLimitAsync, candidate.ReceiveAsync, displayVersion != 0, video is not null,
                                     recoveryDiagnostic: message => HostSessionLog.Write($"{message} attempt={attempt}")), budget));
                                 Interlocked.Exchange(ref forceKeyFrame, 1);
                                 while (Volatile.Read(ref recoveryVideo) is not null)
@@ -1298,6 +1308,8 @@ internal static class VideoHostSession
         void RequestTcpFallback(string? reason = null)
         {
             if (Interlocked.Exchange(ref fallbackRequested, 1) != 0) return;
+            // Release an in-flight fragment write as soon as the standby path is selected.
+            if (quicBudget != 0) initialUdpLifetime.Cancel();
             Volatile.Write(ref hostFallbackReason, reason);
             Interlocked.Exchange(ref forceKeyFrame, 1);
             HostSessionLog.Write($"media_transport=TCP/TLS fallback={reason ?? "udp-viewer-request"}");
@@ -1853,7 +1865,10 @@ internal static class VideoHostSession
                     }
                 }
 
-                if (!gate.AcceptControl(packet)) throw new InvalidDataException("Unauthorized control event");
+                bool progressProbe = canRebind && packet == new Packet("ping-v2", packet.Sequence,
+                    Text: TcpVideoRebindProtocol.Capability, QueryVideoQueue: true);
+                if (!gate.AcceptControl(progressProbe ? packet with { Text = null } : packet))
+                    throw new InvalidDataException("Unauthorized control event");
                 switch (packet.Kind)
                 {
                     case VideoSettingsProtocol.RequestKind:
@@ -1874,6 +1889,26 @@ internal static class VideoHostSession
                         break;
                     }
                     case "keyframe-v2":
+                        if (packet.Text == TcpVideoRebindProtocol.Capability)
+                        {
+                            if (!canRebind || replacement is not null ||
+                                packet != new Packet("keyframe-v2", packet.Sequence, Text: TcpVideoRebindProtocol.Capability))
+                                throw new InvalidDataException("Invalid video rebind request");
+                            using var limit = CancellationTokenSource.CreateLinkedTokenSource(session.Token);
+                            limit.CancelAfter(TimeSpan.FromSeconds(5));
+                            var fresh = new SessionTicket(DateTimeOffset.UtcNow.AddSeconds(5));
+                            using var slot = attachments?.Register("media-v2", fresh);
+                            await WriteControl(new(TcpVideoRebindProtocol.Offer, packet.Sequence, Text: fresh.Value));
+                            var incoming = await Attach(slot, 2048, limit.Token);
+                            replacementOwner.Connection = incoming;
+                            if (incoming.First != new Packet("media-v2", Text: fresh.Value) ||
+                                !fresh.Consume(incoming.First.Text, DateTimeOffset.UtcNow))
+                                throw new AuthenticationException("Invalid video rebind ticket");
+                            if (incoming.Socket is { } socket) socket.SendBufferSize = 64 * 1024;
+                            await Wire.Write(incoming.Stream, new Packet("media-approved-v2"), limit.Token);
+                            Volatile.Write(ref replacement, new TcpTlsVideoChannel(incoming.Stream, displayVersion != 0, video is not null));
+                            HostSessionLog.Write("video_rebind attached");
+                        }
                         if (packet.Hevc && capabilities.Contains(MediaProtocol.Hevc))
                             Interlocked.Exchange(ref disableHevc, 1);
                         Interlocked.Exchange(ref forceIndependentRgb, 1);
@@ -1897,7 +1932,10 @@ internal static class VideoHostSession
                         var fallbackReason = packet.QueryVideoQueue == true && sendStats is null ? Volatile.Read(ref hostFallbackReason) : null;
                         var audioQueue = packet.QueryVideoQueue == true && opusFormat is not null
                             ? Volatile.Read(ref activeAudio)?.ReadSendQueue() : null;
-                        await WriteControl(new Packet("pong-v2", packet.Sequence, QuicSend: sendStats, VideoQueue: queueSample,
+                        await WriteControl(new Packet("pong-v2", packet.Sequence,
+                            Text: progressProbe
+                                ? Interlocked.Read(ref lastVideoWritten).ToString(System.Globalization.CultureInfo.InvariantCulture) : null,
+                            QuicSend: sendStats, VideoQueue: queueSample,
                             VideoFallbackReason: fallbackReason, AudioSendQueue: audioQueue));
                         break;
                     }
@@ -2010,8 +2048,7 @@ internal static class VideoHostSession
                         Interlocked.Exchange(ref forceKeyFrame, 1);
                         continue;
                     }
-                    bool independentlyDecodable = frame.KeyFrame ||
-                        (!MediaProtocol.IsStandardVideo(frame.Codec) && frame.Codec != MediaCodec.H264444);
+                    bool independentlyDecodable = MediaProtocol.CanStartPath(frame);
                     var candidate = Volatile.Read(ref recoveryVideo);
                     if (candidate is not null && Volatile.Read(ref recoveryAborted) != 0)
                     {
@@ -2024,13 +2061,24 @@ internal static class VideoHostSession
                         usingRecoveredUdp = true;
                     if (Volatile.Read(ref fallbackRequested) != 0 && !usingStandby)
                     {
-                        if (MediaProtocol.IsStandardVideo(frame.Codec) && !frame.KeyFrame)
+                        if (!independentlyDecodable)
                         {
                             Interlocked.Exchange(ref forceKeyFrame, 1);
                             continue;
                         }
                         usingStandby = true;
                         RetireInitialVideoPath();
+                    }
+                    if (Volatile.Read(ref replacement) is { } freshVideo && !ReferenceEquals(videoChannel, freshVideo))
+                    {
+                        if (!independentlyDecodable)
+                        {
+                            Interlocked.Exchange(ref forceKeyFrame, 1);
+                            continue;
+                        }
+                        rgbReference = null;
+                        rgbDeltaCount = 0;
+                        videoChannel = freshVideo;
                     }
                     var output = usingRecoveredUdp ? candidate!.Video : usingStandby ? standbyVideo! : videoChannel;
                     bool losslessTcp = (frame.Codec is MediaCodec.DeflateBgra or MediaCodec.DeflateBgraTiles) && output is TcpTlsVideoChannel;
@@ -2057,7 +2105,8 @@ internal static class VideoHostSession
                             EncodeMicroseconds = frame.EncodeMicroseconds + (long)Stopwatch.GetElapsedTime(encodeStarted).TotalMicroseconds
                         };
                     }
-                    using var deadline = CancellationTokenSource.CreateLinkedTokenSource(session.Token);
+                    using var deadline = CancellationTokenSource.CreateLinkedTokenSource(
+                        quicBudget != 0 && !usingStandby && !usingRecoveredUdp ? initialUdpLifetime.Token : session.Token);
                     if (!losslessTcp) deadline.CancelAfter(TimeSpan.FromSeconds(2));
                     int frameBytes = MediaProtocol.HeaderSize + frame.Metadata.Length + frame.Data.Length;
                     var sendPacer = frame.Codec == MediaCodec.H264444 && output is TcpTlsVideoChannel ? chromaPacer : null;
@@ -2098,17 +2147,22 @@ internal static class VideoHostSession
                     {
                         RequestTcpFallback(directTcpStandby ? TcpVideoFallbackProtocol.Reason :
                             error is DatagramFrameSizeException ? "udp-frame-too-large" : "udp-host-send-interrupted");
-                        if (error is not DatagramFrameSizeException || (MediaProtocol.IsStandardVideo(frame.Codec) && !frame.KeyFrame))
+                        if (error is not DatagramFrameSizeException || !independentlyDecodable)
                             continue;
                         // The length check runs before any UDP fragment is sent.
                         usingStandby = true;
                         if (frame.Codec is MediaCodec.DeflateBgra or MediaCodec.DeflateBgraTiles && standbyVideo is TcpTlsVideoChannel standbyTcp)
                             await standbyTcp.WriteLossless(frame, TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(20), session.Token);
                         else
-                            await standbyVideo.Write(frame, deadline.Token);
+                        {
+                            using var tcpDeadline = CancellationTokenSource.CreateLinkedTokenSource(session.Token);
+                            tcpDeadline.CancelAfter(TimeSpan.FromSeconds(2));
+                            await standbyVideo.Write(frame, tcpDeadline.Token);
+                        }
                         RetireInitialVideoPath();
                     }
                     finally { sendPacer?.EndSend(); }
+                    Interlocked.Exchange(ref lastVideoWritten, frame.Sequence);
                     sentPauseRevision = pauseRevision;
                     metrics.Add("queue_wait", queueWait);
                     metrics.Add("send", timer.Elapsed.TotalMilliseconds); metrics.Add("capture", frame.CaptureMicroseconds / 1000d); metrics.Add("encode", frame.EncodeMicroseconds / 1000d);
@@ -2321,6 +2375,12 @@ internal static class VideoHostSession
         if (name is null) return null;
         string safe = new string(name.Where(c => !char.IsControl(c)).Take(VideoEncoderStatusProtocol.NameLimit).ToArray()).Trim();
         return safe.Length == 0 ? "H.264 MFT" : safe;
+    }
+
+    private sealed class ReplacementOwner : IDisposable
+    {
+        public IncomingConnection? Connection { get; set; }
+        public void Dispose() => Connection?.Dispose();
     }
 
     private static void Produce(LatestQueue<QueuedFrame> queue, string backend, string[] capabilities, Func<bool> requestedKeyFrame, Action<string, long, Exception> failed, CancellationToken ct,WindowsDisplaySelection? displaySelection,HostDisplaySession? displays,Action<DisplaySessionInfo,bool> displayChanged,Action releaseInput,bool commonClock=false,HostVideoSettings? video=null,Action<Packet>? videoChanged=null,Func<int,int>? bitrateTarget=null,DesktopElevationPause? desktopPause=null, bool compressPointer=false, ServiceDesktopConnection? serviceDesktop=null,Action<long,long>? desktopChanged=null, Action<RemotePointerUpdate,string>? pointerUpdated=null, H264444Codec? highChroma=null, bool requireBitrateTarget=false, VideoEncoderPreference encoderPreference=VideoEncoderPreference.Auto, int gopSeconds=0, VideoRateControlPreference rateControl=VideoRateControlPreference.Auto, int qualityQp=0, EncoderPolicyApplied encoderPolicy=EncoderPolicyApplied.None, Action<Packet>? reportEncoder=null, Action<long>? reportQueueWait=null, ChromaCapturePacer? chromaPacer=null, bool reportCaptureSize=false, Func<long>? readPauseRevision=null, Func<bool>? disableHevc=null)

@@ -48,7 +48,35 @@ public sealed class SessionClient : IDisposable
     public SslStream Control { get; private set; } = null!;
     public ConnectionEndpoint? DirectControlEndpoint { get; private set; }
     public IVideoFrameChannel Video { get; private set; } = null!;
-    public int VideoTransportRevision => Video is AutoFallbackVideoChannel automatic ? automatic.TransportRevision : 0;
+    public int VideoTransportRevision => Video is AutoFallbackVideoChannel automatic ? automatic.TransportRevision :
+        Video is ReplaceableTcpVideo tcp ? tcp.Revision : 0;
+    public bool RequestTcpVideoRebind { get; init; }
+    private Func<CancellationToken, Task<SslStream>>? _openReplacement;
+    internal bool CanRebindVideo => Video is ReplaceableTcpVideo { Revision: 0 };
+    internal bool BeginVideoRebind(long sequence) => Video is ReplaceableTcpVideo tcp && tcp.Request(sequence);
+
+    internal async Task RebindVideo(Packet packet, CancellationToken cancellation)
+    {
+        if (Video is not ReplaceableTcpVideo tcp || _openReplacement is null || !tcp.Accept(packet))
+            throw new InvalidDataException("Unsolicited video replacement");
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+        timeout.CancelAfter(TimeSpan.FromSeconds(4));
+        try
+        {
+            var stream = await _openReplacement(timeout.Token);
+            try
+            {
+                await Wire.Write(stream, new Packet("media-v2", Text: packet.Text), timeout.Token);
+                if (await Wire.Read(stream, timeout.Token) != new Packet("media-approved-v2"))
+                    throw new AuthenticationException("Video replacement rejected");
+                Media = stream;
+                tcp.Publish(new TcpTlsVideoChannel(stream, DisplayVersion != 0, VideoVersion != 0));
+            }
+            catch { stream.Dispose(); throw; }
+        }
+        catch (OperationCanceledException error) when (!cancellation.IsCancellationRequested)
+        { throw new IOException("Video replacement attachment timed out", error); }
+    }
     public SslStream Media { get; private set; } = null!;
     internal SslStream? DirectVideoStream { get; private set; }
     private IQuicDatagrams? _quic;
@@ -856,10 +884,16 @@ public sealed class SessionClient : IDisposable
         bool requestChromaShortGop = userName is not null && OfferH264444ShortGop && Network == NetworkMode.Tcp &&
             offeredCodecs.Contains("h264-444");
         if (requestChromaShortGop) offeredCodecs = [.. offeredCodecs, MediaProtocol.H264444ShortGop];
-        bool requestRgbTiles = userName is not null && OfferLosslessRgbTiles && DeflateOnly && Network == NetworkMode.Tcp;
+        bool requestRgbTiles = userName is not null && OfferLosslessRgbTiles && DeflateOnly;
         if (RequestVideoPause) offeredCodecs = [.. offeredCodecs, VideoPauseProtocol.Capability];
         if (RequestEncoderStatus) offeredCodecs = [.. offeredCodecs, VideoEncoderStatusProtocol.CaptureSizeCapability];
-        if (requestRgbTiles) offeredCodecs = [.. offeredCodecs, LosslessRgbTiles.Capability, LosslessRgbDelta.Capability];
+        bool requestRebind = RequestTcpVideoRebind && userName is not null && ActiveTransport is DirectTcpSessionTransport &&
+            !requestDirectAfterTcpReconnect && Network != NetworkMode.Udp;
+        if (requestRebind) offeredCodecs = [.. offeredCodecs, TcpVideoRebindProtocol.Capability];
+        if (requestRgbTiles) offeredCodecs = [.. offeredCodecs, LosslessRgbTiles.Capability];
+        bool requestRgbDelta = requestRgbTiles && requestedNetwork is null && !requestDirectTcp &&
+            !requestIceAfterTcpReconnect && !requestDirectAfterTcpReconnect;
+        if (requestRgbDelta) offeredCodecs = [.. offeredCodecs, LosslessRgbDelta.Capability];
         if (requestIceRefresh) offeredCodecs = [.. offeredCodecs, IceVideoProtocol.RefreshCapability];
         // The consent-only handshake is compatible with Hosts that accept only video codecs in this list.
         bool requestVideoStandbyKeepAlive = userName is not null && (requestDirectTcp || requestedNetwork == NetworkMode.Auto ||
@@ -1071,12 +1105,15 @@ public sealed class SessionClient : IDisposable
             tcpFallbackMarkers != 1 && !_supportsIceRecovery && approval.QuicRecovery != true &&
             (requestedNetwork != NetworkMode.Auto || approval.QuicPort == 0)))
             throw new AuthenticationException("Invalid TCP video standby keepalive negotiation");
+        int rebindMarkers = approval.Capabilities.Count(value => value == TcpVideoRebindProtocol.Capability);
+        if (rebindMarkers > 1 || rebindMarkers == 1 && (!requestRebind || approval.QuicPort != 0))
+            throw new AuthenticationException("Invalid video replacement negotiation");
         int rgbTileMarkers = approval.Capabilities.Count(value => value == LosslessRgbTiles.Capability);
         if (rgbTileMarkers > 1 || rgbTileMarkers == 1 && !requestRgbTiles)
             throw new AuthenticationException("Invalid RGB tile negotiation");
         SupportsLosslessRgbTiles = rgbTileMarkers == 1;
         int rgbDeltaMarkers = approval.Capabilities.Count(value => value == LosslessRgbDelta.Capability);
-        if (rgbDeltaMarkers > 1 || rgbDeltaMarkers == 1 && !SupportsLosslessRgbTiles)
+        if (rgbDeltaMarkers > 1 || rgbDeltaMarkers == 1 && (!requestRgbDelta || !SupportsLosslessRgbTiles))
             throw new AuthenticationException("Invalid RGB delta negotiation");
         SupportsLosslessRgbDelta = rgbDeltaMarkers == 1;
         int chromaSixThreadMarkers = approval.Capabilities.Count(value => value == MediaProtocol.H264444SixThreads);
@@ -1098,7 +1135,7 @@ public sealed class SessionClient : IDisposable
             value != TcpVideoFallbackProtocol.KeepAliveCapability && value != FileRecoveryProtocol.Capability &&
             value != ControlFallbackChannel.Capability && value != ControlFallbackChannel.KeepAliveCapability &&
             value != DirectControlMigration.Capability && value != QuicRecoveryProtocol.ControlCapability &&
-            value != LosslessRgbTiles.Capability && value != LosslessRgbDelta.Capability &&
+            value != TcpVideoRebindProtocol.Capability && value != LosslessRgbTiles.Capability && value != LosslessRgbDelta.Capability &&
             value != MediaProtocol.H264444SixThreads && value != MediaProtocol.H264444ShortGop &&
             value != VideoPauseProtocol.Capability).ToArray();
         if (acceptedCodecs.Contains(MediaProtocol.Hevc) && (!requestHevc || !acceptedCodecs.Contains("h264")))
@@ -1307,6 +1344,12 @@ public sealed class SessionClient : IDisposable
                             _ = audio.DrainAfterVideoFallback(audioDrainToken);
                     })
                 : tcpVideo;
+            if (rebindMarkers == 1)
+            {
+                if (Video != tcpVideo || tcpFallbackMarkers != 0) throw new InvalidDataException("Conflicting video recovery paths");
+                _openReplacement = token => Open(SessionStreamKind.Video, "media-rebind", deadline: token);
+                Video = new ReplaceableTcpVideo(tcpVideo, Media.Dispose);
+            }
             if (standbyWriter is not null) StartStandbyKeepAlive(standbyWriter);
             if (tcpFallbackMarkers == 1)
             {
