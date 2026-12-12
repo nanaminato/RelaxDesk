@@ -8,6 +8,8 @@
     <InternalsVisibleTo Include="RelaxDesk.Windows" />
     <InternalsVisibleTo Include="RelaxDesk.Viewer" />
     <InternalsVisibleTo Include="RelaxDesk.Android.Tests" />
+    <InternalsVisibleTo Include="RelaxDesk.Android" />
+    <InternalsVisibleTo Include="RelaxDesk.Android.Media" />
     <EmbeddedResource Include="Localization\Locales\*.json" WithCulture="false" />
   </ItemGroup>
 </Project>

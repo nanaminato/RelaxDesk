@@ -140,6 +140,21 @@ internal static class AndroidVideoSettingsTests
         settings.Presented(Frame(1));
         settings.Pump();
         Check(sent.Single().VideoSettings == changedDuringConnect.RequestedSettings(allowScaling: true));
+        sent.Clear();
+        settings = new(VideoSettingsProtocol.Default, adaptiveOffer, Send, clock, allowScaling: true,
+            negotiatedPreferences: adaptiveOffer);
+        settings.ReduceAfterStall(0);
+        Check(sent.Count == 0);
+        settings.Presented(Frame(1));
+        settings.ReduceAfterStall(1);
+        Check(sent.Single().VideoSettings is { FramesPerSecond: 22, Bitrate: 4_000_000, MaximumHeight: 720 });
+        settings.ReduceAfterStall(22);
+        Check(sent.Count == 1);
+        sent.Clear();
+        settings = new(VideoSettingsProtocol.Default, offered, Send, clock, negotiatedPreferences: offered);
+        settings.Presented(Frame(1));
+        settings.ReduceAfterStall(3);
+        Check(sent.Count == 0);
         return checks;
     }
 }

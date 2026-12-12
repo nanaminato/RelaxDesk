@@ -68,6 +68,17 @@ public sealed class AndroidVideoSettings(VideoSettings initial, AndroidVideoPref
             restore = false;
         }
     }
+    public void ReduceAfterStall(double seconds)
+    {
+        lock (sync)
+        {
+            if (!desired.Automatic || restore || !model.Ready) return;
+            var current = model.Current;
+            var target = automatic.ReduceAfterStall(seconds, current, allowScaling);
+            if (target is not null && model.ApplyKnownHostLimits(target) != current) Request(target);
+        }
+    }
+
     public void Observe(ConnectionQualitySample sample)
     {
         lock (sync)

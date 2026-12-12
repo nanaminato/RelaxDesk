@@ -30,7 +30,7 @@ namespace RelaxDesk.Mobile;
     Theme = "@android:style/Theme.DeviceDefault.NoActionBar",
     ScreenOrientation = ScreenOrientation.SensorLandscape,
     ConfigurationChanges = ConfigChanges.Orientation | ConfigChanges.ScreenSize | ConfigChanges.SmallestScreenSize | ConfigChanges.ScreenLayout | ConfigChanges.UiMode | ConfigChanges.Keyboard | ConfigChanges.KeyboardHidden)]
-public sealed class RemoteSessionActivity : Activity, ISurfaceHolderCallback
+public sealed partial class RemoteSessionActivity : Activity, ISurfaceHolderCallback
 {
     public const string ExtraName = "rd_name";
     public const string ExtraHost = "rd_host";
@@ -147,6 +147,9 @@ public sealed class RemoteSessionActivity : Activity, ISurfaceHolderCallback
         videoSurface = FindViewById<SurfaceView>(Resource.Id.session_video_surface)!;
         if (originalPicture) videoSurface.Holder!.SetFormat(Format.Rgba8888);
         videoSurface.Holder!.AddCallback(this);
+        frozenVideo = new ImageView(this) { Visibility = ViewStates.Gone };
+        frozenVideo.SetScaleType(ImageView.ScaleType.FitXy);
+        stage.AddView(frozenVideo);
 
         cursorView = new RemoteCursorView(this);
         stage.AddView(cursorView, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.MatchParent));
@@ -322,7 +325,7 @@ public sealed class RemoteSessionActivity : Activity, ISurfaceHolderCallback
         var p = AndroidTheme.GetPalette(this);
         AndroidTheme.ApplyWindowChrome(this, immersiveDark: connectOverlay.Visibility != ViewStates.Visible);
 
-        connectOverlay.SetBackgroundColor(p.OverlayScrim);
+        UpdateReconnectScrim();
         connectCard.Background = AndroidTheme.MakeRounded(p.CardBackground, Dp(12), p.CardStroke, Dp(1));
         connectCard.Elevation = p.IsLight ? Dp(4) : 0f;
         statusText.SetTextColor(p.PrimaryText);
@@ -701,18 +704,20 @@ public sealed class RemoteSessionActivity : Activity, ISurfaceHolderCallback
         sessionCts = cts;
         var activeSession = PrepareSession();
 
-        RemoteDesktopSession PrepareSession()
+        RemoteDesktopSession PrepareSession(bool retrying = false)
         {
             var prepared = new RemoteDesktopSession
             {
                 OriginalPicture = originalPicture,
                 AudioQuality = AudioQualityPreference.Read(this)
             };
+            prepared.InputSuspended = true;
+            prepared.CaptureBeforeRetry = () => FreezeVideoAsync(prepared);
             prepared.ConfigureVideo(videoPreferences);
             session = prepared;
             viewport.ResetPointer();
             cursorView.ApplyStyle(new(RemoteCursorMode.Default));
-            prepared.AttachSurface(activeSurface);
+            prepared.AttachSurface(foreground ? activeSurface : null);
 
             prepared.StatusChanged += msg => RunOnUiThread(() =>
             {
@@ -721,6 +726,9 @@ public sealed class RemoteSessionActivity : Activity, ISurfaceHolderCallback
             prepared.FirstFramePresented += () => RunOnUiThread(() =>
             {
                 if (!ReferenceEquals(session, prepared) || IsFinishing) return;
+                ClearFrozenVideo();
+                reconnecting = false;
+                prepared.InputSuspended = false;
                 connectOverlay.Visibility = ViewStates.Gone;
                 EnterImmersiveMode();
                 sessionPill.Visibility = ViewStates.Visible;
@@ -749,6 +757,9 @@ public sealed class RemoteSessionActivity : Activity, ISurfaceHolderCallback
                     cursorView.ApplyStyle(update);
             });
 
+            reconnecting = retrying;
+            if (retrying) extraKeysBar.Visibility = ViewStates.Gone;
+            UpdateReconnectScrim();
             connectOverlay.Visibility = ViewStates.Visible;
             EnterImmersiveMode();
             ShowConnectionProgress(true);
@@ -773,7 +784,7 @@ public sealed class RemoteSessionActivity : Activity, ISurfaceHolderCallback
                 }
                 ResetTouchInput();
                 previous.Dispose();
-                ready.TrySetResult(PrepareSession());
+                ready.TrySetResult(PrepareSession(retrying: true));
             });
             return ready.Task;
         }
@@ -863,7 +874,7 @@ public sealed class RemoteSessionActivity : Activity, ISurfaceHolderCallback
                         var delay = ConnectionRecovery.Delay(++retry, outage.Elapsed, Random.Shared.NextDouble());
                         if (delay is null) throw new TimeoutException(AndroidStrings.Get("err_reconnect_exhausted"), error);
                         if (DiagnosticLogPreference.Enabled)
-                            global::Android.Util.Log.Info("RelaxDesk", $"reconnect_wait attempt={retry} desktop={recoveringDesktop} delay_ms={(int)delay.Value.TotalMilliseconds}");
+                            global::Android.Util.Log.Info("RelaxDesk", $"reconnect_wait attempt={retry} desktop={recoveringDesktop} cause={error.GetType().Name} delay_ms={(int)delay.Value.TotalMilliseconds}");
                         var replacement = await ReplaceSession(activeSession).ConfigureAwait(false);
                         if (replacement is null) break;
                         activeSession = replacement;
@@ -928,6 +939,8 @@ public sealed class RemoteSessionActivity : Activity, ISurfaceHolderCallback
             {
                 if (!ReferenceEquals(session, activeSession)) return;
                 ResetTouchInput();
+                ClearFrozenVideo();
+                reconnecting = false;
                 activeSession.Dispose();
                 session = null;
                 sessionCts?.Dispose();
@@ -990,6 +1003,7 @@ public sealed class RemoteSessionActivity : Activity, ISurfaceHolderCallback
                 return;
             }
             var builder = AndroidTheme.CreateDialogBuilder(this);
+            ClearFrozenVideo();
             var context = builder.Context!;
             var palette = AndroidTheme.GetPalette(this);
             var panel = new LinearLayout(context) { Orientation = Orientation.Vertical };
@@ -1028,6 +1042,7 @@ public sealed class RemoteSessionActivity : Activity, ISurfaceHolderCallback
     void StopSession()
     {
         ResetTouchInput();
+        ClearFrozenVideo();
         sessionCts?.Cancel();
     }
 
@@ -1251,6 +1266,7 @@ public sealed class RemoteSessionActivity : Activity, ISurfaceHolderCallback
         var ev = e.Event;
         if (ev is null || session is null) return;
         e.Handled = true;
+        if (!session.CanSendInput || session.InputSuspended) return;
 
         if (ev.ActionMasked == MotionEventActions.Cancel)
         {
@@ -1393,6 +1409,7 @@ public sealed class RemoteSessionActivity : Activity, ISurfaceHolderCallback
         var ev = e.Event;
         if (ev is null || session is null) return;
 
+        if (!session.CanSendInput || session.InputSuspended) return;
         if (ev.Action == MotionEventActions.HoverMove)
         {
             if (viewport.TryViewToNormalized(ev.GetX(), ev.GetY(), false, out int nx, out int ny))
@@ -1436,7 +1453,7 @@ public sealed class RemoteSessionActivity : Activity, ISurfaceHolderCallback
 
     void ShowTextInputDialog()
     {
-        if (session is null) return;
+        if (session is not { CanSendInput: true, InputSuspended: false } target) return;
         var builder = AndroidTheme.CreateDialogBuilder(this);
         var dialogCtx = builder.Context!;
         var p = AndroidTheme.GetPalette(this);
@@ -1456,8 +1473,8 @@ public sealed class RemoteSessionActivity : Activity, ISurfaceHolderCallback
             .SetPositiveButton(AndroidStrings.Get("send"), (_, _) =>
             {
                 string text = input.Text ?? "";
-                if (InputProtocol.TextValid(text))
-                    session?.SendInput(new CoreRemoteInput("text", Text: text));
+                if (ReferenceEquals(target, session) && InputProtocol.TextValid(text))
+                    target.SendInput(new CoreRemoteInput("text", Text: text));
             })!
             .SetNegativeButton(AndroidStrings.Get("cancel"), (_, _) => { })!
             .Show();
@@ -1500,6 +1517,8 @@ public sealed class RemoteSessionActivity : Activity, ISurfaceHolderCallback
     {
         base.OnStart();
         foreground = true;
+        session?.AttachSurface(activeSurface);
+        if (session is { HasPresentedFrame: true } resumed) resumed.NotifyNetworkChanged();
         EnterImmersiveMode();
         StartPendingAutoConnect();
     }
@@ -1507,6 +1526,7 @@ public sealed class RemoteSessionActivity : Activity, ISurfaceHolderCallback
     protected override void OnStop()
     {
         foreground = false;
+        ClearFrozenVideo();
         ResetTrafficHud();
         passInput.Text = "";
         ResetTouchInput();
@@ -1547,7 +1567,7 @@ public sealed class RemoteSessionActivity : Activity, ISurfaceHolderCallback
         }
     }
 
-    public void SurfaceCreated(ISurfaceHolder holder) { activeSurface = holder.Surface; session?.AttachSurface(activeSurface); }
+    public void SurfaceCreated(ISurfaceHolder holder) { activeSurface = holder.Surface; if (foreground) session?.AttachSurface(activeSurface); }
     public void SurfaceChanged(ISurfaceHolder holder, Format format, int width, int height)
     {
         if (originalPicture) session?.RequestKeyFrame();

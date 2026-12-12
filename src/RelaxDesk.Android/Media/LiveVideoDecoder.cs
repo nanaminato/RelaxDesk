@@ -156,6 +156,19 @@ internal sealed class LiveVideoDecoder : IDisposable
         }
     }
 
+    // Only the decode worker may abandon a stalled reference chain. Network loss
+    // alone is not evidence of a broken HEVC implementation.
+    public void ResetStalledOutput()
+    {
+        lock (surfaceLock)
+        {
+            if (disposed || activeSurface is not { IsValid: true }) return;
+            diagnostics.Recovery();
+            ReleaseDecoderLocked();
+            onRecoveryNeeded();
+        }
+    }
+
     void RecoverLocked(MediaCodec codec)
     {
         diagnostics.Recovery();

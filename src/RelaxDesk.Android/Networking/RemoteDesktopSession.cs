@@ -29,7 +29,9 @@ internal sealed class RemoteDesktopSession : IDisposable
     readonly OutgoingControlQueue controlQueue = new(256);
     readonly PressedRemoteInputs pressedInputs = new();
     readonly PointerMetadataParser pointerParser = new();
-    readonly ConcurrentDictionary<long, long> pendingPings = new();
+    readonly ConcurrentDictionary<long, (long Timestamp, long QueuedSequence)> pendingPings = new();
+    readonly AndroidVideoRecovery videoRecovery = new();
+    public bool CanSendInput => videoRecovery.CanSendInput && sessionCts is { IsCancellationRequested: false };
     readonly NetworkChangeProbe networkProbe = new();
     readonly object inputLock = new();
     readonly object surfaceLock = new();
@@ -75,6 +77,8 @@ internal sealed class RemoteDesktopSession : IDisposable
     public event Action<RemotePointerUpdate>? PointerStyleChanged;
     public event Action<string>? StatusChanged;
     public event Action? FirstFramePresented;
+    public Func<Task>? CaptureBeforeRetry { get; set; }
+    public volatile bool InputSuspended;
     int presented;
     public bool RequiresTcpRecovery { get; private set; }
     public bool HasPresentedFrame => Volatile.Read(ref presented) != 0;
@@ -115,6 +119,8 @@ internal sealed class RemoteDesktopSession : IDisposable
     {
         lock (surfaceLock)
         {
+            if (ReferenceEquals(currentSurface, surface)) return;
+            videoRecovery.SetSurface(surface is { IsValid: true });
             currentSurface = surface;
             decoder?.SetSurface(surface);
         }
@@ -125,7 +131,7 @@ internal sealed class RemoteDesktopSession : IDisposable
     public bool SendInput(CoreRemoteInput input)
     {
         long gen = Volatile.Read(ref activeDisplayGeneration);
-        if (gen <= 0 || sessionCts is null || sessionCts.IsCancellationRequested)
+        if (gen <= 0 || InputSuspended || !CanSendInput)
             return false;
 
         lock (inputLock)
@@ -135,7 +141,9 @@ internal sealed class RemoteDesktopSession : IDisposable
 
         long seq = Interlocked.Increment(ref sequence);
         var packet = InputProtocol.Encode(input, seq, gen);
-        return controlQueue.TryWrite(packet);
+        if (!controlQueue.TryWrite(packet)) return false;
+        videoRecovery.Input();
+        return true;
     }
 
     public void ReleaseAllInputs()
@@ -346,6 +354,7 @@ internal sealed class RemoteDesktopSession : IDisposable
                 }
                 Interlocked.Increment(ref videoSubmissions);
             }
+            videoRecovery.Presented();
             videoSettings.Presented(frame);
             displaySession.Presented(frame.DisplayGeneration);
             Volatile.Write(ref activeDisplayGeneration, displaySession.InputGeneration);
@@ -397,7 +406,7 @@ internal sealed class RemoteDesktopSession : IDisposable
             controlQueue.TryWrite(new Packet("ping-v2", Sequence: seq, QueryVideoQueue: true));
             return Task.CompletedTask;
         }, activeCts.Token);
-        var networkProbeTask = RunNetworkProbeAsync(activeCts.Token);
+        var networkProbeTask = RunNetworkProbeAsync(client, activeCts.Token);
         var audioOffers = Channel.CreateBounded<Packet>(new BoundedChannelOptions(1) { SingleReader = true, SingleWriter = true });
         using var audioLifetime = CancellationTokenSource.CreateLinkedTokenSource(activeCts.Token);
         var controlReadTask = RunControlReaderAsync(client, displaySession, client.SupportsPointerSync,
@@ -455,6 +464,13 @@ internal sealed class RemoteDesktopSession : IDisposable
                 workers, activeCts.Token,
                 endGrace: TimeSpan.FromMilliseconds(1800)).ConfigureAwait(false);
         }
+        catch (Exception error) when (!ct.IsCancellationRequested && HasPresentedFrame && ConnectionRecovery.IsTransient(error))
+        {
+            InputSuspended = true;
+            if (!SupportsSecureAttention && CaptureBeforeRetry is { } capture)
+                await Task.WhenAny(capture(), Task.Delay(120, ct)).ConfigureAwait(false);
+            throw;
+        }
         catch (Exception error) when (!ct.IsCancellationRequested && !HasPresentedFrame)
         {
             ReportFirstFrameFailure("media", error);
@@ -495,13 +511,13 @@ internal sealed class RemoteDesktopSession : IDisposable
             if (ordered.Kind == "ping-v2")
             {
                 if (ordered.QueryVideoQueue is null) networkProbe.Sent(ordered.Sequence);
-                pendingPings[ordered.Sequence] = Stopwatch.GetTimestamp();
+                pendingPings[ordered.Sequence] = (Stopwatch.GetTimestamp(), packet.Sequence);
             }
             await client.WriteControl(ordered, ct).ConfigureAwait(false);
         }
     }
 
-    async Task RunNetworkProbeAsync(CancellationToken cancellation)
+    async Task RunNetworkProbeAsync(SessionClient client, CancellationToken cancellation)
     {
         using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(250));
         while (await timer.WaitForNextTickAsync(cancellation).ConfigureAwait(false))
@@ -511,6 +527,27 @@ internal sealed class RemoteDesktopSession : IDisposable
                 throw new IOException("Host did not respond after the local network changed");
             if (action == NetworkProbeAction.Ping && !controlQueue.TryWrite(new Packet("ping-v2")))
                 throw new IOException("Could not queue the network recovery probe");
+
+            long probe = Interlocked.Increment(ref sequence);
+            var decision = videoRecovery.Poll(Environment.TickCount64, probe, networkProbe.ChangePending, OriginalPicture);
+            if (decision is VideoStallAction.None or VideoStallAction.Healthy) continue;
+            if (DiagnosticLogPreference.Enabled)
+                global::Android.Util.Log.Info("RelaxDesk", $"weak_network action={decision} {videoRecovery.Report} transport={client.Video.TransportName}");
+            switch (decision)
+            {
+                case VideoStallAction.Probe:
+                    if (!controlQueue.TryWrite(new Packet("ping-v2", Sequence: probe, QueryVideoQueue: true)))
+                        videoRecovery.CancelProbe();
+                    break;
+                case VideoStallAction.Refresh:
+                    RequestKeyFrame();
+                    break;
+                case VideoStallAction.SlowReply when !OriginalPicture:
+                    videoSettings?.ReduceAfterStall(qualityClock.Elapsed.TotalSeconds);
+                    break;
+                case VideoStallAction.Reconnect:
+                    throw new VideoStallException();
+            }
         }
     }
 
@@ -652,12 +689,16 @@ internal sealed class RemoteDesktopSession : IDisposable
                 }
                 if (packet.Kind == "pong-v2" && packet.Sequence > 0)
                 {
-                    if (pendingPings.TryRemove(packet.Sequence, out long sentTs))
+                    if (pendingPings.TryRemove(packet.Sequence, out var sent))
                     {
+                        if (packet == new Packet("pong-v2", packet.Sequence, QuicSend: packet.QuicSend,
+                                VideoQueue: packet.VideoQueue, VideoFallbackReason: packet.VideoFallbackReason, AudioSendQueue: packet.AudioSendQueue) &&
+                            videoRecovery.Reply(sent.QueuedSequence, Environment.TickCount64, packet.VideoQueue is { Depth: > 0 }))
+                            continue;
                         client.ObserveControlPong(packet);
                         if (packet == new Packet("pong-v2", packet.Sequence, QuicSend: packet.QuicSend))
                             networkProbe.Acknowledge(packet.Sequence);
-                        double rtt = Stopwatch.GetElapsedTime(sentTs).TotalMilliseconds;
+                        double rtt = Stopwatch.GetElapsedTime(sent.Timestamp).TotalMilliseconds;
                         onPong();
                         telemetry.RecordRtt(rtt);
                         var sample = telemetry.Sample();
@@ -744,6 +785,7 @@ internal sealed class RemoteDesktopSession : IDisposable
                     global::Android.Util.Log.Warn("RelaxDesk", $"DisplaySession rejected frame #{rxCount} dGen={frame.DisplayGeneration}");
                 continue;
             }
+            videoRecovery.Received();
             if (client.TakeRecoveredControlReady() is { } ready && !controlQueue.TryWrite(ready))
                 throw new IOException("QUIC control readiness could not be queued");
 
@@ -794,6 +836,7 @@ internal sealed class RemoteDesktopSession : IDisposable
             await Task.WhenAny(pending, Task.Delay(10, ct)).ConfigureAwait(false);
             ct.ThrowIfCancellationRequested();
             decoder?.DrainOutput();
+            if (videoRecovery.TakeDecoderReset()) decoder?.ResetStalledOutput();
             if (!pending.IsCompleted) continue;
             var item = await pending.ConfigureAwait(false);
             if (item is null) break;

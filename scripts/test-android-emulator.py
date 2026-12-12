@@ -29,7 +29,7 @@ def smoke(adb: str, serial: str, aapt: str, apk: str, fixture: tuple[str, str] |
           require_quic_rtt: bool = False, require_ice_runtime: bool = False,
           require_opus_audio: bool = False, usb_audio_device: bool = False,
           audio_hold_seconds: int = 0, video_settings_host: str | None = None,
-          encoder_fallback_host: str | None = None) -> None:
+          encoder_fallback_host: str | None = None, stall_test: bool = False) -> None:
     if not usb_audio_device and not re.fullmatch(r"emulator-\d+", serial):
         raise ValueError("A local disposable emulator serial is required.")
 
@@ -100,17 +100,19 @@ def smoke(adb: str, serial: str, aapt: str, apk: str, fixture: tuple[str, str] |
                     ancestors.pop()
                 _, parent_x, parent_y = ancestors[-1] if ancestors else (0, 0, 0)
                 ancestors.append((indent, parent_x + left, parent_y + top))
-                if "app:id/session_hud " in line:
+                if ":id/session_hud " in line:
                     hud_hidden = visibility == "G"
-                if "app:id/session_pill_bar " in line:
+                if ":id/session_pill_bar " in line:
                     toolbar_visible = visibility == "V"
-                if "app:id/btn_hud_toggle" in line and toolbar_visible and visibility == "V":
+                if ":id/btn_hud_toggle" in line and toolbar_visible and visibility == "V":
                     if hud_hidden:
                         return
                     device("shell", "input", "tap", str(parent_x + (left + right) // 2), str(parent_y + (top + bottom) // 2))
                     break
             time.sleep(0.5)
-        raise RuntimeError("Could not turn off the live metrics HUD")
+        raise RuntimeError("Could not turn off the live metrics HUD: " + str([
+            line.strip() for line in device("shell", "dumpsys", "activity", "top").splitlines()
+            if any(key in line for key in ("session_hud", "session_pill_bar", "btn_hud_toggle"))]))
 
     def launch() -> None:
         device("shell", "am", "force-stop", PACKAGE)
@@ -206,12 +208,17 @@ def smoke(adb: str, serial: str, aapt: str, apk: str, fixture: tuple[str, str] |
 
             wifi_disabled = False
             reverse = None
+            stalled_link = None
             try:
                 if usb_audio_device:
                     endpoint = f"tcp:{port}"
                     device("reverse", "--no-rebind", endpoint, endpoint)
                     reverse = endpoint
                 pin = host_event("listening")["serverFingerprint"]
+                if stall_test:
+                    from android_stall_fixture import StalledLoopback
+                    stalled_link = StalledLoopback(int(port))
+                    port = str(stalled_link.port)
                 tap(by_id("btn_add_pc"))
                 tap(node(labels["Directory.UseDirect"]))
                 name = "PhaseE" + port
@@ -246,6 +253,46 @@ def smoke(adb: str, serial: str, aapt: str, apk: str, fixture: tuple[str, str] |
                     wait_log(lambda log: "first_frame_presented transport=TCP/TLS" in log and
                              re.search(r"MediaCodec configured: [^\n]+ 1280x720 ", log) is not None,
                              "H.264 720p first frame through MediaCodec")
+
+                    if stalled_link:
+                        # Permit first-frame setup and any initial recovery probe to settle.
+                        time.sleep(7)
+                        for seconds in (3, 8):
+                            before = device("logcat", "-d", "-s", "RelaxDesk:I").count("weak_network action=Refresh")
+                            stalled_link.pause(seconds)
+                            print("Resumed fixture after", seconds, "seconds", flush=True)
+                            wait_log(lambda logs: logs.count("weak_network action=Refresh") > before, "stalled video refresh")
+                            if seconds == 3:
+                                log = wait_log(lambda logs: "weak_network action=Resumed" in logs.split("weak_network action=Refresh")[-1],
+                                               "same-session output after delivery resumes")
+                                if log.count("first_frame_presented transport=") != 1:
+                                    raise RuntimeError("Short interruption restarted the session")
+                                print("PASS three-second TCP pause recovered in the same session", flush=True)
+                                time.sleep(7)
+                        wait_log(lambda logs: "weak_network action=Reconnect" in logs, "bounded stall recovery")
+                        wait_log(lambda logs: "weak_network snapshot=ready" in logs, "frozen remote frame")
+                        replacement = host_event("approval-request")
+                        if not replacement.get("reconnectOnly") or replacement.get("deviceFingerprint") != initial["deviceFingerprint"]:
+                            raise RuntimeError("Recovery did not retain the original device identity")
+                        approve(replacement)
+                        wait_log(lambda logs: logs.count("first_frame_presented transport=") >= 2, "new presentation after recovery")
+                        print("PASS eight-second TCP pause triggered pinned Android reconnection and presentation", flush=True)
+                        log = device("logcat", "-d", "-s", "RelaxDesk:I")
+                        retries = log.count("reconnect_wait attempt=")
+                        decoders = log.count("MediaCodec configured:")
+                        # Bring an opaque Activity to the front and return via Back.
+                        # Launching MainActivity again may create a separate launcher task.
+                        device("shell", "am", "start", "-W", "-a", "android.settings.SETTINGS")
+                        time.sleep(2)
+                        device("shell", "input", "keyevent", "KEYCODE_BACK")
+                        wait_log(lambda logs: logs.count("MediaCodec configured:") > decoders,
+                                 "decoder reattached after background")
+                        time.sleep(6)
+                        log = device("logcat", "-d", "-s", "RelaxDesk:I")
+                        if log.count("reconnect_wait attempt=") != retries or log.count("first_frame_presented transport=") != 2:
+                            raise RuntimeError("Foreground resume unexpectedly reconnected")
+                        print("PASS Android foreground return reattached MediaCodec without another reconnect", flush=True)
+                        return
 
                     def current_video(fps: int, require_height_limit: bool = False) -> None:
                         target = f"{labels['video_current']} {fps} FPS · 2 Mbps"
@@ -324,6 +371,8 @@ def smoke(adb: str, serial: str, aapt: str, apk: str, fixture: tuple[str, str] |
                     wait_log(lambda log: log.count("first_frame_presented transport=") == 2, "replacement first frame")
                     print("PASS emulator App changed default network and presented a new frame after reconnect-only authentication", flush=True)
             finally:
+                if stalled_link:
+                    stalled_link.close()
                 device("shell", "am", "force-stop", PACKAGE)
                 if wifi_disabled:
                     device("shell", "svc", "wifi", "enable")
@@ -490,6 +539,7 @@ if __name__ == "__main__":
     session_host.add_argument("--quic-host", metavar="HOST_DLL")
     session_host.add_argument("--video-settings-host", metavar="HOST_DLL", help="Check Host policy and a live video change on API 36")
     session_host.add_argument("--encoder-fallback-host", metavar="HOST_DLL", help="Check live hardware encoder fallback on API 36")
+    parser.add_argument("--stall-test", action="store_true", help="Pause encrypted loopback TCP delivery during the API 36 video settings fixture")
     parser.add_argument("--switch-network", action="store_true", help="Switch the disposable emulator off Wi-Fi after the first QUIC frame")
     parser.add_argument("--require-quic-rtt", action="store_true", help="Require a nonzero RTT from the packaged native QUIC library")
     parser.add_argument("--require-ice-runtime", action="store_true", help="Require the installed APK to pass the native ICE and QUIC self-test")
@@ -499,10 +549,12 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if args.usb_audio_device and (not args.require_opus_audio or not args.quic_host or args.switch_network or args.require_quic_rtt):
         parser.error("--usb-audio-device requires the Opus Host fixture and does not support network switching")
+    if args.stall_test and not args.video_settings_host:
+        parser.error("--stall-test requires --video-settings-host")
     if args.audio_hold_seconds < 0:
         parser.error("--audio-hold-seconds must be nonnegative")
     if (args.switch_network or args.require_quic_rtt or args.require_opus_audio) and not args.quic_host:
         parser.error("--switch-network, --require-quic-rtt and --require-opus-audio require --quic-host")
     smoke(args.adb, args.serial, args.aapt, args.apk, args.fixture, args.api, args.quic_host, args.switch_network,
           args.require_quic_rtt, args.require_ice_runtime, args.require_opus_audio, args.usb_audio_device, args.audio_hold_seconds,
-          args.video_settings_host, args.encoder_fallback_host)
+          args.video_settings_host, args.encoder_fallback_host, args.stall_test)

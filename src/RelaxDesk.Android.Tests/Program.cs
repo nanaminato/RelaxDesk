@@ -31,6 +31,7 @@ if (args is ["--serve-recovery-probe", var recoveryAsset])
 ConnectionQrChecks.Run();
 SavedHostDocumentChecks.Run();
 NetworkChangeProbeChecks.Run();
+Console.WriteLine($"PASS {AndroidVideoRecoveryChecks.Run()} Android video recovery checks");
 await LosslessTcpWriteChecks.Run();
 await LosslessRgbTileChecks.Run();
 

@@ -6,4 +6,5 @@
   <ItemGroup><Compile Include="../RelaxDesk.Android/Networking/ControlHeartbeat.cs" Link="ControlHeartbeat.cs" /></ItemGroup>
   <ItemGroup><Compile Include="../RelaxDesk.Android/Networking/FirstFrameSession.cs" Link="FirstFrameSession.cs" /></ItemGroup>
   <ItemGroup><Compile Include="../RelaxDesk.Android/Storage/SavedHostDocument.cs" Link="SavedHostDocument.cs" /></ItemGroup>
+  <ItemGroup><Compile Include="../RelaxDesk.Android/Networking/AndroidVideoRecovery.cs" Link="AndroidVideoRecovery.cs" /></ItemGroup>
 </Project>
