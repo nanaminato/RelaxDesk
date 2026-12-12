@@ -719,13 +719,16 @@ public sealed class SessionClient : IDisposable
             IEnumerable<ConnectionEndpoint> endpoints = configured;
             if (cached is not null) endpoints = endpoints.Prepend(cached);
             bool Eligible(ConnectionEndpoint source) => source != cached || configured.Contains(source) || cache!.IsCurrent(observedGeneration);
+            var generationEnd = cache?.GenerationEnd(observedGeneration) ?? default;
+            CancellationToken Expires(ConnectionEndpoint source) =>
+                source == cached && !configured.Contains(source) ? generationEnd : default;
             ConnectionStepChanged?.Invoke("control-direct-candidates");
             async Task<PinnedControlCandidates.Path?> OpenDirect(CancellationToken token)
             {
                 PinnedControlCandidates.Path? path;
                 try
                 {
-                    path = await PinnedControlCandidates.Probe(endpoints, expected, token, Eligible);
+                    path = await PinnedControlCandidates.Probe(endpoints, expected, token, Eligible, Expires);
                     if (path is not null && !Eligible(path.Source))
                     {
                         path.Dispose();
@@ -736,8 +739,9 @@ public sealed class SessionClient : IDisposable
                         IPEndPoint[] discovered;
                         try
                         {
+                            using var queryDeadline = CancellationTokenSource.CreateLinkedTokenSource(token, generationEnd);
                             using var queryKey = OpenDeviceKey!();
-                            discovered = await ApprovedCandidateQuery.Fetch(queryTarget, queryKey, token);
+                            discovered = await ApprovedCandidateQuery.Fetch(queryTarget, queryKey, queryDeadline.Token);
                         }
                         catch (Exception error) when (!token.IsCancellationRequested &&
                             error is IOException or InvalidDataException or SocketException or AuthenticationException or
@@ -745,7 +749,7 @@ public sealed class SessionClient : IDisposable
                         { discovered = []; }
                         path = await PinnedControlCandidates.Probe(discovered.Where(endpoint => DirectTcpCandidates.IsAdvertisable(endpoint.Address))
                             .Select(endpoint => new ConnectionEndpoint(endpoint.Address.ToString(), endpoint.Port)), expected, token,
-                            _ => cache?.IsCurrent(observedGeneration) != false);
+                            _ => cache?.IsCurrent(observedGeneration) != false, _ => generationEnd);
                         if (path is not null && cache?.IsCurrent(observedGeneration) == false)
                         {
                             path.Dispose();

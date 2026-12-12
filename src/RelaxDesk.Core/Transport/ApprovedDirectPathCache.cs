@@ -15,6 +15,26 @@ public sealed class ApprovedDirectPathCache
     private readonly bool _allowLoopbackForTests;
     private readonly Dictionary<Guid, Entry> _entries = [];
     private long _generation;
+    private CancellationTokenSource? _generationEnd;
+
+    internal CancellationToken GenerationEnd(long generation)
+    {
+        lock (_sync)
+            return generation == _generation
+                ? (_generationEnd ??= new CancellationTokenSource()).Token
+                : new CancellationToken(canceled: true);
+    }
+
+    private void AdvanceGeneration()
+    {
+        _generation++;
+        // Never run socket or TLS cancellation callbacks under the cache lock.
+        if (_generationEnd is { } previous)
+        {
+            _generationEnd = null;
+            _ = previous.CancelAsync();
+        }
+    }
     private long? _defaultNetwork;
     private string[]? _defaultLink;
 
@@ -78,7 +98,7 @@ public sealed class ApprovedDirectPathCache
         lock (_sync)
         {
             _entries.Remove(profile);
-            _generation++;
+            AdvanceGeneration();
         }
     }
 
@@ -135,6 +155,6 @@ public sealed class ApprovedDirectPathCache
     private void InvalidateLocked()
     {
         _entries.Clear();
-        _generation++;
+        AdvanceGeneration();
     }
 }

@@ -28,6 +28,9 @@ public sealed class LibjuiceIceVideoPath : IIceVideoPath, IIceCandidateRefresh
     private delegate void ReceiveNative(nint agent, nint data, nuint size, nint user);
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    private delegate void StateNative(nint agent, int state, nint user);
+
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     private delegate void GatheredNative(nint agent, nint user);
 
     [StructLayout(LayoutKind.Sequential)]
@@ -69,6 +72,8 @@ public sealed class LibjuiceIceVideoPath : IIceVideoPath, IIceCandidateRefresh
     private readonly Agent _agent;
     private readonly ReceiveNative _receive;
     private readonly GatheredNative _gathered;
+    private readonly StateNative _stateChanged;
+    private readonly TaskCompletionSource<bool> _nomination = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly TaskCompletionSource _gatheringComplete = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly Task _uploader;
     private readonly Action<string>? _inboundProbe;
@@ -134,6 +139,11 @@ public sealed class LibjuiceIceVideoPath : IIceVideoPath, IIceCandidateRefresh
         _inboundProbe = inboundProbe;
         _outboundProbe = outboundProbe;
         _receive = ReceiveFromIce;
+        _stateChanged = (_, state, _) =>
+        {
+            // Never re-enter libjuice from a callback on the agent thread.
+            if (state is 4 or 5) _nomination.TrySetResult(state == 4);
+        };
         _gathered = (_, _) => _gatheringComplete.TrySetResult();
         nint stun = Marshal.StringToCoTaskMemUTF8(stunHost);
         nint bind = Marshal.StringToCoTaskMemUTF8(bindAddress);
@@ -144,6 +154,7 @@ public sealed class LibjuiceIceVideoPath : IIceVideoPath, IIceCandidateRefresh
             var config = new Config
             {
                 StunHost = stun, StunPort = stunPort, BindAddress = bind,
+                OnState = Marshal.GetFunctionPointerForDelegate(_stateChanged),
                 OnReceive = Marshal.GetFunctionPointerForDelegate(_receive),
                 OnGathered = Marshal.GetFunctionPointerForDelegate(_gathered)
             };
@@ -197,22 +208,11 @@ public sealed class LibjuiceIceVideoPath : IIceVideoPath, IIceCandidateRefresh
 
     public async Task<bool> Nominate(string description, CancellationToken cancellation)
     {
+        cancellation.ThrowIfCancellationRequested();
         if (SetRemote(_agent, description) != 0) return false;
-        while (true)
-        {
-            cancellation.ThrowIfCancellationRequested();
-            int state = State(_agent);
-            switch (state)
-            {
-                case 4:
-                    return true; // libjuice COMPLETED means a pair was nominated.
-                case 5:
-                    return false;
-                default:
-                    await Task.Delay(20, cancellation);
-                    break;
-            }
-        }
+        // Each path owns one agent and one nomination. Confirm the pair is still live.
+        return await _nomination.Task.WaitAsync(cancellation).ConfigureAwait(false)
+            && Volatile.Read(ref _disposed) == 0 && State(_agent) == 4;
     }
 
     private async Task ForwardLocal()
@@ -277,10 +277,13 @@ public sealed class LibjuiceIceVideoPath : IIceVideoPath, IIceCandidateRefresh
     public void Dispose()
     {
         if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+        _nomination.TrySetResult(false);
+        _gatheringComplete.TrySetCanceled();
         _proxy.Dispose();
         _agent.Dispose();
         _uploader.GetAwaiter().GetResult();
         GC.KeepAlive(_receive);
         GC.KeepAlive(_gathered);
+        GC.KeepAlive(_stateChanged);
     }
 }

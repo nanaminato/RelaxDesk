@@ -33,7 +33,7 @@ internal sealed class DirectTcpSessionTransport : ISessionTransport
 {
     internal static readonly DirectTcpSessionTransport Instance = new();
     private static readonly TimeSpan ConnectTimeout = TimeSpan.FromSeconds(8);
-    private static readonly TimeSpan AlternateFamilyDelay = TimeSpan.FromMilliseconds(200);
+    private static readonly TimeSpan CandidateDelay = TimeSpan.FromMilliseconds(200);
 
     public async ValueTask<SessionStream> OpenAsync(string host, int port, SessionStreamKind kind, CancellationToken cancellation)
     {
@@ -45,7 +45,7 @@ internal sealed class DirectTcpSessionTransport : ISessionTransport
                 await Dns.GetHostAddressesAsync(host, deadline.Token).ConfigureAwait(false);
             if (addresses.Length == 0) throw new SocketException((int)SocketError.HostNotFound);
             var families = addresses.GroupBy(address => address.AddressFamily).Select(group => group.ToArray()).ToArray();
-            var client = families.Length == 1
+            var client = addresses.Length == 1
                 ? await Dial(families[0], port, deadline.Token).ConfigureAwait(false)
                 : await RaceFamilies(families, port, deadline.Token).ConfigureAwait(false);
             var address = ((IPEndPoint)client.Client.RemoteEndPoint!).Address;
@@ -65,45 +65,53 @@ internal sealed class DirectTcpSessionTransport : ISessionTransport
         Func<IPAddress[], CancellationToken, Task<T>> dial, CancellationToken cancellation) where T : IDisposable
     {
         using var race = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
-        var primary = dial(families[0], race.Token);
-        var alternate = DialAlternate();
-        var first = await Task.WhenAny(primary, alternate).ConfigureAwait(false);
-        var second = first == primary ? alternate : primary;
-        Task<T>? retained = null;
+        // Interleave DNS families without letting one unresponsive address block its siblings.
+        var candidates = families.SelectMany(group => group.Select((address, index) => (address, index)))
+            .OrderBy(item => item.index).Select(item => item.address).Distinct().ToArray();
+        var pending = new List<Task<T>>(2);
+        int next = 0;
         try
         {
-            T client;
-            var selected = first;
-            try { client = await first.ConfigureAwait(false); }
-            catch (SocketException)
+            while (true)
             {
-                selected = second;
-                client = await second.ConfigureAwait(false);
+                cancellation.ThrowIfCancellationRequested();
+                if (next < candidates.Length && pending.Count < 2)
+                    pending.Add(dial([candidates[next++]], race.Token));
+
+                Task<T> finished;
+                if (pending.Count == 1 && next < candidates.Length)
+                {
+                    var current = pending[0];
+                    if (!current.IsCompleted &&
+                        await Task.WhenAny(current, Task.Delay(CandidateDelay, race.Token)).ConfigureAwait(false) != current)
+                        continue;
+                    finished = current;
+                }
+                else
+                    finished = await Task.WhenAny(pending).ConfigureAwait(false);
+
+                pending.Remove(finished);
+                try
+                {
+                    var winner = await finished.ConfigureAwait(false);
+                    if (cancellation.IsCancellationRequested)
+                    {
+                        winner.Dispose();
+                        cancellation.ThrowIfCancellationRequested();
+                    }
+                    return winner;
+                }
+                catch (SocketException) when (pending.Count != 0 || next < candidates.Length) { }
             }
-            cancellation.ThrowIfCancellationRequested();
-            retained = selected;
-            return client;
         }
         finally
         {
             race.Cancel();
-            if (retained != primary) await DisposeAttempt(primary).ConfigureAwait(false);
-            if (retained != alternate) await DisposeAttempt(alternate).ConfigureAwait(false);
-        }
-
-        async Task<T> DialAlternate()
-        {
-            await Task.WhenAny(primary, Task.Delay(AlternateFamilyDelay, race.Token)).ConfigureAwait(false);
-            if (primary.IsCompletedSuccessfully)
-                await Task.Delay(Timeout.InfiniteTimeSpan, race.Token).ConfigureAwait(false);
-            race.Token.ThrowIfCancellationRequested();
-            return await dial(families[1], race.Token).ConfigureAwait(false);
-        }
-
-        static async Task DisposeAttempt(Task<T> attempt)
-        {
-            try { (await attempt.ConfigureAwait(false)).Dispose(); }
-            catch (Exception error) when (error is SocketException or OperationCanceledException) { }
+            foreach (var attempt in pending)
+            {
+                try { (await attempt.ConfigureAwait(false)).Dispose(); }
+                catch (Exception error) when (error is SocketException or OperationCanceledException) { }
+            }
         }
     }
 

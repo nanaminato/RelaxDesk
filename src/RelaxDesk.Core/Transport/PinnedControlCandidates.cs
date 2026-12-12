@@ -16,7 +16,8 @@ internal static class PinnedControlCandidates
     }
 
     internal static async Task<Path?> Probe(IEnumerable<ConnectionEndpoint> endpoints, string fingerprint,
-        CancellationToken cancellation, Func<ConnectionEndpoint, bool>? isEligible = null)
+        CancellationToken cancellation, Func<ConnectionEndpoint, bool>? isEligible = null,
+        Func<ConnectionEndpoint, CancellationToken>? expires = null)
     {
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
         stop.CancelAfter(TimeSpan.FromMilliseconds(900));
@@ -32,13 +33,17 @@ internal static class PinnedControlCandidates
                     async (endpoint, token) =>
                     {
                         if (isEligible?.Invoke(endpoint) == false) return;
+                        var expiry = expires?.Invoke(endpoint) ?? default;
+                        using var linked = expiry.CanBeCanceled
+                            ? CancellationTokenSource.CreateLinkedTokenSource(token, expiry) : null;
+                        token = linked?.Token ?? token;
                         Path? path = null;
                         try
                         {
                             IPAddress[] addresses = IPAddress.TryParse(endpoint.Address, out var literal) ? [literal] :
                                 await Dns.GetHostAddressesAsync(endpoint.Address, token);
                             var families = addresses.GroupBy(address => address.AddressFamily).Select(group => group.ToArray()).ToArray();
-                            path = families.Length > 1
+                            path = addresses.Length > 1
                                 ? await DirectTcpSessionTransport.RaceFamilies(families, DialPinned, token)
                                 : await DialPinned(addresses, token);
                             if (isEligible?.Invoke(endpoint) == false) return;
