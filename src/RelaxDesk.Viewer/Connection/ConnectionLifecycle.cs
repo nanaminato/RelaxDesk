@@ -112,7 +112,7 @@ public sealed partial class ViewerWindow
                     retry > 0 ? recoveryBudget.Token : lifetime.Token, () =>
                     {
                         recoveryBudget.CancelAfter(Timeout.InfiniteTimeSpan);
-                        if (_smoke?.BitmapProbeCodec is not null) return;
+                        if (_smoke?.BitmapProbeCodec is not null || _smoke?.GatewayProbe == true) return;
                         if (!_managedComputer && target.Relay is null) QueueConnectionHistory(target.Host, target.Port);
                         if (!credentialSaved)
                         {
@@ -135,11 +135,12 @@ public sealed partial class ViewerWindow
                 var transportRecovery = ConnectionRecovery.EvaluateTransportFailure(result.Error, approvedPin is not null,
                     result.RequiresTcpRecovery, recoveringNetwork, result.RouteChanged, target.Relay is not null);
                 recoveringNetwork = transportRecovery.RecoveringNetwork;
-                if (transportRecovery.ForceTcp)
+                if (transportRecovery.ForceTcp && target.Network != NetworkMode.Udp)
                     target = target with { RecoverUdpAfterTcpReconnect = target.RecoverUdpAfterTcpReconnect ||
                         target.Network == NetworkMode.Auto, Network = NetworkMode.Tcp };
                 bool retryDesktop = target.UserName is not null && ConnectionRecovery.CanRetryDesktop(result.Error, recoveringDesktop);
-                if (approvedPin is null || !PipelineAllowsReconnect || !(retryDesktop || transportRecovery.Retry) || (_smoke is not null && !_smoke.ReconnectTest))
+                bool probeRetry = _smoke is { GatewayProbe: true, RequireUdp: true } && retry == 0 && transportRecovery.Retry;
+                if (approvedPin is null || !PipelineAllowsReconnect || !(retryDesktop || transportRecovery.Retry) || (_smoke is not null && !_smoke.ReconnectTest && !probeRetry))
                 {
                     SetConnectionPhase(result.Error is RemoteSessionEndedException ? ConnectionPhase.Disconnected : ConnectionPhase.Failed);
                     LocalizedText.Bind(status,"Text",()=>result.Error switch

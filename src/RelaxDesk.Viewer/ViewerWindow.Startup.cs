@@ -142,8 +142,9 @@ public sealed partial class ViewerWindow : Window
     {
         if (_smoke?.IdleSessionTest == true && count == 1)
         {
-            var idle = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(25) };
-            idle.Tick += (_, _) => { idle.Stop(); Close(); }; idle.Start();
+            var idle = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(_smoke.GatewayAuto ? 38 : 25) };
+            var owner = _session;
+            idle.Tick += (_, _) => { idle.Stop(); if (ReferenceEquals(owner, _session)) Close(); }; idle.Start();
         }
         if (_smoke?.IdleRepaintTest == true && count == 1)
         {
@@ -204,6 +205,11 @@ public sealed partial class ViewerWindow : Window
         TrafficAccountingStream? controlTraffic = null, fileTraffic = null, clipboardTraffic = null, audioTraffic = null;
         var controlCounters = new TrafficAccountingCounters();
         var fileCounters = new TrafficAccountingCounters();
+        if (_smoke?.GatewayProbe == true && previousPin is not null)
+        {
+            Console.WriteLine("gateway_reconnect");
+            _smokeFrames = 0;
+        }
         Task fileRecovery = Task.CompletedTask;
         Task fileFailureWatch = Task.CompletedTask;
         long videoReceivedBytes = 0;
@@ -235,7 +241,7 @@ public sealed partial class ViewerWindow : Window
                 Console.WriteLine($"gateway_quic port={endpoint.Port}");
                 Console.Out.Flush();
                 if (Console.IsInputRedirected &&
-                    !string.Equals(Console.In.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(3)).GetAwaiter().GetResult(),
+                    !string.Equals(Task.Run(Console.ReadLine).WaitAsync(TimeSpan.FromSeconds(3)).GetAwaiter().GetResult(),
                         "ready", StringComparison.Ordinal))
                     throw new IOException("Gateway did not confirm QUIC forwarding.");
                 confirmedPort = endpoint.Port;
@@ -1263,7 +1269,7 @@ public sealed partial class ViewerWindow : Window
                         stage = "media-read";
                         var frame = pendingRead.GetAwaiter().GetResult(); ioNotification?.GetAwaiter().GetResult(); pendingRead = null; ioNotification = null;
                         if (_smoke?.GatewayProbe == true)
-                            Console.WriteLine($"gateway_frame utc_ms={DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()} transport={connection.Video.TransportName}");
+                            Console.WriteLine($"gateway_frame utc_ms={DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()} transport={connection.Video.TransportName} sequence={frame.Sequence} key={frame.KeyFrame} bytes={frame.Data.Length}");
                         string? transport = autoRecoveryTest ? connection.Video.TransportName : null;
                         stage = "media-validate";
                         long receivedAt = Stopwatch.GetTimestamp();
@@ -1493,7 +1499,10 @@ public sealed partial class ViewerWindow : Window
             _session = null;
             if (_reconnectCover is null) ShowConnectedView(false);
             string report = $"renderer={(gpuFrames > 0 && cpuFrames == 0 ? "d3d11" : "cpu-or-fallback")} gpu_frames={gpuFrames} cpu_frames={cpuFrames} full_frame_readback_bytes={readbackBytes} received_frames={receivedFrames} resizes={resizeCount} renderer_generations={rendererGenerations} keyframe_requests={keyframeRequests} simulated_device_losses={simulatedLosses} idle_repaints={idleRepaints} hidden={hiddenPresents} occluded={occludedPresents} gpu_busy={busyPresents} file_tx_bytes={viewerFileTx} file_rx_bytes={viewerFileRx} audio_rx_bytes={viewerAudioRx} " + _lastChannelTraffic.Report() + " " + metrics.Report(decoded.Dropped + skipped, decoded.Depth);
-            if (_smoke is not null && !_smoke.ReconnectTest)
+            if (_smoke is { GatewayProbe: true, RequireUdp: true } && previousPin is null && established &&
+                !lifetime.IsCancellationRequested && attemptError is not null && ConnectionRecovery.IsTransient(attemptError))
+                Console.WriteLine("gateway_interrupted error=" + attemptError.GetType().Name);
+            else if (_smoke is not null && !_smoke.ReconnectTest)
             {
                 var resources = GraphicsDiagnostics.Resources();
                 bool faultsVerified = (!_smoke.IdleSessionTest || (heartbeatReplies >= 4 && pacing.Elapsed.TotalSeconds >= 25 && (receivedFrames == 1 || _smoke.DesktopSample))) && (!_smoke.IdleRepaintTest || (idleRepaints >= 2 && resizeCount >= 2 && receivedFrames == 1)) && (!_smoke.SimulateDeviceLoss || (simulatedLosses == 3 && gpuFrames >= 30 && cpuFrames > 0)) && (!_smoke.SimulateGap || (keyframeRequests > 0 && rendererGenerations >= 2));

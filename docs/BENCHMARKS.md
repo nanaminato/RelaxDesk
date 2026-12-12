@@ -441,7 +441,7 @@ Use `first_submit_session_ms` to compare the first submissions from windows open
 探针只读取唯一匹配的已保存直连设备，要求已保存凭据且设备指纹和原地址的信任记录相符。
 网关只替换连接地址，不自动确认指纹或接管现有会话。测试会展示真实桌面，应在专用会话运行。
 UDP 协商时如标准输入被重定向，调用方须在收到 `gateway_quic port=...` 后 3 秒内按行回复
-`ready`。当前配套脚本每次运行仅协商一个 QUIC 端口。
+`ready`。每轮支持初始与恢复两个 QUIC 端口。自动模式在首次呈现后观察 38 秒，强制 UDP 每次成功建立后观察 25 秒，测试探针最多重连一次。
 
 `gateway_frame` 记录媒体读取时间，`gateway_present` 记录 Viewer 的 DisplayPresented 回调时间。
 均使用本机 Unix 毫秒。不要将回调间隔解读为物理显示器扫描时间或输入响应延迟。
