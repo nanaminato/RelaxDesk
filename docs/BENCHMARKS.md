@@ -433,3 +433,16 @@ With detailed Host logging enabled, each closed independent stream reports `disp
 Detailed Viewer logging adds `display_media_receive` when each independent stream ends, with matching display and generation fields, received RDM2 frame count and bytes, and decode and presentation timings. The bitmap stage measures bitmap creation and WPF submission. The GPU stages measure new-frame presentation and redraw separately. These timings do not measure physical input-to-photon latency. The two-bitmap and mixed GPU/bitmap WPF fixtures verified the corresponding timing records.
 
 Use `first_submit_session_ms` to compare the first submissions from windows opened together within one Viewer session. It uses one monotonic origin for both streams. One synthetic dual 4K run observed a 0.332 ms difference in bitmap mode and 20.462 ms in GPU mode. These are single startup samples. They include attachment, decoder initialization and presentation scheduling, and do not measure steady-state synchronization or physical scanout.
+
+## 通过局域网网关采样真实桌面
+
+在测试机上构建 Release Viewer，使用配套的 RelaxNetLab CLI 启动探针。参数为
+`--gateway-probe HOST PORT GATEWAY tcp|udp|auto`。HOST 和 GATEWAY 必须为不同的私有 IPv4 地址。
+探针只读取唯一匹配的已保存直连设备，要求已保存凭据且设备指纹和原地址的信任记录相符。
+网关只替换连接地址，不自动确认指纹或接管现有会话。测试会展示真实桌面，应在专用会话运行。
+UDP 协商时如标准输入被重定向，调用方须在收到 `gateway_quic port=...` 后 3 秒内按行回复
+`ready`。当前配套脚本每次运行仅协商一个 QUIC 端口。
+
+`gateway_frame` 记录媒体读取时间，`gateway_present` 记录 Viewer 的 DisplayPresented 回调时间。
+均使用本机 Unix 毫秒。不要将回调间隔解读为物理显示器扫描时间或输入响应延迟。
+静止桌面可能自然降低帧率。复测时应保持负载一致，并记录实际使用的传输协议。

@@ -23,6 +23,8 @@ public sealed record ViewerSmokeSettings(string Host, int Port, string Fingerpri
 {
     [System.Text.Json.Serialization.JsonInclude]
     internal string? SavedUserName { get; init; }
+    internal bool GatewayProbe { get; init; }
+    internal bool GatewayAuto { get; init; }
     public long RequiredDisplayGeneration { get; init; }
     internal MediaCodec? BitmapProbeCodec { get; init; }
     internal VideoEncoderPreference? BitmapProbeEncoder { get; init; }
@@ -61,6 +63,16 @@ public sealed class App : Application
         }
 
         ViewerSmokeSettings? smoke = null;
+        if (args.FirstOrDefault() == "--gateway-probe")
+        {
+            smoke = GatewayProbe.Create(args);
+            if (smoke is null)
+            {
+                Console.Error.WriteLine("Expected --gateway-probe HOST PORT GATEWAY tcp|udp|auto with one verified, saved direct Host.");
+                Environment.ExitCode = 2;
+                return;
+            }
+        }
         if (args is ["--render-smoke"])
         {
             smoke = JsonSerializer.Deserialize<ViewerSmokeSettings>(Console.ReadLine() ?? "") ?? throw new InvalidDataException("Smoke configuration missing");

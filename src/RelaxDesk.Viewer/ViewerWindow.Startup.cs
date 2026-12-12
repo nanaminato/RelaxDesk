@@ -99,7 +99,8 @@ public sealed partial class ViewerWindow : Window
             {
                 loginName.Text = savedUser;
                 token.Password = smoke.Token;
-                if (!smoke.RequireUdp && !smoke.AutoRecoveryTest) networkMode.SelectedIndex = 1;
+                if (smoke.GatewayAuto) networkMode.SelectedIndex = 0;
+                else if (!smoke.RequireUdp && !smoke.AutoRecoveryTest) networkMode.SelectedIndex = 1;
             }
             pinnedConnection.IsChecked = smoke.SavedUserName is null && !string.IsNullOrEmpty(smoke.Fingerprint);
             if (smoke.ConnectionCode is not null) { invitation.Text = smoke.ConnectionCode; fingerprint.Clear(); token.Clear(); }
@@ -224,10 +225,21 @@ public sealed partial class ViewerWindow : Window
                 _smoke.BitmapProbeRgbRefresh, _smoke.BitmapProbeRemoteMotion, _smoke.BitmapProbeEncoder, _smoke.BitmapProbeSteadyState,
                 _smoke.BitmapProbeChromaShortGop, _smoke.BitmapProbeChromaRecovery) : null;
         bool canOfferUdp = target.Network != NetworkMode.Tcp &&
-            (_smoke is null || _smoke.RequireUdp || autoRecoveryTest) &&
+            (_smoke is null || _smoke.RequireUdp || _smoke.GatewayAuto || autoRecoveryTest) &&
             WindowsQuicDatagrams.ReadTlsProvider() is not null;
+        int confirmedPort = 0;
         IQuicDatagrams OpenQuic(IPEndPoint endpoint, X509Certificate2 certificate)
         {
+            if (_smoke?.GatewayProbe == true && confirmedPort != endpoint.Port)
+            {
+                Console.WriteLine($"gateway_quic port={endpoint.Port}");
+                Console.Out.Flush();
+                if (Console.IsInputRedirected &&
+                    !string.Equals(Console.In.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(3)).GetAwaiter().GetResult(),
+                        "ready", StringComparison.Ordinal))
+                    throw new IOException("Gateway did not confirm QUIC forwarding.");
+                confirmedPort = endpoint.Port;
+            }
             if (autoRecoveryTest && Interlocked.Increment(ref quicAttempts) == 1)
                 throw new IOException("Injected initial UDP connection failure");
             return WindowsQuicDatagrams.Connect(endpoint, certificate);
@@ -261,7 +273,7 @@ public sealed partial class ViewerWindow : Window
             codecPreference != VideoCodecPreference.H264 && encoderPreference != VideoEncoderPreference.SoftwareOnly &&
             connectionPreferences.DecodeMode != VideoDecodeMode.Software &&
             await Task.Run(H264Decoder.CanDecodeHevc, cancellation.Token);
-        using var connection = new SessionClient { RequestTcpVideoRebind = true, OfferHevc = offerHevc, RequestedInitialVideoSettings = initialVideo, RequestedVideoProfile = requestedVideoProfile, RequestEncoderStatus = true, RequestVideoPause = true, AllowLoopbackDirectCandidatesForTests = localRelayFixture, ClientPlatform = "Windows", OfferMicrophone = MicrophoneOpusEncoder.IsPackaged, SupportsSystemOpus = SystemAudioOpus.IsPackaged, RequestAudioDatagrams = true, AudioQuality = _preferences.AudioQuality, DeflateOnly = target.RgbLossless, OfferLosslessRgbTiles = target.RgbLossless && _smoke?.BitmapProbeRgbFullFrames != true, OfferH264444 = highChroma is not null, OfferH264444SixThreads = H264444Codec.CanUseSixThreads, OfferH264444ShortGop = _smoke?.BitmapProbeChromaShortGop == true, Transport = _smoke?.BitmapProbeTransport ?? relay, PathPreference = target.PathPreference, RequiredDirectEndpoint = target.RequiredDirectEndpoint, AdditionalDirectEndpoints = target.AdditionalDirectEndpoints, DeviceProfileId = target.DeviceProfileId, DirectPathCache = ApprovedDirectPathCache.Desktop, RequestTotp = RequestTotpCode, OpenIceVideo = relay is null ? null : () => LibjuiceIceVideoPath.TryOpen(), OpenRecoveryIceVideo = relay is null ? null : attempt => LibjuiceIceVideoPath.TryOpen(stunAttempt: attempt), RecoverDirectQuicAfterTcpReconnect = target.RecoverUdpAfterTcpReconnect && relay is null, RecoverIceAfterTcpReconnect = target.RecoverUdpAfterTcpReconnect && LibjuiceIceVideoPath.Available, RequestedFeatures = target.Features,RequestPointerCompression=true,RequestPointerSync=_requestPointerSyncForVerification,RequestVideoScaling=requestVideoScaling,RequestClipboardRecovery=true,RequestAudioRecovery=true,RequestFileRecovery=true,RequestControlFallback=true,RequestDirectControlMigration=true,ControlTrafficCounters=controlCounters,ControlFallbackCommitted=OnControlFallback,RequestClipboardImagePull=_fileClipboardVerificationFactory is null,RequestClipboardPull=_fileClipboardVerificationFactory is null,RequestQuicRecovery=_smoke is null || autoRecoveryTest,RequestQuicFile=canOfferUdp,RequestQuicAttachments=canOfferUdp,RequestQuicControl=canOfferUdp && target.UserName is not null && _smoke is null,Network=target.Network,OpenDeviceKey=target.FullControl ? _sessionDeviceKeyForVerification ?? WindowsDeviceKey.Open : null,ConnectQuic=canOfferUdp || target.RecoverUdpAfterTcpReconnect && WindowsQuicDatagrams.ReadTlsProvider() is not null ? OpenQuic : null,RequestedDisplayVersion=target.DisplayVersion,RequestedVideoVersion=VideoSettingsProtocol.Version }; using var abort = cancellation.Token.Register(connection.Dispose);
+        using var connection = new SessionClient { RequestTcpVideoRebind = true, OfferHevc = offerHevc, RequestedInitialVideoSettings = initialVideo, RequestedVideoProfile = requestedVideoProfile, RequestEncoderStatus = true, RequestVideoPause = true, AllowLoopbackDirectCandidatesForTests = localRelayFixture, ClientPlatform = "Windows", OfferMicrophone = MicrophoneOpusEncoder.IsPackaged, SupportsSystemOpus = SystemAudioOpus.IsPackaged, RequestAudioDatagrams = true, AudioQuality = _preferences.AudioQuality, DeflateOnly = target.RgbLossless, OfferLosslessRgbTiles = target.RgbLossless && _smoke?.BitmapProbeRgbFullFrames != true, OfferH264444 = highChroma is not null, OfferH264444SixThreads = H264444Codec.CanUseSixThreads, OfferH264444ShortGop = _smoke?.BitmapProbeChromaShortGop == true, Transport = _smoke?.BitmapProbeTransport ?? relay, PathPreference = target.PathPreference, RequiredDirectEndpoint = target.RequiredDirectEndpoint, AdditionalDirectEndpoints = target.AdditionalDirectEndpoints, DeviceProfileId = target.DeviceProfileId, DirectPathCache = ApprovedDirectPathCache.Desktop, RequestTotp = RequestTotpCode, OpenIceVideo = relay is null ? null : () => LibjuiceIceVideoPath.TryOpen(), OpenRecoveryIceVideo = relay is null ? null : attempt => LibjuiceIceVideoPath.TryOpen(stunAttempt: attempt), RecoverDirectQuicAfterTcpReconnect = target.RecoverUdpAfterTcpReconnect && relay is null, RecoverIceAfterTcpReconnect = target.RecoverUdpAfterTcpReconnect && LibjuiceIceVideoPath.Available, RequestedFeatures = target.Features,RequestPointerCompression=true,RequestPointerSync=_requestPointerSyncForVerification,RequestVideoScaling=requestVideoScaling,RequestClipboardRecovery=true,RequestAudioRecovery=true,RequestFileRecovery=true,RequestControlFallback=true,RequestDirectControlMigration=true,ControlTrafficCounters=controlCounters,ControlFallbackCommitted=OnControlFallback,RequestClipboardImagePull=_fileClipboardVerificationFactory is null,RequestClipboardPull=_fileClipboardVerificationFactory is null,RequestQuicRecovery=_smoke is null || _smoke.GatewayAuto || autoRecoveryTest,RequestQuicFile=canOfferUdp,RequestQuicAttachments=canOfferUdp,RequestQuicControl=canOfferUdp && target.UserName is not null && _smoke is null,Network=target.Network,OpenDeviceKey=target.FullControl ? _sessionDeviceKeyForVerification ?? WindowsDeviceKey.Open : null,ConnectQuic=canOfferUdp || target.RecoverUdpAfterTcpReconnect && WindowsQuicDatagrams.ReadTlsProvider() is not null ? OpenQuic : null,RequestedDisplayVersion=target.DisplayVersion,RequestedVideoVersion=VideoSettingsProtocol.Version }; using var abort = cancellation.Token.Register(connection.Dispose);
         string attemptStage = "connect";
         connection.ConnectionStepChanged += step => ViewerSessionLog.Record($"connection_step={step}");
         connection.IceRecoveryDiagnostic += message => ViewerSessionLog.Record(message, correlationId: diagnosticId);
@@ -397,6 +409,8 @@ public sealed partial class ViewerWindow : Window
                         ? "Viewer.Picture444RuntimeFallback" : "Viewer.Picture444HostFallback"
                     : null;
                 DisplayPresented(frame);ExerciseWindow(count);
+                if (_smoke?.GatewayProbe == true)
+                    Console.WriteLine($"gateway_present utc_ms={DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}");
                 _videoPresentedForPauseVerification?.Invoke(frame);
                 if (videoResumeRequestedAt != 0 && receivedAt >= videoResumeRequestedAt && frame.KeyFrame)
                 {
@@ -1248,6 +1262,8 @@ public sealed partial class ViewerWindow : Window
                         if (!pendingRead.IsCompleted) continue;
                         stage = "media-read";
                         var frame = pendingRead.GetAwaiter().GetResult(); ioNotification?.GetAwaiter().GetResult(); pendingRead = null; ioNotification = null;
+                        if (_smoke?.GatewayProbe == true)
+                            Console.WriteLine($"gateway_frame utc_ms={DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()} transport={connection.Video.TransportName}");
                         string? transport = autoRecoveryTest ? connection.Video.TransportName : null;
                         stage = "media-validate";
                         long receivedAt = Stopwatch.GetTimestamp();
