@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Buffers.Binary;
 using System.Threading.Channels;
 
@@ -30,16 +31,32 @@ public static class MediaProtocol
     }
     public static async Task Write(Stream stream, MediaFrame frame, CancellationToken ct = default)
     {
-        byte[] header = new byte[HeaderSize];
-        WriteHeader(frame, header);
-        await stream.WriteAsync(header, ct);
-        if (frame.Metadata.Length != 0) await stream.WriteAsync(frame.Metadata, ct);
-        await stream.WriteAsync(frame.Data, ct);
+        Validate(frame);
+        // Bound copying on large frames. Payload ownership stays with the caller.
+        int prefix = HeaderSize + frame.Metadata.Length;
+        int total = prefix + frame.Data.Length;
+        int packed = total <= 4096 ? total : prefix <= 4096 ? prefix : HeaderSize;
+        var buffer = ArrayPool<byte>.Shared.Rent(packed);
+        try
+        {
+            WriteValidatedHeader(frame, buffer);
+            if (packed >= prefix) frame.Metadata.CopyTo(buffer, HeaderSize);
+            if (packed == total) frame.Data.CopyTo(buffer, prefix);
+            await stream.WriteAsync(buffer.AsMemory(0, packed), ct).ConfigureAwait(false);
+        }
+        finally { ArrayPool<byte>.Shared.Return(buffer, clearArray: true); }
+        if (packed < prefix) await stream.WriteAsync(frame.Metadata, ct).ConfigureAwait(false);
+        if (packed < total) await stream.WriteAsync(frame.Data, ct).ConfigureAwait(false);
     }
 
     internal static void WriteHeader(MediaFrame frame, Span<byte> header)
     {
         Validate(frame);
+        WriteValidatedHeader(frame, header);
+    }
+
+    private static void WriteValidatedHeader(MediaFrame frame, Span<byte> header)
+    {
         BinaryPrimitives.WriteUInt32LittleEndian(header, Magic);
         BinaryPrimitives.WriteUInt16LittleEndian(header.Slice(4), 2);
         BinaryPrimitives.WriteUInt16LittleEndian(header.Slice(6), (ushort)frame.Codec);
@@ -61,8 +78,15 @@ public static class MediaProtocol
     internal static async Task<MediaFrame> Read(Stream stream, CancellationToken ct, bool displayGeneration, bool videoGeneration,
         Func<MediaFrame, CancellationToken, Task>? readLosslessBody)
     {
-        byte[] header = new byte[HeaderSize]; await stream.ReadExactlyAsync(header, ct);
-        var frame = ReadHeader(header, displayGeneration, videoGeneration, out int metadata, out int payload);
+        var header = ArrayPool<byte>.Shared.Rent(HeaderSize);
+        MediaFrame frame;
+        int metadata, payload;
+        try
+        {
+            await stream.ReadExactlyAsync(header.AsMemory(0, HeaderSize), ct).ConfigureAwait(false);
+            frame = ReadHeader(header, displayGeneration, videoGeneration, out metadata, out payload);
+        }
+        finally { ArrayPool<byte>.Shared.Return(header); }
         frame = frame with { Metadata = new byte[metadata], Data = new byte[payload] };
         if (readLosslessBody is not null && frame.Codec is (MediaCodec.DeflateBgra or MediaCodec.DeflateBgraTiles or MediaCodec.DeflateBgraDelta))
         {
@@ -122,8 +146,40 @@ public sealed class LatestQueue<T>
     public long Dropped => Interlocked.Read(ref _dropped);
     public int Depth => _channel.Reader.Count;
     public bool Write(T value) => _channel.Writer.TryWrite(value);
-    public ValueTask<T> Read(CancellationToken token) => _channel.Reader.ReadAsync(token);
-    public bool TryRead(out T? value) => _channel.Reader.TryRead(out value);
+    private readonly object _space = new();
+    private int _waiting;
+
+    // Single producer. Recheck periodically for control changes even when the sender stalls.
+    public void WaitForSpace(int limit, int milliseconds)
+    {
+        lock (_space)
+        {
+            Interlocked.Exchange(ref _waiting, 1);
+            try { if (Depth >= limit) Monitor.Wait(_space, milliseconds); }
+            finally { Volatile.Write(ref _waiting, 0); }
+        }
+    }
+
+    private void SignalSpace()
+    {
+        if (Volatile.Read(ref _waiting) != 0)
+            lock (_space) Monitor.Pulse(_space);
+    }
+
+    public ValueTask<T> Read(CancellationToken token)
+    {
+        var read = _channel.Reader.ReadAsync(token);
+        // A pending read consumes the next write directly, without occupying a queue slot.
+        if (read.IsCompletedSuccessfully) SignalSpace();
+        return read;
+    }
+
+    public bool TryRead(out T? value)
+    {
+        if (!_channel.Reader.TryRead(out value)) return false;
+        SignalSpace();
+        return true;
+    }
     public void Complete(Exception? error = null) => _channel.Writer.TryComplete(error);
 }
 

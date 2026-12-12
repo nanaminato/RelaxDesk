@@ -2123,12 +2123,13 @@ internal static class VideoHostSession
             }
             finally { Console.WriteLine("media " + metrics.Report(queue.Dropped + stale, queue.Depth)); }
         }, session.Token);
-        Task observedInput = Observe(input, "control-read", failures, session.Token);
-        Task observedSender = Observe(sender, "media-send", failures, session.Token);
-        Task observedProducer = Observe(producer, "capture-encode", failures, session.Token);
-        Task observedPointer = Observe(pointerSender, "pointer-send", failures, session.Token);
-        Task observedEncoderStatus = Observe(encoderStatusSender, "encoder-status-send", failures, session.Token);
-        Task observedClipboard = Observe(clipboardSender, "clipboard-send", failures, session.Token);
+        var workers = new SessionWorkers(failures, session.Token);
+        workers.Add("control-read", input);
+        workers.Add("media-send", sender);
+        workers.Add("capture-encode", producer);
+        workers.Add("pointer-send", pointerSender);
+        workers.Add("encoder-status-send", encoderStatusSender);
+        workers.Add("clipboard-send", clipboardSender);
         var sessionClock=Stopwatch.StartNew();
         WindowsSessionSnapshot TransitionSnapshot()
         {
@@ -2161,23 +2162,23 @@ internal static class VideoHostSession
             simulatedPause?WindowsSessionAccess.Watch(session.Token, TestDesktop, authorize:desktopPause.Check):
             synthetic?Task.Delay(Timeout.Infinite,session.Token):WindowsSessionAccess.Watch(session.Token, ReadWithClientCheck, authorize:
                 elevated?.Desktop is null ? desktopPause.CheckOrAutoPause : CheckServiceDesktop);
-        Task observedSession=Observe(sessionWatch,"windows-session",failures,session.Token);
+        workers.Add("windows-session", sessionWatch);
         async Task WatchAdmin()
         {
             if (elevated is null) { await Task.Delay(Timeout.Infinite, session.Token); return; }
             await elevated.Completion.WaitAsync(session.Token);
             throw new IOException("Administrator input worker disconnected");
         }
-        Task observedAdmin = Observe(WatchAdmin(), "admin-input", failures, session.Token);
-        Task observedTcpFallback = Observe(WatchTcpFallback(), "tcp-media-fallback", failures, session.Token);
-        Task networkQuality = Observe(WatchNetworkQuality(), "udp-network-quality", failures, session.Token);
-        Task quicRecovery = Observe(WatchQuicRecovery(), "udp-recovery", failures, session.Token);
-        Task simulatedTransition = Observe(SimulateLocalElevation(), "local-desktop-transition", failures, session.Token);
+        workers.Add("admin-input", WatchAdmin());
+        workers.Add("tcp-media-fallback", WatchTcpFallback());
+        workers.Add("udp-network-quality", WatchNetworkQuality());
+        workers.Add("udp-recovery", WatchQuicRecovery());
+        workers.Add("local-desktop-transition", SimulateLocalElevation());
         if (lease is not null) admission!.MarkReady(lease);
-        Task first = await Task.WhenAny(observedInput, observedSender, observedProducer, observedPointer, observedEncoderStatus, observedClipboard,observedSession,observedAdmin,observedTcpFallback,networkQuality,quicRecovery,simulatedTransition);
+        var (workerName, first) = await workers.FirstCompleted();
         var deadlineEnd = sessionDeadline?.EndReason;
         if (lease is not null) admission!.MarkStopping(lease);
-        string worker = failures.First?.Worker ?? (first == observedInput ? "control-read" : first == observedSender ? "media-send" : "capture-encode");
+        string worker = failures.First?.Worker ?? workerName;
         var failure = failures.First;
         bool inputWorkerFailed = failure?.Worker == "admin-input";
         string? desktopEnd = (failure?.Error as WindowsSessionUnavailableException)?.Reason;
@@ -2272,7 +2273,7 @@ internal static class VideoHostSession
         }
         finally
         {
-            try { await Task.WhenAll(observedInput, observedSender, observedProducer, observedPointer, observedEncoderStatus, observedClipboard,observedSession,observedAdmin,observedTcpFallback,networkQuality,quicRecovery,simulatedTransition); } catch (Exception) { /* Causal failure is reported above; join all workers. */ }
+            await workers.Join();
             await Task.WhenAll(displayWorkers.Values);
             await fixtureDisplayRouting;
             try { await fileWorker; } catch (Exception error) { HostSessionLog.Write($"file_worker_shutdown error_type={error.GetType().Name} hresult=0x{error.HResult:X8}"); }
@@ -2313,12 +2314,6 @@ internal static class VideoHostSession
         public override long TimestampFrequency => TimeSpan.TicksPerSecond;
         public override long GetTimestamp() => Interlocked.Read(ref _ticks);
         public void Expire() => Interlocked.Exchange(ref _ticks, TimeSpan.FromSeconds(61).Ticks);
-    }
-
-    private static async Task Observe(Task task, string worker, FirstSessionFailure failures, CancellationToken ct)
-    {
-        try { await task; }
-        catch (Exception error) { if (!ct.IsCancellationRequested) failures.Record(worker, worker, 0, error); throw; }
     }
 
     private static string? SanitizeEncoderName(string? name)
@@ -2368,6 +2363,7 @@ internal static class VideoHostSession
         bool losslessDelta = capabilities.Contains(LosslessRgbDelta.Capability);
         var encodeMetrics = new PipelineMetrics(); long uploaded = 0; uint accepted = 0; int gpuSamples = 0;
         long dxgiFrames = 0, dxgiEmpty = 0, dxgiFull = 0, dxgiMove = 0, dxgiRepeatedTime = 0;
+        int idlePolls = 0;
         long dxgiDesktopChanges = 0, dxgiPointerOnly = 0, dxgiUnknownChanges = 0, dxgiIdlePolls = 0;
         long dxgiPointerBytes = 0, dxgiWirePointerBytes = 0;
         ulong dxgiCopiedPixels = 0, dxgiFullEquivalentPixels = 0;
@@ -2564,9 +2560,9 @@ internal static class VideoHostSession
                     {
                         // Capture has not started, so the full queue does not increment the drop count.
                         long waitStarted = Stopwatch.GetTimestamp();
-                        bool canceled = ct.WaitHandle.WaitOne(5);
+                        queue.WaitForSpace(queueLimit, 16);
                         reportQueueWait?.Invoke(Stopwatch.GetTimestamp() - waitStarted);
-                        if (canceled) break;
+                        if (ct.IsCancellationRequested) break;
                         continue;
                     }
                     if (highChroma is not null && !serviceSecure && !forceNextKeyFrame && video?.Pending is null &&
@@ -2600,7 +2596,9 @@ internal static class VideoHostSession
                     bool refresh = forceRequested || forceNextKeyFrame || forceForQueueDrop || video?.Pending is not null;
                     // Recheck session control promptly when the native capture is waiting on an idle desktop.
                     // Keep the normal wait while sending the final refinement frames after a desktop change.
-                    int captureWaitMilliseconds = capture is DxgiCaptureBackend && pendingStaticSettleFrames == 0 ? 16 : 100;
+                    int captureWaitMilliseconds = capture is DxgiCaptureBackend && pendingStaticSettleFrames == 0
+                        ? refresh || idlePolls < 8 ? 16 : idlePolls < 24 ? 32 : 50
+                        : 100;
                     bool isStaticSettle = false;
                     if (backend == "test-pointer-sync" && clock.ElapsedMilliseconds >= nextSyntheticPointerMs && syntheticPointerStep < SyntheticPointerStepCount && (sequence > 0 || syntheticPointerStep == 0))
                     {
@@ -2612,6 +2610,7 @@ internal static class VideoHostSession
                     var frame = serviceSecure ? new CapturedFrame(serviceFrame!.Width,serviceFrame.Height,serviceFrame.Pixels,
                         new(Stopwatch.GetTimestamp(),1,[],[],serviceFrame.PointerX-displaySelection!.Bounds.X,serviceFrame.PointerY-displaySelection.Bounds.Y,false,CaptureMetadata.HostManagedPointer,0,0,0,0,0,[])) : synthetic ? backend is ("test-video-settings-static" or "test-desktop-pause" or "test-pointer-sync")&&sequence>0?(refresh?staticFrame:null):new CapturedFrame(testWidth, testHeight, CodecVerification.Pattern(testWidth, testHeight, (int)(sequence % 200)), backend == "test-pointer-sync" ? SyntheticPointerMetadata(1) : new(Stopwatch.GetTimestamp(), 1, [], [], 0, 0, false, 0, 0, 0, 0, 0, 0, []))
                         : CaptureFrameRefresh.Read(capture!, refresh, captureWaitMilliseconds);
+                    idlePolls = frame is null && !refresh ? Math.Min(24, idlePolls + 1) : 0;
                     if (frame is null && !synthetic && !serviceSecure && !refresh && pendingStaticSettleFrames > 0 && MediaProtocol.IsStandardVideo(codec) && encoder is not null && capture?.CachedFrame() is { } settleFrame)
                     {
                         frame = settleFrame;
@@ -2988,6 +2987,8 @@ internal static class VideoHostSession
                         var t = encoder.Timing; uploaded += checked((long)t.UploadBytes); accepted = t.AcceptedSettings;
                         encodeMetrics.Add("upload_submit", t.UploadSubmitMs); encodeMetrics.Add("surface_setup", t.SurfaceSetupMs); encodeMetrics.Add("color_submit", t.ColorSubmitMs);
                         encodeMetrics.Add("input_wait", t.InputWaitMs); encodeMetrics.Add("mft_submit", t.SubmitMs); encodeMetrics.Add("output_wait", t.OutputWaitMs); encodeMetrics.Add("packet_pack", t.PackMs); encodeMetrics.Add("native_encode_total", t.TotalMs);
+                        encodeMetrics.Add(scaled ? "scaled_surface_setup" : "native_size_surface_setup", t.SurfaceSetupMs);
+                        encodeMetrics.Add(scaled ? "scaled_color_submit" : "native_size_color_submit", t.ColorSubmitMs);
                         if (t.GpuTimingValid != 0) { gpuSamples++; encodeMetrics.Add("gpu_upload", t.GpuUploadMs); encodeMetrics.Add("gpu_color", t.GpuColorMs); }
                     }
                     encodeMetrics.Frame(encoded.Data.Length);

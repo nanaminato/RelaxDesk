@@ -124,17 +124,16 @@ public sealed class DatagramVideoChannel : IVideoFrameChannel
     {
         long length = (long)MediaProtocol.HeaderSize + frame.Metadata.Length + frame.Data.Length;
         if (length > MaxFrameBytes) throw new DatagramFrameSizeException();
-        byte[] frameHeader = new byte[MediaProtocol.HeaderSize];
-        MediaProtocol.WriteHeader(frame, frameHeader);
-        byte[] datagram = new byte[HeaderSize + _fragmentBytes];
-        BinaryPrimitives.WriteUInt32LittleEndian(datagram, Magic);
-        BinaryPrimitives.WriteInt64LittleEndian(datagram.AsSpan(4), frame.Sequence);
-        BinaryPrimitives.WriteInt32LittleEndian(datagram.AsSpan(12), (int)length);
-
+        int headerOffset = HeaderSize + _fragmentBytes;
+        byte[] datagram = System.Buffers.ArrayPool<byte>.Shared.Rent(headerOffset + MediaProtocol.HeaderSize);
         bool trace = _recoveryDiagnostic is not null && _sendSamples < 8 && (frame.KeyFrame || !MediaProtocol.IsStandardVideo(frame.Codec));
         int submitted = 0;
         try
         {
+            MediaProtocol.WriteHeader(frame, datagram.AsSpan(headerOffset));
+            BinaryPrimitives.WriteUInt32LittleEndian(datagram, Magic);
+            BinaryPrimitives.WriteInt64LittleEndian(datagram.AsSpan(4), frame.Sequence);
+            BinaryPrimitives.WriteInt32LittleEndian(datagram.AsSpan(12), (int)length);
             for (int offset = 0; offset < length; offset += _fragmentBytes)
             {
                 cancellation.ThrowIfCancellationRequested();
@@ -142,7 +141,7 @@ public sealed class DatagramVideoChannel : IVideoFrameChannel
                 BinaryPrimitives.WriteInt32LittleEndian(datagram.AsSpan(16), offset / _fragmentBytes);
                 int skip = offset;
                 var remaining = datagram.AsSpan(HeaderSize, count);
-                remaining = CopyPart(frameHeader, remaining, ref skip);
+                remaining = CopyPart(datagram.AsSpan(headerOffset, MediaProtocol.HeaderSize), remaining, ref skip);
                 remaining = CopyPart(frame.Metadata, remaining, ref skip);
                 if (!remaining.IsEmpty) frame.Data.AsSpan(skip, remaining.Length).CopyTo(remaining);
                 await _send(datagram.AsMemory(0, HeaderSize + count), cancellation);
@@ -151,6 +150,7 @@ public sealed class DatagramVideoChannel : IVideoFrameChannel
         }
         finally
         {
+            System.Buffers.ArrayPool<byte>.Shared.Return(datagram, clearArray: true);
             if (trace)
             {
                 ++_sendSamples;
