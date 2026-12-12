@@ -86,6 +86,7 @@ public sealed class SettingsActivity : Activity
         AddOption("select_language", currentLang, ShowLanguageDialog);
         AddOption("select_theme", currentTheme, ShowThemeDialog);
         AddOption("video_picture_mode", currentPicture, ShowPictureModeDialog);
+        AddOption("video_transport", AndroidStrings.Get(TransportKey(VideoTransportPreference.Read(this))), ShowTransportDialog);
         AddOption("audio_quality", currentAudio, ShowAudioQualityDialog);
         AddOption("diag_title", null, ShowDiagnosticsMenu);
 
@@ -131,6 +132,33 @@ public sealed class SettingsActivity : Activity
 
             card.AddView(row, new LinearLayout.LayoutParams(-1, -2));
         }
+    }
+
+    static string TransportKey(NetworkMode mode) => mode switch
+    {
+        NetworkMode.Tcp => "video_transport_tcp",
+        NetworkMode.Udp => "video_transport_udp",
+        _ => "video_transport_auto"
+    };
+
+    void ShowTransportDialog()
+    {
+        NetworkMode[] modes = [NetworkMode.Auto, NetworkMode.Tcp, NetworkMode.Udp];
+        AndroidTheme.CreateDialogBuilder(this)
+            .SetTitle(AndroidStrings.Get("video_transport"))!
+            .SetSingleChoiceItems(modes.Select(m => AndroidStrings.Get(TransportKey(m))).ToArray(),
+                Array.IndexOf(modes, VideoTransportPreference.Read(this)), (sender, e) =>
+                {
+                    var mode = modes[e.Which];
+                    if (mode == NetworkMode.Udp && !MobileQuicDatagrams.Available)
+                        Toast.MakeText(this, AndroidStrings.Get("diag_ice_runtime_quic_missing"), ToastLength.Long)?.Show();
+                    else
+                        VideoTransportPreference.Write(this, mode);
+                    (sender as Dialog)?.Dismiss();
+                    ShowSettings();
+                })!
+            .SetNegativeButton(AndroidStrings.Get("cancel"), (_, _) => { })!
+            .Show();
     }
 
     void ShowPictureModeDialog()

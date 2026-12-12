@@ -22,6 +22,10 @@ Windows Viewer 在网卡没有报告路由变更、短时断流后仍显示已�
 
 ## Android 连接端
 
+直连时，支持 TCP 视频换流的 Host 会在停帧探测中返回已写入的视频序号。只有控制探测成功、Host 写入进度领先且持续收不到视频时，Android 才请求替换视频连接，保留原控制会话。静止桌面没有新帧时，仅凭静默不会换流。
+
+QUIC 检测到视频帧尾缺失时会请求关键帧。解码队列等待关键帧期间，如果仍收到依赖旧参考帧的数据，会间隔至少一秒重试，避免首次请求丢失后一直等待。
+
 Android 复用上述停帧检测、刷新、自动降档与双通道失联判定。消息在控制写线程重新编号，收到 pong 时先用实际发送序号查回入队序号，专用探测不计入常规自适应样本。系统报告默认网络变更、地址变化或应用回到前台时，优先通过原网络变更探测检查通道。单纯 Wi-Fi 漫游如果没有系统通知，仍可由画面停顿触发探测。RGB 不触发 MediaCodec 重置和快速降档。
 
 - 请求关键帧后再等约 1 秒。如果期间至少收到两帧、呈现计数仍未增加，解码线程在排空输出后复查进度，再清理失效解码器和旧参考链。无新数据时不重置。该动作本身不会禁用 HEVC。
@@ -33,6 +37,7 @@ Android 复用上述停帧检测、刷新、自动降档与双通道失联判定
 ```powershell
 dotnet run --project src/RelaxDesk.Android.Tests -c Release
 python scripts/test-android-emulator.py <APK> --serial <emulator-serial> --adb <adb.exe> --aapt <aapt.exe> --api 36 --video-settings-host <Host.dll> --stall-test
+python scripts/test-android-emulator.py <APK> --serial <emulator-serial> --adb <adb.exe> --aapt <aapt.exe> --api 36 --video-settings-host <Host.dll> --rebind-test
 ```
 
 使用专用 API 36 x86_64 模拟器和 TCP 测试 APK。回环转发器只暂停该合成 Host 的 TCP 数据转发，不修改系统网络。第一轮暂停 3 秒，验证刷新后原会话重新呈现；第二轮暂停 8 秒，验证触发重连、冻结画面、设备身份一致、只重连认证以及再次呈现。随后短暂打开系统设置并返回，核对 MediaCodec 重新配置且会话未再次重连。测试端配置较大接收缓冲以减少 Host 写超时的影响，结果不等价于实际无线链路。真机另测 Wi-Fi 漫游、蜂窝切换、前后台切换、触控拖动时断流、用户取消和锁屏。使用带原生库的包另测 QUIC。

@@ -29,7 +29,7 @@ def smoke(adb: str, serial: str, aapt: str, apk: str, fixture: tuple[str, str] |
           require_quic_rtt: bool = False, require_ice_runtime: bool = False,
           require_opus_audio: bool = False, usb_audio_device: bool = False,
           audio_hold_seconds: int = 0, video_settings_host: str | None = None,
-          encoder_fallback_host: str | None = None, stall_test: bool = False) -> None:
+          encoder_fallback_host: str | None = None, stall_test: bool = False, rebind_test: bool = False) -> None:
     if not usb_audio_device and not re.fullmatch(r"emulator-\d+", serial):
         raise ValueError("A local disposable emulator serial is required.")
 
@@ -152,7 +152,7 @@ def smoke(adb: str, serial: str, aapt: str, apk: str, fixture: tuple[str, str] |
             with socket.socket() as reservation:
                 reservation.bind(("127.0.0.1", 0))
                 port = str(reservation.getsockname()[1])
-            backend = "test-video-policy" if video_settings_host else "test-audio" if require_opus_audio else "test-software"
+            backend = "test-video-policy" if video_settings_host and not rebind_test else "test-audio" if require_opus_audio else "test-software"
             if encoder_fallback_host:
                 backend = "test-runtime-fallback"
             process = subprocess.Popen(
@@ -215,7 +215,7 @@ def smoke(adb: str, serial: str, aapt: str, apk: str, fixture: tuple[str, str] |
                     device("reverse", "--no-rebind", endpoint, endpoint)
                     reverse = endpoint
                 pin = host_event("listening")["serverFingerprint"]
-                if stall_test:
+                if stall_test or rebind_test:
                     from android_stall_fixture import StalledLoopback
                     stalled_link = StalledLoopback(int(port))
                     port = str(stalled_link.port)
@@ -249,6 +249,15 @@ def smoke(adb: str, serial: str, aapt: str, apk: str, fixture: tuple[str, str] |
                 if initial.get("reconnectOnly") or not initial.get("deviceFingerprint"):
                     raise RuntimeError("Initial App connection did not prove a device identity")
                 approve(initial)
+                if rebind_test:
+                    wait_log(lambda logs: "first_frame_presented transport=TCP/TLS" in logs, "TCP first frame")
+                    time.sleep(6)
+                    stalled_link.block_video()
+                    logs = wait_log(lambda log: "video_rebind attached" in log and
+                                    "video_transport=TCP/TLS" in log, "frame received on replacement video socket")
+                    assert logs.count("first_frame_presented transport=") == 1 and "reconnect_wait" not in logs
+                    print("PASS replaced stalled TCP video without reconnecting control", flush=True)
+                    return
                 if video_settings_host:
                     wait_log(lambda log: "first_frame_presented transport=TCP/TLS" in log and
                              re.search(r"MediaCodec configured: [^\n]+ 1280x720 ", log) is not None,
@@ -539,7 +548,9 @@ if __name__ == "__main__":
     session_host.add_argument("--quic-host", metavar="HOST_DLL")
     session_host.add_argument("--video-settings-host", metavar="HOST_DLL", help="Check Host policy and a live video change on API 36")
     session_host.add_argument("--encoder-fallback-host", metavar="HOST_DLL", help="Check live hardware encoder fallback on API 36")
-    parser.add_argument("--stall-test", action="store_true", help="Pause encrypted loopback TCP delivery during the API 36 video settings fixture")
+    faults = parser.add_mutually_exclusive_group()
+    faults.add_argument("--rebind-test", action="store_true", help="Block only the original TCP video stream")
+    faults.add_argument("--stall-test", action="store_true", help="Pause encrypted loopback TCP delivery during the API 36 video settings fixture")
     parser.add_argument("--switch-network", action="store_true", help="Switch the disposable emulator off Wi-Fi after the first QUIC frame")
     parser.add_argument("--require-quic-rtt", action="store_true", help="Require a nonzero RTT from the packaged native QUIC library")
     parser.add_argument("--require-ice-runtime", action="store_true", help="Require the installed APK to pass the native ICE and QUIC self-test")
@@ -549,12 +560,12 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if args.usb_audio_device and (not args.require_opus_audio or not args.quic_host or args.switch_network or args.require_quic_rtt):
         parser.error("--usb-audio-device requires the Opus Host fixture and does not support network switching")
-    if args.stall_test and not args.video_settings_host:
-        parser.error("--stall-test requires --video-settings-host")
+    if (args.stall_test or args.rebind_test) and not args.video_settings_host:
+        parser.error("Network fault testing requires --video-settings-host")
     if args.audio_hold_seconds < 0:
         parser.error("--audio-hold-seconds must be nonnegative")
     if (args.switch_network or args.require_quic_rtt or args.require_opus_audio) and not args.quic_host:
         parser.error("--switch-network, --require-quic-rtt and --require-opus-audio require --quic-host")
     smoke(args.adb, args.serial, args.aapt, args.apk, args.fixture, args.api, args.quic_host, args.switch_network,
           args.require_quic_rtt, args.require_ice_runtime, args.require_opus_audio, args.usb_audio_device, args.audio_hold_seconds,
-          args.video_settings_host, args.encoder_fallback_host, args.stall_test)
+          args.video_settings_host, args.encoder_fallback_host, args.stall_test, args.rebind_test)

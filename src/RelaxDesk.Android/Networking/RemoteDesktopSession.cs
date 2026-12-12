@@ -198,7 +198,8 @@ internal sealed class RemoteDesktopSession : IDisposable
         ConnectionPathPreference pathPreference = ConnectionPathPreference.Automatic,
         ConnectionEndpoint? requiredDirectEndpoint = null,
         IReadOnlyList<DeviceRelayTarget>? directoryAliases = null,
-        bool allowLocalCandidates = true)
+        bool allowLocalCandidates = true,
+        NetworkMode videoTransport = NetworkMode.Auto)
     {
         host = host.Trim();
         if (string.IsNullOrWhiteSpace(host) || port is < 1 or > 65535)
@@ -217,8 +218,9 @@ internal sealed class RemoteDesktopSession : IDisposable
         StatusChanged?.Invoke(AndroidStrings.Get("status_connecting_tls"));
 
         using var relay = relayTarget is null ? null : new DeviceRelayTransport(relayTarget, directoryAliases);
-        bool recoverDirectQuic = reconnectOnly && preferTcp && relay is null;
-        bool datagrams = allowLocalCandidates && MobileQuicDatagrams.Available && (!preferTcp || recoverDirectQuic ||
+        var networkMode = AndroidVideoRecovery.SelectNetwork(videoTransport, preferTcp);
+        bool recoverDirectQuic = videoTransport == NetworkMode.Auto && reconnectOnly && preferTcp && relay is null;
+        bool datagrams = videoTransport != NetworkMode.Tcp && allowLocalCandidates && MobileQuicDatagrams.Available && (networkMode != NetworkMode.Tcp || recoverDirectQuic ||
             reconnectOnly && relay is not null && pathPreference == ConnectionPathPreference.Automatic && LibjuiceIceVideoPath.Available);
         AndroidVideoPreferences offeredPreferences;
         lock (videoSettingsLock) offeredPreferences = videoPreferences;
@@ -231,9 +233,11 @@ internal sealed class RemoteDesktopSession : IDisposable
             AdditionalDirectEndpoints = additionalDirectEndpoints,
             DirectPathCache = directPathCache,
             DeviceProfileId = deviceProfileId,
-            Network = preferTcp ? NetworkMode.Tcp : NetworkMode.Auto,
+            Network = networkMode,
+            RequestTcpVideoRebind = true,
+            MissingVideoTailDetected = RequestKeyFrame,
             ConnectQuic = datagrams ? MobileQuicDatagrams.Connect : null,
-            RequestQuicRecovery = datagrams,
+            RequestQuicRecovery = datagrams && videoTransport == NetworkMode.Auto,
             RequestQuicAttachments = datagrams && MobileQuicDatagrams.ReliableStreamsAvailable,
             RequestQuicControl = datagrams && MobileQuicDatagrams.ReliableStreamsAvailable,
             RequestControlFallback = true,
@@ -506,6 +510,10 @@ internal sealed class RemoteDesktopSession : IDisposable
         {
             var ordered = packet.Kind is QuicRecoveryProtocol.IceDescriptionKind or QuicRecoveryProtocol.ResultKind or QuicRecoveryProtocol.ControlReadyKind
                 ? packet : packet with { Sequence = ++writtenSequence };
+            // The Host binds the replacement ticket to the actual wire sequence.
+            if (ordered.Kind == "keyframe-v2" && ordered.Text == TcpVideoRebindProtocol.Capability &&
+                !client.BeginVideoRebind(ordered.Sequence))
+                continue;
             if (ordered.Kind == VideoSettingsProtocol.RequestKind)
                 (videoSettings ?? throw new InvalidDataException("Missing video settings session")).BindRequestSequence(ordered.Sequence);
             if (ordered.Kind == "ping-v2")
@@ -536,7 +544,8 @@ internal sealed class RemoteDesktopSession : IDisposable
             switch (decision)
             {
                 case VideoStallAction.Probe:
-                    if (!controlQueue.TryWrite(new Packet("ping-v2", Sequence: probe, QueryVideoQueue: true)))
+                    if (!controlQueue.TryWrite(new Packet("ping-v2", Sequence: probe, QueryVideoQueue: true,
+                        Text: client.CanRebindVideo ? TcpVideoRebindProtocol.Capability : null)))
                         videoRecovery.CancelProbe();
                     break;
                 case VideoStallAction.Refresh:
@@ -544,6 +553,11 @@ internal sealed class RemoteDesktopSession : IDisposable
                     break;
                 case VideoStallAction.SlowReply when !OriginalPicture:
                     videoSettings?.ReduceAfterStall(qualityClock.Elapsed.TotalSeconds);
+                    break;
+                case VideoStallAction.Rebind:
+                    if (client.CanRebindVideo && !controlQueue.TryWrite(new Packet("keyframe-v2",
+                        Sequence: probe, Text: TcpVideoRebindProtocol.Capability)))
+                        throw new VideoStallException();
                     break;
                 case VideoStallAction.Reconnect:
                     throw new VideoStallException();
@@ -652,6 +666,13 @@ internal sealed class RemoteDesktopSession : IDisposable
             while (!ct.IsCancellationRequested)
             {
                 var packet = await client.ReadControl(ct).ConfigureAwait(false);
+                if (packet.Kind == TcpVideoRebindProtocol.Offer)
+                {
+                    await client.RebindVideo(packet, ct).ConfigureAwait(false);
+                    if (DiagnosticLogPreference.Enabled)
+                        global::Android.Util.Log.Info("RelaxDesk", "video_rebind attached");
+                    continue;
+                }
                 if (recovery.IsCompleted) await recovery.ConfigureAwait(false);
                 if (packet.Kind is QuicRecoveryProtocol.OfferKind or QuicRecoveryProtocol.IceOfferKind)
                 {
@@ -691,9 +712,12 @@ internal sealed class RemoteDesktopSession : IDisposable
                 {
                     if (pendingPings.TryRemove(packet.Sequence, out var sent))
                     {
-                        if (packet == new Packet("pong-v2", packet.Sequence, QuicSend: packet.QuicSend,
+                        long written = 0;
+                        bool sampled = client.CanRebindVideo && long.TryParse(packet.Text,
+                            System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out written);
+                        if (packet == new Packet("pong-v2", packet.Sequence, Text: sampled ? packet.Text : null, QuicSend: packet.QuicSend,
                                 VideoQueue: packet.VideoQueue, VideoFallbackReason: packet.VideoFallbackReason, AudioSendQueue: packet.AudioSendQueue) &&
-                            videoRecovery.Reply(sent.QueuedSequence, Environment.TickCount64, packet.VideoQueue is { Depth: > 0 }))
+                            videoRecovery.Reply(sent.QueuedSequence, Environment.TickCount64, packet.VideoQueue is { Depth: > 0 }, written))
                             continue;
                         client.ObserveControlPong(packet);
                         if (packet == new Packet("pong-v2", packet.Sequence, QuicSend: packet.QuicSend))
@@ -755,6 +779,7 @@ internal sealed class RemoteDesktopSession : IDisposable
         {
             long readStarted = Stopwatch.GetTimestamp();
             var frame = await client.Video.Read(ct).ConfigureAwait(false);
+            videoRecovery.ObserveFrame(frame.Sequence);
             diagnostics.Add("video_read_wait", Stopwatch.GetElapsedTime(readStarted).TotalMilliseconds);
             if (revision != client.VideoTransportRevision)
             {

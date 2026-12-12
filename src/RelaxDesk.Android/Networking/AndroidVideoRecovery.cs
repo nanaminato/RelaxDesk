@@ -1,4 +1,5 @@
 using RelaxDesk.Core.Connection;
+using RelaxDesk.Core.Transport;
 
 namespace RelaxDesk.Mobile;
 
@@ -7,6 +8,10 @@ namespace RelaxDesk.Mobile;
 internal sealed class AndroidVideoRecovery
 {
     readonly VideoStallRecovery stall = new();
+    long lastVideoSequence;
+    public static NetworkMode SelectNetwork(NetworkMode preference, bool preferTcp) =>
+        preference == NetworkMode.Auto && preferTcp ? NetworkMode.Tcp : preference;
+    public void ObserveFrame(long sequence) => Interlocked.Exchange(ref lastVideoSequence, sequence);
     long received, shown, input;
     long resetAfter, resetBaseline, resetShown;
     long pendingReset = -1;
@@ -30,8 +35,8 @@ internal sealed class AndroidVideoRecovery
     }
 
     public void CancelProbe() => stall.CancelProbe();
-    public bool Reply(long queuedSequence, long now, bool backlog) =>
-        stall.Acknowledge(queuedSequence, now, backlog);
+    public bool Reply(long queuedSequence, long now, bool backlog, long written = 0) =>
+        stall.Acknowledge(queuedSequence, now, backlog, written > Interlocked.Read(ref lastVideoSequence));
 
     public VideoStallAction Poll(long now, long sequence, bool routePending, bool lossless)
     {

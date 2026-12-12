@@ -1,4 +1,5 @@
 using RelaxDesk.Core.Connection;
+using RelaxDesk.Core.Transport;
 using RelaxDesk.Mobile;
 using static RelaxDesk.Core.Connection.VideoStallAction;
 
@@ -82,6 +83,23 @@ internal static class AndroidVideoRecoveryChecks
         Check(slow.Poll(1250, 8, false, false) == Refresh, "slow probe");
         Check(slow.Reply(7, 1600, false) && slow.Poll(1750, 9, false, false) == SlowReply, "delayed pong");
         Check(slow.Poll(2000, 10, false, false) == None, "no duplicate reduction");
+        Check(AndroidVideoRecovery.SelectNetwork(NetworkMode.Auto, false) == NetworkMode.Auto, "default auto");
+        Check(AndroidVideoRecovery.SelectNetwork(NetworkMode.Auto, true) == NetworkMode.Tcp, "temporary fallback");
+        foreach (var mode in new[] { NetworkMode.Udp, NetworkMode.Tcp })
+            Check(AndroidVideoRecovery.SelectNetwork(mode, true) == mode, "preserve explicit transport");
+
+        var behind = Start();
+        behind.ObserveFrame(17);
+        Check(behind.Poll(500, 62, false, false) == Probe, "progress sample requested");
+        Check(behind.Reply(62, 520, false, 18), "Host has written a newer frame");
+        Check(behind.Poll(750, 63, false, false) == Refresh, "refresh before replacing TCP");
+        Check(behind.Poll(2499, 64, false, false) == None, "allow in-flight delivery");
+        Check(behind.Poll(2500, 65, false, false) == Rebind, "replace stalled video only");
+        var current = Start();
+        current.ObserveFrame(20);
+        current.Poll(500, 66, false, false);
+        Check(current.Reply(66, 530, false, 19) && current.Poll(750, 67, false, false) == Healthy,
+            "late progress sample must not replace a working path");
         return checks;
     }
 }

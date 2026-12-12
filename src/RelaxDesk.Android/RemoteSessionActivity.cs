@@ -13,6 +13,7 @@ using RelaxDesk.Core.Input;
 using RelaxDesk.Core.Media;
 using RelaxDesk.Core.Protocol;
 using RelaxDesk.Core.Rendezvous;
+using RelaxDesk.Core.Transport;
 using RelaxDesk.Mobile.Media;
 using System.Security.Authentication;
 using CoreRemoteInput = RelaxDesk.Core.Input.RemoteInput;
@@ -45,6 +46,7 @@ public sealed partial class RemoteSessionActivity : Activity, ISurfaceHolderCall
     DeviceRelayTarget? relayTarget;
     bool declinedRelayLan;
     bool originalPicture;
+    NetworkMode videoTransport;
     int keyboardInset;
     string? relayStunHost;
     bool invalidRelay;
@@ -118,6 +120,7 @@ public sealed partial class RemoteSessionActivity : Activity, ISurfaceHolderCall
         DiagnosticLogPreference.Load(this);
         AndroidTheme.Init(this);
         originalPicture = OriginalPicturePreference.Read(this);
+        videoTransport = VideoTransportPreference.Read(this);
         using (var prefs = GetSharedPreferences("relaxdesk_video_v1", global::Android.Content.FileCreationMode.Private))
         {
             try
@@ -840,7 +843,7 @@ public sealed partial class RemoteSessionActivity : Activity, ISurfaceHolderCall
                             }, attempt.Token,
                             recovering ? null : ConfirmSessionTakeoverAsync,
                             recovering ? null : ConfirmRdpTakeoverAsync, reconnectOnly: recovering, relayTarget: route,
-                            preferTcp: preferRelayTcp, stunHost: relayStunHost, requestTotp: RequestTotpAsync,
+                            preferTcp: preferRelayTcp, videoTransport: videoTransport, stunHost: relayStunHost, requestTotp: RequestTotpAsync,
                             additionalDirectEndpoints: preferRelayTcp && pathPreference != ConnectionPathPreference.DirectOnly ? null : additional,
                             directPathCache: network is not null && (!preferRelayTcp || pathPreference == ConnectionPathPreference.DirectOnly) && HasLanPermission()
                                 ? AndroidDefaultNetworkWatch.DirectPaths : null,
@@ -866,7 +869,7 @@ public sealed partial class RemoteSessionActivity : Activity, ISurfaceHolderCall
                         var transportRecovery = ConnectionRecovery.EvaluateTransportFailure(error, approvedPin is not null,
                             activeSession.RequiresTcpRecovery, recoveringNetwork, activeSession.NetworkChangePending, route is not null);
                         recoveringNetwork = transportRecovery.RecoveringNetwork;
-                        preferRelayTcp |= transportRecovery.ForceTcp;
+                        preferRelayTcp |= videoTransport == NetworkMode.Auto && transportRecovery.ForceTcp;
                         bool retryDesktop = ConnectionRecovery.CanRetryDesktop(error, recoveringDesktop);
                         if (approvedPin is null || !(retryDesktop || transportRecovery.Retry)) throw;
                         if (!outage.IsRunning) outage.Start();
@@ -926,6 +929,7 @@ public sealed partial class RemoteSessionActivity : Activity, ISurfaceHolderCall
                     _ => "err_session_ended"
                 });
             }
+            catch (UdpMediaUnavailableException) { endMessage = AndroidStrings.Get("video_transport_unavailable"); }
             catch (AuthenticationException) { endMessage = AndroidStrings.Get("err_tls_auth_failed"); }
             catch (Exception ex) { endMessage = $"{ex.GetType().Name}: {ex.Message}"; }
             finally
