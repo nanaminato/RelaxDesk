@@ -88,6 +88,21 @@ internal static class DatagramVideoChecks
             count++;
         }
         Check(packets.Count == 5 && packets.All(packet => packet.Length <= 1200));
+        int retries = 0, index = 0;
+        var forced = new DatagramVideoChannel(1200, (_, _) => ValueTask.CompletedTask,
+            _ => retries == 0 ? throw new DatagramSilenceException() : ValueTask.FromResult<ReadOnlyMemory<byte>>(packets[index++]),
+            videoGeneration: true, detectSilence: true, missingTailDetected: () => retries++, udpOnly: true);
+        Check((await forced.Read(CancellationToken.None)).Sequence == 1 && retries == 1);
+        foreach (bool only in new[] { false, true })
+        {
+            int attempts = 0;
+            var silent = new DatagramVideoChannel(1200, (_, _) => ValueTask.CompletedTask,
+                _ => { attempts++; throw new DatagramSilenceException(); }, detectSilence: true, udpOnly: only);
+            try { await silent.Read(CancellationToken.None); Check(false); }
+            catch (DatagramSilenceException) { Check(attempts == (only ? 2 : 1)); }
+            try { await silent.Read(new CancellationToken(true)); Check(false); }
+            catch (OperationCanceledException) { Check(attempts == (only ? 2 : 1)); }
+        }
         var malformed = packets[0].ToArray();
         BinaryPrimitives.WriteInt32LittleEndian(malformed.AsSpan(12), int.MaxValue);
         incoming.Enqueue(malformed);

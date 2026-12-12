@@ -66,6 +66,7 @@ public sealed class MediaDecoder : IDisposable
     private int _width, _height;
     private MediaCodec _codec;
     private bool _requested, _disableHardware;
+    private long _requestTimestamp;
     private bool? _previousHardwareEncoder;
     private long _displayGeneration;
     private int _videoGeneration;
@@ -94,9 +95,12 @@ public sealed class MediaDecoder : IDisposable
     {
         _rgbReferenceSequence = 0;
         _continuity.RequireKeyFrame();
-        if (!_requested)
+        // An IDR can itself be lost. Retry only while dependent frames keep
+        // arriving, and never request a fresh keyframe for every dropped frame.
+        if (!_requested || Stopwatch.GetElapsedTime(_requestTimestamp) >= TimeSpan.FromSeconds(1))
         {
             _requested = true;
+            _requestTimestamp = Stopwatch.GetTimestamp();
             _requestKeyFrame();
         }
         return false;

@@ -74,6 +74,7 @@ public sealed class DatagramVideoChannel : IVideoFrameChannel
     private readonly TimeProvider _clock;
     private readonly int _fragmentBytes;
     private readonly bool _detectSilence;
+    private readonly bool _udpOnly;
     private readonly Action? _missingTailDetected;
     private readonly Action<string>? _recoveryDiagnostic;
     private int _sendSamples, _incompleteSamples, _completeSamples, _lateSamples;
@@ -96,7 +97,7 @@ public sealed class DatagramVideoChannel : IVideoFrameChannel
         Func<ReadOnlyMemory<byte>, CancellationToken, ValueTask> send,
         Func<CancellationToken, ValueTask<ReadOnlyMemory<byte>>> receive,
         bool displayGeneration = false, bool videoGeneration = false, TimeProvider? clock = null, bool detectSilence = false,
-        Action? missingTailDetected = null, Action<string>? recoveryDiagnostic = null)
+        Action? missingTailDetected = null, Action<string>? recoveryDiagnostic = null, bool udpOnly = false)
     {
         if (datagramBytes is < QuicMediaAttachment.MinDatagramBytes or > QuicMediaAttachment.MaxDatagramBytes) throw new ArgumentOutOfRangeException(nameof(datagramBytes));
         _fragmentBytes = datagramBytes - HeaderSize;
@@ -106,6 +107,7 @@ public sealed class DatagramVideoChannel : IVideoFrameChannel
         _videoGeneration = videoGeneration;
         _clock = clock ?? TimeProvider.System;
         _detectSilence = detectSilence;
+        _udpOnly = udpOnly;
         _missingTailDetected = missingTailDetected;
         _recoveryDiagnostic = recoveryDiagnostic;
     }
@@ -188,8 +190,20 @@ public sealed class DatagramVideoChannel : IVideoFrameChannel
 
     public async Task<MediaFrame> Read(CancellationToken cancellation)
     {
+        try { return await ReadUntilDeadline(cancellation, SilenceLimit); }
+        catch (DatagramSilenceException) when (_udpOnly && !cancellation.IsCancellationRequested)
+        {
+            // Forced UDP has no standby TCP stream. Preserve the authenticated association
+            // and reassembly cursor for one bounded retry, even for a static desktop.
+            _missingTailDetected?.Invoke();
+            return await ReadUntilDeadline(cancellation, TimeSpan.FromSeconds(5));
+        }
+    }
+
+    private async Task<MediaFrame> ReadUntilDeadline(CancellationToken cancellation, TimeSpan deadline)
+    {
         using var silence = _detectSilence ? CancellationTokenSource.CreateLinkedTokenSource(cancellation) : null;
-        silence?.CancelAfter(SilenceLimit);
+        silence?.CancelAfter(deadline);
         while (true)
         {
             cancellation.ThrowIfCancellationRequested();

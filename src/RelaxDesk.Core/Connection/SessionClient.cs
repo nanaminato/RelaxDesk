@@ -1299,7 +1299,9 @@ public sealed class SessionClient : IDisposable
                         _audioDatagrams = _audioDatagramRoot = new(candidate, budget, approval.AudioTicket!);
                     var receiveVideo = AudioDatagrams is { } datagramAudio
                         ? datagramAudio.ReceiveVideo : (Func<CancellationToken, ValueTask<ReadOnlyMemory<byte>>>)candidate.ReceiveAsync;
-                    Video = _datagramVideo = new DatagramVideoChannel(budget, candidate.SendAsync, receiveVideo, DisplayVersion != 0, VideoVersion != 0, detectSilence: true, missingTailDetected: () => MissingVideoTailDetected?.Invoke());
+                    Video = _datagramVideo = new DatagramVideoChannel(budget, candidate.SendAsync, receiveVideo,
+                        DisplayVersion != 0, VideoVersion != 0, detectSilence: true,
+                        missingTailDetected: () => MissingVideoTailDetected?.Invoke(), udpOnly: Network == NetworkMode.Udp);
                     candidate = null;
                 }
             }
