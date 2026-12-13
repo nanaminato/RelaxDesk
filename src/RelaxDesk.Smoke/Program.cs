@@ -22,6 +22,8 @@ using RelaxDesk.Windows.Verification;
 
 switch (args)
 {
+    case ["--file-window-benchmark", var delayMs]:
+        await FileWindowBenchmark.Run(int.Parse(delayMs, System.Globalization.CultureInfo.InvariantCulture)); return;
     case ["--totp-policy-store"]:
         TotpPolicyStoreSmoke.Run(); return;
     case ["--totp-policy-store-peer", var fixtureId, var policyRevision]:
