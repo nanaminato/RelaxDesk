@@ -2,7 +2,7 @@
 
 在设置中的“视频传输”选择全局策略，下次连接生效。默认“自动”允许 QUIC 与 TCP 之间回退和恢复。“仅 TCP”便于排查 UDP 不稳定的问题。“仅 UDP（QUIC 直连）”需要包含原生 QUIC 库的安装包和支持直连的 Host，无法建立时会提示失败。该选项约束视频路径，控制连接仍可能使用 TCP。
 
-更新：2026-11-29。Android 连接端仍为实验版本，应用标识为 `com.relaxdesk.viewer.probe`，显示名称为 RelaxDesk Media Probe。启动器使用与 Viewer 一致的显示器加箭头图标，包含各密度位图、圆形图标和 Android 8+ 自适应图标；界面支持简体中文、英语、日语、法语和西班牙语。源码最低 Android API 为 29，不代表所有 API 29 设备均已验证。已有 SM-X510、SM-S9380 真机观察。
+更新：2026-12-13。Android 连接端仍为实验版本，应用标识为 `com.relaxdesk.viewer.probe`，显示名称为 RelaxDesk Media Probe。启动器使用与 Viewer 一致的显示器加箭头图标，包含各密度位图、圆形图标和 Android 8+ 自适应图标；界面支持简体中文、英语、日语、法语和西班牙语。源码最低 Android API 为 29，不代表所有 API 29 设备均已验证。已有 SM-X510、SM-S9380 真机观察。
 
 标准画面模式优先使用 H.265（HEVC Main，8 位 4:2:0）。设备需要可用的 MediaCodec 硬件解码器，Host 需要兼容的硬件编码器。两端条件不齐备时使用 H.264。会话中 H.265 解码失败时，Viewer 在原控制连接请求 H.264 关键帧并继续显示。RGB 原画模式保持独立。
 
@@ -39,7 +39,12 @@ Android 连接端与 Windows 共用[弱网停帧检测和恢复策略](WEAK-NETW
 
 标准视频和 RGB 原画均可使用 TCP/TLS 或可用的 QUIC 数据报路径。原画在 UDP 上只接受独立的 Deflate 整帧或分块。详见[弱网恢复](WEAK-NETWORK-RECOVERY.md)。
 
-画质菜单可选帧率上限、H.264 目标码率和自动调节；设置保存在本机。目标不是实际交付值，较高档位需 Host 支持。已有画面、输入及 AudioTrack 播放路径；不要将 Windows 的文件/剪贴板集成功能推定为 Android 已提供相同体验。
+画质菜单可选帧率上限、H.264 目标码率和自动调节；设置保存在本机。目标不是实际交付值，较高档位需 Host 支持。已有画面、输入及 AudioTrack 播放路径；会话的扩展按键行中可打开“传输”。文件和剪贴板分别协商 QUIC 可靠流，无法使用时保留原有传输路径。
+
+- 上传通过系统文件选择器选择一个文件，先写入应用临时缓存，再上传到 Host 授权目录根部，不覆盖同名文件。需要足够的本机可用空间。暂不提供下载和断点续传。
+- 剪贴板仅支持手动发送文本、取回会话期间电脑新复制的文本。不会自动读写 Android 系统剪贴板。远端文本暂存在会话内存，断开后清除。
+- 状态面板分别标出视频、控制和音频的路径及协议，音频另显示编码和 Datagram 或 Stream。视频回退显示协商或传输层报告的原因。连接日志中的 file_quic 和 clipboard_quic 表示建连时的协商结果。
+- 音质选择自动时双方均需提供 Opus。优先用 QUIC Datagram，协商或报文预算不满足时可使用可靠流。无损音质保留 PCM。检查 audio_first_write 的 codec 和 transport 确认实际音频路径。
 
 HUD 的收到、解码输出、控制 RTT 和阶段耗时均为应用观测值，不是物理屏幕延迟。[近期真机对照](../benchmarks/2026-11-28-s9380-60fps-drops.md)包含设备、负载和限制；当前不保证稳定 60 FPS。
 
@@ -80,8 +85,11 @@ python scripts/test-android-emulator.py <APK> --serial <emulator-serial> --adb <
 
 在 RelaxDesk 上游仓库推送 `codex/adaptive-connectivity-validation` 可触发 ARM64 原生打包。该分支的模拟器工作流始终启用原生自检，推送影响工作流或 Android 测试代码时会触发，亦可手动运行。验证分支未合入默认分支时仍可执行这些检查。
 
+ARM64 ICE 构建默认要求 Opus。首次准备需将 Xiph Opus v1.6.1 源码检出至 build/opus/source，构建脚本会校验固定提交。另需先准备好相同 ABI 的 QUIC 和 ICE 库及通知文件。
+
 ```powershell
-dotnet build src/RelaxDesk.Android -c Release -r android-arm64 -p:SkipProbeAssetCheck=true -p:RelaxDeskRequireIce=true "-p:RelaxDeskMobileNativeDir=$PWD/build/android-native"
+./scripts/build-android-opus.ps1 -NdkDirectory $env:ANDROID_NDK_HOME -Abi arm64-v8a
+dotnet build src/RelaxDesk.Android -c Release -r android-arm64 -p:SkipProbeAssetCheck=true -p:RelaxDeskRequireIce=true -p:RelaxDeskRequireOpus=true "-p:RelaxDeskMobileNativeDir=$PWD/build/android-native"
 ```
 
 用 `scripts/verify-android-ice-package.ps1 -Apk <APK路径> -Abi arm64-v8a` 检查最终 APK 中的 ELF 架构、原生库和通知文件。传入 `-ReadElf` 并指定 GNU `readelf` 或 NDK 的 `llvm-readelf.exe`，还可校验 Viewer 调用的原生函数均已导出。两个 Android 工作流均启用此检查。实际加载与 UDP 视频升级仍需在设备上验收。

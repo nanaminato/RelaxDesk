@@ -1,3 +1,4 @@
+using RelaxDesk.Core.Audio;
 using RelaxDesk.Core.Connection;
 using RelaxDesk.Core.Transport;
 using RelaxDesk.Mobile;
@@ -100,6 +101,17 @@ internal static class AndroidVideoRecoveryChecks
         current.Poll(500, 66, false, false);
         Check(current.Reply(66, 530, false, 19) && current.Poll(750, 67, false, false) == Healthy,
             "late progress sample must not replace a working path");
+        const NetworkMode auto = NetworkMode.Auto, tcp = NetworkMode.Tcp;
+        const SystemAudioQuality automatic = SystemAudioQuality.Automatic;
+        Check(TransportStatus.VideoReason(SessionPath.DirectTcp, tcp, tcp, null) == "video_transport_tcp", "forced TCP");
+        Check(TransportStatus.VideoReason(SessionPath.DirectTcp, auto, tcp, "udp-local-unavailable") == "Transport.ReconnectTcp", "temporary TCP");
+        Check(TransportStatus.VideoReason(SessionPath.DirectTcp, auto, auto, "udp-persistent-loss") == "Transport.Text516", "UDP loss");
+        Check(TransportStatus.VideoReason(SessionPath.PeerQuic, auto, auto, "udp-interrupted") is null, "clear stale fallback");
+        Check(TransportStatus.AudioReason(automatic, false, false, false, 0) == "Transport.NoLocalOpus", "missing Opus");
+        Check(TransportStatus.AudioReason(SystemAudioQuality.Lossless, false, false, false, 0) == "Transport.Lossless", "PCM by choice");
+        Check(TransportStatus.AudioReason(automatic, true, false, false, 0) == "Transport.NoOpus", "Opus not negotiated");
+        Check(TransportStatus.AudioReason(automatic, true, true, false, 1) == "Transport.AudioRecovery", "audio downgrade");
+        Check(TransportStatus.AudioReason(automatic, true, true, true, 2) is null, "audio upgraded");
         return checks;
     }
 }

@@ -457,6 +457,7 @@ public sealed partial class RemoteSessionActivity : Activity, ISurfaceHolderCall
         }));
         sendTextBtn = MakeKeyButton(AndroidStrings.Get("send_text"), p.AccentBg, p.AccentText, ShowTextInputDialog);
         row.AddView(sendTextBtn);
+        row.AddView(MakeKeyButton(AndroidStrings.Get("share_menu"), p.KeyBg, p.KeyText, ShowShareMenu));
     }
 
     bool PopulateFromIntentOrStore()

@@ -49,15 +49,20 @@ internal sealed class RemoteDesktopSession : IDisposable
     long lastKeyFrameRequestTimestamp;
     int disposed;
 
+    internal volatile SessionTransfers? Transfers;
+    NetworkMode preferredTransport;
     string sessionPathStatus = "";
     public string SessionPathStatus => Volatile.Read(ref sessionPathStatus);
 
     SessionPaths UpdateSessionPaths(SessionClient client)
     {
         var paths = client.ReadSessionPaths();
-        Volatile.Write(ref sessionPathStatus, paths.Describe(
+        string status = paths.Describe(
             (video, control) => AndroidStrings.Format("Viewer.SessionPaths", video, control),
-            AndroidStrings.Get("Viewer.PathDirect")));
+            AndroidStrings.Get("Viewer.PathDirect"), includeTransport: true);
+        if (TransportStatus.VideoReason(paths.Video, preferredTransport, client.Network, client.VideoFallback) is { } reason)
+            status += "\n" + AndroidStrings.Get(reason);
+        Volatile.Write(ref sessionPathStatus, status);
         return paths;
     }
 
@@ -218,6 +223,7 @@ internal sealed class RemoteDesktopSession : IDisposable
         StatusChanged?.Invoke(AndroidStrings.Get("status_connecting_tls"));
 
         using var relay = relayTarget is null ? null : new DeviceRelayTransport(relayTarget, directoryAliases);
+        preferredTransport = videoTransport;
         var networkMode = AndroidVideoRecovery.SelectNetwork(videoTransport, preferTcp);
         bool recoverDirectQuic = videoTransport == NetworkMode.Auto && reconnectOnly && preferTcp && relay is null;
         bool datagrams = videoTransport != NetworkMode.Tcp && allowLocalCandidates && MobileQuicDatagrams.Available && (networkMode != NetworkMode.Tcp || recoverDirectQuic ||
@@ -238,6 +244,7 @@ internal sealed class RemoteDesktopSession : IDisposable
             MissingVideoTailDetected = RequestKeyFrame,
             ConnectQuic = datagrams ? MobileQuicDatagrams.Connect : null,
             RequestQuicRecovery = datagrams && videoTransport == NetworkMode.Auto,
+            RequestQuicFile = datagrams && MobileQuicDatagrams.ReliableStreamsAvailable,
             RequestQuicAttachments = datagrams && MobileQuicDatagrams.ReliableStreamsAvailable,
             RequestQuicControl = datagrams && MobileQuicDatagrams.ReliableStreamsAvailable,
             RequestControlFallback = true,
@@ -322,16 +329,15 @@ internal sealed class RemoteDesktopSession : IDisposable
             onFingerprintVerified?.Invoke(client.VerifiedFingerprint);
 
         RequiresTcpRecovery = client.RequiresTcpRecovery;
-        // Close unused clipboard & file data streams; keep AudioData active for native AudioTrack playback.
-        client.ClipboardData?.Dispose();
-        client.Data?.Dispose();
         var initialDisplay = client.DisplayState ?? throw new InvalidDataException("Missing approved display.");
         if (DiagnosticLogPreference.Enabled)
-            global::Android.Util.Log.Info("RelaxDesk", $"Session connected: displayGen={initialDisplay.Generation}, videoGen={client.VideoSettings?.Generation}, transport={client.Video.TransportName}, control_transport={(client.ControlUsesQuic ? "QUIC" : "TCP/TLS")}, ice={client.UsesIceVideo}, direct_tcp_video={client.UsesDirectTcpVideo}, fallback={client.VideoFallback ?? "none"}");
+            global::Android.Util.Log.Info("RelaxDesk", $"Session connected: displayGen={initialDisplay.Generation}, videoGen={client.VideoSettings?.Generation}, transport={client.Video.TransportName}, control_transport={(client.ControlUsesQuic ? "QUIC" : "TCP/TLS")}, ice={client.UsesIceVideo}, direct_tcp_video={client.UsesDirectTcpVideo}, fallback={client.VideoFallback ?? "none"} file_quic={client.FileUsesQuic} clipboard_quic={client.ClipboardUsesQuic} opus_local={client.SupportsSystemOpus} audio_quality={AudioQuality}");
         var displaySession = new AndroidDisplaySession(initialDisplay, client.DisplayVersion == DisplayProtocol.TopologyVersion,
             packet => { if (!controlQueue.TryWrite(packet)) throw new IOException("Control queue full"); });
 
         using var activeCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        await using var transfers = new SessionTransfers(client, activeCts.Token);
+        Transfers = transfers;
         sessionCts = activeCts;
 
         lock (videoSettingsLock)
@@ -484,6 +490,7 @@ internal sealed class RemoteDesktopSession : IDisposable
         {
             RequiresTcpRecovery = client.RequiresTcpRecovery;
             ReleaseAllInputs();
+            Transfers = null;
             activeCts.Cancel();
             videoQueue?.Complete();
             client.Dispose();
@@ -580,6 +587,10 @@ internal sealed class RemoteDesktopSession : IDisposable
                 string codec = client.SystemAudioOpusBitrate != 0 ? "Opus" : "PCM";
                 var datagramPath = client.AudioDatagrams;
                 string audioTransport = datagramPath is not null ? "QUIC-Datagram" : attempt == 0 && client.AudioUsesQuic ? "QUIC-Stream" : "TCP-TLS";
+                bool quic = path is SessionPath.DirectQuic or SessionPath.PeerQuic;
+                string carrier = datagramPath is not null ? "Datagram" : quic ? "Stream" : "";
+                string? reason = TransportStatus.AudioReason(AudioQuality, client.SupportsSystemOpus,
+                    client.SystemAudioOpusBitrate != 0, quic, attempt);
                 Action? onFirstWrite = DiagnosticLogPreference.Enabled ? () =>
                     global::Android.Util.Log.Info("RelaxDesk", $"audio_first_write correlation_id={diagnosticId} recovery_attempt={attempt} path={path} codec={codec} transport={audioTransport}") : null;
                 Action<AndroidAudioPlayer.PlaybackSample>? report = DiagnosticLogPreference.Enabled ? sample =>
@@ -596,7 +607,9 @@ internal sealed class RemoteDesktopSession : IDisposable
                     player.Muted = audioMuted;
                     audioPlayer = player;
                     audioPathStatus = AndroidStrings.Format("Viewer.AudioPath",
-                        SessionPaths.Label(path, AndroidStrings.Get("Viewer.PathDirect"), includeTransport: true));
+                        SessionPaths.Label(path, AndroidStrings.Get("Viewer.PathDirect"), includeTransport: true)) +
+                        $" · {codec}" + (carrier.Length == 0 ? "" : " " + carrier) +
+                        (reason is null ? "" : " · " + AndroidStrings.Get(reason));
                 }
                 var playback = Task.Run(async () =>
                 {
@@ -745,6 +758,7 @@ internal sealed class RemoteDesktopSession : IDisposable
 
                 if (ScreenOnlyAttachments.IsUnavailableNotice(packet))
                 {
+                    if (packet.Features is [var removed]) Transfers?.Revoke(removed);
                     if (packet.Features is [SessionCapabilities.SystemAudio])
                     {
                         stopAudio();
