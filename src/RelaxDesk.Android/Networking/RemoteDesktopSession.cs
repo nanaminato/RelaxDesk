@@ -174,13 +174,14 @@ internal sealed class RemoteDesktopSession : IDisposable
     {
         long now = Stopwatch.GetTimestamp();
         long prev = Interlocked.Read(ref lastKeyFrameRequestTimestamp);
-        if (prev != 0 && Stopwatch.GetElapsedTime(prev, now) < TimeSpan.FromMilliseconds(500))
+        if (prev != 0 && Stopwatch.GetElapsedTime(prev, now) < TimeSpan.FromMilliseconds(250))
             return;
         if (Interlocked.CompareExchange(ref lastKeyFrameRequestTimestamp, now, prev) != prev)
             return;
 
         long seq = Interlocked.Increment(ref sequence);
-        controlQueue.TryWrite(new Packet("keyframe-v2", Sequence: seq));
+        if (controlQueue.TryWrite(new Packet("keyframe-v2", Sequence: seq)) && DiagnosticLogPreference.Enabled)
+            global::Android.Util.Log.Info("RelaxDesk", $"keyframe_request waiting={videoQueue?.WaitingForBootstrap}");
     }
 
     public async Task RunAsync(
@@ -243,6 +244,7 @@ internal sealed class RemoteDesktopSession : IDisposable
             DeviceProfileId = deviceProfileId,
             Network = networkMode,
             RequestTcpVideoRebind = true,
+            RequestKeyFrameRepair = datagrams && !OriginalPicture,
             MissingVideoTailDetected = RequestKeyFrame,
             LargeVideoFrameLost = OriginalPicture || videoTransport != NetworkMode.Auto ? null : () =>
             {
@@ -340,7 +342,7 @@ internal sealed class RemoteDesktopSession : IDisposable
         RequiresTcpRecovery = client.RequiresTcpRecovery;
         var initialDisplay = client.DisplayState ?? throw new InvalidDataException("Missing approved display.");
         if (DiagnosticLogPreference.Enabled)
-            global::Android.Util.Log.Info("RelaxDesk", $"Session connected: displayGen={initialDisplay.Generation}, videoGen={client.VideoSettings?.Generation}, transport={client.Video.TransportName}, control_transport={(client.ControlUsesQuic ? "QUIC" : "TCP/TLS")}, ice={client.UsesIceVideo}, direct_tcp_video={client.UsesDirectTcpVideo}, fallback={client.VideoFallback ?? "none"} file_quic={client.FileUsesQuic} clipboard_quic={client.ClipboardUsesQuic} opus_local={client.SupportsSystemOpus} audio_quality={AudioQuality}");
+            global::Android.Util.Log.Info("RelaxDesk", $"Session connected: displayGen={initialDisplay.Generation}, videoGen={client.VideoSettings?.Generation}, transport={client.Video.TransportName}, control_transport={(client.ControlUsesQuic ? "QUIC" : "TCP/TLS")}, ice={client.UsesIceVideo}, direct_tcp_video={client.UsesDirectTcpVideo}, fallback={client.VideoFallback ?? "none"} file_quic={client.FileUsesQuic} clipboard_quic={client.ClipboardUsesQuic} opus_local={client.SupportsSystemOpus} audio_quality={AudioQuality} key_repair={client.KeyFrameRepair}");
         var displaySession = new AndroidDisplaySession(initialDisplay, client.DisplayVersion == DisplayProtocol.TopologyVersion,
             packet => { if (!controlQueue.TryWrite(packet)) throw new IOException("Control queue full"); });
 
@@ -468,6 +470,7 @@ internal sealed class RemoteDesktopSession : IDisposable
                         global::Android.Util.Log.Info("RelaxDeskContinuity", System.Text.Json.JsonSerializer.Serialize(new
                         {
                             queue_drops = network?.Quic?.ReceiverQueueDrops,
+                            repaired = client.RepairedFragments,
                             incomplete = network?.Frames.DiscardedAssemblies,
                             lost_packets = network?.HostSend?.EstimatedLostPackets,
                             correlation_id = diagnosticId, video_path = paths.Video.ToString(), control_path = paths.Control.ToString(),
@@ -561,6 +564,8 @@ internal sealed class RemoteDesktopSession : IDisposable
             if (action == NetworkProbeAction.Ping && !controlQueue.TryWrite(new Packet("ping-v2")))
                 throw new IOException("Could not queue the network recovery probe");
 
+            if (client.Video.TransportName == "UDP" && videoRecovery.CanSendInput && !networkProbe.ChangePending)
+                videoQueue?.PollBootstrap();
             long probe = Interlocked.Increment(ref sequence);
             var decision = videoRecovery.Poll(Environment.TickCount64, probe, networkProbe.ChangePending, OriginalPicture);
             if (decision is VideoStallAction.None or VideoStallAction.Healthy) continue;
@@ -893,7 +898,8 @@ internal sealed class RemoteDesktopSession : IDisposable
             await Task.WhenAny(pending, Task.Delay(10, ct)).ConfigureAwait(false);
             ct.ThrowIfCancellationRequested();
             decoder?.DrainOutput();
-            if (videoRecovery.TakeDecoderReset()) decoder?.ResetStalledOutput();
+            if (videoRecovery.TakeDecoderReset() && !videoQueue.WaitingForBootstrap && !pending.IsCompleted)
+                decoder?.ResetStalledOutput();
             if (!pending.IsCompleted) continue;
             var item = await pending.ConfigureAwait(false);
             if (item is null) break;

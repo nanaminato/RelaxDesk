@@ -20,11 +20,20 @@ internal static class AndroidQueueBurstTests
         int retries = 0;
         var startup = new BoundedAvcQueue(clock: retryClock, onKeyFrameNeeded: () => retries++);
         Check(!startup.TryEnqueue(Frame(2), out _) && retries == 1, "recover lost initial IDR");
-        retryClock.Milliseconds = 999;
+        retryClock.Milliseconds = 249;
         Check(!startup.TryEnqueue(Frame(3), out _) && retries == 1, "suppress duplicate requests");
-        retryClock.Milliseconds = 1000;
+        retryClock.Milliseconds = 250;
         Check(!startup.TryEnqueue(Frame(4), out _) && retries == 2, "retry lost replacement IDR");
-        Check(startup.TryEnqueue(Frame(5, true), out _) && retries == 2, "resume at fresh IDR");
+        foreach (int ms in new[] { 649, 650, 1299, 1300, 2400 })
+        {
+            retryClock.Milliseconds = ms;
+            startup.PollBootstrap();
+        }
+        Check(retries == 4 && startup.WaitingForBootstrap, "bounded timer retries without deltas");
+        Check(startup.TryEnqueue(Frame(5, true), out _) && retries == 4, "resume at fresh IDR");
+        retryClock.Milliseconds += 2000;
+        startup.PollBootstrap();
+        Check(retries == 4 && !startup.WaitingForBootstrap, "no refresh after recovery");
         var telemetry = new AndroidPipelineTelemetry();
         var queue = new BoundedAvcQueue(6,()=>requests++,telemetry.RecordDrop,clock:clock);
         // Six compressed frames arriving in one burst remain a continuous GOP.

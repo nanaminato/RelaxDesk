@@ -39,6 +39,9 @@ public sealed class BoundedAvcQueue
     bool completed, hevcRejected;
     bool awaitingKeyFrame = true;
     long? lastKeyRequest;
+    int bootstrapRequests;
+    public bool WaitingForBootstrap { get { lock (gateLock) return awaitingKeyFrame; } }
+    public void PollBootstrap() => RequestBootstrap(timer: true);
     long droppedOverflow;
     long droppedExpired;
     long droppedAwaitingKey;
@@ -107,13 +110,18 @@ public sealed class BoundedAvcQueue
 
     // Lost bootstrap frames can leave valid deltas arriving indefinitely.
     // Keep the callback outside the queue lock and rate-limit this recovery episode.
-    void RequestBootstrap()
+    void RequestBootstrap(bool timer = false)
     {
         lock (gateLock)
         {
             if (completed || !awaitingKeyFrame) return;
             long now = clock.GetTimestamp();
-            if (lastKeyRequest is long previous && clock.GetElapsedTime(previous, now) < TimeSpan.FromSeconds(1)) return;
+            // The last delta may also be lost. Retry without waiting for more
+            // packets, but never start a new episode on an idle desktop.
+            if (timer && (lastKeyRequest is null || bootstrapRequests >= 4)) return;
+            int delay = bootstrapRequests switch { 1 => 250, 2 => 400, 3 => 650, _ => 1000 };
+            if (lastKeyRequest is long previous && clock.GetElapsedTime(previous, now) < TimeSpan.FromMilliseconds(delay)) return;
+            bootstrapRequests = Math.Min(4, bootstrapRequests + 1);
             lastKeyRequest = now;
         }
         onKeyFrameNeeded?.Invoke();
@@ -178,6 +186,7 @@ public sealed class BoundedAvcQueue
                 action = FrameAction.Reconfigure;
                 awaitingKeyFrame = false;
                 lastKeyRequest = null;
+                bootstrapRequests = 0;
                 needKeyNotify = false;
             }
 

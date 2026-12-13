@@ -100,12 +100,12 @@ internal sealed class LiveVideoDecoder : IDisposable
             {
                 bool needsConfigure = decoder is null ||
                                       configuredDisplayGeneration != frame.DisplayGeneration ||
-                                      configuredVideoGeneration != frame.VideoGeneration ||
                                       configuredWidth != frame.Width ||
                                       configuredHeight != frame.Height || configuredCodec != frame.Codec;
 
                 byte[] sps = [], pps = [];
-                if (needsConfigure || queued.Action == FrameAction.Reconfigure)
+                bool generationChanged = configuredVideoGeneration != frame.VideoGeneration;
+                if (needsConfigure || generationChanged || queued.Action == FrameAction.Reconfigure)
                 {
                     bool validBootstrap = frame.Codec == MediaCodec.Hevc
                         ? HevcAccessUnit.TryGetCodecSpecificData(frame.Data, out sps)
@@ -120,10 +120,12 @@ internal sealed class LiveVideoDecoder : IDisposable
                     ConfigureDecoderLocked(surface, frame, sps, pps);
                     diagnostics.Add("configure", Stopwatch.GetElapsedTime(configureStarted).TotalMilliseconds);
                     diagnostics.Configured();
-                    configuredVideoGeneration = frame.VideoGeneration;
                     configuredDisplayGeneration = frame.DisplayGeneration;
                     configuredSps = sps; configuredPps = pps;
                 }
+                else if (generationChanged && DiagnosticLogPreference.Enabled)
+                    global::Android.Util.Log.Info("RelaxDesk", $"decoder_reuse generation={frame.VideoGeneration} size={frame.Width}x{frame.Height}");
+                configuredVideoGeneration = frame.VideoGeneration;
 
                 if (decoder is null) return;
 
@@ -268,6 +270,12 @@ internal sealed class LiveVideoDecoder : IDisposable
             if (index < 0) break;
 
             bool render = bufferInfo.Size > 0;
+            if (submittedAt.TryGetValue(bufferInfo.PresentationTimeUs, out var prior) &&
+                prior.Frame.VideoGeneration != configuredVideoGeneration)
+            {
+                submittedAt.Remove(bufferInfo.PresentationTimeUs);
+                render = false;
+            }
             long outputReady = Stopwatch.GetTimestamp();
             codec.ReleaseOutputBuffer(index, render);
             if (render)
