@@ -214,8 +214,6 @@ internal static class VideoHostSession
             hello.Kind == FullControlProtocol.PasswordRequest && hello.ReconnectOnly &&
             hello.Network is null && hello.IceVideo is null &&
             hello.Capabilities?.Contains(QuicRecoveryProtocol.DirectAfterTcpReconnectCapability) == true;
-        bool recoverQuicControl = directAfterTcpReconnect &&
-            hello.Capabilities?.Contains(QuicRecoveryProtocol.ControlCapability) == true;
         bool iceRecovery = !lockedConsole && backend != "test-udp-unavailable" &&
             Environment.GetEnvironmentVariable("RELAXDESK_DISABLE_BACKGROUND_ICE") != "1" &&
             (iceAfterTcpReconnect || hello.IceVideo == true &&
@@ -400,6 +398,10 @@ internal static class VideoHostSession
             hello.Capabilities?.Contains(ControlFallbackChannel.Capability) == true;
         bool offerControlKeepAlive = offerControlFallback &&
             hello.Capabilities?.Contains(ControlFallbackChannel.KeepAliveCapability) == true;
+        bool recoverQuicControl = (directAfterTcpReconnect ||
+            directRecovery && offerControlFallback && offerControlKeepAlive && hello.IceVideo != true &&
+            hello.Kind == FullControlProtocol.PasswordRequest) &&
+            hello.Capabilities?.Contains(QuicRecoveryProtocol.ControlCapability) == true;
         if (offerControlFallback) approvedCodecs = [.. approvedCodecs, ControlFallbackChannel.Capability];
         if (offerControlKeepAlive) approvedCodecs = [.. approvedCodecs, ControlFallbackChannel.KeepAliveCapability];
         if (fileRecovery && dataTicket is not null) approvedCodecs = [.. approvedCodecs, FileRecoveryProtocol.Capability];
@@ -1159,7 +1161,7 @@ internal static class VideoHostSession
                     // a live UDP path. Retry it sooner, then use the normal cooldown.
                     var interval = iceRecovery && attempt == 1 ? TimeSpan.Zero :
                         quicBudget == 0 && attempt == 1 ? TimeSpan.FromSeconds(5) :
-                        recoverQuicControl ? QuicRecoveryProtocol.DirectControlRetryInterval(attempt, Volatile.Read(ref lastConfirmedRecoveryControl)) :
+                        recoverQuicControl && directAfterTcpReconnect ? QuicRecoveryProtocol.DirectControlRetryInterval(attempt, Volatile.Read(ref lastConfirmedRecoveryControl)) :
                         iceRecovery ? QuicRecoveryProtocol.MinimumRetryInterval :
                         QuicRecoveryProtocol.VideoRetryInterval(attempt);
                     await Task.Delay(interval, session.Token);
@@ -1404,8 +1406,10 @@ internal static class VideoHostSession
             controlFallback = new(controlTraffic, new TrafficAccountingStream(control, leaveOpen: true, sharedCounters: controlCounters),
                 host: true, session.Token, ReleaseControlInput, keepStandbyAlive: offerControlKeepAlive);
         if (recoverQuicControl)
-            quicRecoveryControl = new(controlTraffic, null, host: true, session.Token, ReleaseControlInput,
-                preserveInputOnPromotion: true, promotionCommitted: () => HostSessionLog.Write("quic_control_recovery result=committed"));
+            quicRecoveryControl = new(controlFallback is null ? controlTraffic :
+                new TrafficAccountingStream(control, leaveOpen: true, sharedCounters: controlCounters), null, host: true, session.Token, ReleaseControlInput,
+                preserveInputOnPromotion: true, promotionCommitted: () => HostSessionLog.Write("quic_control_recovery result=committed"),
+                initialChannel: controlFallback);
         bool elevatedInputForwarded = false;
         string? elevatedDisplay = displaySelection?.Device;
         Func<bool> canForwardInput = () => gate.InputAuthorized && !desktopPause.IsPaused;

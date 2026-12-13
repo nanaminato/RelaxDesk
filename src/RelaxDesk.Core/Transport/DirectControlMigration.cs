@@ -5,7 +5,7 @@ namespace RelaxDesk.Core.Transport;
 /// <summary>Commits a previously authenticated direct stream while retaining the original control stream as standby.</summary>
 public sealed class DirectControlMigration(Stream relay, Stream? direct, bool host, CancellationToken lifetime,
     Action? releaseHostInput = null, Action? pathChanged = null, bool preserveInputOnPromotion = false,
-    Action? promotionCommitted = null)
+    Action? promotionCommitted = null, ControlFallbackChannel? initialChannel = null)
 {
     public const string Capability = "direct-control-migration-v1";
     public const string SelectKind = "direct-control-select-v1";
@@ -21,10 +21,11 @@ public sealed class DirectControlMigration(Stream relay, Stream? direct, bool ho
     private TaskCompletionSource _committed = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private bool _offered, _accepted;
     private Stream? _direct = direct;
-    private ControlFallbackChannel? _active;
+    private ControlFallbackChannel? _active = initialChannel;
+    internal ControlFallbackChannel? ActiveChannel => Volatile.Read(ref _active);
 
     public bool UsesDirect => Volatile.Read(ref _active)?.UsesPrimary == true;
-    public bool CanStage => !Volatile.Read(ref _offered) && !Volatile.Read(ref _accepted);
+    public bool CanStage => ActiveChannel is null && !Volatile.Read(ref _offered) && !Volatile.Read(ref _accepted);
 
     public void Stage(Stream stream)
     {

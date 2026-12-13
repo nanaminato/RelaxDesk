@@ -1342,6 +1342,8 @@ public sealed partial class ViewerWindow : Window
                         if (codecPreference == VideoCodecPreference.Hevc && frame.Codec != MediaCodec.Hevc ||
                             codecPreference == VideoCodecPreference.H264 && frame.Codec != MediaCodec.H264)
                             throw new NotSupportedException(Strings.Get("Viewer.CodecUnavailable"));
+                        if (connection.TakeRecoveredControlReady() is { } controlReady && !_outgoing.TryWrite(controlReady))
+                            throw new IOException("QUIC control readiness could not be queued");
                         if (frame.Codec == MediaCodec.Hevc && hevcRejected) continue;
                         if (_smoke?.SimulateGap == true && !simulatedGap && receivedFrames == 15) { simulatedGap = true; continue; }
                         if (bitmapProbe?.SkipRgbReference(frame) == true) continue;

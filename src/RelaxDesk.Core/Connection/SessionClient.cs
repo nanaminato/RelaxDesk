@@ -462,12 +462,14 @@ public sealed class SessionClient : IDisposable
     public bool ProtectControlOnVideoFallback { get; init; }
 
     private long _lastLargeLoss;
+    private ControlFallbackChannel? ActiveControl => _quicRecoveryControl?.ActiveChannel ?? _controlFallback;
+
     private void OnLargeFrameLost()
     {
         // Repeated assembly loss can starve the reliable control stream well
         // before the video silence limit. Request TLS before sending a new
         // video settings generation so its ACK has a working return path.
-        if (ProtectControlOnVideoFallback && _controlFallback is { UsesPrimary: true } control)
+        if (ProtectControlOnVideoFallback && ActiveControl is { UsesPrimary: true } control)
         {
             long now = System.Diagnostics.Stopwatch.GetTimestamp();
             long last = Interlocked.Exchange(ref _lastLargeLoss, now);
@@ -483,7 +485,7 @@ public sealed class SessionClient : IDisposable
         Interlocked.Exchange(ref _lastLargeLoss, 0);
         VideoFallback = reason;
         if (ProtectControlOnVideoFallback && reason is not null && reason.StartsWith("udp-", StringComparison.Ordinal) &&
-            _controlFallback?.RequestStandby() == true)
+            ActiveControl?.RequestStandby() == true)
             VideoReceiveDiagnostic?.Invoke("control_handoff reason=udp-video-fallback");
     }
     public bool RequestDirectControlMigration { get; init; }
@@ -508,7 +510,7 @@ public sealed class SessionClient : IDisposable
         // overtakes a lost acknowledgement cannot be decoded safely.
         if (ProtectControlOnVideoFallback && packet.Kind == VideoSettingsProtocol.RequestKind &&
             Interlocked.Read(ref _lastLargeLoss) is var loss && loss != 0 &&
-            System.Diagnostics.Stopwatch.GetElapsedTime(loss) <= TimeSpan.FromSeconds(5) && _controlFallback?.RequestStandby() == true)
+            System.Diagnostics.Stopwatch.GetElapsedTime(loss) <= TimeSpan.FromSeconds(5) && ActiveControl?.RequestStandby() == true)
             VideoReceiveDiagnostic?.Invoke("control_handoff reason=before-video-settings");
         await (_quicRecoveryControl?.Write(packet, cancellation) ?? _directControlMigration?.Write(packet, cancellation) ?? _controlFallback?.Write(packet, cancellation) ??
             Wire.Write(_trackedRelayControl ?? Control, packet, cancellation)).ConfigureAwait(false);
@@ -890,8 +892,6 @@ public sealed class SessionClient : IDisposable
         bool requestDirectAfterTcpReconnect = userName is not null && reconnectOnly && Network == NetworkMode.Tcp &&
             RecoverDirectQuicAfterTcpReconnect && RequestQuicRecovery && ConnectQuic is not null &&
             _directPeerAddress is not null && ActiveTransport is DirectTcpSessionTransport;
-        bool requestRecoveredQuicControl = ClientPlatform == "Android" && requestDirectAfterTcpReconnect &&
-            RequestQuicControl && RequestControlFallback;
         bool requestDirectTcp = !relayOnly && RequestDirectTcp && ActiveTransport is DeviceRelayTransport && Network == NetworkMode.Auto && !reconnectOnly;
         bool requestDirectControl = RequestDirectControlMigration && requestDirectTcp && userName is not null;
         var requestedNetwork = ConnectQuic is not null && (_directPeerAddress is not null || requestIce) && Network != NetworkMode.Tcp
@@ -902,6 +902,9 @@ public sealed class SessionClient : IDisposable
         bool requestQuicFile = RequestQuicFile && requestedNetwork is not null &&
             requestedFeatures.Contains(SessionCapabilities.FileTransfer);
         bool requestQuicControl = RequestQuicControl && requestedNetwork == NetworkMode.Auto;
+        bool requestRecoveredQuicControl = RequestQuicControl && RequestControlFallback &&
+            (requestDirectAfterTcpReconnect || requestQuicRecovery && requestQuicControl && userName is not null &&
+                ActiveTransport is DirectTcpSessionTransport);
         bool requestQuicAttachments = RequestQuicAttachments && requestedNetwork is not null;
         ConnectionStepChanged?.Invoke("certificate-confirmation");
         if (confirmFirstContact && !await confirmServer!(expected, ct))
@@ -1522,14 +1525,6 @@ public sealed class SessionClient : IDisposable
             catch(Exception e)when(!ct.IsCancellationRequested&&e is IOException or AuthenticationException or OperationCanceledException or SocketException)
             {AudioData?.Dispose();AudioData=null;AudioUsesQuic=false;AudioDatagrams?.Retire();_audioDatagrams=_audioDatagramRoot=null;AudioFailure=e.GetType().Name;}
         }
-        if (recoveredControlMarkers == 1)
-        {
-            _openRecoveryControl = async (streams, deadline) => await Open(SessionStreamKind.Control, "recovered-control",
-                deadline: deadline, reliableStream: await streams.OpenReliableStream(deadline, QuicAttachment.ControlPriority));
-            _quicRecoveryControl = new(new TrafficAccountingStream(Control, leaveOpen: true, sharedCounters: ControlTrafficCounters),
-                null, host: false, _lifetime.Token, pathChanged: ControlFallbackCommitted, preserveInputOnPromotion: true,
-                promotionCommitted: () => IceRecoveryDiagnostic?.Invoke("quic_control_recovery result=committed"));
-        }
         if (tryQuicControl && await SelectQuicAttachment(SessionStreamKind.Control, "session-control", "control") is { } quicControl)
         {
             if (controlFallbackMarkers == 1)
@@ -1541,6 +1536,15 @@ public sealed class SessionClient : IDisposable
             }
             Control = quicControl;
             _quicControlSelected = true;
+        }
+        if (recoveredControlMarkers == 1)
+        {
+            _openRecoveryControl = async (streams, deadline) => await Open(SessionStreamKind.Control, "recovered-control",
+                deadline: deadline, reliableStream: await streams.OpenReliableStream(deadline, QuicAttachment.ControlPriority));
+            _quicRecoveryControl = new(new TrafficAccountingStream(_standbyControl ?? Control, leaveOpen: true, sharedCounters: ControlTrafficCounters),
+                null, host: false, _lifetime.Token, pathChanged: ControlFallbackCommitted, preserveInputOnPromotion: true,
+                promotionCommitted: () => IceRecoveryDiagnostic?.Invoke("quic_control_recovery result=committed"),
+                initialChannel: _controlFallback);
         }
         if (directControlMarkers == 1 && !ControlUsesQuic)
         {

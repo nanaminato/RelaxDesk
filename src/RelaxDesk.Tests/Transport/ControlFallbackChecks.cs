@@ -48,6 +48,7 @@ internal static class ControlFallbackChecks
         Console.WriteLine("PASS ambiguous control write reached the old path once and was never replayed on the standby path");
         await DirectClosedBeforeOffer();
         await RecoveredControlPreservesOrderedInput();
+        await RecoveredControlPreservesOrderedInput(initialQuic: true);
         await FallbackReplaysOnlyUnreceivedInput();
         DirectControlBackoff();
     }
@@ -178,7 +179,7 @@ internal static class ControlFallbackChecks
         Console.WriteLine("PASS confirmed input is not replayed and pending key release crosses the TCP fallback");
     }
 
-    private static async Task RecoveredControlPreservesOrderedInput()
+    private static async Task RecoveredControlPreservesOrderedInput(bool initialQuic = false)
     {
         using var budget = new CancellationTokenSource(TimeSpan.FromSeconds(8));
         var ct = budget.Token;
@@ -189,10 +190,29 @@ internal static class ControlFallbackChecks
         using var viewerPromoted = recovered.Viewer;
         using var hostPromoted = recovered.Host;
         int hostReleases = 0, viewerReleases = 0;
+        var initial = await OpenPair(ct);
+        using var initialViewer = initial.Viewer;
+        using var initialHost = initial.Host;
         var viewer = new DirectControlMigration(viewerTcp.GetStream(), null, false, ct,
+            initialChannel: initialQuic ? new(initialViewer.GetStream(), viewerTcp.GetStream(), false, ct, keepStandbyAlive: true) : null,
             pathChanged: () => viewerReleases++, preserveInputOnPromotion: true);
         var host = new DirectControlMigration(hostTcp.GetStream(), null, true, ct,
+            initialChannel: initialQuic ? new(initialHost.GetStream(), hostTcp.GetStream(), true, ct, keepStandbyAlive: true) : null,
             releaseHostInput: () => hostReleases++, preserveInputOnPromotion: true);
+        if (initialQuic)
+        {
+            var request = host.Read(ct);
+            var response = viewer.Read(ct);
+            if (viewer.CanStage || host.CanStage || !viewer.UsesDirect || !host.UsesDirect ||
+                !viewer.ActiveChannel!.RequestStandby()) throw new IOException("Expected initial QUIC control");
+            while (viewer.UsesDirect) await Task.Delay(5, ct);
+            var probe = new Packet("ping-v2", Sequence: 8);
+            await viewer.Write(probe, ct);
+            if (await request != probe) throw new IOException("Initial fallback lost probe");
+            await host.Write(probe, ct);
+            if (await response != probe || !host.CanStage || !viewer.CanStage)
+                throw new IOException("Initial control did not rearm");
+        }
         Packet down = new("input-v2", Sequence: 1), up = new("input-v2", Sequence: 2);
         await viewer.Write(down, ct);
         if (await host.Read(ct) != down || host.UsesDirect || viewer.UsesDirect)
