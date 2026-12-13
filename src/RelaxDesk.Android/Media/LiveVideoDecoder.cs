@@ -30,6 +30,8 @@ internal sealed class LiveVideoDecoder : IDisposable
     long hevcPendingSince;
     int configuredWidth;
     int configuredHeight;
+    int adaptiveWidth, adaptiveHeight;
+    bool adaptiveTrial, disableAdaptive;
     int configuredVideoGeneration;
     long configuredDisplayGeneration;
     byte[] configuredSps = [], configuredPps = [];
@@ -111,7 +113,21 @@ internal sealed class LiveVideoDecoder : IDisposable
                         ? HevcAccessUnit.TryGetCodecSpecificData(frame.Data, out sps)
                         : AvcAccessUnit.TryGetCodecSpecificData(frame.Data, out sps, out pps);
                     if (!validBootstrap) { onRecoveryNeeded(); return; }
-                    needsConfigure |= !sps.AsSpan().SequenceEqual(configuredSps) || !pps.AsSpan().SequenceEqual(configuredPps);
+                    bool changed = !sps.AsSpan().SequenceEqual(configuredSps) || !pps.AsSpan().SequenceEqual(configuredPps);
+                    needsConfigure |= changed;
+                    // The IDR includes the new parameter sets in-band. Only use
+                    // seamless playback within the decoder's configured bounds.
+                    if (needsConfigure && generationChanged && decoder is not null && frame.KeyFrame &&
+                        configuredDisplayGeneration == frame.DisplayGeneration && configuredCodec == frame.Codec &&
+                        frame.Width <= adaptiveWidth && frame.Height <= adaptiveHeight)
+                    {
+                        adaptiveTrial = true;
+                        needsConfigure = false;
+                        configuredWidth = frame.Width;
+                        configuredHeight = frame.Height;
+                        configuredSps = sps;
+                        configuredPps = pps;
+                    }
                 }
 
                 if (needsConfigure)
@@ -166,6 +182,7 @@ internal sealed class LiveVideoDecoder : IDisposable
         {
             if (disposed || activeSurface is not { IsValid: true }) return;
             diagnostics.Recovery();
+            disableAdaptive |= adaptiveTrial;
             ReleaseDecoderLocked();
             onRecoveryNeeded();
         }
@@ -174,8 +191,10 @@ internal sealed class LiveVideoDecoder : IDisposable
     void RecoverLocked(MediaCodec codec)
     {
         diagnostics.Recovery();
+        bool retrySameCodec = adaptiveTrial;
+        disableAdaptive |= retrySameCodec;
         ReleaseDecoderLocked();
-        if (codec == MediaCodec.Hevc) onHevcRejected();
+        if (codec == MediaCodec.Hevc && !retrySameCodec) onHevcRejected();
         else onRecoveryNeeded();
     }
 
@@ -191,6 +210,13 @@ internal sealed class LiveVideoDecoder : IDisposable
         using var format = MediaFormat.CreateVideoFormat(mime, width, height);
         format.SetInteger(MediaFormat.KeyMaxInputSize, Math.Max(2 * 1024 * 1024, width * height));
         format.SetInteger(MediaFormat.KeyPriority, 0); // Realtime priority
+        if (!disableAdaptive && candidate.GetCapabilitiesForType(mime)?.IsFeatureSupported("adaptive-playback") == true)
+        {
+            format.SetInteger("max-width", width);
+            format.SetInteger("max-height", height);
+            adaptiveWidth = width;
+            adaptiveHeight = height;
+        }
 
         bool lowLatency = false;
         if (OperatingSystem.IsAndroidVersionAtLeast(30))
@@ -219,12 +245,19 @@ internal sealed class LiveVideoDecoder : IDisposable
             configuredWidth = width;
             configuredHeight = height;
             if (DiagnosticLogPreference.Enabled)
-                global::Android.Util.Log.Info("RelaxDesk", $"MediaCodec configured: {activeCodecName} {width}x{height} low_latency={lowLatency}");
+                global::Android.Util.Log.Info("RelaxDesk", $"MediaCodec configured: {activeCodecName} {width}x{height} low_latency={lowLatency} adaptive={adaptiveWidth > 0}");
         }
-        catch
+        catch (Exception error)
         {
             try { codec.Release(); } catch { }
             codec.Dispose();
+            if (adaptiveWidth > 0 && error is PlatformCodec.CodecException or Java.Lang.IllegalArgumentException or Java.Lang.IllegalStateException)
+            {
+                decoder = null;
+                disableAdaptive = true;
+                ConfigureDecoderLocked(surface, frame, csd0, csd1);
+                return;
+            }
             throw;
         }
     }
@@ -280,6 +313,7 @@ internal sealed class LiveVideoDecoder : IDisposable
             codec.ReleaseOutputBuffer(index, render);
             if (render)
             {
+                adaptiveTrial = false;
                 hevcPendingSince = 0;
                 long surfaceSubmitted = Stopwatch.GetTimestamp();
                 bool known = submittedAt.Remove(bufferInfo.PresentationTimeUs, out var submitted);
@@ -322,6 +356,8 @@ internal sealed class LiveVideoDecoder : IDisposable
         configuredCodec = default;
         hevcPendingSince = 0;
         configuredWidth = 0;
+        adaptiveTrial = false;
+        adaptiveWidth = adaptiveHeight = 0;
         configuredHeight = 0;
         configuredVideoGeneration = 0;
         configuredDisplayGeneration = 0;
