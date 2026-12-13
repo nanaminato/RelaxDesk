@@ -19,6 +19,7 @@ public sealed partial class ViewerWindow
     private System.Windows.Threading.DispatcherTimer? _windowResolutionTimer;
     private ViewerPreferences? _sessionVideoPreferences;
     private bool AllowAutomaticScaling => _allowVideoScaling && _preferences.AutomaticResolutionReduction;
+    private VideoQualityRecovery _qualityRecovery = new();
     private AutomaticVideoQuality _automaticQuality = new();
 
     private (VideoSettings? State,bool Pending,bool Ready,MediaCodec? Codec,bool Automatic,VideoPolicyLimits Limits,
@@ -34,6 +35,7 @@ public sealed partial class ViewerWindow
         _videoMenuState = null;
         _restoreVideoPreferences = connection.RequestedInitialVideoSettings is null;
         _automaticResolutionLimit = _allowVideoScaling ? initialAutomaticHeight : null;
+        _qualityRecovery = new();
         _automaticQuality = new(videoPreferences.AutomaticQualityPreference);
     }
 
@@ -50,7 +52,7 @@ public sealed partial class ViewerWindow
             : target;
     }
 
-    private void EndVideoSettings(){_videoSettingsSession=null;_allowVideoScaling=false;_sessionVideoPreferences=null;_settingsCodec=null;_videoMenuState=null;_restoreVideoPreferences=false;_automaticQuality=new();_followWindowResolution=false;_windowResolutionPending=false;_windowResolutionLimit=null;_automaticResolutionLimit=null;_windowResolutionTimer?.Stop();}
+    private void EndVideoSettings(){_videoSettingsSession=null;_allowVideoScaling=false;_sessionVideoPreferences=null;_settingsCodec=null;_videoMenuState=null;_restoreVideoPreferences=false;_qualityRecovery=new();_automaticQuality=new();_followWindowResolution=false;_windowResolutionPending=false;_windowResolutionLimit=null;_automaticResolutionLimit=null;_windowResolutionTimer?.Stop();}
 
     private bool AcceptVideoFrame(MediaFrame frame)
     {
@@ -104,7 +106,7 @@ public sealed partial class ViewerWindow
         if (!MediaProtocol.IsStandardVideo(_settingsCodec) && bitrate != model.Current.Bitrate) return;
         VideoSettingsProtocol.Validate(new(fps, bitrate, model.Current.Generation));
         _preferences = _preferences with { FramesPerSecond=fps, Bitrate=MediaProtocol.IsStandardVideo(_settingsCodec)?bitrate:_preferences.Bitrate, AutomaticVideoQuality=false };
-        _automaticQuality = new(); _videoMenuState = null;
+        _qualityRecovery = new(); _automaticQuality = new(); _videoMenuState = null;
         ApplyVideoPreferenceValues(); SavePreferences();
         RequestVideoSettings(fps, bitrate, _allowVideoScaling ? _preferences.VideoMaximumHeight : null);
     }
@@ -117,7 +119,7 @@ public sealed partial class ViewerWindow
         _windowResolutionPending = false;
         _windowResolutionTimer?.Stop();
         _preferences = _preferences with { VideoMaximumHeight = maximumHeight, AutomaticVideoQuality = false };
-        _automaticQuality = new(); _videoMenuState = null;
+        _qualityRecovery = new(); _automaticQuality = new(); _videoMenuState = null;
         ApplyVideoPreferenceValues(); SavePreferences();
         RequestVideoSettings(model.Current.FramesPerSecond, model.Current.Bitrate, maximumHeight);
     }
@@ -200,6 +202,8 @@ public sealed partial class ViewerWindow
         int? height = _preferences.VideoMaximumHeight;
         if (_preferences.AutomaticVideoQuality && AllowAutomaticScaling && _automaticResolutionLimit is int automaticHeight)
             height = Math.Min(height ?? automaticHeight, automaticHeight);
+        if (_qualityRecovery.Active && model.Current.MaximumHeight is int protectedHeight)
+            height = Math.Min(height ?? protectedHeight, protectedHeight);
         RequestVideoSettings(model.Current.FramesPerSecond, model.Current.Bitrate, height, automaticAdjustment: true);
     }
 
@@ -210,6 +214,7 @@ public sealed partial class ViewerWindow
 
     private void AutomaticVideoModeChanged()
     {
+        _qualityRecovery = new();
         _automaticQuality=new(_preferences.AutomaticQualityPreference);_videoMenuState=null;_restoreVideoPreferences=true;
         RefreshFileLinkRateCeiling();
         TryRestoreVideoPreferences();
@@ -224,8 +229,40 @@ public sealed partial class ViewerWindow
         RequestVideoSettings(target.FramesPerSecond, target.Bitrate, target.MaximumHeight);
     }
 
+    private bool CanProtectVideo => AllowAutomaticScaling && !_restoreVideoPreferences &&
+        MediaProtocol.IsStandardVideo(_settingsCodec);
+
+    private void ApplyRecoveryTarget(VideoSettings? target)
+    {
+        if (target is null) return;
+        RequestVideoSettings(target.FramesPerSecond, target.Bitrate, target.MaximumHeight, automaticAdjustment: true);
+    }
+
+    private void ProtectLargeVideoFrames(double seconds)
+    {
+        if (CanProtectVideo && _videoSettingsSession is { } model)
+            ApplyRecoveryTarget(_qualityRecovery.OnLargeFrameLoss(model, seconds));
+    }
+
+    private void PumpQualityRecovery(double seconds)
+    {
+        if (!_qualityRecovery.Active || !CanProtectVideo || _videoSettingsSession is not { Ready: true } model) return;
+        var desired = PreferredVideoSettings(_preferences, model.Current.Generation, true, out var automaticHeight);
+        ApplyRecoveryTarget(_qualityRecovery.Pump(model, seconds, desired));
+        if (!_qualityRecovery.Active)
+        {
+            _automaticResolutionLimit = automaticHeight;
+            _automaticQuality = new(_preferences.AutomaticQualityPreference);
+        }
+    }
+
     private void ReduceVideoAfterStall(double seconds)
     {
+        if (CanProtectVideo && _videoSettingsSession is { } protectedModel && _qualityRecovery.ShouldReduceAfterStall(seconds))
+        {
+            ApplyRecoveryTarget(_qualityRecovery.BackOff(protectedModel, seconds));
+            return;
+        }
         if (!_preferences.AutomaticVideoQuality || _restoreVideoPreferences ||
             _videoSettingsSession is not { Ready: true } model || !MediaProtocol.IsStandardVideo(_settingsCodec)) return;
         var target = _automaticQuality.ReduceAfterStall(seconds, model.Current, AllowAutomaticScaling);
@@ -239,6 +276,11 @@ public sealed partial class ViewerWindow
         if (_preferences.AutomaticVideoQuality && _fileClient is { } files)
             files.SetLinkRateCeiling(_fileBudget.Observe(sample.RttMilliseconds,
                 sample.ViewerDrops + (sample.HostQueue?.Dropped ?? 0), files.UploadedBytes + files.DownloadedBytes));
+        if (_qualityRecovery.Active && _videoSettingsSession is { } protectedModel)
+        {
+            if (CanProtectVideo) ApplyRecoveryTarget(_qualityRecovery.Observe(protectedModel, sample));
+            return;
+        }
         if(!_preferences.AutomaticVideoQuality||_restoreVideoPreferences||_videoSettingsSession is not { Ready:true } model||_settingsCodec is null)return;
         var current = model.Current;
         sample = sample with { CpuLimitedHeight = _sessionToolbar?.CpuLimitedHeight(current.Generation) ?? 0 };

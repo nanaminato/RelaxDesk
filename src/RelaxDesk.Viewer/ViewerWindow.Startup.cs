@@ -279,14 +279,40 @@ public sealed partial class ViewerWindow : Window
             codecPreference != VideoCodecPreference.H264 && encoderPreference != VideoEncoderPreference.SoftwareOnly &&
             connectionPreferences.DecodeMode != VideoDecodeMode.Software &&
             await Task.Run(H264Decoder.CanDecodeHevc, cancellation.Token);
-        using var connection = new SessionClient { RequestTcpVideoRebind = true, OfferHevc = offerHevc, RequestedInitialVideoSettings = initialVideo, RequestedVideoProfile = requestedVideoProfile, RequestEncoderStatus = true, RequestVideoPause = true, AllowLoopbackDirectCandidatesForTests = localRelayFixture, ClientPlatform = "Windows", OfferMicrophone = MicrophoneOpusEncoder.IsPackaged, SupportsSystemOpus = SystemAudioOpus.IsPackaged, RequestAudioDatagrams = true, AudioQuality = _preferences.AudioQuality, DeflateOnly = target.RgbLossless, OfferLosslessRgbTiles = target.RgbLossless && _smoke?.BitmapProbeRgbFullFrames != true, OfferH264444 = highChroma is not null, OfferH264444SixThreads = H264444Codec.CanUseSixThreads, OfferH264444ShortGop = _smoke?.BitmapProbeChromaShortGop == true, Transport = _smoke?.BitmapProbeTransport ?? relay, PathPreference = target.PathPreference, RequiredDirectEndpoint = target.RequiredDirectEndpoint, AdditionalDirectEndpoints = target.AdditionalDirectEndpoints, DeviceProfileId = target.DeviceProfileId, DirectPathCache = ApprovedDirectPathCache.Desktop, RequestTotp = RequestTotpCode, OpenIceVideo = relay is null ? null : () => LibjuiceIceVideoPath.TryOpen(), OpenRecoveryIceVideo = relay is null ? null : attempt => LibjuiceIceVideoPath.TryOpen(stunAttempt: attempt), RecoverDirectQuicAfterTcpReconnect = target.RecoverUdpAfterTcpReconnect && relay is null, RecoverIceAfterTcpReconnect = target.RecoverUdpAfterTcpReconnect && LibjuiceIceVideoPath.Available, RequestedFeatures = target.Features,RequestPointerCompression=true,RequestPointerSync=_requestPointerSyncForVerification,RequestVideoScaling=requestVideoScaling,RequestClipboardRecovery=true,RequestAudioRecovery=true,RequestFileRecovery=true,RequestControlFallback=true,RequestDirectControlMigration=true,ControlTrafficCounters=controlCounters,ControlFallbackCommitted=OnControlFallback,RequestClipboardImagePull=_fileClipboardVerificationFactory is null,RequestClipboardPull=_fileClipboardVerificationFactory is null,RequestQuicRecovery=_smoke is null || _smoke.GatewayAuto || autoRecoveryTest,RequestQuicFile=canOfferUdp,RequestQuicAttachments=canOfferUdp,RequestQuicControl=canOfferUdp && target.UserName is not null && _smoke is null,Network=target.Network,OpenDeviceKey=target.FullControl ? _sessionDeviceKeyForVerification ?? WindowsDeviceKey.Open : null,ConnectQuic=canOfferUdp || target.RecoverUdpAfterTcpReconnect && WindowsQuicDatagrams.ReadTlsProvider() is not null ? OpenQuic : null,RequestedDisplayVersion=target.DisplayVersion,RequestedVideoVersion=VideoSettingsProtocol.Version }; using var abort = cancellation.Token.Register(connection.Dispose);
+        var keyRecovery = new KeyFrameRecovery();
+        long lastPresentation = 0;
+        bool videoPaused = false;
+        bool protectVideo = target.Network == NetworkMode.Auto && !target.RgbLossless;
+        var metrics = new PipelineMetrics();
+        bool BootstrapStalled()
+        {
+            long last = Interlocked.Read(ref lastPresentation);
+            return last != 0 && !Volatile.Read(ref videoPaused) &&
+                keyRecovery.IsStalled(Stopwatch.GetElapsedTime(last));
+        }
+        void LargeFrameLost()
+        {
+            double seconds = metrics.ReadCounters().ElapsedSeconds;
+            _ = Dispatcher.BeginInvoke(() =>
+            {
+                if (ReferenceEquals(_session, cancellation) && !cancellation.IsCancellationRequested && !videoPaused)
+                    ProtectLargeVideoFrames(seconds);
+            });
+        }
+        using var connection = new SessionClient {
+            VideoReceiveDiagnostic = DiagnosticLogSetting.Viewer.Detailed
+                ? message => ViewerSessionLog.Record(message, correlationId: diagnosticId) : null,
+            RequestKeyFrameRepair = !target.RgbLossless && (canOfferUdp || target.RecoverUdpAfterTcpReconnect),
+            VideoBootstrapStalled = protectVideo ? BootstrapStalled : null,
+            LargeVideoFrameLost = protectVideo && requestVideoScaling ? LargeFrameLost : null,
+            RequestTcpVideoRebind = true, OfferHevc = offerHevc, RequestedInitialVideoSettings = initialVideo, RequestedVideoProfile = requestedVideoProfile, RequestEncoderStatus = true, RequestVideoPause = true, AllowLoopbackDirectCandidatesForTests = localRelayFixture, ClientPlatform = "Windows", OfferMicrophone = MicrophoneOpusEncoder.IsPackaged, SupportsSystemOpus = SystemAudioOpus.IsPackaged, RequestAudioDatagrams = true, AudioQuality = _preferences.AudioQuality, DeflateOnly = target.RgbLossless, OfferLosslessRgbTiles = target.RgbLossless && _smoke?.BitmapProbeRgbFullFrames != true, OfferH264444 = highChroma is not null, OfferH264444SixThreads = H264444Codec.CanUseSixThreads, OfferH264444ShortGop = _smoke?.BitmapProbeChromaShortGop == true, Transport = _smoke?.BitmapProbeTransport ?? relay, PathPreference = target.PathPreference, RequiredDirectEndpoint = target.RequiredDirectEndpoint, AdditionalDirectEndpoints = target.AdditionalDirectEndpoints, DeviceProfileId = target.DeviceProfileId, DirectPathCache = ApprovedDirectPathCache.Desktop, RequestTotp = RequestTotpCode, OpenIceVideo = relay is null ? null : () => LibjuiceIceVideoPath.TryOpen(), OpenRecoveryIceVideo = relay is null ? null : attempt => LibjuiceIceVideoPath.TryOpen(stunAttempt: attempt), RecoverDirectQuicAfterTcpReconnect = target.RecoverUdpAfterTcpReconnect && relay is null, RecoverIceAfterTcpReconnect = target.RecoverUdpAfterTcpReconnect && LibjuiceIceVideoPath.Available, RequestedFeatures = target.Features,RequestPointerCompression=true,RequestPointerSync=_requestPointerSyncForVerification,RequestVideoScaling=requestVideoScaling,RequestClipboardRecovery=true,RequestAudioRecovery=true,RequestFileRecovery=true,RequestControlFallback=true,RequestDirectControlMigration=true,ControlTrafficCounters=controlCounters,ControlFallbackCommitted=OnControlFallback,RequestClipboardImagePull=_fileClipboardVerificationFactory is null,RequestClipboardPull=_fileClipboardVerificationFactory is null,RequestQuicRecovery=_smoke is null || _smoke.GatewayAuto || autoRecoveryTest,RequestQuicFile=canOfferUdp,RequestQuicAttachments=canOfferUdp,RequestQuicControl=canOfferUdp && target.UserName is not null && _smoke is null,Network=target.Network,OpenDeviceKey=target.FullControl ? _sessionDeviceKeyForVerification ?? WindowsDeviceKey.Open : null,ConnectQuic=canOfferUdp || target.RecoverUdpAfterTcpReconnect && WindowsQuicDatagrams.ReadTlsProvider() is not null ? OpenQuic : null,RequestedDisplayVersion=target.DisplayVersion,RequestedVideoVersion=VideoSettingsProtocol.Version }; using var abort = cancellation.Token.Register(connection.Dispose);
         string attemptStage = "connect";
         connection.ConnectionStepChanged += step => ViewerSessionLog.Record($"connection_step={step}");
         connection.IceRecoveryDiagnostic += message => ViewerSessionLog.Record(message, correlationId: diagnosticId);
         connection.PhaseChanged+=phase=>{attemptStage=phase switch { ConnectionPhase.Authenticating=>"authenticating",ConnectionPhase.AwaitingApproval=>"awaiting-approval",ConnectionPhase.Negotiating=>"negotiating",ConnectionPhase.Connected=>"session-setup",_=>"connect" };if(ReferenceEquals(_session,cancellation)&&!cancellation.IsCancellationRequested)SetConnectionPhase(phase);};
         var decoded = new LatestQueue<(DecodedMedia Frame, string? Transport, long ReceivedAt)>(1, item => item.Frame.Dispose()); var cpu = new CpuBitmapRenderer(image);
         cpu.SetPointerVisible(_remotePointerVisible);
-        var metrics = new PipelineMetrics(); long readbackBytes = 0, gpuFrames = 0, cpuFrames = 0, skipped = 0; int resizeCount = 0, simulatedLosses = 0, keyframeRequests = 0, rendererGenerations = 0, idleRepaints = 0;
+        long readbackBytes = 0, gpuFrames = 0, cpuFrames = 0, skipped = 0; int resizeCount = 0, simulatedLosses = 0, keyframeRequests = 0, rendererGenerations = 0, idleRepaints = 0;
         var roundTrip=new ControlRoundTrip();
         double latestControlRtt = -1;
         ulong hiddenPresents = 0, occludedPresents = 0, busyPresents = 0, lastHidden = 0, lastOccluded = 0, lastBusy = 0;
@@ -372,7 +398,8 @@ public sealed partial class ViewerWindow : Window
         void Presented(bool gpu, MediaFrame frame, double decodeMs,ViewportOptions? drawnViewport=null,string? transport=null,
             long receivedAt = 0, bool hardwareDecoded = false)
         {
-            long presentedAt = videoSettingsTest ? Stopwatch.GetTimestamp() : 0;
+            long presentedAt = Stopwatch.GetTimestamp();
+            Interlocked.Exchange(ref lastPresentation, presentedAt);
             if (gpu) Interlocked.Increment(ref gpuFrames); else Interlocked.Increment(ref cpuFrames);
             switch (gpu)
             {
@@ -529,7 +556,6 @@ public sealed partial class ViewerWindow : Window
         {
             if (image.IsVisible && WindowState != WindowState.Minimized && decoded.Depth != 0) QueueBitmapSubmit();
         }
-        bool videoPaused = false;
         var independentPaused = new HashSet<DisplayWindow>();
         long videoPauseSequence = 0;
         long acknowledgedVideoPause = 0;
@@ -548,7 +574,12 @@ public sealed partial class ViewerWindow : Window
                 !_displayWindows.Any(view => !view.Closing && !view.IndependentOnly && !view.IndependentFrame &&
                     view.Window.IsVisible && view.Window.WindowState != WindowState.Minimized);
             if (videoPaused == paused) return;
-            videoPaused = paused;
+            Volatile.Write(ref videoPaused, paused);
+            if (paused)
+            {
+                keyRecovery.Reset();
+                Interlocked.Exchange(ref lastPresentation, 0);
+            }
             videoResumeRequestedAt = paused ? 0 : Stopwatch.GetTimestamp();
             if (paused)
                 while (decoded.TryRead(out var obsolete)) obsolete.Frame.Dispose();
@@ -682,6 +713,8 @@ public sealed partial class ViewerWindow : Window
             _lockedConsoleInput = connection.SupportsLockedConsoleSas;
             if (_lockedConsoleInput) _reconnectCover?.ClearFrame();
             StartDisplaySession(connection);
+            ViewerSessionLog.Record($"video_transport={connection.Video.TransportName} key_repair={connection.KeyFrameRepair}",
+                correlationId: diagnosticId);
             BeginVideoSettings(connection, connectionPreferences with { RgbLossless = target.RgbLossless, H264444 = target.H264444 },
                 initialAutomaticHeight);
             controlTraffic = new(connection.Control, leaveOpen: true, sharedCounters: controlCounters);
@@ -801,13 +834,19 @@ public sealed partial class ViewerWindow : Window
                     {
                         bool enabled = !videoPaused && IsVisible && WindowState != WindowState.Minimized &&
                             !networkProbe.ChangePending && Volatile.Read(ref firstFrameLogged) != 0;
+                        if (enabled)
+                        {
+                            if (connection.Video.TransportName == "UDP" && keyRecovery.TryRequest(timer: true))
+                                RequestKeyFrame();
+                            if (_qualityRecovery.Active) PumpQualityRecovery(metrics.ReadCounters().ElapsedSeconds);
+                        }
                         long received = Volatile.Read(ref receivedFrames);
                         long shown = Interlocked.Read(ref gpuFrames) + Interlocked.Read(ref cpuFrames);
                         var decision = stall.Poll(Environment.TickCount64, enabled, received, shown,
                             Interlocked.Read(ref inputPackets), _sequence + 1);
                         if (decision == VideoStallAction.None) return;
                         if (decision != VideoStallAction.Healthy)
-                            ViewerSessionLog.Record($"weak_network action={decision} gap_ms={stall.GapMilliseconds} probe_rtt_ms={stall.ProbeRttMilliseconds ?? -1} received={received} presented={shown} transport={connection.Video.TransportName}",
+                            ViewerSessionLog.Record($"weak_network action={decision} {stall.Report(received, shown)} transport={connection.Video.TransportName}",
                                 correlationId: diagnosticId);
                         switch (decision)
                         {
@@ -817,6 +856,7 @@ public sealed partial class ViewerWindow : Window
                                     stall.CancelProbe();
                                 break;
                             case VideoStallAction.Refresh:
+                                if (keyRecovery.Pending && !keyRecovery.TryRequest()) break;
                                 // A full queue must not disconnect a session just for an optional refresh.
                                 if (_outgoing.TryWrite(new Packet("keyframe-v2", ++_sequence)))
                                     Interlocked.Increment(ref keyframeRequests);
@@ -1153,14 +1193,17 @@ public sealed partial class ViewerWindow : Window
                     if (frame.Codec != MediaCodec.Hevc || decoded) hevcPendingSince = 0;
                     else if (hevcPendingSince == 0) hevcPendingSince = Stopwatch.GetTimestamp();
                 }
-                connection.MissingVideoTailDetected = KeyFrame;
+                connection.MissingVideoTailDetected = () =>
+                {
+                    if (!keyRecovery.Pending || keyRecovery.TryRequest()) KeyFrame();
+                };
                 void Diagnostic(string message) => Dispatcher.BeginInvoke(() => {if(ReferenceEquals(_session,cancellation)&&!cancellation.IsCancellationRequested)status.Text = message;});
                 bool detailedMetrics = DiagnosticLogSetting.Viewer.Detailed;
                 MediaDecoder CreateDecoder(bool preferHardware)
                 {
                     var result = new MediaDecoder(KeyFrame, Diagnostic, preferHardware, highChroma,
                         cancellation.Token, losslessRgbDelta: connection.SupportsLosslessRgbDelta,
-                        allowChromaSixThreads: connection.SupportsH264444SixThreads, chromaShortGop: connection.SupportsH264444ShortGop);
+                        allowChromaSixThreads: connection.SupportsH264444SixThreads, chromaShortGop: connection.SupportsH264444ShortGop) { Recovery = keyRecovery };
                     if (_chromaStageTimingForVerification || detailedMetrics)
                         result.EnableChromaStageTiming();
                     return result;

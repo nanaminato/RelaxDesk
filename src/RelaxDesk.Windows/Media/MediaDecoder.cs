@@ -65,8 +65,8 @@ public sealed class MediaDecoder : IDisposable
     private long _rgbReferenceSequence;
     private int _width, _height;
     private MediaCodec _codec;
-    private bool _requested, _disableHardware;
-    private long _requestTimestamp;
+    private bool _disableHardware;
+    public KeyFrameRecovery Recovery { get; init; } = new();
     private bool? _previousHardwareEncoder;
     private long _displayGeneration;
     private int _videoGeneration;
@@ -95,14 +95,7 @@ public sealed class MediaDecoder : IDisposable
     {
         _rgbReferenceSequence = 0;
         _continuity.RequireKeyFrame();
-        // An IDR can itself be lost. Retry only while dependent frames keep
-        // arriving, and never request a fresh keyframe for every dropped frame.
-        if (!_requested || Stopwatch.GetElapsedTime(_requestTimestamp) >= TimeSpan.FromSeconds(1))
-        {
-            _requested = true;
-            _requestTimestamp = Stopwatch.GetTimestamp();
-            _requestKeyFrame();
-        }
+        if (Recovery.TryRequest()) _requestKeyFrame();
         return false;
     }
 
@@ -138,7 +131,7 @@ public sealed class MediaDecoder : IDisposable
         {
             if (!flushDecoder) DiscardDecoder();
             _rgbReferenceSequence = 0;
-            _requested = false;
+            Recovery.Reset();
             Generation++;
         }
         return true;
@@ -294,7 +287,7 @@ public sealed class MediaDecoder : IDisposable
         {
             _diagnostic($"GPU decode failed: {error.Message}; resetting to software");
             _decoder.Dispose(); _decoder = null; _disableHardware = true;
-            if (!frame.KeyFrame) { _continuity.RequireKeyFrame(); _requestKeyFrame(); return false; }
+            if (!frame.KeyFrame) return WaitForKeyFrame();
             _decoder = new(_width, _height);
             return _decoder.DecodeInto(frame.Data, frame.Timestamp100Ns, pixels);
         }

@@ -208,6 +208,51 @@ public sealed partial class ViewerWindow
                 Check(window._outgoing.TryRead(out command) && command?.VideoSettings is
                     { FramesPerSecond: 30, Bitrate: 8_000_000, MaximumHeight: 720, Generation: 1 });
                 window.EndVideoSettings();
+                // Exercise the desktop adapter against the real settings ACK and presentation barrier.
+                var initial = new VideoSettings(30, 30_000_000, 1, 1440);
+                var recoveryHost = new HostVideoSettings(clock, initialRequest: initial);
+                window._videoSettingsSession = new(initial, clock, allowScaling: true);
+                window._settingsCodec = MediaCodec.Hevc;
+                window._allowVideoScaling = true;
+                window._preferences = window._preferences with { AutomaticVideoQuality = false,
+                    AutomaticResolutionReduction = false, VideoMaximumHeight = 1440, Bitrate = 30_000_000, FramesPerSecond = 30 };
+                window._videoSettingsSession.Presented(Frame(1));
+                window.ProtectLargeVideoFrames(0);
+                window.ProtectLargeVideoFrames(1);
+                Check(!window._qualityRecovery.Active && window._outgoing.Depth == 0);
+                window._preferences = window._preferences with { AutomaticResolutionReduction = true };
+                window.ProtectLargeVideoFrames(2);
+                Check(!window._qualityRecovery.Active);
+                window.ProtectLargeVideoFrames(3);
+                Check(window._qualityRecovery.Active);
+                void CommitRecovery(int height, int bitrate)
+                {
+                    Check(window._outgoing.TryRead(out var request) &&
+                        request?.VideoSettings?.MaximumHeight == height && request.VideoSettings.Bitrate == bitrate);
+                    recoveryHost.Request(request!);
+                    window.ReceiveVideoSettings(recoveryHost.Commit(recoveryHost.Pending!), lifetime.Token);
+                    window.VideoSettingsPresented(Frame(recoveryHost.Current.Generation) with { Codec = MediaCodec.Hevc });
+                    clock.Advance();
+                }
+                CommitRecovery(1080, 5_000_000);
+                window.ProtectLargeVideoFrames(4);
+                CommitRecovery(720, 4_000_000);
+                void Healthy(int second) => window.ObserveAutomaticVideoQuality(new(second, 30, second * 10,
+                    second * 10000L, 0, 0, HostSend: new((ulong)second * 100, 0), UsesDatagramVideo: true));
+                foreach (int second in new[] { 9, 14, 19, 24 }) Healthy(second);
+                window.PumpQualityRecovery(24);
+                CommitRecovery(1080, 5_000_000);
+                foreach (int second in new[] { 25, 30, 35, 40 }) Healthy(second);
+                window.PumpQualityRecovery(40);
+                CommitRecovery(1440, 6_000_000);
+                window.ProtectLargeVideoFrames(41);
+                CommitRecovery(1080, 5_000_000);
+                foreach (int second in new[] { 46, 51, 56, 61 }) Healthy(second);
+                window.PumpQualityRecovery(61);
+                Check(window._outgoing.Depth == 0 && window._preferences.Bitrate == 30_000_000);
+                window.ChangeVideoResolution(720);
+                Check(!window._qualityRecovery.Active);
+                window.EndVideoSettings();
                 Console.WriteLine($"PASS {checks} automatic quality WPF/state checks: Advanced controls/save, bounded auto request, ACK/keyframe/pending barrier, unchanged saved caps, toolbar manual override, old Host and teardown; synthetic metrics, no bandwidth claim");
             }
             catch (Exception error) { Console.Error.WriteLine(error); Environment.ExitCode = 1; }
