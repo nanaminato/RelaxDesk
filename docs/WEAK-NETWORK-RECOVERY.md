@@ -175,3 +175,5 @@ DXGI 静态精修期间每次等待不超过一个目标帧周期（限制在 8 
 启用详细诊断后可在 Host 日志按 video_progress 的 encoded、sent、producer_wait_ms 与平板的 video_sequence、accepted_frames、video_submissions、host_wait_ms 比对。以传输代次和采样时间划分区间，发送端最近一次应答数据可能滞后。不要将停止出帧直接判定成网络断开。
 
 连续测试在同一会话放行 62 秒，随后执行 5 次双向 UDP 全丢 4 秒，间隔放行 34 秒，TCP 不整形。Windows 和平板各一组。每次记录从中断到解封后 5 秒内的最长帧间隔，并另查完整周期和恢复后的帧率，避免错过延迟的 QUIC 回切。未从上次故障恢复的轮次须单独标明。
+
+不支持运行时修改码率的编码器只在目标稳定至少 12 秒且达到协商上限或比当前配置高至少 25% 时自动重建提档。降档沿用 5 秒冷却，用户指定的码率修改不等待。普通日志增加 rebuild_begin、encoder_ready 和 first_submit_returned，便于分辨编码器初始化、首个提交以及旧编码器释放的时间。

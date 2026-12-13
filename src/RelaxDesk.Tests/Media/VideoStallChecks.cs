@@ -45,6 +45,13 @@ internal static class VideoStallChecks
             Check(rejected, "unknown fallback reasons remain invalid");
         }
 
+        var rebuild = new BitrateRebuildPolicy();
+        Check(!rebuild.ShouldRebuild(24000, 25500, 30000, false, 0, 12000) &&
+              !rebuild.ShouldRebuild(24000, 25500, 30000, false, 30000, 42000), "skip small upward rebuilds");
+        Check(!rebuild.ShouldRebuild(24000, 30000, 30000, false, 31000, 43000) &&
+              rebuild.ShouldRebuild(24000, 30000, 30000, false, 43000, 55000), "require stable automatic upgrade");
+        Check(rebuild.ShouldRebuild(24000, 25500, 30000, true, 44000, 1000) &&
+              rebuild.ShouldRebuild(24000, 18000, 30000, false, 45000, 5000), "preserve explicit settings and protective reductions");
         var queueRate = new QuicBitrateController();
         queueRate.ObserveProducerWait(1000, 0, 20);
         queueRate.ObserveProducerWait(2000, 200, 40);
