@@ -28,20 +28,8 @@ public sealed class AndroidVideoSettings(VideoSettings initial, AndroidVideoPref
     readonly ViewerVideoSettings model = new(initial, clock, initialLimits, allowScaling);
     AndroidVideoPreferences desired = preferences.Validate();
     AutomaticVideoQuality automatic = new();
-    double lastLargeLoss = double.NegativeInfinity;
-    double? protectUntil;
-    double highResolutionAfter, lastHighProbe = double.NegativeInfinity;
-    int highProbeFailures;
-    double middleResolutionAfter, lastMiddleProbe = double.NegativeInfinity;
-    int middleProbeFailures;
-    int probeStage, goodSamples;
-    int cleanWindows;
-    double earliestUpgrade;
-    ConnectionQualitySample? preceding;
-    double lastHealthy = double.NegativeInfinity;
-    long previousFrames;
-    bool rollbackPending;
-    public bool LargeFrameProtection { get { lock (sync) return protectUntil.HasValue; } }
+    VideoQualityRecovery recovery = new();
+    public bool LargeFrameProtection { get { lock (sync) return recovery.Active; } }
     bool restore = preferences != negotiatedPreferences;
 
     public VideoSettings Current { get { lock (sync) return model.Current; } }
@@ -60,13 +48,7 @@ public sealed class AndroidVideoSettings(VideoSettings initial, AndroidVideoPref
         lock (sync)
         {
             desired = value;
-            protectUntil = null;
-            rollbackPending = false;
-            highResolutionAfter = highProbeFailures = 0;
-            lastHighProbe = double.NegativeInfinity;
-            middleResolutionAfter = middleProbeFailures = 0;
-            lastMiddleProbe = double.NegativeInfinity;
-            lastLargeLoss = double.NegativeInfinity;
+            recovery = new();
             automatic = new();
             restore = true;
             Pump();
@@ -85,57 +67,14 @@ public sealed class AndroidVideoSettings(VideoSettings initial, AndroidVideoPref
         lock (sync) return model.Receive(packet);
     }
 
-    // Bound keyframe size only after repeated large assembly losses. Never
-    // persist the safety cap or override a change in flight from the UI.
     public bool OnLargeFrameLoss(double seconds)
     {
         lock (sync)
         {
-            double gap = seconds - lastLargeLoss;
-            lastLargeLoss = seconds;
-            if (protectUntil.HasValue) return BackOff(seconds);
-            if (gap > 5 || !allowScaling || restore || !model.Ready) return false;
-            return BackOff(seconds);
+            if (!allowScaling || restore || recovery.OnLargeFrameLoss(model, seconds) is not { } target) return false;
+            Request(target);
+            return true;
         }
-    }
-
-    // A failed probe should not wait for a second large keyframe to be lost.
-    bool BackOff(double seconds)
-    {
-        protectUntil = seconds + 60;
-        earliestUpgrade = seconds + 20;
-        goodSamples = cleanWindows = 0;
-        preceding = null;
-        rollbackPending = !model.Ready;
-        if (rollbackPending) return false;
-        var current = model.Current;
-        bool high = (current.MaximumHeight ?? int.MaxValue) > 1080;
-        if (high && seconds - lastHighProbe <= 180)
-        {
-            // Failure soon after an upgrade: leave 1080p available while
-            // suppressing repeated high resolution probes for 2, 4, then 8 min.
-            highProbeFailures = Math.Min(3, highProbeFailures + 1);
-            highResolutionAfter = seconds + (60 << highProbeFailures);
-        }
-        else if (high) highProbeFailures = 0;
-        // Count a failed 1080p promotion only once. Continued loss at 720p
-        // must not multiply the backoff for a probe that never happened.
-        if (current.MaximumHeight == 1080 && double.IsFinite(lastMiddleProbe))
-        {
-            if (seconds - lastMiddleProbe <= 180)
-            {
-                middleProbeFailures = Math.Min(3, middleProbeFailures + 1);
-                middleResolutionAfter = seconds + (60 << middleProbeFailures);
-            }
-            else middleProbeFailures = 0;
-            lastMiddleProbe = double.NegativeInfinity;
-        }
-        probeStage = high ? 1 : 0;
-        var target = current with { MaximumHeight = high ? 1080 : 720,
-            Bitrate = Math.Min(current.Bitrate, high ? 5_000_000 : 4_000_000) };
-        if (model.ApplyKnownHostLimits(target) == current) return false;
-        Request(target);
-        return true;
     }
 
     public void Pump(double seconds = 0)
@@ -143,45 +82,11 @@ public sealed class AndroidVideoSettings(VideoSettings initial, AndroidVideoPref
         lock (sync)
         {
             if (!model.Ready) return;
-            if (rollbackPending) { BackOff(seconds); return; }
             var target = desired.RequestedSettings(allowScaling, model.Current.Generation);
-            if (protectUntil is double until)
+            if (recovery.Active)
             {
-                bool fast = seconds >= earliestUpgrade && cleanWindows >= 3;
-                if ((!fast && seconds < until) || goodSamples < 2 || seconds - lastHealthy > 8) return;
-                // Keep bitrate bounded across the resolution change. Release the
-                // original ceiling only after another healthy observation window.
-                if (probeStage == 0 && (target.MaximumHeight ?? int.MaxValue) >= 1080)
-                {
-                    if (seconds < middleResolutionAfter) return;
-                    lastMiddleProbe = seconds;
-                    probeStage = 1;
-                    target = target with { MaximumHeight = 1080, Bitrate = Math.Min(target.Bitrate, 5_000_000) };
-                }
-                else if (seconds < highResolutionAfter) return;
-                else if (probeStage < 2 && (target.MaximumHeight ?? int.MaxValue) > 1080)
-                {
-                    lastMiddleProbe = double.NegativeInfinity;
-                    middleProbeFailures = 0;
-                    lastHighProbe = seconds;
-                    probeStage = 2;
-                    target = target with { Bitrate = Math.Min(target.Bitrate, 6_000_000) };
-                }
-                else if (target.Bitrate > model.Current.Bitrate + model.Current.Bitrate / 2 &&
-                    model.ApplyKnownHostLimits(target).Bitrate > model.Current.Bitrate)
-                {
-                    target = target with { Bitrate = model.Current.Bitrate + model.Current.Bitrate / 2 };
-                }
-                else
-                {
-                    protectUntil = null;
-                    automatic = new();
-                }
-                if (protectUntil.HasValue) protectUntil = seconds + 30;
-                earliestUpgrade = seconds + 15;
-                goodSamples = cleanWindows = 0;
-                preceding = null;
-                if (model.ApplyKnownHostLimits(target) != model.Current) Request(target);
+                if (recovery.Pump(model, seconds, target) is { } next) Request(next);
+                if (!recovery.Active) automatic = new();
                 return;
             }
             if (!restore) return;
@@ -193,9 +98,9 @@ public sealed class AndroidVideoSettings(VideoSettings initial, AndroidVideoPref
     {
         lock (sync)
         {
-            if (protectUntil.HasValue || allowScaling && !restore && seconds - lastLargeLoss <= 5)
+            if (allowScaling && !restore && recovery.ShouldReduceAfterStall(seconds))
             {
-                BackOff(seconds);
+                if (recovery.BackOff(model, seconds) is { } reduced) Request(reduced);
                 return;
             }
             if (!desired.Automatic || restore || !model.Ready) return;
@@ -209,36 +114,9 @@ public sealed class AndroidVideoSettings(VideoSettings initial, AndroidVideoPref
     {
         lock (sync)
         {
-            if (protectUntil.HasValue)
+            if (recovery.Active)
             {
-                bool progress = sample.Frames > previousFrames;
-                previousFrames = sample.Frames;
-                if (!sample.UsesDatagramVideo || sample.RttMilliseconds >= 250)
-                {
-                    BackOff(sample.Seconds);
-                    return;
-                }
-                if (!progress || !model.Ready || sample.RttMilliseconds > 120)
-                {
-                    goodSamples = cleanWindows = 0;
-                    preceding = null;
-                    return;
-                }
-                // A quiet screen or lower RTT alone is not a bandwidth probe.
-                // Require actual traffic and no new sender loss or decoder drops.
-                if (preceding is { HostSend: { } old } prior && sample.HostSend is { } live &&
-                    sample.Seconds - prior.Seconds is >= 1 and <= 8 &&
-                    prior.TransportRevision == sample.TransportRevision &&
-                    sample.RttMilliseconds <= 80 && sample.ViewerDrops == prior.ViewerDrops &&
-                    sample.MediaBytes > prior.MediaBytes && live.SentPackets > old.SentPackets &&
-                    live.EstimatedLostPackets == old.EstimatedLostPackets &&
-                    live.VideoQueueDrops == old.VideoQueueDrops && live.VideoQueueDepth is null or 0)
-                    cleanWindows++;
-                else cleanWindows = 0;
-                preceding = sample;
-                if (sample.Seconds - lastHealthy > 8) goodSamples = 0;
-                lastHealthy = sample.Seconds;
-                goodSamples++;
+                if (recovery.Observe(model, sample) is { } next) Request(next);
                 return;
             }
             if (!desired.Automatic || restore || !model.Ready) return;

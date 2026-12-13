@@ -38,14 +38,12 @@ public sealed class BoundedAvcQueue
 
     bool completed, hevcRejected;
     bool awaitingKeyFrame = true;
-    long? lastKeyRequest;
-    int bootstrapRequests;
+    readonly KeyFrameRecovery recovery;
     public bool BootstrapStalled(TimeSpan sincePresentation)
     {
         // Count detection delay, but never trigger just because the desktop was idle.
         lock (gateLock)
-            return !completed && awaitingKeyFrame && bootstrapRequests >= 3 &&
-                sincePresentation >= TimeSpan.FromMilliseconds(1500);
+            return !completed && awaitingKeyFrame && recovery.IsStalled(sincePresentation);
     }
     public bool WaitingForBootstrap { get { lock (gateLock) return awaitingKeyFrame; } }
     public void NotifyMissingTail() => RequestBootstrap();
@@ -68,6 +66,7 @@ public sealed class BoundedAvcQueue
         this.capacity = capacity;
         frameGate = new(allowHevc);
         this.clock = clock ?? TimeProvider.System;
+        recovery = new(this.clock);
         this.maximumResidence = maximumResidence ?? TimeSpan.FromMilliseconds(50);
         if (this.maximumResidence <= TimeSpan.Zero || this.maximumResidence > TimeSpan.FromMilliseconds(100))
             throw new ArgumentOutOfRangeException(nameof(maximumResidence));
@@ -123,14 +122,7 @@ public sealed class BoundedAvcQueue
         lock (gateLock)
         {
             if (completed || !awaitingKeyFrame) return;
-            long now = clock.GetTimestamp();
-            // The last delta may also be lost. Retry without waiting for more
-            // packets, but never start a new episode on an idle desktop.
-            if (timer && (lastKeyRequest is null || bootstrapRequests >= 4)) return;
-            int delay = bootstrapRequests switch { 1 => 250, 2 => 400, 3 => 650, _ => 1000 };
-            if (lastKeyRequest is long previous && clock.GetElapsedTime(previous, now) < TimeSpan.FromMilliseconds(delay)) return;
-            bootstrapRequests = Math.Min(4, bootstrapRequests + 1);
-            lastKeyRequest = now;
+            if (!recovery.TryRequest(timer)) return;
         }
         onKeyFrameNeeded?.Invoke();
     }
@@ -193,8 +185,7 @@ public sealed class BoundedAvcQueue
                 }
                 action = FrameAction.Reconfigure;
                 awaitingKeyFrame = false;
-                lastKeyRequest = null;
-                bootstrapRequests = 0;
+                recovery.Reset();
                 needKeyNotify = false;
             }
 
