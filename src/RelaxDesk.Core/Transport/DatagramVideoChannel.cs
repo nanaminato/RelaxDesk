@@ -112,6 +112,7 @@ public sealed class DatagramVideoChannel : IVideoFrameChannel
     private readonly bool _udpOnly;
     private readonly Action? _missingTailDetected;
     internal Action? LargeFrameLost { get; init; }
+    private long? _lastMinorLoss;
     private readonly Action<string>? _recoveryDiagnostic;
     private int _sendSamples, _incompleteSamples, _completeSamples, _lateSamples, _repairSamples;
     private long _receivedFragments;
@@ -437,13 +438,23 @@ public sealed class DatagramVideoChannel : IVideoFrameChannel
     private void RetireThrough(long sequence, RetirementReason reason)
     {
         _retiredSequence = sequence;
+        bool largeLoss = false;
+        bool minorLoss = false;
         while (_pending.Count != 0 && _pending.GetKeyAtIndex(0) <= sequence)
         {
             var assembly = _pending.GetValueAtIndex(0);
             if (assembly.Count < assembly.Received.Length)
             {
                 Interlocked.Increment(ref _discardedAssemblies);
-                if (assembly.Length >= ProgressFrameBytes) LargeFrameLost?.Invoke();
+                if (assembly.Length >= ProgressFrameBytes)
+                {
+                    // A single late delta fragment on a busy LAN still breaks
+                    // continuity, but does not by itself prove congestion.
+                    if (reason == RetirementReason.NewerFrameCompleted && assembly.Frame?.KeyFrame == false &&
+                        assembly.Count == assembly.Received.Length - 1 && _clock.GetElapsedTime(assembly.Started) < AssemblyLifetime)
+                        minorLoss = true;
+                    else largeLoss = true;
+                }
                 if (_recoveryDiagnostic is not null && _incompleteSamples < 12)
                 {
                     ++_incompleteSamples;
@@ -454,6 +465,14 @@ public sealed class DatagramVideoChannel : IVideoFrameChannel
             _pending.RemoveAt(0);
         }
         Volatile.Write(ref _depth, _pending.Count);
+        if (minorLoss)
+        {
+            long now = _clock.GetTimestamp();
+            if (_lastMinorLoss is long previous && _clock.GetElapsedTime(previous, now) <= TimeSpan.FromSeconds(1))
+                largeLoss = true;
+            _lastMinorLoss = now;
+        }
+        if (largeLoss) LargeFrameLost?.Invoke();
     }
 }
 

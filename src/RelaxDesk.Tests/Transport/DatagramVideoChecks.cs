@@ -88,6 +88,38 @@ internal static class DatagramVideoChecks
             count++;
         }
         Check(packets.Count == 5 && packets.All(packet => packet.Length <= 1200));
+        {
+            var lanClock = new TestClock();
+            int reductions = 0;
+            var wire = new Queue<ReadOnlyMemory<byte>>();
+            var lan = new DatagramVideoChannel(1200, (bytes, _) =>
+            {
+                wire.Enqueue(bytes.ToArray());
+                return ValueTask.CompletedTask;
+            }, _ => ValueTask.FromResult(wire.Dequeue()), videoGeneration: true, clock: lanClock)
+            { LargeFrameLost = () => reductions++ };
+            async Task Lose(long sequence, long ms, bool key, int lost)
+            {
+                lanClock.Now = ms;
+                await lan.Write(frame with { Sequence = sequence, KeyFrame = key, Data = new byte[112500] }, default);
+                int n = wire.Count;
+                for (int i = 0; i < n; i++)
+                {
+                    var bytes = wire.Dequeue();
+                    if (i < n - lost) wire.Enqueue(bytes);
+                }
+                await lan.Write(frame with { Sequence = sequence + 1 }, default);
+                Check((await lan.Read(default)).Sequence == sequence + 1);
+            }
+            await Lose(1, 0, false, 1);
+            await Lose(3, 4000, false, 1);
+            Check(reductions == 0);
+            await Lose(5, 4500, false, 1);
+            Check(reductions == 1);
+            await Lose(7, 8000, true, 1);
+            await Lose(9, 12000, false, 2);
+            Check(reductions == 3);
+        }
         foreach (var codec in new[] { MediaCodec.H264, MediaCodec.Hevc })
         {
             List<byte[]> wire = [];

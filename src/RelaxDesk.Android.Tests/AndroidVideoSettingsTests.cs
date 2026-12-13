@@ -115,6 +115,7 @@ internal static class AndroidVideoSettingsTests
         settings = new(offered.RequestedSettings(true), offered, Send, clock, allowScaling: true, negotiatedPreferences: offered);
         settings.Presented(Frame(1));
         Check(!settings.OnLargeFrameLoss(1) && !settings.OnLargeFrameLoss(8));
+        Check(!settings.OnLargeFrameLoss(8.01) && !settings.OnLargeFrameLoss(8.5) && !settings.LargeFrameProtection);
         Check(settings.OnLargeFrameLoss(9) && settings.LargeFrameProtection);
         Check(sent.Single().VideoSettings == new VideoSettings(60, 5_000_000, 1, 1080));
         settings.Receive(new(VideoSettingsProtocol.StateKind, 1, VideoVersion: VideoSettingsProtocol.Version,

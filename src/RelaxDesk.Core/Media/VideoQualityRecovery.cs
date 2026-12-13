@@ -25,6 +25,9 @@ public sealed class VideoQualityRecovery
     public VideoSettings? OnLargeFrameLoss(ViewerVideoSettings model, double seconds)
     {
         double gap = seconds - lastLargeLoss;
+        // One receive burst may retire several adjacent frames, even across
+        // multiple reads. Don't count those as separate congestion episodes.
+        if (gap < 0.75) return null;
         lastLargeLoss = seconds;
         if (protectUntil.HasValue) return BackOff(model, seconds);
         if (gap > 5 || !model.Ready) return null;
@@ -34,8 +37,8 @@ public sealed class VideoQualityRecovery
     // A failed probe should not wait for a second large keyframe to be lost.
     public VideoSettings? BackOff(ViewerVideoSettings model, double seconds)
     {
-        protectUntil = seconds + 60;
-        earliestUpgrade = seconds + 20;
+        protectUntil = seconds + 35;
+        earliestUpgrade = seconds + 15;
         goodSamples = cleanWindows = 0;
         preceding = null;
         rollbackPending = !model.Ready;
@@ -75,7 +78,7 @@ public sealed class VideoQualityRecovery
         if (rollbackPending) return BackOff(model, seconds);
         if (protectUntil is double until)
         {
-            bool fast = seconds >= earliestUpgrade && cleanWindows >= 3;
+            bool fast = seconds >= earliestUpgrade && cleanWindows >= 2;
             if ((!fast && seconds < until) || goodSamples < 2 || seconds - lastHealthy > 8) return null;
             // Keep bitrate bounded across the resolution change. Release the
             // original ceiling only after another healthy observation window.
@@ -104,8 +107,8 @@ public sealed class VideoQualityRecovery
             {
                 protectUntil = null;
             }
-            if (protectUntil.HasValue) protectUntil = seconds + 30;
-            earliestUpgrade = seconds + 15;
+            if (protectUntil.HasValue) protectUntil = seconds + 20;
+            earliestUpgrade = seconds + 10;
             goodSamples = cleanWindows = 0;
             preceding = null;
             return model.ApplyKnownHostLimits(target) != model.Current ? target : null;
