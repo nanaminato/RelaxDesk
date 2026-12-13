@@ -205,6 +205,53 @@ internal static class DatagramVideoChecks
         await channel.Write(frame with { Sequence = 3 }, CancellationToken.None);
         Check(incoming.Count == 0);
 
+        // Partial last frame expires on the first idle heartbeat. The first refresh
+        // may itself be lost. A duplicate heartbeat must not cause a request storm.
+        var progress = tailHeartbeat.ToArray();
+        BinaryPrimitives.WriteInt64LittleEndian(progress.AsSpan(4), 2);
+        incoming.Enqueue(expired[0]);
+        incoming.Enqueue(progress);
+        incoming.Enqueue(progress);
+        incoming.Enqueue(progress);
+        foreach (var packet in packets) incoming.Enqueue(packet);
+        int refreshes = 0, tailReads = 0;
+        var partialTail = new DatagramVideoChannel(1200, (_, _) => ValueTask.CompletedTask, _ =>
+        {
+            clock.Now += ++tailReads switch { 2 => 151, 4 => 750, _ => 0 };
+            return ValueTask.FromResult(incoming.Dequeue());
+        }, videoGeneration: true, clock: clock, missingTailDetected: () => refreshes++);
+        Check((await partialTail.Read(CancellationToken.None)).Sequence == 3 && refreshes == 2);
+        Check(partialTail.ReadStatistics().DiscardedAssemblies == 1);
+
+        // A large keyframe can take several hundred ms over Wi-Fi. Receiving
+        // duplicate fragments must not reset idle time, nor can progress run forever.
+        foreach (string mode in new[] { "progress", "duplicates", "deadline" })
+        {
+            var timer = new TestClock();
+            var fragments = new Queue<ReadOnlyMemory<byte>>();
+            var large = new DatagramVideoChannel(1200, (data, _) =>
+            {
+                fragments.Enqueue(data.ToArray());
+                return ValueTask.CompletedTask;
+            }, _ =>
+            {
+                timer.Now += mode == "duplicates" ? 100 : mode == "progress" ? 1 : 2;
+                return ValueTask.FromResult(fragments.Dequeue());
+            }, videoGeneration: true, clock: timer);
+            byte[] payload = new byte[1024 * 1024];
+            await large.Write(frame with { Data = payload }, CancellationToken.None);
+            if (mode == "duplicates")
+            {
+                var first = fragments.Peek();
+                fragments.Clear();
+                for (int i = 0; i < 5; i++) fragments.Enqueue(first);
+            }
+            await large.Write(frame with { Sequence = 2, Data = new byte[32] }, CancellationToken.None);
+            var result = await large.Read(CancellationToken.None);
+            Check(result.Sequence == (mode == "progress" ? 1 : 2));
+            Check(large.ReadStatistics().DiscardedAssemblies == (mode == "progress" ? 0 : 1));
+        }
+
         // An incomplete old frame may not delay the completion of a newer one.
         incoming.Enqueue(expired[0]);
         foreach (var packet in packets) incoming.Enqueue(packet);

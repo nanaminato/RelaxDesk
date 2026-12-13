@@ -16,6 +16,8 @@ public sealed class DatagramVideoChannel : IVideoFrameChannel
     private const int MaxFrameBytes = 8 * 1024 * 1024;
     private const int MaxPending = 4;
     private static readonly TimeSpan AssemblyLifetime = TimeSpan.FromMilliseconds(150);
+    private static readonly TimeSpan LargeFrameIdleLimit = TimeSpan.FromMilliseconds(350);
+    private static readonly TimeSpan LargeFrameLifetime = TimeSpan.FromMilliseconds(1500);
 
     private enum RetirementReason { Expired, Capacity, NewerFrameCompleted }
 
@@ -28,6 +30,16 @@ public sealed class DatagramVideoChannel : IVideoFrameChannel
         private byte[]?[]? _earlyBlocks = frame is null ? new byte[(fragments + FragmentsPerBlock - 1) / FragmentsPerBlock][] : null;
         public readonly bool[] Received = new bool[fragments];
         public readonly long Started = started;
+        public long LastProgress = started;
+        public bool Expired(TimeProvider clock)
+        {
+            // A 1 MiB intra frame alone needs ~420 ms at 20 Mbit/s. Do not
+            // extend on duplicates, or hold back newer complete frames.
+            if (Length < 128 * 1024) return clock.GetElapsedTime(Started) >= AssemblyLifetime;
+            long now = clock.GetTimestamp();
+            return clock.GetElapsedTime(LastProgress, now) >= LargeFrameIdleLimit ||
+                clock.GetElapsedTime(Started, now) >= LargeFrameLifetime;
+        }
         public int Count;
 
         public void SetHeader(MediaFrame header, int fragmentBytes)
@@ -76,12 +88,14 @@ public sealed class DatagramVideoChannel : IVideoFrameChannel
     private readonly bool _detectSilence;
     private readonly bool _udpOnly;
     private readonly Action? _missingTailDetected;
+    internal Action? LargeFrameLost { get; init; }
     private readonly Action<string>? _recoveryDiagnostic;
     private int _sendSamples, _incompleteSamples, _completeSamples, _lateSamples;
     private long _receivedFragments;
     private readonly SortedList<long, Assembly> _pending = new(MaxPending);
     private long _retiredSequence, _lastSentSequence;
-    private long _lastDelivered, _delivered, _missing, _discardedAssemblies, _probedTailSequence;
+    private long _lastDelivered, _delivered, _missing, _discardedAssemblies;
+    private long? _lastTailProbe;
     private long _lastArrival, _lastMediaTimestamp;
     private double _arrivalJitter = double.NaN;
     private int _depth;
@@ -210,17 +224,23 @@ public sealed class DatagramVideoChannel : IVideoFrameChannel
             ReadOnlyMemory<byte> message;
             try { message = await _receive(silence?.Token ?? cancellation); }
             catch (OperationCanceledException) when (silence?.IsCancellationRequested == true && !cancellation.IsCancellationRequested)
-            { throw new DatagramSilenceException(); }
-            while (_pending.Count != 0 && _clock.GetElapsedTime(_pending.GetValueAtIndex(0).Started) >= AssemblyLifetime)
+            {
+                ReportRecoveryRead("silence");
+                throw new DatagramSilenceException();
+            }
+            while (_pending.Count != 0 && _pending.GetValueAtIndex(0).Expired(_clock))
                 RetireThrough(_pending.GetKeyAtIndex(0), RetirementReason.Expired);
             if (IsHeartbeat(message.Span, out long latestSent))
             {
                 // A live sender with undeliverable frames must not keep a broken video path alive.
                 if (latestSent <= _lastDelivered) silence?.CancelAfter(SilenceLimit);
-                if (latestSent > Math.Max(_retiredSequence, _lastDelivered) &&
-                    _pending.Count == 0 && latestSent != _probedTailSequence)
+                // Expired fragments advance the retirement watermark, not playback.
+                // Retry a lost refresh on a later heartbeat without extending the deadline.
+                if (latestSent > _lastDelivered && _pending.Count == 0 &&
+                    (_lastTailProbe is not long prior || _clock.GetElapsedTime(prior) >= TimeSpan.FromMilliseconds(600)))
                 {
-                    _probedTailSequence = latestSent;
+                    _lastTailProbe = _clock.GetTimestamp();
+                    _recoveryDiagnostic?.Invoke($"quic_tail_refresh sent={latestSent} delivered={_lastDelivered} retired={_retiredSequence}");
                     _missingTailDetected?.Invoke();
                 }
                 continue;
@@ -241,7 +261,7 @@ public sealed class DatagramVideoChannel : IVideoFrameChannel
             _lastArrival = arrival;
             _lastMediaTimestamp = frame.Timestamp100Ns;
             _lastDelivered = frame.Sequence;
-            _probedTailSequence = 0;
+            _lastTailProbe = null;
             Interlocked.Increment(ref _delivered);
             if (_recoveryDiagnostic is not null && _completeSamples < 8)
             {
@@ -310,8 +330,9 @@ public sealed class DatagramVideoChannel : IVideoFrameChannel
         if (assembly.Length != bytes) return default;
         // A newer sequence can arrive first and expire before a lower one.
         // Keep its slot until the prefix expires or a frame advances the watermark.
-        if (_clock.GetElapsedTime(assembly.Started) >= AssemblyLifetime) return default;
+        if (assembly.Expired(_clock)) return default;
         if (assembly.Received[index]) return default;
+        assembly.LastProgress = _clock.GetTimestamp();
         if (index == 0 && assembly.Frame is null)
             assembly.SetHeader(ReadHeader(message[HeaderSize..], sequence, bytes), _fragmentBytes);
         assembly.Copy(message[HeaderSize..], index, _fragmentBytes);
@@ -339,6 +360,7 @@ public sealed class DatagramVideoChannel : IVideoFrameChannel
             if (assembly.Count < assembly.Received.Length)
             {
                 Interlocked.Increment(ref _discardedAssemblies);
+                if (assembly.Length >= 256 * 1024) LargeFrameLost?.Invoke();
                 if (_recoveryDiagnostic is not null && _incompleteSamples < 12)
                 {
                     ++_incompleteSamples;

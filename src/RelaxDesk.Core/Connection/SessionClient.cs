@@ -23,6 +23,8 @@ public sealed class SessionClient : IDisposable
     public event Action<string>? ConnectionStepChanged;
     // Local ICE stage and aggregate counts only.
     public event Action<string>? IceRecoveryDiagnostic;
+    public Action? LargeVideoFrameLost { get; init; }
+    public Action<string>? VideoReceiveDiagnostic { get; init; }
     public string? DiagnosticSessionId { get; private set; }
     private readonly List<SslStream> _ownedStreams = [];
     private readonly CancellationTokenSource _lifetime = new();
@@ -532,7 +534,7 @@ public sealed class SessionClient : IDisposable
                 (Func<CancellationToken, ValueTask<ReadOnlyMemory<byte>>>)candidate.ReceiveAsync;
             var channel = new DatagramVideoChannel(budget, candidate.SendAsync, receiveVideo,
                 DisplayVersion != 0, VideoVersion != 0, detectSilence: true, missingTailDetected: () => MissingVideoTailDetected?.Invoke(),
-                recoveryDiagnostic: diagnostic is null ? null : Report);
+                recoveryDiagnostic: diagnostic is null ? VideoReceiveDiagnostic : Report) { LargeFrameLost = LargeVideoFrameLost };
             var recovered = new RecoveredVideoPath(candidate, recoveryIce, audioRoot);
             if (Video is not AutoFallbackVideoChannel automatic ||
                 Interlocked.CompareExchange(ref _recoveredVideoPath, recovered, null) is not null)
@@ -1301,7 +1303,8 @@ public sealed class SessionClient : IDisposable
                         ? datagramAudio.ReceiveVideo : (Func<CancellationToken, ValueTask<ReadOnlyMemory<byte>>>)candidate.ReceiveAsync;
                     Video = _datagramVideo = new DatagramVideoChannel(budget, candidate.SendAsync, receiveVideo,
                         DisplayVersion != 0, VideoVersion != 0, detectSilence: true,
-                        missingTailDetected: () => MissingVideoTailDetected?.Invoke(), udpOnly: Network == NetworkMode.Udp);
+                        missingTailDetected: () => MissingVideoTailDetected?.Invoke(), udpOnly: Network == NetworkMode.Udp,
+                        recoveryDiagnostic: VideoReceiveDiagnostic) { LargeFrameLost = LargeVideoFrameLost };
                     candidate = null;
                 }
             }
