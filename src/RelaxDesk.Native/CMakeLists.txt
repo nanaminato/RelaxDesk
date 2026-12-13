@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.24)
 project(RelaxDeskNative LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
-add_library(RelaxDesk.Native SHARED graphics.cpp hdr_capture.cpp codec.cpp diagnostics.cpp renderer.cpp capture_tests.cpp desktop_color.cpp clipboard_image.cpp displays.cpp virtual_display.cpp quic_datagrams.cpp)
+add_library(RelaxDesk.Native SHARED graphics.cpp hdr_capture.cpp codec.cpp codec_color.cpp codec_encoder.cpp codec_decoder.cpp diagnostics.cpp renderer.cpp capture_tests.cpp desktop_color.cpp clipboard_image.cpp displays.cpp virtual_display.cpp quic_datagrams.cpp)
 cmake_host_system_information(RESULT windows_sdk QUERY WINDOWS_REGISTRY
     "HKLM/SOFTWARE/Microsoft/Windows Kits/Installed Roots" VALUE KitsRoot10 VIEW 32)
 file(GLOB sdk_bin_dirs LIST_DIRECTORIES true "${windows_sdk}/bin/10.*")
