@@ -162,7 +162,8 @@ public sealed partial class WindowsQuicDatagrams : IQuicDatagrams, IQuicPathStat
         SendAsync(data, cancellation, null);
 
     public ValueTask SendVideoWithStallLimitAsync(ReadOnlyMemory<byte> data, CancellationToken cancellation) =>
-        SendAsync(data, cancellation, DatagramVideoChannel.HeartbeatInterval);
+        // A blocked native queue is independent of idle desktop heartbeats.
+        SendAsync(data, cancellation, TimeSpan.FromMilliseconds(180));
 
     private async ValueTask SendAsync(ReadOnlyMemory<byte> data, CancellationToken cancellation, TimeSpan? stallLimit)
     {

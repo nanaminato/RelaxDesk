@@ -462,7 +462,7 @@ public sealed class DatagramVideoChannel : IVideoFrameChannel
                 {
                     ++_incompleteSamples;
                     long ageMs = (long)_clock.GetElapsedTime(assembly.Started).TotalMilliseconds;
-                    _recoveryDiagnostic($"quic_video_incomplete frame={_pending.GetKeyAtIndex(0)} received={assembly.Count} expected={assembly.Received.Length} header={assembly.Frame is not null} reason={reason} age_ms={ageMs} retired_through={sequence}");
+                    _recoveryDiagnostic($"quic_video_incomplete frame={_pending.GetKeyAtIndex(0)} received={assembly.Count} expected={assembly.Received.Length} header={assembly.Frame is not null} reason={reason} age_ms={ageMs} retired_through={sequence} first_missing={Array.IndexOf(assembly.Received, false)} last_missing={Array.LastIndexOf(assembly.Received, false)}");
                 }
             }
             _pending.RemoveAt(0);
