@@ -448,10 +448,13 @@ public sealed class DatagramVideoChannel : IVideoFrameChannel
                 Interlocked.Increment(ref _discardedAssemblies);
                 if (assembly.Length >= ProgressFrameBytes)
                 {
-                    // A single late delta fragment on a busy LAN still breaks
-                    // continuity, but does not by itself prove congestion.
-                    if (reason == RetirementReason.NewerFrameCompleted && assembly.Frame?.KeyFrame == false &&
-                        assembly.Count == assembly.Received.Length - 1 && _clock.GetElapsedTime(assembly.Started) < AssemblyLifetime)
+                    // A missing header leaves frame type unknown. Repair parity
+                    // still identifies a key frame. Never relax retirement itself.
+                    if (reason == RetirementReason.NewerFrameCompleted &&
+                        assembly.Count == assembly.Received.Length - 1 &&
+                        _clock.GetElapsedTime(assembly.Started) < LargeFrameIdleLimit &&
+                        assembly.Frame?.KeyFrame != true &&
+                        assembly.Groups?.Values.Any(group => group.HasParity) != true)
                         minorLoss = true;
                     else largeLoss = true;
                 }

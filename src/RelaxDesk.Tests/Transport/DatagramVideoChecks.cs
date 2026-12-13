@@ -90,25 +90,30 @@ internal static class DatagramVideoChecks
         Check(packets.Count == 5 && packets.All(packet => packet.Length <= 1200));
         {
             var lanClock = new TestClock();
-            int reductions = 0;
+            int reductions = 0, advanceOnLast = 0;
             var wire = new Queue<ReadOnlyMemory<byte>>();
             var lan = new DatagramVideoChannel(1200, (bytes, _) =>
             {
                 wire.Enqueue(bytes.ToArray());
                 return ValueTask.CompletedTask;
-            }, _ => ValueTask.FromResult(wire.Dequeue()), videoGeneration: true, clock: lanClock)
+            }, _ =>
+            {
+                if (wire.Count == 1) lanClock.Now += advanceOnLast;
+                return ValueTask.FromResult(wire.Dequeue());
+            }, videoGeneration: true, clock: lanClock)
             { LargeFrameLost = () => reductions++ };
-            async Task Lose(long sequence, long ms, bool key, int lost)
+            async Task Lose(long sequence, long ms, bool key, int lost, bool header = false, int age = 0)
             {
                 lanClock.Now = ms;
+                advanceOnLast = age;
                 await lan.Write(frame with { Sequence = sequence, KeyFrame = key, Data = new byte[112500] }, default);
                 int n = wire.Count;
                 for (int i = 0; i < n; i++)
                 {
                     var bytes = wire.Dequeue();
-                    if (i < n - lost) wire.Enqueue(bytes);
+                    if (header ? i >= lost : i < n - lost) wire.Enqueue(bytes);
                 }
-                await lan.Write(frame with { Sequence = sequence + 1 }, default);
+                await lan.Write(frame with { Sequence = sequence + 1, Data = new byte[128] }, default);
                 Check((await lan.Read(default)).Sequence == sequence + 1);
             }
             await Lose(1, 0, false, 1);
@@ -119,6 +124,16 @@ internal static class DatagramVideoChecks
             await Lose(7, 8000, true, 1);
             await Lose(9, 12000, false, 2);
             Check(reductions == 3);
+            // Two isolated missing headers, 2240 ms apart, on a direct tablet session.
+            await Lose(11, 15000, false, 1, header: true, age: 117);
+            await Lose(13, 17240, false, 1, header: true, age: 135);
+            Check(reductions == 3);
+            await Lose(15, 17500, false, 1, header: true);
+            Check(reductions == 4);
+            await Lose(17, 20000, false, 1, age: 200);
+            Check(reductions == 4);
+            await Lose(19, 23000, false, 1, header: true, age: 350);
+            Check(reductions == 5);
         }
         foreach (var codec in new[] { MediaCodec.H264, MediaCodec.Hevc })
         {
