@@ -47,6 +47,7 @@ internal static class AudioRecoverySmoke
                 : quicStream ? WindowsQuicDatagrams.Connect
                 : udpUnavailable ? (_, _) => throw new IOException("Injected UDP failure") : null,
             RequestQuicAttachments = quicStream,
+            RequestQuicFile = quicStream,
             RequestAudioDatagrams = datagrams || recoverVideoCarrier,
             RequestQuicRecovery = recoverVideoCarrier,
             RequestAudioRecovery = true,
@@ -82,6 +83,21 @@ internal static class AudioRecoverySmoke
             if (viewer.DisplayState is { } display)
                 await Wire.Write(control, new("display-ready-v2", 1, DisplayGeneration: display.Generation), ct);
             var firstVideo = await video.Read(ct);
+            if (quicStream)
+            {
+                if (!viewer.FileUsesQuic || !viewer.ClipboardUsesQuic || viewer.Data is null || viewer.ClipboardData is null)
+                    throw new IOException("Expected QUIC file and clipboard streams alongside Opus");
+                await using var files = new RelaxDesk.Core.Transfers.FileTransferClient(viewer.Data, ct);
+                string path = Path.Combine(fixture.FullName, "attachment.txt");
+                byte[] payload = "QUIC fixture"u8.ToArray();
+                try
+                {
+                    await files.Upload("attachment.txt", new MemoryStream(payload), false, ct);
+                    if (!File.ReadAllBytes(path).SequenceEqual(payload)) throw new IOException("File content mismatch");
+                    Console.WriteLine("PASS QUIC file upload and clipboard stream binding with Opus");
+                }
+                finally { File.Delete(path); }
+            }
             long videoSequence = firstVideo.Sequence;
             long maximumVideoGapTicks = 0;
             using var stopVideo = CancellationTokenSource.CreateLinkedTokenSource(ct);
