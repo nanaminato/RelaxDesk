@@ -75,6 +75,9 @@ public sealed partial class ViewerWindow
             catch (Exception error) { Failed("video-settings", "video-settings-probe", error); _cancellation.Cancel(); }
         }
 
+        private int _lastStatusWidth, _lastStatusHeight;
+        private bool? _lastStatusGpu;
+
         private void Presented(bool gpu, MediaFrame frame, double decodeMs, ViewportOptions? drawnViewport = null,
             string? transport = null, long receivedAt = 0, bool hardwareDecoded = false)
         {
@@ -119,8 +122,14 @@ public sealed partial class ViewerWindow
                         Console.WriteLine($"WPF presented display generation {frame.DisplayGeneration}: {frame.Width}x{frame.Height}");
                     window.SetViewportVideoSize(frame.Width, frame.Height);
                     if (gpu && drawnViewport is not null) window.ViewportDrawn(drawnViewport);
-                    LocalizedText.Bind(window.status, "Text", "Viewer.StatusConnectedFormat", frame.Width, frame.Height,
-                        Strings.Get(gpu ? "Viewer.DisplayModeGpu" : "Viewer.DisplayModeCompat"));
+                    if (_lastStatusWidth != frame.Width || _lastStatusHeight != frame.Height || _lastStatusGpu != gpu)
+                    {
+                        _lastStatusWidth = frame.Width;
+                        _lastStatusHeight = frame.Height;
+                        _lastStatusGpu = gpu;
+                        LocalizedText.Bind(window.status, "Text", "Viewer.StatusConnectedFormat", frame.Width, frame.Height,
+                            Strings.Get(gpu ? "Viewer.DisplayModeGpu" : "Viewer.DisplayModeCompat"));
+                    }
                     string? fallback = target.H264444 && frame.Codec != MediaCodec.H264444
                         ? _highChroma is null ? "Viewer.Picture444LocalFallback" : _negotiated444
                             ? "Viewer.Picture444RuntimeFallback" : "Viewer.Picture444HostFallback"

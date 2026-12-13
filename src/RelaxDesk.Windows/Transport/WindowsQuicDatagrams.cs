@@ -57,7 +57,7 @@ public sealed partial class WindowsQuicDatagrams : IQuicDatagrams, IQuicPathStat
     private static extern int VideoSendLimit(Handle endpoint, uint limit);
 
     [DllImport(Library, EntryPoint = "rd_quic_send", CallingConvention = CallingConvention.Cdecl)]
-    private static extern int Send(Handle endpoint, byte[] data, ushort length);
+    private static extern int Send(Handle endpoint, in byte data, ushort length);
 
     [DllImport(Library, EntryPoint = "rd_quic_receive", CallingConvention = CallingConvention.Cdecl)]
     private static extern int Receive(Handle endpoint, [Out] byte[] data, ushort capacity, out ushort length, uint milliseconds);
@@ -168,14 +168,13 @@ public sealed partial class WindowsQuicDatagrams : IQuicDatagrams, IQuicPathStat
     private async ValueTask SendAsync(ReadOnlyMemory<byte> data, CancellationToken cancellation, TimeSpan? stallLimit)
     {
         if (data.Length is <= 0 or > QuicMediaAttachment.MaxDatagramBytes) throw new ArgumentOutOfRangeException(nameof(data));
-        byte[] bytes = MemoryMarshal.TryGetArray(data, out var segment) && segment.Offset == 0 ? segment.Array! : data.ToArray();
         long? blockedAt = null;
         ulong? initialRx = null;
         bool graceChecked = false;
         while (true)
         {
             cancellation.ThrowIfCancellationRequested();
-            int status = Send(_handle, bytes, (ushort)data.Length);
+            int status = Send(_handle, in MemoryMarshal.GetReference(data.Span), (ushort)data.Length);
             if (status != Retry) { RequireSuccess(status, "send"); return; }
             if (stallLimit is { } limit)
             {

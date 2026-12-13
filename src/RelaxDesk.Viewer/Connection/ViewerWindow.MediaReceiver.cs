@@ -177,13 +177,26 @@ public sealed partial class ViewerWindow
 
             try
             {
+                bool capH264 = _connection.Capabilities.Contains("h264");
+                bool capHevc = _connection.Capabilities.Contains(MediaProtocol.Hevc);
+                bool capH264444 = _connection.Capabilities.Contains("h264-444");
+                bool capDeflate = _connection.Capabilities.Contains("deflate");
                 var nativePointer = new CaptureMetadataCodec.NativePointerDecoder();
                 while (!_cancellation.IsCancellationRequested)
                 {
                     if (pendingRead is null)
                     {
                         pendingRead = _connection.Video.Read(_cancellation.Token);
-                        ioNotification = pendingRead.ContinueWith(_ => ioReady.Set(), CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+                        if (pendingRead.IsCompleted)
+                        {
+                            ioReady.Set();
+                            ioNotification = null;
+                        }
+                        else
+                        {
+                            ioNotification = pendingRead.ContinueWith(static (_, state) => ((AutoResetEvent)state!).Set(),
+                                ioReady, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+                        }
                     }
                     if (!hevcRejected && hevcPendingSince != 0 && Stopwatch.GetElapsedTime(hevcPendingSince).TotalSeconds >= 2)
                         RejectHevc("no decoded frames");
@@ -235,14 +248,14 @@ public sealed partial class ViewerWindow
                     _metrics.Add("capture", frame.CaptureMicroseconds / 1000d);
                     _metrics.Add("encode", frame.EncodeMicroseconds / 1000d);
                     if (!window.AcceptVideoFrame(frame)) { Interlocked.Increment(ref _skipped); continue; }
-                    string capability = frame.Codec switch
+                    bool codecNegotiated = frame.Codec switch
                     {
-                        MediaCodec.H264 => "h264",
-                        MediaCodec.Hevc => MediaProtocol.Hevc,
-                        MediaCodec.H264444 => "h264-444",
-                        _ => "deflate"
+                        MediaCodec.H264 => capH264,
+                        MediaCodec.Hevc => capHevc,
+                        MediaCodec.H264444 => capH264444,
+                        _ => capDeflate
                     };
-                    if (!_connection.Capabilities.Contains(capability) ||
+                    if (!codecNegotiated ||
                         (frame.Codec == MediaCodec.DeflateBgraTiles && !_connection.SupportsLosslessRgbTiles) ||
                         (frame.Codec == MediaCodec.DeflateBgraDelta && !_connection.SupportsLosslessRgbDelta))
                         throw new InvalidDataException("Unnegotiated codec");
@@ -259,7 +272,9 @@ public sealed partial class ViewerWindow
                     if (gpu)
                     {
                         byte[]? expectedPointerMetadata = window._pointerFrameForVerification is null ? null : CaptureMetadataCodec.Encode(CaptureMetadataCodec.Decode(frame.Metadata));
-                        frame = frame with { Metadata = nativePointer.Decode(frame.Metadata) };
+                        byte[] decodedMetadata = nativePointer.Decode(frame.Metadata);
+                        if (!ReferenceEquals(decodedMetadata, frame.Metadata))
+                            frame = frame with { Metadata = decodedMetadata };
                         if (expectedPointerMetadata is not null && !frame.Metadata.AsSpan().SequenceEqual(expectedPointerMetadata))
                             throw new InvalidDataException("GPU pointer metadata differs from CPU decode");
                         try

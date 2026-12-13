@@ -148,7 +148,7 @@ public sealed class MediaDecoder : IDisposable
         if (!Prepare(frame, out bool flushDecoder)) return null;
         if (!MediaProtocol.IsStandardVideo(frame.Codec)) throw new NotSupportedException("GPU rendering requires negotiated H264");
         var metadata = CaptureMetadataCodec.Decode(frame.Metadata); PointerCompositor.Validate(metadata);
-        var timer = Stopwatch.StartNew();
+        long started = Stopwatch.GetTimestamp();
         GpuVideoFrame? surface = null;
         if (flushDecoder)
         {
@@ -169,7 +169,7 @@ public sealed class MediaDecoder : IDisposable
             _decoder ??= new(_width, _height, true, hevc: _codec == MediaCodec.Hevc);
             surface = _decoder.DecodeGpu(frame.Data, frame.Timestamp100Ns);
         }
-        return surface is null ? null : new(frame, surface, metadata, timer.Elapsed.TotalMilliseconds, _decoder!.Timing);
+        return surface is null ? null : new(frame, surface, metadata, Stopwatch.GetElapsedTime(started).TotalMilliseconds, _decoder!.Timing);
     }
     public DecodedMedia? Decode(MediaFrame frame) => Decode(frame, pooled: false);
 

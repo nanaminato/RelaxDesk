@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Diagnostics;
 using System.Globalization;
 using System.Diagnostics.Metrics;
@@ -117,6 +118,8 @@ internal static class RelayEndpoints
     private static async Task Copy(WebSocket viewer, WebSocket host, SessionStreamKind kind, RelayLimits limits, CancellationToken cancellation)
     {
         long bytes = 0;
+        long lastIdleReset = Stopwatch.GetTimestamp();
+        double idleResetFloorSeconds = Math.Min(limits.Idle.TotalSeconds * 0.25, 1.0);
         using var idle = new CancellationTokenSource(limits.Idle);
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellation, idle.Token);
         // Record before canceling the WebSocket reads, which can abort the HTTP request.
@@ -131,32 +134,46 @@ internal static class RelayEndpoints
         await lifetime.CancelAsync();
         await Task.WhenAll(upstream, downstream);
 
+        void RefreshIdleTimer()
+        {
+            long now = Stopwatch.GetTimestamp();
+            long previous = Volatile.Read(ref lastIdleReset);
+            if (Stopwatch.GetElapsedTime(previous, now).TotalSeconds < idleResetFloorSeconds) return;
+            if (Interlocked.CompareExchange(ref lastIdleReset, now, previous) == previous)
+                idle.CancelAfter(limits.Idle);
+        }
+
         async Task Pump(WebSocket from, WebSocket to, string direction)
         {
-            var buffer = new byte[DeviceRelayProtocol.BufferSize];
-            var directionTag = new KeyValuePair<string, object?>("direction", direction);
-            var sentAt = Stopwatch.StartNew();
-            double nextSend = 0;
-            while (!lifetime.IsCancellationRequested)
+            byte[] buffer = ArrayPool<byte>.Shared.Rent(DeviceRelayProtocol.BufferSize);
+            try
             {
-                var result = await from.ReceiveAsync(buffer.AsMemory(), lifetime.Token);
-                if (result.MessageType == WebSocketMessageType.Close) return;
-                if (result.MessageType != WebSocketMessageType.Binary) throw new IOException("Invalid relay frame");
-                if (result.Count == 0) continue;
-                long total = Interlocked.Add(ref bytes, result.Count);
-                if (total > limits.ChannelByteLimit)
+                var receiveSlice = buffer.AsMemory(0, DeviceRelayProtocol.BufferSize);
+                var directionTag = new KeyValuePair<string, object?>("direction", direction);
+                long startedAt = Stopwatch.GetTimestamp();
+                double nextSend = 0;
+                while (!lifetime.IsCancellationRequested)
                 {
-                    if (total - result.Count <= limits.ChannelByteLimit) RecordEvent("quota");
-                    throw new IOException("Relay channel quota exceeded");
+                    var result = await from.ReceiveAsync(receiveSlice, lifetime.Token);
+                    if (result.MessageType == WebSocketMessageType.Close) return;
+                    if (result.MessageType != WebSocketMessageType.Binary) throw new IOException("Invalid relay frame");
+                    if (result.Count == 0) continue;
+                    long total = Interlocked.Add(ref bytes, result.Count);
+                    if (total > limits.ChannelByteLimit)
+                    {
+                        if (total - result.Count <= limits.ChannelByteLimit) RecordEvent("quota");
+                        throw new IOException("Relay channel quota exceeded");
+                    }
+                    RefreshIdleTimer();
+                    double elapsed = Stopwatch.GetElapsedTime(startedAt).TotalSeconds;
+                    // Allow a short burst, then pace each direction on its dedicated tunnel.
+                    nextSend = Math.Max(elapsed - .05, nextSend) + (double)result.Count / limits.BytesPerSecond;
+                    if (nextSend > elapsed) await Task.Delay(TimeSpan.FromSeconds(nextSend - elapsed), lifetime.Token);
+                    await to.SendAsync(buffer.AsMemory(0, result.Count), WebSocketMessageType.Binary, true, lifetime.Token);
+                    ForwardedBytes.Add(result.Count, channelTag, directionTag);
                 }
-                idle.CancelAfter(limits.Idle);
-                double elapsed = sentAt.Elapsed.TotalSeconds;
-                // Allow a short burst, then pace each direction on its dedicated tunnel.
-                nextSend = Math.Max(elapsed - .05, nextSend) + (double)result.Count / limits.BytesPerSecond;
-                if (nextSend > elapsed) await Task.Delay(TimeSpan.FromSeconds(nextSend - elapsed), lifetime.Token);
-                await to.SendAsync(buffer.AsMemory(0, result.Count), WebSocketMessageType.Binary, true, lifetime.Token);
-                ForwardedBytes.Add(result.Count, channelTag, directionTag);
             }
+            finally { ArrayPool<byte>.Shared.Return(buffer, clearArray: false); }
         }
     }
 

@@ -6,59 +6,125 @@ using RelaxDesk.Windows.Session;
 
 namespace RelaxDesk.Windows.Input;
 
-[StructLayout(LayoutKind.Sequential)] internal struct NativeMouseInput{public int X,Y;public uint Data,Flags,Time;public nuint Extra;}
-[StructLayout(LayoutKind.Sequential)] internal struct NativeKeyInput{public ushort Key,Scan;public uint Flags,Time;public nuint Extra;}
-[StructLayout(LayoutKind.Explicit)] internal struct NativeInputUnion{[FieldOffset(0)]public NativeMouseInput Mouse;[FieldOffset(0)]public NativeKeyInput Keyboard;}
-[StructLayout(LayoutKind.Sequential)] internal struct NativeInput{public uint Type;public NativeInputUnion Value;}
-public readonly record struct InputRectangle(int X,int Y,int Width,int Height);
-public readonly record struct InputGeometry(InputRectangle Surface,InputRectangle VirtualDesktop);
+[StructLayout(LayoutKind.Sequential)] internal struct NativeMouseInput { public int X, Y; public uint Data, Flags, Time; public nuint Extra; }
+[StructLayout(LayoutKind.Sequential)] internal struct NativeKeyInput { public ushort Key, Scan; public uint Flags, Time; public nuint Extra; }
+[StructLayout(LayoutKind.Explicit)] internal struct NativeInputUnion { [FieldOffset(0)] public NativeMouseInput Mouse; [FieldOffset(0)] public NativeKeyInput Keyboard; }
+[StructLayout(LayoutKind.Sequential)] internal struct NativeInput { public uint Type; public NativeInputUnion Value; }
+public readonly record struct InputRectangle(int X, int Y, int Width, int Height);
+public readonly record struct InputGeometry(InputRectangle Surface, InputRectangle VirtualDesktop);
 
 internal static class WindowsInputPlan
 {
-    private static NativeInput Key(ushort key,ushort scan,uint flags)=>new(){Type=1,Value=new(){Keyboard=new(){Key=key,Scan=scan,Flags=flags}}};
-    private static NativeInput Mouse(uint flags,uint data=0,int x=0,int y=0)=>new(){Type=0,Value=new(){Mouse=new(){Flags=flags,Data=data,X=x,Y=y}}};
-    public static NativeInput[] Build(RemoteInput input,InputGeometry geometry)
+    private static NativeInput Key(ushort key, ushort scan, uint flags) => new() { Type = 1, Value = new() { Keyboard = new() { Key = key, Scan = scan, Flags = flags } } };
+    private static NativeInput Mouse(uint flags, uint data = 0, int x = 0, int y = 0) => new() { Type = 0, Value = new() { Mouse = new() { Flags = flags, Data = data, X = x, Y = y } } };
+
+    private static NativeInput BuildMove(RemoteInput input, InputGeometry geometry)
     {
-        if(!InputProtocol.Valid(input))throw new InvalidDataException("Invalid input plan");
-        switch(input.Kind)
+        var s = geometry.Surface;
+        var v = geometry.VirtualDesktop;
+        if (s.Width is < 1 or > 65536 || s.Height is < 1 or > 65536 || v.Width is < 1 or > 65536 || v.Height is < 1 or > 65536 || s.X < v.X || s.Y < v.Y || (long)s.X + s.Width > (long)v.X + v.Width || (long)s.Y + s.Height > (long)v.Y + v.Height)
+            throw new IOException("Invalid input display geometry");
+        long px = s.X + (input.X * (long)(s.Width - 1) + 32767) / 65535;
+        long py = s.Y + (input.Y * (long)(s.Height - 1) + 32767) / 65535;
+        int x = (int)Math.Clamp(((px - v.X) * 65536 + 32768) / v.Width, 0, 65535);
+        int y = (int)Math.Clamp(((py - v.Y) * 65536 + 32768) / v.Height, 0, 65535);
+        return Mouse(0xC001, x: x, y: y); // Absolute pixel centers across the virtual desktop.
+    }
+
+    private static NativeInput BuildKey(RemoteInput input)
+    {
+        bool scan = input.ScanCode != 0 && input.VirtualKey != 0x13;
+        return Key(scan ? (ushort)0 : (ushort)input.VirtualKey, scan ? (ushort)input.ScanCode : (ushort)0,
+            scan ? 8u | (input.Extended ? 1u : 0) | (input.Up ? 2u : 0) : KeyboardInjectionFlags.ForVirtualKey(input.VirtualKey, input.Up) | (input.Extended ? 1u : 0));
+    }
+
+    private static NativeInput BuildButton(RemoteInput input) =>
+        Mouse(input.Button switch { 1 => input.Up ? 4u : 2u, 2 => input.Up ? 16u : 8u, 3 => input.Up ? 64u : 32u, _ => input.Up ? 256u : 128u },
+            input.Button >= 4 ? (uint)(input.Button - 3) : 0);
+
+    public static bool TryBuildSingle(RemoteInput input, InputGeometry geometry, out NativeInput single)
+    {
+        if (!InputProtocol.Valid(input)) throw new InvalidDataException("Invalid input plan");
+        switch (input.Kind)
         {
-            case "key":
-                bool scan=input.ScanCode!=0&&input.VirtualKey!=0x13;
-                var key=Key(scan?(ushort)0:(ushort)input.VirtualKey,scan?(ushort)input.ScanCode:(ushort)0,
-                    scan?8u|(input.Extended?1u:0)|(input.Up?2u:0):KeyboardInjectionFlags.ForVirtualKey(input.VirtualKey,input.Up)|(input.Extended?1u:0));
-                return Enumerable.Repeat(key,input.RepeatCount).ToArray();
             case "move":
-                var s=geometry.Surface;var v=geometry.VirtualDesktop;
-                if(s.Width is <1 or >65536||s.Height is <1 or >65536||v.Width is <1 or >65536||v.Height is <1 or >65536||s.X<v.X||s.Y<v.Y||(long)s.X+s.Width>(long)v.X+v.Width||(long)s.Y+s.Height>(long)v.Y+v.Height)throw new IOException("Invalid input display geometry");
-                long px=s.X+(input.X*(long)(s.Width-1)+32767)/65535,py=s.Y+(input.Y*(long)(s.Height-1)+32767)/65535;
-                int x=(int)Math.Clamp(((px-v.X)*65536+32768)/v.Width,0,65535),y=(int)Math.Clamp(((py-v.Y)*65536+32768)/v.Height,0,65535);
-                return [Mouse(0xC001,x:x,y:y)]; // Absolute pixel centers across the virtual desktop.
+                single = BuildMove(input, geometry);
+                return true;
             case "button":
-                return [Mouse(input.Button switch{1=>input.Up?4u:2u,2=>input.Up?16u:8u,3=>input.Up?64u:32u,_=>input.Up?256u:128u},input.Button>=4?(uint)(input.Button-3):0)];
-            case "wheel":
-                var wheels=new List<NativeInput>();if(input.WheelY!=0)wheels.Add(Mouse(0x800,unchecked((uint)input.WheelY)));if(input.WheelX!=0)wheels.Add(Mouse(0x1000,unchecked((uint)input.WheelX)));return wheels.ToArray();
-            case "text":
-                return input.Text!.SelectMany(unit=>new[]{Key(0,unit,4),Key(0,unit,6)}).ToArray();
-            case "release":return [];
-            default:throw new InvalidDataException("Unsupported input plan");
+                single = BuildButton(input);
+                return true;
+            case "key" when input.RepeatCount == 1:
+                single = BuildKey(input);
+                return true;
+            default:
+                single = default;
+                return false;
         }
     }
-    public static RemoteInput Legacy(int code,bool up,int x,int y)=>code switch
+
+    public static NativeInput[] Build(RemoteInput input, InputGeometry geometry)
     {
-        0=>new("move",X:x,Y:y),256=>new("button",Button:1,Up:up),257=>new("button",Button:2,Up:up),258=>new("wheel",WheelY:120),259=>new("wheel",WheelY:-120),
-        >0 and <255=>new("key",VirtualKey:code,Up:up),_=>throw new InvalidDataException("Unsupported legacy input")
+        if (!InputProtocol.Valid(input)) throw new InvalidDataException("Invalid input plan");
+        switch (input.Kind)
+        {
+            case "key":
+            {
+                var key = BuildKey(input);
+                if (input.RepeatCount == 1) return [key];
+                var keys = new NativeInput[input.RepeatCount];
+                Array.Fill(keys, key);
+                return keys;
+            }
+            case "move":
+                return [BuildMove(input, geometry)];
+            case "button":
+                return [BuildButton(input)];
+            case "wheel":
+                if (input.WheelY != 0 && input.WheelX != 0)
+                    return [Mouse(0x800, unchecked((uint)input.WheelY)), Mouse(0x1000, unchecked((uint)input.WheelX))];
+                return input.WheelY != 0 ? [Mouse(0x800, unchecked((uint)input.WheelY))] : [Mouse(0x1000, unchecked((uint)input.WheelX))];
+            case "text":
+            {
+                string text = input.Text!;
+                var chars = new NativeInput[text.Length * 2];
+                for (int i = 0; i < text.Length; i++)
+                {
+                    ushort unit = text[i];
+                    chars[i * 2] = Key(0, unit, 4);
+                    chars[i * 2 + 1] = Key(0, unit, 6);
+                }
+                return chars;
+            }
+            case "release": return [];
+            default: throw new InvalidDataException("Unsupported input plan");
+        }
+    }
+
+    public static RemoteInput Legacy(int code, bool up, int x, int y) => code switch
+    {
+        0 => new("move", X: x, Y: y),
+        256 => new("button", Button: 1, Up: up),
+        257 => new("button", Button: 2, Up: up),
+        258 => new("wheel", WheelY: 120),
+        259 => new("wheel", WheelY: -120),
+        > 0 and < 255 => new("key", VirtualKey: code, Up: up),
+        _ => throw new InvalidDataException("Unsupported legacy input")
     };
+
     public static long Identity(NativeInput input)
     {
-        if(input.Type==1){var k=input.Value.Keyboard;return (1L<<48)|((long)(k.Flags&13)<<32)|((long)k.Scan<<16)|k.Key;}
-        uint f=input.Value.Mouse.Flags;int button=(f&6)!=0?1:(f&24)!=0?2:(f&96)!=0?3:(f&384)!=0?3+(int)input.Value.Mouse.Data:0;
-        return button==0?0:(2L<<48)|(uint)button;
+        if (input.Type == 1) { var k = input.Value.Keyboard; return (1L << 48) | ((long)(k.Flags & 13) << 32) | ((long)k.Scan << 16) | k.Key; }
+        uint f = input.Value.Mouse.Flags;
+        int button = (f & 6) != 0 ? 1 : (f & 24) != 0 ? 2 : (f & 96) != 0 ? 3 : (f & 384) != 0 ? 3 + (int)input.Value.Mouse.Data : 0;
+        return button == 0 ? 0 : (2L << 48) | (uint)button;
     }
-    public static bool IsUp(NativeInput input)=>input.Type==1?(input.Value.Keyboard.Flags&2)!=0:(input.Value.Mouse.Flags&(4|16|64|256))!=0;
+
+    public static bool IsUp(NativeInput input) => input.Type == 1 ? (input.Value.Keyboard.Flags & 2) != 0 : (input.Value.Mouse.Flags & (4 | 16 | 64 | 256)) != 0;
+
     public static NativeInput Release(NativeInput input)
     {
-        if(input.Type==1)input.Value.Keyboard.Flags|=2;
-        else input.Value.Mouse.Flags=input.Value.Mouse.Flags switch{2=>4,8=>16,32=>64,128=>256,_=>input.Value.Mouse.Flags};
+        if (input.Type == 1) input.Value.Keyboard.Flags |= 2;
+        else input.Value.Mouse.Flags = input.Value.Mouse.Flags switch { 2 => 4, 8 => 16, 32 => 64, 128 => 256, _ => input.Value.Mouse.Flags };
         return input;
     }
 }
@@ -67,15 +133,20 @@ internal static class WindowsInputPlan
 // and accepted-prefix accounting with a non-injecting sender, never SendInput.
 public sealed class WindowsInputSession : IDisposable
 {
+    private static readonly int NativeInputSize = Marshal.SizeOf<NativeInput>();
+
     [DllImport("user32.dll", SetLastError = true)]
-    private static extern uint SendInput(uint count,NativeInput[] input,int size);
+    private static extern uint SendInput(uint count, NativeInput[] input, int size);
+    [DllImport("user32.dll", EntryPoint = "SendInput", SetLastError = true)]
+    private static extern uint SendSingleInput(uint count, ref NativeInput input, int size);
     [DllImport("user32.dll")]
     private static extern int GetSystemMetrics(int index);
 
-    private static readonly object DeferredSync=new();
-    private static readonly Dictionary<long,NativeInput> Deferred=[];
-    private readonly Dictionary<long,NativeInput> _held=[];
-    private readonly Func<NativeInput[],uint> _send;
+    private static readonly object DeferredSync = new();
+    private static readonly Dictionary<long, NativeInput> Deferred = [];
+    private static int _deferredCount;
+    private readonly Dictionary<long, NativeInput> _held = [];
+    private readonly Func<NativeInput[], uint> _send;
     private readonly Action _ensure;
     private readonly Func<InputGeometry> _geometry;
     private readonly Func<InputGeometry>? _moveGeometry;
@@ -84,18 +155,26 @@ public sealed class WindowsInputSession : IDisposable
     private bool _releaseBeforeNextInput;
 
     private sealed class InputRejectedException(string message) : IOException(message);
-    public int HeldCount=>_held.Count;
+    public int HeldCount => _held.Count;
     public int LastRejectedWin32Error { get; private set; }
 
     private static uint SendNativeInput(NativeInput[] batch)
     {
         WindowsDesktopSwitch.SyncThreadToInputDesktop();
         WindowsDesktopSwitch.EnsureExpectedInputDesktop();
-        return SendInput((uint)batch.Length, batch, Marshal.SizeOf<NativeInput>());
+        return SendInput((uint)batch.Length, batch, NativeInputSize);
     }
-    public WindowsInputSession():this(SendNativeInput,Desktop.EnsureInteractiveDesktop,
-        ()=>new(new(0,0,GetSystemMetrics(0),GetSystemMetrics(1)),new(GetSystemMetrics(76),GetSystemMetrics(77),GetSystemMetrics(78),GetSystemMetrics(79))),true){}
-    public WindowsInputSession(WindowsDisplaySelection selection):this(SendNativeInput,Desktop.EnsureInteractiveDesktop,()=>{selection.EnsureCurrent();return selection.InputGeometry;},true){}
+
+    private static uint SendNativeSingle(ref NativeInput single)
+    {
+        WindowsDesktopSwitch.SyncThreadToInputDesktop();
+        WindowsDesktopSwitch.EnsureExpectedInputDesktop();
+        return SendSingleInput(1, ref single, NativeInputSize);
+    }
+
+    public WindowsInputSession() : this(SendNativeInput, Desktop.EnsureInteractiveDesktop,
+        () => new(new(0, 0, GetSystemMetrics(0), GetSystemMetrics(1)), new(GetSystemMetrics(76), GetSystemMetrics(77), GetSystemMetrics(78), GetSystemMetrics(79))), true) { }
+    public WindowsInputSession(WindowsDisplaySelection selection) : this(SendNativeInput, Desktop.EnsureInteractiveDesktop, () => { selection.EnsureCurrent(); return selection.InputGeometry; }, true) { }
     public WindowsInputSession(Func<WindowsDisplaySelection> selection, bool cachePointerGeometry = false)
         : this(SendNativeInput, Desktop.EnsureInteractiveDesktop, () =>
         {
@@ -120,36 +199,71 @@ public sealed class WindowsInputSession : IDisposable
             return current.InputGeometry;
         };
     }
-    internal WindowsInputSession(Func<NativeInput[],uint> send,Action ensure,Func<InputGeometry> geometry,bool production=false)
-    {_send=send;_ensure=ensure;_geometry=geometry;_production=production;}
+
+    internal WindowsInputSession(Func<NativeInput[], uint> send, Action ensure, Func<InputGeometry> geometry, bool production = false)
+    {
+        _send = send;
+        _ensure = ensure;
+        _geometry = geometry;
+        _production = production;
+    }
 
     private void Record(NativeInput input)
-    {long id=WindowsInputPlan.Identity(input);if(id==0)return;if(WindowsInputPlan.IsUp(input))_held.Remove(id);else _held[id]=input;}
+    {
+        long id = WindowsInputPlan.Identity(input);
+        if (id == 0) return;
+        if (WindowsInputPlan.IsUp(input)) _held.Remove(id);
+        else _held[id] = input;
+    }
+
+    private void ApplySingle(ref NativeInput single)
+    {
+        uint accepted = SendNativeSingle(ref single);
+        if (accepted > 1) throw new IOException("Invalid native input result");
+        if (accepted == 1)
+        {
+            Record(single);
+            LastRejectedWin32Error = 0;
+            return;
+        }
+        LastRejectedWin32Error = Marshal.GetLastWin32Error();
+        throw new InputRejectedException("Input unavailable or partial (UIPI/desktop restriction)");
+    }
 
     private void Apply(NativeInput[] batch)
     {
-        if(batch.Length==0)return;
-        uint accepted=_send(batch);if(accepted>batch.Length)throw new IOException("Invalid native input result");
-        for(int i=0;i<accepted;i++)Record(batch[i]);
-        if(accepted!=batch.Length){LastRejectedWin32Error=_production?Marshal.GetLastWin32Error():0;throw new InputRejectedException("Input unavailable or partial (UIPI/desktop restriction)");}
-        LastRejectedWin32Error=0;
+        if (batch.Length == 0) return;
+        uint accepted = _send(batch);
+        if (accepted > batch.Length) throw new IOException("Invalid native input result");
+        for (int i = 0; i < accepted; i++) Record(batch[i]);
+        if (accepted != batch.Length)
+        {
+            LastRejectedWin32Error = _production ? Marshal.GetLastWin32Error() : 0;
+            throw new InputRejectedException("Input unavailable or partial (UIPI/desktop restriction)");
+        }
+        LastRejectedWin32Error = 0;
     }
 
     private void FlushDeferred()
     {
-        if(!_production)return;
-        lock(DeferredSync)
+        if (!_production || Volatile.Read(ref _deferredCount) == 0) return;
+        lock (DeferredSync)
         {
-            var releases=Deferred.ToArray();if(releases.Length==0)return;var batch=releases.Select(pair=>pair.Value).ToArray();uint count=_send(batch);
-            if(count>batch.Length)throw new IOException("Invalid native cleanup result");
-            for(int i=0;i<Math.Min(count,batch.Length);i++)Deferred.Remove(releases[i].Key);
-            if(count!=batch.Length)throw new InputRejectedException("Deferred input cleanup unavailable");
+            if (Deferred.Count == 0) { Volatile.Write(ref _deferredCount, 0); return; }
+            var releases = Deferred.ToArray();
+            var batch = new NativeInput[releases.Length];
+            for (int i = 0; i < releases.Length; i++) batch[i] = releases[i].Value;
+            uint count = _send(batch);
+            if (count > batch.Length) throw new IOException("Invalid native cleanup result");
+            for (int i = 0; i < Math.Min(count, batch.Length); i++) Deferred.Remove(releases[i].Key);
+            Volatile.Write(ref _deferredCount, Deferred.Count);
+            if (count != batch.Length) throw new InputRejectedException("Deferred input cleanup unavailable");
         }
     }
 
     private readonly object _inputSync = new();
 
-    public void InjectLegacy(int code,bool up,int x,int y)=>Inject(WindowsInputPlan.Legacy(code,up,x,y));
+    public void InjectLegacy(int code, bool up, int x, int y) => Inject(WindowsInputPlan.Legacy(code, up, x, y));
     public bool TryInjectOrdinaryLegacy(int code, bool up, int x, int y) => TryInjectOrdinary(WindowsInputPlan.Legacy(code, up, x, y));
 
     public bool TryInject(RemoteInput input) => TryInjectOrdinary(input);
@@ -193,12 +307,21 @@ public sealed class WindowsInputSession : IDisposable
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
             var resolve = input.Kind == "move" ? _moveGeometry ?? _geometry : _geometry;
-            var batch = WindowsInputPlan.Build(input, resolve());
+            var geometry = resolve();
+            if (_production && WindowsInputPlan.TryBuildSingle(input, geometry, out var single))
+            {
+                _ensure();
+                FlushDeferred();
+                ApplySingle(ref single);
+                return;
+            }
+            var batch = WindowsInputPlan.Build(input, geometry);
             _ensure();
             FlushDeferred();
             if (input.Kind == "release") ReleaseAll(); else Apply(batch);
         }
     }
+
     public void ReleaseAll()
     {
         lock (_inputSync)
@@ -208,6 +331,7 @@ public sealed class WindowsInputSession : IDisposable
             Apply(_held.Values.Reverse().Select(WindowsInputPlan.Release).ToArray());
         }
     }
+
     public void Dispose()
     {
         lock (_inputSync)
@@ -215,8 +339,13 @@ public sealed class WindowsInputSession : IDisposable
             if (_disposed) return;
             try { ReleaseAll(); } catch (IOException) { }
             if (_production && _held.Count != 0)
+            {
                 lock (DeferredSync)
+                {
                     foreach (var pair in _held) Deferred[pair.Key] = WindowsInputPlan.Release(pair.Value);
+                    Volatile.Write(ref _deferredCount, Deferred.Count);
+                }
+            }
             _held.Clear();
             _disposed = true;
         }

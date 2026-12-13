@@ -154,11 +154,8 @@ public sealed partial class WindowsAudio:IAudioEndpoint
         Action<MicrophonePacketTiming>? observe = null) where T : unmanaged
     {
         long readStarted = observe is null ? 0 : Stopwatch.GetTimestamp();
-        try { Guard(checkDesktop: !_microphone); }
-        catch (WindowsSessionUnavailableException error) when (!_microphone &&
-            error.Reason is ("input-desktop-unavailable" or "input-desktop-unsupported"))
-        { return null; }
-        if(!_capture)throw new InvalidOperationException("Not a capture stream");
+        Guard(checkDesktop: false);
+        if (!_capture) throw new InvalidOperationException("Not a capture stream");
         var source = (IAudioCaptureClient)_service!;
         if (!_exclusive)
         {
@@ -166,8 +163,11 @@ public sealed partial class WindowsAudio:IAudioEndpoint
             if (next == 0) return null;
         }
         // An empty packet poll does not read audio. Check the desktop just
-        // before obtaining microphone samples from the endpoint.
-        if (_microphone) WindowsSessionAccess.EnsureAllowed();
+        // before obtaining samples from the endpoint.
+        try { WindowsSessionAccess.EnsureAllowed(); }
+        catch (WindowsSessionUnavailableException error) when (!_microphone &&
+            error.Reason is ("input-desktop-unavailable" or "input-desktop-unsupported"))
+        { return null; }
         int result = source.GetBuffer(out nint data, out uint frames, out uint flags, out ulong position, out ulong clock);
         long bufferReturned = observe is null ? 0 : Stopwatch.GetTimestamp();
         if ((result > 0 && frames == 0) || (_exclusive && result == unchecked((int)0x88890018))) return null;

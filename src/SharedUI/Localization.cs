@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.ComponentModel;
 using System.Windows;
 using System.Windows.Data;
@@ -9,23 +10,35 @@ namespace RelaxDesk.SharedUI;
 // Explicitly binds presentation properties; never translates arbitrary user data or protocol values.
 public static class LocalizedText
 {
+    private static readonly ConcurrentDictionary<(Type TargetType, string Property), DependencyProperty?> PropertyCache = new();
+
+    private static DependencyProperty? ResolveProperty(Type targetType, string property) =>
+        PropertyCache.GetOrAdd((targetType, property), static key =>
+            DependencyPropertyDescriptor.FromName(key.Property, key.TargetType, key.TargetType)?.DependencyProperty);
+
+    private static bool ArgumentsEqual(object?[] a, object?[] b)
+    {
+        if (a.Length != b.Length) return false;
+        for (int i = 0; i < a.Length; i++)
+            if (!Equals(a[i], b[i])) return false;
+        return true;
+    }
+
     public static T Bind<T>(T target, string property, Func<string> translate) where T : class
     {
-        if (target is DependencyObject element &&
-            DependencyPropertyDescriptor.FromName(property, target.GetType(), target.GetType()) is { } descriptor)
-            BindingOperations.SetBinding(element, descriptor.DependencyProperty, new Binding(nameof(Message.Value))
+        if (target is DependencyObject element && ResolveProperty(target.GetType(), property) is { } dp)
+            BindingOperations.SetBinding(element, dp, new Binding(nameof(Message.Value))
             { Source = new Message(translate), Mode = BindingMode.OneWay });
         else target.GetType().GetProperty(property)?.SetValue(target, translate());
         return target;
     }
     public static T Bind<T>(T target, string property, string key, params object?[] arguments) where T : class
     {
-        if (target is DependencyObject element &&
-            DependencyPropertyDescriptor.FromName(property, target.GetType(), target.GetType()) is { } descriptor)
+        if (target is DependencyObject element && ResolveProperty(target.GetType(), property) is { } dp)
         {
-            if (BindingOperations.GetBinding(element, descriptor.DependencyProperty)?.Source is Message current &&
-                current.Key == key && current.Arguments.SequenceEqual(arguments)) return target;
-            BindingOperations.SetBinding(element, descriptor.DependencyProperty, new Binding(nameof(Message.Value))
+            if (BindingOperations.GetBinding(element, dp)?.Source is Message current &&
+                current.Key == key && ArgumentsEqual(current.Arguments, arguments)) return target;
+            BindingOperations.SetBinding(element, dp, new Binding(nameof(Message.Value))
             { Source = new Message(key, arguments), Mode = BindingMode.OneWay });
         }
         else target.GetType().GetProperty(property)?.SetValue(target, Strings.Format(key, arguments));
