@@ -225,7 +225,7 @@ internal static class DatagramVideoChecks
 
         // A large keyframe can take several hundred ms over Wi-Fi. Receiving
         // duplicate fragments must not reset idle time, nor can progress run forever.
-        foreach (string mode in new[] { "progress", "duplicates", "deadline" })
+        foreach (string mode in new[] { "progress", "wifi", "duplicates", "deadline" })
         {
             var timer = new TestClock();
             var fragments = new Queue<ReadOnlyMemory<byte>>();
@@ -238,7 +238,7 @@ internal static class DatagramVideoChecks
                 timer.Now += mode == "duplicates" ? 100 : mode == "progress" ? 1 : 2;
                 return ValueTask.FromResult(fragments.Dequeue());
             }, videoGeneration: true, clock: timer);
-            byte[] payload = new byte[1024 * 1024];
+            byte[] payload = new byte[mode == "wifi" ? 122 * 1024 : 1024 * 1024];
             await large.Write(frame with { Data = payload }, CancellationToken.None);
             if (mode == "duplicates")
             {
@@ -248,8 +248,9 @@ internal static class DatagramVideoChecks
             }
             await large.Write(frame with { Sequence = 2, Data = new byte[32] }, CancellationToken.None);
             var result = await large.Read(CancellationToken.None);
-            Check(result.Sequence == (mode == "progress" ? 1 : 2));
-            Check(large.ReadStatistics().DiscardedAssemblies == (mode == "progress" ? 0 : 1));
+            bool complete = mode is "progress" or "wifi";
+            Check(result.Sequence == (complete ? 1 : 2));
+            Check(large.ReadStatistics().DiscardedAssemblies == (complete ? 0 : 1));
         }
 
         // An incomplete old frame may not delay the completion of a newer one.

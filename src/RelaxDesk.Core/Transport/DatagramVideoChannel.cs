@@ -16,6 +16,7 @@ public sealed class DatagramVideoChannel : IVideoFrameChannel
     private const int MaxFrameBytes = 8 * 1024 * 1024;
     private const int MaxPending = 4;
     private static readonly TimeSpan AssemblyLifetime = TimeSpan.FromMilliseconds(150);
+    private const int ProgressFrameBytes = 64 * 1024;
     private static readonly TimeSpan LargeFrameIdleLimit = TimeSpan.FromMilliseconds(350);
     private static readonly TimeSpan LargeFrameLifetime = TimeSpan.FromMilliseconds(1500);
 
@@ -35,7 +36,7 @@ public sealed class DatagramVideoChannel : IVideoFrameChannel
         {
             // A 1 MiB intra frame alone needs ~420 ms at 20 Mbit/s. Do not
             // extend on duplicates, or hold back newer complete frames.
-            if (Length < 128 * 1024) return clock.GetElapsedTime(Started) >= AssemblyLifetime;
+            if (Length < ProgressFrameBytes) return clock.GetElapsedTime(Started) >= AssemblyLifetime;
             long now = clock.GetTimestamp();
             return clock.GetElapsedTime(LastProgress, now) >= LargeFrameIdleLimit ||
                 clock.GetElapsedTime(Started, now) >= LargeFrameLifetime;
@@ -360,7 +361,7 @@ public sealed class DatagramVideoChannel : IVideoFrameChannel
             if (assembly.Count < assembly.Received.Length)
             {
                 Interlocked.Increment(ref _discardedAssemblies);
-                if (assembly.Length >= 256 * 1024) LargeFrameLost?.Invoke();
+                if (assembly.Length >= ProgressFrameBytes) LargeFrameLost?.Invoke();
                 if (_recoveryDiagnostic is not null && _incompleteSamples < 12)
                 {
                     ++_incompleteSamples;
