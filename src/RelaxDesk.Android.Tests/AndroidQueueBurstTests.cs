@@ -30,11 +30,12 @@ internal static class AndroidQueueBurstTests
         {
             retryClock.Milliseconds = ms;
             startup.PollBootstrap();
-            Check(startup.BootstrapStalled == (ms >= 1500), "fallback only after prolonged bootstrap loss");
+            Check(startup.BootstrapStalled(TimeSpan.FromSeconds(2)) == (ms >= 650), "include detection delay only after three attempts");
+            Check(startup.BootstrapStalled(TimeSpan.FromMilliseconds(ms)) == (ms >= 1500), "fallback only after prolonged bootstrap loss");
         }
         Check(retries == 4 && startup.WaitingForBootstrap, "bounded timer retries without deltas");
         Check(startup.TryEnqueue(Frame(5, true), out _) && retries == 4, "resume at fresh IDR");
-        Check(!startup.BootstrapStalled, "IDR clears fallback signal");
+        Check(!startup.BootstrapStalled(TimeSpan.FromSeconds(3)), "IDR clears fallback signal");
         retryClock.Milliseconds += 2000;
         startup.PollBootstrap();
         Check(retries == 4 && !startup.WaitingForBootstrap, "no refresh after recovery");

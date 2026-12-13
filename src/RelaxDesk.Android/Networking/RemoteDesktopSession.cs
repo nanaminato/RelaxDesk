@@ -233,6 +233,7 @@ internal sealed class RemoteDesktopSession : IDisposable
             reconnectOnly && relay is not null && pathPreference == ConnectionPathPreference.Automatic && LibjuiceIceVideoPath.Available);
         AndroidVideoPreferences offeredPreferences;
         lock (videoSettingsLock) offeredPreferences = videoPreferences;
+        long lastVideoSubmit = 0;
         using var client = new SessionClient
         {
             ClientPlatform = "Android",
@@ -245,7 +246,8 @@ internal sealed class RemoteDesktopSession : IDisposable
             Network = networkMode,
             RequestTcpVideoRebind = true,
             VideoBootstrapStalled = videoTransport == NetworkMode.Auto && !OriginalPicture
-                ? () => videoRecovery.CanSendInput && videoQueue?.BootstrapStalled == true : null,
+                ? () => videoRecovery.CanSendInput && videoQueue?.BootstrapStalled(
+                    Stopwatch.GetElapsedTime(Interlocked.Read(ref lastVideoSubmit))) == true : null,
             RequestKeyFrameRepair = datagrams && !OriginalPicture,
             MissingVideoTailDetected = () =>
             {
@@ -374,14 +376,14 @@ internal sealed class RemoteDesktopSession : IDisposable
                 negotiatedPreferences: offeredPreferences)
             : throw new InvalidDataException("Host does not support video settings");
         var audioVideoClock = new AudioPlaybackClock();
-        long lastVideoSubmit = 0, videoSubmissions = 0, maxVideoGap = 0, lastPong = 0, matchedPongs = 0;
+        long videoSubmissions = 0, maxVideoGap = 0, lastPong = 0, matchedPongs = 0;
         void Presented(MediaFrame frame)
         {
+            long now = Stopwatch.GetTimestamp();
+            long previous = Interlocked.Exchange(ref lastVideoSubmit, now);
             if (DiagnosticLogPreference.Enabled)
             {
-                long now = Stopwatch.GetTimestamp();
                 audioVideoClock.Presented(frame.Timestamp100Ns, (long)(now * (10_000_000d / Stopwatch.Frequency)));
-                long previous = Interlocked.Exchange(ref lastVideoSubmit, now);
                 if (previous > 0)
                 {
                     long gap = now - previous, prior;
