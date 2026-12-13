@@ -1,4 +1,6 @@
+using System.Buffers;
 using System.Buffers.Binary;
+using System.Numerics;
 using RelaxDesk.Core.Media;
 
 namespace RelaxDesk.Core.Transport;
@@ -21,16 +23,35 @@ public sealed class DatagramVideoChannel : IVideoFrameChannel
     private static void Xor(Span<byte> target, ReadOnlySpan<byte> source)
     {
         int offset = 0;
+        if (Vector.IsHardwareAccelerated)
+        {
+            int width = Vector<byte>.Count;
+            for (; offset + width <= source.Length; offset += width)
+            {
+                var result = new Vector<byte>(target.Slice(offset, width)) ^ new Vector<byte>(source.Slice(offset, width));
+                result.CopyTo(target.Slice(offset, width));
+            }
+        }
         for (; offset + 8 <= source.Length; offset += 8)
             BinaryPrimitives.WriteUInt64LittleEndian(target[offset..],
                 BinaryPrimitives.ReadUInt64LittleEndian(target[offset..]) ^ BinaryPrimitives.ReadUInt64LittleEndian(source[offset..]));
         for (; offset < source.Length; offset++) target[offset] ^= source[offset];
     }
 
-    private sealed class RepairGroup(int size)
+    private sealed class RepairGroup
     {
-        public readonly byte[] Bytes = new byte[size];
+        public readonly byte[] Bytes;
+        public readonly int Size;
         public bool HasParity;
+
+        public RepairGroup(int size)
+        {
+            Size = size;
+            Bytes = ArrayPool<byte>.Shared.Rent(size);
+            Bytes.AsSpan(0, size).Clear();
+        }
+
+        public void Return() => ArrayPool<byte>.Shared.Return(Bytes, clearArray: false);
     }
     private const int HeaderSize = 20;
     private const int MaxFrameBytes = 8 * 1024 * 1024;
@@ -116,6 +137,7 @@ public sealed class DatagramVideoChannel : IVideoFrameChannel
     private readonly Action<string>? _recoveryDiagnostic;
     private int _sendSamples, _incompleteSamples, _completeSamples, _lateSamples, _repairSamples;
     private long _receivedFragments;
+    private readonly byte[] _heartbeatProbe = new byte[12];
     private readonly SortedList<long, Assembly> _pending = new(MaxPending);
     private long _retiredSequence, _lastSentSequence;
     private long _lastDelivered, _delivered, _missing, _discardedAssemblies;
@@ -207,8 +229,8 @@ public sealed class DatagramVideoChannel : IVideoFrameChannel
         }
         finally
         {
-            System.Buffers.ArrayPool<byte>.Shared.Return(datagram, clearArray: true);
-            if (parity is not null) System.Buffers.ArrayPool<byte>.Shared.Return(parity, clearArray: true);
+            ArrayPool<byte>.Shared.Return(datagram, clearArray: false);
+            if (parity is not null) ArrayPool<byte>.Shared.Return(parity, clearArray: false);
             if (trace)
             {
                 ++_sendSamples;
@@ -236,10 +258,9 @@ public sealed class DatagramVideoChannel : IVideoFrameChannel
     {
         long latest = Interlocked.Read(ref _lastSentSequence);
         if (latest <= 0) return _send(Heartbeat, cancellation);
-        byte[] probe = new byte[12];
-        BinaryPrimitives.WriteUInt32LittleEndian(probe, HeartbeatMagic);
-        BinaryPrimitives.WriteInt64LittleEndian(probe.AsSpan(4), latest);
-        return _send(probe, cancellation);
+        BinaryPrimitives.WriteUInt32LittleEndian(_heartbeatProbe, HeartbeatMagic);
+        BinaryPrimitives.WriteInt64LittleEndian(_heartbeatProbe.AsSpan(4), latest);
+        return _send(_heartbeatProbe, cancellation);
     }
 
     public async Task<MediaFrame> Read(CancellationToken cancellation)
@@ -428,11 +449,10 @@ public sealed class DatagramVideoChannel : IVideoFrameChannel
 
     private MediaFrame ReadHeader(ReadOnlySpan<byte> fragment, long sequence, int bytes)
     {
-        var header = MediaProtocol.ReadDatagramHeader(fragment, sequence, bytes, _displayGeneration,
-            _videoGeneration, out int metadata, out int payload);
-        if (header.Codec == MediaCodec.DeflateBgraDelta)
+        var parsed = MediaProtocol.ReadDatagramParsedHeader(fragment, sequence, bytes, _displayGeneration, _videoGeneration);
+        if (parsed.Codec == MediaCodec.DeflateBgraDelta)
             throw new InvalidDataException("Unexpected RGB delta datagram");
-        return header with { Metadata = new byte[metadata], Data = new byte[payload] };
+        return parsed.CreateFrame(parsed.MetadataLength == 0 ? [] : new byte[parsed.MetadataLength], new byte[parsed.PayloadLength]);
     }
 
     private void RetireThrough(long sequence, RetirementReason reason)
@@ -464,6 +484,11 @@ public sealed class DatagramVideoChannel : IVideoFrameChannel
                     long ageMs = (long)_clock.GetElapsedTime(assembly.Started).TotalMilliseconds;
                     _recoveryDiagnostic($"quic_video_incomplete frame={_pending.GetKeyAtIndex(0)} received={assembly.Count} expected={assembly.Received.Length} header={assembly.Frame is not null} reason={reason} age_ms={ageMs} retired_through={sequence} first_missing={Array.IndexOf(assembly.Received, false)} last_missing={Array.LastIndexOf(assembly.Received, false)}");
                 }
+            }
+            if (assembly.Groups is { } groups)
+            {
+                foreach (var group in groups.Values) group.Return();
+                groups.Clear();
             }
             _pending.RemoveAt(0);
         }

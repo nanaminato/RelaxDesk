@@ -18,7 +18,8 @@ public sealed class OpusAudioDatagrams
     private static readonly TimeSpan Period = TimeSpan.FromMilliseconds(20);
     private readonly object _sync = new();
     private readonly SemaphoreSlim _activity = new(0, 1);
-    private readonly SortedDictionary<long, (Packet Packet, long Arrival)> _pending = new();
+    private readonly (long Sequence, Packet Packet, long Arrival)[] _pending = new (long, Packet, long)[Capacity];
+    private int _pendingCount;
     private readonly ulong _streamId;
     private readonly int _budget;
     private readonly SemaphoreSlim _probes = new(0, 1);
@@ -124,6 +125,33 @@ public sealed class OpusAudioDatagrams
         }
     }
 
+    private bool ContainsPending(long sequence)
+    {
+        for (int i = 0; i < _pendingCount; i++)
+            if (_pending[i].Sequence == sequence) return true;
+        return false;
+    }
+
+    private void RemoveFirstPending()
+    {
+        _pendingCount--;
+        if (_pendingCount > 0)
+            Array.Copy(_pending, 1, _pending, 0, _pendingCount);
+        _pending[_pendingCount] = default;
+    }
+
+    private void InsertPending(long sequence, Packet packet, long arrival)
+    {
+        int index = _pendingCount;
+        while (index > 0 && _pending[index - 1].Sequence > sequence)
+        {
+            _pending[index] = _pending[index - 1];
+            index--;
+        }
+        _pending[index] = (sequence, packet, arrival);
+        _pendingCount++;
+    }
+
     internal bool Dispatch(ReadOnlySpan<byte> data)
     {
         if (data.Length < sizeof(uint) || BinaryPrimitives.ReadUInt32LittleEndian(data) != Magic) return false;
@@ -159,7 +187,7 @@ public sealed class OpusAudioDatagrams
                 _haveArrival = true;
                 return true;
             }
-            if (_pending.ContainsKey(sequence)) { _duplicates++; return true; }
+            if (ContainsPending(sequence)) { _duplicates++; return true; }
             if (sequence < _expected) { _expired++; return true; }
             if (sequence < _lastMediaSequence) _reordered++;
             else
@@ -179,7 +207,7 @@ public sealed class OpusAudioDatagrams
             }
             _lastArrival = now;
             _haveArrival = true;
-            switch (_pending.Count)
+            switch (_pendingCount)
             {
                 case 0:
                 {
@@ -190,12 +218,12 @@ public sealed class OpusAudioDatagrams
                     break;
                 }
                 case >= Capacity:
-                    _pending.Remove(_pending.First().Key);
+                    RemoveFirstPending();
                     _expired++;
                     break;
             }
 
-            _pending.Add(sequence, (new(sequence, timestamp, flags == 1, data[HeaderBytes..].ToArray()), now));
+            InsertPending(sequence, new(sequence, timestamp, flags == 1, data[HeaderBytes..].ToArray()), now);
         }
         return true;
     }
@@ -220,7 +248,7 @@ public sealed class OpusAudioDatagrams
 
     public Statistics ReadStatistics()
     {
-        lock (_sync) return new(_losses, _duplicates, _reordered, _expired, _targetMs, _pending.Count * 20);
+        lock (_sync) return new(_losses, _duplicates, _reordered, _expired, _targetMs, _pendingCount * 20);
     }
 
     public void Retire()
@@ -228,7 +256,8 @@ public sealed class OpusAudioDatagrams
         lock (_sync)
         {
             _retired = true;
-            _pending.Clear();
+            Array.Clear(_pending, 0, _pendingCount);
+            _pendingCount = 0;
             if (_activity.CurrentCount == 0) _activity.Release();
         }
     }
@@ -249,7 +278,7 @@ public sealed class OpusAudioDatagrams
                     throw new IOException("Audio datagram path stopped receiving packets");
                 if (TryTake(now, out Packet packet)) return packet;
 
-                noPackets = _pending.Count == 0;
+                noPackets = _pendingCount == 0;
                 wait = noPackets ? remaining : _playing
                     ? _slotInterval - _clock.GetElapsedTime(_lastPlayed, now)
                     : TimeSpan.FromMilliseconds(_targetMs) - _clock.GetElapsedTime(_firstArrival, now);
@@ -262,12 +291,12 @@ public sealed class OpusAudioDatagrams
     internal bool TryTake(long now, out Packet packet)
     {
         packet = default;
-        while (_pending.Count != 0 && _clock.GetElapsedTime(_pending.First().Value.Arrival, now) > MaximumAge)
+        while (_pendingCount != 0 && _clock.GetElapsedTime(_pending[0].Arrival, now) > MaximumAge)
         {
-            _pending.Remove(_pending.First().Key);
+            RemoveFirstPending();
             _expired++;
         }
-        if (_pending.Count == 0)
+        if (_pendingCount == 0)
         {
             if (_playing && _clock.GetElapsedTime(_lastPlayed, now) >= Starvation)
                 _playing = false;
@@ -278,23 +307,23 @@ public sealed class OpusAudioDatagrams
             _clock.GetElapsedTime(_firstArrival, now).TotalMilliseconds < _targetMs)
             return false;
 
-        var first = _pending.First();
-        bool reset = !_playing || first.Value.Packet.Discontinuity || first.Key - _expected > 3 ||
-            first.Value.Packet.Timestamp < _previousTimestamp;
-        if (!reset && first.Key > _expected)
+        var first = _pending[0];
+        bool reset = !_playing || first.Packet.Discontinuity || first.Sequence - _expected > 3 ||
+            first.Packet.Timestamp < _previousTimestamp;
+        if (!reset && first.Sequence > _expected)
         {
             _previousTimestamp += FrameDuration;
-            packet = new(_expected, _previousTimestamp, false, [], first.Key == _expected + 1 ? first.Value.Packet.Payload : null);
+            packet = new(_expected, _previousTimestamp, false, [], first.Sequence == _expected + 1 ? first.Packet.Payload : null);
             _expected++;
             _losses++;
         }
         else
         {
-            _pending.Remove(first.Key);
-            if (reset && _expected > 0 && !first.Value.Packet.Discontinuity) _losses += first.Key - _expected;
-            packet = first.Value.Packet with { Discontinuity = reset };
-            _expected = first.Key + 1;
-            _previousTimestamp = first.Value.Packet.Timestamp;
+            RemoveFirstPending();
+            if (reset && _expected > 0 && !first.Packet.Discontinuity) _losses += first.Sequence - _expected;
+            packet = first.Packet with { Discontinuity = reset };
+            _expected = first.Sequence + 1;
+            _previousTimestamp = first.Packet.Timestamp;
         }
         _lastPlayed = _playing && _clock.GetElapsedTime(_lastPlayed, now) < 2 * Period
             ? _lastPlayed + (long)(_slotInterval.TotalSeconds * _clock.TimestampFrequency) : now;

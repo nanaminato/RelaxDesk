@@ -55,7 +55,7 @@ internal sealed class AutoFallbackVideoChannel(
         try
         {
             bool bootstrapTimeout = false;
-            while (true)
+            while (!pendingStandby.IsCompleted && !datagram.IsCompleted)
             {
                 var wake = Volatile.Read(ref _bootstrapWake);
                 if (initialDirectTcp || bootstrapStalled is null)
@@ -67,11 +67,10 @@ internal sealed class AutoFallbackVideoChannel(
                     Volatile.Write(ref _bootstrapWake, new(TaskCreationOptions.RunContinuationsAsynchronously));
                     bootstrapTimeout = !datagram.IsCompleted && bootstrapStalled?.Invoke() == true;
                 }
-                if (!pendingStandby.IsCompleted)
-                {
-                    if (datagram.IsCompleted || bootstrapTimeout) break;
-                    continue;
-                }
+                if (bootstrapTimeout) break;
+            }
+            while (pendingStandby.IsCompleted)
+            {
                 MediaFrame tcpFrame;
                 try { tcpFrame = await pendingStandby; }
                 catch (Exception error) when ((initialDirectTcp || standbyWriter is not null) && !cancellation.IsCancellationRequested &&
@@ -82,6 +81,19 @@ internal sealed class AutoFallbackVideoChannel(
                 }
                 if (tcpFrame.Sequence > _lastUdpSequence) break;
                 _standbyFrame = pendingStandby = Observe(tcp.Read(CancellationToken.None));
+                if (!datagram.IsCompleted && !bootstrapTimeout)
+                {
+                    var wake = Volatile.Read(ref _bootstrapWake);
+                    if (initialDirectTcp || bootstrapStalled is null)
+                        await Task.WhenAny(pendingStandby, datagram).WaitAsync(cancellation);
+                    else
+                        await Task.WhenAny(pendingStandby, datagram, wake.Task).WaitAsync(cancellation);
+                    if (wake.Task.IsCompleted)
+                    {
+                        Volatile.Write(ref _bootstrapWake, new(TaskCreationOptions.RunContinuationsAsynchronously));
+                        bootstrapTimeout = !datagram.IsCompleted && bootstrapStalled?.Invoke() == true;
+                    }
+                }
             }
             if (bootstrapTimeout && !pendingStandby.IsCompleted && !datagram.IsCompleted)
             {
@@ -146,9 +158,12 @@ internal sealed class AutoFallbackVideoChannel(
         }
         finally
         {
-            stopUdpRead.Cancel();
-            try { await datagram; }
-            catch (Exception error) when (QuicDatagramAttachment.Recoverable(error) || error is ObjectDisposedException) { }
+            if (!datagram.IsCompleted)
+            {
+                stopUdpRead.Cancel();
+                try { await datagram; }
+                catch (Exception error) when (QuicDatagramAttachment.Recoverable(error) || error is ObjectDisposedException) { }
+            }
             if (committedFallback) udpReadStopped?.Invoke();
         }
     }
