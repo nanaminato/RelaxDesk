@@ -55,17 +55,20 @@ internal static class FilePacingChecks
                     await Send(new("chunk", request.Id, Data: payload)); firstChunk.TrySetResult();
                 }
                 using var received = new MemoryStream();
+                int chunks = 0;
                 while (true)
                 {
                     var message = await FileDataProtocol.Read(stream, timeout.Token);
                     switch (message.Kind)
                     {
-                        case "ping": Interlocked.Increment(ref pings); await Send(new("pong", message.Id)); break;
+                        case "ping": Interlocked.Increment(ref pings); if (message.Id != request.Id) await Send(new("pong", message.Id)); break;
                         case "cancel": await Send(new("result", request.Id, Error: "cancelled")); return;
                         case "chunk":
                             Check(message.Offset == received.Length);
                             largestChunk = Math.Max(largestChunk, message.Data!.Length);
-                            received.Write(message.Data); await Send(new("progress", request.Id, Offset: received.Length));
+                            received.Write(message.Data);
+                            if (FileTransferWindow.NeedsAck(++chunks, received.Length == payload.Length))
+                                await Send(new("progress", request.Id, Offset: received.Length));
                             firstChunk.TrySetResult(); break;
                         case "complete":
                             Check(received.ToArray().AsSpan().SequenceEqual(payload));

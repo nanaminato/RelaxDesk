@@ -86,6 +86,40 @@ internal static class FileProtocolChecks
             var read=await FileDataProtocol.Read(bytes,default);Check(read.Kind==message.Kind&&read.Offset==message.Offset&&read.Length==message.Length&&read.Path==message.Path);
         }
         var valid=new TransferMessage("chunk",id,1,Offset:large,Data:[1]);
+        using (var encoded = new MemoryStream())
+        {
+            var full = valid with { Data = new byte[TransferLimits.ChunkBytes] };
+            Random.Shared.NextBytes(full.Data!);
+            await FileDataProtocol.Write(encoded, full, default);
+            Check(encoded.Length == 4 + FileDataProtocol.ChunkHeaderBytes + TransferLimits.ChunkBytes);
+            encoded.Position = 0;
+            var decoded = await FileDataProtocol.Read(encoded, default);
+            Check(decoded.Id == id && decoded.Sequence == 1 && decoded.Offset == large &&
+                decoded.Data!.SequenceEqual(full.Data!));
+            var bad = encoded.ToArray();
+            BinaryPrimitives.WriteInt32LittleEndian(bad, FileDataProtocol.ChunkHeaderBytes);
+            try { await FileDataProtocol.Read(new MemoryStream(bad), default); Check(false); }
+            catch (InvalidDataException) { count++; }
+        }
+        var window = new FileTransferWindow();
+        for (int i = 1; i <= 8; i++) window.Sent(i * 100, false);
+        Check(window.Full);
+        window.Confirm(new("progress", id, Offset: 400));
+        Check(!window.Full && window.Pending);
+        window.Sent(810, true);
+        window.Confirm(new("progress", id, Offset: 800));
+        window.Confirm(new("progress", id, Offset: 810));
+        Check(!window.Pending);
+        Reject(() => window.Confirm(new("progress", id, Offset: 810)));
+        window.Sent(900, true);
+        Reject(() => window.Confirm(new("progress", id, Offset: 899)));
+        var link = new FileLinkBudget();
+        Check(link.Reset(500_000) == 500_000);
+        Check(link.Observe(10, 0, 1) == 500_000);
+        Check(link.Observe(12, 0, 2) == 1_000_000);
+        Check(link.Observe(120, 0, 3) == 500_000);
+        Check(link.Observe(10, 1, 4) == 250_000);
+        Check(link.Observe(10, 1, 4) == 500_000);
         string resumeToken=new string('A',64),prefix=new string('B',64);
         foreach(var resumeMessage in new[]{new TransferMessage("upload",id,1,"scope/file",Length:large,Resumable:true,ResumeToken:resumeToken),new("download",id,1,"scope/file",Offset:large,Resumable:true,ResumeToken:resumeToken,Hash:prefix),new("ready",id,1,Length:large,Offset:large,ResumeToken:resumeToken,Hash:prefix,Completed:true),new("committed",id,1),new("forget",id,1,ResumeToken:resumeToken)})
         {using var wire=new MemoryStream();await FileDataProtocol.Write(wire,resumeMessage,default);wire.Position=0;var roundtrip=await FileDataProtocol.Read(wire,default);Check(roundtrip==resumeMessage&&!roundtrip.ToString().Contains(resumeToken)&&!roundtrip.ToString().Contains("scope/file"));}

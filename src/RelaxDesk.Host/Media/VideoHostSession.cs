@@ -882,6 +882,8 @@ internal static class VideoHostSession
             HostSessionLog.Write("test_audio_transport_cut");
         }
 
+        var clipboardBudget = new FileLinkBudget();
+        clipboardBudget.Reset(20 * 1024 * 1024);
         await using var clipboardPullClient = clipboardPullConnection is null ? null :
             new FileTransferClient(clipboardPullConnection.Stream, session.Token, maximumBytesPerSecond: 20 * 1024 * 1024);
         var remoteFiles = clipboardPullClient is null ? null :
@@ -1919,6 +1921,13 @@ internal static class VideoHostSession
                         var source = Volatile.Read(ref activeRecovered)?.Datagrams ??
                                      (quicBudget != 0 && Volatile.Read(ref fallbackRequested) == 0 ? datagrams : null);
                         var path = source?.ReadPathStatistics();
+                        if (clipboardPullClient is not null && packet.QueryVideoQueue == true)
+                        {
+                            long limit = path is { RttMicroseconds: > 0 } live
+                                ? clipboardBudget.Observe(live.RttMicroseconds / 1000d, queue.Dropped, clipboardPullClient.DownloadedBytes)
+                                : clipboardBudget.Reset(20 * 1024 * 1024);
+                            clipboardPullClient.SetLinkRateCeiling(limit);
+                        }
                         var sendStats = path?.Send;
                         if (sendStats is not null)
                             sendStats = sendStats with

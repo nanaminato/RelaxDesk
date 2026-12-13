@@ -25,8 +25,8 @@ public sealed class TransferRejectedException(string code) : IOException("File o
     public string Code { get; } = code;
 }
 
-// Single operation per independent authenticated data channel. Stop-and-wait
-// chunks bound memory/disk work and allow pause/cancel at each acknowledged chunk.
+// Single operation per independent authenticated data channel. Peers acknowledge
+// cumulative offsets across a bounded window on the ordered file stream.
 public sealed class FileTransferClient : IAsyncDisposable
 {
     private sealed class ChannelInterrupted(Exception cause) : IOException("File data transport interrupted", cause);
@@ -100,10 +100,17 @@ public sealed class FileTransferClient : IAsyncDisposable
     public static long LinkRateForVideoBitrate(int videoBitrateBitsPerSecond) =>
         videoBitrateBitsPerSecond <= 0 ? 0 : Math.Clamp(videoBitrateBitsPerSecond / 32L, MinimumLinkRateBytesPerSecond, MaximumRateBytesPerSecond);
 
-    private async Task Pace(int bytes, Stopwatch clock, CancellationToken ct)
+    // Windowed transfers can have responses in flight. A one-way heartbeat
+    // must not consume any of those responses while the operation is paused.
+    private Task KeepAlive(string id, CancellationToken ct) => Send(new("ping", id), ct);
+
+    // Carry scheduler oversleep forward within one operation. On Windows a
+    // requested 3 ms delay can otherwise cost 15.6 ms on every single chunk.
+    private async Task<double> Pace(int bytes, Stopwatch clock, CancellationToken ct, string id, double creditSeconds)
     {
         long currentRate = EffectiveRateLimitBytesPerSecond;
-        double remaining = bytes - clock.Elapsed.TotalSeconds * currentRate;
+        if (currentRate == 0) return 0;
+        double remaining = bytes - (clock.Elapsed.TotalSeconds + creditSeconds) * currentRate;
         var heartbeatClock = Stopwatch.StartNew();
         while (remaining > 0 && currentRate != 0)
         {
@@ -111,12 +118,14 @@ public sealed class FileTransferClient : IAsyncDisposable
             clock.Restart();
             await Task.Delay(TimeSpan.FromMilliseconds(Math.Clamp(remaining * 1000 / currentRate, 1, 100)), ct);
             remaining -= clock.Elapsed.TotalSeconds * currentRate;
+            if (remaining <= 0) break;
             currentRate = EffectiveRateLimitBytesPerSecond;
             // Downloads wait before acknowledging a chunk. Keep the server's bounded
             // operation alive even at very low budgets; it accepts ping while waiting.
             if (heartbeatClock.Elapsed.TotalSeconds >= 5)
-            { await Ping(ct); heartbeatClock.Restart(); }
+            { await KeepAlive(id, ct); heartbeatClock.Restart(); }
         }
+        return currentRate == 0 ? 0 : Math.Clamp(-remaining / currentRate, 0, 0.016);
     }
 
     private async Task Send(TransferMessage message, CancellationToken ct = default)
@@ -155,13 +164,17 @@ public sealed class FileTransferClient : IAsyncDisposable
         try
         {
             await Send(new("cancel", id));
-            // A download may already have one chunk (or completion) in flight.
+            // Chunks or cumulative acknowledgements may still be in flight.
             // Drain it before the cancel result so the channel stays reusable.
-            for (int i = 0; i < 3; i++)
+            for (int i = 0; i < FileTransferWindow.MaxChunks + 2; i++)
             {
                 var response = await Read();
                 if (response.Id != id) throw new InvalidDataException("Cancel response request mismatch");
-                if (response.Kind == "result") return;
+                if (response.Kind == "result")
+                {
+                    if (response.Error == "cancelled") return;
+                    continue;
+                }
                 if (response.Kind is not ("chunk" or "complete" or "progress")) throw new InvalidDataException("Invalid cancel response");
             }
             throw new InvalidDataException("Cancel response missing");
@@ -169,13 +182,13 @@ public sealed class FileTransferClient : IAsyncDisposable
         catch (Exception error) { FailChannel(error); }
     }
 
-    private async Task WaitPause(TransferControl? control, CancellationToken ct)
+    private async Task WaitPause(TransferControl? control, CancellationToken ct, string id)
     {
         var interval = Stopwatch.StartNew();
         while (control?.Paused == true)
         {
             ct.ThrowIfCancellationRequested(); _lifetime.Token.ThrowIfCancellationRequested();
-            if (interval.Elapsed.TotalSeconds >= 5) { await Ping(ct); interval.Restart(); }
+            if (interval.Elapsed.TotalSeconds >= 5) { await KeepAlive(id, ct); interval.Restart(); }
             await Task.Delay(100, ct);
         }
     }
@@ -296,6 +309,7 @@ public sealed class FileTransferClient : IAsyncDisposable
             catch (TransferRejectedException error) when (error.Code == "resume-unavailable" && resumable && resume!.Token is not null)
             { await resume.DisposeAsync(); resume.Bind(relative, false, length); ready = await Begin(); }
             active = true;
+            var window = new FileTransferWindow();
             if (ready.Length != length || ready.Offset > length || resumable != (ready.ResumeToken is not null) || !resumable && ready.Offset != 0) throw new InvalidDataException("Upload resume response mismatch");
             long offset = ready.Offset, start = offset;
             if (resumable) { resume!.Token = ready.ResumeToken; resume.LastStartOffset = offset; }
@@ -310,19 +324,29 @@ public sealed class FileTransferClient : IAsyncDisposable
                 active = false; success = true; await CommitAcknowledged(id); await resume!.DisposeAsync(); Report(progress, length, length, clock, start); return;
             }
             byte[] buffer = new byte[TransferLimits.ChunkBytes];
+            double credit = 0;
             while (offset < length)
             {
-                await WaitPause(control, ct); ct.ThrowIfCancellationRequested(); var chunkClock = Stopwatch.StartNew();
+                await WaitPause(control, ct, id); ct.ThrowIfCancellationRequested(); var chunkClock = Stopwatch.StartNew();
                 long budget = EffectiveRateLimitBytesPerSecond;
                 int chunkSize = budget == 0 ? buffer.Length : (int)Math.Clamp(budget / 4, 1, buffer.Length);
                 int size = await source.ReadAsync(buffer.AsMemory(0, (int)Math.Min(chunkSize, length - offset)), ct);
                 if (size == 0) throw new IOException("Source file changed during transfer");
                 if (resumable) resume!.BeforeChunk(source, hash, offset); hash.AppendData(buffer, 0, size); if (resumable) resume!.AfterChunk(hash, offset + size);
-                await Send(new("chunk", id, Offset: offset, Data: buffer.AsSpan(0, size).ToArray())); Interlocked.Add(ref _uploadedBytes, size);
-                var acknowledgement = await Response(id, "progress"); offset += size;
-                if (acknowledgement.Offset != offset) throw new InvalidDataException("Upload acknowledgement offset mismatch");
-                if (notification.ElapsedMilliseconds >= 100 || offset == length) { Report(progress, offset, length, clock, start); notification.Restart(); }
-                await Pace(size, chunkClock, ct);
+                await Send(new("chunk", id, Offset: offset, Data: size == buffer.Length ? buffer : buffer[..size])); Interlocked.Add(ref _uploadedBytes, size);
+                offset += size;
+                window.Sent(offset, offset == length);
+                while (window.Full || offset == length && window.Pending)
+                {
+                    var acknowledgement = await Response(id, "progress");
+                    window.Confirm(acknowledgement);
+                    if (notification.ElapsedMilliseconds >= 100 || acknowledgement.Offset == length)
+                    {
+                        Report(progress, acknowledgement.Offset, length, clock, start);
+                        notification.Restart();
+                    }
+                }
+                credit = await Pace(size, chunkClock, ct, id, credit);
             }
             ct.ThrowIfCancellationRequested(); await Send(new("complete", id, Hash: Convert.ToHexString(hash.GetHashAndReset()))); await Response(id, "result"); active = false; success = true;
             if (resumable) { await CommitAcknowledged(id); await resume!.DisposeAsync(); }
@@ -359,6 +383,8 @@ public sealed class FileTransferClient : IAsyncDisposable
             catch (TransferRejectedException error) when (error.Code == "resume-unavailable" && resumable && resume!.Token is not null)
             { await resume.DisposeAsync(); resume.Bind(relative, true, 0); ready = await Begin(); }
             active = true;
+            int chunks = 0;
+            double credit = 0;
             if (resumable != (ready.ResumeToken is not null) || !resumable && ready.Offset != 0 || ready.Completed) throw new InvalidDataException("Download resume response mismatch");
             if (resumable)
             {
@@ -396,9 +422,10 @@ public sealed class FileTransferClient : IAsyncDisposable
                 TransferLimits.ValidateChunk(ready.Length, offset, message.Offset, message.Data!.Length); var chunkClock = Stopwatch.StartNew();
                 Interlocked.Add(ref _downloadedBytes, message.Data.Length); await sink.Write(offset, message.Data, ct); offset += message.Data.Length;
                 if (notification.ElapsedMilliseconds >= 100 || offset == ready.Length) { Report(progress, offset, ready.Length, clock, start); notification.Restart(); }
-                await WaitPause(control, ct); ct.ThrowIfCancellationRequested();
-                await Pace(message.Data.Length, chunkClock, ct);
-                await Send(new("progress", id, Offset: offset));
+                await WaitPause(control, ct, id); ct.ThrowIfCancellationRequested();
+                credit = await Pace(message.Data.Length, chunkClock, ct, id, credit);
+                if (FileTransferWindow.NeedsAck(++chunks, offset == ready.Length))
+                    await Send(new("progress", id, Offset: offset));
             }
         }
         catch (Exception error)

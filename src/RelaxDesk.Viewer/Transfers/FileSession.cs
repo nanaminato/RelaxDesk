@@ -8,6 +8,7 @@ namespace RelaxDesk.Viewer.Connection;
 public sealed partial class ViewerWindow
 {
     private FileTransferClient? _fileClient;
+    private readonly FileLinkBudget _fileBudget = new();
     private FileTransferQueue? _fileQueue;
     private (string Pin, string Scope, TransferQueueRecovery Queue)? _interruptedFiles;
     private string[] RequestedFeatures()=>SessionCapabilities.All;
@@ -17,7 +18,7 @@ public sealed partial class ViewerWindow
     {
         long ceiling = _preferences.AutomaticVideoQuality && _videoSettingsSession is { } settings
             ? FileTransferClient.LinkRateForVideoBitrate(settings.Current.Bitrate) : 0;
-        _fileClient?.SetLinkRateCeiling(ceiling);
+        _fileClient?.SetLinkRateCeiling(_fileBudget.Reset(ceiling));
     }
 
     private async Task StartFileSession(SessionClient connection, System.IO.Stream traffic, CancellationToken ct,

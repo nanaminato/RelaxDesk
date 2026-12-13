@@ -18,6 +18,8 @@ public sealed class FileTransferServer(WindowsFileRoot? root, AccessGate gate, F
         IncomingTransferFile? upload = null; FileTransferResumeStore.Entry? retained = null; string? activeId = null;
         var clipboardStages = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         bool interrupted = false;
+        string? windowId = null, failedWindow = null;
+        int uploadChunks = 0, trailing = 0;
         long incomingSequence = 0, outgoingSequence = 0;
         async Task Send(TransferMessage message)
         {
@@ -53,6 +55,7 @@ public sealed class FileTransferServer(WindowsFileRoot? root, AccessGate gate, F
             while (true)
             {
                 var acknowledgement = await Read();
+                if (acknowledgement.Kind == "ping" && acknowledgement.Id == windowId) continue;
                 if (acknowledgement.Kind == "ping") { await Send(new("pong", acknowledgement.Id)); continue; }
                 if (acknowledgement.Id != id) throw new InvalidDataException("File acknowledgement request mismatch");
                 return acknowledgement;
@@ -119,6 +122,7 @@ public sealed class FileTransferServer(WindowsFileRoot? root, AccessGate gate, F
                 }
                 string prefix = Convert.ToHexString(hash.GetCurrentHash());
                 if (request.ResumeToken is not null && !CryptographicOperations.FixedTimeEquals(Convert.FromHexString(prefix), Convert.FromHexString(request.Hash!))) throw new TransferRejectedException("source-changed");
+                var window = new FileTransferWindow();
                 await Send(new("ready", request.Id, Length: length, Offset: offset, ResumeToken: retained?.Token, Hash: retained is null ? null : prefix));
                 while (offset < length)
                 {
@@ -129,12 +133,22 @@ public sealed class FileTransferServer(WindowsFileRoot? root, AccessGate gate, F
                     hash.AppendData(buffer, 0, size);
                     if (retained is not null) { retained.CurrentHash?.Dispose(); retained.CurrentHash = hash.Clone(); retained.CurrentOffset = offset + size; }
                     if (retained is not null) retained.SentBytes = Math.Max(retained.SentBytes, offset + size);
-                    await Send(new("chunk", request.Id, Offset: offset, Data: buffer.AsSpan(0, size).ToArray())); offset += size;
-                    var acknowledgement = await Acknowledgement(request.Id);
-                    if (acknowledgement.Kind == "cancel") { paste?.Finish(ClipboardPasteProgress.Phase.Cancelled); await Discard(); await Send(new("result", request.Id, Error: "cancelled")); return; }
-                    if (acknowledgement.Kind != "progress" || acknowledgement.Offset != offset) throw new InvalidDataException("File acknowledgement offset mismatch");
-                    paste?.Report(offset, offset / Math.Max(.001, clock.Elapsed.TotalSeconds));
-                    paste?.CheckCancellation();
+                    await Send(new("chunk", request.Id, Offset: offset, Data: size == buffer.Length ? buffer : buffer[..size])); offset += size;
+                    window.Sent(offset, offset == length);
+                    while (window.Full || offset == length && window.Pending)
+                    {
+                        var acknowledgement = await Acknowledgement(request.Id);
+                        if (acknowledgement.Kind == "cancel")
+                        {
+                            paste?.Finish(ClipboardPasteProgress.Phase.Cancelled);
+                            await Discard();
+                            await Send(new("result", request.Id, Error: "cancelled"));
+                            return;
+                        }
+                        window.Confirm(acknowledgement);
+                        paste?.Report(acknowledgement.Offset, acknowledgement.Offset / Math.Max(.001, clock.Elapsed.TotalSeconds));
+                        paste?.CheckCancellation();
+                    }
                 }
                 paste?.CheckCancellation();
                 await Send(new("complete", request.Id, Length: offset, Hash: Convert.ToHexString(hash.GetHashAndReset())));
@@ -161,6 +175,24 @@ public sealed class FileTransferServer(WindowsFileRoot? root, AccessGate gate, F
                 var message = await Read();
                 try
                 {
+                    // A disk/permission failure can race already submitted chunks
+                    // or ACKs. Consume only the bounded tail of that failed operation.
+                    if (message.Id == failedWindow && message.Kind is "chunk" or "progress" or "ping" or "cancel")
+                    {
+                        if (++trailing > FileTransferWindow.MaxChunks + 2) throw new InvalidDataException("Excess file tail");
+                        if (message.Kind == "cancel")
+                        {
+                            failedWindow = null;
+                            await Send(new("result", message.Id, Error: "cancelled"));
+                        }
+                        continue;
+                    }
+                    if (message.Kind is "upload" or "download" && upload is null && retained is null)
+                    {
+                        windowId = message.Id;
+                        uploadChunks = 0;
+                        failedWindow = null;
+                    }
                     if (message.Resumable && resumes is null) throw new InvalidDataException("File resume not negotiated");
                     switch (message.Kind)
                     {
@@ -178,6 +210,7 @@ public sealed class FileTransferServer(WindowsFileRoot? root, AccessGate gate, F
                             catch(OperationCanceledException)when(!ct.IsCancellationRequested){throw new TransferRejectedException("busy");}
                             break;
                         }
+                        case "ping" when message.Id == windowId: break;
                         case "ping": await Send(new("pong", message.Id)); break;
                         case "list" when upload is null && retained is null:
                             if(fileSources is not null && message.Path==ClipboardFiles.LatestOfferPath)
@@ -212,7 +245,10 @@ public sealed class FileTransferServer(WindowsFileRoot? root, AccessGate gate, F
                                 ResumeToken: retained?.Token, Hash: retained is null ? null : retained.Committed ? retained.FinalHash : upload!.PrefixHash, Completed: retained?.Committed == true)); break;
                         case "chunk" when upload is not null && message.Id == activeId:
                             if (fileSources is not null) AuthorizeClipboardSource();
-                            await upload.Write(message.Offset, message.Data!, ct); await Send(new("progress", message.Id, Offset: upload.ReceivedBytes, Length: upload.ExpectedBytes)); break;
+                            await upload.Write(message.Offset, message.Data!, ct);
+                            if (FileTransferWindow.NeedsAck(++uploadChunks, upload.ReceivedBytes == upload.ExpectedBytes))
+                                await Send(new("progress", message.Id, Offset: upload.ReceivedBytes, Length: upload.ExpectedBytes));
+                            break;
                         case "complete" when upload is not null && message.Id == activeId:
                             if (fileSources is not null) AuthorizeClipboardSource();
                             await upload.Commit(message.Hash!, ct); await upload.DisposeAsync(); upload = null;
@@ -220,7 +256,7 @@ public sealed class FileTransferServer(WindowsFileRoot? root, AccessGate gate, F
                             await Send(new("result", message.Id)); break;
                         case "committed" when retained is { Download: false, Committed: true } && message.Id == activeId:
                             await Discard(); break;
-                        case "cancel" when (upload is not null || retained is not null) && message.Id == activeId:
+                        case "cancel" when message.Id == windowId || message.Id == activeId:
                             await Discard(); await Send(new("result", message.Id, Error: "cancelled")); break;
                         case "download" when upload is null && retained is null: await Download(message); break;
                         default: throw new InvalidDataException("Invalid transfer state/operation");
@@ -231,6 +267,7 @@ public sealed class FileTransferServer(WindowsFileRoot? root, AccessGate gate, F
                     // Transport IO escapes to suspension, not an attempted write
                     // of a per-file error on an already broken stream.
                     if (error is TransportFailure) throw;
+                    if (message.Id == windowId) { failedWindow = windowId; trailing = 0; windowId = null; }
                     await Discard();
                     string reason = error is TransferRejectedException rejected ? rejected.Code : error is InvalidDataException ? "invalid-data" : error is UnauthorizedAccessException ? "access-denied" : "file-io";
                     await Send(new("result", message.Id, Error: reason));

@@ -48,7 +48,7 @@ public static class FileResumeContracts
         private readonly byte[] _header = new byte[4];
         private byte[]? _body;
         private int _copied;
-        private bool _writingBody;
+        private bool _chunkPayload;
         public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken ct = default)
         {
             int size = await inner.ReadAsync(buffer, ct); if (size == 0) return 0;
@@ -62,7 +62,9 @@ public static class FileResumeContracts
                 buffer.Span[..size].CopyTo(_body.AsSpan(_copied)); _copied += size;
                 if (_copied == _body.Length)
                 {
-                    using var json = JsonDocument.Parse(_body); bool cut = json.RootElement.GetProperty("Kind").GetString() == kind; _body = null; _copied = 0;
+                    bool cut;
+                    if (_body[0] == FileDataProtocol.ChunkTag) cut = kind == "chunk";
+                    else { using var json = JsonDocument.Parse(_body); cut = json.RootElement.GetProperty("Kind").GetString() == kind; } _body = null; _copied = 0;
                     if (cut) { inner.Dispose(); throw new IOException("Injected lost final envelope"); }
                 }
             }
@@ -70,8 +72,13 @@ public static class FileResumeContracts
         }
         public override async ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken ct = default)
         {
-            if (kind == "chunk-write" && _writingBody) { using var json = JsonDocument.Parse(buffer); if (json.RootElement.GetProperty("Kind").GetString() == "chunk") { inner.Dispose(); throw new IOException("Injected unsent chunk payload"); } }
-            await inner.WriteAsync(buffer, ct); _writingBody = !_writingBody;
+            if (kind == "chunk-write" && _chunkPayload)
+            {
+                inner.Dispose();
+                throw new IOException("Injected unsent chunk payload");
+            }
+            _chunkPayload = buffer.Length == 4 + FileDataProtocol.ChunkHeaderBytes && buffer.Span[4] == FileDataProtocol.ChunkTag;
+            await inner.WriteAsync(buffer, ct);
         }
         public override bool CanRead => true; public override bool CanWrite => true; public override bool CanSeek => false;
         public override long Length => throw new NotSupportedException(); public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }

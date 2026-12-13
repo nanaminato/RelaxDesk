@@ -236,6 +236,9 @@ public sealed partial class ViewerWindow
 
     private void ObserveAutomaticVideoQuality(ConnectionQualitySample sample)
     {
+        if (_preferences.AutomaticVideoQuality && _fileClient is { } files)
+            files.SetLinkRateCeiling(_fileBudget.Observe(sample.RttMilliseconds,
+                sample.ViewerDrops + (sample.HostQueue?.Dropped ?? 0), files.UploadedBytes + files.DownloadedBytes));
         if(!_preferences.AutomaticVideoQuality||_restoreVideoPreferences||_videoSettingsSession is not { Ready:true } model||_settingsCodec is null)return;
         var current = model.Current;
         sample = sample with { CpuLimitedHeight = _sessionToolbar?.CpuLimitedHeight(current.Generation) ?? 0 };

@@ -8,8 +8,8 @@ public sealed class TransferResumeState : IAsyncDisposable
 {
     private readonly bool _immutableUploadSource;
     private Stream? _sourceIdentity;
-    private IncrementalHash? _currentHash, _previousHash;
-    private long _currentOffset, _previousOffset;
+    // A disconnect may leave the receiver anywhere in the outstanding window.
+    private readonly Queue<(long Offset, IncrementalHash Hash)> _prefixes = new();
     public long LastPrefixReadBytes { get; internal set; }
     public TransferResumeState(bool immutableUploadSource = false) { _immutableUploadSource = immutableUploadSource; }
     internal IncrementalHash UploadHash(Stream source, long offset, out bool cached)
@@ -17,15 +17,34 @@ public sealed class TransferResumeState : IAsyncDisposable
         cached = false;
         if (_immutableUploadSource && ReferenceEquals(source, _sourceIdentity))
         {
-            if (_currentHash is not null && _currentOffset == offset) { cached = true; source.Position = offset; return _currentHash.Clone(); }
-            if (_previousHash is not null && _previousOffset == offset) { cached = true; source.Position = offset; return _previousHash.Clone(); }
+            foreach (var prefix in _prefixes)
+            {
+                if (prefix.Offset != offset) continue;
+                cached = true;
+                source.Position = offset;
+                return prefix.Hash.Clone();
+            }
         }
         return IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
     }
     internal void BeforeChunk(Stream source, IncrementalHash hash, long offset)
-    { if (_immutableUploadSource) { _sourceIdentity = source; _previousHash?.Dispose(); _previousHash = hash.Clone(); _previousOffset = offset; } }
+    {
+        if (!_immutableUploadSource || ReferenceEquals(source, _sourceIdentity)) return;
+        ClearPrefixes();
+        _sourceIdentity = source;
+        AfterChunk(hash, offset);
+    }
     internal void AfterChunk(IncrementalHash hash, long offset)
-    { if (_immutableUploadSource) { _currentHash?.Dispose(); _currentHash = hash.Clone(); _currentOffset = offset; } }
+    {
+        if (!_immutableUploadSource) return;
+        if (_prefixes.Count > FileTransferWindow.MaxChunks) _prefixes.Dequeue().Hash.Dispose();
+        _prefixes.Enqueue((offset, hash.Clone()));
+    }
+    private void ClearPrefixes()
+    {
+        while (_prefixes.TryDequeue(out var prefix)) prefix.Hash.Dispose();
+        _sourceIdentity = null;
+    }
     internal string? Token, Relative;
     internal bool Download;
     internal long Length;
@@ -40,7 +59,7 @@ public sealed class TransferResumeState : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         Token = null; Relative = null;
-        _currentHash?.Dispose(); _previousHash?.Dispose(); _currentHash = _previousHash = null; _sourceIdentity = null;
+        ClearPrefixes();
         if (Interlocked.Exchange(ref Sink, null) is { } sink) await sink.DisposeAsync();
     }
     public override string ToString() => "TransferResumeState [ticket/path redacted]";
