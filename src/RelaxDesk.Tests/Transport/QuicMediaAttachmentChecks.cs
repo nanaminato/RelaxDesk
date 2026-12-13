@@ -158,7 +158,25 @@ internal static class QuicMediaAttachmentChecks
         control.Position = 0;
         if (await Wire.Read(control, timeout.Token) != new Packet("media-fallback-v2"))
             throw new IOException("Missing bootstrap fallback request");
-        return 3;
+        using var stalledControl = new MemoryStream();
+        var reliable = new TaskCompletionSource<MediaFrame>(TaskCreationOptions.RunContinuationsAsynchronously);
+        bool waiting = false;
+        var stalled = new AutoFallbackVideoChannel(new ReadChannel("UDP", async ct =>
+        {
+            await Task.Delay(Timeout.Infinite, ct);
+            throw new InvalidOperationException();
+        }), new ReadChannel("TCP/TLS", _ => reliable.Task), stalledControl, () => { }, value => reason = value,
+            bootstrapStalled: () => waiting);
+        var blocked = stalled.Read(timeout.Token);
+        stalled.PollBootstrap();
+        if (stalledControl.Length != 0) throw new IOException("Idle desktop incorrectly requested fallback");
+        waiting = true;
+        stalled.PollBootstrap();
+        while (stalledControl.Length == 0) await Task.Delay(5, timeout.Token);
+        reliable.SetResult(replacement);
+        if (await blocked != replacement || reason != "udp-bootstrap-timeout")
+            throw new IOException("Missing UDP frame held up a confirmed TCP replacement");
+        return 5;
     }
 
     private static async Task VerifyRecoveryDeadline()

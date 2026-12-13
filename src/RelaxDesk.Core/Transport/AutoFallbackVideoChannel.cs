@@ -20,6 +20,16 @@ internal sealed class AutoFallbackVideoChannel(
     private long _lastUdpSequence;
     private int _transportRevision;
     private bool _standbyUnavailable;
+    private TaskCompletionSource _bootstrapWake = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    // Reuse the viewer's existing foreground probe tick. A stalled decoder
+    // can wait indefinitely for a complete delta to trigger the read-side test.
+    internal void PollBootstrap()
+    {
+        var wake = Volatile.Read(ref _bootstrapWake);
+        if (Volatile.Read(ref _udp) is not null && !(directTcpInitial && TransportRevision == 0) &&
+            bootstrapStalled?.Invoke() == true) wake.TrySetResult();
+    }
 
     public string TransportName => Volatile.Read(ref _udp)?.TransportName ?? tcp.TransportName;
     public int TransportRevision => Volatile.Read(ref _transportRevision);
@@ -44,8 +54,24 @@ internal sealed class AutoFallbackVideoChannel(
         bool committedFallback = false;
         try
         {
-            while (await Task.WhenAny(pendingStandby, datagram).WaitAsync(cancellation) == pendingStandby || pendingStandby.IsCompleted)
+            bool bootstrapTimeout = false;
+            while (true)
             {
+                var wake = Volatile.Read(ref _bootstrapWake);
+                if (initialDirectTcp || bootstrapStalled is null)
+                    await Task.WhenAny(pendingStandby, datagram).WaitAsync(cancellation);
+                else
+                    await Task.WhenAny(pendingStandby, datagram, wake.Task).WaitAsync(cancellation);
+                if (wake.Task.IsCompleted)
+                {
+                    Volatile.Write(ref _bootstrapWake, new(TaskCreationOptions.RunContinuationsAsynchronously));
+                    bootstrapTimeout = !datagram.IsCompleted && bootstrapStalled?.Invoke() == true;
+                }
+                if (!pendingStandby.IsCompleted)
+                {
+                    if (datagram.IsCompleted || bootstrapTimeout) break;
+                    continue;
+                }
                 MediaFrame tcpFrame;
                 try { tcpFrame = await pendingStandby; }
                 catch (Exception error) when ((initialDirectTcp || standbyWriter is not null) && !cancellation.IsCancellationRequested &&
@@ -57,7 +83,13 @@ internal sealed class AutoFallbackVideoChannel(
                 if (tcpFrame.Sequence > _lastUdpSequence) break;
                 _standbyFrame = pendingStandby = Observe(tcp.Read(CancellationToken.None));
             }
-            if (!pendingStandby.IsCompleted)
+            if (bootstrapTimeout && !pendingStandby.IsCompleted && !datagram.IsCompleted)
+            {
+                reason = "udp-bootstrap-timeout";
+                viewerRequestedFallback = true;
+                await RequestFallback(cancellation);
+            }
+            else if (!pendingStandby.IsCompleted)
             {
                 try
                 {

@@ -587,7 +587,10 @@ internal sealed class RemoteDesktopSession : IDisposable
                 throw new IOException("Could not queue the network recovery probe");
 
             if (client.Video.TransportName == "UDP" && videoRecovery.CanSendInput && !networkProbe.ChangePending)
+            {
                 videoQueue?.PollBootstrap();
+                client.PollVideoBootstrap();
+            }
             long probe = Interlocked.Increment(ref sequence);
             var decision = videoRecovery.Poll(Environment.TickCount64, probe, networkProbe.ChangePending, OriginalPicture);
             if (decision is VideoStallAction.None or VideoStallAction.Healthy) continue;

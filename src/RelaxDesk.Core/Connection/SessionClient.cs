@@ -25,6 +25,10 @@ public sealed class SessionClient : IDisposable
     public event Action<string>? IceRecoveryDiagnostic;
     public bool RequestKeyFrameRepair { get; init; }
     public Func<bool>? VideoBootstrapStalled { get; init; }
+    public void PollVideoBootstrap()
+    {
+        if (Video is AutoFallbackVideoChannel automatic) automatic.PollBootstrap();
+    }
     public bool KeyFrameRepair { get; private set; }
     public long RepairedFragments => _datagramVideo?.RepairedFragments ?? 0;
     public Action? LargeVideoFrameLost { get; init; }

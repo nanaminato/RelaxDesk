@@ -848,6 +848,7 @@ public sealed partial class ViewerWindow : Window
                         {
                             if (connection.Video.TransportName == "UDP" && keyRecovery.TryRequest(timer: true))
                                 RequestKeyFrame();
+                            connection.PollVideoBootstrap();
                             if (_qualityRecovery.Active) PumpQualityRecovery(metrics.ReadCounters().ElapsedSeconds);
                         }
                         long received = Volatile.Read(ref receivedFrames);
