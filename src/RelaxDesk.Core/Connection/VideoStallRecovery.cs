@@ -13,6 +13,8 @@ public sealed class VideoStallRecovery
     private long _sequence, _started;
     private bool _enabled, _moving, _armed, _refresh, _queued, _slowReported, _behind;
     private long? _reply;
+    private int _motionSamples;
+    private bool _verifyStoppedMotion;
     public long GapMilliseconds { get; private set; }
 
     public long? ProbeRttMilliseconds
@@ -44,6 +46,7 @@ public sealed class VideoStallRecovery
     {
         lock (_sync)
         {
+            long newFrames = presented - _presented;
             bool output = presented != _presented;
             bool incoming = received != _received;
             bool input = inputs != _inputs;
@@ -52,7 +55,8 @@ public sealed class VideoStallRecovery
             {
                 _enabled = enabled && presented > 0;
                 _lastOutput = _lastReceive = _nextProbe = now;
-                _moving = _armed = false;
+                _moving = _armed = _verifyStoppedMotion = false;
+                _motionSamples = 0;
                 _sequence = 0;
                 return VideoStallAction.None;
             }
@@ -61,6 +65,10 @@ public sealed class VideoStallRecovery
             if (incoming) _lastReceive = now;
             if (output)
             {
+                // A single refresh frame must not rearm the idle check.
+                _motionSamples = newFrames >= 3 && GapMilliseconds <= 500
+                    ? Math.Min(2, _motionSamples + 1) : 0;
+                _verifyStoppedMotion = false;
                 bool resumed = _sequence != 0;
                 _lastOutput = now;
                 _armed = _moving;
@@ -74,6 +82,8 @@ public sealed class VideoStallRecovery
             {
                 _armed |= input || incoming;
                 if (!_armed || GapMilliseconds < 500 || now < _nextProbe) return VideoStallAction.None;
+                _verifyStoppedMotion = _motionSamples >= 2 && _lastReceive <= _lastOutput;
+                _motionSamples = 0;
                 _armed = _refresh = _queued = _slowReported = _behind = false;
                 _reply = null;
                 _sequence = nextSequence;
@@ -103,6 +113,15 @@ public sealed class VideoStallRecovery
             {
                 _slowReported = true;
                 return VideoStallAction.SlowReply;
+            }
+            // A quick pong verifies control, not video. Give a previously moving
+            // surface one independent refresh, then leave a quiet desktop alone.
+            if (_verifyStoppedMotion && !_refresh && _reply.HasValue && _lastReceive <= _lastOutput)
+            {
+                if (GapMilliseconds < 1250) return VideoStallAction.None;
+                _verifyStoppedMotion = false;
+                _refresh = true;
+                return VideoStallAction.Refresh;
             }
             if ((!_refresh && _reply.HasValue) || elapsed >= 5000)
             {

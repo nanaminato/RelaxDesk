@@ -9,6 +9,8 @@ internal sealed class AndroidVideoRecovery
 {
     readonly VideoStallRecovery stall = new();
     long lastVideoSequence;
+    public long LastSequence => Interlocked.Read(ref lastVideoSequence);
+    public long ReceivedFrames => Interlocked.Read(ref received);
     public static NetworkMode SelectNetwork(NetworkMode preference, bool preferTcp) =>
         preference == NetworkMode.Auto && preferTcp ? NetworkMode.Tcp : preference;
     public void ObserveFrame(long sequence) => Interlocked.Exchange(ref lastVideoSequence, sequence);

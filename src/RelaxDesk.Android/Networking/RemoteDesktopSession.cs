@@ -482,6 +482,10 @@ internal sealed class RemoteDesktopSession : IDisposable
                         var network = client.ReadVideoNetworkStatistics();
                         global::Android.Util.Log.Info("RelaxDeskContinuity", System.Text.Json.JsonSerializer.Serialize(new
                         {
+                            video_sequence = videoRecovery.LastSequence,
+                            accepted_frames = videoRecovery.ReceivedFrames,
+                            host_depth = client.HostVideoQueue?.Depth,
+                            host_wait_ms = client.HostVideoQueue?.BackpressureMilliseconds,
                             rx_packets = network?.Quic?.ReceivedPackets,
                             rx_reordered = network?.Quic?.ReorderedPackets,
                             host_tx_packets = network?.HostSend?.SentPackets,
@@ -517,8 +521,16 @@ internal sealed class RemoteDesktopSession : IDisposable
                     string worker = first == controlReadTask ? "control-read" : first == controlWriteTask ? "control-write" :
                         first == heartbeatTask ? "heartbeat" : first == networkProbeTask ? "probe" :
                         first == videoReadTask ? "video-read" : first == decodeTask ? "decode" : "telemetry";
+                    var failure = first.Exception?.GetBaseException();
+                    string detail = failure switch
+                    {
+                        IOException { Message: "TCP fallback did not receive a frame before the deadline" } => "standby-timeout",
+                        IOException { Message: "Invalid Host media statistics" } => "media-stats",
+                        System.Net.Sockets.SocketException socket => socket.SocketErrorCode.ToString(),
+                        _ => "other"
+                    };
                     global::Android.Util.Log.Info("RelaxDesk",
-                        $"session_worker_end correlation_id={diagnosticId} worker={worker} state={first.Status} error={first.Exception?.GetBaseException().GetType().Name ?? "none"} video_revision={client.VideoTransportRevision}");
+                        $"session_worker_end detail={detail} last_sequence={videoRecovery.LastSequence} presented={Interlocked.Read(ref videoSubmissions)} correlation_id={diagnosticId} worker={worker} state={first.Status} error={first.Exception?.GetBaseException().GetType().Name ?? "none"} video_revision={client.VideoTransportRevision}");
                 }).ConfigureAwait(false);
         }
         catch (Exception error) when (!ct.IsCancellationRequested && HasPresentedFrame && ConnectionRecovery.IsTransient(error))
