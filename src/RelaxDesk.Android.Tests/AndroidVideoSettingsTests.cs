@@ -206,6 +206,15 @@ internal static class AndroidVideoSettingsTests
         foreach (int second in new[] { 26, 31, 36 }) ObserveClean(second, 1);
         settings.Pump(36);
         Check(sent.Count == 2 && sent.Last().VideoSettings is { MaximumHeight: 2160, Bitrate: 6_000_000 });
+        PresentChange(3);
+        Healthy(56);
+        Check(sent.Last().VideoSettings is { MaximumHeight: 2160, Bitrate: 9_000_000 });
+        PresentChange(4);
+        Check(settings.OnLargeFrameLoss(63) && sent.Last().VideoSettings is { MaximumHeight: 2160, Bitrate: 6_000_000 });
+        PresentChange(5);
+        Healthy(90);
+        Check(sent.Count == 4);
+        Check(settings.OnLargeFrameLoss(91) && sent.Last().VideoSettings is { MaximumHeight: 1080, Bitrate: 5_000_000 });
         sent.Clear();
         settings = new(offered.RequestedSettings(true), offered, Send, clock, allowScaling: true, negotiatedPreferences: offered);
         settings.Presented(Frame(1));

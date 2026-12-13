@@ -17,6 +17,8 @@ public sealed class VideoQualityRecovery
     double lastHealthy = double.NegativeInfinity;
     long previousFrames;
     bool rollbackPending;
+    VideoSettings? beforeBitrateProbe;
+    double bitrateProbeUntil;
     public bool Active => protectUntil.HasValue;
     public bool ShouldReduceAfterStall(double seconds) => Active || seconds - lastLargeLoss <= 5;
 
@@ -29,6 +31,18 @@ public sealed class VideoQualityRecovery
         // multiple reads. Don't count those as separate congestion episodes.
         if (gap < 0.75) return null;
         lastLargeLoss = seconds;
+        // A bitrate-only probe already demonstrated a working resolution.
+        // Revert it once, without counting a failed resolution promotion.
+        if (beforeBitrateProbe is { } previous && seconds <= bitrateProbeUntil && model.Ready &&
+            model.Current is { } current && current.Generation == previous.Generation + 1 &&
+            current.MaximumHeight == previous.MaximumHeight && current.Bitrate > previous.Bitrate)
+        {
+            beforeBitrateProbe = null;
+            protectUntil = earliestUpgrade = seconds + 60;
+            goodSamples = cleanWindows = 0;
+            preceding = null;
+            return current with { Bitrate = previous.Bitrate };
+        }
         if (protectUntil.HasValue) return BackOff(model, seconds);
         if (gap > 5 || !model.Ready) return null;
         return BackOff(model, seconds);
@@ -37,6 +51,7 @@ public sealed class VideoQualityRecovery
     // A failed probe should not wait for a second large keyframe to be lost.
     public VideoSettings? BackOff(ViewerVideoSettings model, double seconds)
     {
+        beforeBitrateProbe = null;
         protectUntil = seconds + 35;
         earliestUpgrade = seconds + 15;
         goodSamples = cleanWindows = 0;
@@ -111,7 +126,15 @@ public sealed class VideoQualityRecovery
             earliestUpgrade = seconds + 10;
             goodSamples = cleanWindows = 0;
             preceding = null;
-            return model.ApplyKnownHostLimits(target) != model.Current ? target : null;
+            var projected = model.ApplyKnownHostLimits(target);
+            var current = model.Current;
+            if (projected.MaximumHeight == current.MaximumHeight && projected.Bitrate > current.Bitrate &&
+                projected.FramesPerSecond == current.FramesPerSecond)
+            {
+                beforeBitrateProbe = current;
+                bitrateProbeUntil = seconds + 30;
+            }
+            return projected != current ? target : null;
         }
         return null;
     }
