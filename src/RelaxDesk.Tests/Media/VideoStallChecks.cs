@@ -99,12 +99,17 @@ internal static class VideoStallChecks
               rebuild.ShouldRebuild(24000, 30000, 30000, false, 43000, 55000), "require stable automatic upgrade");
         Check(rebuild.ShouldRebuild(24000, 25500, 30000, true, 44000, 1000) &&
               rebuild.ShouldRebuild(24000, 18000, 30000, false, 45000, 5000), "preserve explicit settings and protective reductions");
+        Check(!rebuild.ShouldRebuild(30000, 22500, 30000, false, 50000, 12000, true) &&
+              !rebuild.ShouldRebuild(30000, 22500, 30000, false, 57999, 20000, true) &&
+              rebuild.ShouldRebuild(30000, 22500, 30000, false, 58000, 20000, true) &&
+              rebuild.ShouldRebuild(30000, 16860, 30000, false, 59000, 20000, true),
+              "coalesce shallow queue corrections and preserve sustained or deep reductions");
         var queueRate = new QuicBitrateController();
         queueRate.ObserveProducerWait(1000, 0, 20);
         queueRate.ObserveProducerWait(2000, 200, 40);
         Check(queueRate.Target(30_000_000) == 30_000_000, "ignore one send backlog");
         queueRate.ObserveProducerWait(3000, 400, 60);
-        Check(queueRate.Target(30_000_000) == 22_500_000 && queueRate.Target(300_000) == 300_000,
+        Check(queueRate.TargetWithCause(30_000_000) == (22_500_000, true) && queueRate.Target(300_000) == 300_000,
             "ease recovered producer wait without shrinking thin links");
         for (int i = 1; i <= 8; i++) queueRate.ObserveProducerWait(3000 + i * 1000, 400, 60);
         Check(queueRate.Target(30_000_000) == 22_500_000, "silence cannot raise target");

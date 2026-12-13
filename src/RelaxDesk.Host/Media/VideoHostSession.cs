@@ -2088,7 +2088,7 @@ internal static class VideoHostSession
         var producer = Task.Factory.StartNew(() => Produce(queue, backend, capabilities, () => Interlocked.Exchange(ref forceKeyFrame, 0) != 0,
             (stage, frames, error) => { if (!session.IsCancellationRequested) failures.Record("capture-encode", stage, frames, error); }, session.Token,displaySelection,displays,(state,topology)=>WriteControl(new(topology?"display-topology-v2":"display-state-v2",DisplayState:state)).GetAwaiter().GetResult(),ReleaseDisplayInput,audioTicket is not null,video,state=>WriteControl(state).GetAwaiter().GetResult(),
                 ceiling => (Volatile.Read(ref activeRecovered)?.Adaptation ??
-                    (Volatile.Read(ref fallbackRequested) == 0 ? adaptation : null))?.Target(ceiling) ?? ceiling,desktopPause,hello.PointerBrotli == true,elevated?.Desktop,
+                    (Volatile.Read(ref fallbackRequested) == 0 ? adaptation : null))?.TargetWithCause(ceiling) ?? (ceiling, false),desktopPause,hello.PointerBrotli == true,elevated?.Desktop,
                 (epoch,generation)=>Volatile.Write(ref desktopBinding,new(epoch,generation)),
                 pointerQueue is null ? null : item => pointerQueue.Write(item), highChroma, requireBitrateTarget: videoPolicy.MaximumBitrate is not null,
                 encoderPreference: hello.VideoProfile?.Encoder ?? VideoEncoderPreference.Auto, gopSeconds: hello.VideoProfile?.GopSeconds ?? 0,
@@ -2517,7 +2517,10 @@ internal static class VideoHostSession
         public void Dispose() => Connection?.Dispose();
     }
 
-    private static void Produce(LatestQueue<QueuedFrame> queue, string backend, string[] capabilities, Func<bool> requestedKeyFrame, Action<string, long, Exception> failed, CancellationToken ct,WindowsDisplaySelection? displaySelection,HostDisplaySession? displays,Action<DisplaySessionInfo,bool> displayChanged,Action releaseInput,bool commonClock=false,HostVideoSettings? video=null,Action<Packet>? videoChanged=null,Func<int,int>? bitrateTarget=null,DesktopElevationPause? desktopPause=null, bool compressPointer=false, ServiceDesktopConnection? serviceDesktop=null,Action<long,long>? desktopChanged=null, Action<PointerObservation>? pointerUpdated=null, H264444Codec? highChroma=null, bool requireBitrateTarget=false, VideoEncoderPreference encoderPreference=VideoEncoderPreference.Auto, int gopSeconds=0, VideoRateControlPreference rateControl=VideoRateControlPreference.Auto, int qualityQp=0, EncoderPolicyApplied encoderPolicy=EncoderPolicyApplied.None, Action<Packet>? reportEncoder=null, Action<long>? reportQueueWait=null, ChromaCapturePacer? chromaPacer=null, bool reportCaptureSize=false, Func<long>? readPauseRevision=null, Func<bool>? disableHevc=null, Action<long,long>? reportProgress=null, ProducerWatchdog? watchdog=null)
+    // This large, long-lived loop never needs a tier transition mid-session.
+    // Pay the optimizing JIT cost once before the first capture.
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveOptimization)]
+    private static void Produce(LatestQueue<QueuedFrame> queue, string backend, string[] capabilities, Func<bool> requestedKeyFrame, Action<string, long, Exception> failed, CancellationToken ct,WindowsDisplaySelection? displaySelection,HostDisplaySession? displays,Action<DisplaySessionInfo,bool> displayChanged,Action releaseInput,bool commonClock=false,HostVideoSettings? video=null,Action<Packet>? videoChanged=null,Func<int,(int Bitrate, bool QueueOnly)>? bitrateTarget=null,DesktopElevationPause? desktopPause=null, bool compressPointer=false, ServiceDesktopConnection? serviceDesktop=null,Action<long,long>? desktopChanged=null, Action<PointerObservation>? pointerUpdated=null, H264444Codec? highChroma=null, bool requireBitrateTarget=false, VideoEncoderPreference encoderPreference=VideoEncoderPreference.Auto, int gopSeconds=0, VideoRateControlPreference rateControl=VideoRateControlPreference.Auto, int qualityQp=0, EncoderPolicyApplied encoderPolicy=EncoderPolicyApplied.None, Action<Packet>? reportEncoder=null, Action<long>? reportQueueWait=null, ChromaCapturePacer? chromaPacer=null, bool reportCaptureSize=false, Func<long>? readPauseRevision=null, Func<bool>? disableHevc=null, Action<long,long>? reportProgress=null, ProducerWatchdog? watchdog=null)
     {
         long desktopEpoch = serviceDesktop?.Epoch ?? 0;
         int configuredBitrate = 0, rejectedBitrate = 0, bitrateStatus = 0;
@@ -2667,7 +2670,7 @@ internal static class VideoHostSession
                         }
                         if (inServiceSecure && displays?.Switch.Unavailable != true && (displays is null || displays.Switch.Configured))
                         {
-                            int preBitrate = bitrateTarget?.Invoke(activeVideo.Bitrate) ?? activeVideo.Bitrate;
+                            int preBitrate = bitrateTarget?.Invoke(activeVideo.Bitrate).Bitrate ?? activeVideo.Bitrate;
                             int preFps = Math.Min(QuicBitrateController.FramesPerSecond(activeVideo.FramesPerSecond, preBitrate), 30);
                             if (frameWait.WaitForCancellation(pacer.Delay(preFps))) break;
                             pacer.Started();
@@ -2761,7 +2764,7 @@ internal static class VideoHostSession
                         if (rebuildEncoder) { encoder?.Dispose(); encoder = null; softwareEncodeRate.Reset(); }
                         activeVideo = desired; forceNextKeyFrame = true; videoKeyAttempts = 0;
                     }
-                    int desiredBitrate = bitrateTarget?.Invoke(activeVideo.Bitrate) ?? activeVideo.Bitrate;
+                    var (desiredBitrate, queueOnly) = bitrateTarget?.Invoke(activeVideo.Bitrate) ?? (activeVideo.Bitrate, false);
                     int effectiveFps = activeVideo.FramesPerSecond;
                     // 4:4:4 CRF and RGB lossless do not encode to the H.264 bitrate target.
                     if (MediaProtocol.IsStandardVideo(codec) && (highChroma is null || serviceSecure))
@@ -3033,10 +3036,10 @@ internal static class VideoHostSession
                     RetiringBitrateEncoder? retiredEncoder = null;
                     bool rebuildAllowed = rebuildPolicy.ShouldRebuild(configuredBitrate, desiredBitrate,
                         activeVideo.Bitrate, bitrateOnlySettingsChange, clock.ElapsedMilliseconds,
-                        lastBitrateRebuild == 0 ? long.MaxValue : (long)Stopwatch.GetElapsedTime(lastBitrateRebuild).TotalMilliseconds);
+                        lastBitrateRebuild == 0 ? long.MaxValue : (long)Stopwatch.GetElapsedTime(lastBitrateRebuild).TotalMilliseconds, queueOnly);
                     if (encoder is not null && rejectedBitrate == desiredBitrate && rebuildAllowed)
                     {
-                        HostSessionLog.Write($"adaptive_bitrate stage=rebuild_begin sequence={sequence} current={configuredBitrate} target={desiredBitrate}");
+                        HostSessionLog.Write($"adaptive_bitrate stage=rebuild_begin sequence={sequence} current={configuredBitrate} target={desiredBitrate} queue_only={queueOnly}");
                         lastBitrateRebuild = Stopwatch.GetTimestamp();
                         bool explicitBitrateChange = bitrateOnlySettingsChange;
                         bitrateOnlySettingsChange = false;

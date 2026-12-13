@@ -30,13 +30,21 @@ internal static class ProducerStackProbe
             if (thread is null) { Console.WriteLine("result=thread-gone"); return; }
             var state = parent.Threads.Cast<ProcessThread>().FirstOrDefault(t => t.Id == thread.OSThreadId);
             string wait = state?.ThreadState == System.Diagnostics.ThreadState.Wait ? state.WaitReason.ToString() : "running";
+            var cpu = state?.TotalProcessorTime;
             var frames = thread.EnumerateStackTrace(false, 48).Take(24).Select(f =>
             {
                 var method = f.Method;
                 if (method is null) return f.Kind.ToString();
-                return $"{method.Type?.Name}.{method.Name}+IL_{method.GetILOffset(f.InstructionPointer):X4}";
+                int il = method.GetILOffset(f.InstructionPointer);
+                string offset = il >= 0 ? $"IL_{il:X4}" :
+                    method.NativeCode != 0 && f.InstructionPointer >= method.NativeCode &&
+                    f.InstructionPointer - method.NativeCode < 0x100000 ?
+                    $"native_{f.InstructionPointer - method.NativeCode:X}" : "unknown";
+                return $"{method.Type?.Name}.{method.Name}+{offset}";
             }).ToArray();
-            Console.WriteLine($"result={(frames.Length > 0 ? "ok" : "empty")} os_thread={thread.OSThreadId} wait={wait} frames={string.Join(" <- ", frames)}");
+            Thread.Sleep(120);
+            var elapsedCpu = state?.TotalProcessorTime - cpu;
+            Console.WriteLine($"result={(frames.Length > 0 ? "ok" : "empty")} os_thread={thread.OSThreadId} wait={wait} cpu_delta_ms={elapsedCpu?.TotalMilliseconds:F1} frames={string.Join(" <- ", frames)}");
         }
         catch (Exception e) { Console.WriteLine($"result=unavailable type={e.GetType().Name}"); }
     }

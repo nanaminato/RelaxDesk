@@ -57,14 +57,17 @@ public sealed class QuicBitrateController
     }
 
     // Never exceeds the ceiling; never below min(PolicyFloor, ceiling).
-    public int Target(int ceiling)
+    public int Target(int ceiling) => TargetWithCause(ceiling).Bitrate;
+
+    public (int Bitrate, bool QueueOnly) TargetWithCause(int ceiling)
     {
-        if (ceiling <= 0) return 0;
+        if (ceiling <= 0) return (0, false);
         int scale = Volatile.Read(ref _scale);
+        bool unconstrained = scale == FullScale;
         // A queue correction must not lower the frame-rate cap on thin links.
         if (ceiling >= 5_000_000) scale = Math.Min(scale, Volatile.Read(ref _queueScale));
         long scaled = (long)ceiling * scale / FullScale;
-        return (int)Math.Clamp(scaled, Math.Min(PolicyFloor, ceiling), ceiling);
+        return ((int)Math.Clamp(scaled, Math.Min(PolicyFloor, ceiling), ceiling), unconstrained && scale < FullScale);
     }
 
     // Frame-rate cap when the adapted target is too small for the requested rate.
