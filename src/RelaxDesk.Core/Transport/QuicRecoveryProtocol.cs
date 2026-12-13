@@ -16,6 +16,12 @@ public static class QuicRecoveryProtocol
     public const string IceDescriptionKind = "quic-ice-recovery-description-v2";
     public static readonly TimeSpan IceNominationLimit = TimeSpan.FromSeconds(40);
     public static readonly TimeSpan MinimumRetryInterval = TimeSpan.FromSeconds(15);
+    public static TimeSpan VideoRetryInterval(long attempt) => attempt switch
+    {
+        1 => TimeSpan.FromSeconds(5),
+        2 => TimeSpan.FromSeconds(10),
+        _ => MinimumRetryInterval
+    };
     public static TimeSpan DirectControlRetryInterval(long attempt, long lastConfirmedAttempt)
     {
         if (lastConfirmedAttempt <= 0 || attempt <= lastConfirmedAttempt) return MinimumRetryInterval;

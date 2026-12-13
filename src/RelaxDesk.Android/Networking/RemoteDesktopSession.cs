@@ -271,6 +271,7 @@ internal sealed class RemoteDesktopSession : IDisposable
             RequestQuicAttachments = datagrams && MobileQuicDatagrams.ReliableStreamsAvailable,
             RequestQuicControl = datagrams && MobileQuicDatagrams.ReliableStreamsAvailable,
             RequestControlFallback = true,
+            ProtectControlOnVideoFallback = videoTransport == NetworkMode.Auto && relayTarget is null,
             RequestDirectControlMigration = allowLocalCandidates,
             ControlFallbackCommitted = ReleaseAllInputs,
             OpenIceVideo = datagrams && relay is not null ? () => LibjuiceIceVideoPath.TryOpen(stunOverride: stunHost) : null,

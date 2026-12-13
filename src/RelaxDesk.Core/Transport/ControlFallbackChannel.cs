@@ -15,6 +15,7 @@ public sealed class ControlFallbackChannel(Stream primary, Stream standby, bool 
     private static readonly Packet KeepAlive = new("control-standby-ping-v1");
     private readonly SemaphoreSlim _writer = new(1);
     private readonly TaskCompletionSource _fault = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly TaskCompletionSource _handoff = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private Task<Packet>? _standbyPacket;
     private bool _requestConsumed;
     private int _switched;
@@ -27,6 +28,13 @@ public sealed class ControlFallbackChannel(Stream primary, Stream standby, bool 
     private Packet ReadyMarker(long sequence) => preserveInput ? Ready with { DisplayGeneration = sequence } : Ready;
 
     public bool UsesPrimary => Volatile.Read(ref _switched) == 0;
+
+    // A confirmed video fallback on the same QUIC connection is an early
+    // warning. Only the reader may consume Ready and commit the TLS handoff.
+    internal bool RequestStandby() =>
+        !host && !preserveInput && UsesPrimary && !lifetime.IsCancellationRequested &&
+        Volatile.Read(ref _standbyLost) == 0 && Volatile.Read(ref _standbyPacket) is { IsCompleted: false } &&
+        _fault.TrySetResult();
 
     // Terminal only. The QUIC endpoint may be torn down before its queued
     // writes reach the peer. Legacy viewers already watch the original TLS
@@ -67,6 +75,14 @@ public sealed class ControlFallbackChannel(Stream primary, Stream standby, bool 
     public async Task Write(Packet packet, CancellationToken cancellation)
     {
         await _writer.WaitAsync(cancellation).ConfigureAwait(false);
+        if (!host && !preserveInput && UsesPrimary && _fault.Task.IsCompleted)
+        {
+            // Do not silently discard new commands, or block the reader's writer lock.
+            _writer.Release();
+            try { await _handoff.Task.WaitAsync(TimeSpan.FromSeconds(5), cancellation).ConfigureAwait(false); }
+            catch (TimeoutException error) { throw new IOException("Control handoff timed out", error); }
+            await _writer.WaitAsync(cancellation).ConfigureAwait(false);
+        }
         try
         {
             if (!UsesPrimary)
@@ -81,8 +97,17 @@ public sealed class ControlFallbackChannel(Stream primary, Stream standby, bool 
                 _lastInputSent = packet.Sequence;
                 if (_inputJournal.Count >= 1024) _fault.TrySetResult();
             }
-            if (_fault.Task.IsCompleted) return;
-            try { await Wire.Write(primary, packet, cancellation).ConfigureAwait(false); }
+            if ((host || preserveInput) && _fault.Task.IsCompleted) return;
+            using var budget = Volatile.Read(ref _standbyLost) == 0
+                ? CancellationTokenSource.CreateLinkedTokenSource(cancellation) : null;
+            budget?.CancelAfter(TimeSpan.FromMilliseconds(1200));
+            try { await Wire.Write(primary, packet, budget?.Token ?? cancellation).ConfigureAwait(false); }
+            catch (OperationCanceledException) when (budget?.IsCancellationRequested == true &&
+                !cancellation.IsCancellationRequested && !lifetime.IsCancellationRequested && Volatile.Read(ref _standbyLost) == 0)
+            {
+                // Leave time for the reader to switch before the outer control deadline.
+                _fault.TrySetResult();
+            }
             catch (Exception error) when (Volatile.Read(ref _standbyLost) == 0 && CanFallback(error, cancellation))
             {
                 // The peer may already have received this packet. Never replay it.
@@ -156,6 +181,8 @@ public sealed class ControlFallbackChannel(Stream primary, Stream standby, bool 
         try
         {
             await Task.WhenAny(incoming, _standbyPacket, _fault.Task).WaitAsync(cancellation).ConfigureAwait(false);
+            if (incoming.IsCompletedSuccessfully && ConnectionRecovery.IsExplicitEnd(incoming.Result))
+                return incoming.Result;
             if (incoming.IsFaulted && !CanFallback(incoming.Exception!.GetBaseException(), cancellation))
                 return await incoming.ConfigureAwait(false);
             if (!_fault.Task.IsCompleted && _standbyPacket.IsFaulted && CanFallback(_standbyPacket.Exception!.GetBaseException(), cancellation))
@@ -215,6 +242,7 @@ public sealed class ControlFallbackChannel(Stream primary, Stream standby, bool 
                         await Wire.Write(standby, packet, deadline.Token).ConfigureAwait(false);
                 }
                 Volatile.Write(ref _switched, 1);
+                _handoff.TrySetResult();
                 if (!preserveInput) afterCommit?.Invoke();
             }
             finally { _writer.Release(); }

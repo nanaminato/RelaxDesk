@@ -138,13 +138,22 @@ public sealed partial class ViewerWindow : Window
         _nativeView?.ReleaseInputCapture();
     }
 
+    private bool _gatewayStopRequested;
+
     private void ExerciseWindow(int count)
     {
         if (_smoke?.IdleSessionTest == true && count == 1)
         {
             var idle = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(_smoke.GatewayAuto ? 38 : 25) };
             var owner = _session;
-            idle.Tick += (_, _) => { idle.Stop(); if (ReferenceEquals(owner, _session)) Close(); }; idle.Start();
+            idle.Tick += (_, _) =>
+            {
+                idle.Stop();
+                if (!ReferenceEquals(owner, _session)) return;
+                _gatewayStopRequested = _smoke.GatewayProbe;
+                Close();
+            };
+            idle.Start();
         }
         if (_smoke?.IdleRepaintTest == true && count == 1)
         {
@@ -304,6 +313,7 @@ public sealed partial class ViewerWindow : Window
                 ? message => ViewerSessionLog.Record(message, correlationId: diagnosticId) : null,
             RequestKeyFrameRepair = !target.RgbLossless && (canOfferUdp || target.RecoverUdpAfterTcpReconnect),
             VideoBootstrapStalled = protectVideo ? BootstrapStalled : null,
+            ProtectControlOnVideoFallback = target.Network == NetworkMode.Auto && relay is null,
             LargeVideoFrameLost = protectVideo && requestVideoScaling ? LargeFrameLost : null,
             RequestTcpVideoRebind = true, OfferHevc = offerHevc, RequestedInitialVideoSettings = initialVideo, RequestedVideoProfile = requestedVideoProfile, RequestEncoderStatus = true, RequestVideoPause = true, AllowLoopbackDirectCandidatesForTests = localRelayFixture, ClientPlatform = "Windows", OfferMicrophone = MicrophoneOpusEncoder.IsPackaged, SupportsSystemOpus = SystemAudioOpus.IsPackaged, RequestAudioDatagrams = true, AudioQuality = _preferences.AudioQuality, DeflateOnly = target.RgbLossless, OfferLosslessRgbTiles = target.RgbLossless && _smoke?.BitmapProbeRgbFullFrames != true, OfferH264444 = highChroma is not null, OfferH264444SixThreads = H264444Codec.CanUseSixThreads, OfferH264444ShortGop = _smoke?.BitmapProbeChromaShortGop == true, Transport = _smoke?.BitmapProbeTransport ?? relay, PathPreference = target.PathPreference, RequiredDirectEndpoint = target.RequiredDirectEndpoint, AdditionalDirectEndpoints = target.AdditionalDirectEndpoints, DeviceProfileId = target.DeviceProfileId, DirectPathCache = ApprovedDirectPathCache.Desktop, RequestTotp = RequestTotpCode, OpenIceVideo = relay is null ? null : () => LibjuiceIceVideoPath.TryOpen(), OpenRecoveryIceVideo = relay is null ? null : attempt => LibjuiceIceVideoPath.TryOpen(stunAttempt: attempt), RecoverDirectQuicAfterTcpReconnect = target.RecoverUdpAfterTcpReconnect && relay is null, RecoverIceAfterTcpReconnect = target.RecoverUdpAfterTcpReconnect && LibjuiceIceVideoPath.Available, RequestedFeatures = target.Features,RequestPointerCompression=true,RequestPointerSync=_requestPointerSyncForVerification,RequestVideoScaling=requestVideoScaling,RequestClipboardRecovery=true,RequestAudioRecovery=true,RequestFileRecovery=true,RequestControlFallback=true,RequestDirectControlMigration=true,ControlTrafficCounters=controlCounters,ControlFallbackCommitted=OnControlFallback,RequestClipboardImagePull=_fileClipboardVerificationFactory is null,RequestClipboardPull=_fileClipboardVerificationFactory is null,RequestQuicRecovery=_smoke is null || _smoke.GatewayAuto || autoRecoveryTest,RequestQuicFile=canOfferUdp,RequestQuicAttachments=canOfferUdp,RequestQuicControl=canOfferUdp && target.UserName is not null && _smoke is null,Network=target.Network,OpenDeviceKey=target.FullControl ? _sessionDeviceKeyForVerification ?? WindowsDeviceKey.Open : null,ConnectQuic=canOfferUdp || target.RecoverUdpAfterTcpReconnect && WindowsQuicDatagrams.ReadTlsProvider() is not null ? OpenQuic : null,RequestedDisplayVersion=target.DisplayVersion,RequestedVideoVersion=VideoSettingsProtocol.Version }; using var abort = cancellation.Token.Register(connection.Dispose);
         string attemptStage = "connect";
@@ -1549,7 +1559,11 @@ public sealed partial class ViewerWindow : Window
             else if (_smoke is not null && !_smoke.ReconnectTest)
             {
                 var resources = GraphicsDiagnostics.Resources();
-                bool faultsVerified = (!_smoke.IdleSessionTest || (heartbeatReplies >= 4 && pacing.Elapsed.TotalSeconds >= 25 && (receivedFrames == 1 || _smoke.DesktopSample))) && (!_smoke.IdleRepaintTest || (idleRepaints >= 2 && resizeCount >= 2 && receivedFrames == 1)) && (!_smoke.SimulateDeviceLoss || (simulatedLosses == 3 && gpuFrames >= 30 && cpuFrames > 0)) && (!_smoke.SimulateGap || (keyframeRequests > 0 && rendererGenerations >= 2));
+                bool gatewayHealthy = !_smoke.GatewayProbe || (_gatewayStopRequested &&
+                    _lastPipelineFailure is null && attemptError is null or OperationCanceledException);
+                if (!gatewayHealthy)
+                    Console.Error.WriteLine($"gateway_failure worker={_lastPipelineFailure?.Worker} stage={_lastPipelineFailure?.Stage} error={(_lastPipelineFailure?.Error ?? attemptError)?.GetType().Name}");
+                bool faultsVerified = gatewayHealthy && (!_smoke.IdleSessionTest || (heartbeatReplies >= 4 && pacing.Elapsed.TotalSeconds >= 25 && (receivedFrames == 1 || _smoke.DesktopSample))) && (!_smoke.IdleRepaintTest || (idleRepaints >= 2 && resizeCount >= 2 && receivedFrames == 1)) && (!_smoke.SimulateDeviceLoss || (simulatedLosses == 3 && gpuFrames >= 30 && cpuFrames > 0)) && (!_smoke.SimulateGap || (keyframeRequests > 0 && rendererGenerations >= 2));
                 bool visibilityVerified = !_smoke.FixedMediaBudget || !_smoke.RequireGpu || (gpuFrames >= _smoke.Frames * .9 && hiddenPresents == 0 && occludedPresents == 0);
                 bool recoveryVerified = !autoRecoveryTest || recoveryTcpFrames >= 5 && recoveryUdpFrames >= 5 && heartbeatReplies >= 2 && recoveryFrameIntervalMs is > 0;
                 bool statisticsVerified = _smoke.BitmapProbeStatistics != true || statisticsProbe is { Updates: >= 2 };

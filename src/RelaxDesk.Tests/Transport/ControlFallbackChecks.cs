@@ -10,6 +10,10 @@ internal static class ControlFallbackChecks
 {
     public static async Task Run()
     {
+        await ProactiveHandoff();
+        await ProactiveHandoff(stallWrite: true);
+        if (!new long[] { 1, 2, 3, long.MaxValue }.Select(n => QuicRecoveryProtocol.VideoRetryInterval(n).TotalSeconds)
+            .SequenceEqual([5d, 10d, 15d, 15d])) throw new IOException("Direct video retry backoff changed");
         await ReplacementNotice("media-read");
         await ReplacementNotice("control-write");
         using var budget = new CancellationTokenSource(TimeSpan.FromSeconds(6));
@@ -46,6 +50,37 @@ internal static class ControlFallbackChecks
         await RecoveredControlPreservesOrderedInput();
         await FallbackReplaysOnlyUnreceivedInput();
         DirectControlBackoff();
+    }
+
+    private static async Task ProactiveHandoff(bool stallWrite = false)
+    {
+        using var budget = new CancellationTokenSource(TimeSpan.FromSeconds(6));
+        var ct = budget.Token;
+        var primary = await OpenPair(ct);
+        var standby = await OpenPair(ct);
+        using var vp = primary.Viewer;
+        using var hp = primary.Host;
+        using var vs = standby.Viewer;
+        using var hs = standby.Host;
+        using var stalled = new LostWriteReceipt(vp.GetStream(), stall: true);
+        var viewer = new ControlFallbackChannel(stallWrite ? stalled : vp.GetStream(), vs.GetStream(), false, ct);
+        var host = new ControlFallbackChannel(hp.GetStream(), hs.GetStream(), true, ct);
+        var read = viewer.Read(ct);
+        if (stallWrite)
+            await viewer.Write(new("ping-v2", Sequence: 2), ct);
+        if ((!stallWrite && !viewer.RequestStandby()) || viewer.RequestStandby() || host.RequestStandby())
+            throw new IOException("Expected a single viewer-initiated handoff");
+        var ping = new Packet("ping-v2", Sequence: 3);
+        var queued = viewer.Write(ping, ct);
+        if (queued.IsCompleted) throw new IOException("Write bypassed pending control confirmation");
+        var request = await host.Read(ct);
+        await queued;
+        if (request != ping || viewer.UsesPrimary || host.UsesPrimary || viewer.RequestStandby())
+            throw new IOException("Queued packet was lost or delivered on the wrong transport");
+        var pong = new Packet("pong-v2", Sequence: 3);
+        await host.Write(pong, ct);
+        if (await read != pong) throw new IOException("TLS control could not complete a round trip");
+        Console.WriteLine("PASS video fallback moves control to standby without dropping queued commands");
     }
 
     private static async Task ReplacementNotice(string firstStage)
@@ -262,7 +297,7 @@ internal static class ControlFallbackChecks
         catch { viewer.Dispose(); throw; }
     }
 
-    private sealed class LostWriteReceipt(Stream inner) : Stream
+    private sealed class LostWriteReceipt(Stream inner, bool stall = false) : Stream
     {
         public override bool CanRead => true;
         public override bool CanWrite => true;
@@ -277,6 +312,7 @@ internal static class ControlFallbackChecks
         public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken ct = default) => inner.ReadAsync(buffer, ct);
         public override async ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken ct = default)
         {
+            if (stall) await Task.Delay(Timeout.Infinite, ct);
             await inner.WriteAsync(buffer, ct);
             throw new IOException("Injected failure after delivery");
         }

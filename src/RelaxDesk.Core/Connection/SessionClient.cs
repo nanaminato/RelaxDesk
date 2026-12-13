@@ -455,6 +455,33 @@ public sealed class SessionClient : IDisposable
     private Task? _prepareDirectControl;
     private Stream? _trackedRelayControl;
     public bool RequestControlFallback { get; init; }
+    public bool ProtectControlOnVideoFallback { get; init; }
+
+    private long _lastLargeLoss;
+    private void OnLargeFrameLost()
+    {
+        // Repeated assembly loss can starve the reliable control stream well
+        // before the video silence limit. Request TLS before sending a new
+        // video settings generation so its ACK has a working return path.
+        if (ProtectControlOnVideoFallback && _controlFallback is { UsesPrimary: true } control)
+        {
+            long now = System.Diagnostics.Stopwatch.GetTimestamp();
+            long last = Interlocked.Exchange(ref _lastLargeLoss, now);
+            if (last != 0 && System.Diagnostics.Stopwatch.GetElapsedTime(last, now) <= TimeSpan.FromSeconds(2) &&
+                control.RequestStandby())
+                VideoReceiveDiagnostic?.Invoke("control_handoff reason=udp-large-loss");
+        }
+        LargeVideoFrameLost?.Invoke();
+    }
+
+    private void VideoPathChanged(string? reason)
+    {
+        Interlocked.Exchange(ref _lastLargeLoss, 0);
+        VideoFallback = reason;
+        if (ProtectControlOnVideoFallback && reason is not null && reason.StartsWith("udp-", StringComparison.Ordinal) &&
+            _controlFallback?.RequestStandby() == true)
+            VideoReceiveDiagnostic?.Invoke("control_handoff reason=udp-video-fallback");
+    }
     public bool RequestDirectControlMigration { get; init; }
     public bool SupportsControlFallback => _controlFallback is not null || _prepareDirectControl is not null || _quicRecoveryControl is not null;
     public bool UsesMigratedDirectControl => _directControlMigration?.UsesDirect == true;
@@ -538,7 +565,7 @@ public sealed class SessionClient : IDisposable
                 (Func<CancellationToken, ValueTask<ReadOnlyMemory<byte>>>)candidate.ReceiveAsync;
             var channel = new DatagramVideoChannel(budget, candidate.SendAsync, receiveVideo,
                 DisplayVersion != 0, VideoVersion != 0, detectSilence: true, missingTailDetected: () => MissingVideoTailDetected?.Invoke(),
-                recoveryDiagnostic: diagnostic is null ? VideoReceiveDiagnostic : Report) { LargeFrameLost = LargeVideoFrameLost, KeyFrameRepair = KeyFrameRepair };
+                recoveryDiagnostic: diagnostic is null ? VideoReceiveDiagnostic : Report) { LargeFrameLost = OnLargeFrameLost, KeyFrameRepair = KeyFrameRepair };
             var recovered = new RecoveredVideoPath(candidate, recoveryIce, audioRoot);
             if (Video is not AutoFallbackVideoChannel automatic ||
                 Interlocked.CompareExchange(ref _recoveredVideoPath, recovered, null) is not null)
@@ -1315,7 +1342,7 @@ public sealed class SessionClient : IDisposable
                     Video = _datagramVideo = new DatagramVideoChannel(budget, candidate.SendAsync, receiveVideo,
                         DisplayVersion != 0, VideoVersion != 0, detectSilence: true,
                         missingTailDetected: () => MissingVideoTailDetected?.Invoke(), udpOnly: Network == NetworkMode.Udp,
-                        recoveryDiagnostic: VideoReceiveDiagnostic) { LargeFrameLost = LargeVideoFrameLost, KeyFrameRepair = KeyFrameRepair };
+                        recoveryDiagnostic: VideoReceiveDiagnostic) { LargeFrameLost = OnLargeFrameLost, KeyFrameRepair = KeyFrameRepair };
                     candidate = null;
                 }
             }
@@ -1352,7 +1379,7 @@ public sealed class SessionClient : IDisposable
                     CloseRecoveredVideo();
                     if (!ControlUsesQuic && !FileUsesQuic && !ClipboardUsesQuic && !_clipboardPullUsesQuic && !AudioUsesQuic && _audioDatagramRoot is null)
                         CloseQuic();
-                }, reason => VideoFallback = reason, SupportsQuicRecovery, standbyWriter: standbyWriter,
+                }, VideoPathChanged, SupportsQuicRecovery, standbyWriter: standbyWriter,
                     bootstrapStalled: VideoBootstrapStalled, udpReadStopped: () =>
                     {
                         if (_audioDatagramRoot is { } audio &&

@@ -1160,7 +1160,8 @@ internal static class VideoHostSession
                     var interval = iceRecovery && attempt == 1 ? TimeSpan.Zero :
                         quicBudget == 0 && attempt == 1 ? TimeSpan.FromSeconds(5) :
                         recoverQuicControl ? QuicRecoveryProtocol.DirectControlRetryInterval(attempt, Volatile.Read(ref lastConfirmedRecoveryControl)) :
-                        QuicRecoveryProtocol.MinimumRetryInterval;
+                        iceRecovery ? QuicRecoveryProtocol.MinimumRetryInterval :
+                        QuicRecoveryProtocol.VideoRetryInterval(attempt);
                     await Task.Delay(interval, session.Token);
                     using var network = iceRecovery ? new IceAttemptNetworkWatch(session.Token) : null;
                     var attemptToken = network?.Token ?? session.Token;
