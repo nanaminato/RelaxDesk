@@ -7,7 +7,7 @@ namespace RelaxDesk.Mobile.Media;
 public static class SessionTermination
 {
     public static async Task Wait(Task control, IReadOnlyList<Task> workers, CancellationToken ct,
-        TimeSpan? endGrace = null)
+        TimeSpan? endGrace = null, Action<Task>? onFirstCompleted = null)
     {
         Task first;
         try { first = await Task.WhenAny(workers.Prepend(control)).WaitAsync(ct).ConfigureAwait(false); }
@@ -20,6 +20,7 @@ public static class SessionTermination
         Exception? failure = null;
         try { await first.ConfigureAwait(false); }
         catch (Exception error) { failure = error; }
+        onFirstCompleted?.Invoke(first);
         // Media EOF can precede the authenticated control end notice. Leave
         // that reader alive briefly; never invent an end reason from an EOF.
         if (first != control && failure is (IOException or SocketException) && failure is not InvalidDataException && !ct.IsCancellationRequested)

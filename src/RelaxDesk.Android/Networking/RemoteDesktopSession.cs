@@ -505,7 +505,16 @@ internal sealed class RemoteDesktopSession : IDisposable
             if (!OriginalPicture) workers.Add(decodeTask);
             await SessionTermination.Wait(controlReadTask,
                 workers, activeCts.Token,
-                endGrace: TimeSpan.FromMilliseconds(1800)).ConfigureAwait(false);
+                endGrace: TimeSpan.FromMilliseconds(1800),
+                onFirstCompleted: first =>
+                {
+                    if (!DiagnosticLogPreference.Enabled || activeCts.IsCancellationRequested) return;
+                    string worker = first == controlReadTask ? "control-read" : first == controlWriteTask ? "control-write" :
+                        first == heartbeatTask ? "heartbeat" : first == networkProbeTask ? "probe" :
+                        first == videoReadTask ? "video-read" : first == decodeTask ? "decode" : "telemetry";
+                    global::Android.Util.Log.Info("RelaxDesk",
+                        $"session_worker_end correlation_id={diagnosticId} worker={worker} state={first.Status} error={first.Exception?.GetBaseException().GetType().Name ?? "none"} video_revision={client.VideoTransportRevision}");
+                }).ConfigureAwait(false);
         }
         catch (Exception error) when (!ct.IsCancellationRequested && HasPresentedFrame && ConnectionRecovery.IsTransient(error))
         {

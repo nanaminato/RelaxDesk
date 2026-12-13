@@ -14,7 +14,11 @@ internal static class SessionTerminationTests
         }
         var eof = new EndOfStreamException("media closed");
         var control = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var ending = SessionTermination.Wait(control.Task, [Task.FromException(eof)], default);
+        Task? first = null;
+        var media = Task.FromException(eof);
+        var ending = SessionTermination.Wait(control.Task, [media], default, onFirstCompleted: task => first = task);
+        if (first != media) throw new Exception("Missing first failure before control grace");
+        checks++;
         if (ending.IsCompleted) throw new Exception("Media EOF canceled pending control reader");
         checks++;
         control.SetException(new RemoteSessionEndedException(SessionEndReason.ReplacedByViewer));

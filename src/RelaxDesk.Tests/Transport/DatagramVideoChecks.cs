@@ -103,9 +103,12 @@ internal static class DatagramVideoChecks
             {
                 var surviving = wire.Where((_, i) => i != 0 && i != 12 && i != 19);
                 var repair = new Queue<byte[]>((reverse ? surviving.Reverse() : surviving).SelectMany(p => new[] { p, p }));
+                var diagnostics = new List<string>();
                 var reader = new DatagramVideoChannel(1200, (_, _) => ValueTask.CompletedTask,
-                    _ => ValueTask.FromResult<ReadOnlyMemory<byte>>(repair.Dequeue()), videoGeneration: true) { KeyFrameRepair = true };
+                    _ => ValueTask.FromResult<ReadOnlyMemory<byte>>(repair.Dequeue()), videoGeneration: true,
+                    recoveryDiagnostic: diagnostics.Add) { KeyFrameRepair = true };
                 var repaired = await reader.Read(CancellationToken.None);
+                Check(diagnostics.Count(line => line == $"quic_video_reassembled frame={key.Sequence} repaired=3 fragments=18") == 1);
                 Check(reader.RepairedFragments == 3 && repaired.Data.SequenceEqual(key.Data) &&
                     repaired.Metadata.SequenceEqual(key.Metadata) && repaired.Codec == codec);
             }

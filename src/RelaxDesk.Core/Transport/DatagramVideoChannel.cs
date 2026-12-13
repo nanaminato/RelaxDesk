@@ -51,6 +51,7 @@ public sealed class DatagramVideoChannel : IVideoFrameChannel
         private byte[]?[]? _earlyBlocks = frame is null ? new byte[(fragments + FragmentsPerBlock - 1) / FragmentsPerBlock][] : null;
         public readonly bool[] Received = new bool[fragments];
         public Dictionary<int, RepairGroup>? Groups;
+        public int Repaired;
         public readonly long Started = started;
         public long LastProgress = started;
         public bool Expired(TimeProvider clock)
@@ -112,7 +113,7 @@ public sealed class DatagramVideoChannel : IVideoFrameChannel
     private readonly Action? _missingTailDetected;
     internal Action? LargeFrameLost { get; init; }
     private readonly Action<string>? _recoveryDiagnostic;
-    private int _sendSamples, _incompleteSamples, _completeSamples, _lateSamples;
+    private int _sendSamples, _incompleteSamples, _completeSamples, _lateSamples, _repairSamples;
     private long _receivedFragments;
     private readonly SortedList<long, Assembly> _pending = new(MaxPending);
     private long _retiredSequence, _lastSentSequence;
@@ -400,10 +401,16 @@ public sealed class DatagramVideoChannel : IVideoFrameChannel
                     int size = Math.Min(bytes - missing * _fragmentBytes, _fragmentBytes);
                     StoreFragment(assembly, sequence, missing, group.Bytes.AsSpan(0, size));
                     RepairedFragments++;
+                    assembly.Repaired++;
                 }
             }
         }
         if (assembly.Count != fragments) return default;
+        if (assembly.Repaired > 0 && _recoveryDiagnostic is not null && _repairSamples < 16)
+        {
+            ++_repairSamples;
+            _recoveryDiagnostic($"quic_video_reassembled frame={sequence} repaired={assembly.Repaired} fragments={fragments}");
+        }
         RetireThrough(sequence, RetirementReason.NewerFrameCompleted);
         return assembly.Frame;
     }
