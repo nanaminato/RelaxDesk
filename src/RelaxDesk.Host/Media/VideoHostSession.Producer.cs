@@ -1,0 +1,1181 @@
+using System.Buffers.Binary;
+using System.Diagnostics;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using RelaxDesk.Core.Display;
+using RelaxDesk.Core.Media;
+using RelaxDesk.Core.Protocol;
+using RelaxDesk.Core.Transport;
+using RelaxDesk.Host.Diagnostics;
+using RelaxDesk.Session.AdminInput;
+using RelaxDesk.Windows.Capture;
+using RelaxDesk.Windows.Diagnostics;
+using RelaxDesk.Windows.Display;
+using RelaxDesk.Windows.Media;
+using RelaxDesk.Windows.Session;
+using RelaxDesk.Windows.Verification;
+
+namespace RelaxDesk.Host.Media;
+
+internal static partial class VideoHostSession
+{
+    private sealed record ProducerOptions(
+        LatestQueue<QueuedFrame> Queue,
+        string Backend,
+        string[] Capabilities,
+        Func<bool> RequestedKeyFrame,
+        Action<string, long, Exception> Failed,
+        CancellationToken Cancellation,
+        WindowsDisplaySelection? DisplaySelection,
+        HostDisplaySession? Displays,
+        Action<DisplaySessionInfo, bool> DisplayChanged,
+        Action ReleaseInput,
+        bool CommonClock = false,
+        HostVideoSettings? Video = null,
+        Action<Packet>? VideoChanged = null,
+        Func<int, (int Bitrate, bool QueueOnly)>? BitrateTarget = null,
+        DesktopElevationPause? DesktopPause = null,
+        bool CompressPointer = false,
+        ServiceDesktopConnection? ServiceDesktop = null,
+        Action<long, long>? DesktopChanged = null,
+        Action<PointerObservation>? PointerUpdated = null,
+        H264444Codec? HighChroma = null,
+        bool RequireBitrateTarget = false,
+        VideoEncoderPreference EncoderPreference = VideoEncoderPreference.Auto,
+        int GopSeconds = 0,
+        VideoRateControlPreference RateControl = VideoRateControlPreference.Auto,
+        int QualityQp = 0,
+        EncoderPolicyApplied EncoderPolicy = EncoderPolicyApplied.None,
+        Action<Packet>? ReportEncoder = null,
+        Action<long>? ReportQueueWait = null,
+        ChromaCapturePacer? ChromaPacer = null,
+        bool ReportCaptureSize = false,
+        Func<long>? ReadPauseRevision = null,
+        Func<bool>? DisableHevc = null,
+        Action<long, long>? ReportProgress = null,
+        ProducerWatchdog? Watchdog = null);
+
+    private struct DxgiDamageCounters
+    {
+        public long Frames, Empty, Full, Move, RepeatedTime;
+        public long DesktopChanges, PointerOnly, UnknownChanges, IdlePolls;
+        public long PointerBytes, WirePointerBytes;
+        public ulong CopiedPixels, FullEquivalentPixels;
+        public long RegionCopies, FullCopies;
+        public long LastTimestamp;
+
+        public DxgiDamageCounters() => LastTimestamp = long.MinValue;
+
+        public CaptureChangeKind RecordFrame(CapturedFrame frame, ProducerWatchdog? watchdog)
+        {
+            var metadata = frame.Metadata;
+            Frames++;
+            var changeKind = metadata.Classify(LastTimestamp == long.MinValue ? 0 : LastTimestamp);
+            switch (changeKind)
+            {
+                case CaptureChangeKind.DesktopChanged: DesktopChanges++; break;
+                case CaptureChangeKind.PointerOnly: PointerOnly++; break;
+                default: UnknownChanges++; break;
+            }
+            if (frame.CopyPixels > 0)
+            {
+                ulong full = (ulong)frame.Width * (ulong)frame.Height;
+                CopiedPixels += frame.CopyPixels;
+                FullEquivalentPixels += full;
+                if (frame.CopyPixels < full) RegionCopies++;
+                else FullCopies++;
+            }
+            PointerBytes += metadata.PointerShape.Length;
+            if (metadata.Timestamp == LastTimestamp) RepeatedTime++;
+            LastTimestamp = metadata.Timestamp;
+            if (metadata.MoveRectangles.Length != 0) Move++;
+            watchdog?.Enter("dirty-rectangles");
+            var dirty = metadata.DirtyRectangles.AsSpan();
+            if (dirty.IsEmpty) Empty++;
+            for (int offset = 0; offset + 16 <= dirty.Length; offset += 16)
+            {
+                if (BinaryPrimitives.ReadInt32LittleEndian(dirty[offset..]) == 0 &&
+                    BinaryPrimitives.ReadInt32LittleEndian(dirty[(offset + 4)..]) == 0 &&
+                    BinaryPrimitives.ReadInt32LittleEndian(dirty[(offset + 8)..]) == frame.Width &&
+                    BinaryPrimitives.ReadInt32LittleEndian(dirty[(offset + 12)..]) == frame.Height)
+                {
+                    Full++;
+                    break;
+                }
+            }
+            return changeKind;
+        }
+
+        public readonly void LogSummary()
+        {
+            if (Frames != 0 || IdlePolls != 0)
+                HostSessionLog.Write($"dxgi_changes frames={Frames} desktop_changed={DesktopChanges} pointer_only={PointerOnly} unknown_change={UnknownChanges} idle_polls={IdlePolls} no_dirty={Empty} full_dirty={Full} with_moves={Move} repeated_present_time={RepeatedTime} pointer_bytes={PointerBytes} encoded_pointer_bytes={WirePointerBytes}");
+            if (FullEquivalentPixels != 0)
+                HostSessionLog.Write($"dxgi_surface_copy region_frames={RegionCopies} full_frames={FullCopies} copied_pixels={CopiedPixels} full_equivalent_pixels={FullEquivalentPixels}");
+        }
+    }
+
+    private struct EncodedBitrateWindow
+    {
+        private long _started, _bytes, _keyBytes;
+        private int _frames, _keyFrames, _sampledBitrate, _viewerRequests, _queueForces;
+
+        public void Observe(int configuredBitrate, int payloadLength, bool keyFrame, bool viewerRequested, bool queueForced)
+        {
+            long now = Stopwatch.GetTimestamp();
+            if (_sampledBitrate != configuredBitrate || _started == 0)
+            {
+                _sampledBitrate = configuredBitrate;
+                Reset(now);
+            }
+            _bytes += payloadLength;
+            ++_frames;
+            if (viewerRequested) ++_viewerRequests;
+            if (queueForced) ++_queueForces;
+            if (keyFrame) { ++_keyFrames; _keyBytes += payloadLength; }
+            double elapsed = Stopwatch.GetElapsedTime(_started, now).TotalSeconds;
+            if (elapsed >= 2)
+            {
+                HostSessionLog.WriteSample($"adaptive_bitrate_output configured={_sampledBitrate} encoded_bps={(long)(8 * _bytes / elapsed)} frames={_frames} window_ms={(long)(elapsed * 1000)} bytes={_bytes} key_frames={_keyFrames} key_bytes={_keyBytes} viewer_key_requests={_viewerRequests} queue_drop_forces={_queueForces}");
+                Reset(now);
+            }
+        }
+
+        private void Reset(long now)
+        {
+            _started = now;
+            _bytes = _keyBytes = 0;
+            _frames = _keyFrames = _viewerRequests = _queueForces = 0;
+        }
+    }
+
+    private sealed class EncoderStatusReporter(
+        Action<Packet> reportEncoder,
+        int gopSeconds,
+        VideoRateControlPreference requestedRateControl,
+        EncoderPolicyApplied encoderPolicy,
+        bool reportCaptureSize)
+    {
+        private readonly EncoderRateMode _requestedRateMode = requestedRateControl switch
+        {
+            VideoRateControlPreference.ConstrainedVariableBitrate => EncoderRateMode.ConstrainedVariableBitrate,
+            VideoRateControlPreference.ConstantQuality => EncoderRateMode.ConstantQuality,
+            _ => EncoderRateMode.ConstantBitrate
+        };
+        private VideoEncoderStatus? _lastStatus;
+        private H264Encoder? _reportedEncoder;
+        private string? _reportedName;
+        private int? _reportedGopFrames;
+        private EncoderRateMode _reportedRateMode = EncoderRateMode.Unknown;
+        private int? _reportedQualityQp;
+
+        public void ReportIfChanged(
+            MediaFrame packet,
+            MediaCodec codec,
+            H264Encoder? encoder,
+            H264444Codec.Encoder? highChromaEncoder,
+            VideoSettings activeVideo,
+            int effectiveFps,
+            int configuredBitrate,
+            EncoderFallbackReason encoderFallback,
+            bool qualityBudgetExceeded,
+            bool softwarePacingLimited,
+            bool bitratePacingLimited,
+            int captureWidth,
+            int captureHeight)
+        {
+            if (packet.VideoGeneration <= 0) return;
+            if (!ReferenceEquals(_reportedEncoder, encoder))
+            {
+                _reportedEncoder = encoder;
+                _reportedName = SanitizeEncoderName(encoder?.Name);
+                _reportedGopFrames = encoder?.ReadGopFrames();
+                _reportedRateMode = encoder?.ReadRateControl()?.Mode switch
+                {
+                    0 => EncoderRateMode.ConstantBitrate,
+                    1 => EncoderRateMode.ConstrainedVariableBitrate,
+                    3 => EncoderRateMode.ConstantQuality,
+                    _ => EncoderRateMode.Unknown
+                };
+                _reportedQualityQp = _reportedRateMode == EncoderRateMode.ConstantQuality ? encoder?.ReadQualityQp() : null;
+            }
+            bool standard = MediaProtocol.IsStandardVideo(codec);
+            var rateMode = codec == MediaCodec.H264444 ? EncoderRateMode.ConstantQuality : _reportedRateMode;
+            var status = new VideoEncoderStatus(
+                VideoEncoderStatusProtocol.BaseCodec(packet.Codec),
+                packet.HardwareEncoded,
+                codec == MediaCodec.H264444 ? "FFmpeg libx264rgb" : _reportedName ?? "Deflate",
+                packet.Width, packet.Height, packet.VideoGeneration, effectiveFps,
+                standard && encoder is not null ? configuredBitrate : null,
+                rateMode,
+                codec == MediaCodec.H264444 ? highChromaEncoder?.GopFrames : standard ? _reportedGopFrames : null,
+                codec == MediaCodec.H264444 ? EncoderFallbackReason.None : encoderFallback,
+                standard ? encoderPolicy : encoderPolicy & EncoderPolicyApplied.StandardChroma,
+                GopAdjusted: standard && gopSeconds != 0 && _reportedGopFrames != activeVideo.FramesPerSecond * gopSeconds,
+                RateControlAdjusted: standard && requestedRateControl != VideoRateControlPreference.Auto && rateMode != _requestedRateMode,
+                QualityQp: standard ? _reportedQualityQp : null,
+                QualityBudgetExceeded: standard && qualityBudgetExceeded,
+                SoftwarePacingLimited: standard && !packet.HardwareEncoded && softwarePacingLimited,
+                BitratePacingLimited: bitratePacingLimited,
+                CaptureWidth: reportCaptureSize ? captureWidth : 0,
+                CaptureHeight: reportCaptureSize ? captureHeight : 0);
+            if (status != _lastStatus)
+            {
+                _lastStatus = status;
+                reportEncoder(new(VideoEncoderStatusProtocol.Kind, packet.Sequence, EncoderStatus: status));
+            }
+        }
+    }
+
+    private static void ReportEncoderRateControl(bool measureEncodedBitrate, H264Encoder? current, int target)
+    {
+        if (measureEncodedBitrate && current?.ReadRateControl() is { } control)
+            HostSessionLog.WriteSample($"encoder_rate_control encoder={current.Name} target={target} mode={control.Mode} mean={control.MeanBitrate} media={control.MediaBitrate} mode_status=0x{control.ModeStatus:X8} bitrate_status=0x{control.BitrateStatus:X8}");
+    }
+
+    private static H264Encoder? CreateStandardEncoder(
+        ICaptureBackend? capture,
+        string backend,
+        string[] capabilities,
+        int encodedWidth,
+        int encodedHeight,
+        int fps,
+        int desiredBitrate,
+        int gopSeconds,
+        VideoRateControlPreference activeRateControl,
+        int qualityQp,
+        VideoEncoderPreference encoderPreference,
+        bool policyRequiresSoftware,
+        bool forceSoftware,
+        bool synthetic,
+        bool serviceSecure,
+        bool simulateQualityFallbackFailure,
+        bool qualitySwitchPending,
+        bool requireBitrateTarget,
+        Func<bool>? disableHevc,
+        ref bool tryHevc,
+        ref MediaCodec codec,
+        ref EncoderFallbackReason encoderFallback)
+    {
+        H264Encoder? encoder = null;
+        int qp = activeRateControl == VideoRateControlPreference.ConstantQuality ? qualityQp : 0;
+        bool tryHardware = !policyRequiresSoftware && !forceSoftware && backend != "test-software" &&
+            !(simulateQualityFallbackFailure && qualitySwitchPending) &&
+            encoderPreference != VideoEncoderPreference.SoftwareOnly &&
+            (synthetic || capture is DxgiCaptureBackend || encoderPreference == VideoEncoderPreference.HardwarePreferred);
+        codec = MediaCodec.H264;
+        if (tryHardware)
+        {
+            if (tryHevc && !serviceSecure && capture is DxgiCaptureBackend && disableHevc?.Invoke() != true)
+            {
+                try
+                {
+                    encoder = new(capture as DxgiCaptureBackend, encodedWidth, encodedHeight, hardware: true,
+                        fps: fps, bitrate: desiredBitrate, gopSeconds: gopSeconds, rateControl: activeRateControl,
+                        qualityQp: qp, hevc: true);
+                    codec = MediaCodec.Hevc;
+                }
+                catch (Exception error) when (error is ExternalException or DllNotFoundException or EntryPointNotFoundException or BadImageFormatException)
+                {
+                    tryHevc = false;
+                    codec = MediaCodec.H264;
+                    HostSessionLog.Write($"hevc_unavailable fallback=h264 reason={error.Message}");
+                }
+            }
+            try
+            {
+                encoder ??= new(capture as DxgiCaptureBackend, encodedWidth, encodedHeight, hardware: true,
+                    fps: fps, bitrate: desiredBitrate, gopSeconds: gopSeconds, rateControl: activeRateControl,
+                    qualityQp: qp);
+            }
+            catch (Exception error) when (error is ExternalException or DllNotFoundException or BadImageFormatException)
+            {
+                encoderFallback = EncoderFallbackReason.HardwareUnavailable;
+                Console.WriteLine($"hardware_encoder_unavailable={error.Message}; trying explicit software H264 fallback");
+            }
+        }
+        if (encoder?.Hardware == true && encoderFallback == EncoderFallbackReason.HardwareUnavailable)
+            encoderFallback = EncoderFallbackReason.None;
+        if (encoder is null)
+        {
+            if (!policyRequiresSoftware && encoderPreference == VideoEncoderPreference.HardwarePreferred && backend == "test-software")
+                encoderFallback = EncoderFallbackReason.HardwareUnavailable;
+            try
+            {
+                if (simulateQualityFallbackFailure && qualitySwitchPending)
+                    throw new ExternalException("Injected software CBR initialization failure");
+                encoder = new(null, encodedWidth, encodedHeight, hardware: false,
+                    fps: fps, bitrate: desiredBitrate, gopSeconds: gopSeconds, rateControl: activeRateControl,
+                    qualityQp: qp);
+            }
+            catch (Exception error) when (!forceSoftware && error is (ExternalException or DllNotFoundException or BadImageFormatException))
+            {
+                if (requireBitrateTarget || !capabilities.Contains("deflate")) throw;
+                Console.WriteLine($"software_encoder_unavailable={error.Message}; codec=deflate");
+                codec = MediaCodec.DeflateBgra;
+                encoderFallback = EncoderFallbackReason.SoftwareUnavailable;
+            }
+        }
+        return encoder;
+    }
+
+    private static void DisposeCaptureAndEncoder(ref H264Encoder? encoder, ref ICaptureBackend? capture)
+    {
+        var oldEncoder = encoder; encoder = null;
+        var oldCapture = capture; capture = null;
+        try { oldEncoder?.Dispose(); }
+        finally { oldCapture?.Dispose(); }
+    }
+
+    // Keep this large orchestration loop on the quick JIT path.
+    // Optimizing it on entry or at a loop backedge can block video for seconds.
+    // The capture and codec calls remain independently optimized.
+    [MethodImpl(MethodImplOptions.NoOptimization)]
+    private static void Produce(ProducerOptions options)
+    {
+        var queue = options.Queue;
+        var backend = options.Backend;
+        var capabilities = options.Capabilities;
+        var requestedKeyFrame = options.RequestedKeyFrame;
+        var failed = options.Failed;
+        var ct = options.Cancellation;
+        var displaySelection = options.DisplaySelection;
+        var displays = options.Displays;
+        var displayChanged = options.DisplayChanged;
+        var releaseInput = options.ReleaseInput;
+        var commonClock = options.CommonClock;
+        var video = options.Video;
+        var videoChanged = options.VideoChanged;
+        var bitrateTarget = options.BitrateTarget;
+        var desktopPause = options.DesktopPause;
+        var serviceDesktop = options.ServiceDesktop;
+        var desktopChanged = options.DesktopChanged;
+        var pointerUpdated = options.PointerUpdated;
+        var highChroma = options.HighChroma;
+        var requireBitrateTarget = options.RequireBitrateTarget;
+        var encoderPreference = options.EncoderPreference;
+        var gopSeconds = options.GopSeconds;
+        var rateControl = options.RateControl;
+        var qualityQp = options.QualityQp;
+        var encoderPolicy = options.EncoderPolicy;
+        var reportQueueWait = options.ReportQueueWait;
+        var chromaPacer = options.ChromaPacer;
+        var readPauseRevision = options.ReadPauseRevision;
+        var disableHevc = options.DisableHevc;
+        var reportProgress = options.ReportProgress;
+        var watchdog = options.Watchdog;
+
+        long desktopEpoch = serviceDesktop?.Epoch ?? 0;
+        int configuredBitrate = 0, rejectedBitrate = 0, bitrateStatus = 0;
+        var rebuildPolicy = new BitrateRebuildPolicy();
+        long lastBitrateRebuild = 0;
+        var bitrateWindow = new EncodedBitrateWindow();
+        bool awaitBitrateKeyFrame = false;
+        bool measureEncodedBitrate = DiagnosticLogSetting.Host.Detailed;
+        bool synthetic = backend.StartsWith("test-", StringComparison.Ordinal);
+        bool pointerSync = pointerUpdated is not null;
+        int syntheticPointerStep = 0;
+        long nextSyntheticPointerMs = 0;
+        long pointerEpoch = 0;
+        long CurrentDisplayGeneration() => displays?.Version is > 0 ? displays.Switch.Generation : 0;
+        void ResetPointer() => pointerUpdated?.Invoke(new(null, CurrentDisplayGeneration(), ++pointerEpoch, "reset"));
+
+        ICaptureBackend? capture = null;
+        H264Encoder? encoder = null;
+        bool measureChromaCpu = backend == "test-h264-444-backpressure";
+        string? qualityFallbackFixture = backend == "test-quality-budget"
+            ? Environment.GetEnvironmentVariable("RELAXDESK_TEST_CBR_INIT_FAILURE") : null;
+        bool simulateQualityFallbackFailure = qualityFallbackFixture is "1" or "oversized";
+        using var highChromaEncoder = highChroma?.CreateEncoder(measureChromaCpu, capabilities.Contains(MediaProtocol.H264444SixThreads),
+            shortGop: capabilities.Contains(MediaProtocol.H264444ShortGop));
+
+        var clock = Stopwatch.StartNew();
+        long sequence = 0, previousDrops = 0;
+        int encoderSourceWidth = 0, encoderSourceHeight = 0;
+        var recovery = new PipelineRecovery();
+        bool injectedCaptureLoss = false, injectedTopologyRace = false;
+        MediaCodec codec = backend is not ("test-deflate" or "test-oversized-udp" or "test-microphone") && capabilities.Contains("h264")
+            ? MediaCodec.H264 : MediaCodec.DeflateBgra;
+        MediaCodec preferredCodec = codec;
+        bool tryHevc = codec == MediaCodec.H264 && capabilities.Contains(MediaProtocol.Hevc);
+        bool losslessTiles = capabilities.Contains(LosslessRgbTiles.Capability);
+        bool losslessDelta = capabilities.Contains(LosslessRgbDelta.Capability);
+
+        var encodeMetrics = new PipelineMetrics();
+        long uploaded = 0; uint accepted = 0; int gpuSamples = 0;
+        var dxgiCounters = new DxgiDamageCounters();
+        int idlePolls = 0;
+        long captureCount = 0;
+        var pointerEncoder = options.CompressPointer ? new CaptureMetadataCodec.PointerEncoder() : null;
+        long nextTopologyProbe = 0, nextQueueKeyFrame = 0;
+        bool queueKeyFramePending = false;
+        string stage = "capture-init";
+        Exception? producerFailure = null;
+        bool forceSoftware = false, forceNextKeyFrame = false, inServiceSecure = false;
+        var activeVideo = video?.Current ?? VideoSettingsProtocol.Default;
+        var pacer = new VideoFramePacer();
+        int videoKeyAttempts = 0;
+        using var frameWait = new VideoFrameWait(ct);
+        bool bitrateOnlySettingsChange = false;
+        var softwareEncodeRate = new SoftwareEncodeRate();
+        long videoSettingsApplyStarted = 0;
+        double videoSettingsEncoderInitMs = 0;
+        int pendingStaticSettleFrames = 0;
+        CapturedFrame? staticFrame = null;
+        byte[]? readbackBuffer = null;
+        DxgiCaptureBackend? colorSource = null;
+
+        var statusReporter = options.ReportEncoder is null
+            ? null : new EncoderStatusReporter(options.ReportEncoder, gopSeconds, rateControl, encoderPolicy, options.ReportCaptureSize);
+        var activeRateControl = rateControl;
+        var qualityBudget = rateControl == VideoRateControlPreference.ConstantQuality ? new QualityVideoBudget() : null;
+        H264Encoder? budgetEncoder = null;
+        bool enforceQualityBudget = false, qualityBudgetExceeded = false, qualitySwitchPending = false;
+        int qualitySwitchAttempts = 0;
+        var encoderFallback = EncoderFallbackReason.None;
+        var unreportedRuntimeFallback = EncoderFallbackReason.None;
+        watchdog?.BindProducer();
+        long capturePauseRevision = 0;
+        bool policyRequiresSoftware = encoderPolicy.HasFlag(EncoderPolicyApplied.SoftwareOnly);
+
+        try
+        {
+            while (!ct.IsCancellationRequested)
+            {
+                watchdog?.Enter("iteration");
+                if (desktopPause?.IsPaused == true)
+                {
+                    DisposeCaptureAndEncoder(ref encoder, ref capture);
+                    forceNextKeyFrame = true;
+                    ResetPointer();
+                    watchdog?.Enter("desktop-pause");
+                    desktopPause.CaptureParked();
+                    ct.WaitHandle.WaitOne(25);
+                    continue;
+                }
+                long pauseRevision = readPauseRevision?.Invoke() ?? 0;
+                if (pauseRevision < 0)
+                {
+                    watchdog?.Enter("video-pause");
+                    ct.WaitHandle.WaitOne(10);
+                    continue;
+                }
+                if (pauseRevision != capturePauseRevision)
+                {
+                    capturePauseRevision = pauseRevision;
+                    forceNextKeyFrame = true;
+                }
+                ServiceDesktopFrame? serviceFrame = null;
+                bool pacedServiceSecure = false;
+                try
+                {
+                    if (watchdog?.TakeReopen() == true)
+                    {
+                        watchdog.Enter("reopen");
+                        DisposeCaptureAndEncoder(ref encoder, ref capture);
+                        pointerEpoch++;
+                        pendingStaticSettleFrames = 0;
+                        forceNextKeyFrame = true;
+                        HostSessionLog.Write($"producer_reopen sequence={sequence}");
+                    }
+                    double serviceCaptureMs = 0;
+                    if (serviceDesktop is not null)
+                    {
+                        if (displaySelection is null)
+                        {
+                            watchdog?.Enter("service-topology");
+                            var observed = displays!.CurrentTopology();
+                            displays.Observe(observed, releaseInput);
+                            if (displays.NeedsRefresh)
+                            {
+                                pointerEpoch++;
+                                var refreshed = displays.TryRefresh(observed);
+                                if (refreshed is null) { ct.WaitHandle.WaitOne(250); continue; }
+                                displaySelection = displays.Active;
+                                displayChanged(refreshed, true);
+                                if (refreshed.Unavailable) ResetPointer();
+                            }
+                            if (displaySelection is null) { ct.WaitHandle.WaitOne(250); continue; }
+                        }
+                        if (inServiceSecure && displays?.Switch.Unavailable != true && (displays is null || displays.Switch.Configured))
+                        {
+                            int preBitrate = bitrateTarget?.Invoke(activeVideo.Bitrate).Bitrate ?? activeVideo.Bitrate;
+                            int preFps = Math.Min(QuicBitrateController.FramesPerSecond(activeVideo.FramesPerSecond, preBitrate), 30);
+                            if (frameWait.WaitForCancellation(pacer.Delay(preFps))) break;
+                            pacer.Started();
+                            pacedServiceSecure = true;
+                        }
+                        long requestStart = Stopwatch.GetTimestamp();
+                        watchdog?.Enter("service-capture");
+                        serviceFrame = serviceDesktop.Capture(displaySelection!.Device, ct).GetAwaiter().GetResult();
+                        serviceCaptureMs = Stopwatch.GetElapsedTime(requestStart).TotalMilliseconds;
+                        if (serviceFrame.Epoch != desktopEpoch)
+                        {
+                            inServiceSecure = false;
+                            // Reuse the negotiated display-generation barrier: old input is
+                            // rejected until the Viewer actually presents the new desktop.
+                            DisposeCaptureAndEncoder(ref encoder, ref capture);
+                            forceNextKeyFrame = true;
+                            codec = preferredCodec;
+                            pointerEpoch++;
+                            displays!.Invalidate(releaseInput);
+                            var renewed = displays.TryRefresh(displays.Switch.Snapshot.Displays);
+                            if (renewed is null) { ct.WaitHandle.WaitOne(250); continue; }
+                            displaySelection = displays.Active;
+                            desktopEpoch = serviceFrame.Epoch;
+                            desktopChanged!(desktopEpoch, renewed.Generation);
+                            displayChanged(renewed, true);
+                            if (serviceFrame.Kind != ServiceDesktopKind.Secure)
+                                ResetPointer();
+                            HostSessionLog.Write($"service_desktop_transition epoch={desktopEpoch} display_generation={renewed.Generation} kind={serviceFrame.Kind}");
+                            continue;
+                        }
+                        if (displays!.Switch.Ready) serviceDesktop.TryConfirmDisplayed(desktopEpoch);
+                        if (serviceFrame.Kind == ServiceDesktopKind.Transition) { inServiceSecure = false; ct.WaitHandle.WaitOne(25); continue; }
+                    }
+                    bool serviceSecure = serviceFrame?.Kind == ServiceDesktopKind.Secure;
+                    inServiceSecure = serviceSecure;
+                    if (backend == "test-idle" && sequence >= 1) { ct.WaitHandle.WaitOne(); break; }
+                    if (displays?.TopologyEnabled == true && !serviceSecure &&
+                        (displays.NeedsRefresh || clock.ElapsedMilliseconds >= nextTopologyProbe))
+                    {
+                        nextTopologyProbe = clock.ElapsedMilliseconds + 250;
+                        stage = "display-topology-probe";
+                        watchdog?.Enter("topology-enumerate");
+                        var observed = displays.CurrentTopology();
+                        watchdog?.Enter("topology-observe");
+                        displays.Observe(observed, releaseInput);
+                        if (displays.NeedsRefresh)
+                        {
+                            stage = "display-topology";
+                            watchdog?.Enter(stage);
+                            DisposeCaptureAndEncoder(ref encoder, ref capture);
+                            pointerEpoch++;
+                            var refreshed = displays.TryRefresh(observed);
+                            if (refreshed is null) { ct.WaitHandle.WaitOne(250); continue; }
+                            displaySelection = displays.Active;
+                            forceNextKeyFrame = true;
+                            displayChanged(refreshed, true);
+                            if (refreshed.Unavailable) ResetPointer();
+                            HostSessionLog.Write($"display_topology generation={refreshed.Generation} unavailable={refreshed.Unavailable} allowed={refreshed.Allowed.Length}");
+                        }
+                    }
+                    if (displays?.Switch.Pending is { } requestedDisplay)
+                    {
+                        stage = "display-switch";
+                        watchdog?.Enter(stage);
+                        DisposeCaptureAndEncoder(ref encoder, ref capture);
+                        pointerEpoch++;
+                        var changed = displays.Commit(requestedDisplay);
+                        if (changed is null) continue;
+                        displaySelection = displays.Active;
+                        forceNextKeyFrame = true;
+                        displayChanged(changed, false);
+                        ResetPointer();
+                        HostSessionLog.Write($"display_switch generation={changed.Generation} selected={changed.Selected}");
+                        if (serviceDesktop is not null)
+                        {
+                            if (serviceFrame?.Pixels is { Length: > 0 } oldPixels) System.Security.Cryptography.CryptographicOperations.ZeroMemory(oldPixels);
+                            watchdog?.Enter("service-capture");
+                            serviceFrame = serviceDesktop.Capture(displaySelection!.Device, ct).GetAwaiter().GetResult();
+                            serviceSecure = serviceFrame.Kind == ServiceDesktopKind.Secure;
+                        }
+                    }
+                    watchdog?.Enter("display-state");
+                    if (displays?.Switch.Unavailable == true) { ResetPointer(); ct.WaitHandle.WaitOne(250); continue; }
+                    if (displays is not null && !displays.Switch.Configured) { ct.WaitHandle.WaitOne(50); continue; }
+
+                    // This producer is the sole display committer. Bind the cursor and
+                    // encoded frame to the same generation before entering capture.
+                    watchdog?.Enter("display-generation");
+                    long frameGeneration = displays?.Switch.Generation ?? 0;
+                    watchdog?.Enter("video-settings");
+                    if (video?.Pending is { } desired && desired != activeVideo)
+                    {
+                        stage = "video-settings-apply";
+                        videoSettingsApplyStarted = Stopwatch.GetTimestamp();
+                        videoSettingsEncoderInitMs = 0;
+                        bool rebuildEncoder = encoder is not null &&
+                            (desired.FramesPerSecond != activeVideo.FramesPerSecond ||
+                             VideoSettingsProtocol.EncodedSize(encoderSourceWidth, encoderSourceHeight, desired.MaximumHeight) !=
+                             VideoSettingsProtocol.EncodedSize(encoderSourceWidth, encoderSourceHeight, activeVideo.MaximumHeight));
+                        bitrateOnlySettingsChange = encoder is not null && !rebuildEncoder && desired.Bitrate != activeVideo.Bitrate;
+                        if (rebuildEncoder) { encoder?.Dispose(); encoder = null; softwareEncodeRate.Reset(); }
+                        activeVideo = desired;
+                        forceNextKeyFrame = true;
+                        videoKeyAttempts = 0;
+                    }
+                    var (desiredBitrate, queueOnly) = bitrateTarget?.Invoke(activeVideo.Bitrate) ?? (activeVideo.Bitrate, false);
+                    int effectiveFps = activeVideo.FramesPerSecond;
+                    // 4:4:4 CRF and RGB lossless do not encode to the H.264 bitrate target.
+                    if (MediaProtocol.IsStandardVideo(codec) && (highChroma is null || serviceSecure))
+                        effectiveFps = QuicBitrateController.FramesPerSecond(effectiveFps, desiredBitrate);
+                    bool bitratePacingLimited = effectiveFps < activeVideo.FramesPerSecond;
+                    bool softwarePacingLimited = encoder is { Hardware: false } && !serviceSecure && softwareEncodeRate.Limit < effectiveFps;
+                    if (softwarePacingLimited) effectiveFps = softwareEncodeRate.Limit;
+                    if (serviceSecure) effectiveFps = Math.Min(effectiveFps, 30);
+                    if (!pacedServiceSecure)
+                    {
+                        watchdog?.Enter("frame-pacing");
+                        var delay = pacer.Delay(effectiveFps);
+                        if (delay > TimeSpan.Zero && frameWait.WaitForCancellation(delay)) break;
+                    }
+                    // RGB and 4:4:4 can skip unsent captures. Keep at most one pending
+                    // frame behind the sender to limit capture and encode work on a slow link.
+                    int queueLimit = highChroma is null && MediaProtocol.IsStandardVideo(codec)
+                        ? QuicSendStatistics.HostVideoQueueCapacity : 1;
+                    if (!serviceSecure && queue.Depth >= queueLimit)
+                    {
+                        // Capture has not started, so the full queue does not increment the drop count.
+                        long waitStarted = Stopwatch.GetTimestamp();
+                        watchdog?.Enter("queue-space");
+                        queue.WaitForSpace(queueLimit, 16);
+                        reportQueueWait?.Invoke(Stopwatch.GetTimestamp() - waitStarted);
+                        if (ct.IsCancellationRequested) break;
+                        continue;
+                    }
+                    if (highChroma is not null && !serviceSecure && !forceNextKeyFrame && video?.Pending is null &&
+                        chromaPacer?.Delay() is { Ticks: > 0 } chromaDelay)
+                    {
+                        if (frameWait.WaitForCancellation(chromaDelay)) break;
+                        continue;
+                    }
+
+                    stage = "capture-init";
+                    if (backend == "test-topology-init-race" && sequence >= 4 && !injectedTopologyRace && displays?.Switch.Ready == true)
+                    {
+                        injectedTopologyRace = true;
+                        throw new ExternalException("Injected output disappeared during initialization", unchecked((int)0x887A0002));
+                    }
+                    watchdog?.Enter("capture-init");
+                    capture ??= synthetic || serviceSecure ? null : CreateCapture(backend, displaySelection);
+                    watchdog?.Enter("frame-rate-hint");
+                    if (capture is DxgiCaptureBackend captureWithRate) captureWithRate.SetFrameRateHint(activeVideo.FramesPerSecond);
+                    stage = "capture-frame";
+                    watchdog?.Enter(stage);
+                    if ((backend == "test-capture-recovery" && sequence >= 4 && !injectedCaptureLoss) || (backend == "test-capture-exhausted" && sequence >= 4))
+                    {
+                        injectedCaptureLoss = true;
+                        throw new ExternalException($"Injected capture access loss attempt {recovery.Attempts + 1}", unchecked((int)0x887A0026));
+                    }
+                    long captureStarted = Stopwatch.GetTimestamp();
+                    int testWidth = backend == "test-resolution" && sequence >= 30 ? 1920 : 1280;
+                    int testHeight = backend == "test-resolution" && sequence >= 30 ? 1080 : 720;
+                    bool oversizedTest = backend == "test-oversized-udp" && sequence == 0;
+                    if (displays is not null && synthetic) { var bounds = displays.Bounds; testWidth = bounds.Width; testHeight = bounds.Height; }
+                    if (oversizedTest) { testWidth = 2560; testHeight = 1440; }
+
+                    watchdog?.Enter("refresh-check");
+                    bool forceRequested = requestedKeyFrame();
+                    forceNextKeyFrame |= forceRequested;
+                    long currentDrops = queue.Dropped;
+                    if (currentDrops != previousDrops && MediaProtocol.IsStandardVideo(codec)) queueKeyFramePending = true;
+                    previousDrops = currentDrops;
+                    bool forceForQueueDrop = queueKeyFramePending && clock.ElapsedMilliseconds >= nextQueueKeyFrame;
+                    bool refresh = forceRequested || forceNextKeyFrame || forceForQueueDrop || video?.Pending is not null;
+                    // Recheck session control promptly when the native capture is waiting on an idle desktop.
+                    // Static refinement must not hold the producer for 100 ms during a path change.
+                    int captureWaitMilliseconds = capture is not DxgiCaptureBackend ? 100
+                        : pendingStaticSettleFrames > 0 ? Math.Clamp(1000 / effectiveFps, 8, 50)
+                        : refresh || idlePolls < 8 ? 16 : idlePolls < 24 ? 32 : 50;
+                    bool isStaticSettle = false;
+                    if (backend == "test-pointer-sync" && clock.ElapsedMilliseconds >= nextSyntheticPointerMs &&
+                        syntheticPointerStep < SyntheticPointerStepCount && (sequence > 0 || syntheticPointerStep == 0))
+                    {
+                        syntheticPointerStep++;
+                        nextSyntheticPointerMs = clock.ElapsedMilliseconds + 35;
+                        var syntheticPointer = SyntheticPointerMetadata(syntheticPointerStep);
+                        pointerUpdated?.Invoke(new(syntheticPointer, frameGeneration, pointerEpoch, "synthetic", syntheticPointerStep != 9));
+                    }
+
+                    watchdog?.Enter("capture-frame");
+                    var frame = serviceSecure
+                        ? new CapturedFrame(serviceFrame!.Width, serviceFrame.Height, serviceFrame.Pixels,
+                            new(Stopwatch.GetTimestamp(), 1, [], [], serviceFrame.PointerX - displaySelection!.Bounds.X,
+                                serviceFrame.PointerY - displaySelection.Bounds.Y, false, CaptureMetadata.HostManagedPointer, 0, 0, 0, 0, 0, []))
+                        : synthetic
+                            ? backend is ("test-video-settings-static" or "test-desktop-pause" or "test-pointer-sync") && sequence > 0
+                                ? (refresh ? staticFrame : null)
+                                : new CapturedFrame(testWidth, testHeight, CodecVerification.Pattern(testWidth, testHeight, (int)(sequence % 200)),
+                                    backend == "test-pointer-sync" ? SyntheticPointerMetadata(1)
+                                        : new(Stopwatch.GetTimestamp(), 1, [], [], 0, 0, false, 0, 0, 0, 0, 0, 0, []))
+                            : CaptureFrameRefresh.Read(capture!, refresh, captureWaitMilliseconds);
+                    watchdog?.Enter("capture-metadata");
+                    idlePolls = frame is null && !refresh ? Math.Min(24, idlePolls + 1) : 0;
+                    if (frame is null && !synthetic && !serviceSecure && !refresh && pendingStaticSettleFrames > 0 &&
+                        MediaProtocol.IsStandardVideo(codec) && encoder is not null && capture?.CachedFrame() is { } settleFrame)
+                    {
+                        frame = settleFrame;
+                        pendingStaticSettleFrames--;
+                        isStaticSettle = true;
+                    }
+                    if ((oversizedTest || qualityFallbackFixture == "oversized" && qualitySwitchPending ||
+                        backend == "test-quality-budget" && activeRateControl == VideoRateControlPreference.ConstantQuality &&
+                        desiredBitrate == VideoSettingsProtocol.MinimumBitrate) &&
+                        frame?.Bgra is { } pixels)
+                        new Random(1).NextBytes(pixels);
+                    if (backend is ("test-video-settings-static" or "test-desktop-pause" or "test-pointer-sync") && frame is not null)
+                        staticFrame = frame;
+                    double captureMs = serviceSecure ? serviceCaptureMs : Stopwatch.GetElapsedTime(captureStarted).TotalMilliseconds;
+                    watchdog?.Enter("capture-backend-kind");
+                    var wgc = pointerSync && !serviceSecure &&
+                        capture is DxgiCaptureBackend { UsesWindowsGraphicsCapture: true } hdr ? hdr : null;
+                    if (wgc is not null)
+                    {
+                        watchdog?.Enter("wgc-pointer");
+                        pointerUpdated?.Invoke(new(wgc.SampleWgcPointer(), frameGeneration, pointerEpoch, "wgc-win32"));
+                    }
+                    if (frame is null)
+                    {
+                        if (capture is DxgiCaptureBackend) dxgiCounters.IdlePolls++;
+                        // The static synthetic source has no blocking capture call.
+                        if (synthetic || capture is GdiCaptureBackend) ct.WaitHandle.WaitOne(10);
+                        continue;
+                    }
+                    if (!isStaticSettle) reportProgress?.Invoke(++captureCount, sequence);
+                    if (pointerSync && !synthetic && !isStaticSettle && wgc is null)
+                    {
+                        watchdog?.Enter("pointer-enqueue");
+                        pointerUpdated!(new(frame.Metadata, frameGeneration, pointerEpoch,
+                            capture is DxgiCaptureBackend ? "dxgi" : "gdi"));
+                    }
+                    watchdog?.Enter("classify-damage");
+                    bool hasDesktopChange = !synthetic && !serviceSecure && !isStaticSettle && capture is not null;
+                    if (capture is DxgiCaptureBackend && !isStaticSettle)
+                    {
+                        var changeKind = dxgiCounters.RecordFrame(frame, watchdog);
+                        hasDesktopChange = changeKind == CaptureChangeKind.DesktopChanged;
+                        if (pointerSync && changeKind == CaptureChangeKind.PointerOnly && !refresh && sequence > 0 && pendingStaticSettleFrames == 0)
+                            continue;
+                    }
+                    // An accepted frame has already spent part of its interval waiting for capture.
+                    if (!pacedServiceSecure) pacer.StartedAt(captureStarted);
+                    if (capture is DxgiCaptureBackend dxgi && !ReferenceEquals(colorSource, dxgi))
+                    {
+                        // A color-mode change recreates DXGI. Query only once per context.
+                        watchdog?.Enter("capture-color");
+                        HostSessionLog.Write("capture_color " + dxgi.ColorStatus);
+                        colorSource = dxgi;
+                    }
+
+                    watchdog?.Enter("encoder-size");
+                    long timestamp = commonClock
+                        ? (long)(Stopwatch.GetTimestamp() * (10_000_000d / Stopwatch.Frequency))
+                        : (long)(clock.Elapsed.TotalSeconds * 10_000_000);
+                    bool force = forceRequested || forceForQueueDrop || sequence == 0 || forceNextKeyFrame || awaitBitrateKeyFrame;
+                    long encodeStarted = Stopwatch.GetTimestamp();
+                    var (encodedWidth, encodedHeight) = VideoSettingsProtocol.EncodedSize(frame.Width, frame.Height, activeVideo.MaximumHeight);
+                    bool scaled = encodedWidth != frame.Width || encodedHeight != frame.Height;
+                    if (encoder is not null && (encoderSourceWidth != frame.Width || encoderSourceHeight != frame.Height))
+                    {
+                        encoder.Dispose(); encoder = null;
+                        softwareEncodeRate.Reset();
+                        force = true;
+                    }
+                    if (codec == MediaCodec.Hevc && (serviceSecure || disableHevc?.Invoke() == true))
+                    {
+                        tryHevc = false;
+                        HostSessionLog.Write("hevc_disabled fallback=h264");
+                        encoder?.Dispose(); encoder = null;
+                        codec = MediaCodec.H264;
+                        force = true;
+                    }
+                    if (serviceSecure && codec == MediaCodec.H264444) codec = MediaCodec.H264;
+                    if (watchdog?.TakeStaleMetadata() == true)
+                    {
+                        // A late frame must not become the first frame of a new path.
+                        forceNextKeyFrame = true;
+                        pendingStaticSettleFrames = 0;
+                        pointerEpoch++;
+                        HostSessionLog.Write($"producer_skip_stale_metadata sequence={sequence}");
+                        continue;
+                    }
+
+                    stage = "encoder-init";
+                    watchdog?.Enter(stage);
+                    if (encoder is null && MediaProtocol.IsStandardVideo(codec) && (highChroma is null || serviceSecure))
+                    {
+                        softwareEncodeRate.Reset();
+                        long encoderInitStarted = Stopwatch.GetTimestamp();
+                        encoder = CreateStandardEncoder(capture, backend, capabilities, encodedWidth, encodedHeight,
+                            activeVideo.FramesPerSecond, desiredBitrate, gopSeconds, activeRateControl, qualityQp,
+                            encoderPreference, policyRequiresSoftware, forceSoftware, synthetic, serviceSecure,
+                            simulateQualityFallbackFailure, qualitySwitchPending, requireBitrateTarget, disableHevc,
+                            ref tryHevc, ref codec, ref encoderFallback);
+                        encoderSourceWidth = frame.Width;
+                        encoderSourceHeight = frame.Height;
+                        if (videoSettingsApplyStarted != 0)
+                            videoSettingsEncoderInitMs += Stopwatch.GetElapsedTime(encoderInitStarted).TotalMilliseconds;
+                        configuredBitrate = desiredBitrate;
+                        rejectedBitrate = 0;
+                        awaitBitrateKeyFrame = false;
+                        ReportEncoderRateControl(measureEncodedBitrate, encoder, desiredBitrate);
+                        Console.WriteLine($"backend={capture?.Name ?? "synthetic-test"} codec={codec} hardware_encode={encoder?.Hardware == true} encoder={encoder?.Name ?? "Deflate"} requested_encoder={encoderPreference}");
+                    }
+                    if (encoder is not null && desiredBitrate != configuredBitrate && desiredBitrate != rejectedBitrate)
+                    {
+                        bitrateStatus = encoder.SetBitrateStatus(desiredBitrate);
+                        bool applied = bitrateStatus == 0;
+                        if (applied) { configuredBitrate = desiredBitrate; rejectedBitrate = 0; bitrateOnlySettingsChange = false; }
+                        else rejectedBitrate = desiredBitrate;
+                        HostSessionLog.Write($"adaptive_bitrate target={desiredBitrate} ceiling={activeVideo.Bitrate} applied={applied} method=in-place hresult=0x{bitrateStatus:X8}");
+                        ReportEncoderRateControl(measureEncodedBitrate, encoder, desiredBitrate);
+                    }
+
+                    RetiringBitrateEncoder? retiredEncoder = null;
+                    bool rebuildAllowed = rebuildPolicy.ShouldRebuild(configuredBitrate, desiredBitrate,
+                        activeVideo.Bitrate, bitrateOnlySettingsChange, clock.ElapsedMilliseconds,
+                        lastBitrateRebuild == 0 ? long.MaxValue : (long)Stopwatch.GetElapsedTime(lastBitrateRebuild).TotalMilliseconds, queueOnly);
+                    if (encoder is not null && rejectedBitrate == desiredBitrate && rebuildAllowed)
+                    {
+                        HostSessionLog.Write($"adaptive_bitrate stage=rebuild_begin sequence={sequence} current={configuredBitrate} target={desiredBitrate} queue_only={queueOnly}");
+                        lastBitrateRebuild = Stopwatch.GetTimestamp();
+                        bool explicitBitrateChange = bitrateOnlySettingsChange;
+                        bitrateOnlySettingsChange = false;
+                        try
+                        {
+                            H264Encoder replacement;
+                            double encoderInitMs;
+                            long encoderInitStarted = Stopwatch.GetTimestamp();
+                            try
+                            {
+                                replacement = new(capture as DxgiCaptureBackend, encodedWidth, encodedHeight,
+                                    encoder.Hardware, activeVideo.FramesPerSecond, desiredBitrate, gopSeconds, activeRateControl,
+                                    activeRateControl == VideoRateControlPreference.ConstantQuality ? qualityQp : 0, hevc: codec == MediaCodec.Hevc);
+                            }
+                            finally
+                            {
+                                encoderInitMs = Stopwatch.GetElapsedTime(encoderInitStarted).TotalMilliseconds;
+                                if (videoSettingsApplyStarted != 0) videoSettingsEncoderInitMs += encoderInitMs;
+                            }
+                            retiredEncoder = new(encoder, desiredBitrate, activeVideo.Bitrate, bitrateStatus, encoderInitMs);
+                            encoder = replacement;
+                            configuredBitrate = desiredBitrate;
+                            rejectedBitrate = 0;
+                            awaitBitrateKeyFrame = true;
+                            force = true;
+                        }
+                        catch (Exception error) when (error is ExternalException or DllNotFoundException or BadImageFormatException)
+                        {
+                            HostSessionLog.Write($"adaptive_bitrate target={desiredBitrate} ceiling={activeVideo.Bitrate} applied=False method=recreate hresult=0x{error.HResult:X8}");
+                            if (explicitBitrateChange)
+                            {
+                                encoder?.Dispose(); encoder = null;
+                                continue;
+                            }
+                        }
+                    }
+
+                    // Let the sender take the replacement's keyframe before the old MFT shuts down.
+                    // The capture thread still releases it on every exit from this iteration.
+                    using var retireAfterFrame = retiredEncoder;
+                    if (retireAfterFrame.HasValue)
+                    {
+                        HostSessionLog.Write($"adaptive_bitrate stage=encoder_ready sequence={sequence} target={desiredBitrate}");
+                        ReportEncoderRateControl(measureEncodedBitrate, encoder, desiredBitrate);
+                    }
+
+                    EncodedVideo? encoded;
+                    bool tiledRgb = false;
+                    byte[]? deltaSource = null;
+                    stage = "encode-submit";
+                    watchdog?.Enter(stage);
+                    long encodeSubmitStarted = Stopwatch.GetTimestamp();
+                    if ((backend == "test-software-resolution-pressure" || backend == "test-software-pressure" && sequence < 24) &&
+                        ct.WaitHandle.WaitOne(60)) break;
+                    if (video?.Pending == activeVideo && ++videoKeyAttempts > 60)
+                        throw new InvalidDataException("Video settings keyframe boundary unavailable");
+                    if (backend == "test-producer-failure" && sequence >= 4)
+                        throw new InvalidDataException("Injected producer failure after four frames");
+                    if (encoder?.Hardware == true &&
+                        (backend == "test-runtime-fallback" && sequence >= 4 ||
+                         backend == "test-pending-encoder-fallback" && video?.Pending == activeVideo))
+                        throw new ExternalException("Injected hardware encoder runtime failure", unchecked((int)0x80004005));
+
+                    if (highChroma is not null && !serviceSecure)
+                    {
+                        byte[] chromaPixels = CaptureFrameRefresh.ReadPixels(capture!, frame, ref readbackBuffer);
+                        if (backend == "test-h264-444-runtime-fallback" && sequence == 15)
+                            highChromaEncoder!.TerminateWorkerForVerification();
+                        try
+                        {
+                            var accessUnit = highChromaEncoder!.EncodeAccessUnit(chromaPixels, frame.Width, frame.Height, force, ct);
+                            encoded = new(accessUnit.Data, accessUnit.KeyFrame, timestamp);
+                            codec = MediaCodec.H264444;
+                            if (forceRequested && highChromaEncoder.GopFrames > 1)
+                                HostSessionLog.Write(FormattableString.Invariant(
+                                    $"h264_444_refresh sequence={sequence + 1} warm_worker={highChromaEncoder.UsedWarmWorker} payload_bytes={accessUnit.Data.Length} encode_ms={Stopwatch.GetElapsedTime(encodeSubmitStarted).TotalMilliseconds:F2}"));
+                        }
+                        catch (Exception error) when (error is IOException or InvalidDataException or System.ComponentModel.Win32Exception)
+                        {
+                            HostSessionLog.Write($"h264_444_fallback type={error.GetType().Name}");
+                            highChromaEncoder!.Dispose();
+                            highChroma = null;
+                            encoderFallback = EncoderFallbackReason.HighChromaFailed;
+                            unreportedRuntimeFallback = encoderFallback;
+                            codec = MediaCodec.H264;
+                            forceNextKeyFrame = true;
+                            continue;
+                        }
+                    }
+                    else if (!serviceSecure && encoder is { Hardware: true } && capture is DxgiCaptureBackend)
+                    {
+                        encoded = encoder.EncodeGpu(timestamp, force);
+                    }
+                    else
+                    {
+                        byte[] encodePixels = !losslessDelta
+                            ? CaptureFrameRefresh.ReadPixels(capture!, frame, ref readbackBuffer)
+                            : frame.Bgra ?? capture!.ReadPixels(frame);
+                        if (scaled) encodePixels = BgraDownsampling.Resize(encodePixels, frame.Width, frame.Height, encodedWidth, encodedHeight);
+                        if (encoder is not null) encoded = encoder.EncodeBgra(encodePixels, timestamp, force);
+                        else if (losslessDelta && !serviceSecure)
+                        {
+                            // Only the sender knows the reference that made it onto the wire.
+                            deltaSource = encodePixels; // Capture and resize publish immutable managed pixel arrays.
+                            encoded = new([], true, timestamp);
+                        }
+                        else
+                        {
+                            byte[]? tiles = losslessTiles && !serviceSecure
+                                ? LosslessRgbTiles.TryEncode(encodePixels, encodedWidth, encodedHeight) : null;
+                            var compressed = DeflateBgra.Encode(encodePixels, tiles);
+                            tiledRgb = compressed.Tiled;
+                            encoded = new(compressed.Data, true, timestamp);
+                        }
+                    }
+
+                    if (forceForQueueDrop) nextQueueKeyFrame = clock.ElapsedMilliseconds + 500;
+                    if (encoder is { Hardware: false } && !serviceSecure &&
+                        softwareEncodeRate.Observe(Stopwatch.GetElapsedTime(encodeSubmitStarted).TotalMilliseconds))
+                        HostSessionLog.WriteSample($"software_encode_pacing fps_limit={softwareEncodeRate.Limit}");
+                    watchdog?.Enter("encode-finish");
+                    if (retireAfterFrame.HasValue)
+                        HostSessionLog.Write($"adaptive_bitrate stage=first_submit_returned sequence={sequence} produced={encoded is not null}");
+                    if (encoded is null) continue;
+
+                    if (qualityBudget is not null && MediaProtocol.IsStandardVideo(codec) && encoder is not null &&
+                        activeRateControl == VideoRateControlPreference.ConstantQuality)
+                    {
+                        if (!ReferenceEquals(budgetEncoder, encoder))
+                        {
+                            budgetEncoder = encoder;
+                            enforceQualityBudget = encoder.ReadRateControl()?.Mode != 0;
+                        }
+                        if (enforceQualityBudget && !qualityBudget.TryAdmit(encoded.Data.Length, desiredBitrate))
+                        {
+                            HostSessionLog.Write($"quality_budget_exceeded target={desiredBitrate} rejected_bytes={encoded.Data.Length}");
+                            qualityBudgetExceeded = qualitySwitchPending = forceNextKeyFrame = true;
+                            unreportedRuntimeFallback = EncoderFallbackReason.QualityBudgetExceeded;
+                            activeRateControl = VideoRateControlPreference.ConstantBitrate;
+                            encoder.Dispose(); encoder = null;
+                            budgetEncoder = null;
+                            continue;
+                        }
+                    }
+                    if (qualitySwitchPending)
+                    {
+                        if (!encoded.KeyFrame)
+                        {
+                            if (++qualitySwitchAttempts > 60) throw new InvalidDataException("Quality fallback keyframe unavailable");
+                            forceNextKeyFrame = true;
+                            continue;
+                        }
+                        qualitySwitchPending = false;
+                    }
+                    if (encoded.KeyFrame) queueKeyFramePending = false;
+                    if (awaitBitrateKeyFrame)
+                    {
+                        if (!encoded.KeyFrame) { forceNextKeyFrame = true; continue; }
+                        awaitBitrateKeyFrame = false;
+                    }
+                    if (measureEncodedBitrate && encoder is not null)
+                        bitrateWindow.Observe(configuredBitrate, encoded.Data.Length, encoded.KeyFrame, forceRequested, forceForQueueDrop);
+
+                    double encodeMs = Stopwatch.GetElapsedTime(encodeStarted).TotalMilliseconds; // Exclude settings ACK IO/diagnostics from source encode timing.
+                    if (video is not null && unreportedRuntimeFallback != EncoderFallbackReason.None)
+                    {
+                        if (!encoded.KeyFrame) { forceNextKeyFrame = true; continue; }
+                        var state = video.CommitFallback(activeVideo, unreportedRuntimeFallback);
+                        activeVideo = state.VideoSettings!;
+                        bitrateOnlySettingsChange = false;
+                        videoSettingsApplyStarted = 0;
+                        unreportedRuntimeFallback = EncoderFallbackReason.None;
+                        videoChanged!(state);
+                        HostSessionLog.Write($"video_settings_fallback generation={activeVideo.Generation} request_sequence={state.Sequence} reason={(EncoderFallbackReason)state.Code}");
+                    }
+                    else if (video?.Pending == activeVideo)
+                    {
+                        if (!encoded.KeyFrame) { forceNextKeyFrame = true; continue; }
+                        double applyMs = videoSettingsApplyStarted == 0 ? 0 :
+                            Stopwatch.GetElapsedTime(videoSettingsApplyStarted).TotalMilliseconds;
+                        var committed = video.Commit(activeVideo);
+                        bitrateOnlySettingsChange = false;
+                        videoChanged!(committed);
+                        HostSessionLog.Write(FormattableString.Invariant(
+                            $"video_settings generation={activeVideo.Generation} fps_limit={activeVideo.FramesPerSecond} target_bitrate={activeVideo.Bitrate} codec={codec} accepted_setting_mask={encoder?.Timing.AcceptedSettings ?? 0} apply_to_keyframe_ms={applyMs:F2} mft_init_ms={videoSettingsEncoderInitMs:F2} keyframe_attempts={videoKeyAttempts}"));
+                        videoSettingsApplyStarted = 0;
+                    }
+                    forceNextKeyFrame &= !encoded.KeyFrame;
+                    if (!isStaticSettle)
+                    {
+                        if (encoded.KeyFrame) pendingStaticSettleFrames = 0;
+                        else if (hasDesktopChange && MediaProtocol.IsStandardVideo(codec)) pendingStaticSettleFrames = 6;
+                    }
+
+                    encodeMetrics.Add(synthetic ? "generate" : "acquire", captureMs);
+                    if (encoder is not null)
+                    {
+                        var t = encoder.Timing;
+                        uploaded += checked((long)t.UploadBytes);
+                        accepted = t.AcceptedSettings;
+                        encodeMetrics.Add("upload_submit", t.UploadSubmitMs);
+                        encodeMetrics.Add("surface_setup", t.SurfaceSetupMs);
+                        encodeMetrics.Add("color_submit", t.ColorSubmitMs);
+                        encodeMetrics.Add("input_wait", t.InputWaitMs);
+                        encodeMetrics.Add("mft_submit", t.SubmitMs);
+                        encodeMetrics.Add("output_wait", t.OutputWaitMs);
+                        encodeMetrics.Add("packet_pack", t.PackMs);
+                        encodeMetrics.Add("native_encode_total", t.TotalMs);
+                        encodeMetrics.Add(scaled ? "scaled_surface_setup" : "native_size_surface_setup", t.SurfaceSetupMs);
+                        encodeMetrics.Add(scaled ? "scaled_color_submit" : "native_size_color_submit", t.ColorSubmitMs);
+                        if (t.GpuTimingValid != 0)
+                        {
+                            gpuSamples++;
+                            encodeMetrics.Add("gpu_upload", t.GpuUploadMs);
+                            encodeMetrics.Add("gpu_color", t.GpuColorMs);
+                        }
+                    }
+                    encodeMetrics.Frame(encoded.Data.Length);
+
+                    stage = "frame-metadata";
+                    watchdog?.Enter(stage);
+                    var frameMetadata = pointerSync ? PointerSyncTracker.StripMetadata(frame.Metadata) : frame.Metadata;
+                    if (scaled) frameMetadata = frameMetadata with { DirtyRectangles = [], MoveRectangles = [] };
+                    byte[] wireMetadata = pointerEncoder?.Encode(frameMetadata) ?? CaptureMetadataCodec.Encode(frameMetadata);
+                    if (capture is DxgiCaptureBackend)
+                        dxgiCounters.WirePointerBytes += BinaryPrimitives.ReadInt32LittleEndian(wireMetadata.AsSpan(12));
+                    var packet = new MediaFrame(
+                        tiledRgb ? MediaCodec.DeflateBgraTiles : codec, ++sequence, encoded.Timestamp, encodedWidth, encodedHeight,
+                        encoded.KeyFrame, MediaProtocol.IsStandardVideo(codec) && encoder?.Hardware == true,
+                        (long)(captureMs * 1000), (long)(encodeMs * 1000), wireMetadata, encoded.Data,
+                        frameGeneration, video is null ? 0 : activeVideo.Generation);
+                    reportProgress?.Invoke(captureCount, sequence);
+                    statusReporter?.ReportIfChanged(packet, codec, encoder, highChromaEncoder, activeVideo, effectiveFps,
+                        configuredBitrate, encoderFallback, qualityBudgetExceeded, softwarePacingLimited, bitratePacingLimited,
+                        frame.Width, frame.Height);
+
+                    stage = "queue-publish";
+                    watchdog?.Enter(stage);
+                    long enqueuedAt = Stopwatch.GetTimestamp();
+                    if (packet.Codec == MediaCodec.H264444) chromaPacer?.Prepared(enqueuedAt - captureStarted);
+                    queue.Write(new(packet, enqueuedAt, deltaSource, pauseRevision));
+                    watchdog?.Enter("post-publish");
+                    if (recovery.FramePublished())
+                        HostSessionLog.Write($"pipeline_recovery state=Recovered attempt={recovery.Attempts} completed_frames={sequence} keyframe={encoded.KeyFrame}");
+                    if (retireAfterFrame.HasValue) watchdog?.Enter("encoder-retire");
+                }
+                catch (WindowsSessionUnavailableException error) when (serviceDesktop is not null &&
+                    error.Reason is "input-desktop-unavailable" or "input-desktop-unsupported" && !ct.IsCancellationRequested)
+                {
+                    DisposeCaptureAndEncoder(ref encoder, ref capture);
+                    ResetPointer();
+                    forceNextKeyFrame = true;
+                    ct.WaitHandle.WaitOne(25);
+                }
+                catch (DisplayTopologyChangedException changed) when (displays?.TopologyEnabled == true && !ct.IsCancellationRequested)
+                {
+                    displays.Observe(changed.Displays, releaseInput);
+                }
+                catch (ExternalException error) when (displays?.TopologyEnabled == true && stage == "capture-init" &&
+                    PipelineRecovery.IsTopologyInitializationRace(error) && !ct.IsCancellationRequested)
+                {
+                    if (!recovery.TryBegin(stage, sequence, error)) throw;
+                    HostSessionLog.Write($"topology_capture_retry attempt={recovery.Attempts} hresult=0x{error.HResult:X8}");
+                    displays.Invalidate(releaseInput);
+                    DisposeCaptureAndEncoder(ref encoder, ref capture);
+                    ResetPointer();
+                    forceNextKeyFrame = true;
+                    if (ct.WaitHandle.WaitOne(250)) break;
+                }
+                catch (ExternalException e) when ((PipelineRecovery.IsDeviceLoss(e) ||
+                    (WindowsDesktopSwitch.IsLocalSystemProcess && e.HResult == unchecked((int)0x80070005))) && !ct.IsCancellationRequested)
+                {
+                    bool retry = recovery.TryBegin(stage, sequence, e);
+                    HostSessionLog.Write($"pipeline_recovery state={recovery.State} attempt={recovery.Attempts} stage={stage} completed_frames={sequence} hresult=0x{e.HResult:X8} reason={e.Message} first_stage={recovery.First!.Stage} first_hresult=0x{recovery.First.Error.HResult:X8}");
+                    if (!retry) throw;
+                    DisposeCaptureAndEncoder(ref encoder, ref capture);
+                    ResetPointer();
+                    forceNextKeyFrame = true;
+                    if (ct.WaitHandle.WaitOne(250)) break;
+                }
+                catch (ExternalException error) when (stage == "encode-submit" && codec == MediaCodec.Hevc && !ct.IsCancellationRequested)
+                {
+                    HostSessionLog.Write($"hevc_encode_failed fallback=h264 reason={error.Message}");
+                    tryHevc = false;
+                    codec = MediaCodec.H264;
+                    forceNextKeyFrame = true;
+                    encoder?.Dispose(); encoder = null;
+                }
+                catch (ExternalException error) when (stage == "encode-submit" && encoder?.Hardware == true && !forceSoftware &&
+                    !ct.IsCancellationRequested && error.HResult is not (unchecked((int)0x887A0026) or unchecked((int)0x887A0005) or unchecked((int)0x887A0007)))
+                {
+                    HostSessionLog.Write($"recoverable_encoder_error stage={stage} completed_frames={sequence} accepted_setting_mask={accepted} error_type={error.GetType().Name} hresult=0x{error.HResult:X8} reason={error.Message} fallback=software-h264");
+                    encoderFallback = EncoderFallbackReason.HardwareFailed;
+                    unreportedRuntimeFallback = encoderFallback;
+                    forceSoftware = true;
+                    forceNextKeyFrame = true;
+                    stage = "encoder-runtime-dispose";
+                    encoder.Dispose(); encoder = null;
+                    // Keep DXGI capture and authenticated transport; reinitialize
+                    // software H264 on the next frame, once per session only.
+                }
+                finally
+                {
+                    watchdog?.Enter("iteration-end");
+                    if (serviceFrame?.Pixels is { Length: > 0 } pixels)
+                        System.Security.Cryptography.CryptographicOperations.ZeroMemory(pixels);
+                }
+            }
+        }
+        catch (Exception error)
+        {
+            recovery.Fail();
+            if (recovery.First is { } original)
+                HostSessionLog.Write($"pipeline_recovery state=Failed attempt={recovery.Attempts} first_stage={original.Stage} first_completed_frames={original.CompletedFrames} first_hresult=0x{original.Error.HResult:X8} first_reason={original.Error.Message} terminal_stage={stage} terminal_hresult=0x{error.HResult:X8}");
+            producerFailure = error;
+            failed(stage, sequence, error); // MUST precede queue completion and sibling cancellation
+            HostSessionLog.Write($"producer_error stage={stage} completed_frames={sequence} error_type={error.GetType().Name} hresult=0x{error.HResult:X8} reason={error.Message}");
+            queue.Complete(error);
+            throw;
+        }
+        finally
+        {
+            Exception? cleanupFailure = null;
+            void Release(IDisposable? resource, string resourceStage)
+            {
+                try { resource?.Dispose(); }
+                catch (Exception error)
+                {
+                    cleanupFailure ??= error;
+                    failed(resourceStage, sequence, error);
+                    queue.Complete(error);
+                    HostSessionLog.Write($"cleanup_error stage={resourceStage} error_type={error.GetType().Name} hresult=0x{error.HResult:X8} reason={error.Message}");
+                }
+            }
+            Release(encoder, "encoder-dispose");
+            Release(capture, "capture-dispose");
+            if (measureChromaCpu && highChromaEncoder is not null)
+            {
+                Release(highChromaEncoder, "chroma-encoder-dispose");
+                if (highChromaEncoder.WorkerCpuTime is { } cpu)
+                    Console.WriteLine(FormattableString.Invariant($"h264_444_worker_cpu_ms={cpu.TotalMilliseconds:F2}"));
+            }
+            queue.Complete();
+            Console.WriteLine($"encode_stages upload_bytes={uploaded} accepted_setting_mask={accepted} gpu_timestamp_samples={gpuSamples} " + encodeMetrics.Report(0, queue.Depth));
+            dxgiCounters.LogSummary();
+            if (producerFailure is null && cleanupFailure is not null)
+                System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(cleanupFailure).Throw();
+        }
+    }
+}
