@@ -27,12 +27,43 @@ public sealed class QuicBitrateController
     public int AudioLossPercent { get; private set; }
     private uint _minimumRtt = uint.MaxValue;
     private bool _windowDelayed;
+    private long _waitMs, _sequence, _sampleMs;
+    private int _queueScale = FullScale, _blockedWindows, _clearWindows;
+
+    // Feed only recovered paths. Native send credit can limit throughput
+    // without a single lost packet. Keep this cap separate from loss control.
+    public void ObserveProducerWait(long nowMs, long waitMs, long sequence)
+    {
+        long elapsed = nowMs - _sampleMs, blocked = waitMs - _waitMs, frames = sequence - _sequence;
+        bool first = _sequence == 0;
+        (_sampleMs, _waitMs, _sequence) = (nowMs, waitMs, sequence);
+        if (first || elapsed is < 750 or > 2000 || blocked < 0 || frames < 5)
+        {
+            _blockedWindows = _clearWindows = 0;
+            return;
+        }
+        _blockedWindows = blocked >= elapsed / 8 ? _blockedWindows + 1 : 0;
+        _clearWindows = blocked <= elapsed / 50 ? _clearWindows + 1 : 0;
+        if (_blockedWindows >= 2)
+        {
+            Volatile.Write(ref _queueScale, Math.Max(560, _queueScale * 3 / 4));
+            _blockedWindows = 0;
+        }
+        else if (_clearWindows >= 8)
+        {
+            Volatile.Write(ref _queueScale, Math.Min(FullScale, _queueScale + 50));
+            _clearWindows = 0;
+        }
+    }
 
     // Never exceeds the ceiling; never below min(PolicyFloor, ceiling).
     public int Target(int ceiling)
     {
         if (ceiling <= 0) return 0;
-        long scaled = (long)ceiling * Volatile.Read(ref _scale) / FullScale;
+        int scale = Volatile.Read(ref _scale);
+        // A queue correction must not lower the frame-rate cap on thin links.
+        if (ceiling >= 5_000_000) scale = Math.Min(scale, Volatile.Read(ref _queueScale));
+        long scaled = (long)ceiling * scale / FullScale;
         return (int)Math.Clamp(scaled, Math.Min(PolicyFloor, ceiling), ceiling);
     }
 

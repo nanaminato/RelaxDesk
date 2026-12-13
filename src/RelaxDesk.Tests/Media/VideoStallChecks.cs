@@ -45,6 +45,29 @@ internal static class VideoStallChecks
             Check(rejected, "unknown fallback reasons remain invalid");
         }
 
+        var queueRate = new QuicBitrateController();
+        queueRate.ObserveProducerWait(1000, 0, 20);
+        queueRate.ObserveProducerWait(2000, 200, 40);
+        Check(queueRate.Target(30_000_000) == 30_000_000, "ignore one send backlog");
+        queueRate.ObserveProducerWait(3000, 400, 60);
+        Check(queueRate.Target(30_000_000) == 22_500_000 && queueRate.Target(300_000) == 300_000,
+            "ease recovered producer wait without shrinking thin links");
+        for (int i = 1; i <= 8; i++) queueRate.ObserveProducerWait(3000 + i * 1000, 400, 60);
+        Check(queueRate.Target(30_000_000) == 22_500_000, "silence cannot raise target");
+        for (int i = 1; i <= 8; i++) queueRate.ObserveProducerWait(11000 + i * 1000, 400, 60 + 30 * i);
+        Check(queueRate.Target(30_000_000) == 24_000_000, "recover slowly on active clear windows");
+
+        var stopped = new VideoStallRecovery();
+        stopped.Poll(0, true, 1, 1, 0, 1);
+        stopped.Poll(250, true, 8, 8, 0, 2);
+        stopped.Poll(500, true, 16, 16, 0, 3);
+        Check(stopped.Poll(1000, true, 16, 16, 0, 4) == Probe && stopped.Acknowledge(4, 1020, false),
+            "a healthy control reply does not prove continued video");
+        Check(stopped.Poll(1250, true, 16, 16, 0, 5) == None &&
+            stopped.Poll(1750, true, 16, 16, 0, 6) == Refresh, "bounded refresh after motion stops");
+        stopped.Poll(2000, true, 17, 17, 0, 7);
+        Check(stopped.Poll(10000, true, 17, 17, 0, 8) == None, "a lone refresh must not retrigger itself");
+
         var pathWatch = new QuicReturnPathWatch();
         static QuicPathStatistics PathSample(ulong rx, ulong tx, uint rtt = 9000) =>
             new(rtt, 1000, rx, 0, 0, new(tx, 0));
