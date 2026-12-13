@@ -2308,7 +2308,21 @@ internal static class VideoHostSession
                         null => inputWorkerFailed ? SessionEndReason.InputWorkerUnavailable : deadlineEnd,
                         _ => SessionEndReason.WindowsSessionUnavailable
                     };
-                    await WriteControlPacket(new("session-ended-v2", Text: "host-ended", EndReason: reason), terminal.Token);
+                    var endPacket = new Packet("session-ended-v2", Text: "host-ended", EndReason: reason);
+                    bool sentOnStandby = false;
+                    if (reason == SessionEndReason.ReplacedByViewer && controlFallback is not null)
+                    {
+                        using var handoff = CancellationTokenSource.CreateLinkedTokenSource(terminal.Token);
+                        handoff.CancelAfter(TimeSpan.FromMilliseconds(500));
+                        try { sentOnStandby = await controlFallback.TryEndOnStandby(endPacket, handoff.Token); }
+                        catch (Exception error) when (error is IOException or OperationCanceledException or ObjectDisposedException)
+                        {
+                            HostSessionLog.Write($"session_end_standby_failed error_type={error.GetType().Name}");
+                        }
+                    }
+                    if (!sentOnStandby) await WriteControlPacket(endPacket, terminal.Token);
+                    if (reason == SessionEndReason.ReplacedByViewer)
+                        HostSessionLog.Write($"viewer_session_ended reason={reason} standby={sentOnStandby}");
                     if (reason is SessionEndReason.ExternalRdpTookOver or SessionEndReason.MaximumDuration or SessionEndReason.InputIdleTimeout)
                         HostSessionLog.Write($"viewer_session_ended reason={reason}");
                 }

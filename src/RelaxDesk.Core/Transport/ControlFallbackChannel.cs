@@ -28,6 +28,25 @@ public sealed class ControlFallbackChannel(Stream primary, Stream standby, bool 
 
     public bool UsesPrimary => Volatile.Read(ref _switched) == 0;
 
+    // Terminal only. The QUIC endpoint may be torn down before its queued
+    // writes reach the peer. Legacy viewers already watch the original TLS
+    // stream and understand Ready followed by a normal terminal packet.
+    public async Task<bool> TryEndOnStandby(Packet end, CancellationToken cancellation)
+    {
+        if (!host || !ConnectionRecovery.IsExplicitEnd(end)) throw new InvalidOperationException();
+        await _writer.WaitAsync(cancellation).ConfigureAwait(false);
+        try
+        {
+            if (Volatile.Read(ref _standbyLost) != 0) return false;
+            if (UsesPrimary)
+                await Wire.Write(standby, ReadyMarker(_lastInputDelivered), cancellation).ConfigureAwait(false);
+            await Wire.Write(standby, end, cancellation).ConfigureAwait(false);
+            Volatile.Write(ref _switched, 1);
+            return true;
+        }
+        finally { _writer.Release(); }
+    }
+
     public async Task Write(Packet packet, CancellationToken cancellation)
     {
         await _writer.WaitAsync(cancellation).ConfigureAwait(false);
@@ -159,6 +178,7 @@ public sealed class ControlFallbackChannel(Stream primary, Stream standby, bool 
             await _writer.WaitAsync(cancellation).ConfigureAwait(false);
             try
             {
+                if (host && !UsesPrimary) throw new OperationCanceledException(cancellation);
                 primary.Dispose();
                 if (host)
                 {

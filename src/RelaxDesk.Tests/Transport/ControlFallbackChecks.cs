@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Sockets;
+using RelaxDesk.Core.Connection;
 using RelaxDesk.Core.Protocol;
 using RelaxDesk.Core.Transport;
 
@@ -9,6 +10,7 @@ internal static class ControlFallbackChecks
 {
     public static async Task Run()
     {
+        await ReplacementNotice();
         using var budget = new CancellationTokenSource(TimeSpan.FromSeconds(6));
         var ct = budget.Token;
         var oldPath = await OpenPair(ct);
@@ -43,6 +45,32 @@ internal static class ControlFallbackChecks
         await RecoveredControlPreservesOrderedInput();
         await FallbackReplaysOnlyUnreceivedInput();
         DirectControlBackoff();
+    }
+
+    private static async Task ReplacementNotice()
+    {
+        using var budget = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var ct = budget.Token;
+        var primary = await OpenPair(ct);
+        var standby = await OpenPair(ct);
+        using var vp = primary.Viewer;
+        using var hp = primary.Host;
+        using var vs = standby.Viewer;
+        using var hs = standby.Host;
+        using var lifetime = new CancellationTokenSource();
+        var viewer = new ControlFallbackChannel(vp.GetStream(), vs.GetStream(), false, ct);
+        var host = new ControlFallbackChannel(hp.GetStream(), hs.GetStream(), true, lifetime.Token);
+        var pending = viewer.Read(ct);
+        lifetime.Cancel();
+        var end = new Packet("session-ended-v2", Text: "host-ended", EndReason: SessionEndReason.ReplacedByViewer);
+        if (!await host.TryEndOnStandby(end, ct)) throw new IOException("No standby for replacement");
+        hp.Dispose();
+        hs.Dispose();
+        var received = await pending;
+        if (received != end || !ConnectionRecovery.IsExplicitEnd(received) ||
+            ConnectionRecovery.EvaluateTransportFailure(new RemoteSessionEndedException(received.EndReason), true, true, true).Retry)
+            throw new IOException("Replacement must terminate without reconnecting");
+        Console.WriteLine("PASS replacement notice reaches viewer through standby before shutdown");
     }
 
     private static void DirectControlBackoff()
