@@ -2,11 +2,11 @@ namespace RelaxDesk.Core.Connection;
 
 internal sealed class VideoStallException() : IOException("Video and control probe stalled");
 
-internal enum VideoStallAction { None, Probe, Healthy, Refresh, SlowReply, Resumed, Unresolved, Rebind, Reconnect }
+public enum VideoStallAction { None, Probe, Healthy, Refresh, SlowReply, Resumed, Unresolved, Rebind, Reconnect }
 
 // One instance per connection. The UI samples cumulative counters; the control reader
 // acknowledges only the dedicated probe. All times use the same monotonic millisecond clock.
-internal sealed class VideoStallRecovery
+public sealed class VideoStallRecovery
 {
     private readonly Lock _sync = new();
     private long _received, _presented, _inputs, _lastOutput, _lastReceive, _nextProbe;
@@ -19,6 +19,9 @@ internal sealed class VideoStallRecovery
     {
         get { lock (_sync) return _reply - _started; }
     }
+
+    public string Report(long received, long presented) =>
+        $"gap_ms={GapMilliseconds} probe_rtt_ms={ProbeRttMilliseconds ?? -1} received={received} presented={presented}";
 
     public void CancelProbe()
     {

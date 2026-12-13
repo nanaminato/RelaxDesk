@@ -65,5 +65,5 @@ internal sealed class AndroidVideoRecovery
     }
 
     public bool TakeDecoderReset() => Interlocked.Exchange(ref pendingReset, -1) == Interlocked.Read(ref shown) && CanSendInput;
-    public string Report => $"gap_ms={stall.GapMilliseconds} probe_rtt_ms={stall.ProbeRttMilliseconds ?? -1} received={Interlocked.Read(ref received)} presented={Interlocked.Read(ref shown)}";
+    public string Report => stall.Report(Interlocked.Read(ref received), Interlocked.Read(ref shown));
 }

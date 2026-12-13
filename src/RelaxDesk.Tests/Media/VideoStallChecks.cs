@@ -10,6 +10,13 @@ namespace RelaxDesk.Tests.Media;
 
 internal static class VideoStallChecks
 {
+    private sealed class RetryClock : TimeProvider
+    {
+        public long Milliseconds;
+        public override long TimestampFrequency => 1000;
+        public override long GetTimestamp() => Milliseconds;
+    }
+
     private sealed class Source(Func<CancellationToken, Task<MediaFrame>> read) : IVideoFrameChannel
     {
         public string TransportName => "TCP/TLS";
@@ -25,6 +32,24 @@ internal static class VideoStallChecks
             if (!ok) throw new InvalidDataException($"Video stall recovery: {scenario}");
             count++;
         }
+
+        var clock = new RetryClock();
+        var recovery = new KeyFrameRecovery(clock);
+        Check(!recovery.TryRequest(timer: true) && recovery.TryRequest(), "only loss starts a retry episode");
+        foreach (int deadline in new[] { 250, 650, 1300 })
+        {
+            clock.Milliseconds = deadline - 1;
+            Check(!recovery.TryRequest(), "dependent frame respects backoff");
+            clock.Milliseconds++;
+            Check(recovery.TryRequest(timer: true) && !recovery.TryRequest(), "timer and tail loss cannot double request");
+        }
+        clock.Milliseconds = 2300;
+        Check(!recovery.TryRequest(timer: true) && recovery.TryRequest(), "after burst only new loss can retry");
+        Check(!recovery.IsStalled(TimeSpan.FromMilliseconds(1499)) && recovery.IsStalled(TimeSpan.FromMilliseconds(1500)),
+            "standby threshold includes detection delay");
+        recovery.Reset();
+        Check(!recovery.Pending && !recovery.IsStalled(TimeSpan.FromSeconds(10)) && !recovery.TryRequest(timer: true),
+            "accepted IDR stops retry and fallback");
 
         VideoStallRecovery Moving()
         {

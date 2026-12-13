@@ -600,7 +600,8 @@ internal sealed class RemoteDesktopSession : IDisposable
                         videoRecovery.CancelProbe();
                     break;
                 case VideoStallAction.Refresh:
-                    RequestKeyFrame();
+                    if (videoQueue is { WaitingForBootstrap: true } queue) queue.NotifyMissingTail();
+                    else RequestKeyFrame();
                     break;
                 case VideoStallAction.SlowReply when !OriginalPicture:
                     videoSettings?.ReduceAfterStall(qualityClock.Elapsed.TotalSeconds);
