@@ -65,6 +65,17 @@ internal static class ControlFallbackChecks
         using var stalled = new LostWriteReceipt(vp.GetStream(), stall: true);
         var viewer = new ControlFallbackChannel(stallWrite ? stalled : vp.GetStream(), vs.GetStream(), false, ct);
         var host = new ControlFallbackChannel(hp.GetStream(), hs.GetStream(), true, ct);
+        if (!stallWrite)
+        {
+            var transaction = viewer.Read(ct);
+            var settings = new Packet(RelaxDesk.Core.Media.VideoSettingsProtocol.RequestKind, Sequence: 1);
+            await viewer.Write(settings, ct);
+            if (await host.Read(ct) != settings || viewer.RequestStandby())
+                throw new IOException("Control switched before the pending generation was acknowledged");
+            var ack = new Packet(RelaxDesk.Core.Media.VideoSettingsProtocol.StateKind, Sequence: 1);
+            await host.Write(ack, ct);
+            if (await transaction != ack) throw new IOException("Settings acknowledgement lost");
+        }
         var read = viewer.Read(ct);
         if (stallWrite)
             await viewer.Write(new("ping-v2", Sequence: 2), ct);

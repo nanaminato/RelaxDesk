@@ -500,6 +500,12 @@ public sealed class SessionClient : IDisposable
     public async Task WriteControl(Packet packet, CancellationToken cancellation)
     {
         if (_prepareDirectControl is { } preparation) await preparation.WaitAsync(cancellation).ConfigureAwait(false);
+        // Move an entire adaptation transaction together. A generation that
+        // overtakes a lost acknowledgement cannot be decoded safely.
+        if (ProtectControlOnVideoFallback && packet.Kind == VideoSettingsProtocol.RequestKind &&
+            Interlocked.Read(ref _lastLargeLoss) is var loss && loss != 0 &&
+            System.Diagnostics.Stopwatch.GetElapsedTime(loss) <= TimeSpan.FromSeconds(5) && _controlFallback?.RequestStandby() == true)
+            VideoReceiveDiagnostic?.Invoke("control_handoff reason=before-video-settings");
         await (_quicRecoveryControl?.Write(packet, cancellation) ?? _directControlMigration?.Write(packet, cancellation) ?? _controlFallback?.Write(packet, cancellation) ??
             Wire.Write(_trackedRelayControl ?? Control, packet, cancellation)).ConfigureAwait(false);
     }

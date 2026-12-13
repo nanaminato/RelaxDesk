@@ -1,4 +1,5 @@
 using RelaxDesk.Core.Connection;
+using RelaxDesk.Core.Media;
 using RelaxDesk.Core.Protocol;
 
 namespace RelaxDesk.Core.Transport;
@@ -20,6 +21,8 @@ public sealed class ControlFallbackChannel(Stream primary, Stream standby, bool 
     private bool _requestConsumed;
     private int _switched;
     private int _standbyLost;
+    private readonly object _transition = new();
+    private long _settingsAwaitingReply;
     private readonly Queue<Packet> _inputJournal = new();
     private long _lastInputDelivered, _lastInputSent, _lastInputAcknowledged;
 
@@ -31,10 +34,13 @@ public sealed class ControlFallbackChannel(Stream primary, Stream standby, bool 
 
     // A confirmed video fallback on the same QUIC connection is an early
     // warning. Only the reader may consume Ready and commit the TLS handoff.
-    internal bool RequestStandby() =>
-        !host && !preserveInput && UsesPrimary && !lifetime.IsCancellationRequested &&
-        Volatile.Read(ref _standbyLost) == 0 && Volatile.Read(ref _standbyPacket) is { IsCompleted: false } &&
-        _fault.TrySetResult();
+    internal bool RequestStandby()
+    {
+        lock (_transition)
+            return !host && !preserveInput && UsesPrimary && !lifetime.IsCancellationRequested &&
+                _settingsAwaitingReply == 0 && Volatile.Read(ref _standbyLost) == 0 &&
+                Volatile.Read(ref _standbyPacket) is { IsCompleted: false } && _fault.TrySetResult();
+    }
 
     // Terminal only. The QUIC endpoint may be torn down before its queued
     // writes reach the peer. Legacy viewers already watch the original TLS
@@ -75,7 +81,14 @@ public sealed class ControlFallbackChannel(Stream primary, Stream standby, bool 
     public async Task Write(Packet packet, CancellationToken cancellation)
     {
         await _writer.WaitAsync(cancellation).ConfigureAwait(false);
-        if (!host && !preserveInput && UsesPrimary && _fault.Task.IsCompleted)
+        bool waitForHandoff;
+        lock (_transition)
+        {
+            waitForHandoff = !host && !preserveInput && UsesPrimary && _fault.Task.IsCompleted;
+            if (!host && !waitForHandoff && UsesPrimary && packet.Kind == VideoSettingsProtocol.RequestKind)
+                _settingsAwaitingReply = packet.Sequence;
+        }
+        if (waitForHandoff)
         {
             // Do not silently discard new commands, or block the reader's writer lock.
             _writer.Release();
@@ -122,6 +135,11 @@ public sealed class ControlFallbackChannel(Stream primary, Stream standby, bool 
         while (true)
         {
             var packet = await ReadNext(cancellation).ConfigureAwait(false);
+            if (!host && VideoSettingsProtocol.IsState(packet.Kind))
+            {
+                lock (_transition)
+                    if (_settingsAwaitingReply == packet.Sequence) _settingsAwaitingReply = 0;
+            }
             if (!preserveInput) return packet;
             if (host)
             {
