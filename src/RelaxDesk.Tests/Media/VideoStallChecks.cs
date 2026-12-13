@@ -66,6 +66,13 @@ internal static class VideoStallChecks
             QuicRecoveryProtocol.VideoRetryInterval(8, 6).TotalSeconds == 10 &&
             QuicRecoveryProtocol.VideoRetryInterval(9, 6).TotalSeconds == 15,
             "stable recovery resets backoff without resetting attempt identities");
+        var published = new ProducerWatchdog();
+        published.BindProducer();
+        Check(published.ProducerId == Environment.CurrentManagedThreadId, "probe must target the actual producer");
+        published.Enter("post-publish");
+        published.Poll(0);
+        Check(published.Poll(750) == ProducerAction.Refresh && published.Poll(2000) == ProducerAction.Reopen &&
+            published.TakeReopen() && !published.TakeReopen(), "post-publish stall arms owner-side rebuild");
         var metadataWatch = new ProducerWatchdog();
         metadataWatch.Enter("pointer-enqueue");
         metadataWatch.Poll(100);

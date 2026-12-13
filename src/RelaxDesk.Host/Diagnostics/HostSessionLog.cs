@@ -29,6 +29,12 @@ internal static class HostSessionLog
             WriteToFile(diagnostic);
     }
 
+    // Diagnostic stack samples are file-only, even if a console is attached.
+    public static void WriteSampleAlways(string diagnostic)
+    {
+        if (DiagnosticLogSetting.Host.Enabled) WriteToFile(diagnostic);
+    }
+
     private static void WriteToFile(string diagnostic) =>
         Log.Value.TryWrite($"correlation_id={DiagnosticCorrelation.Current} " + diagnostic);
 }

@@ -1300,12 +1300,35 @@ internal static class VideoHostSession
         }
         async Task WatchProducer()
         {
+            Task diagnostic = Task.CompletedTask;
+            long nextSample = 0;
             using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(250));
             while (await timer.WaitForNextTickAsync(session.Token))
             {
                 var action = producerWatch.Poll(Environment.TickCount64);
                 if (action == ProducerAction.None) continue;
                 Interlocked.Exchange(ref forceKeyFrame, 1);
+                long revision = producerWatch.Revision;
+                string blockedStage = producerWatch.Stage;
+                if (diagnostic.IsCompleted && Environment.TickCount64 >= nextSample)
+                {
+                    nextSample = Environment.TickCount64 + 10000;
+                    var token = session.Token;
+                    diagnostic = Task.Run(async () =>
+                    {
+                        try
+                        {
+                            if (!DiagnosticLogSetting.Host.Enabled || token.IsCancellationRequested) return;
+                            var trace = await ProducerStackProbe.Capture(producerWatch.ProducerId, token);
+                            HostSessionLog.WriteSampleAlways($"producer_stack stage={blockedStage} same_operation={revision == producerWatch.Revision} {trace}");
+                        }
+                        catch (Exception ex) when (ex is not OutOfMemoryException)
+                        {
+                            if (!token.IsCancellationRequested)
+                                HostSessionLog.WriteSampleAlways($"producer_stack result=failed error={ex.GetType().Name}");
+                        }
+                    });
+                }
                 HostSessionLog.Write($"producer_watch action={action} stage={producerWatch.Stage} encoded={Interlocked.Read(ref lastEncoded)} sent={Interlocked.Read(ref lastVideoWritten)} queue_depth={queue.Depth}");
             }
         }
@@ -2577,6 +2600,7 @@ internal static class VideoHostSession
         int qualitySwitchAttempts = 0;
         var encoderFallback = EncoderFallbackReason.None;
         var unreportedRuntimeFallback = EncoderFallbackReason.None;
+        watchdog?.BindProducer();
         long capturePauseRevision = 0;
         bool policyRequiresSoftware = encoderPolicy.HasFlag(EncoderPolicyApplied.SoftwareOnly);
         try
@@ -3285,6 +3309,7 @@ internal static class VideoHostSession
                     watchdog?.Enter("post-publish");
                     if (recovery.FramePublished())
                         HostSessionLog.Write($"pipeline_recovery state=Recovered attempt={recovery.Attempts} completed_frames={sequence} keyframe={encoded.KeyFrame}");
+                    if (retireAfterFrame.HasValue) watchdog?.Enter("encoder-retire");
                 }
                 catch (WindowsSessionUnavailableException error) when (serviceDesktop is not null &&
                     error.Reason is "input-desktop-unavailable" or "input-desktop-unsupported" && !ct.IsCancellationRequested)
@@ -3338,6 +3363,7 @@ internal static class VideoHostSession
                 }
                 finally
                 {
+                    watchdog?.Enter("iteration-end");
                     if (serviceFrame?.Pixels is { Length: > 0 } pixels) System.Security.Cryptography.CryptographicOperations.ZeroMemory(pixels);
                 }
             }

@@ -8,6 +8,7 @@
     <DefineConstants>$(DefineConstants);RELAXDESK_AUDIO_ACCEPTANCE</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
+    <PackageReference Include="Microsoft.Diagnostics.Runtime" Version="4.2.751201" />
     <ProjectReference Include="../RelaxDesk.Core/RelaxDesk.Core.csproj" />
     <ProjectReference Include="../RelaxDesk.Windows/RelaxDesk.Windows.csproj" />
     <ProjectReference Include="../RelaxDesk.Session/RelaxDesk.Session.csproj" />

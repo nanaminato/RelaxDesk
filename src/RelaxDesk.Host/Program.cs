@@ -24,6 +24,17 @@ using RelaxDesk.Windows.Transfers;
 using RelaxDesk.Windows.Transport;
 using RelaxDesk.Windows.Verification;
 
+if (args is [ProducerStackProbe.ChildMode])
+{
+    ProducerStackProbe.ReadParent();
+    return;
+}
+if (args is ["--verify-producer-stack"])
+{
+    ProducerStackProbe.Verify();
+    return;
+}
+
 bool shellMode = args.Length > 0 && args[0] == "--shell";
 if (shellMode) args = args[1..];
 bool listenMode = args.Length > 0 && args[0] == "--listen";

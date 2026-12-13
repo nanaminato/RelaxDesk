@@ -14,6 +14,10 @@ public sealed class ProducerWatchdog
         "capture-metadata" or "capture-backend-kind" or "wgc-pointer" or "pointer-enqueue" or "classify-damage" or
         "dirty-rectangles" or "capture-color" or "encoder-size";
     private long? _lastReopen;
+    private int _producerId;
+    public int ProducerId => Volatile.Read(ref _producerId);
+    public long Revision => Interlocked.Read(ref _revision);
+    public void BindProducer() => Volatile.Write(ref _producerId, Environment.CurrentManagedThreadId);
     public string Stage => Volatile.Read(ref _stage);
 
     public void Enter(string stage)
@@ -41,7 +45,7 @@ public sealed class ProducerWatchdog
             return ProducerAction.Refresh;
         }
         if (!_reopen && now - _since >= 2000 &&
-            Stage is "capture-frame" or "encode-submit" or "wgc-pointer" or "capture-color" &&
+            Stage is "capture-frame" or "encode-submit" or "wgc-pointer" or "capture-color" or "post-publish" or "encoder-retire" or "iteration-end" &&
             (_lastReopen is null || now - _lastReopen >= 30000))
         {
             _lastReopen = now;
