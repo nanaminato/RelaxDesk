@@ -1418,10 +1418,7 @@ public sealed partial class ViewerWindow : Window
             }, cancellation.Token, TaskCreationOptions.LongRunning, TaskScheduler.Default);
             var first = await Task.WhenAny(writer, control, receiver, pipelineFailed.Task);
             if (_smoke is null) ViewerSessionLog.Record(first == pipelineFailed.Task ? "pipeline-failure-signaled" : first == writer ? "control-write-end" : first == control ? "control-read-end" : "media-decode-render-end", pipelineFailures.First?.Error ?? first.Exception?.GetBaseException());
-            if (!cancellation.IsCancellationRequested &&
-                pipelineFailures.First is { Stage: "media-read" or "file-read" } attachmentEnd &&
-                ConnectionRecovery.IsTransient(attachmentEnd.Error))
-                await Task.WhenAny(control, Task.Delay(300, cancellation.Token));
+            await ConnectionRecovery.AwaitTerminalNotice(control, pipelineFailures.First, cancellation.Token);
             cancellation.Cancel(); connection.Dispose();
             Exception? ended=null;
             try { await first; } catch(Exception error){ended=error;}
@@ -1433,7 +1430,11 @@ public sealed partial class ViewerWindow : Window
             // Independent sockets can deliver media EOF before the authorized
             // terminal notice. Preserve explicit Host stop over transport EOF,
             // while retaining an already captured decode/display fault.
-            if(control.Exception?.GetBaseException() is RemoteSessionEndedException remoteEnd && PipelineAllowsReconnect)throw remoteEnd;
+            if(control.Exception?.GetBaseException() is RemoteSessionEndedException remoteEnd && PipelineAllowsReconnect)
+            {
+                ViewerSessionLog.Record($"session-ended reason={remoteEnd.Reason} first_stage={pipelineFailures.First?.Stage ?? "none"}");
+                throw remoteEnd;
+            }
             if (pipelineFailures.First is { } original) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(original.Error).Throw();
             if(ended is not null)System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(ended).Throw();
         }

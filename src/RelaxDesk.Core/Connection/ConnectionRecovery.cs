@@ -38,6 +38,15 @@ public readonly record struct TransportRecovery(bool Retry, bool ForceTcp, bool 
 public static class ConnectionRecovery
 {
     public const int MaximumRetries = 5;
+    // A different socket may close while the Host is still writing its
+    // authenticated terminal notice (1 s budget, including standby handoff).
+    public static async Task AwaitTerminalNotice(Task control, SessionFailure? failure, CancellationToken cancellation)
+    {
+        if (control.IsCompleted || cancellation.IsCancellationRequested ||
+            failure is not { Stage: "media-read" or "file-read" or "control-write" } ||
+            failure.Error is VideoStallException || !IsTransient(failure.Error)) return;
+        await Task.WhenAny(control, Task.Delay(1200, cancellation)).ConfigureAwait(false);
+    }
     public static readonly TimeSpan RecoveryWindow = TimeSpan.FromSeconds(120);
     public static bool CanRetryDesktop(Exception error, bool recoveringDesktop) =>
         error is RemoteSessionEndedException { Reason: SessionEndReason.WindowsSessionDisconnected or SessionEndReason.WindowsLocked } ||

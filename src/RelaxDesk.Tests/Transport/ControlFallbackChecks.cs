@@ -10,7 +10,8 @@ internal static class ControlFallbackChecks
 {
     public static async Task Run()
     {
-        await ReplacementNotice();
+        await ReplacementNotice("media-read");
+        await ReplacementNotice("control-write");
         using var budget = new CancellationTokenSource(TimeSpan.FromSeconds(6));
         var ct = budget.Token;
         var oldPath = await OpenPair(ct);
@@ -47,7 +48,7 @@ internal static class ControlFallbackChecks
         DirectControlBackoff();
     }
 
-    private static async Task ReplacementNotice()
+    private static async Task ReplacementNotice(string firstStage)
     {
         using var budget = new CancellationTokenSource(TimeSpan.FromSeconds(5));
         var ct = budget.Token;
@@ -66,15 +67,19 @@ internal static class ControlFallbackChecks
         try { await receiving; throw new IOException("Host accepted input after cancellation"); }
         catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
         var end = new Packet("session-ended-v2", Text: "host-ended", EndReason: SessionEndReason.ReplacedByViewer);
+        var grace = ConnectionRecovery.AwaitTerminalNotice(pending, new("test", firstStage, 1, new EndOfStreamException()), ct);
+        await Task.Delay(400, ct);
+        if (grace.IsCompleted) throw new IOException("Viewer abandoned the pending replacement notice");
         var finish = host.TryEndOnStandby(end, ct);
         hp.Dispose();
+        await grace;
         var received = await pending;
         vs.Dispose();
         if (!await finish) throw new IOException("No standby for replacement");
         if (received != end || !ConnectionRecovery.IsExplicitEnd(received) ||
             ConnectionRecovery.EvaluateTransportFailure(new RemoteSessionEndedException(received.EndReason), true, true, true).Retry)
             throw new IOException("Replacement must terminate without reconnecting");
-        Console.WriteLine("PASS replacement notice reaches viewer through standby before shutdown");
+        Console.WriteLine($"PASS replacement notice after {firstStage} EOF reaches viewer through standby before shutdown");
     }
 
     private static void DirectControlBackoff()
@@ -119,6 +124,11 @@ internal static class ControlFallbackChecks
         await host.Write(reply, ct);
         if (await response != reply)
             throw new IOException("Control did not stay available after fallback");
+        var end = new Packet("session-ended-v2", Text: "host-ended", EndReason: SessionEndReason.ReplacedByViewer);
+        var finish = host.TryEndOnStandby(end, ct);
+        if (await viewer.Read(ct) != end) throw new IOException("Replacement on active standby was not terminal");
+        viewerStandby.Dispose();
+        if (!await finish) throw new IOException("Replacement failed after control fallback");
         Console.WriteLine("PASS confirmed input is not replayed and pending key release crosses the TCP fallback");
     }
 
