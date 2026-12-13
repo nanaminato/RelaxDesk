@@ -30,6 +30,8 @@ public sealed class AndroidVideoSettings(VideoSettings initial, AndroidVideoPref
     AutomaticVideoQuality automatic = new();
     double lastLargeLoss = double.NegativeInfinity;
     double? protectUntil;
+    double highResolutionAfter, lastHighProbe = double.NegativeInfinity;
+    int highProbeFailures;
     int probeStage, goodSamples;
     double lastHealthy = double.NegativeInfinity;
     long previousFrames;
@@ -55,6 +57,8 @@ public sealed class AndroidVideoSettings(VideoSettings initial, AndroidVideoPref
             desired = value;
             protectUntil = null;
             rollbackPending = false;
+            highResolutionAfter = highProbeFailures = 0;
+            lastHighProbe = double.NegativeInfinity;
             lastLargeLoss = double.NegativeInfinity;
             automatic = new();
             restore = true;
@@ -92,12 +96,22 @@ public sealed class AndroidVideoSettings(VideoSettings initial, AndroidVideoPref
     bool BackOff(double seconds)
     {
         protectUntil = seconds + 60;
-        probeStage = goodSamples = 0;
+        goodSamples = 0;
         rollbackPending = !model.Ready;
         if (rollbackPending) return false;
         var current = model.Current;
-        var target = current with { MaximumHeight = Math.Min(current.MaximumHeight ?? 720, 720),
-            Bitrate = Math.Min(current.Bitrate, 4_000_000) };
+        bool high = (current.MaximumHeight ?? int.MaxValue) > 1080;
+        if (high && seconds - lastHighProbe <= 180)
+        {
+            // Failure soon after an upgrade: leave 1080p available while
+            // suppressing repeated high resolution probes for 2, 4, then 8 min.
+            highProbeFailures = Math.Min(3, highProbeFailures + 1);
+            highResolutionAfter = seconds + (60 << highProbeFailures);
+        }
+        else if (high) highProbeFailures = 0;
+        probeStage = high ? 1 : 0;
+        var target = current with { MaximumHeight = high ? 1080 : 720,
+            Bitrate = Math.Min(current.Bitrate, high ? 5_000_000 : 4_000_000) };
         if (model.ApplyKnownHostLimits(target) == current) return false;
         Request(target);
         return true;
@@ -120,10 +134,17 @@ public sealed class AndroidVideoSettings(VideoSettings initial, AndroidVideoPref
                     probeStage = 1;
                     target = target with { MaximumHeight = 1080, Bitrate = Math.Min(target.Bitrate, 5_000_000) };
                 }
-                else if (probeStage < 2 && target.Bitrate > 6_000_000)
+                else if (seconds < highResolutionAfter) return;
+                else if (probeStage < 2 && (target.MaximumHeight ?? int.MaxValue) > 1080)
                 {
+                    lastHighProbe = seconds;
                     probeStage = 2;
-                    target = target with { Bitrate = 6_000_000 };
+                    target = target with { Bitrate = Math.Min(target.Bitrate, 6_000_000) };
+                }
+                else if (target.Bitrate > model.Current.Bitrate + model.Current.Bitrate / 2 &&
+                    model.ApplyKnownHostLimits(target).Bitrate > model.Current.Bitrate)
+                {
+                    target = target with { Bitrate = model.Current.Bitrate + model.Current.Bitrate / 2 };
                 }
                 else
                 {

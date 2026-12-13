@@ -116,9 +116,9 @@ internal static class AndroidVideoSettingsTests
         settings.Presented(Frame(1));
         Check(!settings.OnLargeFrameLoss(1) && !settings.OnLargeFrameLoss(8));
         Check(settings.OnLargeFrameLoss(9) && settings.LargeFrameProtection);
-        Check(sent.Single().VideoSettings == new VideoSettings(60, 4_000_000, 1, 720));
+        Check(sent.Single().VideoSettings == new VideoSettings(60, 5_000_000, 1, 1080));
         settings.Receive(new(VideoSettingsProtocol.StateKind, 1, VideoVersion: VideoSettingsProtocol.Version,
-            VideoSettings: new(60, 4_000_000, 2, 720)));
+            VideoSettings: new(60, 5_000_000, 2, 1080)));
         settings.Presented(Frame(2));
         clock.Seconds++;
         settings.Pump(68);
@@ -139,22 +139,34 @@ internal static class AndroidVideoSettingsTests
             clock.Seconds++;
         }
         Healthy(76);
-        Check(sent.Count == 2 && settings.LargeFrameProtection && sent.Last().VideoSettings == new VideoSettings(60, 5_000_000, 2, 1080));
+        Check(sent.Count == 2 && sent.Last().VideoSettings == new VideoSettings(60, 6_000_000, 2, 2160));
+        settings.Observe(new(77, 350, 77, 0, 0, 0, UsesDatagramVideo: true));
+        Check(sent.Count == 2); // Wait until the in-flight change is presented.
         PresentChange(3);
-        Healthy(106);
-        Check(sent.Last().VideoSettings == new VideoSettings(60, 6_000_000, 3, 2160));
-        settings.Observe(new(107, 350, 107, 0, 0, 0, UsesDatagramVideo: true));
-        Check(sent.Count == 3); // Wait for the in-flight request before reverting.
+        settings.Pump(78);
+        Check(sent.Last().VideoSettings == new VideoSettings(60, 5_000_000, 3, 1080));
         PresentChange(4);
-        settings.Pump(108);
+        Healthy(138);
+        Check(sent.Count == 3); // First failed high probe: wait 120 seconds.
+        Check(settings.OnLargeFrameLoss(139));
         Check(sent.Last().VideoSettings == new VideoSettings(60, 4_000_000, 4, 720));
         PresentChange(5);
-        Healthy(168);
+        Healthy(199);
+        Check(sent.Last().VideoSettings == new VideoSettings(60, 5_000_000, 5, 1080));
         PresentChange(6);
-        Healthy(198);
+        Healthy(229);
         PresentChange(7);
-        Healthy(228);
-        Check(!settings.LargeFrameProtection && sent.Last().VideoSettings == offered.RequestedSettings(true, 7));
+        Check(settings.OnLargeFrameLoss(231));
+        PresentChange(8);
+        Healthy(351);
+        Check(sent.Count == 7 && settings.Current.MaximumHeight == 1080);
+        Healthy(471);
+        PresentChange(9);
+        Healthy(501);
+        Check(sent.Last().VideoSettings == new VideoSettings(60, 9_000_000, 9, 2160));
+        PresentChange(10);
+        Healthy(531);
+        Check(!settings.LargeFrameProtection && sent.Last().VideoSettings == offered.RequestedSettings(true, 10));
         sent.Clear();
         settings = new(offered.RequestedSettings(true), offered, Send, clock, allowScaling: true, negotiatedPreferences: offered);
         settings.Presented(Frame(1));
@@ -162,7 +174,7 @@ internal static class AndroidVideoSettingsTests
         Check(sent.Count == 0);
         Check(!settings.OnLargeFrameLoss(2));
         settings.ReduceAfterStall(3);
-        Check(sent.Single().VideoSettings is { MaximumHeight: 720, Bitrate: 4_000_000 });
+        Check(sent.Single().VideoSettings is { MaximumHeight: 1080, Bitrate: 5_000_000 });
         sent.Clear();
         Check(offered.RequestedSettings(allowScaling: true) == new VideoSettings(60, 12_000_000, 1, 2160));
         Check(offered.RequestedSettings(allowScaling: false) == new VideoSettings(60, 12_000_000, 1));
