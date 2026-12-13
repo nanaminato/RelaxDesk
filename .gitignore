@@ -41,5 +41,10 @@ Thumbs.db
 # Local .NET CLI home
 .dotnet/
 
+# Local test/benchmark artifacts and Python bytecode
+artifacts/
+**/__pycache__/
+*.py[cod]
+
 # Locally generated RelaxDesk Android probe data
 /src/RelaxDesk.Android/Assets/probe.rdm2
