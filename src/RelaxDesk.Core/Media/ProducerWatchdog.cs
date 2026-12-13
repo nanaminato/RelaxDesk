@@ -9,7 +9,10 @@ public sealed class ProducerWatchdog
     private string _stage = "starting";
     private long _revision, _observed, _since;
     private bool _warned, _reopen;
-    private int _pending;
+    private int _pending, _staleMetadata;
+    private static bool IsMetadata(string stage) => stage is
+        "capture-metadata" or "capture-backend-kind" or "wgc-pointer" or "pointer-enqueue" or "classify-damage" or
+        "dirty-rectangles" or "capture-color" or "encoder-size";
     private long? _lastReopen;
     public string Stage => Volatile.Read(ref _stage);
 
@@ -34,10 +37,11 @@ public sealed class ProducerWatchdog
         if (!_warned && now - _since >= 750)
         {
             _warned = true;
+            if (IsMetadata(Stage)) Interlocked.Exchange(ref _staleMetadata, 1);
             return ProducerAction.Refresh;
         }
         if (!_reopen && now - _since >= 2000 &&
-            Stage is "capture-frame" or "encode-submit" &&
+            Stage is "capture-frame" or "encode-submit" or "wgc-pointer" or "capture-color" &&
             (_lastReopen is null || now - _lastReopen >= 30000))
         {
             _lastReopen = now;
@@ -47,6 +51,9 @@ public sealed class ProducerWatchdog
         }
         return ProducerAction.None;
     }
+
+    // Consume on the owner thread before submitting the stalled frame to the codec.
+    public bool TakeStaleMetadata() => Interlocked.Exchange(ref _staleMetadata, 0) != 0;
 
     public bool TakeReopen() => Interlocked.Exchange(ref _pending, 0) != 0;
 }

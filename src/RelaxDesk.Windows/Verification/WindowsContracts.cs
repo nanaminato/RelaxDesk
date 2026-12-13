@@ -86,6 +86,33 @@ public static class WindowsContracts
         byte[] arrowBytes = new byte[16 * 16 * 4];
         for (int i = 0; i < arrowBytes.Length; i += 4) { arrowBytes[i] = 20; arrowBytes[i + 1] = 40; arrowBytes[i + 2] = 60; arrowBytes[i + 3] = 255; }
         var dxgiArrow = new CaptureMetadata(10, 1, [], [], 50, 60, true, 2, 16, 16, 64, 0, 0, arrowBytes);
+        using (var release = new ManualResetEventSlim(false))
+        using (var started = new ManualResetEventSlim(false))
+        {
+            int queries = 0;
+            var reader = new PointerObservationReader(() =>
+            {
+                Interlocked.Increment(ref queries);
+                started.Set();
+                release.Wait(TimeSpan.FromSeconds(5));
+                return false;
+            });
+            var hidden = new PointerObservation(dxgiArrow with { PointerVisible = false }, 1, 0, "dxgi");
+            var queue = new RelaxDesk.Core.Media.LatestQueue<PointerObservation>(8);
+            try
+            {
+                var pending = reader.Read(hidden, default).AsTask();
+                Check(started.Wait(TimeSpan.FromSeconds(2)));
+                for (int i = 0; i < 100; i++) Check(queue.Write(hidden));
+                Check(queue.Depth == 8 && queue.Dropped == 92);
+                Check(pending.Wait(TimeSpan.FromSeconds(1)));
+                Check(reader.Read(hidden, default).AsTask().Wait(TimeSpan.FromSeconds(1)));
+                Check(queries == 1);
+                Check(reader.Read(new(dxgiArrow, 2, 1, "dxgi"), default).AsTask().Result is
+                    { DisplayGeneration: 2, Mode: RemoteCursorMode.Shape });
+            }
+            finally { release.Set(); }
+        }
         var firstEmit = tracker.Observe(dxgiArrow, 1, isDxgi: true);
         Check(firstEmit is { Mode: RemoteCursorMode.Shape, Width: 16, Height: 16, DisplayGeneration: 1 });
         string binding = new('A', 64);

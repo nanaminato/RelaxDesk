@@ -66,6 +66,19 @@ internal static class VideoStallChecks
             QuicRecoveryProtocol.VideoRetryInterval(8, 6).TotalSeconds == 10 &&
             QuicRecoveryProtocol.VideoRetryInterval(9, 6).TotalSeconds == 15,
             "stable recovery resets backoff without resetting attempt identities");
+        var metadataWatch = new ProducerWatchdog();
+        metadataWatch.Enter("pointer-enqueue");
+        metadataWatch.Poll(100);
+        Check(metadataWatch.Poll(900) == ProducerAction.Refresh &&
+            metadataWatch.TakeStaleMetadata() && !metadataWatch.TakeStaleMetadata(),
+            "late metadata is discarded once");
+        Check(metadataWatch.Poll(2400) == ProducerAction.None && !metadataWatch.TakeReopen(),
+            "a pointer enqueue does not tear down graphics");
+        metadataWatch.Enter("capture-color");
+        metadataWatch.Poll(2500);
+        metadataWatch.Poll(3500);
+        Check(metadataWatch.Poll(4500) == ProducerAction.Reopen &&
+            metadataWatch.TakeStaleMetadata() && metadataWatch.TakeReopen(), "stalled native metadata requests owner recovery");
         var jittery = new QuicReturnPathWatch();
         for (int i = 0; i < 9; i++)
             Check(!jittery.Observe(i * 20, i + 1, new QuicPathStatistics(30000, 15000, 1, 0, 0, new((ulong)i * 12, 0))),
