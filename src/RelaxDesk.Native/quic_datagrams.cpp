@@ -170,7 +170,7 @@ HRESULT configure(Endpoint& self, const wchar_t* dll, PCCERT_CONTEXT certificate
     settings.IsSet.KeepAliveIntervalMs = TRUE;
     settings.KeepAliveIntervalMs = 1500;
     settings.IsSet.StreamRecvWindowDefault = TRUE;
-    settings.StreamRecvWindowDefault = 64 * 1024;
+    settings.StreamRecvWindowDefault = 512 * 1024;
     settings.IsSet.SendBufferingEnabled = TRUE;
     settings.SendBufferingEnabled = FALSE;
     result = self.api->ConfigurationOpen(self.registration, &alpn, 1, &settings, sizeof(settings), nullptr, &self.configuration);
@@ -423,7 +423,9 @@ extern "C" __declspec(dllexport) int rd_quic_stream_wait(rd::ReliableStream* str
 }
 
 extern "C" __declspec(dllexport) int rd_quic_stream_set_priority(rd::ReliableStream* stream, uint16_t priority) {
-    return QUIC_SUCCEEDED(stream->api->SetParam(stream->handle, QUIC_PARAM_STREAM_PRIORITY, sizeof(priority), &priority)) ? 0 : -1;
+    if (QUIC_FAILED(stream->api->SetParam(stream->handle, QUIC_PARAM_STREAM_PRIORITY, sizeof(priority), &priority))) return -1;
+    if (priority == 0) stream->EnableFileWindow(); // QuicAttachment.FilePriority
+    return 0;
 }
 
 extern "C" __declspec(dllexport) void rd_quic_stream_close(rd::ReliableStream* stream) { delete stream; }

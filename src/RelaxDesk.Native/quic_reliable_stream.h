@@ -24,7 +24,15 @@ struct ReliableStream {
     uint32_t count{}, index{}, offset{};
     uint64_t remaining{}, indicated{};
     bool eof{}, failed{};
-    bool sending{};
+    // Send buffering is disabled on Windows. A completion can therefore cost
+    // an entire RTT. Keep file writes in flight without queueing control input.
+    uint32_t sending{}, sendLimit{1};
+
+    void EnableFileWindow() {
+        std::lock_guard lock(gate);
+        sendLimit = 32; // bounded by 32 * 16 KiB per file stream
+        writeWaiter.Signal();
+    }
 
     using ReadyCallback = void (*)(void*);
     struct Waiter {
@@ -46,7 +54,7 @@ struct ReliableStream {
         auto& waiter = writable ? writeWaiter : readWaiter;
         if (!callback) { waiter = {}; return 0; }
         if (failed || (ownerStopped && *ownerStopped) ||
-            (writable ? !sending : remaining != 0 || eof)) return 1;
+            (writable ? sending < sendLimit : remaining != 0 || eof)) return 1;
         if (waiter.callback) return -1;
         waiter = {callback, context};
         return 0;
@@ -54,7 +62,7 @@ struct ReliableStream {
 
     void SendCompleted() {
         std::lock_guard lock(gate);
-        sending = false;
+        --sending;
         writeWaiter.Signal();
     }
 
@@ -134,8 +142,8 @@ struct ReliableStream {
         {
             std::lock_guard lock(gate);
             if (failed) return -1;
-            if (sending) return 0;
-            sending = true;
+            if (sending >= sendLimit) return 0;
+            ++sending;
         }
         auto* send = new (std::nothrow) StreamSendBuffer;
         if (!send) { SendCompleted(); return -1; }

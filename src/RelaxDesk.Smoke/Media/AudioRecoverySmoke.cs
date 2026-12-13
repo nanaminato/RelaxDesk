@@ -89,14 +89,23 @@ internal static class AudioRecoverySmoke
                     throw new IOException("Expected QUIC file and clipboard streams alongside Opus");
                 await using var files = new RelaxDesk.Core.Transfers.FileTransferClient(viewer.Data, ct);
                 string path = Path.Combine(fixture.FullName, "attachment.txt");
-                byte[] payload = "QUIC fixture"u8.ToArray();
+                byte[] payload = new byte[8 * 1024 * 1024 + 77];
+                new Random(879).NextBytes(payload);
+                string copy = Path.Combine(fixture.FullName, "copy.bin");
                 try
                 {
+                    var elapsed = Stopwatch.StartNew();
                     await files.Upload("attachment.txt", new MemoryStream(payload), false, ct);
+                    double upload = elapsed.Elapsed.TotalSeconds;
                     if (!File.ReadAllBytes(path).SequenceEqual(payload)) throw new IOException("File content mismatch");
-                    Console.WriteLine("PASS QUIC file upload and clipboard stream binding with Opus");
+                    var destination = new RelaxDesk.Windows.Transfers.WindowsFileRoot(fixture.FullName);
+                    elapsed.Restart();
+                    await files.Download("attachment.txt", size => destination.CreateUpload("copy.bin", size, false), ct);
+                    double download = elapsed.Elapsed.TotalSeconds;
+                    if (!File.ReadAllBytes(copy).SequenceEqual(payload)) throw new IOException("Download content mismatch");
+                    Console.WriteLine($"PASS QUIC file round trip and clipboard stream binding with Opus, upload_MiB_s={8/upload:F2} download_MiB_s={8/download:F2}");
                 }
-                finally { File.Delete(path); }
+                finally { File.Delete(path); File.Delete(copy); }
             }
             long videoSequence = firstVideo.Sequence;
             long maximumVideoGapTicks = 0;
