@@ -169,6 +169,33 @@ internal static class AndroidVideoSettingsTests
         Healthy(531);
         Check(!settings.LargeFrameProtection && sent.Last().VideoSettings == offered.RequestedSettings(true, 10));
         sent.Clear();
+        var qhd = offered with { MaximumHeight = 1440 };
+        settings = new(qhd.RequestedSettings(true), qhd, Send, clock, allowScaling: true, negotiatedPreferences: qhd);
+        settings.Presented(Frame(1));
+        settings.OnLargeFrameLoss(1);
+        Check(settings.OnLargeFrameLoss(2));
+        PresentChange(2);
+        settings.Observe(new(5, 30, 150, 2000000, 0, 1, UsesDatagramVideo: false));
+        Check(sent.Count == 1 && settings.Current.MaximumHeight == 1080);
+        Check(settings.OnLargeFrameLoss(7));
+        PresentChange(3);
+        void Busy(int sec)
+        {
+            settings.Observe(new(sec, 45, sec * 28, sec * 450000L, 0, 2,
+                HostSend: new((ulong)sec * 1000, (ulong)sec), UsesDatagramVideo: true));
+            settings.Pump(sec);
+        }
+        foreach (var sec in new[] { 12, 17, 22, 27 }) Busy(sec);
+        Check(sent.Last().VideoSettings?.MaximumHeight == 1080);
+        PresentChange(4);
+        Check(settings.OnLargeFrameLoss(28));
+        PresentChange(5);
+        foreach (var sec in new[] { 33, 38, 43, 48 }) Busy(sec);
+        Check(sent.Last().VideoSettings?.MaximumHeight == 1080);
+        PresentChange(6);
+        foreach (var sec in new[] { 53, 58, 63, 68 }) Busy(sec);
+        Check(sent.Last().VideoSettings is { MaximumHeight: 1440, Bitrate: 6_000_000 });
+        sent.Clear();
         var hd = offered with { MaximumHeight = 1080 };
         settings = new(hd.RequestedSettings(true), hd, Send, clock, allowScaling: true, negotiatedPreferences: hd);
         settings.Presented(Frame(1));

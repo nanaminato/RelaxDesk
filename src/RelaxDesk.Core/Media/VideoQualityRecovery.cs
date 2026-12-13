@@ -11,7 +11,7 @@ public sealed class VideoQualityRecovery
     double middleResolutionAfter, lastMiddleProbe = double.NegativeInfinity;
     int middleProbeFailures;
     int probeStage, goodSamples;
-    int cleanWindows;
+    int cleanWindows, flowingWindows;
     double earliestUpgrade;
     ConnectionQualitySample? preceding;
     double lastHealthy = double.NegativeInfinity;
@@ -39,7 +39,7 @@ public sealed class VideoQualityRecovery
         {
             beforeBitrateProbe = null;
             protectUntil = earliestUpgrade = seconds + 60;
-            goodSamples = cleanWindows = 0;
+            goodSamples = cleanWindows = flowingWindows = 0;
             preceding = null;
             return current with { Bitrate = previous.Bitrate };
         }
@@ -54,7 +54,7 @@ public sealed class VideoQualityRecovery
         beforeBitrateProbe = null;
         protectUntil = seconds + 35;
         earliestUpgrade = seconds + 15;
-        goodSamples = cleanWindows = 0;
+        goodSamples = cleanWindows = flowingWindows = 0;
         preceding = null;
         rollbackPending = !model.Ready;
         if (rollbackPending) return null;
@@ -93,18 +93,19 @@ public sealed class VideoQualityRecovery
         if (rollbackPending) return BackOff(model, seconds);
         if (protectUntil is double until)
         {
-            bool fast = seconds >= earliestUpgrade && cleanWindows >= 2;
+            bool sustained = seconds >= earliestUpgrade && flowingWindows >= 3;
+            bool fast = sustained || seconds >= earliestUpgrade && cleanWindows >= 2;
             if ((!fast && seconds < until) || goodSamples < 2 || seconds - lastHealthy > 8) return null;
             // Keep bitrate bounded across the resolution change. Release the
             // original ceiling only after another healthy observation window.
             if (probeStage == 0 && (target.MaximumHeight ?? int.MaxValue) >= 1080)
             {
-                if (seconds < middleResolutionAfter) return null;
+                if (seconds < middleResolutionAfter && (!sustained || middleProbeFailures > 1)) return null;
                 lastMiddleProbe = seconds;
                 probeStage = 1;
                 target = target with { MaximumHeight = 1080, Bitrate = Math.Min(target.Bitrate, 5_000_000) };
             }
-            else if (seconds < highResolutionAfter) return null;
+            else if (seconds < highResolutionAfter && (!sustained || highProbeFailures > 1)) return null;
             else if (probeStage < 2 && (target.MaximumHeight ?? int.MaxValue) > 1080)
             {
                 lastMiddleProbe = double.NegativeInfinity;
@@ -124,7 +125,7 @@ public sealed class VideoQualityRecovery
             }
             if (protectUntil.HasValue) protectUntil = seconds + 20;
             earliestUpgrade = seconds + 10;
-            goodSamples = cleanWindows = 0;
+            goodSamples = cleanWindows = flowingWindows = 0;
             preceding = null;
             var projected = model.ApplyKnownHostLimits(target);
             var current = model.Current;
@@ -145,13 +146,19 @@ public sealed class VideoQualityRecovery
         {
             bool progress = sample.Frames > previousFrames;
             previousFrames = sample.Frames;
-            if (!sample.UsesDatagramVideo || sample.RttMilliseconds >= 250)
+            if (!sample.UsesDatagramVideo && sample.TransportRevision > 0 && sample.RttMilliseconds < 250)
             {
-                return BackOff(model, sample.Seconds);
+                // A temporary TCP handoff is not a failed resolution probe.
+                // Require fresh QUIC observations before any further promotion.
+                preceding = null;
+                goodSamples = cleanWindows = flowingWindows = 0;
+                return null;
             }
+            if (!sample.UsesDatagramVideo || sample.RttMilliseconds >= 250)
+                return BackOff(model, sample.Seconds);
             if (!progress || !model.Ready || sample.RttMilliseconds > 120)
             {
-                goodSamples = cleanWindows = 0;
+                goodSamples = cleanWindows = flowingWindows = 0;
                 preceding = null;
                 return null;
             }
@@ -166,6 +173,22 @@ public sealed class VideoQualityRecovery
                 live.VideoQueueDrops == old.VideoQueueDrops && live.VideoQueueDepth is null or 0)
                 cleanWindows++;
             else cleanWindows = 0;
+            // Do not let one isolated fragment loss hold 720p for minutes.
+            // Require three busy low-delay windows on the same path, and
+            // respect the full cooldown after a second failed promotion.
+            if (preceding is { HostSend: { } priorSend } prev && sample.HostSend is { } send &&
+                sample.TransportRevision == prev.TransportRevision &&
+                sample.Seconds - prev.Seconds is >= 1 and <= 8 &&
+                sample.Frames - prev.Frames >= 10 * (sample.Seconds - prev.Seconds) &&
+                sample.MediaBytes - prev.MediaBytes >= 100000 * (sample.Seconds - prev.Seconds) &&
+                sample.RttMilliseconds is > 0 and <= 80 && sample.ViewerDrops == prev.ViewerDrops &&
+                send.SentPackets > priorSend.SentPackets && send.EstimatedLostPackets >= priorSend.EstimatedLostPackets &&
+                (send.EstimatedLostPackets - priorSend.EstimatedLostPackets) <= (send.SentPackets - priorSend.SentPackets) / 500 &&
+                send.VideoQueueDepth is null or 0 && send.VideoQueueDrops == priorSend.VideoQueueDrops &&
+                (sample.HostQueue is not { } queue || prev.HostQueue is not { } oldQueue ||
+                 queue.BackpressureMilliseconds - oldQueue.BackpressureMilliseconds is >= 0 and <= 100))
+                flowingWindows++;
+            else flowingWindows = 0;
             preceding = sample;
             if (sample.Seconds - lastHealthy > 8) goodSamples = 0;
             lastHealthy = sample.Seconds;
