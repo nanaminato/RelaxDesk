@@ -245,7 +245,15 @@ internal sealed class RemoteDesktopSession : IDisposable
             Network = networkMode,
             RequestTcpVideoRebind = true,
             RequestKeyFrameRepair = datagrams && !OriginalPicture,
-            MissingVideoTailDetected = RequestKeyFrame,
+            MissingVideoTailDetected = () =>
+            {
+                // Tail loss and queued deltas can report the same missing IDR.
+                // Share the bootstrap backoff instead of starting another burst.
+                if (videoQueue is { WaitingForBootstrap: true } queue)
+                    queue.NotifyMissingTail();
+                else
+                    RequestKeyFrame();
+            },
             LargeVideoFrameLost = OriginalPicture || videoTransport != NetworkMode.Auto ? null : () =>
             {
                 if (videoSettings?.OnLargeFrameLoss(qualityClock.Elapsed.TotalSeconds) == true && DiagnosticLogPreference.Enabled)

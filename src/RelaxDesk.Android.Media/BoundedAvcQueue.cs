@@ -41,6 +41,7 @@ public sealed class BoundedAvcQueue
     long? lastKeyRequest;
     int bootstrapRequests;
     public bool WaitingForBootstrap { get { lock (gateLock) return awaitingKeyFrame; } }
+    public void NotifyMissingTail() => RequestBootstrap();
     public void PollBootstrap() => RequestBootstrap(timer: true);
     long droppedOverflow;
     long droppedExpired;

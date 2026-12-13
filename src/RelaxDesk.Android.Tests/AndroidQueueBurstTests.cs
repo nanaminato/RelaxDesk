@@ -21,6 +21,8 @@ internal static class AndroidQueueBurstTests
         var startup = new BoundedAvcQueue(clock: retryClock, onKeyFrameNeeded: () => retries++);
         Check(!startup.TryEnqueue(Frame(2), out _) && retries == 1, "recover lost initial IDR");
         retryClock.Milliseconds = 249;
+        startup.NotifyMissingTail();
+        Check(retries == 1, "tail loss shares the bootstrap backoff");
         Check(!startup.TryEnqueue(Frame(3), out _) && retries == 1, "suppress duplicate requests");
         retryClock.Milliseconds = 250;
         Check(!startup.TryEnqueue(Frame(4), out _) && retries == 2, "retry lost replacement IDR");
