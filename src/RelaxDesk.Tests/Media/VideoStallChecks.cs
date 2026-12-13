@@ -33,6 +33,18 @@ internal static class VideoStallChecks
             count++;
         }
 
+        using (var client = new SessionClient())
+        {
+            typeof(SessionClient).GetProperty(nameof(SessionClient.Video))!.SetValue(client,
+                new TcpTlsVideoChannel(Stream.Null, false, false));
+            foreach (var reason in new[] { "udp-return-silent", "udp-host-send-interrupted" })
+                client.ObserveControlPong(new Packet("pong-v2", Sequence: 1, VideoFallbackReason: reason));
+            bool rejected = false;
+            try { client.ObserveControlPong(new Packet("pong-v2", Sequence: 1, VideoFallbackReason: "unknown")); }
+            catch (InvalidDataException) { rejected = true; }
+            Check(rejected, "unknown fallback reasons remain invalid");
+        }
+
         var pathWatch = new QuicReturnPathWatch();
         static QuicPathStatistics PathSample(ulong rx, ulong tx, uint rtt = 9000) =>
             new(rtt, 1000, rx, 0, 0, new(tx, 0));
@@ -40,11 +52,23 @@ internal static class VideoStallChecks
             Check(!pathWatch.Observe(i * 40, 1, PathSample(10, 10)), "idle does not arm a handoff");
         Check(!pathWatch.Observe(480, 2, PathSample(10, 30)), "single burst after idle");
         Check(!pathWatch.Observe(520, 3, PathSample(10, 40)), "wait full silence window");
+        Check(pathWatch.PrepareKeyFrame, "prime refresh before switching");
         Check(pathWatch.Observe(560, 4, PathSample(10, 55)), "active low RTT return path stopped");
         Check(!pathWatch.Observe(600, 5, PathSample(11, 65)), "inbound traffic clears suspicion");
         Check(!pathWatch.Observe(760, 6, PathSample(11, 85)), "scheduler pause resets sample");
         for (int i = 0; i < 8; i++)
             Check(!pathWatch.Observe(800 + i * 40, i + 7, PathSample(11, (ulong)(100 + 20 * i), 85000)), "high RTT remains on normal policy");
+
+        var recovering = new QuicReturnPathWatch(1000);
+        for (int i = 0; i < 91; i++)
+            Check(!recovering.Observe(1000 + i * 20, i + 1, PathSample(10, (ulong)(i * 12))) &&
+                !recovering.PrepareKeyFrame, "ignore early recovery transients");
+        for (int i = 1; i <= 5; i++)
+        {
+            Check(recovering.Observe(2800 + 20 * i, 91 + i, PathSample(10, (ulong)(1080 + i * 12))) == (i == 5),
+                "rearm after recovery protection");
+            Check(recovering.PrepareKeyFrame == (i == 3), "prime only once per outage");
+        }
 
         var clock = new RetryClock();
         var recovery = new KeyFrameRecovery(clock);

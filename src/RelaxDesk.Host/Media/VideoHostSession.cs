@@ -1285,7 +1285,7 @@ internal static class VideoHostSession
             var watch = new QuicReturnPathWatch();
             WindowsQuicDatagrams? previous = null;
             long nextQuality = Environment.TickCount64 + 1000;
-            using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(standbyVideo is null ? 1000 : 40));
+            using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(standbyVideo is null ? 1000 : 20));
             while (await timer.WaitForNextTickAsync(session.Token))
             {
                 var recovered = Volatile.Read(ref activeRecovered);
@@ -1294,18 +1294,20 @@ internal static class VideoHostSession
                 if (!ReferenceEquals(previous, source))
                 {
                     previous = source;
-                    watch = new QuicReturnPathWatch();
+                    watch = new QuicReturnPathWatch(recovered is null ? null : now);
                 }
                 var snapshot = source?.ReadPathStatistics();
                 if (standbyVideo is not null && source is not null &&
                     watch.Observe(now, Interlocked.Read(ref lastVideoWritten), snapshot))
                 {
-                    if (recovered is null) RequestTcpFallback("udp-return-silent");
+                    if (recovered is null) RequestTcpFallback("udp-host-send-interrupted");
                     else if (ReferenceEquals(recovered, Volatile.Read(ref activeRecovered)))
-                        AbortRecoveredPath("udp-return-silent");
+                        AbortRecoveredPath("udp-host-send-interrupted");
                     HostSessionLog.Write($"udp_return_silent rx={snapshot?.ReceivedPackets} tx={snapshot?.Send?.SentPackets} rtt_us={snapshot?.RttMicroseconds}");
                     continue;
                 }
+                if (watch.PrepareKeyFrame && source is not null && standbyVideo is not null)
+                    Interlocked.Exchange(ref forceKeyFrame, 1);
                 if (now < nextQuality) continue;
                 nextQuality = now + 1000;
                 if (recovered is not null)
@@ -2708,10 +2710,10 @@ internal static class VideoHostSession
                     bool forceForQueueDrop = queueKeyFramePending && clock.ElapsedMilliseconds >= nextQueueKeyFrame;
                     bool refresh = forceRequested || forceNextKeyFrame || forceForQueueDrop || video?.Pending is not null;
                     // Recheck session control promptly when the native capture is waiting on an idle desktop.
-                    // Keep the normal wait while sending the final refinement frames after a desktop change.
-                    int captureWaitMilliseconds = capture is DxgiCaptureBackend && pendingStaticSettleFrames == 0
-                        ? refresh || idlePolls < 8 ? 16 : idlePolls < 24 ? 32 : 50
-                        : 100;
+                    // Static refinement must not hold the producer for 100 ms during a path change.
+                    int captureWaitMilliseconds = capture is not DxgiCaptureBackend ? 100
+                        : pendingStaticSettleFrames > 0 ? Math.Clamp(1000 / effectiveFps, 8, 50)
+                        : refresh || idlePolls < 8 ? 16 : idlePolls < 24 ? 32 : 50;
                     bool isStaticSettle = false;
                     if (backend == "test-pointer-sync" && clock.ElapsedMilliseconds >= nextSyntheticPointerMs && syntheticPointerStep < SyntheticPointerStepCount && (sequence > 0 || syntheticPointerStep == 0))
                     {

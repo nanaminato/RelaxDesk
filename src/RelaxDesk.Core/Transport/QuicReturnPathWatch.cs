@@ -2,15 +2,20 @@ namespace RelaxDesk.Core.Transport;
 
 // One per active video path. A quiet desktop and a single burst are insufficient
 // evidence of an outage. Only sample when a reliable video standby is available.
-public sealed class QuicReturnPathWatch
+public sealed class QuicReturnPathWatch(long? recoveredAtMs = null)
 {
     private long _start, _last, _frame;
     private ulong _received, _sent, _lastSent;
     private int _sendingIntervals;
-    private bool _armed;
+    private bool _armed, _requested;
+    public bool PrepareKeyFrame { get; private set; }
 
     public bool Observe(long nowMs, long frame, QuicPathStatistics? sample)
     {
+        PrepareKeyFrame = false;
+        // Only suppress the speculative detector. Real send failures and
+        // explicit fallback requests must still work during recovery.
+        if (recoveredAtMs is long start && nowMs - start < 1800) return false;
         if (sample is not { Send: { } send, ReceivedPackets: > 0,
                 RttMicroseconds: > 0 and <= 30000, RttVariationMicroseconds: <= 15000 } path || frame <= 0)
         {
@@ -26,6 +31,7 @@ public sealed class QuicReturnPathWatch
             _received = path.ReceivedPackets;
             _sent = _lastSent = send.SentPackets;
             _sendingIntervals = 0;
+            _requested = false;
         }
         _last = nowMs;
         if (send.SentPackets != _lastSent) _sendingIntervals++;
@@ -37,7 +43,10 @@ public sealed class QuicReturnPathWatch
             _armed = false;
             return false;
         }
-        return nowMs - _start >= 120 && _sendingIntervals >= 2 &&
-            frame > _frame && send.SentPackets - _sent >= 8;
+        if (frame <= _frame || send.SentPackets - _sent < 8) return false;
+        if (nowMs - _start >= 100 && _sendingIntervals >= 2) return true;
+        if (!_requested && nowMs - _start >= 60 && nowMs - _start < 100)
+            PrepareKeyFrame = _requested = true;
+        return false;
     }
 }
