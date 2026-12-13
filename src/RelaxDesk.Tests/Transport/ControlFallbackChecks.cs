@@ -61,12 +61,16 @@ internal static class ControlFallbackChecks
         var viewer = new ControlFallbackChannel(vp.GetStream(), vs.GetStream(), false, ct);
         var host = new ControlFallbackChannel(hp.GetStream(), hs.GetStream(), true, lifetime.Token);
         var pending = viewer.Read(ct);
+        var receiving = host.Read(lifetime.Token);
         lifetime.Cancel();
+        try { await receiving; throw new IOException("Host accepted input after cancellation"); }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
         var end = new Packet("session-ended-v2", Text: "host-ended", EndReason: SessionEndReason.ReplacedByViewer);
-        if (!await host.TryEndOnStandby(end, ct)) throw new IOException("No standby for replacement");
+        var finish = host.TryEndOnStandby(end, ct);
         hp.Dispose();
-        hs.Dispose();
         var received = await pending;
+        vs.Dispose();
+        if (!await finish) throw new IOException("No standby for replacement");
         if (received != end || !ConnectionRecovery.IsExplicitEnd(received) ||
             ConnectionRecovery.EvaluateTransportFailure(new RemoteSessionEndedException(received.EndReason), true, true, true).Retry)
             throw new IOException("Replacement must terminate without reconnecting");

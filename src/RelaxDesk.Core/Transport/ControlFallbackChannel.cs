@@ -42,6 +42,23 @@ public sealed class ControlFallbackChannel(Stream primary, Stream standby, bool 
                 await Wire.Write(standby, ReadyMarker(_lastInputDelivered), cancellation).ConfigureAwait(false);
             await Wire.Write(standby, end, cancellation).ConfigureAwait(false);
             Volatile.Write(ref _switched, 1);
+            // A viewer racing the handoff may still send a fallback request.
+            // Closing with unread data can reset TCP and discard the final packet.
+            // Never process input after replacement. Allow bounded peer shutdown.
+            using var drain = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+            drain.CancelAfter(TimeSpan.FromMilliseconds(350));
+            try
+            {
+                if (_standbyPacket is { IsCompleted: false } pending)
+                {
+                    try { await pending.WaitAsync(drain.Token).ConfigureAwait(false); }
+                    catch (OperationCanceledException) when (!drain.IsCancellationRequested) { }
+                }
+                byte[] scratch = new byte[2048];
+                while (!drain.IsCancellationRequested &&
+                    await standby.ReadAsync(scratch, drain.Token).ConfigureAwait(false) > 0) { }
+            }
+            catch (Exception error) when (error is IOException or ObjectDisposedException or OperationCanceledException or InvalidOperationException) { }
             return true;
         }
         finally { _writer.Release(); }
