@@ -35,6 +35,9 @@ public sealed class AndroidVideoSettings(VideoSettings initial, AndroidVideoPref
     double middleResolutionAfter, lastMiddleProbe = double.NegativeInfinity;
     int middleProbeFailures;
     int probeStage, goodSamples;
+    int cleanWindows;
+    double earliestUpgrade;
+    ConnectionQualitySample? preceding;
     double lastHealthy = double.NegativeInfinity;
     long previousFrames;
     bool rollbackPending;
@@ -100,7 +103,9 @@ public sealed class AndroidVideoSettings(VideoSettings initial, AndroidVideoPref
     bool BackOff(double seconds)
     {
         protectUntil = seconds + 60;
-        goodSamples = 0;
+        earliestUpgrade = seconds + 20;
+        goodSamples = cleanWindows = 0;
+        preceding = null;
         rollbackPending = !model.Ready;
         if (rollbackPending) return false;
         var current = model.Current;
@@ -142,7 +147,8 @@ public sealed class AndroidVideoSettings(VideoSettings initial, AndroidVideoPref
             var target = desired.RequestedSettings(allowScaling, model.Current.Generation);
             if (protectUntil is double until)
             {
-                if (seconds < until || goodSamples < 2 || seconds - lastHealthy > 8) return;
+                bool fast = seconds >= earliestUpgrade && cleanWindows >= 3;
+                if ((!fast && seconds < until) || goodSamples < 2 || seconds - lastHealthy > 8) return;
                 // Keep bitrate bounded across the resolution change. Release the
                 // original ceiling only after another healthy observation window.
                 if (probeStage == 0 && (target.MaximumHeight ?? int.MaxValue) >= 1080)
@@ -172,7 +178,9 @@ public sealed class AndroidVideoSettings(VideoSettings initial, AndroidVideoPref
                     automatic = new();
                 }
                 if (protectUntil.HasValue) protectUntil = seconds + 30;
-                goodSamples = 0;
+                earliestUpgrade = seconds + 15;
+                goodSamples = cleanWindows = 0;
+                preceding = null;
                 if (model.ApplyKnownHostLimits(target) != model.Current) Request(target);
                 return;
             }
@@ -212,9 +220,22 @@ public sealed class AndroidVideoSettings(VideoSettings initial, AndroidVideoPref
                 }
                 if (!progress || !model.Ready || sample.RttMilliseconds > 120)
                 {
-                    goodSamples = 0;
+                    goodSamples = cleanWindows = 0;
+                    preceding = null;
                     return;
                 }
+                // A quiet screen or lower RTT alone is not a bandwidth probe.
+                // Require actual traffic and no new sender loss or decoder drops.
+                if (preceding is { HostSend: { } old } prior && sample.HostSend is { } live &&
+                    sample.Seconds - prior.Seconds is >= 1 and <= 8 &&
+                    prior.TransportRevision == sample.TransportRevision &&
+                    sample.RttMilliseconds <= 80 && sample.ViewerDrops == prior.ViewerDrops &&
+                    sample.MediaBytes > prior.MediaBytes && live.SentPackets > old.SentPackets &&
+                    live.EstimatedLostPackets == old.EstimatedLostPackets &&
+                    live.VideoQueueDrops == old.VideoQueueDrops && live.VideoQueueDepth is null or 0)
+                    cleanWindows++;
+                else cleanWindows = 0;
+                preceding = sample;
                 if (sample.Seconds - lastHealthy > 8) goodSamples = 0;
                 lastHealthy = sample.Seconds;
                 goodSamples++;

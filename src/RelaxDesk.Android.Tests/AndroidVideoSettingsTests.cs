@@ -193,6 +193,21 @@ internal static class AndroidVideoSettingsTests
         sent.Clear();
         settings = new(offered.RequestedSettings(true), offered, Send, clock, allowScaling: true, negotiatedPreferences: offered);
         settings.Presented(Frame(1));
+        settings.OnLargeFrameLoss(0);
+        Check(settings.OnLargeFrameLoss(1));
+        PresentChange(2);
+        void ObserveClean(int second, ulong lost) => settings.Observe(new(second, 35, second, second * 1024L, 0, 0,
+            HostSend: new((ulong)second * 10, lost), UsesDatagramVideo: true));
+        foreach (int second in new[] { 6, 11, 16 }) ObserveClean(second, 0);
+        ObserveClean(21, 1);
+        settings.Pump(21);
+        Check(sent.Count == 1);
+        foreach (int second in new[] { 26, 31, 36 }) ObserveClean(second, 1);
+        settings.Pump(36);
+        Check(sent.Count == 2 && sent.Last().VideoSettings is { MaximumHeight: 2160, Bitrate: 6_000_000 });
+        sent.Clear();
+        settings = new(offered.RequestedSettings(true), offered, Send, clock, allowScaling: true, negotiatedPreferences: offered);
+        settings.Presented(Frame(1));
         settings.ReduceAfterStall(1);
         Check(sent.Count == 0);
         Check(!settings.OnLargeFrameLoss(2));
