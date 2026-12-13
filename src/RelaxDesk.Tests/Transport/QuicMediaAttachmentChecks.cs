@@ -136,6 +136,31 @@ internal static class QuicMediaAttachmentChecks
         }
     }
 
+    internal static async Task<int> VerifyBootstrapFallback()
+    {
+        using var control = new MemoryStream();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+        var standby = new TaskCompletionSource<MediaFrame>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var key = new MediaFrame(MediaCodec.H264, 1, 0, 1280, 720, true, false, 0, 0, [], [1]);
+        var next = key;
+        string? reason = null;
+        var channel = new AutoFallbackVideoChannel(new ReadChannel("UDP", _ => Task.FromResult(next)),
+            new ReadChannel("TCP/TLS", _ => standby.Task), control, () => { }, value => reason = value,
+            bootstrapStalled: () => true);
+        if (await channel.Read(timeout.Token) != key || control.Length != 0)
+            throw new IOException("Fresh UDP IDR must win over a stale bootstrap signal");
+        next = key with { Sequence = 2, KeyFrame = false };
+        var pending = channel.Read(timeout.Token);
+        var replacement = key with { Sequence = 3 };
+        standby.SetResult(replacement);
+        if (await pending != replacement || reason != "udp-bootstrap-stalled" || channel.TransportRevision != 1)
+            throw new IOException("Undecodable UDP stream did not move to standby");
+        control.Position = 0;
+        if (await Wire.Read(control, timeout.Token) != new Packet("media-fallback-v2"))
+            throw new IOException("Missing bootstrap fallback request");
+        return 3;
+    }
+
     private static async Task VerifyRecoveryDeadline()
     {
         using var control = new MemoryStream();

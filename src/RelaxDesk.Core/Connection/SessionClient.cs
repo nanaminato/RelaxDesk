@@ -24,6 +24,7 @@ public sealed class SessionClient : IDisposable
     // Local ICE stage and aggregate counts only.
     public event Action<string>? IceRecoveryDiagnostic;
     public bool RequestKeyFrameRepair { get; init; }
+    public Func<bool>? VideoBootstrapStalled { get; init; }
     public bool KeyFrameRepair { get; private set; }
     public long RepairedFragments => _datagramVideo?.RepairedFragments ?? 0;
     public Action? LargeVideoFrameLost { get; init; }
@@ -1352,7 +1353,7 @@ public sealed class SessionClient : IDisposable
                     if (!ControlUsesQuic && !FileUsesQuic && !ClipboardUsesQuic && !_clipboardPullUsesQuic && !AudioUsesQuic && _audioDatagramRoot is null)
                         CloseQuic();
                 }, reason => VideoFallback = reason, SupportsQuicRecovery, standbyWriter: standbyWriter,
-                    udpReadStopped: () =>
+                    bootstrapStalled: VideoBootstrapStalled, udpReadStopped: () =>
                     {
                         if (_audioDatagramRoot is { } audio &&
                             Interlocked.Exchange(ref _audioDatagramDrainStarted, 1) == 0)

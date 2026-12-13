@@ -8,7 +8,8 @@ namespace RelaxDesk.Core.Transport;
 internal sealed class AutoFallbackVideoChannel(
     IVideoFrameChannel? initialUdp, IVideoFrameChannel tcp, Stream standby,
     Action closeUdp, Action<string?> reportFallback, bool allowRecovery = false, bool directTcpInitial = false,
-    TcpVideoStandbyWriter? standbyWriter = null, Action? udpReadStopped = null) : IVideoFrameChannel
+    TcpVideoStandbyWriter? standbyWriter = null, Action? udpReadStopped = null,
+    Func<bool>? bootstrapStalled = null) : IVideoFrameChannel
 {
     private Task<MediaFrame>? _standbyFrame;
     private IVideoFrameChannel? _udp = initialUdp;
@@ -62,18 +63,20 @@ internal sealed class AutoFallbackVideoChannel(
                 {
                     var frame = await datagram;
                     _lastUdpSequence = frame.Sequence;
-                    return frame;
+                    if (initialDirectTcp || MediaProtocol.CanStartPath(frame) || bootstrapStalled?.Invoke() != true)
+                        return frame;
+                    reason = "udp-bootstrap-stalled";
                 }
                 catch (Exception error) when (!cancellation.IsCancellationRequested && (initialDirectTcp
                     ? error is IOException or ObjectDisposedException or System.Net.Sockets.SocketException
                     : QuicDatagramAttachment.Recoverable(error)))
                 {
-                    if (!pendingStandby.IsCompleted)
-                    {
-                        reason = error is DatagramSilenceException ? "udp-datagrams-silent" : "udp-interrupted";
-                        viewerRequestedFallback = true;
-                        await RequestFallback(cancellation);
-                    }
+                    reason = error is DatagramSilenceException ? "udp-datagrams-silent" : "udp-interrupted";
+                }
+                if (!pendingStandby.IsCompleted)
+                {
+                    viewerRequestedFallback = true;
+                    await RequestFallback(cancellation);
                 }
             }
 

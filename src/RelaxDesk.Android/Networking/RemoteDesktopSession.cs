@@ -244,6 +244,8 @@ internal sealed class RemoteDesktopSession : IDisposable
             DeviceProfileId = deviceProfileId,
             Network = networkMode,
             RequestTcpVideoRebind = true,
+            VideoBootstrapStalled = videoTransport == NetworkMode.Auto && !OriginalPicture
+                ? () => videoRecovery.CanSendInput && videoQueue?.BootstrapStalled == true : null,
             RequestKeyFrameRepair = datagrams && !OriginalPicture,
             MissingVideoTailDetected = () =>
             {

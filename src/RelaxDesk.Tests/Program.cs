@@ -438,6 +438,7 @@ Check(QuicSendStatistics.FromCounters(10, 20, 3) == new QuicSendStatistics(10, 1
 Check(!new QuicSendStatistics(1, 2).IsValid);
 Check(!modeGate.AcceptControl(new Packet("ping-v2", 3, QuicSend: new(2, 1))));
 count += await DatagramVideoChecks.Run(includeSockets: args is not ["--core"]);
+count += await QuicMediaAttachmentChecks.VerifyBootstrapFallback();
 count += await DatagramVideoChecks.VerifySliceLoss();
 count += await ShortcutChecks.Run();
 count += await ClipboardChecks.Run();

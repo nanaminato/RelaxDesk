@@ -40,6 +40,16 @@ public sealed class BoundedAvcQueue
     bool awaitingKeyFrame = true;
     long? lastKeyRequest;
     int bootstrapRequests;
+    long bootstrapStarted;
+    public bool BootstrapStalled
+    {
+        get
+        {
+            lock (gateLock)
+                return !completed && awaitingKeyFrame && bootstrapRequests >= 3 &&
+                    clock.GetElapsedTime(bootstrapStarted, clock.GetTimestamp()) >= TimeSpan.FromMilliseconds(1500);
+        }
+    }
     public bool WaitingForBootstrap { get { lock (gateLock) return awaitingKeyFrame; } }
     public void NotifyMissingTail() => RequestBootstrap();
     public void PollBootstrap() => RequestBootstrap(timer: true);
@@ -122,6 +132,7 @@ public sealed class BoundedAvcQueue
             if (timer && (lastKeyRequest is null || bootstrapRequests >= 4)) return;
             int delay = bootstrapRequests switch { 1 => 250, 2 => 400, 3 => 650, _ => 1000 };
             if (lastKeyRequest is long previous && clock.GetElapsedTime(previous, now) < TimeSpan.FromMilliseconds(delay)) return;
+            if (bootstrapRequests == 0) bootstrapStarted = now;
             bootstrapRequests = Math.Min(4, bootstrapRequests + 1);
             lastKeyRequest = now;
         }
