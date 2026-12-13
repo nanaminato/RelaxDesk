@@ -33,6 +33,19 @@ internal static class VideoStallChecks
             count++;
         }
 
+        var pathWatch = new QuicReturnPathWatch();
+        static QuicPathStatistics PathSample(ulong rx, ulong tx, uint rtt = 9000) =>
+            new(rtt, 1000, rx, 0, 0, new(tx, 0));
+        for (int i = 0; i < 12; i++)
+            Check(!pathWatch.Observe(i * 40, 1, PathSample(10, 10)), "idle does not arm a handoff");
+        Check(!pathWatch.Observe(480, 2, PathSample(10, 30)), "single burst after idle");
+        Check(!pathWatch.Observe(520, 3, PathSample(10, 40)), "wait full silence window");
+        Check(pathWatch.Observe(560, 4, PathSample(10, 55)), "active low RTT return path stopped");
+        Check(!pathWatch.Observe(600, 5, PathSample(11, 65)), "inbound traffic clears suspicion");
+        Check(!pathWatch.Observe(760, 6, PathSample(11, 85)), "scheduler pause resets sample");
+        for (int i = 0; i < 8; i++)
+            Check(!pathWatch.Observe(800 + i * 40, i + 7, PathSample(11, (ulong)(100 + 20 * i), 85000)), "high RTT remains on normal policy");
+
         var clock = new RetryClock();
         var recovery = new KeyFrameRecovery(clock);
         Check(!recovery.TryRequest(timer: true) && recovery.TryRequest(), "only loss starts a retry episode");

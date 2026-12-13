@@ -1282,13 +1282,35 @@ internal static class VideoHostSession
         async Task WatchNetworkQuality()
         {
             if (adaptation is null && !recoverVideo) { await Task.Delay(Timeout.Infinite, session.Token); return; }
-            using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1));
+            var watch = new QuicReturnPathWatch();
+            WindowsQuicDatagrams? previous = null;
+            long nextQuality = Environment.TickCount64 + 1000;
+            using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(standbyVideo is null ? 1000 : 40));
             while (await timer.WaitForNextTickAsync(session.Token))
             {
                 var recovered = Volatile.Read(ref activeRecovered);
+                var source = recovered?.Datagrams ?? (Volatile.Read(ref fallbackRequested) == 0 ? datagrams : null);
+                long now = Environment.TickCount64;
+                if (!ReferenceEquals(previous, source))
+                {
+                    previous = source;
+                    watch = new QuicReturnPathWatch();
+                }
+                var snapshot = source?.ReadPathStatistics();
+                if (standbyVideo is not null && source is not null &&
+                    watch.Observe(now, Interlocked.Read(ref lastVideoWritten), snapshot))
+                {
+                    if (recovered is null) RequestTcpFallback("udp-return-silent");
+                    else if (ReferenceEquals(recovered, Volatile.Read(ref activeRecovered)))
+                        AbortRecoveredPath("udp-return-silent");
+                    HostSessionLog.Write($"udp_return_silent rx={snapshot?.ReceivedPackets} tx={snapshot?.Send?.SentPackets} rtt_us={snapshot?.RttMicroseconds}");
+                    continue;
+                }
+                if (now < nextQuality) continue;
+                nextQuality = now + 1000;
                 if (recovered is not null)
                 {
-                    if (recovered.Datagrams.ReadPathStatistics() is { Send: not null } recoveredSample)
+                    if (snapshot is { Send: not null } recoveredSample)
                     {
                         recovered.Adaptation.Observe(recoveredSample);
                         if (recovered.Adaptation.PreferReliableMedia && ReferenceEquals(recovered, Volatile.Read(ref activeRecovered)))
@@ -1299,7 +1321,7 @@ internal static class VideoHostSession
                     }
                 }
                 else if (adaptation is not null && (Volatile.Read(ref fallbackRequested) == 0 || Volatile.Read(ref activeAudio) is { UsesDatagrams: true }) &&
-                    datagrams!.ReadPathStatistics() is { Send: not null } sample)
+                    (snapshot ?? datagrams!.ReadPathStatistics()) is { Send: not null } sample)
                 {
                     adaptation.Observe(sample);
                     if (Volatile.Read(ref activeAudio) is { UsesDatagrams: true } audio)
