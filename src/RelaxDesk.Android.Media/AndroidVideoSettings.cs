@@ -30,6 +30,10 @@ public sealed class AndroidVideoSettings(VideoSettings initial, AndroidVideoPref
     AutomaticVideoQuality automatic = new();
     double lastLargeLoss = double.NegativeInfinity;
     double? protectUntil;
+    int probeStage, goodSamples;
+    double lastHealthy = double.NegativeInfinity;
+    long previousFrames;
+    bool rollbackPending;
     public bool LargeFrameProtection { get { lock (sync) return protectUntil.HasValue; } }
     bool restore = preferences != negotiatedPreferences;
 
@@ -46,7 +50,16 @@ public sealed class AndroidVideoSettings(VideoSettings initial, AndroidVideoPref
     public void Configure(AndroidVideoPreferences value)
     {
         value.Validate();
-        lock (sync) { desired = value; protectUntil = null; lastLargeLoss = double.NegativeInfinity; automatic = new(); restore = true; Pump(); }
+        lock (sync)
+        {
+            desired = value;
+            protectUntil = null;
+            rollbackPending = false;
+            lastLargeLoss = double.NegativeInfinity;
+            automatic = new();
+            restore = true;
+            Pump();
+        }
     }
     public bool Accept(MediaFrame frame) { lock (sync) return model.Accept(frame); }
     public bool Accept(MediaFrame frame, out int? maximumHeight) { lock (sync) return model.Accept(frame, out maximumHeight); }
@@ -67,31 +80,62 @@ public sealed class AndroidVideoSettings(VideoSettings initial, AndroidVideoPref
     {
         lock (sync)
         {
-            if (protectUntil.HasValue) { protectUntil = seconds + 60; return false; }
             double gap = seconds - lastLargeLoss;
             lastLargeLoss = seconds;
+            if (protectUntil.HasValue) return BackOff(seconds);
             if (gap > 5 || !allowScaling || restore || !model.Ready) return false;
-            var current = model.Current;
-            var target = current with { MaximumHeight = Math.Min(current.MaximumHeight ?? 720, 720),
-                Bitrate = Math.Min(current.Bitrate, 4_000_000) };
-            if (model.ApplyKnownHostLimits(target) == current) return false;
-            Request(target);
-            protectUntil = seconds + 60;
-            return true;
+            return BackOff(seconds);
         }
+    }
+
+    // A failed probe should not wait for a second large keyframe to be lost.
+    bool BackOff(double seconds)
+    {
+        protectUntil = seconds + 60;
+        probeStage = goodSamples = 0;
+        rollbackPending = !model.Ready;
+        if (rollbackPending) return false;
+        var current = model.Current;
+        var target = current with { MaximumHeight = Math.Min(current.MaximumHeight ?? 720, 720),
+            Bitrate = Math.Min(current.Bitrate, 4_000_000) };
+        if (model.ApplyKnownHostLimits(target) == current) return false;
+        Request(target);
+        return true;
     }
 
     public void Pump(double seconds = 0)
     {
         lock (sync)
         {
-            if (protectUntil is double until && seconds >= until)
-            {
-                protectUntil = null;
-                restore = true;
-            }
-            if (!restore || !model.Ready) return;
+            if (!model.Ready) return;
+            if (rollbackPending) { BackOff(seconds); return; }
             var target = desired.RequestedSettings(allowScaling, model.Current.Generation);
+            if (protectUntil is double until)
+            {
+                if (seconds < until || goodSamples < 2 || seconds - lastHealthy > 8) return;
+                // Keep bitrate bounded across the resolution change. Release the
+                // original ceiling only after another healthy observation window.
+                if (probeStage == 0 && (target.MaximumHeight ?? int.MaxValue) > 1080)
+                {
+                    probeStage = 1;
+                    target = target with { MaximumHeight = 1080, Bitrate = Math.Min(target.Bitrate, 5_000_000) };
+                }
+                else if (probeStage < 2 && target.Bitrate > 6_000_000)
+                {
+                    probeStage = 2;
+                    target = target with { Bitrate = 6_000_000 };
+                }
+                else
+                {
+                    protectUntil = null;
+                    automatic = new();
+                }
+                if (protectUntil.HasValue) protectUntil = seconds + 30;
+                goodSamples = 0;
+                if (model.ApplyKnownHostLimits(target) != model.Current) Request(target);
+                return;
+            }
+            if (!restore) return;
             Request(target);
             restore = false;
         }
@@ -100,6 +144,11 @@ public sealed class AndroidVideoSettings(VideoSettings initial, AndroidVideoPref
     {
         lock (sync)
         {
+            if (protectUntil.HasValue || allowScaling && !restore && seconds - lastLargeLoss <= 5)
+            {
+                BackOff(seconds);
+                return;
+            }
             if (!desired.Automatic || restore || !model.Ready) return;
             var current = model.Current;
             var target = automatic.ReduceAfterStall(seconds, current, allowScaling);
@@ -111,9 +160,27 @@ public sealed class AndroidVideoSettings(VideoSettings initial, AndroidVideoPref
     {
         lock (sync)
         {
+            if (protectUntil.HasValue)
+            {
+                bool progress = sample.Frames > previousFrames;
+                previousFrames = sample.Frames;
+                if (!sample.UsesDatagramVideo || sample.RttMilliseconds >= 250)
+                {
+                    BackOff(sample.Seconds);
+                    return;
+                }
+                if (!progress || !model.Ready || sample.RttMilliseconds > 120)
+                {
+                    goodSamples = 0;
+                    return;
+                }
+                if (sample.Seconds - lastHealthy > 8) goodSamples = 0;
+                lastHealthy = sample.Seconds;
+                goodSamples++;
+                return;
+            }
             if (!desired.Automatic || restore || !model.Ready) return;
             var current = model.Current;
-            if (protectUntil.HasValue) return;
             var ceilings = model.ApplyKnownHostLimits(new(desired.FramesPerSecond, desired.Bitrate, current.Generation));
             var target = automatic.Observe(sample, current, ceilings.FramesPerSecond, ceilings.Bitrate, allowScaling);
             if (target is not null && model.ApplyKnownHostLimits(target) != current) Request(target);

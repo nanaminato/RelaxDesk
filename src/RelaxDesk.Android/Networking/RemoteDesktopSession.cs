@@ -106,7 +106,8 @@ internal sealed class RemoteDesktopSession : IDisposable
             string text = OriginalPicture ? AndroidStrings.Get("video_original_picture") : settings is null ? "…" :
                 $"{settings.Current.FramesPerSecond} FPS · {settings.Current.Bitrate / 1_000_000d:0.##} Mbps" +
                 (settings.Pending ? " …" : "");
-            if (settings?.LargeFrameProtection == true) text += " · ≤720p (QUIC)";
+            if (settings?.LargeFrameProtection == true && settings.Current.MaximumHeight is int height)
+                text += $" · ≤{height}p";
             if (settings?.LimitDescription is { } limits) text += $" · {limits}";
             if (settings?.RuntimeFallbackDescription is { } fallback) text += $" · {fallback}";
             return text;
@@ -351,7 +352,12 @@ internal sealed class RemoteDesktopSession : IDisposable
         lock (videoSettingsLock)
         videoSettings = client.VideoVersion == VideoSettingsProtocol.Version && client.VideoSettings is { } initialVideo
             ? new AndroidVideoSettings(initialVideo, videoPreferences,
-                packet => { if (!controlQueue.TryWrite(packet)) activeCts.Cancel(); },
+                packet =>
+                {
+                    if (!controlQueue.TryWrite(packet)) activeCts.Cancel();
+                    else if (DiagnosticLogPreference.Enabled && packet.VideoSettings is { } change)
+                        global::Android.Util.Log.Info("RelaxDesk", $"video_request height={change.MaximumHeight} bitrate={change.Bitrate} fps={change.FramesPerSecond}");
+                },
                 allowScaling: client.SupportsVideoScaling, initialLimits: client.VideoLimits,
                 negotiatedPreferences: offeredPreferences)
             : throw new InvalidDataException("Host does not support video settings");

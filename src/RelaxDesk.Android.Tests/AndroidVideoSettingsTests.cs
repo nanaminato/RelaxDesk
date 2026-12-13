@@ -124,7 +124,45 @@ internal static class AndroidVideoSettingsTests
         settings.Pump(68);
         Check(sent.Count == 1);
         settings.Pump(69);
-        Check(sent.Count == 2 && !settings.LargeFrameProtection && sent.Last().VideoSettings == offered.RequestedSettings(true, 2));
+        Check(sent.Count == 1); // A timer alone cannot prove recovery.
+        void Healthy(int second)
+        {
+            settings.Observe(new(second - 5, 40, second - 5, 0, 0, 0, UsesDatagramVideo: true));
+            settings.Observe(new(second, 50, second, 0, 0, 0, UsesDatagramVideo: true));
+            settings.Pump(second);
+        }
+        void PresentChange(int generation)
+        {
+            settings.Receive(new(VideoSettingsProtocol.StateKind, sent.Count, VideoVersion: VideoSettingsProtocol.Version,
+                VideoSettings: sent.Last().VideoSettings! with { Generation = generation }));
+            settings.Presented(Frame(generation));
+            clock.Seconds++;
+        }
+        Healthy(76);
+        Check(sent.Count == 2 && settings.LargeFrameProtection && sent.Last().VideoSettings == new VideoSettings(60, 5_000_000, 2, 1080));
+        PresentChange(3);
+        Healthy(106);
+        Check(sent.Last().VideoSettings == new VideoSettings(60, 6_000_000, 3, 2160));
+        settings.Observe(new(107, 350, 107, 0, 0, 0, UsesDatagramVideo: true));
+        Check(sent.Count == 3); // Wait for the in-flight request before reverting.
+        PresentChange(4);
+        settings.Pump(108);
+        Check(sent.Last().VideoSettings == new VideoSettings(60, 4_000_000, 4, 720));
+        PresentChange(5);
+        Healthy(168);
+        PresentChange(6);
+        Healthy(198);
+        PresentChange(7);
+        Healthy(228);
+        Check(!settings.LargeFrameProtection && sent.Last().VideoSettings == offered.RequestedSettings(true, 7));
+        sent.Clear();
+        settings = new(offered.RequestedSettings(true), offered, Send, clock, allowScaling: true, negotiatedPreferences: offered);
+        settings.Presented(Frame(1));
+        settings.ReduceAfterStall(1);
+        Check(sent.Count == 0);
+        Check(!settings.OnLargeFrameLoss(2));
+        settings.ReduceAfterStall(3);
+        Check(sent.Single().VideoSettings is { MaximumHeight: 720, Bitrate: 4_000_000 });
         sent.Clear();
         Check(offered.RequestedSettings(allowScaling: true) == new VideoSettings(60, 12_000_000, 1, 2160));
         Check(offered.RequestedSettings(allowScaling: false) == new VideoSettings(60, 12_000_000, 1));
