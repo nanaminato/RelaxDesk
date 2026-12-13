@@ -992,6 +992,8 @@ public sealed partial class ViewerWindow : Window
                                 Volatile.Write(ref latestControlRtt, rtt);
                                 var counters=metrics.ReadCounters();
                                 var network = connection.ReadVideoNetworkStatistics();
+                                if (_smoke?.GatewayProbe == true && network is { Quic: { } pathStats })
+                                    Console.WriteLine($"gateway_native utc_ms={DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()} revision={connection.VideoTransportRevision} rx={pathStats.ReceivedPackets} reordered={pathStats.ReorderedPackets} drops={pathStats.ReceiverQueueDrops} host_tx={network?.HostSend?.SentPackets} host_drops={network?.HostSend?.VideoQueueDrops}");
                                 var quality=new ConnectionQualitySample(counters.ElapsedSeconds,rtt,Volatile.Read(ref receivedFrames),counters.ApplicationBytes,
                                     decoded.Dropped+Interlocked.Read(ref skipped),connection.VideoTransportRevision,connection.HostVideoQueue,network?.HostSend,
                                     UsesDatagramVideo: network is not null);

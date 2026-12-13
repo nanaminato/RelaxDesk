@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<title>RelaxDesk · 动态桌面测试</title>
+<style>
+body{margin:0;background:#07192e;color:white;font:16px system-ui}
+canvas{display:block;width:100vw;height:100vh}
+</style>
+<canvas id="desk" aria-label="持续滚动的远程桌面测试图"></canvas>
+<script>
+const canvas = document.getElementById("desk"), ctx = canvas.getContext("2d");
+function resize() {
+  canvas.width = Math.round(innerWidth * devicePixelRatio);
+  canvas.height = Math.round(innerHeight * devicePixelRatio);
+  ctx.setTransform(canvas.width / 1600, 0, 0, canvas.height / 900, 0, 0);
+}
+resize();
+addEventListener("resize",resize);
+let previous = -1, previousTime = 0, longest = 0, count = 0;
+function render(now) {
+  requestAnimationFrame(render);
+  const frame = Math.floor(now * 30 / 1000);
+  if (frame === previous || document.hidden) return;
+  if (previousTime) longest = Math.max(longest, now - previousTime);
+  previousTime = now;
+  previous = frame;
+  count++;
+  ctx.fillStyle = "#07192e";
+  ctx.fillRect(0,0,1600,900);
+  ctx.font = "bold 32px system-ui";
+  ctx.fillStyle = "#e2f1ff";
+  ctx.fillText("RelaxDesk    /    动态桌面测试",52,62);
+  ctx.font = "22px monospace";
+  ctx.fillText("30 fps    DRAW "+count+"    MAX GAP "+Math.round(longest)+" ms",850,60);
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(44,112,1512,694);
+  ctx.clip();
+  for (let i=0;i<12;i++) {
+    const row = (i+Math.floor(frame/16)) % 1000;
+    const y = 112 + i*64 - (frame%16)*4;
+    ctx.fillStyle = row%2 ? "#102d49" : "#173958";
+    ctx.fillRect(44,y,1512,63);
+    ctx.fillStyle = "#e2f1ff";
+    ctx.fillText("RD-"+String(row).padStart(4,"0")+"     2560 × 1440      HEVC",74,y+40);
+    const width = 350 + 290*Math.sin(row*7+frame*Math.PI/90);
+    ctx.fillStyle = ["#36d5be","#6fb7ff","#f5c76d"][row%3];
+    ctx.fillRect(675,y+23,width,18);
+    ctx.fillText((width/6.4).toFixed(1)+" %",1400,y+40);
+  }
+  ctx.restore();
+  ctx.fillStyle = "#36d5be";
+  ctx.fillRect(44+((frame*10)%1480),834,32,30);
+}
+document.addEventListener("visibilitychange",()=>{previousTime=0;longest=0;});
+requestAnimationFrame(render);
+</script>
+</html>

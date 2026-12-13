@@ -482,6 +482,10 @@ internal sealed class RemoteDesktopSession : IDisposable
                         var network = client.ReadVideoNetworkStatistics();
                         global::Android.Util.Log.Info("RelaxDeskContinuity", System.Text.Json.JsonSerializer.Serialize(new
                         {
+                            rx_packets = network?.Quic?.ReceivedPackets,
+                            rx_reordered = network?.Quic?.ReorderedPackets,
+                            host_tx_packets = network?.HostSend?.SentPackets,
+                            host_queue_drops = network?.HostSend?.VideoQueueDrops,
                             queue_drops = network?.Quic?.ReceiverQueueDrops,
                             repaired = client.RepairedFragments,
                             incomplete = network?.Frames.DiscardedAssemblies,
