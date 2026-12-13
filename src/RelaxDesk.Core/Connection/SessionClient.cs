@@ -23,6 +23,9 @@ public sealed class SessionClient : IDisposable
     public event Action<string>? ConnectionStepChanged;
     // Local ICE stage and aggregate counts only.
     public event Action<string>? IceRecoveryDiagnostic;
+    public bool RequestKeyFrameRepair { get; init; }
+    public bool KeyFrameRepair { get; private set; }
+    public long RepairedFragments => _datagramVideo?.RepairedFragments ?? 0;
     public Action? LargeVideoFrameLost { get; init; }
     public Action<string>? VideoReceiveDiagnostic { get; init; }
     public string? DiagnosticSessionId { get; private set; }
@@ -534,7 +537,7 @@ public sealed class SessionClient : IDisposable
                 (Func<CancellationToken, ValueTask<ReadOnlyMemory<byte>>>)candidate.ReceiveAsync;
             var channel = new DatagramVideoChannel(budget, candidate.SendAsync, receiveVideo,
                 DisplayVersion != 0, VideoVersion != 0, detectSilence: true, missingTailDetected: () => MissingVideoTailDetected?.Invoke(),
-                recoveryDiagnostic: diagnostic is null ? VideoReceiveDiagnostic : Report) { LargeFrameLost = LargeVideoFrameLost };
+                recoveryDiagnostic: diagnostic is null ? VideoReceiveDiagnostic : Report) { LargeFrameLost = LargeVideoFrameLost, KeyFrameRepair = KeyFrameRepair };
             var recovered = new RecoveredVideoPath(candidate, recoveryIce, audioRoot);
             if (Video is not AutoFallbackVideoChannel automatic ||
                 Interlocked.CompareExchange(ref _recoveredVideoPath, recovered, null) is not null)
@@ -887,6 +890,9 @@ public sealed class SessionClient : IDisposable
             offeredCodecs.Contains("h264-444");
         if (requestChromaShortGop) offeredCodecs = [.. offeredCodecs, MediaProtocol.H264444ShortGop];
         bool requestRgbTiles = userName is not null && OfferLosslessRgbTiles && DeflateOnly;
+        bool requestRepair = RequestKeyFrameRepair && userName is not null && !DeflateOnly &&
+            (requestedNetwork is not null || requestDirectAfterTcpReconnect || requestIceAfterTcpReconnect);
+        if (requestRepair) offeredCodecs = [.. offeredCodecs, DatagramVideoChannel.RepairCapability];
         if (RequestVideoPause) offeredCodecs = [.. offeredCodecs, VideoPauseProtocol.Capability];
         if (RequestEncoderStatus) offeredCodecs = [.. offeredCodecs, VideoEncoderStatusProtocol.CaptureSizeCapability];
         bool requestRebind = RequestTcpVideoRebind && userName is not null && ActiveTransport is DirectTcpSessionTransport &&
@@ -1057,6 +1063,10 @@ public sealed class SessionClient : IDisposable
         if (approval.LockedConsoleSas && !lockedConsole)
             throw new AuthenticationException("Unsolicited locked console secure attention");
         SupportsLockedConsoleSas = approval.LockedConsoleSas;
+        int repairs = approval.Capabilities.Count(value => value == DatagramVideoChannel.RepairCapability);
+        if (repairs > 1 || repairs == 1 && (!requestRepair || approval.QuicPort == 0 && approval.QuicRecovery != true))
+            throw new AuthenticationException("Invalid key frame repair negotiation");
+        KeyFrameRepair = repairs == 1;
         int pauseMarkers = approval.Capabilities.Count(value => value == VideoPauseProtocol.Capability);
         if (pauseMarkers > 1 || pauseMarkers == 1 && !RequestVideoPause)
             throw new AuthenticationException("Invalid video pause negotiation");
@@ -1139,7 +1149,7 @@ public sealed class SessionClient : IDisposable
             value != DirectControlMigration.Capability && value != QuicRecoveryProtocol.ControlCapability &&
             value != TcpVideoRebindProtocol.Capability && value != LosslessRgbTiles.Capability && value != LosslessRgbDelta.Capability &&
             value != MediaProtocol.H264444SixThreads && value != MediaProtocol.H264444ShortGop &&
-            value != VideoPauseProtocol.Capability).ToArray();
+            value != DatagramVideoChannel.RepairCapability && value != VideoPauseProtocol.Capability).ToArray();
         if (acceptedCodecs.Contains(MediaProtocol.Hevc) && (!requestHevc || !acceptedCodecs.Contains("h264")))
             throw new InvalidDataException("Invalid HEVC negotiation");
         if (acceptedCodecs.Length == 0) throw new InvalidDataException("Host video codecs are missing");
@@ -1304,7 +1314,7 @@ public sealed class SessionClient : IDisposable
                     Video = _datagramVideo = new DatagramVideoChannel(budget, candidate.SendAsync, receiveVideo,
                         DisplayVersion != 0, VideoVersion != 0, detectSilence: true,
                         missingTailDetected: () => MissingVideoTailDetected?.Invoke(), udpOnly: Network == NetworkMode.Udp,
-                        recoveryDiagnostic: VideoReceiveDiagnostic) { LargeFrameLost = LargeVideoFrameLost };
+                        recoveryDiagnostic: VideoReceiveDiagnostic) { LargeFrameLost = LargeVideoFrameLost, KeyFrameRepair = KeyFrameRepair };
                     candidate = null;
                 }
             }

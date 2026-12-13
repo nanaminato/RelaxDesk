@@ -88,6 +88,36 @@ internal static class DatagramVideoChecks
             count++;
         }
         Check(packets.Count == 5 && packets.All(packet => packet.Length <= 1200));
+        foreach (var codec in new[] { MediaCodec.H264, MediaCodec.Hevc })
+        {
+            List<byte[]> wire = [];
+            var key = frame with { Codec = codec, Data = Enumerable.Range(0, 20201).Select(i => (byte)(i * 17)).ToArray() };
+            var sender = new DatagramVideoChannel(1200, (bytes, _) =>
+            {
+                wire.Add(bytes.ToArray());
+                return ValueTask.CompletedTask;
+            }, _ => throw new InvalidOperationException(), videoGeneration: true) { KeyFrameRepair = true };
+            await sender.Write(key, CancellationToken.None);
+            Check(wire.Count == 21 && wire.All(bytes => bytes.Length <= 1200));
+            foreach (bool reverse in new[] { false, true })
+            {
+                var surviving = wire.Where((_, i) => i != 0 && i != 12 && i != 19);
+                var repair = new Queue<byte[]>((reverse ? surviving.Reverse() : surviving).SelectMany(p => new[] { p, p }));
+                var reader = new DatagramVideoChannel(1200, (_, _) => ValueTask.CompletedTask,
+                    _ => ValueTask.FromResult<ReadOnlyMemory<byte>>(repair.Dequeue()), videoGeneration: true) { KeyFrameRepair = true };
+                var repaired = await reader.Read(CancellationToken.None);
+                Check(reader.RepairedFragments == 3 && repaired.Data.SequenceEqual(key.Data) &&
+                    repaired.Metadata.SequenceEqual(key.Metadata) && repaired.Codec == codec);
+            }
+            var loss = new Queue<byte[]>(wire.Skip(2));
+            wire.Clear();
+            await sender.Write(key with { Sequence = 2, KeyFrame = false }, CancellationToken.None);
+            Check(wire.Count == 18);
+            foreach (var p in wire) loss.Enqueue(p);
+            var incomplete = new DatagramVideoChannel(1200, (_, _) => ValueTask.CompletedTask,
+                _ => ValueTask.FromResult<ReadOnlyMemory<byte>>(loss.Dequeue()), videoGeneration: true) { KeyFrameRepair = true };
+            Check((await incomplete.Read(CancellationToken.None)).Sequence == 2);
+        }
         int retries = 0, index = 0;
         var forced = new DatagramVideoChannel(1200, (_, _) => ValueTask.CompletedTask,
             _ => retries == 0 ? throw new DatagramSilenceException() : ValueTask.FromResult<ReadOnlyMemory<byte>>(packets[index++]),

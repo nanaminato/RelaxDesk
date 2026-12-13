@@ -384,6 +384,9 @@ internal static class VideoHostSession
             : null;
         string[] approvedCodecs = iceRecovery ? [.. capabilities, QuicRecoveryProtocol.IceCapability] :
             iceRefresh ? [.. capabilities, IceVideoProtocol.RefreshCapability] : capabilities;
+        bool repairKeys = (offerQuic || recoverVideo) && capabilities.Contains("h264") &&
+            hello.Capabilities?.Count(x => x == DatagramVideoChannel.RepairCapability) == 1;
+        if (repairKeys) approvedCodecs = [.. approvedCodecs, DatagramVideoChannel.RepairCapability];
         bool offerAudioDatagrams = opusFormat is not null && audioRecovery && (offerQuic || recoverVideo) &&
             hello.Capabilities?.Contains(OpusAudioDatagrams.Capability) == true;
         if (offerAudioDatagrams) approvedCodecs = [.. approvedCodecs, OpusAudioDatagrams.Capability];
@@ -546,7 +549,7 @@ internal static class VideoHostSession
         IVideoFrameChannel videoChannel = quicBudget != 0
             ? new DatagramVideoChannel(quicBudget,
                 hello.Network == NetworkMode.Auto ? datagrams!.SendVideoWithStallLimitAsync : datagrams!.SendAsync,
-                datagrams!.ReceiveAsync, displayVersion != 0, video is not null)
+                datagrams!.ReceiveAsync, displayVersion != 0, video is not null) { KeyFrameRepair = repairKeys }
             : new TcpTlsVideoChannel(media!, displayVersion != 0, video is not null);
         IVideoFrameChannel? standbyVideo = (directTcpStandby || quicBudget != 0 || recoverVideo) && standbyMedia is not null
             ? new TcpTlsVideoChannel(standbyMedia, displayVersion != 0, video is not null) : null;
@@ -1244,7 +1247,7 @@ internal static class VideoHostSession
                                 }
                                 Volatile.Write(ref recoveryVideo, new RecoveredPath(candidate, new DatagramVideoChannel(budget,
                                     candidate.SendVideoWithStallLimitAsync, candidate.ReceiveAsync, displayVersion != 0, video is not null,
-                                    recoveryDiagnostic: message => HostSessionLog.Write($"{message} attempt={attempt}")), budget));
+                                    recoveryDiagnostic: message => HostSessionLog.Write($"{message} attempt={attempt}")) { KeyFrameRepair = repairKeys }, budget));
                                 Interlocked.Exchange(ref forceKeyFrame, 1);
                                 while (Volatile.Read(ref recoveryVideo) is not null)
                                     await Task.Delay(TimeSpan.FromMilliseconds(200), session.Token);

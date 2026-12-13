@@ -12,6 +12,26 @@ public sealed class DatagramVideoChannel : IVideoFrameChannel
     public static readonly TimeSpan HeartbeatInterval = TimeSpan.FromMilliseconds(750);
     public static readonly TimeSpan SilenceLimit = TimeSpan.FromSeconds(3);
     private const uint Magic = 0x31464452; // RDF1
+    public const string RepairCapability = "video-key-xor8-v1";
+    private const uint RepairMagic = 0x31584452; // RDX1
+    private const int GroupSize = 8;
+    public bool KeyFrameRepair { get; init; }
+    public long RepairedFragments { get; private set; }
+
+    private static void Xor(Span<byte> target, ReadOnlySpan<byte> source)
+    {
+        int offset = 0;
+        for (; offset + 8 <= source.Length; offset += 8)
+            BinaryPrimitives.WriteUInt64LittleEndian(target[offset..],
+                BinaryPrimitives.ReadUInt64LittleEndian(target[offset..]) ^ BinaryPrimitives.ReadUInt64LittleEndian(source[offset..]));
+        for (; offset < source.Length; offset++) target[offset] ^= source[offset];
+    }
+
+    private sealed class RepairGroup(int size)
+    {
+        public readonly byte[] Bytes = new byte[size];
+        public bool HasParity;
+    }
     private const int HeaderSize = 20;
     private const int MaxFrameBytes = 8 * 1024 * 1024;
     private const int MaxPending = 4;
@@ -30,6 +50,7 @@ public sealed class DatagramVideoChannel : IVideoFrameChannel
         // Allocate a block only when one of its fragments arrives before the header.
         private byte[]?[]? _earlyBlocks = frame is null ? new byte[(fragments + FragmentsPerBlock - 1) / FragmentsPerBlock][] : null;
         public readonly bool[] Received = new bool[fragments];
+        public Dictionary<int, RepairGroup>? Groups;
         public readonly long Started = started;
         public long LastProgress = started;
         public bool Expired(TimeProvider clock)
@@ -147,6 +168,8 @@ public sealed class DatagramVideoChannel : IVideoFrameChannel
         byte[] datagram = System.Buffers.ArrayPool<byte>.Shared.Rent(headerOffset + MediaProtocol.HeaderSize);
         bool trace = _recoveryDiagnostic is not null && _sendSamples < 8 && (frame.KeyFrame || !MediaProtocol.IsStandardVideo(frame.Codec));
         int submitted = 0;
+        byte[]? parity = KeyFrameRepair && frame.KeyFrame && MediaProtocol.IsStandardVideo(frame.Codec) && length > _fragmentBytes
+            ? System.Buffers.ArrayPool<byte>.Shared.Rent(headerOffset) : null;
         try
         {
             MediaProtocol.WriteHeader(frame, datagram.AsSpan(headerOffset));
@@ -163,13 +186,27 @@ public sealed class DatagramVideoChannel : IVideoFrameChannel
                 remaining = CopyPart(datagram.AsSpan(headerOffset, MediaProtocol.HeaderSize), remaining, ref skip);
                 remaining = CopyPart(frame.Metadata, remaining, ref skip);
                 if (!remaining.IsEmpty) frame.Data.AsSpan(skip, remaining.Length).CopyTo(remaining);
+                int index = offset / _fragmentBytes;
+                if (parity is not null)
+                {
+                    if (index % GroupSize == 0)
+                    {
+                        datagram.AsSpan(0, HeaderSize).CopyTo(parity);
+                        BinaryPrimitives.WriteUInt32LittleEndian(parity, RepairMagic);
+                        parity.AsSpan(HeaderSize, _fragmentBytes).Clear();
+                    }
+                    Xor(parity.AsSpan(HeaderSize), datagram.AsSpan(HeaderSize, count));
+                }
                 await _send(datagram.AsMemory(0, HeaderSize + count), cancellation);
                 ++submitted;
+                if (parity is not null && (index % GroupSize == GroupSize - 1 || offset + count == length))
+                    await _send(parity.AsMemory(0, headerOffset), cancellation);
             }
         }
         finally
         {
             System.Buffers.ArrayPool<byte>.Shared.Return(datagram, clearArray: true);
+            if (parity is not null) System.Buffers.ArrayPool<byte>.Shared.Return(parity, clearArray: true);
             if (trace)
             {
                 ++_sendSamples;
@@ -288,8 +325,10 @@ public sealed class DatagramVideoChannel : IVideoFrameChannel
 
     private MediaFrame? Add(ReadOnlySpan<byte> message)
     {
-        if (message.Length < HeaderSize || message.Length > HeaderSize + _fragmentBytes ||
-            BinaryPrimitives.ReadUInt32LittleEndian(message) != Magic) return default;
+        if (message.Length < HeaderSize || message.Length > HeaderSize + _fragmentBytes) return default;
+        uint magic = BinaryPrimitives.ReadUInt32LittleEndian(message);
+        bool parity = KeyFrameRepair && magic == RepairMagic;
+        if (!parity && magic != Magic) return default;
 
         long sequence = BinaryPrimitives.ReadInt64LittleEndian(message[4..]);
         int bytes = BinaryPrimitives.ReadInt32LittleEndian(message[12..]);
@@ -298,7 +337,9 @@ public sealed class DatagramVideoChannel : IVideoFrameChannel
         int fragments = (bytes + _fragmentBytes - 1) / _fragmentBytes;
         if (index < 0 || index >= fragments) return default;
         int offset = index * _fragmentBytes;
-        if (message.Length != HeaderSize + Math.Min(_fragmentBytes, bytes - offset)) return default;
+        if (parity && (fragments == 1 || index % GroupSize != 0)) return default;
+        if (message.Length != HeaderSize + (parity ? _fragmentBytes : Math.Min(_fragmentBytes, bytes - offset))) return default;
+        if (parity && sequence <= _retiredSequence) return default;
 
         if (sequence <= _retiredSequence)
         {
@@ -324,7 +365,7 @@ public sealed class DatagramVideoChannel : IVideoFrameChannel
                 if (sequence <= oldest) return default;
                 RetireThrough(oldest, RetirementReason.Capacity);
             }
-            var frame = index == 0 ? ReadHeader(message[HeaderSize..], sequence, bytes) : null;
+            var frame = !parity && index == 0 ? ReadHeader(message[HeaderSize..], sequence, bytes) : null;
             _pending.Add(sequence, assembly = new Assembly(bytes, fragments, _clock.GetTimestamp(), frame));
             Volatile.Write(ref _depth, _pending.Count);
         }
@@ -332,15 +373,49 @@ public sealed class DatagramVideoChannel : IVideoFrameChannel
         // A newer sequence can arrive first and expire before a lower one.
         // Keep its slot until the prefix expires or a frame advances the watermark.
         if (assembly.Expired(_clock)) return default;
-        if (assembly.Received[index]) return default;
-        assembly.LastProgress = _clock.GetTimestamp();
-        if (index == 0 && assembly.Frame is null)
-            assembly.SetHeader(ReadHeader(message[HeaderSize..], sequence, bytes), _fragmentBytes);
-        assembly.Copy(message[HeaderSize..], index, _fragmentBytes);
-        assembly.Received[index] = true;
-        if (++assembly.Count != fragments) return default;
+        if (!parity)
+        {
+            if (assembly.Received[index]) return default;
+            StoreFragment(assembly, sequence, index, message[HeaderSize..]);
+        }
+        if (KeyFrameRepair && assembly.Count < fragments && assembly.Frame?.KeyFrame != false)
+        {
+            int start = index - index % GroupSize;
+            var groups = assembly.Groups ??= new();
+            if (!groups.TryGetValue(start, out var group)) groups[start] = group = new(_fragmentBytes);
+            if (parity && group.HasParity) return default;
+            group.HasParity |= parity;
+            Xor(group.Bytes, message[HeaderSize..]);
+            if (group.HasParity)
+            {
+                int missing = -1;
+                for (int i = start; i < Math.Min(start + GroupSize, fragments); i++)
+                {
+                    if (assembly.Received[i]) continue;
+                    if (missing >= 0) return default;
+                    missing = i;
+                }
+                if (missing >= 0)
+                {
+                    int size = Math.Min(bytes - missing * _fragmentBytes, _fragmentBytes);
+                    StoreFragment(assembly, sequence, missing, group.Bytes.AsSpan(0, size));
+                    RepairedFragments++;
+                }
+            }
+        }
+        if (assembly.Count != fragments) return default;
         RetireThrough(sequence, RetirementReason.NewerFrameCompleted);
         return assembly.Frame;
+    }
+
+    private void StoreFragment(Assembly assembly, long sequence, int index, ReadOnlySpan<byte> payload)
+    {
+        if (index == 0 && assembly.Frame is null)
+            assembly.SetHeader(ReadHeader(payload, sequence, assembly.Length), _fragmentBytes);
+        assembly.Copy(payload, index, _fragmentBytes);
+        assembly.LastProgress = _clock.GetTimestamp();
+        assembly.Received[index] = true;
+        assembly.Count++;
     }
 
     private MediaFrame ReadHeader(ReadOnlySpan<byte> fragment, long sequence, int bytes)
