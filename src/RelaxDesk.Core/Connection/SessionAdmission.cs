@@ -145,6 +145,15 @@ public sealed class SingleSessionAdmission
                 : null;
     }
 
+    public bool IsSupersededReconnect(string deviceFingerprint)
+    {
+        lock (_sync)
+        {
+            var owner = _reserved ?? (_active is { Ready: true } ? _active : null);
+            return owner?.DeviceFingerprint is { } fingerprint && fingerprint != deviceFingerprint;
+        }
+    }
+
     public Lease? ReadReady()
     {
         lock (_sync) return _reserved is null && _active is { Ready: true } ? _active : null;

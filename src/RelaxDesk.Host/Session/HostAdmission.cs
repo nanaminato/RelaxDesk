@@ -363,6 +363,13 @@ internal sealed class HostAdmission(HostMediaIdentity identity, ShellBridge shel
             bool replacing = lease is null;
             if (lease is null)
             {
+                // A previous viewer can miss the terminal packet during a path loss.
+                // Busy is retryable for cleanup, stale is terminal for an old owner.
+                if (hello.ReconnectOnly && knownBeforeDecision && _sessions.IsSupersededReconnect(device))
+                {
+                    await Status(tls, "admission-stale-v5", decision.Token);
+                    return;
+                }
                 var current = _sessions.ReadReady();
                 if (current is null)
                 { await Status(tls, "admission-pending-v5", decision.Token); return; }

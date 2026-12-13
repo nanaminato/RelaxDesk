@@ -26,6 +26,8 @@ internal static class RecoveryChecks
         Check(ConnectionRecovery.CanRetryDesktop(new HostAdmissionException("admission-pending-v5"), true));
         Check(!ConnectionRecovery.CanRetryDesktop(new HostAdmissionException("admission-busy-v5"), false));
         Check(ConnectionRecovery.CanRetryDesktop(new HostAdmissionException("admission-busy-v5"), true));
+        var stale = new HostAdmissionException("admission-stale-v5");
+        Check(!ConnectionRecovery.EvaluateTransportFailure(stale, true, true, true).Retry);
         Check(!ConnectionRecovery.CanRetryDesktop(new HostAdmissionException("admission-stale-v5"), true));
         Check(!ConnectionRecovery.CanRetryDesktop(new HostAdmissionException("admission-rate-limited-v5"), true));
         Check(!ConnectionRecovery.CanRetryDesktop(new HostAdmissionException(FullControlProtocol.LockedConsoleUnsupported), true));

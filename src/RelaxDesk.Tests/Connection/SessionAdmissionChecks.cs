@@ -81,16 +81,22 @@ internal static class SessionAdmissionChecks
         Check(reconnectCompletion is { IsCompleted: false } && reconnectCompletion == a.Completion &&
               sessions.ReadReconnectCompletion(new('B', 64)) is null && !a.Replacement.IsCancellationRequested,
             "only the same device can observe cleanup without triggering replacement");
-        var contenders = await Task.WhenAll(Enumerable.Range(0, 32).Select(_ => Task.Run(() => sessions.ReserveReplacement(a))));
+        string successorDevice = new('B', 64);
+        Check(!sessions.IsSupersededReconnect(device), "same viewer may wait for cleanup");
+        var contenders = await Task.WhenAll(Enumerable.Range(0, 32).Select(_ => Task.Run(() => sessions.ReserveReplacement(a, successorDevice))));
         var b = contenders.Single(x => x is not null)!;
         Check(a.Replacement.IsCancellationRequested && sessions.ReadReady() is null, "one reservation signals replacement");
         Check(sessions.ReadReconnectCompletion(device) is null, "reconnect cannot wait on a session already reserved for takeover");
+        Check(sessions.IsSupersededReconnect(device) && !sessions.IsSupersededReconnect(successorDevice),
+            "a confirmed takeover terminates old viewer retries");
         Check(!sessions.Promote(b) && sessions.Begin() is null, "no grant before old cleanup");
         sessions.End(a);
         await a.Completion;
         Check(reconnectCompletion?.IsCompletedSuccessfully == true, "reconnect waiter is released by ordinary cleanup");
         Check(sessions.Promote(b), "cleanup releases exactly the reserved successor");
         sessions.MarkReady(b);
+        Check(sessions.IsSupersededReconnect(device) && !sessions.IsSupersededReconnect(successorDevice),
+            "old viewer remains stale after takeover");
         Check(sessions.ReserveReplacement(a) is null && !b.Replacement.IsCancellationRequested, "stale consent cannot replace later session");
         var c = sessions.ReserveReplacement(b)!;
         sessions.End(b, clean: false);
