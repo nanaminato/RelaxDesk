@@ -106,6 +106,7 @@ internal sealed class RemoteDesktopSession : IDisposable
             string text = OriginalPicture ? AndroidStrings.Get("video_original_picture") : settings is null ? "…" :
                 $"{settings.Current.FramesPerSecond} FPS · {settings.Current.Bitrate / 1_000_000d:0.##} Mbps" +
                 (settings.Pending ? " …" : "");
+            if (settings?.LargeFrameProtection == true) text += " · ≤720p (QUIC)";
             if (settings?.LimitDescription is { } limits) text += $" · {limits}";
             if (settings?.RuntimeFallbackDescription is { } fallback) text += $" · {fallback}";
             return text;
@@ -242,6 +243,13 @@ internal sealed class RemoteDesktopSession : IDisposable
             Network = networkMode,
             RequestTcpVideoRebind = true,
             MissingVideoTailDetected = RequestKeyFrame,
+            LargeVideoFrameLost = OriginalPicture || videoTransport != NetworkMode.Auto ? null : () =>
+            {
+                if (videoSettings?.OnLargeFrameLoss(qualityClock.Elapsed.TotalSeconds) == true && DiagnosticLogPreference.Enabled)
+                    global::Android.Util.Log.Info("RelaxDesk", "weak_network action=ReduceLargeFrames");
+            },
+            VideoReceiveDiagnostic = DiagnosticLogPreference.Enabled
+                ? message => global::Android.Util.Log.Info("RelaxDeskQuic", message) : null,
             ConnectQuic = datagrams ? MobileQuicDatagrams.Connect : null,
             RequestQuicRecovery = datagrams && videoTransport == NetworkMode.Auto,
             RequestQuicFile = datagrams && MobileQuicDatagrams.ReliableStreamsAvailable,
@@ -442,7 +450,7 @@ internal sealed class RemoteDesktopSession : IDisposable
                         $"adaptive_path correlation_id={diagnosticId} after_connect_ms={Stopwatch.GetElapsedTime(connectedAt).TotalMilliseconds:F0} video_path={paths.Video} control_path={paths.Control}"));
                 }
                 await Task.Delay(TimeSpan.FromSeconds(1), activeCts.Token).ConfigureAwait(false);
-                if (!OriginalPicture) videoSettings.Pump();
+                if (!OriginalPicture) videoSettings.Pump(qualityClock.Elapsed.TotalSeconds);
                 if (++ticks % 5 == 0)
                 {
                     var sample = telemetry.Sample();
@@ -450,8 +458,12 @@ internal sealed class RemoteDesktopSession : IDisposable
                     {
                         long now = Stopwatch.GetTimestamp();
                         static double? Age(long timestamp, long now) => timestamp > 0 ? Stopwatch.GetElapsedTime(timestamp, now).TotalMilliseconds : null;
+                        var network = client.ReadVideoNetworkStatistics();
                         global::Android.Util.Log.Info("RelaxDeskContinuity", System.Text.Json.JsonSerializer.Serialize(new
                         {
+                            queue_drops = network?.Quic?.ReceiverQueueDrops,
+                            incomplete = network?.Frames.DiscardedAssemblies,
+                            lost_packets = network?.HostSend?.EstimatedLostPackets,
                             correlation_id = diagnosticId, video_path = paths.Video.ToString(), control_path = paths.Control.ToString(),
                             video_revision = client.VideoTransportRevision, video_submissions = Interlocked.Read(ref videoSubmissions),
                             matched_pongs = Interlocked.Read(ref matchedPongs),

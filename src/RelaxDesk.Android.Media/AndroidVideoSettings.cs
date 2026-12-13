@@ -28,6 +28,9 @@ public sealed class AndroidVideoSettings(VideoSettings initial, AndroidVideoPref
     readonly ViewerVideoSettings model = new(initial, clock, initialLimits, allowScaling);
     AndroidVideoPreferences desired = preferences.Validate();
     AutomaticVideoQuality automatic = new();
+    double lastLargeLoss = double.NegativeInfinity;
+    double? protectUntil;
+    public bool LargeFrameProtection { get { lock (sync) return protectUntil.HasValue; } }
     bool restore = preferences != negotiatedPreferences;
 
     public VideoSettings Current { get { lock (sync) return model.Current; } }
@@ -43,7 +46,7 @@ public sealed class AndroidVideoSettings(VideoSettings initial, AndroidVideoPref
     public void Configure(AndroidVideoPreferences value)
     {
         value.Validate();
-        lock (sync) { desired = value; automatic = new(); restore = true; Pump(); }
+        lock (sync) { desired = value; protectUntil = null; lastLargeLoss = double.NegativeInfinity; automatic = new(); restore = true; Pump(); }
     }
     public bool Accept(MediaFrame frame) { lock (sync) return model.Accept(frame); }
     public bool Accept(MediaFrame frame, out int? maximumHeight) { lock (sync) return model.Accept(frame, out maximumHeight); }
@@ -58,10 +61,35 @@ public sealed class AndroidVideoSettings(VideoSettings initial, AndroidVideoPref
         lock (sync) return model.Receive(packet);
     }
 
-    public void Pump()
+    // Bound keyframe size only after repeated large assembly losses. Never
+    // persist the safety cap or override a change in flight from the UI.
+    public bool OnLargeFrameLoss(double seconds)
     {
         lock (sync)
         {
+            if (protectUntil.HasValue) { protectUntil = seconds + 60; return false; }
+            double gap = seconds - lastLargeLoss;
+            lastLargeLoss = seconds;
+            if (gap > 5 || !allowScaling || restore || !model.Ready) return false;
+            var current = model.Current;
+            var target = current with { MaximumHeight = Math.Min(current.MaximumHeight ?? 720, 720),
+                Bitrate = Math.Min(current.Bitrate, 4_000_000) };
+            if (model.ApplyKnownHostLimits(target) == current) return false;
+            Request(target);
+            protectUntil = seconds + 60;
+            return true;
+        }
+    }
+
+    public void Pump(double seconds = 0)
+    {
+        lock (sync)
+        {
+            if (protectUntil is double until && seconds >= until)
+            {
+                protectUntil = null;
+                restore = true;
+            }
             if (!restore || !model.Ready) return;
             var target = desired.RequestedSettings(allowScaling, model.Current.Generation);
             Request(target);
@@ -85,6 +113,7 @@ public sealed class AndroidVideoSettings(VideoSettings initial, AndroidVideoPref
         {
             if (!desired.Automatic || restore || !model.Ready) return;
             var current = model.Current;
+            if (protectUntil.HasValue) return;
             var ceilings = model.ApplyKnownHostLimits(new(desired.FramesPerSecond, desired.Bitrate, current.Generation));
             var target = automatic.Observe(sample, current, ceilings.FramesPerSecond, ceilings.Bitrate, allowScaling);
             if (target is not null && model.ApplyKnownHostLimits(target) != current) Request(target);
