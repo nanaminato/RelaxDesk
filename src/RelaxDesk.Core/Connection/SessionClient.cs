@@ -115,7 +115,7 @@ public sealed class SessionClient : IDisposable
         if (pong.Sequence <= 0 || pong.QuicSend is { } sample && (_datagramVideo is null || !sample.IsValid) ||
             pong.VideoQueue is { IsValid: false } ||
             pong.AudioSendQueue is { } audioQueue && (SystemAudioOpusBitrate == 0 || !audioQueue.IsValid) ||
-            pong.VideoFallbackReason is not (null or "udp-persistent-loss" or "udp-recovered-persistent-loss" or "udp-frame-too-large" or "udp-host-send-interrupted" or TcpVideoFallbackProtocol.Reason) ||
+            pong.VideoFallbackReason is not (null or "udp-persistent-loss" or "udp-recovered-persistent-loss" or "udp-frame-too-large" or "udp-host-send-interrupted" or "udp-return-silent" or TcpVideoFallbackProtocol.Reason) ||
             pong != new Packet("pong-v2", pong.Sequence, QuicSend: pong.QuicSend, VideoQueue: pong.VideoQueue, VideoFallbackReason: pong.VideoFallbackReason, AudioSendQueue: pong.AudioSendQueue))
             throw new InvalidDataException("Invalid Host media statistics");
         if (pong.QuicSend is not null && Video.TransportName == "UDP")
