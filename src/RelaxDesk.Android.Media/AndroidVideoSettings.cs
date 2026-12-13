@@ -32,6 +32,8 @@ public sealed class AndroidVideoSettings(VideoSettings initial, AndroidVideoPref
     double? protectUntil;
     double highResolutionAfter, lastHighProbe = double.NegativeInfinity;
     int highProbeFailures;
+    double middleResolutionAfter, lastMiddleProbe = double.NegativeInfinity;
+    int middleProbeFailures;
     int probeStage, goodSamples;
     double lastHealthy = double.NegativeInfinity;
     long previousFrames;
@@ -59,6 +61,8 @@ public sealed class AndroidVideoSettings(VideoSettings initial, AndroidVideoPref
             rollbackPending = false;
             highResolutionAfter = highProbeFailures = 0;
             lastHighProbe = double.NegativeInfinity;
+            middleResolutionAfter = middleProbeFailures = 0;
+            lastMiddleProbe = double.NegativeInfinity;
             lastLargeLoss = double.NegativeInfinity;
             automatic = new();
             restore = true;
@@ -109,6 +113,18 @@ public sealed class AndroidVideoSettings(VideoSettings initial, AndroidVideoPref
             highResolutionAfter = seconds + (60 << highProbeFailures);
         }
         else if (high) highProbeFailures = 0;
+        // Count a failed 1080p promotion only once. Continued loss at 720p
+        // must not multiply the backoff for a probe that never happened.
+        if (current.MaximumHeight == 1080 && double.IsFinite(lastMiddleProbe))
+        {
+            if (seconds - lastMiddleProbe <= 180)
+            {
+                middleProbeFailures = Math.Min(3, middleProbeFailures + 1);
+                middleResolutionAfter = seconds + (60 << middleProbeFailures);
+            }
+            else middleProbeFailures = 0;
+            lastMiddleProbe = double.NegativeInfinity;
+        }
         probeStage = high ? 1 : 0;
         var target = current with { MaximumHeight = high ? 1080 : 720,
             Bitrate = Math.Min(current.Bitrate, high ? 5_000_000 : 4_000_000) };
@@ -129,14 +145,18 @@ public sealed class AndroidVideoSettings(VideoSettings initial, AndroidVideoPref
                 if (seconds < until || goodSamples < 2 || seconds - lastHealthy > 8) return;
                 // Keep bitrate bounded across the resolution change. Release the
                 // original ceiling only after another healthy observation window.
-                if (probeStage == 0 && (target.MaximumHeight ?? int.MaxValue) > 1080)
+                if (probeStage == 0 && (target.MaximumHeight ?? int.MaxValue) >= 1080)
                 {
+                    if (seconds < middleResolutionAfter) return;
+                    lastMiddleProbe = seconds;
                     probeStage = 1;
                     target = target with { MaximumHeight = 1080, Bitrate = Math.Min(target.Bitrate, 5_000_000) };
                 }
                 else if (seconds < highResolutionAfter) return;
                 else if (probeStage < 2 && (target.MaximumHeight ?? int.MaxValue) > 1080)
                 {
+                    lastMiddleProbe = double.NegativeInfinity;
+                    middleProbeFailures = 0;
                     lastHighProbe = seconds;
                     probeStage = 2;
                     target = target with { Bitrate = Math.Min(target.Bitrate, 6_000_000) };
