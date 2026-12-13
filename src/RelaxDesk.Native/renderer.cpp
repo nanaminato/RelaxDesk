@@ -48,6 +48,9 @@ struct renderer_context {
     ComPtr<ID3D11VideoProcessorOutputView> output_view;
     ComPtr<ID3D11RenderTargetView> render_target;
     ComPtr<ID3D11ShaderResourceView> shape_view,background_view,nv12_copy_y,nv12_copy_uv;
+    struct nv12_srv_pair { ComPtr<ID3D11ShaderResourceView> y, uv; };
+    ID3D11Texture2D* cached_video_tex=nullptr;
+    std::vector<nv12_srv_pair> cached_video_srvs;
     ComPtr<ID3D11VertexShader> vertex,video_vs;
     ComPtr<ID3D11PixelShader> pixel,video_ps;
     ComPtr<ID3D11Buffer> constants,video_constants;
@@ -98,6 +101,7 @@ struct renderer_context {
         check(factory->MakeWindowAssociation(hwnd,DXGI_MWA_NO_ALT_ENTER),"swapchain window association");
     }
     ~renderer_context(){
+        cached_video_srvs.clear();cached_video_tex=nullptr;
         graphics.commands->ClearState();output_view.Reset();render_target.Reset();backbuffer.Reset();swap.Reset();
         // Flush after releasing swapchain references so deferred destruction cannot
         // keep an old flip-model chain attached when this HWND is reused.
@@ -178,14 +182,16 @@ struct renderer_context {
         bool mono=type==1;UINT h=mono?full_height/2:full_height;
         if((type!=1&&type!=2&&type!=4)||!w||w>4096||!h||full_height>8192||!pitch||static_cast<uint64_t>(pitch)*full_height>shape_size||(mono?(full_height%2||pitch<(w+7)/8):pitch<w*4))check(E_INVALIDARG,"renderer pointer bounds");
         const uint8_t* source=metadata+64+dirty+moves;
-        if(type==4)for(UINT y=0;y<h;++y)for(UINT x=0;x<w;++x)if(source[y*pitch+x*4+3]!=0&&source[y*pitch+x*4+3]!=255)check(E_INVALIDARG,"masked pointer alpha");
+        const bool shape_same=shape_width==w&&shape_height==h&&shape_type==type&&shape_pitch==pitch&&
+            shape_bytes.size()==static_cast<size_t>(shape_size)&&std::memcmp(shape_bytes.data(),source,shape_size)==0;
+        if(!shape_same&&type==4)for(UINT y=0;y<h;++y)for(UINT x=0;x<w;++x)if(source[y*pitch+x*4+3]!=0&&source[y*pitch+x*4+3]!=255)check(E_INVALIDARG,"masked pointer alpha");
         float x=origin_x+field(4)*scale_x,y=origin_y+field(5)*scale_y,sw=w*scale_x,sh=h*scale_y;
         // Clamp in floating point before conversion: a hostile peer can send INT_MIN/MAX pointer coordinates.
         int left=static_cast<int>(std::clamp(floor(static_cast<double>(x)),static_cast<double>(clip.left),static_cast<double>(clip.right))),top=static_cast<int>(std::clamp(floor(static_cast<double>(y)),static_cast<double>(clip.top),static_cast<double>(clip.bottom)));
         int right=static_cast<int>(std::clamp(ceil(static_cast<double>(x+sw)),static_cast<double>(clip.left),static_cast<double>(clip.right))),bottom=static_cast<int>(std::clamp(ceil(static_cast<double>(y+sh)),static_cast<double>(clip.top),static_cast<double>(clip.bottom)));
         if(right<=left||bottom<=top)return;
         shaders();
-        if(shape_width!=w||shape_height!=h||shape_type!=type||shape_pitch!=pitch||shape_bytes.size()!=static_cast<size_t>(shape_size)||!std::equal(shape_bytes.begin(),shape_bytes.end(),source)){
+        if(!shape_same){
             shape_view.Reset();shape_texture.Reset();shape_bytes.assign(source,source+shape_size);shape_width=w;shape_height=h;shape_type=type;shape_pitch=pitch;
             std::vector<uint8_t> expanded;
             if(mono){if(static_cast<uint64_t>(w)*h*4>32*1024*1024)check(E_INVALIDARG,"expanded pointer cap");expanded.resize(static_cast<size_t>(w)*h*4);
@@ -226,27 +232,38 @@ struct renderer_context {
         RECT destination{view.destination_x,view.destination_y,view.destination_x+view.destination_width,view.destination_y+view.destination_height};
         D3D11_TEXTURE2D_DESC tex_desc{};frame.texture->GetDesc(&tex_desc);
         if(ensure_video_shaders(tex_desc)){
-            ComPtr<ID3D11ShaderResourceView> y_srv,uv_srv;
-            if(tex_desc.BindFlags&D3D11_BIND_SHADER_RESOURCE){
-                D3D11_SHADER_RESOURCE_VIEW_DESC sy_desc{},suv_desc{};
-                sy_desc.Format=DXGI_FORMAT_R8_UNORM;suv_desc.Format=DXGI_FORMAT_R8G8_UNORM;
-                if(tex_desc.ArraySize>1){
-                    sy_desc.ViewDimension=suv_desc.ViewDimension=D3D11_SRV_DIMENSION_TEXTURE2DARRAY;
-                    sy_desc.Texture2DArray.MipLevels=suv_desc.Texture2DArray.MipLevels=1;
-                    sy_desc.Texture2DArray.FirstArraySlice=suv_desc.Texture2DArray.FirstArraySlice=frame.subresource;
-                    sy_desc.Texture2DArray.ArraySize=suv_desc.Texture2DArray.ArraySize=1;
-                }else{
-                    sy_desc.ViewDimension=suv_desc.ViewDimension=D3D11_SRV_DIMENSION_TEXTURE2D;
-                    sy_desc.Texture2D.MipLevels=suv_desc.Texture2D.MipLevels=1;
+            ID3D11ShaderResourceView* y_srv_ptr=nullptr;
+            ID3D11ShaderResourceView* uv_srv_ptr=nullptr;
+            if((tex_desc.BindFlags&D3D11_BIND_SHADER_RESOURCE)&&frame.subresource<tex_desc.ArraySize){
+                if(cached_video_tex!=frame.texture.Get()||cached_video_srvs.size()!=tex_desc.ArraySize){
+                    cached_video_srvs.clear();
+                    cached_video_srvs.resize(tex_desc.ArraySize);
+                    cached_video_tex=frame.texture.Get();
                 }
-                if(FAILED(graphics.device->CreateShaderResourceView(frame.texture.Get(),&sy_desc,&y_srv))||
-                   FAILED(graphics.device->CreateShaderResourceView(frame.texture.Get(),&suv_desc,&uv_srv))){
-                    y_srv.Reset();uv_srv.Reset();
+                auto& cached=cached_video_srvs[frame.subresource];
+                if(!cached.y||!cached.uv){
+                    D3D11_SHADER_RESOURCE_VIEW_DESC sy_desc{},suv_desc{};
+                    sy_desc.Format=DXGI_FORMAT_R8_UNORM;suv_desc.Format=DXGI_FORMAT_R8G8_UNORM;
+                    if(tex_desc.ArraySize>1){
+                        sy_desc.ViewDimension=suv_desc.ViewDimension=D3D11_SRV_DIMENSION_TEXTURE2DARRAY;
+                        sy_desc.Texture2DArray.MipLevels=suv_desc.Texture2DArray.MipLevels=1;
+                        sy_desc.Texture2DArray.FirstArraySlice=suv_desc.Texture2DArray.FirstArraySlice=frame.subresource;
+                        sy_desc.Texture2DArray.ArraySize=suv_desc.Texture2DArray.ArraySize=1;
+                    }else{
+                        sy_desc.ViewDimension=suv_desc.ViewDimension=D3D11_SRV_DIMENSION_TEXTURE2D;
+                        sy_desc.Texture2D.MipLevels=suv_desc.Texture2D.MipLevels=1;
+                    }
+                    if(FAILED(graphics.device->CreateShaderResourceView(frame.texture.Get(),&sy_desc,&cached.y))||
+                       FAILED(graphics.device->CreateShaderResourceView(frame.texture.Get(),&suv_desc,&cached.uv))){
+                        cached.y.Reset();cached.uv.Reset();
+                    }
                 }
+                y_srv_ptr=cached.y.Get();
+                uv_srv_ptr=cached.uv.Get();
             }
-            if(!y_srv||!uv_srv){
+            if(!y_srv_ptr||!uv_srv_ptr){
                 graphics.commands->CopySubresourceRegion(nv12_srv_copy.Get(),0,0,0,0,frame.texture.Get(),frame.subresource,nullptr);
-                y_srv=nv12_copy_y;uv_srv=nv12_copy_uv;
+                y_srv_ptr=nv12_copy_y.Get();uv_srv_ptr=nv12_copy_uv.Get();
             }
             int exact=(view.source_width==view.destination_width&&view.source_height==view.destination_height)?1:0;
             video_constants_data cb_values{
@@ -268,7 +285,7 @@ struct renderer_context {
             graphics.commands->PSSetShader(video_ps.Get(),nullptr,0);
             ID3D11Buffer* cb_buf=video_constants.Get();
             graphics.commands->PSSetConstantBuffers(0,1,&cb_buf);
-            ID3D11ShaderResourceView* srvs[2]={y_srv.Get(),uv_srv.Get()};
+            ID3D11ShaderResourceView* srvs[2]={y_srv_ptr,uv_srv_ptr};
             graphics.commands->PSSetShaderResources(0,2,srvs);
             D3D11_VIEWPORT vp{0.0f,0.0f,static_cast<float>(width),static_cast<float>(height),0.0f,1.0f};
             graphics.commands->RSSetState(rasterizer.Get());

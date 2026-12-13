@@ -51,6 +51,10 @@ struct desktop_color {
 struct desktop_converter {
     ComPtr<ID3D11Texture2D> readable;
     ComPtr<ID3D11ShaderResourceView> view;
+    ComPtr<ID3D11ShaderResourceView> direct_view;
+    ID3D11Texture2D* direct_source=nullptr;
+    ComPtr<ID3D11RenderTargetView> cached_rtv;
+    ID3D11Texture2D* cached_rtv_target=nullptr;
     ComPtr<ID3D11VertexShader> vertex;
     ComPtr<ID3D11PixelShader> pixel;
     ComPtr<ID3D11Buffer> constants;

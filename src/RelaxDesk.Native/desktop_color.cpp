@@ -16,30 +16,69 @@ void desktop_converter::convert(gpu& graphics,ID3D11Texture2D* source,ID3D11Text
         check(graphics.device->CreatePixelShader(desktop_ps_bytecode,sizeof(desktop_ps_bytecode),nullptr,&pixel),"desktop conversion PS");
         D3D11_BUFFER_DESC d{};d.ByteWidth=16;d.Usage=D3D11_USAGE_DEFAULT;d.BindFlags=D3D11_BIND_CONSTANT_BUFFER;check(graphics.device->CreateBuffer(&d,nullptr,&constants),"desktop color constants");
     }
-    D3D11_TEXTURE2D_DESC cached{};if(readable)readable->GetDesc(&cached);
-    if(!readable||cached.Width!=input.Width||cached.Height!=input.Height||cached.Format!=input.Format){
-        view.Reset();readable.Reset();auto d=input;d.BindFlags=D3D11_BIND_SHADER_RESOURCE;d.Usage=D3D11_USAGE_DEFAULT;d.CPUAccessFlags=d.MiscFlags=0;
-        check(graphics.device->CreateTexture2D(&d,nullptr,&readable),"desktop shader-readable texture");
-        check(graphics.device->CreateShaderResourceView(readable.Get(),nullptr,&view),"desktop shader resource view");
+    ID3D11ShaderResourceView* active_srv = nullptr;
+    if (input.BindFlags & D3D11_BIND_SHADER_RESOURCE) {
+        if (direct_source != source || !direct_view) {
+            direct_view.Reset();
+            direct_source = nullptr;
+            check(graphics.device->CreateShaderResourceView(source, nullptr, &direct_view), "desktop direct shader resource view");
+            direct_source = source;
+        }
+        active_srv = direct_view.Get();
+    } else {
+        D3D11_TEXTURE2D_DESC cached{};
+        if (readable) readable->GetDesc(&cached);
+        if (!readable || cached.Width != input.Width || cached.Height != input.Height || cached.Format != input.Format) {
+            view.Reset();
+            readable.Reset();
+            auto d = input;
+            d.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+            d.Usage = D3D11_USAGE_DEFAULT;
+            d.CPUAccessFlags = d.MiscFlags = 0;
+            check(graphics.device->CreateTexture2D(&d, nullptr, &readable), "desktop shader-readable texture");
+            check(graphics.device->CreateShaderResourceView(readable.Get(), nullptr, &view), "desktop shader resource view");
+        }
+        active_srv = view.Get();
     }
-    ComPtr<ID3D10Multithread> multithread;graphics.commands.As(&multithread);
-    struct command_guard { ID3D10Multithread* p;explicit command_guard(ID3D10Multithread* value):p(value){if(p)p->Enter();}~command_guard(){if(p)p->Leave();} } guard(multithread.Get());
+    if (cached_rtv_target != target || !cached_rtv) {
+        cached_rtv.Reset();
+        cached_rtv_target = nullptr;
+        check(graphics.device->CreateRenderTargetView(target, nullptr, &cached_rtv), "desktop BGRA output view");
+        cached_rtv_target = target;
+    }
+    ComPtr<ID3D10Multithread> multithread;
+    graphics.commands.As(&multithread);
+    struct command_guard {
+        ID3D10Multithread* p;
+        explicit command_guard(ID3D10Multithread* value) : p(value) { if (p) p->Enter(); }
+        ~command_guard() { if (p) p->Leave(); }
+    } guard(multithread.Get());
     // Duplication surfaces need not be shader-readable. One GPU copy supplies
-    // that binding; no Map/readback/byte[] occurs on this production path.
-    graphics.commands->CopyResource(readable.Get(),source);
-    ComPtr<ID3D11RenderTargetView> target_view;check(graphics.device->CreateRenderTargetView(target,nullptr,&target_view),"desktop BGRA output view");
-    UINT kind=input.Format==DXGI_FORMAT_R16G16B16A16_FLOAT?1:
-        input.Format==DXGI_FORMAT_R8G8B8A8_UNORM_SRGB||input.Format==DXGI_FORMAT_B8G8R8A8_UNORM_SRGB||input.Format==DXGI_FORMAT_B8G8R8X8_UNORM_SRGB?3:0;
-    const float headroom=shoulder==.8f?.2f:1.f-shoulder;
-    struct settings{UINT kind;float white,shoulder,headroom;} settings{kind,std::clamp(color.white_nits,1.0f,10000.0f),shoulder,headroom};
-    graphics.commands->UpdateSubresource(constants.Get(),0,nullptr,&settings,0,0);
-    graphics.commands->ClearState();
-    auto* rtv=target_view.Get();graphics.commands->OMSetRenderTargets(1,&rtv,nullptr);
-    graphics.commands->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);graphics.commands->VSSetShader(vertex.Get(),nullptr,0);graphics.commands->PSSetShader(pixel.Get(),nullptr,0);
-    auto* buffer=constants.Get();graphics.commands->PSSetConstantBuffers(0,1,&buffer);auto* srv=view.Get();graphics.commands->PSSetShaderResources(0,1,&srv);
-    D3D11_VIEWPORT viewport{0,0,static_cast<float>(output.Width),static_cast<float>(output.Height),0,1};graphics.commands->RSSetViewports(1,&viewport);graphics.commands->Draw(3,0);
-    ID3D11ShaderResourceView* empty=nullptr;graphics.commands->PSSetShaderResources(0,1,&empty);graphics.commands->OMSetRenderTargets(0,nullptr,nullptr);
-    graphics.commands->ClearState();
+    // that binding only when needed; no Map/readback/byte[] occurs on this production path.
+    if (!(input.BindFlags & D3D11_BIND_SHADER_RESOURCE))
+        graphics.commands->CopyResource(readable.Get(), source);
+    UINT kind = input.Format == DXGI_FORMAT_R16G16B16A16_FLOAT ? 1 :
+        input.Format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB || input.Format == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB || input.Format == DXGI_FORMAT_B8G8R8X8_UNORM_SRGB ? 3 : 0;
+    const float headroom = shoulder == .8f ? .2f : 1.f - shoulder;
+    struct settings { UINT kind; float white, shoulder, headroom; } settings{kind, std::clamp(color.white_nits, 1.0f, 10000.0f), shoulder, headroom};
+    graphics.commands->UpdateSubresource(constants.Get(), 0, nullptr, &settings, 0, 0);
+    auto* rtv = cached_rtv.Get();
+    graphics.commands->OMSetRenderTargets(1, &rtv, nullptr);
+    graphics.commands->OMSetBlendState(nullptr, nullptr, 0xffffffff);
+    graphics.commands->IASetInputLayout(nullptr);
+    graphics.commands->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    graphics.commands->VSSetShader(vertex.Get(), nullptr, 0);
+    graphics.commands->PSSetShader(pixel.Get(), nullptr, 0);
+    graphics.commands->RSSetState(nullptr);
+    auto* buffer = constants.Get();
+    graphics.commands->PSSetConstantBuffers(0, 1, &buffer);
+    graphics.commands->PSSetShaderResources(0, 1, &active_srv);
+    D3D11_VIEWPORT viewport{0, 0, static_cast<float>(output.Width), static_cast<float>(output.Height), 0, 1};
+    graphics.commands->RSSetViewports(1, &viewport);
+    graphics.commands->Draw(3, 0);
+    ID3D11ShaderResourceView* empty = nullptr;
+    graphics.commands->PSSetShaderResources(0, 1, &empty);
+    graphics.commands->OMSetRenderTargets(0, nullptr, nullptr);
 }
 
 void capture_context::refresh_color(){

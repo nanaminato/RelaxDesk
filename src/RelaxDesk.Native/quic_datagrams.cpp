@@ -35,6 +35,9 @@ struct Endpoint {
     bool server{}, pinned{}, connected{};
     uint16_t sendBudget{};
     HRESULT failure{};
+    std::atomic<bool> connectedAtomic{false};
+    std::atomic<uint16_t> sendBudgetAtomic{0};
+    std::atomic<HRESULT> failureAtomic{0};
     std::mutex mutex;
     std::condition_variable changed;
     std::array<Datagram, QueueCap> queue;
@@ -42,8 +45,28 @@ struct Endpoint {
     uint64_t queueDrops{}, receivedDatagrams{};
     std::atomic<unsigned> sending{};
     std::atomic<unsigned> videoSendLimit{QueueCap - 8};
+    std::mutex sendPoolMutex;
+    std::array<SendBuffer, QueueCap> sendStorage;
+    std::array<SendBuffer*, QueueCap> freeSendSlots{};
+    size_t freeSendCount{};
     bool acceptsStreams{};
     std::array<std::unique_ptr<rd::ReliableStream>, 8> incomingStreams{};
+
+    Endpoint() {
+        for (size_t i = 0; i < QueueCap; ++i) freeSendSlots[i] = &sendStorage[i];
+        freeSendCount = QueueCap;
+    }
+
+    SendBuffer* AcquireSendBuffer() {
+        std::lock_guard lock(sendPoolMutex);
+        if (freeSendCount == 0) return nullptr;
+        return freeSendSlots[--freeSendCount];
+    }
+
+    void ReleaseSendBuffer(SendBuffer* packet) {
+        std::lock_guard lock(sendPoolMutex);
+        freeSendSlots[freeSendCount++] = packet;
+    }
 
     ~Endpoint() {
         if (api) {
@@ -71,68 +94,89 @@ QUIC_STATUS QUIC_API onConnection(HQUIC, void* context, QUIC_CONNECTION_EVENT* e
     if (event->Type == QUIC_CONNECTION_EVENT_DATAGRAM_SEND_STATE_CHANGED) {
         auto& send = event->DATAGRAM_SEND_STATE_CHANGED;
         if (QUIC_DATAGRAM_SEND_STATE_IS_FINAL(send.State)) {
-            delete static_cast<SendBuffer*>(send.ClientContext);
+            self.ReleaseSendBuffer(static_cast<SendBuffer*>(send.ClientContext));
             --self.sending;
         }
         return QUIC_STATUS_SUCCESS;
     }
 
-    std::lock_guard lock(self.mutex);
-    switch (event->Type) {
-    case QUIC_CONNECTION_EVENT_PEER_CERTIFICATE_RECEIVED: {
-        auto cert = reinterpret_cast<const QUIC_BUFFER*>(event->PEER_CERTIFICATE_RECEIVED.Certificate);
-        if (!self.expected || !cert || cert->Length != self.expected->cbCertEncoded ||
-            std::memcmp(cert->Buffer, self.expected->pbCertEncoded, cert->Length) != 0) {
-            self.failure = QUIC_STATUS_BAD_CERTIFICATE;
-            self.changed.notify_all();
-            return QUIC_STATUS_BAD_CERTIFICATE;
+    bool notify = false;
+    {
+        std::lock_guard lock(self.mutex);
+        switch (event->Type) {
+        case QUIC_CONNECTION_EVENT_PEER_CERTIFICATE_RECEIVED: {
+            auto cert = reinterpret_cast<const QUIC_BUFFER*>(event->PEER_CERTIFICATE_RECEIVED.Certificate);
+            if (!self.expected || !cert || cert->Length != self.expected->cbCertEncoded ||
+                std::memcmp(cert->Buffer, self.expected->pbCertEncoded, cert->Length) != 0) {
+                self.failure = QUIC_STATUS_BAD_CERTIFICATE;
+                self.failureAtomic.store(self.failure, std::memory_order_release);
+                notify = true;
+                break;
+            }
+            self.pinned = true;
+            notify = true;
+            break;
         }
-        self.pinned = true;
-        break;
-    }
-    case QUIC_CONNECTION_EVENT_CONNECTED:
-        self.connected = self.server || self.pinned;
-        break;
-    case QUIC_CONNECTION_EVENT_DATAGRAM_STATE_CHANGED:
-        self.sendBudget = event->DATAGRAM_STATE_CHANGED.SendEnabled ? event->DATAGRAM_STATE_CHANGED.MaxSendLength : 0;
-        break;
-    case QUIC_CONNECTION_EVENT_DATAGRAM_RECEIVED: {
-        auto datagram = event->DATAGRAM_RECEIVED.Buffer;
-        if (!self.connected || datagram->Length == 0 || datagram->Length > DatagramCap) break;
-        ++self.receivedDatagrams;
-        if (self.queued == QueueCap) {
-            ++self.queueDrops;
-            self.start = (self.start + 1) % QueueCap;
-            --self.queued;
+        case QUIC_CONNECTION_EVENT_CONNECTED:
+            self.connected = self.server || self.pinned;
+            self.connectedAtomic.store(self.connected, std::memory_order_release);
+            notify = true;
+            break;
+        case QUIC_CONNECTION_EVENT_DATAGRAM_STATE_CHANGED:
+            self.sendBudget = event->DATAGRAM_STATE_CHANGED.SendEnabled ? event->DATAGRAM_STATE_CHANGED.MaxSendLength : 0;
+            self.sendBudgetAtomic.store(self.sendBudget, std::memory_order_release);
+            notify = true;
+            break;
+        case QUIC_CONNECTION_EVENT_DATAGRAM_RECEIVED: {
+            auto datagram = event->DATAGRAM_RECEIVED.Buffer;
+            if (!self.connected || datagram->Length == 0 || datagram->Length > DatagramCap) break;
+            ++self.receivedDatagrams;
+            if (self.queued == QueueCap) {
+                ++self.queueDrops;
+                self.start = (self.start + 1) % QueueCap;
+                --self.queued;
+            }
+            auto& slot = self.queue[(self.start + self.queued++) % QueueCap];
+            slot.length = static_cast<uint16_t>(datagram->Length);
+            std::memcpy(slot.bytes.data(), datagram->Buffer, slot.length);
+            notify = true;
+            break;
         }
-        auto& slot = self.queue[(self.start + self.queued++) % QueueCap];
-        slot.length = static_cast<uint16_t>(datagram->Length);
-        std::memcpy(slot.bytes.data(), datagram->Buffer, slot.length);
-        break;
-    }
-    case QUIC_CONNECTION_EVENT_PEER_STREAM_STARTED: {
-        auto& peer = event->PEER_STREAM_STARTED;
-        for (auto& pending : self.incomingStreams) {
-            if (!self.acceptsStreams || !self.connected || (peer.Flags & QUIC_STREAM_OPEN_FLAG_UNIDIRECTIONAL)) break;
-            if (pending) continue;
-            pending.reset(new (std::nothrow) rd::ReliableStream(self.api));
-            if (!pending) break;
-            pending->handle = peer.Stream;
-            self.api->SetCallbackHandler(peer.Stream, reinterpret_cast<void*>(rd::ReliableStream::Callback), pending.get());
-            return QUIC_STATUS_SUCCESS;
+        case QUIC_CONNECTION_EVENT_PEER_STREAM_STARTED: {
+            auto& peer = event->PEER_STREAM_STARTED;
+            for (auto& pending : self.incomingStreams) {
+                if (!self.acceptsStreams || !self.connected || (peer.Flags & QUIC_STREAM_OPEN_FLAG_UNIDIRECTIONAL)) break;
+                if (pending) continue;
+                pending.reset(new (std::nothrow) rd::ReliableStream(self.api));
+                if (!pending) break;
+                pending->handle = peer.Stream;
+                self.api->SetCallbackHandler(peer.Stream, reinterpret_cast<void*>(rd::ReliableStream::Callback), pending.get());
+                return QUIC_STATUS_SUCCESS;
+            }
+            return QUIC_STATUS_ABORTED;
         }
-        return QUIC_STATUS_ABORTED;
+        case QUIC_CONNECTION_EVENT_SHUTDOWN_INITIATED_BY_TRANSPORT:
+            if (!self.failure) {
+                self.failure = event->SHUTDOWN_INITIATED_BY_TRANSPORT.Status;
+                self.failureAtomic.store(self.failure, std::memory_order_release);
+            }
+            notify = true;
+            break;
+        case QUIC_CONNECTION_EVENT_SHUTDOWN_INITIATED_BY_PEER:
+        case QUIC_CONNECTION_EVENT_SHUTDOWN_COMPLETE:
+            if (!self.failure) {
+                self.failure = HRESULT_FROM_WIN32(ERROR_CONNECTION_ABORTED);
+                self.failureAtomic.store(self.failure, std::memory_order_release);
+            }
+            notify = true;
+            break;
+        default: break;
+        }
     }
-    case QUIC_CONNECTION_EVENT_SHUTDOWN_INITIATED_BY_TRANSPORT:
-        if (!self.failure) self.failure = event->SHUTDOWN_INITIATED_BY_TRANSPORT.Status;
-        break;
-    case QUIC_CONNECTION_EVENT_SHUTDOWN_INITIATED_BY_PEER:
-    case QUIC_CONNECTION_EVENT_SHUTDOWN_COMPLETE:
-        if (!self.failure) self.failure = HRESULT_FROM_WIN32(ERROR_CONNECTION_ABORTED);
-        break;
-    default: break;
-    }
-    self.changed.notify_all();
+    if (notify) self.changed.notify_all();
+    if (event->Type == QUIC_CONNECTION_EVENT_PEER_CERTIFICATE_RECEIVED &&
+        self.failureAtomic.load(std::memory_order_acquire) == QUIC_STATUS_BAD_CERTIFICATE)
+        return QUIC_STATUS_BAD_CERTIFICATE;
     return QUIC_STATUS_SUCCESS;
 }
 
@@ -261,10 +305,11 @@ extern "C" __declspec(dllexport) HRESULT rd_quic_open_pfx(const wchar_t* runtime
 
 extern "C" __declspec(dllexport) HRESULT rd_quic_ready(Endpoint* self, uint16_t* budget) {
     if (!self || !budget) return E_INVALIDARG;
-    std::lock_guard lock(self->mutex);
-    if (self->failure) return self->failure;
-    if (!self->connected || self->sendBudget == 0) return Retry;
-    *budget = (std::min)(self->sendBudget, DatagramCap);
+    HRESULT failure = self->failureAtomic.load(std::memory_order_acquire);
+    if (failure) return failure;
+    uint16_t maxSend = self->sendBudgetAtomic.load(std::memory_order_acquire);
+    if (!self->connectedAtomic.load(std::memory_order_acquire) || maxSend == 0) return Retry;
+    *budget = (std::min)(maxSend, DatagramCap);
     return S_OK;
 }
 
@@ -282,14 +327,14 @@ extern "C" __declspec(dllexport) HRESULT rd_quic_send(Endpoint* self, const uint
         --self->sending;
         return Retry;
     }
-    auto* packet = new (std::nothrow) SendBuffer;
-    if (!packet) { --self->sending; return E_OUTOFMEMORY; }
+    auto* packet = self->AcquireSendBuffer();
+    if (!packet) { --self->sending; return Retry; }
     std::memcpy(packet->data.bytes.data(), data, length);
     packet->buffer = { length, packet->data.bytes.data() };
     const auto flags = audio ? QUIC_SEND_FLAG_DGRAM_PRIORITY : QUIC_SEND_FLAG_NONE;
     status = self->api->DatagramSend(self->connection.load(), &packet->buffer, 1, flags, packet);
     if (FAILED(status)) {
-        delete packet;
+        self->ReleaseSendBuffer(packet);
         --self->sending;
     }
     return status;

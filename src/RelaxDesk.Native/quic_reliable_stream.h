@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cstring>
+#include <memory>
 #include <mutex>
 #include <new>
 #include <vector>
@@ -27,6 +28,7 @@ struct ReliableStream {
     // Send buffering is disabled on Windows. A completion can therefore cost
     // an entire RTT. Keep file writes in flight without queueing control input.
     uint32_t sending{}, sendLimit{1};
+    std::vector<std::unique_ptr<StreamSendBuffer>> freeBuffers;
 
     void EnableFileWindow() {
         std::lock_guard lock(gate);
@@ -60,8 +62,11 @@ struct ReliableStream {
         return 0;
     }
 
-    void SendCompleted() {
+    void SendCompleted(StreamSendBuffer* buffer) {
+        std::unique_ptr<StreamSendBuffer> returned(buffer);
         std::lock_guard lock(gate);
+        if (returned && freeBuffers.size() < sendLimit)
+            freeBuffers.push_back(std::move(returned));
         --sending;
         writeWaiter.Signal();
     }
@@ -73,8 +78,7 @@ struct ReliableStream {
     static QUIC_STATUS QUIC_API Callback(HQUIC, void* context, QUIC_STREAM_EVENT* event) {
         auto& stream = *static_cast<ReliableStream*>(context);
         if (event->Type == QUIC_STREAM_EVENT_SEND_COMPLETE) {
-            delete static_cast<StreamSendBuffer*>(event->SEND_COMPLETE.ClientContext);
-            stream.SendCompleted();
+            stream.SendCompleted(static_cast<StreamSendBuffer*>(event->SEND_COMPLETE.ClientContext));
             return QUIC_STATUS_SUCCESS;
         }
         std::lock_guard lock(stream.gate);
@@ -139,19 +143,26 @@ struct ReliableStream {
 
     int Write(const uint8_t* input, uint32_t length) {
         if ((ownerStopped && *ownerStopped) || !length || length > StreamWriteLimit) return -1;
+        std::unique_ptr<StreamSendBuffer> send;
         {
             std::lock_guard lock(gate);
             if (failed) return -1;
             if (sending >= sendLimit) return 0;
             ++sending;
+            if (!freeBuffers.empty()) {
+                send = std::move(freeBuffers.back());
+                freeBuffers.pop_back();
+            }
         }
-        auto* send = new (std::nothrow) StreamSendBuffer;
-        if (!send) { SendCompleted(); return -1; }
+        if (!send) {
+            send.reset(new (std::nothrow) StreamSendBuffer);
+            if (!send) { SendCompleted(nullptr); return -1; }
+        }
         std::memcpy(send->bytes, input, length);
         send->buffer = {length, send->bytes};
-        if (QUIC_SUCCEEDED(api->StreamSend(handle, &send->buffer, 1, QUIC_SEND_FLAG_NONE, send))) return 1;
-        delete send;
-        SendCompleted();
+        auto* raw = send.release();
+        if (QUIC_SUCCEEDED(api->StreamSend(handle, &raw->buffer, 1, QUIC_SEND_FLAG_NONE, raw))) return 1;
+        SendCompleted(raw);
         return -1;
     }
 };
