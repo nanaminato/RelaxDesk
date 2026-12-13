@@ -29,7 +29,11 @@ public sealed class VideoFrameWait : IDisposable
         if (delay <= TimeSpan.Zero) return _cancellation.WaitOne(0);
         long dueTime = -delay.Ticks;
         if (_waits is not null && SetWaitableTimer(_waits[1].SafeWaitHandle, in dueTime, 0, 0, 0, false))
-            return WaitHandle.WaitAny(_waits) == 0;
+        {
+            // A missed timer signal must not park the producer until disconnect.
+            int timeout = (int)Math.Min(int.MaxValue, Math.Ceiling(delay.TotalMilliseconds) + 8);
+            return WaitHandle.WaitAny(_waits, timeout) == 0;
+        }
         return _cancellation.WaitOne(TimeSpan.FromMilliseconds(Math.Ceiling(delay.TotalMilliseconds)));
     }
 

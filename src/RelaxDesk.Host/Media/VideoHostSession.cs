@@ -748,7 +748,7 @@ internal static class VideoHostSession
         var queue = new LatestQueue<QueuedFrame>(QuicSendStatistics.HostVideoQueueCapacity);
         long captureBackpressureTicks = 0;
         long lastCaptured = 0, lastEncoded = 0, lastSendMs = 0;
-        string producerStage = "starting";
+        var producerWatch = new ProducerWatchdog();
         var gate = new AccessGate(); gate.Approve(features,hello.InputVersion,displayVersion,hello.VideoVersion, videoScaling: videoScaling);
         using var controlWrite = new SemaphoreSlim(1);
         async Task WriteControl(Packet packet)
@@ -1147,6 +1147,7 @@ internal static class VideoHostSession
                 if (directTcpStandby) await firstStandbyFrameSent.Task.WaitAsync(session.Token);
                 while (quicBudget != 0 && Volatile.Read(ref fallbackRequested) == 0)
                     await Task.Delay(TimeSpan.FromSeconds(1), session.Token);
+                long stableAttempt = 0;
                 Task<Packet>? cancelledOffer = null;
                 for (long attempt = 1; ; attempt++)
                 {
@@ -1165,7 +1166,7 @@ internal static class VideoHostSession
                         quicBudget == 0 && attempt == 1 ? TimeSpan.FromSeconds(5) :
                         recoverQuicControl && directAfterTcpReconnect ? QuicRecoveryProtocol.DirectControlRetryInterval(attempt, Volatile.Read(ref lastConfirmedRecoveryControl)) :
                         iceRecovery ? QuicRecoveryProtocol.MinimumRetryInterval :
-                        QuicRecoveryProtocol.VideoRetryInterval(attempt);
+                        QuicRecoveryProtocol.VideoRetryInterval(attempt, stableAttempt);
                     await Task.Delay(interval, session.Token);
                     using var network = iceRecovery ? new IceAttemptNetworkWatch(session.Token) : null;
                     var attemptToken = network?.Token ?? session.Token;
@@ -1254,8 +1255,24 @@ internal static class VideoHostSession
                                     candidate.SendVideoWithStallLimitAsync, candidate.ReceiveAsync, displayVersion != 0, video is not null,
                                     recoveryDiagnostic: message => HostSessionLog.Write($"{message} attempt={attempt}")) { KeyFrameRepair = repairKeys }, budget));
                                 Interlocked.Exchange(ref forceKeyFrame, 1);
+                                long? activeSince = null;
+                                long baselineSequence = 0;
                                 while (Volatile.Read(ref recoveryVideo) is not null)
+                                {
                                     await Task.Delay(TimeSpan.FromMilliseconds(200), session.Token);
+                                    if (stableAttempt == attempt || Volatile.Read(ref activeRecovered)?.Datagrams != candidate)
+                                        continue;
+                                    if (activeSince is null)
+                                    {
+                                        activeSince = Environment.TickCount64;
+                                        baselineSequence = Interlocked.Read(ref lastVideoWritten);
+                                    }
+                                    // Keep ticket sequences monotonic. Only the retry delay resets.
+                                    if (Environment.TickCount64 - activeSince.Value >= 8000 &&
+                                        Interlocked.Read(ref lastVideoWritten) - baselineSequence >= 30 &&
+                                        (!recoverQuicControl || Volatile.Read(ref lastConfirmedRecoveryControl) == attempt))
+                                        stableAttempt = attempt;
+                                }
                             }
                         }
                         catch (TimeoutException) { HostSessionLog.Write("udp_recovery_probe result=timeout"); }
@@ -1280,6 +1297,17 @@ internal static class VideoHostSession
             if (Interlocked.Exchange(ref recoveryAborted, 1) == 0) Volatile.Write(ref hostFallbackReason, cause);
             Volatile.Write(ref activeRecovered, null);
             Interlocked.Exchange(ref forceKeyFrame, 1);
+        }
+        async Task WatchProducer()
+        {
+            using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(250));
+            while (await timer.WaitForNextTickAsync(session.Token))
+            {
+                var action = producerWatch.Poll(Environment.TickCount64);
+                if (action == ProducerAction.None) continue;
+                Interlocked.Exchange(ref forceKeyFrame, 1);
+                HostSessionLog.Write($"producer_watch action={action} stage={producerWatch.Stage} encoded={Interlocked.Read(ref lastEncoded)} sent={Interlocked.Read(ref lastVideoWritten)} queue_depth={queue.Depth}");
+            }
         }
         async Task WatchNetworkQuality()
         {
@@ -1327,7 +1355,7 @@ internal static class VideoHostSession
                 else if (written != 0 && !quietReported && now - unchangedSince >= 1500)
                 {
                     quietReported = true;
-                    HostSessionLog.Write($"video_quiet stage={Volatile.Read(ref producerStage)} captures={Interlocked.Read(ref lastCaptured)} encoded={Interlocked.Read(ref lastEncoded)} sent={written} queue_depth={queue.Depth} producer_wait_ms={waitMs} recovered={recovered is not null}");
+                    HostSessionLog.Write($"video_quiet stage={producerWatch.Stage} captures={Interlocked.Read(ref lastCaptured)} encoded={Interlocked.Read(ref lastEncoded)} sent={written} queue_depth={queue.Depth} producer_wait_ms={waitMs} recovered={recovered is not null}");
                 }
                 if (DiagnosticLogSetting.Host.Detailed)
                     HostSessionLog.WriteSample($"video_progress session_id={diagnosticSessionId} recovered={recovered is not null} captures={Interlocked.Read(ref lastCaptured)} encoded={Interlocked.Read(ref lastEncoded)} sent={written} send_ms={Interlocked.Read(ref lastSendMs)} queue_depth={queue.Depth} producer_wait_ms={waitMs}");
@@ -2047,7 +2075,7 @@ internal static class VideoHostSession
                     (highChromaBlocked ? EncoderPolicyApplied.StandardChroma : EncoderPolicyApplied.None),
                 reportEncoder: encoderStatusQueue is null ? null : packet => encoderStatusQueue.Write(packet),
                 reportCaptureSize: hello.Capabilities?.Contains(VideoEncoderStatusProtocol.CaptureSizeCapability) == true,
-                reportStage: value => Volatile.Write(ref producerStage, value),
+                watchdog: producerWatch,
                 reportProgress: (captured, encoded) =>
                 {
                     Interlocked.Exchange(ref lastCaptured, captured);
@@ -2294,6 +2322,7 @@ internal static class VideoHostSession
         }
         workers.Add("admin-input", WatchAdmin());
         workers.Add("tcp-media-fallback", WatchTcpFallback());
+        workers.Add("producer-watch", WatchProducer());
         workers.Add("udp-network-quality", WatchNetworkQuality());
         workers.Add("udp-recovery", WatchQuicRecovery());
         workers.Add("local-desktop-transition", SimulateLocalElevation());
@@ -2466,7 +2495,7 @@ internal static class VideoHostSession
         public void Dispose() => Connection?.Dispose();
     }
 
-    private static void Produce(LatestQueue<QueuedFrame> queue, string backend, string[] capabilities, Func<bool> requestedKeyFrame, Action<string, long, Exception> failed, CancellationToken ct,WindowsDisplaySelection? displaySelection,HostDisplaySession? displays,Action<DisplaySessionInfo,bool> displayChanged,Action releaseInput,bool commonClock=false,HostVideoSettings? video=null,Action<Packet>? videoChanged=null,Func<int,int>? bitrateTarget=null,DesktopElevationPause? desktopPause=null, bool compressPointer=false, ServiceDesktopConnection? serviceDesktop=null,Action<long,long>? desktopChanged=null, Action<RemotePointerUpdate,string>? pointerUpdated=null, H264444Codec? highChroma=null, bool requireBitrateTarget=false, VideoEncoderPreference encoderPreference=VideoEncoderPreference.Auto, int gopSeconds=0, VideoRateControlPreference rateControl=VideoRateControlPreference.Auto, int qualityQp=0, EncoderPolicyApplied encoderPolicy=EncoderPolicyApplied.None, Action<Packet>? reportEncoder=null, Action<long>? reportQueueWait=null, ChromaCapturePacer? chromaPacer=null, bool reportCaptureSize=false, Func<long>? readPauseRevision=null, Func<bool>? disableHevc=null, Action<long,long>? reportProgress=null, Action<string>? reportStage=null)
+    private static void Produce(LatestQueue<QueuedFrame> queue, string backend, string[] capabilities, Func<bool> requestedKeyFrame, Action<string, long, Exception> failed, CancellationToken ct,WindowsDisplaySelection? displaySelection,HostDisplaySession? displays,Action<DisplaySessionInfo,bool> displayChanged,Action releaseInput,bool commonClock=false,HostVideoSettings? video=null,Action<Packet>? videoChanged=null,Func<int,int>? bitrateTarget=null,DesktopElevationPause? desktopPause=null, bool compressPointer=false, ServiceDesktopConnection? serviceDesktop=null,Action<long,long>? desktopChanged=null, Action<RemotePointerUpdate,string>? pointerUpdated=null, H264444Codec? highChroma=null, bool requireBitrateTarget=false, VideoEncoderPreference encoderPreference=VideoEncoderPreference.Auto, int gopSeconds=0, VideoRateControlPreference rateControl=VideoRateControlPreference.Auto, int qualityQp=0, EncoderPolicyApplied encoderPolicy=EncoderPolicyApplied.None, Action<Packet>? reportEncoder=null, Action<long>? reportQueueWait=null, ChromaCapturePacer? chromaPacer=null, bool reportCaptureSize=false, Func<long>? readPauseRevision=null, Func<bool>? disableHevc=null, Action<long,long>? reportProgress=null, ProducerWatchdog? watchdog=null)
     {
         long desktopEpoch = serviceDesktop?.Epoch ?? 0;
         int configuredBitrate = 0, rejectedBitrate = 0, bitrateStatus = 0;
@@ -2556,12 +2585,14 @@ internal static class VideoHostSession
         {
             while (!ct.IsCancellationRequested)
             {
+                watchdog?.Enter("iteration");
                 if (desktopPause?.IsPaused == true)
                 {
                     capture?.Dispose(); capture = null;
                     encoder?.Dispose(); encoder = null;
                     forceNextKeyFrame = true;
                     EmitPointer(pointerTracker?.ResetToDefault(CurrentDisplayGeneration()));
+                    watchdog?.Enter("desktop-pause");
                     desktopPause.CaptureParked();
                     ct.WaitHandle.WaitOne(25);
                     continue;
@@ -2569,6 +2600,7 @@ internal static class VideoHostSession
                 long pauseRevision = readPauseRevision?.Invoke() ?? 0;
                 if (pauseRevision < 0)
                 {
+                    watchdog?.Enter("video-pause");
                     ct.WaitHandle.WaitOne(10);
                     continue;
                 }
@@ -2581,11 +2613,24 @@ internal static class VideoHostSession
                 bool pacedServiceSecure = false;
                 try
                 {
+                    if (watchdog?.TakeReopen() == true)
+                    {
+                        watchdog.Enter("reopen");
+                        var staleEncoder = encoder; encoder = null;
+                        var staleCapture = capture; capture = null;
+                        try { staleEncoder?.Dispose(); }
+                        finally { staleCapture?.Dispose(); }
+                        pointerTracker?.Invalidate();
+                        pendingStaticSettleFrames = 0;
+                        forceNextKeyFrame = true;
+                        HostSessionLog.Write($"producer_reopen sequence={sequence}");
+                    }
                     double serviceCaptureMs = 0;
                     if (serviceDesktop is not null)
                     {
                         if (displaySelection is null)
                         {
+                            watchdog?.Enter("service-topology");
                             var observed = displays!.CurrentTopology(); displays.Observe(observed, releaseInput);
                             if (displays.NeedsRefresh)
                             {
@@ -2607,6 +2652,7 @@ internal static class VideoHostSession
                             pacedServiceSecure = true;
                         }
                         long requestStart = Stopwatch.GetTimestamp();
+                        watchdog?.Enter("service-capture");
                         serviceFrame = serviceDesktop.Capture(displaySelection!.Device, ct).GetAwaiter().GetResult();
                         serviceCaptureMs = Stopwatch.GetElapsedTime(requestStart).TotalMilliseconds;
                         if (serviceFrame.Epoch != desktopEpoch)
@@ -2640,10 +2686,13 @@ internal static class VideoHostSession
                     {
                         nextTopologyProbe = clock.ElapsedMilliseconds + 250;
                         stage="display-topology-probe";
-                        var observed=displays.CurrentTopology();displays.Observe(observed,releaseInput);
+                        watchdog?.Enter("topology-enumerate");
+                        var observed=displays.CurrentTopology();
+                        watchdog?.Enter("topology-observe");
+                        displays.Observe(observed,releaseInput);
                         if(displays.NeedsRefresh)
                         {
-                            stage="display-topology";encoder?.Dispose();encoder=null;capture?.Dispose();capture=null;
+                            stage="display-topology";watchdog?.Enter(stage);encoder?.Dispose();encoder=null;capture?.Dispose();capture=null;
                             pointerTracker?.Invalidate();
                             var refreshed = displays.TryRefresh(observed);
                             if (refreshed is null) { ct.WaitHandle.WaitOne(250); continue; }
@@ -2655,7 +2704,7 @@ internal static class VideoHostSession
                     }
                     if(displays?.Switch.Pending is{} requestedDisplay)
                     {
-                        stage="display-switch";encoder?.Dispose();encoder=null;capture?.Dispose();capture=null;
+                        stage="display-switch";watchdog?.Enter(stage);encoder?.Dispose();encoder=null;capture?.Dispose();capture=null;
                         pointerTracker?.Invalidate();
                         var changed=displays.Commit(requestedDisplay);if(changed is null)continue;displaySelection=displays.Active;forceNextKeyFrame=true;
                         displayChanged(changed,false);
@@ -2664,12 +2713,15 @@ internal static class VideoHostSession
                         if (serviceDesktop is not null)
                         {
                             if (serviceFrame?.Pixels is { Length: > 0 } oldPixels) System.Security.Cryptography.CryptographicOperations.ZeroMemory(oldPixels);
+                            watchdog?.Enter("service-capture");
                             serviceFrame = serviceDesktop.Capture(displaySelection!.Device, ct).GetAwaiter().GetResult();
                             serviceSecure = serviceFrame.Kind == ServiceDesktopKind.Secure;
                         }
                     }
+                    watchdog?.Enter("display-state");
                     if(displays?.Switch.Unavailable==true){EmitPointer(pointerTracker?.ResetToDefault(CurrentDisplayGeneration()));ct.WaitHandle.WaitOne(250);continue;}
                     if(displays is not null&&!displays.Switch.Configured){ct.WaitHandle.WaitOne(50);continue;}
+                    watchdog?.Enter("video-settings");
                     if(video?.Pending is{} desired&&desired!=activeVideo)
                     {
                         stage = "video-settings-apply";
@@ -2694,6 +2746,7 @@ internal static class VideoHostSession
                     if (serviceSecure) effectiveFps = Math.Min(effectiveFps, 30);
                     if (!pacedServiceSecure)
                     {
+                        watchdog?.Enter("frame-pacing");
                         var delay = pacer.Delay(effectiveFps);
                         if (delay > TimeSpan.Zero && frameWait.WaitForCancellation(delay)) break;
                     }
@@ -2705,6 +2758,7 @@ internal static class VideoHostSession
                     {
                         // Capture has not started, so the full queue does not increment the drop count.
                         long waitStarted = Stopwatch.GetTimestamp();
+                        watchdog?.Enter("queue-space");
                         queue.WaitForSpace(queueLimit, 16);
                         reportQueueWait?.Invoke(Stopwatch.GetTimestamp() - waitStarted);
                         if (ct.IsCancellationRequested) break;
@@ -2719,10 +2773,12 @@ internal static class VideoHostSession
 
                     stage="capture-init";
                     if(backend=="test-topology-init-race"&&sequence>=4&&!injectedTopologyRace&&displays?.Switch.Ready==true){injectedTopologyRace=true;throw new ExternalException("Injected output disappeared during initialization",unchecked((int)0x887A0002));}
+                    watchdog?.Enter("capture-init");
                     stage = "capture-init"; capture ??= synthetic || serviceSecure ? null : CreateCapture(backend,displaySelection);
+                    watchdog?.Enter("frame-rate-hint");
                     if (capture is DxgiCaptureBackend captureWithRate) captureWithRate.SetFrameRateHint(activeVideo.FramesPerSecond);
                     stage = "capture-frame";
-                    reportStage?.Invoke(stage);
+                    watchdog?.Enter(stage);
                     if ((backend == "test-capture-recovery" && sequence >= 4 && !injectedCaptureLoss) || (backend == "test-capture-exhausted" && sequence >= 4))
                     {
                         injectedCaptureLoss = true;
@@ -2733,6 +2789,7 @@ internal static class VideoHostSession
                     bool oversizedTest = backend == "test-oversized-udp" && sequence == 0;
                     if(displays is not null&&synthetic){var bounds=displays.Bounds;testWidth=bounds.Width;testHeight=bounds.Height;}
                     if (oversizedTest) { testWidth = 2560; testHeight = 1440; }
+                    watchdog?.Enter("refresh-check");
                     bool forceRequested = requestedKeyFrame();
                     forceNextKeyFrame |= forceRequested;
                     long currentDrops = queue.Dropped;
@@ -2753,9 +2810,11 @@ internal static class VideoHostSession
                         var syntheticPointer = SyntheticPointerMetadata(syntheticPointerStep);
                         EmitPointer(pointerTracker?.Observe(syntheticPointer, CurrentDisplayGeneration(), isDxgi: true), "synthetic");
                     }
+                    watchdog?.Enter("capture-frame");
                     var frame = serviceSecure ? new CapturedFrame(serviceFrame!.Width,serviceFrame.Height,serviceFrame.Pixels,
                         new(Stopwatch.GetTimestamp(),1,[],[],serviceFrame.PointerX-displaySelection!.Bounds.X,serviceFrame.PointerY-displaySelection.Bounds.Y,false,CaptureMetadata.HostManagedPointer,0,0,0,0,0,[])) : synthetic ? backend is ("test-video-settings-static" or "test-desktop-pause" or "test-pointer-sync")&&sequence>0?(refresh?staticFrame:null):new CapturedFrame(testWidth, testHeight, CodecVerification.Pattern(testWidth, testHeight, (int)(sequence % 200)), backend == "test-pointer-sync" ? SyntheticPointerMetadata(1) : new(Stopwatch.GetTimestamp(), 1, [], [], 0, 0, false, 0, 0, 0, 0, 0, 0, []))
                         : CaptureFrameRefresh.Read(capture!, refresh, captureWaitMilliseconds);
+                    watchdog?.Enter("capture-metadata");
                     idlePolls = frame is null && !refresh ? Math.Min(24, idlePolls + 1) : 0;
                     if (frame is null && !synthetic && !serviceSecure && !refresh && pendingStaticSettleFrames > 0 && MediaProtocol.IsStandardVideo(codec) && encoder is not null && capture?.CachedFrame() is { } settleFrame)
                     {
@@ -2854,7 +2913,7 @@ internal static class VideoHostSession
                     }
                     if (serviceSecure && codec == MediaCodec.H264444) codec = MediaCodec.H264;
                     stage = "encoder-init";
-                    reportStage?.Invoke(stage);
+                    watchdog?.Enter(stage);
                     if (encoder is null && MediaProtocol.IsStandardVideo(codec) && (highChroma is null || serviceSecure))
                     {
                         softwareEncodeRate.Reset();
@@ -2982,7 +3041,7 @@ internal static class VideoHostSession
                     bool tiledRgb = false;
                     byte[]? deltaSource = null;
                     stage = "encode-submit";
-                    reportStage?.Invoke(stage);
+                    watchdog?.Enter(stage);
                     long encodeSubmitStarted = Stopwatch.GetTimestamp();
                     if ((backend == "test-software-resolution-pressure" || backend == "test-software-pressure" && sequence < 24) &&
                         ct.WaitHandle.WaitOne(60)) break;
@@ -3047,6 +3106,7 @@ internal static class VideoHostSession
                     if (encoder is { Hardware: false } && !serviceSecure &&
                         softwareEncodeRate.Observe(Stopwatch.GetElapsedTime(encodeSubmitStarted).TotalMilliseconds))
                         HostSessionLog.WriteSample($"software_encode_pacing fps_limit={softwareEncodeRate.Limit}");
+                    watchdog?.Enter("encode-finish");
                     if (retireAfterFrame.HasValue)
                         HostSessionLog.Write($"adaptive_bitrate stage=first_submit_returned sequence={sequence} produced={encoded is not null}");
                     if (encoded is null) continue;
@@ -3150,7 +3210,7 @@ internal static class VideoHostSession
                     }
                     encodeMetrics.Frame(encoded.Data.Length);
                     stage = "frame-metadata";
-                    reportStage?.Invoke(stage);
+                    watchdog?.Enter(stage);
                     var frameMetadata = pointerSync ? PointerSyncTracker.StripMetadata(frame.Metadata) : frame.Metadata;
                     if (scaled) frameMetadata = frameMetadata with { DirtyRectangles = [], MoveRectangles = [] };
                     byte[] wireMetadata = pointerEncoder?.Encode(frameMetadata) ?? CaptureMetadataCodec.Encode(frameMetadata);
@@ -3200,10 +3260,11 @@ internal static class VideoHostSession
                         }
                     }
                     stage = "queue-publish";
-                    reportStage?.Invoke(stage);
+                    watchdog?.Enter(stage);
                     long enqueuedAt = Stopwatch.GetTimestamp();
                     if (packet.Codec == MediaCodec.H264444) chromaPacer?.Prepared(enqueuedAt - captureStarted);
                     queue.Write(new(packet, enqueuedAt, deltaSource, pauseRevision));
+                    watchdog?.Enter("post-publish");
                     if (recovery.FramePublished())
                         HostSessionLog.Write($"pipeline_recovery state=Recovered attempt={recovery.Attempts} completed_frames={sequence} keyframe={encoded.KeyFrame}");
                 }

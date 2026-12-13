@@ -45,6 +45,33 @@ internal static class VideoStallChecks
             Check(rejected, "unknown fallback reasons remain invalid");
         }
 
+        var watchdog = new ProducerWatchdog();
+        for (int i = 0; i <= 10; i++)
+        {
+            watchdog.Enter("capture-frame");
+            Check(watchdog.Poll(i * 250) == ProducerAction.None, "idle capture polls count as progress");
+        }
+        Check(watchdog.Poll(3250) == ProducerAction.Refresh && watchdog.Poll(3500) == ProducerAction.None,
+            "only one refresh request per blocked operation");
+        Check(watchdog.Poll(4500) == ProducerAction.Reopen && watchdog.TakeReopen() && !watchdog.TakeReopen(),
+            "capture owner consumes one rebuild");
+        watchdog.Enter("video-pause");
+        watchdog.Poll(4600);
+        Check(watchdog.Poll(7400) == ProducerAction.None, "intentional pause is not a hang");
+        watchdog.Enter("encode-submit");
+        watchdog.Poll(7500);
+        watchdog.Poll(8500);
+        Check(watchdog.Poll(9600) == ProducerAction.None && !watchdog.TakeReopen(), "reopens have a cooldown");
+        Check(QuicRecoveryProtocol.VideoRetryInterval(7, 6).TotalSeconds == 5 &&
+            QuicRecoveryProtocol.VideoRetryInterval(8, 6).TotalSeconds == 10 &&
+            QuicRecoveryProtocol.VideoRetryInterval(9, 6).TotalSeconds == 15,
+            "stable recovery resets backoff without resetting attempt identities");
+        var jittery = new QuicReturnPathWatch();
+        for (int i = 0; i < 9; i++)
+            Check(!jittery.Observe(i * 20, i + 1, new QuicPathStatistics(30000, 15000, 1, 0, 0, new((ulong)i * 12, 0))),
+                "allow delayed acknowledgements");
+        Check(jittery.Observe(180, 10, new QuicPathStatistics(30000, 15000, 1, 0, 0, new(120, 0))),
+            "bounded return grace");
         var rebuild = new BitrateRebuildPolicy();
         Check(!rebuild.ShouldRebuild(24000, 25500, 30000, false, 0, 12000) &&
               !rebuild.ShouldRebuild(24000, 25500, 30000, false, 30000, 42000), "skip small upward rebuilds");
@@ -93,9 +120,9 @@ internal static class VideoStallChecks
         for (int i = 0; i < 91; i++)
             Check(!recovering.Observe(1000 + i * 20, i + 1, PathSample(10, (ulong)(i * 12))) &&
                 !recovering.PrepareKeyFrame, "ignore early recovery transients");
-        for (int i = 1; i <= 5; i++)
+        for (int i = 1; i <= 6; i++)
         {
-            Check(recovering.Observe(2800 + 20 * i, 91 + i, PathSample(10, (ulong)(1080 + i * 12))) == (i == 5),
+            Check(recovering.Observe(2800 + 20 * i, 91 + i, PathSample(10, (ulong)(1080 + i * 12))) == (i == 6),
                 "rearm after recovery protection");
             Check(recovering.PrepareKeyFrame == (i == 3), "prime only once per outage");
         }

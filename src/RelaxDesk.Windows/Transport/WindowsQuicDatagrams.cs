@@ -170,6 +170,8 @@ public sealed partial class WindowsQuicDatagrams : IQuicDatagrams, IQuicPathStat
         if (data.Length is <= 0 or > QuicMediaAttachment.MaxDatagramBytes) throw new ArgumentOutOfRangeException(nameof(data));
         byte[] bytes = MemoryMarshal.TryGetArray(data, out var segment) && segment.Offset == 0 ? segment.Array! : data.ToArray();
         long? blockedAt = null;
+        ulong? initialRx = null;
+        bool graceChecked = false;
         while (true)
         {
             cancellation.ThrowIfCancellationRequested();
@@ -178,9 +180,22 @@ public sealed partial class WindowsQuicDatagrams : IQuicDatagrams, IQuicPathStat
             if (stallLimit is { } limit)
             {
                 // Time only a queue stall. Each accepted fragment starts a new budget.
-                blockedAt ??= Stopwatch.GetTimestamp();
+                if (blockedAt is null)
+                {
+                    blockedAt = Stopwatch.GetTimestamp();
+                    initialRx = ReadPathStatistics()?.ReceivedPackets;
+                }
                 if (Stopwatch.GetElapsedTime(blockedAt.Value) >= limit)
-                    throw new IOException("QUIC video send queue stopped making progress");
+                {
+                    // One bounded extension for a live return path, never for a blackout.
+                    if (!graceChecked && initialRx is ulong before &&
+                        ReadPathStatistics() is { } current && current.ReceivedPackets > before)
+                    {
+                        graceChecked = true;
+                        stallLimit = TimeSpan.FromMilliseconds(300);
+                    }
+                    else throw new IOException("QUIC video send queue stopped making progress");
+                }
             }
             await Task.Delay(2, cancellation);
         }

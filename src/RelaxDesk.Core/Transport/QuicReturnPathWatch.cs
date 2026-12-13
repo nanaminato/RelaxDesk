@@ -44,7 +44,11 @@ public sealed class QuicReturnPathWatch(long? recoveredAtMs = null)
             return false;
         }
         if (frame <= _frame || send.SentPackets - _sent < 8) return false;
-        if (nowMs - _start >= 100 && _sendingIntervals >= 2) return true;
+        // Allow for delayed ACKs on jittery links. Keep the early IDR
+        // request independent of the final switch decision.
+        long threshold = Math.Clamp((4L * path.RttMicroseconds +
+            4L * path.RttVariationMicroseconds + 999) / 1000, 120, 180);
+        if (nowMs - _start >= threshold && _sendingIntervals >= 2) return true;
         if (!_requested && nowMs - _start >= 60 && nowMs - _start < 100)
             PrepareKeyFrame = _requested = true;
         return false;
