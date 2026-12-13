@@ -7,6 +7,7 @@
     <ApplicationTitle>RelaxDesk Media Probe</ApplicationTitle>
     <ApplicationVersion>1</ApplicationVersion>
     <ApplicationDisplayVersion>0.1</ApplicationDisplayVersion>
+    <RelaxDeskRequireOpus Condition="'$(RelaxDeskRequireOpus)' == '' and '$(RelaxDeskRequireIce)' == 'true' and '$(RuntimeIdentifier)' == 'android-arm64'">true</RelaxDeskRequireOpus>
     <AndroidPackageFormats>apk</AndroidPackageFormats>
     <EmbedAssembliesIntoApk>true</EmbedAssembliesIntoApk>
     <AndroidIncludeDebugSymbols>false</AndroidIncludeDebugSymbols>

@@ -1,7 +1,8 @@
 param(
     [Parameter(Mandatory)][string]$Apk,
     [ValidateSet('arm64-v8a', 'x86_64')][string]$Abi = 'arm64-v8a',
-    [string]$ReadElf
+    [string]$ReadElf,
+    [bool]$RequireOpus = ($Abi -eq 'arm64-v8a')
 )
 $ErrorActionPreference = 'Stop'
 $path = (Resolve-Path -LiteralPath $Apk).Path
@@ -20,7 +21,11 @@ try {
         return $entries[0]
     }
 
-    foreach ($library in @('libjuice.so', 'librelaxdesk_quic_client.so')) {
+    if ($RequireOpus) {
+        $managedBindings['libopus.so'] = '../Audio/OpusNative.cs'
+        $null = Get-RequiredEntry "assets/ThirdParty/OPUS-COPYING.txt"
+    }
+    foreach ($library in $managedBindings.Keys) {
         $entry = Get-RequiredEntry "lib/$Abi/$library"
         $stream = $entry.Open()
         $header = [byte[]]::new(64)
@@ -53,6 +58,7 @@ try {
     foreach ($notice in @('libjuice-LICENSE', 'MsQuic-LICENSE', 'MsQuic-THIRD-PARTY-NOTICES', 'QuicTLS-LICENSE')) {
         $null = Get-RequiredEntry "assets/ThirdParty/$notice"
     }
+    if ($RequireOpus) { Write-Output "PASS APK $Abi Opus payload and notice" }
     Write-Output "PASS APK $Abi ICE and QUIC native payloads and redistribution notices"
     if ($ReadElf) { Write-Output "PASS APK $Abi ICE and QUIC managed entry points" }
 }
