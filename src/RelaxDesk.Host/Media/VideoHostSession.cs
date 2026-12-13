@@ -2517,9 +2517,10 @@ internal static class VideoHostSession
         public void Dispose() => Connection?.Dispose();
     }
 
-    // This large, long-lived loop never needs a tier transition mid-session.
-    // Pay the optimizing JIT cost once before the first capture.
-    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveOptimization)]
+    // Keep this large orchestration loop on the quick JIT path.
+    // Optimizing it on entry or at a loop backedge can block video for seconds.
+    // The capture and codec calls remain independently optimized.
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoOptimization)]
     private static void Produce(LatestQueue<QueuedFrame> queue, string backend, string[] capabilities, Func<bool> requestedKeyFrame, Action<string, long, Exception> failed, CancellationToken ct,WindowsDisplaySelection? displaySelection,HostDisplaySession? displays,Action<DisplaySessionInfo,bool> displayChanged,Action releaseInput,bool commonClock=false,HostVideoSettings? video=null,Action<Packet>? videoChanged=null,Func<int,(int Bitrate, bool QueueOnly)>? bitrateTarget=null,DesktopElevationPause? desktopPause=null, bool compressPointer=false, ServiceDesktopConnection? serviceDesktop=null,Action<long,long>? desktopChanged=null, Action<PointerObservation>? pointerUpdated=null, H264444Codec? highChroma=null, bool requireBitrateTarget=false, VideoEncoderPreference encoderPreference=VideoEncoderPreference.Auto, int gopSeconds=0, VideoRateControlPreference rateControl=VideoRateControlPreference.Auto, int qualityQp=0, EncoderPolicyApplied encoderPolicy=EncoderPolicyApplied.None, Action<Packet>? reportEncoder=null, Action<long>? reportQueueWait=null, ChromaCapturePacer? chromaPacer=null, bool reportCaptureSize=false, Func<long>? readPauseRevision=null, Func<bool>? disableHevc=null, Action<long,long>? reportProgress=null, ProducerWatchdog? watchdog=null)
     {
         long desktopEpoch = serviceDesktop?.Epoch ?? 0;

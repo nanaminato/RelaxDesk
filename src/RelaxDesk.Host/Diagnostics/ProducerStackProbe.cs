@@ -78,6 +78,15 @@ internal static class ProducerStackProbe
     [MethodImpl(MethodImplOptions.NoInlining)]
     internal static void Verify()
     {
+        var producer = typeof(RelaxDesk.Host.Media.VideoHostSession).GetMethod("Produce",
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)
+            ?? throw new MissingMethodException("VideoHostSession.Produce");
+        long start = Stopwatch.GetTimestamp();
+        RuntimeHelpers.PrepareMethod(producer.MethodHandle);
+        Console.WriteLine($"producer_prepare_ms={Stopwatch.GetElapsedTime(start).TotalMilliseconds:F2} flags={producer.MethodImplementationFlags}");
+        if (!producer.MethodImplementationFlags.HasFlag(System.Reflection.MethodImplAttributes.NoOptimization))
+            Environment.ExitCode = 1;
+
         int id = Environment.CurrentManagedThreadId;
         string result = Task.Run(() => Capture(id, CancellationToken.None)).GetAwaiter().GetResult();
         Console.WriteLine(result);
