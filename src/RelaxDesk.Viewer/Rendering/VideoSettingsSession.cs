@@ -273,6 +273,7 @@ public sealed partial class ViewerWindow
 
     private void ObserveAutomaticVideoQuality(ConnectionQualitySample sample)
     {
+        _qualityRecovery.ObservePath(sample.TransportRevision);
         if (_preferences.AutomaticVideoQuality && _fileClient is { } files)
             files.SetLinkRateCeiling(_fileBudget.Observe(sample.RttMilliseconds,
                 sample.ViewerDrops + (sample.HostQueue?.Dropped ?? 0), files.UploadedBytes + files.DownloadedBytes));

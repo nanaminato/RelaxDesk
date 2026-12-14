@@ -114,7 +114,10 @@ internal static class AndroidVideoSettingsTests
         var offered = new AndroidVideoPreferences(60, 12_000_000, MaximumHeight: 2160);
         settings = new(offered.RequestedSettings(true), offered, Send, clock, allowScaling: true, negotiatedPreferences: offered);
         settings.Presented(Frame(1));
-        Check(!settings.OnLargeFrameLoss(1) && !settings.OnLargeFrameLoss(8));
+        settings.Observe(new(0, 20, 1, 0, 0, 0, UsesDatagramVideo: true));
+        Check(!settings.OnLargeFrameLoss(1));
+        settings.Observe(new(2, 20, 10, 0, 0, 1, UsesDatagramVideo: true));
+        Check(!settings.OnLargeFrameLoss(2) && !settings.OnLargeFrameLoss(8));
         Check(!settings.OnLargeFrameLoss(8.01) && !settings.OnLargeFrameLoss(8.5) && !settings.LargeFrameProtection);
         Check(settings.OnLargeFrameLoss(9) && settings.LargeFrameProtection);
         Check(sent.Single().VideoSettings == new VideoSettings(60, 5_000_000, 1, 1080));

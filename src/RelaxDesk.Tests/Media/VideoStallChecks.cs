@@ -150,9 +150,9 @@ internal static class VideoStallChecks
         for (int i = 0; i < 91; i++)
             Check(!recovering.Observe(1000 + i * 20, i + 1, PathSample(10, (ulong)(i * 12))) &&
                 !recovering.PrepareKeyFrame, "ignore early recovery transients");
-        for (int i = 1; i <= 6; i++)
+        for (int i = 1; i <= 10; i++)
         {
-            Check(recovering.Observe(2800 + 20 * i, 91 + i, PathSample(10, (ulong)(1080 + i * 12))) == (i == 6),
+            Check(recovering.Observe(2800 + 20 * i, 91 + i, PathSample(10, (ulong)(1080 + i * 12))) == (i == 10),
                 "rearm after recovery protection");
             Check(recovering.PrepareKeyFrame == (i == 3), "prime only once per outage");
         }

@@ -4,6 +4,20 @@ namespace RelaxDesk.Core.Media;
 /// Returned targets still need the normal request, acknowledgement and presentation barrier.</summary>
 public sealed class VideoQualityRecovery
 {
+    int? lastPath;
+    public void ObservePath(int revision)
+    {
+        // One partial frame before a handoff and another on the new path
+        // are not two congestion signals from the same sender.
+        if (lastPath.HasValue && lastPath != revision)
+        {
+            lastLargeLoss = double.NegativeInfinity;
+            preceding = null;
+            goodSamples = cleanWindows = flowingWindows = 0;
+        }
+        lastPath = revision;
+    }
+
     double lastLargeLoss = double.NegativeInfinity;
     double? protectUntil;
     double highResolutionAfter, lastHighProbe = double.NegativeInfinity;
@@ -53,7 +67,7 @@ public sealed class VideoQualityRecovery
     {
         beforeBitrateProbe = null;
         protectUntil = seconds + 35;
-        earliestUpgrade = seconds + 15;
+        earliestUpgrade = seconds + (highProbeFailures == 0 && middleProbeFailures == 0 ? 10 : 15);
         goodSamples = cleanWindows = flowingWindows = 0;
         preceding = null;
         rollbackPending = !model.Ready;

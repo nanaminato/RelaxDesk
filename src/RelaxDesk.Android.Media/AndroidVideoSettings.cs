@@ -114,6 +114,7 @@ public sealed class AndroidVideoSettings(VideoSettings initial, AndroidVideoPref
     {
         lock (sync)
         {
+            recovery.ObservePath(sample.TransportRevision);
             if (recovery.Active)
             {
                 if (recovery.Observe(model, sample) is { } next) Request(next);

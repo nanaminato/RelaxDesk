@@ -48,7 +48,10 @@ public sealed class QuicReturnPathWatch(long? recoveredAtMs = null)
         // request independent of the final switch decision.
         long threshold = Math.Clamp((4L * path.RttMicroseconds +
             4L * path.RttVariationMicroseconds + 999) / 1000, 120, 180);
-        if (nowMs - _start >= threshold && _sendingIntervals >= 2) return true;
+        // Recovered paths can have a short burst of delayed ACKs. Require
+        // one more active interval before abandoning a confirmed path.
+        if (recoveredAtMs.HasValue) threshold = Math.Max(threshold, 200);
+        if (nowMs - _start >= threshold && _sendingIntervals >= (recoveredAtMs.HasValue ? 3 : 2)) return true;
         if (!_requested && nowMs - _start >= 60 && nowMs - _start < 100)
             PrepareKeyFrame = _requested = true;
         return false;
