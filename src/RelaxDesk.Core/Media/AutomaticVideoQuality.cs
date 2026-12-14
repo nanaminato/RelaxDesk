@@ -4,7 +4,7 @@ namespace RelaxDesk.Core.Media;
 
 public sealed record ConnectionQualitySample(double Seconds, double RttMilliseconds, long Frames, long MediaBytes,
     long ViewerDrops, int TransportRevision, VideoQueueStatistics? HostQueue = null, QuicSendStatistics? HostSend = null,
-    int CpuLimitedHeight = 0, bool UsesDatagramVideo = false);
+    int CpuLimitedHeight = 0, bool UsesDatagramVideo = false, bool Relay = false);
 
 public enum AutomaticQualityPreference { Smoothness, Bandwidth }
 

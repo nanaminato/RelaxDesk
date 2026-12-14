@@ -86,6 +86,29 @@ internal static class VideoStallChecks
         metadataWatch.Poll(3500);
         Check(metadataWatch.Poll(4500) == ProducerAction.Reopen &&
             metadataWatch.TakeStaleMetadata() && metadataWatch.TakeReopen(), "stalled native metadata requests owner recovery");
+        var relay = new RelayVideoBudget();
+        var maximum = new VideoSettings(30, 20_000_000, 1);
+        var initialRelay = RelayVideoBudget.Initial(maximum);
+        Check(initialRelay == new VideoSettings(20, 1_500_000, 1, 720), "Relay bootstrap");
+        Check(RelayVideoBudget.Initial(new(10, 500000, 1, 720)) == new VideoSettings(10, 500000, 1, 720), "respect lower limits");
+        Check(!RelayVideoBudget.PublicPeer(IPAddress.Parse("::ffff:192.168.1.2")) &&
+            RelayVideoBudget.PublicPeer(IPAddress.Parse("2001:db8::1")), "separate LAN and routed startup");
+        ConnectionQualitySample Feedback(int i) => new(i * 5, 45, i * 55, i * 550000, 0, 1, Relay:true);
+        Check(relay.Observe(Feedback(0), initialRelay, maximum) is null, "baseline only");
+        var low = relay.Observe(Feedback(1), initialRelay, maximum);
+        Check(low is { Bitrate: 686400, FramesPerSecond: 12 }, "adapt to delivered bandwidth with headroom");
+        Check(relay.Observe(Feedback(2), low!, maximum) is null &&
+            relay.Observe(Feedback(3), low!, maximum)!.Bitrate > low!.Bitrate, "probe spare bandwidth");
+        Check(relay.Observe(Feedback(4) with { TransportRevision = 2 }, low!, maximum) is null &&
+            relay.DeliveredBitsPerSecond == 0, "reset per path");
+        var credit = new RelayFrameWindow();
+        credit.Report(1, 100);
+        Check(!credit.Wait(4, 101) && credit.Wait(5, 102) && !credit.Wait(5, 600) && credit.Wait(6, 605), "bounded TCP credit");
+        credit.Report(5, 610);
+        Check(!credit.Wait(6, 611) && !credit.Wait(12, 5800), "ack and expiration unblock capture");
+        Check(RelayVideoBudget.WriteLimit(220000, true).TotalMilliseconds == 3000 &&
+            RelayVideoBudget.WriteLimit(int.MaxValue, true).TotalMilliseconds == 4500 &&
+            RelayVideoBudget.WriteLimit(int.MaxValue, false).TotalMilliseconds == 2000, "bounded reliable IDR write budget");
         var jittery = new QuicReturnPathWatch();
         for (int i = 0; i < 9; i++)
             Check(!jittery.Observe(i * 20, i + 1, new QuicPathStatistics(30000, 15000, 1, 0, 0, new((ulong)i * 12, 0))),
