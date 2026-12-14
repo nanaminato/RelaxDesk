@@ -148,7 +148,7 @@ internal static class DatagramVideoChecks
             Check(wire.Count == 21 && wire.All(bytes => bytes.Length <= 1200));
             foreach (bool reverse in new[] { false, true })
             {
-                var surviving = wire.Where((_, i) => i != 0 && i != 12 && i != 19);
+                var surviving = wire.Skip(3);
                 var repair = new Queue<byte[]>((reverse ? surviving.Reverse() : surviving).SelectMany(p => new[] { p, p }));
                 var diagnostics = new List<string>();
                 var reader = new DatagramVideoChannel(1200, (_, _) => ValueTask.CompletedTask,
@@ -159,7 +159,22 @@ internal static class DatagramVideoChecks
                 Check(reader.RepairedFragments == 3 && repaired.Data.SequenceEqual(key.Data) &&
                     repaired.Metadata.SequenceEqual(key.Metadata) && repaired.Codec == codec);
             }
-            var loss = new Queue<byte[]>(wire.Skip(2));
+            var originalWire = wire.ToArray();
+            wire.Clear();
+            var large = key with { Data = Enumerable.Range(0, 119000).Select(i => (byte)(i * 37)).ToArray() };
+            await sender.Write(large, default);
+            foreach (int lostAt in new[] { 0, 13, 56, 64 })
+            {
+                var burst = new Queue<byte[]>(wire.Where((_, i) => i < lostAt || i >= lostAt + 8));
+                var receiver = new DatagramVideoChannel(1200, (_, _) => ValueTask.CompletedTask,
+                    _ => ValueTask.FromResult<ReadOnlyMemory<byte>>(burst.Dequeue()), videoGeneration: true) { KeyFrameRepair = true };
+                var restored = await receiver.Read(default);
+                Check(restored.Data.SequenceEqual(large.Data) && restored.Metadata.SequenceEqual(large.Metadata));
+            }
+            wire.Clear();
+            wire.AddRange(originalWire);
+            // Two missing fragments in the same XOR group still require a new frame.
+            var loss = new Queue<byte[]>(wire.Where((_, i) => i != 0 && i != 3));
             wire.Clear();
             await sender.Write(key with { Sequence = 2, KeyFrame = false }, CancellationToken.None);
             Check(wire.Count == 18);

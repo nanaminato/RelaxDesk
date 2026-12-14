@@ -192,39 +192,54 @@ public sealed class DatagramVideoChannel : IVideoFrameChannel
         byte[] datagram = System.Buffers.ArrayPool<byte>.Shared.Rent(headerOffset + MediaProtocol.HeaderSize);
         bool trace = _recoveryDiagnostic is not null && _sendSamples < 8 && (frame.KeyFrame || !MediaProtocol.IsStandardVideo(frame.Codec));
         int submitted = 0;
+        // Stripe up to eight existing XOR groups. Consecutive wire losses
+        // then affect different groups without changing the receiver format.
+        const int lanes = 8;
+        int fragments = (int)((length + _fragmentBytes - 1) / _fragmentBytes);
         byte[]? parity = KeyFrameRepair && frame.KeyFrame && MediaProtocol.IsStandardVideo(frame.Codec) && length > _fragmentBytes
-            ? System.Buffers.ArrayPool<byte>.Shared.Rent(headerOffset) : null;
+            ? System.Buffers.ArrayPool<byte>.Shared.Rent(headerOffset * lanes) : null;
         try
         {
             MediaProtocol.WriteHeader(frame, datagram.AsSpan(headerOffset));
             BinaryPrimitives.WriteUInt32LittleEndian(datagram, Magic);
             BinaryPrimitives.WriteInt64LittleEndian(datagram.AsSpan(4), frame.Sequence);
             BinaryPrimitives.WriteInt32LittleEndian(datagram.AsSpan(12), (int)length);
-            for (int offset = 0; offset < length; offset += _fragmentBytes)
+            int stripe = parity is null ? 1 : lanes * GroupSize;
+            for (int first = 0; first < fragments; first += stripe)
             {
-                cancellation.ThrowIfCancellationRequested();
-                int count = (int)Math.Min(_fragmentBytes, length - offset);
-                BinaryPrimitives.WriteInt32LittleEndian(datagram.AsSpan(16), offset / _fragmentBytes);
-                int skip = offset;
-                var remaining = datagram.AsSpan(HeaderSize, count);
-                remaining = CopyPart(datagram.AsSpan(headerOffset, MediaProtocol.HeaderSize), remaining, ref skip);
-                remaining = CopyPart(frame.Metadata, remaining, ref skip);
-                if (!remaining.IsEmpty) frame.Data.AsSpan(skip, remaining.Length).CopyTo(remaining);
-                int index = offset / _fragmentBytes;
-                if (parity is not null)
+                int groups = Math.Min(lanes, (fragments - first + GroupSize - 1) / GroupSize);
+                int columns = parity is null ? 1 : GroupSize;
+                for (int column = 0; column < columns; column++)
+                for (int lane = 0; lane < (parity is null ? 1 : groups); lane++)
                 {
-                    if (index % GroupSize == 0)
+                    int index = first + lane * GroupSize + column;
+                    if (index >= fragments) continue;
+                    int offset = index * _fragmentBytes;
+                    cancellation.ThrowIfCancellationRequested();
+                    int count = (int)Math.Min(_fragmentBytes, length - offset);
+                    BinaryPrimitives.WriteInt32LittleEndian(datagram.AsSpan(16), offset / _fragmentBytes);
+                    int skip = offset;
+                    var remaining = datagram.AsSpan(HeaderSize, count);
+                    remaining = CopyPart(datagram.AsSpan(headerOffset, MediaProtocol.HeaderSize), remaining, ref skip);
+                    remaining = CopyPart(frame.Metadata, remaining, ref skip);
+                    if (!remaining.IsEmpty) frame.Data.AsSpan(skip, remaining.Length).CopyTo(remaining);
+                    if (parity is not null)
                     {
-                        datagram.AsSpan(0, HeaderSize).CopyTo(parity);
-                        BinaryPrimitives.WriteUInt32LittleEndian(parity, RepairMagic);
-                        parity.AsSpan(HeaderSize, _fragmentBytes).Clear();
+                        var block = parity.AsSpan(lane * headerOffset, headerOffset);
+                        if (column == 0)
+                        {
+                            datagram.AsSpan(0, HeaderSize).CopyTo(block);
+                            BinaryPrimitives.WriteUInt32LittleEndian(block, RepairMagic);
+                            block[HeaderSize..].Clear();
+                        }
+                        Xor(block[HeaderSize..], datagram.AsSpan(HeaderSize, count));
                     }
-                    Xor(parity.AsSpan(HeaderSize), datagram.AsSpan(HeaderSize, count));
+                    await _send(datagram.AsMemory(0, HeaderSize + count), cancellation);
+                    ++submitted;
                 }
-                await _send(datagram.AsMemory(0, HeaderSize + count), cancellation);
-                ++submitted;
-                if (parity is not null && (index % GroupSize == GroupSize - 1 || offset + count == length))
-                    await _send(parity.AsMemory(0, headerOffset), cancellation);
+                if (parity is not null)
+                    for (int lane = 0; lane < groups; lane++)
+                        await _send(parity.AsMemory(lane * headerOffset, headerOffset), cancellation);
             }
         }
         finally
