@@ -121,6 +121,7 @@ internal static partial class VideoHostSession
         private bool _microphoneAvailable;
         private string? _microphoneUnavailable;
         private bool _repairKeys;
+        private bool _mediaClock;
         private RelayFrameWindow? _relayWindow;
         private bool _offerAudioDatagrams;
         private bool _canRebind;
@@ -472,6 +473,8 @@ internal static partial class VideoHostSession
 
             _repairKeys = (_offerQuic || _recoverVideo) && capabilityList.Contains("h264") &&
                 hello.Capabilities?.Count(static x => x == DatagramVideoChannel.RepairCapability) == 1;
+            _mediaClock = hello.Capabilities?.Count(c => c == MediaLatency.Capability) == 1;
+            if (_mediaClock) approved.Add(MediaLatency.Capability);
             if (hello.Capabilities?.Count(c => c == RelayVideoBudget.Progress) == 1)
             {
                 approved.Add(RelayVideoBudget.Progress);

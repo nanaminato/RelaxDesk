@@ -201,6 +201,8 @@ public sealed partial class SessionClient : IDisposable
     public VideoProfile? RequestedVideoProfile { get; init; }
     public bool AdaptRelayVideo { get; init; }
     public bool AllowRelayResolutionReduction { get; init; }
+    public MediaLatency Latency { get; } = new();
+    public bool SupportsMediaClock { get; private set; }
     public bool SupportsRelayProgress { get; private set; }
     private long lastRelayProgress;
     public bool ShouldReportRelayProgress()

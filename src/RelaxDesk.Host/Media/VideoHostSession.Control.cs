@@ -400,6 +400,8 @@ internal static partial class VideoHostSession
             var fallbackReason = packet.QueryVideoQueue == true && sendStats is null ? Volatile.Read(ref _hostFallbackReason) : null;
             var audioQueue = packet.QueryVideoQueue == true && _opusFormat is not null
                 ? Volatile.Read(ref _activeAudio)?.ReadSendQueue() : null;
+            if (_mediaClock && queueSample is not null)
+                queueSample = queueSample with { Clock100Ns = (long)(Stopwatch.GetTimestamp() * (10_000_000d / Stopwatch.Frequency)) };
             await WriteControlAsync(new Packet("pong-v2", packet.Sequence,
                 Text: progressProbe ? Interlocked.Read(ref _lastVideoWritten).ToString(CultureInfo.InvariantCulture) : null,
                 QuicSend: sendStats, VideoQueue: queueSample,

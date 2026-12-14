@@ -27,6 +27,28 @@ internal static class VideoStallChecks
     public static async Task<int> Run()
     {
         int count = 0;
+        var timer = new RetryClock { Milliseconds = 10000 };
+        var latency = new MediaLatency(timer);
+        latency.Presented(new(MediaCodec.H264, 1, 9_500_000, 16, 16, true, false, 5000, 2000, [], []));
+        Check(latency.Read(LatencyStage.Video).Current is null, "legacy Host has no media clock");
+        latency.Pong(20, 10_000_000);
+        latency.Audio(9_400_000, 10);
+        Check(latency.Read(LatencyStage.Video).Current == 65 && latency.Read(LatencyStage.Audio).Current == 80 &&
+            latency.Read(LatencyStage.Skew).Current == 15, "media clock midpoint, capture and playout padding");
+        latency.Pong(400, 9_000_000);
+        Check(latency.Read(LatencyStage.Video).Current == 65, "prefer low RTT probe");
+        timer.Milliseconds += 2100;
+        Check(latency.Read(LatencyStage.Audio) is { Current: null, Mean: 80, P95: 80 }, "stale playback");
+        timer.Milliseconds += 8000;
+        Check(latency.Read(LatencyStage.Video) == default, "expire ten-second window");
+        timer.Milliseconds += 20000;
+        latency.Audio(310_000_000, 15);
+        Check(latency.Read(LatencyStage.Audio) == default && latency.Read(LatencyStage.AudioQueue).Current == 15,
+            "expired host clock hides estimates but preserves local output padding");
+        Check(new VideoQueueStatistics(0, 0, 0) { Clock100Ns = -1 }.IsValid == false,
+            "reject invalid host clock");
+        for (int i = 1; i <= 20; i++) latency.Pong(i, null);
+        Check(latency.Read(LatencyStage.Rtt) is { Mean: 10.5, P95: 19 }, "nearest rank P95");
         void Check(bool ok, string scenario)
         {
             if (!ok) throw new InvalidDataException($"Video stall recovery: {scenario}");

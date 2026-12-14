@@ -130,7 +130,7 @@ internal static partial class VideoHostSession
                 Displays: _displays,
                 DisplayChanged: (state, topology) => WriteControlAsync(new(topology ? "display-topology-v2" : "display-state-v2", DisplayState: state)).GetAwaiter().GetResult(),
                 ReleaseInput: ReleaseDisplayInput,
-                CommonClock: _audioTicket is not null,
+                CommonClock: _mediaClock || _audioTicket is not null,
                 Video: _video,
                 VideoChanged: state => WriteControlAsync(state).GetAwaiter().GetResult(),
                 BitrateTarget: ceiling => (Volatile.Read(ref _activeRecovered)?.Adaptation ??

@@ -24,7 +24,10 @@ public interface IQuicPathStatistics
 
 public sealed record VideoQueueStatistics(int Depth, long Dropped, long BackpressureMilliseconds)
 {
-    public bool IsValid => Depth is >= 0 and <= QuicSendStatistics.HostVideoQueueCapacity &&
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public long? Clock100Ns { get; init; }
+
+    public bool IsValid => Clock100Ns is null or > 0 && Depth is >= 0 and <= QuicSendStatistics.HostVideoQueueCapacity &&
         Dropped >= 0 && BackpressureMilliseconds >= 0;
 }
 

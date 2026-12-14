@@ -47,7 +47,7 @@ public sealed partial class SessionClient
         LosslessRgbDelta.Capability,
         MediaProtocol.H264444SixThreads,
         MediaProtocol.H264444ShortGop,
-        RelayVideoBudget.Progress,
+        RelayVideoBudget.Progress, MediaLatency.Capability,
         DatagramVideoChannel.RepairCapability,
         VideoPauseProtocol.Capability
     ];
@@ -305,6 +305,7 @@ public sealed partial class SessionClient
                 !DeflateOnly && !OfferH264444;
             RelayBootstrap = scalable && (ActiveTransport is DeviceRelayTransport ||
                 _directPeerAddress is not null && RelayVideoBudget.PublicPeer(_directPeerAddress));
+            offered.Add(MediaLatency.Capability);
             if (RelayBootstrap && ActiveTransport is DeviceRelayTransport) offered.Add(RelayVideoBudget.Progress);
             initialOffer = RelayBootstrap
                 ? RelayVideoBudget.Initial(RequestedInitialVideoSettings!, AllowRelayResolutionReduction)
@@ -639,6 +640,8 @@ public sealed partial class SessionClient
         }
         int Count(string key) => counts.GetValueOrDefault(key);
 
+        if (Count(MediaLatency.Capability) > 1) throw new AuthenticationException("Duplicate media clock");
+        SupportsMediaClock = Count(MediaLatency.Capability) == 1;
         int progress = Count(RelayVideoBudget.Progress);
         if (progress > 1 || progress == 1 && (!RelayBootstrap || ActiveTransport is not DeviceRelayTransport))
             throw new AuthenticationException("Invalid Relay progress negotiation");
