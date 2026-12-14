@@ -3,6 +3,32 @@ namespace RelaxDesk.Core.Media;
 // A temporary path budget. Never persist these recommendations as user preferences.
 public sealed class RelayVideoBudget
 {
+    readonly TimeProvider clock;
+    readonly long connectedAt;
+    public bool StartupPending { get; private set; }
+
+    public RelayVideoBudget(TimeProvider? time = null, bool startup = true)
+    {
+        clock = time ?? TimeProvider.System;
+        connectedAt = clock.GetTimestamp();
+        StartupPending = startup;
+    }
+
+    // Called by the session timer once the initial generation has been presented.
+    // A slow or missing statistics reply must not keep the desktop at 720p.
+    public VideoSettings? RestoreQuality(VideoSettings current, VideoSettings ceiling)
+    {
+        if (!StartupPending || clock.GetElapsedTime(connectedAt) < TimeSpan.FromSeconds(5)) return null;
+        StartupPending = false;
+        previous = null;
+        var target = ceiling with
+        {
+            Generation = current.Generation,
+            FramesPerSecond = Math.Min(current.FramesPerSecond, ceiling.FramesPerSecond)
+        };
+        return target == current ? null : target;
+    }
+
     public const string Progress = "relay-video-progress-v1";
     ConnectionQualitySample? previous;
     double floorRtt = double.PositiveInfinity;
@@ -19,23 +45,16 @@ public sealed class RelayVideoBudget
             ip is not ([10, ..] or [192, 168, ..] or [172, >= 16 and <= 31, ..] or [169, 254, ..]);
     }
 
-    public static VideoSettings Initial(VideoSettings ceiling) =>
-        Limit(ceiling, Math.Min(ceiling.Bitrate, 1_500_000));
-
-    static VideoSettings Limit(VideoSettings ceiling, int rate)
+    public static VideoSettings Initial(VideoSettings ceiling) => ceiling with
     {
-        int cap = rate switch { < 3_000_000 => 720, < 6_000_000 => 1080, < 12_000_000 => 1440, _ => int.MaxValue };
-        int fps = rate switch { < 900_000 => 12, < 1_400_000 => 15, < 2_500_000 => 20, _ => 30 };
-        return ceiling with
-        {
-            Bitrate = Math.Min(rate, ceiling.Bitrate),
-            FramesPerSecond = Math.Min(fps, ceiling.FramesPerSecond),
-            MaximumHeight = cap < (ceiling.MaximumHeight ?? int.MaxValue) ? cap : ceiling.MaximumHeight
-        };
-    }
+        Bitrate = Math.Min(ceiling.Bitrate, 1_500_000),
+        FramesPerSecond = Math.Min(ceiling.FramesPerSecond, 20),
+        MaximumHeight = Math.Min(720, ceiling.MaximumHeight ?? 720)
+    };
 
     public VideoSettings? Observe(ConnectionQualitySample sample, VideoSettings current, VideoSettings ceiling)
     {
+        if (StartupPending) return null;
         var prior = previous;
         previous = sample;
         if (prior is null || prior.TransportRevision != sample.TransportRevision ||
@@ -56,24 +75,28 @@ public sealed class RelayVideoBudget
         bool late = sample.RttMilliseconds > floorRtt + Math.Max(90, floorRtt);
         if (delivered > 0)
             DeliveredBitsPerSecond = DeliveredBitsPerSecond == 0 ? delivered : 0.6 * delivered + 0.4 * DeliveredBitsPerSecond;
-        bool saturated = delivered > 0 && delivered < current.Bitrate * 0.82 && fps < current.FramesPerSecond * 0.7 &&
-            delivered > 300_000;
-        int rate = current.Bitrate;
-        if (queued || late || saturated || sample.ViewerDrops > prior.ViewerDrops + 2)
+        // During steady state the requested quality is fixed. Use observed
+        // frame delivery to reduce cadence without penalizing a static screen.
+        int cadence = current.FramesPerSecond;
+        bool pressure = queued || late || sample.ViewerDrops > prior.ViewerDrops + 2;
+        if (pressure)
         {
             healthy = 0;
             if (sample.Seconds - lastChange < 3) return null;
-            double estimate = delivered > 0 ? Math.Min(delivered, DeliveredBitsPerSecond) * 0.78 : rate * 0.6;
-            rate = Math.Min(rate, Math.Max(450_000, (int)Math.Min(rate * 0.75, estimate)));
+            int sustainable = fps > 0 ? (int)(fps * 0.85) : cadence / 2;
+            cadence = Math.Max(5, Math.Min(cadence * 3 / 4, sustainable));
         }
         else
         {
-            if (fps < 5 || delivered <= 0 || sample.RttMilliseconds <= 0) { healthy = 0; return null; }
+            if (fps < 4 || delivered <= 0 || sample.RttMilliseconds <= 0) { healthy = 0; return null; }
             if (++healthy < 2 || sample.Seconds - lastChange < 6) return null;
-            // A capped stream cannot measure spare capacity without probing.
-            rate = Math.Min(ceiling.Bitrate, rate + Math.Max(250_000, rate / 2));
+            cadence += Math.Max(2, cadence / 4);
         }
-        var target = Limit(ceiling with { Generation = current.Generation }, Math.Min(rate, ceiling.Bitrate));
+        var target = ceiling with
+        {
+            Generation = current.Generation,
+            FramesPerSecond = Math.Min(cadence, ceiling.FramesPerSecond)
+        };
         if (target == current) return null;
         lastChange = sample.Seconds;
         healthy = 0;

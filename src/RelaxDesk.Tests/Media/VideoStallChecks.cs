@@ -86,7 +86,8 @@ internal static class VideoStallChecks
         metadataWatch.Poll(3500);
         Check(metadataWatch.Poll(4500) == ProducerAction.Reopen &&
             metadataWatch.TakeStaleMetadata() && metadataWatch.TakeReopen(), "stalled native metadata requests owner recovery");
-        var relay = new RelayVideoBudget();
+        var relayClock = new RetryClock();
+        var relay = new RelayVideoBudget(relayClock);
         var maximum = new VideoSettings(30, 20_000_000, 1);
         var initialRelay = RelayVideoBudget.Initial(maximum);
         Check(initialRelay == new VideoSettings(20, 1_500_000, 1, 720), "Relay bootstrap");
@@ -94,13 +95,20 @@ internal static class VideoStallChecks
         Check(!RelayVideoBudget.PublicPeer(IPAddress.Parse("::ffff:192.168.1.2")) &&
             RelayVideoBudget.PublicPeer(IPAddress.Parse("2001:db8::1")), "separate LAN and routed startup");
         ConnectionQualitySample Feedback(int i) => new(i * 5, 45, i * 55, i * 550000, 0, 1, Relay:true);
-        Check(relay.Observe(Feedback(0), initialRelay, maximum) is null, "baseline only");
-        var low = relay.Observe(Feedback(1), initialRelay, maximum);
-        Check(low is { Bitrate: 686400, FramesPerSecond: 12 }, "adapt to delivered bandwidth with headroom");
-        Check(relay.Observe(Feedback(2), low!, maximum) is null &&
-            relay.Observe(Feedback(3), low!, maximum)!.Bitrate > low!.Bitrate, "probe spare bandwidth");
-        Check(relay.Observe(Feedback(4) with { TransportRevision = 2 }, low!, maximum) is null &&
-            relay.DeliveredBitsPerSecond == 0, "reset per path");
+        relayClock.Milliseconds = 4999;
+        Check(relay.RestoreQuality(initialRelay, maximum) is null &&
+            relay.Observe(Feedback(1), initialRelay, maximum) is null, "initial quality lasts five seconds");
+        relayClock.Milliseconds++;
+        var full = maximum with { FramesPerSecond = 20 };
+        Check(relay.RestoreQuality(initialRelay, maximum) == full &&
+            relay.RestoreQuality(initialRelay, maximum) is null, "restore native quality once without waiting for telemetry");
+        Check(relay.Observe(Feedback(1), full, maximum) is null, "baseline only");
+        var low = relay.Observe(Feedback(2) with { RttMilliseconds = 300 }, full, maximum);
+        Check(low == full with { FramesPerSecond = 9 }, "pressure reduces cadence, not resolution or bitrate");
+        Check(relay.Observe(Feedback(3), low!, maximum) is null &&
+            relay.Observe(Feedback(4), low!, maximum) == full with { FramesPerSecond = 11 }, "recover cadence only");
+        Check(relay.Observe(Feedback(5) with { TransportRevision = 2 }, low!, maximum) is null &&
+            relay.DeliveredBitsPerSecond == 0 && !relay.StartupPending, "a path change does not restart low quality");
         var credit = new RelayFrameWindow();
         credit.Report(1, 100);
         Check(!credit.Wait(4, 101) && credit.Wait(5, 102) && !credit.Wait(5, 600) && credit.Wait(6, 605), "bounded TCP credit");

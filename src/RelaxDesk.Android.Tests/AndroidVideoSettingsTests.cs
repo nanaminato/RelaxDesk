@@ -297,6 +297,26 @@ internal static class AndroidVideoSettingsTests
         settings.Presented(Frame(1));
         settings.ReduceAfterStall(3);
         Check(sent.Count == 0);
+        sent.Clear();
+        var relayClock = new Clock();
+        var relayPreferences = new AndroidVideoPreferences(30, 4_000_000, MaximumHeight: 1440);
+        settings = new(new(20, 1_500_000, 1, 720), relayPreferences, Send, relayClock,
+            allowScaling: true, negotiatedPreferences: relayPreferences, relayBootstrap: true);
+        settings.Presented(Frame(1));
+        relayClock.Seconds = 4;
+        settings.Pump(40);
+        Check(sent.Count == 0);
+        relayClock.Seconds = 5;
+        settings.Pump(41);
+        settings.Pump(42);
+        Check(sent.Count == 1 && sent[0].VideoSettings == new VideoSettings(20, 4_000_000, 1, 1440));
+        settings.Receive(new(VideoSettingsProtocol.StateKind, 1, VideoVersion: VideoSettingsProtocol.Version,
+            VideoSettings: new(20, 4_000_000, 2, 1440)));
+        settings.Presented(Frame(2));
+        relayClock.Seconds++;
+        settings.Observe(new(45, 40, 20, 200000, 0, 1, Relay: true));
+        settings.Observe(new(50, 350, 35, 400000, 0, 1, Relay: true));
+        Check(sent.Count == 2 && sent.Last().VideoSettings == new VideoSettings(5, 4_000_000, 2, 1440));
         return checks;
     }
 }

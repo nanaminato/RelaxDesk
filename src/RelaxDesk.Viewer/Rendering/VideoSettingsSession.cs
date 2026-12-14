@@ -246,6 +246,16 @@ public sealed partial class ViewerWindow
             ApplyRecoveryTarget(_qualityRecovery.OnLargeFrameLoss(model, seconds));
     }
 
+    private void RestoreRelayQuality()
+    {
+        if (_relayBudget is not { StartupPending: true } budget || _restoreVideoPreferences ||
+            _videoSettingsSession is not { Ready: true } model || !MediaProtocol.IsStandardVideo(_settingsCodec)) return;
+        var ceiling = model.ApplyKnownHostLimits(new(_preferences.FramesPerSecond, _preferences.Bitrate,
+            model.Current.Generation, _preferences.VideoMaximumHeight));
+        if (budget.RestoreQuality(model.Current, ceiling) is { } target)
+            RequestVideoSettings(target.FramesPerSecond, target.Bitrate, target.MaximumHeight, automaticAdjustment: true);
+    }
+
     private void PumpQualityRecovery(double seconds)
     {
         if (!_qualityRecovery.Active || !CanProtectVideo || _videoSettingsSession is not { Ready: true } model) return;
@@ -260,6 +270,7 @@ public sealed partial class ViewerWindow
 
     private void ReduceVideoAfterStall(double seconds)
     {
+        if (_relayBudget is not null) return;
         if (CanProtectVideo && _videoSettingsSession is { } protectedModel && _qualityRecovery.ShouldReduceAfterStall(seconds))
         {
             ApplyRecoveryTarget(_qualityRecovery.BackOff(protectedModel, seconds));
@@ -277,7 +288,7 @@ public sealed partial class ViewerWindow
     {
         if (sample.Relay && _allowVideoScaling && MediaProtocol.IsStandardVideo(_settingsCodec))
         {
-            _relayBudget ??= new();
+            _relayBudget ??= new(startup: false);
             if (!_restoreVideoPreferences && _videoSettingsSession is { Ready: true } relayModel)
             {
                 var cap = relayModel.ApplyKnownHostLimits(new(_preferences.FramesPerSecond, _preferences.Bitrate,

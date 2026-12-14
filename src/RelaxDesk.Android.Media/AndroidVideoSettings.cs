@@ -31,7 +31,7 @@ public sealed class AndroidVideoSettings(VideoSettings initial, AndroidVideoPref
     VideoQualityRecovery recovery = new();
     public bool LargeFrameProtection { get { lock (sync) return recovery.Active; } }
     bool restore = preferences != negotiatedPreferences;
-    RelayVideoBudget? relay = relayBootstrap ? new() : null;
+    RelayVideoBudget? relay = relayBootstrap ? new(clock) : null;
 
     public VideoSettings Current { get { lock (sync) return model.Current; } }
     public string? LimitDescription { get { lock (sync) return VideoPolicy.DescribeLimits(model.Current, model.Limits); } }
@@ -83,6 +83,13 @@ public sealed class AndroidVideoSettings(VideoSettings initial, AndroidVideoPref
         lock (sync)
         {
             if (!model.Ready) return;
+            if (relay is { StartupPending: true } && !restore)
+            {
+                var ceiling = model.ApplyKnownHostLimits(new(desired.FramesPerSecond, desired.Bitrate,
+                    model.Current.Generation, desired.MaximumHeight));
+                if (relay.RestoreQuality(model.Current, ceiling) is { } quality) Request(quality);
+                return;
+            }
             var target = desired.RequestedSettings(allowScaling, model.Current.Generation);
             if (recovery.Active)
             {
@@ -99,6 +106,7 @@ public sealed class AndroidVideoSettings(VideoSettings initial, AndroidVideoPref
     {
         lock (sync)
         {
+            if (relay is not null) return;
             if (allowScaling && !restore && recovery.ShouldReduceAfterStall(seconds))
             {
                 if (recovery.BackOff(model, seconds) is { } reduced) Request(reduced);
@@ -117,7 +125,7 @@ public sealed class AndroidVideoSettings(VideoSettings initial, AndroidVideoPref
         {
             if (sample.Relay && allowScaling)
             {
-                relay ??= new();
+                relay ??= new(clock, startup: false);
                 if (model.Ready && !restore)
                 {
                     var ceiling = model.ApplyKnownHostLimits(new(desired.FramesPerSecond, desired.Bitrate,
