@@ -125,6 +125,9 @@ public sealed partial class ViewerWindow
                     panel.LatencySummary.Text.Contains("视频（收帧到提交渲染）：") &&
                     !panel.LatencySummary.Text.Contains("控制（往返）：未采集") &&
                     panel.DisplayText.Contains("Host 采集：") && !panel.DisplayText.Contains("Host 采集：未采集"));
+                await Until(() => panel.LatencyTable.Children.Count == 20 &&
+                    panel.LatencyTable.Children[9] is System.Windows.Controls.TextBlock videoLatency &&
+                    videoLatency.Text.Contains("≈") && bar.StatisticsHud.Text.Contains("音频"));
                 if (!panel.LatencySummary.Text.Contains("声音（输出缓冲等待）：") ||
                     panel.DisplayText.Contains("Viewer 控制队列") || panel.DisplayText.Contains("阶段 P50"))
                     throw new IOException("Connection information did not show the compact latency summary");

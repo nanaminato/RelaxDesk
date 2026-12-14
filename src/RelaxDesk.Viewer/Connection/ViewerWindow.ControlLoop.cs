@@ -147,6 +147,7 @@ public sealed partial class ViewerWindow
                             ViewerSessionLog.Record(FormattableString.Invariant($"video_resume submit_ms={resumeMs:F2} sequence={frame.Sequence}"),
                                 correlationId: _diagnosticId);
                     }
+                    _connection.Latency.Presented(frame, receivedAt);
                     window._audioSession?.VideoPresented(frame.Timestamp100Ns);
                     window.VideoSettingsPresented(frame);
                     var runtimeFallback = window._videoSettingsSession?.PresentedRuntimeFallback ?? EncoderFallbackReason.None;
@@ -437,6 +438,7 @@ public sealed partial class ViewerWindow
             {
                 _connection.ObserveControlPong(packet);
                 if (validPong) _networkProbe.Acknowledge(packet.Sequence);
+                _connection.Latency.Pong(rtt, _connection.SupportsMediaClock ? packet.VideoQueue?.Clock100Ns : null);
                 _metrics.Add("control_rtt", rtt);
                 Volatile.Write(ref _latestControlRtt, rtt);
                 var counters = _metrics.ReadCounters();

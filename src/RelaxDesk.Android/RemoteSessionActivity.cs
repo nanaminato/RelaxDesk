@@ -308,6 +308,7 @@ public sealed partial class RemoteSessionActivity : Activity, ISurfaceHolderCall
     protected override void OnStop()
     {
         foreground = false;
+        latencySheet?.Dismiss();
         ClearFrozenVideo();
         ResetTrafficHud();
         passInput.Text = "";

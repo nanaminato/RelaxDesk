@@ -16,18 +16,52 @@ using RelaxDesk.Windows.Media;
 
 namespace RelaxDesk.Viewer.Diagnostics;
 
-internal sealed record ViewerStatistics(PipelineSnapshot Pipeline,long Received,long GpuFrames,long CpuFrames,long ReadbackBytes,int RendererGenerations,string Transport = "TCP/TLS", string? Fallback = null, VideoNetworkStatistics? Network = null, VideoQueueStatistics? HostQueue = null, int ControlDepth = 0, long CoalescedMoves = 0, int TransportRevision = 0, long DroppedPointerMoves = 0, int VideoWidth = 0, int VideoHeight = 0, SessionPaths? Paths = null, string? AttachmentPaths = null, ViewerAudioStatistics? Audio = null, int KeyframeRequests = 0);
+internal sealed record ViewerStatistics(PipelineSnapshot Pipeline,long Received,long GpuFrames,long CpuFrames,long ReadbackBytes,int RendererGenerations,string Transport = "TCP/TLS", string? Fallback = null, VideoNetworkStatistics? Network = null, VideoQueueStatistics? HostQueue = null, int ControlDepth = 0, long CoalescedMoves = 0, int TransportRevision = 0, long DroppedPointerMoves = 0, int VideoWidth = 0, int VideoHeight = 0, SessionPaths? Paths = null, string? AttachmentPaths = null, ViewerAudioStatistics? Audio = null, int KeyframeRequests = 0, MediaLatency? Latency = null);
 internal sealed record ViewerAudioStatistics(AudioStreamSession Stream, string Codec, string Transport, long PayloadBytes,
     long Packets, long Plc, long Fec, long Late, double BufferedMs, int DeviceRecoveries, int TransportRecoveries,
     OpusAudioDatagrams.Statistics? Datagrams, AudioSendQueueStatistics? SendQueue);
 
 internal readonly record struct ToolbarStatistics(PipelineCounters Counters, string Transport, int TransportRevision, double ControlRtt,
-    SessionPaths? Paths = null, string? AttachmentPaths = null);
+    SessionPaths? Paths = null, string? AttachmentPaths = null, MediaLatency? Latency = null);
 internal sealed record ViewerConnectionDetails(string Endpoint, DateTimeOffset ConnectedAt, string ActivityId,
     string Login, int InputVersion, int DisplayVersion, int VideoVersion, string[] Features);
 
 internal sealed partial class SessionStatisticsWindow:Window
 {
+    private void UpdateLatency(MediaLatency? latency)
+    {
+        LatencyTable.Visibility = latency is null ? Visibility.Collapsed : Visibility.Visible;
+        LatencyNote.Visibility = LatencyTable.Visibility;
+        if (latency is null) return;
+        if (LatencyTable.Children.Count == 0)
+        {
+            for (int row = 0; row < 5; row++)
+            {
+                LatencyTable.RowDefinitions.Add(new() { Height = GridLength.Auto });
+                for (int column = 0; column < 4; column++)
+                {
+                    var cell = new System.Windows.Controls.TextBlock
+                    {
+                        TextAlignment = column == 0 ? TextAlignment.Left : TextAlignment.Right,
+                        FontWeight = row == 0 ? FontWeights.SemiBold : FontWeights.Normal,
+                        TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 2)
+                    };
+                    System.Windows.Controls.Grid.SetColumn(cell, column);
+                    System.Windows.Controls.Grid.SetRow(cell, row);
+                    LatencyTable.Children.Add(cell);
+                }
+            }
+        }
+        for (int row = 0; row < 5; row++)
+        {
+            string[] values = row == 0
+                ? [Strings.Get("Latency.Title"), Strings.Get("Latency.Current"), Strings.Get("Latency.Mean"), "P95"]
+                : latency.Row((LatencyStage)(row - 1), Strings.Get);
+            for (int i = 0; i < 4; i++)
+                ((System.Windows.Controls.TextBlock)LatencyTable.Children[row * 4 + i]).Text = values[i];
+        }
+    }
+
     private readonly CancellationTokenSource _lifetime=new();
     private readonly Func<ViewerStatistics> _source;
     private readonly ViewerConnectionDetails _connection;
@@ -67,7 +101,7 @@ internal sealed partial class SessionStatisticsWindow:Window
         InitializeComponent();
         Owner=owner;_source=source;_connection=connection;_latestRtt=latestRtt;_videoPath=videoPath;_presentationSize=presentationSize;
         EndpointLabel.Text = connection.Endpoint;
-        ReportScroll.MaxHeight = Math.Clamp(owner.ActualHeight - 190, 190, 460);
+        ReportScroll.MaxHeight = Math.Clamp(Math.Min(owner.ActualHeight, SystemParameters.WorkArea.Height) - 390, 120, 420);
         CommandBindings.Add(new CommandBinding(ApplicationCommands.Copy, (_, _) => CopyReport()));
         InputBindings.Add(new KeyBinding(ApplicationCommands.Copy, Key.C, ModifierKeys.Control));
         Loaded+=(_,_)=>Completion=Refresh();Closed+=(_,_)=>{_lifetime.Cancel();_=Completion.ContinueWith(_=>_lifetime.Dispose(),TaskScheduler.Default);};
@@ -240,10 +274,18 @@ internal sealed partial class SessionStatisticsWindow:Window
                 string FormatMetrics()=>Strings.Format("Ui.SessionStatistics.Text177",network,sample.Received,pipeline.Frames,sample.GpuFrames,sample.CpuFrames,sample.ControlDepth,sample.CoalescedMoves,sample.DroppedPointerMoves,pipeline.Dropped,pipeline.QueueDepth,(pipeline.Frames+(double)pipeline.Dropped>0?(pipeline.Dropped*100d/(pipeline.Frames+(double)pipeline.Dropped)).ToString("F1")+"%":Strings.Get("Ui.SessionStatistics.Text406")),sample.ReadbackBytes/1048576d,sample.RendererGenerations,(pipeline.CpuPercent is{} cpu?cpu.ToString("F1")+"%":Strings.Get("Ui.SessionStatistics.Text328")),(pipeline.WorkingSetBytes is{} memory?(memory/1048576d).ToString("F1")+" MiB":Strings.Get("Ui.SessionStatistics.Text328")),Format("control_rtt"),Format("input_queue"),Format("control_queue"),Format("capture"),Format("encode"),Format("decode"),Format("render_submit"),Format("gpu_draw_submit"),Format("present_call"),Format("decode_to_render_submit"),Format("frame_interval"),PipelineMetrics.SampleLimit,pipeline.InvalidSamples);
                 string Mean(string stage) => pipeline.Stages.FirstOrDefault(value => value.Name == stage)
                     ?.RecentMeanMilliseconds is double ms ? $"{ms:F1} ms" : Strings.Get("Ui.SessionStatistics.Text328");
+                UpdateLatency(sample.Latency);
                 LocalizedText.Bind(LatencySummary, "Text", () => Strings.Format("Viewer.ConnectionAverageLatencies",
                     Mean("video_submit_latency"), Mean("control_rtt"), Mean("audio_output_queue")));
                 LocalizedText.Bind(ReportText, "Text", () => header);
-                string performance = Strings.Format("Viewer.PerformanceRecovery", sample.KeyframeRequests, Format("video_submit_latency")) +
+                string stages = sample.Latency is not { } measured ? "" :
+                    Strings.Get("Latency.Stages") + " · " + Strings.Get("Latency.Mean") + " / P95\n" +
+                    string.Join("\n", Enum.GetValues<LatencyStage>().Skip(4).Select(stage =>
+                    {
+                        var row = measured.Row(stage, Strings.Get);
+                        return $"{row[0]}   {row[2]} / {row[3]}";
+                    })) + "\n\n";
+                string performance = stages + Strings.Format("Viewer.PerformanceRecovery", sample.KeyframeRequests, Format("video_submit_latency")) +
                     "\n\n" + FormatMetrics();
                 PerformanceDetails.Visibility = Visibility.Visible;
                 LocalizedText.Bind(PerformanceText, "Text", () => performance);
@@ -256,10 +298,10 @@ internal sealed partial class SessionStatisticsWindow:Window
                     sample.ReadbackBytes, sample.VideoWidth, sample.VideoHeight, sample.Paths, sample.HostQueue,
                     sample.Network, double.IsFinite(currentRtt) && currentRtt >= 0 ? currentRtt : null, presentedVideo, sample.KeyframeRequests, presentedSize);
                 ExportBundleButton.IsEnabled = !_exportingBundle;
-                Updates++;await Task.Delay(1000,_lifetime.Token);
+                Updates++;await Task.Delay(500,_lifetime.Token);
             }
         }
         catch(OperationCanceledException){}
-        catch(Exception e){DiagnosticReport="";PerformanceDetails.Visibility=Visibility.Collapsed;LatencySummary.Text="";_shareReportText=null;_bundleSample=null;ShareReportButton.IsEnabled=ExportBundleButton.IsEnabled=false;LocalizedText.Bind(Summary,"Text","Ui.SessionStatistics.Text423");LocalizedText.Bind(ReportText,"Text","Ui.SessionStatistics.Text424");_=Task.Run(()=>ViewerSessionLog.Record("statistics-unavailable",e));}
+        catch(Exception e){DiagnosticReport="";PerformanceDetails.Visibility=Visibility.Collapsed;UpdateLatency(null);LatencySummary.Text="";_shareReportText=null;_bundleSample=null;ShareReportButton.IsEnabled=ExportBundleButton.IsEnabled=false;LocalizedText.Bind(Summary,"Text","Ui.SessionStatistics.Text423");LocalizedText.Bind(ReportText,"Text","Ui.SessionStatistics.Text424");_=Task.Run(()=>ViewerSessionLog.Record("statistics-unavailable",e));}
     }
 }

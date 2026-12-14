@@ -31,7 +31,8 @@ internal sealed class AndroidAudioPlayer : IDisposable
         long LocalTimestamp100ns, double CorrectionPpm, int DeviceTimestampSamples, int DeviceRecoveries);
 
     public async Task RunAsync(System.IO.Stream audioStream, CancellationToken ct, Action? onFirstWrite = null,
-        int opusBitrate = 0, OpusAudioDatagrams? datagrams = null, Action<PlaybackSample>? report = null)
+        int opusBitrate = 0, OpusAudioDatagrams? datagrams = null, Action<PlaybackSample>? report = null,
+        Action<long, double>? playbackMeasured = null)
     {
         try
         {
@@ -43,6 +44,7 @@ internal sealed class AndroidAudioPlayer : IDisposable
             long lastPosition = 0;
             uint previousPosition = 0;
             long extendedPosition = 0;
+            uint trackFrames = 0;
             int deviceRecoveries = 0;
             long sequence = 0, timestamp = 0;
             long sourceFrames = 0, writtenFrames = 0, lastReport = Stopwatch.GetTimestamp();
@@ -64,6 +66,7 @@ internal sealed class AndroidAudioPlayer : IDisposable
                     extendedPosition = 0;
                     output.Pause();
                     output.Flush();
+                    trackFrames = 0;
                     output.Play();
                 }
                 long now = Stopwatch.GetTimestamp();
@@ -92,6 +95,7 @@ internal sealed class AndroidAudioPlayer : IDisposable
                     if (written == deadObject && deviceRecoveries < 3)
                     {
                         deviceRecoveries++;
+                        trackFrames = 0;
                         drift.Reset();
                         previousPosition = 0;
                         extendedPosition = 0;
@@ -101,7 +105,17 @@ internal sealed class AndroidAudioPlayer : IDisposable
                     }
                     if (written <= 0 || written % AudioProtocol.FrameBytes != 0)
                         throw new IOException("AudioTrack write failed");
-                    if (offset == 0) firstWrite = submission;
+                    if (offset == 0)
+                    {
+                        firstWrite = submission;
+                        if (playbackMeasured is not null)
+                        {
+                            uint queued = unchecked(trackFrames - (uint)output.PlaybackHeadPosition);
+                            if (queued <= AudioProtocol.Rate * 5)
+                                playbackMeasured(frame.Timestamp100Ns, queued * 1000d / AudioProtocol.Rate);
+                        }
+                    }
+                    trackFrames += (uint)(written / AudioProtocol.FrameBytes);
                     writtenFrames += written / AudioProtocol.FrameBytes;
                     offset += written;
                     onFirstWrite?.Invoke();

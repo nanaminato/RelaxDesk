@@ -218,6 +218,7 @@ public sealed partial class WindowsAudio:IAudioEndpoint
         return (position * (double)AudioProtocol.Rate / _renderFrequency, (long)timestamp);
     }
 
+    public double OutputQueueMs { get; private set; }
     public Action<double>? PlaybackQueueMeasured { get; init; }
 
     public unsafe int Write(ReadOnlySpan<byte> samples)
@@ -236,7 +237,8 @@ public sealed partial class WindowsAudio:IAudioEndpoint
             copied = true;
         }
         finally{Check(sink.ReleaseBuffer(frames,copied?0u:2u));}
-        PlaybackQueueMeasured?.Invoke(padding * 1000d / AudioProtocol.Rate);
+        OutputQueueMs = padding * 1000d / AudioProtocol.Rate;
+        PlaybackQueueMeasured?.Invoke(OutputQueueMs);
         return bytes;
     }
     public void Flush(){Guard();if(_capture)throw new InvalidOperationException("Only playback can flush");Check(_client!.Stop());Check(_client.Reset());Check(_client.Start());}

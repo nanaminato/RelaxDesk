@@ -61,6 +61,7 @@ internal sealed partial class RemoteDesktopSession : IDisposable
         return paths;
     }
 
+    public RelaxDesk.Core.Media.MediaLatency Latency { get; private set; } = new();
     public AndroidPipelineTelemetry Telemetry => telemetry;
     public bool AudioMuted { get { lock (audioLock) return audioMuted; } }
     public string? AudioPathStatus { get { lock (audioLock) return audioPathStatus; } }

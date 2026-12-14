@@ -125,7 +125,7 @@ internal sealed partial class RemoteDesktopSession
                 var playback = Task.Run(async () =>
                 {
                     try { await player.RunAsync(current, cancellation, onFirstWrite, client.SystemAudioOpusBitrate,
-                        datagramPath, report).ConfigureAwait(false); }
+                        datagramPath, report, client.Latency.Audio).ConfigureAwait(false); }
                     finally
                     {
                         current.Dispose();
@@ -285,6 +285,7 @@ internal sealed partial class RemoteDesktopSession
             networkProbe.Acknowledge(packet.Sequence);
         double rtt = Stopwatch.GetElapsedTime(sent.Timestamp).TotalMilliseconds;
         onPong();
+        client.Latency.Pong(rtt, client.SupportsMediaClock ? packet.VideoQueue?.Clock100Ns : null);
         telemetry.RecordRtt(rtt);
         var sample = telemetry.Sample();
         if (!OriginalPicture && videoSettings is { } settings)
@@ -308,6 +309,7 @@ internal sealed partial class RemoteDesktopSession
         {
             long readStarted = Stopwatch.GetTimestamp();
             var frame = await client.Video.Read(ct).ConfigureAwait(false);
+            client.Latency.Received(frame.Sequence);
             if (client.ShouldReportRelayProgress())
                 controlQueue.TryWrite(new Packet(RelayVideoBudget.Progress, Revision: frame.Sequence));
             videoRecovery.ObserveFrame(frame.Sequence);

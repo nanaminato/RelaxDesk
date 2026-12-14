@@ -365,7 +365,7 @@ internal sealed partial class SessionToolbar : Window, IDisposable
         PipelineRate? rate = null;
         if (_previousStatistics is { } previous)
         {
-            if (sample.Counters.ElapsedSeconds - previous.Counters.ElapsedSeconds < 0.95) return;
+            if (sample.Counters.ElapsedSeconds - previous.Counters.ElapsedSeconds < 0.45) return;
             if (previous.Transport == sample.Transport && previous.TransportRevision == sample.TransportRevision)
                 rate = PipelineRate.BetweenCounters(previous.Counters, sample.Counters);
         }
@@ -373,7 +373,8 @@ internal sealed partial class SessionToolbar : Window, IDisposable
         _mediaRate = rate is null ? "— FPS   ·   — Mbit/s" : $"{rate.FramesPerSecond:F1} FPS   ·   {rate.ApplicationMegabitsPerSecond:F2} Mbit/s";
         string rtt = sample.ControlRtt < 0 ? "—" : $"{sample.ControlRtt:F1} ms";
         _connectionTiming = $"{sample.Transport}   ·   RTT {rtt}";
-        statisticsHud.Text = $"{_mediaRate}   ·   {_connectionTiming}";
+        statisticsHud.Text = $"{_mediaRate}   ·   {_connectionTiming}" +
+            (sample.Latency is { } latency ? "\n" + latency.Hud(Strings.Get) : "");
         statistics.ToolTip = (sample.Paths is { } paths ? paths.Describe(includeTransport: true) + "\n" : "") +
             (sample.AttachmentPaths is { } attachments ? attachments + "\n" : "") +
             _mediaRate + "\n" + _connectionTiming;

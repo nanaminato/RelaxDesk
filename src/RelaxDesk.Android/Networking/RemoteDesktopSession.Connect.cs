@@ -63,6 +63,7 @@ internal sealed partial class RemoteDesktopSession
             videoTransport, stunHost, diagnosticId, offeredPreferences, openKey, requestTotp,
             () => Interlocked.Read(ref lastVideoSubmit));
 
+        Latency = client.Latency;
         string connectStep = "control-tcp";
         ConfigureClientDiagnostics(client, diagnosticId, step => connectStep = step);
 
@@ -106,6 +107,7 @@ internal sealed partial class RemoteDesktopSession
         void Presented(MediaFrame frame)
         {
             long now = Stopwatch.GetTimestamp();
+            client.Latency.Presented(frame);
             long previous = Interlocked.Exchange(ref lastVideoSubmit, now);
             if (DiagnosticLogPreference.Enabled)
             {

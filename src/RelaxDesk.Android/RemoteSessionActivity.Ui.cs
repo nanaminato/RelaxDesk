@@ -67,6 +67,11 @@ public sealed partial class RemoteSessionActivity
             viewport.ResetTransform();
             UpdateVideoSurfaceLayout();
         };
+        hudToggleBtn.LongClick += (_, args) =>
+        {
+            args.Handled = true;
+            if (session is { } active) ShowLatencyDetails(active);
+        };
         hudToggleBtn.Click += (_, _) =>
         {
             showHud = !showHud;
@@ -522,7 +527,7 @@ public sealed partial class RemoteSessionActivity
                         : "";
                 }
                 string audioPath = activeSession.AudioPathStatus is { } activeAudio ? "\n" + activeAudio : "";
-                hudText.Text = activeSession.VideoSettingsStatus + "\n" + activeSession.SessionPathStatus + audioPath + "\n" + activeSession.Telemetry.FormatHud() +
+                hudText.Text = activeSession.VideoSettingsStatus + "\n" + activeSession.SessionPathStatus + audioPath + "\n" + activeSession.Telemetry.FormatHud() + "\n" + activeSession.Latency.Hud(AndroidStrings.Get) +
                     $"\n{AndroidStrings.Get("pointer_hud")} {viewport.CursorNormalizedX},{viewport.CursorNormalizedY}" + trafficHudLine;
             }
             ScheduleHudTick(activeSession, !sampleTraffic);

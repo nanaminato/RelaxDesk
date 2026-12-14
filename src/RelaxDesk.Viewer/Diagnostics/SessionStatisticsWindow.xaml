@@ -17,11 +17,20 @@
                                Text="{ui:Loc Ui.SessionStatisticsWindow.Text364}" TextWrapping="Wrap" />
                 </StackPanel>
             </Border>
+            <Grid x:Name="LatencyTable" Margin="2,10,2,0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="1.5*" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+            </Grid>
             <TextBlock x:Name="LatencySummary" Margin="2,12,2,0" Foreground="{DynamicResource ControlText}" TextWrapping="Wrap" />
             <Expander x:Name="Details" Header="{ui:Loc Ui.SessionStatisticsWindow.Text449}" IsExpanded="True" Margin="0,12,0,0">
                 <Border Style="{StaticResource SurfaceCard}" Margin="0,8,0,0">
                     <ScrollViewer x:Name="ReportScroll" VerticalScrollBarVisibility="Auto">
                         <StackPanel Margin="14">
+                            <TextBlock x:Name="LatencyNote" Text="{ui:Loc Latency.Hint}" TextWrapping="Wrap" Margin="0,0,0,8"/>
                             <TextBlock x:Name="ReportText" Text="{ui:Loc Ui.SessionStatisticsWindow.Text368}"
                                        Foreground="{DynamicResource ControlText}" TextWrapping="Wrap" FontSize="12.5"
                                        FontFamily="Cascadia Mono, Consolas, Segoe UI Variable Text, Segoe UI" />

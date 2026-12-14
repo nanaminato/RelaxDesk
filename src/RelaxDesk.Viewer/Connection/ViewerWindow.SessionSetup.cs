@@ -554,7 +554,7 @@ public sealed partial class ViewerWindow
                     window._outgoing.CoalescedMoves - initialCoalescedMoves, _connection.VideoTransportRevision,
                     Interlocked.Read(ref window._droppedPointerMoves) - initialDroppedPointerMoves,
                     Volatile.Read(ref window._viewportVideoWidth), Volatile.Read(ref window._viewportVideoHeight),
-                    _connection.ReadSessionPaths(), AttachmentPaths(), AudioStatistics(), KeyframeRequests: Volatile.Read(ref _keyframeRequests));
+                    _connection.ReadSessionPaths(), AttachmentPaths(), AudioStatistics(), KeyframeRequests: Volatile.Read(ref _keyframeRequests), Latency: _connection.Latency);
             }, new(_connection.DirectControlEndpoint?.ToString() ?? window.SessionEndpoint, DateTimeOffset.UtcNow,
                 DiagnosticCorrelation.Current, target.UserName is null ? Strings.Get("Viewer.AuthModeApproval") : Strings.Get("Viewer.AuthModePassword"),
                 _connection.InputVersion, _connection.DisplayVersion, _connection.VideoVersion, [.. _connection.Features]));
@@ -572,7 +572,7 @@ public sealed partial class ViewerWindow
                         correlationId: _diagnosticId);
                 }
                 return new(_metrics.ReadCounters(), transport, _connection.VideoTransportRevision,
-                    Volatile.Read(ref _latestControlRtt), paths, AttachmentPaths());
+                    Volatile.Read(ref _latestControlRtt), paths, AttachmentPaths(), _connection.Latency);
             };
 
             LocalizedText.Bind(window.status, "Text", "Viewer.StatusAuthorized");

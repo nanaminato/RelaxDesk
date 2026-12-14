@@ -13,6 +13,7 @@ public interface IAudioEndpoint:IDisposable
 // Owns only an optional audio stream. Never cancels the parent screen session.
 public sealed class AudioStreamSession:IAsyncDisposable
 {
+    public Action<long, double>? PlaybackMeasured { get; init; }
     private readonly Stream _stream;
     private readonly bool _sending;
     private readonly Func<IAudioEndpoint> _factory;
@@ -383,6 +384,8 @@ public sealed class AudioStreamSession:IAsyncDisposable
                             int written;
                             try{written=endpoint.Write(samples);}catch(System.Runtime.InteropServices.COMException e)when(unchecked((uint)e.HResult)==0x88890004){invalidated=true;lastCheck=0;continue;}
                             if(written<0||written>samples.Length||written%4!=0)throw new IOException("Invalid audio render progress");
+                            if (written > 0 && offset == 0 && endpoint is WindowsAudio outputDevice)
+                                PlaybackMeasured?.Invoke(pending.Timestamp100Ns, outputDevice.OutputQueueMs);
                             _written?.Add(pending.Timestamp100Ns, offset / AudioProtocol.FrameBytes,
                                 written / AudioProtocol.FrameBytes);
                             offset+=written;if(offset==playbackSamples.Length)pending=null;
