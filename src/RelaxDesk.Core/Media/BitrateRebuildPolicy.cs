@@ -16,12 +16,17 @@ public sealed class BitrateRebuildPolicy
         }
         if (target == configured) return false;
         if (userChange) return true;
-        // A recovered path can briefly exhaust send credit without loss.
-        // Avoid blocking the producer on a new MFT for one transient step.
-        if (target < configured)
-            return sinceLastRebuildMs >= 5000 &&
-                (!queueOnly || (long)target * 10 < (long)configured * 7 || nowMs - _since >= 8000);
+        // A recovered path's credit limit is transient. Pace the existing
+        // encoder instead of blocking capture to replace it twice.
+        if (queueOnly) return false;
+        if (target < configured) return sinceLastRebuildMs >= 5000;
         return (target == ceiling || (long)target * 4 >= (long)configured * 5) &&
             nowMs - _since >= 12000 && sinceLastRebuildMs >= 12000;
+    }
+
+    public static int Pace(int fps, int configured, int target, bool queueOnly)
+    {
+        if (!queueOnly || configured <= target || target <= 0) return fps;
+        return Math.Min(fps, Math.Max(5, (int)((long)fps * target / configured)));
     }
 }

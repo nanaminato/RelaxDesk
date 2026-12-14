@@ -171,7 +171,7 @@ internal sealed partial class RemoteDesktopSession : IDisposable
     {
         long now = Stopwatch.GetTimestamp();
         long prev = Interlocked.Read(ref lastKeyFrameRequestTimestamp);
-        if (prev != 0 && Stopwatch.GetElapsedTime(prev, now) < TimeSpan.FromMilliseconds(250))
+        if (prev != 0 && Stopwatch.GetElapsedTime(prev, now) < TimeSpan.FromMilliseconds(videoQueue?.WaitingForBootstrap == true ? 100 : 250))
             return;
         if (Interlocked.CompareExchange(ref lastKeyFrameRequestTimestamp, now, prev) != prev)
             return;

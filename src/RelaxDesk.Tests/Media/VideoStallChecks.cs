@@ -62,8 +62,8 @@ internal static class VideoStallChecks
         watchdog.Poll(7500);
         watchdog.Poll(8500);
         Check(watchdog.Poll(9600) == ProducerAction.None && !watchdog.TakeReopen(), "reopens have a cooldown");
-        Check(QuicRecoveryProtocol.VideoRetryInterval(7, 6).TotalSeconds == 5 &&
-            QuicRecoveryProtocol.VideoRetryInterval(8, 6).TotalSeconds == 10 &&
+        Check(QuicRecoveryProtocol.VideoRetryInterval(7, 6).TotalSeconds == 4 &&
+            QuicRecoveryProtocol.VideoRetryInterval(8, 6).TotalSeconds == 7 &&
             QuicRecoveryProtocol.VideoRetryInterval(9, 6).TotalSeconds == 15,
             "stable recovery resets backoff without resetting attempt identities");
         var published = new ProducerWatchdog();
@@ -101,9 +101,14 @@ internal static class VideoStallChecks
               rebuild.ShouldRebuild(24000, 18000, 30000, false, 45000, 5000), "preserve explicit settings and protective reductions");
         Check(!rebuild.ShouldRebuild(30000, 22500, 30000, false, 50000, 12000, true) &&
               !rebuild.ShouldRebuild(30000, 22500, 30000, false, 57999, 20000, true) &&
-              rebuild.ShouldRebuild(30000, 22500, 30000, false, 58000, 20000, true) &&
-              rebuild.ShouldRebuild(30000, 16860, 30000, false, 59000, 20000, true),
-              "coalesce shallow queue corrections and preserve sustained or deep reductions");
+              !rebuild.ShouldRebuild(30000, 22500, 30000, false, 58000, 20000, true) &&
+              !rebuild.ShouldRebuild(30000, 16860, 30000, false, 59000, 20000, true),
+              "queue pressure alone must never replace a working encoder");
+        Check(BitrateRebuildPolicy.Pace(30, 30000, 16860, true) == 16 &&
+              BitrateRebuildPolicy.Pace(30, 30000, 30000, true) == 30 &&
+              BitrateRebuildPolicy.Pace(30, 30000, 16860, false) == 30 &&
+              rebuild.ShouldRebuild(30000, 16860, 30000, false, 60000, 20000, false),
+              "pace a rejected queue target until pressure clears or loss takes over");
         var queueRate = new QuicBitrateController();
         queueRate.ObserveProducerWait(1000, 0, 20);
         queueRate.ObserveProducerWait(2000, 200, 40);
@@ -155,7 +160,7 @@ internal static class VideoStallChecks
         var clock = new RetryClock();
         var recovery = new KeyFrameRecovery(clock);
         Check(!recovery.TryRequest(timer: true) && recovery.TryRequest(), "only loss starts a retry episode");
-        foreach (int deadline in new[] { 250, 650, 1300 })
+        foreach (int deadline in new[] { 120, 340, 990 })
         {
             clock.Milliseconds = deadline - 1;
             Check(!recovery.TryRequest(), "dependent frame respects backoff");

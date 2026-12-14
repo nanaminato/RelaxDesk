@@ -19,8 +19,8 @@ public static class QuicRecoveryProtocol
     public static TimeSpan VideoRetryInterval(long attempt, long stableAttempt = 0) =>
         (stableAttempt > 0 && stableAttempt < attempt ? attempt - stableAttempt : attempt) switch
     {
-        1 => TimeSpan.FromSeconds(5),
-        2 => TimeSpan.FromSeconds(10),
+        1 => TimeSpan.FromSeconds(4),
+        2 => TimeSpan.FromSeconds(7),
         _ => MinimumRetryInterval
     };
     public static TimeSpan DirectControlRetryInterval(long attempt, long lastConfirmedAttempt)

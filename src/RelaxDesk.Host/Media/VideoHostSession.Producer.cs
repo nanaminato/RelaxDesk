@@ -610,6 +610,8 @@ internal static partial class VideoHostSession
                     // 4:4:4 CRF and RGB lossless do not encode to the H.264 bitrate target.
                     if (MediaProtocol.IsStandardVideo(codec) && (highChroma is null || serviceSecure))
                         effectiveFps = QuicBitrateController.FramesPerSecond(effectiveFps, desiredBitrate);
+                    if (encoder is not null && rejectedBitrate == desiredBitrate)
+                        effectiveFps = BitrateRebuildPolicy.Pace(effectiveFps, configuredBitrate, desiredBitrate, queueOnly);
                     bool bitratePacingLimited = effectiveFps < activeVideo.FramesPerSecond;
                     bool softwarePacingLimited = encoder is { Hardware: false } && !serviceSecure && softwareEncodeRate.Limit < effectiveFps;
                     if (softwarePacingLimited) effectiveFps = softwareEncodeRate.Limit;

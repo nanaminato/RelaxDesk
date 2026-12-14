@@ -170,7 +170,7 @@ public sealed partial class WindowsQuicDatagrams : IQuicDatagrams, IQuicPathStat
         if (data.Length is <= 0 or > QuicMediaAttachment.MaxDatagramBytes) throw new ArgumentOutOfRangeException(nameof(data));
         long? blockedAt = null;
         ulong? initialRx = null;
-        bool graceChecked = false;
+        int liveExtensions = 0;
         while (true)
         {
             cancellation.ThrowIfCancellationRequested();
@@ -186,12 +186,12 @@ public sealed partial class WindowsQuicDatagrams : IQuicDatagrams, IQuicPathStat
                 }
                 if (Stopwatch.GetElapsedTime(blockedAt.Value) >= limit)
                 {
-                    // One bounded extension for a live return path, never for a blackout.
-                    if (!graceChecked && initialRx is ulong before &&
+                    // Each extension requires fresh return traffic. A blackout gets none.
+                    if (liveExtensions < 2 && initialRx is ulong before &&
                         ReadPathStatistics() is { } current && current.ReceivedPackets > before)
                     {
-                        graceChecked = true;
-                        stallLimit = TimeSpan.FromMilliseconds(300);
+                        initialRx = current.ReceivedPackets;
+                        stallLimit = TimeSpan.FromMilliseconds(++liveExtensions == 1 ? 280 : 350);
                     }
                     else throw new IOException("QUIC video send queue stopped making progress");
                 }

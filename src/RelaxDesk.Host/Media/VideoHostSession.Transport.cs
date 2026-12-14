@@ -241,7 +241,7 @@ internal static partial class VideoHostSession
             if (_iceRecovery || _directAfterTcpReconnect) await _firstFrameSent.Task.WaitAsync(_session!.Token);
             if (_directTcpStandby) await _firstStandbyFrameSent.Task.WaitAsync(_session!.Token);
             while (_quicBudget != 0 && Volatile.Read(ref _fallbackRequested) == 0)
-                await Task.Delay(TimeSpan.FromSeconds(1), _session!.Token);
+                await Task.Delay(TimeSpan.FromMilliseconds(100), _session!.Token);
 
             long stableAttempt = 0;
             Task<Packet>? cancelledOffer = null;

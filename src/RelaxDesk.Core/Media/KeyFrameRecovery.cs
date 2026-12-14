@@ -27,7 +27,7 @@ public sealed class KeyFrameRecovery(TimeProvider? time = null)
         {
             if (timer && attempts is 0 or >= 4) return false;
             long now = clock.GetTimestamp();
-            int delay = attempts switch { 1 => 250, 2 => 400, 3 => 650, _ => 1000 };
+            int delay = attempts switch { 1 => 120, 2 => 220, 3 => 650, _ => 1000 };
             if (attempts != 0 && clock.GetElapsedTime(last, now) < TimeSpan.FromMilliseconds(delay)) return false;
             attempts = Math.Min(4, attempts + 1);
             last = now;

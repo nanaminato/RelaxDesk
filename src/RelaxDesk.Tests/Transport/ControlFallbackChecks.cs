@@ -13,7 +13,7 @@ internal static class ControlFallbackChecks
         await ProactiveHandoff();
         await ProactiveHandoff(stallWrite: true);
         if (!new long[] { 1, 2, 3, long.MaxValue }.Select(n => QuicRecoveryProtocol.VideoRetryInterval(n).TotalSeconds)
-            .SequenceEqual([5d, 10d, 15d, 15d])) throw new IOException("Direct video retry backoff changed");
+            .SequenceEqual([4d, 7d, 15d, 15d])) throw new IOException("Direct video retry backoff changed");
         await ReplacementNotice("media-read");
         await ReplacementNotice("control-write");
         using var budget = new CancellationTokenSource(TimeSpan.FromSeconds(6));
