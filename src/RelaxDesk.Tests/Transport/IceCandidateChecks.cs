@@ -1,3 +1,6 @@
+using System.Security.Authentication;
+using RelaxDesk.Core.Connection;
+using RelaxDesk.Core.Protocol;
 using RelaxDesk.Core.Transport;
 
 namespace RelaxDesk.Tests.Transport;
@@ -8,6 +11,29 @@ static class IceCandidateChecks
 
     public static void Run()
     {
+        var relay = new Packet("approved-v2");
+        Check(SessionClient.ValidateVideoRecovery(relay, true, true, 1, 1) == (true, true),
+            "Relay TCP bootstrap must allow requested key-frame repair on the later ICE path");
+        Check(SessionClient.ValidateVideoRecovery(relay, true, false, 1, 0) == (true, false), "ICE without repair");
+        Check(SessionClient.ValidateVideoRecovery(relay with { QuicPort = 48201 }, false, true, 0, 1).Repair,
+            "initial QUIC repair");
+        Check(SessionClient.ValidateVideoRecovery(relay with { QuicRecovery = true }, false, true, 0, 1).Repair,
+            "direct QUIC recovery repair");
+        void Reject(Packet packet, bool ice, bool repair, int paths, int markers)
+        {
+            try { SessionClient.ValidateVideoRecovery(packet, ice, repair, paths, markers); }
+            catch (AuthenticationException) { return; }
+            throw new InvalidOperationException("Invalid recovery capability accepted");
+        }
+        Reject(relay, true, true, 0, 1);
+        Reject(relay, false, true, 1, 1);
+        Reject(relay, true, false, 1, 1);
+        Reject(relay, true, true, 2, 1);
+        Reject(relay, true, true, 1, 2);
+        Reject(relay with { QuicRecovery = true }, true, true, 1, 1);
+        Reject(relay with { QuicPort = 48201 }, true, true, 1, 1);
+        Reject(relay with { IceVideo = true }, true, true, 1, 1);
+        Console.WriteLine("PASS Relay bootstrap and ICE key-frame repair negotiation");
         const string primary = "stun.example";
         const string backups = "https://ignored.example, STUN.EXAMPLE, 192.0.2.8, 2001:db8::8, fourth.example, excluded.example";
         Check(LibjuiceIceVideoPath.SelectStunHost(primary, backups, 0) == primary &&

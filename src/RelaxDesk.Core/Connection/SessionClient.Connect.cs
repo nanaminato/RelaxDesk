@@ -565,6 +565,21 @@ public sealed partial class SessionClient
         return await Wire.Read(Control, ct);
     }
 
+    internal static (bool Ice, bool Repair) ValidateVideoRecovery(Packet approval,
+        bool requestIce, bool requestRepair, int recoveryMarkers, int repairs)
+    {
+        bool ice = recoveryMarkers == 1;
+        if (recoveryMarkers > 1 || ice && (!requestIce || approval.QuicPort != 0 ||
+            approval.IceVideo is not null || approval.QuicRecovery is not null))
+            throw new AuthenticationException("Invalid ICE recovery negotiation");
+
+        // Relay starts on TCP. Its validated ICE recovery marker reserves
+        // repair for the subsequent datagram path without an initial port.
+        if (repairs > 1 || repairs == 1 && (!requestRepair || approval.QuicPort == 0 && approval.QuicRecovery != true && !ice))
+            throw new AuthenticationException("Invalid key frame repair negotiation");
+        return (ice, repairs == 1);
+    }
+
     private NegotiatedApproval ValidateApproval(
         Packet approval, string? userName, ECDsa? deviceKey, bool deviceChallenged, bool lockedConsole,
         string[] requestedFeatures, bool requestRepair, bool requestIceRefresh, bool requestIceRecovery,
@@ -615,11 +630,6 @@ public sealed partial class SessionClient
         }
         int Count(string key) => counts.GetValueOrDefault(key);
 
-        int repairs = Count(DatagramVideoChannel.RepairCapability);
-        if (repairs > 1 || repairs == 1 && (!requestRepair || approval.QuicPort == 0 && approval.QuicRecovery != true))
-            throw new AuthenticationException("Invalid key frame repair negotiation");
-        KeyFrameRepair = repairs == 1;
-
         int pauseMarkers = Count(VideoPauseProtocol.Capability);
         if (pauseMarkers > 1 || pauseMarkers == 1 && !RequestVideoPause)
             throw new AuthenticationException("Invalid video pause negotiation");
@@ -630,11 +640,9 @@ public sealed partial class SessionClient
         if (refreshMarkers > 1 || iceRefresh && (!requestIceRefresh || approval.IceVideo != true))
             throw new AuthenticationException("Invalid ICE refresh negotiation");
 
-        int recoveryMarkers = Count(QuicRecoveryProtocol.IceCapability);
-        _supportsIceRecovery = recoveryMarkers == 1;
-        if (recoveryMarkers > 1 || _supportsIceRecovery && (!(requestIceRecovery || requestIceAfterTcpReconnect) || approval.QuicPort != 0 ||
-            approval.IceVideo is not null || approval.QuicRecovery is not null))
-            throw new AuthenticationException("Invalid ICE recovery negotiation");
+        (_supportsIceRecovery, KeyFrameRepair) = ValidateVideoRecovery(approval,
+            requestIceRecovery || requestIceAfterTcpReconnect, requestRepair,
+            Count(QuicRecoveryProtocol.IceCapability), Count(DatagramVideoChannel.RepairCapability));
 
         if (audioFormatMarkers.Count > 1 || audioFormatMarkers.Count == 1 &&
             (audioFormatMarkers[0] != opusOffer || approval.AudioTicket is null ||
