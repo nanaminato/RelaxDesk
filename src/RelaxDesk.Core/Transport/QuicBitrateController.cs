@@ -80,6 +80,23 @@ public sealed class QuicBitrateController
     public bool PreferReliableMedia => _severeWindows >= 6;
     public bool UnderLoss => _badWindows > 0 || _severeWindows > 0;
 
+    // Keep clean LAN paths at the full 248-datagram ceiling; tighten the native
+    // MsQuic video send queue under loss, RTT inflation or low-bandwidth targets
+    // so stale fragments do not queue behind congestion control.
+    public int RecommendedVideoSendLimit(int ceiling, uint rttMicroseconds)
+    {
+        const int FullLimit = 248;
+        const int MinLimit = 32;
+        if (ceiling <= 0) return FullLimit;
+        int scale = Volatile.Read(ref _scale);
+        int target = Target(ceiling);
+        if (!UnderLoss && !_windowDelayed && scale == FullScale && target >= 4_000_000)
+            return FullLimit;
+        double rttSeconds = rttMicroseconds > 0 ? Math.Clamp(rttMicroseconds / 1_000_000d, 0.01, 0.5) : 0.04;
+        double bdpPackets = target * rttSeconds / (8d * 1200d);
+        return Math.Clamp((int)Math.Ceiling(bdpPackets * 2d), MinLimit, FullLimit);
+    }
+
     public void Observe(QuicPathStatistics path)
     {
         if (path.Send is { } send) Observe(send, path.RttMicroseconds);
@@ -124,6 +141,23 @@ public sealed class QuicBitrateController
             Volatile.Write(ref _scale, Math.Min(FullScale, _scale + 100));
             _healthyWindows = 0;
         }
+        UpdateAudioAdaptation(ratio);
+    }
+
+    private void UpdateAudioAdaptation(double lossRatio)
+    {
+        int scale = Volatile.Read(ref _scale);
+        if (lossRatio >= 0.01)
+            AudioLossPercent = Math.Max(AudioLossPercent, Math.Clamp((int)Math.Ceiling(lossRatio * 100), 2, 30));
+        else if (_healthyWindows >= 2)
+            AudioLossPercent = 0;
+        else
+            AudioLossPercent = Math.Max(0, AudioLossPercent - 4);
+
+        AudioBitrate = scale <= 250 || lossRatio >= 0.10 ? 32_000
+            : scale <= 500 || lossRatio >= 0.05 ? 48_000
+            : scale <= 750 || lossRatio >= 0.02 ? 64_000
+            : 128_000;
     }
 
     private void ObserveRtt(uint rtt)

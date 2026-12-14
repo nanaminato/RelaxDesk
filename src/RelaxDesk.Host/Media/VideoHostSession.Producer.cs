@@ -623,8 +623,9 @@ internal static partial class VideoHostSession
                                     warmSequence = sequence;
                                     warmBitrate = bitrateTarget?.Invoke(desired.Bitrate).Bitrate ?? desired.Bitrate;
                                     var size = VideoSettingsProtocol.EncodedSize(encoderSourceWidth, encoderSourceHeight, desired.MaximumHeight);
+                                    int effectivePrepareGop = gopSeconds != 0 ? gopSeconds : (options.ReliableVideo() ? 30 : 0);
                                     preparing = new(source, size.Item1, size.Item2, desired.FramesPerSecond, warmBitrate,
-                                        gopSeconds, activeRateControl, activeRateControl == VideoRateControlPreference.ConstantQuality ? qualityQp : 0,
+                                        effectivePrepareGop, activeRateControl, activeRateControl == VideoRateControlPreference.ConstantQuality ? qualityQp : 0,
                                         codec == MediaCodec.Hevc);
                                 }
                                 next = preparing.TryTake(source);
@@ -872,8 +873,9 @@ internal static partial class VideoHostSession
                     {
                         softwareEncodeRate.Reset();
                         long encoderInitStarted = Stopwatch.GetTimestamp();
+                        int effectiveGop = gopSeconds != 0 ? gopSeconds : (options.ReliableVideo() ? 30 : 0);
                         encoder = CreateStandardEncoder(capture, backend, capabilities, encodedWidth, encodedHeight,
-                            activeVideo.FramesPerSecond, desiredBitrate, gopSeconds, activeRateControl, qualityQp,
+                            activeVideo.FramesPerSecond, desiredBitrate, effectiveGop, activeRateControl, qualityQp,
                             encoderPreference, policyRequiresSoftware, forceSoftware, synthetic, serviceSecure,
                             simulateQualityFallbackFailure, qualitySwitchPending, requireBitrateTarget, disableHevc,
                             ref tryHevc, ref codec, ref encoderFallback);
@@ -914,8 +916,9 @@ internal static partial class VideoHostSession
                             long encoderInitStarted = Stopwatch.GetTimestamp();
                             try
                             {
+                                int effectiveRebuildGop = gopSeconds != 0 ? gopSeconds : (options.ReliableVideo() ? 30 : 0);
                                 replacement = new(capture as DxgiCaptureBackend, encodedWidth, encodedHeight,
-                                    encoder.Hardware, activeVideo.FramesPerSecond, desiredBitrate, gopSeconds, activeRateControl,
+                                    encoder.Hardware, activeVideo.FramesPerSecond, desiredBitrate, effectiveRebuildGop, activeRateControl,
                                     activeRateControl == VideoRateControlPreference.ConstantQuality ? qualityQp : 0, hevc: codec == MediaCodec.Hevc);
                             }
                             finally

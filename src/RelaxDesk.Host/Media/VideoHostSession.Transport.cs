@@ -117,7 +117,8 @@ internal static partial class VideoHostSession
             _chromaPacer = _highChroma is null ? null : new ChromaCapturePacer();
             var producerOptions = new ProducerOptions(
                 Queue: _queue,
-                WaitForViewer: () => _relayWindow?.Wait(Interlocked.Read(ref _lastVideoWritten), Environment.TickCount64) == true,
+                WaitForViewer: () => _relayWindow?.Wait(Interlocked.Read(ref _lastVideoWritten), Environment.TickCount64,
+                    RelayFrameWindow.RecommendedWindow(Interlocked.Read(ref _lastSendMs))) == true,
                 ReliableVideo: () => Volatile.Read(ref _activeRecovered) is null &&
                     (_quicBudget == 0 || Volatile.Read(ref _fallbackRequested) != 0),
                 Backend: backend,
@@ -436,6 +437,7 @@ internal static partial class VideoHostSession
             WindowsQuicDatagrams? previous = null;
             long nextQuality = Environment.TickCount64 + 1000;
             long previousWritten = 0, unchangedSince = 0;
+            int lastAppliedSendLimit = 248;
             bool quietReported = false;
             using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(_standbyVideo is null ? 1000 : 20));
             while (await timer.WaitForNextTickAsync(_session!.Token))
@@ -447,6 +449,7 @@ internal static partial class VideoHostSession
                 {
                     previous = source;
                     watch = new QuicReturnPathWatch(recovered is null ? null : now);
+                    lastAppliedSendLimit = 248;
                 }
                 var snapshot = source?.ReadPathStatistics();
                 if (_standbyVideo is not null && source is not null &&
@@ -484,6 +487,13 @@ internal static partial class VideoHostSession
                     if (snapshot is { Send: not null } recoveredSample)
                     {
                         recovered.Adaptation.Observe(recoveredSample);
+                        int limit = recovered.Adaptation.RecommendedVideoSendLimit(
+                            _video?.Current.Bitrate ?? VideoSettingsProtocol.Default.Bitrate, recoveredSample.RttMicroseconds);
+                        if (limit != lastAppliedSendLimit)
+                        {
+                            try { recovered.Datagrams.SetVideoSendLimit(limit); lastAppliedSendLimit = limit; }
+                            catch (Exception error) when (QuicDatagramAttachment.Recoverable(error) || error is ObjectDisposedException) { }
+                        }
                         if (recovered.Adaptation.PreferReliableMedia && ReferenceEquals(recovered, Volatile.Read(ref _activeRecovered)))
                         {
                             HostSessionLog.Write("media_transport=TCP/TLS fallback=udp-recovered-persistent-loss");
@@ -495,6 +505,16 @@ internal static partial class VideoHostSession
                     (snapshot ?? _datagrams!.ReadPathStatistics()) is { Send: not null } sample)
                 {
                     _adaptation.Observe(sample);
+                    if (Volatile.Read(ref _fallbackRequested) == 0 && _datagrams is not null)
+                    {
+                        int limit = _adaptation.RecommendedVideoSendLimit(
+                            _video?.Current.Bitrate ?? VideoSettingsProtocol.Default.Bitrate, sample.RttMicroseconds);
+                        if (limit != lastAppliedSendLimit)
+                        {
+                            try { _datagrams.SetVideoSendLimit(limit); lastAppliedSendLimit = limit; }
+                            catch (Exception error) when (QuicDatagramAttachment.Recoverable(error) || error is ObjectDisposedException) { }
+                        }
+                    }
                     if (Volatile.Read(ref _activeAudio) is { UsesDatagrams: true } audio)
                     {
                         if (_opusFormat == SystemAudioFormat.AutomaticOffer) audio.SetOpusBitrate(_adaptation.AudioBitrate);
@@ -728,7 +748,7 @@ internal static partial class VideoHostSession
                         _quicBudget != 0 && !usingStandby && !usingRecoveredUdp ? _initialUdpLifetime!.Token : _session!.Token);
                     int frameBytes = MediaProtocol.HeaderSize + frame.Metadata.Length + frame.Data.Length;
                     if (!losslessTcp) deadline.CancelAfter(RelayVideoBudget.WriteLimit(frameBytes,
-                        output is TcpTlsVideoChannel && frame.KeyFrame));
+                        output is TcpTlsVideoChannel && frame.KeyFrame, firstFrame: !_firstFrameSent.Task.IsCompleted));
                     var sendPacer = frame.Codec == MediaCodec.H264444 && output is TcpTlsVideoChannel ? _chromaPacer : null;
                     var timer = Stopwatch.StartNew();
                     sendPacer?.BeginSend(frameBytes);

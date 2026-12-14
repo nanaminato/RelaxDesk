@@ -90,7 +90,9 @@ internal static class VideoStallChecks
         var relay = new RelayVideoBudget(relayClock);
         var maximum = new VideoSettings(30, 20_000_000, 1);
         var initialRelay = RelayVideoBudget.Initial(maximum);
-        Check(initialRelay == new VideoSettings(20, 1_500_000, 1, 720), "Relay bootstrap");
+        Check(initialRelay == new VideoSettings(15, 1_500_000, 1), "Relay clarity-first bootstrap preserves resolution");
+        Check(RelayVideoBudget.Initial(maximum, allowResolutionReduction: true) == new VideoSettings(20, 1_500_000, 1, 720),
+            "Relay smoothness-first bootstrap caps to 720p");
         Check(RelayVideoBudget.Initial(new(10, 500000, 1, 720)) == new VideoSettings(10, 500000, 1, 720), "respect lower limits");
         Check(!RelayVideoBudget.PublicPeer(IPAddress.Parse("::ffff:192.168.1.2")) &&
             RelayVideoBudget.PublicPeer(IPAddress.Parse("2001:db8::1")), "separate LAN and routed startup");
@@ -99,23 +101,34 @@ internal static class VideoStallChecks
         Check(relay.RestoreQuality(initialRelay, maximum) is null &&
             relay.Observe(Feedback(1), initialRelay, maximum) is null, "initial quality lasts five seconds");
         relayClock.Milliseconds++;
-        var full = maximum with { FramesPerSecond = 20 };
-        Check(relay.RestoreQuality(initialRelay, maximum) == full &&
-            relay.RestoreQuality(initialRelay, maximum) is null, "restore native quality once without waiting for telemetry");
-        Check(relay.Observe(Feedback(1), full, maximum) is null, "baseline only");
-        var low = relay.Observe(Feedback(2) with { RttMilliseconds = 300 }, full, maximum);
-        Check(low == full with { FramesPerSecond = 9 }, "pressure reduces cadence, not resolution or bitrate");
+        var stepped = new VideoSettings(15, 4_000_000, 1);
+        Check(relay.RestoreQuality(initialRelay, maximum) == stepped &&
+            relay.RestoreQuality(initialRelay, maximum) is null, "bounded post-startup bitrate step preserves resolution");
+        Check(relay.Observe(Feedback(1), stepped, maximum) is null, "baseline only");
+        var low = relay.Observe(Feedback(2) with { RttMilliseconds = 300 }, stepped, maximum);
+        Check(low is { FramesPerSecond: 9, Bitrate: 792_000, MaximumHeight: null },
+            "pressure reduces cadence and aligns bitrate to throughput while preserving resolution");
+        var optInLow = new RelayVideoBudget(relayClock, startup: false);
+        Check(optInLow.Observe(Feedback(1), stepped, maximum, allowResolutionReduction: true) is null, "opt-in baseline");
+        Check(optInLow.Observe(Feedback(2) with { RttMilliseconds = 300 }, stepped, maximum, allowResolutionReduction: true) is
+            { FramesPerSecond: 9, Bitrate: 792_000, MaximumHeight: 720 },
+            "opt-in resolution reduction lowers height under low throughput");
         Check(relay.Observe(Feedback(3), low!, maximum) is null &&
-            relay.Observe(Feedback(4), low!, maximum) == full with { FramesPerSecond = 11 }, "recover cadence only");
+            relay.Observe(Feedback(4), low!, maximum) == stepped with { FramesPerSecond = 11, Bitrate = 1_042_000 },
+            "recover cadence and bitrate smoothly");
         Check(relay.Observe(Feedback(5) with { TransportRevision = 2 }, low!, maximum) is null &&
             relay.DeliveredBitsPerSecond == 0 && !relay.StartupPending, "a path change does not restart low quality");
         var credit = new RelayFrameWindow();
         credit.Report(1, 100);
         Check(!credit.Wait(4, 101) && credit.Wait(5, 102) && !credit.Wait(5, 600) && credit.Wait(6, 605), "bounded TCP credit");
+        Check(RelayFrameWindow.RecommendedWindow(20) == 4 && RelayFrameWindow.RecommendedWindow(80) == 3 &&
+            RelayFrameWindow.RecommendedWindow(150) == 2 && credit.Wait(3, 606, maxInFlight: 2),
+            "dynamic relay window shrinks under slow writes");
         credit.Report(5, 610);
         Check(!credit.Wait(6, 611) && !credit.Wait(12, 5800), "ack and expiration unblock capture");
         Check(RelayVideoBudget.WriteLimit(220000, true).TotalMilliseconds == 3000 &&
             RelayVideoBudget.WriteLimit(int.MaxValue, true).TotalMilliseconds == 4500 &&
+            RelayVideoBudget.WriteLimit(int.MaxValue, true, firstFrame: true).TotalMilliseconds == 6000 &&
             RelayVideoBudget.WriteLimit(int.MaxValue, false).TotalMilliseconds == 2000, "bounded reliable IDR write budget");
         var jittery = new QuicReturnPathWatch();
         for (int i = 0; i < 9; i++)

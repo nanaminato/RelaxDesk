@@ -250,6 +250,29 @@ internal static class DatagramVideoChecks
         Check(recovered.Sequence == 3 && recovered.Data.SequenceEqual(frame.Data));
         Check(expiring.ReadStatistics() == new DatagramVideoStatistics(1, 0, 0, DiscardedAssemblies: 1));
         Check(retirement.Any(line => line.Contains("reason=Expired age_ms=151 retired_through=2", StringComparison.Ordinal)));
+        {
+            // After observing a slow large frame (< 2.5 Mbit/s), a subsequent large frame
+            // making steady progress past 1500 ms completes instead of expiring early.
+            var slowClock = new TestClock();
+            var slowWire = new Queue<ReadOnlyMemory<byte>>();
+            int slowReads = 0, slowStepMs = 15;
+            var slowChannel = new DatagramVideoChannel(1200,
+                (bytes, _) => { slowWire.Enqueue(bytes.ToArray()); return ValueTask.CompletedTask; },
+                _ =>
+                {
+                    if (++slowReads > 1) slowClock.Now += slowStepMs;
+                    return ValueTask.FromResult(slowWire.Dequeue());
+                }, videoGeneration: true, clock: slowClock);
+            var largeFrame = frame with { Sequence = 1, KeyFrame = true, Data = new byte[96 * 1024] };
+            await slowChannel.Write(largeFrame, CancellationToken.None);
+            Check((await slowChannel.Read(CancellationToken.None)).Sequence == 1);
+            // ~85 fragments * 15 ms ≈ 1.26 s -> observed ~610 kbit/s. Now pace frame 2 at 25 ms/fragment (~2.1 s total).
+            slowReads = 0;
+            slowStepMs = 25;
+            await slowChannel.Write(largeFrame with { Sequence = 2 }, CancellationToken.None);
+            Check((await slowChannel.Read(CancellationToken.None)).Sequence == 2 &&
+                slowChannel.ReadStatistics().DiscardedAssemblies == 0);
+        }
         packets.Clear();
         await channel.Write(frame with { Sequence = 5 }, CancellationToken.None);
         foreach (var packet in packets) incoming.Enqueue(packet);

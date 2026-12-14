@@ -387,15 +387,18 @@ Check(QuicBitrateController.FramesPerSecond(30, 100_000) == 6);
 Check(QuicBitrateController.FramesPerSecond(30, 64_000) == 5);
 Check(QuicBitrateController.FramesPerSecond(5, 64_000) == 5);
 adaptive.Observe(new QuicSendStatistics(100, 0));
+Check(adaptive.AudioBitrate == 128_000 && adaptive.AudioLossPercent == 0 &&
+    adaptive.RecommendedVideoSendLimit(8_000_000, 20_000) == 248);
 adaptive.Observe(new QuicSendStatistics(200, 8));
-Check(adaptive.Target(8_000_000) == 8_000_000);
+Check(adaptive.Target(8_000_000) == 8_000_000 && adaptive.AudioBitrate == 48_000 && adaptive.AudioLossPercent == 8 &&
+    adaptive.RecommendedVideoSendLimit(8_000_000, 20_000) < 248);
 adaptive.Observe(new QuicSendStatistics(300, 16));
 Check(adaptive.Target(8_000_000) == 6_000_000 && adaptive.Target(4_000_000) == 3_000_000);
 Check(adaptive.Target(512_000) == 384_000 && adaptive.Target(256_000) == 192_000 && adaptive.Target(128_000) == 100_000);
 for (ulong sent = 400; sent <= 800; sent += 100) adaptive.Observe(new QuicSendStatistics(sent, 16));
-Check(adaptive.Target(8_000_000) == 6_000_000);
+Check(adaptive.Target(8_000_000) == 6_000_000 && adaptive.AudioLossPercent == 0);
 adaptive.Observe(new QuicSendStatistics(900, 16));
-Check(adaptive.Target(8_000_000) == 6_800_000);
+Check(adaptive.Target(8_000_000) == 6_800_000 && adaptive.AudioBitrate == 128_000);
 adaptive.Observe(new QuicSendStatistics(905, 20));
 Check(adaptive.Target(1_000_000) == 850_000 && adaptive.Target(8_000_000) == 6_800_000);
 var subMegabit = new QuicBitrateController();

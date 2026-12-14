@@ -445,15 +445,36 @@ public sealed partial class RemoteSessionActivity
                 _ => $"{height}p"
             }).ToArray());
             resolution.SetSelection(Array.IndexOf(VideoMaximumHeights, videoPreferences.MaximumHeight));
-            resolution.Enabled = !videoPreferences.Automatic;
+            resolution.Enabled = !(videoPreferences.Automatic && videoPreferences.AllowResolutionReduction);
             layout.AddView(resolution);
         }
         var automatic = new CheckBox(dialogCtx) { Text = AndroidStrings.Get("video_auto"), Checked = videoPreferences.Automatic };
-        if (resolution is { } resolutionPicker)
-            automatic.CheckedChange += (_, _) => resolutionPicker.Enabled = !automatic.Checked;
         automatic.SetTextColor(p.PrimaryText);
         automatic.ButtonTintList = ColorStateList.ValueOf(p.AccentBg);
         layout.AddView(automatic);
+
+        CheckBox? autoResolution = null;
+        if (session?.SupportsVideoScaling == true)
+        {
+            autoResolution = new CheckBox(dialogCtx)
+            {
+                Text = AndroidStrings.Get("video_auto_resolution"),
+                Checked = videoPreferences.AllowResolutionReduction,
+                Enabled = videoPreferences.Automatic
+            };
+            autoResolution.SetTextColor(p.PrimaryText);
+            autoResolution.ButtonTintList = ColorStateList.ValueOf(p.AccentBg);
+            layout.AddView(autoResolution);
+        }
+        void UpdateResolutionControls()
+        {
+            if (autoResolution is { } resCheck) resCheck.Enabled = automatic.Checked;
+            if (resolution is { } resolutionPicker)
+                resolutionPicker.Enabled = !(automatic.Checked && autoResolution?.Checked == true);
+        }
+        automatic.CheckedChange += (_, _) => UpdateResolutionControls();
+        if (autoResolution is { } resolutionToggle)
+            resolutionToggle.CheckedChange += (_, _) => UpdateResolutionControls();
 
         var tipText = new TextView(dialogCtx) { Text = AndroidStrings.Get("video_tip"), TextSize = 12f };
         tipText.SetTextColor(p.SecondaryText);
@@ -469,13 +490,16 @@ public sealed partial class RemoteSessionActivity
             .SetPositiveButton(AndroidStrings.Get("video_apply"), (_, _) =>
             {
                 int? maximumHeight = resolution is null ? videoPreferences.MaximumHeight : VideoMaximumHeights[resolution.SelectedItemPosition];
-                videoPreferences = new(VideoFrameRates[fps.SelectedItemPosition], VideoBitrates[bitrate.SelectedItemPosition], automatic.Checked, maximumHeight);
+                bool allowResolutionReduction = autoResolution?.Checked ?? videoPreferences.AllowResolutionReduction;
+                videoPreferences = new(VideoFrameRates[fps.SelectedItemPosition], VideoBitrates[bitrate.SelectedItemPosition],
+                    automatic.Checked, maximumHeight, allowResolutionReduction);
                 using var prefs = GetSharedPreferences("relaxdesk_video_v1", global::Android.Content.FileCreationMode.Private);
                 using var editor = prefs!.Edit();
                 editor!.PutInt("fps", videoPreferences.FramesPerSecond);
                 editor.PutInt("bitrate", videoPreferences.Bitrate);
                 editor.PutBoolean("automatic", videoPreferences.Automatic);
                 editor.PutInt("maximum_height", videoPreferences.MaximumHeight ?? 0);
+                editor.PutBoolean("allow_resolution_reduction", videoPreferences.AllowResolutionReduction);
                 editor.Apply();
                 session?.ConfigureVideo(videoPreferences);
             })!.Show();

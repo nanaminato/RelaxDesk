@@ -4,7 +4,7 @@ using RelaxDesk.Core.Protocol;
 namespace RelaxDesk.Mobile.Media;
 
 public sealed record AndroidVideoPreferences(int FramesPerSecond = 30, int Bitrate = 8_000_000, bool Automatic = false,
-    int? MaximumHeight = null)
+    int? MaximumHeight = null, bool AllowResolutionReduction = false)
 {
     public AndroidVideoPreferences Validate()
     {
@@ -12,10 +12,15 @@ public sealed record AndroidVideoPreferences(int FramesPerSecond = 30, int Bitra
         return this;
     }
 
-    public VideoSettings RequestedSettings(bool allowScaling, int generation = 1) =>
-        Automatic
-            ? AutomaticVideoQuality.Initial(FramesPerSecond, Bitrate, generation, allowScaling)
-            : new(FramesPerSecond, Bitrate, generation, allowScaling ? MaximumHeight : null);
+    public VideoSettings RequestedSettings(bool allowScaling, int generation = 1)
+    {
+        if (!Automatic)
+            return new(FramesPerSecond, Bitrate, generation, allowScaling ? MaximumHeight : null);
+        var initial = AutomaticVideoQuality.Initial(FramesPerSecond, Bitrate, generation, allowScaling && AllowResolutionReduction);
+        return allowScaling && MaximumHeight is int cap
+            ? initial with { MaximumHeight = Math.Min(initial.MaximumHeight ?? cap, cap) }
+            : initial;
+    }
 }
 
 // Serializes UI changes, protocol acknowledgements and decoder presentation.
@@ -114,7 +119,7 @@ public sealed class AndroidVideoSettings(VideoSettings initial, AndroidVideoPref
             }
             if (!desired.Automatic || restore || !model.Ready) return;
             var current = model.Current;
-            var target = automatic.ReduceAfterStall(seconds, current, allowScaling);
+            var target = automatic.ReduceAfterStall(seconds, current, allowScaling && desired.AllowResolutionReduction);
             if (target is not null && model.ApplyKnownHostLimits(target) != current) Request(target);
         }
     }
@@ -130,7 +135,9 @@ public sealed class AndroidVideoSettings(VideoSettings initial, AndroidVideoPref
                 {
                     var ceiling = model.ApplyKnownHostLimits(new(desired.FramesPerSecond, desired.Bitrate,
                         model.Current.Generation, desired.MaximumHeight));
-                    if (relay.Observe(sample, model.Current, ceiling) is { } targetRelay) Request(targetRelay);
+                    if (relay.Observe(sample, model.Current, ceiling,
+                            allowResolutionReduction: desired.Automatic && desired.AllowResolutionReduction) is { } targetRelay)
+                        Request(targetRelay);
                 }
                 return;
             }
@@ -151,7 +158,8 @@ public sealed class AndroidVideoSettings(VideoSettings initial, AndroidVideoPref
             if (!desired.Automatic || restore || !model.Ready) return;
             var current = model.Current;
             var ceilings = model.ApplyKnownHostLimits(new(desired.FramesPerSecond, desired.Bitrate, current.Generation));
-            var target = automatic.Observe(sample, current, ceilings.FramesPerSecond, ceilings.Bitrate, allowScaling);
+            var target = automatic.Observe(sample, current, ceilings.FramesPerSecond, ceilings.Bitrate,
+                allowScaling && desired.AllowResolutionReduction);
             if (target is not null && model.ApplyKnownHostLimits(target) != current) Request(target);
         }
     }

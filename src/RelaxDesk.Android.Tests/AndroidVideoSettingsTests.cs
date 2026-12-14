@@ -90,7 +90,7 @@ internal static class AndroidVideoSettingsTests
         settings.Observe(new(30, 150, 600, 7000, 0, 1, HostQueue: new(0, 0, 3_200)));
         Check(sent.Count == 1 && sent[0].VideoSettings == new VideoSettings(22, 6_000_000, 1));
         sent.Clear();
-        settings = new(VideoSettingsProtocol.Default, new(60, 16_000_000, true), Send, clock, allowScaling: true);
+        settings = new(VideoSettingsProtocol.Default, new(60, 16_000_000, true, AllowResolutionReduction: true), Send, clock, allowScaling: true);
         settings.Presented(Frame(1));
         settings.Pump();
         Check(sent.Single().VideoSettings == new VideoSettings(30, 8_000_000, 1, 1080));
@@ -99,6 +99,10 @@ internal static class AndroidVideoSettingsTests
         clock.Seconds++;
         settings.Configure(new(30, 8_000_000, false));
         Check(sent.Count == 2 && sent[^1].VideoSettings == new VideoSettings(30, 8_000_000, 2));
+        sent.Clear();
+        // Clarity-first default: automatic quality without AllowResolutionReduction preserves target resolution.
+        var clarityAuto = new AndroidVideoPreferences(60, 16_000_000, Automatic: true, MaximumHeight: 1440);
+        Check(clarityAuto.RequestedSettings(allowScaling: true) == new VideoSettings(30, 8_000_000, 1, 1440));
         sent.Clear();
         var manual = new AndroidVideoPreferences(30, 8_000_000, MaximumHeight: 720);
         settings = new(VideoSettingsProtocol.Default, manual, Send, clock, allowScaling: true);
@@ -256,7 +260,8 @@ internal static class AndroidVideoSettingsTests
         sent.Clear();
         Check(offered.RequestedSettings(allowScaling: true) == new VideoSettings(60, 12_000_000, 1, 2160));
         Check(offered.RequestedSettings(allowScaling: false) == new VideoSettings(60, 12_000_000, 1));
-        Check((offered with { Automatic = true }).RequestedSettings(allowScaling: true) == new VideoSettings(30, 8_000_000, 1, 1080));
+        Check((offered with { Automatic = true, AllowResolutionReduction = true }).RequestedSettings(allowScaling: true) == new VideoSettings(30, 8_000_000, 1, 1080));
+        Check((offered with { Automatic = true }).RequestedSettings(allowScaling: true) == new VideoSettings(30, 8_000_000, 1, 2160));
         var negotiated = new VideoSettings(15, 2_000_000, 1, 720);
         const VideoPolicyLimits negotiatedLimits = VideoPolicyLimits.FrameRate | VideoPolicyLimits.Bitrate | VideoPolicyLimits.Resolution;
         settings = new(negotiated, offered, Send, clock, allowScaling: true, initialLimits: negotiatedLimits,
@@ -265,7 +270,7 @@ internal static class AndroidVideoSettingsTests
         settings.Pump();
         Check(sent.Count == 0 && !settings.Pending && settings.Current == negotiated &&
             settings.LimitDescription == VideoPolicy.DescribeLimits(negotiated, negotiatedLimits));
-        var adaptiveOffer = offered with { Automatic = true };
+        var adaptiveOffer = offered with { Automatic = true, AllowResolutionReduction = true };
         settings = new(negotiated, adaptiveOffer, Send, clock, allowScaling: true, initialLimits: negotiatedLimits,
             negotiatedPreferences: adaptiveOffer);
         settings.Presented(Frame(1));
@@ -300,7 +305,7 @@ internal static class AndroidVideoSettingsTests
         sent.Clear();
         var relayClock = new Clock();
         var relayPreferences = new AndroidVideoPreferences(30, 4_000_000, MaximumHeight: 1440);
-        settings = new(new(20, 1_500_000, 1, 720), relayPreferences, Send, relayClock,
+        settings = new(new(15, 1_500_000, 1, 1440), relayPreferences, Send, relayClock,
             allowScaling: true, negotiatedPreferences: relayPreferences, relayBootstrap: true);
         settings.Presented(Frame(1));
         relayClock.Seconds = 4;
@@ -309,14 +314,14 @@ internal static class AndroidVideoSettingsTests
         relayClock.Seconds = 5;
         settings.Pump(41);
         settings.Pump(42);
-        Check(sent.Count == 1 && sent[0].VideoSettings == new VideoSettings(20, 4_000_000, 1, 1440));
+        Check(sent.Count == 1 && sent[0].VideoSettings == new VideoSettings(15, 4_000_000, 1, 1440));
         settings.Receive(new(VideoSettingsProtocol.StateKind, 1, VideoVersion: VideoSettingsProtocol.Version,
-            VideoSettings: new(20, 4_000_000, 2, 1440)));
+            VideoSettings: new(15, 4_000_000, 2, 1440)));
         settings.Presented(Frame(2));
         relayClock.Seconds++;
         settings.Observe(new(45, 40, 20, 200000, 0, 1, Relay: true));
         settings.Observe(new(50, 350, 35, 400000, 0, 1, Relay: true));
-        Check(sent.Count == 2 && sent.Last().VideoSettings == new VideoSettings(5, 4_000_000, 2, 1440));
+        Check(sent.Count == 2 && sent.Last().VideoSettings == new VideoSettings(5, 288_000, 2, 1440));
         return checks;
     }
 }

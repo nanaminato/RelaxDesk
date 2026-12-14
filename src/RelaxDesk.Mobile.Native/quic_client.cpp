@@ -37,6 +37,26 @@ struct Endpoint {
     uint64_t receivedDatagrams{}, queueDrops{};
     std::atomic<size_t> pending{};
     std::atomic<bool> stopped{};
+    std::mutex sendPoolMutex;
+    std::array<PendingSend, QueueSize> sendStorage{};
+    std::array<PendingSend*, QueueSize> freeSendSlots{};
+    size_t freeSendCount{};
+
+    Endpoint() {
+        for (size_t i = 0; i < QueueSize; ++i) freeSendSlots[i] = &sendStorage[i];
+        freeSendCount = QueueSize;
+    }
+
+    PendingSend* AcquireSendBuffer() {
+        std::lock_guard lock(sendPoolMutex);
+        if (freeSendCount == 0) return nullptr;
+        return freeSendSlots[--freeSendCount];
+    }
+
+    void ReleaseSendBuffer(PendingSend* packet) {
+        std::lock_guard lock(sendPoolMutex);
+        freeSendSlots[freeSendCount++] = packet;
+    }
 
     ~Endpoint() {
         if (!api) return;
@@ -51,7 +71,7 @@ QUIC_STATUS QUIC_API OnConnection(HQUIC, void* context, QUIC_CONNECTION_EVENT* e
     auto& endpoint = *static_cast<Endpoint*>(context);
     if (event->Type == QUIC_CONNECTION_EVENT_DATAGRAM_SEND_STATE_CHANGED) {
         if (QUIC_DATAGRAM_SEND_STATE_IS_FINAL(event->DATAGRAM_SEND_STATE_CHANGED.State)) {
-            delete static_cast<PendingSend*>(event->DATAGRAM_SEND_STATE_CHANGED.ClientContext);
+            endpoint.ReleaseSendBuffer(static_cast<PendingSend*>(event->DATAGRAM_SEND_STATE_CHANGED.ClientContext));
             --endpoint.pending;
         }
         return QUIC_STATUS_SUCCESS;
@@ -154,9 +174,13 @@ RD_EXPORT int rd_mobile_quic_open(const char* address, uint16_t port, const uint
         settings.IsSet.DatagramReceiveEnabled = 1;
         settings.DatagramReceiveEnabled = 1;
         settings.IsSet.IdleTimeoutMs = 1;
-        settings.IdleTimeoutMs = 8000;
+        settings.IdleTimeoutMs = 12000;
         settings.IsSet.KeepAliveIntervalMs = 1;
         settings.KeepAliveIntervalMs = 1500;
+        settings.IsSet.StreamRecvWindowDefault = 1;
+        settings.StreamRecvWindowDefault = 512 * 1024;
+        settings.IsSet.SendBufferingEnabled = 1;
+        settings.SendBufferingEnabled = 0;
         QUIC_BUFFER alpn{sizeof(Protocol) - 1, reinterpret_cast<uint8_t*>(const_cast<char*>(Protocol))};
         if (QUIC_FAILED(endpoint->api->ConfigurationOpen(endpoint->registration, &alpn, 1,
             &settings, sizeof(settings), nullptr, &endpoint->configuration))) return -4;
@@ -190,13 +214,13 @@ RD_EXPORT int rd_mobile_quic_send(Endpoint* endpoint, const uint8_t* bytes, uint
         --endpoint->pending;
         return 0;
     }
-    auto* packet = new (std::nothrow) PendingSend;
-    if (!packet) { --endpoint->pending; return -1; }
+    auto* packet = endpoint->AcquireSendBuffer();
+    if (!packet) { --endpoint->pending; return 0; }
     std::memcpy(packet->data.bytes.data(), bytes, length);
     packet->buffer = {length, packet->data.bytes.data()};
     if (QUIC_SUCCEEDED(endpoint->api->DatagramSend(endpoint->connection, &packet->buffer, 1, QUIC_SEND_FLAG_NONE, packet)))
         return 1;
-    delete packet;
+    endpoint->ReleaseSendBuffer(packet);
     --endpoint->pending;
     return -1;
 }

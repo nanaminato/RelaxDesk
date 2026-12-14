@@ -59,7 +59,10 @@ public sealed class DatagramVideoChannel : IVideoFrameChannel
     private static readonly TimeSpan AssemblyLifetime = TimeSpan.FromMilliseconds(150);
     private const int ProgressFrameBytes = 64 * 1024;
     private static readonly TimeSpan LargeFrameIdleLimit = TimeSpan.FromMilliseconds(350);
+    private static readonly TimeSpan LowBandwidthIdleLimit = TimeSpan.FromMilliseconds(500);
     private static readonly TimeSpan LargeFrameLifetime = TimeSpan.FromMilliseconds(1500);
+    private static readonly TimeSpan MaxLowBandwidthLifetime = TimeSpan.FromMilliseconds(4500);
+    private const double LowBandwidthThresholdBps = 2_500_000d;
 
     private enum RetirementReason { Expired, Capacity, NewerFrameCompleted }
 
@@ -75,14 +78,20 @@ public sealed class DatagramVideoChannel : IVideoFrameChannel
         public int Repaired;
         public readonly long Started = started;
         public long LastProgress = started;
-        public bool Expired(TimeProvider clock)
+        public bool Expired(TimeProvider clock, double observedBitsPerSecond = 0)
         {
             // A 1 MiB intra frame alone needs ~420 ms at 20 Mbit/s. Do not
             // extend on duplicates, or hold back newer complete frames.
             if (Length < ProgressFrameBytes) return clock.GetElapsedTime(Started) >= AssemblyLifetime;
             long now = clock.GetTimestamp();
-            return clock.GetElapsedTime(LastProgress, now) >= LargeFrameIdleLimit ||
-                clock.GetElapsedTime(Started, now) >= LargeFrameLifetime;
+            bool lowBandwidth = observedBitsPerSecond is > 0 and < LowBandwidthThresholdBps;
+            TimeSpan idleLimit = lowBandwidth ? LowBandwidthIdleLimit : LargeFrameIdleLimit;
+            TimeSpan totalLimit = lowBandwidth
+                ? TimeSpan.FromMilliseconds(Math.Clamp(Length * 8d / observedBitsPerSecond * 2500d,
+                    LargeFrameLifetime.TotalMilliseconds, MaxLowBandwidthLifetime.TotalMilliseconds))
+                : LargeFrameLifetime;
+            return clock.GetElapsedTime(LastProgress, now) >= idleLimit ||
+                clock.GetElapsedTime(Started, now) >= totalLimit;
         }
         public int Count;
 
@@ -144,6 +153,7 @@ public sealed class DatagramVideoChannel : IVideoFrameChannel
     private long? _lastTailProbe;
     private long _lastArrival, _lastMediaTimestamp;
     private double _arrivalJitter = double.NaN;
+    private double _observedBitsPerSecond;
     private int _depth;
 
     public DatagramVideoStatistics ReadStatistics()
@@ -304,7 +314,7 @@ public sealed class DatagramVideoChannel : IVideoFrameChannel
                 ReportRecoveryRead("silence");
                 throw new DatagramSilenceException();
             }
-            while (_pending.Count != 0 && _pending.GetValueAtIndex(0).Expired(_clock))
+            while (_pending.Count != 0 && _pending.GetValueAtIndex(0).Expired(_clock, _observedBitsPerSecond))
                 RetireThrough(_pending.GetKeyAtIndex(0), RetirementReason.Expired);
             if (IsHeartbeat(message.Span, out long latestSent))
             {
@@ -410,7 +420,7 @@ public sealed class DatagramVideoChannel : IVideoFrameChannel
         if (assembly.Length != bytes) return default;
         // A newer sequence can arrive first and expire before a lower one.
         // Keep its slot until the prefix expires or a frame advances the watermark.
-        if (assembly.Expired(_clock)) return default;
+        if (assembly.Expired(_clock, _observedBitsPerSecond)) return default;
         if (!parity)
         {
             if (assembly.Received[index]) return default;
@@ -443,6 +453,13 @@ public sealed class DatagramVideoChannel : IVideoFrameChannel
             }
         }
         if (assembly.Count != fragments) return default;
+        double assemblySeconds = _clock.GetElapsedTime(assembly.Started).TotalSeconds;
+        if (assembly.Length >= ProgressFrameBytes && assemblySeconds >= 0.05)
+        {
+            double frameBps = assembly.Length * 8d / assemblySeconds;
+            _observedBitsPerSecond = _observedBitsPerSecond == 0
+                ? frameBps : 0.4 * frameBps + 0.6 * _observedBitsPerSecond;
+        }
         if (assembly.Repaired > 0 && _recoveryDiagnostic is not null && _repairSamples < 16)
         {
             ++_repairSamples;

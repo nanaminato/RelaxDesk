@@ -200,6 +200,7 @@ public sealed partial class SessionClient : IDisposable
     public VideoPolicyLimits VideoLimits { get; private set; }
     public VideoProfile? RequestedVideoProfile { get; init; }
     public bool AdaptRelayVideo { get; init; }
+    public bool AllowRelayResolutionReduction { get; init; }
     public bool SupportsRelayProgress { get; private set; }
     private long lastRelayProgress;
     public bool ShouldReportRelayProgress()

@@ -200,6 +200,7 @@
   "video_resolution_original": "元の解像度",
   "video_bitrate": "映像目標ビットレート",
   "video_auto": "画質を自動調整",
+  "video_auto_resolution": "弱回線時に解像度を自動低下（滑らかさ優先）",
   "video_tip": "自動モードは上限内で通信状況に応じて調整します。",
   "video_apply": "適用",
   "probe_title": "RelaxDesk 初回フレームプローブ",

@@ -200,6 +200,7 @@
   "video_resolution_original": "Original",
   "video_bitrate": "Tasa de vídeo objetivo",
   "video_auto": "Calidad automática",
+  "video_auto_resolution": "Reducir resolución en redes débiles (priorizar fluidez)",
   "video_tip": "El modo automático se ajusta según la red dentro de estos límites.",
   "video_apply": "Aplicar",
   "probe_title": "Sonda de primer fotograma RelaxDesk",

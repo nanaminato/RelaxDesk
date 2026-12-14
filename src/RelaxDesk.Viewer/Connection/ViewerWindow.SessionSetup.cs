@@ -333,6 +333,7 @@ public sealed partial class ViewerWindow
                 RequestTcpVideoRebind = true,
                 OfferHevc = _offerHevc,
                 AdaptRelayVideo = requestVideoScaling,
+                AllowRelayResolutionReduction = requestVideoScaling && window._preferences.AutomaticVideoQuality && window._preferences.AutomaticResolutionReduction,
                 RequestedInitialVideoSettings = initialVideo,
                 RequestedVideoProfile = requestedVideoProfile,
                 RequestEncoderStatus = true,

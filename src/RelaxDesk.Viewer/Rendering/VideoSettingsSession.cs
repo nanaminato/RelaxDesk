@@ -293,7 +293,8 @@ public sealed partial class ViewerWindow
             {
                 var cap = relayModel.ApplyKnownHostLimits(new(_preferences.FramesPerSecond, _preferences.Bitrate,
                     relayModel.Current.Generation, _preferences.VideoMaximumHeight));
-                if (_relayBudget.Observe(sample, relayModel.Current, cap) is { } next)
+                if (_relayBudget.Observe(sample, relayModel.Current, cap,
+                        allowResolutionReduction: _preferences.AutomaticVideoQuality && AllowAutomaticScaling) is { } next)
                     RequestVideoSettings(next.FramesPerSecond, next.Bitrate, next.MaximumHeight, automaticAdjustment: true);
             }
             return;

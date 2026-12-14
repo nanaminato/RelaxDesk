@@ -200,6 +200,7 @@
   "video_resolution_original": "Original",
   "video_bitrate": "Target video bitrate",
   "video_auto": "Automatic quality",
+  "video_auto_resolution": "Reduce resolution on weak networks (smoothness first)",
   "video_tip": "Auto mode adjusts within these limits based on network conditions.",
   "video_apply": "Apply",
   "probe_title": "RelaxDesk First-Frame Probe",

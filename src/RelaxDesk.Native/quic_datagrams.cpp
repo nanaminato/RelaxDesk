@@ -210,7 +210,7 @@ HRESULT configure(Endpoint& self, const wchar_t* dll, PCCERT_CONTEXT certificate
     settings.IsSet.DatagramReceiveEnabled = TRUE;
     settings.DatagramReceiveEnabled = TRUE;
     settings.IsSet.IdleTimeoutMs = TRUE;
-    settings.IdleTimeoutMs = 8000;
+    settings.IdleTimeoutMs = 12000;
     settings.IsSet.KeepAliveIntervalMs = TRUE;
     settings.KeepAliveIntervalMs = 1500;
     settings.IsSet.StreamRecvWindowDefault = TRUE;

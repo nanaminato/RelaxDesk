@@ -290,6 +290,7 @@ internal sealed partial class RemoteDesktopSession
             OfferLosslessRgbTiles = OriginalPicture,
             RequestPointerSync = true,
             AdaptRelayVideo = !OriginalPicture,
+            AllowRelayResolutionReduction = !OriginalPicture && offeredPreferences.Automatic && offeredPreferences.AllowResolutionReduction,
             RequestVideoScaling = !OriginalPicture,
             RequestedInitialVideoSettings = offeredPreferences.RequestedSettings(allowScaling: !OriginalPicture),
             RequestPointerCompression = true,

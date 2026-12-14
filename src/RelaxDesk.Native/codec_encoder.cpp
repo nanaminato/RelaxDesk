@@ -244,9 +244,14 @@ void encoder_context::configure(UINT bitrate, settings_probe probe) {
     if (!peak_vbr && !quality_mode) set_cbr();
     if (SUCCEEDED(rate_mode_status)) settings |= 4;
     rate_mean_status = quality_mode ? E_NOTIMPL : codec_property(transform.Get(), CODECAPI_AVEncCommonMeanBitRate, bitrate);
+    if (!quality_mode) {
+        // Best-effort 1-second VBV buffer cap to curb oversized first-frame / scene-cut IDRs on thin links.
+        const UINT vbv_bytes = std::max<UINT>(65536u, bitrate / 8u);
+        codec_property(transform.Get(), CODECAPI_AVEncCommonBufferSize, vbv_bytes);
+    }
     // Use a 3-second GOP (capped at [fps, 300]) so 1Hz IDR frames do not periodically starve CBR text P-frames.
     const UINT default_gop = std::min(fps * 3u, 300u);
-    const UINT requested_gop = gop_seconds == 0 ? default_gop : fps * gop_seconds;
+    const UINT requested_gop = gop_seconds == 0 ? default_gop : std::min(fps * gop_seconds, 1800u);
     HRESULT gop_status = codec_property(transform.Get(), CODECAPI_AVEncMPVGOPSize, requested_gop);
     if (FAILED(gop_status) && requested_gop != default_gop)
         gop_status = codec_property(transform.Get(), CODECAPI_AVEncMPVGOPSize, default_gop);
@@ -582,7 +587,7 @@ struct encoder_preparation {
 static int32_t create_video_encoder(bool hevc, void* capture, uint32_t width, uint32_t height, uint32_t fps, uint32_t bitrate,
     int hardware, uint32_t gop_seconds, uint32_t rate_control, uint32_t quality_qp, void** encoder, bool prepare = false) {
     if (!encoder || !width || !height || (width & 1) || (height & 1) || width > 7680 || height > 4320 ||
-        fps < 1 || fps > 144 || bitrate < 100000 || bitrate > 100000000 || gop_seconds > 10 ||
+        fps < 1 || fps > 144 || bitrate < 100000 || bitrate > 100000000 || gop_seconds > 60 ||
         rate_control > 3 || quality_qp > 51 || (quality_qp != 0 && rate_control != 3)) return E_INVALIDARG;
     *encoder = nullptr;
     return guarded([&] {
@@ -644,7 +649,13 @@ RD int32_t rd_encoder_set_bitrate(void* encoder, uint32_t bitrate) {
     if (context->quality_mode) return S_OK;
     // Changing only the mean would leave the previous peak in force.
     if (context->peak_vbr) return E_NOTIMPL;
-    return context->rate_mean_status = rd_codec::codec_property(context->transform.Get(), CODECAPI_AVEncCommonMeanBitRate, bitrate);
+    const HRESULT hr = context->rate_mean_status =
+        rd_codec::codec_property(context->transform.Get(), CODECAPI_AVEncCommonMeanBitRate, bitrate);
+    if (SUCCEEDED(hr)) {
+        const UINT vbv_bytes = std::max<UINT>(65536u, bitrate / 8u);
+        rd_codec::codec_property(context->transform.Get(), CODECAPI_AVEncCommonBufferSize, vbv_bytes);
+    }
+    return hr;
 }
 
 RD int32_t rd_encoder_rate_control(void* encoder, uint32_t* mode, uint32_t* mean_bitrate,

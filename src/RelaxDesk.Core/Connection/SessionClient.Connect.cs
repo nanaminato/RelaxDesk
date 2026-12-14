@@ -306,7 +306,9 @@ public sealed partial class SessionClient
             RelayBootstrap = scalable && (ActiveTransport is DeviceRelayTransport ||
                 _directPeerAddress is not null && RelayVideoBudget.PublicPeer(_directPeerAddress));
             if (RelayBootstrap && ActiveTransport is DeviceRelayTransport) offered.Add(RelayVideoBudget.Progress);
-            initialOffer = RelayBootstrap ? RelayVideoBudget.Initial(RequestedInitialVideoSettings!) : RequestedInitialVideoSettings;
+            initialOffer = RelayBootstrap
+                ? RelayVideoBudget.Initial(RequestedInitialVideoSettings!, AllowRelayResolutionReduction)
+                : RequestedInitialVideoSettings;
             ConnectionStepChanged?.Invoke("password-request");
             await Wire.Write(Control, new Packet(
                 userName is not null ? FullControlProtocol.PasswordRequest : approvalOnly ? FullControlProtocol.Request : FullControlProtocol.PinnedRequest,

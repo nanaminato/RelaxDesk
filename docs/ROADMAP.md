@@ -21,6 +21,8 @@ Android 目前为实验性连接端：已进行真机连接及性能测试，仍
 
 [自适应连接架构](ADAPTIVE-CONNECTIVITY.md) 的 P0-A 已加入默认双栈监听、候选快照更新和连接诊断。P0-B 已实现设备记录迁移、受控候选发现和目录离线时的直连。P0-C 已加入[多地址竞争、网络变更取消和 ICE 提名回调](SHORT-OPTIMIZATIONS.md)。后续验证真实跨网切换、NAT 组合和路径恢复。双机验收依照该文档的网络矩阵记录。
 
+低带宽性能与连接稳定性的后续候选改进（默认保分辨率并按吞吐对齐码率与帧率、降分辨率作为显式弱网策略项、Opus FEC 闭环、可靠流长 GOP、延迟梯度降速、P 帧抗丢包与移动端 QUIC 加固等）见 [弱网快速恢复机制：低带宽与连接稳定性后续改进方向](WEAK-NETWORK-RECOVERY.md#低带宽与连接稳定性后续改进方向待实现)。
+
 ## 其他持续验收与后续重点
 
 无人值守、Worker 授权及云服务器复测按照 [无人值守与云服务器实现及验收](UNATTENDED-ACCESS.md) 推进。多用户独立会话（不依赖活动控制台）按 [多用户独立会话：RDP Loopback 技术验证](INDEPENDENT-SESSIONS.md) 推进：先取得目标 Windows Server 的探针证据，再进入 SessionProvider 架构改造。

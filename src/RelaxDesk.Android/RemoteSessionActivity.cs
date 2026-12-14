@@ -147,7 +147,8 @@ public sealed partial class RemoteSessionActivity : Activity, ISurfaceHolderCall
             {
                 int maximumHeight = prefs!.GetInt("maximum_height", 0);
                 videoPreferences = new AndroidVideoPreferences(prefs.GetInt("fps", 30), prefs.GetInt("bitrate", 8_000_000),
-                    prefs.GetBoolean("automatic", false), maximumHeight == 0 ? null : maximumHeight).Validate();
+                    prefs.GetBoolean("automatic", false), maximumHeight == 0 ? null : maximumHeight,
+                    prefs.GetBoolean("allow_resolution_reduction", false)).Validate();
             }
             catch (InvalidDataException) { videoPreferences = new(); }
         }
