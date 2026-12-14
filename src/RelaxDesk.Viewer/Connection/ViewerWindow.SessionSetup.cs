@@ -332,6 +332,7 @@ public sealed partial class ViewerWindow
                 LargeVideoFrameLost = protectVideo && requestVideoScaling ? LargeFrameLost : null,
                 RequestTcpVideoRebind = true,
                 OfferHevc = _offerHevc,
+                AdaptRelayVideo = requestVideoScaling,
                 RequestedInitialVideoSettings = initialVideo,
                 RequestedVideoProfile = requestedVideoProfile,
                 RequestEncoderStatus = true,

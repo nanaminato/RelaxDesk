@@ -98,7 +98,7 @@ internal sealed partial class RemoteDesktopSession
                             global::Android.Util.Log.Info("RelaxDesk", $"video_request height={change.MaximumHeight} bitrate={change.Bitrate} fps={change.FramesPerSecond}");
                     },
                     allowScaling: client.SupportsVideoScaling, initialLimits: client.VideoLimits,
-                    negotiatedPreferences: offeredPreferences)
+                    negotiatedPreferences: offeredPreferences, relayBootstrap: client.RelayBootstrap)
                 : throw new InvalidDataException("Host does not support video settings");
 
         var audioVideoClock = new AudioPlaybackClock();
@@ -289,6 +289,7 @@ internal sealed partial class RemoteDesktopSession
             DeflateOnly = OriginalPicture,
             OfferLosslessRgbTiles = OriginalPicture,
             RequestPointerSync = true,
+            AdaptRelayVideo = !OriginalPicture,
             RequestVideoScaling = !OriginalPicture,
             RequestedInitialVideoSettings = offeredPreferences.RequestedSettings(allowScaling: !OriginalPicture),
             RequestPointerCompression = true,

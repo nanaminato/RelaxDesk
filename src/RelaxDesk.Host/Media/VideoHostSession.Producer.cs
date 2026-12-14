@@ -24,6 +24,8 @@ internal static partial class VideoHostSession
         string Backend,
         string[] Capabilities,
         Func<bool> RequestedKeyFrame,
+        Func<bool> ReliableVideo,
+        Func<bool> WaitForViewer,
         Action<string, long, Exception> Failed,
         CancellationToken Cancellation,
         WindowsDisplaySelection? DisplaySelection,
@@ -688,8 +690,15 @@ internal static partial class VideoHostSession
                     }
                     // RGB and 4:4:4 can skip unsent captures. Keep at most one pending
                     // frame behind the sender to limit capture and encode work on a slow link.
-                    int queueLimit = highChroma is null && MediaProtocol.IsStandardVideo(codec)
+                    int queueLimit = !options.ReliableVideo() && highChroma is null && MediaProtocol.IsStandardVideo(codec)
                         ? QuicSendStatistics.HostVideoQueueCapacity : 1;
+                    if (!serviceSecure && options.ReliableVideo() && options.WaitForViewer())
+                    {
+                        long started = Stopwatch.GetTimestamp();
+                        if (ct.WaitHandle.WaitOne(8)) break;
+                        reportQueueWait?.Invoke(Stopwatch.GetTimestamp() - started);
+                        continue;
+                    }
                     if (!serviceSecure && queue.Depth >= queueLimit)
                     {
                         // Capture has not started, so the full queue does not increment the drop count.

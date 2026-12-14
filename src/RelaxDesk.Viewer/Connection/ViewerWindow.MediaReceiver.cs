@@ -240,6 +240,8 @@ public sealed partial class ViewerWindow
                     stage = "media-validate";
                     long receivedAt = Stopwatch.GetTimestamp();
                     window._pointerFrameForVerification?.Invoke(frame);
+                    if (_connection.ShouldReportRelayProgress())
+                        window._outgoing.TryWrite(new Packet(RelayVideoBudget.Progress, ++window._sequence, Revision: frame.Sequence));
                     Interlocked.Exchange(ref _lastVideoReceived, frame.Sequence);
                     Interlocked.Increment(ref _receivedFrames);
                     int frameBytes = MediaProtocol.HeaderSize + frame.Metadata.Length + frame.Data.Length;

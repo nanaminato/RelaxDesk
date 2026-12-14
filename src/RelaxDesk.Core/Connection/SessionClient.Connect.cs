@@ -47,6 +47,7 @@ public sealed partial class SessionClient
         LosslessRgbDelta.Capability,
         MediaProtocol.H264444SixThreads,
         MediaProtocol.H264444ShortGop,
+        RelayVideoBudget.Progress,
         DatagramVideoChannel.RepairCapability,
         VideoPauseProtocol.Capability
     ];
@@ -300,6 +301,12 @@ public sealed partial class SessionClient
                 throw new InvalidDataException("Invalid video profile request");
             if (!VideoSettingsProtocol.ValidInitialRequest(RequestedInitialVideoSettings, RequestVideoScaling))
                 throw new InvalidDataException("Invalid initial video settings request");
+            bool scalable = AdaptRelayVideo && RequestVideoScaling && RequestedInitialVideoSettings is not null &&
+                !DeflateOnly && !OfferH264444;
+            RelayBootstrap = scalable && (ActiveTransport is DeviceRelayTransport ||
+                _directPeerAddress is not null && RelayVideoBudget.PublicPeer(_directPeerAddress));
+            if (RelayBootstrap && ActiveTransport is DeviceRelayTransport) offered.Add(RelayVideoBudget.Progress);
+            initialOffer = RelayBootstrap ? RelayVideoBudget.Initial(RequestedInitialVideoSettings!) : RequestedInitialVideoSettings;
             ConnectionStepChanged?.Invoke("password-request");
             await Wire.Write(Control, new Packet(
                 userName is not null ? FullControlProtocol.PasswordRequest : approvalOnly ? FullControlProtocol.Request : FullControlProtocol.PinnedRequest,
@@ -314,7 +321,7 @@ public sealed partial class SessionClient
                 InputVersion: RequestedInputVersion,
                 DisplayVersion: RequestedDisplayVersion,
                 VideoVersion: RequestedVideoVersion,
-                VideoSettings: RequestedInitialVideoSettings,
+                VideoSettings: initialOffer,
                 VideoScaling: RequestVideoScaling ? true : null,
                 VideoProfile: RequestedVideoProfile,
                 RequestEncoderStatus: RequestEncoderStatus,
@@ -630,6 +637,11 @@ public sealed partial class SessionClient
         }
         int Count(string key) => counts.GetValueOrDefault(key);
 
+        int progress = Count(RelayVideoBudget.Progress);
+        if (progress > 1 || progress == 1 && (!RelayBootstrap || ActiveTransport is not DeviceRelayTransport))
+            throw new AuthenticationException("Invalid Relay progress negotiation");
+        SupportsRelayProgress = progress == 1;
+
         int pauseMarkers = Count(VideoPauseProtocol.Capability);
         if (pauseMarkers > 1 || pauseMarkers == 1 && !RequestVideoPause)
             throw new AuthenticationException("Invalid video pause negotiation");
@@ -779,7 +791,7 @@ public sealed partial class SessionClient
             !VideoPolicy.ValidLimits(approval.VideoLimits, VideoSettings) || approval.VideoProfile is not null ||
             approval.RequestEncoderStatus || approval.EncoderStatus is not null)
             throw new AuthenticationException("Invalid initial video settings");
-        if (RequestedInitialVideoSettings is { } requestedInitial && VideoSettings is { } initial &&
+        if (initialOffer is { } requestedInitial && VideoSettings is { } initial &&
             !VideoPolicy.ValidGrant(requestedInitial, initial, approval.VideoLimits, SupportsVideoScaling))
             throw new AuthenticationException("Initial video settings exceed the request or contain inconsistent policy limits");
         VideoLimits = approval.VideoLimits;

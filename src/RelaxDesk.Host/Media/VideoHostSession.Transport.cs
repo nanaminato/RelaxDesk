@@ -117,6 +117,9 @@ internal static partial class VideoHostSession
             _chromaPacer = _highChroma is null ? null : new ChromaCapturePacer();
             var producerOptions = new ProducerOptions(
                 Queue: _queue,
+                WaitForViewer: () => _relayWindow?.Wait(Interlocked.Read(ref _lastVideoWritten), Environment.TickCount64) == true,
+                ReliableVideo: () => Volatile.Read(ref _activeRecovered) is null &&
+                    (_quicBudget == 0 || Volatile.Read(ref _fallbackRequested) != 0),
                 Backend: backend,
                 Capabilities: _capabilities,
                 RequestedKeyFrame: () => Interlocked.Exchange(ref _forceKeyFrame, 0) != 0,
@@ -723,8 +726,9 @@ internal static partial class VideoHostSession
 
                     using var deadline = CancellationTokenSource.CreateLinkedTokenSource(
                         _quicBudget != 0 && !usingStandby && !usingRecoveredUdp ? _initialUdpLifetime!.Token : _session!.Token);
-                    if (!losslessTcp) deadline.CancelAfter(TimeSpan.FromSeconds(2));
                     int frameBytes = MediaProtocol.HeaderSize + frame.Metadata.Length + frame.Data.Length;
+                    if (!losslessTcp) deadline.CancelAfter(RelayVideoBudget.WriteLimit(frameBytes,
+                        output is TcpTlsVideoChannel && frame.KeyFrame));
                     var sendPacer = frame.Codec == MediaCodec.H264444 && output is TcpTlsVideoChannel ? _chromaPacer : null;
                     var timer = Stopwatch.StartNew();
                     sendPacer?.BeginSend(frameBytes);
@@ -772,7 +776,7 @@ internal static partial class VideoHostSession
                         else
                         {
                             using var tcpDeadline = CancellationTokenSource.CreateLinkedTokenSource(_session.Token);
-                            tcpDeadline.CancelAfter(TimeSpan.FromSeconds(2));
+                            tcpDeadline.CancelAfter(RelayVideoBudget.WriteLimit(frameBytes, frame.KeyFrame));
                             await _standbyVideo.Write(frame, tcpDeadline.Token);
                         }
                         RetireInitialVideoPath();

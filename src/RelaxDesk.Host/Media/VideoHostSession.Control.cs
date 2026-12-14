@@ -67,6 +67,15 @@ internal static partial class VideoHostSession
                     SessionControl.Read(_controlTraffic, _session!.Token));
                 if (await TryHandleSpecialControlPacketAsync(packet)) continue;
 
+                if (_relayWindow is not null && packet.Kind == RelayVideoBudget.Progress)
+                {
+                    if (packet.Revision <= 0 || packet != new Packet(RelayVideoBudget.Progress, packet.Sequence, Revision: packet.Revision) ||
+                        !_gate.AcceptControl(new Packet("ping-v2", packet.Sequence)))
+                        throw new InvalidDataException("Invalid Relay receive report");
+                    if (packet.Revision <= Interlocked.Read(ref _lastEncoded))
+                        _relayWindow.Report(packet.Revision, Environment.TickCount64);
+                    continue;
+                }
                 bool progressProbe = _canRebind && packet == new Packet("ping-v2", packet.Sequence,
                     Text: TcpVideoRebindProtocol.Capability, QueryVideoQueue: true);
                 if (!_gate.AcceptControl(progressProbe ? packet with { Text = null } : packet))

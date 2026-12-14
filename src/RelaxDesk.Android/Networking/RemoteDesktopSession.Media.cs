@@ -292,7 +292,8 @@ internal sealed partial class RemoteDesktopSession
             var network = client.ReadVideoNetworkStatistics();
             settings.Observe(new ConnectionQualitySample(qualityClock.Elapsed.TotalSeconds, rtt,
                 sample.TotalReceived, Interlocked.Read(ref mediaBytes), sample.TotalDropped,
-                client.VideoTransportRevision, client.HostVideoQueue, network?.HostSend, UsesDatagramVideo: network is not null));
+                client.VideoTransportRevision, client.HostVideoQueue, network?.HostSend, UsesDatagramVideo: network is not null,
+                Relay: client.ReadSessionPaths().Video == SessionPath.Relay));
         }
     }
 
@@ -307,6 +308,8 @@ internal sealed partial class RemoteDesktopSession
         {
             long readStarted = Stopwatch.GetTimestamp();
             var frame = await client.Video.Read(ct).ConfigureAwait(false);
+            if (client.ShouldReportRelayProgress())
+                controlQueue.TryWrite(new Packet(RelayVideoBudget.Progress, Revision: frame.Sequence));
             videoRecovery.ObserveFrame(frame.Sequence);
             diagnostics.Add("video_read_wait", Stopwatch.GetElapsedTime(readStarted).TotalMilliseconds);
             if (revision != client.VideoTransportRevision)

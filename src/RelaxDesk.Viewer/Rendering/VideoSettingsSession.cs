@@ -11,6 +11,7 @@ public sealed partial class ViewerWindow
     private ViewerVideoSettings? _videoSettingsSession;
     private MediaCodec? _settingsCodec;
     private bool _restoreVideoPreferences;
+    private RelayVideoBudget? _relayBudget;
     private bool _allowVideoScaling;
     private bool _followWindowResolution;
     private bool _windowResolutionPending;
@@ -33,6 +34,7 @@ public sealed partial class ViewerWindow
         _sessionVideoPreferences = videoPreferences;
         _settingsCodec = null;
         _videoMenuState = null;
+        _relayBudget = connection.RelayBootstrap ? new() : null;
         _restoreVideoPreferences = connection.RequestedInitialVideoSettings is null;
         _automaticResolutionLimit = _allowVideoScaling ? initialAutomaticHeight : null;
         _qualityRecovery = new();
@@ -273,6 +275,25 @@ public sealed partial class ViewerWindow
 
     private void ObserveAutomaticVideoQuality(ConnectionQualitySample sample)
     {
+        if (sample.Relay && _allowVideoScaling && MediaProtocol.IsStandardVideo(_settingsCodec))
+        {
+            _relayBudget ??= new();
+            if (!_restoreVideoPreferences && _videoSettingsSession is { Ready: true } relayModel)
+            {
+                var cap = relayModel.ApplyKnownHostLimits(new(_preferences.FramesPerSecond, _preferences.Bitrate,
+                    relayModel.Current.Generation, _preferences.VideoMaximumHeight));
+                if (_relayBudget.Observe(sample, relayModel.Current, cap) is { } next)
+                    RequestVideoSettings(next.FramesPerSecond, next.Bitrate, next.MaximumHeight, automaticAdjustment: true);
+            }
+            return;
+        }
+        if (!sample.Relay && _relayBudget is not null)
+        {
+            _relayBudget = null;
+            _restoreVideoPreferences = true;
+            TryRestoreVideoPreferences();
+            return;
+        }
         _qualityRecovery.ObservePath(sample.TransportRevision);
         if (_preferences.AutomaticVideoQuality && _fileClient is { } files)
             files.SetLinkRateCeiling(_fileBudget.Observe(sample.RttMilliseconds,

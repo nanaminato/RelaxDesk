@@ -22,7 +22,7 @@ public sealed record AndroidVideoPreferences(int FramesPerSecond = 30, int Bitra
 // A desired change waits for presentation + acknowledgement + protocol cooldown.
 public sealed class AndroidVideoSettings(VideoSettings initial, AndroidVideoPreferences preferences,
     Action<Packet> send, TimeProvider? clock = null, bool allowScaling = false,
-    VideoPolicyLimits initialLimits = VideoPolicyLimits.None, AndroidVideoPreferences? negotiatedPreferences = null)
+    VideoPolicyLimits initialLimits = VideoPolicyLimits.None, AndroidVideoPreferences? negotiatedPreferences = null, bool relayBootstrap = false)
 {
     readonly object sync = new();
     readonly ViewerVideoSettings model = new(initial, clock, initialLimits, allowScaling);
@@ -31,6 +31,7 @@ public sealed class AndroidVideoSettings(VideoSettings initial, AndroidVideoPref
     VideoQualityRecovery recovery = new();
     public bool LargeFrameProtection { get { lock (sync) return recovery.Active; } }
     bool restore = preferences != negotiatedPreferences;
+    RelayVideoBudget? relay = relayBootstrap ? new() : null;
 
     public VideoSettings Current { get { lock (sync) return model.Current; } }
     public string? LimitDescription { get { lock (sync) return VideoPolicy.DescribeLimits(model.Current, model.Limits); } }
@@ -71,7 +72,7 @@ public sealed class AndroidVideoSettings(VideoSettings initial, AndroidVideoPref
     {
         lock (sync)
         {
-            if (!allowScaling || restore || recovery.OnLargeFrameLoss(model, seconds) is not { } target) return false;
+            if (relay is not null || !allowScaling || restore || recovery.OnLargeFrameLoss(model, seconds) is not { } target) return false;
             Request(target);
             return true;
         }
@@ -114,6 +115,25 @@ public sealed class AndroidVideoSettings(VideoSettings initial, AndroidVideoPref
     {
         lock (sync)
         {
+            if (sample.Relay && allowScaling)
+            {
+                relay ??= new();
+                if (model.Ready && !restore)
+                {
+                    var ceiling = model.ApplyKnownHostLimits(new(desired.FramesPerSecond, desired.Bitrate,
+                        model.Current.Generation, desired.MaximumHeight));
+                    if (relay.Observe(sample, model.Current, ceiling) is { } targetRelay) Request(targetRelay);
+                }
+                return;
+            }
+            if (relay is not null)
+            {
+                relay = null;
+                recovery = new();
+                restore = true;
+                Pump(sample.Seconds);
+                return;
+            }
             recovery.ObservePath(sample.TransportRevision);
             if (recovery.Active)
             {

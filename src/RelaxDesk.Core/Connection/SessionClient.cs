@@ -199,6 +199,19 @@ public sealed partial class SessionClient : IDisposable
     public VideoSettings? VideoSettings { get; private set; }
     public VideoPolicyLimits VideoLimits { get; private set; }
     public VideoProfile? RequestedVideoProfile { get; init; }
+    public bool AdaptRelayVideo { get; init; }
+    public bool SupportsRelayProgress { get; private set; }
+    private long lastRelayProgress;
+    public bool ShouldReportRelayProgress()
+    {
+        if (!SupportsRelayProgress || ReadSessionPaths().Video != SessionPath.Relay) return false;
+        long now = Environment.TickCount64;
+        if (lastRelayProgress != 0 && now - lastRelayProgress < 65) return false;
+        lastRelayProgress = now;
+        return true;
+    }
+    public bool RelayBootstrap { get; private set; }
+    private VideoSettings? initialOffer;
     public VideoSettings? RequestedInitialVideoSettings { get; init; }
     public bool RequestEncoderStatus { get; init; }
     public DisplaySessionInfo? DisplayState { get; private set; }
