@@ -19,6 +19,8 @@ public sealed class H264Encoder : IDisposable
 {
     private sealed class Context : ThreadOwned
     {
+        public Context(nint prepared) => Handle = prepared;
+
         public Context(DxgiCaptureBackend? capture, int width, int height, bool hardware, int fps, int bitrate, int gopSeconds,
             VideoRateControlPreference rateControl, int qualityQp, bool hevc)
         {
@@ -41,6 +43,50 @@ public sealed class H264Encoder : IDisposable
         }
         public nint Value { get { Verify(); return Handle; } }
         protected override void Destroy(nint handle) => NativeMethods.rd_encoder_destroy(handle);
+    }
+
+    // Both preparation and adoption belong to the capture thread. Only the
+    // native device snapshot is available to the MTA initialization worker.
+    public sealed class Preparation : IDisposable
+    {
+        private readonly int owner = Environment.CurrentManagedThreadId;
+        private nint pending;
+
+        public Preparation(DxgiCaptureBackend capture, int width, int height, int fps, int bitrate,
+            int gop, VideoRateControlPreference rate, int qp, bool hevc)
+        {
+            NativeMethods.Check(NativeMethods.rd_encoder_prepare(capture.NativeContext, (uint)width, (uint)height,
+                (uint)fps, (uint)bitrate, (uint)gop, (uint)rate, (uint)qp, hevc ? 1 : 0, out pending));
+        }
+
+        public H264Encoder? TryTake(DxgiCaptureBackend capture)
+        {
+            VerifyOwner();
+            ObjectDisposedException.ThrowIf(pending == 0, this);
+            int result = NativeMethods.rd_encoder_take(pending, capture.NativeContext, out var handle);
+            if (result == 1) return null;
+            NativeMethods.Check(result);
+            return new H264Encoder(handle);
+        }
+
+        private void VerifyOwner()
+        {
+            if (owner != Environment.CurrentManagedThreadId)
+                throw new InvalidOperationException("Encoder preparation is thread-affine");
+        }
+
+        public void Dispose()
+        {
+            VerifyOwner();
+            if (pending != 0) NativeMethods.rd_encoder_cancel_prepare(pending);
+            pending = 0;
+        }
+    }
+
+    private H264Encoder(nint prepared)
+    {
+        _context = new Context(prepared);
+        Hardware = true;
     }
 
     private readonly Context _context;

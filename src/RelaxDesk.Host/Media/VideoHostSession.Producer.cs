@@ -412,6 +412,10 @@ internal static partial class VideoHostSession
         string stage = "capture-init";
         Exception? producerFailure = null;
         bool forceSoftware = false, forceNextKeyFrame = false, inServiceSecure = false;
+        H264Encoder.Preparation? preparing = null;
+        (VideoSettings Settings, DxgiCaptureBackend Capture, MediaCodec Codec, int Width, int Height) warmKey = default;
+        int warmBitrate = 0;
+        long warmStarted = 0, warmSequence = 0;
         var activeVideo = video?.Current ?? VideoSettingsProtocol.Default;
         var pacer = new VideoFramePacer();
         int videoKeyAttempts = 0;
@@ -599,11 +603,71 @@ internal static partial class VideoHostSession
                             (desired.FramesPerSecond != activeVideo.FramesPerSecond ||
                              VideoSettingsProtocol.EncodedSize(encoderSourceWidth, encoderSourceHeight, desired.MaximumHeight) !=
                              VideoSettingsProtocol.EncodedSize(encoderSourceWidth, encoderSourceHeight, activeVideo.MaximumHeight));
-                        bitrateOnlySettingsChange = encoder is not null && !rebuildEncoder && desired.Bitrate != activeVideo.Bitrate;
-                        if (rebuildEncoder) { encoder?.Dispose(); encoder = null; softwareEncodeRate.Reset(); }
-                        activeVideo = desired;
-                        forceNextKeyFrame = true;
-                        videoKeyAttempts = 0;
+                        H264Encoder? next = null;
+                        bool waiting = false;
+                        if (rebuildEncoder && encoder is { Hardware: true } && capture is DxgiCaptureBackend source &&
+                            !serviceSecure && !forceSoftware && !qualitySwitchPending && highChroma is null &&
+                            MediaProtocol.IsStandardVideo(codec) && disableHevc?.Invoke() != true)
+                        {
+                            var key = (desired, source, codec, encoderSourceWidth, encoderSourceHeight);
+                            try
+                            {
+                                if (preparing is null || warmKey != key)
+                                {
+                                    preparing?.Dispose();
+                                    preparing = null;
+                                    warmKey = key;
+                                    warmStarted = Stopwatch.GetTimestamp();
+                                    warmSequence = sequence;
+                                    warmBitrate = bitrateTarget?.Invoke(desired.Bitrate).Bitrate ?? desired.Bitrate;
+                                    var size = VideoSettingsProtocol.EncodedSize(encoderSourceWidth, encoderSourceHeight, desired.MaximumHeight);
+                                    preparing = new(source, size.Item1, size.Item2, desired.FramesPerSecond, warmBitrate,
+                                        gopSeconds, activeRateControl, activeRateControl == VideoRateControlPreference.ConstantQuality ? qualityQp : 0,
+                                        codec == MediaCodec.Hevc);
+                                }
+                                next = preparing.TryTake(source);
+                                waiting = next is null;
+                                if (!waiting)
+                                {
+                                    videoSettingsApplyStarted = warmStarted;
+                                    videoSettingsEncoderInitMs = Stopwatch.GetElapsedTime(warmStarted).TotalMilliseconds;
+                                    HostSessionLog.Write($"encoder_prepare result=ready generation={desired.Generation} old_frames={sequence - warmSequence} elapsed_ms={videoSettingsEncoderInitMs:F1}");
+                                }
+                            }
+                            catch (Exception error) when (error is ExternalException or EntryPointNotFoundException)
+                            {
+                                // A device with only one simultaneous hardware session can
+                                // still switch by releasing the old encoder before creation.
+                                HostSessionLog.Write($"encoder_prepare result=fallback hresult=0x{error.HResult:X8}");
+                            }
+                        }
+                        if (!waiting)
+                        {
+                            preparing?.Dispose();
+                            preparing = null;
+                            bitrateOnlySettingsChange = encoder is not null && !rebuildEncoder && desired.Bitrate != activeVideo.Bitrate;
+                            if (rebuildEncoder)
+                            {
+                                encoder?.Dispose();
+                                encoder = next;
+                                softwareEncodeRate.Reset();
+                                if (next is not null)
+                                {
+                                    configuredBitrate = warmBitrate;
+                                    rejectedBitrate = 0;
+                                    awaitBitrateKeyFrame = false;
+                                }
+                            }
+                            activeVideo = desired;
+                            forceNextKeyFrame = true;
+                            videoKeyAttempts = 0;
+                        }
+                        else videoSettingsApplyStarted = 0; // continue publishing the acknowledged generation
+                    }
+                    else if (preparing is not null)
+                    {
+                        preparing.Dispose();
+                        preparing = null;
                     }
                     var (desiredBitrate, queueOnly) = bitrateTarget?.Invoke(activeVideo.Bitrate) ?? (activeVideo.Bitrate, false);
                     int effectiveFps = activeVideo.FramesPerSecond;
@@ -1165,6 +1229,7 @@ internal static partial class VideoHostSession
                     HostSessionLog.Write($"cleanup_error stage={resourceStage} error_type={error.GetType().Name} hresult=0x{error.HResult:X8} reason={error.Message}");
                 }
             }
+            Release(preparing, "encoder-prepare-dispose");
             Release(encoder, "encoder-dispose");
             Release(capture, "capture-dispose");
             if (measureChromaCpu && highChromaEncoder is not null)

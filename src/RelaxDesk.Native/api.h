@@ -47,6 +47,10 @@ RD void rd_capture_destroy(void* context);
 RD int32_t rd_encoder_set_bitrate(void* encoder, uint32_t bitrate);
 RD int32_t rd_encoder_rate_control(void* encoder, uint32_t* mode, uint32_t* mean_bitrate,
     uint32_t* media_bitrate, int32_t* mode_status, int32_t* bitrate_status);
+RD int32_t rd_encoder_prepare(void* capture, uint32_t width, uint32_t height, uint32_t fps, uint32_t bitrate,
+    uint32_t gop, uint32_t rate, uint32_t qp, int hevc, void** pending);
+RD int32_t rd_encoder_take(void* pending, void* capture, void** encoder);
+RD void rd_encoder_cancel_prepare(void* pending);
 RD int32_t rd_hevc_encoder_create(void* capture, uint32_t width, uint32_t height, uint32_t fps, uint32_t bitrate,
     uint32_t gop_seconds, uint32_t rate_control, uint32_t quality_qp, void** encoder);
 RD int32_t rd_encoder_create(void* capture, uint32_t width, uint32_t height, uint32_t fps, uint32_t bitrate, int hardware, void** encoder);

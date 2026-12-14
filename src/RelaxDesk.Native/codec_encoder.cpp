@@ -4,6 +4,7 @@
 #include "codec_encode_y.h"
 #include "codec_encode_uv.h"
 #include <algorithm>
+#include <future>
 
 namespace rd_codec {
 
@@ -568,8 +569,18 @@ ComPtr<IMFSample> encoder_context::gpu_sample() {
 
 using rd_codec::encoder_context;
 
+// The owner constructs and destroys the encoder (including its MTA lifetime).
+// The worker only configures a fresh transform against a snapshot of the
+// D3D references. It never touches duplication, submits frames or changes
+// the live immediate context. Destroying work joins before releasing state.
+struct encoder_preparation {
+    std::unique_ptr<encoder_context> instance;
+    ComPtr<ID3D11Device> device;
+    std::future<HRESULT> work;
+};
+
 static int32_t create_video_encoder(bool hevc, void* capture, uint32_t width, uint32_t height, uint32_t fps, uint32_t bitrate,
-    int hardware, uint32_t gop_seconds, uint32_t rate_control, uint32_t quality_qp, void** encoder) {
+    int hardware, uint32_t gop_seconds, uint32_t rate_control, uint32_t quality_qp, void** encoder, bool prepare = false) {
     if (!encoder || !width || !height || (width & 1) || (height & 1) || width > 7680 || height > 4320 ||
         fps < 1 || fps > 144 || bitrate < 100000 || bitrate > 100000000 || gop_seconds > 10 ||
         rate_control > 3 || quality_qp > 51 || (quality_qp != 0 && rate_control != 3)) return E_INVALIDARG;
@@ -577,10 +588,54 @@ static int32_t create_video_encoder(bool hevc, void* capture, uint32_t width, ui
     return guarded([&] {
         auto instance = std::make_unique<encoder_context>(width, height, fps, gop_seconds, rate_control, quality_qp);
         instance->hevc = hevc;
+        if (prepare) {
+            auto& source = *static_cast<capture_context*>(capture);
+            source.lifetime.verify();
+            auto pending = std::make_unique<encoder_preparation>();
+            pending->device = source.graphics.device;
+            pending->instance = std::move(instance);
+            pending->work = std::async(std::launch::async,
+                [e=pending->instance.get(), graphics=source.graphics, texture=source.texture, bitrate] {
+                    return guarded([&] {
+                        capture_context snapshot;
+                        snapshot.graphics = graphics;
+                        snapshot.texture = texture;
+                        e->initialize(&snapshot, true, bitrate);
+                        e->capture = nullptr;
+                    });
+                });
+            *encoder = pending.release();
+            return;
+        }
         instance->initialize(static_cast<capture_context*>(capture), hardware != 0, bitrate);
         *encoder = instance.release();
     });
 }
+
+RD int32_t rd_encoder_prepare(void* capture, uint32_t width, uint32_t height, uint32_t fps, uint32_t bitrate,
+    uint32_t gop, uint32_t rate, uint32_t qp, int hevc, void** pending) {
+    if (!capture) return E_INVALIDARG;
+    return create_video_encoder(hevc != 0, capture, width, height, fps, bitrate, 1, gop, rate, qp, pending, true);
+}
+
+RD int32_t rd_encoder_take(void* pending, void* capture, void** encoder) {
+    if (!pending || !capture || !encoder) return E_INVALIDARG;
+    *encoder = nullptr;
+    auto& p = *static_cast<encoder_preparation*>(pending);
+    if (!p.work.valid() || !p.instance) return E_INVALIDARG;
+    if (p.work.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return S_FALSE;
+    return guarded([&] {
+        auto& source = *static_cast<capture_context*>(capture);
+        source.lifetime.verify();
+        p.instance->lifetime.verify();
+        check(p.work.get(), "prepare hardware encoder");
+        if (p.device.Get() != source.graphics.device.Get()) check(E_FAIL, "capture device changed");
+        p.instance->capture = &source;
+        *encoder = p.instance.release();
+    });
+}
+
+RD void rd_encoder_cancel_prepare(void* pending) { delete static_cast<encoder_preparation*>(pending); }
 
 RD int32_t rd_encoder_set_bitrate(void* encoder, uint32_t bitrate) {
     if (!encoder || bitrate < 100000 || bitrate > 100000000) return E_INVALIDARG;
