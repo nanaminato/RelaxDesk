@@ -17,6 +17,8 @@ internal sealed partial class DeviceDirectoryWindow : Window
     private readonly CheckBox _enabled = new();
     private readonly PasswordBox _invite = new() { MaxLength = 32, MinHeight = 28 };
     private readonly Button? _activate;
+    private readonly TextBox _management = new() { MaxLength = 256 };
+    private readonly Button? _approve;
     private readonly CheckBox _useSystemProxy = new() { Margin = new(0, 8, 0, 0), IsChecked = true };
     private readonly TextBox _origin = new() { MaxLength = 256 };
     private readonly TextBox _namespaceId = new() { MaxLength = 40 };
@@ -120,8 +122,21 @@ internal sealed partial class DeviceDirectoryWindow : Window
             content.Children.Add(_invite);
             content.Children.Add(_activate);
             _activate.Click += async (_, _) => await Lookup(activate: true);
-            _origin.TextChanged += (_, _) => _invite.Clear();
-            _namespaceId.TextChanged += (_, _) => _invite.Clear();
+            Field(content, _management, "Directory.AdminOrigin");
+            _management.Text = DirectoryPreferences.ReadAdmin(ReadSettings());
+            var manage = ActionButton("Directory.AdminOpen");
+            _approve = ActionButton("Directory.AdminApprove");
+            manage.Click += (_, _) => OpenAdmin();
+            _approve.Click += async (_, _) => await Lookup(approve: true);
+            content.Children.Add(manage);
+            content.Children.Add(_approve);
+            void ResetAdmin(object sender, TextChangedEventArgs e)
+            {
+                _invite.Clear();
+                _management.Text = DirectoryPreferences.ReadAdmin(ReadSettings());
+            }
+            _origin.TextChanged += ResetAdmin;
+            _namespaceId.TextChanged += ResetAdmin;
             content.Children.Add(_fingerprint);
         }
         content.Children.Add(_status);
@@ -172,6 +187,7 @@ internal sealed partial class DeviceDirectoryWindow : Window
         if (_serverPicker is not null) _serverPicker.IsEnabled = idle;
         _origin.IsEnabled = _namespaceId.IsEnabled = _useSystemProxy.IsEnabled = _deviceId.IsEnabled = _lookup.IsEnabled = idle && _enabled.IsChecked == true;
         if (_activate is not null) _activate.IsEnabled = _invite.IsEnabled = _lookup.IsEnabled;
+        if (_approve is not null) _approve.IsEnabled = _lookup.IsEnabled;
         _connect.IsEnabled = idle && _relayTarget is not null;
     }
 
@@ -287,13 +303,26 @@ internal sealed partial class DeviceDirectoryWindow : Window
         DialogResult = true;
     }
 
-    private async Task Lookup(bool activate = false)
+    private void OpenAdmin()
+    {
+        var page = ViewerAccess.AdminPage(_management.Text);
+        if (page is null) { SetStatus("Directory.InvalidSettings"); return; }
+        try
+        {
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(page.AbsoluteUri) { UseShellExecute = true });
+            if (ReadSettings() is { } settings) DirectoryPreferences.RememberAdmin(settings, page);
+        }
+        catch (Exception e) when (e is System.ComponentModel.Win32Exception or IOException or SecurityException or UnauthorizedAccessException)
+        { SetStatus("Directory.Unavailable"); }
+    }
+
+    private async Task Lookup(bool activate = false, bool approve = false)
     {
         if (_query is not null) return;
         var settings = ReadSettings();
         if (settings is null) { SetStatus("Directory.InvalidSettings"); return; }
         string id = _deviceId.Text.Trim();
-        if (!activate && !DeviceDirectoryProtocol.IsDeviceId(id)) { SetStatus("Directory.InvalidId"); return; }
+        if (!activate && !approve && !DeviceDirectoryProtocol.IsDeviceId(id)) { SetStatus("Directory.InvalidId"); return; }
         using var cancellation = new CancellationTokenSource();
         _query = cancellation;
         ResetLookup();
@@ -307,9 +336,23 @@ internal sealed partial class DeviceDirectoryWindow : Window
             if (verified is null) return;
             if (verified != settings && !(_rememberServer is null ? TrySaveSettings(verified) : await Remember(verified))) return;
             cancellation.Token.ThrowIfCancellationRequested();
-            if (activate)
+            if (activate || approve)
             {
                 using var client = new DeviceDirectoryClient(verified) { OpenViewerKey = () => WindowsDeviceKey.OpenViewer(verified) };
+                if (approve)
+                {
+                    bool ok = await client.RequestApproval(item =>
+                    {
+                        _fingerprint.Text = item.Code + Environment.NewLine + item.Fingerprint;
+                        _fingerprint.TextWrapping = TextWrapping.Wrap;
+                        _fingerprint.Visibility = Visibility.Visible;
+                        _fingerprint.BringIntoView();
+                        SetStatus("Directory.AdminWaiting");
+                        if (_management.Text.Trim().Length != 0) OpenAdmin();
+                    }, cancellation.Token);
+                    SetStatus(ok ? "Directory.Activated" : "Directory.AdminDenied");
+                    return;
+                }
                 try
                 {
                     await client.Redeem(_invite.Password, cancellation.Token);
@@ -337,6 +380,7 @@ internal sealed partial class DeviceDirectoryWindow : Window
         finally
         {
             _query = null;
+            if (approve) _fingerprint.Visibility = Visibility.Collapsed;
             if (!cancellation.IsCancellationRequested) UpdateControls();
         }
     }

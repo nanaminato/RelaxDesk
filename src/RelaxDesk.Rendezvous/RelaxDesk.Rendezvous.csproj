@@ -3,6 +3,9 @@
     <TargetFramework>net11.0</TargetFramework>
   </PropertyGroup>
   <ItemGroup>
+    <EmbeddedResource Include="Admin/index.html" LogicalName="Admin.index.html" />
+    <EmbeddedResource Include="Admin/app.js" LogicalName="Admin.app.js" />
+    <EmbeddedResource Include="Admin/styles.css" LogicalName="Admin.styles.css" />
     <InternalsVisibleTo Include="RelaxDesk.Tests" />
     <ProjectReference Include="../RelaxDesk.Core/RelaxDesk.Core.csproj" />
     <PackageReference Include="Microsoft.Data.Sqlite" Version="11.0.0" />

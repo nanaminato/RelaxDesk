@@ -3,7 +3,7 @@ using System.Text.Json.Serialization;
 using RelaxDesk.Core.Rendezvous;
 using RelaxDesk.Rendezvous;
 
-if (args is ["--issue-viewer-invite" or "--list-viewers" or "--revoke-viewer", .. var options])
+if (args is ["--init-admin" or "--reset-admin" or "--issue-viewer-invite" or "--list-viewers" or "--revoke-viewer", .. var options])
 {
     bool revoke = args[0] == "--revoke-viewer";
     if (revoke && (options.Length == 0 || !Guid.TryParseExact(options[0], "N", out _)))
@@ -13,7 +13,9 @@ if (args is ["--issue-viewer-invite" or "--list-viewers" or "--revoke-viewer", .
     var config = WebApplication.CreateBuilder(options).Configuration;
     var database = Path.GetFullPath(config["Directory:Database"] ?? "rendezvous.db");
     var store = new ViewerAccessStore(database, TimeProvider.System);
-    if (grant is not null)
+    if (args[0] is "--init-admin" or "--reset-admin")
+        Console.WriteLine(store.Bootstrap(args[0] == "--reset-admin"));
+    else if (grant is not null)
     {
         if (!store.Revoke(grant)) throw new InvalidOperationException("Active Viewer grant not found");
         Console.WriteLine("Viewer grant revoked");
@@ -79,6 +81,7 @@ namespace RelaxDesk.Rendezvous
                 await next(context);
             });
             app.UseRateLimiter();
+            AdminEndpoints.Map(app);
             RelayEndpoints.Map(app);
             GuestSignalBroker.Map(app);
             app.MapGet("/healthz", () => Results.Ok(new { status = "ok" }));

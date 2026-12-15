@@ -1,0 +1,141 @@
+using System.Net;
+using System.Security.Cryptography;
+using RelaxDesk.Core.Rendezvous;
+
+namespace RelaxDesk.Rendezvous;
+
+internal sealed class AdminEndpoints
+{
+    private const string Cookie = "__Host-RelaxDeskAdmin";
+    private sealed record Credentials(string User, string Password, string? Token);
+    private sealed record Operation(string Action, string Id, string? Fingerprint);
+    private sealed record Session(string Generation, DateTimeOffset Started, DateTimeOffset Last);
+    private readonly Lock _gate = new();
+    private readonly Dictionary<string, Session> _sessions = [];
+    private readonly Queue<DateTimeOffset> _attempts = new();
+
+    public static void Map(WebApplication app)
+    {
+        var origin = app.Configuration["Admin:Origin"];
+        if (string.IsNullOrWhiteSpace(origin)) return;
+        if (!Uri.TryCreate(origin, UriKind.Absolute, out var uri) || uri.Scheme != "https" ||
+            uri.GetLeftPart(UriPartial.Authority) != origin || uri.UserInfo.Length != 0)
+            throw new InvalidOperationException("Admin:Origin must be a canonical HTTPS origin without a trailing slash");
+        var allowed = app.Configuration.GetSection("Admin:AllowedAddresses").Get<string[]>() ?? [];
+        var addresses = allowed.Select(ip => IPAddress.Parse(ip).MapToIPv6()).ToHashSet();
+        var admin = new AdminEndpoints();
+        var store = app.Services.GetRequiredService<ViewerAccessStore>();
+        var server = app.Services.GetRequiredService<DeviceDirectory>().ServerId;
+
+        app.MapPost(ViewerAccess.ApprovalPath, (HttpContext context, ViewerApproval input) =>
+        {
+            if (input.Action is not ("start" or "poll" or "cancel") || input.Code is not { Length: <= 8 })
+                return Results.BadRequest();
+            if (!store.Authorize(context, server, ViewerAccess.ApprovalPath, input.Action, input.Code))
+                return Results.Unauthorized();
+            var identity = (string)context.Items[typeof(ViewerApproval)]!;
+            return store.Request(identity, input) is { } response ? Results.Ok(response) : Results.Conflict();
+        });
+
+        var group = app.MapGroup("/admin");
+        group.AddEndpointFilter(async (invocation, next) =>
+        {
+            var context = invocation.HttpContext;
+            var request = context.Request;
+            var ip = context.Connection.RemoteIpAddress?.MapToIPv6();
+            if (context.Connection.LocalPort != uri.Port || ip is null ||
+                (!IPAddress.IsLoopback(ip) && !addresses.Contains(ip)) ||
+                !string.Equals(request.Host.Value, uri.Authority, StringComparison.OrdinalIgnoreCase))
+                return Results.NotFound();
+            context.Response.Headers.ContentSecurityPolicy =
+                "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; object-src 'none'";
+            context.Response.Headers.XContentTypeOptions = "nosniff";
+            context.Response.Headers["Referrer-Policy"] = "no-referrer";
+            if (HttpMethods.IsPost(request.Method) && (request.Headers.Origin != origin ||
+                request.Headers["X-RelaxDesk-Admin"] != "1" || !request.HasJsonContentType()))
+                return Results.StatusCode(403);
+            return await next(invocation);
+        });
+        group.MapGet("/", () => Resource("index.html", "text/html; charset=utf-8"));
+        group.MapGet("/styles.css", () => Resource("styles.css", "text/css; charset=utf-8"));
+        group.MapGet("/app.js", () => Resource("app.js", "text/javascript; charset=utf-8"));
+        group.MapPost("/login", (HttpContext ctx, Credentials input) => admin.Login(ctx, input, store));
+        group.MapPost("/manage", (HttpContext ctx, Operation input) =>
+        {
+            if (!admin.Authenticated(ctx, store)) return Results.Unauthorized();
+            if (input.Id is null) return Results.BadRequest();
+            switch (input.Action)
+            {
+                case "logout":
+                    lock (admin._gate) admin._sessions.Remove(ctx.Request.Cookies[Cookie]!);
+                    ctx.Response.Cookies.Delete(Cookie, CookieSettings());
+                    return Results.NoContent();
+                case "overview":
+                    return Results.Ok(new
+                    {
+                        server, invites = store.Invitations(),
+                        viewers = store.Active().Select(v => new { v.Id, v.Fingerprint, v.Issued }).ToArray(),
+                        restricted = app.Configuration.GetValue<bool>("Access:RequireViewerInvite"),
+                        guest = app.Configuration.GetValue<bool>("Access:AllowGuestP2P"),
+                        disabled = app.Configuration.GetValue<bool>("Access:DisableRelaySessions")
+                    });
+                case "issue": return Results.Ok(new { code = store.Issue() });
+                case "withdraw": return store.Withdraw(input.Id) ? Results.NoContent() : Results.Conflict();
+                case "revoke":
+                    if (!store.Revoke(input.Id)) return Results.Conflict();
+                    app.Services.GetRequiredService<RelayBroker>().RevokeViewer(input.Id);
+                    return Results.NoContent();
+                case "inspect" or "approve" or "reject":
+                    var fingerprint = store.Decide(input.Action, input.Id, input.Fingerprint ?? "");
+                    return fingerprint is null ? Results.Conflict() : Results.Ok(new { fingerprint });
+                default: return Results.BadRequest();
+            }
+        });
+    }
+
+    private static IResult Resource(string name, string type) =>
+        Results.Stream(typeof(AdminEndpoints).Assembly.GetManifestResourceStream("Admin." + name)!, type);
+
+    private static CookieOptions CookieSettings() => new()
+    {
+        HttpOnly = true, Secure = true, SameSite = SameSiteMode.Strict, Path = "/"
+    };
+
+    private IResult Login(HttpContext ctx, Credentials input, ViewerAccessStore store)
+    {
+        var now = DateTimeOffset.UtcNow;
+        lock (_gate)
+        {
+            while (_attempts.TryPeek(out var stamp) && now - stamp >= TimeSpan.FromMinutes(1)) _attempts.Dequeue();
+            if (_attempts.Count >= 6) return Results.StatusCode(429);
+            _attempts.Enqueue(now);
+        }
+        if (store.Login(input.User, input.Password, input.Token) is not { } generation) return Results.Unauthorized();
+        string token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+        lock (_gate)
+        {
+            if (_sessions.Count >= 16) _sessions.Remove(_sessions.MinBy(pair => pair.Value.Last).Key);
+            _sessions[token] = new(generation, now, now);
+        }
+        ctx.Response.Cookies.Append(Cookie, token, CookieSettings());
+        return Results.NoContent();
+    }
+
+    private bool Authenticated(HttpContext ctx, ViewerAccessStore store)
+    {
+        if (ctx.Request.Cookies[Cookie] is not { Length: 64 } cookie) return false;
+        lock (_gate)
+        {
+            if (!_sessions.TryGetValue(cookie, out var session)) return false;
+            var now = DateTimeOffset.UtcNow;
+            if (now - session.Last >= TimeSpan.FromMinutes(15) || now - session.Started >= TimeSpan.FromHours(8) ||
+                session.Generation != store.Generation())
+            {
+                _sessions.Remove(cookie);
+                return false;
+            }
+            _sessions[cookie] = session with { Last = now };
+            return true;
+        }
+    }
+}

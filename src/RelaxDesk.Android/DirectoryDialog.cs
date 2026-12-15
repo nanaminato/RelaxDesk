@@ -72,6 +72,18 @@ public sealed partial class MainActivity
         serverId.TextChanged += (_, _) => invite.Text = "";
         var activate = new Button(context) { Text = AndroidStrings.Get("Directory.Activate") };
         fields.AddView(activate);
+        string? AdminKey() => DeviceDirectorySettings.Parse(origin.Text ?? "", serverId.Text ?? "") is { } value
+            ? "admin:" + ViewerAccess.KeyName(value) : null;
+        string SavedAdmin() => AdminKey() is { } key
+            ? GetSharedPreferences(DirectoryPrefs, FileCreationMode.Private)!.GetString(key, "") ?? "" : "";
+        var management = AddDialogField(context, fields, palette, AndroidStrings.Get("Directory.AdminOrigin"),
+            SavedAdmin(), InputTypes.ClassText | InputTypes.TextVariationUri);
+        origin.TextChanged += (_, _) => management.Text = SavedAdmin();
+        serverId.TextChanged += (_, _) => management.Text = SavedAdmin();
+        var manage = new Button(context) { Text = AndroidStrings.Get("Directory.AdminOpen") };
+        var approve = new Button(context) { Text = AndroidStrings.Get("Directory.AdminApprove") };
+        fields.AddView(manage);
+        fields.AddView(approve);
         var lookup = new Button(context) { Text = AndroidStrings.Get("Directory.Lookup") };
         var feedback = new TextView(context);
         var aliases = (existing?.AdditionalDirectoryAliases ?? []).ToList();
@@ -121,6 +133,7 @@ public sealed partial class MainActivity
         {
             bool idle = search is null;
             name.Enabled = origin.Enabled = serverId.Enabled = stunHost.Enabled = deviceId.Enabled = invite.Enabled = activate.Enabled = lookup.Enabled = idle;
+            approve.Enabled = idle;
             if (save is not null) save.Enabled = idle && target is not null;
             addAlias.Enabled = idle && target is { } found && existing?.Relay is { } original &&
                 !ConnectionStore.SameRelayEndpoint(original, found) && aliases.Count < 15;
@@ -182,13 +195,28 @@ public sealed partial class MainActivity
         }
         lookup.Click += async (_, _) => await Query(false);
         activate.Click += async (_, _) => await Query(true);
-        async Task Query(bool redeem)
+        manage.Click += (_, _) => OpenAdmin();
+        approve.Click += async (_, _) => await Query(false, true);
+        void OpenAdmin()
+        {
+            var page = ViewerAccess.AdminPage(management.Text ?? "");
+            if (page is null) { Notice("Directory.InvalidSettings"); return; }
+            try
+            {
+                StartActivity(new Intent(Intent.ActionView, global::Android.Net.Uri.Parse(page.AbsoluteUri)));
+                if (AdminKey() is { } key)
+                    GetSharedPreferences(DirectoryPrefs, FileCreationMode.Private)!.Edit()!
+                        .PutString(key, page.GetLeftPart(UriPartial.Authority))!.Apply();
+            }
+            catch (ActivityNotFoundException) { Notice("Directory.Unavailable"); }
+        }
+        async Task Query(bool redeem, bool requestApproval = false)
         {
             if (search is not null) return;
             var settings = Read();
             if (settings is null) { Notice("Directory.InvalidSettings"); return; }
             string id = deviceId.Text ?? "";
-            if (!redeem && !DeviceDirectoryProtocol.IsDeviceId(id)) { Notice("Directory.InvalidId"); return; }
+            if (!redeem && !requestApproval && !DeviceDirectoryProtocol.IsDeviceId(id)) { Notice("Directory.InvalidId"); return; }
             string stun = ReadStun();
             if (!ValidStun(stun)) { Notice("Directory.InvalidStun"); return; }
             using var cancellation = new CancellationTokenSource();
@@ -215,6 +243,21 @@ public sealed partial class MainActivity
                 }
                 Notice("Directory.Searching");
                 using var client = new DeviceDirectoryClient(settings) { OpenViewerKey = () => AndroidDeviceKey.OpenViewer(settings) };
+                if (requestApproval)
+                {
+                    bool ok = await client.RequestApproval(item =>
+                    {
+                        Notice("Directory.AdminWaiting");
+                        feedback.Text += "\n" + item.Code + "\n" + item.Fingerprint;
+                        if (!string.IsNullOrWhiteSpace(management.Text)) OpenAdmin();
+                    }, cancellation.Token);
+                    if (!cancellation.IsCancellationRequested)
+                    {
+                        if (ok) guest.Checked = false;
+                        Notice(ok ? "Directory.Activated" : "Directory.AdminDenied");
+                    }
+                    return;
+                }
                 if (redeem)
                 {
                     try
@@ -290,7 +333,7 @@ public sealed partial class MainActivity
                                 : previous.AdditionalDirectoryAliases
                             : null };
                 ConnectionStore.SaveOrUpdate(this, entry, existing);
-                prefs.Edit()!.PutBoolean(GuestKey(route), guest.Checked)!.Apply();
+                GetSharedPreferences(DirectoryPrefs, FileCreationMode.Private)!.Edit()!.PutBoolean(GuestKey(route), guest.Checked)!.Apply();
                 if (existing?.Relay is { } oldRoute && !ConnectionStore.SameRelayEndpoint(oldRoute, route))
                     PasswordStore.Clear(this, existing.Host, existing.Port, existing.Username, oldRoute);
                 RefreshPcList();

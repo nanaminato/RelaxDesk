@@ -5,7 +5,7 @@ using RelaxDesk.Core.Rendezvous;
 
 namespace RelaxDesk.Rendezvous;
 
-internal sealed class ViewerAccessStore(string database, TimeProvider clock)
+internal sealed partial class ViewerAccessStore(string database, TimeProvider clock)
 {
     private readonly Lock _sync = new();
     private readonly Dictionary<string, long> _challenges = new(StringComparer.Ordinal);
@@ -131,6 +131,11 @@ internal sealed class ViewerAccessStore(string database, TimeProvider clock)
                 DSASignatureFormat.IeeeP1363FixedFieldConcatenation)) return false;
         }
         catch (Exception error) when (error is CryptographicException or FormatException) { return false; }
+        if (path == ViewerAccess.ApprovalPath)
+        {
+            context.Items[typeof(ViewerApproval)] = identity;
+            return true;
+        }
         if (redeem) return Redeem(subject, identity);
         if (FindGrant(identity) is not { } grant) return false;
         context.Items[typeof(ViewerAccessStore)] = grant;

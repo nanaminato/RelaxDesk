@@ -8,14 +8,25 @@ using RelaxDesk.Core.Connection;
 namespace RelaxDesk.Core.Rendezvous;
 
 public sealed record ViewerRedemption(string Code);
+public sealed record ViewerApproval(string Action, string Code);
+public sealed record ApprovalResult(string Status, string Code, string Fingerprint);
 
 public static class ViewerAccess
 {
     public const string RedeemPath = "/v1/viewer/redeem";
+    public const string ApprovalPath = "/v1/viewer/approval";
     public const string LookupPath = "/v1/directory/lookup";
     public const string ChallengeHeader = "RelaxDesk-Viewer-Challenge";
     public const string IdentityHeader = "RelaxDesk-Viewer-Key";
     public const string SignatureHeader = "RelaxDesk-Viewer-Signature";
+
+    public static Uri? AdminPage(string address)
+    {
+        if (!Uri.TryCreate(address.Trim(), UriKind.Absolute, out var origin) || origin.Scheme != Uri.UriSchemeHttps ||
+            origin.AbsolutePath != "/" || origin.UserInfo.Length != 0 || origin.Query.Length != 0 ||
+            origin.Fragment.Length != 0) return null;
+        return new Uri(origin, "/admin/");
+    }
 
     public static string KeyName(DeviceDirectorySettings settings) =>
         "RelaxDesk.RelayViewer.v1." + Hash($"{settings.Origin.GetLeftPart(UriPartial.Authority)}|{settings.ServerId:N}");

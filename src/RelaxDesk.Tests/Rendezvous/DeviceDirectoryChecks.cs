@@ -121,6 +121,7 @@ internal static class DeviceDirectoryChecks
             }
         };
         SocketsHttpHandler TrustedHandler() => HandlerFor(cert);
+        await AdminChecks.Run(folder, certPath, certPassword, TrustedHandler, ct);
 
         string hostPublicKey = DeviceIdentity.Export(hostKey);
         string fingerprint = new('A', 64);

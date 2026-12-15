@@ -8,6 +8,24 @@ public sealed class DirectoryPreferences(bool host)
     private const string KeyPath = @"Software\RelaxDesk\DeviceDirectory";
     private readonly string _valueName = host ? "Host" : "Viewer";
 
+    public static string ReadAdmin(DeviceDirectorySettings? settings)
+    {
+        if (settings is null) return "";
+        try
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(KeyPath);
+            return key?.GetValue("Admin." + ViewerAccess.KeyName(settings)) as string ?? "";
+        }
+        catch (Exception error) when (error is IOException or System.Security.SecurityException or UnauthorizedAccessException)
+        { return ""; }
+    }
+
+    public static void RememberAdmin(DeviceDirectorySettings settings, Uri page)
+    {
+        using var key = Registry.CurrentUser.CreateSubKey(KeyPath);
+        key.SetValue("Admin." + ViewerAccess.KeyName(settings), page.GetLeftPart(UriPartial.Authority));
+    }
+
     public DeviceDirectorySettings? Read()
     {
         try

@@ -1,0 +1,28 @@
+*{box-sizing:border-box}
+body{margin:0;background:#f3f6fa;color:#152e45;font:15px/1.6 system-ui,"Microsoft YaHei",sans-serif}
+header,.row,.entry{display:flex;align-items:center;justify-content:space-between;gap:12px}
+header{background:#12344d;color:#e6f4ff;padding:16px max(5%,calc((100% - 850px)/2))}
+header strong{font-size:20px;margin-right:10px}
+main{width:min(92%,850px);margin:24px auto 70px}
+section{border:1px solid #dce5ed;background:white;padding:clamp(16px,4vw,30px);border-radius:14px;margin:20px 0}
+#login{max-width:430px;margin:7vh auto}
+h1,h2{margin:0;font-size:24px;letter-spacing:.02em}
+h2{font-size:19px}
+p,details{color:#50687c;margin:10px 0 16px}
+label{display:block;margin:18px 0;font-weight:600}
+input,button{font:inherit;padding:9px 14px;border:1px solid #b7c8d6;border-radius:8px;background:white;color:#143c53}
+button,summary{cursor:pointer}
+button:hover{border-color:#02786b}
+button:disabled{opacity:.5}
+input{display:block;width:100%;margin-top:6px;min-width:0}
+button{flex-shrink:0}
+.primary{color:white;background:#076c65;border-color:#076c65}
+#credentials button{width:100%}
+small{font-weight:bold;letter-spacing:.12em;color:#076c65}
+code,.entry span,#server{overflow-wrap:anywhere;font-family:ui-monospace,monospace}
+code{display:block;padding:12px 0}
+.entry{padding:15px 0;border-top:1px solid #e5ebf2;font-size:13px}
+#secret,#review,#policy{background:#e4f4ef;padding:16px;border-radius:10px;margin:12px 0}
+#notice{color:#9f3c16;position:sticky;top:8px;background:#fff0d9;border-radius:8px;padding:10px}
+#notice:empty{display:none}
+[hidden]{display:none!important}

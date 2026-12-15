@@ -25,6 +25,10 @@ internal sealed class DeviceRegistry : IDisposable
             Execute("""
                 CREATE TABLE IF NOT EXISTS identity (slot INTEGER PRIMARY KEY CHECK (slot = 1), server_id TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS viewer_invites (digest TEXT PRIMARY KEY NOT NULL, expires INTEGER NOT NULL);
+                CREATE TABLE IF NOT EXISTS relay_admin (
+                    slot INTEGER PRIMARY KEY CHECK(slot=1), password TEXT, bootstrap TEXT, expires INTEGER,
+                    generation TEXT NOT NULL
+                );
                 CREATE TABLE IF NOT EXISTS viewer_grants (
                     public_key TEXT PRIMARY KEY NOT NULL, grant_id TEXT UNIQUE NOT NULL,
                     issued INTEGER NOT NULL, revoked INTEGER NOT NULL DEFAULT 0

@@ -9,6 +9,48 @@ public sealed class DeviceDirectoryClient : IDisposable
 {
     public Func<ECDsa>? OpenViewerKey { get; init; }
 
+    public async Task<bool> RequestApproval(Action<ApprovalResult> show, CancellationToken ct)
+    {
+        var result = await Approval("start", "", ct);
+        if (result.Status != "pending") return result.Status == "approved";
+        try
+        {
+            ct.ThrowIfCancellationRequested();
+            show(result);
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            deadline.CancelAfter(TimeSpan.FromMinutes(5));
+            while (result.Status == "pending")
+            {
+                await Task.Delay(TimeSpan.FromSeconds(5), deadline.Token);
+                result = await Approval("poll", result.Code, deadline.Token);
+            }
+            return result.Status == "approved";
+        }
+        finally
+        {
+            if (result.Status == "pending")
+            {
+                using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+                await ((Task)Approval("cancel", result.Code, cleanup.Token)).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            }
+        }
+    }
+
+    public async Task<ApprovalResult> Approval(string action, string code, CancellationToken ct)
+    {
+        if (OpenViewerKey is null) throw new AuthenticationException("Viewer key required");
+        using var response = await ViewerAccess.Post(_http, _server, _expectedServerId, ViewerAccess.ApprovalPath,
+            new ViewerApproval(action, code), action, code, OpenViewerKey, ct).ConfigureAwait(false);
+        response.EnsureSuccessStatusCode();
+        await response.Content.LoadIntoBufferAsync(1024, ct).ConfigureAwait(false);
+        var result = await response.Content.ReadFromJsonAsync<ApprovalResult>(ct).ConfigureAwait(false);
+        using var key = OpenViewerKey();
+        if (result is null || result.Fingerprint != ViewerAccess.Hash(DeviceIdentity.Export(key)) ||
+            result.Code is not { Length: 8 } || !result.Code.All(char.IsAsciiHexDigit))
+            throw new AuthenticationException("Unexpected approval response");
+        return result;
+    }
+
     public async Task Redeem(string code, CancellationToken ct)
     {
         code = code.Trim().ToUpperInvariant();
