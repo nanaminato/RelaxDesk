@@ -42,8 +42,16 @@ internal static class AdminChecks
         }
         using (var blocked = await browser.GetAsync(new Uri(publicUri, "/admin/"), ct))
             Check(blocked.StatusCode == HttpStatusCode.NotFound, "public listener");
-        foreach (string file in new[] { "", "app.js", "styles.css" })
+        string page = await browser.GetStringAsync("/admin/", ct);
+        Check(page.Contains("<relay-admin>") && page.Contains("src=\"/admin/main.js\"") &&
+            page.Contains("href=\"/admin/styles.css\"") && !page.Contains("<style") && !page.Contains("<base"),
+            "Angular entry point respects the admin content security policy");
+        foreach (string file in new[] { "main.js", "styles.css", "icon.svg", "3rdpartylicenses.txt" })
+        {
             Check((await browser.GetStringAsync("/admin/" + file, ct)).Length > 100, file);
+            using var publicAsset = await browser.GetAsync(new Uri(publicUri, "/admin/" + file), ct);
+            Check(publicAsset.StatusCode == HttpStatusCode.NotFound, "restricted Angular asset " + file);
+        }
         await Manage("issue", expected: HttpStatusCode.Forbidden);
         browser.DefaultRequestHeaders.Add("Origin", origin);
         browser.DefaultRequestHeaders.Add("X-RelaxDesk-Admin", "1");

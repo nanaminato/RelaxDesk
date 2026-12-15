@@ -58,7 +58,9 @@ internal sealed class AdminEndpoints
         });
         group.MapGet("/", () => Resource("index.html", "text/html; charset=utf-8"));
         group.MapGet("/styles.css", () => Resource("styles.css", "text/css; charset=utf-8"));
-        group.MapGet("/app.js", () => Resource("app.js", "text/javascript; charset=utf-8"));
+        group.MapGet("/icon.svg", () => Resource("icon.svg", "image/svg+xml"));
+        group.MapGet("/main.js", () => Resource("main.js", "text/javascript; charset=utf-8"));
+        group.MapGet("/3rdpartylicenses.txt", () => Resource("3rdpartylicenses.txt", "text/plain; charset=utf-8"));
         group.MapPost("/login", (HttpContext ctx, Credentials input) => admin.Login(ctx, input, store));
         group.MapPost("/manage", (HttpContext ctx, Operation input) =>
         {

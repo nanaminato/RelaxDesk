@@ -1,13 +1,25 @@
 <Project Sdk="Microsoft.NET.Sdk.Web">
   <PropertyGroup>
     <TargetFramework>net11.0</TargetFramework>
+    <AdminRoot>$(MSBuildProjectDirectory)/../RelaxDesk.RelayAdmin</AdminRoot>
   </PropertyGroup>
   <ItemGroup>
-    <EmbeddedResource Include="Admin/index.html" LogicalName="Admin.index.html" />
-    <EmbeddedResource Include="Admin/app.js" LogicalName="Admin.app.js" />
-    <EmbeddedResource Include="Admin/styles.css" LogicalName="Admin.styles.css" />
+    <AdminSources Include="$(AdminRoot)/src/**/*;$(AdminRoot)/angular.json;$(AdminRoot)/tsconfig.json" />
+    <AdminPackages Include="$(AdminRoot)/package.json;$(AdminRoot)/package-lock.json" />
+    <AdminAssets Include="$(AdminRoot)/dist/browser/index.html;$(AdminRoot)/dist/browser/main.js;$(AdminRoot)/dist/browser/styles.css;$(AdminRoot)/dist/browser/icon.svg;$(AdminRoot)/dist/3rdpartylicenses.txt" />
+    <EmbeddedResource Include="@(AdminAssets)" LogicalName="Admin.%(Filename)%(Extension)" />
     <InternalsVisibleTo Include="RelaxDesk.Tests" />
     <ProjectReference Include="../RelaxDesk.Core/RelaxDesk.Core.csproj" />
     <PackageReference Include="Microsoft.Data.Sqlite" Version="11.0.0" />
   </ItemGroup>
+  <Target Name="RestoreRelayAdmin" Inputs="@(AdminPackages)" Outputs="$(AdminRoot)/node_modules/.admin-restored">
+    <Exec WorkingDirectory="$(AdminRoot)" Command="npm ci --no-audit --no-fund --ignore-scripts" />
+    <Touch Files="$(AdminRoot)/node_modules/.admin-restored" AlwaysCreate="true" />
+  </Target>
+  <Target Name="BuildRelayAdmin" BeforeTargets="PrepareForBuild" DependsOnTargets="RestoreRelayAdmin"
+          Condition="'$(DesignTimeBuild)' != 'true'"
+          Inputs="@(AdminSources);@(AdminPackages);$(AdminRoot)/node_modules/.admin-restored"
+          Outputs="@(AdminAssets)">
+    <Exec WorkingDirectory="$(AdminRoot)" Command="npm run build" />
+  </Target>
 </Project>

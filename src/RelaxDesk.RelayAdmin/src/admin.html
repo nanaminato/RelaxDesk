@@ -1,0 +1,91 @@
+<header>
+  <div><strong>RelaxDesk</strong> / 中继管理</div>
+  @if (data()) {
+    <button id="logout" [disabled]="busy()" (click)="logout()">退出登录</button>
+  }
+</header>
+<main>
+  <p role="status" id="notice">{{ notice() }}</p>
+  @if (loading()) {
+    <p>正在验证管理会话…</p>
+  } @else if (data(); as overview) {
+    <div id="panel">
+      <div class="row">
+        <h1>管理中心</h1>
+        <button id="refresh" [disabled]="busy()" (click)="refresh()">刷新</button>
+      </div>
+      <p id="server">服务器 ID  {{ overview.server }}</p>
+      <div id="policy">
+        {{ overview.disabled ? '已禁用中继' : overview.restricted ? '中继需要授权' : '中继开放，撤销不会阻止匿名连接' }}
+        · 访客 P2P {{ overview.guest ? '开启' : '关闭' }}
+      </div>
+      <section>
+        <h2>授权当前 Viewer</h2>
+        <p>只批准自己正在操作的设备。输入 Viewer 显示的确认码，再核对完整指纹。</p>
+        <form id="inspect" class="row" (submit)="$event.preventDefault(); inspect(code)">
+          <input #code name="code" aria-label="确认码" placeholder="8 位确认码" maxlength="8"
+            pattern="[a-fA-F0-9]{8}" required autocomplete="off" (input)="pending.set(null)">
+          <button [disabled]="busy()">核对设备</button>
+        </form>
+        @if (pending(); as review) {
+          <div id="review">
+            <p>设备公钥指纹</p>
+            <code id="fingerprint">{{ review.fingerprint }}</code>
+            <button id="approve" class="primary" [disabled]="busy()" (click)="decide('approve', code)">指纹一致，批准授权</button>
+            <button id="reject" [disabled]="busy()" (click)="decide('reject', code)">拒绝</button>
+          </div>
+        }
+      </section>
+      <section>
+        <div class="row">
+          <h2>邀请码</h2>
+          <button id="issue" class="primary" [disabled]="busy()" (click)="issue()">创建邀请码</button>
+        </div>
+        <p>每个邀请码可使用一次，30 分钟后过期。下方显示最近 100 个有效邀请码的摘要。</p>
+        @if (secret()) {
+          <div id="secret">
+            <strong>请立即复制，离开后无法再次查看。</strong>
+            <code id="value">{{ secret() }}</code>
+            <button id="copy" (click)="copy()">复制邀请码</button>
+            <button id="hide" (click)="secret.set('')">隐藏</button>
+          </div>
+        }
+        <div id="invites">
+          @for (item of overview.invites; track item.id) {
+            <div class="entry">
+              <span>{{ item.id.slice(0, 12) }}… 到期 {{ date(item.expires * 1000) }}</span>
+              <button [disabled]="busy()" (click)="remove('withdraw', item.id, item.id.slice(0, 12))">废止</button>
+            </div>
+          } @empty { 暂无记录 }
+        </div>
+      </section>
+      <section>
+        <h2>已授权控制端</h2>
+        <p>撤销会断开受限中继连接。独立 P2P 不受影响。</p>
+        <div id="viewers">
+          @for (viewer of overview.viewers; track viewer.id) {
+            <div class="entry">
+              <span>{{ date(viewer.issued) }} · {{ viewer.fingerprint }}</span>
+              <button [disabled]="busy()" (click)="remove('revoke', viewer.id, viewer.fingerprint)">撤销授权</button>
+            </div>
+          } @empty { 暂无记录 }
+        </div>
+      </section>
+    </div>
+  } @else {
+    <section id="login">
+      <small>RELAY ADMIN</small>
+      <h1>管理员登录</h1>
+      <form #credentials id="credentials" (submit)="$event.preventDefault(); login(credentials)">
+        <label>管理员账号<input name="user" value="admin" autocomplete="username" required></label>
+        <label>密码<input name="password" type="password" minlength="12" maxlength="256" required autocomplete="current-password"></label>
+        <details>
+          <summary>首次设置或重置密码</summary>
+          <p>在上方设置至少 12 位的新密码，再输入服务器本机生成的 10 分钟有效凭证。</p>
+          <label>一次性初始化凭证<input name="token" type="password" autocomplete="off"></label>
+        </details>
+        <button class="primary" [disabled]="busy()">登录或完成初始化</button>
+      </form>
+    </section>
+  }
+</main>

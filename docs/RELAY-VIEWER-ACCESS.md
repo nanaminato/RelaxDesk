@@ -4,6 +4,14 @@
 
 单实例 Rendezvous 支持本机命令和 Web 管理后台签发邀请码、管理员直接批准 Viewer、Windows 和 Android 激活、SQLite 长期授权与撤销。[独立访客信令](GUEST-P2P-SIGNALING.md)仍为实验功能。本文后半部是目标设计。
 
+### 从源码构建管理后台
+
+前端位于 [RelaxDesk.RelayAdmin](../src/RelaxDesk.RelayAdmin/)，采用 Angular 22.3.3、Angular CLI 22.3.1 和 TypeScript 6。构建机需安装 npm 及兼容的 Node.js（22.22.3 以上的 22.x、24.15.0 以上的 24.x 或 26 及以上）。本次验证使用 Node.js 26.10.0。无需全局安装 Angular CLI。
+
+在仓库根目录执行 `dotnet build src/RelaxDesk.Rendezvous` 或 `dotnet publish src/RelaxDesk.Rendezvous -c Release --self-contained false`。首次构建或依赖清单变化时 MSBuild 会按锁文件运行 npm ci，需能访问 npm 仓库或已缓存依赖。前端源码变化会触发 Angular 生产构建。构建输出与第三方许可随服务程序集发布，部署主机无需安装 Node.js。
+
+前端开发可在 `src/RelaxDesk.RelayAdmin` 执行 `npm ci --ignore-scripts` 和 `npm run build`。浏览器联调需重新构建并启动 Rendezvous，使用下方的 HTTPS 管理入口。页面、脚本、样式、图标与许可文件共享管理端口限制。保留绝对资源前缀 /admin/，避免内联样式及 base 标签与现有内容安全策略冲突。
+
 ### 启用管理后台
 
 管理入口默认关闭。先为 Kestrel 配置受信任的 HTTPS 证书，确保证书涵盖管理域名和业务域名。以下是直接部署的本机示例，保留已有业务监听地址，增加仅回环可达的 HTTPS 监听。Admin__Origin 使用浏览器实际访问的 HTTPS 来源，不含尾随斜杠和路径。修改后重启服务。

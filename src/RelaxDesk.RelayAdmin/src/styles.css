@@ -1,4 +1,5 @@
 *{box-sizing:border-box}
+relay-admin{display:block}
 body{margin:0;background:#f3f6fa;color:#152e45;font:15px/1.6 system-ui,"Microsoft YaHei",sans-serif}
 header,.row,.entry{display:flex;align-items:center;justify-content:space-between;gap:12px}
 header{background:#12344d;color:#e6f4ff;padding:16px max(5%,calc((100% - 850px)/2))}
