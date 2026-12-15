@@ -7,6 +7,8 @@ Fresh directory under build/. Defaults to a timestamped directory under build/.
 Native C++ build directory relative to the repository, default build/native-roles.
 .PARAMETER SkipNativeBuild
 Reuses RelaxDesk.Native.dll from the native build directory.
+.PARAMETER StableRelease
+Use the project version without a development build suffix.
 .PARAMETER SelfContained
 Includes the .NET runtime with the published Host and Viewer. Omit by default for framework-dependent role packages.
 .PARAMETER FfmpegArchive
@@ -30,6 +32,7 @@ param(
     [switch] $SkipNativeBuild,
     [string] $MsQuicOpenSslPackage = '',
     [string] $MsQuicSchannelPackage = '',
+    [switch] $StableRelease,
     [switch] $SelfContained,
     [string] $FfmpegArchive = '',
     [string] $MicrophoneDriverDirectory = '',
@@ -62,8 +65,14 @@ try {
         if ($LASTEXITCODE -or $pending.Count) { throw 'Source files changed during role packaging' }
     }
     $stamp=Get-Date -Format 'yyyyMMdd-HHmmss'
-    $version='0.4.2-roles.'+$stamp+'.g'+$revision.Substring(0,7)
-    $fileVersion='0.4.'+(Get-Date -Format 'MMdd')+'.'+(Get-Date -Format 'HHmm')
+    $baseVersion = [version]([xml](Get-Content (Join-Path $root 'Directory.Build.props') -Raw)).Project.PropertyGroup.Version
+    if ($StableRelease) {
+        $version = $baseVersion.ToString(3)
+        $fileVersion = "$version.0"
+    } else {
+        $version = "$baseVersion-roles.$stamp.g" + $revision.Substring(0,7)
+        $fileVersion = $baseVersion.ToString(2) + '.' + (Get-Date -Format 'MMdd') + '.' + (Get-Date -Format 'HHmm')
+    }
     if(!$OutputDirectory){$OutputDirectory='build/RelaxDesk-separated-win-x64-'+$stamp}
     $output=[IO.Path]::GetFullPath((Join-Path $root $OutputDirectory))
     if(!$output.StartsWith((Join-Path $root 'build')+[IO.Path]::DirectorySeparatorChar,[StringComparison]::OrdinalIgnoreCase)){throw 'Role output must be a fresh directory inside repository/build'}

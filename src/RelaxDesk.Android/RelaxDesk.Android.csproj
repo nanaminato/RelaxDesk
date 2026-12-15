@@ -4,9 +4,9 @@
     <OutputType>Exe</OutputType>
     <SupportedOSPlatformVersion>29</SupportedOSPlatformVersion>
     <ApplicationId>com.relaxdesk.viewer.probe</ApplicationId>
-    <ApplicationTitle>RelaxDesk Media Probe</ApplicationTitle>
-    <ApplicationVersion>1</ApplicationVersion>
-    <ApplicationDisplayVersion>0.1</ApplicationDisplayVersion>
+    <ApplicationTitle>RelaxDesk</ApplicationTitle>
+    <ApplicationVersion>21</ApplicationVersion>
+    <ApplicationDisplayVersion>0.5</ApplicationDisplayVersion>
     <RelaxDeskRequireOpus Condition="'$(RelaxDeskRequireOpus)' == '' and '$(RelaxDeskRequireIce)' == 'true' and '$(RuntimeIdentifier)' == 'android-arm64'">true</RelaxDeskRequireOpus>
     <AndroidPackageFormats>apk</AndroidPackageFormats>
     <EmbedAssembliesIntoApk>true</EmbedAssembliesIntoApk>
