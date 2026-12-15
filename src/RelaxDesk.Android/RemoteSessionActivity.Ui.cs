@@ -159,13 +159,7 @@ public sealed partial class RemoteSessionActivity
         connectCard.Elevation = p.IsLight ? Dp(4) : 0f;
         statusText.SetTextColor(p.PrimaryText);
 
-        var strokeTint = ColorStateList.ValueOf(p.CardStroke);
-        void StyleEditText(EditText edit)
-        {
-            edit.SetTextColor(p.PrimaryText);
-            edit.SetHintTextColor(p.HintText);
-            edit.BackgroundTintList = strokeTint;
-        }
+        void StyleEditText(EditText edit) => AndroidTheme.StyleField(edit, p);
         StyleEditText(hostInput);
         StyleEditText(portInput);
         StyleEditText(userInput);
@@ -572,9 +566,7 @@ public sealed partial class RemoteSessionActivity
         container.SetPadding(Dp(20), Dp(12), Dp(20), Dp(4));
 
         var input = new EditText(dialogCtx) { Hint = AndroidStrings.Get("text_hint") };
-        input.SetTextColor(p.PrimaryText);
-        input.SetHintTextColor(p.HintText);
-        input.BackgroundTintList = ColorStateList.ValueOf(p.CardStroke);
+        AndroidTheme.StyleField(input, p);
         container.AddView(input);
 
         builder

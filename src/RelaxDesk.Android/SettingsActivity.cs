@@ -15,7 +15,7 @@ namespace RelaxDesk.Mobile;
 [Activity(Exported = false, Theme = "@android:style/Theme.DeviceDefault.NoActionBar",
     ConfigurationChanges = ConfigChanges.Orientation | ConfigChanges.ScreenSize | ConfigChanges.SmallestScreenSize |
         ConfigChanges.ScreenLayout | ConfigChanges.UiMode)]
-public sealed class SettingsActivity : Activity
+public sealed partial class SettingsActivity : Activity
 {
     protected override void OnCreate(Bundle? savedInstanceState)
     {
@@ -88,6 +88,7 @@ public sealed class SettingsActivity : Activity
         AddOption("video_picture_mode", currentPicture, ShowPictureModeDialog);
         AddOption("video_transport", AndroidStrings.Get(TransportKey(VideoTransportPreference.Read(this))), ShowTransportDialog);
         AddOption("audio_quality", currentAudio, ShowAudioQualityDialog);
+        AddOption("relay_admin", AndroidStrings.Get("relay_admin_hint"), ShowRelayAdmin);
         AddOption("diag_title", null, ShowDiagnosticsMenu);
 
         SetContentView(page);

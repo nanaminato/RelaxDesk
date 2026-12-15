@@ -4,6 +4,7 @@ using Android.Content.Res;
 using Android.Graphics;
 using Android.Graphics.Drawables;
 using Android.Views;
+using Android.Widget;
 using RelaxDesk.Core.Presentation;
 
 namespace RelaxDesk.Mobile;
@@ -172,6 +173,39 @@ internal static class AndroidTheme
                 controller.SetSystemBarsAppearance(light ? mask : 0, mask);
             }
         }
+    }
+
+    public static void StyleField(EditText field, ThemePalette palette)
+    {
+        int Dp(int value) => (int)Math.Round(value * field.Resources!.DisplayMetrics!.Density);
+        var border = new StateListDrawable();
+        border.AddState([global::Android.Resource.Attribute.StateFocused],
+            MakeRounded(palette.CardBackground, Dp(6), palette.AccentBg, Dp(2)));
+        border.AddState([], MakeRounded(palette.CardBackground, Dp(6), palette.HintText, Dp(1)));
+        field.BackgroundTintList = null;
+        field.Background = border;
+        field.SetTextColor(palette.PrimaryText);
+        field.SetHintTextColor(palette.HintText);
+        field.TextSize = 15;
+        field.SetMinimumHeight(Dp(48));
+        field.SetPadding(Dp(12), Dp(9), Dp(12), Dp(9));
+    }
+
+    public static void AddAction(LinearLayout panel, Button button, ThemePalette palette, bool primary = false)
+    {
+        int Dp(int value) => (int)Math.Round(value * panel.Resources!.DisplayMetrics!.Density);
+        button.SetAllCaps(false);
+        button.StateListAnimator = null;
+        button.Elevation = 0;
+        button.BackgroundTintList = null;
+        button.Background = primary
+            ? MakeInteractive(palette.AccentBg, Dp(6), palette.RippleColor)
+            : MakeInteractive(palette.ButtonNeutralBg, Dp(6), palette.RippleColor, palette.CardStroke, Dp(1));
+        button.SetTextColor(primary ? palette.AccentText : palette.ButtonNeutralText);
+        button.TextSize = 15;
+        button.SetMinimumHeight(Dp(48));
+        button.SetPadding(Dp(12), Dp(10), Dp(12), Dp(10));
+        panel.AddView(button, new LinearLayout.LayoutParams(-1, -2) { TopMargin = Dp(primary ? 20 : 12) });
     }
 
     public static GradientDrawable MakeRounded(Color fill, float radiusPx, Color? strokeColor = null, int strokeWidthPx = 0)

@@ -13,8 +13,26 @@ using RelaxDesk.Mobile.Media;
 
 namespace RelaxDesk.Mobile;
 
+internal sealed class GuestSignalingException(Exception cause)
+    : Exception("Guest P2P signaling failed", cause);
+
 internal sealed partial class RemoteDesktopSession
 {
+    private static async Task<GuestDirectTransport> ConnectGuest(DeviceRelayTarget target, string? stunHost, CancellationToken ct)
+    {
+        try
+        {
+            return await GuestDirectTransport.Connect(target, ct, MobileQuicDatagrams.Connect, stunHost);
+        }
+        catch (System.Net.WebSockets.WebSocketException error)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (DiagnosticLogPreference.Enabled)
+                global::Android.Util.Log.Warn("RelaxDesk", $"guest_signaling_failed code={error.WebSocketErrorCode}");
+            throw new GuestSignalingException(error);
+        }
+    }
+
     public async Task RunAsync(
         string host,
         int port,
@@ -56,7 +74,7 @@ internal sealed partial class RemoteDesktopSession
         if (guestOnly && !MobileQuicDatagrams.ReliableStreamsAvailable)
             throw new RequiredConnectionPathUnavailableException(pathPreference);
         using var guest = guestOnly
-            ? await GuestDirectTransport.Connect(relayTarget!, ct, MobileQuicDatagrams.Connect, stunHost) : null;
+            ? await ConnectGuest(relayTarget!, stunHost, ct) : null;
         using var relay = guestOnly || relayTarget is null ? null : new DeviceRelayTransport(relayTarget, directoryAliases) { OpenViewerKey = AndroidDeviceKey.OpenViewer };
         if (guestOnly)
         {

@@ -7,6 +7,7 @@ using Android.App;
 using Android.Content;
 using Android.Text;
 using Android.Widget;
+using Android.Views;
 using RelaxDesk.Core.Connection;
 using RelaxDesk.Core.Rendezvous;
 
@@ -14,7 +15,7 @@ namespace RelaxDesk.Mobile;
 
 public sealed partial class MainActivity
 {
-    const string DirectoryPrefs = "relaxdesk_device_directory_v1";
+    internal const string DirectoryPrefs = "relaxdesk_device_directory_v1";
     AlertDialog? directoryDialog;
 
     void ShowDirectoryDialog(SavedHostEntry? existing = null, ConnectionQrRelay? scanned = null)
@@ -38,59 +39,110 @@ public sealed partial class MainActivity
         var palette = AndroidTheme.GetPalette(this);
         var fields = new LinearLayout(context) { Orientation = global::Android.Widget.Orientation.Vertical };
         fields.SetPadding(Dp(20), 0, Dp(20), Dp(12));
+        bool fromQr = scanned is not null;
+        var feedback = new TextView(context);
+        feedback.SetTextColor(palette.PrimaryText);
+        feedback.SetTextIsSelectable(true);
+        if (scanned is not null)
+        {
+            var summary = new LinearLayout(context) { Orientation = global::Android.Widget.Orientation.Vertical };
+            summary.Background = AndroidTheme.MakeRounded(palette.AccentSubtleBg, Dp(12));
+            summary.SetPadding(Dp(16), Dp(12), Dp(16), Dp(12));
+            var identity = new TextView(context)
+            {
+                Text = AndroidStrings.Format("Directory.RelaySelected", scanned.DeviceId),
+                TextSize = 18
+            };
+            identity.SetTextColor(palette.AccentSubtleText);
+            var serverLabel = new TextView(context) { Text = scanned.Server.Origin.GetLeftPart(UriPartial.Authority), TextSize = 14 };
+            serverLabel.SetTextColor(palette.PrimaryText);
+            serverLabel.SetPadding(0, Dp(4), 0, 0);
+            serverLabel.SetTextIsSelectable(true);
+            summary.AddView(identity);
+            summary.AddView(serverLabel);
+            fields.AddView(summary);
+        }
         var name = AddDialogField(context, fields, palette, AndroidStrings.Get("hint_name"), existing?.Name ?? "");
+        if (fromQr)
+        {
+            feedback.SetPadding(Dp(4), Dp(8), Dp(4), Dp(8));
+            feedback.Visibility = ViewStates.Gone;
+            fields.AddView(feedback);
+        }
+
+        LinearLayout Section(string key)
+        {
+            if (!fromQr) return fields;
+            var panel = new LinearLayout(context)
+            {
+                Orientation = global::Android.Widget.Orientation.Vertical,
+                Visibility = ViewStates.Gone
+            };
+            var toggle = new Button(context)
+            {
+                Gravity = GravityFlags.Start | GravityFlags.CenterVertical,
+                Background = AndroidTheme.MakeInteractive(palette.CardBackground, Dp(8), palette.RippleColor,
+                    palette.CardStroke, Dp(1))
+            };
+            toggle.SetAllCaps(false);
+            toggle.SetTextColor(palette.PrimaryText);
+            toggle.SetPadding(Dp(14), 0, Dp(14), 0);
+            toggle.SetMinimumHeight(Dp(48));
+            void Expand(bool expanded)
+            {
+                toggle.Text = (expanded ? "−   " : "＋   ") + AndroidStrings.Get(key);
+                panel.Visibility = expanded ? ViewStates.Visible : ViewStates.Gone;
+            }
+            Expand(false);
+            toggle.Click += (_, _) => Expand(panel.Visibility != ViewStates.Visible);
+            fields.AddView(toggle, new LinearLayout.LayoutParams(-1, -2) { TopMargin = Dp(8) });
+            fields.AddView(panel);
+            return panel;
+        }
+
+        var access = Section("Directory.Invite");
+        var network = Section("qr_network");
         var initial = scanned?.Server ?? current;
         var aliases = (existing?.AdditionalDirectoryAliases ?? []).ToList();
-        var origin = AddDialogField(context, fields, palette, AndroidStrings.Get("Directory.Origin"),
+        var origin = fromQr ? null : AddDialogField(context, fields, palette, AndroidStrings.Get("Directory.Origin"),
             initial?.Origin.AbsoluteUri ?? "", InputTypes.ClassText | InputTypes.TextVariationUri);
         var hint = new TextView(context) { Text = AndroidStrings.Get("Directory.AutoId") };
         hint.SetTextColor(palette.PrimaryText);
-        fields.AddView(hint);
+        if (!fromQr) fields.AddView(hint);
         string? initialStun = defaults is not null ? defaults.StunHost :
             scanned is null || current?.Origin == scanned.Server.Origin && current.ServerId == scanned.Server.ServerId
                 ? prefs.GetString("stun_host", "") : null;
-        var stunHost = AddDialogField(context, fields, palette, AndroidStrings.Get("Directory.StunHost"),
+        var stunHost = AddDialogField(context, network, palette, AndroidStrings.Get("Directory.StunHost"),
             initialStun ?? "", InputTypes.ClassText | InputTypes.TextVariationUri);
-        var deviceId = AddDialogField(context, fields, palette, AndroidStrings.Get("Directory.DeviceId"),
+        var deviceId = fromQr ? null : AddDialogField(context, fields, palette, AndroidStrings.Get("Directory.DeviceId"),
             scanned?.DeviceId ?? existing?.Relay?.DeviceId ?? "", InputTypes.ClassNumber);
-        deviceId.SetFilters([new InputFilterLengthFilter(9)]);
-        var extraAddresses = AddAdditionalAddressesField(context, fields, palette, existing);
-        var path = AddPathPreferenceField(context, fields, palette, existing, withRelay: true);
-        var invite = AddDialogField(context, fields, palette, AndroidStrings.Get("Directory.Invite"), "",
+        deviceId?.SetFilters([new InputFilterLengthFilter(9)]);
+        var extraAddresses = AddAdditionalAddressesField(context, network, palette, existing);
+        var path = AddPathPreferenceField(context, network, palette, existing, withRelay: true);
+        var invite = AddDialogField(context, access, palette, AndroidStrings.Get("Directory.Invite"), "",
             InputTypes.ClassText | InputTypes.TextVariationPassword);
-        origin.TextChanged += (_, _) => invite.Text = "";
+        if (origin is not null) origin.TextChanged += (_, _) => invite.Text = "";
         var activate = new Button(context) { Text = AndroidStrings.Get("Directory.Activate") };
-        fields.AddView(activate);
-        string? AdminKey() => Read() is { } value
-            ? "admin:" + ViewerAccess.KeyName(value) : null;
-        string SavedAdmin() => AdminKey() is { } key
-            ? GetSharedPreferences(DirectoryPrefs, FileCreationMode.Private)!.GetString(key, "") ?? "" : "";
-        var management = AddDialogField(context, fields, palette, AndroidStrings.Get("Directory.AdminOrigin"),
-            SavedAdmin(), InputTypes.ClassText | InputTypes.TextVariationUri);
-        origin.TextChanged += (_, _) => management.Text = SavedAdmin();
-        var manage = new Button(context) { Text = AndroidStrings.Get("Directory.AdminOpen") };
-        var approve = new Button(context) { Text = AndroidStrings.Get("Directory.AdminApprove") };
-        fields.AddView(manage);
-        fields.AddView(approve);
+        AndroidTheme.AddAction(access, activate, palette);
         var lookup = new Button(context) { Text = AndroidStrings.Get("Directory.Lookup") };
-        var feedback = new TextView(context);
         var aliasRows = new LinearLayout(context) { Orientation = global::Android.Widget.Orientation.Vertical };
         var addAlias = new Button(context) { Text = AndroidStrings.Get("Devices.AddDirectoryAlias") };
         bool canEditAliases = existing?.Relay is { } initialRoute &&
             DeviceDirectoryProtocol.IsHash(existing.Fingerprint) && initialRoute.MatchesFingerprint(existing.Fingerprint);
-        feedback.SetTextColor(palette.PrimaryText);
-        feedback.SetTextIsSelectable(true);
-        fields.AddView(lookup);
-        fields.AddView(feedback);
+        if (!fromQr)
+        {
+            AndroidTheme.AddAction(fields, lookup, palette);
+            fields.AddView(feedback);
+        }
         if (canEditAliases)
         {
             fields.AddView(new TextView(context) { Text = AndroidStrings.Get("Devices.DirectoryAliases") });
             fields.AddView(aliasRows);
-            fields.AddView(addAlias);
+            AndroidTheme.AddAction(fields, addAlias, palette);
         }
         var scroll = new ScrollView(context);
         scroll.AddView(fields);
-        builder.SetTitle(AndroidStrings.Get(existing is null ? "Directory.ViewerEntry" : "dialog_edit_pc"))!
+        builder.SetTitle(AndroidStrings.Get(fromQr ? "qr_relay_title" : existing is null ? "Directory.ViewerEntry" : "dialog_edit_pc"))!
             .SetView(scroll)!.SetPositiveButton(AndroidStrings.Get(scanned is null ? "save" : "qr_save_connect"), (_, _) => { })!
             .SetNegativeButton(AndroidStrings.Get("cancel"), (_, _) => { });
         if (existing is not null)
@@ -112,7 +164,7 @@ public sealed partial class MainActivity
 
         DeviceDirectorySettings? Read()
         {
-            var address = DeviceDirectorySettings.ParseOrigin(origin.Text ?? "");
+            var address = scanned?.Server.Origin ?? DeviceDirectorySettings.ParseOrigin(origin?.Text ?? "");
             if (address is null) return null;
             if (current?.Origin == address) return current;
             if (initial?.Origin == address) return initial;
@@ -122,27 +174,38 @@ public sealed partial class MainActivity
         void Refresh()
         {
             bool idle = search is null;
-            name.Enabled = origin.Enabled = stunHost.Enabled = deviceId.Enabled = invite.Enabled = activate.Enabled = lookup.Enabled = idle;
-            approve.Enabled = idle;
-            if (save is not null) save.Enabled = idle && target is not null;
+            if (origin is not null) origin.Enabled = idle;
+            if (deviceId is not null) deviceId.Enabled = idle;
+            name.Enabled = stunHost.Enabled = invite.Enabled = activate.Enabled = lookup.Enabled = idle;
+            if (save is not null)
+            {
+                save.Enabled = idle && (fromQr || target is not null);
+                if (fromQr) save.Text = AndroidStrings.Get(target is null ? "Directory.Lookup" : "qr_save_connect");
+            }
             addAlias.Enabled = idle && target is { } found && existing?.Relay is { } original &&
                 !ConnectionStore.SameRelayEndpoint(original, found) && aliases.Count < 15;
             if (dialog.GetButton((int)DialogButtonType.Neutral) is { } delete) delete.Enabled = idle;
         }
-        void Notice(string key) => feedback.Text = AndroidStrings.Get(key);
+        void Notice(string key)
+        {
+            feedback.Text = AndroidStrings.Get(key);
+            if (!fromQr) return;
+            feedback.Visibility = ViewStates.Visible;
+            scroll.Post(() => scroll.ScrollTo(0, 0));
+        }
         string ReadStun() => (stunHost.Text ?? "").Trim();
         static bool ValidStun(string host) => host.Length == 0 || host.Length <= 253 && Uri.CheckHostName(host) != UriHostNameType.Unknown;
         void ResetLookup()
         {
             var settings = Read();
             var saved = existing?.Relay;
-            target = saved is not null && settings == saved.Directory && deviceId.Text == saved.DeviceId ? saved : null;
+            target = saved is not null && settings == saved.Directory && deviceId?.Text == saved.DeviceId ? saved : null;
             feedback.Text = target?.HostFingerprint ?? "";
             Refresh();
         }
 
-        origin.TextChanged += (_, _) => ResetLookup();
-        deviceId.TextChanged += (_, _) => ResetLookup();
+        if (origin is not null) origin.TextChanged += (_, _) => ResetLookup();
+        if (deviceId is not null) deviceId.TextChanged += (_, _) => ResetLookup();
         void RefreshAliases()
         {
             aliasRows.RemoveAllViews();
@@ -175,39 +238,24 @@ public sealed partial class MainActivity
                 }
                 if (!aliases.Any(alias => ConnectionStore.SameRelayEndpoint(alias, found))) aliases.Add(found);
                 current = original.Directory;
-                origin.Text = original.Directory.Origin.AbsoluteUri;
-                deviceId.Text = original.DeviceId;
+                origin!.Text = original.Directory.Origin.AbsoluteUri;
+                deviceId!.Text = original.DeviceId;
                 ResetLookup();
                 RefreshAliases();
             };
         }
         lookup.Click += async (_, _) => await Query(false);
         activate.Click += async (_, _) => await Query(true);
-        manage.Click += (_, _) => OpenAdmin();
-        approve.Click += async (_, _) => await Query(false, true);
-        void OpenAdmin(bool approval = false)
-        {
-            var page = ViewerAccess.AdminPage(management.Text ?? "", approval);
-            if (page is null) { Notice("Directory.InvalidSettings"); return; }
-            try
-            {
-                StartActivity(new Intent(Intent.ActionView, global::Android.Net.Uri.Parse(page.AbsoluteUri)));
-                if (AdminKey() is { } key)
-                    GetSharedPreferences(DirectoryPrefs, FileCreationMode.Private)!.Edit()!
-                        .PutString(key, page.GetLeftPart(UriPartial.Authority))!.Apply();
-            }
-            catch (ActivityNotFoundException) { Notice("Directory.Unavailable"); }
-        }
-        async Task Query(bool redeem, bool requestApproval = false)
+        async Task Query(bool redeem)
         {
             if (search is not null) return;
-            var address = DeviceDirectorySettings.ParseOrigin(origin.Text ?? "");
+            var address = scanned?.Server.Origin ?? DeviceDirectorySettings.ParseOrigin(origin?.Text ?? "");
             if (address is null) { Notice("Directory.InvalidSettings"); return; }
             var settings = Read();
             if (scanned?.Server.Origin == address && settings is not null && settings.ServerId != scanned.Server.ServerId)
             { Notice("Directory.ServerChanged"); return; }
-            string id = deviceId.Text ?? "";
-            if (!redeem && !requestApproval && !DeviceDirectoryProtocol.IsDeviceId(id)) { Notice("Directory.InvalidId"); return; }
+            string id = scanned?.DeviceId ?? deviceId?.Text ?? "";
+            if (!redeem && !DeviceDirectoryProtocol.IsDeviceId(id)) { Notice("Directory.InvalidId"); return; }
             string stun = ReadStun();
             if (!ValidStun(stun)) { Notice("Directory.InvalidStun"); return; }
             using var cancellation = new CancellationTokenSource();
@@ -251,20 +299,6 @@ public sealed partial class MainActivity
                 }
                 Notice("Directory.Searching");
                 using var client = new DeviceDirectoryClient(settings) { OpenViewerKey = () => AndroidDeviceKey.OpenViewer(settings) };
-                if (requestApproval)
-                {
-                    bool ok = await client.RequestApproval(item =>
-                    {
-                        Notice("Directory.AdminWaiting");
-                        feedback.Text += "\n" + item.Code + "\n" + item.Fingerprint;
-                        if (!string.IsNullOrWhiteSpace(management.Text)) OpenAdmin(approval: true);
-                    }, cancellation.Token);
-                    if (!cancellation.IsCancellationRequested)
-                    {
-                        Notice(ok ? "Directory.Activated" : "Directory.AdminDenied");
-                    }
-                    return;
-                }
                 if (redeem)
                 {
                     try
@@ -308,8 +342,9 @@ public sealed partial class MainActivity
         dialog.Show();
         if (canEditAliases) RefreshAliases();
         save = dialog.GetButton((int)DialogButtonType.Positive)!;
-        save.Click += (_, _) =>
+        save.Click += async (_, _) =>
         {
+            if (fromQr && target is null) { await Query(false); return; }
             if (target is not { } route) return;
             string stun = ReadStun();
             if (!ValidStun(stun)) { Notice("Directory.InvalidStun"); return; }

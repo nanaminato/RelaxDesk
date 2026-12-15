@@ -388,6 +388,7 @@ public sealed partial class RemoteSessionActivity
     static (string Message, bool CredentialsRejected, bool Replaced) MapSessionError(Exception error, bool cancelled) => error switch
     {
         System.OperationCanceledException when cancelled => (AndroidStrings.Get("disconnected"), false, false),
+        GuestSignalingException => (AndroidStrings.Get("Devices.GuestSignalingFailed"), false, false),
         RequiredConnectionPathUnavailableException => (AndroidStrings.Get("Devices.RequiredPathUnavailable"), false, false),
         HostConsentRejectedException => (AndroidStrings.Get("err_host_rejected"), false, false),
         PasswordLoginRejectedException => (AndroidStrings.Get("err_invalid_credentials"), true, false),
@@ -503,8 +504,7 @@ public sealed partial class RemoteSessionActivity
             var input = new EditText(context);
             input.SetSingleLine(true);
             input.InputType = global::Android.Text.InputTypes.ClassNumber;
-            input.SetTextColor(palette.PrimaryText);
-            input.BackgroundTintList = ColorStateList.ValueOf(palette.HintText);
+            AndroidTheme.StyleField(input, palette);
             panel.AddView(input);
             var remember = new CheckBox(context) { Text = RelaxDesk.Core.Localization.Strings.Get("Admission.RememberDevice") };
             remember.SetTextColor(palette.PrimaryText);

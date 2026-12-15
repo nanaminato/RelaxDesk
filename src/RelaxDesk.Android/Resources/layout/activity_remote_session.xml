@@ -241,6 +241,7 @@
 
             <EditText
                 android:id="@+id/input_host"
+                android:layout_marginTop="10dp"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:singleLine="true"
@@ -249,6 +250,7 @@
 
             <EditText
                 android:id="@+id/input_port"
+                android:layout_marginTop="10dp"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:singleLine="true"
@@ -258,6 +260,7 @@
 
             <EditText
                 android:id="@+id/input_user"
+                android:layout_marginTop="10dp"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:singleLine="true"
@@ -266,6 +269,7 @@
 
             <EditText
                 android:id="@+id/input_password"
+                android:layout_marginTop="10dp"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:singleLine="true"

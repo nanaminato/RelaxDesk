@@ -544,6 +544,15 @@ public sealed partial class ComputerManagerWindow : Window
         saveThumbnails.IsChecked = _collection?.SaveThumbnails == true;
     }
 
+    private void RelayAdminClick(object sender, RoutedEventArgs args)
+    {
+        if (_collection is null) return;
+        var legacy = App.VerificationMode ? null : new DirectoryPreferences(host: false).Read();
+        var servers = ComputerLibrary.DirectoryChoices(_collection, legacy);
+        new DeviceDirectoryWindow(this, _ => { }, servers.FirstOrDefault(), viewer: true, administration: true,
+            knownServers: servers, rememberServer: server => Write(() => _library.RememberDirectory(server))).ShowDialog();
+    }
+
     private async void ClearThumbnailsClick(object sender, RoutedEventArgs args) => await Perform(ClearThumbnails);
 
     private async Task ClearThumbnails()

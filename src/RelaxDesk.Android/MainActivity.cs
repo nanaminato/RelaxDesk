@@ -627,10 +627,8 @@ public sealed partial class MainActivity : Activity
             ImportantForAutofill = ImportantForAutofill.No
         };
         edit.SetSingleLine(true);
-        edit.SetTextColor(p.PrimaryText);
-        edit.SetHintTextColor(p.HintText);
-        edit.BackgroundTintList = ColorStateList.ValueOf(p.CardStroke);
-        parent.AddView(edit);
+        AndroidTheme.StyleField(edit, p);
+        parent.AddView(edit, new LinearLayout.LayoutParams(-1, -2) { TopMargin = Dp(10) });
         return edit;
     }
 

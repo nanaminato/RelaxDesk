@@ -18,7 +18,8 @@ internal sealed partial class DeviceDirectoryWindow : Window
     private readonly PasswordBox _invite = new() { MaxLength = 32, MinHeight = 28 };
     private readonly Button? _activate;
     private readonly TextBox _management = new() { MaxLength = 256 };
-    private readonly Button? _approve;
+    private readonly Button? _approve, _manage;
+    private readonly CheckBox _customAdmin = new() { Margin = new(0, 12, 0, 4) };
     private readonly CheckBox _useSystemProxy = new() { Margin = new(0, 8, 0, 0), IsChecked = true };
     private readonly TextBox _origin = new() { MaxLength = 256 };
     private readonly Func<Uri, bool, CancellationToken, Task<DeviceDirectorySettings?>> _discover;
@@ -49,7 +50,7 @@ internal sealed partial class DeviceDirectoryWindow : Window
         IReadOnlyList<DeviceDirectorySettings>? knownServers = null,
         Func<DeviceDirectorySettings, Task>? rememberServer = null, string? currentDeviceId = null,
         Func<Uri, bool, CancellationToken, Task<DeviceDirectorySettings?>>? discover = null,
-        Func<DeviceDirectorySettings, bool>? confirmServer = null)
+        Func<DeviceDirectorySettings, bool>? confirmServer = null, bool administration = false)
     {
         Owner = owner;
         if (viewer)
@@ -76,7 +77,7 @@ internal sealed partial class DeviceDirectoryWindow : Window
         _knownServers = knownServers;
         _rememberServer = rememberServer;
         _remembered = current;
-        LocalizedText.Bind(this, nameof(Title), "Directory.Title");
+        LocalizedText.Bind(this, nameof(Title), administration ? "Directory.AdminTitle" : "Directory.Title");
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         Width = 510;
         SizeToContent = SizeToContent.Height;
@@ -109,7 +110,7 @@ internal sealed partial class DeviceDirectoryWindow : Window
                 if (_serverPicker.SelectedItem is not ComboBoxItem { Tag: DeviceDirectorySettings selectedServer }) return;
                 _remembered = selectedServer;
                 _origin.Text = selectedServer.Origin.AbsoluteUri;
-                _management.Text = DirectoryPreferences.ReadAdmin(ReadSettings());
+                if (administration) ResetAdmin();
                 ResetLookup();
                 _useSystemProxy.IsChecked = selectedServer.UseSystemProxy;
             };
@@ -122,7 +123,7 @@ internal sealed partial class DeviceDirectoryWindow : Window
         LocalizedText.Bind(_useSystemProxy, nameof(Content), "Directory.UseSystemProxy");
         content.Children.Add(_useSystemProxy);
         _lookup = ActionButton("Directory.Lookup");
-        if (viewer)
+        if (viewer && !administration)
         {
             _deviceId.Text = currentDeviceId ?? "";
             Field(content, _deviceId, "Directory.DeviceId");
@@ -132,22 +133,34 @@ internal sealed partial class DeviceDirectoryWindow : Window
             content.Children.Add(_invite);
             content.Children.Add(_activate);
             _activate.Click += async (_, _) => await Lookup(activate: true);
-            Field(content, _management, "Directory.AdminOrigin");
-            _management.Text = DirectoryPreferences.ReadAdmin(ReadSettings());
-            var manage = ActionButton("Directory.AdminOpen");
-            _approve = ActionButton("Directory.AdminApprove");
-            manage.Click += (_, _) => OpenAdmin();
-            _approve.Click += async (_, _) => await Lookup(approve: true);
-            content.Children.Add(manage);
-            content.Children.Add(_approve);
-            void ResetAdmin(object sender, TextChangedEventArgs e)
-            {
-                _invite.Clear();
-                _management.Text = DirectoryPreferences.ReadAdmin(ReadSettings());
-            }
-            _origin.TextChanged += ResetAdmin;
-            content.Children.Add(_fingerprint);
+            _origin.TextChanged += (_, _) => _invite.Clear();
         }
+        void ResetAdmin()
+        {
+            _management.Text = DirectoryPreferences.ReadAdmin(ReadSettings());
+            _customAdmin.IsChecked = _management.Text.Length > 0 &&
+                ViewerAccess.AdminPage(_management.Text) != ViewerAccess.AdminPage(_origin.Text);
+        }
+        if (administration)
+        {
+            content.Children.Add(LocalizedText.Bind(_customAdmin, nameof(Content), "Directory.CustomAdmin"));
+            var custom = new StackPanel { Visibility = Visibility.Collapsed };
+            Field(custom, _management, "Directory.AdminOrigin");
+            content.Children.Add(custom);
+            _customAdmin.Checked += (_, _) => custom.Visibility = Visibility.Visible;
+            _customAdmin.Unchecked += (_, _) => custom.Visibility = Visibility.Collapsed;
+            _origin.TextChanged += (_, _) => ResetAdmin();
+            ResetAdmin();
+            _manage = ActionButton("Directory.AdminOpen");
+            _approve = ActionButton("Directory.AdminApprove");
+            _manage.Click += (_, _) => OpenAdmin();
+            _approve.Click += async (_, _) => await Lookup(approve: true);
+            _manage.Margin = new(0, 16, 0, 0);
+            _approve.Margin = new(0, 12, 0, 0);
+            content.Children.Add(_manage);
+            content.Children.Add(_approve);
+        }
+        if (viewer) content.Children.Add(_fingerprint);
         content.Children.Add(_status);
         var actions = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
         _save = ActionButton("Directory.Save");
@@ -195,7 +208,8 @@ internal sealed partial class DeviceDirectoryWindow : Window
         if (_serverPicker is not null) _serverPicker.IsEnabled = idle;
         _origin.IsEnabled = _useSystemProxy.IsEnabled = _deviceId.IsEnabled = _lookup.IsEnabled = idle && _enabled.IsChecked == true;
         if (_activate is not null) _activate.IsEnabled = _invite.IsEnabled = _lookup.IsEnabled;
-        if (_approve is not null) _approve.IsEnabled = _lookup.IsEnabled;
+        if (_approve is not null && _manage is not null)
+            _approve.IsEnabled = _manage.IsEnabled = _customAdmin.IsEnabled = _management.IsEnabled = idle;
         _connect.IsEnabled = idle && _relayTarget is not null;
     }
 
@@ -274,6 +288,7 @@ internal sealed partial class DeviceDirectoryWindow : Window
     private async Task Save()
     {
         if (_query is not null) return;
+        if (_approve is not null && AdminPage() is null) { SetStatus("Directory.InvalidSettings"); return; }
         DeviceDirectorySettings? settings = null;
         if (_enabled.IsChecked == true)
         {
@@ -300,13 +315,22 @@ internal sealed partial class DeviceDirectoryWindow : Window
             }
         }
         if ((settings is null || _rememberServer is null) && !TrySaveSettings(settings)) return;
+        if (_approve is not null && settings is not null && AdminPage() is { } page)
+        {
+            try { DirectoryPreferences.RememberAdmin(settings, page); }
+            catch (Exception error) when (error is IOException or SecurityException or UnauthorizedAccessException)
+            { SetStatus("Directory.SaveFailed"); return; }
+        }
         _saved?.Invoke(settings);
         DialogResult = true;
     }
 
+    private Uri? AdminPage(bool approval = false) =>
+        ViewerAccess.AdminPage(_customAdmin.IsChecked == true ? _management.Text : _origin.Text, approval);
+
     private void OpenAdmin(bool approval = false)
     {
-        var page = ViewerAccess.AdminPage(_management.Text, approval);
+        var page = AdminPage(approval);
         if (page is null) { SetStatus("Directory.InvalidSettings"); return; }
         try
         {
@@ -322,6 +346,7 @@ internal sealed partial class DeviceDirectoryWindow : Window
         if (_query is not null) return;
         if (DeviceDirectorySettings.ParseOrigin(_origin.Text) is not { } origin)
         { SetStatus("Directory.InvalidSettings"); return; }
+        if (approve && AdminPage() is null) { SetStatus("Directory.InvalidSettings"); return; }
         string id = _deviceId.Text.Trim();
         if (!activate && !approve && !DeviceDirectoryProtocol.IsDeviceId(id)) { SetStatus("Directory.InvalidId"); return; }
         using var cancellation = new CancellationTokenSource();
@@ -347,9 +372,9 @@ internal sealed partial class DeviceDirectoryWindow : Window
                         _fingerprint.Visibility = Visibility.Visible;
                         _fingerprint.BringIntoView();
                         SetStatus("Directory.AdminWaiting");
-                        if (_management.Text.Trim().Length != 0) OpenAdmin(approval: true);
+                        OpenAdmin(approval: true);
                     }, cancellation.Token);
-                    SetStatus(ok ? "Directory.Activated" : "Directory.AdminDenied");
+                    SetStatus(ok ? "Directory.AdminDone" : "Directory.AdminDenied");
                     return;
                 }
                 try

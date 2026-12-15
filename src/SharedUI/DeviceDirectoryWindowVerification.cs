@@ -44,6 +44,20 @@ internal sealed partial class DeviceDirectoryWindow
                 lookupDevice: (server, deviceId, _) => remembered == second && server == second && deviceId == id
                     ? Task.FromResult<DeviceDirectoryEntry?>(new(id, "test-key", fingerprint))
                     : throw new InvalidOperationException("Lookup did not use and automatically save the selected server"));
+            if (dialog._manage is not null || dialog._approve is not null || dialog._activate is null)
+                throw new InvalidOperationException("Device lookup must only offer invitation activation");
+            var admin = new DeviceDirectoryWindow(owner, _ => { }, first, viewer: true, administration: true,
+                knownServers: [first, second], rememberServer: _ => Task.CompletedTask);
+            if (admin._manage is null || admin._approve is null || admin._activate is not null ||
+                admin._deviceId.Parent is not null || admin.AdminPage() != new Uri(first.Origin, "/admin/") ||
+                admin.AdminPage(true) != new Uri(first.Origin, "/admin/#approve"))
+                throw new InvalidOperationException("Invalid administration form or default origin");
+            admin._customAdmin.IsChecked = true;
+            admin._management.Text = "https://console.example:9443";
+            if (admin.AdminPage()?.Port != 9443) throw new InvalidOperationException("Custom origin ignored");
+            admin._serverPicker!.SelectedIndex = 1;
+            if (admin._customAdmin.IsChecked == true) throw new InvalidOperationException("Custom origin leaked across servers");
+            admin.Close();
             Exception? failure = null;
             dialog.Loaded += async (_, _) =>
             {
