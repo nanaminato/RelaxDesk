@@ -44,6 +44,10 @@ internal sealed class GuestSignalBroker(DeviceDirectory directory, IConfiguratio
     private readonly SemaphoreSlim[] _sources = Enumerable.Range(0, 1024).Select(_ => new SemaphoreSlim(2, 2)).ToArray();
     private bool Enabled => configuration.GetValue<bool>("Access:AllowGuestP2P");
 
+    public bool AcceptsGuest(string id) => Enabled && DeviceDirectoryProtocol.IsDeviceId(id) &&
+        _hosts.TryGetValue(id, out var listener) && listener.Ready.Task.IsCompletedSuccessfully &&
+        !listener.Claimed.Task.IsCompleted && !listener.Closed.IsCancellationRequested;
+
     public static void Map(WebApplication app)
     {
         var broker = app.Services.GetRequiredService<GuestSignalBroker>();

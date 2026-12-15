@@ -15,13 +15,14 @@ public static class ApprovedCandidateQuery
     public const string ChallengeKind = "approved-candidates-challenge-v2";
     public const string ProofKind = "approved-candidates-proof-v2";
 
-    public static async Task<IPEndPoint[]> Fetch(DeviceRelayTarget target, ECDsa deviceKey, CancellationToken cancellation)
+    public static async Task<IPEndPoint[]> Fetch(DeviceRelayTarget target, ECDsa deviceKey, CancellationToken cancellation,
+        Func<DeviceDirectorySettings, ECDsa>? openViewerKey = null)
     {
         if (!DeviceDirectoryProtocol.IsHash(target.HostFingerprint))
             throw new AuthenticationException("A pinned Host is required for candidate discovery");
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
         deadline.CancelAfter(TimeSpan.FromSeconds(3));
-        using var relay = new DeviceRelayTransport(target);
+        using var relay = new DeviceRelayTransport(target) { OpenViewerKey = openViewerKey };
         var connection = await relay.OpenAsync(target.DeviceId, 0, SessionStreamKind.Control, deadline.Token);
         using var tls = new SslStream(connection.Stream, false, (_, cert, _, _) =>
             cert is not null && target.MatchesFingerprint(cert.GetCertHashString(HashAlgorithmName.SHA256)));

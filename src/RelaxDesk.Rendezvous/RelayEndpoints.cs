@@ -21,13 +21,17 @@ internal static class RelayEndpoints
     public static void Map(WebApplication app)
     {
         app.UseWebSockets(new WebSocketOptions { KeepAliveInterval = TimeSpan.FromSeconds(20), KeepAliveTimeout = TimeSpan.FromSeconds(10) });
-        app.MapPost(DeviceRelayProtocol.SessionPath, (DeviceRelayRequest request, DeviceDirectory directory, RelayBroker relay) =>
+        app.MapPost(DeviceRelayProtocol.SessionPath, (DeviceRelayRequest request, DeviceDirectory directory, RelayBroker relay,
+            HttpContext context, ViewerAccessStore access) =>
         {
             if (app.Configuration.GetValue<bool>("Access:DisableRelaySessions") || request.ServerId != directory.ServerId)
                 return Results.StatusCode(StatusCodes.Status403Forbidden);
+            if (app.Configuration.GetValue<bool>("Access:RequireViewerInvite") &&
+                !access.Authorize(context, directory.ServerId, DeviceRelayProtocol.SessionPath, request.DeviceId, request.ViewerKey))
+                return Results.Unauthorized();
 
             return directory.Lookup(request.DeviceId) is not null &&
-                relay.StartSession(request.DeviceId, request.ViewerKey) is { } token
+                relay.StartSession(request.DeviceId, request.ViewerKey, context.Items[typeof(ViewerAccessStore)] as string) is { } token
                 ? Results.Ok(new DeviceRelaySession(token, CanCancel: true)) : Results.NotFound();
         });
         app.MapPost(DeviceRelayProtocol.CancelPath, (HttpContext context, RelayBroker relay) =>

@@ -424,7 +424,8 @@ public sealed partial class SessionClient
                     {
                         using var queryDeadline = CancellationTokenSource.CreateLinkedTokenSource(token, generationEnd);
                         using var queryKey = OpenDeviceKey!();
-                        discovered = await ApprovedCandidateQuery.Fetch(queryTarget, queryKey, queryDeadline.Token);
+                        discovered = await ApprovedCandidateQuery.Fetch(queryTarget, queryKey, queryDeadline.Token,
+                            (Transport as DeviceRelayTransport)?.OpenViewerKey);
                     }
                     catch (Exception error) when (!token.IsCancellationRequested &&
                         error is IOException or InvalidDataException or SocketException or AuthenticationException or

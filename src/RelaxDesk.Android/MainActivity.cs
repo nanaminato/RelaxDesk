@@ -359,7 +359,7 @@ public sealed partial class MainActivity : Activity
                 });
             var directory = ProbeRoutes(routes, "Devices.Online", "Devices.Offline", async (route, token) =>
             {
-                using var client = new DeviceDirectoryClient(route.Directory);
+                using var client = new DeviceDirectoryClient(route.Directory) { OpenViewerKey = () => AndroidDeviceKey.OpenViewer(route.Directory) };
                 var device = await client.Lookup(route.DeviceId, token);
                 return device is null ? false : route.MatchesFingerprint(device.HostFingerprint)
                     ? true : throw new System.Security.Authentication.AuthenticationException("Directory Host fingerprint mismatch");

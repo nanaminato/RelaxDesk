@@ -2,7 +2,7 @@
 
 ## 当前实现与试用
 
-实验功能，默认关闭。已实现独立 WSS 信令、Windows HostShell、Windows 与 Android Viewer 的可靠 QUIC 流路径。下方架构设计包含后续目标，当前行为以本节为准。关联的[邀请码与管理员准入](RELAY-VIEWER-ACCESS.md)尚未实现。
+实验功能，默认关闭。已实现独立 WSS 信令、Windows HostShell、Windows 与 Android Viewer 的可靠 QUIC 流路径。下方架构设计包含后续目标，当前行为以本节为准。要在同一实例允许访客打洞并仅向获准用户提供业务中继，见[邀请码准入配置](RELAY-VIEWER-ACCESS.md)。
 
 **部署边界**　单独启用访客 P2P 不会给现有 Relay 加上邀请码验证。需要仅提供打洞服务时，部署单独实例并同时配置以下两个环境变量，重启生效。第二项会禁止该实例上所有新业务中继会话，包括已有用户。原有 Host 注册、在线查询和目录接口仍可用。当前不建议把该实例当作带账号准入的私有 Relay。
 

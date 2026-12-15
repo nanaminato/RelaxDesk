@@ -24,6 +24,11 @@ internal sealed class DeviceRegistry : IDisposable
             _database.Open();
             Execute("""
                 CREATE TABLE IF NOT EXISTS identity (slot INTEGER PRIMARY KEY CHECK (slot = 1), server_id TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS viewer_invites (digest TEXT PRIMARY KEY NOT NULL, expires INTEGER NOT NULL);
+                CREATE TABLE IF NOT EXISTS viewer_grants (
+                    public_key TEXT PRIMARY KEY NOT NULL, grant_id TEXT UNIQUE NOT NULL,
+                    issued INTEGER NOT NULL, revoked INTEGER NOT NULL DEFAULT 0
+                );
                 CREATE TABLE IF NOT EXISTS devices (
                     id TEXT PRIMARY KEY NOT NULL, public_key TEXT UNIQUE NOT NULL,
                     host_fingerprint TEXT NOT NULL, revoked INTEGER NOT NULL DEFAULT 0

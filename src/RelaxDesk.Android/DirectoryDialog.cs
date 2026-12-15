@@ -66,6 +66,12 @@ public sealed partial class MainActivity
         };
         guest.SetTextColor(palette.PrimaryText);
         fields.AddView(guest);
+        var invite = AddDialogField(context, fields, palette, AndroidStrings.Get("Directory.Invite"), "",
+            InputTypes.ClassText | InputTypes.TextVariationPassword);
+        origin.TextChanged += (_, _) => invite.Text = "";
+        serverId.TextChanged += (_, _) => invite.Text = "";
+        var activate = new Button(context) { Text = AndroidStrings.Get("Directory.Activate") };
+        fields.AddView(activate);
         var lookup = new Button(context) { Text = AndroidStrings.Get("Directory.Lookup") };
         var feedback = new TextView(context);
         var aliases = (existing?.AdditionalDirectoryAliases ?? []).ToList();
@@ -114,7 +120,7 @@ public sealed partial class MainActivity
         void Refresh()
         {
             bool idle = search is null;
-            name.Enabled = origin.Enabled = serverId.Enabled = stunHost.Enabled = deviceId.Enabled = lookup.Enabled = idle;
+            name.Enabled = origin.Enabled = serverId.Enabled = stunHost.Enabled = deviceId.Enabled = invite.Enabled = activate.Enabled = lookup.Enabled = idle;
             if (save is not null) save.Enabled = idle && target is not null;
             addAlias.Enabled = idle && target is { } found && existing?.Relay is { } original &&
                 !ConnectionStore.SameRelayEndpoint(original, found) && aliases.Count < 15;
@@ -174,13 +180,15 @@ public sealed partial class MainActivity
                 RefreshAliases();
             };
         }
-        lookup.Click += async (_, _) =>
+        lookup.Click += async (_, _) => await Query(false);
+        activate.Click += async (_, _) => await Query(true);
+        async Task Query(bool redeem)
         {
             if (search is not null) return;
             var settings = Read();
             if (settings is null) { Notice("Directory.InvalidSettings"); return; }
             string id = deviceId.Text ?? "";
-            if (!DeviceDirectoryProtocol.IsDeviceId(id)) { Notice("Directory.InvalidId"); return; }
+            if (!redeem && !DeviceDirectoryProtocol.IsDeviceId(id)) { Notice("Directory.InvalidId"); return; }
             string stun = ReadStun();
             if (!ValidStun(stun)) { Notice("Directory.InvalidStun"); return; }
             using var cancellation = new CancellationTokenSource();
@@ -206,7 +214,19 @@ public sealed partial class MainActivity
                     current = settings;
                 }
                 Notice("Directory.Searching");
-                using var client = new DeviceDirectoryClient(settings);
+                using var client = new DeviceDirectoryClient(settings) { OpenViewerKey = () => AndroidDeviceKey.OpenViewer(settings) };
+                if (redeem)
+                {
+                    try
+                    {
+                        await client.Redeem(invite.Text ?? "", cancellation.Token);
+                        invite.Text = "";
+                        guest.Checked = false;
+                        Notice("Directory.Activated");
+                    }
+                    catch (AuthenticationException) { Notice("Directory.InviteRejected"); }
+                    return;
+                }
                 var entry = await client.Lookup(id, cancellation.Token);
                 if (cancellation.IsCancellationRequested) return;
                 Notice(entry is null ? "Directory.NotOnline" : "Directory.LookupFound");
@@ -233,7 +253,7 @@ public sealed partial class MainActivity
                 search = null;
                 if (!cancellation.IsCancellationRequested) Refresh();
             }
-        };
+        }
         dialog.DismissEvent += (_, _) => { search?.Cancel(); directoryDialog = null; };
         dialog.Show();
         if (canEditAliases) RefreshAliases();

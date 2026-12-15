@@ -9,6 +9,7 @@ namespace RelaxDesk.Core.Transport;
 
 public sealed class DeviceRelayTransport : ISessionTransport, IDisposable
 {
+    public Func<DeviceDirectorySettings, ECDsa>? OpenViewerKey { get; init; }
     private readonly DeviceRelayTarget _target;
     internal DeviceRelayTarget Target => Volatile.Read(ref _selectedAlias)?.Target ?? _target;
     private DeviceRelayTarget[] _aliases = [];
@@ -77,7 +78,7 @@ public sealed class DeviceRelayTransport : ISessionTransport, IDisposable
             if (budget.IsCancellationRequested) break;
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(budget.Token);
             deadline.CancelAfter(TimeSpan.FromSeconds(3));
-            var route = new DeviceRelayTransport(alias);
+            var route = new DeviceRelayTransport(alias) { OpenViewerKey = OpenViewerKey };
             try
             {
                 var connection = await route.OpenSingle(kind, deadline.Token).ConfigureAwait(false);
@@ -111,11 +112,10 @@ public sealed class DeviceRelayTransport : ISessionTransport, IDisposable
                 if (DeviceDirectorySettings.Parse(origin.AbsoluteUri, _target.Directory.ServerId.ToString("D")) is null ||
                     !DeviceDirectoryProtocol.IsDeviceId(_target.DeviceId) || !DeviceDirectoryProtocol.IsHash(_target.HostFingerprint))
                     throw new InvalidDataException("Invalid relay target");
-                using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(origin, DeviceRelayProtocol.SessionPath))
-                {
-                    Content = JsonContent.Create(new DeviceRelayRequest(_target.Directory.ServerId, _target.DeviceId, DeviceIdentity.Export(_viewerKey)))
-                };
-                using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token).ConfigureAwait(false);
+                var request = new DeviceRelayRequest(_target.Directory.ServerId, _target.DeviceId, DeviceIdentity.Export(_viewerKey));
+                using var response = await ViewerAccess.Post(_http, origin, request.ServerId, DeviceRelayProtocol.SessionPath,
+                    request, request.DeviceId, request.ViewerKey, OpenViewerKey is null ? null : () => OpenViewerKey(_target.Directory),
+                    deadline.Token).ConfigureAwait(false);
                 if (response.StatusCode == HttpStatusCode.NotFound) throw new IOException("Device relay is unavailable");
                 response.EnsureSuccessStatusCode();
                 await response.Content.LoadIntoBufferAsync(4096, deadline.Token).ConfigureAwait(false);

@@ -1,6 +1,47 @@
 # 自建 Relay 的 Viewer 准入与管理后台
 
-状态为设计提案。独立访客信令已有[实验实现与配置说明](GUEST-P2P-SIGNALING.md)，管理员、邀请码与长期授权尚未实现。首版沿用单实例 Rendezvous 和本地 SQLite。
+## 当前版本使用说明
+
+单实例 Rendezvous 已支持本机命令签发邀请码、Windows 和 Android 激活、SQLite 长期授权与撤销。[独立访客信令](GUEST-P2P-SIGNALING.md)仍为实验功能。Web 管理后台、管理员直接批准本机、授权恢复和二维码分发尚未实现。本文后半部为目标设计。
+
+### 配置
+
+以下示例只允许获准的 Viewer 创建中继会话，未激活的 Viewer 可显式选择访客打洞。把环境变量放进现有 Rendezvous 部署并重启，保留原数据库和 HTTPS 证书。环境变量中的双下划线对应 .NET 配置中的冒号。
+
+~~~text
+Access__RequireViewerInvite=true
+Access__AllowGuestP2P=true
+Access__DisableRelaySessions=false
+~~~
+
+| 配置 | 默认 | 开启后 |
+|---|---|---|
+| RequireViewerInvite | false | 创建中继会话前必须证明持有已授权的设备密钥，旧客户端需升级 |
+| AllowGuestP2P | false | 可对主动加入访客信令且正在等待申请的 Host 按完整 ID 查找并发起协商。查找成功会暴露该 Host 的在线状态和目录条目 |
+| DisableRelaySessions | false | 禁止所有新中继申请，优先于邀请码授权 |
+
+要完全关闭访客查询及打洞，设 AllowGuestP2P=false 并保持 RequireViewerInvite=true。三个配置均不改变 Host 注册和本机审批。RequireViewerInvite=false 时，普通中继入口仍然开放，单独签发或撤销授权不会改变这点。首次迁移建议先更新服务器和客户端并激活自己的 Viewer，再开启强制准入。不要仅靠热更新限制既有连接。
+
+### 发放和撤销
+
+先启动新版服务初始化数据库。在运行中的容器内执行以下命令，使用与服务器相同的工作目录和 Directory__Database。将容器名替换为实际名称。直接部署时省去 docker exec 和容器名，在发布目录运行相同 dotnet 命令。需手动指定数据库时，将 --Directory:Database 和绝对路径放在命令末尾。
+
+~~~sh
+docker exec relaxdesk-relay dotnet RelaxDesk.Rendezvous.dll --issue-viewer-invite
+docker exec relaxdesk-relay dotnet RelaxDesk.Rendezvous.dll --list-viewers
+docker exec relaxdesk-relay dotnet RelaxDesk.Rendezvous.dll --revoke-viewer <授权ID>
+~~~
+
+1. 签发命令只显示一次 32 位十六进制邀请码。通过可信渠道交给目标用户，避免将输出记录到共享日志。有效期 30 分钟，仅能成功兑换一次。
+2. 在 Viewer 的设备 ID 对话框核对服务器地址、UUID 和证书，输入邀请码并点击“激活控制端”。无需填写目标设备 ID 即可激活。成功后再查找设备。正常中继请关闭 Windows 的 RELAXDESK_GUEST_P2P 强制直连选项，或取消 Android 的“仅访客 P2P 直连”并保存。
+3. 列表依次显示授权 ID、UTC 激活时间和设备公钥编码的 SHA-256 摘要。首次发放时可在激活前后对照列表记录新增 ID。撤销命令使用第一列。已撤销密钥不能通过普通邀请码恢复，当前版本没有撤销回滚命令。
+4. 撤销后拒绝新的受限中继申请，服务器约每两秒检查一次已授权中继组并清理失效授权。数据库检查失败时也会关闭相应受限连接。已经独立建立的 P2P 不受影响。允许匿名打洞时，撤销中继资格不会禁止对方作为访客尝试直连。
+
+### 当前协议与验证
+
+设备密钥按 HTTPS 来源和 ServerId 区分，Windows 使用用户 CNG，Android 使用 Android Keystore。初次受限请求返回 401 和短时挑战。客户端确认服务器 UUID 后，用长期密钥签名用途、随机数、目标设备及临时会话公钥。挑战仅可使用一次，有效期 30 秒。兑换接口先用空请求取得挑战，随后提交邀请码及绑定摘要的签名，数据库在同一事务内消费邀请码并写入授权。已激活设备再次兑换或已撤销密钥兑换都会失败并保留未用邀请码。
+
+运行 dotnet run --project src/RelaxDesk.Tests -- --device-directory 检查实际 HTTPS、WSS 和 SQLite 的授权、过期、错误身份、重启、撤销和中继回归。两台真机还需验证系统密钥持久化、激活界面及中继中断。以下内容为目标设计，不代表已交付功能。
 
 ## 目标与边界
 

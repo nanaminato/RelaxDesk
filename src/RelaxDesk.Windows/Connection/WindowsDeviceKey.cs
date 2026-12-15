@@ -11,6 +11,9 @@ public static class WindowsDeviceKey
 
     public static ECDsa OpenDirectoryHost() => Open("RelaxDesk.DirectoryHostIdentity.v1");
 
+    public static ECDsa OpenViewer(Core.Rendezvous.DeviceDirectorySettings settings) =>
+        Open(Core.Rendezvous.ViewerAccess.KeyName(settings));
+
     private static ECDsa Open(string name)
     {
         var provider = CngProvider.MicrosoftSoftwareKeyStorageProvider;

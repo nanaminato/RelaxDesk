@@ -16,17 +16,22 @@ internal sealed class AndroidDeviceKey : ProviderDeviceKey
 
     AndroidDeviceKey(byte[] publicKey, IPrivateKey privateKey) : base(publicKey) => this.privateKey = privateKey;
 
-    internal static AndroidDeviceKey OpenProbeKey()
+    internal static AndroidDeviceKey OpenProbeKey() => Open(Alias);
+
+    internal static AndroidDeviceKey OpenViewer(RelaxDesk.Core.Rendezvous.DeviceDirectorySettings settings) =>
+        Open(RelaxDesk.Core.Rendezvous.ViewerAccess.KeyName(settings));
+
+    static AndroidDeviceKey Open(string alias)
     {
         lock (KeyStoreGate)
         {
             using var store = KeyStore.GetInstance(Provider)!;
             store.Load(null);
-            if (!store.ContainsAlias(Alias))
+            if (!store.ContainsAlias(alias))
             {
                 using var generator = KeyPairGenerator.GetInstance(KeyProperties.KeyAlgorithmEc, Provider)!;
                 using var curve = new ECGenParameterSpec("secp256r1");
-                using var builder = new KeyGenParameterSpec.Builder(Alias, KeyStorePurpose.Sign);
+                using var builder = new KeyGenParameterSpec.Builder(alias, KeyStorePurpose.Sign);
                 builder.SetAlgorithmParameterSpec(curve);
                 builder.SetDigests(KeyProperties.DigestSha256);
                 using var spec = builder.Build();
@@ -37,7 +42,7 @@ internal sealed class AndroidDeviceKey : ProviderDeviceKey
             // GetKey is declared as java.security.Key and the .NET Android
             // binding can wrap it as IKey only. Ask for the typed private-key
             // entry so JNI wraps the handle as IPrivateKey without exporting it.
-            using var entry = store.GetEntry(Alias, null);
+            using var entry = store.GetEntry(alias, null);
             if (entry is not KeyStore.PrivateKeyEntry privateEntry)
                 throw new CryptographicException("Device signing entry is unavailable.");
             using var cert = privateEntry.Certificate;

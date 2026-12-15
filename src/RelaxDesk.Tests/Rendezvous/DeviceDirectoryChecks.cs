@@ -11,6 +11,7 @@ using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using RelaxDesk.Core.Connection;
 using RelaxDesk.Core.Rendezvous;
 using RelaxDesk.Core.Transport;
@@ -87,6 +88,8 @@ internal static class DeviceDirectoryChecks
 
         using var hostKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         using var otherKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        using var viewerIdentity = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        ECDsa OpenViewer() => ECDsa.Create(viewerIdentity.ExportParameters(true));
         using var certKey = RSA.Create(2048);
         var certRequest = new CertificateRequest("CN=localhost", certKey, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
         var san = new SubjectAlternativeNameBuilder();
@@ -203,7 +206,45 @@ internal static class DeviceDirectoryChecks
             using (var guestSockets = new HttpMessageInvoker(TrustedHandler()))
                 await GuestSignalChecks.Run(new(new(https, serverId), hostId, fingerprint), hostKey, guestSockets, ct);
             server.Configuration["Access:DisableRelaySessions"] = "false";
+            server.Configuration["Access:RequireViewerInvite"] = "true";
+            var invites = new ViewerAccessStore(database, time);
+            var past = new ViewerAccessStore(database, new PastClock());
+            string expiredInvite = past.Issue();
+            using var expiredClient = new DeviceDirectoryClient(https, serverId, TrustedHandler()) { OpenViewerKey = OpenViewer };
+            try { await expiredClient.Redeem(expiredInvite, ct); throw new InvalidOperationException("Expired code accepted"); }
+            catch (AuthenticationException) { Check(true, "Expired Viewer invitation rejected"); }
+            string invitation = invites.Issue();
+            using var viewerDirectory = new DeviceDirectoryClient(https, serverId, TrustedHandler()) { OpenViewerKey = OpenViewer };
+            using var unapproved = new DeviceDirectoryClient(https, serverId, TrustedHandler())
+                { OpenViewerKey = () => ECDsa.Create(ECCurve.NamedCurves.nistP256) };
+            var reservation = new DeviceRelayRequest(serverId, hostId, DeviceIdentity.Export(otherKey));
+            async Task<HttpStatusCode> Reserve(Func<ECDsa>? signer)
+            {
+                using var result = await ViewerAccess.Post(wire, https, serverId, DeviceRelayProtocol.SessionPath,
+                    reservation, hostId, reservation.ViewerKey, signer, ct);
+                return result.StatusCode;
+            }
+            Check(await Reserve(null) == HttpStatusCode.Unauthorized &&
+                await Reserve(OpenViewer) == HttpStatusCode.Unauthorized, "Guest mode never grants a relay session");
+            await viewerDirectory.Redeem(invitation, ct);
+            try { await unapproved.Redeem(invitation, ct); throw new InvalidOperationException("Invite replay accepted"); }
+            catch (AuthenticationException) { Check(true, "Invite single use"); }
+            var joined = (await directory.AuthorizeRelayHost(hostKey, ct))!;
+            using (var guestSockets = new HttpMessageInvoker(TrustedHandler()))
+            using (var online = await DeviceRelayProtocol.Open(https, DeviceRelayProtocol.HostSignalPath,
+                       joined.RelayToken!, ct, invoker: guestSockets))
+            {
+                Check(await Reserve(OpenViewer) == HttpStatusCode.OK, "Invited Viewer may reserve an online Host");
+                Check(await Reserve(unapproved.OpenViewerKey) == HttpStatusCode.Unauthorized, "Other Viewer cannot reserve");
+            }
             server.Configuration["Access:AllowGuestP2P"] = "false";
+            Check((await viewerDirectory.Lookup(hostId, ct))?.DeviceId == hostId, "Signed directory lookup");
+            try { await unapproved.Lookup(hostId, ct); throw new InvalidOperationException("Unapproved lookup accepted"); }
+            catch (HttpRequestException e) when (e.StatusCode == HttpStatusCode.Unauthorized)
+            { Check(true, "Restricted lookup rejects unapproved Viewer"); }
+            server.Configuration["Access:RequireViewerInvite"] = "false";
+            // Leave the invitation challenge burst in its own per-source rate window.
+            await Task.Delay(TimeSpan.FromMilliseconds(1100), ct);
             otherId = (await directory.Register(otherKey, fingerprint, ct))!.DeviceId;
             using (var pinnedDirectory = new DeviceDirectoryClient(pinned))
             using (var pinnedSockets = new HttpMessageInvoker(DeviceDirectoryTls.Handler(pinned)))
@@ -269,6 +310,34 @@ internal static class DeviceDirectoryChecks
             using var sockets = new HttpMessageInvoker(TrustedHandler());
             Check(await directory.Lookup(otherId, ct) is null, "Restart clears in-memory leases");
             Check((await directory.Register(otherKey, fingerprint, ct))?.DeviceId == otherId, "Restart preserves namespace and ID");
+            restarted.Configuration["Access:RequireViewerInvite"] = "true";
+            using (var approved = new DeviceDirectoryClient(https, serverId, TrustedHandler()) { OpenViewerKey = OpenViewer })
+            {
+                Check((await approved.Lookup(otherId, ct))?.DeviceId == otherId, "Viewer enrollment survives restart");
+                var access = restarted.Services.GetRequiredService<ViewerAccessStore>();
+                var broker = restarted.Services.GetRequiredService<RelayBroker>();
+                var active = access.Active().Single();
+                var registered = broker.Join(broker.Authorize(otherId)!)!;
+                var session = broker.StartSession(otherId, DeviceIdentity.Export(viewerIdentity), active.Id)!;
+                var pending = broker.StartTunnel(session, SessionStreamKind.Control, 1,
+                    DeviceRelayProtocol.SignViewer(viewerIdentity, session, SessionStreamKind.Control, 1), out _)!;
+                Check(access.Revoke(active.Id) && !access.Revoke(active.Id), "CLI revocation is single use");
+                try { await Task.Delay(TimeSpan.FromSeconds(6), pending.Group.Lifetime.Token); }
+                catch (OperationCanceledException) when (pending.Group.Lifetime.IsCancellationRequested) { }
+                Check(pending.Group.Lifetime.IsCancellationRequested, "Revocation monitor closes reserved channels");
+                broker.Leave(registered);
+                try { await approved.Lookup(otherId, ct); throw new InvalidOperationException("Revoked key accepted"); }
+                catch (HttpRequestException e) when (e.StatusCode == HttpStatusCode.Unauthorized)
+                { Check(true, "Revoked Viewer cannot query"); }
+                string freshCode = access.Issue();
+                try { await approved.Redeem(freshCode, ct); throw new InvalidOperationException("Revoked key reactivated"); }
+                catch (AuthenticationException) { Check(true, "Invite cannot restore revoked identity"); }
+                using var replacementViewer = new DeviceDirectoryClient(https, serverId, TrustedHandler())
+                    { OpenViewerKey = () => ECDsa.Create(otherKey.ExportParameters(true)) };
+                await replacementViewer.Redeem(freshCode, ct);
+                Check(access.Active().Single().Id != active.Id, "Failed redemption leaves invite usable");
+            }
+            restarted.Configuration["Access:RequireViewerInvite"] = "false";
             Check(await directory.Register(hostKey, fingerprint, ct) is null, "Restart preserves revocation");
             try
             {
@@ -446,6 +515,11 @@ internal static class DeviceDirectoryChecks
             while (await reader.ReadLineAsync(deadline.Token) is { Length: > 0 }) { }
             await stream.WriteAsync("HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"u8.ToArray(), deadline.Token);
         }
+    }
+
+    private sealed class PastClock : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => DateTimeOffset.UtcNow.AddHours(-1);
     }
 
     private sealed class ManualTime : TimeProvider

@@ -119,7 +119,7 @@ internal sealed class ComputerPresence
                 if (deadline.IsCancellationRequested) return Best(result, ComputerReachability.Unknown);
                 var status = await ProbeNetwork(async token =>
                 {
-                    using var directory = new DeviceDirectoryClient(route.Directory);
+                    using var directory = new DeviceDirectoryClient(route.Directory) { OpenViewerKey = () => WindowsDeviceKey.OpenViewer(route.Directory) };
                     var entry = await directory.Lookup(route.DeviceId, token);
                     return entry is null ? ComputerReachability.Offline :
                         route.MatchesFingerprint(entry.HostFingerprint) ? ComputerReachability.Online : ComputerReachability.Unverified;

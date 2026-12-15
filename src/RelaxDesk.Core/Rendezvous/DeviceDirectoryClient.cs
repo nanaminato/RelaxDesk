@@ -7,6 +7,17 @@ namespace RelaxDesk.Core.Rendezvous;
 
 public sealed class DeviceDirectoryClient : IDisposable
 {
+    public Func<ECDsa>? OpenViewerKey { get; init; }
+
+    public async Task Redeem(string code, CancellationToken ct)
+    {
+        code = code.Trim().ToUpperInvariant();
+        if (code.Length != 32 || !code.All(char.IsAsciiHexDigit) || OpenViewerKey is null)
+            throw new AuthenticationException("Invalid Viewer invitation");
+        using var response = await ViewerAccess.Post(_http, _server, _expectedServerId, ViewerAccess.RedeemPath,
+            new ViewerRedemption(code), ViewerAccess.Hash(code), "", OpenViewerKey, ct).ConfigureAwait(false);
+        if (response.StatusCode != HttpStatusCode.NoContent) throw new AuthenticationException("Viewer invitation rejected");
+    }
     public static bool IsAuthenticationFailure(HttpRequestException error) =>
         error.HttpRequestError == HttpRequestError.SecureConnectionError ||
         error.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden;
@@ -69,7 +80,12 @@ public sealed class DeviceDirectoryClient : IDisposable
     public async Task<DeviceDirectoryEntry?> Lookup(string deviceId, CancellationToken cancellation)
     {
         if (!DeviceDirectoryProtocol.IsDeviceId(deviceId)) throw new ArgumentException("Invalid device ID", nameof(deviceId));
-        var result = await Send<DeviceDirectoryLookupResult>("v1/directory/lookup", new DeviceDirectoryLookup(deviceId), null, cancellation);
+        using var response = await ViewerAccess.Post(_http, _server, _expectedServerId, ViewerAccess.LookupPath,
+            new DeviceDirectoryLookup(deviceId), deviceId, "", OpenViewerKey, cancellation);
+        response.EnsureSuccessStatusCode();
+        await response.Content.LoadIntoBufferAsync(4096, cancellation);
+        var result = await response.Content.ReadFromJsonAsync<DeviceDirectoryLookupResult>(cancellation)
+            ?? throw new InvalidDataException("Missing directory result");
         VerifyServer(result!.ServerId);
         var entry = result.Entry;
         if (entry is null) return null;

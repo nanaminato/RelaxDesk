@@ -57,7 +57,7 @@ internal sealed partial class RemoteDesktopSession
             throw new RequiredConnectionPathUnavailableException(pathPreference);
         using var guest = guestOnly
             ? await GuestDirectTransport.Connect(relayTarget!, ct, MobileQuicDatagrams.Connect, stunHost) : null;
-        using var relay = guestOnly || relayTarget is null ? null : new DeviceRelayTransport(relayTarget, directoryAliases);
+        using var relay = guestOnly || relayTarget is null ? null : new DeviceRelayTransport(relayTarget, directoryAliases) { OpenViewerKey = AndroidDeviceKey.OpenViewer };
         if (guestOnly)
         {
             pathPreference = ConnectionPathPreference.Automatic;

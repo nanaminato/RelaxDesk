@@ -8,12 +8,15 @@ using System.Windows;
 using System.Windows.Controls;
 using RelaxDesk.Core.Localization;
 using RelaxDesk.Core.Rendezvous;
+using RelaxDesk.Windows.Connection;
 
 namespace RelaxDesk.SharedUI;
 
 internal sealed partial class DeviceDirectoryWindow : Window
 {
     private readonly CheckBox _enabled = new();
+    private readonly PasswordBox _invite = new() { MaxLength = 32, MinHeight = 28 };
+    private readonly Button? _activate;
     private readonly CheckBox _useSystemProxy = new() { Margin = new(0, 8, 0, 0), IsChecked = true };
     private readonly TextBox _origin = new() { MaxLength = 256 };
     private readonly TextBox _namespaceId = new() { MaxLength = 40 };
@@ -72,7 +75,8 @@ internal sealed partial class DeviceDirectoryWindow : Window
         FontFamily = owner.FontFamily;
         FontSize = owner.FontSize;
         var content = new StackPanel { Margin = new(20) };
-        Content = content;
+        MaxHeight = SystemParameters.WorkArea.Height * 0.95;
+        Content = new ScrollViewer { Content = content, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
         _enabled.IsChecked = current is not null || rememberServer is not null;
         LocalizedText.Bind(_enabled, nameof(Content), "Directory.UseServer");
         if (rememberServer is null) content.Children.Add(_enabled);
@@ -111,6 +115,13 @@ internal sealed partial class DeviceDirectoryWindow : Window
             _deviceId.Text = currentDeviceId ?? "";
             Field(content, _deviceId, "Directory.DeviceId");
             content.Children.Add(_lookup);
+            _activate = ActionButton("Directory.Activate");
+            content.Children.Add(LocalizedText.Bind(new Label { Target = _invite }, nameof(Content), "Directory.Invite"));
+            content.Children.Add(_invite);
+            content.Children.Add(_activate);
+            _activate.Click += async (_, _) => await Lookup(activate: true);
+            _origin.TextChanged += (_, _) => _invite.Clear();
+            _namespaceId.TextChanged += (_, _) => _invite.Clear();
             content.Children.Add(_fingerprint);
         }
         content.Children.Add(_status);
@@ -160,6 +171,7 @@ internal sealed partial class DeviceDirectoryWindow : Window
         _enabled.IsEnabled = _save.IsEnabled = idle;
         if (_serverPicker is not null) _serverPicker.IsEnabled = idle;
         _origin.IsEnabled = _namespaceId.IsEnabled = _useSystemProxy.IsEnabled = _deviceId.IsEnabled = _lookup.IsEnabled = idle && _enabled.IsChecked == true;
+        if (_activate is not null) _activate.IsEnabled = _invite.IsEnabled = _lookup.IsEnabled;
         _connect.IsEnabled = idle && _relayTarget is not null;
     }
 
@@ -275,13 +287,13 @@ internal sealed partial class DeviceDirectoryWindow : Window
         DialogResult = true;
     }
 
-    private async Task Lookup()
+    private async Task Lookup(bool activate = false)
     {
         if (_query is not null) return;
         var settings = ReadSettings();
         if (settings is null) { SetStatus("Directory.InvalidSettings"); return; }
         string id = _deviceId.Text.Trim();
-        if (!DeviceDirectoryProtocol.IsDeviceId(id)) { SetStatus("Directory.InvalidId"); return; }
+        if (!activate && !DeviceDirectoryProtocol.IsDeviceId(id)) { SetStatus("Directory.InvalidId"); return; }
         using var cancellation = new CancellationTokenSource();
         _query = cancellation;
         ResetLookup();
@@ -295,6 +307,18 @@ internal sealed partial class DeviceDirectoryWindow : Window
             if (verified is null) return;
             if (verified != settings && !(_rememberServer is null ? TrySaveSettings(verified) : await Remember(verified))) return;
             cancellation.Token.ThrowIfCancellationRequested();
+            if (activate)
+            {
+                using var client = new DeviceDirectoryClient(verified) { OpenViewerKey = () => WindowsDeviceKey.OpenViewer(verified) };
+                try
+                {
+                    await client.Redeem(_invite.Password, cancellation.Token);
+                    _invite.Clear();
+                    SetStatus("Directory.Activated");
+                }
+                catch (AuthenticationException) { SetStatus("Directory.InviteRejected"); }
+                return;
+            }
             SetStatus("Directory.Searching");
             var entry = await _lookupDevice(verified, id, cancellation.Token);
             if (cancellation.IsCancellationRequested) return;
@@ -336,7 +360,7 @@ internal sealed partial class DeviceDirectoryWindow : Window
 
     private static async Task<DeviceDirectoryEntry?> LookupOnServer(DeviceDirectorySettings settings, string id, CancellationToken cancellation)
     {
-        using var client = new DeviceDirectoryClient(settings);
+        using var client = new DeviceDirectoryClient(settings) { OpenViewerKey = () => WindowsDeviceKey.OpenViewer(settings) };
         return await client.Lookup(id, cancellation);
     }
 }

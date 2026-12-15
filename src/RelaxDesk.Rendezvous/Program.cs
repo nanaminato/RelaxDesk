@@ -3,6 +3,29 @@ using System.Text.Json.Serialization;
 using RelaxDesk.Core.Rendezvous;
 using RelaxDesk.Rendezvous;
 
+if (args is ["--issue-viewer-invite" or "--list-viewers" or "--revoke-viewer", .. var options])
+{
+    bool revoke = args[0] == "--revoke-viewer";
+    if (revoke && (options.Length == 0 || !Guid.TryParseExact(options[0], "N", out _)))
+        throw new ArgumentException("Expected the grant ID from --list-viewers");
+    string? grant = revoke ? options[0] : null;
+    if (revoke) options = options[1..];
+    var config = WebApplication.CreateBuilder(options).Configuration;
+    var database = Path.GetFullPath(config["Directory:Database"] ?? "rendezvous.db");
+    var store = new ViewerAccessStore(database, TimeProvider.System);
+    if (grant is not null)
+    {
+        if (!store.Revoke(grant)) throw new InvalidOperationException("Active Viewer grant not found");
+        Console.WriteLine("Viewer grant revoked");
+    }
+    else if (args[0] == "--list-viewers")
+    {
+        foreach (var item in store.Active())
+            Console.WriteLine($"{item.Id}  {item.Issued:O}  {item.Fingerprint}");
+    }
+    else Console.WriteLine(store.Issue());
+    return;
+}
 await DirectoryServer.Create(args).RunAsync();
 
 namespace RelaxDesk.Rendezvous
@@ -22,6 +45,8 @@ namespace RelaxDesk.Rendezvous
             string databasePath = Path.GetFullPath(builder.Configuration["Directory:Database"] ?? "rendezvous.db");
             builder.Services.AddSingleton(RelayLimits.Read(builder.Configuration));
             builder.Services.AddSingleton<GuestSignalBroker>();
+            builder.Services.AddSingleton(new ViewerAccessStore(databasePath, time ?? TimeProvider.System));
+            builder.Services.AddHostedService<ViewerRevocationMonitor>();
             builder.Services.AddSingleton(_ => new DeviceRegistry(databasePath));
             builder.Services.AddSingleton(services => new RelayBroker(time ?? TimeProvider.System, services.GetRequiredService<RelayLimits>()));
             builder.Services.AddSingleton(services => new DeviceDirectory(services.GetRequiredService<DeviceRegistry>(),
@@ -62,10 +87,21 @@ namespace RelaxDesk.Rendezvous
                 directory.Challenge(request) is { } challenge ? Results.Ok(challenge) : Results.BadRequest());
             app.MapPost("/v1/directory/proof", (DeviceDirectoryProof request, DeviceDirectory directory) =>
                 directory.Complete(request) is { } registration ? Results.Ok(registration) : Results.Unauthorized());
-            app.MapPost("/v1/directory/lookup", (DeviceDirectoryLookup request, DeviceDirectory directory) =>
-                DeviceDirectoryProtocol.IsDeviceId(request.DeviceId)
+            app.MapPost(ViewerAccess.RedeemPath, (ViewerRedemption request, HttpContext context,
+                DeviceDirectory directory, ViewerAccessStore access) =>
+                request.Code is not null && access.Authorize(context, directory.ServerId, ViewerAccess.RedeemPath, request.Code)
+                    ? Results.NoContent() : Results.Unauthorized());
+            app.MapPost(ViewerAccess.LookupPath, (DeviceDirectoryLookup request, DeviceDirectory directory,
+                HttpContext context, ViewerAccessStore access, GuestSignalBroker guests) =>
+            {
+                if (app.Configuration.GetValue<bool>("Access:RequireViewerInvite") &&
+                    !guests.AcceptsGuest(request.DeviceId) &&
+                    !access.Authorize(context, directory.ServerId, ViewerAccess.LookupPath, request.DeviceId))
+                    return Results.Unauthorized();
+                return DeviceDirectoryProtocol.IsDeviceId(request.DeviceId)
                     ? Results.Ok(new DeviceDirectoryLookupResult(directory.ServerId, directory.Lookup(request.DeviceId)))
-                    : Results.BadRequest());
+                    : Results.BadRequest();
+            });
             return app;
         }
 

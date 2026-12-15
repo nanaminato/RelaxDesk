@@ -160,7 +160,7 @@ public sealed partial class ViewerWindow
                 throw new RequiredConnectionPathUnavailableException(target.PathPreference);
             using var guest = guestOnly
                 ? await GuestDirectTransport.Connect(target.Relay!, cancellation.Token, WindowsQuicDatagrams.Connect) : null;
-            using var relay = guestOnly || target.Relay is null ? null : new DeviceRelayTransport(target.Relay, target.DirectoryAliases);
+            using var relay = guestOnly || target.Relay is null ? null : new DeviceRelayTransport(target.Relay, target.DirectoryAliases) { OpenViewerKey = WindowsDeviceKey.OpenViewer };
             _highChroma = target.H264444
                 ? await Task.Run(() => H264444Codec.Probe(decode: true, cancellation.Token), cancellation.Token)
                 : null;

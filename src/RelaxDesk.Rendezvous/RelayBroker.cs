@@ -20,6 +20,7 @@ internal sealed class RelayBroker(TimeProvider time, RelayLimits limits)
         public Host Host { get; } = host;
         public long Created { get; } = created;
         public string ViewerKey { get; } = viewerKey;
+        public string? ViewerGrant { get; init; }
         public long LastSequence;
         public bool ControlOpened;
         public HashSet<SessionStreamKind> Opened { get; } = [];
@@ -83,7 +84,7 @@ internal sealed class RelayBroker(TimeProvider time, RelayLimits limits)
         }
     }
 
-    public string? StartSession(string deviceId, string viewerKey)
+    public string? StartSession(string deviceId, string viewerKey, string? viewerGrant = null)
     {
         if (viewerKey is not { Length: > 0 and <= 160 }) return null;
         try { using var key = DeviceIdentity.Import(viewerKey); }
@@ -95,9 +96,21 @@ internal sealed class RelayBroker(TimeProvider time, RelayLimits limits)
                 _groups.Values.Count(group => ReferenceEquals(group.Host, host)) >= limits.MaxSessionsPerHost)
                 return null;
             string token = Token();
-            _groups.Add(token, new(host, time.GetTimestamp(), viewerKey));
+            _groups.Add(token, new(host, time.GetTimestamp(), viewerKey) { ViewerGrant = viewerGrant });
             return token;
         }
+    }
+
+    internal string[] ViewerGrants()
+    {
+        lock (_sync) return _groups.Values.Select(group => group.ViewerGrant).OfType<string>().Distinct().ToArray();
+    }
+
+    internal void RevokeViewer(string id)
+    {
+        lock (_sync)
+            foreach (var (token, group) in _groups)
+                if (group.ViewerGrant == id) RemoveGroup(token);
     }
 
     public Tunnel? StartTunnel(string session, SessionStreamKind kind, long sequence, string? proof, out bool atCapacity)
