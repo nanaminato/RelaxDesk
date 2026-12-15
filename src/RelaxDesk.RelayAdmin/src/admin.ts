@@ -1,6 +1,6 @@
 import { HttpErrorResponse } from '@angular/common/http';
 import { Component, computed, ElementRef, inject, OnDestroy, OnInit, signal, viewChild } from '@angular/core';
-import { AdminApi, Overview, Review } from './admin-api';
+import { AdminApi, Overview, PolicyName, Review } from './admin-api';
 import { IconComponent } from './icons';
 import { RelayArtComponent } from './relay-art';
 
@@ -30,6 +30,7 @@ export class AdminComponent implements OnInit, OnDestroy {
   readonly page = signal<typeof pages[number]>(this.currentPage());
   readonly query = signal('');
   readonly setup = signal(false);
+  readonly policy = signal<{ name: PolicyName; enabled: boolean } | null>(null);
   readonly error = signal(false);
   readonly confirm = signal<{action: 'withdraw' | 'revoke'; id: string; label: string} | null>(null);
   readonly dialog = viewChild.required<ElementRef<HTMLDialogElement>>('dialog');
@@ -57,6 +58,7 @@ export class AdminComponent implements OnInit, OnDestroy {
     this.dialog().nativeElement.close();
     this.secret.set('');
     this.confirm.set(null);
+    this.policy.set(null);
     this.notice.set('');
   }
 
@@ -98,6 +100,8 @@ export class AdminComponent implements OnInit, OnDestroy {
           '账号、密码或初始化凭证无效。' : '请重新登录管理后台。');
       } else {
         this.notice.set(status === 429 ? '操作过于频繁，请稍后再试。' :
+          status === 403 && this.policy() ? '请核对管理员密码和管理入口。' :
+          status === 409 && this.policy() ? '部署配置已禁用中继，请刷新页面。' :
           status === 409 ? '申请已失效或设备无法授权，请重新核对。' :
           '操作失败，请检查管理入口和服务器状态。');
       }
@@ -118,6 +122,25 @@ export class AdminComponent implements OnInit, OnDestroy {
   }
 
   refresh() { return this.run(() => this.reload()); }
+
+  editPolicy(name: PolicyName, enabled: boolean) {
+    this.notice.set('');
+    this.policy.set({ name, enabled });
+    this.dialog().nativeElement.showModal();
+  }
+
+  savePolicy(form: HTMLFormElement) {
+    const change = this.policy();
+    if (!change) return;
+    const password = String(new FormData(form).get('password') ?? '');
+    form.reset();
+    return this.run(async () => {
+      await this.api.setPolicy(change.name, change.enabled, password);
+      this.dismiss();
+      this.notice.set('连接策略已保存，对新连接生效。');
+      await this.reload();
+    });
+  }
 
   login(form: HTMLFormElement) {
     const fields = new FormData(form);

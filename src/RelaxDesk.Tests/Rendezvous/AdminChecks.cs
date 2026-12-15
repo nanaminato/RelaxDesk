@@ -60,6 +60,13 @@ internal static class AdminChecks
         browser.DefaultRequestHeaders.Add("Origin", origin);
         browser.DefaultRequestHeaders.Add("X-RelaxDesk-Admin", "1");
         await Manage("issue", expected: HttpStatusCode.Unauthorized);
+        async Task ChangePolicy(string name, bool enabled, HttpStatusCode expected = HttpStatusCode.NoContent,
+            string? password = null)
+        {
+            using var result = await browser.PostAsJsonAsync("/admin/policy", new { name, enabled, password }, ct);
+            Check(result.StatusCode == expected, $"policy {name} returned {result.StatusCode}");
+        }
+        await ChangePolicy("AllowGuestP2P", true, HttpStatusCode.Unauthorized);
         string token = store.Bootstrap(false);
         string password = Convert.ToHexString(RandomNumberGenerator.GetBytes(20));
         async Task Login(string bootstrap, HttpStatusCode expected)
@@ -69,6 +76,34 @@ internal static class AdminChecks
         }
         await Login(token, HttpStatusCode.NoContent);
         await Login(token, HttpStatusCode.Unauthorized);
+        await ChangePolicy("DisableRelaySessions", true, HttpStatusCode.BadRequest);
+        await ChangePolicy("RequireViewerInvite", true);
+        using var untrusted = new HttpClient(handler()) { BaseAddress = publicUri };
+        async Task CheckReservation(HttpStatusCode expected)
+        {
+            using var result = await untrusted.PostAsJsonAsync(DeviceRelayProtocol.SessionPath,
+                new DeviceRelayRequest(directory.ServerId, "123456789", "unused"), ct);
+            Check(result.StatusCode == expected, $"reservation returned {result.StatusCode}");
+        }
+        await CheckReservation(HttpStatusCode.Unauthorized);
+        await ChangePolicy("RequireViewerInvite", false, HttpStatusCode.Forbidden, "invalid password");
+        await CheckReservation(HttpStatusCode.Unauthorized);
+        await ChangePolicy("RequireViewerInvite", false, password: password);
+        await CheckReservation(HttpStatusCode.NotFound);
+        await ChangePolicy("RequireViewerInvite", true);
+        await ChangePolicy("AllowGuestP2P", true);
+        var guest = await untrusted.GetFromJsonAsync<JsonElement>("/v1/guest-p2p", ct);
+        Check(guest.GetProperty("enabled").GetBoolean(), "guest capability enabled");
+        var before = server.Services.GetRequiredService<AccessPolicies>().GuestLifetime;
+        await ChangePolicy("AllowGuestP2P", false);
+        guest = await untrusted.GetFromJsonAsync<JsonElement>("/v1/guest-p2p", ct);
+        Check(!guest.GetProperty("enabled").GetBoolean() && before.IsCancellationRequested, "guest cancellation");
+        var saved = new AccessPolicies(server.Configuration, store);
+        Check(saved.Restricted && !saved.Guest, "persisted policy overrides");
+        server.Configuration["Access:DisableRelaySessions"] = "true";
+        await ChangePolicy("RequireViewerInvite", true, HttpStatusCode.Conflict);
+        await CheckReservation(HttpStatusCode.Forbidden);
+        server.Configuration["Access:DisableRelaySessions"] = "false";
         var invitation = (await Manage("issue")).GetProperty("code").GetString()!;
         var overview = await Manage("overview");
         Check(overview.GetProperty("invites").GetArrayLength() == 1 && !overview.ToString().Contains(invitation), "invite masking");

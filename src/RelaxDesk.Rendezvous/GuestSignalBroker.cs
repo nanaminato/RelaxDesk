@@ -8,7 +8,7 @@ using static RelaxDesk.Core.Rendezvous.GuestSignal;
 
 namespace RelaxDesk.Rendezvous;
 
-internal sealed class GuestSignalBroker(DeviceDirectory directory, IConfiguration configuration)
+internal sealed class GuestSignalBroker(DeviceDirectory directory, IConfiguration configuration, AccessPolicies policies)
 {
     private sealed class Listener(Wire wire, Task<Accept> response, CancellationToken closed)
     {
@@ -42,7 +42,7 @@ internal sealed class GuestSignalBroker(DeviceDirectory directory, IConfiguratio
     private readonly SemaphoreSlim _listeners = new(128, 128);
     private readonly SemaphoreSlim _viewers = new(32, 32);
     private readonly SemaphoreSlim[] _sources = Enumerable.Range(0, 1024).Select(_ => new SemaphoreSlim(2, 2)).ToArray();
-    private bool Enabled => configuration.GetValue<bool>("Access:AllowGuestP2P");
+    private bool Enabled => policies.Guest;
 
     public bool AcceptsGuest(string id) => Enabled && DeviceDirectoryProtocol.IsDeviceId(id) &&
         _hosts.TryGetValue(id, out var listener) && listener.Ready.Task.IsCompletedSuccessfully &&
@@ -58,6 +58,7 @@ internal sealed class GuestSignalBroker(DeviceDirectory directory, IConfiguratio
 
     private async Task Handle(HttpContext context, bool host)
     {
+        var lifetime = policies.GuestLifetime;
         if (!Enabled || !context.WebSockets.IsWebSocketRequest ||
             !context.WebSockets.WebSocketRequestedProtocols.Contains(Protocol) ||
             context.Request.Headers.ContainsKey("Origin"))
@@ -77,7 +78,7 @@ internal sealed class GuestSignalBroker(DeviceDirectory directory, IConfiguratio
                 context.Response.StatusCode = 429;
                 return;
             }
-            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted);
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted, lifetime);
             using var reload = configuration.GetReloadToken().RegisterChangeCallback(_ => deadline.Cancel(), null);
             deadline.CancelAfter(TimeSpan.FromSeconds(3));
             using var socket = await context.WebSockets.AcceptWebSocketAsync(Protocol);

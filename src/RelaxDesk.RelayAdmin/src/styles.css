@@ -117,8 +117,14 @@ nav a[aria-current]::before { position:absolute; left:0; width:3px; height:20px;
 .entry>div { flex:1; min-width:0 }
 .entry p,.entry code { font-size:13px; color:var(--muted); margin-top:4px }
 .badge { background:var(--active); font-size:12px; padding:4px 10px; border-radius:20px; white-space:nowrap }
-.good { background:var(--good-bg); color:var(--good) }
-.warn { background:var(--warn-bg); color:var(--warn) }
+.toggle { background:transparent; border:0; box-shadow:none; font-size:13px; padding:5px 0 }
+.toggle span { display:flex; align-items:center; width:40px; height:21px; border-radius:15px; border:1px solid var(--muted); padding:4px }
+.toggle span::before { content:""; width:11px; height:11px; background:var(--muted); border-radius:50% }
+.toggle[aria-checked=true] span { background:var(--accent); border-color:var(--accent); justify-content:flex-end }
+.toggle[aria-checked=true] span::before { background:var(--on-accent) }
+#policy .toggle[aria-label="中继需要授权"][aria-checked=false] { color:var(--warn) }
+#policyForm label { display:block; margin-top:16px }
+#policyForm input { margin-top:6px }
 .hint { font-size:13px; margin-top:15px; gap:7px }
 .hint rd-icon { width:16px }
 .search { display:block; position:relative; max-width:375px; margin:22px 0 14px }

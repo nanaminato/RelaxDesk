@@ -47,6 +47,7 @@ namespace RelaxDesk.Rendezvous
             string databasePath = Path.GetFullPath(builder.Configuration["Directory:Database"] ?? "rendezvous.db");
             builder.Services.AddSingleton(RelayLimits.Read(builder.Configuration));
             builder.Services.AddSingleton<GuestSignalBroker>();
+            builder.Services.AddSingleton<AccessPolicies>();
             builder.Services.AddSingleton(new ViewerAccessStore(databasePath, time ?? TimeProvider.System));
             builder.Services.AddHostedService<ViewerRevocationMonitor>();
             builder.Services.AddSingleton(_ => new DeviceRegistry(databasePath));
@@ -95,9 +96,9 @@ namespace RelaxDesk.Rendezvous
                 request.Code is not null && access.Authorize(context, directory.ServerId, ViewerAccess.RedeemPath, request.Code)
                     ? Results.NoContent() : Results.Unauthorized());
             app.MapPost(ViewerAccess.LookupPath, (DeviceDirectoryLookup request, DeviceDirectory directory,
-                HttpContext context, ViewerAccessStore access, GuestSignalBroker guests) =>
+                HttpContext context, ViewerAccessStore access, GuestSignalBroker guests, AccessPolicies policies) =>
             {
-                if (app.Configuration.GetValue<bool>("Access:RequireViewerInvite") &&
+                if (policies.Restricted &&
                     !guests.AcceptsGuest(request.DeviceId) &&
                     !access.Authorize(context, directory.ServerId, ViewerAccess.LookupPath, request.DeviceId))
                     return Results.Unauthorized();

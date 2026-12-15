@@ -16,11 +16,13 @@ export interface Review {
   fingerprint: string;
 }
 
+export type PolicyName = 'RequireViewerInvite' | 'AllowGuestP2P';
+
 @Injectable({ providedIn: 'root' })
 export class AdminApi {
   private readonly http = inject(HttpClient);
 
-  private post<T>(path: 'login' | 'manage', body: object) {
+  private post<T>(path: 'login' | 'manage' | 'policy', body: object) {
     return firstValueFrom(this.http.post<T>('/admin/' + path, body, {
       headers: { 'X-RelaxDesk-Admin': '1' },
       redirect: 'error',
@@ -34,6 +36,10 @@ export class AdminApi {
 
   overview() {
     return this.post<Overview>('manage', { action: 'overview', id: '' });
+  }
+
+  setPolicy(name: PolicyName, enabled: boolean, password: string) {
+    return this.post<void>('policy', { name, enabled, password });
   }
 
   issue() {

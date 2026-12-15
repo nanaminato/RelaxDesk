@@ -9,6 +9,7 @@ internal sealed class AdminEndpoints
     private const string Cookie = "__Host-RelaxDeskAdmin";
     private sealed record Credentials(string User, string Password, string? Token);
     private sealed record Operation(string Action, string Id, string? Fingerprint);
+    private sealed record PolicyChange(string Name, bool? Enabled, string? Password);
     private sealed record Session(string Generation, DateTimeOffset Started, DateTimeOffset Last);
     private readonly Lock _gate = new();
     private readonly Dictionary<string, Session> _sessions = [];
@@ -25,6 +26,7 @@ internal sealed class AdminEndpoints
         var addresses = allowed.Select(ip => IPAddress.Parse(ip).MapToIPv6()).ToHashSet();
         var admin = new AdminEndpoints();
         var store = app.Services.GetRequiredService<ViewerAccessStore>();
+        var policies = app.Services.GetRequiredService<AccessPolicies>();
         var server = app.Services.GetRequiredService<DeviceDirectory>().ServerId;
 
         app.MapPost(ViewerAccess.ApprovalPath, (HttpContext context, ViewerApproval input) =>
@@ -62,6 +64,20 @@ internal sealed class AdminEndpoints
         group.MapGet("/main.js", () => Resource("main.js", "text/javascript; charset=utf-8"));
         group.MapGet("/3rdpartylicenses.txt", () => Resource("3rdpartylicenses.txt", "text/plain; charset=utf-8"));
         group.MapPost("/login", (HttpContext ctx, Credentials input) => admin.Login(ctx, input, store));
+        group.MapPost("/policy", (HttpContext ctx, PolicyChange input) =>
+        {
+            if (!admin.Authenticated(ctx, store)) return Results.Unauthorized();
+            if (input.Enabled is not bool enabled || input.Name is not ("RequireViewerInvite" or "AllowGuestP2P"))
+                return Results.BadRequest();
+            if (input.Name == "RequireViewerInvite" && !enabled)
+            {
+                if (!admin.TryPasswordAttempt()) return Results.StatusCode(429);
+                if (store.Login("admin", input.Password ?? "", null) is null) return Results.StatusCode(403);
+            }
+            if (!policies.Set(input.Name, enabled)) return Results.Conflict();
+            app.Logger.LogInformation("Administrator updated {Policy} to {Enabled}", input.Name, enabled);
+            return Results.NoContent();
+        });
         group.MapPost("/manage", (HttpContext ctx, Operation input) =>
         {
             if (!admin.Authenticated(ctx, store)) return Results.Unauthorized();
@@ -77,9 +93,7 @@ internal sealed class AdminEndpoints
                     {
                         server, invites = store.Invitations(),
                         viewers = store.Active().Select(v => new { v.Id, v.Fingerprint, v.Issued }).ToArray(),
-                        restricted = app.Configuration.GetValue<bool>("Access:RequireViewerInvite"),
-                        guest = app.Configuration.GetValue<bool>("Access:AllowGuestP2P"),
-                        disabled = app.Configuration.GetValue<bool>("Access:DisableRelaySessions")
+                        restricted = policies.Restricted, guest = policies.Guest, disabled = policies.Disabled
                     });
                 case "issue": return Results.Ok(new { code = store.Issue() });
                 case "withdraw": return store.Withdraw(input.Id) ? Results.NoContent() : Results.Conflict();
@@ -103,15 +117,22 @@ internal sealed class AdminEndpoints
         HttpOnly = true, Secure = true, SameSite = SameSiteMode.Strict, Path = "/"
     };
 
-    private IResult Login(HttpContext ctx, Credentials input, ViewerAccessStore store)
+    private bool TryPasswordAttempt()
     {
         var now = DateTimeOffset.UtcNow;
         lock (_gate)
         {
             while (_attempts.TryPeek(out var stamp) && now - stamp >= TimeSpan.FromMinutes(1)) _attempts.Dequeue();
-            if (_attempts.Count >= 6) return Results.StatusCode(429);
+            if (_attempts.Count >= 6) return false;
             _attempts.Enqueue(now);
+            return true;
         }
+    }
+
+    private IResult Login(HttpContext ctx, Credentials input, ViewerAccessStore store)
+    {
+        if (!TryPasswordAttempt()) return Results.StatusCode(429);
+        var now = DateTimeOffset.UtcNow;
         if (store.Login(input.User, input.Password, input.Token) is not { } generation) return Results.Unauthorized();
         string token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
         lock (_gate)

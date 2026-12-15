@@ -22,11 +22,11 @@ internal static class RelayEndpoints
     {
         app.UseWebSockets(new WebSocketOptions { KeepAliveInterval = TimeSpan.FromSeconds(20), KeepAliveTimeout = TimeSpan.FromSeconds(10) });
         app.MapPost(DeviceRelayProtocol.SessionPath, (DeviceRelayRequest request, DeviceDirectory directory, RelayBroker relay,
-            HttpContext context, ViewerAccessStore access) =>
+            HttpContext context, ViewerAccessStore access, AccessPolicies policies) =>
         {
-            if (app.Configuration.GetValue<bool>("Access:DisableRelaySessions") || request.ServerId != directory.ServerId)
+            if (policies.Disabled || request.ServerId != directory.ServerId)
                 return Results.StatusCode(StatusCodes.Status403Forbidden);
-            if (app.Configuration.GetValue<bool>("Access:RequireViewerInvite") &&
+            if (policies.Restricted &&
                 !access.Authorize(context, directory.ServerId, DeviceRelayProtocol.SessionPath, request.DeviceId, request.ViewerKey))
                 return Results.Unauthorized();
 
