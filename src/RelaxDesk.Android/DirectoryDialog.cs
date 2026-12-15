@@ -28,7 +28,8 @@ public sealed partial class MainActivity
     {
         if (directoryDialog is not null) return;
         using var prefs = GetSharedPreferences(DirectoryPrefs, FileCreationMode.Private)!;
-        var defaults = existing ?? ConnectionStore.Load(this).FirstOrDefault(entry => entry.Relay is { } relay &&
+        var savedHosts = ConnectionStore.Load(this);
+        var defaults = existing ?? savedHosts.FirstOrDefault(entry => entry.Relay is { } relay &&
             (scanned is null || relay.Directory.Origin == scanned.Server.Origin &&
                 relay.Directory.ServerId == scanned.Server.ServerId));
         var current = defaults?.Relay?.Directory;
@@ -46,9 +47,12 @@ public sealed partial class MainActivity
         fields.SetPadding(Dp(20), 0, Dp(20), Dp(12));
         var name = AddDialogField(context, fields, palette, AndroidStrings.Get("hint_name"), existing?.Name ?? "");
         var initial = scanned?.Server ?? current;
+        var aliases = (existing?.AdditionalDirectoryAliases ?? []).ToList();
         var origin = AddDialogField(context, fields, palette, AndroidStrings.Get("Directory.Origin"),
             initial?.Origin.AbsoluteUri ?? "", InputTypes.ClassText | InputTypes.TextVariationUri);
-        var serverId = AddDialogField(context, fields, palette, AndroidStrings.Get("Directory.ServerId"), initial?.ServerId.ToString("D") ?? "");
+        var hint = new TextView(context) { Text = AndroidStrings.Get("Directory.AutoId") };
+        hint.SetTextColor(palette.PrimaryText);
+        fields.AddView(hint);
         string? initialStun = defaults is not null ? defaults.StunHost :
             scanned is null || current?.Origin == scanned.Server.Origin && current.ServerId == scanned.Server.ServerId
                 ? prefs.GetString("stun_host", "") : null;
@@ -69,24 +73,21 @@ public sealed partial class MainActivity
         var invite = AddDialogField(context, fields, palette, AndroidStrings.Get("Directory.Invite"), "",
             InputTypes.ClassText | InputTypes.TextVariationPassword);
         origin.TextChanged += (_, _) => invite.Text = "";
-        serverId.TextChanged += (_, _) => invite.Text = "";
         var activate = new Button(context) { Text = AndroidStrings.Get("Directory.Activate") };
         fields.AddView(activate);
-        string? AdminKey() => DeviceDirectorySettings.Parse(origin.Text ?? "", serverId.Text ?? "") is { } value
+        string? AdminKey() => Read() is { } value
             ? "admin:" + ViewerAccess.KeyName(value) : null;
         string SavedAdmin() => AdminKey() is { } key
             ? GetSharedPreferences(DirectoryPrefs, FileCreationMode.Private)!.GetString(key, "") ?? "" : "";
         var management = AddDialogField(context, fields, palette, AndroidStrings.Get("Directory.AdminOrigin"),
             SavedAdmin(), InputTypes.ClassText | InputTypes.TextVariationUri);
         origin.TextChanged += (_, _) => management.Text = SavedAdmin();
-        serverId.TextChanged += (_, _) => management.Text = SavedAdmin();
         var manage = new Button(context) { Text = AndroidStrings.Get("Directory.AdminOpen") };
         var approve = new Button(context) { Text = AndroidStrings.Get("Directory.AdminApprove") };
         fields.AddView(manage);
         fields.AddView(approve);
         var lookup = new Button(context) { Text = AndroidStrings.Get("Directory.Lookup") };
         var feedback = new TextView(context);
-        var aliases = (existing?.AdditionalDirectoryAliases ?? []).ToList();
         var aliasRows = new LinearLayout(context) { Orientation = global::Android.Widget.Orientation.Vertical };
         var addAlias = new Button(context) { Text = AndroidStrings.Get("Devices.AddDirectoryAlias") };
         bool canEditAliases = existing?.Relay is { } initialRoute &&
@@ -125,14 +126,17 @@ public sealed partial class MainActivity
 
         DeviceDirectorySettings? Read()
         {
-            var settings = DeviceDirectorySettings.Parse(origin.Text ?? "", serverId.Text ?? "");
-            return settings is not null && current?.Origin == settings.Origin && current.ServerId == settings.ServerId
-                ? current : settings;
+            var address = DeviceDirectorySettings.ParseOrigin(origin.Text ?? "");
+            if (address is null) return null;
+            if (current?.Origin == address) return current;
+            if (initial?.Origin == address) return initial;
+            return savedHosts.Select(entry => entry.Relay?.Directory).Concat(aliases.Select(alias => alias.Directory))
+                .FirstOrDefault(server => server?.Origin == address);
         }
         void Refresh()
         {
             bool idle = search is null;
-            name.Enabled = origin.Enabled = serverId.Enabled = stunHost.Enabled = deviceId.Enabled = invite.Enabled = activate.Enabled = lookup.Enabled = idle;
+            name.Enabled = origin.Enabled = stunHost.Enabled = deviceId.Enabled = invite.Enabled = activate.Enabled = lookup.Enabled = idle;
             approve.Enabled = idle;
             if (save is not null) save.Enabled = idle && target is not null;
             addAlias.Enabled = idle && target is { } found && existing?.Relay is { } original &&
@@ -152,7 +156,6 @@ public sealed partial class MainActivity
         }
 
         origin.TextChanged += (_, _) => ResetLookup();
-        serverId.TextChanged += (_, _) => ResetLookup();
         deviceId.TextChanged += (_, _) => ResetLookup();
         void RefreshAliases()
         {
@@ -187,7 +190,6 @@ public sealed partial class MainActivity
                 if (!aliases.Any(alias => ConnectionStore.SameRelayEndpoint(alias, found))) aliases.Add(found);
                 current = original.Directory;
                 origin.Text = original.Directory.Origin.AbsoluteUri;
-                serverId.Text = original.Directory.ServerId.ToString("D");
                 deviceId.Text = original.DeviceId;
                 ResetLookup();
                 RefreshAliases();
@@ -213,8 +215,11 @@ public sealed partial class MainActivity
         async Task Query(bool redeem, bool requestApproval = false)
         {
             if (search is not null) return;
+            var address = DeviceDirectorySettings.ParseOrigin(origin.Text ?? "");
+            if (address is null) { Notice("Directory.InvalidSettings"); return; }
             var settings = Read();
-            if (settings is null) { Notice("Directory.InvalidSettings"); return; }
+            if (scanned?.Server.Origin == address && settings is not null && settings.ServerId != scanned.Server.ServerId)
+            { Notice("Directory.ServerChanged"); return; }
             string id = deviceId.Text ?? "";
             if (!redeem && !requestApproval && !DeviceDirectoryProtocol.IsDeviceId(id)) { Notice("Directory.InvalidId"); return; }
             string stun = ReadStun();
@@ -226,20 +231,37 @@ public sealed partial class MainActivity
             Refresh();
             try
             {
-                var certificate = await DeviceDirectoryClient.VerifyEndpoint(settings, cancellation.Token);
-                cancellation.Token.ThrowIfCancellationRequested();
-                if (certificate is not null)
+                if (settings is null)
                 {
-                    if (!await ConfirmDirectoryCertificate(settings, certificate, cancellation.Token))
-                    {
-                        Notice("Directory.CertificateDeclined");
-                        return;
-                    }
-                    settings = settings with { CertificateSha256 = certificate.Sha256 };
-                    var replacement = await DeviceDirectoryClient.VerifyEndpoint(settings, cancellation.Token);
+                    settings = await DeviceDirectoryClient.Discover(address, true, ConfirmDirectoryCertificate, cancellation.Token);
                     cancellation.Token.ThrowIfCancellationRequested();
-                    if (replacement is not null) { Notice("Directory.Unavailable"); return; }
-                    current = settings;
+                    if (settings is null) { Notice("Directory.CertificateDeclined"); return; }
+                    if (!await ConfirmDirectoryPrompt("Directory.Title", AndroidStrings.Format("Directory.ConfirmServer",
+                        settings.Origin.AbsoluteUri, settings.ServerId.ToString("D")), "Directory.Save", cancellation.Token))
+                    { Notice("Directory.ServerDeclined"); return; }
+                }
+                else
+                {
+                    var certificate = await DeviceDirectoryClient.VerifyEndpoint(settings, cancellation.Token);
+                    cancellation.Token.ThrowIfCancellationRequested();
+                    if (certificate is not null)
+                    {
+                        if (!await ConfirmDirectoryCertificate(address, certificate, cancellation.Token))
+                        { Notice("Directory.CertificateDeclined"); return; }
+                        settings = settings with { CertificateSha256 = certificate.Sha256 };
+                        var replacement = await DeviceDirectoryClient.VerifyEndpoint(settings, cancellation.Token);
+                        cancellation.Token.ThrowIfCancellationRequested();
+                        if (replacement is not null) { Notice("Directory.Unavailable"); return; }
+                    }
+                }
+                current = settings;
+                using (var editor = GetSharedPreferences(DirectoryPrefs, FileCreationMode.Private)!.Edit()!)
+                {
+                    editor.PutString("origin", settings.Origin.AbsoluteUri);
+                    editor.PutString("server_id", settings.ServerId.ToString("D"));
+                    editor.PutString("certificate_sha256", settings.CertificateSha256);
+                    editor.PutString("stun_host", stun);
+                    editor.Apply();
                 }
                 Notice("Directory.Searching");
                 using var client = new DeviceDirectoryClient(settings) { OpenViewerKey = () => AndroidDeviceKey.OpenViewer(settings) };
@@ -288,6 +310,7 @@ public sealed partial class MainActivity
                 }
             }
             catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
+            catch (ServerIdentityChangedException) { Notice("Directory.ServerChanged"); }
             catch (Exception error) when (error is HttpRequestException or IOException or InvalidDataException or AuthenticationException or
                 CryptographicException or JsonException or FormatException or OperationCanceledException)
             { if (!cancellation.IsCancellationRequested) Notice("Directory.Unavailable"); }
@@ -345,16 +368,20 @@ public sealed partial class MainActivity
         ResetLookup();
     }
 
-    async Task<bool> ConfirmDirectoryCertificate(DeviceDirectorySettings settings, DirectoryCertificate certificate,
+    Task<bool> ConfirmDirectoryCertificate(Uri origin, DirectoryCertificate certificate, CancellationToken cancellation) =>
+        ConfirmDirectoryPrompt("Directory.CertificateTitle", AndroidStrings.Format("Directory.CertificatePrompt",
+            origin.AbsoluteUri, certificate.Sha256, certificate.NotBefore.ToString("g"), certificate.NotAfter.ToString("g")),
+            "Directory.TrustCertificate", cancellation);
+
+    async Task<bool> ConfirmDirectoryPrompt(string title, string message, string positive,
         CancellationToken cancellation)
     {
         cancellation.ThrowIfCancellationRequested();
         var decision = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         using var prompt = AndroidTheme.CreateDialogBuilder(this)
-            .SetTitle(AndroidStrings.Get("Directory.CertificateTitle"))!
-            .SetMessage(AndroidStrings.Format("Directory.CertificatePrompt", settings.Origin.AbsoluteUri,
-                certificate.Sha256, certificate.NotBefore.ToString("g"), certificate.NotAfter.ToString("g")))!
-            .SetPositiveButton(AndroidStrings.Get("Directory.TrustCertificate"), (_, _) => decision.TrySetResult(true))!
+            .SetTitle(AndroidStrings.Get(title))!
+            .SetMessage(message)!
+            .SetPositiveButton(AndroidStrings.Get(positive), (_, _) => decision.TrySetResult(true))!
             .SetNegativeButton(AndroidStrings.Get("cancel"), (_, _) => decision.TrySetResult(false))!
             .Create()!;
         prompt.DismissEvent += (_, _) => decision.TrySetResult(false);

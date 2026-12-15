@@ -80,9 +80,15 @@ internal sealed partial class DeviceDirectoryWindow
                     lookups++;
                     return Task.FromResult<DeviceDirectoryEntry?>(new(requestedId, "test-key", hostFingerprint));
                 }, selected: viewer ? value => selected = value : null,
-                verifyEndpoint: (configuration, _) => Task.FromResult<DirectoryCertificate?>(
-                    configuration == pinnedSettings ? null : certificate),
-                confirmCertificate: (_, proposed) => proposed == certificate && ++confirmations == 2);
+                verifyEndpoint: (configuration, _) => configuration == pinnedSettings
+                    ? Task.FromResult<DirectoryCertificate?>(null)
+                    : throw new InvalidOperationException("Previously confirmed ID or certificate was lost"),
+                discover: (address, proxy, _) =>
+                {
+                    if (address != settings.Origin || proxy) throw new InvalidOperationException("Discovery address or proxy mismatch");
+                    return Task.FromResult(++confirmations == 2 ? pinnedSettings : null);
+                },
+                confirmServer: found => found == pinnedSettings);
             Exception? failure = null;
             dialog.Loaded += async (_, _) =>
             {
@@ -94,7 +100,6 @@ internal sealed partial class DeviceDirectoryWindow
                         throw new InvalidOperationException("Directory should use the system proxy by default");
                     dialog._useSystemProxy.IsChecked = false;
                     dialog._origin.Text = "http://directory.example";
-                    dialog._namespaceId.Text = settings.ServerId.ToString("D");
                     dialog._save.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                     if (dialog._status.Text != Strings.Get("Directory.InvalidSettings") || persisted is not null)
                         throw new InvalidOperationException("Plain HTTP was not rejected by settings");

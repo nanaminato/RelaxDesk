@@ -8,13 +8,16 @@ public sealed record DirectoryCertificate(string Sha256, DateTime NotBefore, Dat
 
 internal static class DeviceDirectoryTls
 {
-    internal static SocketsHttpHandler Handler(DeviceDirectorySettings settings, Action<DirectoryCertificate>? offer = null)
+    internal static SocketsHttpHandler Handler(DeviceDirectorySettings settings, Action<DirectoryCertificate>? offer = null) =>
+        Handler(settings.UseSystemProxy, settings.CertificateSha256, offer);
+
+    internal static SocketsHttpHandler Handler(bool useProxy, string? pin, Action<DirectoryCertificate>? offer)
     {
-        var handler = new SocketsHttpHandler { AllowAutoRedirect = false, UseProxy = settings.UseSystemProxy };
-        if (settings.CertificateSha256 is not null || offer is not null)
+        var handler = new SocketsHttpHandler { AllowAutoRedirect = false, UseProxy = useProxy };
+        if (pin is not null || offer is not null)
             handler.SslOptions.RemoteCertificateValidationCallback = (_, certificate, chain, errors) =>
             {
-                if (errors == SslPolicyErrors.None && settings.CertificateSha256 is null) return true;
+                if (errors == SslPolicyErrors.None && pin is null) return true;
                 if (certificate is null || chain is null ||
                     (errors != SslPolicyErrors.None && (errors != SslPolicyErrors.RemoteCertificateChainErrors ||
                     chain.ChainStatus.Length == 0 || chain.ChainStatus.Any(status =>
@@ -25,7 +28,7 @@ internal static class DeviceDirectoryTls
                 var now = DateTime.UtcNow;
                 if (now < leaf.NotBefore.ToUniversalTime() || now > leaf.NotAfter.ToUniversalTime()) return false;
                 var hash = leaf.GetCertHashString(HashAlgorithmName.SHA256);
-                if (string.Equals(hash, settings.CertificateSha256, StringComparison.Ordinal)) return true;
+                if (string.Equals(hash, pin, StringComparison.Ordinal)) return true;
                 offer?.Invoke(new(hash, leaf.NotBefore, leaf.NotAfter));
                 return false;
             };

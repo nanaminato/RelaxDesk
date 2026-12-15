@@ -21,7 +21,8 @@ internal sealed partial class DeviceDirectoryWindow : Window
     private readonly Button? _approve;
     private readonly CheckBox _useSystemProxy = new() { Margin = new(0, 8, 0, 0), IsChecked = true };
     private readonly TextBox _origin = new() { MaxLength = 256 };
-    private readonly TextBox _namespaceId = new() { MaxLength = 40 };
+    private readonly Func<Uri, bool, CancellationToken, Task<DeviceDirectorySettings?>> _discover;
+    private readonly Func<DeviceDirectorySettings, bool> _confirmServer;
     private readonly TextBox _deviceId = new() { MaxLength = 9 };
     private readonly TextBox _fingerprint = new() { IsReadOnly = true, Visibility = Visibility.Collapsed };
     private readonly TextBlock _status = new() { TextWrapping = TextWrapping.Wrap, Margin = new(0, 8, 0, 0) };
@@ -34,7 +35,7 @@ internal sealed partial class DeviceDirectoryWindow : Window
     private readonly Action<DeviceDirectorySettings?>? _saved;
     private readonly Action<DeviceRelayTarget>? _selected;
     private readonly Func<DeviceDirectorySettings, CancellationToken, Task<DirectoryCertificate?>> _verifyEndpoint;
-    private readonly Func<DeviceDirectorySettings, DirectoryCertificate, bool> _confirmCertificate;
+    private readonly Func<Uri, DirectoryCertificate, bool> _confirmCertificate;
     private DeviceDirectorySettings? _remembered;
     private DeviceRelayTarget? _relayTarget;
     private CancellationTokenSource? _query;
@@ -44,9 +45,11 @@ internal sealed partial class DeviceDirectoryWindow : Window
         Func<DeviceDirectorySettings, string, CancellationToken, Task<DeviceDirectoryEntry?>>? lookupDevice = null,
         Action<DeviceRelayTarget>? selected = null,
         Func<DeviceDirectorySettings, CancellationToken, Task<DirectoryCertificate?>>? verifyEndpoint = null,
-        Func<DeviceDirectorySettings, DirectoryCertificate, bool>? confirmCertificate = null,
+        Func<Uri, DirectoryCertificate, bool>? confirmCertificate = null,
         IReadOnlyList<DeviceDirectorySettings>? knownServers = null,
-        Func<DeviceDirectorySettings, Task>? rememberServer = null, string? currentDeviceId = null)
+        Func<DeviceDirectorySettings, Task>? rememberServer = null, string? currentDeviceId = null,
+        Func<Uri, bool, CancellationToken, Task<DeviceDirectorySettings?>>? discover = null,
+        Func<DeviceDirectorySettings, bool>? confirmServer = null)
     {
         Owner = owner;
         if (viewer)
@@ -64,6 +67,12 @@ internal sealed partial class DeviceDirectoryWindow : Window
         _lookupDevice = lookupDevice ?? LookupOnServer;
         _verifyEndpoint = verifyEndpoint ?? DeviceDirectoryClient.VerifyEndpoint;
         _confirmCertificate = confirmCertificate ?? ConfirmCertificate;
+        _discover = discover ?? ((origin, proxy, token) => DeviceDirectoryClient.Discover(origin, proxy,
+            (address, certificate, _) => Task.FromResult(_confirmCertificate(address, certificate)), token));
+        _confirmServer = confirmServer ?? (server => MessageBox.Show(this,
+            Strings.Format("Directory.ConfirmServer", server.Origin.AbsoluteUri, server.ServerId.ToString("D")),
+            Strings.Get("Directory.Title"), MessageBoxButton.OKCancel, MessageBoxImage.Question,
+            MessageBoxResult.Cancel) == MessageBoxResult.OK);
         _knownServers = knownServers;
         _rememberServer = rememberServer;
         _remembered = current;
@@ -94,20 +103,21 @@ internal sealed partial class DeviceDirectoryWindow : Window
                     Tag = server,
                     Content = new TextBlock { Text = $"{server.Origin.AbsoluteUri}\n{server.ServerId:D}", TextWrapping = TextWrapping.Wrap }
                 });
+            _serverPicker.SelectedItem = _serverPicker.Items.OfType<ComboBoxItem>().FirstOrDefault(item => Equals(item.Tag, current));
             _serverPicker.SelectionChanged += (_, _) =>
             {
                 if (_serverPicker.SelectedItem is not ComboBoxItem { Tag: DeviceDirectorySettings selectedServer }) return;
                 _remembered = selectedServer;
                 _origin.Text = selectedServer.Origin.AbsoluteUri;
-                _namespaceId.Text = selectedServer.ServerId.ToString("D");
+                _management.Text = DirectoryPreferences.ReadAdmin(ReadSettings());
+                ResetLookup();
                 _useSystemProxy.IsChecked = selectedServer.UseSystemProxy;
             };
-            _serverPicker.SelectedItem = _serverPicker.Items.OfType<ComboBoxItem>().FirstOrDefault(item => Equals(item.Tag, current));
         }
         _origin.Text = current?.Origin.AbsoluteUri ?? "";
-        _namespaceId.Text = current?.ServerId.ToString("D") ?? "";
         Field(content, _origin, "Directory.Origin");
-        Field(content, _namespaceId, "Directory.ServerId");
+        content.Children.Add(LocalizedText.Bind(new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new(0, 6, 0, 0) },
+            nameof(TextBlock.Text), "Directory.AutoId"));
         _useSystemProxy.IsChecked = current?.UseSystemProxy ?? true;
         LocalizedText.Bind(_useSystemProxy, nameof(Content), "Directory.UseSystemProxy");
         content.Children.Add(_useSystemProxy);
@@ -136,7 +146,6 @@ internal sealed partial class DeviceDirectoryWindow : Window
                 _management.Text = DirectoryPreferences.ReadAdmin(ReadSettings());
             }
             _origin.TextChanged += ResetAdmin;
-            _namespaceId.TextChanged += ResetAdmin;
             content.Children.Add(_fingerprint);
         }
         content.Children.Add(_status);
@@ -153,7 +162,6 @@ internal sealed partial class DeviceDirectoryWindow : Window
         _enabled.Checked += (_, _) => UpdateControls();
         _enabled.Unchecked += (_, _) => { ResetLookup(); UpdateControls(); };
         _origin.TextChanged += (_, _) => ResetLookup();
-        _namespaceId.TextChanged += (_, _) => ResetLookup();
         _deviceId.TextChanged += (_, _) => ResetLookup();
         _useSystemProxy.Checked += (_, _) => ResetLookup();
         _useSystemProxy.Unchecked += (_, _) => ResetLookup();
@@ -185,7 +193,7 @@ internal sealed partial class DeviceDirectoryWindow : Window
         bool idle = _query is null;
         _enabled.IsEnabled = _save.IsEnabled = idle;
         if (_serverPicker is not null) _serverPicker.IsEnabled = idle;
-        _origin.IsEnabled = _namespaceId.IsEnabled = _useSystemProxy.IsEnabled = _deviceId.IsEnabled = _lookup.IsEnabled = idle && _enabled.IsChecked == true;
+        _origin.IsEnabled = _useSystemProxy.IsEnabled = _deviceId.IsEnabled = _lookup.IsEnabled = idle && _enabled.IsChecked == true;
         if (_activate is not null) _activate.IsEnabled = _invite.IsEnabled = _lookup.IsEnabled;
         if (_approve is not null) _approve.IsEnabled = _lookup.IsEnabled;
         _connect.IsEnabled = idle && _relayTarget is not null;
@@ -204,19 +212,30 @@ internal sealed partial class DeviceDirectoryWindow : Window
 
     private DeviceDirectorySettings? ReadSettings()
     {
-        var settings = DeviceDirectorySettings.Parse(_origin.Text, _namespaceId.Text);
-        if (settings is null) return null;
-        var match = _remembered?.Origin == settings.Origin && _remembered.ServerId == settings.ServerId
-            ? _remembered : _knownServers?.FirstOrDefault(server => server.Origin == settings.Origin && server.ServerId == settings.ServerId);
-        return settings with
-        {
-            CertificateSha256 = match?.CertificateSha256,
-            UseSystemProxy = _useSystemProxy.IsChecked == true
-        };
+        var origin = DeviceDirectorySettings.ParseOrigin(_origin.Text);
+        if (origin is null) return null;
+        var match = _remembered?.Origin == origin ? _remembered :
+            _knownServers?.FirstOrDefault(server => server.Origin == origin);
+        return match is null ? null : match with { UseSystemProxy = _useSystemProxy.IsChecked == true };
     }
 
-    private bool ConfirmCertificate(DeviceDirectorySettings settings, DirectoryCertificate certificate) =>
-        MessageBox.Show(this, Strings.Format("Directory.CertificatePrompt", settings.Origin.AbsoluteUri, certificate.Sha256,
+    private async Task<DeviceDirectorySettings?> Resolve(Uri origin, CancellationToken cancellation)
+    {
+        if (ReadSettings() is { } known) return await VerifySettings(known, cancellation);
+        var found = await _discover(origin, _useSystemProxy.IsChecked == true, cancellation);
+        cancellation.ThrowIfCancellationRequested();
+        if (found is null)
+        {
+            SetStatus("Directory.CertificateDeclined");
+            return null;
+        }
+        if (_confirmServer(found)) return found;
+        SetStatus("Directory.ServerDeclined");
+        return null;
+    }
+
+    private bool ConfirmCertificate(Uri origin, DirectoryCertificate certificate) =>
+        MessageBox.Show(this, Strings.Format("Directory.CertificatePrompt", origin.AbsoluteUri, certificate.Sha256,
             certificate.NotBefore.ToString("g"), certificate.NotAfter.ToString("g")),
             Strings.Get("Directory.CertificateTitle"), MessageBoxButton.OKCancel, MessageBoxImage.Warning,
             MessageBoxResult.Cancel) == MessageBoxResult.OK;
@@ -226,7 +245,7 @@ internal sealed partial class DeviceDirectoryWindow : Window
         var certificate = await _verifyEndpoint(settings, cancellation);
         cancellation.ThrowIfCancellationRequested();
         if (certificate is null) return settings;
-        if (!_confirmCertificate(settings, certificate))
+        if (!_confirmCertificate(settings.Origin, certificate))
         {
             SetStatus(_rememberServer is null ? "Directory.CertificateDeclined" : "Directory.CertificateNotTrusted");
             return null;
@@ -255,40 +274,22 @@ internal sealed partial class DeviceDirectoryWindow : Window
     private async Task Save()
     {
         if (_query is not null) return;
-        var settings = _enabled.IsChecked == true ? ReadSettings() : null;
-        if (_enabled.IsChecked == true && settings is null) { SetStatus("Directory.InvalidSettings"); return; }
-        if (settings is not null && _rememberServer is not null)
+        DeviceDirectorySettings? settings = null;
+        if (_enabled.IsChecked == true)
         {
-            using var cancellation = new CancellationTokenSource();
-            _query = cancellation;
-            UpdateControls();
-            try
-            {
-                if (await Remember(settings) && !cancellation.IsCancellationRequested)
-                {
-                    _saved?.Invoke(settings);
-                    DialogResult = true;
-                }
-            }
-            finally
-            {
-                _query = null;
-                if (!cancellation.IsCancellationRequested) UpdateControls();
-            }
-            return;
-        }
-        if (settings is not null)
-        {
+            if (DeviceDirectorySettings.ParseOrigin(_origin.Text) is not { } origin)
+            { SetStatus("Directory.InvalidSettings"); return; }
             using var cancellation = new CancellationTokenSource();
             _query = cancellation;
             SetStatus("Directory.CheckingEndpoint");
             UpdateControls();
             try
             {
-                settings = await VerifySettings(settings, cancellation.Token);
-                if (settings is null) return;
+                settings = await Resolve(origin, cancellation.Token);
+                if (settings is null || !await Remember(settings) || cancellation.IsCancellationRequested) return;
             }
             catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { return; }
+            catch (ServerIdentityChangedException) { SetStatus("Directory.ServerChanged"); return; }
             catch (Exception error) when (error is HttpRequestException or IOException or InvalidDataException or
                 AuthenticationException or CryptographicException or JsonException or OperationCanceledException)
             { SetStatus("Directory.EndpointFailed"); return; }
@@ -298,7 +299,7 @@ internal sealed partial class DeviceDirectoryWindow : Window
                 if (!cancellation.IsCancellationRequested) UpdateControls();
             }
         }
-        if (!TrySaveSettings(settings)) return;
+        if ((settings is null || _rememberServer is null) && !TrySaveSettings(settings)) return;
         _saved?.Invoke(settings);
         DialogResult = true;
     }
@@ -319,8 +320,8 @@ internal sealed partial class DeviceDirectoryWindow : Window
     private async Task Lookup(bool activate = false, bool approve = false)
     {
         if (_query is not null) return;
-        var settings = ReadSettings();
-        if (settings is null) { SetStatus("Directory.InvalidSettings"); return; }
+        if (DeviceDirectorySettings.ParseOrigin(_origin.Text) is not { } origin)
+        { SetStatus("Directory.InvalidSettings"); return; }
         string id = _deviceId.Text.Trim();
         if (!activate && !approve && !DeviceDirectoryProtocol.IsDeviceId(id)) { SetStatus("Directory.InvalidId"); return; }
         using var cancellation = new CancellationTokenSource();
@@ -330,11 +331,9 @@ internal sealed partial class DeviceDirectoryWindow : Window
         UpdateControls();
         try
         {
-            if (!await Remember(settings)) return;
-            cancellation.Token.ThrowIfCancellationRequested();
-            var verified = await VerifySettings(settings, cancellation.Token);
-            if (verified is null) return;
-            if (verified != settings && !(_rememberServer is null ? TrySaveSettings(verified) : await Remember(verified))) return;
+            var verified = await Resolve(origin, cancellation.Token);
+            if (verified is null || !await Remember(verified)) return;
+            if (_rememberServer is null && verified != _remembered && !TrySaveSettings(verified)) return;
             cancellation.Token.ThrowIfCancellationRequested();
             if (activate || approve)
             {
@@ -374,6 +373,7 @@ internal sealed partial class DeviceDirectoryWindow : Window
             }
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
+        catch (ServerIdentityChangedException) { SetStatus("Directory.ServerChanged"); }
         catch (Exception error) when (error is HttpRequestException or IOException or InvalidDataException or AuthenticationException or
             CryptographicException or JsonException or FormatException or OperationCanceledException)
         { if (!cancellation.IsCancellationRequested) SetStatus("Directory.Unavailable"); }

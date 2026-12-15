@@ -153,6 +153,11 @@ internal static class DeviceDirectoryChecks
             var offered = await DeviceDirectoryClient.VerifyEndpoint(settings, ct);
             Check(offered?.Sha256 == cert.GetCertHashString(HashAlgorithmName.SHA256), "Untrusted directory certificate offered for confirmation");
             var pinned = settings with { CertificateSha256 = offered!.Sha256 };
+            var rejected = await DeviceDirectoryClient.Discover(https, false, (_, _, _) => Task.FromResult(false), ct);
+            Check(rejected is null, "Address-only discovery stops on certificate rejection");
+            var discovered = await DeviceDirectoryClient.Discover(https, false,
+                (origin, candidate, _) => Task.FromResult(origin == https && candidate.Sha256 == offered.Sha256), ct);
+            Check(discovered == (pinned with { UseSystemProxy = false }), "Address-only HTTPS discovery retains ID, certificate and proxy");
             Check(await DeviceDirectoryClient.VerifyEndpoint(pinned, ct) is null, "Confirmed certificate and directory UUID accepted");
             try
             {

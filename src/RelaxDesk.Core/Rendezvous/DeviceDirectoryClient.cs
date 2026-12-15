@@ -5,6 +5,8 @@ using RelaxDesk.Core.Connection;
 
 namespace RelaxDesk.Core.Rendezvous;
 
+public sealed class ServerIdentityChangedException() : AuthenticationException("Unexpected directory server ID");
+
 public sealed class DeviceDirectoryClient : IDisposable
 {
     public Func<ECDsa>? OpenViewerKey { get; init; }
@@ -71,6 +73,35 @@ public sealed class DeviceDirectoryClient : IDisposable
     public DeviceDirectoryClient(DeviceDirectorySettings settings) :
         this(settings.Origin, settings.ServerId, DeviceDirectoryTls.Handler(settings))
     { }
+
+    public static async Task<DeviceDirectorySettings?> Discover(Uri origin, bool useProxy,
+        Func<Uri, DirectoryCertificate, CancellationToken, Task<bool>> confirm, CancellationToken cancellation)
+    {
+        if (!origin.IsAbsoluteUri || DeviceDirectorySettings.ParseOrigin(origin.AbsoluteUri) is null)
+            throw new ArgumentException("An HTTPS origin is required", nameof(origin));
+        DirectoryCertificate? candidate = null;
+        async Task<DeviceDirectorySettings> Read(string? pin)
+        {
+            using var client = new HttpClient(DeviceDirectoryTls.Handler(useProxy, pin,
+                pin is null ? certificate => candidate = certificate : null)) { Timeout = TimeSpan.FromSeconds(10) };
+            using var response = await client.GetAsync(new Uri(origin, "/v1/directory"),
+                HttpCompletionOption.ResponseHeadersRead, cancellation);
+            response.EnsureSuccessStatusCode();
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+            deadline.CancelAfter(TimeSpan.FromSeconds(10));
+            await response.Content.LoadIntoBufferAsync(4096, deadline.Token);
+            var result = await response.Content.ReadFromJsonAsync<DeviceDirectoryServer>(deadline.Token);
+            if (result is null || result.ServerId == Guid.Empty) throw new InvalidDataException("Missing server ID");
+            return new(origin, result.ServerId, pin) { UseSystemProxy = useProxy };
+        }
+        try { return await Read(null); }
+        catch (HttpRequestException) when (candidate is not null && !cancellation.IsCancellationRequested)
+        {
+            if (!await confirm(origin, candidate, cancellation)) return null;
+            cancellation.ThrowIfCancellationRequested();
+            return await Read(candidate.Sha256);
+        }
+    }
 
     public static async Task<DirectoryCertificate?> VerifyEndpoint(DeviceDirectorySettings settings, CancellationToken cancellation)
     {
@@ -151,7 +182,7 @@ public sealed class DeviceDirectoryClient : IDisposable
 
     private void VerifyServer(Guid serverId)
     {
-        if (serverId != _expectedServerId) throw new AuthenticationException("Unexpected directory server ID");
+        if (serverId != _expectedServerId) throw new ServerIdentityChangedException();
     }
 
     private async Task<T?> Send<T>(string path, object? payload, HttpStatusCode? missing, CancellationToken cancellation) where T : class

@@ -21,7 +21,7 @@ $env:Kestrel__Certificates__Default__Path = 'D:/RelaxDeskData/directory.pfx'
 dotnet run --project src/RelaxDesk.Rendezvous -- --urls 'https://0.0.0.0:8443'
 ```
 
-先创建数据库所在的目录。用 `GET /v1/directory` 获取服务器 UUID，并通过可信配置与 HTTPS 地址一起提供给客户端。一个数据库同时由一个进程打开，数据库重建会生成新命名空间。
+先创建数据库所在的目录。客户端在保存、查询、激活或申请授权时通过 `GET /v1/directory` 自动获取服务器 ID（UUID）。首次使用请在管理后台概览核对 ID，再确认保存。已有记录或二维码提供的 ID 仍须匹配。一个数据库同时由一个进程打开，数据库重建会生成新命名空间。
 
 注册、心跳和撤销分别通过 `POST /v1/directory/challenge` 和 `POST /v1/directory/proof` 完成。P-256 私钥签名绑定服务器 UUID、一次性随机数、操作、公钥及注册时的 Host TLS SHA-256 指纹。挑战 30 秒过期，在线租约 90 秒过期。进程重启或租约过期后，使用同一私钥重新注册可恢复相同 ID。永久撤销保留旧 ID 和公钥占位，该密钥无法再次注册。
 
@@ -29,8 +29,8 @@ dotnet run --project src/RelaxDesk.Rendezvous -- --urls 'https://0.0.0.0:8443'
 
 Windows Host 和 Viewer 在保存设置前连接目录服务并验证其 UUID。若证书的地址与有效期正确，且证书链仅因根证书不受信任或链不完整而失败，界面会显示证书 SHA-256 指纹供用户核对。确认后以该指纹重试验证，并将指纹与地址和 UUID 一起保存在当前用户的 RelaxDesk 设置内。目录 HTTPS 和中继 WSS 使用同一份信任。已固定的证书更换后，需要重新打开设置并保存以确认新证书。
 
-1. Host 在「设置 → 设备目录」中启用自建服务，填入 HTTPS 地址和 UUID。默认勾选「使用本机系统代理」，设备目录 HTTPS 和 Relay WSS 均使用当前进程的默认代理。取消勾选后，这两类连接直连。保存会按新选择重新连接目录和 Relay，正在通过该 Relay 的会话可能断开。代理选择不改变证书校验。开始共享后，HostShell 使用独立的当前用户 Windows CNG 非导出密钥注册该 Host 的 TLS 指纹，并每 30 秒续期。共享页显示在线状态，可复制设备 ID。
-2. Windows Viewer 用「按 ID 查询」按钮，Android Viewer 用更多菜单中的「按 ID 查询」。填写同一服务地址、UUID 和 9 位 ID，查询在线后点击「通过 Relay 连接」，再输入 Host 用户名和密码。核对 Viewer 对话框和 Host 显示的 TLS 指纹，首次连接按 Host 的准入策略批准。Windows Viewer 显示实际 TLS 指纹供确认并记住，后续连接复用相同指纹。目录或 Host 提供的指纹与记录不一致时，连接会在发送密码前停止。更换 Host 证书后，可对选中的设备清除证书记录，再核对新指纹。勾选「记住密码」后，成功登录的凭据会按目录地址、目录 UUID 和设备 ID 保存在 Windows 凭据管理器。IP／域名直连入口仍可用。
+1. Host 在「设置 → 服务器设置」中勾选「使用自建服务器」，填写 HTTPS 地址后点击「保存」。默认勾选「使用系统代理」，设备目录 HTTPS 和 Relay WSS 均使用当前进程的默认代理。取消勾选后，这两类连接直连。保存会按新选择重新连接目录和 Relay，正在通过该 Relay 的会话可能断开。代理选择不改变证书校验。开始共享后，HostShell 使用独立的当前用户 Windows CNG 非导出密钥注册该 Host 的 TLS 指纹，并每 30 秒续期。共享页显示在线状态，可复制设备 ID。
+2. Windows Viewer 用「按 ID 查询」按钮，Android Viewer 用更多菜单中的「按 ID 查询」。填写同一服务器地址和被控端的 9 位设备 ID，查询在线后点击「通过 Relay 连接」，再输入 Host 用户名和密码。核对 Viewer 对话框和 Host 显示的 TLS 指纹，首次连接按 Host 的准入策略批准。Windows Viewer 显示实际 TLS 指纹供确认并记住，后续连接复用相同指纹。目录或 Host 提供的指纹与记录不一致时，连接会在发送密码前停止。更换 Host 证书后，可对选中的设备清除证书记录，再核对新指纹。勾选「记住密码」后，成功登录的凭据会按目录地址、目录 UUID 和设备 ID 保存在 Windows 凭据管理器。IP／域名直连入口仍可用。
 3. 停止共享或关闭目录设置会停止心跳，服务端现有在线记录在租约到期后消失。目录不可用时，本地共享及直连继续运行。关闭自建目录设置会恢复仅直连。
 
 Windows 和 Android Viewer 点击「查询设备」时会先验证目录服务器的 HTTPS 证书和 UUID。如果发现可核对的自签证书，会显示其 SHA-256 指纹。确认后，Viewer 使用该指纹重新验证服务器，通过后保存目录设置并继续查询。该指纹也用于 Relay 的 WSS 连接，信任范围限定在 RelaxDesk 应用内。这一步核对的是目录服务器证书。进入远程会话前，Viewer 仍按第 2 步核对 Host 证书。
