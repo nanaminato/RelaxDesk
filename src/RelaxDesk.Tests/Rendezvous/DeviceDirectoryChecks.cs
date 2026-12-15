@@ -103,7 +103,7 @@ internal static class DeviceDirectoryChecks
         var time = new ManualTime();
 
         WebApplication CreateServer(bool verifyQuota = false, bool soak = false) => DirectoryServer.Create(
-        ["--urls", "https://127.0.0.1:0;http://127.0.0.1:0", "--Directory:Database", database,
+        ["--Access:Mode", "Public", "--urls", "https://127.0.0.1:0;http://127.0.0.1:0", "--Directory:Database", database,
             "--Kestrel:Certificates:Default:Path", certPath, "--Kestrel:Certificates:Default:Password", certPassword,
             "--Logging:LogLevel:Default", "Warning", "--Relay:ChannelByteLimit",
             verifyQuota ? "131072" : "17179869184",
@@ -204,15 +204,14 @@ internal static class DeviceDirectoryChecks
             hostId = (await directory.Register(hostKey, fingerprint, ct))!.DeviceId;
             using (var capabilities = await wire.GetFromJsonAsync<JsonDocument>("/v1/guest-p2p", ct))
                 Check(!capabilities!.RootElement.GetProperty("enabled").GetBoolean(), "Guest mode is opt-in");
-            server.Configuration["Access:AllowGuestP2P"] = "true";
-            server.Configuration["Access:DisableRelaySessions"] = "true";
+            var policy = server.Services.GetRequiredService<AccessPolicies>();
+            Check(policy.Set(AccessMode.P2POnly, AccessMode.Public), "direct-only mode");
             using (var blocked = await wire.PostAsJsonAsync(DeviceRelayProtocol.SessionPath,
                 new DeviceRelayRequest(serverId, hostId, hostPublicKey), ct))
                 Check(blocked.StatusCode == HttpStatusCode.Forbidden, "Signaling-only deployment denies business Relay");
             using (var guestSockets = new HttpMessageInvoker(TrustedHandler()))
                 await GuestSignalChecks.Run(new(new(https, serverId), hostId, fingerprint), hostKey, guestSockets, ct);
-            server.Configuration["Access:DisableRelaySessions"] = "false";
-            server.Configuration["Access:RequireViewerInvite"] = "true";
+            Check(policy.Set(AccessMode.Mixed, AccessMode.P2POnly), "mixed mode");
             var invites = new ViewerAccessStore(database, time);
             var past = new ViewerAccessStore(database, new PastClock());
             string expiredInvite = past.Issue();
@@ -243,12 +242,12 @@ internal static class DeviceDirectoryChecks
                 Check(await Reserve(OpenViewer) == HttpStatusCode.OK, "Invited Viewer may reserve an online Host");
                 Check(await Reserve(unapproved.OpenViewerKey) == HttpStatusCode.Unauthorized, "Other Viewer cannot reserve");
             }
-            server.Configuration["Access:AllowGuestP2P"] = "false";
+            Check(policy.Set(AccessMode.Private, AccessMode.Mixed), "private mode");
             Check((await viewerDirectory.Lookup(hostId, ct))?.DeviceId == hostId, "Signed directory lookup");
             try { await unapproved.Lookup(hostId, ct); throw new InvalidOperationException("Unapproved lookup accepted"); }
             catch (HttpRequestException e) when (e.StatusCode == HttpStatusCode.Unauthorized)
             { Check(true, "Restricted lookup rejects unapproved Viewer"); }
-            server.Configuration["Access:RequireViewerInvite"] = "false";
+            Check(policy.Set(AccessMode.Public, AccessMode.Private), "public mode");
             // Leave the invitation challenge burst in its own per-source rate window.
             await Task.Delay(TimeSpan.FromMilliseconds(1100), ct);
             otherId = (await directory.Register(otherKey, fingerprint, ct))!.DeviceId;
@@ -316,7 +315,8 @@ internal static class DeviceDirectoryChecks
             using var sockets = new HttpMessageInvoker(TrustedHandler());
             Check(await directory.Lookup(otherId, ct) is null, "Restart clears in-memory leases");
             Check((await directory.Register(otherKey, fingerprint, ct))?.DeviceId == otherId, "Restart preserves namespace and ID");
-            restarted.Configuration["Access:RequireViewerInvite"] = "true";
+            var restored = restarted.Services.GetRequiredService<AccessPolicies>();
+            Check(restored.Set(AccessMode.Private, AccessMode.Public), "restore public mode then restrict");
             using (var approved = new DeviceDirectoryClient(https, serverId, TrustedHandler()) { OpenViewerKey = OpenViewer })
             {
                 Check((await approved.Lookup(otherId, ct))?.DeviceId == otherId, "Viewer enrollment survives restart");
@@ -343,7 +343,7 @@ internal static class DeviceDirectoryChecks
                 await replacementViewer.Redeem(freshCode, ct);
                 Check(access.Active().Single().Id != active.Id, "Failed redemption leaves invite usable");
             }
-            restarted.Configuration["Access:RequireViewerInvite"] = "false";
+            Check(restored.Set(AccessMode.Public, AccessMode.Private), "restore public access");
             Check(await directory.Register(hostKey, fingerprint, ct) is null, "Restart preserves revocation");
             try
             {

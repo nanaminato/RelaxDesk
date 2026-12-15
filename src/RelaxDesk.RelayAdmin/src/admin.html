@@ -54,30 +54,30 @@
               <div><span>授权申请</span><b>核对确认码</b></div><rd-icon name="arrow"/>
             </a>
           </div>
-          <h2 class="sectionTitle">连接策略</h2>
+          <h2 class="sectionTitle">访问控制</h2>
           <section class="list" id="policy">
-            <div class="entry">
+            <div class="entry mode">
               <rd-icon name="lock"/>
-              <div><strong>中继访问</strong><p>{{ overview.disabled ? '服务器不接受新的中继会话。' : overview.restricted ? '仅已授权的控制端可以通过中继连接。' : '未授权控制端也可以使用中继，撤销授权不会阻止匿名连接。' }}</p></div>
-              @if (overview.disabled) {
-                <span class="badge">部署已禁用</span>
-              } @else {
-                <button class="toggle" role="switch" aria-label="中继需要授权" [attr.aria-checked]="overview.restricted"
-                  [disabled]="busy()" (click)="editPolicy('RequireViewerInvite', !overview.restricted)">
-                  {{ overview.restricted ? '需要授权' : '开放访问' }}<span></span>
-                </button>
-              }
+              <div>
+                <label for="mode"><strong>访问模式</strong></label>
+                <p>{{ modes[overview.mode].note }}</p>
+              </div>
+              <select #picker id="mode" [disabled]="busy()" (change)="editMode(picker, overview.mode)">
+                @for (key of choices; track key) {
+                  <option [value]="key" [selected]="key === overview.mode">{{ modes[key].label }}{{ key === 'Mixed' ? '（推荐）' : '' }}</option>
+                }
+              </select>
             </div>
-            <div class="entry">
-              <rd-icon name="network"/>
-              <div><strong>访客 P2P</strong><p>{{ overview.guest ? '访客可以尝试直连，失败后不会自动转到中继。' : '未授权设备无法通过访客信令尝试直连。' }}</p></div>
-              <button class="toggle" role="switch" aria-label="访客 P2P" [attr.aria-checked]="overview.guest"
-                [disabled]="busy()" (click)="editPolicy('AllowGuestP2P', !overview.guest)">
-                {{ overview.guest ? '已开启' : '已关闭' }}<span></span>
-              </button>
+            <div class="entry rights">
+              <rd-icon name="devices"/><div>已授权设备</div>
+              <strong id="memberRights">{{ modes[overview.mode].member }}</strong>
+            </div>
+            <div class="entry rights">
+              <rd-icon name="person"/><div>未授权设备</div>
+              <strong id="guestRights">{{ modes[overview.mode].guest }}</strong>
             </div>
           </section>
-          <p class="hint"><rd-icon name="info"/>修改后对新连接生效，重启服务器后保留。</p>
+          <p class="hint"><rd-icon name="info"/>仅影响通过此服务器发起的新连接。所有模式都需要被控端验证。</p>
         }
         @case ('devices') {
           <p>按公钥指纹查找已授权的控制端。撤销权限不影响独立的 P2P 连接。</p>
@@ -164,17 +164,14 @@
 <dialog #dialog aria-labelledby="dialogTitle" (cancel)="$event.preventDefault(); !busy() && dismiss()">
   @if (policy(); as change) {
     <form #policyForm id="policyForm" (submit)="$event.preventDefault(); savePolicy(policyForm)">
-      @if (change.name === 'RequireViewerInvite') {
-        <h2 id="dialogTitle">{{ change.enabled ? '仅允许已授权的控制端使用中继？' : '开放中继访问？' }}</h2>
-        @if (change.enabled) {
-          <p>新中继连接需要设备授权。已经建立的连接不会断开，访客 P2P 策略不变。</p>
-        } @else {
-          <p>未授权的控制端也能占用中继带宽。被控端的身份验证和审批仍然有效。</p>
-          <label>管理员密码<input type="password" name="password" required autocomplete="current-password"></label>
-        }
-      } @else {
-        <h2 id="dialogTitle">{{ change.enabled ? '开启访客 P2P？' : '关闭访客 P2P？' }}</h2>
-        <p>{{ change.enabled ? '访客可向允许打洞的被控端申请直连。双方可能获知对方的网络地址。此设置不授予中继权限。' : '停止新的访客打洞并取消正在协商的请求。已建立的直连不受影响。' }}</p>
+      <h2 id="dialogTitle">切换到{{ modes[change].label }}？</h2>
+      <p>{{ modes[change].note }}</p>
+      <dl>
+        <dt>已授权设备</dt><dd>{{ modes[change].member }}</dd>
+        <dt>未授权设备</dt><dd>{{ modes[change].guest }}</dd>
+      </dl>
+      @if (change === 'Public') {
+        <label>管理员密码<input type="password" name="password" required autocomplete="current-password"></label>
       }
     </form>
   } @else if (secret()) {
@@ -192,7 +189,7 @@
   <footer>
     <button id="cancel" autofocus [disabled]="busy()" (click)="dismiss()">{{ secret() ? '完成' : '取消' }}</button>
     @if (policy(); as change) {
-      <button id="savePolicy" type="submit" form="policyForm" class="primary" [class.danger]="change.name === 'RequireViewerInvite' && !change.enabled" [disabled]="busy()">确认修改</button>
+      <button id="savePolicy" type="submit" form="policyForm" class="primary" [class.danger]="change === 'Public'" [disabled]="busy()">确认修改</button>
     } @else if (secret()) {
       <button id="copy" class="primary" (click)="copy(secret(), '邀请码已复制。')"><rd-icon name="copy"/>复制邀请码</button>
     } @else {

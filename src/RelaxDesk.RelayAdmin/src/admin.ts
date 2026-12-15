@@ -1,6 +1,6 @@
 import { HttpErrorResponse } from '@angular/common/http';
 import { Component, computed, ElementRef, inject, OnDestroy, OnInit, signal, viewChild } from '@angular/core';
-import { AdminApi, Overview, PolicyName, Review } from './admin-api';
+import { AdminApi, Overview, AccessMode, Review } from './admin-api';
 import { IconComponent } from './icons';
 import { RelayArtComponent } from './relay-art';
 
@@ -30,7 +30,18 @@ export class AdminComponent implements OnInit, OnDestroy {
   readonly page = signal<typeof pages[number]>(this.currentPage());
   readonly query = signal('');
   readonly setup = signal(false);
-  readonly policy = signal<{ name: PolicyName; enabled: boolean } | null>(null);
+  readonly modes = {
+    Public: { label: '公开模式', member: 'P2P 直连 + 中继回退', guest: 'P2P 直连 + 中继回退',
+      note: '所有控制端都可以使用中继带宽，撤销授权不会阻止匿名连接。' },
+    Mixed: { label: '混合模式', member: 'P2P 直连 + 中继回退', guest: '仅 P2P 直连',
+      note: '访客可以尝试打洞，直连失败时只有已授权设备可使用中继。' },
+    Private: { label: '私有模式', member: 'P2P 直连 + 中继回退', guest: '禁止通过此服务器连接',
+      note: '控制端必须先获得授权，才能通过此服务器查询设备和发起连接。' },
+    P2POnly: { label: '纯 P2P 模式', member: '仅 P2P 直连', guest: '仅 P2P 直连',
+      note: '服务器仅提供打洞协商。所有设备直连失败时均无法使用中继。' }
+  } satisfies Record<AccessMode, {label: string; member: string; guest: string; note: string}>;
+  readonly choices = Object.keys(this.modes) as AccessMode[];
+  readonly policy = signal<AccessMode | null>(null);
   readonly error = signal(false);
   readonly confirm = signal<{action: 'withdraw' | 'revoke'; id: string; label: string} | null>(null);
   readonly dialog = viewChild.required<ElementRef<HTMLDialogElement>>('dialog');
@@ -101,7 +112,7 @@ export class AdminComponent implements OnInit, OnDestroy {
       } else {
         this.notice.set(status === 429 ? '操作过于频繁，请稍后再试。' :
           status === 403 && this.policy() ? '请核对管理员密码和管理入口。' :
-          status === 409 && this.policy() ? '部署配置已禁用中继，请刷新页面。' :
+          status === 409 && this.policy() ? '访问模式已被修改，请刷新后重试。' :
           status === 409 ? '申请已失效或设备无法授权，请重新核对。' :
           '操作失败，请检查管理入口和服务器状态。');
       }
@@ -123,21 +134,25 @@ export class AdminComponent implements OnInit, OnDestroy {
 
   refresh() { return this.run(() => this.reload()); }
 
-  editPolicy(name: PolicyName, enabled: boolean) {
+  editMode(select: HTMLSelectElement, current: AccessMode) {
+    const mode = this.choices.find(key => key === select.value);
+    select.value = current;
+    if (!mode || mode === current) return;
     this.notice.set('');
-    this.policy.set({ name, enabled });
+    this.policy.set(mode);
     this.dialog().nativeElement.showModal();
   }
 
   savePolicy(form: HTMLFormElement) {
     const change = this.policy();
-    if (!change) return;
+    const overview = this.data();
+    if (!change || !overview) return;
     const password = String(new FormData(form).get('password') ?? '');
     form.reset();
     return this.run(async () => {
-      await this.api.setPolicy(change.name, change.enabled, password);
+      await this.api.setMode(change, overview.mode, password);
       this.dismiss();
-      this.notice.set('连接策略已保存，对新连接生效。');
+      this.notice.set('访问模式已保存，对新连接生效。');
       await this.reload();
     });
   }

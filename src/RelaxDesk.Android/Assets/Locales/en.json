@@ -83,7 +83,6 @@
   "Directory.ConnectRelay": "Connect via Relay",
   "Directory.UseDirect": "Use IP or hostname",
   "Directory.RelaySelected": "Relay · Device ID {0}",
-  "Directory.GuestP2P": "Guest P2P only (no relay fallback)",
   "Directory.StunHost": "STUN host (optional)",
   "Directory.InvalidStun": "Enter a hostname or IP address for STUN.",
   "Directory.Title": "Server settings",

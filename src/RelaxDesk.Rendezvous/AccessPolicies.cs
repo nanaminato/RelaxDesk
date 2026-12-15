@@ -1,41 +1,37 @@
 namespace RelaxDesk.Rendezvous;
 
-// Database overrides are independent. An untouched option still follows deployment configuration.
+internal enum AccessMode { Public, Mixed, Private, P2POnly }
+
 internal sealed class AccessPolicies
 {
-    private readonly IConfiguration _configuration;
     private readonly ViewerAccessStore _store;
     private readonly Lock _gate = new();
-    private readonly Dictionary<string, bool> _saved;
+    private AccessMode _mode;
     private CancellationTokenSource _guestLifetime = new();
 
     public AccessPolicies(IConfiguration configuration, ViewerAccessStore store)
     {
-        _configuration = configuration;
         _store = store;
-        _saved = store.ReadPolicies();
+        var name = store.ReadMode() ?? configuration["Access:Mode"] ?? nameof(AccessMode.Mixed);
+        if (!TryParseMode(name, out _mode)) throw new InvalidOperationException("Invalid Relay access mode");
     }
 
-    public bool Restricted => Get("RequireViewerInvite");
-    public bool Guest => Get("AllowGuestP2P");
-    public bool Disabled => _configuration.GetValue<bool>("Access:DisableRelaySessions");
+    public static bool TryParseMode(string name, out AccessMode value) =>
+        Enum.TryParse(name, out value) && Enum.IsDefined(value) && name == value.ToString();
+
+    public AccessMode Current { get { lock (_gate) return _mode; } }
+    public bool Guest => Current is AccessMode.Mixed or AccessMode.P2POnly;
     public CancellationToken GuestLifetime { get { lock (_gate) return _guestLifetime.Token; } }
 
-    private bool Get(string name)
+    public bool Set(AccessMode mode, AccessMode expected)
     {
-        lock (_gate) return _saved.TryGetValue(name, out var value) ? value : _configuration.GetValue<bool>("Access:" + name);
-    }
-
-    public bool Set(string name, bool enabled)
-    {
-        if (name is not ("RequireViewerInvite" or "AllowGuestP2P")) return false;
         CancellationTokenSource? retired = null;
         lock (_gate)
         {
-            if (name == "RequireViewerInvite" && Disabled) return false;
-            _store.WritePolicy(name, enabled);
-            _saved[name] = enabled;
-            if (name == "AllowGuestP2P" && !enabled)
+            if (_mode != expected || !Enum.IsDefined(mode)) return false;
+            _store.WriteMode(mode);
+            _mode = mode;
+            if (!Guest)
             {
                 retired = _guestLifetime;
                 _guestLifetime = new();
@@ -49,27 +45,23 @@ internal sealed class AccessPolicies
 
 internal sealed partial class ViewerAccessStore
 {
-    public Dictionary<string, bool> ReadPolicies()
+    public string? ReadMode()
     {
         using var db = Open();
-        using var query = db.CreateCommand();
-        query.CommandText = "SELECT name,enabled FROM access_policy";
-        using var rows = query.ExecuteReader();
-        var result = new Dictionary<string, bool>();
-        while (rows.Read()) result.Add(rows.GetString(0), rows.GetBoolean(1));
-        return result;
+        using var command = db.CreateCommand();
+        command.CommandText = "SELECT mode FROM relay_access WHERE slot=1";
+        return command.ExecuteScalar() as string;
     }
 
-    public void WritePolicy(string name, bool enabled)
+    public void WriteMode(AccessMode mode)
     {
         using var db = Open();
         using var command = db.CreateCommand();
         command.CommandText = """
-            INSERT INTO access_policy(name,enabled) VALUES($name,$enabled)
-            ON CONFLICT(name) DO UPDATE SET enabled=excluded.enabled
+            INSERT INTO relay_access(slot,mode) VALUES(1,$mode)
+            ON CONFLICT(slot) DO UPDATE SET mode=excluded.mode
             """;
-        command.Parameters.AddWithValue("$name", name);
-        command.Parameters.AddWithValue("$enabled", enabled);
+        command.Parameters.AddWithValue("$mode", mode.ToString());
         command.ExecuteNonQuery();
     }
 }

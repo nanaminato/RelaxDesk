@@ -51,9 +51,9 @@ internal sealed partial class RemoteDesktopSession
             global::Android.Util.Log.Info("RelaxDesk", $"connect_start correlation_id={diagnosticId} reconnect={reconnectOnly}");
         StatusChanged?.Invoke(AndroidStrings.Get("status_connecting_tls"));
 
-        bool guestOnly = relayTarget is not null && MainActivity.UsesGuestMode(relayTarget);
-        if (guestOnly && (!MobileQuicDatagrams.ReliableStreamsAvailable ||
-            pathPreference == ConnectionPathPreference.RelayOnly || requiredDirectEndpoint is not null))
+        bool guestOnly = relayTarget is not null && pathPreference == ConnectionPathPreference.Automatic &&
+            await DeviceDirectoryClient.RequiresDirect(relayTarget.Directory, AndroidDeviceKey.OpenViewer, ct);
+        if (guestOnly && !MobileQuicDatagrams.ReliableStreamsAvailable)
             throw new RequiredConnectionPathUnavailableException(pathPreference);
         using var guest = guestOnly
             ? await GuestDirectTransport.Connect(relayTarget!, ct, MobileQuicDatagrams.Connect, stunHost) : null;

@@ -40,7 +40,7 @@ try {
     $volumeCreated = $true
     docker run -d --name $name -p '127.0.0.1::8443' --mount "type=volume,src=$name,dst=/data" `
         --mount "type=bind,src=$($certFolder.FullName),dst=/certs,readonly" `
-        -e Kestrel__Certificates__Default__Path=/certs/relay.pfx -e $passwordName -e Relay__MaxSessions=3 $Image | Out-Null
+        -e Access__Mode=Public -e Kestrel__Certificates__Default__Path=/certs/relay.pfx -e $passwordName -e Relay__MaxSessions=3 $Image | Out-Null
     $containerStarted = $true
     $binding = (docker port $name 8443/tcp).Trim()
     Start-Sleep -Seconds 2

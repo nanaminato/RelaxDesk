@@ -4,9 +4,7 @@ import { firstValueFrom } from 'rxjs';
 
 export interface Overview {
   server: string;
-  restricted: boolean;
-  guest: boolean;
-  disabled: boolean;
+  mode: AccessMode;
   invites: { id: string; expires: number }[];
   viewers: { id: string; issued: string; fingerprint: string }[];
 }
@@ -16,7 +14,7 @@ export interface Review {
   fingerprint: string;
 }
 
-export type PolicyName = 'RequireViewerInvite' | 'AllowGuestP2P';
+export type AccessMode = 'Public' | 'Mixed' | 'Private' | 'P2POnly';
 
 @Injectable({ providedIn: 'root' })
 export class AdminApi {
@@ -38,8 +36,8 @@ export class AdminApi {
     return this.post<Overview>('manage', { action: 'overview', id: '' });
   }
 
-  setPolicy(name: PolicyName, enabled: boolean, password: string) {
-    return this.post<void>('policy', { name, enabled, password });
+  setMode(mode: AccessMode, expected: AccessMode, password: string) {
+    return this.post<void>('policy', { mode, expected, password });
   }
 
   issue() {

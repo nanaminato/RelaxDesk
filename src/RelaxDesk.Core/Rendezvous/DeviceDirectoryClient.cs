@@ -11,6 +11,33 @@ public sealed class DeviceDirectoryClient : IDisposable
 {
     public Func<ECDsa>? OpenViewerKey { get; init; }
 
+    public static async Task<bool> RequiresDirect(DeviceDirectorySettings settings,
+        Func<DeviceDirectorySettings, ECDsa> openKey, CancellationToken ct)
+    {
+        using var client = new DeviceDirectoryClient(settings) { OpenViewerKey = () => openKey(settings) };
+        return await client.RequiresDirect(ct).ConfigureAwait(false);
+    }
+
+    internal async Task<bool> RequiresDirect(CancellationToken ct)
+    {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(TimeSpan.FromSeconds(3));
+        try
+        {
+            using var response = await ViewerAccess.Post(_http, _server, _expectedServerId, ViewerAccess.RoutePath,
+                new { }, "", "", OpenViewerKey, deadline.Token).ConfigureAwait(false);
+            response.EnsureSuccessStatusCode();
+            await response.Content.LoadIntoBufferAsync(1024, deadline.Token).ConfigureAwait(false);
+            var route = await response.Content.ReadFromJsonAsync<ViewerRoute>(deadline.Token).ConfigureAwait(false)
+                ?? throw new InvalidDataException("Missing server route");
+            VerifyServer(route.ServerId);
+            return route.DirectOnly;
+        }
+        // Keep normal cached direct paths and aliases available when the primary directory is offline.
+        catch (HttpRequestException error) when (error.StatusCode is null && !IsAuthenticationFailure(error)) { return false; }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return false; }
+    }
+
     public async Task<bool> RequestApproval(Action<ApprovalResult> show, CancellationToken ct)
     {
         var result = await Approval("start", "", ct);

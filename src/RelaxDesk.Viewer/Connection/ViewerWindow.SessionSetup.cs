@@ -17,6 +17,7 @@ using RelaxDesk.Core.Localization;
 using RelaxDesk.Core.Media;
 using RelaxDesk.Core.Protocol;
 using RelaxDesk.Core.Transfers;
+using RelaxDesk.Core.Rendezvous;
 using RelaxDesk.Core.Transport;
 using RelaxDesk.SharedUI;
 using RelaxDesk.Viewer.Diagnostics;
@@ -155,9 +156,8 @@ public sealed partial class ViewerWindow
                     window._smoke.BitmapProbeSteadyState, window._smoke.BitmapProbeChromaShortGop, window._smoke.BitmapProbeChromaRecovery)
                 : null;
 
-            bool guestOnly = target.Relay is not null && Environment.GetEnvironmentVariable("RELAXDESK_GUEST_P2P") == "1";
-            if (guestOnly && (target.PathPreference == ConnectionPathPreference.RelayOnly || target.RequiredDirectEndpoint is not null))
-                throw new RequiredConnectionPathUnavailableException(target.PathPreference);
+            bool guestOnly = target.Relay is { } route && target.PathPreference == ConnectionPathPreference.Automatic &&
+                await DeviceDirectoryClient.RequiresDirect(route.Directory, WindowsDeviceKey.OpenViewer, cancellation.Token);
             using var guest = guestOnly
                 ? await GuestDirectTransport.Connect(target.Relay!, cancellation.Token, WindowsQuicDatagrams.Connect) : null;
             using var relay = guestOnly || target.Relay is null ? null : new DeviceRelayTransport(target.Relay, target.DirectoryAliases) { OpenViewerKey = WindowsDeviceKey.OpenViewer };

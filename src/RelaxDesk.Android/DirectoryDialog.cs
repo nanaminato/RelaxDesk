@@ -15,13 +15,6 @@ namespace RelaxDesk.Mobile;
 public sealed partial class MainActivity
 {
     const string DirectoryPrefs = "relaxdesk_device_directory_v1";
-    internal static string GuestKey(DeviceRelayTarget target) =>
-        $"guest:{target.Directory.Origin.AbsoluteUri}:{target.Directory.ServerId:N}:{target.DeviceId}";
-
-    internal static bool UsesGuestMode(DeviceRelayTarget target) =>
-        global::Android.App.Application.Context.GetSharedPreferences(DirectoryPrefs, FileCreationMode.Private)!
-            .GetBoolean(GuestKey(target), false);
-
     AlertDialog? directoryDialog;
 
     void ShowDirectoryDialog(SavedHostEntry? existing = null, ConnectionQrRelay? scanned = null)
@@ -63,13 +56,6 @@ public sealed partial class MainActivity
         deviceId.SetFilters([new InputFilterLengthFilter(9)]);
         var extraAddresses = AddAdditionalAddressesField(context, fields, palette, existing);
         var path = AddPathPreferenceField(context, fields, palette, existing, withRelay: true);
-        var guest = new CheckBox(context)
-        {
-            Text = AndroidStrings.Get("Directory.GuestP2P"),
-            Checked = existing?.Relay is { } savedRoute && UsesGuestMode(savedRoute)
-        };
-        guest.SetTextColor(palette.PrimaryText);
-        fields.AddView(guest);
         var invite = AddDialogField(context, fields, palette, AndroidStrings.Get("Directory.Invite"), "",
             InputTypes.ClassText | InputTypes.TextVariationPassword);
         origin.TextChanged += (_, _) => invite.Text = "";
@@ -275,7 +261,6 @@ public sealed partial class MainActivity
                     }, cancellation.Token);
                     if (!cancellation.IsCancellationRequested)
                     {
-                        if (ok) guest.Checked = false;
                         Notice(ok ? "Directory.Activated" : "Directory.AdminDenied");
                     }
                     return;
@@ -286,7 +271,6 @@ public sealed partial class MainActivity
                     {
                         await client.Redeem(invite.Text ?? "", cancellation.Token);
                         invite.Text = "";
-                        guest.Checked = false;
                         Notice("Directory.Activated");
                     }
                     catch (AuthenticationException) { Notice("Directory.InviteRejected"); }
@@ -356,7 +340,6 @@ public sealed partial class MainActivity
                                 : previous.AdditionalDirectoryAliases
                             : null };
                 ConnectionStore.SaveOrUpdate(this, entry, existing);
-                GetSharedPreferences(DirectoryPrefs, FileCreationMode.Private)!.Edit()!.PutBoolean(GuestKey(route), guest.Checked)!.Apply();
                 if (existing?.Relay is { } oldRoute && !ConnectionStore.SameRelayEndpoint(oldRoute, route))
                     PasswordStore.Clear(this, existing.Host, existing.Port, existing.Username, oldRoute);
                 RefreshPcList();

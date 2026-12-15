@@ -83,7 +83,6 @@
   "Directory.ConnectRelay": "Relay 経由で接続",
   "Directory.UseDirect": "IP またはホスト名を使用",
   "Directory.RelaySelected": "Relay · デバイス ID {0}",
-  "Directory.GuestP2P": "ゲスト P2P のみ（中継への切り替えなし）",
   "Directory.StunHost": "STUN ホスト（任意）",
   "Directory.InvalidStun": "STUN サーバーのホスト名または IP アドレスを入力してください。",
   "Directory.Title": "サーバー設定",

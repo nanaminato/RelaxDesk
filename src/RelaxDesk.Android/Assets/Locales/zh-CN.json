@@ -83,7 +83,6 @@
   "Directory.ConnectRelay": "通过 Relay 连接",
   "Directory.UseDirect": "使用 IP 或域名",
   "Directory.RelaySelected": "Relay · 设备 ID {0}",
-  "Directory.GuestP2P": "仅访客 P2P 直连（不回退到中继）",
   "Directory.StunHost": "STUN 主机（可选）",
   "Directory.InvalidStun": "请输入 STUN 服务的域名或 IP 地址。",
   "Directory.Title": "服务器设置",

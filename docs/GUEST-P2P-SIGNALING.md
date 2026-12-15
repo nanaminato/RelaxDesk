@@ -2,18 +2,13 @@
 
 ## 当前实现与试用
 
-实验功能，默认关闭。已实现独立 WSS 信令、Windows HostShell、Windows 与 Android Viewer 的可靠 QUIC 流路径。下方架构设计包含后续目标，当前行为以本节为准。要在同一实例允许访客打洞并仅向获准用户提供业务中继，见[邀请码准入配置](RELAY-VIEWER-ACCESS.md)。
+访客协商需要 Host 端明确允许。已实现独立 WSS 信令、Windows HostShell、Windows 与 Android Viewer 的可靠 QUIC 流路径。下方架构设计包含后续目标，当前行为以本节为准。要在同一实例允许访客打洞并仅向获准用户提供业务中继，见[邀请码准入配置](RELAY-VIEWER-ACCESS.md)。
 
-**部署边界**　单独启用访客 P2P 不会给现有 Relay 加上邀请码验证。需要仅提供打洞服务时，部署单独实例并同时配置以下两个环境变量，重启生效。第二项会禁止该实例上所有新业务中继会话，包括已有用户。原有 Host 注册、在线查询和目录接口仍可用。当前不建议把该实例当作带账号准入的私有 Relay。
-
-~~~text
-Access__AllowGuestP2P=true
-Access__DisableRelaySessions=true
-~~~
+在管理后台选择“混合模式”或“纯 P2P 模式”。后者对所有控制端禁用业务中继。首次部署可设置 `Access__Mode=P2POnly`。
 
 1. 保留现有 HTTPS 证书及 SQLite 配置。代理须允许 /v1/guest-p2p/host 和 /v1/guest-p2p/viewer 的 WSS 升级。GET /v1/guest-p2p 返回 enabled 与 protocol。服务按连接来源分桶，反向代理后的来源可能共享额度。
-2. Windows HostShell 进程环境设 RELAXDESK_ACCEPT_GUEST_P2P=1 后启动并主动共享。此开关同意向访客交换公网候选，不代表同意远程控制。Windows Viewer 进程设 RELAXDESK_GUEST_P2P=1 后启动，选择设备 ID 和自动路径。该开关作用于进程内全部设备 ID 连接。退出进程并移除开关即可还原。不要与强制中继或指定直连端点组合。
-3. Windows 两端需匹配的原生 QUIC 库、juice.dll 及可用 STUN。源码调试可将 RELAXDESK_ICE_LIBRARY 指向本机编译的 juice.dll 绝对路径，用 RELAXDESK_STUN_HOST 指定自己的 STUN 主机。只接受公网单播候选，只有私网地址时不会连接。Android 需包含 libjuice 与支持可靠流的 QUIC 组件，在设备 ID 编辑框勾选“仅访客 P2P 直连”并保存。确认网络地址披露可接受后再启用。
+2. Windows HostShell 进程环境设 RELAXDESK_ACCEPT_GUEST_P2P=1 后启动并主动共享。此开关同意向访客交换公网候选，不代表同意远程控制。Windows 和 Android Viewer 选择自动路径，由服务器返回当前设备的可用路径。
+3. Windows 两端需匹配的原生 QUIC 库、juice.dll 及可用 STUN。源码调试可将 RELAXDESK_ICE_LIBRARY 指向本机编译的 juice.dll 绝对路径，用 RELAXDESK_STUN_HOST 指定自己的 STUN 主机。只接受公网单播候选，只有私网地址时不会连接。Android 需包含 libjuice 与支持可靠流的 QUIC 组件。确认网络地址披露可接受后再启用。
 4. 仍由现有目录界面取得设备 ID 与指纹，首次使用应通过可信渠道核对。完整直连后执行原有 Host 登录与审批。失败后不自动切换中继。当前媒体走可靠流，应用内部使用 TCP 模式协商附件，界面可能显示 TCP/TLS，底层为 QUIC。
 
 ### 与目标设计的差异

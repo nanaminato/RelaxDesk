@@ -24,9 +24,10 @@ internal static class RelayEndpoints
         app.MapPost(DeviceRelayProtocol.SessionPath, (DeviceRelayRequest request, DeviceDirectory directory, RelayBroker relay,
             HttpContext context, ViewerAccessStore access, AccessPolicies policies) =>
         {
-            if (policies.Disabled || request.ServerId != directory.ServerId)
+            var policy = policies.Current;
+            if (policy == AccessMode.P2POnly || request.ServerId != directory.ServerId)
                 return Results.StatusCode(StatusCodes.Status403Forbidden);
-            if (policies.Restricted &&
+            if (policy != AccessMode.Public &&
                 !access.Authorize(context, directory.ServerId, DeviceRelayProtocol.SessionPath, request.DeviceId, request.ViewerKey))
                 return Results.Unauthorized();
 

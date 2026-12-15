@@ -83,7 +83,6 @@
   "Directory.ConnectRelay": "Conectar mediante Relay",
   "Directory.UseDirect": "Usar IP o nombre de host",
   "Directory.RelaySelected": "Relay · ID {0}",
-  "Directory.GuestP2P": "Solo P2P de invitado (sin retransmisión)",
   "Directory.StunHost": "Servidor STUN (opcional)",
   "Directory.InvalidStun": "Introduce un nombre de host o una dirección IP para STUN.",
   "Directory.Title": "Configuración del servidor",

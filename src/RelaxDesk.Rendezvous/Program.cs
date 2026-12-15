@@ -87,6 +87,20 @@ namespace RelaxDesk.Rendezvous
             GuestSignalBroker.Map(app);
             app.MapGet("/healthz", () => Results.Ok(new { status = "ok" }));
             app.MapGet("/v1/directory", (DeviceDirectory directory) => new DeviceDirectoryServer(directory.ServerId));
+            app.MapPost(ViewerAccess.RoutePath, (HttpContext context, DeviceDirectory directory,
+                AccessPolicies policies, ViewerAccessStore access) =>
+            {
+                // This hint never grants a session. The session endpoint independently validates every reservation.
+                var mode = policies.Current;
+                bool directOnly = mode == AccessMode.P2POnly;
+                if (mode == AccessMode.Mixed)
+                {
+                    bool authorized = access.Authorize(context, directory.ServerId, ViewerAccess.RoutePath, "", "");
+                    if (context.Response.Headers.ContainsKey(ViewerAccess.ChallengeHeader)) return Results.Unauthorized();
+                    directOnly = !authorized;
+                }
+                return Results.Ok(new ViewerRoute(directory.ServerId, directOnly));
+            });
             app.MapPost("/v1/directory/challenge", (DeviceDirectoryChallengeRequest request, DeviceDirectory directory) =>
                 directory.Challenge(request) is { } challenge ? Results.Ok(challenge) : Results.BadRequest());
             app.MapPost("/v1/directory/proof", (DeviceDirectoryProof request, DeviceDirectory directory) =>
@@ -98,7 +112,7 @@ namespace RelaxDesk.Rendezvous
             app.MapPost(ViewerAccess.LookupPath, (DeviceDirectoryLookup request, DeviceDirectory directory,
                 HttpContext context, ViewerAccessStore access, GuestSignalBroker guests, AccessPolicies policies) =>
             {
-                if (policies.Restricted &&
+                if (policies.Current != AccessMode.Public &&
                     !guests.AcceptsGuest(request.DeviceId) &&
                     !access.Authorize(context, directory.ServerId, ViewerAccess.LookupPath, request.DeviceId))
                     return Results.Unauthorized();

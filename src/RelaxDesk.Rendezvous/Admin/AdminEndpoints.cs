@@ -9,7 +9,7 @@ internal sealed class AdminEndpoints
     private const string Cookie = "__Host-RelaxDeskAdmin";
     private sealed record Credentials(string User, string Password, string? Token);
     private sealed record Operation(string Action, string Id, string? Fingerprint);
-    private sealed record PolicyChange(string Name, bool? Enabled, string? Password);
+    private sealed record PolicyChange(string Mode, string Expected, string? Password);
     private sealed record Session(string Generation, DateTimeOffset Started, DateTimeOffset Last);
     private readonly Lock _gate = new();
     private readonly Dictionary<string, Session> _sessions = [];
@@ -77,15 +77,15 @@ internal sealed class AdminEndpoints
         group.MapPost("/policy", (HttpContext ctx, PolicyChange input) =>
         {
             if (!admin.Authenticated(ctx, store)) return Results.Unauthorized();
-            if (input.Enabled is not bool enabled || input.Name is not ("RequireViewerInvite" or "AllowGuestP2P"))
+            if (!AccessPolicies.TryParseMode(input.Mode, out var mode) || !AccessPolicies.TryParseMode(input.Expected, out var expected))
                 return Results.BadRequest();
-            if (input.Name == "RequireViewerInvite" && !enabled)
+            if (mode == AccessMode.Public)
             {
                 if (!admin.TryPasswordAttempt()) return Results.StatusCode(429);
                 if (store.Login("admin", input.Password ?? "", null) is null) return Results.StatusCode(403);
             }
-            if (!policies.Set(input.Name, enabled)) return Results.Conflict();
-            app.Logger.LogInformation("Administrator updated {Policy} to {Enabled}", input.Name, enabled);
+            if (!policies.Set(mode, expected)) return Results.Conflict();
+            app.Logger.LogInformation("Administrator changed Relay mode from {OldMode} to {Mode}", expected, mode);
             return Results.NoContent();
         });
         group.MapPost("/manage", (HttpContext ctx, Operation input) =>
@@ -103,7 +103,7 @@ internal sealed class AdminEndpoints
                     {
                         server, invites = store.Invitations(),
                         viewers = store.Active().Select(v => new { v.Id, v.Fingerprint, v.Issued }).ToArray(),
-                        restricted = policies.Restricted, guest = policies.Guest, disabled = policies.Disabled
+                        mode = policies.Current.ToString()
                     });
                 case "issue": return Results.Ok(new { code = store.Issue() });
                 case "withdraw": return store.Withdraw(input.Id) ? Results.NoContent() : Results.Conflict();

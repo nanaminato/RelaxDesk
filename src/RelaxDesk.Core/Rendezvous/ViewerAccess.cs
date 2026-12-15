@@ -10,12 +10,14 @@ namespace RelaxDesk.Core.Rendezvous;
 public sealed record ViewerRedemption(string Code);
 public sealed record ViewerApproval(string Action, string Code);
 public sealed record ApprovalResult(string Status, string Code, string Fingerprint);
+public sealed record ViewerRoute(Guid ServerId, bool DirectOnly);
 
 public static class ViewerAccess
 {
     public const string RedeemPath = "/v1/viewer/redeem";
     public const string ApprovalPath = "/v1/viewer/approval";
     public const string LookupPath = "/v1/directory/lookup";
+    public const string RoutePath = "/v1/viewer/route";
     public const string ChallengeHeader = "RelaxDesk-Viewer-Challenge";
     public const string IdentityHeader = "RelaxDesk-Viewer-Key";
     public const string SignatureHeader = "RelaxDesk-Viewer-Signature";

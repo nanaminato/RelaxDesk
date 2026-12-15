@@ -67,13 +67,13 @@ internal static class AdminChecks
         browser.DefaultRequestHeaders.Add("Origin", origin);
         browser.DefaultRequestHeaders.Add("X-RelaxDesk-Admin", "1");
         await Manage("issue", expected: HttpStatusCode.Unauthorized);
-        async Task ChangePolicy(string name, bool enabled, HttpStatusCode expected = HttpStatusCode.NoContent,
+        async Task ChangePolicy(string mode, string previous, HttpStatusCode expected = HttpStatusCode.NoContent,
             string? password = null)
         {
-            using var result = await browser.PostAsJsonAsync("/admin/policy", new { name, enabled, password }, ct);
-            Check(result.StatusCode == expected, $"policy {name} returned {result.StatusCode}");
+            using var result = await browser.PostAsJsonAsync("/admin/policy", new { mode, expected = previous, password }, ct);
+            Check(result.StatusCode == expected, $"policy {mode} returned {result.StatusCode}");
         }
-        await ChangePolicy("AllowGuestP2P", true, HttpStatusCode.Unauthorized);
+        await ChangePolicy("Private", "Mixed", HttpStatusCode.Unauthorized);
         string token = store.Bootstrap(false);
         string password = Convert.ToHexString(RandomNumberGenerator.GetBytes(20));
         async Task Login(string bootstrap, HttpStatusCode expected)
@@ -83,8 +83,10 @@ internal static class AdminChecks
         }
         await Login(token, HttpStatusCode.NoContent);
         await Login(token, HttpStatusCode.Unauthorized);
-        await ChangePolicy("DisableRelaySessions", true, HttpStatusCode.BadRequest);
-        await ChangePolicy("RequireViewerInvite", true);
+        Check((await Manage("overview")).GetProperty("mode").GetString() == "Mixed", "default mixed mode");
+        await ChangePolicy("Invalid", "Mixed", HttpStatusCode.BadRequest);
+        await ChangePolicy("Private", "Mixed");
+        await ChangePolicy("P2POnly", "Mixed", HttpStatusCode.Conflict);
         using var untrusted = new HttpClient(handler()) { BaseAddress = publicUri };
         async Task CheckReservation(HttpStatusCode expected)
         {
@@ -93,24 +95,26 @@ internal static class AdminChecks
             Check(result.StatusCode == expected, $"reservation returned {result.StatusCode}");
         }
         await CheckReservation(HttpStatusCode.Unauthorized);
-        await ChangePolicy("RequireViewerInvite", false, HttpStatusCode.Forbidden, "invalid password");
+        await ChangePolicy("Public", "Private", HttpStatusCode.Forbidden, "invalid password");
         await CheckReservation(HttpStatusCode.Unauthorized);
-        await ChangePolicy("RequireViewerInvite", false, password: password);
+        await ChangePolicy("Public", "Private", password: password);
         await CheckReservation(HttpStatusCode.NotFound);
-        await ChangePolicy("RequireViewerInvite", true);
-        await ChangePolicy("AllowGuestP2P", true);
+        Check(!await viewer.RequiresDirect(ct), "public normal route");
+        await ChangePolicy("Mixed", "Public");
+        Check(await viewer.RequiresDirect(ct), "mixed guest route");
         var guest = await untrusted.GetFromJsonAsync<JsonElement>("/v1/guest-p2p", ct);
         Check(guest.GetProperty("enabled").GetBoolean(), "guest capability enabled");
         var before = server.Services.GetRequiredService<AccessPolicies>().GuestLifetime;
-        await ChangePolicy("AllowGuestP2P", false);
+        await ChangePolicy("Private", "Mixed");
         guest = await untrusted.GetFromJsonAsync<JsonElement>("/v1/guest-p2p", ct);
         Check(!guest.GetProperty("enabled").GetBoolean() && before.IsCancellationRequested, "guest cancellation");
         var saved = new AccessPolicies(server.Configuration, store);
-        Check(saved.Restricted && !saved.Guest, "persisted policy overrides");
-        server.Configuration["Access:DisableRelaySessions"] = "true";
-        await ChangePolicy("RequireViewerInvite", true, HttpStatusCode.Conflict);
+        Check(saved.Current == AccessMode.Private, "persisted private mode");
+        await ChangePolicy("P2POnly", "Private");
         await CheckReservation(HttpStatusCode.Forbidden);
-        server.Configuration["Access:DisableRelaySessions"] = "false";
+        Check(await viewer.RequiresDirect(ct), "direct only route");
+        // Keep the signed route and approval bursts in different per-source rate windows.
+        await Task.Delay(TimeSpan.FromMilliseconds(1100), ct);
         var invitation = (await Manage("issue")).GetProperty("code").GetString()!;
         var overview = await Manage("overview");
         Check(overview.GetProperty("invites").GetArrayLength() == 1 && !overview.ToString().Contains(invitation), "invite masking");
@@ -134,6 +138,9 @@ internal static class AdminChecks
         Check((await viewer.Approval("poll", start.Code, ct)).Status == "approved", "approval");
         Check(await viewer.RequestApproval(_ => throw new InvalidOperationException("Approved Viewer prompted again"), ct),
             "approved Viewer recognized");
+        Check(await viewer.RequiresDirect(ct), "direct only also applies to approved devices");
+        await ChangePolicy("Mixed", "P2POnly");
+        Check(!await viewer.RequiresDirect(ct) && await stranger.RequiresDirect(ct), "mixed selects route by grant");
         await Manage("revoke", store.Active().Single().Id, expected: HttpStatusCode.NoContent);
         Check(!store.Active().Any(), "revocation");
         await Manage("logout", expected: HttpStatusCode.NoContent);
