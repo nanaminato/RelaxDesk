@@ -242,6 +242,7 @@ if (args is ["--relay-background-ice-quic-failure", var failedQuicRecoveryHostPa
 }
 if (args is ["--device-profile-migration"]) { DeviceProfileMigrationChecks.Run(); return; }
 if (args is ["--native-quic-streams"]) { await WindowsNativeQuicStreams.Run(); return; }
+if (args is ["--guest-direct"]) { await GuestDirectChecks.Run(); return; }
 if (args is ["--relay-host-ice", var iceHostPath])
 {
     await WindowsIceRelayChecks.Run(iceHostPath);

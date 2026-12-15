@@ -155,7 +155,12 @@ public sealed partial class ViewerWindow
                     window._smoke.BitmapProbeSteadyState, window._smoke.BitmapProbeChromaShortGop, window._smoke.BitmapProbeChromaRecovery)
                 : null;
 
-            using var relay = target.Relay is null ? null : new DeviceRelayTransport(target.Relay, target.DirectoryAliases);
+            bool guestOnly = target.Relay is not null && Environment.GetEnvironmentVariable("RELAXDESK_GUEST_P2P") == "1";
+            if (guestOnly && (target.PathPreference == ConnectionPathPreference.RelayOnly || target.RequiredDirectEndpoint is not null))
+                throw new RequiredConnectionPathUnavailableException(target.PathPreference);
+            using var guest = guestOnly
+                ? await GuestDirectTransport.Connect(target.Relay!, cancellation.Token, WindowsQuicDatagrams.Connect) : null;
+            using var relay = guestOnly || target.Relay is null ? null : new DeviceRelayTransport(target.Relay, target.DirectoryAliases);
             _highChroma = target.H264444
                 ? await Task.Run(() => H264444Codec.Probe(decode: true, cancellation.Token), cancellation.Token)
                 : null;
@@ -185,7 +190,7 @@ public sealed partial class ViewerWindow
                 _connectionPreferences.DecodeMode != VideoDecodeMode.Software &&
                 await Task.Run(H264Decoder.CanDecodeHevc, cancellation.Token);
 
-            using var connection = BuildSessionClient(relay, initialVideo, requestedVideoProfile, requestVideoScaling);
+            using var connection = BuildSessionClient(relay, initialVideo, requestedVideoProfile, requestVideoScaling, guest);
             _connection = connection;
             using var abort = cancellation.Token.Register(connection.Dispose);
 
@@ -277,7 +282,7 @@ public sealed partial class ViewerWindow
         }
 
         private SessionClient BuildSessionClient(DeviceRelayTransport? relay, VideoSettings? initialVideo,
-            VideoProfile? requestedVideoProfile, bool requestVideoScaling)
+            VideoProfile? requestedVideoProfile, bool requestVideoScaling, GuestDirectTransport? guest)
         {
             bool canOfferUdp = target.Network != NetworkMode.Tcp &&
                 (window._smoke is null || window._smoke.RequireUdp || window._smoke.GatewayAuto || _autoRecoveryTest) &&
@@ -349,12 +354,12 @@ public sealed partial class ViewerWindow
                 OfferH264444 = _highChroma is not null,
                 OfferH264444SixThreads = H264444Codec.CanUseSixThreads,
                 OfferH264444ShortGop = window._smoke?.BitmapProbeChromaShortGop == true,
-                Transport = window._smoke?.BitmapProbeTransport ?? relay,
-                PathPreference = target.PathPreference,
+                Transport = (ISessionTransport?)guest ?? window._smoke?.BitmapProbeTransport ?? relay,
+                PathPreference = guest is null ? target.PathPreference : ConnectionPathPreference.Automatic,
                 RequiredDirectEndpoint = target.RequiredDirectEndpoint,
-                AdditionalDirectEndpoints = target.AdditionalDirectEndpoints,
+                AdditionalDirectEndpoints = guest is null ? target.AdditionalDirectEndpoints : [],
                 DeviceProfileId = target.DeviceProfileId,
-                DirectPathCache = ApprovedDirectPathCache.Desktop,
+                DirectPathCache = guest is null ? ApprovedDirectPathCache.Desktop : null,
                 RequestTotp = window.RequestTotpCode,
                 OpenIceVideo = relay is null ? null : () => LibjuiceIceVideoPath.TryOpen(),
                 OpenRecoveryIceVideo = relay is null ? null : attempt => LibjuiceIceVideoPath.TryOpen(stunAttempt: attempt),
@@ -377,9 +382,9 @@ public sealed partial class ViewerWindow
                 RequestQuicFile = canOfferUdp,
                 RequestQuicAttachments = canOfferUdp,
                 RequestQuicControl = canOfferUdp && target.UserName is not null && window._smoke is null,
-                Network = target.Network,
+                Network = guest is null ? target.Network : NetworkMode.Tcp,
                 OpenDeviceKey = target.FullControl ? window._sessionDeviceKeyForVerification ?? WindowsDeviceKey.Open : null,
-                ConnectQuic = canOfferUdp || target.RecoverUdpAfterTcpReconnect && WindowsQuicDatagrams.ReadTlsProvider() is not null ? OpenQuic : null,
+                ConnectQuic = guest is null && (canOfferUdp || target.RecoverUdpAfterTcpReconnect && WindowsQuicDatagrams.ReadTlsProvider() is not null) ? OpenQuic : null,
                 RequestedDisplayVersion = target.DisplayVersion,
                 RequestedVideoVersion = VideoSettingsProtocol.Version
             };

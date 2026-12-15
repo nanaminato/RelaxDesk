@@ -1,8 +1,10 @@
 #if WINDOWS
 using System.Net;
 using System.Security.Cryptography;
-using RelaxDesk.Core;
-using RelaxDesk.Windows;
+using RelaxDesk.Core.Connection;
+using RelaxDesk.Core.Protocol;
+using RelaxDesk.Core.Transport;
+using RelaxDesk.Windows.Transport;
 
 internal static class WindowsNativeQuicStreams
 {

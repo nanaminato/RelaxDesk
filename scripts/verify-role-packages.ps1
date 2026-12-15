@@ -111,6 +111,13 @@ try {
         $roleFolder=if($package.metadata.role -eq 'host'){'Host'}else{'Viewer'}
         $iceDll=Join-Path $package.root "$roleFolder/juice.dll"
         Confirm ((Test-Path -LiteralPath $iceDll -PathType Leaf) -eq [bool]$iceVersion) 'libjuice payload differs from manifest'
+        if ($roleFolder -eq 'Host') {
+            $guestIce = Join-Path $package.root 'HostUi/juice.dll'
+            Confirm ((Test-Path -LiteralPath $guestIce -PathType Leaf) -eq [bool]$iceVersion) 'HostUi libjuice payload differs from manifest'
+            if ($iceVersion) {
+                Confirm ((Get-FileHash -LiteralPath $guestIce -Algorithm SHA256).Hash -ceq $iceHash) 'HostUi libjuice binary mismatch'
+            }
+        }
         if($iceVersion){
             Confirm ($iceVersion -ceq '1.7.6' -and (Get-FileHash -LiteralPath $iceDll -Algorithm SHA256).Hash -ceq $iceHash) 'libjuice binary or version mismatch'
             foreach($notice in @('LICENSE','SOURCE.txt')){

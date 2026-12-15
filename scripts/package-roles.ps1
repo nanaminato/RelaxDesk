@@ -210,6 +210,9 @@ try {
         }
         if($iceDirectory){
             Copy-Item -LiteralPath (Join-Path $iceDirectory 'juice.dll') -Destination (Join-Path $package $role)
+            if ($role -eq 'Host') {
+                Copy-Item -LiteralPath (Join-Path $iceDirectory 'juice.dll') -Destination (Join-Path $package 'HostUi')
+            }
             $iceNotices=Join-Path $package "ThirdParty/libjuice-$iceVersion"
             [void][IO.Directory]::CreateDirectory($iceNotices)
             Copy-Item -LiteralPath (Join-Path $iceDirectory 'libjuice-LICENSE') -Destination (Join-Path $iceNotices 'LICENSE')

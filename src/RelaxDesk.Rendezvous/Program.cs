@@ -21,6 +21,7 @@ namespace RelaxDesk.Rendezvous
             });
             string databasePath = Path.GetFullPath(builder.Configuration["Directory:Database"] ?? "rendezvous.db");
             builder.Services.AddSingleton(RelayLimits.Read(builder.Configuration));
+            builder.Services.AddSingleton<GuestSignalBroker>();
             builder.Services.AddSingleton(_ => new DeviceRegistry(databasePath));
             builder.Services.AddSingleton(services => new RelayBroker(time ?? TimeProvider.System, services.GetRequiredService<RelayLimits>()));
             builder.Services.AddSingleton(services => new DeviceDirectory(services.GetRequiredService<DeviceRegistry>(),
@@ -54,6 +55,7 @@ namespace RelaxDesk.Rendezvous
             });
             app.UseRateLimiter();
             RelayEndpoints.Map(app);
+            GuestSignalBroker.Map(app);
             app.MapGet("/healthz", () => Results.Ok(new { status = "ok" }));
             app.MapGet("/v1/directory", (DeviceDirectory directory) => new DeviceDirectoryServer(directory.ServerId));
             app.MapPost("/v1/directory/challenge", (DeviceDirectoryChallengeRequest request, DeviceDirectory directory) =>

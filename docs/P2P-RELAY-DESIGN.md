@@ -1,5 +1,7 @@
 # 下一阶段主线：设备 ID、异地连接、P2P 与低端设备性能
 
+自建服务器的控制端准入方案见[Viewer 邀请与管理员授权设计](RELAY-VIEWER-ACCESS.md)（提案，尚未实现）。其中可单独开放访客 P2P 协商，访客直连失败时不回退到中继。
+
 状态：阶段 A–D 已接入设备目录、Relay 和 Windows ICE/STUN UDP 视频。阶段 E 已接入 Android 可选原生数据报路径和切网重连，Windows 文件、剪贴板和音频已接入 QUIC 可靠流。Windows 和 Android 已接入审批后的 QUIC 控制流和 TCP 重连。Android x86_64 模拟器已验证原生 QUIC、出画及默认网络切换后的重连。Windows 双机 IP 直连已完成基本业务实测，双机设备 ID、ARM64 实机和跨 NAT 验收待完成。
 
 ### 阶段 A 实现与验证

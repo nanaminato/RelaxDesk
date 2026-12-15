@@ -4,6 +4,7 @@ using System.Runtime.InteropServices;
 using System.Windows;
 using RelaxDesk.Core.Rendezvous;
 using RelaxDesk.Windows.Connection;
+using RelaxDesk.Windows.Transport;
 
 namespace RelaxDesk.HostShell.Connection;
 
@@ -63,16 +64,29 @@ internal sealed partial class HostWindow
         {
             try
             {
+                Task? guest = null;
                 Task presence = DeviceDirectoryPresence.Run(client, WindowsDeviceKey.OpenDirectoryHost, fingerprint, state =>
                 {
                     if (_directoryRun != cancellation || cancellation.IsCancellationRequested) return;
+                    if (state.Online && state.DeviceId is { } deviceId && guest is null &&
+                        Environment.GetEnvironmentVariable("RELAXDESK_ACCEPT_GUEST_P2P") == "1")
+                    {
+                        // Explicit opt-in permits network address exchange only. The Host still authenticates each session.
+                        guest = Task.Run(() => GuestDirectHost.Serve(new(settings, deviceId, fingerprint), endpoint,
+                            WindowsDeviceKey.OpenDirectoryHost, _ => Task.FromResult(true), cancellation.Token));
+                    }
                     ShowDirectoryState(state.Online ? "Directory.Online" : "Directory.Unavailable",
                         state.Online ? state.DeviceId : null);
                 }, cancellation.Token);
                 Task relay = DeviceRelayHost.Run(client, settings, endpoint, WindowsDeviceKey.OpenDirectoryHost, cancellation.Token);
                 await Task.WhenAny(presence, relay);
                 await cancellation.CancelAsync();
-                await Task.WhenAll(presence, relay);
+                try { await Task.WhenAll(presence, relay); }
+                finally
+                {
+                    if (guest is not null)
+                        try { await guest; } catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
+                }
             }
             finally
             {

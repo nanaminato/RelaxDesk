@@ -114,6 +114,7 @@ public sealed partial class SessionClient
             {
                 if (cert is null) return false;
                 string presented = cert.GetCertHashString(HashAlgorithmName.SHA256);
+                if (Transport is GuestDirectTransport guest && presented != guest.HostFingerprint) return false;
                 if (firstContact && expected.Length == 0) expected = presented;
                 return presented == expected;
             });

@@ -51,14 +51,28 @@ internal sealed partial class RemoteDesktopSession
             global::Android.Util.Log.Info("RelaxDesk", $"connect_start correlation_id={diagnosticId} reconnect={reconnectOnly}");
         StatusChanged?.Invoke(AndroidStrings.Get("status_connecting_tls"));
 
-        using var relay = relayTarget is null ? null : new DeviceRelayTransport(relayTarget, directoryAliases);
+        bool guestOnly = relayTarget is not null && MainActivity.UsesGuestMode(relayTarget);
+        if (guestOnly && (!MobileQuicDatagrams.ReliableStreamsAvailable ||
+            pathPreference == ConnectionPathPreference.RelayOnly || requiredDirectEndpoint is not null))
+            throw new RequiredConnectionPathUnavailableException(pathPreference);
+        using var guest = guestOnly
+            ? await GuestDirectTransport.Connect(relayTarget!, ct, MobileQuicDatagrams.Connect, stunHost) : null;
+        using var relay = guestOnly || relayTarget is null ? null : new DeviceRelayTransport(relayTarget, directoryAliases);
+        if (guestOnly)
+        {
+            pathPreference = ConnectionPathPreference.Automatic;
+            additionalDirectEndpoints = [];
+            directPathCache = null;
+            videoTransport = NetworkMode.Tcp;
+            allowLocalCandidates = false;
+        }
         preferredTransport = videoTransport;
         AndroidVideoPreferences offeredPreferences;
         lock (videoSettingsLock) offeredPreferences = videoPreferences;
 
         long lastVideoSubmit = 0;
         using var client = CreateSessionClient(
-            relay, relayTarget, pathPreference, requiredDirectEndpoint, additionalDirectEndpoints,
+            (ISessionTransport?)guest ?? relay, relayTarget, pathPreference, requiredDirectEndpoint, additionalDirectEndpoints,
             directPathCache, deviceProfileId, preferTcp, reconnectOnly, allowLocalCandidates,
             videoTransport, stunHost, diagnosticId, offeredPreferences, openKey, requestTotp,
             () => Interlocked.Read(ref lastVideoSubmit));
@@ -218,7 +232,7 @@ internal sealed partial class RemoteDesktopSession
     }
 
     SessionClient CreateSessionClient(
-        DeviceRelayTransport? relay,
+        ISessionTransport? relay,
         DeviceRelayTarget? relayTarget,
         ConnectionPathPreference pathPreference,
         ConnectionEndpoint? requiredDirectEndpoint,

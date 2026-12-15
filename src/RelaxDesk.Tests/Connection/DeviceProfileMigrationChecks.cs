@@ -1,7 +1,8 @@
 #if WINDOWS
 using System.Text.Json;
-using RelaxDesk.Core;
-using RelaxDesk.Windows;
+using RelaxDesk.Core.Connection;
+using RelaxDesk.Core.Rendezvous;
+using RelaxDesk.Windows.Connection;
 
 static class DeviceProfileMigrationChecks
 {

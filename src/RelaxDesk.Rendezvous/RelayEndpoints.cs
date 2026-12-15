@@ -23,7 +23,7 @@ internal static class RelayEndpoints
         app.UseWebSockets(new WebSocketOptions { KeepAliveInterval = TimeSpan.FromSeconds(20), KeepAliveTimeout = TimeSpan.FromSeconds(10) });
         app.MapPost(DeviceRelayProtocol.SessionPath, (DeviceRelayRequest request, DeviceDirectory directory, RelayBroker relay) =>
         {
-            if (request.ServerId != directory.ServerId)
+            if (app.Configuration.GetValue<bool>("Access:DisableRelaySessions") || request.ServerId != directory.ServerId)
                 return Results.StatusCode(StatusCodes.Status403Forbidden);
 
             return directory.Lookup(request.DeviceId) is not null &&

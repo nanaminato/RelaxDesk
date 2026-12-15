@@ -193,6 +193,17 @@ internal static class DeviceDirectoryChecks
             Check(await Prove(fresh, hostKey, register) == HttpStatusCode.OK, "Owner can register");
             Check(await Prove(fresh, hostKey, register) == HttpStatusCode.Unauthorized, "Successful proof cannot be replayed");
             hostId = (await directory.Register(hostKey, fingerprint, ct))!.DeviceId;
+            using (var capabilities = await wire.GetFromJsonAsync<JsonDocument>("/v1/guest-p2p", ct))
+                Check(!capabilities!.RootElement.GetProperty("enabled").GetBoolean(), "Guest mode is opt-in");
+            server.Configuration["Access:AllowGuestP2P"] = "true";
+            server.Configuration["Access:DisableRelaySessions"] = "true";
+            using (var blocked = await wire.PostAsJsonAsync(DeviceRelayProtocol.SessionPath,
+                new DeviceRelayRequest(serverId, hostId, hostPublicKey), ct))
+                Check(blocked.StatusCode == HttpStatusCode.Forbidden, "Signaling-only deployment denies business Relay");
+            using (var guestSockets = new HttpMessageInvoker(TrustedHandler()))
+                await GuestSignalChecks.Run(new(new(https, serverId), hostId, fingerprint), hostKey, guestSockets, ct);
+            server.Configuration["Access:DisableRelaySessions"] = "false";
+            server.Configuration["Access:AllowGuestP2P"] = "false";
             otherId = (await directory.Register(otherKey, fingerprint, ct))!.DeviceId;
             using (var pinnedDirectory = new DeviceDirectoryClient(pinned))
             using (var pinnedSockets = new HttpMessageInvoker(DeviceDirectoryTls.Handler(pinned)))

@@ -4,8 +4,14 @@ using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
 using System.Text.Json;
-using RelaxDesk.Core;
-using RelaxDesk.Windows;
+using RelaxDesk.Core.Connection;
+using RelaxDesk.Core.Media;
+using RelaxDesk.Core.Protocol;
+using RelaxDesk.Core.Transport;
+using RelaxDesk.Tests.Transport;
+using RelaxDesk.Windows.Transport;
+
+namespace RelaxDesk.Tests.Rendezvous;
 
 internal static class WindowsIceRelayChecks
 {
