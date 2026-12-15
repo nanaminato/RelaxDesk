@@ -15,6 +15,13 @@ internal sealed class AdminEndpoints
     private readonly Dictionary<string, Session> _sessions = [];
     private readonly Queue<DateTimeOffset> _attempts = new();
 
+    internal static bool AllowsSource(IPAddress? address, bool allowPublic, HashSet<IPAddress> allowed)
+    {
+        if (address is null) return false;
+        var ip = address.MapToIPv6();
+        return allowPublic || IPAddress.IsLoopback(ip) || allowed.Contains(ip);
+    }
+
     public static void Map(WebApplication app)
     {
         var origin = app.Configuration["Admin:Origin"];
@@ -24,6 +31,10 @@ internal sealed class AdminEndpoints
             throw new InvalidOperationException("Admin:Origin must be a canonical HTTPS origin without a trailing slash");
         var allowed = app.Configuration.GetSection("Admin:AllowedAddresses").Get<string[]>() ?? [];
         var addresses = allowed.Select(ip => IPAddress.Parse(ip).MapToIPv6()).ToHashSet();
+        bool allowPublic = app.Configuration.GetValue<bool>("Admin:AllowPublic");
+        if (allowPublic && addresses.Count != 0)
+            throw new InvalidOperationException("Choose either Admin:AllowPublic or Admin:AllowedAddresses");
+        if (allowPublic) app.Logger.LogWarning("Public HTTPS administration enabled at {Origin}/admin/", origin);
         var admin = new AdminEndpoints();
         var store = app.Services.GetRequiredService<ViewerAccessStore>();
         var policies = app.Services.GetRequiredService<AccessPolicies>();
@@ -44,9 +55,8 @@ internal sealed class AdminEndpoints
         {
             var context = invocation.HttpContext;
             var request = context.Request;
-            var ip = context.Connection.RemoteIpAddress?.MapToIPv6();
-            if (context.Connection.LocalPort != uri.Port || ip is null ||
-                (!IPAddress.IsLoopback(ip) && !addresses.Contains(ip)) ||
+            if (context.Connection.LocalPort != uri.Port ||
+                !AllowsSource(context.Connection.RemoteIpAddress, allowPublic, addresses) ||
                 !string.Equals(request.Host.Value, uri.Authority, StringComparison.OrdinalIgnoreCase))
                 return Results.NotFound();
             context.Response.Headers.ContentSecurityPolicy =

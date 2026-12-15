@@ -40,6 +40,13 @@ internal static class AdminChecks
             Check(response.StatusCode == expected, $"{action} returned {response.StatusCode}");
             return expected == HttpStatusCode.OK ? await response.Content.ReadFromJsonAsync<JsonElement>(ct) : default;
         }
+        var remote = IPAddress.Parse("192.0.2.42");
+        Check(!AdminEndpoints.AllowsSource(remote, false, []) &&
+              AdminEndpoints.AllowsSource(remote, false, [remote.MapToIPv6()]) &&
+              AdminEndpoints.AllowsSource(IPAddress.Loopback, false, []) &&
+              AdminEndpoints.AllowsSource(remote, true, []) &&
+              AdminEndpoints.AllowsSource(IPAddress.Parse("2001:db8::1"), true, []) &&
+              !AdminEndpoints.AllowsSource(null, true, []), "public admin source opt-in");
         Check(ViewerAccess.AdminPage(origin)?.AbsoluteUri == origin + "/admin/" &&
               ViewerAccess.AdminPage(origin, approval: true)?.AbsoluteUri == origin + "/admin/#approve" &&
               ViewerAccess.AdminPage(origin + "/#devices", approval: true) is null,
