@@ -20,12 +20,12 @@ public static class ViewerAccess
     public const string IdentityHeader = "RelaxDesk-Viewer-Key";
     public const string SignatureHeader = "RelaxDesk-Viewer-Signature";
 
-    public static Uri? AdminPage(string address)
+    public static Uri? AdminPage(string address, bool approval = false)
     {
         if (!Uri.TryCreate(address.Trim(), UriKind.Absolute, out var origin) || origin.Scheme != Uri.UriSchemeHttps ||
             origin.AbsolutePath != "/" || origin.UserInfo.Length != 0 || origin.Query.Length != 0 ||
             origin.Fragment.Length != 0) return null;
-        return new Uri(origin, "/admin/");
+        return new Uri(origin, approval ? "/admin/#approve" : "/admin/");
     }
 
     public static string KeyName(DeviceDirectorySettings settings) =>

@@ -197,9 +197,9 @@ public sealed partial class MainActivity
         activate.Click += async (_, _) => await Query(true);
         manage.Click += (_, _) => OpenAdmin();
         approve.Click += async (_, _) => await Query(false, true);
-        void OpenAdmin()
+        void OpenAdmin(bool approval = false)
         {
-            var page = ViewerAccess.AdminPage(management.Text ?? "");
+            var page = ViewerAccess.AdminPage(management.Text ?? "", approval);
             if (page is null) { Notice("Directory.InvalidSettings"); return; }
             try
             {
@@ -249,7 +249,7 @@ public sealed partial class MainActivity
                     {
                         Notice("Directory.AdminWaiting");
                         feedback.Text += "\n" + item.Code + "\n" + item.Fingerprint;
-                        if (!string.IsNullOrWhiteSpace(management.Text)) OpenAdmin();
+                        if (!string.IsNullOrWhiteSpace(management.Text)) OpenAdmin(approval: true);
                     }, cancellation.Token);
                     if (!cancellation.IsCancellationRequested)
                     {

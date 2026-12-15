@@ -1,11 +1,21 @@
 import { HttpErrorResponse } from '@angular/common/http';
-import { Component, inject, OnDestroy, OnInit, signal } from '@angular/core';
+import { Component, computed, ElementRef, inject, OnDestroy, OnInit, signal, viewChild } from '@angular/core';
 import { AdminApi, Overview, Review } from './admin-api';
+import { IconComponent } from './icons';
+import { RelayArtComponent } from './relay-art';
+
+const pages = [
+  { key: 'home', title: '概览' },
+  { key: 'devices', title: '控制端' },
+  { key: 'invite', title: '邀请码' },
+  { key: 'approve', title: '授权申请' }
+] as const;
 
 @Component({
   selector: 'relay-admin',
+  imports: [IconComponent, RelayArtComponent],
   templateUrl: './admin.html',
-  host: { '(window:pagehide)': 'lock()' }
+  host: { '(window:pagehide)': 'lock()', '(window:hashchange)': 'navigate()' }
 })
 export class AdminComponent implements OnInit, OnDestroy {
   private readonly api = inject(AdminApi);
@@ -15,20 +25,54 @@ export class AdminComponent implements OnInit, OnDestroy {
   readonly notice = signal('');
   readonly busy = signal(false);
   readonly loading = signal(true);
+  readonly pages = pages;
+  readonly host = location.host;
+  readonly page = signal<typeof pages[number]>(this.currentPage());
+  readonly query = signal('');
+  readonly setup = signal(false);
+  readonly error = signal(false);
+  readonly confirm = signal<{action: 'withdraw' | 'revoke'; id: string; label: string} | null>(null);
+  readonly dialog = viewChild.required<ElementRef<HTMLDialogElement>>('dialog');
+  readonly devices = computed(() => this.data()?.viewers.filter(item =>
+    item.fingerprint.toLowerCase().includes(this.query().trim().toLowerCase())) ?? []);
+  readonly invites = computed(() => this.data()?.invites.filter(item =>
+    item.id.toLowerCase().includes(this.query().trim().toLowerCase())) ?? []);
   private timer?: number;
   private generation = 0;
+
+  private currentPage() {
+    return pages.find(p => p.key === location.hash.slice(1)) ?? pages[0];
+  }
+
+  navigate() {
+    this.dismiss();
+    this.page.set(this.currentPage());
+    this.query.set('');
+    this.pending.set(null);
+    this.notice.set('');
+    window.scrollTo(0, 0);
+  }
+
+  dismiss() {
+    this.dialog().nativeElement.close();
+    this.secret.set('');
+    this.confirm.set(null);
+    this.notice.set('');
+  }
 
   ngOnInit() {
     void this.run(() => this.reload(), 'initial');
   }
 
-  ngOnDestroy() { this.lock(); }
+  ngOnDestroy() { window.clearTimeout(this.timer); }
 
   lock() {
     ++this.generation;
     window.clearTimeout(this.timer);
     this.pending.set(null);
-    this.secret.set('');
+    this.dismiss();
+    this.setup.set(false);
+    this.query.set('');
     this.data.set(null);
     this.notice.set('');
   }
@@ -37,6 +81,7 @@ export class AdminComponent implements OnInit, OnDestroy {
     if (this.busy()) return;
     const current = this.generation;
     this.busy.set(true);
+    this.error.set(false);
     this.notice.set('');
     try {
       await work();
@@ -45,6 +90,7 @@ export class AdminComponent implements OnInit, OnDestroy {
         this.timer = window.setTimeout(() => this.lock(), 15 * 60 * 1000);
       }
     } catch (error) {
+      this.error.set(true);
       const status = error instanceof HttpErrorResponse ? error.status : 0;
       if (status === 401) {
         this.lock();
@@ -77,7 +123,8 @@ export class AdminComponent implements OnInit, OnDestroy {
     const fields = new FormData(form);
     form.reset();
     return this.run(async () => {
-      await this.api.login(String(fields.get('user')), String(fields.get('password')), String(fields.get('token')));
+      await this.api.login(String(fields.get('user')), String(fields.get('password')), String(fields.get('token') ?? ''));
+      this.setup.set(false);
       await this.reload();
     }, 'login');
   }
@@ -94,7 +141,7 @@ export class AdminComponent implements OnInit, OnDestroy {
     this.pending.set(null);
     return this.run(async () => {
       const { fingerprint } = await this.api.inspect(code);
-      if (code === input.value.toUpperCase()) this.pending.set({ code, fingerprint });
+      if (input.isConnected && code === input.value.toUpperCase()) this.pending.set({ code, fingerprint });
     });
   }
 
@@ -112,25 +159,39 @@ export class AdminComponent implements OnInit, OnDestroy {
 
   issue() {
     return this.run(async () => {
-      this.secret.set('');
-      this.secret.set((await this.api.issue()).code);
+      const generation = this.generation;
+      const result = await this.api.issue();
+      if (generation !== this.generation) return;
+      this.secret.set(result.code);
+      this.dialog().nativeElement.showModal();
       await this.reload();
     });
   }
 
-  async copy() {
+  async copy(text: string, message: string) {
     try {
-      await navigator.clipboard.writeText(this.secret());
-      this.notice.set('邀请码已复制。');
-    } catch { this.notice.set('无法访问剪贴板，请手动复制邀请码。'); }
+      await navigator.clipboard.writeText(text);
+      this.error.set(false);
+      this.notice.set(message);
+    } catch {
+      this.error.set(true);
+      this.notice.set('无法访问剪贴板，请手动复制。');
+    }
   }
 
   remove(action: 'withdraw' | 'revoke', id: string, label: string) {
-    const question = action === 'withdraw' ? '废止邀请码' : '撤销授权';
-    if (!window.confirm(question + '？\n' + label)) return;
+    this.notice.set('');
+    this.confirm.set({ action, id, label });
+    this.dialog().nativeElement.showModal();
+  }
+
+  confirmRemoval() {
+    const item = this.confirm();
+    if (!item) return;
     return this.run(async () => {
-      await this.api.change(action, id);
-      this.secret.set('');
+      await this.api.change(item.action, item.id);
+      this.dismiss();
+      this.notice.set(item.action === 'withdraw' ? '邀请码已废止。' : '已撤销控制端授权。');
       await this.reload();
     });
   }

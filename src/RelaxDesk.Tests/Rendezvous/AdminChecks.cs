@@ -40,6 +40,10 @@ internal static class AdminChecks
             Check(response.StatusCode == expected, $"{action} returned {response.StatusCode}");
             return expected == HttpStatusCode.OK ? await response.Content.ReadFromJsonAsync<JsonElement>(ct) : default;
         }
+        Check(ViewerAccess.AdminPage(origin)?.AbsoluteUri == origin + "/admin/" &&
+              ViewerAccess.AdminPage(origin, approval: true)?.AbsoluteUri == origin + "/admin/#approve" &&
+              ViewerAccess.AdminPage(origin + "/#devices", approval: true) is null,
+            "Viewer opens only fixed admin routes");
         using (var blocked = await browser.GetAsync(new Uri(publicUri, "/admin/"), ct))
             Check(blocked.StatusCode == HttpStatusCode.NotFound, "public listener");
         string page = await browser.GetStringAsync("/admin/", ct);

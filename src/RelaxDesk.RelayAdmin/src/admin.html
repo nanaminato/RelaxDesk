@@ -1,91 +1,177 @@
 <header>
-  <div><strong>RelaxDesk</strong> / 中继管理</div>
+  <div class="brand"><img src="/admin/icon.svg" width="27" height="27" alt="">RelaxDesk <span>中继管理</span></div>
   @if (data()) {
-    <button id="logout" [disabled]="busy()" (click)="logout()">退出登录</button>
+    <div class="account"><span class="avatar">A</span><span>admin</span>
+      <button class="flat" id="logout" title="退出登录" aria-label="退出登录" [disabled]="busy()" (click)="logout()"><rd-icon name="logout"/></button>
+    </div>
   }
 </header>
-<main>
-  <p role="status" id="notice">{{ notice() }}</p>
-  @if (loading()) {
-    <p>正在验证管理会话…</p>
-  } @else if (data(); as overview) {
-    <div id="panel">
-      <div class="row">
-        <h1>管理中心</h1>
-        <button id="refresh" [disabled]="busy()" (click)="refresh()">刷新</button>
+@if (busy()) { <div class="progress" role="progressbar" aria-label="正在处理"></div> }
+@if (loading()) {
+  <main class="loading">正在验证管理会话…</main>
+} @else if (data(); as overview) {
+  <div class="shell">
+    <nav aria-label="中继管理">
+      @for (p of pages; track p.key) {
+        <a [href]="'#' + p.key" [attr.aria-current]="page() === p ? 'page' : null">
+          <rd-icon [name]="p.key"/>{{ p.title }}
+        </a>
+      }
+    </nav>
+    <main id="panel">
+      <div class="heading">
+        <h1>{{ page().title }}</h1>
+        <div class="commands">
+          <button id="refresh" class="flat" [disabled]="busy()" (click)="refresh()" title="刷新" aria-label="刷新"><rd-icon name="reload"/></button>
+          @if (page().key === 'invite') {
+            <button class="primary" id="issue" [disabled]="busy()" (click)="issue()"><rd-icon name="plus"/>创建邀请码</button>
+          } @else if (page().key === 'devices') {
+            <a class="primary button" href="#approve"><rd-icon name="approve"/>授权控制端</a>
+          }
+        </div>
       </div>
-      <p id="server">服务器 ID  {{ overview.server }}</p>
-      <div id="policy">
-        {{ overview.disabled ? '已禁用中继' : overview.restricted ? '中继需要授权' : '中继开放，撤销不会阻止匿名连接' }}
-        · 访客 P2P {{ overview.guest ? '开启' : '关闭' }}
-      </div>
-      <section>
-        <h2>授权当前 Viewer</h2>
-        <p>只批准自己正在操作的设备。输入 Viewer 显示的确认码，再核对完整指纹。</p>
-        <form id="inspect" class="row" (submit)="$event.preventDefault(); inspect(code)">
-          <input #code name="code" aria-label="确认码" placeholder="8 位确认码" maxlength="8"
-            pattern="[a-fA-F0-9]{8}" required autocomplete="off" (input)="pending.set(null)">
-          <button [disabled]="busy()">核对设备</button>
-        </form>
-        @if (pending(); as review) {
-          <div id="review">
-            <p>设备公钥指纹</p>
-            <code id="fingerprint">{{ review.fingerprint }}</code>
-            <button id="approve" class="primary" [disabled]="busy()" (click)="decide('approve', code)">指纹一致，批准授权</button>
-            <button id="reject" [disabled]="busy()" (click)="decide('reject', code)">拒绝</button>
-          </div>
-        }
-      </section>
-      <section>
-        <div class="row">
-          <h2>邀请码</h2>
-          <button id="issue" class="primary" [disabled]="busy()" (click)="issue()">创建邀请码</button>
-        </div>
-        <p>每个邀请码可使用一次，30 分钟后过期。下方显示最近 100 个有效邀请码的摘要。</p>
-        @if (secret()) {
-          <div id="secret">
-            <strong>请立即复制，离开后无法再次查看。</strong>
-            <code id="value">{{ secret() }}</code>
-            <button id="copy" (click)="copy()">复制邀请码</button>
-            <button id="hide" (click)="secret.set('')">隐藏</button>
-          </div>
-        }
-        <div id="invites">
-          @for (item of overview.invites; track item.id) {
-            <div class="entry">
-              <span>{{ item.id.slice(0, 12) }}… 到期 {{ date(item.expires * 1000) }}</span>
-              <button [disabled]="busy()" (click)="remove('withdraw', item.id, item.id.slice(0, 12))">废止</button>
+      @switch (page().key) {
+        @case ('home') {
+          <section class="hero">
+            <div>
+              <h2>中继服务器</h2>
+              <p class="serverName">{{ host }}</p>
+              <div class="idline"><span>服务器 ID</span>
+                <button class="flat" title="复制服务器 ID" aria-label="复制服务器 ID" (click)="copy(overview.server, '服务器 ID 已复制。')"><rd-icon name="copy"/></button>
+              </div>
+              <code id="server">{{ overview.server }}</code>
             </div>
-          } @empty { 暂无记录 }
-        </div>
-      </section>
-      <section>
-        <h2>已授权控制端</h2>
-        <p>撤销会断开受限中继连接。独立 P2P 不受影响。</p>
-        <div id="viewers">
-          @for (viewer of overview.viewers; track viewer.id) {
+            <relay-art/>
+          </section>
+          <div class="shortcuts">
+            <a class="card" href="#devices"><rd-icon name="devices"/>
+              <div><span>已授权控制端</span><strong>{{ overview.viewers.length }}</strong></div><rd-icon name="arrow"/>
+            </a>
+            <a class="card" href="#invite"><rd-icon name="invite"/>
+              <div><span>有效邀请码</span><strong>{{ overview.invites.length }}{{ overview.invites.length === 100 ? '+' : '' }}</strong></div><rd-icon name="arrow"/>
+            </a>
+            <a class="card" href="#approve"><rd-icon name="approve"/>
+              <div><span>授权申请</span><b>核对确认码</b></div><rd-icon name="arrow"/>
+            </a>
+          </div>
+          <h2 class="sectionTitle">连接策略</h2>
+          <section class="list" id="policy">
             <div class="entry">
-              <span>{{ date(viewer.issued) }} · {{ viewer.fingerprint }}</span>
-              <button [disabled]="busy()" (click)="remove('revoke', viewer.id, viewer.fingerprint)">撤销授权</button>
+              <rd-icon name="lock"/>
+              <div><strong>中继访问</strong><p>{{ overview.disabled ? '服务器不接受新的中继会话。' : overview.restricted ? '仅已授权的控制端可以通过中继连接。' : '未授权控制端也可以使用中继，撤销授权不会阻止匿名连接。' }}</p></div>
+              <span class="badge" [class.good]="overview.restricted && !overview.disabled" [class.warn]="!overview.disabled && !overview.restricted">
+                {{ overview.disabled ? '已禁用' : overview.restricted ? '需要授权' : '开放访问' }}
+              </span>
             </div>
-          } @empty { 暂无记录 }
-        </div>
-      </section>
-    </div>
-  } @else {
-    <section id="login">
-      <small>RELAY ADMIN</small>
-      <h1>管理员登录</h1>
+            <div class="entry">
+              <rd-icon name="network"/>
+              <div><strong>访客 P2P</strong><p>{{ overview.guest ? '访客可以尝试直连，失败后不会自动转到中继。' : '未授权设备无法通过访客信令尝试直连。' }}</p></div>
+              <span class="badge" [class.good]="overview.guest">{{ overview.guest ? '已开启' : '已关闭' }}</span>
+            </div>
+          </section>
+          <p class="hint"><rd-icon name="info"/>连接策略由服务器部署配置管理。</p>
+        }
+        @case ('devices') {
+          <p>按公钥指纹查找已授权的控制端。撤销权限不影响独立的 P2P 连接。</p>
+          <label class="search"><rd-icon name="search"/><input type="search" placeholder="搜索公钥指纹" aria-label="搜索公钥指纹" #deviceQuery (input)="query.set(deviceQuery.value)"></label>
+          <section class="list" id="viewers">
+            @for (device of devices(); track device.id) {
+              <div class="entry"><rd-icon name="devices"/>
+                <div><strong>激活于 {{ date(device.issued) }}</strong><code>{{ device.fingerprint }}</code></div>
+                <button [disabled]="busy()" (click)="remove('revoke', device.id, device.fingerprint)">撤销授权</button>
+              </div>
+            } @empty {
+              <div class="empty"><rd-icon name="devices"/><h2>{{ query() ? '没有匹配的控制端' : '还没有已授权的控制端' }}</h2>
+                @if (!query()) { <p>通过确认码批准本机，或为其他设备创建邀请码。</p><a href="#invite">管理邀请码</a> }
+              </div>
+            }
+          </section>
+        }
+        @case ('invite') {
+          <p>每个邀请码仅可使用一次，30 分钟后过期。列表显示最近 100 个有效邀请码的摘要。</p>
+          <label class="search"><rd-icon name="search"/><input type="search" placeholder="搜索邀请码摘要" aria-label="搜索邀请码摘要" #inviteQuery (input)="query.set(inviteQuery.value)"></label>
+          <section class="list" id="invites">
+            @for (invite of invites(); track invite.id) {
+              <div class="entry"><rd-icon name="invite"/>
+                <div><strong>{{ invite.id.slice(0, 12) }}…</strong><p>到期时间 {{ date(invite.expires * 1000) }}</p></div>
+                <button [disabled]="busy()" (click)="remove('withdraw', invite.id, invite.id.slice(0, 12) + '…')">废止</button>
+              </div>
+            } @empty {
+              <div class="empty"><rd-icon name="invite"/><h2>{{ query() ? '没有匹配的邀请码' : '暂无有效邀请码' }}</h2>
+                @if (!query()) { <p>创建邀请码后，请通过可信渠道发送给使用者。</p> }
+              </div>
+            }
+          </section>
+        }
+        @case ('approve') {
+          <p>在 Viewer 中选择“管理员授权本机”，然后在这里输入设备显示的确认码。</p>
+          <p class="hint">服务器 ID <code>{{ overview.server }}</code></p>
+          <section class="card approval">
+            <h2>核对设备</h2>
+            <form id="inspect" (submit)="$event.preventDefault(); inspect(code)">
+              <input #code name="code" aria-label="确认码" placeholder="8 位确认码" maxlength="8" pattern="[a-fA-F0-9]{8}"
+                required autocomplete="off" spellcheck="false" (input)="pending.set(null)">
+              <button [disabled]="busy()" class="primary">核对设备</button>
+            </form>
+            @if (pending(); as review) {
+              <div id="review">
+                <h3>设备公钥指纹</h3><code id="fingerprint">{{ review.fingerprint }}</code>
+                <p>请逐字核对 Viewer 中的完整指纹。只批准自己正在操作的设备。</p>
+                <div class="commands">
+                  <button id="reject" [disabled]="busy()" (click)="decide('reject', code)">拒绝</button>
+                  <button id="approve" class="primary" [disabled]="busy()" (click)="decide('approve', code)">指纹一致，批准授权</button>
+                </div>
+              </div>
+            }
+          </section>
+          <p class="hint"><rd-icon name="info"/>确认码有效期为 5 分钟。授权后仍需通过被控端验证。</p>
+        }
+      }
+    </main>
+  </div>
+} @else {
+  <main class="signin">
+    <section id="login" class="card">
+      <relay-art/>
+      <h1>{{ setup() ? '设置管理员密码' : '管理员登录' }}</h1>
+      <p>{{ setup() ? '使用服务器本机生成的凭证，设置至少 12 位的新密码。' : '登录以管理中继服务器和控制端授权。' }}</p>
       <form #credentials id="credentials" (submit)="$event.preventDefault(); login(credentials)">
         <label>管理员账号<input name="user" value="admin" autocomplete="username" required></label>
-        <label>密码<input name="password" type="password" minlength="12" maxlength="256" required autocomplete="current-password"></label>
-        <details>
-          <summary>首次设置或重置密码</summary>
-          <p>在上方设置至少 12 位的新密码，再输入服务器本机生成的 10 分钟有效凭证。</p>
-          <label>一次性初始化凭证<input name="token" type="password" autocomplete="off"></label>
-        </details>
-        <button class="primary" [disabled]="busy()">登录或完成初始化</button>
+        <label>{{ setup() ? '新密码' : '密码' }}<input name="password" type="password" minlength="12" maxlength="256" required [autocomplete]="setup() ? 'new-password' : 'current-password'"></label>
+        @if (setup()) {
+          <label>一次性初始化凭证<input name="token" type="password" required autocomplete="off" placeholder="10 分钟内有效"></label>
+        }
+        <button class="primary" [disabled]="busy()">{{ setup() ? '设置密码并登录' : '登录' }}</button>
       </form>
+      <button id="setup" class="link" [disabled]="busy()" (click)="credentials.reset(); setup.set(!setup()); notice.set('')">{{ setup() ? '返回登录' : '首次设置或重置密码' }}</button>
     </section>
+  </main>
+}
+@if (notice() && !secret() && !confirm()) {
+  <div class="toast" role="status" [class.error]="error()">
+    <rd-icon [name]="error() ? 'info' : 'check'"/>{{ notice() }}
+    <button class="flat" aria-label="关闭通知" (click)="notice.set('')"><rd-icon name="close"/></button>
+  </div>
+}
+<dialog #dialog aria-labelledby="dialogTitle" (cancel)="$event.preventDefault(); dismiss()">
+  @if (secret()) {
+    <div id="secret">
+      <h2 id="dialogTitle">邀请码已创建</h2>
+      <p>请立即复制并发送给使用者。关闭后无法再次查看。</p>
+      <code id="value">{{ secret() }}</code>
+    </div>
+  } @else if (confirm(); as item) {
+    <h2 id="dialogTitle">{{ item.action === 'withdraw' ? '废止此邀请码？' : '撤销控制端授权？' }}</h2>
+    <code>{{ item.label }}</code>
+    <p>{{ item.action === 'withdraw' ? '此邀请码将立即失效，已激活的设备不受影响。' : '该设备的受限中继会话将断开。撤销后无法使用普通邀请码重新授权，也无法在此恢复。' }}</p>
   }
-</main>
+  @if (notice()) { <p role="status" [class.error]="error()">{{ notice() }}</p> }
+  <footer>
+    <button id="cancel" autofocus (click)="dismiss()">{{ secret() ? '完成' : '取消' }}</button>
+    @if (secret()) {
+      <button id="copy" class="primary" (click)="copy(secret(), '邀请码已复制。')"><rd-icon name="copy"/>复制邀请码</button>
+    } @else {
+      <button id="confirm" class="danger" [disabled]="busy()" (click)="confirmRemoval()">{{ confirm()?.action === 'withdraw' ? '废止' : '撤销授权' }}</button>
+    }
+  </footer>
+</dialog>

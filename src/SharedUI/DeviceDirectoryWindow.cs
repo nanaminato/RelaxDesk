@@ -303,9 +303,9 @@ internal sealed partial class DeviceDirectoryWindow : Window
         DialogResult = true;
     }
 
-    private void OpenAdmin()
+    private void OpenAdmin(bool approval = false)
     {
-        var page = ViewerAccess.AdminPage(_management.Text);
+        var page = ViewerAccess.AdminPage(_management.Text, approval);
         if (page is null) { SetStatus("Directory.InvalidSettings"); return; }
         try
         {
@@ -348,7 +348,7 @@ internal sealed partial class DeviceDirectoryWindow : Window
                         _fingerprint.Visibility = Visibility.Visible;
                         _fingerprint.BringIntoView();
                         SetStatus("Directory.AdminWaiting");
-                        if (_management.Text.Trim().Length != 0) OpenAdmin();
+                        if (_management.Text.Trim().Length != 0) OpenAdmin(approval: true);
                     }, cancellation.Token);
                     SetStatus(ok ? "Directory.Activated" : "Directory.AdminDenied");
                     return;
