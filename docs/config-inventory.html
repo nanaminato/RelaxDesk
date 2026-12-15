@@ -1,0 +1,1567 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>RelaxDesk 配置全景与可选项分层图谱</title>
+  <script src="https://cdn.jsdelivr.net/npm/d3@7/dist/d3.min.js"></script>
+  <style>
+    :root {
+      --bg: #f6f8fb;
+      --surface: #ffffff;
+      --surface-2: #f1f5f9;
+      --border: #e2e8f0;
+      --border-strong: #cbd5e1;
+      --text: #0f172a;
+      --text-2: #475569;
+      --text-3: #64748b;
+      --accent: #2563eb;
+      --accent-soft: #eff6ff;
+      --multi: #059669;
+      --multi-soft: #ecfdf5;
+      --multi-border: #a7f3d0;
+      --single: #2563eb;
+      --single-soft: #eff6ff;
+      --single-border: #bfdbfe;
+      --gap: #d97706;
+      --gap-soft: #fffbeb;
+      --gap-border: #fde68a;
+      --hard: #7c3aed;
+      --hard-soft: #f5f3ff;
+      --hard-border: #ddd6fe;
+      --boundary: #64748b;
+      --boundary-soft: #f8fafc;
+      --boundary-border: #cbd5e1;
+      --danger: #dc2626;
+      --shadow: 0 1px 3px rgba(15, 23, 42, .06), 0 4px 12px rgba(15, 23, 42, .04);
+      --radius: 10px;
+      --font: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei UI", "PingFang SC", sans-serif;
+      --mono: "Cascadia Code", "JetBrains Mono", Consolas, "Courier New", monospace;
+    }
+
+    [data-theme="dark"] {
+      --bg: #0b1120;
+      --surface: #111827;
+      --surface-2: #1e293b;
+      --border: #263246;
+      --border-strong: #3b4b66;
+      --text: #f1f5f9;
+      --text-2: #cbd5e1;
+      --text-3: #94a3b8;
+      --accent: #60a5fa;
+      --accent-soft: #172554;
+      --multi: #34d399;
+      --multi-soft: #064e3b;
+      --multi-border: #065f46;
+      --single: #60a5fa;
+      --single-soft: #172554;
+      --single-border: #1e3a8a;
+      --gap: #fbbf24;
+      --gap-soft: #451a03;
+      --gap-border: #78350f;
+      --hard: #c084fc;
+      --hard-soft: #2e1065;
+      --hard-border: #4c1d95;
+      --boundary: #94a3b8;
+      --boundary-soft: #1e293b;
+      --boundary-border: #334155;
+      --shadow: 0 2px 8px rgba(0, 0, 0, .35);
+    }
+
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0; padding: 0; height: 100%;
+      font-family: var(--font);
+      background: var(--bg);
+      color: var(--text);
+      font-size: 14px;
+      line-height: 1.5;
+    }
+
+    .app {
+      display: flex;
+      flex-direction: column;
+      height: 100vh;
+      overflow: hidden;
+    }
+
+    /* Header */
+    header {
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      padding: 12px 20px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+      z-index: 20;
+    }
+    .brand {
+      display: flex; align-items: center; gap: 12px;
+    }
+    .brand-icon {
+      width: 34px; height: 34px; border-radius: 9px;
+      background: linear-gradient(135deg, #2563eb, #059669);
+      color: #fff; font-weight: 800; font-size: 15px;
+      display: grid; place-items: center;
+      box-shadow: 0 2px 8px rgba(37, 99, 235, .28);
+    }
+    .brand h1 { margin: 0; font-size: 16px; font-weight: 700; }
+    .brand p { margin: 0; font-size: 12px; color: var(--text-3); }
+
+    .header-actions {
+      display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+    }
+    .btn {
+      border: 1px solid var(--border-strong);
+      background: var(--surface);
+      color: var(--text);
+      padding: 6px 12px;
+      border-radius: 7px;
+      font-size: 12.5px;
+      font-weight: 500;
+      cursor: pointer;
+      display: inline-flex; align-items: center; gap: 6px;
+      transition: background .15s, border-color .15s, color .15s;
+    }
+    .btn:hover { background: var(--surface-2); }
+    .btn-primary {
+      background: var(--accent); border-color: var(--accent); color: #fff;
+    }
+    .btn-primary:hover { filter: brightness(1.08); background: var(--accent); }
+    .btn-sm { padding: 4px 9px; font-size: 12px; }
+
+    /* KPI Bar */
+    .kpi-bar {
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      padding: 10px 20px;
+      display: grid;
+      grid-template-columns: repeat(6, minmax(120px, 1fr));
+      gap: 10px;
+    }
+    @media (max-width: 1000px) {
+      .kpi-bar { grid-template-columns: repeat(3, 1fr); }
+    }
+    .kpi {
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px 12px;
+      cursor: pointer;
+      transition: transform .12s, border-color .15s;
+    }
+    .kpi:hover { transform: translateY(-1px); border-color: var(--border-strong); }
+    .kpi-label { font-size: 11.5px; color: var(--text-3); display: flex; align-items: center; gap: 6px; }
+    .kpi-val { font-size: 20px; font-weight: 700; margin-top: 2px; font-variant-numeric: tabular-nums; }
+    .kpi-sub { font-size: 11px; color: var(--text-3); }
+    .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; flex-shrink: 0; }
+    .dot-multi { background: var(--multi); }
+    .dot-single { background: var(--single); }
+    .dot-gap { background: var(--gap); }
+    .dot-hard { background: var(--hard); }
+    .dot-boundary { background: var(--boundary); }
+
+    /* Tabs + Filter toolbar */
+    .toolbar {
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      padding: 8px 20px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .tabs {
+      display: flex; gap: 4px; background: var(--surface-2); padding: 3px; border-radius: 8px;
+      border: 1px solid var(--border);
+    }
+    .tab {
+      border: none; background: transparent; color: var(--text-2);
+      padding: 6px 13px; border-radius: 6px; cursor: pointer;
+      font-size: 12.5px; font-weight: 600; transition: .15s;
+    }
+    .tab.active {
+      background: var(--surface); color: var(--accent);
+      box-shadow: 0 1px 2px rgba(0,0,0,.08);
+    }
+
+    .filters {
+      display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+    }
+    .search-box {
+      position: relative;
+    }
+    .search-box input {
+      width: 240px;
+      padding: 6px 10px 6px 30px;
+      border: 1px solid var(--border-strong);
+      border-radius: 7px;
+      background: var(--surface);
+      color: var(--text);
+      font-size: 12.5px;
+      outline: none;
+    }
+    .search-box input:focus { border-color: var(--accent); }
+    .search-box span {
+      position: absolute; left: 9px; top: 50%; transform: translateY(-50%);
+      color: var(--text-3); font-size: 13px; pointer-events: none;
+    }
+    select.filter-select {
+      padding: 6px 10px;
+      border: 1px solid var(--border-strong);
+      border-radius: 7px;
+      background: var(--surface);
+      color: var(--text);
+      font-size: 12.5px;
+      outline: none;
+    }
+
+    /* Main Workspace */
+    .workspace {
+      flex: 1;
+      display: flex;
+      min-height: 0;
+      position: relative;
+    }
+    .main-pane {
+      flex: 1;
+      min-width: 0;
+      overflow: auto;
+      position: relative;
+    }
+    .view-section { display: none; height: 100%; }
+    .view-section.active { display: block; }
+
+    /* Graph View */
+    #view-graph {
+      position: relative;
+      overflow: hidden;
+      background:
+        radial-gradient(circle at 1px 1px, var(--border) 1px, transparent 0);
+      background-size: 24px 24px;
+    }
+    .graph-controls {
+      position: absolute; top: 12px; left: 12px; z-index: 10;
+      display: flex; gap: 6px; flex-wrap: wrap;
+      background: var(--surface);
+      padding: 6px 8px;
+      border-radius: 9px;
+      border: 1px solid var(--border);
+      box-shadow: var(--shadow);
+    }
+    .graph-legend {
+      position: absolute; bottom: 12px; left: 12px; z-index: 10;
+      display: flex; gap: 12px; flex-wrap: wrap; align-items: center;
+      background: var(--surface);
+      padding: 6px 12px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      font-size: 11.5px;
+      color: var(--text-2);
+      box-shadow: var(--shadow);
+    }
+    .graph-legend span { display: inline-flex; align-items: center; gap: 5px; }
+    #graph-svg { width: 100%; height: 100%; cursor: grab; display: block; }
+    #graph-svg:active { cursor: grabbing; }
+    .d3-link {
+      fill: none;
+      stroke: var(--border-strong);
+      stroke-width: 1.5px;
+      stroke-opacity: .75;
+    }
+    .d3-node { cursor: pointer; }
+    .d3-node rect.card {
+      rx: 7; ry: 7;
+      fill: var(--surface);
+      stroke: var(--border-strong);
+      stroke-width: 1.2px;
+      transition: stroke .15s;
+    }
+    .d3-node:hover rect.card { stroke: var(--accent); stroke-width: 1.8px; }
+    .d3-node.selected rect.card { stroke: var(--accent); stroke-width: 2.2px; }
+    .d3-node text.title {
+      font-size: 12px; font-weight: 600; fill: var(--text);
+      font-family: var(--font);
+    }
+    .d3-node text.sub {
+      font-size: 10px; fill: var(--text-3);
+      font-family: var(--mono);
+    }
+    .d3-node circle.toggle {
+      fill: var(--surface);
+      stroke: var(--accent);
+      stroke-width: 1.6px;
+    }
+    .d3-node text.toggle-txt {
+      font-size: 10px; font-weight: 700; fill: var(--accent);
+      text-anchor: middle; dominant-baseline: central;
+      pointer-events: none;
+    }
+
+    /* Outline Tree View */
+    .container { max-width: 1280px; margin: 0 auto; padding: 18px 22px 60px; }
+    .domain-block {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      margin-bottom: 16px;
+      box-shadow: var(--shadow);
+      overflow: hidden;
+    }
+    .domain-header {
+      padding: 12px 16px;
+      background: var(--surface-2);
+      border-bottom: 1px solid var(--border);
+      display: flex; align-items: center; justify-content: space-between;
+      cursor: pointer; user-select: none;
+    }
+    .domain-title {
+      display: flex; align-items: center; gap: 10px;
+      font-weight: 700; font-size: 15px;
+    }
+    .domain-body { padding: 10px 14px 14px; }
+    .group-block {
+      border-left: 2px solid var(--border);
+      margin: 8px 0 8px 8px;
+      padding-left: 14px;
+    }
+    .group-header {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 5px 6px; border-radius: 6px; cursor: pointer;
+      font-weight: 650; font-size: 13.5px; color: var(--text);
+    }
+    .group-header:hover { background: var(--surface-2); }
+    .subgroup-block {
+      border-left: 1.5px dashed var(--border-strong);
+      margin: 6px 0 6px 10px;
+      padding-left: 12px;
+    }
+    .subgroup-title {
+      font-size: 12.5px; font-weight: 600; color: var(--text-2);
+      padding: 4px 2px; display: flex; align-items: center; gap: 6px;
+    }
+
+    .item-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-left-width: 4px;
+      border-radius: 8px;
+      padding: 9px 12px;
+      margin: 6px 0;
+      cursor: pointer;
+      transition: border-color .15s, box-shadow .15s, background .15s;
+    }
+    .item-card:hover {
+      border-color: var(--accent);
+      box-shadow: 0 2px 8px rgba(37, 99, 235, .1);
+    }
+    .item-card.selected {
+      background: var(--accent-soft);
+      border-color: var(--accent);
+    }
+    .item-card.status-multi { border-left-color: var(--multi); }
+    .item-card.status-single { border-left-color: var(--single); }
+    .item-card.status-gap { border-left-color: var(--gap); }
+    .item-card.status-hardcoded { border-left-color: var(--hard); }
+    .item-card.status-boundary { border-left-color: var(--boundary); }
+
+    .item-top {
+      display: flex; align-items: flex-start; justify-content: space-between; gap: 10px;
+      flex-wrap: wrap;
+    }
+    .item-name { font-weight: 650; font-size: 13.5px; display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+    .code-tag {
+      font-family: var(--mono); font-size: 11.5px;
+      background: var(--surface-2); color: var(--text-2);
+      padding: 1px 6px; border-radius: 4px; border: 1px solid var(--border);
+    }
+    .item-desc { font-size: 12.5px; color: var(--text-2); margin-top: 4px; }
+    .item-meta {
+      display: flex; gap: 10px; flex-wrap: wrap; margin-top: 6px;
+      font-size: 11.5px; color: var(--text-3); align-items: center;
+    }
+
+    /* Badges & Option Pills */
+    .badge {
+      display: inline-flex; align-items: center; gap: 4px;
+      font-size: 11px; font-weight: 600;
+      padding: 2px 7px; border-radius: 999px;
+      border: 1px solid transparent; white-space: nowrap;
+    }
+    .badge-multi { background: var(--multi-soft); color: var(--multi); border-color: var(--multi-border); }
+    .badge-single { background: var(--single-soft); color: var(--single); border-color: var(--single-border); }
+    .badge-gap { background: var(--gap-soft); color: var(--gap); border-color: var(--gap-border); }
+    .badge-hardcoded { background: var(--hard-soft); color: var(--hard); border-color: var(--hard-border); }
+    .badge-boundary { background: var(--boundary-soft); color: var(--boundary); border-color: var(--boundary-border); }
+
+    .options-wrap {
+      display: flex; flex-wrap: wrap; gap: 5px; margin-top: 7px;
+    }
+    .opt-pill {
+      font-size: 11.5px;
+      padding: 2px 8px;
+      border-radius: 6px;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      color: var(--text-2);
+      display: inline-flex; align-items: center; gap: 4px;
+    }
+    .opt-pill.is-default {
+      background: var(--multi-soft);
+      border-color: var(--multi-border);
+      color: var(--multi);
+      font-weight: 600;
+    }
+
+    /* Matrix Table View */
+    .table-wrap {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      overflow: hidden;
+      box-shadow: var(--shadow);
+    }
+    table {
+      width: 100%; border-collapse: collapse; font-size: 12.5px;
+    }
+    th, td {
+      text-align: left; padding: 10px 12px;
+      border-bottom: 1px solid var(--border);
+      vertical-align: top;
+    }
+    th {
+      background: var(--surface-2); font-weight: 700; color: var(--text-2);
+      position: sticky; top: 0; z-index: 2;
+    }
+    tbody tr { cursor: pointer; }
+    tbody tr:hover { background: var(--surface-2); }
+
+    /* Audit Kanban View */
+    .audit-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 16px;
+    }
+    @media (max-width: 1000px) { .audit-grid { grid-template-columns: 1fr; } }
+    .audit-col {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      box-shadow: var(--shadow);
+      overflow: hidden;
+      display: flex; flex-direction: column;
+    }
+    .audit-col-head {
+      padding: 12px 14px;
+      border-bottom: 1px solid var(--border);
+      background: var(--surface-2);
+    }
+    .audit-col-head h3 { margin: 0; font-size: 14px; display: flex; align-items: center; justify-content: space-between; }
+    .audit-col-head p { margin: 3px 0 0; font-size: 12px; color: var(--text-3); }
+    .audit-col-body { padding: 10px 12px; }
+
+    /* Right Inspector */
+    .inspector {
+      width: 410px;
+      max-width: 46vw;
+      background: var(--surface);
+      border-left: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      transition: width .2s;
+      z-index: 15;
+    }
+    .inspector.collapsed { width: 0; border-left: none; }
+    .inspector-head {
+      padding: 13px 16px;
+      border-bottom: 1px solid var(--border);
+      display: flex; align-items: flex-start; justify-content: space-between; gap: 8px;
+      background: var(--surface-2);
+    }
+    .inspector-body {
+      flex: 1; overflow-y: auto; padding: 14px 16px 28px;
+    }
+    .breadcrumb {
+      font-size: 11.5px; color: var(--text-3); margin-bottom: 6px;
+      display: flex; flex-wrap: wrap; gap: 4px; align-items: center;
+    }
+    .kv-list { display: grid; gap: 10px; margin-top: 12px; }
+    .kv-box {
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 9px 11px;
+    }
+    .kv-label { font-size: 11px; font-weight: 700; color: var(--text-3); text-transform: uppercase; letter-spacing: .04em; margin-bottom: 4px; }
+    .kv-val { font-size: 12.5px; color: var(--text); word-break: break-word; }
+    .opt-detail-list { display: grid; gap: 6px; margin-top: 6px; }
+    .opt-detail-row {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      padding: 7px 9px;
+      font-size: 12px;
+    }
+    .opt-detail-row.is-default {
+      border-color: var(--multi-border);
+      background: var(--multi-soft);
+    }
+    .note-area {
+      width: 100%; min-height: 70px; margin-top: 6px;
+      border: 1px solid var(--border-strong); border-radius: 7px;
+      background: var(--surface); color: var(--text);
+      padding: 8px; font-family: var(--font); font-size: 12.5px;
+      resize: vertical;
+    }
+
+    /* Plan Checkbox */
+    .plan-check {
+      display: inline-flex; align-items: center; gap: 6px;
+      font-size: 12px; font-weight: 600; cursor: pointer;
+      padding: 4px 8px; border-radius: 6px;
+      background: var(--surface-2); border: 1px solid var(--border);
+    }
+    .plan-check input { accent-color: var(--accent); cursor: pointer; }
+
+    /* Modal */
+    .modal-backdrop {
+      position: fixed; inset: 0; background: rgba(15,23,42,.55);
+      display: none; place-items: center; z-index: 50; padding: 20px;
+    }
+    .modal-backdrop.open { display: grid; }
+    .modal {
+      width: min(820px, 95vw); max-height: 85vh;
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: 12px; display: flex; flex-direction: column;
+      box-shadow: 0 20px 50px rgba(0,0,0,.3);
+    }
+    .modal-head {
+      padding: 14px 18px; border-bottom: 1px solid var(--border);
+      display: flex; align-items: center; justify-content: space-between;
+    }
+    .modal-body { padding: 16px 18px; overflow-y: auto; flex: 1; }
+    pre.code-block {
+      background: var(--surface-2); border: 1px solid var(--border);
+      border-radius: 8px; padding: 12px; overflow: auto;
+      font-family: var(--mono); font-size: 12px; line-height: 1.5;
+      color: var(--text); max-height: 46vh;
+    }
+
+    .offline-banner {
+      display: none;
+      background: var(--gap-soft); color: var(--gap);
+      border-bottom: 1px solid var(--gap-border);
+      padding: 8px 20px; font-size: 12.5px;
+    }
+    .empty-state {
+      text-align: center; padding: 48px 20px; color: var(--text-3);
+    }
+  </style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <div class="brand">
+      <div class="brand-icon">RD</div>
+      <div>
+        <h1>RelaxDesk 配置全景与可选项分层图谱</h1>
+        <p>基于源码全量审计 · 支持节点树探索、多选项盘点、UI 遗漏/硬编码梳理与一键导出改造清单</p>
+      </div>
+    </div>
+    <div class="header-actions">
+      <button class="btn" id="btn-schema" title="查看如何直接编辑config-inventory.data.js 中的配置树数据">📝 修改/新增节点指南</button>
+      <button class="btn" id="btn-export-plan" title="导出你勾选准备开放为可配置项的清单">📋 导出改造清单 (<span id="plan-count-btn">0</span>)</button>
+      <button class="btn" id="btn-export-json">⬇ 导出树 JSON</button>
+      <button class="btn" id="btn-theme">🌓 切换主题</button>
+      <button class="btn btn-primary" id="btn-toggle-inspector">详情面板</button>
+    </div>
+  </header>
+
+  <div class="offline-banner" id="offline-banner">
+    提示：当前环境未能加载外部 D3.js CDN，已自动切换至「分层大纲树」视图。所有搜索、筛选、多选项矩阵、改造梳理与导出功能均完全离线可用。
+  </div>
+
+  <div class="kpi-bar" id="kpi-bar"></div>
+
+  <div class="toolbar">
+    <div class="tabs" id="tabs">
+      <button class="tab active" data-view="graph">🌳 分层节点图 (D3)</button>
+      <button class="tab" data-view="tree">📂 分层大纲树</button>
+      <button class="tab" data-view="multi">🎛️ 多选项配置矩阵</button>
+      <button class="tab" data-view="audit">🛠️ 缺口与硬编码梳理板</button>
+    </div>
+    <div class="filters">
+      <div class="search-box">
+        <span>🔍</span>
+        <input type="text" id="search-input" placeholder="搜索配置名、枚举、键值、文件..." />
+      </div>
+      <select class="filter-select" id="domain-filter">
+        <option value="all">全部模块域</option>
+      </select>
+      <select class="filter-select" id="status-filter">
+        <option value="all">全部配置状态</option>
+        <option value="multi">🟢 多选项可配置</option>
+        <option value="single">🔵 单项可配置 (布尔/数值/文本)</option>
+        <option value="gap">🟠 UI 遗漏 / 仅后端 / 未持久化</option>
+        <option value="hardcoded">🟣 隐式默认 / 硬编码候选</option>
+        <option value="boundary">⚪ 架构刻意不开放</option>
+      </select>
+    </div>
+  </div>
+
+  <div class="workspace">
+    <div class="main-pane">
+      <!-- View 1: D3 Interactive Node Tree -->
+      <section class="view-section active" id="view-graph">
+        <div class="graph-controls">
+          <button class="btn btn-sm" data-depth="1">仅看 L1 域</button>
+          <button class="btn btn-sm" data-depth="2">展开到 L2 分组</button>
+          <button class="btn btn-sm" data-depth="3">展开到 L3 配置项</button>
+          <button class="btn btn-sm" data-depth="99">全部展开</button>
+          <button class="btn btn-sm" id="btn-fit">🎯 居中适配</button>
+          <button class="btn btn-sm" id="btn-zoom-in">＋</button>
+          <button class="btn btn-sm" id="btn-zoom-out">－</button>
+        </div>
+        <svg id="graph-svg"></svg>
+        <div class="graph-legend">
+          <strong>节点图例：</strong>
+          <span><i class="dot dot-multi"></i>多选项可配置</span>
+          <span><i class="dot dot-single"></i>单项可配置</span>
+          <span><i class="dot dot-gap"></i>UI遗漏 / 仅Env-CLI / 未持久化</span>
+          <span><i class="dot dot-hard"></i>硬编码/隐式默认候选</span>
+          <span><i class="dot dot-boundary"></i>架构刻意不开放</span>
+          <span style="color:var(--text-3)">· 点击圆点折叠/展开，点击节点查看详情</span>
+        </div>
+      </section>
+
+      <!-- View 2: Layered Outline Tree -->
+      <section class="view-section" id="view-tree">
+        <div class="container" id="tree-container"></div>
+      </section>
+
+      <!-- View 3: Multi-Option Matrix -->
+      <section class="view-section" id="view-multi">
+        <div class="container" id="multi-container"></div>
+      </section>
+
+      <!-- View 4: Gaps & Hardcoded Audit -->
+      <section class="view-section" id="view-audit">
+        <div class="container" id="audit-container"></div>
+      </section>
+    </div>
+
+    <!-- Right Inspector Panel -->
+    <aside class="inspector" id="inspector">
+      <div class="inspector-head">
+        <div>
+          <div style="font-size:12px;font-weight:700;color:var(--text-3);">节点详情检查器</div>
+          <div id="insp-title" style="font-size:15px;font-weight:700;margin-top:2px;">点击任意节点查看明细</div>
+        </div>
+        <button class="btn btn-sm" id="btn-close-inspector">✕</button>
+      </div>
+      <div class="inspector-body" id="inspector-body">
+        <div class="empty-state">
+          <div style="font-size:28px;margin-bottom:8px;">🧭</div>
+          <p>在左侧节点图、大纲树、多选项矩阵或梳理板中点击任意配置节点，即可查看其完整代码路径、枚举可选项、默认值、持久化位置以及扩展建议。</p>
+        </div>
+      </div>
+    </aside>
+  </div>
+</div>
+
+<!-- Modal -->
+<div class="modal-backdrop" id="modal-backdrop">
+  <div class="modal">
+    <div class="modal-head">
+      <h3 id="modal-title" style="margin:0;font-size:15px;"></h3>
+      <button class="btn btn-sm" id="modal-close">关闭</button>
+    </div>
+    <div class="modal-body" id="modal-body"></div>
+  </div>
+</div>
+
+<script id="config-data" src="./config-inventory.data.js"></script>
+
+<script>
+(function () {
+  const DATA = window.RELAXDESK_CONFIG_TREE;
+  if (!Array.isArray(DATA?.children)) {
+    document.getElementById("kpi-bar").textContent =
+      "配置树加载失败，请检查同目录的 config-inventory.data.js 是否存在、语法正确且包含根节点 children 数组。";
+    return;
+  }
+  const PLAN_STORAGE_KEY = "relaxdesk_config_plan_v1";
+  const NOTE_STORAGE_KEY = "relaxdesk_config_notes_v1";
+
+  let planSet = new Set(JSON.parse(localStorage.getItem(PLAN_STORAGE_KEY) || "[]"));
+  let notesMap = JSON.parse(localStorage.getItem(NOTE_STORAGE_KEY) || "{}");
+
+  const STATUS_META = {
+    multi:     { label: "多选项可配置", badgeClass: "badge-multi", color: "#059669", icon: "🟢" },
+    single:    { label: "单项可配置",   badgeClass: "badge-single", color: "#2563eb", icon: "🔵" },
+    gap:       { label: "UI遗漏 / 仅后端 / 未持久化", badgeClass: "badge-gap", color: "#d97706", icon: "🟠" },
+    hardcoded: { label: "隐式默认 / 硬编码候选", badgeClass: "badge-hardcoded", color: "#7c3aed", icon: "🟣" },
+    boundary:  { label: "架构刻意不开放", badgeClass: "badge-boundary", color: "#64748b", icon: "⚪" }
+  };
+
+  // Flatten index & enrich with parent path + domainId
+  const nodeById = new Map();
+  const leafItems = [];
+
+  function indexTree(node, path = [], domainId = null, domainName = null, depth = 0) {
+    node._depth = depth;
+    node._path = path;
+    const curDomainId = depth === 1 ? node.id : domainId;
+    const curDomainName = depth === 1 ? node.name : domainName;
+    node._domainId = curDomainId;
+    node._domainName = curDomainName;
+    nodeById.set(node.id, node);
+
+    if (node.children && node.children.length) {
+      let leafCount = 0, multiCount = 0, gapCount = 0, hardCount = 0;
+      for (const child of node.children) {
+        indexTree(child, [...path, node.name], curDomainId, curDomainName, depth + 1);
+        leafCount += child._leafCount;
+        multiCount += child._multiCount;
+        gapCount += child._gapCount;
+        hardCount += child._hardCount;
+      }
+      node._isLeaf = false;
+      node._leafCount = leafCount;
+      node._multiCount = multiCount;
+      node._gapCount = gapCount;
+      node._hardCount = hardCount;
+    } else {
+      node._isLeaf = true;
+      node._leafCount = 1;
+      node._multiCount = (node.status === "multi" || node.hasMultiOptions) ? 1 : 0;
+      node._gapCount = node.status === "gap" ? 1 : 0;
+      node._hardCount = node.status === "hardcoded" ? 1 : 0;
+      leafItems.push(node);
+    }
+  }
+  indexTree(DATA);
+
+  // State
+  let currentView = "graph";
+  let selectedId = null;
+  let searchQuery = "";
+  let domainFilter = "all";
+  let statusFilter = "all";
+
+  // Helpers
+  const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" }[c]));
+
+  function savePlan() {
+    localStorage.setItem(PLAN_STORAGE_KEY, JSON.stringify([...planSet]));
+    document.getElementById("plan-count-btn").textContent = planSet.size;
+    renderKpis();
+  }
+  function saveNote(id, val) {
+    if (val.trim()) notesMap[id] = val;
+    else delete notesMap[id];
+    localStorage.setItem(NOTE_STORAGE_KEY, JSON.stringify(notesMap));
+  }
+
+  function matchesFilter(item) {
+    if (domainFilter !== "all" && item._domainId !== domainFilter) return false;
+    if (statusFilter !== "all") {
+      if (statusFilter === "multi") {
+        if (!(item.status === "multi" || item.hasMultiOptions)) return false;
+      } else if (item.status !== statusFilter) {
+        return false;
+      }
+    }
+    if (searchQuery) {
+      const q = searchQuery.toLowerCase();
+      const hay = [
+        item.name, item.code, item.desc, item.defaultVal, item.scope, item.storage, item.file, item.suggestion,
+        ...(item.options || []).map(o => `${o.value} ${o.label}`),
+        ...item._path
+      ].join(" ").toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  }
+
+  function countDistinctOptions(items) {
+    return items.reduce((sum, it) => sum + (it.options ? it.options.length : 0), 0);
+  }
+
+  // Populate domain filter
+  const domainSel = document.getElementById("domain-filter");
+  for (const d of DATA.children) {
+    const opt = document.createElement("option");
+    opt.value = d.id;
+    opt.textContent = `${d.name} (${d._leafCount})`;
+    domainSel.appendChild(opt);
+  }
+
+  // Render KPIs
+  function renderKpis() {
+    const total = leafItems.length;
+    const exposed = leafItems.filter(i => i.status === "multi" || i.status === "single").length;
+    const multiAll = leafItems.filter(i => i.status === "multi" || i.hasMultiOptions);
+    const gaps = leafItems.filter(i => i.status === "gap").length;
+    const hardcoded = leafItems.filter(i => i.status === "hardcoded").length;
+    const boundaries = leafItems.filter(i => i.status === "boundary").length;
+
+    const kpis = [
+      { label: "梳理配置节点总计", val: total, sub: `覆盖 ${DATA.children.length} 大域 · ${exposed} 项常规已暴露`, dot: "", click: () => { setFilter("all", "tree"); } },
+      { label: "多选项配置节点", val: multiAll.length, sub: `共梳理 ${countDistinctOptions(multiAll)} 个离散选项档位`, dot: "dot-multi", click: () => { setView("multi"); } },
+      { label: "单项可配置节点", val: leafItems.filter(i => i.status === "single").length, sub: "布尔开关 / 数值范围 / 文本列表", dot: "dot-single", click: () => { setFilter("single", "tree"); } },
+      { label: "UI 遗漏 / 仅后端", val: gaps, sub: "已有模型或 Env/CLI，缺 UI 或未持久化", dot: "dot-gap", click: () => { setView("audit"); } },
+      { label: "隐式默认 / 硬编码", val: hardcoded, sub: `另有 ${boundaries} 项架构刻意边界`, dot: "dot-hard", click: () => { setView("audit"); } },
+      { label: "已勾选待改造项", val: planSet.size, sub: "点击导出 Markdown / JSON 计划", dot: "dot-single", click: () => { openPlanExportModal(); } }
+    ];
+
+    const bar = document.getElementById("kpi-bar");
+    bar.innerHTML = "";
+    kpis.forEach(k => {
+      const el = document.createElement("div");
+      el.className = "kpi";
+      el.innerHTML = `
+        <div class="kpi-label">${k.dot ? `<i class="dot ${k.dot}"></i>` : ""}${esc(k.label)}</div>
+        <div class="kpi-val">${k.val}</div>
+        <div class="kpi-sub">${esc(k.sub)}</div>
+      `;
+      el.onclick = k.click;
+      bar.appendChild(el);
+    });
+    document.getElementById("plan-count-btn").textContent = planSet.size;
+  }
+
+  function setFilter(status, view) {
+    statusFilter = status;
+    document.getElementById("status-filter").value = status;
+    if (view) setView(view);
+    renderCurrentView();
+  }
+
+  // Inspector
+  function selectNode(id) {
+    selectedId = id;
+    const node = nodeById.get(id);
+    if (!node) return;
+    document.getElementById("inspector").classList.remove("collapsed");
+    document.getElementById("insp-title").textContent = node.name;
+
+    const body = document.getElementById("inspector-body");
+    const crumb = node._path.length ? `<div class="breadcrumb">${node._path.map(esc).join(" › ")}</div>` : "";
+
+    if (!node._isLeaf) {
+      const childLeaves = [];
+      (function collect(n) {
+        if (n._isLeaf) childLeaves.push(n);
+        else (n.children || []).forEach(collect);
+      })(node);
+      body.innerHTML = `
+        ${crumb}
+        <p style="margin:6px 0 12px;color:var(--text-2);font-size:13px;">${esc(node.desc || "配置分类容器节点")}</p>
+        <div class="kv-list">
+          <div class="kv-box">
+            <div class="kv-label">本分支统计</div>
+            <div class="kv-val">
+              总配置节点：<strong>${node._leafCount}</strong> 项<br/>
+              含多选项配置：<strong>${node._multiCount}</strong> 项<br/>
+              UI遗漏/仅后端：<strong>${node._gapCount}</strong> 项 · 硬编码候选：<strong>${node._hardCount}</strong> 项
+            </div>
+          </div>
+          <div class="kv-box">
+            <div class="kv-label">包含配置节点</div>
+            <div class="opt-detail-list">
+              ${childLeaves.map(it => {
+                const sm = STATUS_META[it.status];
+                return `<div class="opt-detail-row" style="cursor:pointer" data-jump="${esc(it.id)}">
+                  <div style="display:flex;justify-content:space-between;gap:6px;align-items:center;">
+                    <strong>${esc(it.name)}</strong>
+                    <span class="badge ${sm.badgeClass}">${sm.label}</span>
+                  </div>
+                  <div style="color:var(--text-3);font-size:11px;margin-top:2px;font-family:var(--mono);">${esc(it.code)}</div>
+                </div>`;
+              }).join("")}
+            </div>
+          </div>
+        </div>
+      `;
+      body.querySelectorAll("[data-jump]").forEach(el => {
+        el.onclick = () => selectNode(el.dataset.jump);
+      });
+      highlightSelected();
+      return;
+    }
+
+    const sm = STATUS_META[node.status];
+    const checked = planSet.has(node.id);
+    const noteVal = notesMap[node.id] || "";
+
+    const optionsHtml = (node.options && node.options.length)
+      ? `<div class="kv-box">
+           <div class="kv-label">指定可选项明细（共 ${node.options.length} 项）</div>
+           <div class="opt-detail-list">
+             ${node.options.map(o => `
+               <div class="opt-detail-row ${o.isDefault ? "is-default" : ""}">
+                 <div style="display:flex;justify-content:space-between;gap:6px;align-items:center;">
+                   <code style="font-family:var(--mono);font-weight:700;">${esc(o.value)}</code>
+                   ${o.isDefault ? `<span class="badge badge-multi">默认</span>` : ""}
+                 </div>
+                 <div style="color:var(--text-2);margin-top:2px;">${esc(o.label)}</div>
+               </div>
+             `).join("")}
+           </div>
+         </div>`
+      : "";
+
+    body.innerHTML = `
+      ${crumb}
+      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:6px 0 10px;">
+        <span class="badge ${sm.badgeClass}">${sm.icon} ${sm.label}</span>
+        ${node.hasMultiOptions && node.status !== "multi" ? `<span class="badge badge-multi">含多选项</span>` : ""}
+        <label class="plan-check">
+          <input type="checkbox" id="insp-plan-cb" ${checked ? "checked" : ""} />
+          加入「待开放/改造清单」
+        </label>
+      </div>
+      <p style="margin:0 0 10px;font-size:13px;color:var(--text-2);">${esc(node.desc)}</p>
+
+      <div class="kv-list">
+        <div class="kv-box">
+          <div class="kv-label">代码标识 / 参数键名</div>
+          <div class="kv-val" style="font-family:var(--mono);font-size:12px;">${esc(node.code)}</div>
+        </div>
+        <div class="kv-box">
+          <div class="kv-label">类型与默认值</div>
+          <div class="kv-val">
+            <strong>类型：</strong>${esc(node.type)}<br/>
+            <strong>默认：</strong>${esc(node.defaultVal)}
+          </div>
+        </div>
+        ${optionsHtml}
+        <div class="kv-box">
+          <div class="kv-label">作用域与持久化位置</div>
+          <div class="kv-val">
+            <strong>作用域：</strong>${esc(node.scope)}<br/>
+            <strong>存储：</strong>${esc(node.storage)}
+          </div>
+        </div>
+        <div class="kv-box">
+          <div class="kv-label">源码位置</div>
+          <div class="kv-val" style="font-family:var(--mono);font-size:11.5px;">${esc(node.file)}</div>
+        </div>
+        ${node.suggestion ? `
+        <div class="kv-box" style="border-color:var(--gap-border);background:var(--gap-soft);">
+          <div class="kv-label" style="color:var(--gap);">梳理与扩展建议</div>
+          <div class="kv-val">${esc(node.suggestion)}</div>
+        </div>` : ""}
+        <div class="kv-box">
+          <div class="kv-label">我的改造备注（本地自动保存）</div>
+          <textarea class="note-area" id="insp-note" placeholder="记录你希望增加的新选项、默认值调整或 UI 放置位置...">${esc(noteVal)}</textarea>
+        </div>
+      </div>
+    `;
+
+    document.getElementById("insp-plan-cb").onchange = e => {
+      if (e.target.checked) planSet.add(node.id);
+      else planSet.delete(node.id);
+      savePlan();
+      if (currentView === "audit") renderAuditView();
+    };
+    document.getElementById("insp-note").oninput = e => saveNote(node.id, e.target.value);
+    highlightSelected();
+  }
+
+  function highlightSelected() {
+    document.querySelectorAll(".item-card.selected").forEach(el => el.classList.remove("selected"));
+    if (selectedId) {
+      document.querySelectorAll(`.item-card[data-id="${CSS.escape(selectedId)}"]`).forEach(el => el.classList.add("selected"));
+      if (window.d3) {
+        d3.selectAll(".d3-node").classed("selected", d => d.data.id === selectedId);
+      }
+    }
+  }
+
+  // =========================================================================
+  // View 1: D3 Interactive Layered Node Tree
+  // =========================================================================
+  let d3Root = null, d3Svg = null, d3G = null, d3Zoom = null;
+
+  function buildFilteredTree(node) {
+    if (node._isLeaf) {
+      return matchesFilter(node) ? { ...node } : null;
+    }
+    const kept = [];
+    for (const c of node.children || []) {
+      const res = buildFilteredTree(c);
+      if (res) kept.push(res);
+    }
+    if (!kept.length && node.id !== "root") return null;
+    return { ...node, children: kept };
+  }
+
+  function collapseAtDepth(d, maxDepth) {
+    if (d.children) {
+      if (d.depth >= maxDepth) {
+        d._children = d.children;
+        d._children.forEach(c => collapseAtDepth(c, maxDepth));
+        d.children = null;
+      } else {
+        d.children.forEach(c => collapseAtDepth(c, maxDepth));
+      }
+    }
+  }
+
+  function expandAll(d, maxDepth) {
+    if (d._children) { d.children = d._children; d._children = null; }
+    if (d.children) {
+      if (d.depth >= maxDepth) {
+        d._children = d.children;
+        d._children.forEach(c => expandAll(c, maxDepth));
+        d.children = null;
+      } else {
+        d.children.forEach(c => expandAll(c, maxDepth));
+      }
+    }
+  }
+
+  function initGraph(defaultDepth = 3) {
+    if (!window.d3) {
+      document.getElementById("offline-banner").style.display = "block";
+      setView("tree");
+      return;
+    }
+    const filtered = buildFilteredTree(DATA);
+    const svgEl = document.getElementById("graph-svg");
+    d3Svg = d3.select(svgEl);
+    d3Svg.selectAll("*").remove();
+
+    d3G = d3Svg.append("g");
+    d3Zoom = d3.zoom().scaleExtent([0.2, 2.5]).on("zoom", ev => d3G.attr("transform", ev.transform));
+    d3Svg.call(d3Zoom);
+
+    d3Root = d3.hierarchy(filtered);
+    // Auto-expand all when searching/filtering, else open to defaultDepth
+    const activeFilter = searchQuery || domainFilter !== "all" || statusFilter !== "all";
+    collapseAtDepth(d3Root, activeFilter ? 99 : defaultDepth);
+
+    updateGraph(d3Root);
+    setTimeout(fitGraph, 40);
+  }
+
+  function nodeColor(d) {
+    if (!d.data._isLeaf) return d.depth === 0 ? "#2563eb" : (d.depth === 1 ? "#0f766e" : "#475569");
+    return (STATUS_META[d.data.status] || STATUS_META.single).color;
+  }
+
+  function updateGraph(source) {
+    if (!d3Root || !window.d3) return;
+    const dx = 44;
+    const dy = 265;
+    const treeLayout = d3.tree().nodeSize([dx, dy]);
+    treeLayout(d3Root);
+
+    const nodes = d3Root.descendants();
+    const links = d3Root.links();
+
+    const linkGen = d3.linkHorizontal().x(d => d.y).y(d => d.x);
+
+    const linkSel = d3G.selectAll("path.d3-link").data(links, d => d.target.data.id);
+    linkSel.enter().append("path")
+      .attr("class", "d3-link")
+      .attr("d", linkGen)
+      .merge(linkSel)
+      .transition().duration(220)
+      .attr("d", linkGen);
+    linkSel.exit().remove();
+
+    const nodeSel = d3G.selectAll("g.d3-node").data(nodes, d => d.data.id);
+
+    const nodeEnter = nodeSel.enter().append("g")
+      .attr("class", d => `d3-node ${d.data.id === selectedId ? "selected" : ""}`)
+      .attr("transform", d => `translate(${d.y},${d.x})`);
+
+    const cardW = 220, cardH = 34;
+
+    nodeEnter.append("rect")
+      .attr("class", "card")
+      .attr("x", 0).attr("y", -cardH / 2)
+      .attr("width", cardW).attr("height", cardH)
+      .on("click", (ev, d) => { ev.stopPropagation(); selectNode(d.data.id); });
+
+    nodeEnter.append("rect")
+      .attr("class", "accent-bar")
+      .attr("x", 0).attr("y", -cardH / 2)
+      .attr("width", 5).attr("height", cardH)
+      .attr("rx", 3)
+      .attr("fill", nodeColor);
+
+    nodeEnter.append("text")
+      .attr("class", "title")
+      .attr("x", 12).attr("y", -2)
+      .text(d => {
+        const s = d.data.name || "";
+        return s.length > 18 ? s.slice(0, 17) + "…" : s;
+      })
+      .on("click", (ev, d) => { ev.stopPropagation(); selectNode(d.data.id); });
+
+    nodeEnter.append("text")
+      .attr("class", "sub")
+      .attr("x", 12).attr("y", 11)
+      .text(d => {
+        if (!d.data._isLeaf) {
+          return `${d.data._leafCount} 项 · ${d.data._multiCount} 多选 · ${d.data._gapCount + d.data._hardCount} 待梳`;
+        }
+        const optN = d.data.options ? `${d.data.options.length} 选项 · ` : "";
+        const sm = STATUS_META[d.data.status];
+        return `${optN}${sm.label}`.slice(0, 28);
+      })
+      .on("click", (ev, d) => { ev.stopPropagation(); selectNode(d.data.id); });
+
+    // Collapse / Expand circle on right edge for branch nodes
+    const toggleG = nodeEnter.filter(d => d.children || d._children).append("g")
+      .attr("class", "toggle-g")
+      .attr("transform", `translate(${cardW}, 0)`)
+      .on("click", (ev, d) => {
+        ev.stopPropagation();
+        if (d.children) { d._children = d.children; d.children = null; }
+        else { d.children = d._children; d._children = null; }
+        updateGraph(d);
+      });
+
+    toggleG.append("circle").attr("class", "toggle").attr("r", 9);
+    toggleG.append("text").attr("class", "toggle-txt");
+
+    const nodeMerge = nodeEnter.merge(nodeSel);
+    nodeMerge.transition().duration(220)
+      .attr("transform", d => `translate(${d.y},${d.x})`);
+
+    nodeMerge.select("text.toggle-txt")
+      .text(d => d._children ? `+${d._children.length}` : "−");
+    nodeMerge.classed("selected", d => d.data.id === selectedId);
+
+    nodeSel.exit().remove();
+  }
+
+  function fitGraph() {
+    if (!d3Svg || !d3G || !d3Root) return;
+    const svgNode = document.getElementById("graph-svg");
+    const width = svgNode.clientWidth || 900;
+    const height = svgNode.clientHeight || 600;
+    const bounds = d3G.node().getBBox();
+    if (!bounds.width || !bounds.height) return;
+    const pad = 40;
+    const scale = Math.min(1.15, Math.max(0.28, Math.min((width - pad * 2) / bounds.width, (height - pad * 2) / bounds.height)));
+    const tx = pad - bounds.x * scale;
+    const ty = (height - bounds.height * scale) / 2 - bounds.y * scale;
+    d3Svg.transition().duration(300).call(d3Zoom.transform, d3.zoomIdentity.translate(tx, ty).scale(scale));
+  }
+
+  // =========================================================================
+  // View 2: Layered Outline Tree
+  // =========================================================================
+  function renderItemCard(item) {
+    const sm = STATUS_META[item.status];
+    const optsHtml = (item.options && item.options.length)
+      ? `<div class="options-wrap">
+          ${item.options.map(o => `<span class="opt-pill ${o.isDefault ? "is-default" : ""}">${esc(o.value)}${o.isDefault ? " ★" : ""}</span>`).join("")}
+         </div>`
+      : "";
+    return `
+      <div class="item-card status-${item.status} ${selectedId === item.id ? "selected" : ""}" data-id="${esc(item.id)}">
+        <div class="item-top">
+          <div class="item-name">
+            <span>${esc(item.name)}</span>
+            <span class="code-tag">${esc(item.code)}</span>
+          </div>
+          <div style="display:flex;gap:5px;align-items:center;">
+            ${item.hasMultiOptions && item.status !== "multi" ? `<span class="badge badge-multi">多选项</span>` : ""}
+            <span class="badge ${sm.badgeClass}">${sm.icon} ${sm.label}</span>
+          </div>
+        </div>
+        <div class="item-desc">${esc(item.desc)}</div>
+        ${optsHtml}
+        <div class="item-meta">
+          <span><strong>默认：</strong>${esc(item.defaultVal)}</span>
+          <span><strong>存储：</strong>${esc(item.storage)}</span>
+          <span style="font-family:var(--mono);font-size:11px;">${esc(item.file)}</span>
+        </div>
+      </div>
+    `;
+  }
+
+  function renderTreeView() {
+    const container = document.getElementById("tree-container");
+    let html = "";
+    let shown = 0;
+
+    for (const domain of DATA.children) {
+      let groupsHtml = "";
+      let domainMatches = 0;
+
+      for (const group of domain.children || []) {
+        let itemsHtml = "";
+        let groupMatches = 0;
+
+        for (const child of group.children || []) {
+          if (child._isLeaf) {
+            if (matchesFilter(child)) {
+              itemsHtml += renderItemCard(child);
+              groupMatches++;
+            }
+          } else {
+            let subHtml = "";
+            let subMatches = 0;
+            for (const leaf of child.children || []) {
+              if (matchesFilter(leaf)) {
+                subHtml += renderItemCard(leaf);
+                subMatches++;
+              }
+            }
+            if (subMatches) {
+              itemsHtml += `
+                <div class="subgroup-block">
+                  <div class="subgroup-title">▸ ${esc(child.name)} <span style="color:var(--text-3)">(${subMatches})</span></div>
+                  ${subHtml}
+                </div>`;
+              groupMatches += subMatches;
+            }
+          }
+        }
+
+        if (groupMatches) {
+          groupsHtml += `
+            <div class="group-block">
+              <div class="group-header" data-toggle-next>
+                <span>▾ ${esc(group.name)}</span>
+                <span style="font-size:11.5px;color:var(--text-3);">${groupMatches} 项</span>
+              </div>
+              <div>${itemsHtml}</div>
+            </div>`;
+          domainMatches += groupMatches;
+        }
+      }
+
+      if (domainMatches) {
+        shown += domainMatches;
+        html += `
+          <div class="domain-block">
+            <div class="domain-header" data-toggle-next>
+              <div class="domain-title">
+                <span>${esc(domain.name)}</span>
+                <span class="badge badge-single">${domainMatches} 项</span>
+              </div>
+              <span style="font-size:12px;color:var(--text-3);">${esc(domain.desc || "")}</span>
+            </div>
+            <div class="domain-body">${groupsHtml}</div>
+          </div>`;
+      }
+    }
+
+    container.innerHTML = shown ? html : `<div class="empty-state">没有匹配当前筛选条件的配置项，请清空搜索词或切换状态筛选。</div>`;
+
+    container.querySelectorAll(".item-card").forEach(el => {
+      el.onclick = () => selectNode(el.dataset.id);
+    });
+    container.querySelectorAll("[data-toggle-next]").forEach(el => {
+      el.onclick = () => {
+        const body = el.nextElementSibling;
+        body.style.display = body.style.display === "none" ? "" : "none";
+      };
+    });
+  }
+
+  // =========================================================================
+  // View 3: Multi-Option Matrix
+  // =========================================================================
+  function renderMultiView() {
+    const container = document.getElementById("multi-container");
+    const items = leafItems.filter(i => (i.status === "multi" || i.hasMultiOptions) && matchesFilter(i));
+
+    if (!items.length) {
+      container.innerHTML = `<div class="empty-state">当前筛选条件下没有多选项配置。</div>`;
+      return;
+    }
+
+    container.innerHTML = `
+      <div style="margin-bottom:12px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
+        <div>
+          <strong style="font-size:15px;">全项目指定多选项配置清单（当前显示 ${items.length} 项）</strong>
+          <div style="font-size:12px;color:var(--text-3);">绿色 ★ 为默认值；橙色标签表示该多选项存在 UI 遗漏、未持久化或行为待区分</div>
+        </div>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th style="width:18%">配置名称与所属域</th>
+              <th style="width:18%">代码标识 / 枚举</th>
+              <th style="width:36%">全部可选项（★ 为默认）</th>
+              <th style="width:14%">状态与持久化</th>
+              <th style="width:14%">源码位置</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${items.map(it => {
+              const sm = STATUS_META[it.status];
+              return `
+                <tr data-id="${esc(it.id)}">
+                  <td>
+                    <div style="font-weight:700;">${esc(it.name)}</div>
+                    <div style="font-size:11px;color:var(--text-3);margin-top:2px;">${esc(it._domainName)}</div>
+                  </td>
+                  <td><code style="font-family:var(--mono);font-size:11.5px;word-break:break-all;">${esc(it.code)}</code></td>
+                  <td>
+                    <div class="options-wrap" style="margin-top:0;">
+                      ${(it.options || []).map(o => `<span class="opt-pill ${o.isDefault ? "is-default" : ""}" title="${esc(o.label)}">${esc(o.value)}${o.isDefault ? " ★" : ""}</span>`).join("")}
+                    </div>
+                    <div style="font-size:11.5px;color:var(--text-3);margin-top:5px;">${esc(it.desc)}</div>
+                  </td>
+                  <td>
+                    <span class="badge ${sm.badgeClass}">${sm.icon} ${sm.label}</span>
+                    <div style="font-size:11px;color:var(--text-3);margin-top:4px;">${esc(it.storage)}</div>
+                  </td>
+                  <td style="font-family:var(--mono);font-size:11px;color:var(--text-3);word-break:break-all;">${esc(it.file)}</td>
+                </tr>`;
+            }).join("")}
+          </tbody>
+        </table>
+      </div>
+    `;
+    container.querySelectorAll("tbody tr").forEach(tr => {
+      tr.onclick = () => selectNode(tr.dataset.id);
+    });
+  }
+
+  // =========================================================================
+  // View 4: Gaps & Hardcoded Audit Board
+  // =========================================================================
+  function renderAuditView() {
+    const container = document.getElementById("audit-container");
+    const buckets = [
+      {
+        key: "ui_gap",
+        title: "🔥 1. UI 遗漏 / 持久化缺失（最容易补齐）",
+        sub: "后端模型或会话控件已经写好，只需补进设置页或补全持久化字段",
+        items: leafItems.filter(i => i.auditBucket === "ui_gap" && matchesFilter(i))
+      },
+      {
+        key: "env_cli_only",
+        title: "⚙️ 2. 已有环境变量 / CLI，尚未进入图形界面",
+        sub: "已有正式参数与校验逻辑，适合按需提入「高级设置」页",
+        items: leafItems.filter(i => i.auditBucket === "env_cli_only" && matchesFilter(i))
+      },
+      {
+        key: "hardcoded_candidate",
+        title: "🟣 3. 当前硬编码 / 隐式默认（可评估开放给用户）",
+        sub: "目前替用户做了固定默认选择，勾选即可加入你的待开放改造清单",
+        items: leafItems.filter(i => i.auditBucket === "hardcoded_candidate" && matchesFilter(i))
+      },
+      {
+        key: "intentional_boundary",
+        title: "⚪ 4. 架构刻意不开放的边界（防止误加）",
+        sub: "安全底线或 docs/MSTSC-COMPARISON.md 明确不做的开关",
+        items: leafItems.filter(i => i.auditBucket === "intentional_boundary" && matchesFilter(i))
+      }
+    ];
+
+    container.innerHTML = `
+      <div class="audit-grid">
+        ${buckets.map(b => `
+          <div class="audit-col">
+            <div class="audit-col-head">
+              <h3><span>${b.title}</span><span class="badge badge-single">${b.items.length} 项</span></h3>
+              <p>${b.sub}</p>
+            </div>
+            <div class="audit-col-body">
+              ${b.items.length ? b.items.map(it => {
+                const checked = planSet.has(it.id);
+                return `
+                  <div class="item-card status-${it.status} ${selectedId === it.id ? "selected" : ""}" data-id="${esc(it.id)}">
+                    <div class="item-top">
+                      <div class="item-name">
+                        <input type="checkbox" class="audit-cb" data-cb="${esc(it.id)}" ${checked ? "checked" : ""} title="勾选加入待开放改造清单" />
+                        <span>${esc(it.name)}</span>
+                      </div>
+                      <span style="font-size:11px;color:var(--text-3);">${esc(it._domainName)}</span>
+                    </div>
+                    <div class="item-desc" style="margin-top:5px;"><strong>默认/现状：</strong>${esc(it.defaultVal)}</div>
+                    <div class="item-desc" style="color:var(--text);margin-top:4px;">💡 ${esc(it.suggestion || it.desc)}</div>
+                  </div>`;
+              }).join("") : `<div style="padding:20px;text-align:center;color:var(--text-3);font-size:12.5px;">当前筛选下无条目</div>`}
+            </div>
+          </div>
+        `).join("")}
+      </div>
+    `;
+
+    container.querySelectorAll(".item-card").forEach(el => {
+      el.onclick = ev => {
+        if (ev.target.classList.contains("audit-cb")) return;
+        selectNode(el.dataset.id);
+      };
+    });
+    container.querySelectorAll(".audit-cb").forEach(cb => {
+      cb.onchange = () => {
+        const id = cb.dataset.cb;
+        if (cb.checked) planSet.add(id); else planSet.delete(id);
+        savePlan();
+        if (selectedId === id) selectNode(id);
+      };
+    });
+  }
+
+  // View Switcher
+  function setView(view) {
+    currentView = view;
+    document.querySelectorAll(".tab").forEach(t => t.classList.toggle("active", t.dataset.view === view));
+    document.querySelectorAll(".view-section").forEach(s => s.classList.toggle("active", s.id === `view-${view}`));
+    renderCurrentView();
+  }
+
+  function renderCurrentView() {
+    if (currentView === "graph") initGraph(2);
+    else if (currentView === "tree") renderTreeView();
+    else if (currentView === "multi") renderMultiView();
+    else if (currentView === "audit") renderAuditView();
+  }
+
+  // Modals
+  const backdrop = document.getElementById("modal-backdrop");
+  function openModal(title, html) {
+    document.getElementById("modal-title").textContent = title;
+    document.getElementById("modal-body").innerHTML = html;
+    backdrop.classList.add("open");
+  }
+  document.getElementById("modal-close").onclick = () => backdrop.classList.remove("open");
+  backdrop.onclick = e => { if (e.target === backdrop) backdrop.classList.remove("open"); };
+
+  function openPlanExportModal() {
+    const picked = leafItems.filter(i => planSet.has(i.id));
+    const md = picked.length
+      ? `# RelaxDesk 待开放/改造配置清单 (${picked.length} 项)\n\n` + picked.map((it, idx) =>
+          `## ${idx + 1}. ${it.name} (\`${it.code}\`)\n` +
+          `- **所属分层**：${it._path.join(" > ")}\n` +
+          `- **当前状态**：${STATUS_META[it.status].label}\n` +
+          `- **当前默认**：${it.defaultVal}\n` +
+          `- **源码位置**：\`${it.file}\`\n` +
+          `- **建议**：${it.suggestion || it.desc}\n` +
+          (notesMap[it.id] ? `- **我的备注**：${notesMap[it.id]}\n` : "")
+        ).join("\n")
+      : "尚未勾选任何待改造配置项。\n\n请在「缺口与硬编码梳理板」或右侧「节点详情检查器」中勾选想要开放/修补的配置项。";
+
+    openModal("📋 待开放/改造配置清单导出", `
+      <p style="margin-top:0;color:var(--text-2);font-size:13px;">已选 <strong>${picked.length}</strong> 项，可直接复制 Markdown 发给开发或作为 Issue / PR 任务清单：</p>
+      <pre class="code-block" id="plan-md-pre">${esc(md)}</pre>
+      <div style="display:flex;gap:8px;margin-top:12px;">
+        <button class="btn btn-primary" id="btn-copy-plan">复制 Markdown</button>
+        <button class="btn" id="btn-clear-plan">清空勾选</button>
+      </div>
+    `);
+    document.getElementById("btn-copy-plan").onclick = () => {
+      navigator.clipboard?.writeText(md);
+      document.getElementById("btn-copy-plan").textContent = "已复制 ✓";
+    };
+    document.getElementById("btn-clear-plan").onclick = () => {
+      planSet.clear(); savePlan(); backdrop.classList.remove("open");
+      if (currentView === "audit") renderAuditView();
+    };
+  }
+
+  document.getElementById("btn-export-plan").onclick = openPlanExportModal;
+
+  document.getElementById("btn-export-json").onclick = () => {
+    const clean = JSON.stringify(DATA, (k, v) => k.startsWith("_") ? undefined : v, 2);
+    const blob = new Blob([clean], { type: "application/json;charset=utf-8" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = "relaxdesk-config-tree.json";
+    a.click();
+  };
+
+  document.getElementById("btn-schema").onclick = () => {
+    const sample = JSON.stringify({
+      id: "viewer-new-option",
+      name: "新配置名称（如：断线自动重连次数）",
+      status: "multi",
+      hasMultiOptions: true,
+      code: "ViewerPreferences.AutoReconnectMode",
+      type: "Enum (3 选 1)",
+      defaultVal: "Standard",
+      options: [
+        { value: "Disabled", label: "禁用自动重连" },
+        { value: "Standard", label: "标准（最多 5 次）", isDefault: true },
+        { value: "Persistent", label: "持久重试" }
+      ],
+      scope: "每台设备（Per-Computer）",
+      storage: "devices.json",
+      file: "src/RelaxDesk.Windows/Connection/ViewerPreferencesStore.cs",
+      desc: "允许用户自行决定是否自动重连，而非强制默认重试。",
+      auditBucket: "hardcoded_candidate",
+      suggestion: "新增到 ViewerPreferences 并在编辑计算机高级页暴露。"
+    }, null, 2);
+
+    openModal("📝 如何轻松修改与扩充配置树", `
+      <p style="margin-top:0;color:var(--text-2);font-size:13px;">
+        只需编辑或替换同目录的 <code>config-inventory.data.js</code>。保留已有节点的唯一 ID，以便关联本地计划和备注。搜索 <code>window.RELAXDESK_CONFIG_TREE</code>，在对应层级的 <code>children: [...]</code> 中增删或修改节点，刷新浏览器即可自动同步更新全部统计、D3 节点图、大纲树、多选项矩阵与梳理板。
+      </p>
+      <div style="font-weight:700;font-size:12.5px;margin-bottom:6px;">新节点模板（直接复制粘贴）：</div>
+      <pre class="code-block">${esc(sample)}</pre>
+      <button class="btn btn-primary" id="btn-copy-tpl">复制节点模板</button>
+    `);
+    document.getElementById("btn-copy-tpl").onclick = () => {
+      navigator.clipboard?.writeText(sample);
+      document.getElementById("btn-copy-tpl").textContent = "已复制 ✓";
+    };
+  };
+
+  // Event Wiring
+  document.querySelectorAll(".tab").forEach(t => {
+    t.onclick = () => setView(t.dataset.view);
+  });
+  document.getElementById("search-input").oninput = e => {
+    searchQuery = e.target.value.trim();
+    renderCurrentView();
+  };
+  domainSel.onchange = e => {
+    domainFilter = e.target.value;
+    renderCurrentView();
+  };
+  document.getElementById("status-filter").onchange = e => {
+    statusFilter = e.target.value;
+    renderCurrentView();
+  };
+  document.getElementById("btn-theme").onclick = () => {
+    const cur = document.documentElement.getAttribute("data-theme");
+    document.documentElement.setAttribute("data-theme", cur === "dark" ? "light" : "dark");
+  };
+  document.getElementById("btn-toggle-inspector").onclick = () => {
+    document.getElementById("inspector").classList.toggle("collapsed");
+  };
+  document.getElementById("btn-close-inspector").onclick = () => {
+    document.getElementById("inspector").classList.add("collapsed");
+  };
+
+  // Graph toolbar buttons
+  document.querySelectorAll(".graph-controls [data-depth]").forEach(btn => {
+    btn.onclick = () => {
+      if (!d3Root) return;
+      expandAll(d3Root, Number(btn.dataset.depth));
+      updateGraph(d3Root);
+      setTimeout(fitGraph, 260);
+    };
+  });
+  document.getElementById("btn-fit").onclick = fitGraph;
+  document.getElementById("btn-zoom-in").onclick = () => d3Svg && d3Svg.transition().duration(180).call(d3Zoom.scaleBy, 1.25);
+  document.getElementById("btn-zoom-out").onclick = () => d3Svg && d3Svg.transition().duration(180).call(d3Zoom.scaleBy, 0.8);
+
+  // Boot
+  renderKpis();
+  initGraph(2);
+  selectNode("root");
+})();
+</script>
+</body>
+</html>
