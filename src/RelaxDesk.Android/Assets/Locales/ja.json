@@ -276,5 +276,9 @@
     "Directory.ServerManagerTitle": "Relay サーバー",
     "Directory.Saved": "サーバーを保存しました。",
     "relay_servers": "Relay サーバー",
-    "relay_servers_hint": "サーバーの追加、このビューアーの有効化、管理コンソールを開く"
+    "relay_servers_hint": "サーバーの追加、このビューアーの有効化、管理コンソールを開く",
+    "Directory.AdminTitle": "Relay 管理",
+    "Directory.AdminDone": "端末が承認されました。",
+    "Directory.EndpointFailed": "アドレス、証明書、接続を確認してください。",
+    "Directory.UseSystemProxy": "システム プロキシを使用する"
 }

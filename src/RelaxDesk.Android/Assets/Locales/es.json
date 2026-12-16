@@ -276,5 +276,9 @@
     "Directory.ServerManagerTitle": "Servidores Relay",
     "Directory.Saved": "Servidor guardado.",
     "relay_servers": "Servidores Relay",
-    "relay_servers_hint": "Añade servidores, activa este Viewer o abre la consola de administración"
+    "relay_servers_hint": "Añade servidores, activa este Viewer o abre la consola de administración",
+    "Directory.AdminTitle": "Administración de Relay",
+    "Directory.AdminDone": "Dispositivo autorizado.",
+    "Directory.EndpointFailed": "Comprueba la dirección, el certificado y la conexión.",
+    "Directory.UseSystemProxy": "Usar el proxy del sistema"
 }

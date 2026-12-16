@@ -85,8 +85,8 @@ public sealed partial class MainActivity
             fields.AddView(serverLabel);
             serverPicker = new Spinner(context);
             var serverLabels = servers.Select(ServerLabel).ToArray();
-            var adapter = new ArrayAdapter<string>(context, global::Android.Resource.Layout.SimpleSpinnerItem, serverLabels);
-            adapter.SetDropDownViewResource(global::Android.Resource.Layout.SimpleSpinnerDropDownItem);
+            var adapter = new PaletteSpinnerAdapter(context, serverLabels, palette.PrimaryText);
+            serverPicker.SetPopupBackgroundDrawable(AndroidTheme.MakeRounded(palette.CardBackground, Dp(8), palette.CardStroke, Dp(1)));
             serverPicker.Adapter = adapter;
             if (servers.Count > 0)
             {

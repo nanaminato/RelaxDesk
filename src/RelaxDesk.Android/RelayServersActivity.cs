@@ -106,9 +106,8 @@ public sealed class RelayServersActivity : Activity
         var pickerSection = Card(shell);
         pickerSection.AddView(SectionTitle("Directory.SavedServers"));
         picker = new Spinner(this);
-        var adapter = new ArrayAdapter<string>(this, global::Android.Resource.Layout.SimpleSpinnerItem,
-            servers.Select(Label).ToArray());
-        adapter.SetDropDownViewResource(global::Android.Resource.Layout.SimpleSpinnerDropDownItem);
+        var adapter = new PaletteSpinnerAdapter(this, servers.Select(Label).ToArray(), palette.PrimaryText);
+        picker.SetPopupBackgroundDrawable(AndroidTheme.MakeRounded(palette.CardBackground, Dp(8), palette.CardStroke, Dp(1)));
         picker.Adapter = adapter;
         if (servers.Count > 0)
         {

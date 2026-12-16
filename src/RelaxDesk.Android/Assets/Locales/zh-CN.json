@@ -276,5 +276,9 @@
     "Directory.ServerManagerTitle": "Relay 服务器",
     "Directory.Saved": "服务器已保存。",
     "relay_servers": "Relay 服务器",
-    "relay_servers_hint": "添加服务器、激活本机或打开管理后台"
+    "relay_servers_hint": "添加服务器、激活本机或打开管理后台",
+    "Directory.AdminTitle": "Relay 管理后台",
+    "Directory.AdminDone": "本机已获授权。",
+    "Directory.EndpointFailed": "无法验证服务器，请检查地址、证书和网络连接。",
+    "Directory.UseSystemProxy": "使用系统代理"
 }

@@ -276,5 +276,9 @@
     "Directory.ServerManagerTitle": "Relay servers",
     "Directory.Saved": "Server added.",
     "relay_servers": "Relay servers",
-    "relay_servers_hint": "Add servers, activate this Viewer and open the admin console"
+    "relay_servers_hint": "Add servers, activate this Viewer and open the admin console",
+    "Directory.AdminTitle": "Relay administration",
+    "Directory.AdminDone": "Device authorized.",
+    "Directory.EndpointFailed": "Could not verify the server. Check its address, certificate and your connection.",
+    "Directory.UseSystemProxy": "Use the system proxy"
 }
