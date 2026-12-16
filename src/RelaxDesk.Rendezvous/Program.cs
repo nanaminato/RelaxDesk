@@ -109,6 +109,15 @@ namespace RelaxDesk.Rendezvous
                 DeviceDirectory directory, ViewerAccessStore access) =>
                 request.Code is not null && access.Authorize(context, directory.ServerId, ViewerAccess.RedeemPath, request.Code)
                     ? Results.NoContent() : Results.Unauthorized());
+            app.MapPost(ViewerAccess.StatusPath, (HttpContext context, DeviceDirectory directory, ViewerAccessStore access) =>
+                access.ViewerStatus(context, directory.ServerId) is { } state
+                    ? Results.Ok(new ViewerStatusResult(directory.ServerId, state switch
+                    {
+                        ViewerAccessState.Active => "active",
+                        ViewerAccessState.Revoked => "revoked",
+                        _ => "inactive"
+                    }))
+                    : Results.Unauthorized());
             app.MapPost(ViewerAccess.LookupPath, (DeviceDirectoryLookup request, DeviceDirectory directory,
                 HttpContext context, ViewerAccessStore access, GuestSignalBroker guests, AccessPolicies policies) =>
             {

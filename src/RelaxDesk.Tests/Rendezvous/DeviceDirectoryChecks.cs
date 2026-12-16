@@ -85,6 +85,19 @@ internal static class DeviceDirectoryChecks
               DeviceDirectorySettings.Parse("https://user@directory.example", validNamespace) is null &&
               DeviceDirectorySettings.Parse("https://directory.example", Guid.Empty.ToString()) is null,
             "Directory settings accept only an HTTPS origin and a valid server namespace");
+        var catalogOrigin = new Uri("https://catalog.example/");
+        var catalogServer = new DeviceDirectorySettings(catalogOrigin, Guid.NewGuid());
+        var pinnedCatalogServer = catalogServer with { CertificateSha256 = new('B', 64), UseSystemProxy = false };
+        var otherCatalogServer = new DeviceDirectorySettings(catalogOrigin, Guid.NewGuid());
+        var catalog = DeviceDirectoryCatalog.Merge([
+            catalogServer, null, pinnedCatalogServer, otherCatalogServer,
+            catalogServer with { Origin = new Uri("http://insecure.example/") },
+            catalogServer with { CertificateSha256 = new string('x', 64) }
+        ]);
+        Check(catalog.Length == 2 && catalog[0] == (catalogServer with { CertificateSha256 = new('B', 64) }) &&
+              catalog[0].UseSystemProxy && catalog[1] == otherCatalogServer &&
+              DeviceDirectoryCatalog.Same(catalog[1], otherCatalogServer),
+            "Relay server catalog deduplicates identity, retains pins and rejects invalid entries");
 
         using var hostKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         using var otherKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);

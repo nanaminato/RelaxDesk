@@ -129,6 +129,8 @@ internal static class AdminChecks
         using var otherKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         using var stranger = new DeviceDirectoryClient(publicUri, directory.ServerId, handler())
             { OpenViewerKey = () => ECDsa.Create(otherKey.ExportParameters(true)) };
+        Check(await viewer.Status(ct) == ViewerAccessState.Inactive, "unapproved Viewer status");
+        Check(await stranger.Status(ct) == ViewerAccessState.Inactive, "stranger Viewer status");
         Check((await stranger.Approval("cancel", start.Code, ct)).Status == "expired", "isolated owner");
         var fingerprint = (await Manage("inspect", start.Code)).GetProperty("fingerprint").GetString()!;
         Check(start.Status == "pending" && fingerprint == start.Fingerprint, "fingerprint");
@@ -136,6 +138,8 @@ internal static class AdminChecks
         await Manage("approve", start.Code, fingerprint);
         await Manage("approve", start.Code, fingerprint, HttpStatusCode.Conflict);
         Check((await viewer.Approval("poll", start.Code, ct)).Status == "approved", "approval");
+        Check(await viewer.Status(ct) == ViewerAccessState.Active, "approved Viewer status");
+        Check(await stranger.Status(ct) == ViewerAccessState.Inactive, "status isolation");
         Check(await viewer.RequestApproval(_ => throw new InvalidOperationException("Approved Viewer prompted again"), ct),
             "approved Viewer recognized");
         Check(await viewer.RequiresDirect(ct), "direct only also applies to approved devices");
@@ -143,6 +147,7 @@ internal static class AdminChecks
         Check(!await viewer.RequiresDirect(ct) && await stranger.RequiresDirect(ct), "mixed selects route by grant");
         await Manage("revoke", store.Active().Single().Id, expected: HttpStatusCode.NoContent);
         Check(!store.Active().Any(), "revocation");
+        Check(await viewer.Status(ct) == ViewerAccessState.Revoked, "revoked Viewer status");
         await Manage("logout", expected: HttpStatusCode.NoContent);
         await Manage("overview", expected: HttpStatusCode.Unauthorized);
         await Login("", HttpStatusCode.NoContent);

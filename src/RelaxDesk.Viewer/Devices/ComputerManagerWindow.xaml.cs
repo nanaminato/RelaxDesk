@@ -112,7 +112,15 @@ public sealed partial class ComputerManagerWindow : Window
         _loadingLibrary = true;
         try
         {
-            var loaded = await _library.Load();
+            var legacyPreferences = new DirectoryPreferences(host: false);
+            var legacy = App.VerificationMode ? null : legacyPreferences.Read();
+            var loaded = await _library.Load(legacy);
+            if (legacy is not null)
+            {
+                try { legacyPreferences.Write(null); }
+                catch (Exception error) when (ComputerLibrary.StorageError(error))
+                { ViewerSessionLog.Record("directory-legacy-clear-failed", error); }
+            }
             if (_shutdown) return;
             Apply(loaded);
             add.IsEnabled = true;
@@ -239,8 +247,7 @@ public sealed partial class ComputerManagerWindow : Window
             await ReadCredential(device);
         var defaults = device?.Preferences ?? await Task.Run(_library.DefaultPreferences);
         if (_shutdown) return;
-        var legacyDirectory = App.VerificationMode ? null : new DirectoryPreferences(host: false).Read();
-        var directories = ComputerLibrary.DirectoryChoices(_collection, legacyDirectory);
+        var directories = ComputerLibrary.DirectoryChoices(_collection);
         if (new ViewerWindow(null, managed: true).EditComputer(this, device, credential, defaults,
                 directories, server => Write(() => _library.RememberDirectory(server))) is not { } result) return;
         string oldAddress = device?.TrustKey ?? "";
@@ -544,14 +551,20 @@ public sealed partial class ComputerManagerWindow : Window
         saveThumbnails.IsChecked = _collection?.SaveThumbnails == true;
     }
 
-    private void RelayAdminClick(object sender, RoutedEventArgs args)
+    private async void RelayAdminClick(object sender, RoutedEventArgs args) => await Perform(async () =>
     {
         if (_collection is null) return;
-        var legacy = App.VerificationMode ? null : new DirectoryPreferences(host: false).Read();
-        var servers = ComputerLibrary.DirectoryChoices(_collection, legacy);
-        new DeviceDirectoryWindow(this, _ => { }, servers.FirstOrDefault(), viewer: true, administration: true,
-            knownServers: servers, rememberServer: server => Write(() => _library.RememberDirectory(server))).ShowDialog();
-    }
+        var servers = ComputerLibrary.DirectoryChoices(_collection);
+        var manager = new RelayServersWindow(this, servers, servers.FirstOrDefault(),
+            server => Write(() => _library.RememberDirectory(server)),
+            async server =>
+            {
+                if (_collection is not null && ComputerLibrary.DirectoryInUse(_collection, server)) return false;
+                await Write(() => _library.ForgetDirectory(server));
+                return true;
+            });
+        manager.ShowDialog();
+    });
 
     private async void ClearThumbnailsClick(object sender, RoutedEventArgs args) => await Perform(ClearThumbnails);
 

@@ -11,11 +11,14 @@ public sealed record ViewerRedemption(string Code);
 public sealed record ViewerApproval(string Action, string Code);
 public sealed record ApprovalResult(string Status, string Code, string Fingerprint);
 public sealed record ViewerRoute(Guid ServerId, bool DirectOnly);
+public enum ViewerAccessState { Inactive, Active, Revoked }
+public sealed record ViewerStatusResult(Guid ServerId, string State);
 
 public static class ViewerAccess
 {
     public const string RedeemPath = "/v1/viewer/redeem";
     public const string ApprovalPath = "/v1/viewer/approval";
+    public const string StatusPath = "/v1/viewer/status";
     public const string LookupPath = "/v1/directory/lookup";
     public const string RoutePath = "/v1/viewer/route";
     public const string ChallengeHeader = "RelaxDesk-Viewer-Challenge";

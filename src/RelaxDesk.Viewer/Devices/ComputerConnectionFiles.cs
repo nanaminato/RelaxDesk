@@ -44,11 +44,16 @@ public sealed partial class ComputerManagerWindow
     private async Task ImportConnectionFile(ComputerConnectionFile file)
     {
         if (_shutdown || ConfirmConnectionFile(file) is not { } fingerprint || _shutdown) return;
-        var legacy = App.VerificationMode ? null : new DirectoryPreferences(host: false).Read();
         await Write(() => _library.Change(current =>
         {
-            var device = file.CreateComputer(fingerprint, ComputerLibrary.DirectoryChoices(current, legacy));
-            return current with { Entries = [device, .. current.Entries] };
+            var device = file.CreateComputer(fingerprint, ComputerLibrary.DirectoryChoices(current));
+            var servers = DeviceDirectoryCatalog.Merge(new DeviceDirectorySettings?[] { }
+                .Concat(current.DirectoryServers ?? [])
+                .Concat(file.Directory is { } primary ? [DeviceDirectorySettings.Parse(primary.Origin, primary.ServerId.ToString())] : [])
+                .Concat(file.AdditionalDirectories?.Select(item =>
+                    DeviceDirectorySettings.Parse(item.Origin, item.ServerId.ToString())) ?? [])
+                .OfType<DeviceDirectorySettings>());
+            return current with { Entries = [device, .. current.Entries], DirectoryServers = servers };
         }));
         LocalizedText.Bind(notice, "Text", "Devices.ConnectionFileImported");
         _ = Refresh();

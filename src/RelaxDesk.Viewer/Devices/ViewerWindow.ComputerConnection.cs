@@ -314,7 +314,7 @@ public sealed partial class ViewerWindow
                         aliases.Any(existing => key == (existing.Directory.Origin, existing.Directory.ServerId, existing.DeviceId))) return;
                     aliases.Add(alias);
                     RefreshAliases();
-                }, knownServers: choices.ToArray()).ShowDialog();
+                }, knownServers: choices.ToArray(), accessStatus: DirectoryAccess.StatusAsync).ShowDialog();
             };
         }
         void UpdateRoute()
@@ -339,7 +339,7 @@ public sealed partial class ViewerWindow
                 if (rememberDirectory is not null) await rememberDirectory(server);
                 choices.RemoveAll(item => item.Origin == server.Origin && item.ServerId == server.ServerId);
                 choices.Insert(0, server);
-            }, currentDeviceId: _relayTarget?.DeviceId).ShowDialog();
+            }, currentDeviceId: _relayTarget?.DeviceId, accessStatus: DirectoryAccess.StatusAsync).ShowDialog();
         };
         useDirect.Click += (_, _) =>
         {

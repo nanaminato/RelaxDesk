@@ -128,6 +128,21 @@
     "Devices.AdditionalAddresses": "Additional addresses (host:port, one per line)",
     "Devices.AdditionalAddressesInvalid": "Enter up to 15 different addresses, each with a port.",
     "Devices.HostAddress": "Host address",
-    "Devices.RecentDirectAddress": "Recently verified direct address: {0}"
+    "Devices.RecentDirectAddress": "Recently verified direct address: {0}",
+    "Directory.ServerManagerTitle": "Relay servers",
+    "Directory.Saved": "Server added.",
+    "Directory.AccessInactive": "Viewer authorization: not activated",
+    "Directory.AccessActive": "Viewer authorization: active",
+    "Directory.RefreshAccess": "Refresh status",
+    "Directory.RemoveServer": "Remove server",
+    "Directory.ManageServers": "Manage servers",
+    "Directory.NotActivated": "This Viewer is not authorized by this server. Activate it in Relay servers first.",
+    "Directory.AddServerAction": "Verify and add",
+    "Directory.AccessUnknown": "Viewer authorization: could not be confirmed",
+    "Directory.ServerInUse": "This server is still used by saved PCs and cannot be removed.",
+    "Directory.AccessChecking": "Checking this Viewer's authorization…",
+    "Directory.NoServers": "No Relay servers yet. Add one in Settings.",
+    "Directory.AddServer": "Add server",
+    "Directory.AccessRevoked": "Viewer authorization: revoked"
   }
 }

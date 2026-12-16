@@ -88,7 +88,7 @@ public sealed partial class SettingsActivity : Activity
         AddOption("video_picture_mode", currentPicture, ShowPictureModeDialog);
         AddOption("video_transport", AndroidStrings.Get(TransportKey(VideoTransportPreference.Read(this))), ShowTransportDialog);
         AddOption("audio_quality", currentAudio, ShowAudioQualityDialog);
-        AddOption("relay_admin", AndroidStrings.Get("relay_admin_hint"), ShowRelayAdmin);
+        AddOption("relay_servers", AndroidStrings.Get("relay_servers_hint"), () => StartActivity(typeof(RelayServersActivity)));
         AddOption("diag_title", null, ShowDiagnosticsMenu);
 
         SetContentView(page);

@@ -128,6 +128,21 @@
     "Devices.AdditionalAddresses": "Adresses supplémentaires (hôte:port, une par ligne)",
     "Devices.AdditionalAddressesInvalid": "Saisissez jusqu’à 15 adresses distinctes avec leur port.",
     "Devices.HostAddress": "Adresse de l’hôte",
-    "Devices.RecentDirectAddress": "Adresse directe vérifiée récemment : {0}"
+    "Devices.RecentDirectAddress": "Adresse directe vérifiée récemment : {0}",
+    "Directory.ServerManagerTitle": "Serveurs Relay",
+    "Directory.Saved": "Serveur enregistré.",
+    "Directory.AccessInactive": "Autorisation du Viewer : non activée",
+    "Directory.AccessActive": "Autorisation du Viewer : active",
+    "Directory.RefreshAccess": "Actualiser l’état",
+    "Directory.RemoveServer": "Supprimer le serveur",
+    "Directory.ManageServers": "Gérer les serveurs",
+    "Directory.NotActivated": "Ce serveur n’a pas autorisé ce Viewer. Activez-le d’abord dans Serveurs Relay.",
+    "Directory.AddServerAction": "Vérifier et ajouter",
+    "Directory.AccessUnknown": "Autorisation du Viewer : impossible à confirmer",
+    "Directory.ServerInUse": "Ce serveur est encore utilisé par des ordinateurs enregistrés et ne peut pas être supprimé.",
+    "Directory.AccessChecking": "Vérification de l’autorisation de ce Viewer…",
+    "Directory.NoServers": "Aucun serveur Relay pour l’instant. Ajoutez-en un dans les paramètres.",
+    "Directory.AddServer": "Ajouter un serveur",
+    "Directory.AccessRevoked": "Autorisation du Viewer : révoquée"
   }
 }

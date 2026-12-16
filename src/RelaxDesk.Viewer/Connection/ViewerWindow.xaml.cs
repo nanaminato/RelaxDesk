@@ -1,4 +1,5 @@
 using RelaxDesk.SharedUI;
+using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -6,6 +7,8 @@ using System.Windows.Media.Imaging;
 using RelaxDesk.Core.Connection;
 using RelaxDesk.Core.Localization;
 using RelaxDesk.Core.Rendezvous;
+using RelaxDesk.Viewer.Devices;
+using RelaxDesk.Viewer.Diagnostics;
 using RelaxDesk.Viewer.Rendering;
 using RelaxDesk.Viewer.Session;
 using RelaxDesk.Windows.Connection;
@@ -26,11 +29,62 @@ public sealed partial class ViewerWindow
     private void ConfigureInterface()
     {
         InitializeComponent();
-        openDirectory.Click += (_, _) =>
+        openDirectory.Click += async (_, _) =>
         {
             if (_managedComputer || _connectionRun is not null) return;
             var preferences = new DirectoryPreferences(host: false);
-            new DeviceDirectoryWindow(this, preferences.Write, preferences.Read(), viewer: true, selected: SetRelayTarget).ShowDialog();
+            try
+            {
+                var library = new ComputerLibrary(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                    "RelaxDesk", "preferences"));
+                var legacy = App.VerificationMode ? null : preferences.Read();
+                var collection = await library.Load(legacy);
+                if (legacy is not null)
+                {
+                    try { preferences.Write(null); }
+                    catch (Exception error) when (ComputerLibrary.StorageError(error))
+                    { ViewerSessionLog.Record("directory-legacy-clear-failed", error); }
+                }
+                if (_managedComputer || _connectionRun is not null) return;
+                var servers = ComputerLibrary.DirectoryChoices(collection);
+                var currentServer = _relayTarget?.Directory ?? legacy;
+                while (true)
+                {
+                    var dialog = new DeviceDirectoryWindow(this, _ => { }, currentServer, viewer: true,
+                        selected: SetRelayTarget, knownServers: servers, accessStatus: DirectoryAccess.StatusAsync,
+                        manageServers: true, rememberServer: async server =>
+                        {
+                            collection = await library.RememberDirectory(server);
+                            currentServer = server;
+                        });
+                    dialog.ShowDialog();
+                    if (!dialog.ManageServersRequested) break;
+                    var manager = new RelayServersWindow(this, servers, currentServer,
+                        async server =>
+                        {
+                            collection = await library.RememberDirectory(server);
+                            currentServer = server;
+                        },
+                        async server =>
+                        {
+                            if (ComputerLibrary.DirectoryInUse(collection, server)) return false;
+                            collection = await library.ForgetDirectory(server);
+                            if (currentServer is not null && DeviceDirectoryCatalog.Same(currentServer, server))
+                                currentServer = null;
+                            return true;
+                        });
+                    manager.ShowDialog();
+                    servers = ComputerLibrary.DirectoryChoices(collection);
+                    currentServer = currentServer is null ? servers.FirstOrDefault() :
+                        servers.FirstOrDefault(server => DeviceDirectoryCatalog.Same(server, currentServer)) ?? servers.FirstOrDefault();
+                    if (_managedComputer || _connectionRun is not null) break;
+                }
+            }
+            catch (Exception error) when (ComputerLibrary.StorageError(error))
+            {
+                ViewerSessionLog.Record("directory-open-failed", error);
+                LocalizedText.Bind<TextBlock>(status, "Text", "Directory.Unavailable");
+            }
         };
         clearRelayTarget.Click += (_, _) => SetRelayTarget(null);
         optionsButton.Click += (_, _) => SetOptionsExpanded(!_optionsExpanded);

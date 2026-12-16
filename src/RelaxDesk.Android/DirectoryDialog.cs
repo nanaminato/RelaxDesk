@@ -1,4 +1,5 @@
 using System.IO;
+using System.Net;
 using System.Net.Http;
 using System.Security.Authentication;
 using System.Security.Cryptography;
@@ -26,20 +27,25 @@ public sealed partial class MainActivity
         var defaults = existing ?? savedHosts.FirstOrDefault(entry => entry.Relay is { } relay &&
             (scanned is null || relay.Directory.Origin == scanned.Server.Origin &&
                 relay.Directory.ServerId == scanned.Server.ServerId));
-        var current = defaults?.Relay?.Directory;
-        if (current is null)
-        {
-            current = DeviceDirectorySettings.Parse(prefs.GetString("origin", "") ?? "", prefs.GetString("server_id", "") ?? "");
-            string? storedPin = prefs.GetString("certificate_sha256", null);
-            if (current is not null && DeviceDirectoryProtocol.IsHash(storedPin))
-                current = current with { CertificateSha256 = storedPin };
-        }
+        bool fromQr = scanned is not null;
+        var catalog = RelayServerStore.Load(this).ToList();
+        var candidates = new List<DeviceDirectorySettings?> { };
+        candidates.AddRange(catalog);
+        if (existing?.Relay?.Directory is { } existingDirectory) candidates.Add(existingDirectory);
+        if (fromQr) candidates.Add(scanned!.Server);
+        var servers = DeviceDirectoryCatalog.Merge(candidates).ToList();
+        DeviceDirectorySettings? currentServer;
+        if (fromQr)
+            currentServer = servers.FirstOrDefault(server => DeviceDirectoryCatalog.Same(server, scanned!.Server));
+        else if (existing?.Relay?.Directory is { } original)
+            currentServer = servers.FirstOrDefault(server => DeviceDirectoryCatalog.Same(server, original)) ?? servers.FirstOrDefault();
+        else
+            currentServer = servers.FirstOrDefault();
         var builder = AndroidTheme.CreateDialogBuilder(this);
         var context = builder.Context!;
         var palette = AndroidTheme.GetPalette(this);
         var fields = new LinearLayout(context) { Orientation = global::Android.Widget.Orientation.Vertical };
         fields.SetPadding(Dp(20), 0, Dp(20), Dp(12));
-        bool fromQr = scanned is not null;
         var feedback = new TextView(context);
         feedback.SetTextColor(palette.PrimaryText);
         feedback.SetTextIsSelectable(true);
@@ -69,7 +75,61 @@ public sealed partial class MainActivity
             feedback.Visibility = ViewStates.Gone;
             fields.AddView(feedback);
         }
-
+        Spinner? serverPicker = null;
+        TextView? serverIdView = null;
+        if (!fromQr)
+        {
+            var serverLabel = new TextView(context) { Text = AndroidStrings.Get("Directory.SavedServers"), TextSize = 14 };
+            serverLabel.SetTextColor(palette.SecondaryText);
+            serverLabel.SetPadding(0, Dp(10), 0, Dp(2));
+            fields.AddView(serverLabel);
+            serverPicker = new Spinner(context);
+            var serverLabels = servers.Select(ServerLabel).ToArray();
+            var adapter = new ArrayAdapter<string>(context, global::Android.Resource.Layout.SimpleSpinnerItem, serverLabels);
+            adapter.SetDropDownViewResource(global::Android.Resource.Layout.SimpleSpinnerDropDownItem);
+            serverPicker.Adapter = adapter;
+            if (servers.Count > 0)
+            {
+                int index = currentServer is null ? 0 : Math.Max(0, servers.FindIndex(server => DeviceDirectoryCatalog.Same(server, currentServer)));
+                serverPicker.SetSelection(index);
+                var serverBox = new FrameLayout(context)
+                {
+                    Background = AndroidTheme.MakeRounded(palette.PageBackground, Dp(6), palette.CardStroke, Dp(1))
+                };
+                serverBox.SetPadding(Dp(6), 0, Dp(6), 0);
+                serverBox.AddView(serverPicker, new FrameLayout.LayoutParams(-1, -2));
+                fields.AddView(serverBox);
+            }
+            else
+            {
+                serverPicker.Visibility = ViewStates.Gone;
+                var hint = new TextView(context) { Text = AndroidStrings.Get("Directory.NoServers"), TextSize = 13 };
+                hint.SetTextColor(palette.SecondaryText);
+                hint.SetPadding(0, Dp(4), 0, Dp(4));
+                fields.AddView(hint);
+            }
+        }
+        var accessStatus = new TextView(context) { TextSize = 13.5f };
+        accessStatus.SetTextColor(palette.SecondaryText);
+        accessStatus.SetPadding(0, Dp(8), 0, 0);
+        var accessRow = new LinearLayout(context) { Orientation = global::Android.Widget.Orientation.Horizontal };
+        accessRow.AddView(accessStatus, new LinearLayout.LayoutParams(0, -2, 1f));
+        var refreshAccess = SmallButton(context, palette, "Directory.RefreshAccess");
+        accessRow.AddView(refreshAccess, new LinearLayout.LayoutParams(-2, Dp(40)));
+        fields.AddView(accessRow);
+        Button? manage = null;
+        if (!fromQr)
+        {
+            manage = SmallButton(context, palette, "Directory.ManageServers");
+            fields.AddView(manage, new LinearLayout.LayoutParams(-1, Dp(44)) { TopMargin = Dp(4) });
+            serverIdView = new TextView(context) { TextSize = 12.5f };
+            serverIdView.SetTextColor(palette.SecondaryText);
+            serverIdView.SetTextIsSelectable(true);
+            fields.AddView(serverIdView);
+        }
+        var deviceId = fromQr ? null : AddDialogField(context, fields, palette, AndroidStrings.Get("Directory.DeviceId"),
+            scanned?.DeviceId ?? existing?.Relay?.DeviceId ?? "", InputTypes.ClassNumber);
+        deviceId?.SetFilters([new InputFilterLengthFilter(9)]);
         LinearLayout Section(string key)
         {
             if (!fromQr) return fields;
@@ -99,31 +159,15 @@ public sealed partial class MainActivity
             fields.AddView(panel);
             return panel;
         }
-
-        var access = Section("Directory.Invite");
         var network = Section("qr_network");
-        var initial = scanned?.Server ?? current;
-        var aliases = (existing?.AdditionalDirectoryAliases ?? []).ToList();
-        var origin = fromQr ? null : AddDialogField(context, fields, palette, AndroidStrings.Get("Directory.Origin"),
-            initial?.Origin.AbsoluteUri ?? "", InputTypes.ClassText | InputTypes.TextVariationUri);
-        var hint = new TextView(context) { Text = AndroidStrings.Get("Directory.AutoId") };
-        hint.SetTextColor(palette.PrimaryText);
-        if (!fromQr) fields.AddView(hint);
-        string? initialStun = defaults is not null ? defaults.StunHost :
-            scanned is null || current?.Origin == scanned.Server.Origin && current.ServerId == scanned.Server.ServerId
-                ? prefs.GetString("stun_host", "") : null;
+        string? initialStun = defaults?.StunHost;
+        if (initialStun is null && (scanned is null || currentServer is not null &&
+            DeviceDirectoryCatalog.Same(currentServer, scanned.Server)))
+            initialStun = prefs.GetString("stun_host", "");
         var stunHost = AddDialogField(context, network, palette, AndroidStrings.Get("Directory.StunHost"),
             initialStun ?? "", InputTypes.ClassText | InputTypes.TextVariationUri);
-        var deviceId = fromQr ? null : AddDialogField(context, fields, palette, AndroidStrings.Get("Directory.DeviceId"),
-            scanned?.DeviceId ?? existing?.Relay?.DeviceId ?? "", InputTypes.ClassNumber);
-        deviceId?.SetFilters([new InputFilterLengthFilter(9)]);
         var extraAddresses = AddAdditionalAddressesField(context, network, palette, existing);
         var path = AddPathPreferenceField(context, network, palette, existing, withRelay: true);
-        var invite = AddDialogField(context, access, palette, AndroidStrings.Get("Directory.Invite"), "",
-            InputTypes.ClassText | InputTypes.TextVariationPassword);
-        if (origin is not null) origin.TextChanged += (_, _) => invite.Text = "";
-        var activate = new Button(context) { Text = AndroidStrings.Get("Directory.Activate") };
-        AndroidTheme.AddAction(access, activate, palette);
         var lookup = new Button(context) { Text = AndroidStrings.Get("Directory.Lookup") };
         var aliasRows = new LinearLayout(context) { Orientation = global::Android.Widget.Orientation.Vertical };
         var addAlias = new Button(context) { Text = AndroidStrings.Get("Devices.AddDirectoryAlias") };
@@ -159,29 +203,35 @@ public sealed partial class MainActivity
         var dialog = builder.Create()!;
         directoryDialog = dialog;
         CancellationTokenSource? search = null;
+        CancellationTokenSource? accessSearch = null;
         Button? save = null;
         DeviceRelayTarget? target = existing?.Relay;
-
-        DeviceDirectorySettings? Read()
+        var aliases = (existing?.AdditionalDirectoryAliases ?? []).ToList();
+        static string ServerLabel(DeviceDirectorySettings server) =>
+            $"{server.Origin.GetLeftPart(UriPartial.Authority)} · {server.ServerId:N}"[..Math.Min(
+                $"{server.Origin.GetLeftPart(UriPartial.Authority)} · {server.ServerId:N}".Length, 64)];
+        void UpdateServerViews()
         {
-            var address = scanned?.Server.Origin ?? DeviceDirectorySettings.ParseOrigin(origin?.Text ?? "");
-            if (address is null) return null;
-            if (current?.Origin == address) return current;
-            if (initial?.Origin == address) return initial;
-            return savedHosts.Select(entry => entry.Relay?.Directory).Concat(aliases.Select(alias => alias.Directory))
-                .FirstOrDefault(server => server?.Origin == address);
+            if (serverIdView is not null)
+                serverIdView.Text = currentServer is null ? "" :
+                    $"{AndroidStrings.Get("Directory.ServerId")}: {currentServer.ServerId:D}";
         }
+        bool Cataloged(DeviceDirectorySettings server) => catalog.Any(item => DeviceDirectoryCatalog.Same(item, server));
         void Refresh()
         {
             bool idle = search is null;
-            if (origin is not null) origin.Enabled = idle;
+            if (serverPicker is not null) serverPicker.Enabled = idle;
             if (deviceId is not null) deviceId.Enabled = idle;
-            name.Enabled = stunHost.Enabled = invite.Enabled = activate.Enabled = lookup.Enabled = idle;
+            name.Enabled = stunHost.Enabled = idle;
+            lookup.Enabled = idle && currentServer is not null;
+            if (manage is not null) manage.Enabled = idle;
+            save ??= dialog.GetButton((int)DialogButtonType.Positive);
             if (save is not null)
             {
                 save.Enabled = idle && (fromQr || target is not null);
                 if (fromQr) save.Text = AndroidStrings.Get(target is null ? "Directory.Lookup" : "qr_save_connect");
             }
+            if (refreshAccess is not null) refreshAccess.Enabled = idle && currentServer is not null;
             addAlias.Enabled = idle && target is { } found && existing?.Relay is { } original &&
                 !ConnectionStore.SameRelayEndpoint(original, found) && aliases.Count < 15;
             if (dialog.GetButton((int)DialogButtonType.Neutral) is { } delete) delete.Enabled = idle;
@@ -197,14 +247,72 @@ public sealed partial class MainActivity
         static bool ValidStun(string host) => host.Length == 0 || host.Length <= 253 && Uri.CheckHostName(host) != UriHostNameType.Unknown;
         void ResetLookup()
         {
-            var settings = Read();
             var saved = existing?.Relay;
-            target = saved is not null && settings == saved.Directory && deviceId?.Text == saved.DeviceId ? saved : null;
+            target = saved is not null && currentServer is not null && currentServer == saved.Directory && deviceId?.Text == saved.DeviceId ? saved : null;
             feedback.Text = target?.HostFingerprint ?? "";
             Refresh();
         }
-
-        if (origin is not null) origin.TextChanged += (_, _) => ResetLookup();
+        async void RefreshAccessState()
+        {
+            accessSearch?.Cancel();
+            accessSearch = null;
+            if (currentServer is not { } server)
+            {
+                accessStatus.Text = "";
+                return;
+            }
+            var cancellation = new CancellationTokenSource();
+            accessSearch = cancellation;
+            accessStatus.Text = AndroidStrings.Get("Directory.AccessChecking");
+            try
+            {
+                using var client = new DeviceDirectoryClient(server) { OpenViewerKey = () => AndroidDeviceKey.OpenViewer(server) };
+                var state = await client.Status(cancellation.Token);
+                if (cancellation.IsCancellationRequested) return;
+                accessStatus.Text = AndroidStrings.Get(state switch
+                {
+                    ViewerAccessState.Active => "Directory.AccessActive",
+                    ViewerAccessState.Inactive => "Directory.AccessInactive",
+                    ViewerAccessState.Revoked => "Directory.AccessRevoked",
+                    _ => "Directory.AccessUnknown"
+                });
+            }
+            catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
+            catch (ServerIdentityChangedException)
+            {
+                if (!cancellation.IsCancellationRequested) accessStatus.Text = AndroidStrings.Get("Directory.ServerChanged");
+            }
+            catch (Exception)
+            {
+                if (!cancellation.IsCancellationRequested) accessStatus.Text = AndroidStrings.Get("Directory.AccessUnknown");
+            }
+            finally
+            {
+                if (ReferenceEquals(accessSearch, cancellation)) accessSearch = null;
+                cancellation.Dispose();
+            }
+        }
+        if (serverPicker is not null)
+        {
+            serverPicker.ItemSelected += (_, e) =>
+            {
+                if (e.Position < 0 || e.Position >= servers.Count) return;
+                var next = servers[e.Position];
+                if (currentServer is not null && DeviceDirectoryCatalog.Same(currentServer, next)) return;
+                currentServer = next;
+                UpdateServerViews();
+                ResetLookup();
+                RefreshAccessState();
+            };
+        }
+        if (manage is not null)
+            manage.Click += (_, _) =>
+            {
+                if (search is not null) return;
+                directoryDialog?.Dismiss();
+                StartActivity(typeof(RelayServersActivity));
+            };
+        refreshAccess.Click += (_, _) => RefreshAccessState();
         if (deviceId is not null) deviceId.TextChanged += (_, _) => ResetLookup();
         void RefreshAliases()
         {
@@ -237,25 +345,25 @@ public sealed partial class MainActivity
                     return;
                 }
                 if (!aliases.Any(alias => ConnectionStore.SameRelayEndpoint(alias, found))) aliases.Add(found);
-                current = original.Directory;
-                origin!.Text = original.Directory.Origin.AbsoluteUri;
-                deviceId!.Text = original.DeviceId;
+                currentServer = original.Directory;
+                if (serverPicker is not null)
+                {
+                    int index = servers.FindIndex(server => DeviceDirectoryCatalog.Same(server, original.Directory));
+                    if (index >= 0) serverPicker.SetSelection(index);
+                }
+                deviceId?.SetText(original.DeviceId, TextView.BufferType.Editable);
+                UpdateServerViews();
                 ResetLookup();
                 RefreshAliases();
             };
         }
-        lookup.Click += async (_, _) => await Query(false);
-        activate.Click += async (_, _) => await Query(true);
-        async Task Query(bool redeem)
+        lookup.Click += async (_, _) => await Query();
+        async Task Query()
         {
             if (search is not null) return;
-            var address = scanned?.Server.Origin ?? DeviceDirectorySettings.ParseOrigin(origin?.Text ?? "");
-            if (address is null) { Notice("Directory.InvalidSettings"); return; }
-            var settings = Read();
-            if (scanned?.Server.Origin == address && settings is not null && settings.ServerId != scanned.Server.ServerId)
-            { Notice("Directory.ServerChanged"); return; }
-            string id = scanned?.DeviceId ?? deviceId?.Text ?? "";
-            if (!redeem && !DeviceDirectoryProtocol.IsDeviceId(id)) { Notice("Directory.InvalidId"); return; }
+            if (currentServer is not { } selected) { Notice("Directory.InvalidSettings"); return; }
+            string id = fromQr ? scanned!.DeviceId : deviceId?.Text ?? "";
+            if (!DeviceDirectoryProtocol.IsDeviceId(id)) { Notice("Directory.InvalidId"); return; }
             string stun = ReadStun();
             if (!ValidStun(stun)) { Notice("Directory.InvalidStun"); return; }
             using var cancellation = new CancellationTokenSource();
@@ -265,14 +373,19 @@ public sealed partial class MainActivity
             Refresh();
             try
             {
-                if (settings is null)
+                var settings = selected;
+                bool known = Cataloged(selected);
+                if (!known)
                 {
-                    settings = await DeviceDirectoryClient.Discover(address, true, ConfirmDirectoryCertificate, cancellation.Token);
+                    var discovered = await DeviceDirectoryClient.Discover(selected.Origin, selected.UseSystemProxy,
+                        ConfirmDirectoryCertificate, cancellation.Token);
                     cancellation.Token.ThrowIfCancellationRequested();
-                    if (settings is null) { Notice("Directory.CertificateDeclined"); return; }
+                    if (discovered is null) { Notice("Directory.CertificateDeclined"); return; }
+                    if (discovered.ServerId != selected.ServerId) { Notice("Directory.ServerChanged"); return; }
                     if (!await ConfirmDirectoryPrompt("Directory.Title", AndroidStrings.Format("Directory.ConfirmServer",
-                        settings.Origin.AbsoluteUri, settings.ServerId.ToString("D")), "Directory.Save", cancellation.Token))
+                        discovered.Origin.AbsoluteUri, discovered.ServerId.ToString("D")), "Directory.Save", cancellation.Token))
                     { Notice("Directory.ServerDeclined"); return; }
+                    settings = discovered;
                 }
                 else
                 {
@@ -280,7 +393,7 @@ public sealed partial class MainActivity
                     cancellation.Token.ThrowIfCancellationRequested();
                     if (certificate is not null)
                     {
-                        if (!await ConfirmDirectoryCertificate(address, certificate, cancellation.Token))
+                        if (!await ConfirmDirectoryCertificate(settings.Origin, certificate, cancellation.Token))
                         { Notice("Directory.CertificateDeclined"); return; }
                         settings = settings with { CertificateSha256 = certificate.Sha256 };
                         var replacement = await DeviceDirectoryClient.VerifyEndpoint(settings, cancellation.Token);
@@ -288,28 +401,22 @@ public sealed partial class MainActivity
                         if (replacement is not null) { Notice("Directory.Unavailable"); return; }
                     }
                 }
-                current = settings;
-                using (var editor = GetSharedPreferences(DirectoryPrefs, FileCreationMode.Private)!.Edit()!)
+                try
                 {
-                    editor.PutString("origin", settings.Origin.AbsoluteUri);
-                    editor.PutString("server_id", settings.ServerId.ToString("D"));
-                    editor.PutString("certificate_sha256", settings.CertificateSha256);
-                    editor.PutString("stun_host", stun);
-                    editor.Apply();
+                    RelayServerStore.Remember(this, settings);
                 }
-                Notice("Directory.Searching");
-                using var client = new DeviceDirectoryClient(settings) { OpenViewerKey = () => AndroidDeviceKey.OpenViewer(settings) };
-                if (redeem)
+                catch (Exception error) when (error is IOException or InvalidDataException)
                 {
-                    try
-                    {
-                        await client.Redeem(invite.Text ?? "", cancellation.Token);
-                        invite.Text = "";
-                        Notice("Directory.Activated");
-                    }
-                    catch (AuthenticationException) { Notice("Directory.InviteRejected"); }
+                    Notice("Directory.SaveFailed");
                     return;
                 }
+                using (var editor = GetSharedPreferences(DirectoryPrefs, FileCreationMode.Private)!.Edit()!)
+                    editor.PutString("stun_host", stun)?.Apply();
+                catalog = DeviceDirectoryCatalog.Merge(new DeviceDirectorySettings?[] { settings }.Concat(catalog)).ToList();
+                currentServer = settings;
+                UpdateServerViews();
+                Notice("Directory.Searching");
+                using var client = new DeviceDirectoryClient(settings) { OpenViewerKey = () => AndroidDeviceKey.OpenViewer(settings) };
                 var entry = await client.Lookup(id, cancellation.Token);
                 if (cancellation.IsCancellationRequested) return;
                 Notice(entry is null ? "Directory.NotOnline" : "Directory.LookupFound");
@@ -329,22 +436,33 @@ public sealed partial class MainActivity
             }
             catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
             catch (ServerIdentityChangedException) { Notice("Directory.ServerChanged"); }
+            catch (HttpRequestException error) when (DeviceDirectoryClient.IsAuthenticationFailure(error))
+            { if (!cancellation.IsCancellationRequested) Notice("Directory.NotActivated"); }
             catch (Exception error) when (error is HttpRequestException or IOException or InvalidDataException or AuthenticationException or
                 CryptographicException or JsonException or FormatException or OperationCanceledException)
             { if (!cancellation.IsCancellationRequested) Notice("Directory.Unavailable"); }
             finally
             {
                 search = null;
-                if (!cancellation.IsCancellationRequested) Refresh();
+                if (!cancellation.IsCancellationRequested)
+                {
+                    Refresh();
+                    RefreshAccessState();
+                }
             }
         }
-        dialog.DismissEvent += (_, _) => { search?.Cancel(); directoryDialog = null; };
+        dialog.DismissEvent += (_, _) =>
+        {
+            search?.Cancel();
+            accessSearch?.Cancel();
+            directoryDialog = null;
+        };
         dialog.Show();
         if (canEditAliases) RefreshAliases();
         save = dialog.GetButton((int)DialogButtonType.Positive)!;
         save.Click += async (_, _) =>
         {
-            if (fromQr && target is null) { await Query(false); return; }
+            if (fromQr && target is null) { await Query(); return; }
             if (target is not { } route) return;
             string stun = ReadStun();
             if (!ValidStun(stun)) { Notice("Directory.InvalidStun"); return; }
@@ -374,6 +492,7 @@ public sealed partial class MainActivity
                                 ? aliases.Count == 0 ? null : aliases.ToArray()
                                 : previous.AdditionalDirectoryAliases
                             : null };
+                RelayServerStore.Remember(this, route.Directory);
                 ConnectionStore.SaveOrUpdate(this, entry, existing);
                 if (existing?.Relay is { } oldRoute && !ConnectionStore.SameRelayEndpoint(oldRoute, route))
                     PasswordStore.Clear(this, existing.Host, existing.Port, existing.Username, oldRoute);
@@ -381,9 +500,11 @@ public sealed partial class MainActivity
                 dialog.Dismiss();
                 if (scanned is not null) LaunchSession(entry);
             }
-            catch (IOException) { Notice("Directory.SaveFailed"); }
+            catch (Exception error) when (error is IOException or InvalidDataException) { Notice("Directory.SaveFailed"); }
         };
+        UpdateServerViews();
         ResetLookup();
+        RefreshAccessState();
     }
 
     Task<bool> ConfirmDirectoryCertificate(Uri origin, DirectoryCertificate certificate, CancellationToken cancellation) =>
@@ -411,6 +532,20 @@ public sealed partial class MainActivity
         bool accepted = await decision.Task;
         cancellation.ThrowIfCancellationRequested();
         return accepted;
+    }
+
+    Button SmallButton(Context context, ThemePalette palette, string key)
+    {
+        var button = new Button(context) { Text = AndroidStrings.Get(key), TextSize = 14f };
+        button.SetAllCaps(false);
+        button.StateListAnimator = null;
+        button.Elevation = 0;
+        button.BackgroundTintList = null;
+        button.Background = AndroidTheme.MakeInteractive(palette.ButtonNeutralBg, Dp(6), palette.RippleColor, palette.CardStroke, Dp(1));
+        button.SetTextColor(palette.ButtonNeutralText);
+        button.SetMinimumHeight(Dp(40));
+        button.SetPadding(Dp(10), 0, Dp(10), 0);
+        return button;
     }
 
     protected override void OnDestroy()

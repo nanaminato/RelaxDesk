@@ -99,8 +99,10 @@ internal sealed partial class ViewerAccessStore(string database, TimeProvider cl
         return command.ExecuteScalar() as string;
     }
 
-    public bool Authorize(HttpContext context, Guid server, string path, string subject, string ephemeral = "")
+    private bool Verify(HttpContext context, Guid server, string path, string subject, string ephemeral,
+        out string identity)
     {
+        identity = "";
         var headers = context.Request.Headers;
         string nonce = headers[ViewerAccess.ChallengeHeader].ToString();
         lock (_sync)
@@ -119,26 +121,48 @@ internal sealed partial class ViewerAccessStore(string database, TimeProvider cl
             }
             if (!_challenges.Remove(nonce, out var issued) || Expired(issued)) return false;
         }
-        string identity = headers[ViewerAccess.IdentityHeader].ToString();
+        string candidate = headers[ViewerAccess.IdentityHeader].ToString();
         string proof = headers[ViewerAccess.SignatureHeader].ToString();
-        if (proof.Length != 88 || identity.Length is 0 or > 160) return false;
+        if (proof.Length != 88 || candidate.Length is 0 or > 160) return false;
         bool redeem = path == ViewerAccess.RedeemPath;
         try
         {
-            using var key = DeviceIdentity.Import(identity);
+            using var key = DeviceIdentity.Import(candidate);
             if (!key.VerifyData(ViewerAccess.Transcript(server, nonce, path, redeem ? ViewerAccess.Hash(subject) : subject,
-                ephemeral, identity), Convert.FromBase64String(proof), HashAlgorithmName.SHA256,
+                ephemeral, candidate), Convert.FromBase64String(proof), HashAlgorithmName.SHA256,
                 DSASignatureFormat.IeeeP1363FixedFieldConcatenation)) return false;
         }
         catch (Exception error) when (error is CryptographicException or FormatException) { return false; }
+        identity = candidate;
+        return true;
+    }
+
+    public bool Authorize(HttpContext context, Guid server, string path, string subject, string ephemeral = "")
+    {
+        if (!Verify(context, server, path, subject, ephemeral, out string identity)) return false;
         if (path == ViewerAccess.ApprovalPath)
         {
             context.Items[typeof(ViewerApproval)] = identity;
             return true;
         }
-        if (redeem) return Redeem(subject, identity);
+        if (path == ViewerAccess.RedeemPath) return Redeem(subject, identity);
         if (FindGrant(identity) is not { } grant) return false;
         context.Items[typeof(ViewerAccessStore)] = grant;
         return true;
+    }
+
+    public ViewerAccessState? ViewerStatus(HttpContext context, Guid server)
+    {
+        if (!Verify(context, server, ViewerAccess.StatusPath, "", "", out string identity)) return null;
+        using var db = Open();
+        using var command = db.CreateCommand();
+        command.CommandText = "SELECT revoked FROM viewer_grants WHERE public_key=$key";
+        command.Parameters.AddWithValue("$key", identity);
+        return command.ExecuteScalar() switch
+        {
+            null => ViewerAccessState.Inactive,
+            long revoked => revoked == 0 ? ViewerAccessState.Active : ViewerAccessState.Revoked,
+            _ => null
+        };
     }
 }

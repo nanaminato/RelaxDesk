@@ -80,6 +80,24 @@ public sealed class DeviceDirectoryClient : IDisposable
         return result;
     }
 
+    public async Task<ViewerAccessState> Status(CancellationToken ct)
+    {
+        using var response = await ViewerAccess.Post(_http, _server, _expectedServerId, ViewerAccess.StatusPath,
+            new { }, "", "", OpenViewerKey, ct).ConfigureAwait(false);
+        response.EnsureSuccessStatusCode();
+        await response.Content.LoadIntoBufferAsync(1024, ct).ConfigureAwait(false);
+        var result = await response.Content.ReadFromJsonAsync<ViewerStatusResult>(ct).ConfigureAwait(false)
+            ?? throw new InvalidDataException("Missing Viewer status");
+        VerifyServer(result.ServerId);
+        return result.State switch
+        {
+            "active" => ViewerAccessState.Active,
+            "inactive" => ViewerAccessState.Inactive,
+            "revoked" => ViewerAccessState.Revoked,
+            _ => throw new InvalidDataException("Invalid Viewer status")
+        };
+    }
+
     public async Task Redeem(string code, CancellationToken ct)
     {
         code = code.Trim().ToUpperInvariant();

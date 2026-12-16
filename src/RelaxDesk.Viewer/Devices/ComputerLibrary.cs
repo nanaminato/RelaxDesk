@@ -15,19 +15,38 @@ internal sealed class ComputerLibrary(string directory)
     public ViewerCredential? ReadCredential(SavedComputer device) => device.CredentialId is { } id &&
         _credentials.Read(id.ToString("N")) is { } value && value.UserName == device.UserName ? value : null;
 
-    public async Task<SavedComputers> Load()
+    public async Task<SavedComputers> Load(DeviceDirectorySettings? legacy = null)
     {
         var existing = await Task.Run(_store.Load);
-        if (existing is not null) return existing;
-        ConnectionEndpoint[] history;
-        try { history = await new ConnectionHistoryStore(Path.Combine(directory, "connections.json")).Load(); }
-        catch (Exception error) when (error is InvalidDataException or System.Text.Json.JsonException)
+        if (existing is null)
         {
-            ViewerSessionLog.Record("device-history-import-invalid", error);
-            history = [];
+            ConnectionEndpoint[] history;
+            try { history = await new ConnectionHistoryStore(Path.Combine(directory, "connections.json")).Load(); }
+            catch (Exception error) when (error is InvalidDataException or System.Text.Json.JsonException)
+            {
+                ViewerSessionLog.Record("device-history-import-invalid", error);
+                history = [];
+            }
+            existing = await Task.Run(() => _store.Update(current => current ?? Import(history)));
         }
-        return await Task.Run(() => _store.Update(current => current ?? Import(history)));
+        return await NormalizeDirectories(existing, legacy);
     }
+
+    private async Task<SavedComputers> NormalizeDirectories(SavedComputers existing, DeviceDirectorySettings? legacy)
+    {
+        if (existing.DirectoryServers is { } current && current.SequenceEqual(MergeDirectories(existing, legacy)))
+            return existing;
+        return await Change(candidate => candidate with { DirectoryServers = MergeDirectories(candidate, legacy) });
+    }
+
+    private static DeviceDirectorySettings[] MergeDirectories(SavedComputers collection,
+        DeviceDirectorySettings? legacy = null) =>
+        DeviceDirectoryCatalog.Merge((collection.DirectoryServers ?? []).Cast<DeviceDirectorySettings?>()
+            .Concat(collection.Entries.SelectMany(entry =>
+                (entry.Relay is { } relay ? new[] { relay.Directory } : []).Concat(
+                    entry.AdditionalDirectoryAliases?.Select(alias => alias.Directory) ?? [])))
+            .Concat(legacy is null ? [] : [legacy]))
+            .Take(100).ToArray();
 
     public ViewerPreferences DefaultPreferences()
     {
@@ -95,16 +114,17 @@ internal sealed class ComputerLibrary(string directory)
         Task.Run(() => _store.Update(current => change(current ?? throw new InvalidDataException("Device collection unavailable")), replaceBackup));
 
     public static DeviceDirectorySettings[] DirectoryChoices(SavedComputers collection, DeviceDirectorySettings? legacy = null) =>
-        (collection.DirectoryServers ?? []).Concat(collection.Entries.SelectMany(entry =>
-            (entry.Relay is { } primary ? new[] { primary } : []).Concat(entry.AdditionalDirectoryAliases ?? [])
-                .Select(alias => alias.Directory)))
-            .Concat(legacy is null ? [] : [legacy])
-            .DistinctBy(server => (server.Origin, server.ServerId)).ToArray();
+        MergeDirectories(collection, legacy);
+
+    public static bool DirectoryInUse(SavedComputers collection, DeviceDirectorySettings server) =>
+        collection.Entries.Any(entry =>
+            entry.Relay is { } relay && DeviceDirectoryCatalog.Same(relay.Directory, server) ||
+            entry.AdditionalDirectoryAliases?.Any(alias => DeviceDirectoryCatalog.Same(alias.Directory, server)) == true);
 
     public Task<SavedComputers> RememberDirectory(DeviceDirectorySettings server) => Change(current =>
     {
-        var servers = current.DirectoryServers ?? [];
-        var previous = servers.FirstOrDefault(item => item.Origin == server.Origin && item.ServerId == server.ServerId);
+        if (!DeviceDirectoryCatalog.IsValid(server)) throw new InvalidDataException("Invalid directory server");
+        var previous = MergeDirectories(current).FirstOrDefault(item => DeviceDirectoryCatalog.Same(item, server));
         if (previous?.CertificateSha256 is not null && server.CertificateSha256 is null)
             server = server with { CertificateSha256 = previous.CertificateSha256 };
         DeviceRelayTarget UpdateProxy(DeviceRelayTarget alias) =>
@@ -118,8 +138,18 @@ internal sealed class ComputerLibrary(string directory)
                 Relay = entry.Relay is { } relay ? UpdateProxy(relay) : null,
                 AdditionalDirectoryAliases = entry.AdditionalDirectoryAliases?.Select(UpdateProxy).ToArray()
             }).ToArray(),
-            DirectoryServers = [server, .. servers.Where(item =>
-                item.Origin != server.Origin || item.ServerId != server.ServerId).Take(99)]
+            DirectoryServers = DeviceDirectoryCatalog.Merge(new DeviceDirectorySettings?[] { server }
+                .Concat(MergeDirectories(current))).Take(100).ToArray()
+        };
+    });
+
+    public Task<SavedComputers> ForgetDirectory(DeviceDirectorySettings server) => Change(current =>
+    {
+        if (DirectoryInUse(current, server)) throw new InvalidDataException("Directory server is still used");
+        return current with
+        {
+            DirectoryServers = (current.DirectoryServers ?? [])
+                .Where(item => !DeviceDirectoryCatalog.Same(item, server)).ToArray()
         };
     });
 

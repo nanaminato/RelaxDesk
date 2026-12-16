@@ -128,6 +128,21 @@
     "Devices.AdditionalAddresses": "追加アドレス（ポート付き、1 行に 1 件）",
     "Devices.AdditionalAddressesInvalid": "ポート付きの異なるアドレスを 15 件まで入力してください。",
     "Devices.HostAddress": "ホストアドレス",
-    "Devices.RecentDirectAddress": "最近確認した直接接続先：{0}"
+    "Devices.RecentDirectAddress": "最近確認した直接接続先：{0}",
+    "Directory.ServerManagerTitle": "Relay サーバー",
+    "Directory.Saved": "サーバーを保存しました。",
+    "Directory.AccessInactive": "ビューアーの承認: 未有効",
+    "Directory.AccessActive": "ビューアーの承認: 有効",
+    "Directory.RefreshAccess": "状態を更新",
+    "Directory.RemoveServer": "サーバーを削除",
+    "Directory.ManageServers": "サーバーを管理",
+    "Directory.NotActivated": "このサーバーはこのビューアーを承認していません。先に「Relay サーバー」で有効化してください。",
+    "Directory.AddServerAction": "確認して追加",
+    "Directory.AccessUnknown": "ビューアーの承認: 確認できません",
+    "Directory.ServerInUse": "このサーバーは保存済みの PC で使用中のため削除できません。",
+    "Directory.AccessChecking": "このビューアーの承認状態を確認しています…",
+    "Directory.NoServers": "Relay サーバーがまだありません。設定で追加してください。",
+    "Directory.AddServer": "サーバーを追加",
+    "Directory.AccessRevoked": "ビューアーの承認: 取り消し済み"
   }
 }

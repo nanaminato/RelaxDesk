@@ -128,6 +128,21 @@
     "Devices.AdditionalAddresses": "备用地址（每行一个，需带端口）",
     "Devices.AdditionalAddressesInvalid": "请输入最多 15 个不重复的地址，每个地址都需带端口。",
     "Devices.HostAddress": "主机地址",
-    "Devices.RecentDirectAddress": "最近验证的直连地址：{0}"
+    "Devices.RecentDirectAddress": "最近验证的直连地址：{0}",
+    "Directory.ServerManagerTitle": "Relay 服务器",
+    "Directory.Saved": "服务器已保存。",
+    "Directory.AccessInactive": "本机授权：未激活",
+    "Directory.AccessActive": "本机授权：已激活",
+    "Directory.RefreshAccess": "刷新状态",
+    "Directory.RemoveServer": "移除服务器",
+    "Directory.ManageServers": "管理服务器",
+    "Directory.NotActivated": "本机尚未获得此服务器的授权，请先在“Relay 服务器”中激活。",
+    "Directory.AddServerAction": "验证并添加",
+    "Directory.AccessUnknown": "本机授权：无法确认",
+    "Directory.ServerInUse": "此服务器仍被已保存的设备使用，无法移除。",
+    "Directory.AccessChecking": "正在确认本机授权状态…",
+    "Directory.NoServers": "还没有 Relay 服务器，请先在设置中添加。",
+    "Directory.AddServer": "添加服务器",
+    "Directory.AccessRevoked": "本机授权：已撤销"
   }
 }
