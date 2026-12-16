@@ -41,6 +41,7 @@ internal static class RelayServerStore
             using var prefs = Preferences(context);
             var next = RelayServerDocument.Merge(LoadUnlocked(context, prefs), [server]);
             Persist(prefs, next.Servers);
+            ConnectionStore.UpdateServerDirectory(context, server);
         }
     }
 

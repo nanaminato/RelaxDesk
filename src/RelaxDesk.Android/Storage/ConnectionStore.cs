@@ -63,6 +63,30 @@ internal static class ConnectionStore
         first.Directory.Origin == second.Directory.Origin && first.Directory.ServerId == second.Directory.ServerId &&
         first.DeviceId == second.DeviceId;
 
+    internal static void UpdateServerDirectory(Context context, DeviceDirectorySettings server) => Update(context, list =>
+    {
+        static DeviceRelayTarget UpdateTarget(DeviceRelayTarget route, DeviceDirectorySettings current)
+        {
+            if (!DeviceDirectoryCatalog.Same(route.Directory, current)) return route;
+            return route with
+            {
+                Directory = route.Directory with
+                {
+                    UseSystemProxy = current.UseSystemProxy,
+                    CertificateSha256 = current.CertificateSha256 ?? route.Directory.CertificateSha256
+                }
+            };
+        }
+        for (int index = 0; index < list.Count; index++)
+        {
+            var entry = list[index];
+            var relay = entry.Relay is { } route ? UpdateTarget(route, server) : null;
+            var aliases = entry.AdditionalDirectoryAliases?.Select(alias => UpdateTarget(alias, server)).ToArray();
+            if (relay != entry.Relay || !(aliases ?? []).SequenceEqual(entry.AdditionalDirectoryAliases ?? []))
+                list[index] = entry with { Relay = relay, AdditionalDirectoryAliases = aliases };
+        }
+    });
+
     public static void Delete(Context context, SavedHostEntry entry)
     {
         Update(context, list => list.RemoveAll(candidate => candidate.Id == entry.Id ||

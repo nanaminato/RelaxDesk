@@ -129,7 +129,14 @@ internal sealed class ComputerLibrary(string directory)
             server = server with { CertificateSha256 = previous.CertificateSha256 };
         DeviceRelayTarget UpdateProxy(DeviceRelayTarget alias) =>
             alias.Directory.Origin == server.Origin && alias.Directory.ServerId == server.ServerId
-                ? alias with { Directory = alias.Directory with { UseSystemProxy = server.UseSystemProxy } }
+                ? alias with
+                {
+                    Directory = alias.Directory with
+                    {
+                        UseSystemProxy = server.UseSystemProxy,
+                        CertificateSha256 = server.CertificateSha256 ?? alias.Directory.CertificateSha256
+                    }
+                }
                 : alias;
         return current with
         {
