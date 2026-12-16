@@ -64,7 +64,7 @@ dotnet RelaxDesk.Rendezvous.dll --init-admin
 
 ### 在 Viewer 直接授权本机
 
-在 Windows Viewer 或 Android 的“设置 → Relay 管理后台”中核对所选服务器。后台默认沿用该服务器的 HTTPS 地址和端口。只有分开部署时才需要勾选“使用其他管理地址”，填写独立的 HTTPS 来源，例如 https://admin.example.com:9443 。管理地址按服务器保存。
+在 Windows Viewer 或 Android 的“设置 → 管理服务器 / Relay 服务器”中核对所选服务器并展开“管理后台”。后台默认沿用该服务器的 HTTPS 地址和端口。只有分开部署时才需要勾选“使用其他管理地址”，填写独立的 HTTPS 来源，例如 https://admin.example.com:9443 。管理地址按服务器保存。
 
 1. “打开管理后台”进入概览。“管理员授权本机”无需目标设备 ID 或邀请码。Viewer 验证业务服务器，使用本机长期密钥签名申请，并显示 8 位确认码和完整指纹。发起申请后，系统浏览器打开 /admin/#approve，登录后直接进入授权申请页。链接不含确认码和设备密钥。也可在另一台受信任的管理设备上完成审批。
 2. 在后台核对服务器 UUID，输入确认码，比较完整指纹后批准。不要批准他人发来的确认码。Viewer 每 5 秒查询一次，获批后自动更新状态。普通 Host 登录和审批仍须完成。
