@@ -244,7 +244,7 @@ public sealed partial class ViewerWindow
 
         SetOptionsExpanded(true);
         Width = 624;
-        Height = Math.Min(610, SystemParameters.WorkArea.Height);
+        Height = Math.Min(680, SystemParameters.WorkArea.Height);
         var form = signInForm;
         var displayTab = (TabItem)connectionOptions.Items[1];
         var advancedTab = (TabItem)connectionOptions.Items[2];
@@ -264,18 +264,51 @@ public sealed partial class ViewerWindow
         var chooseDirectory = LocalizedText.Bind(new Button(), "Content", "Directory.ViewerEntry");
         var clearRelay = LocalizedText.Bind(new Button(), "Content", "Directory.ClearRelay");
         clearRelay.Margin = new Thickness(6, 0, 0, 0);
-        var routeButtons = new WrapPanel { Margin = new Thickness(0, 0, 0, 10) };
+        var routeButtons = new WrapPanel();
         routeButtons.Children.Add(chooseDirectory);
         routeButtons.Children.Add(clearRelay);
-        var connectionHint = LocalizedText.Bind(new TextBlock { TextWrapping = TextWrapping.Wrap,
-            Margin = new Thickness(0, 0, 0, 8) }, "Text", "Directory.DualRouteHint");
-        var summary = new TextBlock { TextWrapping = TextWrapping.Wrap, Foreground = Brushes.SlateGray };
+        var connectionHint = LocalizedText.Bind(new TextBlock
+        {
+            TextWrapping = TextWrapping.Wrap, FontSize = 12.5, FontWeight = FontWeights.Normal,
+            Margin = new Thickness(0, 0, 0, 10)
+        }, "Text", "Directory.DualRouteHint");
+        connectionHint.SetResourceReference(TextBlock.ForegroundProperty, "ControlTextSecondary");
+        var relayTitle = LocalizedText.Bind(new TextBlock
+        {
+            FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center
+        }, nameof(TextBlock.Text), "Directory.RelayDevice");
+        var relayHeader = new DockPanel { Margin = new Thickness(0, 0, 0, 6) };
+        DockPanel.SetDock(routeButtons, Dock.Right);
+        relayHeader.Children.Add(routeButtons);
+        relayHeader.Children.Add(relayTitle);
+        var relayName = new TextBlock
+        {
+            FontSize = 14, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 0, 0, 2)
+        };
+        var summary = new TextBlock { TextWrapping = TextWrapping.Wrap, FontSize = 12.5, LineHeight = 19 };
+        summary.SetResourceReference(TextBlock.ForegroundProperty, "ControlTextSecondary");
+        var summaryBody = new StackPanel();
+        summaryBody.Children.Add(relayName);
+        summaryBody.Children.Add(summary);
+        var summaryCard = new Border
+        {
+            Child = summaryBody, Padding = new Thickness(12, 10, 12, 10), CornerRadius = new CornerRadius(6),
+            BorderThickness = new Thickness(1), Margin = new Thickness(0, 0, 0, 12)
+        };
+        summaryCard.SetResourceReference(Border.BackgroundProperty, "ControlSurface");
+        summaryCard.SetResourceReference(Border.BorderBrushProperty, "CardBorder");
+        var directTitle = LocalizedText.Bind(new TextBlock
+        {
+            FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 6)
+        }, nameof(TextBlock.Text), "Directory.DirectRouteTitle");
 
         form.Children.Clear();
         form.Children.Add(Field(name, "Devices.Name"));
         form.Children.Add(connectionHint);
-        form.Children.Add(routeButtons);
-        form.Children.Add(summary);
+        form.Children.Add(relayHeader);
+        form.Children.Add(summaryCard);
+        form.Children.Add(directTitle);
         form.Children.Add(direct);
         var advancedRoutes = new StackPanel();
         advancedRoutes.Children.Add(Field(additionalAddresses, "Devices.AdditionalAddresses"));
@@ -363,11 +396,15 @@ public sealed partial class ViewerWindow
         void UpdateRoute()
         {
             relayOnlyChoice.IsEnabled = _relayTarget is not null;
-            summary.Visibility = _relayTarget is null ? Visibility.Collapsed : Visibility.Visible;
+            summaryCard.Visibility = _relayTarget is null ? Visibility.Collapsed : Visibility.Visible;
             clearRelay.Visibility = _relayTarget is null ? Visibility.Collapsed : Visibility.Visible;
             if (_relayTarget is { } target)
+            {
+                relayName.Text = target.Directory.DisplayName?.Trim() ?? "";
+                relayName.Visibility = relayName.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
                 LocalizedText.Bind(summary, "Text", "Directory.RouteSummary", target.DeviceId,
                     target.Directory.Origin.AbsoluteUri, target.Directory.ServerId.ToString("D"));
+            }
         }
         UpdateRoute();
         chooseDirectory.Click += (_, _) =>

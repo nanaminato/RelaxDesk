@@ -200,7 +200,7 @@ public sealed partial class ComputerManagerWindow
                     editor.Close();
                 }) is null && fixtureStore.Load()!.Entries.Single().Endpoint?.Address == "127.0.0.1", "cancel leaves saved configuration intact");
 
-                var dualRelay = new DeviceRelayTarget(directory, "123456789", fingerprint);
+                var dualRelay = new DeviceRelayTarget(directory with { DisplayName = "Aliyun" }, "123456789", fingerprint);
                 var relayOnly = device with
                 {
                     Endpoint = null, Relay = dualRelay, VerifiedHostFingerprint = fingerprint,
@@ -213,7 +213,8 @@ public sealed partial class ComputerManagerWindow
                     Check(editorHost.IsVisible && editorHost.Text.Length == 0,
                         "Relay-only device exposes the optional direct host without a mode switch");
                     Check(Children<TextBlock>(editor).Any(text => text.IsVisible &&
-                            text.Text.Contains(dualRelay.DeviceId, StringComparison.Ordinal)),
+                            text.Text.Contains(dualRelay.DeviceId, StringComparison.Ordinal)) &&
+                        Children<TextBlock>(editor).Any(text => text.IsVisible && text.Text == "Aliyun"),
                         "Relay device remains visible beside the direct address fields");
                     editorHost.Text = "127.0.0.1";
                     ((TextBox)editor.FindName("port")).Text = port.ToString();
