@@ -119,57 +119,84 @@ internal sealed partial class RelayServersView : UserControl
         _addPanel.Children.Add(_add);
 
         content.Children.Add(_detail);
+        _detailsOrigin.SetResourceReference(TextBlock.ForegroundProperty, "ControlTextSecondary");
+        _detailsOrigin.FontSize = 12.5;
+        _detailsOrigin.Margin = new Thickness(0, 0, 0, 10);
         _detail.Children.Add(_detailsOrigin);
-        Field(_detail, _displayName, "Directory.DisplayName");
-        Field(_detail, _serverId, "Directory.ServerId");
-        LocalizedText.Bind(_detailProxy, nameof(Content), "Directory.UseSystemProxy");
-        _detail.Children.Add(_detailProxy);
-        _saveSettings = ActionButton("Directory.Save");
-        _saveSettings.HorizontalAlignment = HorizontalAlignment.Left;
-        _detail.Children.Add(_saveSettings);
-        _saveSettings.Click += async (_, _) => await SaveSettingsAsync();
 
-        var accessRow = new DockPanel { Margin = new(0, 10, 0, 0) };
+        var settingsBody = new StackPanel();
+        settingsBody.Children.Add(SectionTitle("Directory.Title"));
+        Field(settingsBody, _displayName, "Directory.DisplayName");
+        Field(settingsBody, _serverId, "Directory.ServerId");
+        _detailProxy.Margin = new Thickness(0, 0, 0, 6);
+        LocalizedText.Bind(_detailProxy, nameof(Content), "Directory.UseSystemProxy");
+        settingsBody.Children.Add(_detailProxy);
+        _saveSettings = ActionButton("Directory.Save");
+        _saveSettings.HorizontalAlignment = HorizontalAlignment.Right;
+        _saveSettings.Margin = new Thickness(0, 2, 0, 0);
+        settingsBody.Children.Add(_saveSettings);
+        _saveSettings.Click += async (_, _) => await SaveSettingsAsync();
+        _detail.Children.Add(SectionCard(settingsBody));
+
+        var authorizationBody = new StackPanel();
+        var accessRow = new DockPanel();
+        _accessStatus.Margin = new Thickness(0);
+        _accessStatus.FontWeight = FontWeights.SemiBold;
+        _accessStatus.FontSize = 14;
         _refresh = ActionButton("Directory.RefreshAccess");
-        _refresh.Margin = new Thickness(8, 8, 0, 0);
+        _refresh.Margin = new Thickness(8, 0, 0, 0);
         DockPanel.SetDock(_refresh, Dock.Right);
         accessRow.Children.Add(_refresh);
         accessRow.Children.Add(_accessStatus);
-        _detail.Children.Add(accessRow);
-        _detail.Children.Add(_lastConfirmed);
+        authorizationBody.Children.Add(accessRow);
+        _lastConfirmed.SetResourceReference(TextBlock.ForegroundProperty, "ControlTextSecondary");
+        _lastConfirmed.FontSize = 12.5;
+        _lastConfirmed.Margin = new Thickness(0, 4, 0, 0);
+        authorizationBody.Children.Add(_lastConfirmed);
 
         Field(_invitation, _invite, "Directory.Invite");
         _activate = ActionButton("Directory.Activate");
+        _activate.HorizontalAlignment = HorizontalAlignment.Right;
+        _activate.Margin = new Thickness(0, 0, 0, 2);
         _invitation.Children.Add(_activate);
-        _detail.Children.Add(_invitation);
+        authorizationBody.Children.Add(_invitation);
+        authorizationBody.Children.Add(_fingerprint);
+        _checkAgain = ActionButton("Directory.Reactivate");
+        _checkAgain.HorizontalAlignment = HorizontalAlignment.Right;
+        _checkAgain.Margin = new Thickness(0, 8, 0, 0);
+        _checkAgain.Click += (_, _) => RefreshAccessStatus(reactivation: true);
+        authorizationBody.Children.Add(_checkAgain);
+        _detail.Children.Add(SectionCard(authorizationBody));
 
-        var adminExpander = LocalizedText.Bind(new Expander { Margin = new(0, 14, 0, 0) },
+        var adminExpander = LocalizedText.Bind(new Expander(),
             "Header", "Directory.AdminTitle");
-        var adminPanel = new StackPanel { Margin = new(0, 8, 0, 0) };
+        var adminPanel = new StackPanel { Margin = new(0, 4, 0, 0) };
+        _customAdmin.Margin = new Thickness(0, 0, 0, 4);
         LocalizedText.Bind(_customAdmin, nameof(Content), "Directory.CustomAdmin");
         adminPanel.Children.Add(_customAdmin);
         Field(_managementPanel, _management, "Directory.AdminOrigin");
         adminPanel.Children.Add(_managementPanel);
         _openAdmin = ActionButton("Directory.AdminOpen");
         _approve = ActionButton("Directory.AdminApprove");
-        adminPanel.Children.Add(_openAdmin);
-        adminPanel.Children.Add(_approve);
+        _openAdmin.Margin = new Thickness(0, 0, 6, 0);
+        _approve.Margin = new Thickness(0, 0, 0, 0);
+        var adminActions = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 4, 0, 0) };
+        adminActions.Children.Add(_openAdmin);
+        adminActions.Children.Add(_approve);
+        adminPanel.Children.Add(adminActions);
         adminExpander.Content = adminPanel;
-        _detail.Children.Add(adminExpander);
+        _detail.Children.Add(SectionCard(adminExpander));
 
-        _detail.Children.Add(_fingerprint);
-        var moreActions = LocalizedText.Bind(new Expander { Margin = new(0, 14, 0, 0) },
-            "Header", "Directory.MoreActions");
-        var options = new WrapPanel();
-        _checkAgain = ActionButton("Directory.Reactivate");
-        options.Children.Add(_checkAgain);
-        _checkAgain.Click += (_, _) => RefreshAccessStatus(reactivation: true);
-        moreActions.Content = options;
-        _detail.Children.Add(moreActions);
+        _remove = forgetServer is null ? null : ActionButton("Directory.RemoveServer");
+        if (_remove is not null)
+        {
+            if (TryFindResource("DangerButton") is Style danger) _remove.Style = danger;
+            _remove.HorizontalAlignment = HorizontalAlignment.Left;
+            _remove.Margin = new Thickness(0, 10, 0, 0);
+            _detail.Children.Add(_remove);
+        }
         content.Children.Add(_status);
         var actions = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
-        _remove = forgetServer is null ? null : ActionButton("Directory.RemoveServer");
-        if (_remove is not null) options.Children.Add(_remove);
         if (closeAction is not null)
         {
             var close = ActionButton("Common.Close");
@@ -217,6 +244,14 @@ internal sealed partial class RelayServersView : UserControl
         ViewerAccessState.Inactive => "Directory.AccessInactive",
         ViewerAccessState.Revoked => "Directory.AccessRevoked",
         _ => "Directory.AccessUnknown"
+    };
+
+    private static string AccessShortKey(ViewerAccessState? state) => state switch
+    {
+        ViewerAccessState.Active => "Directory.AccessShortActive",
+        ViewerAccessState.Inactive => "Directory.AccessShortInactive",
+        ViewerAccessState.Revoked => "Directory.AccessShortRevoked",
+        _ => "Directory.AccessShortUnknown"
     };
 
     private void RenderServers()
@@ -356,6 +391,23 @@ internal sealed partial class RelayServersView : UserControl
         panel.Children.Add(input);
     }
 
+    private static TextBlock SectionTitle(string key) => LocalizedText.Bind(new TextBlock
+    {
+        FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 8)
+    }, nameof(TextBlock.Text), key);
+
+    private static Border SectionCard(UIElement content)
+    {
+        var card = new Border
+        {
+            Child = content, Padding = new Thickness(14, 12, 14, 12), Margin = new Thickness(0, 0, 0, 10),
+            CornerRadius = new CornerRadius(8), BorderThickness = new Thickness(1)
+        };
+        card.SetResourceReference(Border.BackgroundProperty, "CardSurface");
+        card.SetResourceReference(Border.BorderBrushProperty, "CardBorder");
+        return card;
+    }
+
     private static Button ActionButton(string key) => LocalizedText.Bind(
         new Button { MinWidth = 90, Padding = new(10, 4, 10, 4), Margin = new(0, 8, 6, 0) }, nameof(Content), key);
 
@@ -455,7 +507,7 @@ internal sealed partial class RelayServersView : UserControl
     {
         if (_confirmed.TryGetValue(Key(server), out var evidence))
             LocalizedText.Bind(_lastConfirmed, nameof(TextBlock.Text), () => Strings.Format(
-                "Directory.LastConfirmed", Strings.Get(AccessKey(evidence.State)), evidence.At.ToString("g")));
+                "Directory.LastConfirmed", Strings.Get(AccessShortKey(evidence.State)), evidence.At.ToString("g")));
     }
 
     private async Task AddServerAsync()
