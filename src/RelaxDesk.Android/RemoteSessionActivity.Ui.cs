@@ -62,11 +62,6 @@ public sealed partial class RemoteSessionActivity
         };
         keyboardBtn.Click += (_, _) => ShowTextInputDialog();
         moreBtn.Click += (_, _) => ShowSessionMenu();
-        keysToggleBtn.Click += (_, _) =>
-        {
-            extraKeysBar.Visibility = extraKeysBar.Visibility == ViewStates.Visible ? ViewStates.Gone : ViewStates.Visible;
-            ApplyResponsiveLayout();
-        };
         resetZoomBtn.Click += (_, _) =>
         {
             viewport.ResetTransform();
@@ -677,8 +672,6 @@ public sealed partial class RemoteSessionActivity
     void ShowQuickInput()
     {
         if (session is not { CanSendInput: true, InputSuspended: false }) return;
-        bool wasVisible = quickInputBar.Visibility == ViewStates.Visible;
-        if (!wasVisible) keysBarWasVisibleBeforeKeyboard = extraKeysBar.Visibility == ViewStates.Visible;
         quickInputBar.Visibility = ViewStates.Visible;
         extraKeysBar.Visibility = ViewStates.Visible;
         ApplyResponsiveLayout();
@@ -700,8 +693,7 @@ public sealed partial class RemoteSessionActivity
                 .HideSoftInputFromWindow(quickInputEdit.WindowToken, HideSoftInputFlags.None);
         quickInputBar.Visibility = ViewStates.Gone;
         quickInputEdit?.ClearFocus();
-        if (wasVisible && !keysBarWasVisibleBeforeKeyboard) extraKeysBar.Visibility = ViewStates.Gone;
-        keysBarWasVisibleBeforeKeyboard = false;
+        if (wasVisible) extraKeysBar.Visibility = ViewStates.Gone;
         ApplyResponsiveLayout();
     }
 

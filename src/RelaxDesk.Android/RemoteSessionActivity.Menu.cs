@@ -88,9 +88,6 @@ public sealed partial class RemoteSessionActivity
         Row(Resource.Drawable.ic_fluent_image_24, "video_settings", null, () => videoBtn.PerformClick(), chevron: true);
         Row(Resource.Drawable.ic_fluent_desktop_24, "display_settings", null, () => displayBtn.PerformClick(), chevron: true);
         Row(Resource.Drawable.ic_fluent_refresh_24, "session_reset_zoom", null, () => resetZoomBtn.PerformClick(), chevron: true);
-        Row(Resource.Drawable.ic_fluent_keyboard_24, "keys_bar",
-            AndroidStrings.Get(extraKeysBar.Visibility == ViewStates.Visible ? "session_state_on" : "session_state_off"),
-            () => keysToggleBtn.PerformClick());
         Section("session_menu_group_audio");
         Row(Resource.Drawable.ic_fluent_volume_up_24, "session_audio",
             AndroidStrings.Get(audioMuted ? "session_audio_muted" : "session_audio_on"),
