@@ -348,6 +348,6 @@
     "keyboard_delete": "Suppr",
     "keyboard_number_keys": "Pavé num.",
     "keyboard_function_keys": "F1–F12",
-    "keyboard_left_click": "Clic gauche",
-    "keyboard_screenshot": "Capture d’écran (Impr. écran)"
+    "keyboard_screenshot": "Capture d’écran (Impr. écran)",
+    "keyboard_right_click": "Clic droit"
 }

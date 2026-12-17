@@ -348,6 +348,6 @@
     "keyboard_delete": "Delete",
     "keyboard_number_keys": "数字键",
     "keyboard_function_keys": "功能键",
-    "keyboard_left_click": "鼠标左键单击",
-    "keyboard_screenshot": "截屏 (Print Screen)"
+    "keyboard_screenshot": "截屏 (Print Screen)",
+    "keyboard_right_click": "鼠标右键单击"
 }

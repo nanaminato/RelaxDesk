@@ -154,11 +154,11 @@ public sealed partial class RemoteSessionActivity
     void SendBackspace() => SendTapKey(0x08, 0x0E, false);
     void SendEnter() => SendTapKey(0x0D, 0x1C, false);
 
-    void SendMouseClick()
+    void SendRightClick()
     {
         if (session is null) return;
-        session.SendInput(new CoreRemoteInput("button", Button: 1, Up: false));
-        session.SendInput(new CoreRemoteInput("button", Button: 1, Up: true));
+        session.SendInput(new CoreRemoteInput("button", Button: 2, Up: false));
+        session.SendInput(new CoreRemoteInput("button", Button: 2, Up: true));
         ReleaseStickyModifiers();
     }
 
@@ -355,8 +355,8 @@ public sealed partial class RemoteSessionActivity
         }
 
         SessionKey Key(string label, Action action, float size = 12f) => MakeKeyboardKey(label, action, textSize: size);
-        var mouse = MakeKeyboardKey("", SendMouseClick, iconResource: Resource.Drawable.ic_fluent_mouse_24,
-            contentDescription: AndroidStrings.Get("keyboard_left_click"));
+        var mouse = MakeKeyboardKey("", SendRightClick, iconResource: Resource.Drawable.ic_fluent_mouse_24,
+            contentDescription: AndroidStrings.Get("keyboard_right_click"));
         var screenshot = MakeKeyboardKey("", () => SendTapKey(0x2C, 0x37, true),
             iconResource: Resource.Drawable.ic_fluent_camera_24,
             contentDescription: AndroidStrings.Get("keyboard_screenshot"));
