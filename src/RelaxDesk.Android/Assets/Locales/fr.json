@@ -331,5 +331,15 @@
     "quick_input_close": "Fermer le clavier",
     "quick_input_too_long": "Vous pouvez envoyer au maximum 1024 caractères à la fois.",
     "gesture_hint_touchpad": "Pavé tactile : glissez pour déplacer, touchez pour cliquer à gauche, touchez à deux doigts pour cliquer à droite, balayez à deux doigts pour défiler, touchez deux fois puis glissez pour faire glisser, appui long pour cliquer à droite",
-    "gesture_hint_direct": "Toucher direct : touchez pour cliquer à gauche, glissez pour faire glisser, touchez à deux doigts pour cliquer à droite, pincez à deux doigts pour zoomer ou déplacer la vue"
+    "gesture_hint_direct": "Toucher direct : touchez pour cliquer à gauche, glissez pour faire glisser, touchez à deux doigts pour cliquer à droite, pincez à deux doigts pour zoomer ou déplacer la vue",
+    "session_menu_group_view": "Affichage et contrôle",
+    "session_menu_group_audio": "Audio et diagnostics",
+    "session_reset_zoom": "Réinitialiser le zoom",
+    "session_audio": "Audio système",
+    "session_audio_muted": "Coupé",
+    "session_audio_on": "Lecture en cours",
+    "session_realtime_metrics": "Indicateurs en direct",
+    "session_latency_details": "Détails de la latence",
+    "session_state_on": "Activé",
+    "session_state_off": "Désactivé"
 }

@@ -331,5 +331,15 @@
     "quick_input_close": "キーボードを閉じる",
     "quick_input_too_long": "一度に送信できるのは最大 1024 文字です。",
     "gesture_hint_touchpad": "タッチパッド：ドラッグで移動、タップで左クリック、2 本指タップで右クリック、2 本指スワイプでスクロール、ダブルタップ後にドラッグでドラッグ操作、長押しで右クリック",
-    "gesture_hint_direct": "直接タッチ：タップで左クリック、ドラッグでドラッグ操作、2 本指タップで右クリック、2 本指でピンチして表示を拡大縮小・移動"
+    "gesture_hint_direct": "直接タッチ：タップで左クリック、ドラッグでドラッグ操作、2 本指タップで右クリック、2 本指でピンチして表示を拡大縮小・移動",
+    "session_menu_group_view": "表示と操作",
+    "session_menu_group_audio": "オーディオと診断",
+    "session_reset_zoom": "ズームをリセット",
+    "session_audio": "システム オーディオ",
+    "session_audio_muted": "ミュート中",
+    "session_audio_on": "再生中",
+    "session_realtime_metrics": "リアルタイム指標",
+    "session_latency_details": "遅延の詳細",
+    "session_state_on": "オン",
+    "session_state_off": "オフ"
 }

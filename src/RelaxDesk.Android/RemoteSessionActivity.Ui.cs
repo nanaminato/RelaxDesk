@@ -61,6 +61,7 @@ public sealed partial class RemoteSessionActivity
                 ToastLength.Long)?.Show();
         };
         keyboardBtn.Click += (_, _) => ShowTextInputDialog();
+        moreBtn.Click += (_, _) => ShowSessionMenu();
         keysToggleBtn.Click += (_, _) =>
         {
             extraKeysBar.Visibility = extraKeysBar.Visibility == ViewStates.Visible ? ViewStates.Gone : ViewStates.Visible;
@@ -150,6 +151,7 @@ public sealed partial class RemoteSessionActivity
         hudToggleBtn.Text = AndroidStrings.Get("metrics");
         disconnectBtn.Text = AndroidStrings.Get("disconnect");
         keyboardBtn.Text = AndroidStrings.Get("keyboard_input");
+        moreBtn.ContentDescription = AndroidStrings.Get("Directory.MoreActions");
         sendTextBtn.Text = AndroidStrings.Get("send_text");
         statusText.Text = AndroidStrings.Get("connect_prompt");
         quickInputEdit.Hint = AndroidStrings.Get("quick_input_hint");
@@ -209,6 +211,8 @@ public sealed partial class RemoteSessionActivity
         StyleSessionButton(audioToggleBtn);
         StyleSessionButton(hudToggleBtn);
         StyleSessionButton(keyboardBtn);
+        moreBtn.ImageTintList = ColorStateList.ValueOf(p.SessionButtonText);
+        moreBtn.Background = AndroidTheme.MakeInteractive(p.SessionButtonBg, Dp(6), sessionRipple);
         quickInputBar.Background = AndroidTheme.MakeRounded(p.SessionPillBg, Dp(12), p.SessionPillStroke, Dp(1));
         quickInputBar.Elevation = Dp(6);
         AndroidTheme.StyleField(quickInputEdit, p);

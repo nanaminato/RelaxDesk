@@ -84,6 +84,7 @@ public sealed partial class RemoteSessionActivity : Activity, ISurfaceHolderCall
     Button connectBtn = null!, backListBtn = null!, videoBtn = null!, modeBtn = null!, collapseBtn = null!;
     Button keysToggleBtn = null!, resetZoomBtn = null!, audioToggleBtn = null!, hudToggleBtn = null!, disconnectBtn = null!;
     Button keyboardBtn = null!;
+    ImageButton moreBtn = null!;
     LinearLayout quickInputBar = null!;
     EditText quickInputEdit = null!;
     Button quickInputSend = null!;
@@ -99,7 +100,7 @@ public sealed partial class RemoteSessionActivity : Activity, ISurfaceHolderCall
     bool autoConnectPending;
     bool retryAutoAfterPermission;
     bool touchpadMode = true;
-    bool showHud = true;
+    bool showHud = false;
     bool audioMuted;
     bool pillExpanded = true;
     float pillDragStartRawX;
@@ -234,6 +235,14 @@ public sealed partial class RemoteSessionActivity : Activity, ISurfaceHolderCall
         keyboardBtn.Elevation = 0;
         keyboardBtn.SetPadding(Dp(10), 0, Dp(10), 0);
         pillButtonsContainer.AddView(keyboardBtn, 4, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, Dp(34)));
+        moreBtn = new ImageButton(this);
+        moreBtn.SetImageResource(Resource.Drawable.ic_fluent_more_horizontal_24);
+        moreBtn.SetScaleType(ImageView.ScaleType.CenterInside);
+        moreBtn.SetPadding(Dp(8), 0, Dp(8), 0);
+        pillButtonsContainer.AddView(moreBtn, 0, new LinearLayout.LayoutParams(Dp(40), Dp(34)));
+        // Secondary actions live in the More sheet so the session bar stays compact.
+        videoBtn.Visibility = keysToggleBtn.Visibility = displayBtn.Visibility =
+            resetZoomBtn.Visibility = audioToggleBtn.Visibility = hudToggleBtn.Visibility = ViewStates.Gone;
     }
 
     public override void OnConfigurationChanged(Configuration newConfig)
@@ -353,6 +362,7 @@ public sealed partial class RemoteSessionActivity : Activity, ISurfaceHolderCall
     {
         foreground = false;
         latencySheet?.Dismiss();
+        sessionMenu?.Dismiss();
         HideQuickInput();
         ClearFrozenVideo();
         ResetTrafficHud();

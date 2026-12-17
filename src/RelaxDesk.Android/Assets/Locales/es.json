@@ -331,5 +331,15 @@
     "quick_input_close": "Cerrar teclado",
     "quick_input_too_long": "Puedes enviar como máximo 1024 caracteres a la vez.",
     "gesture_hint_touchpad": "Panel táctil: arrastra para mover, toca para clic izquierdo, toca con dos dedos para clic derecho, desliza con dos dedos para desplazar, toca dos veces y arrastra para arrastrar, mantén pulsado para clic derecho",
-    "gesture_hint_direct": "Toque directo: toca para clic izquierdo, arrastra para arrastrar, toca con dos dedos para clic derecho, pellizca con dos dedos para ampliar o desplazar la vista"
+    "gesture_hint_direct": "Toque directo: toca para clic izquierdo, arrastra para arrastrar, toca con dos dedos para clic derecho, pellizca con dos dedos para ampliar o desplazar la vista",
+    "session_menu_group_view": "Pantalla y control",
+    "session_menu_group_audio": "Audio y diagnóstico",
+    "session_reset_zoom": "Restablecer zoom",
+    "session_audio": "Audio del sistema",
+    "session_audio_muted": "Silenciado",
+    "session_audio_on": "Reproduciendo",
+    "session_realtime_metrics": "Métricas en tiempo real",
+    "session_latency_details": "Detalles de latencia",
+    "session_state_on": "Activado",
+    "session_state_off": "Desactivado"
 }

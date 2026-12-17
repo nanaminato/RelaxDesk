@@ -331,5 +331,15 @@
     "quick_input_close": "关闭键盘",
     "quick_input_too_long": "单次最多发送 1024 个字符。",
     "gesture_hint_touchpad": "触控板：单指移动指针，点按左键，双指轻点右键，双指滑动滚动，双击后拖动可拖拽，长按右键",
-    "gesture_hint_direct": "直触：点按左键，拖动拖拽，双指轻点右键，双指缩放或平移视图"
+    "gesture_hint_direct": "直触：点按左键，拖动拖拽，双指轻点右键，双指缩放或平移视图",
+    "session_menu_group_view": "画面与操控",
+    "session_menu_group_audio": "音频与诊断",
+    "session_reset_zoom": "重置缩放",
+    "session_audio": "系统音频",
+    "session_audio_muted": "已静音",
+    "session_audio_on": "正在播放",
+    "session_realtime_metrics": "实时指标",
+    "session_latency_details": "延迟详情",
+    "session_state_on": "已开启",
+    "session_state_off": "已关闭"
 }

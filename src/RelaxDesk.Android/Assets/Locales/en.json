@@ -332,5 +332,15 @@
     "quick_input_close": "Close keyboard",
     "quick_input_too_long": "You can send at most 1024 characters at once.",
     "gesture_hint_touchpad": "Touchpad: drag to move, tap for left click, two-finger tap for right click, two-finger swipe to scroll, double-tap then drag to drag, long-press for right click",
-    "gesture_hint_direct": "Direct touch: tap for left click, drag to drag, two-finger tap for right click, pinch with two fingers to zoom or pan the view"
+    "gesture_hint_direct": "Direct touch: tap for left click, drag to drag, two-finger tap for right click, pinch with two fingers to zoom or pan the view",
+    "session_menu_group_view": "Display & control",
+    "session_menu_group_audio": "Audio & diagnostics",
+    "session_reset_zoom": "Reset zoom",
+    "session_audio": "System audio",
+    "session_audio_muted": "Muted",
+    "session_audio_on": "Playing",
+    "session_realtime_metrics": "Live metrics",
+    "session_latency_details": "Latency details",
+    "session_state_on": "On",
+    "session_state_off": "Off"
 }
