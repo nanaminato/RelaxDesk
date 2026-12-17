@@ -343,5 +343,11 @@
     "session_state_on": "Activado",
     "session_state_off": "Desactivado",
     "session_menu_group_tools": "Herramientas",
-    "session_clipboard_files": "Archivos y portapapeles"
+    "session_clipboard_files": "Archivos y portapapeles",
+    "keyboard_insert": "Insertar",
+    "keyboard_delete": "Supr",
+    "keyboard_number_keys": "Teclado núm.",
+    "keyboard_function_keys": "Funciones",
+    "keyboard_left_click": "Clic izquierdo",
+    "keyboard_screenshot": "Captura de pantalla (Impr. Pant)"
 }

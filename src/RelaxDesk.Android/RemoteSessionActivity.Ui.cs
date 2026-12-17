@@ -149,9 +149,6 @@ public sealed partial class RemoteSessionActivity
         keyboardBtn.Text = AndroidStrings.Get("keyboard_input");
         moreBtn.ContentDescription = AndroidStrings.Get("Directory.MoreActions");
         statusText.Text = AndroidStrings.Get("connect_prompt");
-        quickInputEdit.Hint = AndroidStrings.Get("quick_input_hint");
-        quickInputSend.Text = AndroidStrings.Get("send");
-        quickInputClose.ContentDescription = AndroidStrings.Get("quick_input_close");
     }
 
     void ApplyTheme()
@@ -208,13 +205,7 @@ public sealed partial class RemoteSessionActivity
         StyleSessionButton(keyboardBtn);
         moreBtn.ImageTintList = ColorStateList.ValueOf(p.SessionButtonText);
         moreBtn.Background = AndroidTheme.MakeInteractive(p.SessionButtonBg, Dp(6), sessionRipple);
-        quickInputBar.Background = AndroidTheme.MakeRounded(p.SessionPillBg, Dp(12), p.SessionPillStroke, Dp(1));
-        quickInputBar.Elevation = Dp(6);
-        AndroidTheme.StyleField(quickInputEdit, p);
-        quickInputSend.SetTextColor(p.AccentText);
-        quickInputSend.Background = AndroidTheme.MakeInteractive(p.AccentBg, Dp(8), Color.ParseColor("#33FFFFFF"));
-        quickInputClose.ImageTintList = ColorStateList.ValueOf(p.SecondaryText);
-        quickInputClose.Background = AndroidTheme.MakeInteractive(Color.Transparent, Dp(20), p.RippleColor);
+        ApplyKeyboardTheme(p);
 
         disconnectBtn.SetTextColor(p.DangerText);
         disconnectBtn.Background = AndroidTheme.MakeInteractive(p.DangerBg, Dp(6), sessionRipple);
@@ -265,20 +256,9 @@ public sealed partial class RemoteSessionActivity
         }
 
         int bottomInset = Math.Max(insetBottom, keyboardInset);
-        int quickBottom = Dp(8) + bottomInset;
-        if (quickInputBar.LayoutParameters is FrameLayout.LayoutParams quickLp)
-        {
-            int available = Math.Max(1, safeWidth - Dp(16));
-            quickLp.Width = Math.Min(available, Dp(720));
-            quickLp.LeftMargin = Dp(8) + insetLeft;
-            quickLp.RightMargin = Dp(8) + insetRight;
-            quickLp.BottomMargin = quickBottom;
-            quickLp.Gravity = GravityFlags.Bottom | GravityFlags.CenterHorizontal;
-            quickInputBar.LayoutParameters = quickLp;
-        }
         int additionalHeight = additionalKeyboardPanel.Height > 0
             ? additionalKeyboardPanel.Height
-            : Dp(12 + AdditionalKeyboardRows * 44);
+            : Dp(12 + AdditionalKeyboardRows * (AdditionalKeyHeightDp + 4));
         if (additionalKeyboardPanel.LayoutParameters is FrameLayout.LayoutParams additionalLp)
         {
             additionalLp.Width = Math.Min(Math.Max(1, safeWidth - Dp(16)), Dp(720));
@@ -288,20 +268,20 @@ public sealed partial class RemoteSessionActivity
             additionalLp.Gravity = GravityFlags.Bottom | GravityFlags.CenterHorizontal;
             additionalKeyboardPanel.LayoutParameters = additionalLp;
         }
-        bool quickVisible = quickInputBar.Visibility == ViewStates.Visible;
         bool additionalVisible = additionalKeyboardPanel.Visibility == ViewStates.Visible;
+        bool keyboardVisible = extraKeysBar.Visibility == ViewStates.Visible;
         if (extraKeysBar.LayoutParameters is FrameLayout.LayoutParams keysLp)
         {
-            if (quickVisible || additionalVisible)
+            if (keyboardVisible || additionalVisible)
             {
-                // Keyboard mode mirrors Windows App: the shortcut bar sits above
-                // the text input bar and IME, or above the additional keyboard.
-                keysLp.Width = Math.Min(Math.Max(1, safeWidth - Dp(16)), Dp(720));
+                // Keyboard mode mirrors Windows App: the shortcut bar sits
+                // directly above the IME, or above the additional keyboard.
+                keysLp.Width = ViewGroup.LayoutParams.WrapContent;
                 keysLp.LeftMargin = Dp(8) + insetLeft;
                 keysLp.RightMargin = Dp(8) + insetRight;
-                keysLp.BottomMargin = quickVisible
-                    ? quickBottom + Dp(56) + Dp(6)
-                    : Dp(8) + insetBottom + additionalHeight + Dp(6);
+                keysLp.BottomMargin = additionalVisible
+                    ? Dp(8) + insetBottom + additionalHeight + Dp(6)
+                    : Dp(8) + bottomInset;
                 keysLp.Gravity = GravityFlags.Bottom | GravityFlags.CenterHorizontal;
                 extraKeysBar.SetPadding(0, 0, 0, 0);
             }
@@ -316,53 +296,6 @@ public sealed partial class RemoteSessionActivity
             }
             extraKeysBar.LayoutParameters = keysLp;
         }
-    }
-
-    void BuildQuickInputBar()
-    {
-        var p = AndroidTheme.GetPalette(this);
-        quickInputBar = new LinearLayout(this) { Orientation = Orientation.Horizontal, Visibility = ViewStates.Gone };
-        quickInputBar.SetGravity(GravityFlags.CenterVertical);
-        quickInputBar.SetPadding(Dp(10), Dp(6), Dp(6), Dp(6));
-        quickInputEdit = new EditText(this)
-        {
-            SaveEnabled = false,
-            ImportantForAutofill = ImportantForAutofill.No
-        };
-        quickInputEdit.SetSingleLine(true);
-        quickInputEdit.ImeOptions = ImeAction.Send;
-        quickInputEdit.InputType = global::Android.Text.InputTypes.ClassText;
-        quickInputEdit.SetFilters([new global::Android.Text.InputFilterLengthFilter(InputProtocol.MaximumTextUnits)]);
-        quickInputEdit.EditorAction += (_, e) =>
-        {
-            if (e.ActionId is ImeAction.Send or ImeAction.Done or ImeAction.Go)
-            {
-                e.Handled = true;
-                SendQuickInput();
-            }
-        };
-        quickInputBar.AddView(quickInputEdit, new LinearLayout.LayoutParams(0, Dp(44), 1f));
-        quickInputSend = FluentUi.Button(this, p, AndroidStrings.Get("send"), primary: true, heightDp: 40, textSp: 13.5f);
-        quickInputSend.Click += (_, _) => SendQuickInput();
-        quickInputBar.AddView(quickInputSend, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, Dp(40))
-        {
-            LeftMargin = Dp(6)
-        });
-        quickInputClose = FluentUi.IconButton(this, p, Resource.Drawable.ic_fluent_dismiss_24,
-            AndroidStrings.Get("quick_input_close"), p.SecondaryText, 40);
-        quickInputClose.Click += (_, _) => HideQuickInput();
-        quickInputBar.AddView(quickInputClose, new LinearLayout.LayoutParams(Dp(40), Dp(40)) { LeftMargin = Dp(2) });
-        var frame = (FrameLayout)sessionRoot;
-        var lp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent)
-        {
-            Gravity = GravityFlags.Bottom | GravityFlags.CenterHorizontal,
-            BottomMargin = Dp(8),
-            LeftMargin = Dp(8),
-            RightMargin = Dp(8)
-        };
-        int overlayIndex = frame.IndexOfChild(connectOverlay);
-        if (overlayIndex < 0) frame.AddView(quickInputBar, lp);
-        else frame.AddView(quickInputBar, overlayIndex, lp);
     }
 
     void EnterImmersiveMode()
@@ -623,55 +556,6 @@ public sealed partial class RemoteSessionActivity
         }
         if (viewport.TryNormalizedToView(viewport.CursorNormalizedX, viewport.CursorNormalizedY, out float x, out float y))
             cursorView.UpdateLocalPosition(x, y);
-    }
-
-    void ShowQuickInput()
-    {
-        if (session is not { CanSendInput: true, InputSuspended: false }) return;
-        additionalKeyboardPanel.Visibility = ViewStates.Gone;
-        keyboardLayoutSwitch.Label.Text = "123";
-        quickInputBar.Visibility = ViewStates.Visible;
-        extraKeysBar.Visibility = ViewStates.Visible;
-        ApplyResponsiveLayout();
-        quickInputEdit.RequestFocus();
-        quickInputEdit.Post(() =>
-        {
-            if (quickInputBar.Visibility != ViewStates.Visible) return;
-            (GetSystemService(InputMethodService) as InputMethodManager)?
-                .ShowSoftInput(quickInputEdit, ShowFlags.Implicit);
-        });
-    }
-
-    void HideQuickInput()
-    {
-        if (quickInputBar is null) return;
-        bool wasVisible = quickInputBar.Visibility == ViewStates.Visible ||
-            additionalKeyboardPanel.Visibility == ViewStates.Visible;
-        if (quickInputEdit is not null)
-            (GetSystemService(InputMethodService) as InputMethodManager)?
-                .HideSoftInputFromWindow(quickInputEdit.WindowToken, HideSoftInputFlags.None);
-        ReleaseStickyModifiers();
-        quickInputBar.Visibility = ViewStates.Gone;
-        additionalKeyboardPanel.Visibility = ViewStates.Gone;
-        keyboardLayoutSwitch.Label.Text = "123";
-        quickInputEdit?.ClearFocus();
-        if (wasVisible) extraKeysBar.Visibility = ViewStates.Gone;
-        ApplyResponsiveLayout();
-    }
-
-    void SendQuickInput()
-    {
-        if (session is not { CanSendInput: true, InputSuspended: false } target) return;
-        string text = quickInputEdit.Text ?? "";
-        if (text.Length == 0) return;
-        if (!InputProtocol.TextValid(text))
-        {
-            Toast.MakeText(this, AndroidStrings.Get("quick_input_too_long"), ToastLength.Short)?.Show();
-            return;
-        }
-        target.SendInput(new CoreRemoteInput("text", Text: text));
-        quickInputEdit.Text = "";
-        quickInputEdit.RequestFocus();
     }
 
 }

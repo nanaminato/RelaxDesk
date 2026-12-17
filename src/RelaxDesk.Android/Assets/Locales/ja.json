@@ -343,5 +343,11 @@
     "session_state_on": "オン",
     "session_state_off": "オフ",
     "session_menu_group_tools": "ツール",
-    "session_clipboard_files": "ファイルとクリップボード"
+    "session_clipboard_files": "ファイルとクリップボード",
+    "keyboard_insert": "挿入",
+    "keyboard_delete": "Delete",
+    "keyboard_number_keys": "数字キー",
+    "keyboard_function_keys": "機能キー",
+    "keyboard_left_click": "左クリック",
+    "keyboard_screenshot": "画面キャプチャ (Print Screen)"
 }

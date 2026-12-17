@@ -343,5 +343,11 @@
     "session_state_on": "Activé",
     "session_state_off": "Désactivé",
     "session_menu_group_tools": "Outils",
-    "session_clipboard_files": "Fichiers et presse-papiers"
+    "session_clipboard_files": "Fichiers et presse-papiers",
+    "keyboard_insert": "Inser",
+    "keyboard_delete": "Suppr",
+    "keyboard_number_keys": "Pavé num.",
+    "keyboard_function_keys": "F1–F12",
+    "keyboard_left_click": "Clic gauche",
+    "keyboard_screenshot": "Capture d’écran (Impr. écran)"
 }

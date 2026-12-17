@@ -129,7 +129,7 @@ public sealed partial class RemoteSessionActivity
 
     RemoteDesktopSession PrepareSession(bool retrying = false)
     {
-        HideQuickInput();
+        HideKeyboard();
         sessionMenu?.Dismiss();
         var prepared = new RemoteDesktopSession
         {

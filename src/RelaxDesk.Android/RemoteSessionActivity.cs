@@ -84,10 +84,8 @@ public sealed partial class RemoteSessionActivity : Activity, ISurfaceHolderCall
     Button keysToggleBtn = null!, resetZoomBtn = null!, audioToggleBtn = null!, hudToggleBtn = null!, disconnectBtn = null!;
     Button keyboardBtn = null!;
     ImageButton moreBtn = null!;
-    LinearLayout quickInputBar = null!;
-    EditText quickInputEdit = null!;
-    Button quickInputSend = null!;
-    ImageButton quickInputClose = null!;
+    RemoteImeEditText keyboardIme = null!;
+    bool keyboardOpen;
     int insetTop, insetBottom, insetLeft, insetRight;
 
     AndroidVideoPreferences videoPreferences = new();
@@ -131,9 +129,9 @@ public sealed partial class RemoteSessionActivity : Activity, ISurfaceHolderCall
         uiHandler = new Handler(Looper.MainLooper!);
 
         BindViews();
-        BuildQuickInputBar();
-        WireControlHandlers();
         BuildKeyboard();
+        BuildKeyboardIme();
+        WireControlHandlers();
         ApplyLocalization();
         ApplyTheme();
         ApplyResponsiveLayout();
@@ -359,7 +357,7 @@ public sealed partial class RemoteSessionActivity : Activity, ISurfaceHolderCall
         foreground = false;
         latencySheet?.Dismiss();
         sessionMenu?.Dismiss();
-        HideQuickInput();
+        HideKeyboard();
         ClearFrozenVideo();
         ResetTrafficHud();
         passInput.Text = "";
