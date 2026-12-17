@@ -9,6 +9,7 @@ using Android.Widget;
 using RelaxDesk.Core.Audio;
 using RelaxDesk.Core.Transport;
 using Orientation = Android.Widget.Orientation;
+using Resource = RelaxDesk.Android.Resource;
 
 namespace RelaxDesk.Mobile;
 
@@ -40,40 +41,29 @@ public sealed partial class SettingsActivity : Activity
         page.SetOnApplyWindowInsetsListener(new MainActivity.InsetsListener((top, bottom, left, right) =>
             page.SetPadding(left, top, right, bottom)));
 
-        // Fluent 2 Top AppBar with subtle divider
         var bar = new LinearLayout(this);
         bar.SetGravity(GravityFlags.CenterVertical);
-        bar.SetBackgroundColor(palette.AppBarBackground);
-        bar.SetPadding(Dp(12), Dp(10), Dp(16), Dp(10));
-        var back = new Button(this) { Text = "‹", TextSize = 22, ContentDescription = AndroidStrings.Get("settings_back") };
-        back.SetTextColor(palette.PrimaryText);
-        back.Background = AndroidTheme.MakeInteractive(palette.ButtonNeutralBg, Dp(8), palette.RippleColor, palette.CardStroke, Dp(1));
-        back.SetPadding(0, 0, 0, 0);
+        bar.SetBackgroundColor(palette.PageBackground);
+        bar.SetPadding(Dp(6), Dp(8), Dp(12), Dp(8));
+        var back = FluentUi.IconButton(this, palette, Resource.Drawable.ic_fluent_arrow_left_24,
+            AndroidStrings.Get("settings_back"));
         back.Click += (_, _) => Finish();
-        bar.AddView(back, new LinearLayout.LayoutParams(Dp(40), Dp(40)));
-        var title = new TextView(this) { Text = AndroidStrings.Get("settings_title"), TextSize = 20 };
-        title.SetTypeface(Typeface.Default, TypefaceStyle.Bold);
-        title.SetTextColor(palette.PrimaryText);
-        title.SetPadding(Dp(14), 0, 0, 0);
+        bar.AddView(back);
+        var title = FluentUi.Text(this, AndroidStrings.Get("settings_title"), 22, palette.PrimaryText, semibold: true);
+        title.SetPadding(Dp(6), 0, 0, 0);
         bar.AddView(title);
         page.AddView(bar);
 
-        var divider = new View(this);
-        divider.SetBackgroundColor(palette.AppBarDivider);
-        page.AddView(divider, new LinearLayout.LayoutParams(-1, Dp(1)));
-
-        var scroll = new ScrollView(this);
+        var scroll = new ScrollView(this) { FillViewport = true };
         var shell = new LinearLayout(this) { Orientation = Orientation.Vertical };
-        shell.SetPadding(Dp(16), Dp(16), Dp(16), Dp(24));
-        scroll.AddView(shell);
+        shell.SetPadding(Dp(16), Dp(0), Dp(16), Dp(28));
+        var metrics = Resources!.DisplayMetrics!;
+        int targetWidth = Math.Min(Dp(760), Math.Max(1, metrics.WidthPixels - Dp(32)));
+        scroll.AddView(shell, new FrameLayout.LayoutParams(targetWidth, ViewGroup.LayoutParams.WrapContent)
+        {
+            Gravity = GravityFlags.CenterHorizontal
+        });
         page.AddView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
-
-        // Grouped Fluent 2 Settings Card
-        var card = new LinearLayout(this) { Orientation = Orientation.Vertical };
-        card.Background = AndroidTheme.MakeRounded(palette.CardBackground, Dp(12), palette.CardStroke, Dp(1));
-        card.Elevation = palette.IsLight ? Dp(1) : 0f;
-        card.ClipToOutline = true;
-        shell.AddView(card, new LinearLayout.LayoutParams(-1, -2));
 
         string currentLang = AndroidStrings.SupportedLanguages.FirstOrDefault(l => l.Code == AndroidStrings.CurrentLanguage).DisplayName ?? AndroidStrings.CurrentLanguage;
         string currentTheme = AndroidStrings.Get(AndroidTheme.LabelKey(AndroidTheme.CurrentMode));
@@ -82,37 +72,44 @@ public sealed partial class SettingsActivity : Activity
         int audioIdx = Math.Clamp((int)AudioQualityPreference.Read(this), 0, audioKeys.Length - 1);
         string currentAudio = AndroidStrings.Get(audioKeys[audioIdx]);
 
+        LinearLayout? card = null;
         bool firstRow = true;
-        AddOption("select_language", currentLang, ShowLanguageDialog);
-        AddOption("select_theme", currentTheme, ShowThemeDialog);
-        AddOption("video_picture_mode", currentPicture, ShowPictureModeDialog);
-        AddOption("video_transport", AndroidStrings.Get(TransportKey(VideoTransportPreference.Read(this))), ShowTransportDialog);
-        AddOption("audio_quality", currentAudio, ShowAudioQualityDialog);
-        AddOption("relay_servers", AndroidStrings.Get("relay_servers_hint"), () => StartActivity(typeof(RelayServersActivity)));
-        AddOption("diag_title", null, ShowDiagnosticsMenu);
-
-        SetContentView(page);
-        AndroidTheme.ApplyWindowChrome(this);
-        page.RequestApplyInsets();
-
-        void AddOption(string key, string? subtitleText, Action action)
+        void StartGroup(string key)
         {
+            var header = FluentUi.SectionLabel(this, palette, AndroidStrings.Get(key));
+            header.SetPadding(Dp(4), Dp(16), Dp(4), Dp(6));
+            shell.AddView(header);
+            card = new LinearLayout(this) { Orientation = Orientation.Vertical };
+            card.Background = AndroidTheme.MakeRounded(palette.CardBackground, Dp(12), palette.CardStroke, Dp(1));
+            card.Elevation = palette.IsLight ? Dp(1) : 0f;
+            card.ClipToOutline = true;
+            shell.AddView(card, new LinearLayout.LayoutParams(-1, -2));
+            firstRow = true;
+        }
+        void AddOption(int iconResource, string key, string? subtitleText, Action action)
+        {
+            var owner = card!;
             if (!firstRow)
             {
                 var rowDivider = new View(this);
                 rowDivider.SetBackgroundColor(palette.CardStroke);
-                var divLp = new LinearLayout.LayoutParams(-1, Dp(1)) { LeftMargin = Dp(16), RightMargin = Dp(16) };
-                card.AddView(rowDivider, divLp);
+                owner.AddView(rowDivider, new LinearLayout.LayoutParams(-1, Dp(1))
+                {
+                    LeftMargin = Dp(62),
+                    RightMargin = Dp(8)
+                });
             }
             firstRow = false;
 
             var row = new LinearLayout(this) { Orientation = Orientation.Horizontal, Clickable = true, Focusable = true };
             row.SetGravity(GravityFlags.CenterVertical);
-            row.SetPadding(Dp(16), Dp(14), Dp(16), Dp(14));
-            row.SetMinimumHeight(Dp(56));
+            row.SetPadding(Dp(14), Dp(10), Dp(10), Dp(10));
+            row.SetMinimumHeight(Dp(62));
             row.Background = AndroidTheme.MakeInteractive(Color.Transparent, 0, palette.RippleColor);
             row.Click += (_, _) => action();
 
+            row.AddView(FluentUi.IconTile(this, palette, iconResource, 36, 20),
+                new LinearLayout.LayoutParams(Dp(36), Dp(36)) { RightMargin = Dp(12) });
             var textCol = new LinearLayout(this) { Orientation = Orientation.Vertical };
             var label = new TextView(this) { Text = AndroidStrings.Get(key), TextSize = 15 };
             label.SetTextColor(palette.PrimaryText);
@@ -125,14 +122,27 @@ public sealed partial class SettingsActivity : Activity
                 textCol.AddView(sub);
             }
             row.AddView(textCol, new LinearLayout.LayoutParams(0, -2, 1f));
-
-            var chevron = new TextView(this) { Text = "›", TextSize = 20 };
-            chevron.SetTextColor(palette.SecondaryText);
-            chevron.SetPadding(Dp(12), 0, 0, 0);
-            row.AddView(chevron, new LinearLayout.LayoutParams(-2, -2));
-
-            card.AddView(row, new LinearLayout.LayoutParams(-1, -2));
+            row.AddView(FluentUi.Icon(this, Resource.Drawable.ic_fluent_chevron_right_24, palette.SecondaryText, 20),
+                new LinearLayout.LayoutParams(Dp(20), Dp(20)) { LeftMargin = Dp(6) });
+            owner.AddView(row, new LinearLayout.LayoutParams(-1, -2));
         }
+
+        StartGroup("settings_group_appearance");
+        AddOption(Resource.Drawable.ic_fluent_translate_24, "select_language", currentLang, ShowLanguageDialog);
+        AddOption(Resource.Drawable.ic_fluent_palette_24, "select_theme", currentTheme, ShowThemeDialog);
+        StartGroup("settings_group_connection");
+        AddOption(Resource.Drawable.ic_fluent_image_24, "video_picture_mode", currentPicture, ShowPictureModeDialog);
+        AddOption(Resource.Drawable.ic_fluent_swap_horiz_24, "video_transport",
+            AndroidStrings.Get(TransportKey(VideoTransportPreference.Read(this))), ShowTransportDialog);
+        AddOption(Resource.Drawable.ic_fluent_volume_up_24, "audio_quality", currentAudio, ShowAudioQualityDialog);
+        StartGroup("settings_group_relay");
+        AddOption(Resource.Drawable.ic_fluent_dns_24, "relay_servers", AndroidStrings.Get("relay_servers_hint"),
+            () => StartActivity(typeof(RelayServersActivity)));
+        AddOption(Resource.Drawable.ic_fluent_bug_24, "diag_title", null, ShowDiagnosticsMenu);
+
+        SetContentView(page);
+        AndroidTheme.ApplyWindowChrome(this);
+        page.RequestApplyInsets();
     }
 
     static string TransportKey(NetworkMode mode) => mode switch

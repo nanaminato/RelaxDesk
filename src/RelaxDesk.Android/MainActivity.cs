@@ -33,7 +33,8 @@ public sealed partial class MainActivity : Activity
     TextView mainTitle = null!;
     LinearLayout contentColumn = null!;
     LinearLayout pcListContainer = null!;
-    Button btnAddPc = null!, btnMoreMenu = null!;
+    Button btnAddPc = null!;
+    ImageButton btnMoreMenu = null!;
     TextView txtSectionTitle = null!;
 
     int insetTop, insetBottom, insetLeft, insetRight;
@@ -60,7 +61,7 @@ public sealed partial class MainActivity : Activity
         contentColumn = FindViewById<LinearLayout>(Resource.Id.main_content_column)!;
         pcListContainer = FindViewById<LinearLayout>(Resource.Id.pc_list_container)!;
         btnAddPc = FindViewById<Button>(Resource.Id.btn_add_pc)!;
-        btnMoreMenu = FindViewById<Button>(Resource.Id.btn_more_menu)!;
+        btnMoreMenu = FindViewById<ImageButton>(Resource.Id.btn_more_menu)!;
         txtSectionTitle = FindViewById<TextView>(Resource.Id.txt_section_title)!;
 
         // Android 15+ edge-to-edge: apply system bar & display cutout insets cleanly.
@@ -123,7 +124,6 @@ public sealed partial class MainActivity : Activity
     void ApplyLocalization()
     {
         btnAddPc.Text = AndroidStrings.Get("add_pc");
-        btnMoreMenu.Text = "⚙";
         btnMoreMenu.ContentDescription = AndroidStrings.Get("settings_title");
         txtSectionTitle.Text = AndroidStrings.Get("saved_pcs");
     }
@@ -141,9 +141,10 @@ public sealed partial class MainActivity : Activity
 
         btnAddPc.SetTextColor(p.AccentText);
         btnAddPc.Background = AndroidTheme.MakeInteractive(p.AccentBg, Dp(8), Color.ParseColor("#33FFFFFF"));
+        btnAddPc.SetTypeface(Typeface.Default, TypefaceStyle.Bold);
 
-        btnMoreMenu.SetTextColor(p.ButtonNeutralText);
-        btnMoreMenu.Background = AndroidTheme.MakeInteractive(p.ButtonNeutralBg, Dp(8), p.RippleColor, p.CardStroke, Dp(1));
+        btnMoreMenu.ImageTintList = ColorStateList.ValueOf(p.PrimaryText);
+        btnMoreMenu.Background = AndroidTheme.MakeInteractive(Color.Transparent, Dp(21), p.RippleColor);
     }
 
     void ApplyResponsiveLayout()
@@ -158,10 +159,10 @@ public sealed partial class MainActivity : Activity
         int appBarStart = Dp(compact ? 14 : 18);
         int appBarEnd = Dp(compact ? 10 : 12);
 
-        appBar.SetPadding(appBarStart + insetLeft, Dp(12) + insetTop, appBarEnd + insetRight, Dp(12));
+        appBar.SetPadding(appBarStart + insetLeft, Dp(8) + insetTop, appBarEnd + insetRight, Dp(8));
         root.SetPadding(0, 0, 0, insetBottom);
 
-        int maxContentWidthPx = Dp(1080);
+        int maxContentWidthPx = Dp(960);
         int targetWidth = safeWidthPx > maxContentWidthPx ? maxContentWidthPx : ViewGroup.LayoutParams.MatchParent;
         var colLp = contentColumn.LayoutParameters ?? new LinearLayout.LayoutParams(targetWidth, ViewGroup.LayoutParams.WrapContent);
         if (colLp.Width != targetWidth)
@@ -174,23 +175,51 @@ public sealed partial class MainActivity : Activity
         txtSectionTitle.SetPadding(sidePad + Dp(4), Dp(16), sidePad + Dp(4), Dp(8));
         pcListContainer.SetPadding(sidePad, Dp(4), sidePad, Dp(24));
 
-        currentColumns = widthDp >= 900f ? 3 : widthDp >= 600f ? 2 : 1;
+        currentColumns = widthDp >= 1100f ? 3 : widthDp >= 700f ? 2 : 1;
     }
 
     void ShowAddComputer()
     {
-        string[] methods = [AndroidStrings.Get("Directory.UseDirect"), AndroidStrings.Get("Directory.ViewerEntry"),
-            AndroidStrings.Get("qr_scan")];
-        AndroidTheme.CreateDialogBuilder(this)
-            .SetTitle(AndroidStrings.Get("dialog_add_pc"))!
-            .SetItems(methods, (_, e) =>
+        var builder = AndroidTheme.CreateDialogBuilder(this);
+        var context = builder.Context!;
+        var palette = AndroidTheme.GetPalette(this);
+        var panel = new LinearLayout(context) { Orientation = Orientation.Vertical };
+        panel.SetPadding(Dp(16), Dp(14), Dp(16), Dp(6));
+        var heading = FluentUi.Text(context, AndroidStrings.Get("dialog_add_pc"), 19, palette.PrimaryText, semibold: true);
+        heading.SetPadding(Dp(6), 0, 0, Dp(8));
+        panel.AddView(heading);
+        AlertDialog? chooser = null;
+        void Choice(int iconResource, string key, Action action)
+        {
+            var row = new LinearLayout(context) { Orientation = Orientation.Horizontal, Clickable = true, Focusable = true };
+            row.SetGravity(GravityFlags.CenterVertical);
+            row.SetPadding(Dp(4), Dp(8), Dp(4), Dp(8));
+            row.SetMinimumHeight(Dp(60));
+            row.Background = AndroidTheme.MakeInteractive(Color.Transparent, Dp(10), palette.RippleColor);
+            row.AddView(FluentUi.IconTile(context, palette, iconResource, 40, 22),
+                new LinearLayout.LayoutParams(Dp(40), Dp(40)) { RightMargin = Dp(12) });
+            row.AddView(FluentUi.Text(context, AndroidStrings.Get(key), 15.5f, palette.PrimaryText, semibold: true),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f));
+            row.AddView(FluentUi.Icon(context, Resource.Drawable.ic_fluent_chevron_right_24, palette.SecondaryText, 20),
+                new LinearLayout.LayoutParams(Dp(20), Dp(20)) { LeftMargin = Dp(6) });
+            row.Click += (_, _) =>
             {
-                if (e.Which == 0) ShowHostDialog(null);
-                else if (e.Which == 1) ShowDirectoryDialog();
-                else StartActivityForResult(typeof(ConnectionQrScannerActivity), ScanConnectionQrRequest);
-            })!
-            .SetNegativeButton(AndroidStrings.Get("cancel"), (_, _) => { })!
-            .Show();
+                chooser?.Dismiss();
+                action();
+            };
+            panel.AddView(row, new LinearLayout.LayoutParams(-1, -2));
+        }
+        Choice(Resource.Drawable.ic_fluent_desktop_24, "Directory.UseDirect", () => ShowHostDialog(null));
+        Choice(Resource.Drawable.ic_fluent_dns_24, "Directory.ViewerEntry", () => ShowDirectoryDialog());
+        Choice(Resource.Drawable.ic_fluent_qr_code_24, "qr_scan",
+            () => StartActivityForResult(typeof(ConnectionQrScannerActivity), ScanConnectionQrRequest));
+        builder.SetView(panel)!.SetNegativeButton(AndroidStrings.Get("cancel"), (_, _) => { });
+        chooser = builder.Create()!;
+        chooser.Show();
+        int width = Math.Min(Dp(460), Resources!.DisplayMetrics!.WidthPixels - Dp(24));
+        chooser.Window?.SetLayout(Math.Max(1, width), ViewGroup.LayoutParams.WrapContent);
+        if (chooser.GetButton((int)DialogButtonType.Negative) is { } cancelButton)
+            cancelButton.SetTextColor(palette.AccentBg);
     }
 
     protected override void OnActivityResult(int requestCode, Result resultCode, Intent? data)
@@ -233,28 +262,31 @@ public sealed partial class MainActivity : Activity
         var hosts = ConnectionStore.Load(this);
         if (hosts.Count == 0)
         {
-            var empty = new TextView(this)
-            {
-                Text = AndroidStrings.Get("empty_hint"),
-                TextSize = 14f,
-                Gravity = GravityFlags.Center
-            };
-            empty.SetTextColor(p.SecondaryText);
-            empty.SetPadding(Dp(24), Dp(48), Dp(24), Dp(48));
-            pcListContainer.AddView(empty);
+            var empty = new LinearLayout(this) { Orientation = Orientation.Vertical };
+            empty.SetGravity(GravityFlags.CenterHorizontal);
+            empty.SetPadding(Dp(24), Dp(56), Dp(24), Dp(56));
+            empty.AddView(FluentUi.IconTile(this, p, Resource.Drawable.ic_fluent_desktop_24, 80, 38));
+            var title = FluentUi.Text(this, AndroidStrings.Get("saved_pcs"), 18, p.PrimaryText, semibold: true);
+            title.SetPadding(0, Dp(18), 0, 0);
+            empty.AddView(title);
+            var hint = FluentUi.Text(this, AndroidStrings.Get("empty_hint"), 14, p.SecondaryText);
+            hint.Gravity = GravityFlags.Center;
+            hint.SetPadding(0, Dp(8), 0, 0);
+            empty.AddView(hint);
+            pcListContainer.AddView(empty, new LinearLayout.LayoutParams(-1, -2));
             return;
         }
 
         var inflater = LayoutInflater!;
         int cols = Math.Max(1, currentColumns);
-        int gap = Dp(10);
+        int gap = Dp(12);
 
         if (cols == 1)
         {
             foreach (var entry in hosts)
             {
                 var card = InflatePcCard(inflater, pcListContainer, entry, p);
-                pcListContainer.AddView(card);
+                pcListContainer.AddView(card, new LinearLayout.LayoutParams(-1, -2) { BottomMargin = gap });
             }
             return;
         }
@@ -297,26 +329,30 @@ public sealed partial class MainActivity : Activity
         card.Background = AndroidTheme.MakeInteractive(p.CardBackground, Dp(12), p.RippleColor, p.CardStroke, Dp(1));
         card.Elevation = p.IsLight ? Dp(1) : 0f;
 
-        var badge = card.FindViewById<TextView>(Resource.Id.card_pc_badge)!;
-        badge.Background = AndroidTheme.MakeRounded(p.AccentSubtleBg, Dp(10));
-        badge.SetTextColor(p.AccentSubtleText);
+        var badge = card.FindViewById<ImageView>(Resource.Id.card_pc_badge)!;
+        badge.Background = AndroidTheme.MakeRounded(p.AccentSubtleBg, Dp(12));
+        badge.ImageTintList = ColorStateList.ValueOf(p.AccentSubtleText);
 
         var nameView = card.FindViewById<TextView>(Resource.Id.card_pc_name)!;
         nameView.Text = string.IsNullOrWhiteSpace(entry.Name) ? entry.Host : entry.Name;
         nameView.SetTextColor(p.PrimaryText);
 
-        var detailView = card.FindViewById<TextView>(Resource.Id.card_pc_detail)!;
-        detailView.Text = entry.Relay is { } relay
+        var routeView = card.FindViewById<TextView>(Resource.Id.card_pc_route)!;
+        routeView.Text = entry.Relay is { } relay
             ? AndroidStrings.Format("Directory.RelaySelected", relay.DeviceId)
-            : $"{entry.Host}:{entry.Port}  •  {entry.Username}";
+            : $"{entry.Host}:{entry.Port}";
+        routeView.SetTextColor(p.SecondaryText);
+
+        var detailView = card.FindViewById<TextView>(Resource.Id.card_pc_detail)!;
+        detailView.Text = "";
         detailView.SetTextColor(p.SecondaryText);
         if (presenceScan is { } scan)
             _ = UpdatePresence(entry, detailView, scan.Token);
 
-        var editBtn = card.FindViewById<Button>(Resource.Id.card_btn_edit)!;
-        editBtn.Text = AndroidStrings.Get("edit");
-        editBtn.SetTextColor(p.ButtonNeutralText);
-        editBtn.Background = AndroidTheme.MakeInteractive(p.ButtonNeutralBg, Dp(8), p.RippleColor, p.CardStroke, Dp(1));
+        var editBtn = card.FindViewById<ImageButton>(Resource.Id.card_btn_edit)!;
+        editBtn.ContentDescription = AndroidStrings.Get("edit");
+        editBtn.ImageTintList = ColorStateList.ValueOf(p.SecondaryText);
+        editBtn.Background = AndroidTheme.MakeInteractive(Color.Transparent, Dp(20), p.RippleColor);
         editBtn.Click += (_, _) =>
         {
             if (entry.Relay is not null) ShowDirectoryDialog(entry);
@@ -343,8 +379,9 @@ public sealed partial class MainActivity : Activity
             RecentDirectAddress(entry) is { } discovered && !endpoints.Contains(discovered))
             endpoints = [discovered, .. endpoints];
         if (routes.Length == 0 && endpoints.Length == 0) return;
-        string original = detail.Text ?? "";
-        detail.Text = original + " · " + AndroidStrings.Get("Devices.Checking");
+        var palette = AndroidTheme.GetPalette(this);
+        detail.Text = "● " + AndroidStrings.Get("Devices.Checking");
+        detail.SetTextColor(palette.SecondaryText);
         try
         {
             TimeSpan? directRoundTrip = null;
@@ -372,9 +409,18 @@ public sealed partial class MainActivity : Activity
                 directResult == "Devices.Unverified" || directoryResult == "Devices.Unverified" ? "Devices.Unverified" :
                 directoryResult ?? directResult ?? "Devices.Unknown";
             if (!cancellation.IsCancellationRequested)
-                detail.Text = original + " · " + AndroidStrings.Get(result) +
+            {
+                detail.Text = "● " + AndroidStrings.Get(result) +
                     (result == "Devices.DirectOnline" && directRoundTrip is { } rtt
                         ? $" · RTT {rtt.TotalMilliseconds:F1} ms" : "");
+                detail.SetTextColor(result switch
+                {
+                    "Devices.DirectOnline" or "Devices.Online" => palette.SuccessSubtleText,
+                    "Devices.Unverified" => palette.WarningSubtleText,
+                    "Devices.DirectOffline" or "Devices.Offline" => palette.DangerSubtleText,
+                    _ => palette.SecondaryText
+                });
+            }
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
 
@@ -585,23 +631,49 @@ public sealed partial class MainActivity : Activity
         };
         if (withRelay) choices.Add((ConnectionPathPreference.RelayOnly, "Devices.RelayOnly"));
         choices.Add((ConnectionPathPreference.SpecifiedDirect, "Devices.SpecifiedDirect"));
-        var label = new TextView(context) { Text = AndroidStrings.Get("Devices.PathPreference") };
-        var path = new Spinner(context);
-        var adapter = new ArrayAdapter<string>(context, global::Android.Resource.Layout.SimpleSpinnerItem,
-            choices.Select(choice => AndroidStrings.Get(choice.Label)).ToArray());
-        adapter.SetDropDownViewResource(global::Android.Resource.Layout.SimpleSpinnerDropDownItem);
-        path.Adapter = adapter;
-        path.SetSelection(Math.Max(0, choices.FindIndex(choice => choice.Mode == entry?.PathPreference)));
+        int selectedIndex = Math.Max(0, choices.FindIndex(choice =>
+            choice.Mode == (entry?.PathPreference ?? ConnectionPathPreference.Automatic)));
+        var label = FluentUi.Text(context, AndroidStrings.Get("Devices.PathPreference"), 12.5f, palette.SecondaryText);
+        label.SetPadding(Dp(4), Dp(8), 0, Dp(4));
         parent.AddView(label);
-        parent.AddView(path);
-        var required = AddDialogField(context, parent, palette, AndroidStrings.Get("Devices.RequiredEndpoint"),
+        var selector = new LinearLayout(context) { Orientation = Orientation.Horizontal, Clickable = true, Focusable = true };
+        selector.SetGravity(GravityFlags.CenterVertical);
+        selector.SetMinimumHeight(Dp(48));
+        selector.SetPadding(Dp(12), Dp(8), Dp(10), Dp(8));
+        selector.Background = AndroidTheme.MakeInteractive(palette.ButtonNeutralBg, Dp(8), palette.RippleColor,
+            palette.CardStroke, Dp(1));
+        var valueView = FluentUi.Text(context, AndroidStrings.Get(choices[selectedIndex].Label), 15, palette.PrimaryText);
+        selector.AddView(valueView, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f));
+        selector.AddView(FluentUi.Icon(context, Resource.Drawable.ic_fluent_chevron_down_24, palette.SecondaryText, 22),
+            new LinearLayout.LayoutParams(Dp(22), Dp(22)) { LeftMargin = Dp(6) });
+        parent.AddView(selector, new LinearLayout.LayoutParams(-1, -2) { BottomMargin = Dp(4) });
+        var required = AddLabeledField(context, parent, palette, "Devices.RequiredEndpoint",
             entry?.RequiredDirectEndpoint?.ToString() ?? "");
+        var requiredLabel = parent.GetChildAt(parent.ChildCount - 2)!;
         required.SetFilters([new InputFilterLengthFilter(264)]);
-        ConnectionPathPreference Selected() => choices[Math.Max(0, path.SelectedItemPosition)].Mode;
-        void Update() => required.Visibility = Selected() == ConnectionPathPreference.SpecifiedDirect
-            ? ViewStates.Visible : ViewStates.Gone;
-        path.ItemSelected += (_, _) => Update();
-        Update();
+        ConnectionPathPreference Selected() => choices[selectedIndex].Mode;
+        void UpdateVisibility()
+        {
+            valueView.Text = AndroidStrings.Get(choices[selectedIndex].Label);
+            bool specified = Selected() == ConnectionPathPreference.SpecifiedDirect;
+            required.Visibility = specified ? ViewStates.Visible : ViewStates.Gone;
+            requiredLabel.Visibility = specified ? ViewStates.Visible : ViewStates.Gone;
+        }
+        UpdateVisibility();
+        selector.Click += (_, _) =>
+        {
+            string[] labels = choices.Select(choice => AndroidStrings.Get(choice.Label)).ToArray();
+            AndroidTheme.CreateDialogBuilder(this)
+                .SetTitle(AndroidStrings.Get("Devices.PathPreference"))!
+                .SetSingleChoiceItems(labels, selectedIndex, (sender, e) =>
+                {
+                    selectedIndex = e.Which;
+                    UpdateVisibility();
+                    (sender as Dialog)?.Dismiss();
+                })!
+                .SetNegativeButton(AndroidStrings.Get("cancel"), (_, _) => { })!
+                .Show();
+        };
         return (Selected, required);
     }
 

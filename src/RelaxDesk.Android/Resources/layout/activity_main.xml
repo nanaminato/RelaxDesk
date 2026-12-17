@@ -47,17 +47,17 @@
         android:paddingRight="14dp"
         tools:text="+ Add PC" />
 
-    <Button
+    <ImageButton
         android:id="@+id/btn_more_menu"
-        android:layout_width="38dp"
-        android:layout_height="36dp"
-        android:minWidth="0dp"
+        android:layout_width="42dp"
+        android:layout_height="42dp"
         android:layout_marginLeft="8dp"
-        android:text="⋮"
-        android:textSize="18sp"
-        android:textColor="#FFFFFFFF"
+        android:padding="10dp"
+        android:src="@drawable/ic_fluent_settings_24"
+        android:scaleType="centerInside"
+        android:contentDescription="@null"
         android:background="@drawable/bg_pill_dark"
-        android:padding="0dp" />
+        tools:ignore="ContentDescription" />
   </LinearLayout>
 
   <View

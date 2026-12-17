@@ -46,7 +46,13 @@ internal readonly record struct ThemePalette(
     Color KeyText,
     Color HudBg,
     Color HudText,
-    Color RippleColor);
+    Color RippleColor,
+    Color SuccessSubtleBg,
+    Color SuccessSubtleText,
+    Color WarningSubtleBg,
+    Color WarningSubtleText,
+    Color DangerSubtleBg,
+    Color DangerSubtleText);
 
 internal static class AndroidTheme
 {
@@ -62,6 +68,12 @@ internal static class AndroidTheme
     {
         var p = AppearancePalette.For(theme);
         bool light = theme != AppearanceTheme.Dark;
+        Color successBg = Color.ParseColor(light ? "#E7F6EC" : "#173D2A");
+        Color successText = Color.ParseColor(light ? "#0E6B33" : "#7DDB9F");
+        Color warningBg = Color.ParseColor(light ? "#FFF4CE" : "#43351A");
+        Color warningText = Color.ParseColor(light ? "#7A4D00" : "#F2C66D");
+        Color dangerSubtleBg = Color.ParseColor(light ? "#FDE7E9" : "#482321");
+        Color dangerSubtleText = Color.ParseColor(light ? "#B3261E" : "#FFB4AB");
         return new(
             IsLight: light,
             PageBackground: Color.ParseColor(p.Background),
@@ -90,7 +102,13 @@ internal static class AndroidTheme
             KeyText: Color.ParseColor(p.Text),
             HudBg: Color.ParseColor(p.Surface),
             HudText: Color.ParseColor(p.AccentText),
-            RippleColor: Color.ParseColor(light ? "#1A000000" : "#29FFFFFF"));
+            RippleColor: Color.ParseColor(light ? "#1A000000" : "#29FFFFFF"),
+            SuccessSubtleBg: successBg,
+            SuccessSubtleText: successText,
+            WarningSubtleBg: warningBg,
+            WarningSubtleText: warningText,
+            DangerSubtleBg: dangerSubtleBg,
+            DangerSubtleText: dangerSubtleText);
     }
 
     static AppThemeMode currentMode = AppThemeMode.System;
@@ -180,15 +198,15 @@ internal static class AndroidTheme
         int Dp(int value) => (int)Math.Round(value * field.Resources!.DisplayMetrics!.Density);
         var border = new StateListDrawable();
         border.AddState([global::Android.Resource.Attribute.StateFocused],
-            MakeRounded(palette.CardBackground, Dp(6), palette.AccentBg, Dp(2)));
-        border.AddState([], MakeRounded(palette.CardBackground, Dp(6), palette.HintText, Dp(1)));
+            MakeRounded(palette.CardBackground, Dp(8), palette.AccentBg, Dp(2)));
+        border.AddState([], MakeRounded(palette.CardBackground, Dp(8), palette.CardStroke, Dp(1)));
         field.BackgroundTintList = null;
         field.Background = border;
         field.SetTextColor(palette.PrimaryText);
         field.SetHintTextColor(palette.HintText);
         field.TextSize = 15;
-        field.SetMinimumHeight(Dp(48));
-        field.SetPadding(Dp(12), Dp(9), Dp(12), Dp(9));
+        field.SetMinHeight(Dp(48));
+        field.SetPadding(Dp(12), Dp(8), Dp(12), Dp(8));
     }
 
     public static void AddAction(LinearLayout panel, Button button, ThemePalette palette, bool primary = false)

@@ -131,10 +131,11 @@ public sealed partial class RemoteSessionActivity
 
     void ApplyLocalization()
     {
-        hostInput.Hint = AndroidStrings.Get("hint_host");
-        portInput.Hint = AndroidStrings.Get("hint_port");
-        userInput.Hint = AndroidStrings.Get("hint_user");
-        passInput.Hint = AndroidStrings.Get("hint_password");
+        connectHostLabel.Text = AndroidStrings.Get("hint_host");
+        connectPortLabel.Text = AndroidStrings.Get("hint_port");
+        connectUserLabel.Text = AndroidStrings.Get("hint_user");
+        connectPassLabel.Text = AndroidStrings.Get("hint_password");
+        hostInput.Hint = portInput.Hint = userInput.Hint = passInput.Hint = "";
         rememberPassCheck.Text = AndroidStrings.Get("remember_password");
         backListBtn.Text = AndroidStrings.Get("back_list");
         connectBtn.Text = AndroidStrings.Get("connect_btn");
@@ -158,6 +159,15 @@ public sealed partial class RemoteSessionActivity
         connectCard.Background = AndroidTheme.MakeRounded(p.CardBackground, Dp(12), p.CardStroke, Dp(1));
         connectCard.Elevation = p.IsLight ? Dp(4) : 0f;
         statusText.SetTextColor(p.PrimaryText);
+        connectName.SetTextColor(p.PrimaryText);
+        connectRoute.SetTextColor(p.AccentSubtleText);
+        connectRoute.Background = AndroidTheme.MakeRounded(p.AccentSubtleBg, Dp(999));
+        connectRoute.SetPadding(Dp(10), Dp(4), Dp(10), Dp(4));
+        connectIcon.Background = AndroidTheme.MakeRounded(p.AccentSubtleBg, Dp(12));
+        connectIcon.ImageTintList = ColorStateList.ValueOf(p.AccentSubtleText);
+        foreach (var label in new[] { connectHostLabel, connectPortLabel, connectUserLabel, connectPassLabel })
+            label.SetTextColor(p.SecondaryText);
+        connectProgress.IndeterminateTintList = ColorStateList.ValueOf(p.AccentBg);
 
         void StyleEditText(EditText edit) => AndroidTheme.StyleField(edit, p);
         StyleEditText(hostInput);
@@ -317,6 +327,7 @@ public sealed partial class RemoteSessionActivity
     void ShowConnectionProgress(bool connecting)
     {
         connectionFields.Visibility = connectBtn.Visibility = connecting ? ViewStates.Gone : ViewStates.Visible;
+        connectProgress.Visibility = connecting ? ViewStates.Visible : ViewStates.Gone;
         if (connecting) statusText.Text = AndroidStrings.Get("status_connecting_tls");
     }
 

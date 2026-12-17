@@ -6,6 +6,7 @@ using System.Text.Json;
 using Android.App;
 using Android.Content;
 using Android.Content.PM;
+using Android.Content.Res;
 using Android.Graphics;
 using Android.OS;
 using Android.Text;
@@ -15,10 +16,11 @@ using Android.Window;
 using RelaxDesk.Core.Rendezvous;
 using OperationCanceledException = System.OperationCanceledException;
 using Orientation = Android.Widget.Orientation;
+using Resource = RelaxDesk.Android.Resource;
 
 namespace RelaxDesk.Mobile;
 
-/// <summary>Adds, removes and activates Relay servers for the Android Viewer.</summary>
+/// <summary>Adds, edits, removes and activates Relay servers for the Android Viewer.</summary>
 [Activity(Exported = false, EnableOnBackInvokedCallback = true, Theme = "@android:style/Theme.DeviceDefault.NoActionBar",
     ConfigurationChanges = ConfigChanges.Orientation | ConfigChanges.ScreenSize | ConfigChanges.SmallestScreenSize |
         ConfigChanges.ScreenLayout | ConfigChanges.UiMode)]
@@ -28,19 +30,21 @@ public sealed class RelayServersActivity : Activity
     ThemePalette palette;
     readonly Dictionary<(Uri, Guid), (ViewerAccessState? State, DateTimeOffset? CheckedAt)> lastAccess = [];
     readonly Dictionary<(Uri, Guid), ViewerAccessState?> listAccess = [];
-    TextView? accessStatus, lastCheck, status;
+    readonly HashSet<(Uri, Guid)> listChecked = [];
+    TextView? accessStatus, lastCheck, status, accessDetail;
+    ImageView? accessIcon;
     EditText? origin, displayName, invite, adminAddress;
-    ScrollView? listScroll;
-    LinearLayout? activationFields;
+    LinearLayout? activationFields, adminBody;
+    ImageView? adminChevron;
     readonly List<View> navigation = [];
-    readonly Dictionary<(Uri, Guid), Button> listRows = [];
-    int listScrollY;
-    CheckBox? useProxy, customAdmin;
-    Button? save, activate, openAdmin, approve, refresh, more;
+    readonly Dictionary<(Uri, Guid), TextView> listRows = [];
+    Switch? useProxy, customAdmin;
+    Button? save, activate, openAdmin, approve, refresh, removeServer;
+    ImageButton? more;
     CancellationTokenSource? operation, accessQuery;
     DeviceDirectorySettings? current;
     ViewerAccessState? currentAccess;
-    bool accessChecking, resumed;
+    bool accessChecking, resumed, adminExpanded;
     BackCallback? systemBack;
 
     protected override void OnCreate(Bundle? savedInstanceState)
@@ -97,15 +101,17 @@ public sealed class RelayServersActivity : Activity
         accessQuery = null;
         currentAccess = null;
         accessChecking = false;
-        if (listScroll is not null) listScrollY = listScroll.ScrollY;
-        listScroll = null;
+        adminExpanded = false;
         navigation.Clear();
         listRows.Clear();
         origin = displayName = invite = adminAddress = null;
         useProxy = customAdmin = null;
-        activationFields = null;
-        accessStatus = lastCheck = status = null;
-        save = activate = openAdmin = approve = refresh = more = null;
+        activationFields = adminBody = null;
+        adminChevron = null;
+        accessStatus = lastCheck = status = accessDetail = null;
+        accessIcon = null;
+        save = activate = openAdmin = approve = refresh = removeServer = null;
+        more = null;
         bool loadFailed = false;
         try { servers.Clear(); servers.AddRange(RelayServerStore.Load(this)); }
         catch (Exception error) when (error is IOException or InvalidDataException) { loadFailed = true; }
@@ -115,72 +121,58 @@ public sealed class RelayServersActivity : Activity
         page.SetBackgroundColor(palette.PageBackground);
         page.SetOnApplyWindowInsetsListener(new MainActivity.InsetsListener((top, bottom, left, right) =>
             page.SetPadding(left, top, right, bottom)));
+
         var bar = new LinearLayout(this);
         bar.SetGravity(GravityFlags.CenterVertical);
-        bar.SetBackgroundColor(palette.AppBarBackground);
-        bar.SetPadding(Dp(12), Dp(10), Dp(16), Dp(10));
-        var back = Action("settings_back");
-        back.Text = "‹";
-        back.TextSize = 22;
-        back.ContentDescription = AndroidStrings.Get("settings_back");
+        bar.SetBackgroundColor(palette.PageBackground);
+        bar.SetPadding(Dp(6), Dp(6), Dp(10), Dp(6));
+        bar.SetMinimumHeight(Dp(58));
+        var back = FluentUi.IconButton(this, palette, Resource.Drawable.ic_fluent_arrow_left_24,
+            AndroidStrings.Get("settings_back"));
         back.Click += (_, _) => NavigateBack();
-        bar.AddView(back, new LinearLayout.LayoutParams(Dp(44), Dp(44)));
-        bool split = (Resources?.Configuration?.ScreenWidthDp ?? 0) >= 720 && !adding;
-        var title = SectionTitle(adding ? "Directory.AddServer" : current is not null && !split
-            ? "Directory.Title" : "relay_servers");
-        title.TextSize = 20;
-        title.SetPadding(Dp(14), 0, Dp(12), 0);
-        bar.AddView(title, new LinearLayout.LayoutParams(0, -2, 1f));
-        if (!adding && (current is null || split))
+        bar.AddView(back);
+        string titleText = adding ? AndroidStrings.Get("Directory.AddServer")
+            : current is not null ? AndroidStrings.Get("Directory.Title") : AndroidStrings.Get("relay_servers");
+        var title = FluentUi.Text(this, titleText, 22, palette.PrimaryText, semibold: true);
+        title.SetSingleLine(true);
+        title.Ellipsize = TextUtils.TruncateAt.End;
+        title.SetPadding(Dp(6), 0, Dp(8), 0);
+        bar.AddView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f));
+        if (!adding)
         {
-            var add = Action("Directory.AddServer");
-            add.Click += (_, _) => Show(adding: true);
-            bar.AddView(add);
-            navigation.Add(add);
-        }
-        if (current is not null)
-        {
-            more = Action("Directory.ServerActions");
-            more.Text = "⋮";
-            more.ContentDescription = AndroidStrings.Get("Directory.ServerActions");
-            more.Click += (_, _) => ShowServerMenu();
-            bar.AddView(more, new LinearLayout.LayoutParams(Dp(48), Dp(44)));
+            if (current is null)
+            {
+                var add = FluentUi.Button(this, palette, AndroidStrings.Get("Directory.AddServer"), primary: true,
+                    heightDp: 36, textSp: 13);
+                add.SetPadding(Dp(12), 0, Dp(12), 0);
+                add.Click += (_, _) => Show(adding: true);
+                bar.AddView(add, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, Dp(36)));
+                navigation.Add(add);
+            }
+            else
+            {
+                more = FluentUi.IconButton(this, palette, Resource.Drawable.ic_fluent_more_horizontal_24,
+                    AndroidStrings.Get("Directory.ServerActions"));
+                more.Click += (_, _) => ShowServerMenu();
+                bar.AddView(more);
+            }
         }
         page.AddView(bar);
-        var divider = new View(this);
-        divider.SetBackgroundColor(palette.AppBarDivider);
-        page.AddView(divider, new LinearLayout.LayoutParams(-1, Dp(1)));
-        var body = new LinearLayout(this) { Orientation = split ? Orientation.Horizontal : Orientation.Vertical };
-        page.AddView(body, new LinearLayout.LayoutParams(-1, 0, 1f));
-        if (split || !adding && current is null)
+
+        var scroll = new ScrollView(this) { FillViewport = true };
+        var column = new LinearLayout(this) { Orientation = Orientation.Vertical };
+        var metrics = Resources!.DisplayMetrics!;
+        int targetWidth = Math.Min(Dp(760), Math.Max(1, metrics.WidthPixels - Dp(32)));
+        scroll.AddView(column, new FrameLayout.LayoutParams(targetWidth, ViewGroup.LayoutParams.WrapContent)
         {
-            var list = Pane(out var scroll);
-            listScroll = scroll;
-            body.AddView(scroll, split ? new LinearLayout.LayoutParams(Dp(300), -1) : new LinearLayout.LayoutParams(-1, -1));
-            if (loadFailed) list.AddView(Note(AndroidStrings.Get("Directory.SaveFailed")));
-            else if (servers.Count == 0) list.AddView(Note(AndroidStrings.Get("Directory.NoServers")));
-            foreach (var server in servers)
-            {
-                var row = Action("Directory.Title");
-                row.Text = RowText(server, listAccess.GetValueOrDefault((server.Origin, server.ServerId)));
-                listRows[(server.Origin, server.ServerId)] = row;
-                row.SetSingleLine(false);
-                row.Gravity = GravityFlags.Start | GravityFlags.CenterVertical;
-                if (current is not null && DeviceDirectoryCatalog.Same(current, server))
-                    row.Selected = true;
-                row.Click += (_, _) => Show(server);
-                list.AddView(row, new LinearLayout.LayoutParams(-1, -2) { BottomMargin = Dp(8) });
-                navigation.Add(row);
-            }
-            scroll.Post(() => scroll.ScrollTo(0, listScrollY));
-        }
-        if (split || adding || current is not null)
-        {
-            var detail = Pane(out var detailScroll);
-            body.AddView(detailScroll, split ? new LinearLayout.LayoutParams(0, -1, 1f) : new LinearLayout.LayoutParams(-1, -1));
-            if (adding || current is not null) BuildForm(detail, adding, proposedAddress);
-            else detail.AddView(Note(AndroidStrings.Get("Directory.SelectSavedServer")));
-        }
+            Gravity = GravityFlags.CenterHorizontal
+        });
+        page.AddView(scroll, new LinearLayout.LayoutParams(-1, 0, 1f));
+
+        if (adding) BuildAddPage(column, proposedAddress);
+        else if (current is { } server) BuildDetailPage(column, server);
+        else BuildListPage(column, loadFailed);
+
         SetContentView(page);
         AndroidTheme.ApplyWindowChrome(this);
         page.RequestApplyInsets();
@@ -188,84 +180,387 @@ public sealed class RelayServersActivity : Activity
         if (current is not null) _ = RefreshAccessAsync();
     }
 
-    LinearLayout Pane(out ScrollView scroll)
+    void BuildListPage(LinearLayout column, bool loadFailed)
     {
-        scroll = new ScrollView(this) { FillViewport = true };
-        var shell = new LinearLayout(this) { Orientation = Orientation.Vertical, FocusableInTouchMode = true };
-        shell.SetPadding(Dp(16), Dp(16), Dp(16), Dp(24));
-        scroll.AddView(shell);
-        shell.RequestFocus();
-        return shell;
+        column.SetPadding(Dp(16), Dp(4), Dp(16), Dp(28));
+        if (loadFailed)
+        {
+            var notice = FluentUi.Notice(this, palette, AndroidStrings.Get("Directory.SaveFailed"));
+            column.AddView(notice, new LinearLayout.LayoutParams(-1, -2) { BottomMargin = Dp(10) });
+        }
+        if (servers.Count == 0)
+        {
+            var empty = new LinearLayout(this) { Orientation = Orientation.Vertical };
+            empty.SetGravity(GravityFlags.CenterHorizontal);
+            empty.SetPadding(Dp(16), Dp(48), Dp(16), Dp(48));
+            empty.AddView(FluentUi.IconTile(this, palette, Resource.Drawable.ic_fluent_dns_24, 80, 38));
+            var title = FluentUi.Text(this, AndroidStrings.Get("relay_servers"), 18, palette.PrimaryText, semibold: true);
+            title.SetPadding(0, Dp(18), 0, 0);
+            empty.AddView(title);
+            var hint = FluentUi.Text(this, AndroidStrings.Get("Directory.NoServers"), 14, palette.SecondaryText);
+            hint.Gravity = GravityFlags.Center;
+            hint.SetPadding(0, Dp(8), 0, Dp(18));
+            empty.AddView(hint);
+            var add = FluentUi.Button(this, palette, AndroidStrings.Get("Directory.AddServer"), primary: true,
+                heightDp: 44, textSp: 14);
+            add.Click += (_, _) => Show(adding: true);
+            navigation.Add(add);
+            empty.AddView(add, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, Dp(44)));
+            column.AddView(empty, new LinearLayout.LayoutParams(-1, -2));
+            return;
+        }
+        column.AddView(FluentUi.SectionLabel(this, palette, AndroidStrings.Get("Directory.SavedServers")));
+        foreach (var server in servers)
+        {
+            var card = new LinearLayout(this)
+            {
+                Orientation = Orientation.Horizontal,
+                Clickable = true,
+                Focusable = true
+            };
+            card.Background = AndroidTheme.MakeInteractive(palette.CardBackground, Dp(12), palette.RippleColor,
+                palette.CardStroke, Dp(1));
+            card.Elevation = palette.IsLight ? Dp(1) : 0f;
+            card.SetGravity(GravityFlags.CenterVertical);
+            card.SetPadding(Dp(14), Dp(14), Dp(10), Dp(14));
+            card.AddView(FluentUi.IconTile(this, palette, Resource.Drawable.ic_fluent_dns_24, 46, 23),
+                new LinearLayout.LayoutParams(Dp(46), Dp(46)) { RightMargin = Dp(12) });
+            var info = new LinearLayout(this) { Orientation = Orientation.Vertical };
+            bool named = !string.IsNullOrWhiteSpace(server.DisplayName);
+            var name = FluentUi.Text(this, named ? server.DisplayName! : server.Origin.GetLeftPart(UriPartial.Authority),
+                16, palette.PrimaryText, semibold: true);
+            name.SetSingleLine(true);
+            name.Ellipsize = TextUtils.TruncateAt.End;
+            info.AddView(name);
+            if (named)
+            {
+                var url = FluentUi.Text(this, server.Origin.GetLeftPart(UriPartial.Authority), 12.5f,
+                    palette.SecondaryText);
+                url.SetSingleLine(true);
+                url.Ellipsize = TextUtils.TruncateAt.Middle;
+                url.SetPadding(0, Dp(2), 0, 0);
+                info.AddView(url);
+            }
+            var identity = (server.Origin, server.ServerId);
+            var chip = FluentUi.Chip(this, "", palette.ButtonNeutralBg, palette.SecondaryText);
+            StyleAccessChip(chip, listAccess.GetValueOrDefault(identity), listChecked.Contains(identity));
+            listRows[identity] = chip;
+            var chipRow = new LinearLayout(this) { Orientation = Orientation.Horizontal };
+            chipRow.SetPadding(0, Dp(7), 0, 0);
+            chipRow.AddView(chip);
+            info.AddView(chipRow);
+            card.AddView(info, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f));
+            card.AddView(FluentUi.Icon(this, Resource.Drawable.ic_fluent_chevron_right_24, palette.SecondaryText, 22),
+                new LinearLayout.LayoutParams(Dp(22), Dp(22)) { LeftMargin = Dp(4) });
+            card.Click += (_, _) => Show(server);
+            column.AddView(card, new LinearLayout.LayoutParams(-1, -2) { BottomMargin = Dp(10) });
+            navigation.Add(card);
+        }
     }
 
-    void BuildForm(LinearLayout shell, bool adding, string? proposedAddress)
+    void BuildAddPage(LinearLayout column, string? proposedAddress)
     {
-        var settings = Card(shell);
-        settings.AddView(SectionTitle(adding ? "Directory.AddServer" : "Directory.Title"));
-        status = Note("");
-        status.SetTextIsSelectable(true);
-        settings.AddView(status);
-        displayName = Field(settings, "Directory.DisplayName", current?.DisplayName ?? "");
+        column.SetPadding(Dp(16), Dp(4), Dp(16), Dp(28));
+        var hero = new LinearLayout(this) { Orientation = Orientation.Horizontal };
+        hero.SetGravity(GravityFlags.CenterVertical);
+        hero.SetPadding(Dp(4), Dp(2), Dp(4), Dp(16));
+        hero.AddView(FluentUi.IconTile(this, palette, Resource.Drawable.ic_fluent_dns_24, 52, 26));
+        var intro = FluentUi.Text(this, AndroidStrings.Get("Directory.AddServerIntro"), 13.5f, palette.SecondaryText);
+        intro.SetLineSpacing(0, 1.15f);
+        intro.SetPadding(Dp(14), 0, 0, 0);
+        hero.AddView(intro, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f));
+        column.AddView(hero);
+        status = FluentUi.Notice(this, palette);
+        column.AddView(status, new LinearLayout.LayoutParams(-1, -2) { BottomMargin = Dp(12) });
+
+        var card = FluentUi.Card(this, palette);
+        origin = LabeledField(card, "Directory.Origin", proposedAddress ?? "",
+            InputTypes.ClassText | InputTypes.TextVariationUri);
+        var helper = FluentUi.Text(this, AndroidStrings.Get("Directory.AutoId"), 12.5f, palette.SecondaryText);
+        helper.SetPadding(Dp(4), Dp(2), Dp(4), Dp(6));
+        card.AddView(helper);
+        displayName = LabeledField(card, "Directory.DisplayName", "");
         displayName.SetFilters([new InputFilterLengthFilter(80)]);
-        if (adding)
-        {
-            origin = Field(settings, "Directory.Origin", proposedAddress ?? "", InputTypes.ClassText | InputTypes.TextVariationUri);
-            settings.AddView(Note(AndroidStrings.Get("Directory.AutoId")));
-        }
-        else if (current is { } server)
-        {
-            var identity = Note(server.Origin.GetLeftPart(UriPartial.Authority) + "\n" +
-                $"{AndroidStrings.Get("Directory.ServerId")}: {server.ServerId:D}");
-            identity.SetTextIsSelectable(true);
-            settings.AddView(identity);
-        }
-        useProxy = new CheckBox(this) { Text = AndroidStrings.Get("Directory.UseSystemProxy"), Checked = current?.UseSystemProxy ?? true };
-        useProxy.SetTextColor(palette.PrimaryText);
-        settings.AddView(useProxy);
-        save = Action(adding ? "Directory.AddServerAction" : "Directory.Save");
-        save.Click += async (_, _) =>
-        {
-            if (adding) await AddServerAsync();
-            else await SaveSettingsAsync();
-        };
-        settings.AddView(save, new LinearLayout.LayoutParams(-1, Dp(48)) { TopMargin = Dp(8) });
-        if (adding || current is null) return;
+        useProxy = SwitchRow(card, "Directory.UseSystemProxy", true);
+        save = FluentUi.Button(this, palette, AndroidStrings.Get("Directory.AddServerAction"), primary: true,
+            heightDp: 48, textSp: 15);
+        save.Click += async (_, _) => await AddServerAsync();
+        card.AddView(save, new LinearLayout.LayoutParams(-1, Dp(48)) { TopMargin = Dp(14) });
+        column.AddView(card);
+    }
 
-        var authorization = Card(shell);
-        authorization.AddView(SectionTitle("Directory.ViewerAuthorization"));
-        accessStatus = Note(AndroidStrings.Get(StateText(null)));
-        authorization.AddView(accessStatus);
-        lastCheck = Note("");
-        authorization.AddView(lastCheck);
-        refresh = Action("Directory.RefreshAccess");
+    void BuildDetailPage(LinearLayout column, DeviceDirectorySettings server)
+    {
+        column.SetPadding(Dp(16), Dp(4), Dp(16), Dp(28));
+        status = FluentUi.Notice(this, palette);
+        column.AddView(status, new LinearLayout.LayoutParams(-1, -2) { BottomMargin = Dp(12) });
+
+        var hero = new LinearLayout(this) { Orientation = Orientation.Horizontal };
+        hero.SetGravity(GravityFlags.CenterVertical);
+        hero.SetPadding(Dp(4), Dp(2), Dp(4), Dp(16));
+        hero.AddView(FluentUi.IconTile(this, palette, Resource.Drawable.ic_fluent_dns_24, 52, 26));
+        var info = new LinearLayout(this) { Orientation = Orientation.Vertical };
+        info.SetPadding(Dp(14), 0, 0, 0);
+        string display = string.IsNullOrWhiteSpace(server.DisplayName) ? server.Origin.Host : server.DisplayName;
+        var heroTitle = FluentUi.Text(this, display, 19, palette.PrimaryText, semibold: true);
+        heroTitle.SetSingleLine(true);
+        heroTitle.Ellipsize = TextUtils.TruncateAt.End;
+        info.AddView(heroTitle);
+        var heroUrl = FluentUi.Text(this, server.Origin.GetLeftPart(UriPartial.Authority), 13, palette.SecondaryText);
+        heroUrl.SetTextIsSelectable(true);
+        heroUrl.SetPadding(0, Dp(2), 0, 0);
+        info.AddView(heroUrl);
+        hero.AddView(info, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f));
+        column.AddView(hero);
+
+        var settings = FluentUi.Card(this, palette);
+        settings.AddView(CardTitle("Directory.Title"));
+        displayName = LabeledField(settings, "Directory.DisplayName", server.DisplayName ?? "");
+        displayName.SetFilters([new InputFilterLengthFilter(80)]);
+        var idLabel = FluentUi.Text(this, AndroidStrings.Get("Directory.ServerId"), 12.5f, palette.SecondaryText);
+        idLabel.SetPadding(Dp(4), Dp(8), 0, Dp(4));
+        settings.AddView(idLabel);
+        var idView = FluentUi.Text(this, server.ServerId.ToString("D"), 14, palette.PrimaryText);
+        idView.SetTypeface(Typeface.Monospace, TypefaceStyle.Normal);
+        idView.SetTextIsSelectable(true);
+        idView.SetPadding(Dp(12), Dp(11), Dp(12), Dp(11));
+        idView.Background = AndroidTheme.MakeRounded(palette.ButtonNeutralBg, Dp(8), palette.CardStroke, Dp(1));
+        settings.AddView(idView, new LinearLayout.LayoutParams(-1, -2));
+        useProxy = SwitchRow(settings, "Directory.UseSystemProxy", server.UseSystemProxy);
+        save = FluentUi.Button(this, palette, AndroidStrings.Get("Directory.Save"), primary: true,
+            heightDp: 44, textSp: 14.5f);
+        save.Click += async (_, _) => await SaveSettingsAsync();
+        settings.AddView(save, new LinearLayout.LayoutParams(-1, Dp(44)) { TopMargin = Dp(12) });
+        column.AddView(settings, new LinearLayout.LayoutParams(-1, -2) { BottomMargin = Dp(12) });
+
+        var authorization = FluentUi.Card(this, palette);
+        authorization.AddView(CardTitle("Directory.ViewerAuthorization"));
+        var statusRow = new LinearLayout(this) { Orientation = Orientation.Horizontal };
+        statusRow.SetGravity(GravityFlags.CenterVertical);
+        statusRow.SetPadding(0, Dp(4), 0, 0);
+        accessIcon = new ImageView(this);
+        statusRow.AddView(accessIcon, new LinearLayout.LayoutParams(Dp(22), Dp(22)) { RightMargin = Dp(8) });
+        accessStatus = FluentUi.Text(this, "", 15, palette.PrimaryText, semibold: true);
+        accessStatus.SetTextIsSelectable(true);
+        statusRow.AddView(accessStatus, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f));
+        refresh = FluentUi.Button(this, palette, AndroidStrings.Get("Directory.RefreshAccess"), heightDp: 36,
+            textSp: 12.5f);
+        refresh.SetPadding(Dp(10), 0, Dp(10), 0);
         refresh.Click += async (_, _) => await RefreshAccessAsync();
-        authorization.AddView(refresh, new LinearLayout.LayoutParams(-1, Dp(44)) { TopMargin = Dp(8) });
+        statusRow.AddView(refresh, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, Dp(36)));
+        authorization.AddView(statusRow);
+        lastCheck = FluentUi.Text(this, "", 12.5f, palette.SecondaryText);
+        lastCheck.SetPadding(Dp(30), Dp(2), 0, 0);
+        lastCheck.SetTextIsSelectable(true);
+        authorization.AddView(lastCheck);
+        accessDetail = FluentUi.Text(this, "", 13, palette.SecondaryText);
+        accessDetail.SetPadding(Dp(30), Dp(4), 0, 0);
+        accessDetail.Visibility = ViewStates.Gone;
+        authorization.AddView(accessDetail);
         activationFields = new LinearLayout(this) { Orientation = Orientation.Vertical, Visibility = ViewStates.Gone };
-        invite = Field(activationFields, "Directory.Invite", "", InputTypes.ClassText | InputTypes.TextVariationPassword);
-        activate = Action("Directory.Activate");
+        invite = LabeledField(activationFields, "Directory.Invite", "",
+            InputTypes.ClassText | InputTypes.TextVariationPassword);
+        activate = FluentUi.Button(this, palette, AndroidStrings.Get("Directory.Activate"), primary: true,
+            heightDp: 44, textSp: 14);
         activate.Click += async (_, _) => await ActivateAsync();
-        activationFields.AddView(activate, new LinearLayout.LayoutParams(-1, Dp(48)) { TopMargin = Dp(8) });
+        activationFields.AddView(activate, new LinearLayout.LayoutParams(-1, Dp(44)) { TopMargin = Dp(4) });
         authorization.AddView(activationFields);
+        column.AddView(authorization, new LinearLayout.LayoutParams(-1, -2) { BottomMargin = Dp(12) });
 
-        var admin = Card(shell);
-        admin.AddView(SectionTitle("Directory.AdminTitle"));
-        using var prefs = GetSharedPreferences(MainActivity.DirectoryPrefs, FileCreationMode.Private)!;
-        string stored = prefs.GetString("admin:" + ViewerAccess.KeyName(current), "") ?? "";
-        customAdmin = new CheckBox(this) { Text = AndroidStrings.Get("Directory.CustomAdmin"),
-            Checked = stored.Length > 0 && ViewerAccess.AdminPage(stored) != ViewerAccess.AdminPage(current.Origin.AbsoluteUri) };
-        customAdmin.SetTextColor(palette.PrimaryText);
-        admin.AddView(customAdmin);
-        var addressPanel = new LinearLayout(this) { Orientation = Orientation.Vertical,
-            Visibility = customAdmin.Checked ? ViewStates.Visible : ViewStates.Gone };
-        adminAddress = Field(addressPanel, "Directory.AdminOrigin", stored, InputTypes.ClassText | InputTypes.TextVariationUri);
-        admin.AddView(addressPanel);
-        customAdmin.CheckedChange += (_, _) => addressPanel.Visibility = customAdmin.Checked ? ViewStates.Visible : ViewStates.Gone;
-        openAdmin = Action("Directory.AdminOpen");
+        var admin = FluentUi.Card(this, palette, radiusDp: 12, padH: 0, padV: 0);
+        var header = new LinearLayout(this) { Orientation = Orientation.Horizontal, Clickable = true, Focusable = true };
+        header.SetGravity(GravityFlags.CenterVertical);
+        header.SetPadding(Dp(16), Dp(14), Dp(12), Dp(14));
+        header.Background = AndroidTheme.MakeInteractive(Color.Transparent, Dp(12), palette.RippleColor);
+        header.AddView(FluentUi.IconTile(this, palette, Resource.Drawable.ic_fluent_settings_24, 32, 18),
+            new LinearLayout.LayoutParams(Dp(32), Dp(32)) { RightMargin = Dp(10) });
+        header.AddView(FluentUi.Text(this, AndroidStrings.Get("Directory.AdminTitle"), 16, palette.PrimaryText,
+            semibold: true), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f));
+        adminChevron = FluentUi.Icon(this, Resource.Drawable.ic_fluent_chevron_down_24, palette.SecondaryText, 22);
+        header.AddView(adminChevron, new LinearLayout.LayoutParams(Dp(22), Dp(22)));
+        admin.AddView(header);
+        adminBody = new LinearLayout(this) { Orientation = Orientation.Vertical, Visibility = ViewStates.Gone };
+        adminBody.SetPadding(Dp(16), 0, Dp(16), Dp(16));
+        admin.AddView(adminBody);
+        using (var prefs = GetSharedPreferences(MainActivity.DirectoryPrefs, FileCreationMode.Private)!)
+        {
+            string stored = prefs.GetString("admin:" + ViewerAccess.KeyName(server), "") ?? "";
+            customAdmin = SwitchRow(adminBody, "Directory.CustomAdmin", stored.Length > 0 &&
+                ViewerAccess.AdminPage(stored) != ViewerAccess.AdminPage(server.Origin.AbsoluteUri));
+            adminBody.AddView(new View(this), new LinearLayout.LayoutParams(-1, Dp(4)));
+            var addressPanel = new LinearLayout(this) { Orientation = Orientation.Vertical };
+            adminAddress = LabeledField(addressPanel, "Directory.AdminOrigin", stored,
+                InputTypes.ClassText | InputTypes.TextVariationUri);
+            addressPanel.Visibility = customAdmin.Checked ? ViewStates.Visible : ViewStates.Gone;
+            adminBody.AddView(addressPanel);
+            customAdmin.CheckedChange += (_, _) =>
+                addressPanel.Visibility = customAdmin.Checked ? ViewStates.Visible : ViewStates.Gone;
+        }
+        openAdmin = FluentUi.Button(this, palette, AndroidStrings.Get("Directory.AdminOpen"), heightDp: 44,
+            textSp: 14);
         openAdmin.Click += (_, _) => OpenAdmin(false);
-        admin.AddView(openAdmin, new LinearLayout.LayoutParams(-1, Dp(44)));
-        approve = Action("Directory.AdminApprove");
+        adminBody.AddView(openAdmin, new LinearLayout.LayoutParams(-1, Dp(44)) { TopMargin = Dp(4) });
+        approve = FluentUi.Button(this, palette, AndroidStrings.Get("Directory.AdminApprove"), heightDp: 44,
+            textSp: 14);
         approve.Click += async (_, _) => await ApproveAsync();
-        admin.AddView(approve, new LinearLayout.LayoutParams(-1, Dp(44)) { TopMargin = Dp(8) });
+        adminBody.AddView(approve, new LinearLayout.LayoutParams(-1, Dp(44)) { TopMargin = Dp(8) });
+        header.Click += (_, _) =>
+        {
+            adminExpanded = !adminExpanded;
+            adminBody.Visibility = adminExpanded ? ViewStates.Visible : ViewStates.Gone;
+            adminChevron?.SetImageResource(adminExpanded
+                ? Resource.Drawable.ic_fluent_chevron_up_24
+                : Resource.Drawable.ic_fluent_chevron_down_24);
+        };
+        column.AddView(admin, new LinearLayout.LayoutParams(-1, -2) { BottomMargin = Dp(12) });
+
+        removeServer = FluentUi.Button(this, palette, AndroidStrings.Get("Directory.RemoveServer"), danger: true,
+            heightDp: 44, textSp: 14);
+        removeServer.Click += async (_, _) => await RemoveServerAsync();
+        column.AddView(removeServer, new LinearLayout.LayoutParams(-1, Dp(44)) { TopMargin = Dp(2) });
+    }
+
+    TextView CardTitle(string key)
+    {
+        var title = FluentUi.Text(this, AndroidStrings.Get(key), 16, palette.PrimaryText, semibold: true);
+        title.SetPadding(0, 0, 0, Dp(6));
+        return title;
+    }
+
+    EditText LabeledField(LinearLayout parent, string labelKey, string value, InputTypes type = InputTypes.ClassText)
+    {
+        string label = AndroidStrings.Get(labelKey);
+        var labelView = FluentUi.Text(this, label, 12.5f, palette.SecondaryText);
+        labelView.SetPadding(Dp(4), Dp(8), 0, Dp(4));
+        parent.AddView(labelView);
+        var edit = new EditText(this)
+        {
+            Text = value,
+            InputType = type,
+            SaveEnabled = false,
+            ImportantForAutofill = ImportantForAutofill.No,
+            ContentDescription = label
+        };
+        edit.SetSingleLine(true);
+        AndroidTheme.StyleField(edit, palette);
+        parent.AddView(edit, new LinearLayout.LayoutParams(-1, -2) { BottomMargin = Dp(6) });
+        return edit;
+    }
+
+    Switch SwitchRow(LinearLayout parent, string key, bool isChecked)
+    {
+        var toggle = FluentUi.Toggle(this, palette, AndroidStrings.Get(key), isChecked);
+        toggle.SetPadding(0, Dp(4), 0, Dp(4));
+        parent.AddView(toggle, new LinearLayout.LayoutParams(-1, -2) { TopMargin = Dp(6) });
+        return toggle;
+    }
+
+    void StyleAccessChip(TextView chip, ViewerAccessState? state, bool checkedState)
+    {
+        string key = state switch
+        {
+            ViewerAccessState.Active => "Directory.AccessShortActive",
+            ViewerAccessState.Inactive => "Directory.AccessShortInactive",
+            ViewerAccessState.Revoked => "Directory.AccessShortRevoked",
+            _ => checkedState ? "Directory.AccessShortUnknown" : "Directory.AccessUnchecked"
+        };
+        Color background, foreground;
+        switch (state)
+        {
+            case ViewerAccessState.Active:
+                background = palette.SuccessSubtleBg;
+                foreground = palette.SuccessSubtleText;
+                break;
+            case ViewerAccessState.Inactive:
+                background = palette.WarningSubtleBg;
+                foreground = palette.WarningSubtleText;
+                break;
+            case ViewerAccessState.Revoked:
+                background = palette.DangerSubtleBg;
+                foreground = palette.DangerSubtleText;
+                break;
+            default:
+                background = palette.PageBackground;
+                foreground = palette.SecondaryText;
+                break;
+        }
+        chip.Text = AndroidStrings.Get(key);
+        chip.SetTextColor(foreground);
+        chip.Background = AndroidTheme.MakeRounded(background, Dp(999));
+    }
+
+    void ShowAccessChecking()
+    {
+        if (accessStatus is null) return;
+        accessStatus.Text = AndroidStrings.Get("Directory.AccessChecking");
+        accessStatus.SetTextColor(palette.SecondaryText);
+        if (accessIcon is not null)
+        {
+            accessIcon.SetImageResource(Resource.Drawable.ic_fluent_info_24);
+            accessIcon.ImageTintList = ColorStateList.ValueOf(palette.SecondaryText);
+        }
+        if (accessDetail is not null)
+        {
+            accessDetail.Text = "";
+            accessDetail.Visibility = ViewStates.Gone;
+        }
+    }
+
+    void ShowAccessState(ViewerAccessState? state)
+    {
+        if (accessStatus is null) return;
+        accessStatus.Text = AndroidStrings.Get(StateText(state));
+        Color tint;
+        int icon;
+        switch (state)
+        {
+            case ViewerAccessState.Active:
+                tint = palette.SuccessSubtleText;
+                icon = Resource.Drawable.ic_fluent_check_circle_24;
+                break;
+            case ViewerAccessState.Inactive:
+                tint = palette.WarningSubtleText;
+                icon = Resource.Drawable.ic_fluent_info_24;
+                break;
+            case ViewerAccessState.Revoked:
+                tint = palette.DangerSubtleText;
+                icon = Resource.Drawable.ic_fluent_info_24;
+                break;
+            default:
+                tint = palette.SecondaryText;
+                icon = Resource.Drawable.ic_fluent_info_24;
+                break;
+        }
+        accessStatus.SetTextColor(tint);
+        if (accessIcon is not null)
+        {
+            accessIcon.SetImageResource(icon);
+            accessIcon.ImageTintList = ColorStateList.ValueOf(tint);
+        }
+        if (accessDetail is not null)
+        {
+            bool revoked = state == ViewerAccessState.Revoked;
+            accessDetail.Text = revoked ? AndroidStrings.Get("Directory.ContactAdmin") : "";
+            accessDetail.Visibility = revoked ? ViewStates.Visible : ViewStates.Gone;
+        }
+    }
+
+    void ShowAccessMessage(string key, bool danger)
+    {
+        if (accessStatus is null) return;
+        accessStatus.Text = AndroidStrings.Get(key);
+        var tint = danger ? palette.DangerSubtleText : palette.SecondaryText;
+        accessStatus.SetTextColor(tint);
+        if (accessIcon is not null)
+        {
+            accessIcon.SetImageResource(Resource.Drawable.ic_fluent_info_24);
+            accessIcon.ImageTintList = ColorStateList.ValueOf(tint);
+        }
+        if (accessDetail is not null)
+        {
+            accessDetail.Text = "";
+            accessDetail.Visibility = ViewStates.Gone;
+        }
     }
 
     void ShowServerMenu()
@@ -274,10 +569,10 @@ public sealed class RelayServersActivity : Activity
         var menu = new PopupMenu(this, more);
         menu.DismissEvent += (_, _) => menu.Dispose();
         var options = menu.Menu!;
-        if (currentAccess == ViewerAccessState.Active || lastAccess.GetValueOrDefault((server.Origin, server.ServerId)).State == ViewerAccessState.Active)
+        if (currentAccess == ViewerAccessState.Active ||
+            lastAccess.GetValueOrDefault((server.Origin, server.ServerId)).State == ViewerAccessState.Active)
             options.Add(0, 1, 0, AndroidStrings.Get("Directory.Reactivate"));
-        options.Add(0, 2, 1, AndroidStrings.Get("Directory.ChangeAddress"));
-        options.Add(0, 3, 2, AndroidStrings.Get("Directory.RemoveServer"));
+        options.Add(0, 3, 1, AndroidStrings.Get("Directory.RemoveServer"));
         menu.MenuItemClick += async (_, e) =>
         {
             if (e.Item?.ItemId == 1)
@@ -286,13 +581,18 @@ public sealed class RelayServersActivity : Activity
                 if (current == server && currentAccess == ViewerAccessState.Active)
                     SetStatus("Directory.AlreadyActivated");
             }
-            else if (e.Item?.ItemId == 2) Show(adding: true, proposedAddress: server.Origin.AbsoluteUri);
-            else if (e.Item?.ItemId == 3 && await ConfirmDirectoryPrompt("Directory.RemoveServer",
-                AndroidStrings.Format("Directory.RemoveServerPrompt", server.Origin.GetLeftPart(UriPartial.Authority)),
-                "Directory.RemoveServer", CancellationToken.None) && current == server && !IsFinishing && !IsDestroyed)
-                RemoveCurrent();
+            else if (e.Item?.ItemId == 3) await RemoveServerAsync();
         };
         menu.Show();
+    }
+
+    async Task RemoveServerAsync()
+    {
+        if (operation is not null || current is not { } server) return;
+        if (await ConfirmDirectoryPrompt("Directory.RemoveServer",
+            AndroidStrings.Format("Directory.RemoveServerPrompt", server.Origin.GetLeftPart(UriPartial.Authority)),
+            "Directory.RemoveServer", CancellationToken.None) && current == server && !IsFinishing && !IsDestroyed)
+            RemoveCurrent();
     }
 
     void UpdateControls()
@@ -305,6 +605,7 @@ public sealed class RelayServersActivity : Activity
         if (save is not null) save.Enabled = idle;
         if (more is not null) more.Enabled = idle;
         if (refresh is not null) refresh.Enabled = idle && !accessChecking;
+        if (removeServer is not null) removeServer.Enabled = idle && current is not null;
         bool canActivate = !accessChecking && currentAccess == ViewerAccessState.Inactive;
         if (activationFields is not null)
         {
@@ -330,33 +631,28 @@ public sealed class RelayServersActivity : Activity
         _ => "Directory.AccessUnknown"
     };
 
-    static string RowText(DeviceDirectorySettings server, ViewerAccessState? state) =>
-        (server.DisplayName is { Length: > 0 } name ? name + "\n" : "") +
-            server.Origin.GetLeftPart(UriPartial.Authority) + "\n" + AndroidStrings.Get(StateText(state));
-
-    TextView Note(string value)
+    static string ShortStateText(ViewerAccessState? state) => state switch
     {
-        var view = new TextView(this) { Text = value, TextSize = 13.5f };
-        view.SetTextColor(palette.SecondaryText);
-        view.SetPadding(0, Dp(4), 0, Dp(4));
-        return view;
-    }
+        ViewerAccessState.Active => "Directory.AccessShortActive",
+        ViewerAccessState.Inactive => "Directory.AccessShortInactive",
+        ViewerAccessState.Revoked => "Directory.AccessShortRevoked",
+        _ => "Directory.AccessShortUnknown"
+    };
 
     async Task RefreshAccessAsync()
     {
         accessQuery?.Cancel();
         accessQuery = null;
         if (current is not { } server || accessStatus is null) return;
-        var view = accessStatus;
         var identity = (server.Origin, server.ServerId);
         var previous = lastAccess.GetValueOrDefault(identity);
         if (lastCheck is not null && previous.CheckedAt is { } checkedAt)
             lastCheck.Text = AndroidStrings.Format("Directory.LastChecked", checkedAt.ToLocalTime().ToString("g"),
-                AndroidStrings.Get(StateText(previous.State)));
+                AndroidStrings.Get(ShortStateText(previous.State)));
         var cancellation = new CancellationTokenSource();
         accessQuery = cancellation;
         accessChecking = true;
-        accessStatus!.Text = AndroidStrings.Get("Directory.AccessChecking");
+        ShowAccessChecking();
         UpdateControls();
         try
         {
@@ -366,11 +662,10 @@ public sealed class RelayServersActivity : Activity
             currentAccess = state;
             var checkedNow = DateTimeOffset.Now;
             lastAccess[identity] = (state, checkedNow);
-            view.Text = AndroidStrings.Get(StateText(state)) + (state == ViewerAccessState.Revoked
-                ? "\n" + AndroidStrings.Get("Directory.ContactAdmin") : "");
+            ShowAccessState(state);
             if (lastCheck is not null)
                 lastCheck.Text = AndroidStrings.Format("Directory.LastChecked", checkedNow.ToString("g"),
-                    AndroidStrings.Get(StateText(state)));
+                    AndroidStrings.Get(ShortStateText(state)));
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
         catch (ServerIdentityChangedException)
@@ -378,7 +673,7 @@ public sealed class RelayServersActivity : Activity
             if (!cancellation.IsCancellationRequested)
             {
                 currentAccess = null;
-                view.Text = AndroidStrings.Get("Directory.ServerChanged");
+                ShowAccessMessage("Directory.ServerChanged", true);
             }
         }
         catch (Exception)
@@ -386,22 +681,23 @@ public sealed class RelayServersActivity : Activity
             if (!cancellation.IsCancellationRequested)
             {
                 currentAccess = null;
-                view.Text = AndroidStrings.Get("Directory.AccessUnknown");
+                ShowAccessMessage("Directory.AccessUnknown", false);
             }
         }
         finally
         {
-            bool current = ReferenceEquals(accessQuery, cancellation);
-            if (current)
+            bool isCurrent = ReferenceEquals(accessQuery, cancellation);
+            if (isCurrent)
             {
                 accessQuery = null;
                 accessChecking = false;
                 listAccess[identity] = currentAccess;
-                if (!IsFinishing && !IsDestroyed && listRows.TryGetValue(identity, out var row))
-                    row.Text = RowText(server, currentAccess);
+                listChecked.Add(identity);
+                if (!IsFinishing && !IsDestroyed && listRows.TryGetValue(identity, out var chip))
+                    StyleAccessChip(chip, currentAccess, true);
             }
             cancellation.Dispose();
-            if (current && !IsFinishing && !IsDestroyed) UpdateControls();
+            if (isCurrent && !IsFinishing && !IsDestroyed) UpdateControls();
         }
     }
 
@@ -536,8 +832,9 @@ public sealed class RelayServersActivity : Activity
             using var client = new DeviceDirectoryClient(server) { OpenViewerKey = () => AndroidDeviceKey.OpenViewer(server) };
             bool ok = await client.RequestApproval(item =>
             {
-                if (cancellation.IsCancellationRequested) return;
-                status!.Text = AndroidStrings.Get("Directory.AdminWaiting") + "\n" + item.Code + "\n" + item.Fingerprint;
+                if (cancellation.IsCancellationRequested || status is null) return;
+                status.Text = AndroidStrings.Get("Directory.AdminWaiting") + "\n" + item.Code + "\n" + item.Fingerprint;
+                status.Visibility = ViewStates.Visible;
                 OpenAdmin(true);
             }, cancellation.Token);
             if (!cancellation.IsCancellationRequested) SetStatus(ok ? "Directory.AdminDone" : "Directory.AdminDenied");
@@ -570,8 +867,11 @@ public sealed class RelayServersActivity : Activity
             SetStatus("Directory.SaveFailed");
             return;
         }
-        listAccess.Remove((server.Origin, server.ServerId));
-        lastAccess.Remove((server.Origin, server.ServerId));
+        var identity = (server.Origin, server.ServerId);
+        listAccess.Remove(identity);
+        listChecked.Remove(identity);
+        listRows.Remove(identity);
+        lastAccess.Remove(identity);
         Show();
     }
 
@@ -621,56 +921,9 @@ public sealed class RelayServersActivity : Activity
 
     void SetStatus(string key)
     {
-        if (status is not null) status.Text = AndroidStrings.Get(key);
-    }
-
-    LinearLayout Card(LinearLayout parent)
-    {
-        var card = new LinearLayout(this) { Orientation = Orientation.Vertical };
-        card.Background = AndroidTheme.MakeRounded(palette.CardBackground, Dp(12), palette.CardStroke, Dp(1));
-        card.Elevation = palette.IsLight ? Dp(1) : 0f;
-        card.SetPadding(Dp(16), Dp(14), Dp(16), Dp(14));
-        parent.AddView(card, new LinearLayout.LayoutParams(-1, -2) { BottomMargin = Dp(12) });
-        return card;
-    }
-
-    TextView SectionTitle(string key)
-    {
-        var title = new TextView(this) { Text = AndroidStrings.Get(key), TextSize = 16 };
-        title.SetTypeface(Typeface.Default, TypefaceStyle.Bold);
-        title.SetTextColor(palette.PrimaryText);
-        title.SetPadding(0, 0, 0, Dp(6));
-        return title;
-    }
-
-    EditText Field(LinearLayout parent, string hintKey, string value, InputTypes type = InputTypes.ClassText)
-    {
-        var edit = new EditText(this)
-        {
-            Hint = AndroidStrings.Get(hintKey),
-            Text = value,
-            InputType = type,
-            SaveEnabled = false,
-            ImportantForAutofill = ImportantForAutofill.No
-        };
-        edit.SetSingleLine(true);
-        AndroidTheme.StyleField(edit, palette);
-        parent.AddView(edit, new LinearLayout.LayoutParams(-1, -2) { TopMargin = Dp(8) });
-        return edit;
-    }
-
-    Button Action(string key)
-    {
-        var button = new Button(this) { Text = AndroidStrings.Get(key), TextSize = 15 };
-        button.SetAllCaps(false);
-        button.StateListAnimator = null;
-        button.Elevation = 0;
-        button.BackgroundTintList = null;
-        button.Background = AndroidTheme.MakeInteractive(palette.ButtonNeutralBg, Dp(6), palette.RippleColor, palette.CardStroke, Dp(1));
-        button.SetTextColor(palette.ButtonNeutralText);
-        button.SetMinimumHeight(Dp(44));
-        button.SetPadding(Dp(12), 0, Dp(12), 0);
-        return button;
+        if (status is null) return;
+        status.Text = AndroidStrings.Get(key);
+        status.Visibility = ViewStates.Visible;
     }
 
     int Dp(int value) => (int)Math.Round(value * Resources!.DisplayMetrics!.Density);

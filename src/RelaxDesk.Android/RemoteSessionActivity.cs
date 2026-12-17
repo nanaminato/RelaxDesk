@@ -68,6 +68,11 @@ public sealed partial class RemoteSessionActivity : Activity, ISurfaceHolderCall
     SurfaceView videoSurface = null!;
     RemoteCursorView cursorView = null!;
     TextView statusText = null!;
+    TextView connectName = null!, connectRoute = null!;
+    ImageView connectIcon = null!;
+    ProgressBar connectProgress = null!;
+    View connectHostGroup = null!, connectPortGroup = null!;
+    TextView connectHostLabel = null!, connectPortLabel = null!, connectUserLabel = null!, connectPassLabel = null!;
     TextView hudText = null!;
     LinearLayout sessionPill = null!;
     HorizontalScrollView pillScroll = null!;
@@ -131,6 +136,7 @@ public sealed partial class RemoteSessionActivity : Activity, ISurfaceHolderCall
         ApplyResponsiveLayout();
 
         autoConnectPending = PopulateFromIntentOrStore() && savedInstanceState is null;
+        UpdateConnectIdentity();
         hostInput.AfterTextChanged += (_, _) => ClearEditedCredentials();
         portInput.AfterTextChanged += (_, _) => ClearEditedCredentials();
         userInput.AfterTextChanged += (_, _) => ClearEditedCredentials();
@@ -195,6 +201,16 @@ public sealed partial class RemoteSessionActivity : Activity, ISurfaceHolderCall
         connectionFields = FindViewById<View>(Resource.Id.connect_fields)!;
         connectCard = FindViewById<LinearLayout>(Resource.Id.connect_card)!;
         statusText = FindViewById<TextView>(Resource.Id.connect_status)!;
+        connectName = FindViewById<TextView>(Resource.Id.connect_name)!;
+        connectRoute = FindViewById<TextView>(Resource.Id.connect_route)!;
+        connectIcon = FindViewById<ImageView>(Resource.Id.connect_icon)!;
+        connectProgress = FindViewById<ProgressBar>(Resource.Id.connect_progress)!;
+        connectHostGroup = FindViewById<View>(Resource.Id.connect_host_group)!;
+        connectPortGroup = FindViewById<View>(Resource.Id.connect_port_group)!;
+        connectHostLabel = FindViewById<TextView>(Resource.Id.connect_host_label)!;
+        connectPortLabel = FindViewById<TextView>(Resource.Id.connect_port_label)!;
+        connectUserLabel = FindViewById<TextView>(Resource.Id.connect_user_label)!;
+        connectPassLabel = FindViewById<TextView>(Resource.Id.connect_pass_label)!;
         hostInput = FindViewById<EditText>(Resource.Id.input_host)!;
         portInput = FindViewById<EditText>(Resource.Id.input_port)!;
         userInput = FindViewById<EditText>(Resource.Id.input_user)!;
@@ -238,7 +254,7 @@ public sealed partial class RemoteSessionActivity : Activity, ISurfaceHolderCall
             portInput.Text = "48200";
             userInput.Text = Intent.GetStringExtra(ExtraUser) ?? "";
             hostInput.Enabled = portInput.Enabled = false;
-            statusText.Text = AndroidStrings.Format("Directory.RelaySelected", id!);
+            statusText.Text = AndroidStrings.Get("connect_prompt");
             return true;
         }
         string? intentHost = Intent?.GetStringExtra(ExtraHost);
@@ -265,6 +281,22 @@ public sealed partial class RemoteSessionActivity : Activity, ISurfaceHolderCall
             portInput.Text = "48200";
         }
         return false;
+    }
+
+    void UpdateConnectIdentity()
+    {
+        connectName.Text = string.IsNullOrWhiteSpace(pcName) ? "RelaxDesk" : pcName;
+        if (relayTarget is { } relay)
+        {
+            connectRoute.Text = AndroidStrings.Format("Directory.RelaySelected", relay.DeviceId);
+            connectRoute.Visibility = ViewStates.Visible;
+            connectHostGroup.Visibility = connectPortGroup.Visibility = ViewStates.Gone;
+        }
+        else
+        {
+            connectRoute.Visibility = ViewStates.Gone;
+            connectHostGroup.Visibility = connectPortGroup.Visibility = ViewStates.Visible;
+        }
     }
 
     void ReturnToList()
