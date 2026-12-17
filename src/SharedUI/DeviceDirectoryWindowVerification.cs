@@ -49,7 +49,8 @@ internal sealed partial class DeviceDirectoryWindow
                     ? Task.FromResult<DeviceDirectoryEntry?>(new(id, "test-key", fingerprint))
                     : throw new InvalidOperationException("Lookup did not use and automatically save the selected server"),
                 accessStatus: (server, _) => Task.FromResult<ViewerAccessState?>(
-                    server == second ? ViewerAccessState.Active : ViewerAccessState.Inactive));
+                    server == second ? ViewerAccessState.Active : ViewerAccessState.Inactive),
+                manageServers: true);
             Exception? failure = null;
             dialog.Loaded += async (_, _) =>
             {
@@ -57,6 +58,14 @@ internal sealed partial class DeviceDirectoryWindow
                 {
                     if (dialog._serverPicker is null || dialog._serverPicker.Items.Count != 2)
                         throw new InvalidOperationException("Saved servers were not offered in the picker");
+                    dialog.UpdateLayout();
+                    if (dialog._manageServers is not { HorizontalAlignment: HorizontalAlignment.Right } manage ||
+                        manage.Parent is not DockPanel header ||
+                        !header.Children.OfType<Label>().Any(label => ReferenceEquals(label.Target, dialog._serverPicker)) ||
+                        dialog._lookup.HorizontalAlignment != HorizontalAlignment.Right ||
+                        manage.ActualWidth >= dialog._serverPicker.ActualWidth ||
+                        dialog._lookup.ActualWidth >= dialog._deviceId.ActualWidth)
+                        throw new InvalidOperationException("Manage servers and lookup actions are not compact and right aligned");
                     await Until(() => dialog._accessStatus.Text == Strings.Get("Directory.AccessInactive"));
                     dialog._serverPicker.SelectedIndex = 1;
                     if (dialog._useSystemProxy.IsChecked != false)

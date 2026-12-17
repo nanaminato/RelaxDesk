@@ -24,6 +24,7 @@ internal sealed partial class DeviceDirectoryWindow : Window
     private readonly TextBlock _status = new() { TextWrapping = TextWrapping.Wrap, Margin = new(0, 8, 0, 0) };
     private readonly TextBlock _accessStatus = new() { TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center };
     private readonly Button _lookup, _save, _connect;
+    private readonly Button? _manageServers;
     private readonly Button? _accessRefresh;
     private readonly ComboBox? _serverPicker;
     private readonly IReadOnlyList<DeviceDirectorySettings>? _knownServers;
@@ -104,8 +105,26 @@ internal sealed partial class DeviceDirectoryWindow : Window
             candidates.Add(current);
             var servers = DeviceDirectoryCatalog.Merge(candidates);
             _serverPicker = new ComboBox { MinHeight = 32, HorizontalContentAlignment = HorizontalAlignment.Left };
-            content.Children.Add(LocalizedText.Bind(new Label { Target = _serverPicker, Margin = new(0, 5, 0, 0) },
-                nameof(Content), "Directory.SavedServers"));
+            var serverLabel = LocalizedText.Bind(new Label
+            {
+                Target = _serverPicker, Margin = new(0, 5, 0, 0), VerticalAlignment = VerticalAlignment.Center
+            }, nameof(Content), "Directory.SavedServers");
+            if (manageServers)
+            {
+                var header = new DockPanel { Margin = new(0, 5, 0, 0) };
+                _manageServers = CompactActionButton("Directory.ManageServers");
+                _manageServers.Click += (_, _) =>
+                {
+                    ManageServersRequested = true;
+                    Close();
+                };
+                DockPanel.SetDock(_manageServers, Dock.Right);
+                header.Children.Add(_manageServers);
+                serverLabel.Margin = new Thickness(0);
+                header.Children.Add(serverLabel);
+                content.Children.Add(header);
+            }
+            else content.Children.Add(serverLabel);
             foreach (var server in servers)
                 _serverPicker.Items.Add(new ComboBoxItem
                 {
@@ -152,16 +171,6 @@ internal sealed partial class DeviceDirectoryWindow : Window
                 LocalizedText.Bind(_useSystemProxy, nameof(Content), "Directory.UseSystemProxy");
                 content.Children.Add(_useSystemProxy);
             }
-            if (manageServers)
-            {
-                var manage = ActionButton("Directory.ManageServers");
-                manage.Click += (_, _) =>
-                {
-                    ManageServersRequested = true;
-                    Close();
-                };
-                content.Children.Add(manage);
-            }
         }
         else
         {
@@ -173,11 +182,12 @@ internal sealed partial class DeviceDirectoryWindow : Window
             LocalizedText.Bind(_useSystemProxy, nameof(Content), "Directory.UseSystemProxy");
             content.Children.Add(_useSystemProxy);
         }
-        _lookup = ActionButton("Directory.Lookup");
+        _lookup = CompactActionButton("Directory.Lookup");
         if (viewer)
         {
             _deviceId.Text = currentDeviceId ?? "";
             Field(content, _deviceId, "Directory.DeviceId");
+            _lookup.Margin = new Thickness(0, 8, 0, 0);
             content.Children.Add(_lookup);
             content.Children.Add(_fingerprint);
         }
@@ -239,6 +249,13 @@ internal sealed partial class DeviceDirectoryWindow : Window
 
     private static Button ActionButton(string key) => LocalizedText.Bind(
         new Button { MinWidth = 90, Padding = new(10, 4, 10, 4), Margin = new(0, 8, 6, 0) }, nameof(Content), key);
+
+    private static Button CompactActionButton(string key) => LocalizedText.Bind(
+        new Button
+        {
+            MinWidth = 76, Padding = new(10, 4, 10, 4),
+            HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center
+        }, nameof(Content), key);
 
     private void UpdateControls()
     {
