@@ -57,8 +57,9 @@ public sealed partial class ComputerManagerWindow : Window
         var localization = LocalizationManager.Current;
         languages.ItemsSource = localization.AvailableLanguages;
         languages.SelectedValue = localization.CurrentLanguageCode;
-        LocalizedText.Bind(relayBackLabel, nameof(TextBlock.Text), "Devices.Settings");
-        LocalizedText.Bind(relayBack, nameof(ToolTip), "Directory.BackToSettings");
+        LocalizedText.Bind(relaySettingsLink, nameof(Content), "Devices.Settings");
+        LocalizedText.Bind(relaySettingsLink, nameof(ToolTip), "Directory.BackToSettings");
+        LocalizedText.Bind(relayHeadingCurrent, nameof(TextBlock.Text), "Directory.ServerManagerTitle");
         localization.LanguageChanged += RefreshLanguage;
         Closed += (_, _) => localization.LanguageChanged -= RefreshLanguage;
         Closed += (_, _) => CancelRelaySettingsView();
@@ -177,17 +178,10 @@ public sealed partial class ComputerManagerWindow : Window
         bool showRelaySettings = showSettings && _relaySubpage;
         bool showRecent = recent.IsChecked == true;
         bool showFavorites = favorites.IsChecked == true;
-        if (showRelaySettings)
-        {
-            LocalizedText.Bind(heading, nameof(TextBlock.Text),
-                () => $"{Strings.Get("Devices.Settings")} › {Strings.Get("Directory.ServerManagerTitle")}");
-        }
-        else
-        {
-            LocalizedText.Bind(heading, "Text", showSettings ? "Devices.Settings" :
-                showRecent ? "Devices.Recent" : showFavorites ? "Devices.Favorites" : "Devices.All");
-        }
-        relayNav.Visibility = showRelaySettings ? Visibility.Visible : Visibility.Collapsed;
+        LocalizedText.Bind(heading, "Text", showSettings ? "Devices.Settings" :
+            showRecent ? "Devices.Recent" : showFavorites ? "Devices.Favorites" : "Devices.All");
+        heading.Visibility = showRelaySettings ? Visibility.Collapsed : Visibility.Visible;
+        relayHeading.Visibility = showRelaySettings ? Visibility.Visible : Visibility.Collapsed;
         settingsPanel.Visibility = showSettings && !showRelaySettings ? Visibility.Visible : Visibility.Collapsed;
         relaySettingsPanel.Visibility = showRelaySettings ? Visibility.Visible : Visibility.Collapsed;
         actions.Visibility = deviceScroll.Visibility = showSettings ? Visibility.Collapsed : Visibility.Visible;

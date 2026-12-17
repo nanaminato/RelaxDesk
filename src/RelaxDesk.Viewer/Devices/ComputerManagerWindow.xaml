@@ -49,31 +49,32 @@
                 </Setter.Value>
             </Setter>
         </Style>
-        <Style x:Key="SettingsBackButton" TargetType="Button">
+        <Style x:Key="SettingsBreadcrumbButton" TargetType="Button">
             <Setter Property="Background" Value="Transparent" />
             <Setter Property="BorderBrush" Value="Transparent" />
             <Setter Property="BorderThickness" Value="0" />
-            <Setter Property="Padding" Value="8,4" />
+            <Setter Property="Padding" Value="0" />
             <Setter Property="Foreground" Value="{DynamicResource ControlText}" />
+            <Setter Property="FontSize" Value="26" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="VerticalAlignment" Value="Center" />
             <Setter Property="Cursor" Value="Hand" />
             <Setter Property="FocusVisualStyle" Value="{x:Null}" />
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
-                        <Border x:Name="chrome" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
-                                BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="4" Padding="{TemplateBinding Padding}">
+                        <Grid Background="{TemplateBinding Background}">
                             <ContentPresenter VerticalAlignment="Center" />
-                        </Border>
+                            <Border x:Name="Underline" Height="1" VerticalAlignment="Bottom" Background="{DynamicResource ControlAccent}"
+                                    Visibility="Collapsed" />
+                        </Grid>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="chrome" Property="Background" Value="{DynamicResource ControlHover}" />
-                            </Trigger>
-                            <Trigger Property="IsPressed" Value="True">
-                                <Setter TargetName="chrome" Property="Background" Value="{DynamicResource ControlPressed}" />
+                                <Setter Property="Foreground" Value="{DynamicResource ControlAccent}" />
+                                <Setter TargetName="Underline" Property="Visibility" Value="Visible" />
                             </Trigger>
                             <Trigger Property="IsKeyboardFocused" Value="True">
-                                <Setter TargetName="chrome" Property="BorderBrush" Value="{DynamicResource ControlAccent}" />
-                                <Setter TargetName="chrome" Property="BorderThickness" Value="1" />
+                                <Setter TargetName="Underline" Property="Visibility" Value="Visible" />
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -236,15 +237,12 @@
         <!-- Windows 11 Layered Content Surface -->
         <Border Grid.Column="1" Background="{DynamicResource LayerSurface}" BorderBrush="{DynamicResource CardBorder}" BorderThickness="1,1,0,0" CornerRadius="8,0,0,0" Margin="0,6,0,0">
             <DockPanel Margin="26,22,22,16" LastChildFill="True">
-                <StackPanel x:Name="relayNav" DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,10" Visibility="Collapsed">
-                    <Button x:Name="relayBack" Style="{StaticResource SettingsBackButton}" Click="RelayBackClick">
-                        <StackPanel Orientation="Horizontal">
-                            <TextBlock Text="&#xE72B;" FontFamily="{StaticResource IconFont}" FontSize="16" VerticalAlignment="Center" />
-                            <TextBlock x:Name="relayBackLabel" Margin="8,0,0,0" FontSize="13" VerticalAlignment="Center" />
-                        </StackPanel>
-                    </Button>
-                </StackPanel>
                 <TextBlock x:Name="heading" DockPanel.Dock="Top" Text="{ui:Loc Devices.All}" FontSize="26" FontWeight="SemiBold" Foreground="{DynamicResource ControlText}" Margin="0,0,0,16" />
+                <StackPanel x:Name="relayHeading" DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,16" Visibility="Collapsed">
+                    <Button x:Name="relaySettingsLink" Style="{StaticResource SettingsBreadcrumbButton}" Click="RelayBackClick" />
+                    <TextBlock Text="›" FontSize="26" FontWeight="SemiBold" Margin="8,0" VerticalAlignment="Center" Foreground="{DynamicResource ControlText}" />
+                    <TextBlock x:Name="relayHeadingCurrent" FontSize="26" FontWeight="SemiBold" VerticalAlignment="Center" Foreground="{DynamicResource ControlText}" />
+                </StackPanel>
                 <WrapPanel x:Name="actions" DockPanel.Dock="Top" Margin="0,0,0,12">
                     <Button x:Name="add" Content="{ui:Loc Devices.Add}" Style="{DynamicResource ConnectAction}" IsEnabled="False" Click="AddClick" Margin="0,0,8,7" />
                     <Button x:Name="importConnection" Content="{ui:Loc Devices.ImportConnection}" IsEnabled="False" Click="ImportConnectionClick" Margin="0,0,8,7" />

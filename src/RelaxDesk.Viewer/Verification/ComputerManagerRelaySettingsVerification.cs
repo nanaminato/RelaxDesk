@@ -31,13 +31,14 @@ public sealed partial class ComputerManagerWindow
             window.relayAdmin.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
             if (!window._relaySubpage || window.relaySettingsPanel.Visibility != Visibility.Visible ||
-                window.settingsPanel.Visibility != Visibility.Collapsed || window.relayNav.Visibility != Visibility.Visible ||
+                window.settingsPanel.Visibility != Visibility.Collapsed || window.relayHeading.Visibility != Visibility.Visible ||
                 window.relaySettingsHost.Content is not RelayServersView embedded)
                 throw new InvalidOperationException("Relay servers did not open as an embedded Settings subpage");
-            string breadcrumb = $"{Strings.Get("Devices.Settings")} › {Strings.Get("Directory.ServerManagerTitle")}";
-            if (window.heading.Text != breadcrumb || window.relayBackLabel.Text != Strings.Get("Devices.Settings") ||
-                window.relayBack.ToolTip?.ToString() != Strings.Get("Directory.BackToSettings") ||
-                window.relayBack.Style != (Style)window.FindResource("SettingsBackButton"))
+            if (window.heading.Visibility != Visibility.Collapsed ||
+                window.relayHeadingCurrent.Text != Strings.Get("Directory.ServerManagerTitle") ||
+                window.relaySettingsLink.Content?.ToString() != Strings.Get("Devices.Settings") ||
+                window.relaySettingsLink.ToolTip?.ToString() != Strings.Get("Directory.BackToSettings") ||
+                window.relaySettingsLink.Style != (Style)window.FindResource("SettingsBreadcrumbButton"))
                 throw new InvalidOperationException("Relay settings subpage navigation was not labelled");
             var row = RelaySettingsDescendants<Button>(embedded)
                 .FirstOrDefault(button => button.Tag is DeviceDirectorySettings item && DeviceDirectoryCatalog.Same(item, server));
@@ -66,10 +67,10 @@ public sealed partial class ComputerManagerWindow
             var dialogDone = await Task.WhenAny(dialogFinished.Task, Task.Delay(TimeSpan.FromSeconds(10)));
             if (dialogDone != dialogFinished.Task || dialogFailure is not null)
                 throw new InvalidOperationException("Settings Relay list did not open server details as a dialog", dialogFailure);
-            window.relayBack.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            window.relaySettingsLink.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
             if (window._relaySubpage || window.relaySettingsPanel.Visibility != Visibility.Collapsed ||
-                window.settingsPanel.Visibility != Visibility.Visible || window.relayNav.Visibility != Visibility.Collapsed ||
+                window.settingsPanel.Visibility != Visibility.Visible || window.relayHeading.Visibility != Visibility.Collapsed ||
                 window.relaySettingsHost.Content is not null || window.heading.Text != Strings.Get("Devices.Settings"))
                 throw new InvalidOperationException("Back navigation did not restore the main Settings page");
             window.relayAdmin.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -84,6 +85,7 @@ public sealed partial class ComputerManagerWindow
             await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
             if (window.relaySettingsPanel.Visibility != Visibility.Collapsed ||
                 window.settingsPanel.Visibility != Visibility.Visible ||
+                window.relayHeading.Visibility != Visibility.Collapsed ||
                 window.heading.Text != Strings.Get("Devices.Settings"))
                 throw new InvalidOperationException("Returning to Settings did not show its main page");
             window.Close();
