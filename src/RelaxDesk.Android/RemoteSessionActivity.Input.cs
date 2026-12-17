@@ -16,32 +16,6 @@ public sealed partial class RemoteSessionActivity
     float pairStartDist;
     (float X, float Y) pairStartFirst, pairStartSecond;
 
-    void ToggleModifier(ref bool state, Button btn, int vk, int scan, bool ext)
-    {
-        if (session is null) return;
-        state = !state;
-        var p = AndroidTheme.GetPalette(this);
-        btn.SetTextColor(state ? p.AccentText : p.KeyText);
-        btn.Background = AndroidTheme.MakeInteractive(state ? p.AccentBg : p.KeyBg, Dp(6), Color.ParseColor("#2EFFFFFF"));
-        session.SendInput(new CoreRemoteInput("key", VirtualKey: vk, ScanCode: scan, Extended: ext, Up: !state));
-    }
-
-    void SendTapKey(int vk, int scan, bool ext)
-    {
-        if (session is null) return;
-        session.SendInput(new CoreRemoteInput("key", VirtualKey: vk, ScanCode: scan, Extended: ext, Up: false));
-        session.SendInput(new CoreRemoteInput("key", VirtualKey: vk, ScanCode: scan, Extended: ext, Up: true));
-        ReleaseStickyModifiers();
-    }
-
-    void ReleaseStickyModifiers()
-    {
-        if (stickyCtrl) ToggleModifier(ref stickyCtrl, ctrlBtn, 0xA2, 0x1D, false);
-        if (stickyAlt) ToggleModifier(ref stickyAlt, altBtn, 0xA4, 0x38, false);
-        if (stickyShift) ToggleModifier(ref stickyShift, shiftBtn, 0xA0, 0x2A, false);
-        if (stickyWin) ToggleModifier(ref stickyWin, winBtn, 0x5B, 0x5B, true);
-    }
-
     void ResetTouchInput()
     {
         ReleaseStickyModifiers();

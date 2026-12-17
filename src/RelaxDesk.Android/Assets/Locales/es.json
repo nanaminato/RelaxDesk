@@ -341,5 +341,7 @@
     "session_realtime_metrics": "Métricas en tiempo real",
     "session_latency_details": "Detalles de latencia",
     "session_state_on": "Activado",
-    "session_state_off": "Desactivado"
+    "session_state_off": "Desactivado",
+    "session_menu_group_tools": "Herramientas",
+    "session_clipboard_files": "Archivos y portapapeles"
 }

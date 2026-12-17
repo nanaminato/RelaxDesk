@@ -341,5 +341,7 @@
     "session_realtime_metrics": "Indicateurs en direct",
     "session_latency_details": "Détails de la latence",
     "session_state_on": "Activé",
-    "session_state_off": "Désactivé"
+    "session_state_off": "Désactivé",
+    "session_menu_group_tools": "Outils",
+    "session_clipboard_files": "Fichiers et presse-papiers"
 }

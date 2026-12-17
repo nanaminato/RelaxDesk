@@ -341,5 +341,7 @@
     "session_realtime_metrics": "实时指标",
     "session_latency_details": "延迟详情",
     "session_state_on": "已开启",
-    "session_state_off": "已关闭"
+    "session_state_off": "已关闭",
+    "session_menu_group_tools": "工具",
+    "session_clipboard_files": "文件与剪贴板"
 }

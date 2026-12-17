@@ -78,7 +78,6 @@ public sealed partial class RemoteSessionActivity : Activity, ISurfaceHolderCall
     HorizontalScrollView pillScroll = null!;
     LinearLayout pillButtonsContainer = null!;
     HorizontalScrollView extraKeysBar = null!;
-    Button secureAttentionBtn = null!;
     EditText hostInput = null!, portInput = null!, userInput = null!, passInput = null!;
     CheckBox rememberPassCheck = null!;
     Button connectBtn = null!, backListBtn = null!, videoBtn = null!, modeBtn = null!, collapseBtn = null!;
@@ -89,8 +88,6 @@ public sealed partial class RemoteSessionActivity : Activity, ISurfaceHolderCall
     EditText quickInputEdit = null!;
     Button quickInputSend = null!;
     ImageButton quickInputClose = null!;
-    Button ctrlBtn = null!, altBtn = null!, shiftBtn = null!, winBtn = null!, sendTextBtn = null!;
-    readonly List<Button> extraKeyButtons = [];
     int insetTop, insetBottom, insetLeft, insetRight;
 
     AndroidVideoPreferences videoPreferences = new();
@@ -106,7 +103,6 @@ public sealed partial class RemoteSessionActivity : Activity, ISurfaceHolderCall
     float pillDragStartRawX;
     float pillStartTranslationX;
     bool pillDragging;
-    bool stickyCtrl, stickyAlt, stickyShift, stickyWin;
     float lastTouchX, lastTouchY;
     float prevPinchDist;
     int secondPointerId;
@@ -137,7 +133,7 @@ public sealed partial class RemoteSessionActivity : Activity, ISurfaceHolderCall
         BindViews();
         BuildQuickInputBar();
         WireControlHandlers();
-        PopulateExtraKeysBar();
+        BuildKeyboard();
         ApplyLocalization();
         ApplyTheme();
         ApplyResponsiveLayout();

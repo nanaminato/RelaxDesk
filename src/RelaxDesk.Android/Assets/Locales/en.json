@@ -342,5 +342,7 @@
     "session_realtime_metrics": "Live metrics",
     "session_latency_details": "Latency details",
     "session_state_on": "On",
-    "session_state_off": "Off"
+    "session_state_off": "Off",
+    "session_menu_group_tools": "Tools",
+    "session_clipboard_files": "Files & clipboard"
 }

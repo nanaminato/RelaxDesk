@@ -60,7 +60,7 @@ public sealed partial class RemoteSessionActivity
             Toast.MakeText(this, AndroidStrings.Get(touchpadMode ? "gesture_hint_touchpad" : "gesture_hint_direct"),
                 ToastLength.Long)?.Show();
         };
-        keyboardBtn.Click += (_, _) => ShowTextInputDialog();
+        keyboardBtn.Click += (_, _) => ToggleKeyboard();
         moreBtn.Click += (_, _) => ShowSessionMenu();
         resetZoomBtn.Click += (_, _) =>
         {
@@ -148,7 +148,6 @@ public sealed partial class RemoteSessionActivity
         disconnectBtn.Text = AndroidStrings.Get("disconnect");
         keyboardBtn.Text = AndroidStrings.Get("keyboard_input");
         moreBtn.ContentDescription = AndroidStrings.Get("Directory.MoreActions");
-        sendTextBtn.Text = AndroidStrings.Get("send_text");
         statusText.Text = AndroidStrings.Get("connect_prompt");
         quickInputEdit.Hint = AndroidStrings.Get("quick_input_hint");
         quickInputSend.Text = AndroidStrings.Get("send");
@@ -225,20 +224,6 @@ public sealed partial class RemoteSessionActivity
         zoomText.SetTextColor(p.PrimaryText);
         zoomText.Background = AndroidTheme.MakeRounded(p.SessionPillBg, Dp(12), p.SessionPillStroke, Dp(1));
 
-        extraKeysBar.Background = AndroidTheme.MakeRounded(p.ExtraKeysBarBg, Dp(12), p.SessionPillStroke, Dp(1));
-        extraKeysBar.Elevation = Dp(4);
-        var activeRipple = Color.ParseColor("#2EFFFFFF");
-        foreach (var btn in extraKeyButtons)
-        {
-            bool active = (ReferenceEquals(btn, ctrlBtn) && stickyCtrl)
-                || (ReferenceEquals(btn, altBtn) && stickyAlt)
-                || (ReferenceEquals(btn, shiftBtn) && stickyShift)
-                || (ReferenceEquals(btn, winBtn) && stickyWin)
-                || ReferenceEquals(btn, sendTextBtn);
-            btn.SetTextColor(active ? p.AccentText : p.KeyText);
-            btn.Background = AndroidTheme.MakeInteractive(active ? p.AccentBg : p.KeyBg, Dp(6),
-                active ? activeRipple : sessionRipple);
-        }
     }
 
     void ApplyResponsiveLayout()
@@ -291,16 +276,32 @@ public sealed partial class RemoteSessionActivity
             quickLp.Gravity = GravityFlags.Bottom | GravityFlags.CenterHorizontal;
             quickInputBar.LayoutParameters = quickLp;
         }
+        int additionalHeight = additionalKeyboardPanel.Height > 0
+            ? additionalKeyboardPanel.Height
+            : Dp(12 + AdditionalKeyboardRows * 44);
+        if (additionalKeyboardPanel.LayoutParameters is FrameLayout.LayoutParams additionalLp)
+        {
+            additionalLp.Width = Math.Min(Math.Max(1, safeWidth - Dp(16)), Dp(720));
+            additionalLp.LeftMargin = Dp(8) + insetLeft;
+            additionalLp.RightMargin = Dp(8) + insetRight;
+            additionalLp.BottomMargin = Dp(8) + insetBottom;
+            additionalLp.Gravity = GravityFlags.Bottom | GravityFlags.CenterHorizontal;
+            additionalKeyboardPanel.LayoutParameters = additionalLp;
+        }
+        bool quickVisible = quickInputBar.Visibility == ViewStates.Visible;
+        bool additionalVisible = additionalKeyboardPanel.Visibility == ViewStates.Visible;
         if (extraKeysBar.LayoutParameters is FrameLayout.LayoutParams keysLp)
         {
-            if (quickInputBar.Visibility == ViewStates.Visible)
+            if (quickVisible || additionalVisible)
             {
-                // Keyboard mode mirrors Windows App: shortcut keys sit above
-                // the text input bar, which in turn sits above the IME.
+                // Keyboard mode mirrors Windows App: the shortcut bar sits above
+                // the text input bar and IME, or above the additional keyboard.
                 keysLp.Width = Math.Min(Math.Max(1, safeWidth - Dp(16)), Dp(720));
                 keysLp.LeftMargin = Dp(8) + insetLeft;
                 keysLp.RightMargin = Dp(8) + insetRight;
-                keysLp.BottomMargin = quickBottom + Dp(56) + Dp(6);
+                keysLp.BottomMargin = quickVisible
+                    ? quickBottom + Dp(56) + Dp(6)
+                    : Dp(8) + insetBottom + additionalHeight + Dp(6);
                 keysLp.Gravity = GravityFlags.Bottom | GravityFlags.CenterHorizontal;
                 extraKeysBar.SetPadding(0, 0, 0, 0);
             }
@@ -362,46 +363,6 @@ public sealed partial class RemoteSessionActivity
         int overlayIndex = frame.IndexOfChild(connectOverlay);
         if (overlayIndex < 0) frame.AddView(quickInputBar, lp);
         else frame.AddView(quickInputBar, overlayIndex, lp);
-    }
-
-    void PopulateExtraKeysBar()
-    {
-        var p = AndroidTheme.GetPalette(this);
-        var row = FindViewById<LinearLayout>(Resource.Id.extra_keys_row)!;
-        row.AddView(MakeKeyButton("Esc", p.KeyBg, p.KeyText, () => SendTapKey(0x1B, 0x01, false)));
-        row.AddView(MakeKeyButton("Tab", p.KeyBg, p.KeyText, () => SendTapKey(0x09, 0x0F, false)));
-
-        ctrlBtn = MakeKeyButton("Ctrl", p.KeyBg, p.KeyText, () => ToggleModifier(ref stickyCtrl, ctrlBtn, 0xA2, 0x1D, false));
-        altBtn = MakeKeyButton("Alt", p.KeyBg, p.KeyText, () => ToggleModifier(ref stickyAlt, altBtn, 0xA4, 0x38, false));
-        shiftBtn = MakeKeyButton("Shift", p.KeyBg, p.KeyText, () => ToggleModifier(ref stickyShift, shiftBtn, 0xA0, 0x2A, false));
-        winBtn = MakeKeyButton("Win", p.KeyBg, p.KeyText, () => ToggleModifier(ref stickyWin, winBtn, 0x5B, 0x5B, true));
-        row.AddView(ctrlBtn);
-        row.AddView(altBtn);
-        row.AddView(shiftBtn);
-        row.AddView(winBtn);
-
-        row.AddView(MakeKeyButton("←", p.KeyBg, p.KeyText, () => SendTapKey(0x25, 0x4B, true)));
-        row.AddView(MakeKeyButton("↑", p.KeyBg, p.KeyText, () => SendTapKey(0x26, 0x48, true)));
-        row.AddView(MakeKeyButton("↓", p.KeyBg, p.KeyText, () => SendTapKey(0x28, 0x50, true)));
-        row.AddView(MakeKeyButton("→", p.KeyBg, p.KeyText, () => SendTapKey(0x27, 0x4D, true)));
-        row.AddView(MakeKeyButton("Del", p.KeyBg, p.KeyText, () => SendTapKey(0x2E, 0x53, true)));
-        secureAttentionBtn = MakeKeyButton("Ctrl+Alt+Del", p.KeyBg, p.KeyText, () =>
-        {
-            if (session is { SupportsSecureAttention: true } active)
-                active.SendInput(new CoreRemoteInput("sas"));
-        });
-        secureAttentionBtn.Visibility = ViewStates.Gone;
-        row.AddView(secureAttentionBtn);
-        row.AddView(MakeKeyButton("Win+D", p.KeyBg, p.KeyText, () =>
-        {
-            session?.SendInput(new CoreRemoteInput("key", VirtualKey: 0x5B, ScanCode: 0x5B, Extended: true, Up: false));
-            session?.SendInput(new CoreRemoteInput("key", VirtualKey: 0x44, ScanCode: 0x20, Extended: false, Up: false));
-            session?.SendInput(new CoreRemoteInput("key", VirtualKey: 0x44, ScanCode: 0x20, Extended: false, Up: true));
-            session?.SendInput(new CoreRemoteInput("key", VirtualKey: 0x5B, ScanCode: 0x5B, Extended: true, Up: true));
-        }));
-        sendTextBtn = MakeKeyButton(AndroidStrings.Get("send_text"), p.AccentBg, p.AccentText, ShowTextInputDialog);
-        row.AddView(sendTextBtn);
-        row.AddView(MakeKeyButton(AndroidStrings.Get("share_menu"), p.KeyBg, p.KeyText, ShowShareMenu));
     }
 
     void EnterImmersiveMode()
@@ -664,14 +625,11 @@ public sealed partial class RemoteSessionActivity
             cursorView.UpdateLocalPosition(x, y);
     }
 
-    void ShowTextInputDialog()
-    {
-        ShowQuickInput();
-    }
-
     void ShowQuickInput()
     {
         if (session is not { CanSendInput: true, InputSuspended: false }) return;
+        additionalKeyboardPanel.Visibility = ViewStates.Gone;
+        keyboardLayoutSwitch.Label.Text = "123";
         quickInputBar.Visibility = ViewStates.Visible;
         extraKeysBar.Visibility = ViewStates.Visible;
         ApplyResponsiveLayout();
@@ -687,11 +645,15 @@ public sealed partial class RemoteSessionActivity
     void HideQuickInput()
     {
         if (quickInputBar is null) return;
-        bool wasVisible = quickInputBar.Visibility == ViewStates.Visible;
+        bool wasVisible = quickInputBar.Visibility == ViewStates.Visible ||
+            additionalKeyboardPanel.Visibility == ViewStates.Visible;
         if (quickInputEdit is not null)
             (GetSystemService(InputMethodService) as InputMethodManager)?
                 .HideSoftInputFromWindow(quickInputEdit.WindowToken, HideSoftInputFlags.None);
+        ReleaseStickyModifiers();
         quickInputBar.Visibility = ViewStates.Gone;
+        additionalKeyboardPanel.Visibility = ViewStates.Gone;
+        keyboardLayoutSwitch.Label.Text = "123";
         quickInputEdit?.ClearFocus();
         if (wasVisible) extraKeysBar.Visibility = ViewStates.Gone;
         ApplyResponsiveLayout();
@@ -712,21 +674,4 @@ public sealed partial class RemoteSessionActivity
         quickInputEdit.RequestFocus();
     }
 
-    Button MakeKeyButton(string title, Color bg, Color fg, Action onClick)
-    {
-        var btn = new Button(this) { Text = title, TextSize = 12f };
-        btn.SetTextColor(fg);
-        btn.SetAllCaps(false);
-        btn.SetPadding(Dp(12), Dp(6), Dp(12), Dp(6));
-        btn.SetMinWidth(Dp(40));
-        btn.SetMinHeight(Dp(34));
-        btn.Background = AndroidTheme.MakeInteractive(bg, Dp(6), Color.ParseColor("#2EFFFFFF"));
-        var lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent);
-        lp.LeftMargin = Dp(4);
-        lp.RightMargin = Dp(4);
-        btn.LayoutParameters = lp;
-        btn.Click += (_, _) => onClick();
-        extraKeyButtons.Add(btn);
-        return btn;
-    }
 }

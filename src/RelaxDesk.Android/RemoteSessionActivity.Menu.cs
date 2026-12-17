@@ -97,6 +97,8 @@ public sealed partial class RemoteSessionActivity
             () => hudToggleBtn.PerformClick());
         Row(Resource.Drawable.ic_fluent_info_24, "session_latency_details", null,
             () => { if (session is { } active) ShowLatencyDetails(active); }, chevron: true);
+        Section("session_menu_group_tools");
+        Row(Resource.Drawable.ic_fluent_copy_24, "session_clipboard_files", null, () => ShowShareMenu(), chevron: true);
 
         sheet.SetContentView(outer);
         var window = sheet.Window!;
