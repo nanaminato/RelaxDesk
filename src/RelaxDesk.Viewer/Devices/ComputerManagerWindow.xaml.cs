@@ -57,8 +57,8 @@ public sealed partial class ComputerManagerWindow : Window
         var localization = LocalizationManager.Current;
         languages.ItemsSource = localization.AvailableLanguages;
         languages.SelectedValue = localization.CurrentLanguageCode;
-        LocalizedText.Bind(relayBreadcrumb, nameof(TextBlock.Text),
-            () => $"{Strings.Get("Devices.Settings")} / {Strings.Get("Directory.ServerManagerTitle")}");
+        LocalizedText.Bind(relayBackLabel, nameof(TextBlock.Text), "Devices.Settings");
+        LocalizedText.Bind(relayBack, nameof(ToolTip), "Directory.BackToSettings");
         localization.LanguageChanged += RefreshLanguage;
         Closed += (_, _) => localization.LanguageChanged -= RefreshLanguage;
         Closed += (_, _) => CancelRelaySettingsView();
@@ -177,8 +177,16 @@ public sealed partial class ComputerManagerWindow : Window
         bool showRelaySettings = showSettings && _relaySubpage;
         bool showRecent = recent.IsChecked == true;
         bool showFavorites = favorites.IsChecked == true;
-        LocalizedText.Bind(heading, "Text", showRelaySettings ? "Directory.ServerManagerTitle" :
-            showSettings ? "Devices.Settings" : showRecent ? "Devices.Recent" : showFavorites ? "Devices.Favorites" : "Devices.All");
+        if (showRelaySettings)
+        {
+            LocalizedText.Bind(heading, nameof(TextBlock.Text),
+                () => $"{Strings.Get("Devices.Settings")} › {Strings.Get("Directory.ServerManagerTitle")}");
+        }
+        else
+        {
+            LocalizedText.Bind(heading, "Text", showSettings ? "Devices.Settings" :
+                showRecent ? "Devices.Recent" : showFavorites ? "Devices.Favorites" : "Devices.All");
+        }
         relayNav.Visibility = showRelaySettings ? Visibility.Visible : Visibility.Collapsed;
         settingsPanel.Visibility = showSettings && !showRelaySettings ? Visibility.Visible : Visibility.Collapsed;
         relaySettingsPanel.Visibility = showRelaySettings ? Visibility.Visible : Visibility.Collapsed;
@@ -569,10 +577,10 @@ public sealed partial class ComputerManagerWindow : Window
         if (_collection is null) return;
         CancelRelaySettingsView();
         _relaySubpage = true;
-        _relayView = new RelayServersView(ComputerLibrary.DirectoryChoices(_collection), RememberRelayServer, ForgetRelayServer);
+        _relayView = new RelayServersView(ComputerLibrary.DirectoryChoices(_collection), RememberRelayServer, ForgetRelayServer,
+            useEditorDialogs: true);
         relaySettingsHost.Content = _relayView;
         Render();
-        relayBack.Focus();
     }
 
     private void RelayBackClick(object sender, RoutedEventArgs args)

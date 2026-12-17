@@ -18,13 +18,14 @@ namespace RelaxDesk.Viewer.Devices;
 /// <summary>The single place where the Viewer adds, removes and activates Relay servers.</summary>
 internal sealed partial class RelayServersView : UserControl
 {
-    private readonly List<DeviceDirectorySettings> _servers = [];
+    private readonly List<DeviceDirectorySettings> _servers;
     private readonly Func<DeviceDirectorySettings, Task> _rememberServer;
     private readonly Func<DeviceDirectorySettings, Task<bool>>? _forgetServer;
     private readonly Func<DeviceDirectorySettings, CancellationToken, Task<ViewerAccessState?>> _queryAccessStatus;
+    private readonly Action? _closeAction;
     private readonly StackPanel _list = new(), _serverRows = new(), _detail = new(), _addPanel = new(), _invitation = new();
-    private readonly Dictionary<(Uri Origin, Guid Id), (ViewerAccessState State, DateTimeOffset At)> _confirmed = [];
-    private readonly Dictionary<(Uri Origin, Guid Id), ViewerAccessState?> _observed = [];
+    private readonly Dictionary<(Uri Origin, Guid Id), (ViewerAccessState State, DateTimeOffset At)> _confirmed;
+    private readonly Dictionary<(Uri Origin, Guid Id), ViewerAccessState?> _observed;
     private readonly ScrollViewer _scroll;
     private readonly TextBox _displayName = new() { MaxLength = 80 };
     private readonly TextBox _serverId = new() { IsReadOnly = true };
@@ -54,6 +55,7 @@ internal sealed partial class RelayServersView : UserControl
     private readonly TextBlock _status = new() { TextWrapping = TextWrapping.Wrap, Margin = new(0, 8, 0, 0) };
     private readonly Button _add, _refresh, _activate, _openAdmin, _approve;
     private readonly Button? _remove;
+    private readonly bool _useEditorDialogs, _editorMode;
     private CancellationTokenSource? _operation, _accessQuery;
     private ViewerAccessState? _lastAccessState;
     private bool _accessChecking;
@@ -62,14 +64,24 @@ internal sealed partial class RelayServersView : UserControl
         Func<DeviceDirectorySettings, Task> rememberServer,
         Func<DeviceDirectorySettings, Task<bool>>? forgetServer = null,
         Func<DeviceDirectorySettings, CancellationToken, Task<ViewerAccessState?>>? accessStatus = null,
-        Action? closeAction = null)
+        Action? closeAction = null,
+        bool useEditorDialogs = false,
+        bool editorMode = false,
+        List<DeviceDirectorySettings>? sharedServers = null,
+        Dictionary<(Uri Origin, Guid Id), ViewerAccessState?>? sharedObserved = null,
+        Dictionary<(Uri Origin, Guid Id), (ViewerAccessState State, DateTimeOffset At)>? sharedConfirmed = null)
     {
         _rememberServer = rememberServer;
         _forgetServer = forgetServer;
         _queryAccessStatus = accessStatus ?? DirectoryAccess.StatusAsync;
+        _closeAction = closeAction;
+        _useEditorDialogs = useEditorDialogs;
+        _editorMode = editorMode;
+        _servers = sharedServers ?? [.. DeviceDirectoryCatalog.Merge(servers)];
+        _observed = sharedObserved ?? [];
+        _confirmed = sharedConfirmed ?? [];
         var content = new StackPanel { Margin = new(20) };
         Content = _scroll = new ScrollViewer { Content = content, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
-        _servers.AddRange(DeviceDirectoryCatalog.Merge(servers));
 
         content.Children.Add(_list);
         _list.Children.Add(LocalizedText.Bind(new TextBlock { FontWeight = FontWeights.SemiBold },
@@ -80,6 +92,11 @@ internal sealed partial class RelayServersView : UserControl
         _list.Children.Add(_newServer);
         _newServer.Click += (_, _) =>
         {
+            if (_useEditorDialogs)
+            {
+                OpenEditorDialog(null, add: true);
+                return;
+            }
             _origin.Clear();
             _useSystemProxy.IsChecked = true;
             ShowPage(Page.Add);
@@ -221,15 +238,20 @@ internal sealed partial class RelayServersView : UserControl
             label.Children.Add(LocalizedText.Bind(new TextBlock(), nameof(TextBlock.Text),
                 _observed.TryGetValue(Key(server), out var state) ? AccessKey(state) : "Directory.AccessUnchecked"));
             var row = new Button { Tag = server, Content = label, Margin = new(0, 6, 0, 0), HorizontalContentAlignment = HorizontalAlignment.Left };
-            row.Click += (_, _) => ShowDetails(server);
+            row.Click += (_, _) =>
+            {
+                if (_useEditorDialogs) OpenEditorDialog(server, add: false);
+                else ShowDetails(server);
+            };
             _serverRows.Children.Add(row);
         }
     }
 
-    private void FocusServerRow()
+    private void FocusServerRow(DeviceDirectorySettings? selected = null)
     {
+        selected ??= _selected;
         var row = _serverRows.Children.OfType<Button>().FirstOrDefault(button =>
-            _selected is not null && button.Tag is DeviceDirectorySettings server && DeviceDirectoryCatalog.Same(server, _selected));
+            selected is not null && button.Tag is DeviceDirectorySettings server && DeviceDirectoryCatalog.Same(server, selected));
         if (row is not null) { row.Focus(); row.BringIntoView(); }
         else _newServer.Focus();
     }
@@ -244,7 +266,7 @@ internal sealed partial class RelayServersView : UserControl
         _list.Visibility = page == Page.List ? Visibility.Visible : Visibility.Collapsed;
         _detail.Visibility = page == Page.Details ? Visibility.Visible : Visibility.Collapsed;
         _addPanel.Visibility = page == Page.Add ? Visibility.Visible : Visibility.Collapsed;
-        _back.Visibility = page == Page.List ? Visibility.Collapsed : Visibility.Visible;
+        _back.Visibility = _editorMode || page == Page.List ? Visibility.Collapsed : Visibility.Visible;
         SetStatus("");
         if (page == Page.List) RenderServers();
         _scroll.ScrollToTop();
@@ -256,7 +278,34 @@ internal sealed partial class RelayServersView : UserControl
         _selected = server;
         ShowPage(Page.Details);
         ApplyServer();
-        _back.Focus();
+        if (!_editorMode) _back.Focus();
+    }
+
+    internal void BeginEditor(DeviceDirectorySettings? server, bool add)
+    {
+        if (!_editorMode) throw new InvalidOperationException("The Relay manager is not an editor dialog.");
+        if (add)
+        {
+            _origin.Clear();
+            _useSystemProxy.IsChecked = true;
+            ShowPage(Page.Add);
+            if (IsLoaded) _origin.Focus();
+            else Loaded += (_, _) => _origin.Focus();
+        }
+        else if (server is not null)
+        {
+            ShowDetails(server);
+        }
+    }
+
+    private void OpenEditorDialog(DeviceDirectorySettings? server, bool add)
+    {
+        if (Window.GetWindow(this) is not { } owner) return;
+        var dialog = new RelayServerEditorWindow(owner, _servers, server, add,
+            _rememberServer, _forgetServer, _queryAccessStatus, _observed, _confirmed);
+        dialog.ShowDialog();
+        RenderServers();
+        FocusServerRow(server);
     }
 
     private void ApplyServer()
@@ -601,6 +650,11 @@ internal sealed partial class RelayServersView : UserControl
             _confirmed.Remove(Key(server));
             _observed.Remove(Key(server));
             _selected = null;
+            if (_editorMode)
+            {
+                _closeAction?.Invoke();
+                return;
+            }
             ShowPage(Page.List);
             FocusServerRow();
         }

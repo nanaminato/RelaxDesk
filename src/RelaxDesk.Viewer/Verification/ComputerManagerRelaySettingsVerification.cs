@@ -1,6 +1,7 @@
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Media;
 using System.Windows.Threading;
 using RelaxDesk.Core.Localization;
 using RelaxDesk.Core.Rendezvous;
@@ -33,11 +34,38 @@ public sealed partial class ComputerManagerWindow
                 window.settingsPanel.Visibility != Visibility.Collapsed || window.relayNav.Visibility != Visibility.Visible ||
                 window.relaySettingsHost.Content is not RelayServersView embedded)
                 throw new InvalidOperationException("Relay servers did not open as an embedded Settings subpage");
-            string breadcrumb = $"{Strings.Get("Devices.Settings")} / {Strings.Get("Directory.ServerManagerTitle")}";
-            if (window.heading.Text != Strings.Get("Directory.ServerManagerTitle") ||
-                window.relayBreadcrumb.Text != breadcrumb ||
-                window.relayBack.Content?.ToString() != Strings.Get("Directory.BackToSettings"))
+            string breadcrumb = $"{Strings.Get("Devices.Settings")} › {Strings.Get("Directory.ServerManagerTitle")}";
+            if (window.heading.Text != breadcrumb || window.relayBackLabel.Text != Strings.Get("Devices.Settings") ||
+                window.relayBack.ToolTip?.ToString() != Strings.Get("Directory.BackToSettings") ||
+                window.relayBack.Style != (Style)window.FindResource("SettingsBackButton"))
                 throw new InvalidOperationException("Relay settings subpage navigation was not labelled");
+            var row = RelaySettingsDescendants<Button>(embedded)
+                .FirstOrDefault(button => button.Tag is DeviceDirectorySettings item && DeviceDirectoryCatalog.Same(item, server));
+            if (row is null) throw new InvalidOperationException("Settings Relay list row was not interactive");
+            Exception? dialogFailure = null;
+            var dialogFinished = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            _ = window.Dispatcher.BeginInvoke(new Action(async () =>
+            {
+                RelayServerEditorWindow? dialog = null;
+                try
+                {
+                    await UntilRelaySettings(() => (dialog = Application.Current.Windows.OfType<RelayServerEditorWindow>()
+                        .FirstOrDefault(candidate => candidate.IsVisible)) is not null);
+                    if (dialog!.Owner != window) throw new InvalidOperationException("Server details dialog is not owned by Settings");
+                    await UntilRelaySettings(() => dialog.View.IsLoaded);
+                    dialog.Close();
+                }
+                catch (Exception error) { dialogFailure = error; }
+                finally
+                {
+                    if (dialog is { IsVisible: true }) dialog.Close();
+                    dialogFinished.TrySetResult(true);
+                }
+            }), DispatcherPriority.ApplicationIdle);
+            row.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            var dialogDone = await Task.WhenAny(dialogFinished.Task, Task.Delay(TimeSpan.FromSeconds(10)));
+            if (dialogDone != dialogFinished.Task || dialogFailure is not null)
+                throw new InvalidOperationException("Settings Relay list did not open server details as a dialog", dialogFailure);
             window.relayBack.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
             if (window._relaySubpage || window.relaySettingsPanel.Visibility != Visibility.Collapsed ||
@@ -74,5 +102,15 @@ public sealed partial class ComputerManagerWindow
     {
         for (int attempt = 0; attempt < 300 && !condition(); attempt++) await Task.Delay(10);
         if (!condition()) throw new InvalidOperationException("Relay Settings page state did not settle");
+    }
+
+    private static IEnumerable<T> RelaySettingsDescendants<T>(DependencyObject source) where T : DependencyObject
+    {
+        for (int i = 0; i < VisualTreeHelper.GetChildrenCount(source); i++)
+        {
+            var child = VisualTreeHelper.GetChild(source, i);
+            if (child is T typed) yield return typed;
+            foreach (var nested in RelaySettingsDescendants<T>(child)) yield return nested;
+        }
     }
 }

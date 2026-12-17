@@ -29,7 +29,7 @@ internal sealed class RelayServersWindow : Window
         FontFamily = owner.FontFamily;
         FontSize = owner.FontSize;
         LocalizedText.Bind(this, nameof(Title), "Directory.ServerManagerTitle");
-        View = new RelayServersView(servers, rememberServer, forgetServer, accessStatus, Close);
+        View = new RelayServersView(servers, rememberServer, forgetServer, accessStatus, Close, useEditorDialogs: true);
         Content = View;
         Activated += (_, _) => View.RefreshAfterActivation();
         Closed += (_, _) => View.CancelOperations();
