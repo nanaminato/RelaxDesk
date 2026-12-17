@@ -134,6 +134,7 @@ internal sealed class ComputerLibrary(string directory)
                     Directory = alias.Directory with
                     {
                         UseSystemProxy = server.UseSystemProxy,
+                        DisplayName = server.DisplayName,
                         CertificateSha256 = server.CertificateSha256 ?? alias.Directory.CertificateSha256
                     }
                 }

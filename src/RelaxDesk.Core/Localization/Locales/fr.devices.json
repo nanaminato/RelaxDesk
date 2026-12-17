@@ -143,6 +143,16 @@
     "Directory.AccessChecking": "Vérification de l’autorisation de ce Viewer…",
     "Directory.NoServers": "Aucun serveur Relay pour l’instant. Ajoutez-en un dans les paramètres.",
     "Directory.AddServer": "Ajouter un serveur",
-    "Directory.AccessRevoked": "Autorisation du Viewer : révoquée"
+    "Directory.AccessRevoked": "Autorisation du Viewer : révoquée",
+    "Directory.ChooseConnectionMethod": "Choisissez un ID d’appareil ou saisissez l’adresse de l’hôte. L’ID ne nécessite pas son adresse IP.",
+    "Directory.AdvancedRoutes": "Options de connexion avancées",
+    "Directory.BackToServers": "Retour aux serveurs Relay",
+    "Directory.DisplayName": "Nom du serveur (facultatif)",
+    "Directory.MoreActions": "Autres actions",
+    "Directory.Reactivate": "Réactiver…",
+    "Directory.AccessUnchecked": "Autorisation non vérifiée",
+    "Directory.LastConfirmed": "Dernière confirmation : {0} · {1}",
+    "Directory.AlreadyActive": "Ce contrôleur est déjà activé. Il est inutile de le réactiver.",
+    "Directory.SettingsSaved": "Paramètres du serveur enregistrés."
   }
 }

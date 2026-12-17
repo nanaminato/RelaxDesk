@@ -121,6 +121,12 @@ public sealed partial class ComputerManagerWindow
 
                 var created = Editor(null, editor =>
                 {
+                    var hostField = (TextBox)editor.FindName("host");
+                    Check(!hostField.IsVisible, "new computer starts with a choice rather than requiring an IP");
+                    var direct = Children<Button>(editor).Single(button => button.IsVisible &&
+                        Equals(button.Content, Strings.Get("Directory.UseDirect")));
+                    direct.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    Check(hostField.IsVisible, "choosing IP or hostname shows the direct endpoint fields");
                     Children<TextBox>((DependencyObject)editor.FindName("signInForm")).First().Text = "Office PC";
                     ((TextBox)editor.FindName("host")).Text = "127.0.0.1";
                     ((TextBox)editor.FindName("port")).Text = port.ToString();
@@ -140,11 +146,12 @@ public sealed partial class ComputerManagerWindow
                     VerifiedHostFingerprint = fingerprint,
                     AdditionalDirectoryAliases = [new(directory, "100000001", fingerprint), new(otherDirectory, "100000002", fingerprint)]
                 });
-                await window.Write(() => window._library.RememberDirectory(directory with { CertificateSha256 = null, UseSystemProxy = false }));
+                await window.Write(() => window._library.RememberDirectory(directory with { CertificateSha256 = null, UseSystemProxy = false, DisplayName = "Renamed Relay" }));
                 var updated = fixtureStore.Load()!;
-                Check(updated.DirectoryServers![0] == directory with { UseSystemProxy = false } &&
+                Check(updated.DirectoryServers![0] == directory with { UseSystemProxy = false, DisplayName = "Renamed Relay" } &&
                     updated.Entries.Single().AdditionalDirectoryAliases is
-                    [{ Directory.UseSystemProxy: false }, { Directory.UseSystemProxy: true }],
+                    [{ Directory: { UseSystemProxy: false, DisplayName: "Renamed Relay" } },
+                     { Directory: { UseSystemProxy: true, DisplayName: null } }],
                     "proxy policy persists on matching aliases while retaining the directory certificate pin");
                 Editor(updated.Entries.Single(), editor =>
                 {

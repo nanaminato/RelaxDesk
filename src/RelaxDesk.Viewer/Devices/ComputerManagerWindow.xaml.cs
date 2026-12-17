@@ -249,7 +249,7 @@ public sealed partial class ComputerManagerWindow : Window
         if (_shutdown) return;
         var directories = ComputerLibrary.DirectoryChoices(_collection);
         if (new ViewerWindow(null, managed: true).EditComputer(this, device, credential, defaults,
-                directories, server => Write(() => _library.RememberDirectory(server))) is not { } result) return;
+                directories, server => Write(() => _library.RememberDirectory(server)), ManageRelayServers) is not { } result) return;
         string oldAddress = device?.TrustKey ?? "";
         await Write(() => _library.Save(result.Device, result.Password, result.Remember));
         if (result.TrustReset is not null || device is not null && oldAddress != result.Device.TrustKey)
@@ -551,11 +551,13 @@ public sealed partial class ComputerManagerWindow : Window
         saveThumbnails.IsChecked = _collection?.SaveThumbnails == true;
     }
 
-    private async void RelayAdminClick(object sender, RoutedEventArgs args) => await Perform(async () =>
+    private void RelayAdminClick(object sender, RoutedEventArgs args) => ManageRelayServers(this);
+
+    private IReadOnlyList<DeviceDirectorySettings> ManageRelayServers(Window owner)
     {
-        if (_collection is null) return;
+        if (_collection is null) return [];
         var servers = ComputerLibrary.DirectoryChoices(_collection);
-        var manager = new RelayServersWindow(this, servers, servers.FirstOrDefault(),
+        var manager = new RelayServersWindow(owner, servers,
             server => Write(() => _library.RememberDirectory(server)),
             async server =>
             {
@@ -564,7 +566,8 @@ public sealed partial class ComputerManagerWindow : Window
                 return true;
             });
         manager.ShowDialog();
-    });
+        return _collection is null ? [] : ComputerLibrary.DirectoryChoices(_collection);
+    }
 
     private async void ClearThumbnailsClick(object sender, RoutedEventArgs args) => await Perform(ClearThumbnails);
 

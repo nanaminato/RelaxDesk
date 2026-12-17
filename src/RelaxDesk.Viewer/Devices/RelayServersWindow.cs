@@ -22,7 +22,19 @@ internal sealed partial class RelayServersWindow : Window
     private readonly Func<DeviceDirectorySettings, Task> _rememberServer;
     private readonly Func<DeviceDirectorySettings, Task<bool>>? _forgetServer;
     private readonly Func<DeviceDirectorySettings, CancellationToken, Task<ViewerAccessState?>> _queryAccessStatus;
-    private readonly ComboBox _picker = new() { MinHeight = 32 };
+    private readonly StackPanel _list = new(), _serverRows = new(), _detail = new(), _addPanel = new(), _invitation = new();
+    private readonly Dictionary<(Uri Origin, Guid Id), (ViewerAccessState State, DateTimeOffset At)> _confirmed = [];
+    private readonly Dictionary<(Uri Origin, Guid Id), ViewerAccessState?> _observed = [];
+    private readonly ScrollViewer _scroll;
+    private readonly TextBox _displayName = new() { MaxLength = 80 };
+    private readonly TextBox _serverId = new() { IsReadOnly = true };
+    private readonly CheckBox _detailProxy = new() { Margin = new(0, 8, 0, 0) };
+    private readonly TextBlock _detailsOrigin = new() { TextWrapping = TextWrapping.Wrap };
+    private readonly TextBlock _lastConfirmed = new() { TextWrapping = TextWrapping.Wrap };
+    private readonly Button _saveSettings, _checkAgain, _newServer, _back;
+    private DeviceDirectorySettings? _selected;
+    private Page _page;
+    private enum Page { List, Details, Add }
     private readonly TextBox _origin = new() { MaxLength = 256 };
     private readonly CheckBox _useSystemProxy = new() { Margin = new(0, 8, 0, 0), IsChecked = true };
     private readonly PasswordBox _invite = new() { MaxLength = 32, MinHeight = 28 };
@@ -44,10 +56,9 @@ internal sealed partial class RelayServersWindow : Window
     private readonly Button? _remove;
     private CancellationTokenSource? _operation, _accessQuery;
     private ViewerAccessState? _lastAccessState;
-    private bool _accessChecking, _updatingPicker;
+    private bool _accessChecking;
 
     internal RelayServersWindow(Window owner, IEnumerable<DeviceDirectorySettings> servers,
-        DeviceDirectorySettings? selected,
         Func<DeviceDirectorySettings, Task> rememberServer,
         Func<DeviceDirectorySettings, Task<bool>>? forgetServer = null,
         Func<DeviceDirectorySettings, CancellationToken, Task<ViewerAccessState?>>? accessStatus = null)
@@ -71,41 +82,63 @@ internal sealed partial class RelayServersWindow : Window
         FontSize = owner.FontSize;
         LocalizedText.Bind(this, nameof(Title), "Directory.ServerManagerTitle");
         var content = new StackPanel { Margin = new(20) };
-        Content = new ScrollViewer { Content = content, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+        Content = _scroll = new ScrollViewer { Content = content, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
         _servers.AddRange(DeviceDirectoryCatalog.Merge(servers));
 
-        var pickerLabel = LocalizedText.Bind(new Label { Target = _picker, Margin = new(0, 5, 0, 0) },
-            nameof(Content), "Directory.SavedServers");
-        content.Children.Add(pickerLabel);
-        content.Children.Add(_picker);
-        var accessRow = new DockPanel();
+        content.Children.Add(_list);
+        _list.Children.Add(LocalizedText.Bind(new TextBlock { FontWeight = FontWeights.SemiBold },
+            nameof(TextBlock.Text), "Directory.SavedServers"));
+        _list.Children.Add(_serverRows);
+        _newServer = ActionButton("Directory.AddServer");
+        _newServer.HorizontalAlignment = HorizontalAlignment.Left;
+        _list.Children.Add(_newServer);
+        _newServer.Click += (_, _) =>
+        {
+            _origin.Clear();
+            _useSystemProxy.IsChecked = true;
+            ShowPage(Page.Add);
+            _origin.Focus();
+        };
+
+        _back = ActionButton("Directory.BackToServers");
+        _back.HorizontalAlignment = HorizontalAlignment.Left;
+        _back.Click += (_, _) => { ShowPage(Page.List); FocusServerRow(); };
+        content.Children.Add(_back);
+        content.Children.Add(_addPanel);
+        Field(_addPanel, _origin, "Directory.Origin");
+        _addPanel.Children.Add(LocalizedText.Bind(new TextBlock
+        {
+            TextWrapping = TextWrapping.Wrap, Margin = new(0, 6, 0, 0)
+        }, nameof(TextBlock.Text), "Directory.AutoId"));
+        LocalizedText.Bind(_useSystemProxy, nameof(Content), "Directory.UseSystemProxy");
+        _addPanel.Children.Add(_useSystemProxy);
+        _add = ActionButton("Directory.AddServerAction");
+        _addPanel.Children.Add(_add);
+
+        content.Children.Add(_detail);
+        _detail.Children.Add(_detailsOrigin);
+        Field(_detail, _displayName, "Directory.DisplayName");
+        Field(_detail, _serverId, "Directory.ServerId");
+        LocalizedText.Bind(_detailProxy, nameof(Content), "Directory.UseSystemProxy");
+        _detail.Children.Add(_detailProxy);
+        _saveSettings = ActionButton("Directory.Save");
+        _saveSettings.HorizontalAlignment = HorizontalAlignment.Left;
+        _detail.Children.Add(_saveSettings);
+        _saveSettings.Click += async (_, _) => await SaveSettingsAsync();
+
+        var accessRow = new DockPanel { Margin = new(0, 10, 0, 0) };
         _refresh = ActionButton("Directory.RefreshAccess");
         _refresh.Margin = new Thickness(8, 8, 0, 0);
         DockPanel.SetDock(_refresh, Dock.Right);
         accessRow.Children.Add(_refresh);
         accessRow.Children.Add(_accessStatus);
-        content.Children.Add(accessRow);
+        _detail.Children.Add(accessRow);
+        _detail.Children.Add(_lastConfirmed);
 
-        var addExpander = LocalizedText.Bind(new Expander
-        {
-            IsExpanded = _servers.Count == 0, Margin = new(0, 14, 0, 0)
-        }, "Header", "Directory.AddServer");
-        var addPanel = new StackPanel { Margin = new(0, 8, 0, 0) };
-        Field(addPanel, _origin, "Directory.Origin");
-        addPanel.Children.Add(LocalizedText.Bind(new TextBlock
-        {
-            TextWrapping = TextWrapping.Wrap, Margin = new(0, 6, 0, 0)
-        }, nameof(TextBlock.Text), "Directory.AutoId"));
-        LocalizedText.Bind(_useSystemProxy, nameof(Content), "Directory.UseSystemProxy");
-        addPanel.Children.Add(_useSystemProxy);
-        _add = ActionButton("Directory.AddServerAction");
-        addPanel.Children.Add(_add);
-        addExpander.Content = addPanel;
-        content.Children.Add(addExpander);
-
-        Field(content, _invite, "Directory.Invite");
+        Field(_invitation, _invite, "Directory.Invite");
         _activate = ActionButton("Directory.Activate");
-        content.Children.Add(_activate);
+        _invitation.Children.Add(_activate);
+        _detail.Children.Add(_invitation);
 
         var adminExpander = LocalizedText.Bind(new Expander { Margin = new(0, 14, 0, 0) },
             "Header", "Directory.AdminTitle");
@@ -119,36 +152,39 @@ internal sealed partial class RelayServersWindow : Window
         adminPanel.Children.Add(_openAdmin);
         adminPanel.Children.Add(_approve);
         adminExpander.Content = adminPanel;
-        content.Children.Add(adminExpander);
+        _detail.Children.Add(adminExpander);
 
-        content.Children.Add(_fingerprint);
+        _detail.Children.Add(_fingerprint);
+        var moreActions = LocalizedText.Bind(new Expander { Margin = new(0, 14, 0, 0) },
+            "Header", "Directory.MoreActions");
+        var options = new WrapPanel();
+        _checkAgain = ActionButton("Directory.Reactivate");
+        options.Children.Add(_checkAgain);
+        _checkAgain.Click += (_, _) => RefreshAccessStatus(reactivation: true);
+        moreActions.Content = options;
+        _detail.Children.Add(moreActions);
         content.Children.Add(_status);
         var actions = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
         _remove = forgetServer is null ? null : ActionButton("Directory.RemoveServer");
-        if (_remove is not null) actions.Children.Add(_remove);
+        if (_remove is not null) options.Children.Add(_remove);
         var close = ActionButton("Common.Close");
         close.IsCancel = true;
         close.Click += (_, _) => Close();
         actions.Children.Add(close);
         content.Children.Add(actions);
 
-        _picker.SelectionChanged += (_, _) =>
-        {
-            if (_updatingPicker) return;
-            ApplyServer();
-        };
         _customAdmin.Checked += (_, _) => _managementPanel.Visibility = Visibility.Visible;
         _customAdmin.Unchecked += (_, _) => _managementPanel.Visibility = Visibility.Collapsed;
         _add.Click += async (_, _) => await AddServerAsync();
         _refresh.Click += (_, _) => RefreshAccessStatus();
         _activate.Click += async (_, _) => await ActivateAsync();
+        _invite.PasswordChanged += (_, _) => UpdateControls();
         _openAdmin.Click += (_, _) => OpenAdmin();
         _approve.Click += async (_, _) => await ApproveAsync();
         if (_remove is not null) _remove.Click += async (_, _) => await RemoveAsync();
-        Loaded += (_, _) => RefreshAccessStatus();
         Activated += (_, _) =>
         {
-            if (IsLoaded) RefreshAccessStatus();
+            if (IsLoaded && _page == Page.Details && _operation is null) RefreshAccessStatus();
         };
         Closed += (_, _) =>
         {
@@ -156,26 +192,76 @@ internal sealed partial class RelayServersWindow : Window
             _accessQuery?.Cancel();
         };
 
-        BindServers(selected);
-        ApplyServer();
+        ShowPage(Page.List);
     }
 
-    private DeviceDirectorySettings? Selected =>
-        _picker.SelectedItem is ComboBoxItem { Tag: DeviceDirectorySettings server } ? server : null;
+    private DeviceDirectorySettings? Selected => _page == Page.Details ? _selected : null;
 
-    private void BindServers(DeviceDirectorySettings? selected)
+    private static (Uri Origin, Guid Id) Key(DeviceDirectorySettings server) => (server.Origin, server.ServerId);
+
+    private static string AccessKey(ViewerAccessState? state) => state switch
     {
-        _updatingPicker = true;
-        _picker.Items.Clear();
+        ViewerAccessState.Active => "Directory.AccessActive",
+        ViewerAccessState.Inactive => "Directory.AccessInactive",
+        ViewerAccessState.Revoked => "Directory.AccessRevoked",
+        _ => "Directory.AccessUnknown"
+    };
+
+    private void RenderServers()
+    {
+        _serverRows.Children.Clear();
+        if (_servers.Count == 0)
+            _serverRows.Children.Add(LocalizedText.Bind(new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new(0, 8, 0, 0) },
+                nameof(TextBlock.Text), "Directory.NoServers"));
         foreach (var server in _servers)
-            _picker.Items.Add(new ComboBoxItem
+        {
+            var label = new StackPanel();
+            bool named = !string.IsNullOrWhiteSpace(server.DisplayName);
+            label.Children.Add(new TextBlock
             {
-                Tag = server,
-                Content = new TextBlock { Text = $"{server.Origin.AbsoluteUri}\n{server.ServerId:D}", TextWrapping = TextWrapping.Wrap }
+                Text = named ? server.DisplayName : server.Origin.AbsoluteUri,
+                TextWrapping = TextWrapping.Wrap, FontWeight = FontWeights.SemiBold
             });
-        int index = selected is null ? -1 : _servers.FindIndex(server => DeviceDirectoryCatalog.Same(server, selected));
-        _picker.SelectedIndex = index >= 0 ? index : (_servers.Count > 0 ? 0 : -1);
-        _updatingPicker = false;
+            if (named) label.Children.Add(new TextBlock { Text = server.Origin.AbsoluteUri, TextWrapping = TextWrapping.Wrap });
+            label.Children.Add(LocalizedText.Bind(new TextBlock(), nameof(TextBlock.Text),
+                _observed.TryGetValue(Key(server), out var state) ? AccessKey(state) : "Directory.AccessUnchecked"));
+            var row = new Button { Tag = server, Content = label, Margin = new(0, 6, 0, 0), HorizontalContentAlignment = HorizontalAlignment.Left };
+            row.Click += (_, _) => ShowDetails(server);
+            _serverRows.Children.Add(row);
+        }
+    }
+
+    private void FocusServerRow()
+    {
+        var row = _serverRows.Children.OfType<Button>().FirstOrDefault(button =>
+            _selected is not null && button.Tag is DeviceDirectorySettings server && DeviceDirectoryCatalog.Same(server, _selected));
+        if (row is not null) { row.Focus(); row.BringIntoView(); }
+        else _newServer.Focus();
+    }
+
+    private void ShowPage(Page page)
+    {
+        _page = page;
+        _accessQuery?.Cancel();
+        _accessQuery = null;
+        _accessChecking = false;
+        _invite.Clear();
+        _list.Visibility = page == Page.List ? Visibility.Visible : Visibility.Collapsed;
+        _detail.Visibility = page == Page.Details ? Visibility.Visible : Visibility.Collapsed;
+        _addPanel.Visibility = page == Page.Add ? Visibility.Visible : Visibility.Collapsed;
+        _back.Visibility = page == Page.List ? Visibility.Collapsed : Visibility.Visible;
+        SetStatus("");
+        if (page == Page.List) RenderServers();
+        _scroll.ScrollToTop();
+        UpdateControls();
+    }
+
+    private void ShowDetails(DeviceDirectorySettings server)
+    {
+        _selected = server;
+        ShowPage(Page.Details);
+        ApplyServer();
+        _back.Focus();
     }
 
     private void ApplyServer()
@@ -185,11 +271,16 @@ internal sealed partial class RelayServersWindow : Window
         _accessChecking = false;
         _lastAccessState = null;
         _accessStatus.Text = "";
+        _lastConfirmed.Text = "";
         _fingerprint.Text = "";
         _fingerprint.Visibility = Visibility.Collapsed;
         _status.Text = "";
         if (Selected is { } server)
         {
+            _displayName.Text = server.DisplayName ?? "";
+            _detailProxy.IsChecked = server.UseSystemProxy;
+            _detailsOrigin.Text = server.Origin.AbsoluteUri;
+            _serverId.Text = server.ServerId.ToString("D");
             try
             {
                 _management.Text = DirectoryPreferences.ReadAdmin(server);
@@ -208,6 +299,7 @@ internal sealed partial class RelayServersWindow : Window
             _customAdmin.IsChecked = false;
             _managementPanel.Visibility = Visibility.Collapsed;
         }
+        if (Selected is { } current) ShowLastConfirmed(current);
         UpdateControls();
         if (IsLoaded) RefreshAccessStatus();
     }
@@ -230,16 +322,22 @@ internal sealed partial class RelayServersWindow : Window
         bool idle = _operation is null;
         var selected = Selected;
         bool activation = selected is not null && !_accessChecking &&
-            _lastAccessState is not (ViewerAccessState.Active or ViewerAccessState.Revoked);
-        _picker.IsEnabled = idle;
+            _lastAccessState == ViewerAccessState.Inactive;
+        _invitation.Visibility = activation ? Visibility.Visible : Visibility.Collapsed;
+        _checkAgain.Visibility = _lastAccessState == ViewerAccessState.Active ? Visibility.Visible : Visibility.Collapsed;
+        _checkAgain.IsEnabled = idle && !_accessChecking;
+        _displayName.IsEnabled = _detailProxy.IsEnabled = _saveSettings.IsEnabled = idle && selected is not null;
+        _back.IsEnabled = idle;
+        _newServer.IsEnabled = idle;
         _origin.IsEnabled = _useSystemProxy.IsEnabled = _add.IsEnabled = idle;
-        _invite.IsEnabled = _activate.IsEnabled = idle && activation;
+        _invite.IsEnabled = idle && activation;
+        _activate.IsEnabled = idle && activation && !string.IsNullOrWhiteSpace(_invite.Password);
         _customAdmin.IsEnabled = _management.IsEnabled = idle && selected is not null;
         _openAdmin.IsEnabled = _approve.IsEnabled = _refresh.IsEnabled = idle && selected is not null;
         if (_remove is not null) _remove.IsEnabled = idle && selected is not null;
     }
 
-    private void RefreshAccessStatus()
+    private void RefreshAccessStatus(bool reactivation = false)
     {
         _accessQuery?.Cancel();
         _accessQuery = null;
@@ -256,10 +354,10 @@ internal sealed partial class RelayServersWindow : Window
         _accessChecking = true;
         _accessStatus.Text = Strings.Get("Directory.AccessChecking");
         UpdateControls();
-        _ = QueryAccessAsync(server, cancellation);
+        _ = QueryAccessAsync(server, cancellation, reactivation);
     }
 
-    private async Task QueryAccessAsync(DeviceDirectorySettings server, CancellationTokenSource cancellation)
+    private async Task QueryAccessAsync(DeviceDirectorySettings server, CancellationTokenSource cancellation, bool reactivation)
     {
         try
         {
@@ -267,13 +365,15 @@ internal sealed partial class RelayServersWindow : Window
             cancellation.Token.ThrowIfCancellationRequested();
             if (Selected is not { } current || !DeviceDirectoryCatalog.Same(current, server)) return;
             _lastAccessState = state;
-            _accessStatus.Text = Strings.Get(state switch
+            _observed[Key(server)] = state;
+            if (state is { } verified)
             {
-                ViewerAccessState.Active => "Directory.AccessActive",
-                ViewerAccessState.Inactive => "Directory.AccessInactive",
-                ViewerAccessState.Revoked => "Directory.AccessRevoked",
-                _ => "Directory.AccessUnknown"
-            });
+                _confirmed[Key(server)] = (verified, DateTimeOffset.Now);
+                if (verified != ViewerAccessState.Inactive) _invite.Clear();
+            }
+            ShowLastConfirmed(server);
+            _accessStatus.Text = Strings.Get(AccessKey(state));
+            if (reactivation && state == ViewerAccessState.Active) SetStatus("Directory.AlreadyActive");
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
         catch (ServerIdentityChangedException)
@@ -281,6 +381,7 @@ internal sealed partial class RelayServersWindow : Window
             if (!cancellation.IsCancellationRequested)
             {
                 _lastAccessState = null;
+                _observed[Key(server)] = null;
                 _accessStatus.Text = Strings.Get("Directory.ServerChanged");
             }
         }
@@ -289,6 +390,7 @@ internal sealed partial class RelayServersWindow : Window
             if (!cancellation.IsCancellationRequested)
             {
                 _lastAccessState = null;
+                _observed[Key(server)] = null;
                 _accessStatus.Text = Strings.Get("Directory.AccessUnknown");
             }
         }
@@ -303,6 +405,13 @@ internal sealed partial class RelayServersWindow : Window
             cancellation.Dispose();
             if (current) UpdateControls();
         }
+    }
+
+    private void ShowLastConfirmed(DeviceDirectorySettings server)
+    {
+        if (_confirmed.TryGetValue(Key(server), out var evidence))
+            LocalizedText.Bind(_lastConfirmed, nameof(TextBlock.Text), () => Strings.Format(
+                "Directory.LastConfirmed", Strings.Get(AccessKey(evidence.State)), evidence.At.ToString("g")));
     }
 
     private async Task AddServerAsync()
@@ -320,16 +429,62 @@ internal sealed partial class RelayServersWindow : Window
                 (address, certificate, _) => Task.FromResult(ConfirmCertificate(address, certificate)), cancellation.Token);
             cancellation.Token.ThrowIfCancellationRequested();
             if (found is null) { SetStatus("Directory.CertificateDeclined"); return; }
+            var existing = _servers.FirstOrDefault(item => DeviceDirectoryCatalog.Same(item, found));
+            if (existing is not null) { ShowDetails(existing); return; }
             if (!ConfirmServer(found)) { SetStatus("Directory.ServerDeclined"); return; }
             try { await _rememberServer(found); }
             catch (Exception error) when (ComputerLibrary.StorageError(error))
             { SetStatus("Directory.SaveFailed"); return; }
-            var servers = DeviceDirectoryCatalog.Merge(new DeviceDirectorySettings?[] { found }.Concat(_servers));
-            _servers.Clear();
-            _servers.AddRange(servers);
-            _origin.Clear();
-            BindServers(found);
-            ApplyServer();
+            _servers.Insert(0, found);
+            ShowDetails(found);
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
+        catch (ServerIdentityChangedException) { SetStatus("Directory.ServerChanged"); }
+        catch (Exception error) when (error is HttpRequestException or IOException or InvalidDataException or
+            AuthenticationException or CryptographicException or JsonException or FormatException or OperationCanceledException)
+        { if (!cancellation.IsCancellationRequested) SetStatus("Directory.EndpointFailed"); }
+        finally
+        {
+            _operation = null;
+            if (!cancellation.IsCancellationRequested) UpdateControls();
+        }
+    }
+
+    private async Task SaveSettingsAsync()
+    {
+        if (_operation is not null || Selected is not { } server) return;
+        string label = _displayName.Text.Trim();
+        var updated = server with { DisplayName = label.Length == 0 ? null : label, UseSystemProxy = _detailProxy.IsChecked == true };
+        if (updated == server) return;
+        using var cancellation = new CancellationTokenSource();
+        _operation = cancellation;
+        UpdateControls();
+        try
+        {
+            if (updated.UseSystemProxy != server.UseSystemProxy)
+            {
+                SetStatus("Directory.CheckingEndpoint");
+                var certificate = await DeviceDirectoryClient.VerifyEndpoint(updated, cancellation.Token);
+                cancellation.Token.ThrowIfCancellationRequested();
+                if (certificate is not null)
+                {
+                    if (!ConfirmCertificate(server.Origin, certificate))
+                    { SetStatus("Directory.CertificateDeclined"); return; }
+                    updated = updated with { CertificateSha256 = certificate.Sha256 };
+                    // Confirm the server identity using the replacement certificate before saving anything.
+                    if (await DeviceDirectoryClient.VerifyEndpoint(updated, cancellation.Token) is not null)
+                    { SetStatus("Directory.EndpointFailed"); return; }
+                }
+            }
+            cancellation.Token.ThrowIfCancellationRequested();
+            try { await _rememberServer(updated); }
+            catch (Exception error) when (ComputerLibrary.StorageError(error))
+            { SetStatus("Directory.SaveFailed"); return; }
+            int index = _servers.FindIndex(item => DeviceDirectoryCatalog.Same(item, server));
+            _servers[index] = updated;
+            _selected = updated;
+            SetStatus("Directory.SettingsSaved");
+            if (updated.UseSystemProxy != server.UseSystemProxy) RefreshAccessStatus();
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
         catch (ServerIdentityChangedException) { SetStatus("Directory.ServerChanged"); }
@@ -356,7 +511,8 @@ internal sealed partial class RelayServersWindow : Window
 
     private async Task ActivateAsync()
     {
-        if (_operation is not null || Selected is not { } server) return;
+        if (_operation is not null || _accessChecking || _lastAccessState != ViewerAccessState.Inactive ||
+            Selected is not { } server || string.IsNullOrWhiteSpace(_invite.Password)) return;
         using var cancellation = new CancellationTokenSource();
         _operation = cancellation;
         SetStatus("Directory.CheckingEndpoint");
@@ -447,8 +603,11 @@ internal sealed partial class RelayServersWindow : Window
                 return;
             }
             _servers.RemoveAll(item => DeviceDirectoryCatalog.Same(item, server));
-            BindServers(null);
-            ApplyServer();
+            _confirmed.Remove(Key(server));
+            _observed.Remove(Key(server));
+            _selected = null;
+            ShowPage(Page.List);
+            FocusServerRow();
         }
         catch (Exception error) when (ComputerLibrary.StorageError(error))
         {

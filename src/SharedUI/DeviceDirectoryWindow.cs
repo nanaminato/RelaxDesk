@@ -110,7 +110,12 @@ internal sealed partial class DeviceDirectoryWindow : Window
                 _serverPicker.Items.Add(new ComboBoxItem
                 {
                     Tag = server,
-                    Content = new TextBlock { Text = $"{server.Origin.AbsoluteUri}\n{server.ServerId:D}", TextWrapping = TextWrapping.Wrap }
+                    Content = new TextBlock
+                    {
+                        Text = string.IsNullOrWhiteSpace(server.DisplayName)
+                            ? server.Origin.AbsoluteUri : $"{server.DisplayName}\n{server.Origin.AbsoluteUri}",
+                        TextWrapping = TextWrapping.Wrap
+                    }
                 });
             content.Children.Add(_serverPicker);
             if (servers.Length == 0)

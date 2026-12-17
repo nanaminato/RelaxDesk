@@ -59,7 +59,7 @@ public sealed partial class ViewerWindow
                         });
                     dialog.ShowDialog();
                     if (!dialog.ManageServersRequested) break;
-                    var manager = new RelayServersWindow(this, servers, currentServer,
+                    var manager = new RelayServersWindow(this, servers,
                         async server =>
                         {
                             collection = await library.RememberDirectory(server);

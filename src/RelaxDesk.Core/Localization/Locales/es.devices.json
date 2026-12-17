@@ -143,6 +143,16 @@
     "Directory.AccessChecking": "Comprobando la autorización de este Viewer…",
     "Directory.NoServers": "Aún no hay servidores Relay. Añade uno en Ajustes.",
     "Directory.AddServer": "Añadir servidor",
-    "Directory.AccessRevoked": "Autorización del Viewer: revocada"
+    "Directory.AccessRevoked": "Autorización del Viewer: revocada",
+    "Directory.ChooseConnectionMethod": "Elige un ID de dispositivo o introduce la dirección del equipo. El ID no requiere la IP del equipo.",
+    "Directory.AdvancedRoutes": "Opciones de conexión avanzadas",
+    "Directory.BackToServers": "Volver a los servidores Relay",
+    "Directory.DisplayName": "Alias del servidor (opcional)",
+    "Directory.MoreActions": "Más acciones",
+    "Directory.Reactivate": "Volver a activar…",
+    "Directory.AccessUnchecked": "Autorización sin comprobar",
+    "Directory.LastConfirmed": "Última confirmación: {0} · {1}",
+    "Directory.AlreadyActive": "Este visor ya está activado. No hace falta volver a activarlo.",
+    "Directory.SettingsSaved": "Configuración del servidor guardada."
   }
 }

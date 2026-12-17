@@ -42,7 +42,8 @@ public sealed partial class ViewerWindow
     }
 
     internal ComputerEdit? EditComputer(Window owner, SavedComputer? device, ViewerCredential? credential, ViewerPreferences defaults,
-        IReadOnlyList<DeviceDirectorySettings>? directories = null, Func<DeviceDirectorySettings, Task>? rememberDirectory = null)
+        IReadOnlyList<DeviceDirectorySettings>? directories = null, Func<DeviceDirectorySettings, Task>? rememberDirectory = null,
+        Func<Window, IReadOnlyList<DeviceDirectorySettings>>? manageDirectories = null)
     {
         Owner = owner;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
@@ -93,7 +94,8 @@ public sealed partial class ViewerWindow
         };
 
         var aliases = (device?.AdditionalDirectoryAliases ?? []).ToList();
-        ConfigureComputerEditor(device, name, additionalAddresses, path, requiredAddress, directories ?? [], rememberDirectory, aliases);
+        var hasRoute = ConfigureComputerEditor(device, name, additionalAddresses, path, requiredAddress,
+            directories ?? [], rememberDirectory, manageDirectories, aliases);
 
         connect.Visibility = Visibility.Collapsed;
         connect.IsDefault = false;
@@ -107,6 +109,12 @@ public sealed partial class ViewerWindow
         ComputerEdit? result = null;
         void Commit(bool start)
         {
+            if (!hasRoute())
+            {
+                connectionOptions.SelectedIndex = 0;
+                LocalizedText.Bind<TextBlock>(status, "Text", "Directory.ChooseConnectionMethod");
+                return;
+            }
             string title = name.Text.Trim();
             if (title.Length == 0)
             {
@@ -115,9 +123,7 @@ public sealed partial class ViewerWindow
                 name.Focus();
                 return;
             }
-            ConnectionEndpoint? endpoint = null;
-            if (_relayTarget is null && (!int.TryParse((string?)port.Text, out int tcpPort) ||
-                !ConnectionHistory.TryEndpoint(host.Text.Trim(), tcpPort, out endpoint)))
+            if (!TryComputerEndpoint(_relayTarget, host.Text, port.Text, out var endpoint))
             {
                 connectionOptions.SelectedIndex = 0;
                 LocalizedText.Bind<TextBlock>(status, "Text", "Ui.ConnectionLifecycle.Text461");
@@ -160,7 +166,8 @@ public sealed partial class ViewerWindow
                 device?.Favorite ?? false, device?.CreatedAt ?? DateTimeOffset.UtcNow, device?.LastConnectedAt)
                 { AdditionalEndpoints = additional.Length == 0 ? null : additional,
                     PathPreference = pathPreference, RequiredDirectEndpoint = required };
-            if (device is not null && device.Endpoint == endpoint && device.Relay == _relayTarget && _pendingTrustReset is null)
+            if (device is not null && device.TrustKey == record.TrustKey &&
+                device.Relay?.HostFingerprint == record.Relay?.HostFingerprint && _pendingTrustReset is null)
                 record = record with
                 {
                     AdditionalDirectoryAliases = aliases.Count == 0 ? null : aliases.ToArray(),
@@ -179,10 +186,17 @@ public sealed partial class ViewerWindow
         return result;
     }
 
-    private void ConfigureComputerEditor(SavedComputer? device, TextBox name, TextBox additionalAddresses,
+    internal static bool TryComputerEndpoint(DeviceRelayTarget? relay, string host, string port, out ConnectionEndpoint? endpoint)
+    {
+        endpoint = null;
+        return relay is not null ||
+            int.TryParse(port, out int tcpPort) && ConnectionHistory.TryEndpoint(host.Trim(), tcpPort, out endpoint);
+    }
+
+    private Func<bool> ConfigureComputerEditor(SavedComputer? device, TextBox name, TextBox additionalAddresses,
         ComboBox path, TextBox requiredAddress,
         IReadOnlyList<DeviceDirectorySettings> directories, Func<DeviceDirectorySettings, Task>? rememberDirectory,
-        List<DeviceRelayTarget> aliases)
+        Func<Window, IReadOnlyList<DeviceDirectorySettings>>? manageDirectories, List<DeviceRelayTarget> aliases)
     {
         static void Move(UIElement element, Panel target)
         {
@@ -237,32 +251,51 @@ public sealed partial class ViewerWindow
             Content = credentials, Margin = new Thickness(0, 12, 0, 0)
         }, "Header", "Devices.Credentials");
         token.MaxLength = PasswordVerifier.MaximumPasswordLength;
-        var chooseDirectory = LocalizedText.Bind(new Button(), "Content", "Directory.ConfigureServer");
+        var chooseDirectory = LocalizedText.Bind(new Button(), "Content", "Directory.ViewerEntry");
         var useDirect = LocalizedText.Bind(new Button(), "Content", "Directory.UseDirect");
         var routeButtons = new WrapPanel { Margin = new Thickness(0, 0, 0, 10) };
         routeButtons.Children.Add(chooseDirectory);
         routeButtons.Children.Add(useDirect);
+        bool directChosen = device?.Endpoint is not null && _relayTarget is null;
+        var connectionHint = LocalizedText.Bind(new TextBlock { TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 0, 0, 8) }, "Text", "Directory.ChooseConnectionMethod");
         var summary = new TextBlock { TextWrapping = TextWrapping.Wrap, Foreground = Brushes.SlateGray };
 
         form.Children.Clear();
         form.Children.Add(Field(name, "Devices.Name"));
+        form.Children.Add(connectionHint);
         form.Children.Add(routeButtons);
         form.Children.Add(direct);
         form.Children.Add(summary);
-        form.Children.Add(Field(additionalAddresses, "Devices.AdditionalAddresses"));
+        var advancedRoutes = new StackPanel();
+        advancedRoutes.Children.Add(Field(additionalAddresses, "Devices.AdditionalAddresses"));
         if (device?.VerifiedHostFingerprint is { } verified &&
             ApprovedDirectPathCache.Desktop.Find(device.Id, verified) is { } discovered)
         {
             var observed = new TextBlock { Foreground = Brushes.SlateGray, TextWrapping = TextWrapping.Wrap,
                 Margin = new Thickness(0, 0, 0, 10) };
             LocalizedText.Bind(observed, "Text", "Devices.RecentDirectAddress", discovered.ToString());
-            form.Children.Add(observed);
+            advancedRoutes.Children.Add(observed);
         }
-        form.Children.Add(Field(path, "Devices.PathPreference"));
+        var pathField = Field(path, "Devices.PathPreference");
+        form.Children.Add(pathField);
         var requiredAddressField = Field(requiredAddress, "Devices.RequiredEndpoint");
-        form.Children.Add(requiredAddressField);
-        void UpdateRequiredAddress() => requiredAddressField.Visibility =
-            path.SelectedValue is ConnectionPathPreference.SpecifiedDirect ? Visibility.Visible : Visibility.Collapsed;
+        advancedRoutes.Children.Add(requiredAddressField);
+        var advancedRoutesPanel = LocalizedText.Bind(new Expander
+        {
+            Content = advancedRoutes, Margin = new Thickness(0, 12, 0, 0),
+            IsExpanded = device is { PathPreference: not ConnectionPathPreference.Automatic } ||
+                !string.IsNullOrWhiteSpace(additionalAddresses.Text)
+        }, "Header", "Directory.AdvancedRoutes");
+        form.Children.Add(advancedRoutesPanel);
+        var relayOnlyChoice = path.Items.OfType<ComboBoxItem>().Single(item =>
+            Equals(item.Tag, ConnectionPathPreference.RelayOnly));
+        void UpdateRequiredAddress()
+        {
+            bool specified = path.SelectedValue is ConnectionPathPreference.SpecifiedDirect;
+            requiredAddressField.Visibility = specified ? Visibility.Visible : Visibility.Collapsed;
+            if (specified) advancedRoutesPanel.IsExpanded = true;
+        }
         path.SelectionChanged += (_, _) => UpdateRequiredAddress();
         UpdateRequiredAddress();
         form.Children.Add(credentialPanel);
@@ -319,8 +352,12 @@ public sealed partial class ViewerWindow
         }
         void UpdateRoute()
         {
-            direct.Visibility = _relayTarget is null ? Visibility.Visible : Visibility.Collapsed;
-            useDirect.Visibility = summary.Visibility = _relayTarget is null ? Visibility.Collapsed : Visibility.Visible;
+            relayOnlyChoice.IsEnabled = _relayTarget is not null;
+            direct.Visibility = directChosen && _relayTarget is null ? Visibility.Visible : Visibility.Collapsed;
+            summary.Visibility = _relayTarget is null ? Visibility.Collapsed : Visibility.Visible;
+            connectionHint.Visibility = directChosen || _relayTarget is not null ? Visibility.Collapsed : Visibility.Visible;
+            pathField.Visibility = advancedRoutesPanel.Visibility =
+                connectionHint.Visibility == Visibility.Visible ? Visibility.Collapsed : Visibility.Visible;
             if (_relayTarget is { } target)
                 LocalizedText.Bind(summary, "Text", "Directory.RouteSummary", target.DeviceId,
                     target.Directory.Origin.AbsoluteUri, target.Directory.ServerId.ToString("D"));
@@ -328,23 +365,57 @@ public sealed partial class ViewerWindow
         UpdateRoute();
         chooseDirectory.Click += (_, _) =>
         {
-            new DeviceDirectoryWindow(this, _ => { }, draftDirectory, viewer: true,
-                saved: server => draftDirectory = server, selected: target =>
+            if (choices.Count == 0 && draftDirectory is null && manageDirectories is not null)
             {
-                draftDirectory = target.Directory;
-                if (target != _relayTarget) SetRelayTarget(target);
+                choices = manageDirectories(this).ToList();
+                if (choices.Count == 0) return;
+            }
+            while (true)
+            {
+                var picker = new DeviceDirectoryWindow(this, _ => { }, draftDirectory, viewer: true,
+                    saved: server => draftDirectory = server, selected: target =>
+                {
+                    bool changed = target != _relayTarget;
+                    draftDirectory = target.Directory;
+                    if (changed) SetRelayTarget(target);
+                    directChosen = false;
+                    if (name.Text.Trim().Length == 0) name.Text = target.DeviceId;
+                    if (changed && path.SelectedValue is (ConnectionPathPreference.DirectOnly or ConnectionPathPreference.SpecifiedDirect))
+                        path.SelectedValue = ConnectionPathPreference.Automatic;
+                    UpdateRoute();
+                }, knownServers: choices.ToArray(), rememberServer: async server =>
+                {
+                    if (rememberDirectory is not null) await rememberDirectory(server);
+                    choices.RemoveAll(item => DeviceDirectoryCatalog.Same(item, server));
+                    choices.Insert(0, server);
+                }, currentDeviceId: _relayTarget?.DeviceId, accessStatus: DirectoryAccess.StatusAsync,
+                    manageServers: manageDirectories is not null);
+                picker.ShowDialog();
+                if (!picker.ManageServersRequested || manageDirectories is null) break;
+                choices = manageDirectories(this).ToList();
+                // Do not resurrect a removed server from the previous picker draft.
+                if (draftDirectory is { } previousDraft)
+                    draftDirectory = choices.FirstOrDefault(item => DeviceDirectoryCatalog.Same(item, previousDraft));
+                if (_relayTarget is { } current && choices.FirstOrDefault(
+                    item => DeviceDirectoryCatalog.Same(item, current.Directory)) is { } updated)
+                    _relayTarget = current with { Directory = updated };
+                for (int i = 0; i < aliases.Count; i++)
+                {
+                    var alias = aliases[i];
+                    if (choices.FirstOrDefault(item => DeviceDirectoryCatalog.Same(item, alias.Directory)) is { } updatedAlias)
+                        aliases[i] = alias with { Directory = updatedAlias };
+                }
                 UpdateRoute();
-            }, knownServers: choices.ToArray(), rememberServer: async server =>
-            {
-                if (rememberDirectory is not null) await rememberDirectory(server);
-                choices.RemoveAll(item => item.Origin == server.Origin && item.ServerId == server.ServerId);
-                choices.Insert(0, server);
-            }, currentDeviceId: _relayTarget?.DeviceId, accessStatus: DirectoryAccess.StatusAsync).ShowDialog();
+            }
         };
         useDirect.Click += (_, _) =>
         {
-            SetRelayTarget(null);
+            directChosen = true;
+            if (_relayTarget is not null) SetRelayTarget(null);
+            if (path.SelectedValue is ConnectionPathPreference.RelayOnly)
+                path.SelectedValue = ConnectionPathPreference.Automatic;
             UpdateRoute();
+            host.Focus();
         };
 
         display.Children.Add(Field(experiencePreset, "Viewer.ExperiencePreset"));
@@ -367,6 +438,7 @@ public sealed partial class ViewerWindow
         displayTab.Content = display;
         advancedTab.Content = advanced;
         LocalizedText.Bind<TabItem>(generalTab, "Header", "Devices.ConnectionTab");
+        return () => directChosen || _relayTarget is not null;
     }
 
     internal async Task StartComputer(SavedComputer device, ViewerCredential credential, Action retry, Action edit)

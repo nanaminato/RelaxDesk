@@ -143,6 +143,16 @@
     "Directory.AccessChecking": "正在确认本机授权状态…",
     "Directory.NoServers": "还没有 Relay 服务器，请先在设置中添加。",
     "Directory.AddServer": "添加服务器",
-    "Directory.AccessRevoked": "本机授权：已撤销"
+    "Directory.AccessRevoked": "本机授权：已撤销",
+    "Directory.ChooseConnectionMethod": "请选择按设备 ID 查找，或使用 IP／域名。按设备 ID 连接无需填写主机 IP。",
+    "Directory.AdvancedRoutes": "高级连接选项",
+    "Directory.BackToServers": "返回 Relay 服务器",
+    "Directory.DisplayName": "服务器备注名（可选）",
+    "Directory.MoreActions": "更多操作",
+    "Directory.Reactivate": "重新激活…",
+    "Directory.AccessUnchecked": "尚未检查授权",
+    "Directory.LastConfirmed": "上次确认：{0} · {1}",
+    "Directory.AlreadyActive": "本机已激活，无需重新激活。",
+    "Directory.SettingsSaved": "已保存服务器设置。"
   }
 }

@@ -143,6 +143,16 @@
     "Directory.AccessChecking": "Checking this Viewer's authorization…",
     "Directory.NoServers": "No Relay servers yet. Add one in Settings.",
     "Directory.AddServer": "Add server",
-    "Directory.AccessRevoked": "Viewer authorization: revoked"
+    "Directory.AccessRevoked": "Viewer authorization: revoked",
+    "Directory.ChooseConnectionMethod": "Choose a device ID or enter a host address. A device ID does not require the host IP.",
+    "Directory.AdvancedRoutes": "Advanced connection options",
+    "Directory.BackToServers": "Back to Relay servers",
+    "Directory.DisplayName": "Server nickname (optional)",
+    "Directory.MoreActions": "More actions",
+    "Directory.Reactivate": "Reactivate…",
+    "Directory.AccessUnchecked": "Authorization not checked",
+    "Directory.LastConfirmed": "Last confirmed: {0} · {1}",
+    "Directory.AlreadyActive": "This Viewer is already active. There is no need to reactivate it.",
+    "Directory.SettingsSaved": "Server settings saved."
   }
 }

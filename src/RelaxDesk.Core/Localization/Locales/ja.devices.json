@@ -143,6 +143,16 @@
     "Directory.AccessChecking": "このビューアーの承認状態を確認しています…",
     "Directory.NoServers": "Relay サーバーがまだありません。設定で追加してください。",
     "Directory.AddServer": "サーバーを追加",
-    "Directory.AccessRevoked": "ビューアーの承認: 取り消し済み"
+    "Directory.AccessRevoked": "ビューアーの承認: 取り消し済み",
+    "Directory.ChooseConnectionMethod": "デバイス ID で検索するか、ホストアドレスを入力してください。ID で接続する場合、ホストの IP は不要です。",
+    "Directory.AdvancedRoutes": "詳細な接続オプション",
+    "Directory.BackToServers": "Relay サーバー一覧に戻る",
+    "Directory.DisplayName": "サーバーの表示名（任意）",
+    "Directory.MoreActions": "その他の操作",
+    "Directory.Reactivate": "再アクティブ化…",
+    "Directory.AccessUnchecked": "認証状態は未確認",
+    "Directory.LastConfirmed": "最終確認：{0} · {1}",
+    "Directory.AlreadyActive": "この Viewer は認証済みです。再アクティブ化は不要です。",
+    "Directory.SettingsSaved": "サーバー設定を保存しました。"
   }
 }
