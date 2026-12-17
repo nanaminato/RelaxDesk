@@ -16,7 +16,9 @@ public sealed record SavedComputer(Guid Id, string Name, ConnectionEndpoint? End
     public ConnectionEndpoint? RequiredDirectEndpoint { get; init; }
 
     [System.Text.Json.Serialization.JsonIgnore]
-    public string Address => Relay?.DeviceId ?? Endpoint?.ToString() ?? "";
+    public string Address => Relay is { } relay
+        ? Endpoint is { } direct ? $"{relay.DeviceId} · {direct}" : relay.DeviceId
+        : Endpoint?.ToString() ?? "";
     [System.Text.Json.Serialization.JsonIgnore]
     public string TrustKey => Relay is { } route
         ? $"relay:{route.Directory.Origin.AbsoluteUri}:{route.Directory.ServerId:D}:{route.DeviceId}" : Address;
@@ -25,7 +27,7 @@ public sealed record SavedComputer(Guid Id, string Name, ConnectionEndpoint? End
     {
         if (Id == Guid.Empty || string.IsNullOrWhiteSpace(Name) || Name.Length > 96 || CreatedAt == default ||
             LegacyHistoryOrder is < 0 or >= ConnectionHistory.Capacity ||
-            (Endpoint is null) == (Relay is null) || CredentialId == Guid.Empty || Preferences is null ||
+            Endpoint is null && Relay is null || CredentialId == Guid.Empty || Preferences is null ||
             UserName is null || (UserName.Length > 0 && !PasswordVerifier.ValidUserName(UserName)) ||
             (CredentialId is not null && UserName.Length == 0))
             throw new InvalidDataException("Invalid saved computer");

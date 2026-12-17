@@ -148,6 +148,8 @@
     "Directory.AdvancedRoutes": "Opciones de conexión avanzadas",
     "Directory.BackToServers": "Volver a los servidores Relay",
     "Directory.BackToSettings": "Volver a la configuración",
+    "Directory.ClearRelay": "Borrar Relay",
+    "Directory.DualRouteHint": "Introduce una IP o nombre de host directo, busca un dispositivo Relay por ID o guarda ambos. Automático prefiere una conexión directa disponible (incluida la LAN) y usa Relay como alternativa si la directa no está disponible.",
     "Directory.DisplayName": "Alias del servidor (opcional)",
     "Directory.MoreActions": "Más acciones",
     "Directory.Reactivate": "Volver a activar…",

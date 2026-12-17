@@ -83,7 +83,7 @@ public sealed record ComputerConnectionFile(
             Preferences is null || Preferences.MicrophoneDeviceId is not null || Preferences.LoginNames is not { Length: 0 } ||
             HostFingerprint is { } hash && !DeviceDirectoryProtocol.IsHash(hash) ||
             (Directory is not null || AdditionalDirectories is not null) && HostFingerprint is null ||
-            (Endpoint is null) == (Directory is null) || AdditionalDirectories is { Length: > 15 })
+            Endpoint is null && Directory is null || AdditionalDirectories is { Length: > 15 })
             throw new InvalidDataException("Invalid connection file");
         Build(HostFingerprint, []);
     }

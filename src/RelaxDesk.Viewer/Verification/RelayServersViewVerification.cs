@@ -1,6 +1,7 @@
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Threading;
+using RelaxDesk.Core.Connection;
 using RelaxDesk.Core.Localization;
 using RelaxDesk.Core.Rendezvous;
 using RelaxDesk.Viewer.Connection;
@@ -25,6 +26,9 @@ internal sealed partial class RelayServersView
                     new string('A', 64)) { UseSystemProxy = false };
                 var relay = new DeviceRelayTarget(second, "123456789", new string('A', 64));
                 if (!ViewerWindow.TryComputerEndpoint(relay, "", "", out var endpoint) || endpoint is not null ||
+                    !ViewerWindow.TryComputerEndpoint(relay, "192.168.1.20", "48200", out var both) ||
+                    both != new ConnectionEndpoint("192.168.1.20", 48200) ||
+                    ViewerWindow.TryComputerEndpoint(relay, "not a host", "48200", out _) ||
                     ViewerWindow.TryComputerEndpoint(null, "", "", out _) ||
                     !ViewerWindow.TryComputerEndpoint(null, "127.0.0.1", "48200", out _))
                     throw new InvalidOperationException("Only the direct method requires a host address");

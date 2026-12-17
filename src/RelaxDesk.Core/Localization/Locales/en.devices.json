@@ -148,6 +148,8 @@
     "Directory.AdvancedRoutes": "Advanced connection options",
     "Directory.BackToServers": "Back to Relay servers",
     "Directory.BackToSettings": "Back to settings",
+    "Directory.ClearRelay": "Clear Relay",
+    "Directory.DualRouteHint": "Enter a direct IP/hostname, find a Relay device by ID, or save both. Automatic prefers a reachable direct connection (including LAN) and falls back to Relay when direct is unavailable.",
     "Directory.DisplayName": "Server nickname (optional)",
     "Directory.MoreActions": "More actions",
     "Directory.Reactivate": "Reactivate…",

@@ -85,6 +85,20 @@ internal static class ConnectionFileVerification
         Check(relayFile.CreateComputer(hostPin, [directory]).Relay == relay);
         Check(ComputerManagerWindow.DescribeConnectionFileRoutes(relayFile).Contains(
             Core.Localization.Strings.Get("Devices.RelayOnly"), StringComparison.Ordinal));
+        var dual = profile with
+        {
+            Relay = relay, AdditionalDirectoryAliases = null,
+            PathPreference = ConnectionPathPreference.Automatic, RequiredDirectEndpoint = null
+        };
+        var dualFile = ComputerConnectionFile.Decode(ComputerConnectionFile.From(dual, null).Encode());
+        var dualRestored = dualFile.CreateComputer(hostPin, [directory]);
+        string dualPreview = ComputerManagerWindow.DescribeConnectionFileRoutes(dualFile);
+        Check(dualFile.Endpoint == direct && dualFile.Directory?.DeviceId == relay.DeviceId &&
+            dualRestored.Endpoint == direct && dualRestored.Relay == relay &&
+            dualRestored.Address.Contains(direct.ToString(), StringComparison.Ordinal) &&
+            dualRestored.Address.Contains(relay.DeviceId, StringComparison.Ordinal) &&
+            dualPreview.Contains(direct.ToString(), StringComparison.Ordinal) &&
+            dualPreview.Contains(relay.DeviceId, StringComparison.Ordinal));
         var noPin = profile with { VerifiedHostFingerprint = null, AdditionalDirectoryAliases = null };
         var unpinned = ComputerConnectionFile.Decode(ComputerConnectionFile.From(noPin, null).Encode());
         Check(unpinned.HostFingerprint is null && unpinned.CreateComputer(hostPin, []).VerifiedHostFingerprint == hostPin);

@@ -116,7 +116,8 @@ public sealed partial class ComputerManagerWindow
             $"{directory.Origin} · {directory.DeviceId}";
 
         var rows = new List<string> { $"{Strings.Get("Devices.PathPreference")} · {policy}" };
-        rows.Add(file.Endpoint?.ToString() ?? DirectoryRoute(file.Directory!));
+        if (file.Endpoint is { } direct) rows.Add(direct.ToString());
+        if (file.Directory is { } directory) rows.Add(DirectoryRoute(directory));
         if (file.RequiredDirectEndpoint is { } required)
             rows.Add($"{Strings.Get("Devices.RequiredEndpoint")} · {required}");
         if (file.AdditionalEndpoints is { Length: > 0 } addresses)

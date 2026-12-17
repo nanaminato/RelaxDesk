@@ -122,11 +122,14 @@ public sealed partial class ComputerManagerWindow
                 var created = Editor(null, editor =>
                 {
                     var hostField = (TextBox)editor.FindName("host");
-                    Check(!hostField.IsVisible, "new computer starts with a choice rather than requiring an IP");
-                    var direct = Children<Button>(editor).Single(button => button.IsVisible &&
-                        Equals(button.Content, Strings.Get("Directory.UseDirect")));
-                    direct.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                    Check(hostField.IsVisible, "choosing IP or hostname shows the direct endpoint fields");
+                    Check(hostField.IsVisible && hostField.Text.Length == 0,
+                        "new computer shows optional direct address fields without a mode switch");
+                    Check(!Children<Button>(editor).Any(button => button.IsVisible &&
+                            Equals(button.Content, Strings.Get("Directory.UseDirect"))),
+                        "direct and Relay routes are not exclusive modes");
+                    Check(Children<Button>(editor).Any(button => button.IsVisible &&
+                            Equals(button.Content, Strings.Get("Directory.ViewerEntry"))),
+                        "new computer can look up a Relay device");
                     Children<TextBox>((DependencyObject)editor.FindName("signInForm")).First().Text = "Office PC";
                     ((TextBox)editor.FindName("host")).Text = "127.0.0.1";
                     ((TextBox)editor.FindName("port")).Text = port.ToString();
@@ -196,6 +199,34 @@ public sealed partial class ComputerManagerWindow
                     editorHost.Text = "localhost";
                     editor.Close();
                 }) is null && fixtureStore.Load()!.Entries.Single().Endpoint?.Address == "127.0.0.1", "cancel leaves saved configuration intact");
+
+                var dualRelay = new DeviceRelayTarget(directory, "123456789", fingerprint);
+                var relayOnly = device with
+                {
+                    Endpoint = null, Relay = dualRelay, VerifiedHostFingerprint = fingerprint,
+                    AdditionalEndpoints = null, AdditionalDirectoryAliases = null,
+                    PathPreference = ConnectionPathPreference.Automatic, RequiredDirectEndpoint = null
+                };
+                var dualEdited = Editor(relayOnly, editor =>
+                {
+                    var editorHost = (TextBox)editor.FindName("host");
+                    Check(editorHost.IsVisible && editorHost.Text.Length == 0,
+                        "Relay-only device exposes the optional direct host without a mode switch");
+                    Check(Children<TextBlock>(editor).Any(text => text.IsVisible &&
+                            text.Text.Contains(dualRelay.DeviceId, StringComparison.Ordinal)),
+                        "Relay device remains visible beside the direct address fields");
+                    editorHost.Text = "127.0.0.1";
+                    ((TextBox)editor.FindName("port")).Text = port.ToString();
+                    var save = Children<Button>(editor).Single(button => Equals(button.Content, Strings.Get("Devices.Save")));
+                    save.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                }) ?? throw new IOException("Dual-route editor did not save");
+                Check(dualEdited.Device.Endpoint?.Address == "127.0.0.1" && dualEdited.Device.Relay == dualRelay &&
+                    dualEdited.Device.Address.Contains(dualRelay.DeviceId, StringComparison.Ordinal) &&
+                    dualEdited.Device.Address.Contains("127.0.0.1", StringComparison.Ordinal),
+                    "saving a Relay device with a LAN address keeps both routes");
+                var dualFile = ComputerConnectionFile.Decode(ComputerConnectionFile.From(dualEdited.Device, null).Encode());
+                Check(dualFile.Endpoint?.Address == "127.0.0.1" && dualFile.Directory?.DeviceId == dualRelay.DeviceId,
+                    "dual-route device can be exported without dropping either route");
 
                 var offline = device with { Id = Guid.NewGuid(), Name = "Offline Workstation", Endpoint = new("127.0.0.1", 1),
                     Preferences = device.Preferences with { FramesPerSecond = 60, Network = 1, Gpu = false, VideoMaximumHeight = 720 }, Favorite = true };
