@@ -452,7 +452,7 @@ sealed class SessionKey : FrameLayout
             IconView = new ImageView(context);
             IconView.SetImageResource(resource);
             IconView.SetScaleType(ImageView.ScaleType.CenterInside);
-            AddView(IconView, new LayoutParams(Dp(context, 22), Dp(context, 22)) { Gravity = GravityFlags.Center });
+            AddView(IconView, new LayoutParams(Dp(context, 24), Dp(context, 24)) { Gravity = GravityFlags.Center });
         }
         if (modifier)
         {
