@@ -89,6 +89,7 @@ public sealed partial class RemoteSessionActivity : Activity, ISurfaceHolderCall
     EditText quickInputEdit = null!;
     Button quickInputSend = null!;
     ImageButton quickInputClose = null!;
+    bool keysBarWasVisibleBeforeKeyboard;
     Button ctrlBtn = null!, altBtn = null!, shiftBtn = null!, winBtn = null!, sendTextBtn = null!;
     readonly List<Button> extraKeyButtons = [];
     int insetTop, insetBottom, insetLeft, insetRight;

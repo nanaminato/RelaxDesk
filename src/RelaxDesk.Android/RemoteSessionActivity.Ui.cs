@@ -65,6 +65,7 @@ public sealed partial class RemoteSessionActivity
         keysToggleBtn.Click += (_, _) =>
         {
             extraKeysBar.Visibility = extraKeysBar.Visibility == ViewStates.Visible ? ViewStates.Gone : ViewStates.Visible;
+            ApplyResponsiveLayout();
         };
         resetZoomBtn.Click += (_, _) =>
         {
@@ -229,7 +230,8 @@ public sealed partial class RemoteSessionActivity
         zoomText.SetTextColor(p.PrimaryText);
         zoomText.Background = AndroidTheme.MakeRounded(p.SessionPillBg, Dp(12), p.SessionPillStroke, Dp(1));
 
-        extraKeysBar.SetBackgroundColor(p.ExtraKeysBarBg);
+        extraKeysBar.Background = AndroidTheme.MakeRounded(p.ExtraKeysBarBg, Dp(12), p.SessionPillStroke, Dp(1));
+        extraKeysBar.Elevation = Dp(4);
         var activeRipple = Color.ParseColor("#2EFFFFFF");
         foreach (var btn in extraKeyButtons)
         {
@@ -282,16 +284,41 @@ public sealed partial class RemoteSessionActivity
             hudText.LayoutParameters = hudLp;
         }
 
-        extraKeysBar.SetPadding(insetLeft, 0, insetRight, insetBottom);
+        int bottomInset = Math.Max(insetBottom, keyboardInset);
+        int quickBottom = Dp(8) + bottomInset;
         if (quickInputBar.LayoutParameters is FrameLayout.LayoutParams quickLp)
         {
             int available = Math.Max(1, safeWidth - Dp(16));
             quickLp.Width = Math.Min(available, Dp(720));
             quickLp.LeftMargin = Dp(8) + insetLeft;
             quickLp.RightMargin = Dp(8) + insetRight;
-            quickLp.BottomMargin = Dp(8) + Math.Max(insetBottom, keyboardInset);
+            quickLp.BottomMargin = quickBottom;
             quickLp.Gravity = GravityFlags.Bottom | GravityFlags.CenterHorizontal;
             quickInputBar.LayoutParameters = quickLp;
+        }
+        if (extraKeysBar.LayoutParameters is FrameLayout.LayoutParams keysLp)
+        {
+            if (quickInputBar.Visibility == ViewStates.Visible)
+            {
+                // Keyboard mode mirrors Windows App: shortcut keys sit above
+                // the text input bar, which in turn sits above the IME.
+                keysLp.Width = Math.Min(Math.Max(1, safeWidth - Dp(16)), Dp(720));
+                keysLp.LeftMargin = Dp(8) + insetLeft;
+                keysLp.RightMargin = Dp(8) + insetRight;
+                keysLp.BottomMargin = quickBottom + Dp(56) + Dp(6);
+                keysLp.Gravity = GravityFlags.Bottom | GravityFlags.CenterHorizontal;
+                extraKeysBar.SetPadding(0, 0, 0, 0);
+            }
+            else
+            {
+                keysLp.Width = ViewGroup.LayoutParams.MatchParent;
+                keysLp.LeftMargin = 0;
+                keysLp.RightMargin = 0;
+                keysLp.BottomMargin = 0;
+                keysLp.Gravity = GravityFlags.Bottom;
+                extraKeysBar.SetPadding(insetLeft, 0, insetRight, insetBottom);
+            }
+            extraKeysBar.LayoutParameters = keysLp;
         }
     }
 
@@ -650,8 +677,11 @@ public sealed partial class RemoteSessionActivity
     void ShowQuickInput()
     {
         if (session is not { CanSendInput: true, InputSuspended: false }) return;
-        if (extraKeysBar.Visibility == ViewStates.Visible) extraKeysBar.Visibility = ViewStates.Gone;
+        bool wasVisible = quickInputBar.Visibility == ViewStates.Visible;
+        if (!wasVisible) keysBarWasVisibleBeforeKeyboard = extraKeysBar.Visibility == ViewStates.Visible;
         quickInputBar.Visibility = ViewStates.Visible;
+        extraKeysBar.Visibility = ViewStates.Visible;
+        ApplyResponsiveLayout();
         quickInputEdit.RequestFocus();
         quickInputEdit.Post(() =>
         {
@@ -664,11 +694,15 @@ public sealed partial class RemoteSessionActivity
     void HideQuickInput()
     {
         if (quickInputBar is null) return;
+        bool wasVisible = quickInputBar.Visibility == ViewStates.Visible;
         if (quickInputEdit is not null)
             (GetSystemService(InputMethodService) as InputMethodManager)?
                 .HideSoftInputFromWindow(quickInputEdit.WindowToken, HideSoftInputFlags.None);
         quickInputBar.Visibility = ViewStates.Gone;
         quickInputEdit?.ClearFocus();
+        if (wasVisible && !keysBarWasVisibleBeforeKeyboard) extraKeysBar.Visibility = ViewStates.Gone;
+        keysBarWasVisibleBeforeKeyboard = false;
+        ApplyResponsiveLayout();
     }
 
     void SendQuickInput()
