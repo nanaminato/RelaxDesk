@@ -27,6 +27,7 @@ public sealed class RelayServersActivity : Activity
     readonly List<DeviceDirectorySettings> servers = [];
     ThemePalette palette;
     readonly Dictionary<(Uri, Guid), (ViewerAccessState? State, DateTimeOffset? CheckedAt)> lastAccess = [];
+    readonly Dictionary<(Uri, Guid), ViewerAccessState?> listAccess = [];
     TextView? accessStatus, lastCheck, status;
     EditText? origin, displayName, invite, adminAddress;
     ScrollView? listScroll;
@@ -75,7 +76,6 @@ public sealed class RelayServersActivity : Activity
         base.OnDestroy();
     }
 
-    [Obsolete("Android system Back fallback; the toolbar uses NavigateBack directly.")]
     public override void OnBackPressed() => NavigateBack();
 
     [System.Runtime.Versioning.SupportedOSPlatform("android33.0")]
@@ -162,7 +162,7 @@ public sealed class RelayServersActivity : Activity
             foreach (var server in servers)
             {
                 var row = Action("Directory.Title");
-                row.Text = RowText(server, lastAccess.GetValueOrDefault((server.Origin, server.ServerId)).State);
+                row.Text = RowText(server, listAccess.GetValueOrDefault((server.Origin, server.ServerId)));
                 listRows[(server.Origin, server.ServerId)] = row;
                 row.SetSingleLine(false);
                 row.Gravity = GravityFlags.Start | GravityFlags.CenterVertical;
@@ -396,6 +396,7 @@ public sealed class RelayServersActivity : Activity
             {
                 accessQuery = null;
                 accessChecking = false;
+                listAccess[identity] = currentAccess;
                 if (!IsFinishing && !IsDestroyed && listRows.TryGetValue(identity, out var row))
                     row.Text = RowText(server, currentAccess);
             }
@@ -569,7 +570,8 @@ public sealed class RelayServersActivity : Activity
             SetStatus("Directory.SaveFailed");
             return;
         }
-        current = null;
+        listAccess.Remove((server.Origin, server.ServerId));
+        lastAccess.Remove((server.Origin, server.ServerId));
         Show();
     }
 
