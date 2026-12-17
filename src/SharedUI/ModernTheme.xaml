@@ -90,6 +90,7 @@
         <Setter Property="BorderThickness" Value="1"/>
         <Setter Property="Padding" Value="11,6"/>
         <Setter Property="MinHeight" Value="32"/>
+        <Setter Property="HorizontalContentAlignment" Value="Left"/>
         <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
         <Style.Triggers>
             <Trigger Property="IsEditable" Value="False">
@@ -115,6 +116,7 @@
                                                 <ColumnDefinition Width="22"/>
                                             </Grid.ColumnDefinitions>
                                             <ContentPresenter x:Name="Selection" VerticalAlignment="Center"
+                                                              HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
                                                               Content="{TemplateBinding SelectionBoxItem}"
                                                               ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}"
                                                               ContentTemplateSelector="{TemplateBinding ItemTemplateSelector}"

@@ -103,7 +103,7 @@ internal sealed partial class DeviceDirectoryWindow : Window
             if (knownServers is not null) candidates.AddRange(knownServers);
             candidates.Add(current);
             var servers = DeviceDirectoryCatalog.Merge(candidates);
-            _serverPicker = new ComboBox { MinHeight = 32 };
+            _serverPicker = new ComboBox { MinHeight = 32, HorizontalContentAlignment = HorizontalAlignment.Left };
             content.Children.Add(LocalizedText.Bind(new Label { Target = _serverPicker, Margin = new(0, 5, 0, 0) },
                 nameof(Content), "Directory.SavedServers"));
             foreach (var server in servers)
@@ -114,7 +114,9 @@ internal sealed partial class DeviceDirectoryWindow : Window
                     {
                         Text = string.IsNullOrWhiteSpace(server.DisplayName)
                             ? server.Origin.AbsoluteUri : $"{server.DisplayName}\n{server.Origin.AbsoluteUri}",
-                        TextWrapping = TextWrapping.Wrap
+                        TextWrapping = TextWrapping.Wrap,
+                        HorizontalAlignment = HorizontalAlignment.Left,
+                        TextAlignment = TextAlignment.Left
                     }
                 });
             content.Children.Add(_serverPicker);
@@ -382,6 +384,19 @@ internal sealed partial class DeviceDirectoryWindow : Window
     private async Task Save()
     {
         if (_query is not null) return;
+        if (_selected is not null && _relayTarget is null)
+        {
+            // Saving from a device-ID picker must keep the entered ID. Look it up first
+            // when the user did not press Lookup explicitly; an invalid or offline ID
+            // must not silently close with no route selected.
+            string pendingId = _deviceId.Text.Trim();
+            if (pendingId.Length > 0)
+            {
+                if (!DeviceDirectoryProtocol.IsDeviceId(pendingId)) { SetStatus("Directory.InvalidId"); return; }
+                await Lookup();
+                if (_relayTarget is null) return;
+            }
+        }
         DeviceDirectorySettings? settings = null;
         if (_enabled.IsChecked == true)
         {
@@ -409,6 +424,7 @@ internal sealed partial class DeviceDirectoryWindow : Window
         }
         if ((settings is null || _rememberServer is null) && !TrySaveSettings(settings)) return;
         _saved?.Invoke(settings);
+        if (_selected is not null && _relayTarget is { } target) _selected(target);
         DialogResult = true;
     }
 

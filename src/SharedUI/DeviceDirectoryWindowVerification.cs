@@ -15,7 +15,12 @@ internal sealed partial class DeviceDirectoryWindow
             try
             {
                 if (owner.FindName(entryName) is not Button) throw new InvalidOperationException("Directory entry is missing");
-                if (viewer) VerifySavedServers(); else VerifyHostForm();
+                if (viewer)
+                {
+                    VerifySavedServers();
+                    VerifySaveUsesLookedUpDevice();
+                }
+                else VerifyHostForm();
                 Console.WriteLine($"PASS {(viewer ? "Viewer" : "Host")} WPF directory entry and settings form");
             }
             catch (Exception error)
@@ -105,6 +110,62 @@ internal sealed partial class DeviceDirectoryWindow
             };
             if (dialog.ShowDialog() != true || persisted != pinnedSettings || confirmations != 2)
                 throw new InvalidOperationException("Directory did not save the confirmed server settings", failure);
+        }
+
+        void VerifySaveUsesLookedUpDevice()
+        {
+            var server = new DeviceDirectorySettings(new Uri("https://save.example/"), Guid.NewGuid());
+            const string id = "100000001";
+            string fingerprint = new('F', 64);
+            void Run(bool lookupFirst)
+            {
+                DeviceRelayTarget? chosen = null;
+                DeviceDirectorySettings? remembered = null;
+                int lookups = 0;
+                var dialog = new DeviceDirectoryWindow(owner, _ => throw new InvalidOperationException("Used legacy directory storage"),
+                    server, viewer: true, selected: device => chosen = device, knownServers: [server],
+                    rememberServer: value => { remembered = value; return Task.CompletedTask; },
+                    verifyEndpoint: (value, _) => Task.FromResult<DirectoryCertificate?>(null),
+                    lookupDevice: (value, deviceId, _) =>
+                    {
+                        if (value != server || deviceId != id)
+                            throw new InvalidOperationException("Lookup used the wrong server or device ID");
+                        lookups++;
+                        return Task.FromResult<DeviceDirectoryEntry?>(new(id, "test-key", fingerprint));
+                    });
+                Exception? failure = null;
+                dialog.Loaded += async (_, _) =>
+                {
+                    try
+                    {
+                        var picker = dialog._serverPicker ?? throw new InvalidOperationException("Viewer server picker missing");
+                        picker.ApplyTemplate();
+                        dialog.UpdateLayout();
+                        if (picker.HorizontalContentAlignment != HorizontalAlignment.Left ||
+                            picker.Items[0] is not ComboBoxItem
+                            {
+                                Content: TextBlock
+                                {
+                                    HorizontalAlignment: HorizontalAlignment.Left,
+                                    TextAlignment: TextAlignment.Left
+                                }
+                            })
+                            throw new InvalidOperationException("Saved server address is not left aligned");
+                        if (picker.Template.FindName("Selection", picker) is not ContentPresenter selection ||
+                            selection.HorizontalAlignment != HorizontalAlignment.Left)
+                            throw new InvalidOperationException("ComboBox selection host is not left aligned");
+                        dialog._deviceId.Text = id;
+                        if (lookupFirst) await dialog.Lookup();
+                        await dialog.Save();
+                    }
+                    catch (Exception error) { failure = error; dialog.Close(); }
+                };
+                if (dialog.ShowDialog() != true || chosen != new DeviceRelayTarget(server, id, fingerprint) ||
+                    remembered != server || lookups != 1)
+                    throw new InvalidOperationException("Save did not keep the looked-up device ID", failure);
+            }
+            Run(lookupFirst: true);
+            Run(lookupFirst: false);
         }
 
         static async Task Until(Func<bool> condition)
