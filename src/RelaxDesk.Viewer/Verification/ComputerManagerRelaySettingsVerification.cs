@@ -1,0 +1,78 @@
+using System.IO;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Threading;
+using RelaxDesk.Core.Localization;
+using RelaxDesk.Core.Rendezvous;
+
+namespace RelaxDesk.Viewer.Devices;
+
+public sealed partial class ComputerManagerWindow
+{
+    internal static async Task VerifyRelaySettingsAsync()
+    {
+        string root = Path.Combine(Path.GetTempPath(), "relaxdesk-relay-settings-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        ComputerManagerWindow? window = null;
+        try
+        {
+            window = new ComputerManagerWindow(root, periodicStatusRefresh: false);
+            window.Show();
+            await UntilRelaySettings(() => window._collection is not null);
+            var server = new DeviceDirectorySettings(new Uri("https://settings.example/"), Guid.NewGuid());
+            await window.Write(() => window._library.RememberDirectory(server));
+            window.settings.IsChecked = true;
+            window.Render();
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            if (window.settingsPanel.Visibility != Visibility.Visible ||
+                window.relaySettingsPanel.Visibility != Visibility.Collapsed)
+                throw new InvalidOperationException("Settings did not open on its main page");
+            window.relayAdmin.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            if (!window._relaySubpage || window.relaySettingsPanel.Visibility != Visibility.Visible ||
+                window.settingsPanel.Visibility != Visibility.Collapsed || window.relayNav.Visibility != Visibility.Visible ||
+                window.relaySettingsHost.Content is not RelayServersView embedded)
+                throw new InvalidOperationException("Relay servers did not open as an embedded Settings subpage");
+            string breadcrumb = $"{Strings.Get("Devices.Settings")} / {Strings.Get("Directory.ServerManagerTitle")}";
+            if (window.heading.Text != Strings.Get("Directory.ServerManagerTitle") ||
+                window.relayBreadcrumb.Text != breadcrumb ||
+                window.relayBack.Content?.ToString() != Strings.Get("Directory.BackToSettings"))
+                throw new InvalidOperationException("Relay settings subpage navigation was not labelled");
+            window.relayBack.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            if (window._relaySubpage || window.relaySettingsPanel.Visibility != Visibility.Collapsed ||
+                window.settingsPanel.Visibility != Visibility.Visible || window.relayNav.Visibility != Visibility.Collapsed ||
+                window.relaySettingsHost.Content is not null || window.heading.Text != Strings.Get("Devices.Settings"))
+                throw new InvalidOperationException("Back navigation did not restore the main Settings page");
+            window.relayAdmin.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            window.all.IsChecked = true;
+            window.all.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            if (window.relaySettingsPanel.Visibility != Visibility.Collapsed || window._relaySubpage)
+                throw new InvalidOperationException("Device navigation did not leave the Relay Settings subpage");
+            window.all.IsChecked = false;
+            window.settings.IsChecked = true;
+            window.settings.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            if (window.relaySettingsPanel.Visibility != Visibility.Collapsed ||
+                window.settingsPanel.Visibility != Visibility.Visible ||
+                window.heading.Text != Strings.Get("Devices.Settings"))
+                throw new InvalidOperationException("Returning to Settings did not show its main page");
+            window.Close();
+            await UntilRelaySettings(() => !window.IsVisible);
+        }
+        finally
+        {
+            if (window is not null && window.IsVisible) window.Close();
+            try { Directory.Delete(root, recursive: true); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+    }
+
+    private static async Task UntilRelaySettings(Func<bool> condition)
+    {
+        for (int attempt = 0; attempt < 300 && !condition(); attempt++) await Task.Delay(10);
+        if (!condition()) throw new InvalidOperationException("Relay Settings page state did not settle");
+    }
+}

@@ -32,6 +32,8 @@ public sealed partial class ComputerManagerWindow : Window
     private SavedComputers? _collection;
     private Guid? _detailId;
     private bool _shutdown, _exiting, _loadingLibrary;
+    private bool _relaySubpage;
+    private RelayServersView? _relayView;
     private Task _refreshLoop = Task.CompletedTask;
 
     public static readonly DependencyProperty ListViewProperty =
@@ -55,8 +57,11 @@ public sealed partial class ComputerManagerWindow : Window
         var localization = LocalizationManager.Current;
         languages.ItemsSource = localization.AvailableLanguages;
         languages.SelectedValue = localization.CurrentLanguageCode;
+        LocalizedText.Bind(relayBreadcrumb, nameof(TextBlock.Text),
+            () => $"{Strings.Get("Devices.Settings")} / {Strings.Get("Directory.ServerManagerTitle")}");
         localization.LanguageChanged += RefreshLanguage;
         Closed += (_, _) => localization.LanguageChanged -= RefreshLanguage;
+        Closed += (_, _) => CancelRelaySettingsView();
         if (periodicStatusRefresh)
         {
             NetworkChange.NetworkAddressChanged += PresenceNetworkChanged;
@@ -169,10 +174,14 @@ public sealed partial class ComputerManagerWindow : Window
     {
         if (devices is null || _collection is null) return;
         bool showSettings = settings.IsChecked == true;
+        bool showRelaySettings = showSettings && _relaySubpage;
         bool showRecent = recent.IsChecked == true;
         bool showFavorites = favorites.IsChecked == true;
-        LocalizedText.Bind(heading, "Text", showSettings ? "Devices.Settings" : showRecent ? "Devices.Recent" : showFavorites ? "Devices.Favorites" : "Devices.All");
-        settingsPanel.Visibility = showSettings ? Visibility.Visible : Visibility.Collapsed;
+        LocalizedText.Bind(heading, "Text", showRelaySettings ? "Directory.ServerManagerTitle" :
+            showSettings ? "Devices.Settings" : showRecent ? "Devices.Recent" : showFavorites ? "Devices.Favorites" : "Devices.All");
+        relayNav.Visibility = showRelaySettings ? Visibility.Visible : Visibility.Collapsed;
+        settingsPanel.Visibility = showSettings && !showRelaySettings ? Visibility.Visible : Visibility.Collapsed;
+        relaySettingsPanel.Visibility = showRelaySettings ? Visibility.Visible : Visibility.Collapsed;
         actions.Visibility = deviceScroll.Visibility = showSettings ? Visibility.Collapsed : Visibility.Visible;
         string query = search.Text.Trim();
         var filtered = _collection.Entries.Where(device =>
@@ -531,7 +540,11 @@ public sealed partial class ComputerManagerWindow : Window
             LocalizationManager.Current.SetLanguage(option.Code);
     }
 
-    private void PageClick(object sender, RoutedEventArgs args) => Render();
+    private void PageClick(object sender, RoutedEventArgs args)
+    {
+        LeaveRelaySettings();
+        Render();
+    }
     private void SearchChanged(object sender, TextChangedEventArgs args) => Render();
     private void SortChanged(object sender, SelectionChangedEventArgs args) => Render();
     private async void AddClick(object sender, RoutedEventArgs args) => await Perform(() => Edit(null));
@@ -551,20 +564,52 @@ public sealed partial class ComputerManagerWindow : Window
         saveThumbnails.IsChecked = _collection?.SaveThumbnails == true;
     }
 
-    private void RelayAdminClick(object sender, RoutedEventArgs args) => ManageRelayServers(this);
+    private void RelayAdminClick(object sender, RoutedEventArgs args)
+    {
+        if (_collection is null) return;
+        CancelRelaySettingsView();
+        _relaySubpage = true;
+        _relayView = new RelayServersView(ComputerLibrary.DirectoryChoices(_collection), RememberRelayServer, ForgetRelayServer);
+        relaySettingsHost.Content = _relayView;
+        Render();
+        relayBack.Focus();
+    }
+
+    private void RelayBackClick(object sender, RoutedEventArgs args)
+    {
+        LeaveRelaySettings();
+        Render();
+        relayAdmin.Focus();
+    }
+
+    private void LeaveRelaySettings()
+    {
+        _relaySubpage = false;
+        CancelRelaySettingsView();
+    }
+
+    private void CancelRelaySettingsView()
+    {
+        _relayView?.CancelOperations();
+        _relayView = null;
+        if (relaySettingsHost is not null) relaySettingsHost.Content = null;
+    }
+
+    private Task RememberRelayServer(DeviceDirectorySettings server) =>
+        Write(() => _library.RememberDirectory(server));
+
+    private async Task<bool> ForgetRelayServer(DeviceDirectorySettings server)
+    {
+        if (_collection is not null && ComputerLibrary.DirectoryInUse(_collection, server)) return false;
+        await Write(() => _library.ForgetDirectory(server));
+        return true;
+    }
 
     private IReadOnlyList<DeviceDirectorySettings> ManageRelayServers(Window owner)
     {
         if (_collection is null) return [];
         var servers = ComputerLibrary.DirectoryChoices(_collection);
-        var manager = new RelayServersWindow(owner, servers,
-            server => Write(() => _library.RememberDirectory(server)),
-            async server =>
-            {
-                if (_collection is not null && ComputerLibrary.DirectoryInUse(_collection, server)) return false;
-                await Write(() => _library.ForgetDirectory(server));
-                return true;
-            });
+        var manager = new RelayServersWindow(owner, servers, RememberRelayServer, ForgetRelayServer);
         manager.ShowDialog();
         return _collection is null ? [] : ComputerLibrary.DirectoryChoices(_collection);
     }

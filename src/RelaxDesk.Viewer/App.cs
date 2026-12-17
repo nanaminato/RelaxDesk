@@ -207,7 +207,7 @@ public sealed class App : Application
                             DeviceDirectoryWindow.Verify(app, new ViewerWindow(), "openDirectory", viewer: true);
                             break;
                         case ["--relay-server-ui-contracts"]:
-                            RelayServersWindow.Verify(app, new Window { Width = 320, Height = 200 });
+                            RelayServersView.Verify(app, new Window { Width = 320, Height = 200 });
                             break;
                         case ["--office-text-quality", "software" or "hardware"]:
                             OfficeTextQuality.Run(args[1] == "hardware");

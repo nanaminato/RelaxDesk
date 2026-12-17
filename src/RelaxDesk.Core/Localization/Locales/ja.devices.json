@@ -147,6 +147,7 @@
     "Directory.ChooseConnectionMethod": "デバイス ID で検索するか、ホストアドレスを入力してください。ID で接続する場合、ホストの IP は不要です。",
     "Directory.AdvancedRoutes": "詳細な接続オプション",
     "Directory.BackToServers": "Relay サーバー一覧に戻る",
+    "Directory.BackToSettings": "設定に戻る",
     "Directory.DisplayName": "サーバーの表示名（任意）",
     "Directory.MoreActions": "その他の操作",
     "Directory.Reactivate": "再アクティブ化…",

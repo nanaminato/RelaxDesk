@@ -147,6 +147,7 @@
     "Directory.ChooseConnectionMethod": "Choisissez un ID d’appareil ou saisissez l’adresse de l’hôte. L’ID ne nécessite pas son adresse IP.",
     "Directory.AdvancedRoutes": "Options de connexion avancées",
     "Directory.BackToServers": "Retour aux serveurs Relay",
+    "Directory.BackToSettings": "Retour aux paramètres",
     "Directory.DisplayName": "Nom du serveur (facultatif)",
     "Directory.MoreActions": "Autres actions",
     "Directory.Reactivate": "Réactiver…",

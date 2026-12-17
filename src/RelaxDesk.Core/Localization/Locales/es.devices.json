@@ -147,6 +147,7 @@
     "Directory.ChooseConnectionMethod": "Elige un ID de dispositivo o introduce la dirección del equipo. El ID no requiere la IP del equipo.",
     "Directory.AdvancedRoutes": "Opciones de conexión avanzadas",
     "Directory.BackToServers": "Volver a los servidores Relay",
+    "Directory.BackToSettings": "Volver a la configuración",
     "Directory.DisplayName": "Alias del servidor (opcional)",
     "Directory.MoreActions": "Más acciones",
     "Directory.Reactivate": "Volver a activar…",
