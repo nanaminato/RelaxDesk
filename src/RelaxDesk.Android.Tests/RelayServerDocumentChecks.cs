@@ -16,6 +16,14 @@ internal static class RelayServerDocumentChecks
             "Relay server catalog deduplicates identity and retains certificate pins");
         var restored = RelayServerDocument.Read(document.Write());
         Check(restored.Servers.SequenceEqual(document.Servers), "Relay server catalog round-trips");
+        var edit = pinned with { DisplayName = "Office Relay", CertificateSha256 = null };
+        var edited = RelayServerDocument.Read(restored.ApplyVerifiedSettings(edit).Write());
+        Check(edited.Servers[0] == (edit with { CertificateSha256 = pinned.CertificateSha256 }) &&
+              edited.Servers[1] == other,
+            "An explicit saved edit replaces proxy and name, retains a trusted pin and leaves other Relays unchanged");
+        var replacedPin = edit with { CertificateSha256 = new('B', 64) };
+        Check(edited.ApplyVerifiedSettings(replacedPin).Servers[0] == replacedPin,
+            "An explicitly verified replacement pin supersedes the previous pin");
         Check(RelayServerDocument.Read(null).Servers.Count == 0, "Missing Relay server catalog starts empty");
         Reject(() => RelayServerDocument.Read("""{"Format":2,"Servers":[]}"""), "Unsupported Relay server catalog version accepted");
         Reject(() => new RelayServerDocument(RelayServerDocument.CurrentFormat, [first, first]).Write(),

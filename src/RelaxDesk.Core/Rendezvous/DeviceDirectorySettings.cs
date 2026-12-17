@@ -2,6 +2,9 @@ namespace RelaxDesk.Core.Rendezvous;
 
 public sealed record DeviceDirectorySettings(Uri Origin, Guid ServerId, string? CertificateSha256 = null)
 {
+    // Local address-book label; it is not part of the Relay identity.
+    public string? DisplayName { get; init; }
+
     public bool UseSystemProxy { get; init; } = true;
 
     public static Uri? ParseOrigin(string origin)

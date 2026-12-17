@@ -375,6 +375,7 @@ public sealed partial class MainActivity
             {
                 var settings = selected;
                 bool known = Cataloged(selected);
+                bool replacePin = false;
                 if (!known)
                 {
                     var discovered = await DeviceDirectoryClient.Discover(selected.Origin, selected.UseSystemProxy,
@@ -396,6 +397,7 @@ public sealed partial class MainActivity
                         if (!await ConfirmDirectoryCertificate(settings.Origin, certificate, cancellation.Token))
                         { Notice("Directory.CertificateDeclined"); return; }
                         settings = settings with { CertificateSha256 = certificate.Sha256 };
+                        replacePin = true;
                         var replacement = await DeviceDirectoryClient.VerifyEndpoint(settings, cancellation.Token);
                         cancellation.Token.ThrowIfCancellationRequested();
                         if (replacement is not null) { Notice("Directory.Unavailable"); return; }
@@ -403,7 +405,8 @@ public sealed partial class MainActivity
                 }
                 try
                 {
-                    RelayServerStore.Remember(this, settings);
+                    settings = settings with { DisplayName = selected.DisplayName };
+                    RelayServerStore.Remember(this, settings, verifiedEdit: replacePin);
                 }
                 catch (Exception error) when (error is IOException or InvalidDataException)
                 {

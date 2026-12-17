@@ -36,6 +36,21 @@ internal sealed record RelayServerDocument(int Format, List<DeviceDirectorySetti
         new(CurrentFormat, DeviceDirectoryCatalog.Merge(current.Servers.Cast<DeviceDirectorySettings?>().Concat(extra))
             .Take(MaximumServers).ToList());
 
+    internal RelayServerDocument ApplyVerifiedSettings(DeviceDirectorySettings server)
+    {
+        if (!DeviceDirectoryCatalog.IsValid(server)) throw new InvalidDataException("Invalid Relay server.");
+        var next = Servers.ToList();
+        int index = next.FindIndex(existing => DeviceDirectoryCatalog.Same(existing, server));
+        if (index >= 0)
+            next[index] = server with { CertificateSha256 = server.CertificateSha256 ?? next[index].CertificateSha256 };
+        else
+        {
+            if (next.Count >= MaximumServers) throw new InvalidDataException("Relay server list is full.");
+            next.Add(server);
+        }
+        return new(CurrentFormat, next);
+    }
+
     private void Validate()
     {
         if (Servers is null || Servers.Count > MaximumServers ||

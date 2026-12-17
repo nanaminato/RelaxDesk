@@ -33,15 +33,17 @@ internal static class RelayServerStore
         return migrated;
     }
 
-    public static void Remember(Context context, DeviceDirectorySettings server)
+    public static void Remember(Context context, DeviceDirectorySettings server, bool verifiedEdit = false)
     {
         if (!DeviceDirectoryCatalog.IsValid(server)) throw new InvalidDataException("Invalid Relay server.");
         lock (Sync)
         {
             using var prefs = Preferences(context);
-            var next = RelayServerDocument.Merge(LoadUnlocked(context, prefs), [server]);
+            var current = LoadUnlocked(context, prefs);
+            var next = verifiedEdit ? current.ApplyVerifiedSettings(server) : RelayServerDocument.Merge(current, [server]);
             Persist(prefs, next.Servers);
-            ConnectionStore.UpdateServerDirectory(context, server);
+            var saved = next.Servers.FirstOrDefault(item => DeviceDirectoryCatalog.Same(item, server));
+            if (saved is not null) ConnectionStore.UpdateServerDirectory(context, saved);
         }
     }
 

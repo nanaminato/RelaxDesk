@@ -11,6 +11,7 @@ using Android.OS;
 using Android.Text;
 using Android.Views;
 using Android.Widget;
+using Android.Window;
 using RelaxDesk.Core.Rendezvous;
 using OperationCanceledException = System.OperationCanceledException;
 using Orientation = Android.Widget.Orientation;
@@ -18,36 +19,47 @@ using Orientation = Android.Widget.Orientation;
 namespace RelaxDesk.Mobile;
 
 /// <summary>Adds, removes and activates Relay servers for the Android Viewer.</summary>
-[Activity(Exported = false, Theme = "@android:style/Theme.DeviceDefault.NoActionBar",
+[Activity(Exported = false, EnableOnBackInvokedCallback = true, Theme = "@android:style/Theme.DeviceDefault.NoActionBar",
     ConfigurationChanges = ConfigChanges.Orientation | ConfigChanges.ScreenSize | ConfigChanges.SmallestScreenSize |
         ConfigChanges.ScreenLayout | ConfigChanges.UiMode)]
 public sealed class RelayServersActivity : Activity
 {
     readonly List<DeviceDirectorySettings> servers = [];
     ThemePalette palette;
-    Spinner? picker;
-    TextView? accessStatus, serverIdView, status;
-    EditText? origin, invite, adminAddress;
+    readonly Dictionary<(Uri, Guid), (ViewerAccessState? State, DateTimeOffset? CheckedAt)> lastAccess = [];
+    TextView? accessStatus, lastCheck, status;
+    EditText? origin, displayName, invite, adminAddress;
+    ScrollView? listScroll;
+    LinearLayout? activationFields;
+    readonly List<View> navigation = [];
+    readonly Dictionary<(Uri, Guid), Button> listRows = [];
+    int listScrollY;
     CheckBox? useProxy, customAdmin;
-    View? adminPanel;
-    Button? add, remove, activate, openAdmin, approve, refresh;
+    Button? save, activate, openAdmin, approve, refresh, more;
     CancellationTokenSource? operation, accessQuery;
     DeviceDirectorySettings? current;
     ViewerAccessState? currentAccess;
     bool accessChecking, resumed;
+    BackCallback? systemBack;
 
     protected override void OnCreate(Bundle? savedInstanceState)
     {
         base.OnCreate(savedInstanceState);
         AndroidStrings.Init(this);
         AndroidTheme.Init(this);
+        if (OperatingSystem.IsAndroidVersionAtLeast(33))
+        {
+            var callback = new BackCallback(NavigateBack);
+            systemBack = callback;
+            OnBackInvokedDispatcher.RegisterOnBackInvokedCallback(IOnBackInvokedDispatcher.PriorityDefault, callback);
+        }
         Show();
     }
 
     protected override void OnResume()
     {
         base.OnResume();
-        if (resumed) _ = RefreshAccessAsync();
+        if (resumed && current is not null && operation is null) _ = RefreshAccessAsync();
         else resumed = true;
     }
 
@@ -55,21 +67,49 @@ public sealed class RelayServersActivity : Activity
     {
         operation?.Cancel();
         accessQuery?.Cancel();
+        if (OperatingSystem.IsAndroidVersionAtLeast(33) && systemBack is { } callback)
+        {
+            OnBackInvokedDispatcher.UnregisterOnBackInvokedCallback(callback);
+            callback.Dispose();
+        }
         base.OnDestroy();
     }
 
-    void Show(DeviceDirectorySettings? select = null)
+    [Obsolete("Android system Back fallback; the toolbar uses NavigateBack directly.")]
+    public override void OnBackPressed() => NavigateBack();
+
+    [System.Runtime.Versioning.SupportedOSPlatform("android33.0")]
+    sealed class BackCallback(Action callback) : Java.Lang.Object, IOnBackInvokedCallback
+    {
+        public void OnBackInvoked() => callback();
+    }
+
+    void NavigateBack()
+    {
+        if (operation is not null) { operation.Cancel(); return; }
+        if (origin is not null || current is not null) Show();
+        else Finish();
+    }
+
+    void Show(DeviceDirectorySettings? select = null, bool adding = false, string? proposedAddress = null)
     {
         accessQuery?.Cancel();
         accessQuery = null;
         currentAccess = null;
+        accessChecking = false;
+        if (listScroll is not null) listScrollY = listScroll.ScrollY;
+        listScroll = null;
+        navigation.Clear();
+        listRows.Clear();
+        origin = displayName = invite = adminAddress = null;
+        useProxy = customAdmin = null;
+        activationFields = null;
+        accessStatus = lastCheck = status = null;
+        save = activate = openAdmin = approve = refresh = more = null;
+        bool loadFailed = false;
         try { servers.Clear(); servers.AddRange(RelayServerStore.Load(this)); }
-        catch (Exception error) when (error is IOException or InvalidDataException)
-        { servers.Clear(); }
-        current = select is not null
-            ? servers.FirstOrDefault(server => DeviceDirectoryCatalog.Same(server, select))
-            : current is not null ? servers.FirstOrDefault(server => DeviceDirectoryCatalog.Same(server, current)) : null;
-        current ??= servers.FirstOrDefault();
+        catch (Exception error) when (error is IOException or InvalidDataException) { loadFailed = true; }
+        current = select is null ? null : servers.FirstOrDefault(server => DeviceDirectoryCatalog.Same(server, select));
         palette = AndroidTheme.GetPalette(this);
         var page = new LinearLayout(this) { Orientation = Orientation.Vertical };
         page.SetBackgroundColor(palette.PageBackground);
@@ -79,175 +119,240 @@ public sealed class RelayServersActivity : Activity
         bar.SetGravity(GravityFlags.CenterVertical);
         bar.SetBackgroundColor(palette.AppBarBackground);
         bar.SetPadding(Dp(12), Dp(10), Dp(16), Dp(10));
-        var back = new Button(this) { Text = "‹", TextSize = 22, ContentDescription = AndroidStrings.Get("settings_back") };
-        back.SetTextColor(palette.PrimaryText);
-        back.Background = AndroidTheme.MakeInteractive(palette.ButtonNeutralBg, Dp(8), palette.RippleColor, palette.CardStroke, Dp(1));
-        back.SetPadding(0, 0, 0, 0);
-        back.Click += (_, _) => Finish();
-        bar.AddView(back, new LinearLayout.LayoutParams(Dp(40), Dp(40)));
-        var title = new TextView(this) { Text = AndroidStrings.Get("relay_servers"), TextSize = 20 };
-        title.SetTypeface(Typeface.Default, TypefaceStyle.Bold);
-        title.SetTextColor(palette.PrimaryText);
-        title.SetPadding(Dp(14), 0, 0, 0);
-        bar.AddView(title);
+        var back = Action("settings_back");
+        back.Text = "‹";
+        back.TextSize = 22;
+        back.ContentDescription = AndroidStrings.Get("settings_back");
+        back.Click += (_, _) => NavigateBack();
+        bar.AddView(back, new LinearLayout.LayoutParams(Dp(44), Dp(44)));
+        bool split = (Resources?.Configuration?.ScreenWidthDp ?? 0) >= 720 && !adding;
+        var title = SectionTitle(adding ? "Directory.AddServer" : current is not null && !split
+            ? "Directory.Title" : "relay_servers");
+        title.TextSize = 20;
+        title.SetPadding(Dp(14), 0, Dp(12), 0);
+        bar.AddView(title, new LinearLayout.LayoutParams(0, -2, 1f));
+        if (!adding && (current is null || split))
+        {
+            var add = Action("Directory.AddServer");
+            add.Click += (_, _) => Show(adding: true);
+            bar.AddView(add);
+            navigation.Add(add);
+        }
+        if (current is not null)
+        {
+            more = Action("Directory.ServerActions");
+            more.Text = "⋮";
+            more.ContentDescription = AndroidStrings.Get("Directory.ServerActions");
+            more.Click += (_, _) => ShowServerMenu();
+            bar.AddView(more, new LinearLayout.LayoutParams(Dp(48), Dp(44)));
+        }
         page.AddView(bar);
         var divider = new View(this);
         divider.SetBackgroundColor(palette.AppBarDivider);
         page.AddView(divider, new LinearLayout.LayoutParams(-1, Dp(1)));
-        var scroll = new ScrollView(this);
-        var shell = new LinearLayout(this) { Orientation = Orientation.Vertical };
-        shell.SetPadding(Dp(16), Dp(16), Dp(16), Dp(24));
-        scroll.AddView(shell);
-        page.AddView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+        var body = new LinearLayout(this) { Orientation = split ? Orientation.Horizontal : Orientation.Vertical };
+        page.AddView(body, new LinearLayout.LayoutParams(-1, 0, 1f));
+        if (split || !adding && current is null)
+        {
+            var list = Pane(out var scroll);
+            listScroll = scroll;
+            body.AddView(scroll, split ? new LinearLayout.LayoutParams(Dp(300), -1) : new LinearLayout.LayoutParams(-1, -1));
+            if (loadFailed) list.AddView(Note(AndroidStrings.Get("Directory.SaveFailed")));
+            else if (servers.Count == 0) list.AddView(Note(AndroidStrings.Get("Directory.NoServers")));
+            foreach (var server in servers)
+            {
+                var row = Action("Directory.Title");
+                row.Text = RowText(server, lastAccess.GetValueOrDefault((server.Origin, server.ServerId)).State);
+                listRows[(server.Origin, server.ServerId)] = row;
+                row.SetSingleLine(false);
+                row.Gravity = GravityFlags.Start | GravityFlags.CenterVertical;
+                if (current is not null && DeviceDirectoryCatalog.Same(current, server))
+                    row.Selected = true;
+                row.Click += (_, _) => Show(server);
+                list.AddView(row, new LinearLayout.LayoutParams(-1, -2) { BottomMargin = Dp(8) });
+                navigation.Add(row);
+            }
+            scroll.Post(() => scroll.ScrollTo(0, listScrollY));
+        }
+        if (split || adding || current is not null)
+        {
+            var detail = Pane(out var detailScroll);
+            body.AddView(detailScroll, split ? new LinearLayout.LayoutParams(0, -1, 1f) : new LinearLayout.LayoutParams(-1, -1));
+            if (adding || current is not null) BuildForm(detail, adding, proposedAddress);
+            else detail.AddView(Note(AndroidStrings.Get("Directory.SelectSavedServer")));
+        }
         SetContentView(page);
         AndroidTheme.ApplyWindowChrome(this);
         page.RequestApplyInsets();
+        UpdateControls();
+        if (current is not null) _ = RefreshAccessAsync();
+    }
 
-        var pickerSection = Card(shell);
-        pickerSection.AddView(SectionTitle("Directory.SavedServers"));
-        picker = new Spinner(this);
-        var adapter = new PaletteSpinnerAdapter(this, servers.Select(Label).ToArray(), palette.PrimaryText);
-        picker.SetPopupBackgroundDrawable(AndroidTheme.MakeRounded(palette.CardBackground, Dp(8), palette.CardStroke, Dp(1)));
-        picker.Adapter = adapter;
-        if (servers.Count > 0)
+    LinearLayout Pane(out ScrollView scroll)
+    {
+        scroll = new ScrollView(this) { FillViewport = true };
+        var shell = new LinearLayout(this) { Orientation = Orientation.Vertical, FocusableInTouchMode = true };
+        shell.SetPadding(Dp(16), Dp(16), Dp(16), Dp(24));
+        scroll.AddView(shell);
+        shell.RequestFocus();
+        return shell;
+    }
+
+    void BuildForm(LinearLayout shell, bool adding, string? proposedAddress)
+    {
+        var settings = Card(shell);
+        settings.AddView(SectionTitle(adding ? "Directory.AddServer" : "Directory.Title"));
+        status = Note("");
+        status.SetTextIsSelectable(true);
+        settings.AddView(status);
+        displayName = Field(settings, "Directory.DisplayName", current?.DisplayName ?? "");
+        displayName.SetFilters([new InputFilterLengthFilter(80)]);
+        if (adding)
         {
-            int index = current is null ? 0 : Math.Max(0, servers.FindIndex(server => DeviceDirectoryCatalog.Same(server, current)));
-            picker.SetSelection(index);
-            pickerSection.AddView(picker, new LinearLayout.LayoutParams(-1, -2));
-            picker.ItemSelected += (_, e) =>
-            {
-                if (e.Position < 0 || e.Position >= servers.Count) return;
-                var next = servers[e.Position];
-                if (current is not null && DeviceDirectoryCatalog.Same(current, next)) return;
-                current = next;
-                SelectionChanged();
-            };
+            origin = Field(settings, "Directory.Origin", proposedAddress ?? "", InputTypes.ClassText | InputTypes.TextVariationUri);
+            settings.AddView(Note(AndroidStrings.Get("Directory.AutoId")));
         }
-        else
+        else if (current is { } server)
         {
-            picker.Visibility = ViewStates.Gone;
-            pickerSection.AddView(new TextView(this) { Text = AndroidStrings.Get("Directory.NoServers") });
+            var identity = Note(server.Origin.GetLeftPart(UriPartial.Authority) + "\n" +
+                $"{AndroidStrings.Get("Directory.ServerId")}: {server.ServerId:D}");
+            identity.SetTextIsSelectable(true);
+            settings.AddView(identity);
         }
-        serverIdView = new TextView(this) { TextSize = 12.5f };
-        serverIdView.SetTextColor(palette.SecondaryText);
-        serverIdView.SetTextIsSelectable(true);
-        pickerSection.AddView(serverIdView, new LinearLayout.LayoutParams(-1, -2) { TopMargin = Dp(6) });
-        accessStatus = new TextView(this) { TextSize = 13.5f };
-        accessStatus.SetTextColor(palette.SecondaryText);
-        pickerSection.AddView(accessStatus, new LinearLayout.LayoutParams(-1, -2) { TopMargin = Dp(6) });
-        var pickerActions = new LinearLayout(this) { Orientation = Orientation.Horizontal };
+        useProxy = new CheckBox(this) { Text = AndroidStrings.Get("Directory.UseSystemProxy"), Checked = current?.UseSystemProxy ?? true };
+        useProxy.SetTextColor(palette.PrimaryText);
+        settings.AddView(useProxy);
+        save = Action(adding ? "Directory.AddServerAction" : "Directory.Save");
+        save.Click += async (_, _) =>
+        {
+            if (adding) await AddServerAsync();
+            else await SaveSettingsAsync();
+        };
+        settings.AddView(save, new LinearLayout.LayoutParams(-1, Dp(48)) { TopMargin = Dp(8) });
+        if (adding || current is null) return;
+
+        var authorization = Card(shell);
+        authorization.AddView(SectionTitle("Directory.ViewerAuthorization"));
+        accessStatus = Note(AndroidStrings.Get(StateText(null)));
+        authorization.AddView(accessStatus);
+        lastCheck = Note("");
+        authorization.AddView(lastCheck);
         refresh = Action("Directory.RefreshAccess");
         refresh.Click += async (_, _) => await RefreshAccessAsync();
-        pickerActions.AddView(refresh, new LinearLayout.LayoutParams(0, Dp(44), 1f));
-        remove = Action("Directory.RemoveServer");
-        remove.Click += (_, _) => RemoveCurrent();
-        pickerActions.AddView(remove, new LinearLayout.LayoutParams(0, Dp(44), 1f) { LeftMargin = Dp(8) });
-        pickerSection.AddView(pickerActions, new LinearLayout.LayoutParams(-1, -2) { TopMargin = Dp(8) });
-
-        var addSection = Card(shell);
-        addSection.AddView(SectionTitle("Directory.AddServer"));
-        origin = Field(addSection, "Directory.Origin", "", InputTypes.ClassText | InputTypes.TextVariationUri);
-        addSection.AddView(new TextView(this) { Text = AndroidStrings.Get("Directory.AutoId"), TextSize = 12.5f });
-        useProxy = new CheckBox(this) { Text = AndroidStrings.Get("Directory.UseSystemProxy"), Checked = true };
-        useProxy.SetTextColor(palette.PrimaryText);
-        addSection.AddView(useProxy);
-        add = Action("Directory.AddServerAction");
-        add.Click += async (_, _) => await AddServerAsync();
-        addSection.AddView(add, new LinearLayout.LayoutParams(-1, Dp(48)) { TopMargin = Dp(8) });
-
-        var activation = Card(shell);
-        activation.AddView(SectionTitle("Directory.Invite"));
-        invite = Field(activation, "Directory.Invite", "");
-        invite.InputType = InputTypes.ClassText | InputTypes.TextVariationPassword;
+        authorization.AddView(refresh, new LinearLayout.LayoutParams(-1, Dp(44)) { TopMargin = Dp(8) });
+        activationFields = new LinearLayout(this) { Orientation = Orientation.Vertical, Visibility = ViewStates.Gone };
+        invite = Field(activationFields, "Directory.Invite", "", InputTypes.ClassText | InputTypes.TextVariationPassword);
         activate = Action("Directory.Activate");
         activate.Click += async (_, _) => await ActivateAsync();
-        activation.AddView(activate, new LinearLayout.LayoutParams(-1, Dp(48)) { TopMargin = Dp(8) });
+        activationFields.AddView(activate, new LinearLayout.LayoutParams(-1, Dp(48)) { TopMargin = Dp(8) });
+        authorization.AddView(activationFields);
 
         var admin = Card(shell);
         admin.AddView(SectionTitle("Directory.AdminTitle"));
-        customAdmin = new CheckBox(this) { Text = AndroidStrings.Get("Directory.CustomAdmin") };
+        using var prefs = GetSharedPreferences(MainActivity.DirectoryPrefs, FileCreationMode.Private)!;
+        string stored = prefs.GetString("admin:" + ViewerAccess.KeyName(current), "") ?? "";
+        customAdmin = new CheckBox(this) { Text = AndroidStrings.Get("Directory.CustomAdmin"),
+            Checked = stored.Length > 0 && ViewerAccess.AdminPage(stored) != ViewerAccess.AdminPage(current.Origin.AbsoluteUri) };
         customAdmin.SetTextColor(palette.PrimaryText);
         admin.AddView(customAdmin);
-        adminPanel = new LinearLayout(this) { Orientation = Orientation.Vertical, Visibility = ViewStates.Gone };
-        adminAddress = Field((LinearLayout)adminPanel, "Directory.AdminOrigin", "", InputTypes.ClassText | InputTypes.TextVariationUri);
-        admin.AddView(adminPanel);
-        customAdmin.CheckedChange += (_, _) =>
-            adminPanel.Visibility = customAdmin.Checked ? ViewStates.Visible : ViewStates.Gone;
+        var addressPanel = new LinearLayout(this) { Orientation = Orientation.Vertical,
+            Visibility = customAdmin.Checked ? ViewStates.Visible : ViewStates.Gone };
+        adminAddress = Field(addressPanel, "Directory.AdminOrigin", stored, InputTypes.ClassText | InputTypes.TextVariationUri);
+        admin.AddView(addressPanel);
+        customAdmin.CheckedChange += (_, _) => addressPanel.Visibility = customAdmin.Checked ? ViewStates.Visible : ViewStates.Gone;
         openAdmin = Action("Directory.AdminOpen");
         openAdmin.Click += (_, _) => OpenAdmin(false);
         admin.AddView(openAdmin, new LinearLayout.LayoutParams(-1, Dp(44)));
         approve = Action("Directory.AdminApprove");
         approve.Click += async (_, _) => await ApproveAsync();
         admin.AddView(approve, new LinearLayout.LayoutParams(-1, Dp(44)) { TopMargin = Dp(8) });
-
-        status = new TextView(this) { TextSize = 13.5f };
-        status.SetTextColor(palette.PrimaryText);
-        status.SetTextIsSelectable(true);
-        shell.AddView(status, new LinearLayout.LayoutParams(-1, -2) { TopMargin = Dp(8) });
-
-        SelectionChanged();
     }
 
-    void SelectionChanged()
+    void ShowServerMenu()
     {
-        accessQuery?.Cancel();
-        accessQuery = null;
-        currentAccess = null;
-        accessChecking = false;
-        accessStatus!.Text = "";
-        serverIdView!.Text = current is null ? "" : $"{AndroidStrings.Get("Directory.ServerId")}: {current.ServerId:D}";
-        status!.Text = "";
-        invite!.Text = "";
-        if (current is null)
+        if (more is null || current is not { } server || operation is not null) return;
+        var menu = new PopupMenu(this, more);
+        menu.DismissEvent += (_, _) => menu.Dispose();
+        var options = menu.Menu!;
+        if (currentAccess == ViewerAccessState.Active || lastAccess.GetValueOrDefault((server.Origin, server.ServerId)).State == ViewerAccessState.Active)
+            options.Add(0, 1, 0, AndroidStrings.Get("Directory.Reactivate"));
+        options.Add(0, 2, 1, AndroidStrings.Get("Directory.ChangeAddress"));
+        options.Add(0, 3, 2, AndroidStrings.Get("Directory.RemoveServer"));
+        menu.MenuItemClick += async (_, e) =>
         {
-            customAdmin!.Checked = false;
-            adminAddress!.Text = "";
-        }
-        else
-        {
-            using var prefs = GetSharedPreferences(MainActivity.DirectoryPrefs, FileCreationMode.Private)!;
-            string key = "admin:" + ViewerAccess.KeyName(current);
-            string stored = prefs.GetString(key, "") ?? "";
-            adminAddress!.Text = stored;
-            customAdmin!.Checked = stored.Length > 0 &&
-                ViewerAccess.AdminPage(stored) != ViewerAccess.AdminPage(current.Origin.AbsoluteUri);
-        }
-        adminPanel!.Visibility = customAdmin!.Checked ? ViewStates.Visible : ViewStates.Gone;
-        UpdateControls();
-        _ = RefreshAccessAsync();
+            if (e.Item?.ItemId == 1)
+            {
+                await RefreshAccessAsync();
+                if (current == server && currentAccess == ViewerAccessState.Active)
+                    SetStatus("Directory.AlreadyActivated");
+            }
+            else if (e.Item?.ItemId == 2) Show(adding: true, proposedAddress: server.Origin.AbsoluteUri);
+            else if (e.Item?.ItemId == 3 && await ConfirmDirectoryPrompt("Directory.RemoveServer",
+                AndroidStrings.Format("Directory.RemoveServerPrompt", server.Origin.GetLeftPart(UriPartial.Authority)),
+                "Directory.RemoveServer", CancellationToken.None) && current == server && !IsFinishing && !IsDestroyed)
+                RemoveCurrent();
+        };
+        menu.Show();
     }
 
     void UpdateControls()
     {
         bool idle = operation is null;
-        bool has = current is not null;
-        if (picker is not null) picker.Enabled = idle;
+        foreach (var view in navigation) view.Enabled = idle;
         if (origin is not null) origin.Enabled = idle;
+        if (displayName is not null) displayName.Enabled = idle;
         if (useProxy is not null) useProxy.Enabled = idle;
-        if (add is not null) add.Enabled = idle;
-        if (remove is not null) remove.Enabled = idle && has;
-        if (refresh is not null) refresh.Enabled = idle && has;
-        bool activation = has && !accessChecking && currentAccess is not (ViewerAccessState.Active or ViewerAccessState.Revoked);
-        if (invite is not null) invite.Enabled = idle && activation;
-        if (activate is not null) activate.Enabled = idle && activation;
-        if (customAdmin is not null) customAdmin.Enabled = idle && has;
-        if (adminAddress is not null) adminAddress.Enabled = idle && has;
-        if (openAdmin is not null) openAdmin.Enabled = idle && has;
-        if (approve is not null) approve.Enabled = idle && has;
+        if (save is not null) save.Enabled = idle;
+        if (more is not null) more.Enabled = idle;
+        if (refresh is not null) refresh.Enabled = idle && !accessChecking;
+        bool canActivate = !accessChecking && currentAccess == ViewerAccessState.Inactive;
+        if (activationFields is not null)
+        {
+            // A routine refresh must not erase a code in progress. Other confirmed states clear it.
+            activationFields.Visibility = canActivate ? ViewStates.Visible : ViewStates.Gone;
+            if (!canActivate && !accessChecking && invite is not null) invite.Text = "";
+        }
+        if (invite is not null) invite.Enabled = idle && canActivate;
+        if (activate is not null) activate.Enabled = idle && canActivate;
+        if (customAdmin is not null) customAdmin.Enabled = idle;
+        if (adminAddress is not null) adminAddress.Enabled = idle;
+        if (openAdmin is not null) openAdmin.Enabled = idle;
+        if (approve is not null)
+            approve.Visibility = canActivate ? ViewStates.Visible : ViewStates.Gone;
+        if (approve is not null) approve.Enabled = idle && canActivate;
+    }
+
+    static string StateText(ViewerAccessState? state) => state switch
+    {
+        ViewerAccessState.Active => "Directory.AccessActive",
+        ViewerAccessState.Inactive => "Directory.AccessInactive",
+        ViewerAccessState.Revoked => "Directory.AccessRevoked",
+        _ => "Directory.AccessUnknown"
+    };
+
+    static string RowText(DeviceDirectorySettings server, ViewerAccessState? state) =>
+        (server.DisplayName is { Length: > 0 } name ? name + "\n" : "") +
+            server.Origin.GetLeftPart(UriPartial.Authority) + "\n" + AndroidStrings.Get(StateText(state));
+
+    TextView Note(string value)
+    {
+        var view = new TextView(this) { Text = value, TextSize = 13.5f };
+        view.SetTextColor(palette.SecondaryText);
+        view.SetPadding(0, Dp(4), 0, Dp(4));
+        return view;
     }
 
     async Task RefreshAccessAsync()
     {
         accessQuery?.Cancel();
         accessQuery = null;
-        if (current is not { } server)
-        {
-            accessStatus!.Text = "";
-            currentAccess = null;
-            accessChecking = false;
-            UpdateControls();
-            return;
-        }
+        if (current is not { } server || accessStatus is null) return;
+        var view = accessStatus;
+        var identity = (server.Origin, server.ServerId);
+        var previous = lastAccess.GetValueOrDefault(identity);
+        if (lastCheck is not null && previous.CheckedAt is { } checkedAt)
+            lastCheck.Text = AndroidStrings.Format("Directory.LastChecked", checkedAt.ToLocalTime().ToString("g"),
+                AndroidStrings.Get(StateText(previous.State)));
         var cancellation = new CancellationTokenSource();
         accessQuery = cancellation;
         accessChecking = true;
@@ -259,13 +364,13 @@ public sealed class RelayServersActivity : Activity
             var state = await client.Status(cancellation.Token);
             if (cancellation.IsCancellationRequested) return;
             currentAccess = state;
-            accessStatus.Text = AndroidStrings.Get(state switch
-            {
-                ViewerAccessState.Active => "Directory.AccessActive",
-                ViewerAccessState.Inactive => "Directory.AccessInactive",
-                ViewerAccessState.Revoked => "Directory.AccessRevoked",
-                _ => "Directory.AccessUnknown"
-            });
+            var checkedNow = DateTimeOffset.Now;
+            lastAccess[identity] = (state, checkedNow);
+            view.Text = AndroidStrings.Get(StateText(state)) + (state == ViewerAccessState.Revoked
+                ? "\n" + AndroidStrings.Get("Directory.ContactAdmin") : "");
+            if (lastCheck is not null)
+                lastCheck.Text = AndroidStrings.Format("Directory.LastChecked", checkedNow.ToString("g"),
+                    AndroidStrings.Get(StateText(state)));
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
         catch (ServerIdentityChangedException)
@@ -273,7 +378,7 @@ public sealed class RelayServersActivity : Activity
             if (!cancellation.IsCancellationRequested)
             {
                 currentAccess = null;
-                accessStatus.Text = AndroidStrings.Get("Directory.ServerChanged");
+                view.Text = AndroidStrings.Get("Directory.ServerChanged");
             }
         }
         catch (Exception)
@@ -281,7 +386,7 @@ public sealed class RelayServersActivity : Activity
             if (!cancellation.IsCancellationRequested)
             {
                 currentAccess = null;
-                accessStatus.Text = AndroidStrings.Get("Directory.AccessUnknown");
+                view.Text = AndroidStrings.Get("Directory.AccessUnknown");
             }
         }
         finally
@@ -291,6 +396,8 @@ public sealed class RelayServersActivity : Activity
             {
                 accessQuery = null;
                 accessChecking = false;
+                if (!IsFinishing && !IsDestroyed && listRows.TryGetValue(identity, out var row))
+                    row.Text = RowText(server, currentAccess);
             }
             cancellation.Dispose();
             if (current && !IsFinishing && !IsDestroyed) UpdateControls();
@@ -316,8 +423,10 @@ public sealed class RelayServersActivity : Activity
             if (!await ConfirmDirectoryPrompt("Directory.Title", AndroidStrings.Format("Directory.ConfirmServer",
                 found.Origin.AbsoluteUri, found.ServerId.ToString("D")), "Directory.Save", cancellation.Token))
             { SetStatus("Directory.ServerDeclined"); return; }
-            RelayServerStore.Remember(this, found);
-            added = found;
+            var existing = servers.FirstOrDefault(server => DeviceDirectoryCatalog.Same(server, found));
+            var toSave = existing ?? (found with { DisplayName = ReadDisplayName() });
+            if (existing is null) RelayServerStore.Remember(this, toSave, verifiedEdit: true);
+            added = toSave;
             SetStatus("Directory.Saved");
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
@@ -333,13 +442,61 @@ public sealed class RelayServersActivity : Activity
                 Show(added);
                 SetStatus("Directory.Saved");
             }
-            else if (!cancellation.IsCancellationRequested) UpdateControls();
+            else if (!IsFinishing && !IsDestroyed) UpdateControls();
+        }
+    }
+
+    string? ReadDisplayName()
+    {
+        string value = displayName?.Text?.Trim() ?? "";
+        return value.Length == 0 ? null : value;
+    }
+
+    async Task SaveSettingsAsync()
+    {
+        if (operation is not null || current is not { } server) return;
+        var edited = server with { DisplayName = ReadDisplayName(), UseSystemProxy = useProxy?.Checked == true };
+        using var cancellation = new CancellationTokenSource();
+        operation = cancellation;
+        UpdateControls();
+        try
+        {
+            if (edited.UseSystemProxy != server.UseSystemProxy)
+            {
+                SetStatus("Directory.CheckingEndpoint");
+                var certificate = await DeviceDirectoryClient.VerifyEndpoint(edited, cancellation.Token);
+                cancellation.Token.ThrowIfCancellationRequested();
+                if (certificate is not null)
+                {
+                    if (!await ConfirmCertificate(edited.Origin, certificate, cancellation.Token))
+                    { SetStatus("Directory.CertificateDeclined"); return; }
+                    edited = edited with { CertificateSha256 = certificate.Sha256 };
+                    if (await DeviceDirectoryClient.VerifyEndpoint(edited, cancellation.Token) is not null)
+                    { SetStatus("Directory.EndpointFailed"); return; }
+                }
+            }
+            cancellation.Token.ThrowIfCancellationRequested();
+            RelayServerStore.Remember(this, edited, verifiedEdit: true);
+            operation = null;
+            Show(edited);
+            SetStatus("Directory.SettingsSaved");
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
+        catch (ServerIdentityChangedException) { SetStatus("Directory.ServerChanged"); }
+        catch (Exception error) when (error is HttpRequestException or IOException or InvalidDataException or
+            AuthenticationException or CryptographicException or JsonException or FormatException or OperationCanceledException)
+        { if (!cancellation.IsCancellationRequested) SetStatus("Directory.SaveFailed"); }
+        finally
+        {
+            operation = null;
+            if (!IsFinishing && !IsDestroyed) UpdateControls();
         }
     }
 
     async Task ActivateAsync()
     {
-        if (operation is not null || current is not { } server) return;
+        if (operation is not null || current is not { } server || currentAccess != ViewerAccessState.Inactive || accessChecking) return;
+        if (string.IsNullOrWhiteSpace(invite?.Text)) { SetStatus("Directory.InviteRequired"); return; }
         using var cancellation = new CancellationTokenSource();
         operation = cancellation;
         SetStatus("Directory.CheckingEndpoint");
@@ -360,14 +517,14 @@ public sealed class RelayServersActivity : Activity
         finally
         {
             operation = null;
-            if (!cancellation.IsCancellationRequested) UpdateControls();
+            if (!IsFinishing && !IsDestroyed) UpdateControls();
         }
         if (!cancellation.IsCancellationRequested) await RefreshAccessAsync();
     }
 
     async Task ApproveAsync()
     {
-        if (operation is not null || current is not { } server) return;
+        if (operation is not null || current is not { } server || currentAccess != ViewerAccessState.Inactive || accessChecking) return;
         if (ViewerAccess.AdminPage(AdminOrigin()) is null) { SetStatus("Directory.InvalidSettings"); return; }
         using var cancellation = new CancellationTokenSource();
         operation = cancellation;
@@ -391,7 +548,7 @@ public sealed class RelayServersActivity : Activity
         finally
         {
             operation = null;
-            if (!cancellation.IsCancellationRequested) UpdateControls();
+            if (!IsFinishing && !IsDestroyed) UpdateControls();
         }
         if (!cancellation.IsCancellationRequested) await RefreshAccessAsync();
     }
@@ -513,10 +670,6 @@ public sealed class RelayServersActivity : Activity
         button.SetPadding(Dp(12), 0, Dp(12), 0);
         return button;
     }
-
-    static string Label(DeviceDirectorySettings server) =>
-        $"{server.Origin.GetLeftPart(UriPartial.Authority)} · {server.ServerId:N}"[..Math.Min(
-            $"{server.Origin.GetLeftPart(UriPartial.Authority)} · {server.ServerId:N}".Length, 64)];
 
     int Dp(int value) => (int)Math.Round(value * Resources!.DisplayMetrics!.Density);
 }
