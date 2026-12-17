@@ -140,6 +140,28 @@ internal static class PipelineAndViewportTests
         gesture.BeginPair(true, 450, (0, 0), (100, 0));
         gesture.Reset();
         Check(!gesture.EndPair(true, 530, (0, 0), (100, 0), 8), "Reset cancels the pending right click");
+        gesture.EnterMultiplePointers();
+        gesture.BeginPair(true, 100, (0, 0), (100, 0));
+        Check(gesture.EndPair(true, 180, (0, 0), (100, 0), 8),
+            "Quick two-finger tap emits right click without long press");
+
+        // Touchpad wheel scroll keeps sub-step movement, follows natural scrolling and bounds each emit.
+        var touchpadScroll = new TouchpadScrollState();
+        Check(touchpadScroll.Accumulate(0, 5, 100) == (0, 0), "Small scroll movement waits");
+        Check(touchpadScroll.Accumulate(0, 95, 100) == (0, 120), "Dragging down scrolls up by a wheel notch");
+        Check(touchpadScroll.Accumulate(100, 0, 100) == (-120, 0), "Dragging right scrolls left");
+        Check(touchpadScroll.Accumulate(float.NaN, 10, 100) == (0, 0) &&
+              touchpadScroll.Accumulate(0, 10, 0) == (0, 0), "Invalid scroll input ignored");
+        for (int i = 0; i < 100; i++)
+        {
+            var burst = touchpadScroll.Accumulate(0, 1000, 100);
+            Check(Math.Abs(burst.WheelY) <= TouchpadScrollState.MaximumStep, "Scroll emit is bounded");
+        }
+        touchpadScroll.Reset();
+        Check(touchpadScroll.Accumulate(0, 10, 100) == (0, 0) &&
+              touchpadScroll.Accumulate(0, 90, 100) == (0, 120), "Partial scroll movement accumulates");
+        touchpadScroll.Reset();
+        Check(touchpadScroll.Accumulate(0, 10, 100) == (0, 0), "Reset drops partial scroll movement");
 
         // 4. AndroidPipelineTelemetry
         var telemetry = new AndroidPipelineTelemetry();

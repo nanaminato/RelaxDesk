@@ -326,5 +326,11 @@
     "Directory.HostFingerprint": "Host fingerprint",
     "Directory.AccessShortChecking": "Checking…",
     "Directory.ServerInfo": "Server information",
-    "Directory.RelayPathHint": "Automatic mode tries available direct addresses first and falls back to Relay when direct is unavailable."
+    "Directory.RelayPathHint": "Automatic mode tries available direct addresses first and falls back to Relay when direct is unavailable.",
+    "keyboard_input": "Keyboard",
+    "quick_input_hint": "Type text to send to the remote PC",
+    "quick_input_close": "Close keyboard",
+    "quick_input_too_long": "You can send at most 1024 characters at once.",
+    "gesture_hint_touchpad": "Touchpad: drag to move, tap for left click, two-finger tap for right click, two-finger swipe to scroll, double-tap then drag to drag, long-press for right click",
+    "gesture_hint_direct": "Direct touch: tap for left click, drag to drag, two-finger tap for right click, pinch with two fingers to zoom or pan the view"
 }

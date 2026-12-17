@@ -325,5 +325,11 @@
     "Directory.HostFingerprint": "Host フィンガープリント",
     "Directory.AccessShortChecking": "確認中…",
     "Directory.ServerInfo": "サーバー情報",
-    "Directory.RelayPathHint": "自動モードは利用可能な直接アドレスを先に試し、直接接続できない場合は Relay を使用します。"
+    "Directory.RelayPathHint": "自動モードは利用可能な直接アドレスを先に試し、直接接続できない場合は Relay を使用します。",
+    "keyboard_input": "キーボード",
+    "quick_input_hint": "リモート PC に送るテキストを入力",
+    "quick_input_close": "キーボードを閉じる",
+    "quick_input_too_long": "一度に送信できるのは最大 1024 文字です。",
+    "gesture_hint_touchpad": "タッチパッド：ドラッグで移動、タップで左クリック、2 本指タップで右クリック、2 本指スワイプでスクロール、ダブルタップ後にドラッグでドラッグ操作、長押しで右クリック",
+    "gesture_hint_direct": "直接タッチ：タップで左クリック、ドラッグでドラッグ操作、2 本指タップで右クリック、2 本指でピンチして表示を拡大縮小・移動"
 }

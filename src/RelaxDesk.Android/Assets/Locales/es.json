@@ -325,5 +325,11 @@
     "Directory.HostFingerprint": "Huella del Host",
     "Directory.AccessShortChecking": "Comprobando…",
     "Directory.ServerInfo": "Información del servidor",
-    "Directory.RelayPathHint": "El modo automático intenta primero las direcciones directas disponibles y usa Relay si la conexión directa no está disponible."
+    "Directory.RelayPathHint": "El modo automático intenta primero las direcciones directas disponibles y usa Relay si la conexión directa no está disponible.",
+    "keyboard_input": "Teclado",
+    "quick_input_hint": "Escribe el texto que quieres enviar al PC remoto",
+    "quick_input_close": "Cerrar teclado",
+    "quick_input_too_long": "Puedes enviar como máximo 1024 caracteres a la vez.",
+    "gesture_hint_touchpad": "Panel táctil: arrastra para mover, toca para clic izquierdo, toca con dos dedos para clic derecho, desliza con dos dedos para desplazar, toca dos veces y arrastra para arrastrar, mantén pulsado para clic derecho",
+    "gesture_hint_direct": "Toque directo: toca para clic izquierdo, arrastra para arrastrar, toca con dos dedos para clic derecho, pellizca con dos dedos para ampliar o desplazar la vista"
 }

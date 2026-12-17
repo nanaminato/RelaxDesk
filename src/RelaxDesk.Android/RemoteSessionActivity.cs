@@ -83,6 +83,11 @@ public sealed partial class RemoteSessionActivity : Activity, ISurfaceHolderCall
     CheckBox rememberPassCheck = null!;
     Button connectBtn = null!, backListBtn = null!, videoBtn = null!, modeBtn = null!, collapseBtn = null!;
     Button keysToggleBtn = null!, resetZoomBtn = null!, audioToggleBtn = null!, hudToggleBtn = null!, disconnectBtn = null!;
+    Button keyboardBtn = null!;
+    LinearLayout quickInputBar = null!;
+    EditText quickInputEdit = null!;
+    Button quickInputSend = null!;
+    ImageButton quickInputClose = null!;
     Button ctrlBtn = null!, altBtn = null!, shiftBtn = null!, winBtn = null!, sendTextBtn = null!;
     readonly List<Button> extraKeyButtons = [];
     int insetTop, insetBottom, insetLeft, insetRight;
@@ -129,6 +134,7 @@ public sealed partial class RemoteSessionActivity : Activity, ISurfaceHolderCall
         uiHandler = new Handler(Looper.MainLooper!);
 
         BindViews();
+        BuildQuickInputBar();
         WireControlHandlers();
         PopulateExtraKeysBar();
         ApplyLocalization();
@@ -222,6 +228,12 @@ public sealed partial class RemoteSessionActivity : Activity, ISurfaceHolderCall
         displayBtn = new Button(this) { TextSize = 12f };
         displayBtn.SetAllCaps(false);
         pillButtonsContainer.AddView(displayBtn, 3, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, Dp(34)));
+        keyboardBtn = new Button(this) { TextSize = 12f };
+        keyboardBtn.SetAllCaps(false);
+        keyboardBtn.StateListAnimator = null;
+        keyboardBtn.Elevation = 0;
+        keyboardBtn.SetPadding(Dp(10), 0, Dp(10), 0);
+        pillButtonsContainer.AddView(keyboardBtn, 4, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, Dp(34)));
     }
 
     public override void OnConfigurationChanged(Configuration newConfig)
@@ -341,6 +353,7 @@ public sealed partial class RemoteSessionActivity : Activity, ISurfaceHolderCall
     {
         foreground = false;
         latencySheet?.Dismiss();
+        HideQuickInput();
         ClearFrozenVideo();
         ResetTrafficHud();
         passInput.Text = "";

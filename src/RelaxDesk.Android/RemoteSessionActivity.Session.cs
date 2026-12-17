@@ -129,6 +129,7 @@ public sealed partial class RemoteSessionActivity
 
     RemoteDesktopSession PrepareSession(bool retrying = false)
     {
+        HideQuickInput();
         var prepared = new RemoteDesktopSession
         {
             OriginalPicture = originalPicture,

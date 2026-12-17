@@ -325,5 +325,11 @@
     "Directory.HostFingerprint": "Host 指纹",
     "Directory.AccessShortChecking": "正在确认…",
     "Directory.ServerInfo": "服务器信息",
-    "Directory.RelayPathHint": "自动模式会优先尝试可用的直连地址，直连不可用时改用 Relay。"
+    "Directory.RelayPathHint": "自动模式会优先尝试可用的直连地址，直连不可用时改用 Relay。",
+    "keyboard_input": "键盘",
+    "quick_input_hint": "输入要发送到远程电脑的文字",
+    "quick_input_close": "关闭键盘",
+    "quick_input_too_long": "单次最多发送 1024 个字符。",
+    "gesture_hint_touchpad": "触控板：单指移动指针，点按左键，双指轻点右键，双指滑动滚动，双击后拖动可拖拽，长按右键",
+    "gesture_hint_direct": "直触：点按左键，拖动拖拽，双指轻点右键，双指缩放或平移视图"
 }

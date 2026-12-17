@@ -57,7 +57,10 @@ public sealed partial class RemoteSessionActivity
             ResetTouchInput();
             touchpadMode = !touchpadMode;
             modeBtn.Text = AndroidStrings.Get(touchpadMode ? "mode_touchpad" : "mode_direct");
+            Toast.MakeText(this, AndroidStrings.Get(touchpadMode ? "gesture_hint_touchpad" : "gesture_hint_direct"),
+                ToastLength.Long)?.Show();
         };
+        keyboardBtn.Click += (_, _) => ShowTextInputDialog();
         keysToggleBtn.Click += (_, _) =>
         {
             extraKeysBar.Visibility = extraKeysBar.Visibility == ViewStates.Visible ? ViewStates.Gone : ViewStates.Visible;
@@ -146,8 +149,12 @@ public sealed partial class RemoteSessionActivity
         resetZoomBtn.Text = AndroidStrings.Get("display_reset");
         hudToggleBtn.Text = AndroidStrings.Get("metrics");
         disconnectBtn.Text = AndroidStrings.Get("disconnect");
+        keyboardBtn.Text = AndroidStrings.Get("keyboard_input");
         sendTextBtn.Text = AndroidStrings.Get("send_text");
         statusText.Text = AndroidStrings.Get("connect_prompt");
+        quickInputEdit.Hint = AndroidStrings.Get("quick_input_hint");
+        quickInputSend.Text = AndroidStrings.Get("send");
+        quickInputClose.ContentDescription = AndroidStrings.Get("quick_input_close");
     }
 
     void ApplyTheme()
@@ -201,6 +208,14 @@ public sealed partial class RemoteSessionActivity
         StyleSessionButton(resetZoomBtn);
         StyleSessionButton(audioToggleBtn);
         StyleSessionButton(hudToggleBtn);
+        StyleSessionButton(keyboardBtn);
+        quickInputBar.Background = AndroidTheme.MakeRounded(p.SessionPillBg, Dp(12), p.SessionPillStroke, Dp(1));
+        quickInputBar.Elevation = Dp(6);
+        AndroidTheme.StyleField(quickInputEdit, p);
+        quickInputSend.SetTextColor(p.AccentText);
+        quickInputSend.Background = AndroidTheme.MakeInteractive(p.AccentBg, Dp(8), Color.ParseColor("#33FFFFFF"));
+        quickInputClose.ImageTintList = ColorStateList.ValueOf(p.SecondaryText);
+        quickInputClose.Background = AndroidTheme.MakeInteractive(Color.Transparent, Dp(20), p.RippleColor);
 
         disconnectBtn.SetTextColor(p.DangerText);
         disconnectBtn.Background = AndroidTheme.MakeInteractive(p.DangerBg, Dp(6), sessionRipple);
@@ -264,6 +279,63 @@ public sealed partial class RemoteSessionActivity
         }
 
         extraKeysBar.SetPadding(insetLeft, 0, insetRight, insetBottom);
+        if (quickInputBar.LayoutParameters is FrameLayout.LayoutParams quickLp)
+        {
+            int available = Math.Max(1, safeWidth - Dp(16));
+            quickLp.Width = Math.Min(available, Dp(720));
+            quickLp.LeftMargin = Dp(8) + insetLeft;
+            quickLp.RightMargin = Dp(8) + insetRight;
+            quickLp.BottomMargin = Dp(8) + Math.Max(insetBottom, keyboardInset);
+            quickLp.Gravity = GravityFlags.Bottom | GravityFlags.CenterHorizontal;
+            quickInputBar.LayoutParameters = quickLp;
+        }
+    }
+
+    void BuildQuickInputBar()
+    {
+        var p = AndroidTheme.GetPalette(this);
+        quickInputBar = new LinearLayout(this) { Orientation = Orientation.Horizontal, Visibility = ViewStates.Gone };
+        quickInputBar.SetGravity(GravityFlags.CenterVertical);
+        quickInputBar.SetPadding(Dp(10), Dp(6), Dp(6), Dp(6));
+        quickInputEdit = new EditText(this)
+        {
+            SaveEnabled = false,
+            ImportantForAutofill = ImportantForAutofill.No
+        };
+        quickInputEdit.SetSingleLine(true);
+        quickInputEdit.ImeOptions = ImeAction.Send;
+        quickInputEdit.InputType = global::Android.Text.InputTypes.ClassText;
+        quickInputEdit.SetFilters([new global::Android.Text.InputFilterLengthFilter(InputProtocol.MaximumTextUnits)]);
+        quickInputEdit.EditorAction += (_, e) =>
+        {
+            if (e.ActionId is ImeAction.Send or ImeAction.Done or ImeAction.Go)
+            {
+                e.Handled = true;
+                SendQuickInput();
+            }
+        };
+        quickInputBar.AddView(quickInputEdit, new LinearLayout.LayoutParams(0, Dp(44), 1f));
+        quickInputSend = FluentUi.Button(this, p, AndroidStrings.Get("send"), primary: true, heightDp: 40, textSp: 13.5f);
+        quickInputSend.Click += (_, _) => SendQuickInput();
+        quickInputBar.AddView(quickInputSend, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, Dp(40))
+        {
+            LeftMargin = Dp(6)
+        });
+        quickInputClose = FluentUi.IconButton(this, p, Resource.Drawable.ic_fluent_dismiss_24,
+            AndroidStrings.Get("quick_input_close"), p.SecondaryText, 40);
+        quickInputClose.Click += (_, _) => HideQuickInput();
+        quickInputBar.AddView(quickInputClose, new LinearLayout.LayoutParams(Dp(40), Dp(40)) { LeftMargin = Dp(2) });
+        var frame = (FrameLayout)sessionRoot;
+        var lp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent)
+        {
+            Gravity = GravityFlags.Bottom | GravityFlags.CenterHorizontal,
+            BottomMargin = Dp(8),
+            LeftMargin = Dp(8),
+            RightMargin = Dp(8)
+        };
+        int overlayIndex = frame.IndexOfChild(connectOverlay);
+        if (overlayIndex < 0) frame.AddView(quickInputBar, lp);
+        else frame.AddView(quickInputBar, overlayIndex, lp);
     }
 
     void PopulateExtraKeysBar()
@@ -568,29 +640,46 @@ public sealed partial class RemoteSessionActivity
 
     void ShowTextInputDialog()
     {
+        ShowQuickInput();
+    }
+
+    void ShowQuickInput()
+    {
+        if (session is not { CanSendInput: true, InputSuspended: false }) return;
+        if (extraKeysBar.Visibility == ViewStates.Visible) extraKeysBar.Visibility = ViewStates.Gone;
+        quickInputBar.Visibility = ViewStates.Visible;
+        quickInputEdit.RequestFocus();
+        quickInputEdit.Post(() =>
+        {
+            if (quickInputBar.Visibility != ViewStates.Visible) return;
+            (GetSystemService(InputMethodService) as InputMethodManager)?
+                .ShowSoftInput(quickInputEdit, ShowFlags.Implicit);
+        });
+    }
+
+    void HideQuickInput()
+    {
+        if (quickInputBar is null) return;
+        if (quickInputEdit is not null)
+            (GetSystemService(InputMethodService) as InputMethodManager)?
+                .HideSoftInputFromWindow(quickInputEdit.WindowToken, HideSoftInputFlags.None);
+        quickInputBar.Visibility = ViewStates.Gone;
+        quickInputEdit?.ClearFocus();
+    }
+
+    void SendQuickInput()
+    {
         if (session is not { CanSendInput: true, InputSuspended: false } target) return;
-        var builder = AndroidTheme.CreateDialogBuilder(this);
-        var dialogCtx = builder.Context!;
-        var p = AndroidTheme.GetPalette(this);
-
-        var container = new LinearLayout(dialogCtx) { Orientation = Orientation.Vertical };
-        container.SetPadding(Dp(20), Dp(12), Dp(20), Dp(4));
-
-        var input = new EditText(dialogCtx) { Hint = AndroidStrings.Get("text_hint") };
-        AndroidTheme.StyleField(input, p);
-        container.AddView(input);
-
-        builder
-            .SetTitle(AndroidStrings.Get("send_text"))!
-            .SetView(container)!
-            .SetPositiveButton(AndroidStrings.Get("send"), (_, _) =>
-            {
-                string text = input.Text ?? "";
-                if (ReferenceEquals(target, session) && InputProtocol.TextValid(text))
-                    target.SendInput(new CoreRemoteInput("text", Text: text));
-            })!
-            .SetNegativeButton(AndroidStrings.Get("cancel"), (_, _) => { })!
-            .Show();
+        string text = quickInputEdit.Text ?? "";
+        if (text.Length == 0) return;
+        if (!InputProtocol.TextValid(text))
+        {
+            Toast.MakeText(this, AndroidStrings.Get("quick_input_too_long"), ToastLength.Short)?.Show();
+            return;
+        }
+        target.SendInput(new CoreRemoteInput("text", Text: text));
+        quickInputEdit.Text = "";
+        quickInputEdit.RequestFocus();
     }
 
     Button MakeKeyButton(string title, Color bg, Color fg, Action onClick)

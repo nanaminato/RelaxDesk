@@ -8,6 +8,14 @@ namespace RelaxDesk.Mobile;
 
 public sealed partial class RemoteSessionActivity
 {
+    const int TouchpadDoubleTapMilliseconds = 300;
+    readonly TouchpadScrollState touchpadScroll = new();
+    bool touchpadDragCandidate, touchpadDragging, touchpadPinchMode;
+    long lastTouchpadTapUpMs = -1;
+    float lastTouchpadTapX, lastTouchpadTapY;
+    float pairStartDist;
+    (float X, float Y) pairStartFirst, pairStartSecond;
+
     void ToggleModifier(ref bool state, Button btn, int vk, int scan, bool ext)
     {
         if (session is null) return;
@@ -39,6 +47,9 @@ public sealed partial class RemoteSessionActivity
         ReleaseStickyModifiers();
         session?.ReleaseAllInputs();
         gesture.Reset();
+        touchpadDragCandidate = touchpadDragging = touchpadPinchMode = false;
+        lastTouchpadTapUpMs = -1;
+        touchpadScroll.Reset();
         touchDownTimeMs = null;
         movedSinceDown = false;
     }
@@ -60,6 +71,15 @@ public sealed partial class RemoteSessionActivity
 
         if (pointers >= 2)
         {
+            if (touchpadDragging)
+            {
+                session.SendInput(new CoreRemoteInput("button", Button: 1, Up: true));
+                touchpadDragging = false;
+            }
+            touchpadDragCandidate = false;
+            lastTouchpadTapUpMs = -1;
+            touchpadPinchMode = false;
+            touchpadScroll.Reset();
             HandleMultiTouch(ev, action, pointers);
             return;
         }
@@ -84,7 +104,16 @@ public sealed partial class RemoteSessionActivity
                 touchDownX = lastTouchX = x;
                 touchDownY = lastTouchY = y;
                 movedSinceDown = false;
-                if (!touchpadMode && viewport.TryViewToNormalized(x, y, true, out int nx, out int ny))
+                if (touchpadMode)
+                {
+                    touchpadDragCandidate = lastTouchpadTapUpMs >= 0 &&
+                        ev.EventTime - lastTouchpadTapUpMs <= TouchpadDoubleTapMilliseconds &&
+                        Math.Abs(x - lastTouchpadTapX) <= touchSlop * 2 &&
+                        Math.Abs(y - lastTouchpadTapY) <= touchSlop * 2;
+                    lastTouchpadTapUpMs = -1;
+                    touchpadDragging = false;
+                }
+                else if (viewport.TryViewToNormalized(x, y, true, out int nx, out int ny))
                 {
                     cursorView.UpdateLocalPosition(x, y);
                     session.SendInput(new CoreRemoteInput("move", X: nx, Y: ny));
@@ -103,6 +132,12 @@ public sealed partial class RemoteSessionActivity
 
                 if (touchpadMode)
                 {
+                    if (touchpadDragCandidate && !touchpadDragging && movedSinceDown)
+                    {
+                        touchpadDragging = true;
+                        touchpadDragCandidate = false;
+                        session.SendInput(new CoreRemoteInput("button", Button: 1, Up: false));
+                    }
                     if (viewport.TryApplyRelativeDelta(mdx, mdy, touchpadSensitivity, out int rx, out int ry))
                     {
                         if (viewport.TryNormalizedToView(rx, ry, out float vx, out float vy))
@@ -120,8 +155,31 @@ public sealed partial class RemoteSessionActivity
             case MotionEventActions.Up:
                 if (touchpadMode)
                 {
-                    if (touchDownTimeMs is long downTime && !movedSinceDown)
-                        SendTouchClick(ev.EventTime - downTime >= TouchGestureState.LongPressMilliseconds ? 2 : 1);
+                    if (touchpadDragging)
+                    {
+                        session.SendInput(new CoreRemoteInput("button", Button: 1, Up: true));
+                        touchpadDragging = false;
+                        touchpadDragCandidate = false;
+                        lastTouchpadTapUpMs = -1;
+                    }
+                    else if (touchDownTimeMs is long downTime && !movedSinceDown)
+                    {
+                        int button = ev.EventTime - downTime >= TouchGestureState.LongPressMilliseconds ? 2 : 1;
+                        SendTouchClick(button);
+                        touchpadDragCandidate = false;
+                        if (button == 1)
+                        {
+                            lastTouchpadTapUpMs = ev.EventTime;
+                            lastTouchpadTapX = x;
+                            lastTouchpadTapY = y;
+                        }
+                        else lastTouchpadTapUpMs = -1;
+                    }
+                    else
+                    {
+                        touchpadDragCandidate = false;
+                        lastTouchpadTapUpMs = -1;
+                    }
                 }
                 else if (gesture.ReleaseDirect())
                 {
@@ -164,13 +222,21 @@ public sealed partial class RemoteSessionActivity
         {
             secondPointerId = ev.GetPointerId(ev.ActionIndex);
             var anchor = ev.ActionIndex == 0 ? second : first;
-            bool eligible = touchpadMode && !movedSinceDown && touchDownTimeMs is long start &&
-                ev.EventTime - start >= TouchGestureState.LongPressMilliseconds &&
+            bool eligible = !movedSinceDown && touchDownTimeMs is not null &&
                 !TouchGestureState.Moved((touchDownX, touchDownY), anchor, touchSlop);
             gesture.BeginPair(eligible, ev.EventTime, first, second);
             prevPinchDist = Math.Max(1f, dist);
+            pairStartDist = prevPinchDist;
+            pairStartFirst = first;
+            pairStartSecond = second;
+            touchpadPinchMode = false;
+            touchpadScroll.Reset();
             lastTouchX = midX;
             lastTouchY = midY;
+        }
+        else if (action == MotionEventActions.Move && touchpadMode)
+        {
+            MoveTouchpadPair(first, second, midX, midY, dist);
         }
         else if (action == MotionEventActions.Move && gesture.MovePair(first, second, touchSlop))
         {
@@ -182,6 +248,39 @@ public sealed partial class RemoteSessionActivity
             UpdateVideoSurfaceLayout();
             ShowZoomHint();
         }
+    }
+
+    void MoveTouchpadPair((float X, float Y) first, (float X, float Y) second, float midX, float midY, float dist)
+    {
+        if (!touchpadPinchMode)
+        {
+            bool moved = TouchGestureState.Moved(pairStartFirst, first, touchSlop) ||
+                         TouchGestureState.Moved(pairStartSecond, second, touchSlop);
+            float ratio = dist / Math.Max(1f, pairStartDist);
+            if (MathF.Abs(ratio - 1f) > 0.15f)
+            {
+                touchpadPinchMode = true;
+                viewport.ApplyScaleAndPan(dist / Math.Max(1f, pairStartDist), midX, midY, 0, 0);
+                UpdateVideoSurfaceLayout();
+                ShowZoomHint();
+            }
+            else if (moved)
+            {
+                var wheel = touchpadScroll.Accumulate(midX - lastTouchX, midY - lastTouchY, Dp(28));
+                if (wheel.WheelX != 0 || wheel.WheelY != 0)
+                    session?.SendInput(new CoreRemoteInput("wheel", WheelX: wheel.WheelX, WheelY: wheel.WheelY));
+            }
+        }
+        else
+        {
+            float scale = dist / Math.Max(1f, prevPinchDist);
+            viewport.ApplyScaleAndPan(scale, midX, midY, midX - lastTouchX, midY - lastTouchY);
+            UpdateVideoSurfaceLayout();
+            ShowZoomHint();
+        }
+        prevPinchDist = Math.Max(1f, dist);
+        lastTouchX = midX;
+        lastTouchY = midY;
     }
 
     void SendTouchClick(int button)
@@ -212,6 +311,30 @@ public sealed partial class RemoteSessionActivity
             if (wheelX != 0 || wheelY != 0)
             {
                 session.SendInput(new CoreRemoteInput("wheel", WheelX: wheelX, WheelY: wheelY));
+                e.Handled = true;
+            }
+        }
+        else if (ev.ActionMasked is MotionEventActions.ButtonPress or MotionEventActions.ButtonRelease)
+        {
+            // Primary mouse clicks arrive through the touch stream. Secondary,
+            // middle and navigation buttons only arrive as button events.
+            int mapped = ((int)ev.ActionButton) switch
+            {
+                2 => 2,
+                4 => 3,
+                8 => 4,
+                16 => 5,
+                _ => 0
+            };
+            if (mapped != 0)
+            {
+                if (viewport.TryViewToNormalized(ev.GetX(), ev.GetY(), true, out int nx, out int ny))
+                {
+                    cursorView.UpdateLocalPosition(ev.GetX(), ev.GetY());
+                    session.SendInput(new CoreRemoteInput("move", X: nx, Y: ny));
+                }
+                session.SendInput(new CoreRemoteInput("button", Button: mapped,
+                    Up: ev.ActionMasked == MotionEventActions.ButtonRelease));
                 e.Handled = true;
             }
         }
