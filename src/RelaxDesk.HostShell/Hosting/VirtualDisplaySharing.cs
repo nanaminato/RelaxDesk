@@ -41,8 +41,9 @@ internal sealed partial class HostWindow
         if (_openingVirtualDisplay || _virtualDisplayGuard is not null || Host.Running || RestartPending ||
             _closing || ServiceRequired || !start.IsEnabled) return;
         string title = Strings.Get(privacy ? "Host.StartPrivateDisplay" : "Host.StartVirtualDisplay");
-        if (MessageBox.Show((Window)this, Strings.Get(privacy ? "Host.PrivateDisplayConfirm" : "Host.VirtualDisplayConfirm"), title,
-                MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+        if (!FluentDialog.Confirm(this, Strings.Get(privacy ? "Host.PrivateDisplayConfirm" : "Host.VirtualDisplayConfirm"), title,
+                confirmText: Strings.Get("Admission.Continue"), cancelText: Strings.Get("Common.Cancel"),
+                tone: FluentDialogTone.Warning)) return;
         if (Host.Running || _closing || !VirtualDisplayGuard.IsUnlockedConsole()) return;
 
         _openingVirtualDisplay = true;

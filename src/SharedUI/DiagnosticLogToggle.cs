@@ -32,8 +32,8 @@ internal static class DiagnosticLogToggle
             catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Security.SecurityException)
             {
                 selector.SelectedIndex = (int)saved;
-                MessageBox.Show(Window.GetWindow(selector), Strings.Get("Diagnostics.LoggingSaveFailed"),
-                    Strings.Get("Host.DiagnosticsAndLogs"), MessageBoxButton.OK, MessageBoxImage.Warning);
+                FluentDialog.ShowMessage(Window.GetWindow(selector), Strings.Get("Diagnostics.LoggingSaveFailed"),
+                    Strings.Get("Host.DiagnosticsAndLogs"), FluentDialogTone.Warning);
             }
         };
     }

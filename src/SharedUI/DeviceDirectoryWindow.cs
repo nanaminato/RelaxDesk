@@ -75,10 +75,9 @@ internal sealed partial class DeviceDirectoryWindow : Window
         _confirmCertificate = confirmCertificate ?? ConfirmCertificate;
         _discover = discover ?? ((origin, proxy, token) => DeviceDirectoryClient.Discover(origin, proxy,
             (address, certificate, _) => Task.FromResult(_confirmCertificate(address, certificate)), token));
-        _confirmServer = confirmServer ?? (server => MessageBox.Show(this,
+        _confirmServer = confirmServer ?? (Func<DeviceDirectorySettings, bool>)(server => FluentDialog.Confirm(this,
             Strings.Format("Directory.ConfirmServer", server.Origin.AbsoluteUri, server.ServerId.ToString("D")),
-            Strings.Get("Directory.Title"), MessageBoxButton.OKCancel, MessageBoxImage.Question,
-            MessageBoxResult.Cancel) == MessageBoxResult.OK);
+            Strings.Get("Directory.Title"), tone: FluentDialogTone.Question));
         _knownServers = knownServers;
         _rememberServer = rememberServer;
         _remembered = current;
@@ -362,10 +361,9 @@ internal sealed partial class DeviceDirectoryWindow : Window
     }
 
     private bool ConfirmCertificate(Uri origin, DirectoryCertificate certificate) =>
-        MessageBox.Show(this, Strings.Format("Directory.CertificatePrompt", origin.AbsoluteUri, certificate.Sha256,
+        FluentDialog.Confirm(this, Strings.Format("Directory.CertificatePrompt", origin.AbsoluteUri, certificate.Sha256,
             certificate.NotBefore.ToString("g"), certificate.NotAfter.ToString("g")),
-            Strings.Get("Directory.CertificateTitle"), MessageBoxButton.OKCancel, MessageBoxImage.Warning,
-            MessageBoxResult.Cancel) == MessageBoxResult.OK;
+            Strings.Get("Directory.CertificateTitle"), tone: FluentDialogTone.Security);
 
     private async Task<DeviceDirectorySettings?> VerifySettings(DeviceDirectorySettings settings, CancellationToken cancellation)
     {

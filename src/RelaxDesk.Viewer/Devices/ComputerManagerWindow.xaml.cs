@@ -324,23 +324,28 @@ public sealed partial class ComputerManagerWindow : Window
     private async Task<(ViewerCredential Credential, bool Remember)?> RequestCredential(SavedComputer device, CancellationToken cancellation)
     {
         var completion = new TaskCompletionSource<(ViewerCredential Credential, bool Remember)?>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var dialog = CreateDialog("Devices.Password");
-        var panel = (StackPanel)dialog.Content;
-        var user = new TextBox { Text = device.UserName, MaxLength = PasswordVerifier.MaximumUserNameLength };
+        var panel = new StackPanel();
+        var user = new TextBox { Text = device.UserName, MaxLength = PasswordVerifier.MaximumUserNameLength, Margin = new Thickness(0, 0, 0, 10) };
         var password = new PasswordBox { MaxLength = PasswordVerifier.MaximumPasswordLength };
-        panel.Children.Add(LocalizedText.Bind(new Label { Target = user }, "Content", "Devices.User"));
+        panel.Children.Add(LocalizedText.Bind(new Label { Target = user, Padding = new Thickness(0, 0, 0, 4) }, "Content", "Devices.User"));
         panel.Children.Add(user);
-        panel.Children.Add(LocalizedText.Bind(new Label { Target = password }, "Content", "Devices.Password"));
+        panel.Children.Add(LocalizedText.Bind(new Label { Target = password, Padding = new Thickness(0, 0, 0, 4) }, "Content", "Devices.Password"));
         panel.Children.Add(password);
-        var remember = LocalizedText.Bind(new CheckBox { Margin = new Thickness(0, 8, 0, 0) },
+        var remember = LocalizedText.Bind(new CheckBox { Margin = new Thickness(0, 12, 0, 0) },
             "Content", "Devices.RememberPromptCredential");
         LocalizedText.Bind(remember, "ToolTip", "Viewer.RememberCredentialsTip");
         panel.Children.Add(remember);
-        var status = new TextBlock { TextWrapping = TextWrapping.Wrap };
+        var status = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 0) };
+        status.SetResourceReference(TextBlock.ForegroundProperty, "DangerText");
         panel.Children.Add(status);
-        var buttons = DialogButtons(panel);
+
+        string title = Strings.Get("Devices.Password");
+        var dialog = FluentDialog.CreateShell(this, title, panel, out var actions,
+            width: 420, headerTone: FluentDialogTone.Security, headerTitle: title);
         (ViewerCredential Credential, bool Remember)? result = null;
-        AddAction(buttons, "Viewer.Connect", () =>
+        var connectBtn = FluentDialog.CreateButton(Strings.Get("Viewer.Connect"), primary: true, isDefault: true, margin: new Thickness(0, 0, 8, 0));
+        var cancelBtn = FluentDialog.CreateButton(Strings.Get("Common.Cancel"), isCancel: true);
+        connectBtn.Click += (_, _) =>
         {
             string name = user.Text.Trim();
             if (!PasswordVerifier.ValidUserName(name) || !PasswordVerifier.ValidPasswordLength(password.Password.Length))
@@ -350,8 +355,10 @@ public sealed partial class ComputerManagerWindow : Window
             }
             result = (new(name, password.Password), remember.IsChecked == true);
             dialog.Close();
-        }, isDefault: true);
-        AddAction(buttons, "Common.Cancel", dialog.Close);
+        };
+        cancelBtn.Click += (_, _) => dialog.Close();
+        actions.Children.Add(connectBtn);
+        actions.Children.Add(cancelBtn);
         _prompts.Add(device.Id, dialog);
         dialog.Closed += (_, _) =>
         {
@@ -368,41 +375,23 @@ public sealed partial class ComputerManagerWindow : Window
         return await completion.Task;
     }
 
-    private Window CreateDialog(string title)
-    {
-        var dialog = new Window
-        {
-            Owner = this, ShowInTaskbar = false, WindowStartupLocation = WindowStartupLocation.CenterOwner,
-            ResizeMode = ResizeMode.NoResize, SizeToContent = SizeToContent.WidthAndHeight,
-            Content = new StackPanel { Width = 335, Margin = new Thickness(20) }
-        };
-        return LocalizedText.Bind(dialog, "Title", title);
-    }
-
-    private static StackPanel DialogButtons(Panel panel)
-    {
-        var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 14, 0, 0) };
-        panel.Children.Add(buttons);
-        return buttons;
-    }
-
-    private static void AddAction(Panel panel, string key, Action action, bool isDefault = false)
-    {
-        var button = LocalizedText.Bind(new Button { IsDefault = isDefault }, "Content", key);
-        button.Click += (_, _) => action();
-        panel.Children.Add(button);
-    }
-
     private async Task Rename(SavedComputer device)
     {
-        var dialog = CreateDialog("Devices.Rename");
-        var panel = (StackPanel)dialog.Content;
+        var body = new StackPanel();
         var name = new TextBox { Text = device.Name, MaxLength = 96 };
-        panel.Children.Add(LocalizedText.Bind(new Label { Target = name }, "Content", "Devices.Name"));
-        panel.Children.Add(name);
-        var buttons = DialogButtons(panel);
-        AddAction(buttons, "Devices.Save", () => { if (name.Text.Trim().Length > 0) dialog.DialogResult = true; }, isDefault: true);
-        AddAction(buttons, "Common.Cancel", dialog.Close);
+        var label = LocalizedText.Bind(new Label { Target = name, Padding = new Thickness(0, 0, 0, 6) }, "Content", "Devices.Name");
+        body.Children.Add(label);
+        body.Children.Add(name);
+
+        var dialog = FluentDialog.CreateShell(this, Strings.Get("Devices.Rename"), body, out var actions,
+            width: 420, headerTone: null, headerTitle: Strings.Get("Devices.Rename"));
+        var save = FluentDialog.CreateButton(Strings.Get("Devices.Save"), primary: true, isDefault: true, margin: new Thickness(0, 0, 8, 0));
+        var cancel = FluentDialog.CreateButton(Strings.Get("Common.Cancel"), isCancel: true);
+        save.Click += (_, _) => { if (name.Text.Trim().Length > 0) dialog.DialogResult = true; };
+        cancel.Click += (_, _) => dialog.DialogResult = false;
+        actions.Children.Add(save);
+        actions.Children.Add(cancel);
+
         dialog.Loaded += (_, _) => { name.SelectAll(); name.Focus(); };
         if (dialog.ShowDialog() == true)
             await ChangeDevice(device.Id, entry => entry with { Name = name.Text.Trim() });
@@ -442,8 +431,9 @@ public sealed partial class ComputerManagerWindow : Window
 
     private async Task Delete(SavedComputer device)
     {
-        if (MessageBox.Show(this, Strings.Format("Devices.DeleteConfirm", device.Name), Strings.Get("Devices.Delete"),
-                MessageBoxButton.OKCancel, MessageBoxImage.Question, MessageBoxResult.Cancel) != MessageBoxResult.OK) return;
+        if (!FluentDialog.Confirm(this, Strings.Format("Devices.DeleteConfirm", device.Name), Strings.Get("Devices.Delete"),
+                confirmText: Strings.Get("Devices.Delete"), cancelText: Strings.Get("Common.Cancel"),
+                tone: FluentDialogTone.Warning, destructive: true)) return;
         _sessions.Close(device.Id);
         await Write(() => _library.Delete(device.Id));
         ApprovedDirectPathCache.Desktop.Forget(device.Id);

@@ -102,7 +102,8 @@ public sealed partial class ViewerWindow
         resetPin.Click += (_, _) =>
         {
             if (CurrentCredentialEndpoint() is not { } endpoint) return;
-            if (MessageBox.Show(this, Strings.Get("Ui.ViewerWindow.Text376"), Strings.Get("Ui.ViewerWindow.Text378"), MessageBoxButton.OKCancel) != MessageBoxResult.OK) return;
+            if (!FluentDialog.Confirm(this, Strings.Get("Ui.ViewerWindow.Text376"), Strings.Get("Ui.ViewerWindow.Text378"),
+                tone: FluentDialogTone.Warning, destructive: true)) return;
             if (_managedComputer)
             {
                 _pendingTrustReset = endpoint;
@@ -191,24 +192,27 @@ public sealed partial class ViewerWindow
     {
         ct.ThrowIfCancellationRequested();
         _reconnectCover?.ClearFrame();
-        var panel = new StackPanel { Width = 400, Margin = new Thickness(20) };
-        panel.Children.Add(new TextBlock { Text = Strings.Get("Admission.EnterTotp"), TextWrapping = TextWrapping.Wrap });
-        var input = new TextBox { MaxLength = 6, Margin = new Thickness(0, 10, 0, 8) };
-        panel.Children.Add(input);
+        var body = new StackPanel();
+        var prompt = new TextBlock { Text = Strings.Get("Admission.EnterTotp"), TextWrapping = TextWrapping.Wrap, LineHeight = 20 };
+        prompt.SetResourceReference(TextBlock.ForegroundProperty, "ControlText");
+        body.Children.Add(prompt);
+        var input = new TextBox { MaxLength = 6, Margin = new Thickness(0, 12, 0, 12) };
+        body.Children.Add(input);
         var remember = new CheckBox { Content = Strings.Get("Admission.RememberDevice") };
-        panel.Children.Add(remember);
-        var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
-        var proceed = new Button { Content = Strings.Get("Admission.Continue"), IsDefault = true, Margin = new Thickness(0, 8, 8, 0) };
-        buttons.Children.Add(proceed);
-        buttons.Children.Add(new Button { Content = Strings.Get("Admission.Cancel"), IsCancel = true, Margin = new Thickness(0, 8, 0, 0) });
-        panel.Children.Add(buttons);
-        var dialog = new Window { Owner = this, Title = Strings.Get("Admission.Authentication"), Content = panel,
-            WindowStartupLocation = WindowStartupLocation.CenterOwner, SizeToContent = SizeToContent.WidthAndHeight,
-            ResizeMode = ResizeMode.NoResize, ShowInTaskbar = false };
+        body.Children.Add(remember);
+
+        var dialog = FluentDialog.CreateShell(this, Strings.Get("Admission.Authentication"), body, out var actions,
+            width: 440, headerTone: FluentDialogTone.Security, headerTitle: Strings.Get("Admission.Authentication"));
+        var proceed = FluentDialog.CreateButton(Strings.Get("Admission.Continue"), primary: true, isDefault: true, margin: new Thickness(0, 0, 8, 0));
+        var cancel = FluentDialog.CreateButton(Strings.Get("Admission.Cancel"), isCancel: true);
         proceed.Click += (_, _) =>
         {
             if (TotpExchange.IsCode(input.Text)) dialog.DialogResult = true;
         };
+        cancel.Click += (_, _) => dialog.DialogResult = false;
+        actions.Children.Add(proceed);
+        actions.Children.Add(cancel);
+
         dialog.Loaded += (_, _) => input.Focus();
         using var registration = ct.Register(() => _ = Dispatcher.BeginInvoke(() => { if (dialog.IsVisible) dialog.Close(); }));
         bool accepted = dialog.ShowDialog() == true;
@@ -221,24 +225,10 @@ public sealed partial class ViewerWindow
     private Task<bool> ConfirmSessionTakeover(CancellationToken ct, string body) =>
         ConfirmAdmissionDecision(Strings.Get(body), "Admission.TakeoverTitle", "Admission.TakeoverAction", ct);
 
-    private Task<bool> ConfirmAdmissionDecision(string body, string title, string action, CancellationToken ct)
-    {
-        ct.ThrowIfCancellationRequested();
-        var panel = new StackPanel { Margin = new Thickness(20) };
-        panel.Children.Add(new TextBlock { Text = body, TextWrapping = TextWrapping.Wrap, MaxWidth = 420 });
-        var actions = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 16, 0, 0) };
-        var proceed = new Button { Content = Strings.Get(action), Margin = new Thickness(0, 0, 8, 0), Padding = new Thickness(12, 5, 12, 5) };
-        var cancel = new Button { Content = Strings.Get("Admission.Cancel"), IsCancel = true, IsDefault = true, Padding = new Thickness(12, 5, 12, 5) };
-        actions.Children.Add(proceed); actions.Children.Add(cancel); panel.Children.Add(actions);
-        var dialog = new Window { Owner = this, Title = Strings.Get(title), Content = panel,
-            WindowStartupLocation = WindowStartupLocation.CenterOwner, SizeToContent = SizeToContent.WidthAndHeight,
-            ResizeMode = ResizeMode.NoResize, ShowInTaskbar = false };
-        proceed.Click += (_, _) => dialog.DialogResult = true;
-        using var registration = ct.Register(() => _ = Dispatcher.BeginInvoke(() => { if (dialog.IsVisible) dialog.Close(); }));
-        bool result = dialog.ShowDialog() == true;
-        ct.ThrowIfCancellationRequested();
-        return Task.FromResult(result);
-    }
+    private Task<bool> ConfirmAdmissionDecision(string body, string title, string action, CancellationToken ct) =>
+        Task.FromResult(FluentDialog.Confirm(this, body, Strings.Get(title),
+            confirmText: Strings.Get(action), cancelText: Strings.Get("Admission.Cancel"),
+            tone: FluentDialogTone.Security, defaultConfirm: false, cancellation: ct));
 
     private void ApplyInvitation()
     {

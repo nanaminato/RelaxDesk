@@ -61,8 +61,7 @@ public sealed partial class ComputerManagerWindow
 
     private string? ConfirmConnectionFile(ComputerConnectionFile file)
     {
-        var dialog = CreateDialog("Devices.ImportConnection");
-        var panel = (StackPanel)dialog.Content;
+        var panel = new StackPanel();
         panel.Children.Add(new TextBlock { Text = file.Name, TextWrapping = TextWrapping.Wrap, FontWeight = FontWeights.SemiBold });
         panel.Children.Add(new ScrollViewer
         {
@@ -82,11 +81,17 @@ public sealed partial class ComputerManagerWindow
         var input = new TextBox { MaxLength = 128 };
         System.Windows.Automation.AutomationProperties.SetLabeledBy(input, instruction);
         panel.Children.Add(input);
-        var error = new TextBlock { TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
+        var error = new TextBlock { TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed, Margin = new Thickness(0, 8, 0, 0) };
+        error.SetResourceReference(TextBlock.ForegroundProperty, "DangerText");
         panel.Children.Add(LocalizedText.Bind(error, "Text", "Devices.ConnectionFileMismatch"));
-        var buttons = DialogButtons(panel);
+
+        string title = Strings.Get("Devices.ImportConnection");
+        var dialog = FluentDialog.CreateShell(this, title, panel, out var actions,
+            width: 460, headerTone: FluentDialogTone.Security, headerTitle: title);
         string? fingerprint = null;
-        AddAction(buttons, "Devices.ImportConnection", () =>
+        var importBtn = FluentDialog.CreateButton(title, primary: true, isDefault: true, margin: new Thickness(0, 0, 8, 0));
+        var cancelBtn = FluentDialog.CreateButton(Strings.Get("Common.Cancel"), isCancel: true);
+        importBtn.Click += (_, _) =>
         {
             string candidate = input.Text.Trim().ToUpperInvariant();
             if (!DeviceDirectoryProtocol.IsHash(candidate) || file.HostFingerprint is { } pin && pin != candidate)
@@ -97,8 +102,10 @@ public sealed partial class ComputerManagerWindow
             }
             fingerprint = candidate;
             dialog.DialogResult = true;
-        }, isDefault: true);
-        AddAction(buttons, "Common.Cancel", dialog.Close);
+        };
+        cancelBtn.Click += (_, _) => dialog.Close();
+        actions.Children.Add(importBtn);
+        actions.Children.Add(cancelBtn);
         dialog.Loaded += (_, _) => input.Focus();
         return dialog.ShowDialog() == true ? fingerprint : null;
     }

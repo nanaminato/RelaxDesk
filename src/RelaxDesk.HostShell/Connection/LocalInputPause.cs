@@ -24,8 +24,9 @@ internal sealed partial class HostWindow
     {
         string? sessionId = _displayedSessionId;
         if (!CanPauseLocalInput || sessionId is null) return;
-        if (MessageBox.Show(this, Strings.Get("Host.LocalInputPauseConfirm"), Strings.Get("Host.LocalInputPause"),
-                MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes ||
+        if (!FluentDialog.Confirm(this, Strings.Get("Host.LocalInputPauseConfirm"), Strings.Get("Host.LocalInputPause"),
+                confirmText: Strings.Get("Admission.Continue"), cancelText: Strings.Get("Common.Cancel"),
+                tone: FluentDialogTone.Warning) ||
             _displayedSessionId != sessionId || !CanPauseLocalInput || !IsUnlockedInputDesktop()) return;
 
         var hooks = new LocalInputHooks(LocalInputPauseDuration,

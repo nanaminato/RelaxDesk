@@ -15,6 +15,8 @@ internal static class DesktopAppearance
     private static AppearanceTheme current;
     private static string? role;
 
+    public static bool IsDark => current == AppearanceTheme.Dark;
+
     public static void Initialize(Application app, string applicationRole)
     {
         role = applicationRole;

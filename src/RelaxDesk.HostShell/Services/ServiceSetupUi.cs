@@ -233,7 +233,7 @@ internal sealed partial class HostWindow
             var plan=await SetupBackend.Prepare(_application,uninstall,simpleEnable?null:automatic);
             if(simpleEnable)plan=plan with{OnlyIssues=true};
             string action=uninstall?Strings.Get("Ui.ServiceSetupUi.Text142"):Strings.Format("Ui.ServiceSetupUi.Text172",(automatic is null?Strings.Get("Ui.ServiceSetupUi.Text102"):automatic.Value?Strings.Get("Ui.ServiceSetupUi.Text231"):Strings.Get("Ui.ServiceSetupUi.Text234")));
-            bool accepted=simpleEnable||(SetupConfirmation?.Invoke(plan)??MessageBox.Show((Window)this,Strings.Format("Ui.ServiceSetupUi.Text056",action,plan.Owner,plan.Version), Strings.Get("Ui.ServiceSetupUi.Text045"),MessageBoxButton.OKCancel,MessageBoxImage.Warning)==MessageBoxResult.OK);
+            bool accepted=simpleEnable||(SetupConfirmation?.Invoke(plan)??FluentDialog.Confirm(this,Strings.Format("Ui.ServiceSetupUi.Text056",action,plan.Owner,plan.Version), Strings.Get("Ui.ServiceSetupUi.Text045"), tone: FluentDialogTone.Warning, destructive: uninstall));
             if(!accepted){LocalizedText.Bind(ServiceSetupNotice,"Text","Ui.ServiceSetupUi.Text209");return;}
             await DisconnectService();
             step = Strings.Get("Ui.ServiceSetupUi.Text155");

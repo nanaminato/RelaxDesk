@@ -595,15 +595,13 @@ internal sealed partial class RelayServersView : UserControl
     }
 
     private bool ConfirmCertificate(Uri origin, DirectoryCertificate certificate) =>
-        MessageBox.Show(Window.GetWindow(this)!, Strings.Format("Directory.CertificatePrompt", origin.AbsoluteUri, certificate.Sha256,
+        FluentDialog.Confirm(Window.GetWindow(this), Strings.Format("Directory.CertificatePrompt", origin.AbsoluteUri, certificate.Sha256,
             certificate.NotBefore.ToString("g"), certificate.NotAfter.ToString("g")),
-            Strings.Get("Directory.CertificateTitle"), MessageBoxButton.OKCancel, MessageBoxImage.Warning,
-            MessageBoxResult.Cancel) == MessageBoxResult.OK;
+            Strings.Get("Directory.CertificateTitle"), tone: FluentDialogTone.Security);
 
     private bool ConfirmServer(DeviceDirectorySettings server) =>
-        MessageBox.Show(Window.GetWindow(this)!, Strings.Format("Directory.ConfirmServer", server.Origin.AbsoluteUri, server.ServerId.ToString("D")),
-            Strings.Get("Directory.Title"), MessageBoxButton.OKCancel, MessageBoxImage.Question,
-            MessageBoxResult.Cancel) == MessageBoxResult.OK;
+        FluentDialog.Confirm(Window.GetWindow(this), Strings.Format("Directory.ConfirmServer", server.Origin.AbsoluteUri, server.ServerId.ToString("D")),
+            Strings.Get("Directory.Title"), tone: FluentDialogTone.Question);
 
     private async Task ActivateAsync()
     {
