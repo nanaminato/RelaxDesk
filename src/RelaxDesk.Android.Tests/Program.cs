@@ -127,6 +127,24 @@ Check(!hevcQueue.TryEnqueue(Hevc(2, true), out _), "Rejecting HEVC ignores in-fl
 Check(hevcQueue.TryEnqueue(Frame(3, true), out _) && hevcQueue.TryDequeue(out var fallback) &&
       fallback.Action == FrameAction.Reconfigure, "H.264 bootstrap survives HEVC rejection");
 
+MediaFrame Av1(long n, bool key = false) => Frame(n, key) with
+{
+    Codec = MediaCodec.Av1, HardwareEncoded = true, Data = [0x12, 0x00, 0x0A, 0x0A]
+};
+Reject(() => new AvcFrameGate().Accept(Av1(1, true)), "Unnegotiated AV1 accepted");
+var av1Gate = new AvcFrameGate(allowHevc: true, allowAv1: true);
+Check(av1Gate.Accept(Av1(1, true)) == FrameAction.Reconfigure, "Negotiated AV1 starts from keyframe");
+Check(av1Gate.Accept(Av1(2)) == FrameAction.Decode, "Continuous AV1 decode");
+Check(av1Gate.Accept(Hevc(3, true)) == FrameAction.Reconfigure, "AV1 fallback reconfigures as HEVC");
+var av1Queue = new BoundedAvcQueue(allowHevc: true, allowAv1: true);
+Check(av1Queue.TryEnqueue(Av1(1, true), out _), "Queue negotiates AV1");
+Check(av1Queue.TryDequeue(out var firstAv1), "AV1 is queued for decoding");
+av1Queue.RejectAv1();
+Check(!av1Queue.IsCurrent(firstAv1), "Rejecting AV1 invalidates queued decode work");
+Check(!av1Queue.TryEnqueue(Av1(2, true), out _), "Rejecting AV1 ignores in-flight AV1");
+Check(av1Queue.TryEnqueue(Hevc(3, true), out _) && av1Queue.TryDequeue(out var av1Fallback) &&
+      av1Fallback.Action == FrameAction.Reconfigure, "HEVC bootstrap survives AV1 rejection");
+
 using var stream = new MemoryStream();
 await MediaProtocol.Write(stream, Frame(1, true));
 await MediaProtocol.Write(stream, Frame(2));

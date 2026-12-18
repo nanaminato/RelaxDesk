@@ -114,11 +114,12 @@ void encoder_context::initialize(capture_context* c, bool hw, UINT bitrate, sett
             capture = synthetic.get();
         }
         MFT_REGISTER_TYPE_INFO input{MFMediaType_Video, MFVideoFormat_NV12};
-        MFT_REGISTER_TYPE_INFO output{MFMediaType_Video, hevc ? MFVideoFormat_HEVC : MFVideoFormat_H264};
+        const GUID out_subtype = av1 ? MFVideoFormat_AV1 : (hevc ? MFVideoFormat_HEVC : MFVideoFormat_H264);
+        MFT_REGISTER_TYPE_INFO output{MFMediaType_Video, out_subtype};
         IMFActivate** activations = nullptr;
         UINT count = 0;
         check(MFTEnumEx(MFT_CATEGORY_VIDEO_ENCODER, MFT_ENUM_FLAG_HARDWARE | MFT_ENUM_FLAG_SORTANDFILTER,
-            &input, &output, &activations, &count), "enumerate hardware H264 MFT");
+            &input, &output, &activations, &count), av1 ? "enumerate hardware AV1 MFT" : (hevc ? "enumerate hardware HEVC MFT" : "enumerate hardware H264 MFT"));
         struct activation_list {
             IMFActivate** p;
             UINT n;
@@ -139,7 +140,7 @@ void encoder_context::initialize(capture_context* c, bool hw, UINT bitrate, sett
                     WideCharToMultiByte(CP_UTF8, 0, friendly, static_cast<int>(length), name.data(), bytes, nullptr, nullptr);
                     CoTaskMemFree(friendly);
                 } else {
-                    name = "Hardware H264 MFT";
+                    name = av1 ? "Hardware AV1 MFT" : (hevc ? "Hardware HEVC MFT" : "Hardware H264 MFT");
                 }
                 return;
             } catch (failure e) {
@@ -147,7 +148,7 @@ void encoder_context::initialize(capture_context* c, bool hw, UINT bitrate, sett
                 stop_transform();
             }
         }
-        check(last, "no compatible D3D11 hardware H264 encoder");
+        check(last, av1 ? "no compatible D3D11 hardware AV1 encoder" : (hevc ? "no compatible D3D11 hardware HEVC encoder" : "no compatible D3D11 hardware H264 encoder"));
     } else {
         check(CoCreateInstance(CLSID_CMSH264EncoderMFT, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&transform)), "software H264 encoder");
         configure(bitrate, probe);
@@ -255,9 +256,11 @@ void encoder_context::configure(UINT bitrate, settings_probe probe) {
     HRESULT gop_status = codec_property(transform.Get(), CODECAPI_AVEncMPVGOPSize, requested_gop);
     if (FAILED(gop_status) && requested_gop != default_gop)
         gop_status = codec_property(transform.Get(), CODECAPI_AVEncMPVGOPSize, default_gop);
-    auto output = video_type(hevc ? MFVideoFormat_HEVC : MFVideoFormat_H264, width, height, fps);
+    auto output = video_type(av1 ? MFVideoFormat_AV1 : (hevc ? MFVideoFormat_HEVC : MFVideoFormat_H264), width, height, fps);
     check(output->SetUINT32(MF_MT_AVG_BITRATE, bitrate), "bitrate");
-    if (hevc) {
+    if (av1) {
+        check(transform->SetOutputType(0, output.Get(), 0), "encoder output AV1");
+    } else if (hevc) {
         check(output->SetUINT32(MF_MT_MPEG2_PROFILE, eAVEncH265VProfile_Main_420_8), "HEVC Main profile");
         check(transform->SetOutputType(0, output.Get(), 0), "encoder output HEVC");
     } else {
@@ -584,15 +587,17 @@ struct encoder_preparation {
     std::future<HRESULT> work;
 };
 
-static int32_t create_video_encoder(bool hevc, void* capture, uint32_t width, uint32_t height, uint32_t fps, uint32_t bitrate,
+static int32_t create_video_encoder(int codec_kind, void* capture, uint32_t width, uint32_t height, uint32_t fps, uint32_t bitrate,
     int hardware, uint32_t gop_seconds, uint32_t rate_control, uint32_t quality_qp, void** encoder, bool prepare = false) {
     if (!encoder || !width || !height || (width & 1) || (height & 1) || width > 7680 || height > 4320 ||
         fps < 1 || fps > 144 || bitrate < 100000 || bitrate > 100000000 || gop_seconds > 60 ||
-        rate_control > 3 || quality_qp > 51 || (quality_qp != 0 && rate_control != 3)) return E_INVALIDARG;
+        rate_control > 3 || quality_qp > 51 || (quality_qp != 0 && rate_control != 3) ||
+        codec_kind < 0 || codec_kind > 2) return E_INVALIDARG;
     *encoder = nullptr;
     return guarded([&] {
         auto instance = std::make_unique<encoder_context>(width, height, fps, gop_seconds, rate_control, quality_qp);
-        instance->hevc = hevc;
+        instance->hevc = (codec_kind == 1);
+        instance->av1 = (codec_kind == 2);
         if (prepare) {
             auto& source = *static_cast<capture_context*>(capture);
             source.lifetime.verify();
@@ -618,9 +623,9 @@ static int32_t create_video_encoder(bool hevc, void* capture, uint32_t width, ui
 }
 
 RD int32_t rd_encoder_prepare(void* capture, uint32_t width, uint32_t height, uint32_t fps, uint32_t bitrate,
-    uint32_t gop, uint32_t rate, uint32_t qp, int hevc, void** pending) {
-    if (!capture) return E_INVALIDARG;
-    return create_video_encoder(hevc != 0, capture, width, height, fps, bitrate, 1, gop, rate, qp, pending, true);
+    uint32_t gop, uint32_t rate, uint32_t qp, int codec, void** pending) {
+    if (!capture || codec < 0 || codec > 2) return E_INVALIDARG;
+    return create_video_encoder(codec, capture, width, height, fps, bitrate, 1, gop, rate, qp, pending, true);
 }
 
 RD int32_t rd_encoder_take(void* pending, void* capture, void** encoder) {
@@ -675,12 +680,17 @@ RD int32_t rd_encoder_rate_control(void* encoder, uint32_t* mode, uint32_t* mean
 
 RD int32_t rd_encoder_create_tuned(void* capture, uint32_t width, uint32_t height, uint32_t fps, uint32_t bitrate,
     int hardware, uint32_t gop_seconds, uint32_t rate_control, uint32_t quality_qp, void** encoder) {
-    return create_video_encoder(false, capture, width, height, fps, bitrate, hardware, gop_seconds, rate_control, quality_qp, encoder);
+    return create_video_encoder(0, capture, width, height, fps, bitrate, hardware, gop_seconds, rate_control, quality_qp, encoder);
 }
 
 RD int32_t rd_hevc_encoder_create(void* capture, uint32_t width, uint32_t height, uint32_t fps, uint32_t bitrate,
     uint32_t gop_seconds, uint32_t rate_control, uint32_t quality_qp, void** encoder) {
-    return create_video_encoder(true, capture, width, height, fps, bitrate, 1, gop_seconds, rate_control, quality_qp, encoder);
+    return create_video_encoder(1, capture, width, height, fps, bitrate, 1, gop_seconds, rate_control, quality_qp, encoder);
+}
+
+RD int32_t rd_av1_encoder_create(void* capture, uint32_t width, uint32_t height, uint32_t fps, uint32_t bitrate,
+    uint32_t gop_seconds, uint32_t rate_control, uint32_t quality_qp, void** encoder) {
+    return create_video_encoder(2, capture, width, height, fps, bitrate, 1, gop_seconds, rate_control, quality_qp, encoder);
 }
 
 RD int32_t rd_encoder_create_profile(void* capture, uint32_t width, uint32_t height, uint32_t fps, uint32_t bitrate,

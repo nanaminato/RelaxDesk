@@ -87,7 +87,7 @@ public sealed partial class ViewerWindow : Window
         if (smoke.BitmapProbeCodec is { } probeCodec)
         {
             if (smoke.BitmapProbeRemoteMotion) Topmost = false;
-            pictureMode.SelectedIndex = probeCodec switch { MediaCodec.DeflateBgra => 3, MediaCodec.H264444 => 4, _ => 0 };
+            pictureMode.SelectedIndex = probeCodec switch { MediaCodec.DeflateBgra => 4, MediaCodec.H264444 => 5, _ => 0 };
             autoConnectionQuality.IsChecked = false;
             startFullScreen.IsChecked = false;
         }

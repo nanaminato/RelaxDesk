@@ -92,7 +92,8 @@ internal sealed partial class RemoteDesktopSession : IDisposable
     AndroidVideoPreferences videoPreferences = new();
     public bool SupportsVideoScaling { get; private set; }
     public SystemAudioQuality AudioQuality { get; init; }
-    public bool OriginalPicture { get; init; }
+    public AndroidPictureMode PictureMode { get; init; }
+    public bool OriginalPicture => PictureMode == AndroidPictureMode.RgbLossless;
     long mediaBytes;
     readonly Stopwatch qualityClock = Stopwatch.StartNew();
 

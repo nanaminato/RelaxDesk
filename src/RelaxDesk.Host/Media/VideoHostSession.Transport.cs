@@ -159,6 +159,7 @@ internal static partial class VideoHostSession
                 ReportQueueWait: ticks => Interlocked.Add(ref _captureBackpressureTicks, ticks),
                 ChromaPacer: _chromaPacer,
                 DisableHevc: () => Volatile.Read(ref _disableHevc) != 0,
+                DisableAv1: () => Volatile.Read(ref _disableAv1) != 0,
                 ReadPauseRevision: () => Volatile.Read(ref _videoPauseRevision));
             var producer = Task.Factory.StartNew(() => Produce(producerOptions), _session.Token, TaskCreationOptions.LongRunning, TaskScheduler.Default);
             var sender = Task.Run(RunMediaSenderAsync, _session.Token);

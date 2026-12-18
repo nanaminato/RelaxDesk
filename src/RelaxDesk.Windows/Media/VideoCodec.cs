@@ -22,11 +22,14 @@ public sealed class H264Encoder : IDisposable
         public Context(nint prepared) => Handle = prepared;
 
         public Context(DxgiCaptureBackend? capture, int width, int height, bool hardware, int fps, int bitrate, int gopSeconds,
-            VideoRateControlPreference rateControl, int qualityQp, bool hevc)
+            VideoRateControlPreference rateControl, int qualityQp, bool hevc, bool av1)
         {
             nint source = capture?.NativeContext ?? 0;
             int mode = hardware ? 1 : 0;
-            int result = hevc
+            int result = av1
+                ? NativeMethods.rd_av1_encoder_create(source, (uint)width, (uint)height, (uint)fps, (uint)bitrate,
+                    checked((uint)gopSeconds), (uint)rateControl, checked((uint)qualityQp), out Handle)
+                : hevc
                 ? NativeMethods.rd_hevc_encoder_create(source, (uint)width, (uint)height, (uint)fps, (uint)bitrate,
                     checked((uint)gopSeconds), (uint)rateControl, checked((uint)qualityQp), out Handle)
                 : qualityQp != 0
@@ -53,10 +56,10 @@ public sealed class H264Encoder : IDisposable
         private nint pending;
 
         public Preparation(DxgiCaptureBackend capture, int width, int height, int fps, int bitrate,
-            int gop, VideoRateControlPreference rate, int qp, bool hevc)
+            int gop, VideoRateControlPreference rate, int qp, bool hevc, bool av1 = false)
         {
             NativeMethods.Check(NativeMethods.rd_encoder_prepare(capture.NativeContext, (uint)width, (uint)height,
-                (uint)fps, (uint)bitrate, (uint)gop, (uint)rate, (uint)qp, hevc ? 1 : 0, out pending));
+                (uint)fps, (uint)bitrate, (uint)gop, (uint)rate, (uint)qp, av1 ? 2 : hevc ? 1 : 0, out pending));
         }
 
         public H264Encoder? TryTake(DxgiCaptureBackend capture)
@@ -94,9 +97,9 @@ public sealed class H264Encoder : IDisposable
     public string Name => Marshal.PtrToStringUTF8(NativeMethods.rd_encoder_name(_context.Value)) ?? "unknown";
     public EncodeTiming Timing { get { NativeMethods.Check(NativeMethods.rd_encoder_timing(_context.Value, out var timing)); return timing; } }
     public H264Encoder(DxgiCaptureBackend? capture, int width, int height, bool hardware, int fps = 30, int bitrate = 8_000_000,
-        int gopSeconds = 0, VideoRateControlPreference rateControl = VideoRateControlPreference.Auto, int qualityQp = 0, bool hevc = false)
+        int gopSeconds = 0, VideoRateControlPreference rateControl = VideoRateControlPreference.Auto, int qualityQp = 0, bool hevc = false, bool av1 = false)
     {
-        _context = new(capture, width, height, hardware, fps, bitrate, gopSeconds, rateControl, qualityQp, hevc); Hardware = hardware;
+        _context = new(capture, width, height, hardware, fps, bitrate, gopSeconds, rateControl, qualityQp, hevc, av1); Hardware = hardware;
     }
     public int? ReadGopFrames()
     {
@@ -157,7 +160,9 @@ public sealed class H264Decoder : IDisposable
 {
     private sealed class Context : ThreadOwned
     {
-        public Context(int width, int height, bool hardware, bool hevc) => NativeMethods.Check(hevc
+        public Context(int width, int height, bool hardware, bool hevc, bool av1) => NativeMethods.Check(av1
+            ? NativeMethods.rd_av1_decoder_create((uint)width, (uint)height, hardware ? 1 : 0, out Handle)
+            : hevc
             ? NativeMethods.rd_hevc_decoder_create((uint)width, (uint)height, out Handle)
             : NativeMethods.rd_decoder_create((uint)width, (uint)height, hardware ? 1 : 0, out Handle));
         public nint Value { get { Verify(); return Handle; } }
@@ -167,15 +172,27 @@ public sealed class H264Decoder : IDisposable
     private readonly Context _context;
     private readonly int _size;
     public bool Hardware { get; }
-    public H264Decoder(int width, int height, bool hardware = false, bool hevc = false)
+    public H264Decoder(int width, int height, bool hardware = false, bool hevc = false, bool av1 = false)
     {
-        _size = checked(width * height * 4); _context = new(width, height, hardware, hevc); Hardware = hardware || hevc;
+        _size = checked(width * height * 4); _context = new(width, height, hardware, hevc, av1); Hardware = hardware || hevc;
     }
     public static bool CanDecodeHevc()
     {
         try
         {
             using var decoder = new H264Decoder(640, 360, hevc: true);
+            return true;
+        }
+        catch (Exception error) when (error is ExternalException or DllNotFoundException or EntryPointNotFoundException or BadImageFormatException)
+        {
+            return false;
+        }
+    }
+    public static bool CanDecodeAv1()
+    {
+        try
+        {
+            using var decoder = new H264Decoder(640, 360, hardware: true, av1: true);
             return true;
         }
         catch (Exception error) when (error is ExternalException or DllNotFoundException or EntryPointNotFoundException or BadImageFormatException)

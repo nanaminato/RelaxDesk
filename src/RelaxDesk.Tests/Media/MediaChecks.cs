@@ -63,6 +63,13 @@ internal static class MediaChecks
         Check((await MediaProtocol.Read(hevcWire)) is { Codec: MediaCodec.Hevc, HardwareEncoded: true, KeyFrame: true });
         hevcBytes[8] &= 1; // Clear the hardware flag.
         await Reject(hevcBytes);
+        using var av1Wire = new MemoryStream();
+        await MediaProtocol.Write(av1Wire, frame with { Codec = MediaCodec.Av1 });
+        byte[] av1Bytes = av1Wire.ToArray();
+        av1Wire.Position = 0;
+        Check((await MediaProtocol.Read(av1Wire)) is { Codec: MediaCodec.Av1, HardwareEncoded: true, KeyFrame: true });
+        av1Bytes[8] &= 1; // Clear the hardware flag.
+        await Reject(av1Bytes);
         var random = new Random(1957);
         for (int n = 0; n < 100; n++)
         {

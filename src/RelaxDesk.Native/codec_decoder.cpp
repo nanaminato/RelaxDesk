@@ -11,7 +11,7 @@ struct decoder_context {
     runtime lifetime;
     UINT width, height, coded_width = 0, coded_height = 0;
     LONG stride = 0;
-    bool hevc, hardware, hlsl_decode = false, hlsl_checked = false;
+    bool hevc, av1, hardware, hlsl_decode = false, hlsl_checked = false;
     ComPtr<IMFTransform> transform;
     gpu graphics;
     ComPtr<IMFDXGIDeviceManager> manager;
@@ -34,14 +34,14 @@ struct decoder_context {
     UINT copy_w = 0, copy_h = 0;
     bool discontinuity = false;
 
-    decoder_context(UINT w, UINT h, bool gpu_decode, bool use_hevc = false)
-        : width(w), height(h), hevc(use_hevc), hardware(gpu_decode) {
-        if (hevc) {
-            MFT_REGISTER_TYPE_INFO input{MFMediaType_Video, MFVideoFormat_HEVC};
+    decoder_context(UINT w, UINT h, bool gpu_decode, int codec_kind = 0)
+        : width(w), height(h), hevc(codec_kind == 1), av1(codec_kind == 2), hardware(gpu_decode) {
+        if (hevc || av1) {
+            MFT_REGISTER_TYPE_INFO input{MFMediaType_Video, av1 ? MFVideoFormat_AV1 : MFVideoFormat_HEVC};
             IMFActivate** activations = nullptr;
             UINT count = 0;
             check(MFTEnumEx(MFT_CATEGORY_VIDEO_DECODER, MFT_ENUM_FLAG_SYNCMFT | MFT_ENUM_FLAG_SORTANDFILTER,
-                &input, nullptr, &activations, &count), "enumerate HEVC decoder");
+                &input, nullptr, &activations, &count), av1 ? "enumerate AV1 decoder" : "enumerate HEVC decoder");
             struct activation_list {
                 IMFActivate** p;
                 UINT n;
@@ -49,7 +49,7 @@ struct decoder_context {
             } list{activations, count};
             for (UINT i = 0; i < count && !transform; ++i)
                 activations[i]->ActivateObject(IID_PPV_ARGS(&transform));
-            if (!transform) check(MF_E_TOPO_CODEC_NOT_FOUND, "HEVC decoder unavailable");
+            if (!transform) check(MF_E_TOPO_CODEC_NOT_FOUND, av1 ? "AV1 decoder unavailable" : "HEVC decoder unavailable");
         } else {
             check(CoCreateInstance(CLSID_CMSH264DecoderMFT, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&transform)), "H264 decoder");
         }
@@ -60,7 +60,7 @@ struct decoder_context {
             UINT32 aware = 0;
             check(attributes->GetUINT32(MF_SA_D3D11_AWARE, &aware), "decoder D3D11 aware");
             if (!aware) check(MF_E_UNSUPPORTED_D3D_TYPE, "decoder lacks D3D11 support");
-            if (hevc) check(attributes->SetUINT32(MF_LOW_LATENCY, TRUE), "HEVC low latency attribute");
+            if (hevc || av1) attributes->SetUINT32(MF_LOW_LATENCY, TRUE);
             UINT token = 0;
             check(MFCreateDXGIDeviceManager(&token, &manager), "decoder device manager");
             check(manager->ResetDevice(graphics.device.Get(), token), "decoder ResetDevice");
@@ -73,7 +73,7 @@ struct decoder_context {
             }
         }
         // Inbox H264 decoder uses VT_UI4, unlike the encoder's VT_BOOL (documented exception).
-        rd_codec::codec_property(transform.Get(), CODECAPI_AVLowLatencyMode, 1, hevc);
+        rd_codec::codec_property(transform.Get(), CODECAPI_AVLowLatencyMode, 1, hevc || av1);
         if (hevc) {
             ComPtr<ID3D11VideoDevice> device;
             check(graphics.device.As(&device), "HEVC video device");
@@ -83,8 +83,17 @@ struct decoder_context {
             UINT configs = 0;
             check(device->GetVideoDecoderConfigCount(&desc, &configs), "HEVC DXVA configuration");
             if (!configs) check(MF_E_UNSUPPORTED_D3D_TYPE, "HEVC DXVA unavailable at this size");
+        } else if (av1 && hardware) {
+            ComPtr<ID3D11VideoDevice> device;
+            check(graphics.device.As(&device), "AV1 video device");
+            // D3D11_DECODER_PROFILE_AV1_VLD_PROFILE0
+            constexpr GUID av1_profile0{0xb8be4ccb, 0xcf53, 0x46ba, {0x8d, 0x59, 0xd6, 0xb8, 0xa6, 0xda, 0x5d, 0x2a}};
+            D3D11_VIDEO_DECODER_DESC desc{av1_profile0, w, h, DXGI_FORMAT_NV12};
+            UINT configs = 0;
+            check(device->GetVideoDecoderConfigCount(&desc, &configs), "AV1 DXVA configuration");
+            if (!configs) check(MF_E_UNSUPPORTED_D3D_TYPE, "AV1 DXVA unavailable at this size");
         }
-        auto input = video_type(hevc ? MFVideoFormat_HEVC : MFVideoFormat_H264, w, h, 30);
+        auto input = video_type(av1 ? MFVideoFormat_AV1 : (hevc ? MFVideoFormat_HEVC : MFVideoFormat_H264), w, h, 30);
         if (hevc) check(input->SetUINT32(MF_MT_MPEG2_PROFILE, eAVEncH265VProfile_Main_420_8), "HEVC decoder profile");
         check(transform->SetInputType(0, input.Get(), 0), "decoder input type");
         select_output();
@@ -399,7 +408,13 @@ RD int32_t rd_decoder_create(uint32_t w, uint32_t h, int hardware, void** decode
 RD int32_t rd_hevc_decoder_create(uint32_t w, uint32_t h, void** decoder) {
     if (!decoder || w < 48 || h < 48 || (w & 1) || (h & 1) || w > 4096 || h > 2304) return E_INVALIDARG;
     *decoder = nullptr;
-    return guarded([&] { *decoder = new decoder_context(w, h, true, true); });
+    return guarded([&] { *decoder = new decoder_context(w, h, true, 1); });
+}
+
+RD int32_t rd_av1_decoder_create(uint32_t w, uint32_t h, int hardware, void** decoder) {
+    if (!decoder || w < 48 || h < 48 || (w & 1) || (h & 1) || w > 4096 || h > 2304) return E_INVALIDARG;
+    *decoder = nullptr;
+    return guarded([&] { *decoder = new decoder_context(w, h, hardware != 0, 2); });
 }
 
 RD int32_t rd_decoder_flush(void* decoder) {

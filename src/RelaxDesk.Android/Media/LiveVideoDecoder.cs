@@ -15,11 +15,11 @@ namespace RelaxDesk.Mobile;
 /// </summary>
 internal sealed class LiveVideoDecoder : IDisposable
 {
-    const string AvcMime = "video/avc", HevcMime = "video/hevc";
+    const string AvcMime = "video/avc", HevcMime = "video/hevc", Av1Mime = "video/av01";
     readonly object surfaceLock = new();
     readonly AndroidPipelineTelemetry telemetry;
     readonly AndroidPipelineDiagnostics diagnostics;
-    readonly Action onRecoveryNeeded, onHevcRejected;
+    readonly Action onRecoveryNeeded, onHevcRejected, onAv1Rejected;
     readonly Action<MediaFrame> onPresented;
     readonly PlatformCodec.BufferInfo bufferInfo = new();
 
@@ -38,12 +38,14 @@ internal sealed class LiveVideoDecoder : IDisposable
     readonly Dictionary<long, (long Timestamp, MediaFrame Frame)> submittedAt = new();
     bool disposed;
 
-    public LiveVideoDecoder(AndroidPipelineTelemetry telemetry, AndroidPipelineDiagnostics diagnostics, Action onRecoveryNeeded, Action onHevcRejected, Action<MediaFrame> onPresented)
+    public LiveVideoDecoder(AndroidPipelineTelemetry telemetry, AndroidPipelineDiagnostics diagnostics,
+        Action onRecoveryNeeded, Action onHevcRejected, Action onAv1Rejected, Action<MediaFrame> onPresented)
     {
         this.telemetry = telemetry;
         this.diagnostics = diagnostics;
         this.onRecoveryNeeded = onRecoveryNeeded;
         this.onHevcRejected = onHevcRejected;
+        this.onAv1Rejected = onAv1Rejected;
         this.onPresented = onPresented;
     }
 
@@ -52,6 +54,19 @@ internal sealed class LiveVideoDecoder : IDisposable
         try
         {
             using var codec = FindDecoder(HevcMime, 640, 360);
+            return codec is not null;
+        }
+        catch (Exception error) when (error is Java.Lang.IllegalArgumentException or Java.Lang.IllegalStateException)
+        {
+            return false;
+        }
+    }
+
+    public static bool CanDecodeAv1()
+    {
+        try
+        {
+            using var codec = FindDecoder(Av1Mime, 640, 360);
             return codec is not null;
         }
         catch (Exception error) when (error is Java.Lang.IllegalArgumentException or Java.Lang.IllegalStateException)
@@ -109,11 +124,15 @@ internal sealed class LiveVideoDecoder : IDisposable
                 bool generationChanged = configuredVideoGeneration != frame.VideoGeneration;
                 if (needsConfigure || generationChanged || queued.Action == FrameAction.Reconfigure)
                 {
-                    bool validBootstrap = frame.Codec == MediaCodec.Hevc
-                        ? HevcAccessUnit.TryGetCodecSpecificData(frame.Data, out sps)
-                        : AvcAccessUnit.TryGetCodecSpecificData(frame.Data, out sps, out pps);
+                    bool validBootstrap = frame.Codec switch
+                    {
+                        MediaCodec.Av1 => frame.Data.Length > 0,
+                        MediaCodec.Hevc => HevcAccessUnit.TryGetCodecSpecificData(frame.Data, out sps),
+                        _ => AvcAccessUnit.TryGetCodecSpecificData(frame.Data, out sps, out pps)
+                    };
                     if (!validBootstrap) { onRecoveryNeeded(); return; }
-                    bool changed = !sps.AsSpan().SequenceEqual(configuredSps) || !pps.AsSpan().SequenceEqual(configuredPps);
+                    bool changed = frame.Codec != MediaCodec.Av1 &&
+                        (!sps.AsSpan().SequenceEqual(configuredSps) || !pps.AsSpan().SequenceEqual(configuredPps));
                     needsConfigure |= changed;
                     // The IDR includes the new parameter sets in-band. Only use
                     // seamless playback within the decoder's configured bounds.
@@ -166,7 +185,7 @@ internal sealed class LiveVideoDecoder : IDisposable
 #endif
                 RecoverLocked(frame.Codec);
             }
-            catch (Exception error) when (frame.Codec == MediaCodec.Hevc &&
+            catch (Exception error) when (frame.Codec is MediaCodec.Hevc or MediaCodec.Av1 &&
                 error is NotSupportedException or InvalidDataException or Java.Lang.IllegalArgumentException or Java.Lang.IllegalStateException or Java.IO.IOException)
             {
                 RecoverLocked(frame.Codec);
@@ -194,7 +213,8 @@ internal sealed class LiveVideoDecoder : IDisposable
         bool retrySameCodec = adaptiveTrial;
         disableAdaptive |= retrySameCodec;
         ReleaseDecoderLocked();
-        if (codec == MediaCodec.Hevc && !retrySameCodec) onHevcRejected();
+        if (codec == MediaCodec.Av1 && !retrySameCodec) onAv1Rejected();
+        else if (codec == MediaCodec.Hevc && !retrySameCodec) onHevcRejected();
         else onRecoveryNeeded();
     }
 
@@ -203,7 +223,12 @@ internal sealed class LiveVideoDecoder : IDisposable
         ReleaseDecoderLocked();
 
         int width = frame.Width, height = frame.Height;
-        string mime = frame.Codec == MediaCodec.Hevc ? HevcMime : AvcMime;
+        string mime = frame.Codec switch
+        {
+            MediaCodec.Av1 => Av1Mime,
+            MediaCodec.Hevc => HevcMime,
+            _ => AvcMime
+        };
         using var candidate = FindDecoder(mime, width, height)
             ?? throw new NotSupportedException($"No hardware {frame.Codec} decoder supports {width}x{height}");
 
@@ -229,9 +254,9 @@ internal sealed class LiveVideoDecoder : IDisposable
             }
         }
 
-        using var sequence = Java.Nio.ByteBuffer.Wrap(csd0)!;
+        using var sequence = csd0.Length == 0 ? null : Java.Nio.ByteBuffer.Wrap(csd0);
         using var picture = csd1.Length == 0 ? null : Java.Nio.ByteBuffer.Wrap(csd1);
-        format.SetByteBuffer("csd-0", sequence);
+        if (sequence is not null) format.SetByteBuffer("csd-0", sequence);
         if (picture is not null) format.SetByteBuffer("csd-1", picture);
 
         var codec = PlatformCodec.CreateByCodecName(candidate.Name!);
@@ -284,7 +309,7 @@ internal sealed class LiveVideoDecoder : IDisposable
                 throw new InvalidDataException("Frame exceeds MediaCodec input buffer capacity.");
             input.Put(frame.Data);
             codec.QueueInputBuffer(index, 0, frame.Data.Length, frame.Timestamp100Ns / 10, MediaCodecBufferFlags.None);
-            if (configuredCodec == MediaCodec.Hevc && hevcPendingSince == 0)
+            if (configuredCodec is MediaCodec.Hevc or MediaCodec.Av1 && hevcPendingSince == 0)
                 hevcPendingSince = Stopwatch.GetTimestamp();
             if (submittedAt.Count >= 64) submittedAt.Remove(submittedAt.Keys.First());
             submittedAt[frame.Timestamp100Ns / 10] = (Stopwatch.GetTimestamp(), frame with { Data = [], Metadata = [] });
@@ -336,15 +361,15 @@ internal sealed class LiveVideoDecoder : IDisposable
             {
                 DrainOutputLocked(decoder);
                 if (hevcPendingSince != 0 && Stopwatch.GetElapsedTime(hevcPendingSince) >= TimeSpan.FromSeconds(2))
-                    RecoverLocked(MediaCodec.Hevc);
+                    RecoverLocked(configuredCodec);
             }
             catch (PlatformCodec.CodecException)
             {
                 RecoverLocked(configuredCodec);
             }
-            catch (Java.Lang.IllegalStateException) when (configuredCodec == MediaCodec.Hevc)
+            catch (Java.Lang.IllegalStateException) when (configuredCodec is MediaCodec.Hevc or MediaCodec.Av1)
             {
-                RecoverLocked(MediaCodec.Hevc);
+                RecoverLocked(configuredCodec);
             }
         }
     }

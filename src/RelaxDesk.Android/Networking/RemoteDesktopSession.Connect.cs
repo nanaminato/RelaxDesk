@@ -170,9 +170,13 @@ internal sealed partial class RemoteDesktopSession
         }
 
         bool hevcNegotiated = client.Capabilities.Contains(MediaProtocol.Hevc);
+        bool av1Negotiated = client.Capabilities.Contains(MediaProtocol.Av1);
+        if (PictureMode == AndroidPictureMode.Av1 && !av1Negotiated ||
+            PictureMode == AndroidPictureMode.Hevc && !hevcNegotiated)
+            throw new NotSupportedException(AndroidStrings.Get("video_codec_unavailable"));
         using var lossless = OriginalPicture ? new LosslessSurfacePresenter() : null;
         if (!OriginalPicture)
-            InitializeHardwareDecoder(hevcNegotiated, diagnosticId, activeCts, Presented);
+            InitializeHardwareDecoder(hevcNegotiated, av1Negotiated, diagnosticId, activeCts, Presented);
 
         StatusChanged?.Invoke(AndroidStrings.Get("status_connected_receiving"));
 
@@ -192,7 +196,7 @@ internal sealed partial class RemoteDesktopSession
                 Interlocked.Increment(ref matchedPongs);
                 Interlocked.Exchange(ref lastPong, Stopwatch.GetTimestamp());
             }, activeCts.Token);
-        var videoReadTask = RunVideoReaderAsync(client, displaySession, client.SupportsPointerSync, hevcNegotiated, lossless, Presented, activeCts.Token);
+        var videoReadTask = RunVideoReaderAsync(client, displaySession, client.SupportsPointerSync, hevcNegotiated, av1Negotiated, lossless, Presented, activeCts.Token);
         var decodeTask = OriginalPicture ? Task.CompletedTask : Task.Run(() => RunDecodeLoopAsync(activeCts.Token), activeCts.Token);
         var audioTask = RunAudioAsync(client, audioOffers.Reader, diagnosticId, audioVideoClock, audioLifetime.Token);
         var telemetryTask = RunTelemetryLoopAsync(
@@ -319,7 +323,8 @@ internal sealed partial class RemoteDesktopSession
             RecoverIceAfterTcpReconnect = preferTcp && datagrams,
             RecoverDirectQuicAfterTcpReconnect = recoverDirectQuic && datagrams,
             H264Only = !OriginalPicture,
-            OfferHevc = !OriginalPicture && LiveVideoDecoder.CanDecodeHevc(),
+            OfferHevc = PictureMode is AndroidPictureMode.Auto or AndroidPictureMode.Hevc && LiveVideoDecoder.CanDecodeHevc(),
+            OfferAv1 = PictureMode is AndroidPictureMode.Auto or AndroidPictureMode.Av1 && LiveVideoDecoder.CanDecodeAv1(),
             DeflateOnly = OriginalPicture,
             OfferLosslessRgbTiles = OriginalPicture,
             RequestPointerSync = true,
@@ -407,12 +412,12 @@ internal sealed partial class RemoteDesktopSession
         }
     }
 
-    void InitializeHardwareDecoder(bool hevcNegotiated, string diagnosticId, CancellationTokenSource activeCts, Action<MediaFrame> onPresented)
+    void InitializeHardwareDecoder(bool hevcNegotiated, bool av1Negotiated, string diagnosticId, CancellationTokenSource activeCts, Action<MediaFrame> onPresented)
     {
         // Six compressed frames absorb measured arrival bursts. The queue's
         // 50 ms residence cap still discards stalled dependency chains.
         videoQueue = new BoundedAvcQueue(capacity: 6, onKeyFrameNeeded: RequestKeyFrame,
-            onFrameDropped: telemetry.RecordDrop, allowHevc: hevcNegotiated);
+            onFrameDropped: telemetry.RecordDrop, allowHevc: hevcNegotiated, allowAv1: av1Negotiated);
         lock (surfaceLock)
         {
             decoder = new LiveVideoDecoder(telemetry, diagnostics, () =>
@@ -427,6 +432,14 @@ internal sealed partial class RemoteDesktopSession
                     activeCts.Cancel();
                 if (DiagnosticLogPreference.Enabled)
                     global::Android.Util.Log.Info("RelaxDesk", $"hevc_decode_failed fallback=h264 correlation_id={diagnosticId}");
+            }, () =>
+            {
+                videoQueue?.RejectAv1();
+                long seq = Interlocked.Increment(ref sequence);
+                if (!controlQueue.TryWrite(new Packet("keyframe-v2", Sequence: seq, Av1: true)))
+                    activeCts.Cancel();
+                if (DiagnosticLogPreference.Enabled)
+                    global::Android.Util.Log.Info("RelaxDesk", $"av1_decode_failed fallback={(hevcNegotiated ? "hevc" : "h264")} correlation_id={diagnosticId}");
             }, onPresented);
             decoder.SetSurface(currentSurface);
         }

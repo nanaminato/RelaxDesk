@@ -78,10 +78,10 @@ public sealed partial class ViewerWindow
         }
         switch (pictureMode.SelectedIndex)
         {
-            case 3:
+            case 4:
                 target = target with { RgbLossless = true };
                 break;
-            case 4:
+            case 5:
                 target = target with { H264444 = true };
                 break;
         }

@@ -48,7 +48,7 @@ struct encoder_context {
     capture_context* capture = nullptr;
     std::unique_ptr<capture_context> synthetic;
     UINT width, height, fps, gop_seconds, rate_control, quality_qp;
-    bool hevc = false, hevc_started = false, hardware = false, input_ready = false;
+    bool hevc = false, av1 = false, hevc_started = false, hardware = false, input_ready = false;
     bool hlsl_color = false, peak_vbr = false, quality_mode = false;
     ComPtr<IMFActivate> activation;
     ComPtr<IMFTransform> transform;

@@ -371,6 +371,8 @@ internal static partial class VideoHostSession
             }
             if (packet.Hevc && _capabilities.Contains(MediaProtocol.Hevc))
                 Interlocked.Exchange(ref _disableHevc, 1);
+            if (packet.Av1 && _capabilities.Contains(MediaProtocol.Av1))
+                Interlocked.Exchange(ref _disableAv1, 1);
             Interlocked.Exchange(ref _forceIndependentRgb, 1);
             Interlocked.Exchange(ref _forceKeyFrame, 1);
         }

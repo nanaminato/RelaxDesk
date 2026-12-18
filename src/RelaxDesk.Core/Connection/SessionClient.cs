@@ -177,6 +177,7 @@ public sealed partial class SessionClient : IDisposable
     public bool SupportsLosslessRgbDelta { get; private set; }
     public bool SupportsLosslessRgbTiles { get; private set; }
     public bool OfferHevc { get; init; }
+    public bool OfferAv1 { get; init; }
     public bool OfferH264444 { get; init; }
     public bool OfferH264444SixThreads { get; init; }
     public bool SupportsH264444SixThreads { get; private set; }

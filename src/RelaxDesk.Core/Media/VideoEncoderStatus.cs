@@ -49,8 +49,8 @@ public static class VideoEncoderStatusProtocol
     public static bool Valid(Packet packet) =>
         packet.EncoderStatus is { } status &&
         packet == new Packet(Kind, packet.Sequence, EncoderStatus: status) && packet.Sequence > 0 &&
-        status.Codec is MediaCodec.Hevc or MediaCodec.H264 or MediaCodec.H264444 or MediaCodec.DeflateBgra &&
-        (!status.Hardware || MediaProtocol.IsStandardVideo(status.Codec)) && (status.Codec != MediaCodec.Hevc || status.Hardware) &&
+        status.Codec is MediaCodec.Av1 or MediaCodec.Hevc or MediaCodec.H264 or MediaCodec.H264444 or MediaCodec.DeflateBgra &&
+        (!status.Hardware || MediaProtocol.IsStandardVideo(status.Codec)) && (status.Codec is not (MediaCodec.Hevc or MediaCodec.Av1) || status.Hardware) &&
         status.Name is { Length: > 0 and <= NameLimit } && !string.IsNullOrWhiteSpace(status.Name) &&
         !status.Name.Any(char.IsControl) &&
         status.Width > 0 && status.Height > 0 && (long)status.Width * status.Height <= 8_294_400 &&

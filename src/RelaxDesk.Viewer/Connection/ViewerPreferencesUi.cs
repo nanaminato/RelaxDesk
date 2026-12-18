@@ -89,7 +89,15 @@ public sealed partial class ViewerWindow
             videoScalingFilter.SelectedIndex = (int)_preferences.ScalingFilter;
             videoDecodeMode.SelectedIndex = (int)_preferences.DecodeMode;
             audioQuality.SelectedIndex = (int)_preferences.AudioQuality;
-            pictureMode.SelectedIndex = _preferences.H264444 ? 4 : _preferences.RgbLossless ? 3 : (int)_preferences.CodecPreference;
+            pictureMode.SelectedIndex = _preferences.H264444 ? 5
+                : _preferences.RgbLossless ? 4
+                : _preferences.CodecPreference switch
+                {
+                    VideoCodecPreference.Av1 => 1,
+                    VideoCodecPreference.Hevc => 2,
+                    VideoCodecPreference.H264 => 3,
+                    _ => 0
+                };
             ApplyVideoPreferenceValues();
             if (applyViewport) _viewport = new(_preferences.Zoom, 0, 0);
             _microphoneDeviceId = _preferences.MicrophoneDeviceId;
@@ -168,12 +176,13 @@ public sealed partial class ViewerWindow
             AudioQuality = audioQuality.SelectedIndex >= 0 ? (SystemAudioQuality)audioQuality.SelectedIndex : _preferences.AudioQuality,
             CodecPreference = pictureMode.SelectedIndex switch
             {
-                1 => VideoCodecPreference.Hevc,
-                2 => VideoCodecPreference.H264,
+                1 => VideoCodecPreference.Av1,
+                2 => VideoCodecPreference.Hevc,
+                3 => VideoCodecPreference.H264,
                 _ => VideoCodecPreference.Auto
             },
-            RgbLossless = pictureMode.SelectedIndex == 3,
-            H264444 = pictureMode.SelectedIndex == 4,
+            RgbLossless = pictureMode.SelectedIndex == 4,
+            H264444 = pictureMode.SelectedIndex == 5,
             AutomaticQualityPreference = automaticQualityPreference.SelectedIndex >= 0 ? (AutomaticQualityPreference)automaticQualityPreference.SelectedIndex : _preferences.AutomaticQualityPreference,
             AutomaticResolutionReduction = automaticResolutionReduction.IsChecked == true,
             AutomaticVideoQuality = autoConnectionQuality.IsChecked == true,

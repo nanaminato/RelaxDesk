@@ -213,6 +213,7 @@ internal static partial class VideoHostSession
         private long _lastVideoWritten;
         private TcpTlsVideoChannel? _replacement;
         private int _disableHevc;
+        private int _disableAv1;
         private int _forceIndependentRgb;
         private int _fallbackRequested;
         private string? _hostFallbackReason;
@@ -436,6 +437,9 @@ internal static partial class VideoHostSession
             if (hello.Hevc && !_lockedConsole && !_synthetic && _highChroma is null && capabilityList.Contains("h264") &&
                 !_videoPolicy.ForceSoftwareEncoder && hello.VideoProfile?.Encoder != VideoEncoderPreference.SoftwareOnly)
                 capabilityList.Add(MediaProtocol.Hevc);
+            if (hello.Av1 && !_lockedConsole && !_synthetic && _highChroma is null && capabilityList.Contains("h264") &&
+                !_videoPolicy.ForceSoftwareEncoder && hello.VideoProfile?.Encoder != VideoEncoderPreference.SoftwareOnly)
+                capabilityList.Add(MediaProtocol.Av1);
 
             _capabilities = capabilityList.ToArray();
             _videoScaling = _highChroma is null && capabilityList.Contains("h264") && hello.VideoScaling == true && configuredVideo && _pointerSync && !_lockedConsole;

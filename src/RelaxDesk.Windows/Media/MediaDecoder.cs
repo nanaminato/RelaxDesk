@@ -166,7 +166,7 @@ public sealed class MediaDecoder : IDisposable
         }
         if (surface is null)
         {
-            _decoder ??= new(_width, _height, true, hevc: _codec == MediaCodec.Hevc);
+            _decoder ??= new(_width, _height, true, hevc: _codec == MediaCodec.Hevc, av1: _codec == MediaCodec.Av1);
             surface = _decoder.DecodeGpu(frame.Data, frame.Timestamp100Ns);
         }
         return surface is null ? null : new(frame, surface, metadata, Stopwatch.GetElapsedTime(started).TotalMilliseconds, _decoder!.Timing);
@@ -206,9 +206,9 @@ public sealed class MediaDecoder : IDisposable
             {
                 if (!DecodeRgb(frame, pixels)) return null;
             }
-            else if (_codec == MediaCodec.Hevc)
+            else if (_codec is MediaCodec.Hevc or MediaCodec.Av1)
             {
-                _decoder ??= new(_width, _height, hevc: true);
+                _decoder ??= new(_width, _height, hardware: true, hevc: _codec == MediaCodec.Hevc, av1: _codec == MediaCodec.Av1);
                 if (!_decoder.DecodeInto(frame.Data, frame.Timestamp100Ns, pixels)) return null;
             }
             else if (!DecodeH264(frame, pixels, flushDecoder)) return null;

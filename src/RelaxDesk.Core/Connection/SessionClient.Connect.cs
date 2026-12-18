@@ -242,6 +242,7 @@ public sealed partial class SessionClient
         if (H264Only && DeflateOnly) throw new InvalidOperationException("Conflicting video codec preferences");
 
         bool requestHevc = OfferHevc && !DeflateOnly && !OfferH264444;
+        bool requestAv1 = OfferAv1 && !DeflateOnly && !OfferH264444;
         var offered = new List<string>(24);
         if (DeflateOnly) offered.Add("deflate");
         else if (H264Only) offered.Add("h264");
@@ -344,7 +345,8 @@ public sealed partial class SessionClient
                 DeviceCredential: userName is null || (deviceCredential is null && confirmTakeover is null) ? null : deviceCredential ?? "",
                 RdpTakeover: confirmRdpTakeover is not null && !reconnectOnly,
                 ClientPlatform: ClientPlatform,
-                Hevc: requestHevc), ct);
+                Hevc: requestHevc,
+                Av1: requestAv1), ct);
         }
         finally { if (secret is not null) CryptographicOperations.ZeroMemory(secret); }
 
@@ -355,7 +357,7 @@ public sealed partial class SessionClient
             requestRepair, requestIceRefresh, requestIceRecovery, requestIceAfterTcpReconnect, opusOffer,
             requestAudioRecovery, requestAudioDatagrams, requestFileRecovery, requestQuicControl, requestDirectTcp,
             requestDirectControl, requestVideoStandbyKeepAlive, requestRebind, requestRgbTiles, requestRgbDelta,
-            requestChromaSixThreads, requestChromaShortGop, requestRecoveredQuicControl, requestHevc, requestResume,
+            requestChromaSixThreads, requestChromaShortGop, requestRecoveredQuicControl, requestHevc, requestAv1, requestResume,
             requestedNetwork, requestQuicRecovery, requestDirectAfterTcpReconnect, requestIce,
             out bool richClipboard, out bool sound);
 
@@ -598,7 +600,7 @@ public sealed partial class SessionClient
         bool requestIceAfterTcpReconnect, string? opusOffer, bool requestAudioRecovery, bool requestAudioDatagrams,
         bool requestFileRecovery, bool requestQuicControl, bool requestDirectTcp, bool requestDirectControl,
         bool requestVideoStandbyKeepAlive, bool requestRebind, bool requestRgbTiles, bool requestRgbDelta,
-        bool requestChromaSixThreads, bool requestChromaShortGop, bool requestRecoveredQuicControl, bool requestHevc,
+        bool requestChromaSixThreads, bool requestChromaShortGop, bool requestRecoveredQuicControl, bool requestHevc, bool requestAv1,
         bool requestResume, NetworkMode? requestedNetwork, bool requestQuicRecovery, bool requestDirectAfterTcpReconnect,
         bool requestIce, out bool richClipboard, out bool sound)
     {
@@ -741,11 +743,13 @@ public sealed partial class SessionClient
         string[] acceptedCodecs = acceptedCodecList.ToArray();
         if (acceptedCodecs.Contains(MediaProtocol.Hevc) && (!requestHevc || !acceptedCodecs.Contains("h264")))
             throw new InvalidDataException("Invalid HEVC negotiation");
+        if (acceptedCodecs.Contains(MediaProtocol.Av1) && (!requestAv1 || !acceptedCodecs.Contains("h264")))
+            throw new InvalidDataException("Invalid AV1 negotiation");
         if (acceptedCodecs.Length == 0) throw new InvalidDataException("Host video codecs are missing");
         if (DeflateOnly && (acceptedCodecs is not ["deflate"] || approval.VideoScaling is not null ||
             approval.VideoSettings?.MaximumHeight is not null))
             throw new InvalidDataException("Host did not accept original-size RGB lossless video");
-        if (H264Only && acceptedCodecs.Where(static codec => codec != MediaProtocol.Hevc).ToArray() is not ["h264"])
+        if (H264Only && acceptedCodecs.Where(static codec => codec is not (MediaProtocol.Hevc or MediaProtocol.Av1)).ToArray() is not ["h264"])
             throw new InvalidDataException("Host did not accept the H.264-only codec offer");
 
         if (approval.DeviceCredential is { } issued)
@@ -810,7 +814,7 @@ public sealed partial class SessionClient
         SupportsFileResume = approval.FileResume;
         FileScope = approval.FileScope;
 
-        if (Capabilities.Any(c => c is not ("h264" or "deflate") && !(OfferH264444 && c == "h264-444") && !(requestHevc && c == MediaProtocol.Hevc)))
+        if (Capabilities.Any(c => c is not ("h264" or "deflate") && !(OfferH264444 && c == "h264-444") && !(requestHevc && c == MediaProtocol.Hevc) && !(requestAv1 && c == MediaProtocol.Av1)))
             throw new InvalidDataException("Unknown negotiated capability");
         if (approval.Text is not { Length: 64 } || !approval.Text.All(char.IsAsciiHexDigit) ||
             (lockedConsole ? approval.DataTicket is not null :

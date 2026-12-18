@@ -25,8 +25,8 @@ public sealed partial class ViewerWindow
         private void RunMediaReceiver()
         {
             void KeyFrame() => window.Dispatcher.BeginInvoke((Action)RequestKeyFrame);
-            bool hevcRejected = false;
-            long hevcPendingSince = 0;
+            bool hevcRejected = false, av1Rejected = false;
+            long hevcPendingSince = 0, av1PendingSince = 0;
 
             void RejectHevc(string reason)
             {
@@ -42,10 +42,26 @@ public sealed partial class ViewerWindow
                 });
             }
 
+            void RejectAv1(string reason)
+            {
+                if (_codecPreference == VideoCodecPreference.Av1)
+                    throw new NotSupportedException(Strings.Get("Viewer.CodecUnavailable"));
+                if (av1Rejected) return;
+                av1Rejected = true;
+                Diagnostic($"AV1 decode fallback: {reason}");
+                _ = window.Dispatcher.BeginInvoke(() =>
+                {
+                    if (!window._outgoing.Writer.TryWrite(new Packet("keyframe-v2", ++window._sequence, Av1: true)))
+                        _cancellation.Cancel();
+                });
+            }
+
             void TrackHevcOutput(MediaFrame frame, bool hasOutput)
             {
                 if (frame.Codec != MediaCodec.Hevc || hasOutput) hevcPendingSince = 0;
                 else if (hevcPendingSince == 0) hevcPendingSince = Stopwatch.GetTimestamp();
+                if (frame.Codec != MediaCodec.Av1 || hasOutput) av1PendingSince = 0;
+                else if (av1PendingSince == 0) av1PendingSince = Stopwatch.GetTimestamp();
             }
 
             _connection.MissingVideoTailDetected = () =>
@@ -179,6 +195,7 @@ public sealed partial class ViewerWindow
             {
                 bool capH264 = _connection.Capabilities.Contains("h264");
                 bool capHevc = _connection.Capabilities.Contains(MediaProtocol.Hevc);
+                bool capAv1 = _connection.Capabilities.Contains(MediaProtocol.Av1);
                 bool capH264444 = _connection.Capabilities.Contains("h264-444");
                 bool capDeflate = _connection.Capabilities.Contains("deflate");
                 var nativePointer = new CaptureMetadataCodec.NativePointerDecoder();
@@ -200,8 +217,10 @@ public sealed partial class ViewerWindow
                     }
                     if (!hevcRejected && hevcPendingSince != 0 && Stopwatch.GetElapsedTime(hevcPendingSince).TotalSeconds >= 2)
                         RejectHevc("no decoded frames");
+                    if (!av1Rejected && av1PendingSince != 0 && Stopwatch.GetElapsedTime(av1PendingSince).TotalSeconds >= 2)
+                        RejectAv1("no decoded frames");
                     bool pollOutput = renderer?.OutputBlocked == true || gpuOutputs.HasBlockedOutput ||
-                        (!hevcRejected && hevcPendingSince != 0);
+                        (!hevcRejected && hevcPendingSince != 0) || (!av1Rejected && av1PendingSince != 0);
                     int signal = WaitHandle.WaitAny(wake, pollOutput ? 100 : Timeout.Infinite);
                     if (signal == 2) break;
                     if (signal is 1 or WaitHandle.WaitTimeout)
@@ -254,6 +273,7 @@ public sealed partial class ViewerWindow
                     {
                         MediaCodec.H264 => capH264,
                         MediaCodec.Hevc => capHevc,
+                        MediaCodec.Av1 => capAv1,
                         MediaCodec.H264444 => capH264444,
                         _ => capDeflate
                     };
@@ -261,12 +281,13 @@ public sealed partial class ViewerWindow
                         (frame.Codec == MediaCodec.DeflateBgraTiles && !_connection.SupportsLosslessRgbTiles) ||
                         (frame.Codec == MediaCodec.DeflateBgraDelta && !_connection.SupportsLosslessRgbDelta))
                         throw new InvalidDataException("Unnegotiated codec");
-                    if (_codecPreference == VideoCodecPreference.Hevc && frame.Codec != MediaCodec.Hevc ||
+                    if (_codecPreference == VideoCodecPreference.Av1 && frame.Codec != MediaCodec.Av1 ||
+                        _codecPreference == VideoCodecPreference.Hevc && frame.Codec != MediaCodec.Hevc ||
                         _codecPreference == VideoCodecPreference.H264 && frame.Codec != MediaCodec.H264)
                         throw new NotSupportedException(Strings.Get("Viewer.CodecUnavailable"));
                     if (_connection.TakeRecoveredControlReady() is { } controlReady && !window._outgoing.TryWrite(controlReady))
                         throw new IOException("QUIC control readiness could not be queued");
-                    if (frame.Codec == MediaCodec.Hevc && hevcRejected) continue;
+                    if (frame.Codec == MediaCodec.Hevc && hevcRejected || frame.Codec == MediaCodec.Av1 && av1Rejected) continue;
                     if (window._smoke?.SimulateGap == true && !simulatedGap && _receivedFrames == 15) { simulatedGap = true; continue; }
                     if (_bitmapProbe?.SkipRgbReference(frame) == true) continue;
                     if (_bitmapProbe?.SkipChromaReference(frame, receivedAt) == true) continue;
@@ -348,7 +369,8 @@ public sealed partial class ViewerWindow
                         }
                         catch (Exception e) when (e is ExternalException or NotSupportedException)
                         {
-                            if (frame.Codec == MediaCodec.Hevc && stage == "gpu-decode") RejectHevc(e.Message);
+                            if (frame.Codec == MediaCodec.Av1 && stage == "gpu-decode") RejectAv1(e.Message);
+                            else if (frame.Codec == MediaCodec.Hevc && stage == "gpu-decode") RejectHevc(e.Message);
                             else RecoverGpu(e);
                             continue;
                         }
@@ -359,9 +381,10 @@ public sealed partial class ViewerWindow
                     window._decoderForVerification?.Invoke(decoder, frame);
                     DecodedMedia? pixels;
                     try { pixels = decoder.DecodePooled(frame); }
-                    catch (ExternalException error) when (frame.Codec == MediaCodec.Hevc)
+                    catch (ExternalException error) when (frame.Codec is MediaCodec.Hevc or MediaCodec.Av1)
                     {
-                        RejectHevc(error.Message);
+                        if (frame.Codec == MediaCodec.Av1) RejectAv1(error.Message);
+                        else RejectHevc(error.Message);
                         continue;
                     }
                     TrackHevcOutput(frame, pixels is not null);

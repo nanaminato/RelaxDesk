@@ -133,7 +133,7 @@ public sealed partial class RemoteSessionActivity
         sessionMenu?.Dismiss();
         var prepared = new RemoteDesktopSession
         {
-            OriginalPicture = originalPicture,
+            PictureMode = pictureMode,
             AudioQuality = AudioQualityPreference.Read(this)
         };
         prepared.InputSuspended = true;

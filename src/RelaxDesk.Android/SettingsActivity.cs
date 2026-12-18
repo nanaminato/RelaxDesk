@@ -67,7 +67,7 @@ public sealed partial class SettingsActivity : Activity
 
         string currentLang = AndroidStrings.SupportedLanguages.FirstOrDefault(l => l.Code == AndroidStrings.CurrentLanguage).DisplayName ?? AndroidStrings.CurrentLanguage;
         string currentTheme = AndroidStrings.Get(AndroidTheme.LabelKey(AndroidTheme.CurrentMode));
-        string currentPicture = AndroidStrings.Get(OriginalPicturePreference.Read(this) ? "video_original_picture" : "video_standard_picture");
+        string currentPicture = AndroidStrings.Get(PictureModeKey(OriginalPicturePreference.ReadMode(this)));
         string[] audioKeys = ["audio_quality_auto", "audio_quality_saver", "audio_quality_standard", "audio_quality_high", "audio_quality_lossless"];
         int audioIdx = Math.Clamp((int)AudioQualityPreference.Read(this), 0, audioKeys.Length - 1);
         string currentAudio = AndroidStrings.Get(audioKeys[audioIdx]);
@@ -188,17 +188,34 @@ public sealed partial class SettingsActivity : Activity
             .Show();
     }
 
+    static string PictureModeKey(AndroidPictureMode mode) => mode switch
+    {
+        AndroidPictureMode.Av1 => "video_picture_av1",
+        AndroidPictureMode.Hevc => "video_picture_hevc",
+        AndroidPictureMode.H264 => "video_picture_h264",
+        AndroidPictureMode.RgbLossless => "video_original_picture",
+        _ => "video_standard_picture"
+    };
+
     void ShowPictureModeDialog()
     {
-        string[] modes = [AndroidStrings.Get("video_standard_picture"), AndroidStrings.Get("video_original_picture")];
+        AndroidPictureMode[] modes =
+        [
+            AndroidPictureMode.Auto,
+            AndroidPictureMode.Av1,
+            AndroidPictureMode.Hevc,
+            AndroidPictureMode.H264,
+            AndroidPictureMode.RgbLossless
+        ];
         AndroidTheme.CreateDialogBuilder(this)
             .SetTitle(AndroidStrings.Get("video_picture_mode"))!
-            .SetSingleChoiceItems(modes, OriginalPicturePreference.Read(this) ? 1 : 0, (sender, e) =>
-            {
-                OriginalPicturePreference.Write(this, e.Which == 1);
-                (sender as Dialog)?.Dismiss();
-                ShowSettings();
-            })!
+            .SetSingleChoiceItems(modes.Select(m => AndroidStrings.Get(PictureModeKey(m))).ToArray(),
+                Array.IndexOf(modes, OriginalPicturePreference.ReadMode(this)), (sender, e) =>
+                {
+                    OriginalPicturePreference.WriteMode(this, modes[e.Which]);
+                    (sender as Dialog)?.Dismiss();
+                    ShowSettings();
+                })!
             .SetNegativeButton(AndroidStrings.Get("cancel"), (_, _) => { })!
             .Show();
     }

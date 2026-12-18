@@ -108,7 +108,7 @@ internal sealed partial class SessionToolbar : Window, IDisposable
         _lastMediaPath = current;
         string encoding = codec == MediaCodec.DeflateBgra
             ? Strings.Get("Viewer.PictureLossless")
-            : (codec == MediaCodec.Hevc ? "H.265 4:2:0 · " : codec == MediaCodec.H264444 ? "H.264 4:4:4 · " : "H.264 4:2:0 · ") + Strings.Get(frame.Hardware ? "Ui.SessionToolbar.Text393" : "Ui.SessionToolbar.Text469");
+            : (codec == MediaCodec.Av1 ? "AV1 4:2:0 · " : codec == MediaCodec.Hevc ? "H.265 4:2:0 · " : codec == MediaCodec.H264444 ? "H.264 4:4:4 · " : "H.264 4:2:0 · ") + Strings.Get(frame.Hardware ? "Ui.SessionToolbar.Text393" : "Ui.SessionToolbar.Text469");
         _mediaPath = encoding + " · " + (frame.Gpu ? Strings.Get("Viewer.DisplayModeGpu") : Strings.Get("Ui.SessionToolbar.Text022"));
         if (frame.HardwareDecoded is bool hardwareDecoded)
             _mediaPath += " · " + Strings.Get(hardwareDecoded ? "Viewer.HardwareDecodingActive" : "Viewer.SoftwareDecodingActive");

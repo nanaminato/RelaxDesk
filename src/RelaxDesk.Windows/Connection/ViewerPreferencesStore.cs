@@ -7,7 +7,7 @@ using RelaxDesk.Windows.Media;
 
 namespace RelaxDesk.Windows.Connection;
 
-public enum VideoCodecPreference { Auto, Hevc, H264 }
+public enum VideoCodecPreference { Auto, Hevc, H264, Av1 }
 
 public enum VideoDecodeMode { Auto, HardwarePreferred, Software }
 

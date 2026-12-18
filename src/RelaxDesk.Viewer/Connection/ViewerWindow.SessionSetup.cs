@@ -72,6 +72,7 @@ public sealed partial class ViewerWindow
         private ViewerPreferences _connectionPreferences = null!;
         private VideoCodecPreference _codecPreference;
         private bool _offerHevc;
+        private bool _offerAv1;
         private readonly KeyFrameRecovery _keyRecovery = new();
         private long _lastPresentation;
         private bool _videoPaused;
@@ -185,10 +186,15 @@ public sealed partial class ViewerWindow
             var initialVideo = PreferredVideoSettings(_connectionPreferences, 1, requestVideoScaling, out int? initialAutomaticHeight);
             _codecPreference = window._smoke is null && !target.RgbLossless && !target.H264444
                 ? _connectionPreferences.CodecPreference : VideoCodecPreference.Auto;
-            _offerHevc = window._smoke is null && !target.RgbLossless && !target.H264444 &&
-                _codecPreference != VideoCodecPreference.H264 && encoderPreference != VideoEncoderPreference.SoftwareOnly &&
-                _connectionPreferences.DecodeMode != VideoDecodeMode.Software &&
+            bool allowHardwareCodecs = window._smoke is null && !target.RgbLossless && !target.H264444 &&
+                encoderPreference != VideoEncoderPreference.SoftwareOnly &&
+                _connectionPreferences.DecodeMode != VideoDecodeMode.Software;
+            _offerHevc = allowHardwareCodecs &&
+                _codecPreference is VideoCodecPreference.Auto or VideoCodecPreference.Hevc &&
                 await Task.Run(H264Decoder.CanDecodeHevc, cancellation.Token);
+            _offerAv1 = allowHardwareCodecs &&
+                _codecPreference is VideoCodecPreference.Auto or VideoCodecPreference.Av1 &&
+                await Task.Run(H264Decoder.CanDecodeAv1, cancellation.Token);
 
             using var connection = BuildSessionClient(relay, initialVideo, requestedVideoProfile, requestVideoScaling, guest);
             _connection = connection;
@@ -337,6 +343,7 @@ public sealed partial class ViewerWindow
                 LargeVideoFrameLost = protectVideo && requestVideoScaling ? LargeFrameLost : null,
                 RequestTcpVideoRebind = true,
                 OfferHevc = _offerHevc,
+                OfferAv1 = _offerAv1,
                 AdaptRelayVideo = requestVideoScaling,
                 AllowRelayResolutionReduction = requestVideoScaling && window._preferences.AutomaticVideoQuality && window._preferences.AutomaticResolutionReduction,
                 RequestedInitialVideoSettings = initialVideo,
@@ -408,7 +415,8 @@ public sealed partial class ViewerWindow
 
         private async Task ConnectSessionClientAsync()
         {
-            if (_codecPreference == VideoCodecPreference.Hevc && !_offerHevc)
+            if (_codecPreference == VideoCodecPreference.Hevc && !_offerHevc ||
+                _codecPreference == VideoCodecPreference.Av1 && !_offerAv1)
                 throw new NotSupportedException(Strings.Get("Viewer.CodecUnavailable"));
             LocalizedText.Bind(window.status, "Text", "Viewer.StatusConnecting");
             using var connecting = CancellationTokenSource.CreateLinkedTokenSource(_cancellation.Token);
@@ -453,7 +461,8 @@ public sealed partial class ViewerWindow
                 else if (target.Strict) await _connection.Connect(target.Host, target.Port, target.Pin, target.Token, connecting.Token);
                 else await _connection.ConnectByApproval(target.Host, target.Port, connecting.Token);
 
-                if (_codecPreference == VideoCodecPreference.Hevc && !_connection.Capabilities.Contains(MediaProtocol.Hevc) ||
+                if (_codecPreference == VideoCodecPreference.Av1 && !_connection.Capabilities.Contains(MediaProtocol.Av1) ||
+                    _codecPreference == VideoCodecPreference.Hevc && !_connection.Capabilities.Contains(MediaProtocol.Hevc) ||
                     _codecPreference == VideoCodecPreference.H264 && !_connection.Capabilities.Contains("h264"))
                     throw new NotSupportedException(Strings.Get("Viewer.CodecUnavailable"));
             }

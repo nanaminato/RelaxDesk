@@ -47,7 +47,8 @@ public record Packet(string Kind, long Sequence = 0, int Width = 0, int Height =
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] VideoProfile? VideoProfile = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool RequestEncoderStatus = false,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] VideoEncoderStatus? EncoderStatus = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Hevc = false)
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Hevc = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Av1 = false)
 {
     public override string ToString() => $"Packet kind={Kind} sequence={Sequence} (payload redacted)";
 
@@ -60,10 +61,10 @@ public record Packet(string Kind, long Sequence = 0, int Width = 0, int Height =
         && VideoQueue is null && AudioSendQueue is null && PointerBrotli is null && QuicRecovery is null && IceVideo is null
         && QuicFile is null && QuicAttachments is null && QuicControl is null && VideoScaling is null && EndReason is null
         && VideoFallbackReason is null && !ReconnectOnly && DeviceCredential is null && ClipboardRecovery is null
-        && ClipboardPull is null && PointerSync is null && Pointer is null && !LockedConsoleSas && !RdpTakeover
+        && ClipboardPull is null && PointerSync is null && SkipUnchanged is null && Pointer is null && !LockedConsoleSas && !RdpTakeover
         && DirectTcp is null && ClientPlatform is null && ClipboardImagePull is null && MicrophoneFormat is null
         && MicrophoneUnavailable is null && VideoLimits == VideoPolicyLimits.None && VideoProfile is null
-        && !RequestEncoderStatus && EncoderStatus is null && !Hevc;
+        && !RequestEncoderStatus && EncoderStatus is null && !Hevc && !Av1;
 
     internal bool HasOnlyInputV2Fields() => QueryVideoQueue is null && HasCommonOptionalFieldsEmpty();
 

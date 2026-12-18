@@ -299,7 +299,7 @@ internal sealed partial class RemoteDesktopSession
     }
 
     async Task RunVideoReaderAsync(SessionClient client, AndroidDisplaySession displaySession, bool pointerSync,
-        bool hevcNegotiated, LosslessSurfacePresenter? lossless, Action<MediaFrame> presented, CancellationToken ct)
+        bool hevcNegotiated, bool av1Negotiated, LosslessSurfacePresenter? lossless, Action<MediaFrame> presented, CancellationToken ct)
     {
         int lastW = 0, lastH = 0;
         UpdateSessionPaths(client);
@@ -327,6 +327,12 @@ internal sealed partial class RemoteDesktopSession
                 global::Android.Util.Log.Info("RelaxDesk", $"Rx frame #{rxCount}: seq={frame.Sequence} codec={frame.Codec} {frame.Width}x{frame.Height} key={frame.KeyFrame} bytes={frame.Data.Length} dGen={frame.DisplayGeneration} vGen={frame.VideoGeneration}");
             if (frame.Codec == MediaCodec.Hevc && !hevcNegotiated)
                 throw new InvalidDataException("Unnegotiated HEVC frame");
+            if (frame.Codec == MediaCodec.Av1 && !av1Negotiated)
+                throw new InvalidDataException("Unnegotiated AV1 frame");
+            if (PictureMode == AndroidPictureMode.Av1 && frame.Codec != MediaCodec.Av1 ||
+                PictureMode == AndroidPictureMode.Hevc && frame.Codec != MediaCodec.Hevc ||
+                PictureMode == AndroidPictureMode.H264 && frame.Codec != MediaCodec.H264)
+                throw new NotSupportedException(AndroidStrings.Get("video_codec_unavailable"));
             Interlocked.Add(ref mediaBytes, frame.Data.Length);
             long losslessStarted = 0;
             if (lossless is not null)

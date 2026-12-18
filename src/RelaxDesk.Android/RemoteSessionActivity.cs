@@ -42,6 +42,7 @@ public sealed partial class RemoteSessionActivity : Activity, ISurfaceHolderCall
 
     DeviceRelayTarget? relayTarget;
     bool declinedRelayLan;
+    AndroidPictureMode pictureMode;
     bool originalPicture;
     NetworkMode videoTransport;
     int keyboardInset;
@@ -150,7 +151,8 @@ public sealed partial class RemoteSessionActivity : Activity, ISurfaceHolderCall
 
     void LoadUserPreferences()
     {
-        originalPicture = OriginalPicturePreference.Read(this);
+        pictureMode = OriginalPicturePreference.ReadMode(this);
+        originalPicture = pictureMode == AndroidPictureMode.RgbLossless;
         videoTransport = VideoTransportPreference.Read(this);
         using (var prefs = GetSharedPreferences("relaxdesk_video_v1", global::Android.Content.FileCreationMode.Private))
         {

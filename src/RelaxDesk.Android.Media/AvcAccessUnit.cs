@@ -4,8 +4,8 @@ namespace RelaxDesk.Mobile.Media;
 
 public enum FrameAction { Drop, Decode, Reconfigure }
 
-/// <summary>Single-reader AVC decoder admission; reset on surface/stream replacement.</summary>
-public sealed class AvcFrameGate(bool allowHevc = false)
+/// <summary>Single-reader AVC/HEVC/AV1 decoder admission; reset on surface/stream replacement.</summary>
+public sealed class AvcFrameGate(bool allowHevc = false, bool allowAv1 = false)
 {
     long sequence, display;
     int video, width, height;
@@ -14,8 +14,10 @@ public sealed class AvcFrameGate(bool allowHevc = false)
 
     public FrameAction Accept(MediaFrame frame)
     {
-        if (frame.Codec != MediaCodec.H264 && !(allowHevc && frame.Codec == MediaCodec.Hevc))
-            throw new InvalidDataException("Android probe requires H.264");
+        if (frame.Codec != MediaCodec.H264 &&
+            !(allowHevc && frame.Codec == MediaCodec.Hevc) &&
+            !(allowAv1 && frame.Codec == MediaCodec.Av1))
+            throw new InvalidDataException("Android probe requires negotiated standard video");
         if (frame.Sequence <= sequence || frame.DisplayGeneration < display || frame.VideoGeneration < video)
             throw new InvalidDataException("Stale media frame");
         needsKey |= sequence == 0 || frame.Sequence != sequence + 1 ||
@@ -33,8 +35,12 @@ public sealed class AvcFrameGate(bool allowHevc = false)
         return FrameAction.Reconfigure;
     }
 
-    internal static bool HasBootstrap(MediaFrame frame) => frame.Codec == MediaCodec.Hevc
-        ? HevcAccessUnit.HasBootstrap(frame.Data) : AvcAccessUnit.HasBootstrap(frame.Data);
+    internal static bool HasBootstrap(MediaFrame frame) => frame.Codec switch
+    {
+        MediaCodec.Hevc => HevcAccessUnit.HasBootstrap(frame.Data),
+        MediaCodec.Av1 => frame.Data.Length > 0,
+        _ => AvcAccessUnit.HasBootstrap(frame.Data)
+    };
 }
 
 public static class AvcAccessUnit
