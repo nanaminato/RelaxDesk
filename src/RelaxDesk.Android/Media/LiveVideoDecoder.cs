@@ -91,6 +91,19 @@ internal sealed class LiveVideoDecoder : IDisposable
 
     public string ActiveCodecName => activeCodecName;
 
+    static string FormatCodecLabel(MediaCodec codec, bool? hardwareEncoded)
+    {
+        string name = codec switch
+        {
+            MediaCodec.Av1 => "AV1",
+            MediaCodec.Hevc => "H.265",
+            MediaCodec.H264 => "H.264",
+            MediaCodec.H264444 => "H.264 4:4:4",
+            _ => codec.ToString()
+        };
+        return hardwareEncoded is bool hw ? $"{name} ({(hw ? "HW" : "SW")})" : name;
+    }
+
     public void SetSurface(Surface? surface)
     {
         lock (surfaceLock)
@@ -343,7 +356,9 @@ internal sealed class LiveVideoDecoder : IDisposable
                 long surfaceSubmitted = Stopwatch.GetTimestamp();
                 bool known = submittedAt.Remove(bufferInfo.PresentationTimeUs, out var submitted);
                 double ms = known ? Stopwatch.GetElapsedTime(submitted.Timestamp, surfaceSubmitted).TotalMilliseconds : 0;
-                telemetry.RecordDecodedAndPresented(ms, activeCodecName);
+                string codecLabel = FormatCodecLabel(known ? submitted.Frame.Codec : configuredCodec,
+                    known ? submitted.Frame.HardwareEncoded : null);
+                telemetry.RecordDecodedAndPresented(ms, codecLabel);
                 diagnostics.Output(Stopwatch.GetElapsedTime(outputReady, surfaceSubmitted).TotalMilliseconds);
                 if (known) diagnostics.Add("submit_to_output", ms);
                 if (known) diagnostics.Add("decoder_output_ready", Stopwatch.GetElapsedTime(submitted.Timestamp, outputReady).TotalMilliseconds);

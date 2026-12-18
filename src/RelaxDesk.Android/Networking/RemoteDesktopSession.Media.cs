@@ -376,7 +376,7 @@ internal sealed partial class RemoteDesktopSession
                         double elapsed = Stopwatch.GetElapsedTime(losslessStarted).TotalMilliseconds;
                         diagnostics.Submitted();
                         diagnostics.Output(elapsed);
-                        telemetry.RecordDecodedAndPresented(elapsed, "RGB lossless");
+                        telemetry.RecordDecodedAndPresented(elapsed, "RGB Lossless");
                         presented(frame);
                     }
                 }
