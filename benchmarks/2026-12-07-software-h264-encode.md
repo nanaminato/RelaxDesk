@@ -23,7 +23,7 @@ Smoke 探针以 Microsoft 软件 H.264 MFT 编码确定性的 BGRA 测试帧。�
 - Release Host、Viewer 和 Smoke 构建均为零警告、零错误。
 - Viewer 的 `software-encode`、`software-encode-budget`、`software-resolution-budget` 和 `hardware-encode-fallback` 四项配置回环通过。压力解除后恢复 30 FPS，持续压力下画面从 1080p 切到 720p，切换用时 15.13 秒。
 - 本机物理 2560×1440 屏幕通过 `--independent-display-capture`、`--independent-display-capture-scaled`、`--independent-display-capture-runtime-fallback` 和 `--independent-display-capture-scaled-runtime-fallback`。覆盖 DXGI 硬编、GDI 缩放软编以及原尺寸和 720p 在同一固定证书 TLS 绑定上的硬编到软编回退。
-- 物理双机、混合 DPI 双屏和输入到发光仍待现场验收。[双机验收步骤](../docs/PHYSICAL-ACCEPTANCE.md)
+- 物理双机、混合 DPI 双屏和输入到发光仍待现场验收。[双机验收步骤](../docs/acceptance/PHYSICAL-ACCEPTANCE.md)
 
 ## 1440p 实屏办公滚动
 
@@ -37,7 +37,7 @@ Smoke 探针以 Microsoft 软件 H.264 MFT 编码确定性的 BGRA 测试帧。�
 
 新版软件编码的绘制到 WPF 提交 P95 中间值缩短 77.28 ms。Host 进程 CPU 按逻辑处理器总数归一化，包含媒体会话预热。GPU 使用率未采集。各轮 Host 采集 P95 分别为 0.74–0.83、28.89–29.08 和 28.91–29.01 ms，表示采集调用内的耗时。绘制请求到提交止于本机 WPF 位图提交，物理出光与双机链路另需现场采样。
 
-使用最终构建复测普通 4:2:0、4:4:4 和 RGB 刷新恢复，三项均通过。`--bitmap-probe-contracts <Host.dll> h264-hardware-policy` 验证 Host 强制软编时硬编探针报错退出。两个 `--remote-bitmap-probe` 编码模式也在本机通过保存的临时登录、证书固定、单次审批和独立办公靶面的回环，每种均确认 60 个标记和对应的实际编码路径。原始日志位于 `build/mstsc-motion-encoder-compare`。[实屏与远程运行方法](../docs/BENCHMARK-COLLECTION.md#remote-bitmap-collection)
+使用最终构建复测普通 4:2:0、4:4:4 和 RGB 刷新恢复，三项均通过。`--bitmap-probe-contracts <Host.dll> h264-hardware-policy` 验证 Host 强制软编时硬编探针报错退出。两个 `--remote-bitmap-probe` 编码模式也在本机通过保存的临时登录、证书固定、单次审批和独立办公靶面的回环，每种均确认 60 个标记和对应的实际编码路径。原始日志位于 `build/mstsc-motion-encoder-compare`。[实屏与远程运行方法](../docs/benchmarks/BENCHMARK-COLLECTION.md#remote-bitmap-collection)
 
 ## 解包产物复测
 
@@ -60,7 +60,7 @@ Smoke 探针以 Microsoft 软件 H.264 MFT 编码确定性的 BGRA 测试帧。�
 
 将靶面放在独立进程，直接以 `--desktop-capture-cadence` 读取同一 2560×1440 HDR 屏幕。两轮各有 5 帧预热和 90 个测量帧。Windows Graphics Capture 的源时间戳间隔 P50/P95 为 41.67/62.50 ms，采集返回间隔 P50 为 42.16–42.25 ms。探针的计时止于采集调用返回。
 
-另试验把 Host 节奏计时提前到开始采集时。固定新版靶面后，硬编的提交间隔 P95 由 62.86–63.35 变为 62.84–63.73 ms，采集调用 P50 从 27.69–27.78 增至 56.50–57.02 ms。软编、4:4:4 和 RGB 的提交速率同样接近。独立靶面的硬编 TLS 回环两组各两轮，基线为 21.99–22.78 FPS，试验版为 21.82–22.29 FPS。该轮试验已撤回。采集与回环日志位于 `build/mstsc-capture-frame-budget`。[直接采集方法](../docs/BENCHMARK-COLLECTION.md#native-desktop-capture-cadence)
+另试验把 Host 节奏计时提前到开始采集时。固定新版靶面后，硬编的提交间隔 P95 由 62.86–63.35 变为 62.84–63.73 ms，采集调用 P50 从 27.69–27.78 增至 56.50–57.02 ms。软编、4:4:4 和 RGB 的提交速率同样接近。独立靶面的硬编 TLS 回环两组各两轮，基线为 21.99–22.78 FPS，试验版为 21.82–22.29 FPS。该轮试验已撤回。采集与回环日志位于 `build/mstsc-capture-frame-budget`。[直接采集方法](../docs/benchmarks/BENCHMARK-COLLECTION.md#native-desktop-capture-cadence)
 
 ### 连续靶面的 WPF 合成对照
 
@@ -75,7 +75,7 @@ Smoke 探针以 Microsoft 软件 H.264 MFT 编码确定性的 BGRA 测试帧。�
 | 4:4:4 | 18.01–18.51 | 27.76–28.58 | 135.86–136.91 | 84.91–86.80 |
 | RGB 差分刷新恢复 | 18.48–18.49 | 27.57–27.74 | 126.74–128.97 | 73.79–80.70 |
 
-默认合成的八轮各获得 60 个有序的 `paint_request_to_source` 和 `source_to_receive` 样本。两轮 RGB 恢复均跳过序号 11，经一次刷新从独立帧 13 继续提交。逐帧控制的 4:2:0 与 4:4:4 单窗口检查各通过 30 帧并释放全部原生资源。记录位于 `build/mstsc-wpf-composition-final` 及 `build/mstsc-capture-frame-budget/composition-*.json`。本轮衡量了靶面合成方式对实屏基准的影响。[复测方法](../docs/BENCHMARK-COLLECTION.md#repeatable-office-motion-across-two-windows-pcs)
+默认合成的八轮各获得 60 个有序的 `paint_request_to_source` 和 `source_to_receive` 样本。两轮 RGB 恢复均跳过序号 11，经一次刷新从独立帧 13 继续提交。逐帧控制的 4:2:0 与 4:4:4 单窗口检查各通过 30 帧并释放全部原生资源。记录位于 `build/mstsc-wpf-composition-final` 及 `build/mstsc-capture-frame-budget/composition-*.json`。本轮衡量了靶面合成方式对实屏基准的影响。[复测方法](../docs/benchmarks/BENCHMARK-COLLECTION.md#repeatable-office-motion-across-two-windows-pcs)
 
 ## 30 与 60 FPS 的实屏档位对照
 
@@ -120,7 +120,7 @@ Host 在 WGC 接口可用且协商帧率达到 60 FPS 时，将最小更新间�
 | 4:4:4 | 45.03–45.45 | 48.35–48.84 | 79.67–91.20 | 81.09–82.85 |
 | RGB 差分刷新恢复 | 40.24–41.18 | 49.46–49.92 | 80.24–85.14 | 83.33–87.47 |
 
-四条路径的短窗口提交速率提升，绘制到提交的尾延迟仍随轮次波动。Host 采集耗时 P50 在硬编对照中从 15.18–15.46 降到 1.88–8.06 ms，在 4:4:4 中从 2.47–2.48 降到 0.66–0.69 ms。双机持续帧率和输入到发光延迟仍待现场测量。原始 A/B 日志位于 `build/mstsc-wgc-interval-test` 和 `build/mstsc-wgc-rate-shipping`。[双机采样方法](../docs/PHYSICAL-ACCEPTANCE.md#mstsc-对齐双机复测)
+四条路径的短窗口提交速率提升，绘制到提交的尾延迟仍随轮次波动。Host 采集耗时 P50 在硬编对照中从 15.18–15.46 降到 1.88–8.06 ms，在 4:4:4 中从 2.47–2.48 降到 0.66–0.69 ms。双机持续帧率和输入到发光延迟仍待现场测量。原始 A/B 日志位于 `build/mstsc-wgc-interval-test` 和 `build/mstsc-wgc-rate-shipping`。[双机采样方法](../docs/acceptance/PHYSICAL-ACCEPTANCE.md#mstsc-对齐双机复测)
 
 Windows x64 自包含角色包 `0.4.2-roles.20261207-091528.g6b2cc96` 通过两份 ZIP 的 SHA-256、解包清单的 1,499 个文件和 Host、Host UI、Viewer 的原生 ABI 5 DLL 一致性检查。解包后运行六轮同机实屏验证，覆盖 60 FPS 档的四种媒体模式、硬编 30 FPS 档和 100 Mbit/s 视频限速下的 4:4:4。六轮各提交 60 个不同标记，30 和 60 档分别读回 16 和 8.33 ms。RGB 跳过序号 11 后发送一次刷新请求，自独立帧 13 恢复。限速 4:4:4 的提交速率为 15.21 FPS。打包产物位于 `build/mstsc-wgc-rate-roles`，报告位于 `build/mstsc-wgc-rate-role-verification/result.json`。
 
@@ -135,7 +135,7 @@ Windows x64 自包含角色包 `0.4.2-roles.20261207-091528.g6b2cc96` 通过两�
 
 硬编新版每轮提交 1,671–1,684 帧，提交间隔 P95 从 22.54–22.58 升至 28.18–28.25 ms。4:4:4 新版每轮提交 1,512–1,524 帧，Viewer 解码 P95 为 17.21–17.40 ms，基线为 17.21 ms。4:4:4 的基线只获得一个完整窗口，尾延迟的差值仍需补录配对样本。
 
-旧 Host 的第二个 4:4:4 样本在约 11 秒后没有继续提交新标记。随后旧版软编与新版 4:4:4 的独立靶面回环也未取得可用标记，控制 TLS 仍有流量。4:4:4 的同机重试发出了 2,600 多次绘制请求，Viewer 收到 3–4 帧且均不含有效靶面标记。新版硬编诊断轮的靶面完成 2,638 次绘制请求和 2,638 次 WPF `OnRender` 调用，Host 在 45 秒内发送 23 帧，Viewer 收到 22 帧，均没有有效标记。桌面合成至采集之间的具体停顿位置仍待确认。原始成功和失败记录均位于 `build/mstsc-steady-motion`。软编、RGB、限速的完整稳态对照以及双机持续帧率仍待采样。[稳态复测方法](../docs/BENCHMARK-COLLECTION.md#repeatable-office-motion-across-two-windows-pcs)
+旧 Host 的第二个 4:4:4 样本在约 11 秒后没有继续提交新标记。随后旧版软编与新版 4:4:4 的独立靶面回环也未取得可用标记，控制 TLS 仍有流量。4:4:4 的同机重试发出了 2,600 多次绘制请求，Viewer 收到 3–4 帧且均不含有效靶面标记。新版硬编诊断轮的靶面完成 2,638 次绘制请求和 2,638 次 WPF `OnRender` 调用，Host 在 45 秒内发送 23 帧，Viewer 收到 22 帧，均没有有效标记。桌面合成至采集之间的具体停顿位置仍待确认。原始成功和失败记录均位于 `build/mstsc-steady-motion`。软编、RGB、限速的完整稳态对照以及双机持续帧率仍待采样。[稳态复测方法](../docs/benchmarks/BENCHMARK-COLLECTION.md#repeatable-office-motion-across-two-windows-pcs)
 
 后续隔离复测确认，显示器处于关闭状态时可在没有编解码、TLS 或 Viewer 提交的情况下复现。独立靶面启动后，原生 WGC 探针在 12 秒内只取得 2 个前进的帧时间戳，432 次等帧超时。软件 WPF 和 WinForms 对照窗口各自的 `PrintWindow` 连续读到 8 个不同的双行标记，同期整屏 GDI 读到 0 个有效标记。两种窗口均在靶面坐标处可见，窗口位置和实际分辨率匹配。Windows 的 Session 和 Console 显示通知均报告 `off`。测试中发出的临时唤醒使状态短暂切为 `on`，随后又回到 `off`，该窗口内仍未取得有效整屏标记。隔离日志位于 `build/mstsc-capture-isolation`。[Windows 显示状态通知](https://learn.microsoft.com/windows/win32/power/power-setting-guids) · [PrintWindow 行为](https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-printwindow)
 

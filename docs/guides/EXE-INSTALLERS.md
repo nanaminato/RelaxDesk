@@ -1,12 +1,12 @@
 # Windows 安装、升级与卸载
 
-Host 与 Viewer 使用独立的 Windows x64 包：`RelaxDesk-Host-Setup-x64.exe` 和 `RelaxDesk-Viewer-Setup-x64.exe`。未明确要求自包含时，默认构建依赖 .NET 的包，目标机需要安装 .NET 11 Desktop Runtime（x64）。明确要求自包含时，才将 .NET 运行时打入包内。两个包都随附 FFmpeg，应用从自身目录自动识别。源码构建要求见[项目 README](../README.md)。
+Host 与 Viewer 使用独立的 Windows x64 包：`RelaxDesk-Host-Setup-x64.exe` 和 `RelaxDesk-Viewer-Setup-x64.exe`。未明确要求自包含时，默认构建依赖 .NET 的包，目标机需要安装 .NET 11 Desktop Runtime（x64）。明确要求自包含时，才将 .NET 运行时打入包内。两个包都随附 FFmpeg，应用从自身目录自动识别。源码构建要求见[项目 README](../../README.md)。
 
 RelaxPack 安装向导提供英语、简体中文、繁体中文和日语。桌面与开始菜单快捷方式使用固定名称 `RelaxDesk Host` 和 `RelaxDesk Viewer`。
 
 ## 安装
 
-![Windows 安装包选择：被控电脑装 Host，发起连接的电脑装 Viewer，便携版须完整解压](images/windows-installation.png)
+![Windows 安装包选择：被控电脑装 Host，发起连接的电脑装 Viewer，便携版须完整解压](../images/windows-installation.png)
 
 1. 运行需要的角色安装器，按向导完成安装。默认目录为当前用户的 `%LOCALAPPDATA%\Programs\RelaxDesk\Host` 或 `Viewer`。
 2. 从桌面或开始菜单的 `RelaxDesk Host` / `RelaxDesk Viewer` 打开对应应用。支持该功能的 Viewer 安装器还会注册 `rdesk`，可在 Win+R 中输入运行；便携 ZIP 不注册此命令。
@@ -20,7 +20,7 @@ RelaxPack 安装向导提供英语、简体中文、繁体中文和日语。桌�
 
 关闭对应程序后安装新版本或重新安装。文件被占用、被修改或收据不匹配时先检查提示，不要强制覆盖未知文件。配置、设备信任、日志等数据与程序目录分开，卸载应用不意味着清空全部个人数据。
 
-从 Inno 版本切换至 RelaxPack 时，先按角色卸载原安装，再运行新安装包。安装程序复用默认目录。回退时先卸载 RelaxPack，再按角色安装 Inno 版本。两种部署模式已在 Windows Home 的干净标准账户中完成静默切换、Viewer 数据保留和回退验收。[迁移验收](../packaging/relaxpack/README.md)
+从 Inno 版本切换至 RelaxPack 时，先按角色卸载原安装，再运行新安装包。安装程序复用默认目录。回退时先卸载 RelaxPack，再按角色安装 Inno 版本。两种部署模式已在 Windows Home 的干净标准账户中完成静默切换、Viewer 数据保留和回退验收。[迁移验收](../../packaging/relaxpack/README.md)
 
 从旧的中文快捷方式版本升级时，安装器会在确认旧快捷方式指向本次安装目录后将其移除，避免旧版本文件清理后留下失效入口；不指向本安装目录的快捷方式不会被改动。
 
@@ -98,7 +98,7 @@ git clone --depth 1 --branch v1.6.1 https://github.com/xiph/opus.git build/opus/
 
 打包前先找本机已有的 Inno Setup 7.1.1。可以用 `Get-Command ISCC.exe -ErrorAction SilentlyContinue` 查 PATH，再查看上次打包使用的目录、`C:\Program Files\Inno Setup 7` 或自定义工具目录，例如 `C:\Tools\Inno Setup 7`。找到符合下述校验要求的目录后，直接传给 `-CompilerDirectory`。同一台构建机可以重复使用这份安装，打包脚本每次都会校验编译器。
 
-本机找不到符合要求的编译器时，再从 [Inno Setup 官方下载页](https://jrsoftware.org/inno-setup/downloads) 获取 7.1.1 x64，或从 [官方 7.1.1 发布页](https://github.com/jrsoftware/issrc/releases/tag/is-7_1_1) 的 Assets 选择 `innosetup-7.1.1-x64.exe`。直链返回 404 时，从发布页重新找到该资源。下载后先按[官方验签说明](https://jrsoftware.org/inno-setup/downloads/verify)核对发布者和签名，再安装到构建机上的指定目录。[CI 工作流](../.github/workflows/session-admission-preview.yml)包含固定下载 SHA-256、验签和便携安装的完整示例。
+本机找不到符合要求的编译器时，再从 [Inno Setup 官方下载页](https://jrsoftware.org/inno-setup/downloads) 获取 7.1.1 x64，或从 [官方 7.1.1 发布页](https://github.com/jrsoftware/issrc/releases/tag/is-7_1_1) 的 Assets 选择 `innosetup-7.1.1-x64.exe`。直链返回 404 时，从发布页重新找到该资源。下载后先按[官方验签说明](https://jrsoftware.org/inno-setup/downloads/verify)核对发布者和签名，再安装到构建机上的指定目录。[CI 工作流](../../.github/workflows/session-admission-preview.yml)包含固定下载 SHA-256、验签和便携安装的完整示例。
 
 将 `$compiler` 设为同时包含 `ISCC.exe` 和 `license.txt` 的目录。打包脚本会检查 `ISCC.exe --version` 为 `7.1.1`，且其 Authenticode 签名状态为 `Valid`、签名主体匹配 `Pyrsys B.V.`。如果当前环境无法获取通过校验的编译器，可以单独生成便携 ZIP，并说明 EXE 打包卡在编译器获取或验签。
 

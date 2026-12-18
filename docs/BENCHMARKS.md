@@ -15,7 +15,7 @@
 
 ## 2026-12-12 Windows 自动模式视频回退
 
-同机合成桌面，认证后经本机 QUIC 转发器接收一帧，再丢弃后续全部 UDP 数据报，TCP 备用连接可用。计时从开启丢包到 Viewer 读出第一张完整、独立且序号前进的 TCP 帧。每组 3 次，单位 ms。命令见[弱网恢复](WEAK-NETWORK-RECOVERY.md)。
+同机合成桌面，认证后经本机 QUIC 转发器接收一帧，再丢弃后续全部 UDP 数据报，TCP 备用连接可用。计时从开启丢包到 Viewer 读出第一张完整、独立且序号前进的 TCP 帧。每组 3 次，单位 ms。命令见[弱网恢复](design/WEAK-NETWORK-RECOVERY.md)。
 
 | 编码 | 启用 UDP 后，优化发送等待前 | 取消旧写入并限制分片排队后 | 中位数变化 |
 | --- | --- | --- | --- |
@@ -24,7 +24,7 @@
 
 4:4:4 仍接近接收端 3 秒静默期限。这些数字只衡量回环中备用通道接管数据的时间。样本不包含渲染、输入响应、两条通道同时断流或 MSTSC 对照。
 
-[2026-12-12 短测：视频写入分配、GPU 缩放和采集等待](SHORT-OPTIMIZATIONS.md#短时验证)
+[2026-12-12 短测：视频写入分配、GPU 缩放和采集等待](design/SHORT-OPTIMIZATIONS.md#短时验证)
 
 
 ## The “80% of MSTSC” goal
@@ -188,7 +188,7 @@ Frame capture P95 <=5ms, encode/decode P95 <=8ms, and LAN input-to-photon P95 <=
 
 See the [current benchmark index](../benchmarks/README.md) for retained measurements and limitations. The latest retained [Android LAN comparison](../benchmarks/2026-11-28-s9380-60fps-drops.md) measures one phone and one Host; it does not establish stable 60 FPS or an MSTSC performance ratio.
 
-Use [collector commands and evidence rules](BENCHMARK-COLLECTION.md), the [weak-network test guide](WEAK-NETWORK-TESTING.md) and [physical acceptance checklist](PHYSICAL-ACCEPTANCE.md) to reproduce and extend measurements. Record failures and limitations alongside successful samples. Synthetic tests and API submission timings do not replace physical input-to-photon measurements.
+Use [collector commands and evidence rules](benchmarks/BENCHMARK-COLLECTION.md), the [weak-network test guide](benchmarks/WEAK-NETWORK-TESTING.md) and [physical acceptance checklist](acceptance/PHYSICAL-ACCEPTANCE.md) to reproduce and extend measurements. Record failures and limitations alongside successful samples. Synthetic tests and API submission timings do not replace physical input-to-photon measurements.
 
 Old development logs, package hashes and intermediate acceptance reports have been removed from the current documentation tree. Their original versions remain in Git history.
 

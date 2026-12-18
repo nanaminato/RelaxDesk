@@ -17,15 +17,15 @@ Android 目前为实验性连接端：已进行真机连接及性能测试，仍
 
 ## 下一阶段主要开发目标
 
-优先按 [设备 ID、异地连接、P2P 与低端设备性能设计](P2P-RELAY-DESIGN.md) 推进：先建立性能基线与传输抽象，再完成设备 ID 和透明中转，随后实现 P2P 打洞及统一传输；GPU 缩放与低端设备性能优化并行。其他独立功能保留，非阻塞项暂缓；安全及严重回归仍优先处理。
+优先按 [设备 ID、异地连接、P2P 与低端设备性能设计](design/P2P-RELAY-DESIGN.md) 推进：先建立性能基线与传输抽象，再完成设备 ID 和透明中转，随后实现 P2P 打洞及统一传输；GPU 缩放与低端设备性能优化并行。其他独立功能保留，非阻塞项暂缓；安全及严重回归仍优先处理。
 
-[自适应连接架构](ADAPTIVE-CONNECTIVITY.md) 的 P0-A 已加入默认双栈监听、候选快照更新和连接诊断。P0-B 已实现设备记录迁移、受控候选发现和目录离线时的直连。P0-C 已加入[多地址竞争、网络变更取消和 ICE 提名回调](SHORT-OPTIMIZATIONS.md)。后续验证真实跨网切换、NAT 组合和路径恢复。双机验收依照该文档的网络矩阵记录。
+[自适应连接架构](design/ADAPTIVE-CONNECTIVITY.md) 的 P0-A 已加入默认双栈监听、候选快照更新和连接诊断。P0-B 已实现设备记录迁移、受控候选发现和目录离线时的直连。P0-C 已加入[多地址竞争、网络变更取消和 ICE 提名回调](design/SHORT-OPTIMIZATIONS.md)。后续验证真实跨网切换、NAT 组合和路径恢复。双机验收依照该文档的网络矩阵记录。
 
-低带宽性能与连接稳定性的后续候选改进（默认保分辨率并按吞吐对齐码率与帧率、降分辨率作为显式弱网策略项、Opus FEC 闭环、可靠流长 GOP、延迟梯度降速、P 帧抗丢包与移动端 QUIC 加固等）见 [弱网快速恢复机制：低带宽与连接稳定性后续改进方向](WEAK-NETWORK-RECOVERY.md#低带宽与连接稳定性后续改进方向待实现)。
+低带宽性能与连接稳定性的后续候选改进（默认保分辨率并按吞吐对齐码率与帧率、降分辨率作为显式弱网策略项、Opus FEC 闭环、可靠流长 GOP、延迟梯度降速、P 帧抗丢包与移动端 QUIC 加固等）见 [弱网快速恢复机制：低带宽与连接稳定性后续改进方向](design/WEAK-NETWORK-RECOVERY.md#低带宽与连接稳定性后续改进方向待实现)。
 
 ## 其他持续验收与后续重点
 
-无人值守、Worker 授权及云服务器复测按照 [无人值守与云服务器实现及验收](UNATTENDED-ACCESS.md) 推进。多用户独立会话（不依赖活动控制台）按 [多用户独立会话：RDP Loopback 技术验证](INDEPENDENT-SESSIONS.md) 推进：先取得目标 Windows Server 的探针证据，再进入 SessionProvider 架构改造。
+无人值守、Worker 授权及云服务器复测按照 [无人值守与云服务器实现及验收](design/UNATTENDED-ACCESS.md) 推进。多用户独立会话（不依赖活动控制台）按 [多用户独立会话：RDP Loopback 技术验证](design/INDEPENDENT-SESSIONS.md) 推进：先取得目标 Windows Server 的探针证据，再进入 SessionProvider 架构改造。
 
 1. 用同版本双机和固定负载完成真实桌面、输入、声音、剪贴板及文件测试。
 2. 分开测量 Host 编码、发送背压、接收突发与显示延迟，避免由阶段耗时推断端到端性能。
@@ -33,4 +33,4 @@ Android 目前为实验性连接端：已进行真机连接及性能测试，仍
 4. 在空闲测试机器验证安装升级、真实管理员服务部署及卸载、登录/重启行为。
 5. 完成发布签名和发行流程。项目许可证尚待所有者决定。
 
-不承诺固定帧率或“达到 MSTSC 的 80%”。[近期实测](../benchmarks/README.md)、[测试方法](BENCHMARKS.md)和[物理清单](PHYSICAL-ACCEPTANCE.md)分别提供数据、方法与待验证项。
+不承诺固定帧率或“达到 MSTSC 的 80%”。[近期实测](../benchmarks/README.md)、[测试方法](BENCHMARKS.md)和[物理清单](acceptance/PHYSICAL-ACCEPTANCE.md)分别提供数据、方法与待验证项。

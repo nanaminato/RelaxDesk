@@ -21,35 +21,35 @@
 
 锁屏、UAC、管理员窗口、显卡设备丢失与跨账户服务是独立场景；普通桌面成功不能代替它们。
 
-每项记录通过、失败或未测，附版本和复现步骤。性能采样按[比较方法](BENCHMARKS.md)和[弱网指南](WEAK-NETWORK-TESTING.md)执行；没有外部仪器时将物理 input-to-photon 标为未测。
+每项记录通过、失败或未测，附版本和复现步骤。性能采样按[比较方法](../BENCHMARKS.md)和[弱网指南](../benchmarks/WEAK-NETWORK-TESTING.md)执行；没有外部仪器时将物理 input-to-photon 标为未测。
 
 ## MSTSC 对齐双机复测
 
-使用同次构建的 Windows x64 Host 和 Viewer 角色 ZIP。将 ZIP 和对应 `.sha256` 文件复制到测试机，解包前用 `Get-FileHash -Algorithm SHA256 -LiteralPath <ZIP>` 校验。Host 从本地窗口启动共享并批准首次连接，Viewer 从设备库连接。每轮保存解包版本、传输模式、实际编码和解码路径及帧尺寸。当前构建版本及产物位置见 [MSTSC 对齐验收](MSTSC-COMPARISON.md#9-实施顺序与验收)。
+使用同次构建的 Windows x64 Host 和 Viewer 角色 ZIP。将 ZIP 和对应 `.sha256` 文件复制到测试机，解包前用 `Get-FileHash -Algorithm SHA256 -LiteralPath <ZIP>` 校验。Host 从本地窗口启动共享并批准首次连接，Viewer 从设备库连接。每轮保存解包版本、传输模式、实际编码和解码路径及帧尺寸。当前构建版本及产物位置见 [MSTSC 对齐验收](../benchmarks/MSTSC-COMPARISON.md#9-实施顺序与验收)。
 
 本机用 `scripts/verify-role-packages.ps1` 验证解包产物时，将角色包中的 `RelaxDesk.Native.dll` 放在 `-SmokeApplication` 的程序目录，供 H.264 解码和 QUIC 测试使用。启用 `-VerifyAdaptiveIce` 时还需提供用 `-p:RelaxDeskIceTests=true` 构建的 `-TestsApplication`，并将同一份 DLL 放在 Tests 程序目录。验收在运行媒体和连接用例前核对 Tests 目录中的 DLL SHA-256。
 
 | 验收项 | 操作和证据 |
 | --- | --- |
-| 4:4:4 清晰度和耗时 | 在测试文档滚动场景按 [弱网指南](WEAK-NETWORK-TESTING.md) 复测 4:2:0 与 4:4:4。用 [远程位图采样](BENCHMARK-COLLECTION.md#remote-bitmap-collection) 或 Viewer 诊断 ZIP 记录解码样本数、P50/P95、提交速率和实际尺寸。用 ZIP 中的 `presentedVideo` 核对采样时的实际媒体路径，另记链路速率 |
-| RGB 像素无损 | 用同一篇文档分别在不限速和 60 Mbit/s 视频下行滚动。用远程位图采样 `rgb-full` 和 `rgb` 记录实际尺寸、编解码 P50/P95、位图提交速率、视频流量及三种 RGB 帧数。另在正常会话选择 100% 缩放核对文字，手动刷新后确认继续呈现。[远程位图采样](BENCHMARK-COLLECTION.md#remote-bitmap-collection) · [同机对照](RGB-LOSSLESS-SETTINGS.md#windows-rgb-差分实屏回环) |
+| 4:4:4 清晰度和耗时 | 在测试文档滚动场景按 [弱网指南](../benchmarks/WEAK-NETWORK-TESTING.md) 复测 4:2:0 与 4:4:4。用 [远程位图采样](../benchmarks/BENCHMARK-COLLECTION.md#remote-bitmap-collection) 或 Viewer 诊断 ZIP 记录解码样本数、P50/P95、提交速率和实际尺寸。用 ZIP 中的 `presentedVideo` 核对采样时的实际媒体路径，另记链路速率 |
+| RGB 像素无损 | 用同一篇文档分别在不限速和 60 Mbit/s 视频下行滚动。用远程位图采样 `rgb-full` 和 `rgb` 记录实际尺寸、编解码 P50/P95、位图提交速率、视频流量及三种 RGB 帧数。另在正常会话选择 100% 缩放核对文字，手动刷新后确认继续呈现。[远程位图采样](../benchmarks/BENCHMARK-COLLECTION.md#remote-bitmap-collection) · [同机对照](../guides/RGB-LOSSLESS-SETTINGS.md#windows-rgb-差分实屏回环) |
 | 混合 DPI 双屏 | 横屏和竖屏使用不同 DPI，依次测试「所有显示器」和两个独立窗口。核对两屏的边角、拖动、释放与重连后的目标屏，记录各窗口提交时延及整帧读回 |
 | 窗口跟随 | 启用「随窗口调整分辨率」，放大、缩小及最小化恢复。记录实际出画尺寸、可用输入恢复时刻及限制来源。另用 Host 的 720p 上限确认放大窗口后仍受限 |
 | 同尺寸画质切换 | 固定分辨率，关闭自动画质，在 GPU 模式往返切换两个目标码率。记录新画面代次和可用输入恢复时刻。导出的 Viewer 诊断记录 `decode_h264_generation_reuse` 与 `gpu_generation_first_submit`，另记录整帧读回和 GPU 渲染器创建次数 |
 | Windows 组合键归属 | 主会话分别选择本机、远端和仅全屏时远端，验证窗口及全屏情况下的归属。逐屏窗口确认 Win 组合键留在本机，按住 Ctrl 或 Shift 后激活逐屏窗口再点击或滚动，检查 Host 收到修饰键。分别在组合键按住期间失焦、退出全屏和断开，确认两端均无卡键 |
-| 软件编码负载 | 固定输入任务和 Host 分辨率，分别运行远程位图探针的 `h264-hardware` 和 `h264-software`。核对实际编码路径并记录 CPU/GPU、提交 FPS 和帧间隔。正常会话中软编限帧时检查提示，允许自动降分辨率时另记新尺寸和降档耗时。[远程位图采样](BENCHMARK-COLLECTION.md#remote-bitmap-collection) |
+| 软件编码负载 | 固定输入任务和 Host 分辨率，分别运行远程位图探针的 `h264-hardware` 和 `h264-software`。核对实际编码路径并记录 CPU/GPU、提交 FPS 和帧间隔。正常会话中软编限帧时检查提示，允许自动降分辨率时另记新尺寸和降档耗时。[远程位图采样](../benchmarks/BENCHMARK-COLLECTION.md#remote-bitmap-collection) |
 | 物理连接寿命 | 在 Host 本地设置短时长或空闲超时，分别验证持续输入、仅心跳与停止输入的行为。确认到期时控制关闭，且没有卡键和旧输入重放 |
 | MSTSC 响应对照 | 在支持 RDP Host 的测试机上按同一网络与固定任务做 A/B。[输入到发光采样](#mstsc-输入到发光采样)提供共同靶面和相机逐帧记录方式。Windows Home 上验证 RelaxDesk 物理桌面 |
 
-做可重复的滚动对照时，在 Host 主屏运行 `--office-motion-target`，Viewer 的远程位图采样加 `--office-motion`。短测预热 5 个不同标记并测量 60 个不同标记。测持续帧率与尾延迟时加 `--steady-state`，预热至少 3 秒后测 30 秒，记录 `bitmap_probe_window`、提交 FPS 和各阶段的 P50/P95。实际显示耗时仍用外部采样。[双机滚动步骤](BENCHMARK-COLLECTION.md#repeatable-office-motion-across-two-windows-pcs)
+做可重复的滚动对照时，在 Host 主屏运行 `--office-motion-target`，Viewer 的远程位图采样加 `--office-motion`。短测预热 5 个不同标记并测量 60 个不同标记。测持续帧率与尾延迟时加 `--steady-state`，预热至少 3 秒后测 30 秒，记录 `bitmap_probe_window`、提交 FPS 和各阶段的 P50/P95。实际显示耗时仍用外部采样。[双机滚动步骤](../benchmarks/BENCHMARK-COLLECTION.md#repeatable-office-motion-across-two-windows-pcs)
 
-Viewer 侧可用 `scripts/benchmark-office-motion.ps1` 顺序完成整组稳态对照。以两台机器仍使用相同靶面和链路为前提，分别收集 30 和 60 FPS，保留输出目录中的摘要和原始日志。Host 仍按现有会话审批规则处理每轮连接。[整组采集命令](BENCHMARK-COLLECTION.md#repeatable-office-motion-across-two-windows-pcs)
+Viewer 侧可用 `scripts/benchmark-office-motion.ps1` 顺序完成整组稳态对照。以两台机器仍使用相同靶面和链路为前提，分别收集 30 和 60 FPS，保留输出目录中的摘要和原始日志。Host 仍按现有会话审批规则处理每轮连接。[整组采集命令](../benchmarks/BENCHMARK-COLLECTION.md#repeatable-office-motion-across-two-windows-pcs)
 
-比较软硬编资源占用时，先同步两机时钟。Viewer 用矩阵脚本的 `-MeasureViewerResources` 保存资源日志，Host 在本机用 `measure-resources.ps1` 采样。按每轮摘要的 `sample_start_utc` 和 `sample_end_utc` 选取完整落在窗口内的 CPU 区间，并保留 GPU 引擎计数。[资源采样方法](BENCHMARK-COLLECTION.md#repeatable-office-motion-across-two-windows-pcs)
+比较软硬编资源占用时，先同步两机时钟。Viewer 用矩阵脚本的 `-MeasureViewerResources` 保存资源日志，Host 在本机用 `measure-resources.ps1` 采样。按每轮摘要的 `sample_start_utc` 和 `sample_end_utc` 选取完整落在窗口内的 CPU 区间，并保留 GPU 引擎计数。[资源采样方法](../benchmarks/BENCHMARK-COLLECTION.md#repeatable-office-motion-across-two-windows-pcs)
 
 超限双屏使用独立媒体流时，连接前将 Viewer 的日志设为「详细文件日志」。完成测试后关闭两个独立窗口，在 `%LOCALAPPDATA%\RelaxDesk\logs\viewer.log` 中按同一 `correlation_id` 收集 `display_media_receive` 行。按显示器和视频代次记录 `frames`、`decoded_frames`、`decode_p95_ms`、`bitmap_submit_p95_ms` 或 `gpu_present_p95_ms`。按绑定记录 `decode_readback_bytes`，除以 `decoded_frames` 可得到每个成功解码帧的 GPU 读回字节数。GPU 行还提供 `render_readback_bytes` 和包含重绘的 `gpu_presents`。位图行的 `bitmap_decoder` 给出实际解码路径。同一轮打开的两个窗口可用各自的 `first_submit_session_ms` 求首次提交时间差。用外部测量记录实际屏幕显示时间差。
 
-当前包的本机回环记录见 [MSTSC 对齐验收](MSTSC-COMPARISON.md#9-实施顺序与验收)。解包后的服务载荷返回正确版本。上一版的 143 项隔离文件、ACL 和模拟 SCM 事务检查已通过。机器级 `--what-if` 会读取已安装服务的受保护状态与注册信息，当前普通账户尝试时返回 `UnauthorizedAccessException`。系统服务操作与上表的双机用例仍待现场验证。
+当前包的本机回环记录见 [MSTSC 对齐验收](../benchmarks/MSTSC-COMPARISON.md#9-实施顺序与验收)。解包后的服务载荷返回正确版本。上一版的 143 项隔离文件、ACL 和模拟 SCM 事务检查已通过。机器级 `--what-if` 会读取已安装服务的受保护状态与注册信息，当前普通账户尝试时返回 `UnauthorizedAccessException`。系统服务操作与上表的双机用例仍待现场验证。
 
 ### 双机 SSH 转发媒体采样
 
@@ -165,7 +165,7 @@ python scripts/summarize-input-latency.py path/to/annotations.csv --fps 240 --ti
 
 用同一角色包在本机分别运行 `--relay-background-ice-idle <Host.exe> initial` 和 `reconnect`。首次连接和 TCP 重连在后台 ICE 升级后均继续传输 UDP 视频 35 秒，超过配置的 30 秒 Relay 空闲时限。切断 UDP 后在原批准会话内恢复 Relay 视频，两个样本分别耗时 1,059.9 ms 和 1,061.3 ms。日志为 `build/adaptive-packaged-standby/initial.log` 和 `reconnect.log`。
 
-在 Windows Viewer 打开诊断日志后，按 [自适应连接架构的场景矩阵](ADAPTIVE-CONNECTIVITY.md#9-实施顺序与验收) 逐项测试。使用日志中同一 `correlation_id` 的 `first-frame` 和 `adaptive_path` 行核对首帧与视频、控制路径的变化。`attempt_ms` 从本次连接尝试开始计时，包含首次审批等待。`after_connect_ms` 从会话协商完成计时。控制或视频切换时，`adaptive_path` 使用同一时钟，记录 Viewer 首次观察到该路径的时间。另记外部断网或恢复的操作时刻、实际网络类型和测试结果。每个场景单独汇总，同一本机回环结果留在自动化报告中。
+在 Windows Viewer 打开诊断日志后，按 [自适应连接架构的场景矩阵](../design/ADAPTIVE-CONNECTIVITY.md#9-实施顺序与验收) 逐项测试。使用日志中同一 `correlation_id` 的 `first-frame` 和 `adaptive_path` 行核对首帧与视频、控制路径的变化。`attempt_ms` 从本次连接尝试开始计时，包含首次审批等待。`after_connect_ms` 从会话协商完成计时。控制或视频切换时，`adaptive_path` 使用同一时钟，记录 Viewer 首次观察到该路径的时间。另记外部断网或恢复的操作时刻、实际网络类型和测试结果。每个场景单独汇总，同一本机回环结果留在自动化报告中。
 
 在 Android Viewer 打开诊断日志后，可用 `adb logcat -d -s RelaxDesk:I` 读取 `first_frame_presented` 与 `adaptive_path`。用同一 `correlation_id` 配对。一轮重连生成新的关联 ID，首帧行以 `reconnect=True` 标识。路径每秒观察一次，短于采样周期的变化可能不会单独出现。
 

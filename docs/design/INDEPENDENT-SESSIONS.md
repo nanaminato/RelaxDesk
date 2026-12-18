@@ -41,7 +41,7 @@ Release 构建零警告、零错误。自动测试通过 54 项准入检查和 1
 
 异常退出试验发现旧 helper 的 mstsc 子进程仍存活，随后清理了该进程。`49f3478` 在恢复 mstsc 线程前，把它加入带关闭清理语义的 Windows Job Object。用相同 Server 和 Administrator 会话启动临时 helper 并指向独立的本机测试端口，结束 helper 后约 360 ms 确认它的 mstsc 子进程退出。测试前后，现有 RDP TCP 连接和会话 3、4 的 WTS 快照一致。
 
-更新：2026-11-29。状态：**Phase 1（技术验证）实现完成；HostShell loopback 附加 pilot 已接入，本轮修复授权来源、断开→附加→租约重建时序和停止/撤销释放。目标 Windows Server 2022 的实机复测仍待执行。** 本文记录机制定位、Windows 事实、验证工具、判据与剩余风险，以及 Phase 2 的架构边界。模拟与单元测试不能代替本文列出的实机结论。本文混有不同提交的记录：第 9 节的 192.168.1.3 观测来自早前提交，不等于 `b419960` 之后的复测；本轮结果见[无人值守 MSTSC 断开验收](UNATTENDED-RDP-ACCEPTANCE.md)。
+更新：2026-11-29。状态：**Phase 1（技术验证）实现完成；HostShell loopback 附加 pilot 已接入，本轮修复授权来源、断开→附加→租约重建时序和停止/撤销释放。目标 Windows Server 2022 的实机复测仍待执行。** 本文记录机制定位、Windows 事实、验证工具、判据与剩余风险，以及 Phase 2 的架构边界。模拟与单元测试不能代替本文列出的实机结论。本文混有不同提交的记录：第 9 节的 192.168.1.3 观测来自早前提交，不等于 `b419960` 之后的复测；本轮结果见[无人值守 MSTSC 断开验收](../acceptance/UNATTENDED-RDP-ACCEPTANCE.md)。
 
 ## 1. 要解决的问题
 

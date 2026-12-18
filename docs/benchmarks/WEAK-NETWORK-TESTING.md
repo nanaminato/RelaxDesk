@@ -1,6 +1,6 @@
 # RelaxDesk 低带宽与弱网性能测试指南
 
-适用于版本匹配的 Windows Host 与 Viewer 双机实测。对真实物理桌面验证 RelaxDesk 的 TCP/TLS 和 QUIC DATAGRAM 视频路径，并用 Windows 原生 `mstsc` 做办公室操作对照。已有合成策略对照见 [A/B/C 自适应画质模型](../benchmarks/2026-12-06-adaptive-network-model.md)。
+适用于版本匹配的 Windows Host 与 Viewer 双机实测。对真实物理桌面验证 RelaxDesk 的 TCP/TLS 和 QUIC DATAGRAM 视频路径，并用 Windows 原生 `mstsc` 做办公室操作对照。已有合成策略对照见 [A/B/C 自适应画质模型](../../benchmarks/2026-12-06-adaptive-network-model.md)。
 
 ## 1. 测试拓扑与档位
 
@@ -118,7 +118,7 @@ sudo tc -s qdisc show dev "$DEV"
 2. **正式矩阵**：LAN/A/B/C × RelaxDesk TCP/UDP/Auto × 至少 3 次。对照组用同一 Viewer、同一路径、尽量同一台 Windows Pro/Enterprise RDP Host，串行测同一工作负载，不同时开两个远控会话。Windows Home 只测 RelaxDesk 的物理桌面，不改 RDP 组件或策略绕过版本要求。MSTSC 连接的是 RDP 会话，RelaxDesk 控制物理屏幕；分开注明，即使分辨率相同也不是相同渲染工作量。记录 RDP 实际 TCP/UDP（直接连接通常用 3389，网关/自定义配置不同），不能确认就填未知。另记录 RDP 体验设置、缓存、画质、多屏与音频重定向；默认行为和专门调优分表。[MSTSC](https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/mstsc) · [RDS 端口](https://learn.microsoft.com/en-us/troubleshoot/windows-server/remote/ports-used-by-rds)
 3. **每轮固定负载**：20 秒预热后，静止桌面、固定文本/中日文 IME、同一份本地文档匀速滚动、拖动/切换窗口、同一段离线视频，各 60 秒。关闭不相关后台流量，固定 Viewer 尺寸、缩放和测试文件。先用产品默认配置；调优另开跑次（例如 15 FPS / 2 Mbit/s），注明设定与有效码率，别把编码目标当作链路阈值。轮换产品顺序，保留失败轮及原因，不从延迟统计里静默去掉卡死或超时。
 4. **恢复**：正常办公负载中从 LAN 切到 B/C，再切回；另做 5 秒 UDP-only 中断（只作用在已验证的 RelaxDesk UDP 流，保持 TCP 控制畅通）以及整链路 5 秒中断，各记录首次卡顿、最后旧路径画面、首个恢复画面、控制/音频是否中断、会话是否重连或重新要求授权。Auto 不保证在 A/B/C 一定回退，也不把回退后恢复画面记成重新登录。独立跑音频 + 合成文件传输负载，记录画面/音频受影响及文件 SHA-256；弱网期间测试安全的按键/鼠标释放，用空白编辑器确认无卡键、无释放后的迟到输入。不要用真实用户文档、账号或云文件。
-5. **停止条件**：达到预设超时（例如无首帧 30 秒或中断恢复 60 秒），记超时，不无限重连；卡键或控制无法确认时由 Host 本地操作者停止会话、还原网络。可用 [Physical acceptance](PHYSICAL-ACCEPTANCE.md) 记录两台物理机的验收。
+5. **停止条件**：达到预设超时（例如无首帧 30 秒或中断恢复 60 秒），记超时，不无限重连；卡键或控制无法确认时由 Host 本地操作者停止会话、还原网络。可用 [Physical acceptance](../acceptance/PHYSICAL-ACCEPTANCE.md) 记录两台物理机的验收。
 
 ## 5. 记录与判读
 

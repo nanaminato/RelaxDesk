@@ -805,10 +805,10 @@ window.RELAXDESK_CONFIG_TREE = {
               defaultVal: "一次审批授予全部剪贴板/文件/音频能力（不按功能裁剪）",
               scope: "全项目架构边界",
               storage: "代码固定",
-              file: "src/RelaxDesk.Viewer/Transfers/FileSession.cs:14; docs/MSTSC-COMPARISON.md:43,51,562",
+              file: "src/RelaxDesk.Viewer/Transfers/FileSession.cs:14; docs/benchmarks/MSTSC-COMPARISON.md:43,51,562",
               desc: "项目明确决定不做按功能逐项授权/能力裁剪；同时全部本地数据固定在 %LocalAppData%\\RelaxDesk。",
               auditBucket: "intentional_boundary",
-              suggestion: "能力全量授予属于刻意产品决策（docs/MSTSC-COMPARISON.md §10），不应盲目增加剪贴板/音频分项开关；但便携模式数据目录可按需单独评估。"
+              suggestion: "能力全量授予属于刻意产品决策（docs/benchmarks/MSTSC-COMPARISON.md §10），不应盲目增加剪贴板/音频分项开关；但便携模式数据目录可按需单独评估。"
             }
           ]
         }

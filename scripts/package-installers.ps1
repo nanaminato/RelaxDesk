@@ -67,7 +67,7 @@ if (Test-Path -LiteralPath $OutputDirectory) {
 
 $toolInputs = @($ToolsDirectory, $Cli, $RelaxPackSourceDirectory | Where-Object { $_ })
 if ($toolInputs.Count -ne 1) {
-    throw 'Supply exactly one of -ToolsDirectory, -Cli or -RelaxPackSourceDirectory. See docs/EXE-INSTALLERS.md.'
+    throw 'Supply exactly one of -ToolsDirectory, -Cli or -RelaxPackSourceDirectory. See docs/guides/EXE-INSTALLERS.md.'
 }
 if ($Engine -and !$Cli) { throw '-Engine requires -Cli.' }
 if ($ToolsDirectory) {

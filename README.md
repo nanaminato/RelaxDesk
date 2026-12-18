@@ -23,7 +23,7 @@ RelaxDesk 用于在像素级别远程共享并控制**当前物理桌面**，致
 - **安全优先**：
   - 强制 **TCP + TLS** 端到端加密（禁止明文回退），可选 **QUIC (UDP + TLS)** 视频通道。
   - 基于被控端用户名/密码、TLS 证书指纹核对与首次连接本机显式审批；受信任设备可随时在被控端撤销。
-  - [登录防爆破与单会话接管](docs/SESSION-ADMISSION.md)：受信任设备可显式接管，首次连接仍需 Host 本机批准。
+  - [登录防爆破与单会话接管](docs/guides/SESSION-ADMISSION.md)：受信任设备可显式接管，首次连接仍需 Host 本机批准。
   - 最小权限边界：常规共享运行在普通用户权限下，不绕过 UAC 安全桌面，不修改系统安全策略。
 
 ---
@@ -39,7 +39,7 @@ RelaxDesk 将**被控端（Host）**与**连接端（Viewer）**拆分为独立�
 1. 运行被控端安装程序（桌面/开始菜单名称为 `RelaxDesk Host`），或解压便携包后双击 `Start-RelaxDesk-Host.cmd`。
 2. 在「连接」页设置登录用户名（6–64 字符）与密码（8–128 字符）。
 3. 使用默认的自动监听（IPv4 与 IPv6 可用时启用），或选择指定的本机监听 IP。默认端口为 `48200`，点击**开始共享**后生效。
-4. 通过独立可信渠道将 Host 的 SHA-256 指纹交给 Viewer。首次有新设备连接时，在本机弹窗中批准。也可在停止共享后，从「设置 → 身份验证器设置」启用 [TOTP 动态码授权](docs/TOTP-DEVICE-ADMISSION.md)。
+4. 通过独立可信渠道将 Host 的 SHA-256 指纹交给 Viewer。首次有新设备连接时，在本机弹窗中批准。也可在停止共享后，从「设置 → 身份验证器设置」启用 [TOTP 动态码授权](docs/design/TOTP-DEVICE-ADMISSION.md)。
 
 ![RelaxDesk Host 的「连接」页，红框标出「连接信息」下方的「开始共享」按钮](docs/images/host-start-sharing.png)
 
@@ -64,7 +64,7 @@ RelaxDesk 将**被控端（Host）**与**连接端（Viewer）**拆分为独立�
 
 ## 公网 / 异地远程连接
 
-RelaxDesk 默认面向局域网（LAN）直连，不依赖中心账号系统。如需从外部网络访问家里的电脑，推荐以下两种方式（完整说明与进阶配置见 [公网与异地远程访问配置指南](docs/REMOTE-ACCESS.zh-CN.md)）：
+RelaxDesk 默认面向局域网（LAN）直连，不依赖中心账号系统。如需从外部网络访问家里的电脑，推荐以下两种方式（完整说明与进阶配置见 [公网与异地远程访问配置指南](docs/guides/REMOTE-ACCESS.zh-CN.md)）：
 
 ### 方式一：Tailscale / ZeroTier 虚拟组网（推荐）
 
@@ -90,7 +90,7 @@ localPort = 48200
 remotePort = 48200
 ```
 
-> 如不希望在公网服务器开放端口，建议使用 `frp` 的 **STCP 模式**，详见 [docs/REMOTE-ACCESS.zh-CN.md](docs/REMOTE-ACCESS.zh-CN.md)。
+> 如不希望在公网服务器开放端口，建议使用 `frp` 的 **STCP 模式**，详见 [docs/guides/REMOTE-ACCESS.zh-CN.md](docs/guides/REMOTE-ACCESS.zh-CN.md)。
 
 ---
 
@@ -125,15 +125,15 @@ dotnet run --project src/RelaxDesk.Tests -c Release
 [完整文档导航](docs/README.md)
 
 - **用户与部署**
-  - [公网与异地远程访问配置指南](docs/REMOTE-ACCESS.zh-CN.md)
+  - [公网与异地远程访问配置指南](docs/guides/REMOTE-ACCESS.zh-CN.md)
   - [被控端使用说明](packaging/roles/HOST.zh-CN.md) / [连接端使用说明](packaging/roles/VIEWER.zh-CN.md)
-  - [独立 EXE 安装包说明](docs/EXE-INSTALLERS.md) / [从源码构建 EXE 安装包](docs/EXE-INSTALLERS.md#从源码构建-exe-安装包) / [系统服务设置 UI](docs/SERVICE-SETUP-UI.md)
+  - [独立 EXE 安装包说明](docs/guides/EXE-INSTALLERS.md) / [从源码构建 EXE 安装包](docs/guides/EXE-INSTALLERS.md#从源码构建-exe-安装包) / [系统服务设置 UI](docs/guides/SERVICE-SETUP-UI.md)
   - [近期性能实测与限制](benchmarks/README.md)
-  - [弱网快速恢复机制](docs/WEAK-NETWORK-RECOVERY.md)
-  - [弱网与 MSTSC 对比测试指南](docs/WEAK-NETWORK-TESTING.md)
+  - [弱网快速恢复机制](docs/design/WEAK-NETWORK-RECOVERY.md)
+  - [弱网与 MSTSC 对比测试指南](docs/benchmarks/WEAK-NETWORK-TESTING.md)
 - **架构与项目说明**
   - [Architecture](docs/ARCHITECTURE.md) / [Roadmap](docs/ROADMAP.md) / [Benchmark Plan](docs/BENCHMARKS.md)
-  - [MSTSC 对照与配置面提升建议](docs/MSTSC-COMPARISON.md)
+  - [MSTSC 对照与配置面提升建议](docs/benchmarks/MSTSC-COMPARISON.md)
   - [旧版英文 README 归档](README-en.md)
 
 ---

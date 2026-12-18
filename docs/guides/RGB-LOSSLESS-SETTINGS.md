@@ -8,7 +8,7 @@
 | RGB 像素无损 | Deflate BGRA 整帧、独立分块或差分分块 | 彩色细线、表格和代码文字 |
 | H.264 4:4:4 | FFmpeg/libx264rgb 独立帧 | 保留每像素色彩采样，可接受压缩误差与软件开销 |
 
-RGB 模式只向 Host 提供 Deflate 编码族，并核对 Host 的批准结果。媒体支持 TCP/TLS 与 QUIC 数据报。差分只在可靠有序的 TCP 路径协商，详见[弱网恢复](WEAK-NETWORK-RECOVERY.md)。它保留采集后的 BGRA 像素，使用原始传输尺寸，实际画面观察在 Viewer 选择 100% 缩放。H.264 High Profile 走现有兼容路径。H.264 4:4:4 需要可验证的端到端编码、协商、解码和显示路径。会话统计按收到的帧显示 H.264 4:4:4、H.264 4:2:0 或 RGB 像素无损。HDR 色调映射及采集前的显示颜色处理属于另一阶段。
+RGB 模式只向 Host 提供 Deflate 编码族，并核对 Host 的批准结果。媒体支持 TCP/TLS 与 QUIC 数据报。差分只在可靠有序的 TCP 路径协商，详见[弱网恢复](../design/WEAK-NETWORK-RECOVERY.md)。它保留采集后的 BGRA 像素，使用原始传输尺寸，实际画面观察在 Viewer 选择 100% 缩放。H.264 High Profile 走现有兼容路径。H.264 4:4:4 需要可验证的端到端编码、协商、解码和显示路径。会话统计按收到的帧显示 H.264 4:4:4、H.264 4:2:0 或 RGB 像素无损。HDR 色调映射及采集前的显示颜色处理属于另一阶段。
 
 密码会话可协商独立分块与差分分块。Host 从同一视频通道上最近成功发送的帧复用字节一致的像素块，最多连续发送 30 个差分帧。Windows Viewer 保留最近成功解码的参考帧，即使该帧被呈现队列丢弃。参考帧缺失时，Viewer 请求独立刷新帧。媒体协议的上限为 8,294,400 像素和单帧 32 MiB 载荷。
 
@@ -87,7 +87,7 @@ Windows `RelaxDesk.Smoke --media-buffer-contracts` 与在本机运行的 `RelaxD
 
 ### 双机 RGB 采样入口
 
-远程位图采样的 `rgb-full` 和 `rgb` 复用已保存的用户登录、固定证书校验和 Host 审批。1640×640 合成画面通过本机 TCP/TLS 回环进入实际 Viewer。整帧模式测量 60 个整帧，差分模式测量 58 个差分帧及 2 个独立分块帧，应用层视频量分别为 4,440,396 和 265,403 字节。两种模式均输出 60 个 Host 采集、编码和 Viewer 解码计时样本。四种远程模式均验证拒绝缺失凭据和错误指纹，实屏回环仍能在跳过参考帧后用一次刷新恢复。日志位于 `build/mstsc-remote-rgb-probe`。物理双机的业务画面仍待测。[远程位图采样](BENCHMARK-COLLECTION.md#remote-bitmap-collection)
+远程位图采样的 `rgb-full` 和 `rgb` 复用已保存的用户登录、固定证书校验和 Host 审批。1640×640 合成画面通过本机 TCP/TLS 回环进入实际 Viewer。整帧模式测量 60 个整帧，差分模式测量 58 个差分帧及 2 个独立分块帧，应用层视频量分别为 4,440,396 和 265,403 字节。两种模式均输出 60 个 Host 采集、编码和 Viewer 解码计时样本。四种远程模式均验证拒绝缺失凭据和错误指纹，实屏回环仍能在跳过参考帧后用一次刷新恢复。日志位于 `build/mstsc-remote-rgb-probe`。物理双机的业务画面仍待测。[远程位图采样](../benchmarks/BENCHMARK-COLLECTION.md#remote-bitmap-collection)
 
 ## H.264 4:4:4 安装及回退
 
@@ -150,7 +150,7 @@ Host 现在先将 BGRA 采集帧打包为 BGR24，再写入同一个 FFmpeg 进�
 | 3840×2160 | 64 KiB | 24.02–26.42 / 24.79–27.51 ms | 12.19–12.65 / 12.79–13.32 ms |
 | 3840×2160 | 256 KiB | 17.97–20.44 / 18.76–21.69 ms | 6.24–6.80 / 7.01–7.56 ms |
 
-生产 Host 的 2560×1440 HDR 滚动文字 TLS 回环固定同一 Host 和 FFmpeg，仅交换 Viewer。每个 Viewer 测三轮，每轮 60 个不同标记。Viewer 解码 P95 从 24.94–25.49 ms 降至 19.29–19.53 ms。绘制请求至 WPF 位图提交 P95 从 148.20–158.39 ms 变为 144.67–156.66 ms，提交速率从 18.41–19.28 变为 18.51–18.96 FPS，三轮间有波动。此结果止于位图提交，双机与显示器发光时刻仍待测量。[生产回环运行方法](BENCHMARK-COLLECTION.md#production-host-motion-on-one-windows-machine)
+生产 Host 的 2560×1440 HDR 滚动文字 TLS 回环固定同一 Host 和 FFmpeg，仅交换 Viewer。每个 Viewer 测三轮，每轮 60 个不同标记。Viewer 解码 P95 从 24.94–25.49 ms 降至 19.29–19.53 ms。绘制请求至 WPF 位图提交 P95 从 148.20–158.39 ms 变为 144.67–156.66 ms，提交速率从 18.41–19.28 变为 18.51–18.96 FPS，三轮间有波动。此结果止于位图提交，双机与显示器发光时刻仍待测量。[生产回环运行方法](../benchmarks/BENCHMARK-COLLECTION.md#production-host-motion-on-one-windows-machine)
 
 Host 端也对照了 FFmpeg 标准输入与 64 KiB、256 KiB 像素管道。1080p、1440p 和 4K 每种配置各测两轮，每轮 30 张不同的合成帧。同一尺寸所有编码码流的 SHA-256 一致。1440p 编码 P95 分别为 8.35–8.53、8.20–8.32、8.23–8.33 ms，4K 分别为 18.26–18.44、18.94–18.98、18.60–18.63 ms。用同一 Viewer 做三对 1440p 实屏回环，标准输入与 256 KiB 管道的编码 P95 范围分别为 20.89–21.21 和 20.54–21.14 ms，位图提交范围分别为 18.63–19.29 和 18.73–19.11 FPS。保留 Host 的标准输入管道。试验补丁和日志位于 `build/mstsc-444-encoder-pipe`。
 
@@ -229,7 +229,7 @@ RelaxDesk.Viewer.exe --physical-bitmap-motion-tls h264-444
 
 ### 生产 Host 动态桌面
 
-使用 `--physical-host-bitmap-motion-tls` 将独立节拍绘制的滚动窗口接入生产 Host 准入和视频路径。每轮使用临时证书、随机密码、设备证明和本地一次性批准，采集主屏并通过 TCP/TLS 送到实际 Windows Viewer。Viewer 在画面源后更新位图，用像素标记区分新画面和重复提交。每轮预热 5 个不同标记，再测量 60 个不同的标记。[运行方法和计时口径](BENCHMARK-COLLECTION.md#production-host-motion-on-one-windows-machine)
+使用 `--physical-host-bitmap-motion-tls` 将独立节拍绘制的滚动窗口接入生产 Host 准入和视频路径。每轮使用临时证书、随机密码、设备证明和本地一次性批准，采集主屏并通过 TCP/TLS 送到实际 Windows Viewer。Viewer 在画面源后更新位图，用像素标记区分新画面和重复提交。每轮预热 5 个不同标记，再测量 60 个不同的标记。[运行方法和计时口径](../benchmarks/BENCHMARK-COLLECTION.md#production-host-motion-on-one-windows-machine)
 
 本机 2560×1440 HDR 屏幕的两种模式交替测试，各三轮。滚动源实测绘制速率为 21.77–23.08 FPS。两种模式均在同一拓扑和画质代次提交 60 个测量帧，4:2:0 的测量帧均为硬件解码，4:4:4 使用软件解码。
 
@@ -280,7 +280,7 @@ Release 构建通过。七项回归覆盖分辨率切换、解码输出像素、
 | 不限速 | 21.21–21.76 → 15.45–15.78 ms | 19.49–20.71 → 14.28–15.25 ms | 145.02–151.11 → 133.92–137.59 ms |
 | 100 Mbit/s | 21.85–21.88 → 16.32–16.50 ms | 19.26–19.33 → 15.06–15.34 ms | 266.77–278.60 → 264.07–284.54 ms |
 
-100 Mbit/s 时两组均在约 15.2 FPS 提交画面，绘制到提交 P95 的范围重叠。实屏日志位于 `build/mstsc-444-four-threads`。这些测量止于本机 WPF 位图提交，真实双机、4K 实屏和屏幕发光时刻仍待测量。[实屏探针](BENCHMARK-COLLECTION.md#production-host-motion-on-one-windows-machine)
+100 Mbit/s 时两组均在约 15.2 FPS 提交画面，绘制到提交 P95 的范围重叠。实屏日志位于 `build/mstsc-444-four-threads`。这些测量止于本机 WPF 位图提交，真实双机、4K 实屏和屏幕发光时刻仍待测量。[实屏探针](../benchmarks/BENCHMARK-COLLECTION.md#production-host-motion-on-one-windows-machine)
 
 `--h264-444-resize` 验证了 720p、1080p、1440p、4K 和返回 720p 共 20 帧。常驻 BGR24 解码与逐帧启动的 BGRA 输出逐字节一致。用 .NET 处理器数覆盖选项将进程可用数量设为 4 后，确认两线程路径也通过相同验证。WPF 合成回环通过协商与呈现、最小化恢复、解码进程重启、运行期回退和发送背压检查。
 
@@ -313,7 +313,7 @@ Release 构建通过。七项回归覆盖分辨率切换、解码输出像素、
 
 ### 4:4:4 视频限速时的实屏回环
 
-在同一台 2560×1440 HDR Windows 机器上，用同一个 Viewer（含 256 KiB FFmpeg 输出管道）和 FFmpeg 9.1，对照 `8d3e5d66` 的 CRF 16 Host 与 `6d3bf5fc` 的 CRF 11 编码配置。生产 Host 采集同一个滚动文字窗口。每档交替运行三个新旧构建对，每轮预热 5 个标记并测量 60 个不同标记。以 `--downstream-mbps 80` 或 `--downstream-mbps 100` 控制回环转发器的下行加密视频字节，密码认证、审批和其他通道保持本机直连。[运行方法](BENCHMARK-COLLECTION.md#production-host-motion-on-one-windows-machine)
+在同一台 2560×1440 HDR Windows 机器上，用同一个 Viewer（含 256 KiB FFmpeg 输出管道）和 FFmpeg 9.1，对照 `8d3e5d66` 的 CRF 16 Host 与 `6d3bf5fc` 的 CRF 11 编码配置。生产 Host 采集同一个滚动文字窗口。每档交替运行三个新旧构建对，每轮预热 5 个标记并测量 60 个不同标记。以 `--downstream-mbps 80` 或 `--downstream-mbps 100` 控制回环转发器的下行加密视频字节，密码认证、审批和其他通道保持本机直连。[运行方法](../benchmarks/BENCHMARK-COLLECTION.md#production-host-motion-on-one-windows-machine)
 
 | 下行视频上限 | 基线 WPF 提交速率 | 当前 WPF 提交速率 | 基线绘制至提交 P95 | 当前绘制至提交 P95 |
 | --- | ---: | ---: | ---: | ---: |
@@ -329,7 +329,7 @@ Release 构建、306 项设置和画质检查、合成限速及媒体和控制�
 
 Windows Graphics Capture 的 HDR 采集池有两个缓冲。在采集线程因发送背压暂停时，下一次取帧可能拿到较早的图像。Host 首次取得帧后再查询一次池，发现更新帧就释放旧帧，然后执行色调映射和读回。第二次查询立即返回。采集元数据使用 WGC 提供的合成器时间戳，以 QPC 为时钟。[WGC 取帧和时间戳](https://learn.microsoft.com/windows/uwp/audio-video-camera/screen-capture)
 
-对照使用同一台 2560×1440 HDR Windows 机器、同一个 Viewer、FFmpeg 9.1 和 CRF 11 Host。基线和当前构建都记录同样的时间戳，差异为原生捕获从池中取一帧或多检查一个缓冲。每档运行三个交替顺序的 A/B 对，每轮预热 5 帧并测量 60 个不同标记。合成器到捕获完成的分段统计使用 QPC 顺序有效的样本，绘制请求到 WPF 提交使用全部匹配标记。[计时口径](BENCHMARK-COLLECTION.md#production-host-motion-on-one-windows-machine)
+对照使用同一台 2560×1440 HDR Windows 机器、同一个 Viewer、FFmpeg 9.1 和 CRF 11 Host。基线和当前构建都记录同样的时间戳，差异为原生捕获从池中取一帧或多检查一个缓冲。每档运行三个交替顺序的 A/B 对，每轮预热 5 帧并测量 60 个不同标记。合成器到捕获完成的分段统计使用 QPC 顺序有效的样本，绘制请求到 WPF 提交使用全部匹配标记。[计时口径](../benchmarks/BENCHMARK-COLLECTION.md#production-host-motion-on-one-windows-machine)
 
 | 视频下行上限 | WPF 提交速率（基线 → 当前） | 合成器到捕获完成 P95（基线 → 当前） | 绘制请求到 WPF 提交 P95（基线 → 当前） |
 | --- | ---: | ---: | ---: |
@@ -345,7 +345,7 @@ Release 构建、55 项原生采集及色彩检查、12 项采集刷新检查、
 
 Host 根据近期 TCP 写入耗时、当前发送帧的字节数，以及采集到编码入队的耗时估算何时开始准备下一帧。发送进行中时，Host 将准备工作靠近预计的写入末段，仍可与写入重叠。每次预测最多推迟 100 ms，采集线程每次等待至多 5 ms 后重新检查；写入完成即可撤销预测。显示切换或待应用画质配置仍按原有条件准备关键帧。
 
-对照固定 2560×1440 HDR 实屏、同一 Viewer、FFmpeg 9.1、CRF 11 和最新帧 WGC 模式。每档三个 A/B 对交替测试，每轮预热 5 帧并记录 60 个不同画面标记。队列等待取自 Host 从入队到开始处理发送的分段计时，绘制到提交以 Viewer 的 WPF 位图提交为终点。[运行方法](BENCHMARK-COLLECTION.md#production-host-motion-on-one-windows-machine)
+对照固定 2560×1440 HDR 实屏、同一 Viewer、FFmpeg 9.1、CRF 11 和最新帧 WGC 模式。每档三个 A/B 对交替测试，每轮预热 5 帧并记录 60 个不同画面标记。队列等待取自 Host 从入队到开始处理发送的分段计时，绘制到提交以 Viewer 的 WPF 位图提交为终点。[运行方法](../benchmarks/BENCHMARK-COLLECTION.md#production-host-motion-on-one-windows-machine)
 
 | 视频下行上限 | WPF 提交速率（基线 → 当前） | Host 队列等待 P50（基线 → 当前） | 绘制到 WPF 提交 P95（基线 → 当前） |
 | --- | ---: | ---: | ---: |

@@ -52,7 +52,7 @@ Host 以 64 KiB 写入原画 TCP 帧，沿用 RDM2 帧格式。每次写入推�
 
 Windows Viewer 支持 GPU 解码与 D3D11 显示；Android 用 MediaCodec 向 Surface 提交。Windows 位图路径按当前分辨率复用 BGRA 解码缓冲，显示中的帧由渲染器持有，未呈现的帧在丢弃时归还。硬件 H.264 编码器缓存四张 NV12 输入表面及其输出视图，收到 Media Foundation 跟踪样本的释放通知后才复用表面。四张表面都在使用时，为该帧创建临时表面。API 提交时间不等于屏幕扫描完成。输入只对当前已授权且显示状态匹配的会话有效，断开时清理按键和鼠标状态。Windows 的权限和桌面边界仍适用。
 
-双方协商动态光标同步（`PointerSync`）后，Host 复用 DXGI Desktop Duplication 的 `PointerShapeBufferSize` 与 `GetFramePointerShape` 提取光标位图、类型、热点及可见性，仅在光标样式或可见性状态变化时通过控制 TLS 通道发送 `pointer-state-v1`，不在每帧视频元数据重复携带光标位图，也不因纯坐标移动触发多余的视频编码。Windows Viewer 在 GPU（`NativeVideoHost`）和兼容位图（`CpuBitmapRenderer`）两种模式下均通过本机系统 `HCURSOR`（`RemoteSystemCursor`）即时跟随本地鼠标位置，不等待远端回包且不使用远端历史坐标覆盖本地位置；同时按本地与受控显示器的 DPI 比例缩放光标与热点，处理单色（AND/XOR）、掩码彩色与 ARGB 透明光标。遇到 UAC、桌面切换、显示器切换、GDI/WGC 兼容采集、旧版对端或光标异常时自动切换受控态或回退为默认箭头，避免黑框、乱码和双鼠标。实机验证步骤见[远程光标样式同步说明](CURSOR-SYNC-VALIDATION.md)。
+双方协商动态光标同步（`PointerSync`）后，Host 复用 DXGI Desktop Duplication 的 `PointerShapeBufferSize` 与 `GetFramePointerShape` 提取光标位图、类型、热点及可见性，仅在光标样式或可见性状态变化时通过控制 TLS 通道发送 `pointer-state-v1`，不在每帧视频元数据重复携带光标位图，也不因纯坐标移动触发多余的视频编码。Windows Viewer 在 GPU（`NativeVideoHost`）和兼容位图（`CpuBitmapRenderer`）两种模式下均通过本机系统 `HCURSOR`（`RemoteSystemCursor`）即时跟随本地鼠标位置，不等待远端回包且不使用远端历史坐标覆盖本地位置；同时按本地与受控显示器的 DPI 比例缩放光标与热点，处理单色（AND/XOR）、掩码彩色与 ARGB 透明光标。遇到 UAC、桌面切换、显示器切换、GDI/WGC 兼容采集、旧版对端或光标异常时自动切换受控态或回退为默认箭头，避免黑框、乱码和双鼠标。实机验证步骤见[远程光标样式同步说明](acceptance/CURSOR-SYNC-VALIDATION.md)。
 
 HDR 使用无光标叠加的 WGC 帧时，Host 从同一交互桌面的 Win32 系统光标读取独立位图，复用 `pointer-state-v1` 的形状与可见性更新。WGC 等待新帧超时时也可以采样光标。若 WGC 只能输出已叠加光标的画面，Viewer 隐藏自己的远程光标，避免重复显示。
 
@@ -62,9 +62,9 @@ Windows Viewer 的显示设置控制主会话窗口的 Windows 组合键归属�
 
 ## 传输与认证
 
-四种画面的 QUIC 支持、TCP 独立换流票据及首帧约束见[弱网恢复](WEAK-NETWORK-RECOVERY.md)。
+四种画面的 QUIC 支持、TCP 独立换流票据及首帧约束见[弱网恢复](design/WEAK-NETWORK-RECOVERY.md)。
 
-初始控制连接使用 TCP/TLS。文件、富剪贴板和音频使用独立绑定的 TLS 通道。它们通过会话票据与已认证连接关联，不接受独立的未授权操作。Windows 剪贴板用本机快照标记、内容摘要和文件路径识别远程回显与重复观测，写后序号在关闭剪贴板后确定；文本、HTML 和图片没有产品级大小上限，只有缓冲区和 PNG 字段的工程边界。Windows 双方协商按需文件粘贴时，复制只同步会话内清单，目标通过 OLE 发布虚拟文件。目标首次读取文件流时才在对应的文件 TLS 通道分块拉取内容，Shell 可逐块读取，涉及文件末尾的读取等待 SHA-256 校验。支持异步提取的 Shell 目标可在后台读取。Host 反向拉取使用独立的一次性绑定票据和同一证书，双方文件通道在此模式下仅允许读取已复制的选择。与旧版本连接时使用原有的暂存和 `CF_HDROP` 流程。富剪贴板发生 I/O 断流时，Viewer 改用已授权的文件 TLS 通道查询 Host 当前的文件复制快照。双方协商恢复时，Host 通过控制流发放一次性票据，Viewer 用相同证书指纹重建富剪贴板 TLS，复用原会话授权与剪贴板状态。测试入口、根因和双机步骤见[验收清单](CLIPBOARD-WINDOWS-ACCEPTANCE.md)。
+初始控制连接使用 TCP/TLS。文件、富剪贴板和音频使用独立绑定的 TLS 通道。它们通过会话票据与已认证连接关联，不接受独立的未授权操作。Windows 剪贴板用本机快照标记、内容摘要和文件路径识别远程回显与重复观测，写后序号在关闭剪贴板后确定；文本、HTML 和图片没有产品级大小上限，只有缓冲区和 PNG 字段的工程边界。Windows 双方协商按需文件粘贴时，复制只同步会话内清单，目标通过 OLE 发布虚拟文件。目标首次读取文件流时才在对应的文件 TLS 通道分块拉取内容，Shell 可逐块读取，涉及文件末尾的读取等待 SHA-256 校验。支持异步提取的 Shell 目标可在后台读取。Host 反向拉取使用独立的一次性绑定票据和同一证书，双方文件通道在此模式下仅允许读取已复制的选择。与旧版本连接时使用原有的暂存和 `CF_HDROP` 流程。富剪贴板发生 I/O 断流时，Viewer 改用已授权的文件 TLS 通道查询 Host 当前的文件复制快照。双方协商恢复时，Host 通过控制流发放一次性票据，Viewer 用相同证书指纹重建富剪贴板 TLS，复用原会话授权与剪贴板状态。测试入口、根因和双机步骤见[验收清单](acceptance/CLIPBOARD-WINDOWS-ACCEPTANCE.md)。
 
 文件传输使用第二版数据帧，Host、Windows Viewer 和 Android 连接端需配套更新。仍使用会话绑定的独立加密流。控制消息保持长度前缀和 JSON。文件块改用 4 字节小端长度、1 字节标识 0x02、32 字节 ASCII 请求 ID、8 字节小端序号、8 字节小端偏移量和 1 至 65536 字节原始数据。接收端检查长度、序号、请求、偏移和权限，完整文件仍须通过 SHA-256 校验。
 
@@ -72,7 +72,7 @@ Windows Viewer 的显示设置控制主会话窗口的 Windows 组合键归属�
 
 Windows Viewer 自动画质模式以视频目标码率的四分之一作为初始文件带宽；传输期间连续低延迟、无新增丢帧时逐步提高上限，发生拥塞时收紧，用户设置的限速仍然有效。Host 从剪贴板反向拉取时以 20 MiB/s 为上限，有 QUIC 统计时根据 RTT 和视频队列丢帧动态调整。
 
-设备 ID 会话通过 HTTPS 目录查找 Host，经透明 Relay 建立固定证书的端到端 TLS 控制连接。Windows 和带原生组件的 Android 可在审批后协商 QUIC DATAGRAM 视频、可靠控制流及平台支持的独立业务流，并保留 TCP/TLS 回退。完整选路、平台支持和验收范围见 [P2P 与 Relay 设计](P2P-RELAY-DESIGN.md)。
+设备 ID 会话通过 HTTPS 目录查找 Host，经透明 Relay 建立固定证书的端到端 TLS 控制连接。Windows 和带原生组件的 Android 可在审批后协商 QUIC DATAGRAM 视频、可靠控制流及平台支持的独立业务流，并保留 TCP/TLS 回退。完整选路、平台支持和验收范围见 [P2P 与 Relay 设计](design/P2P-RELAY-DESIGN.md)。
 
 Windows Viewer 的设备库复用 `ViewerPreferences`、直连地址及 Relay 路由模型。设备记录与版本化 JSON 一起原子替换，损坏时读取有效备份，密码通过每条配置的随机标识从当前 Windows 用户的 Credential Manager 读取。设置、设备和最近连接仅保存在本机。
 
@@ -84,13 +84,13 @@ Windows Viewer 和 Android 各自保存一份显式的 Relay 服务器清单（H
 
 新版 Windows 双方通过会话审批协商图片按需传输。富剪贴板流同步短期图片标识，目标通过 Windows 延迟渲染登记 PNG 与 DIBV5。应用读取任一格式时，目标通过同一已授权的 TLS 剪贴板流请求当前图片，后续格式复用已拉取的字节。图片响应不进入输入队列，源内容替换后不再提供旧标识，剪贴板所有者结束时不会为未读取的通知主动下载。旧版沿用当前即时传输格式。
 
-当前连接使用密码与设备私钥证明、证书固定和首次设备本机批准。受信任设备仍需有效密码；设备可撤销。Host 同时只允许一个控制会话。详见[连接安全](SESSION-ADMISSION.md)。
+当前连接使用密码与设备私钥证明、证书固定和首次设备本机批准。受信任设备仍需有效密码；设备可撤销。Host 同时只允许一个控制会话。详见[连接安全](guides/SESSION-ADMISSION.md)。
 
 Windows Viewer 与 Host 协商 `video-pause-v1` 后，通过已认证控制通道发送带递增序号的暂停或恢复请求。主窗口和所有依赖主视频流的分屏都最小化时暂停主视频，独立显示流按各自窗口暂停。Host 暂停受影响的帧采集、编码和发送，保留已打开的资源以便恢复。恢复沿用当前画质，从新采集的关键帧或独立帧开始发送。QUIC 视频保活继续发送，系统声音和已获授权的麦克风沿用现有通道。Windows 播放端在暂停期间按音频时钟播放，恢复视频提交后重新锚定音画同步。与旧版 Host 连接时沿用原来的发帧行为。
 
-系统音频支持会话审批后协商 PCM 或 Opus，并在可用时优先使用与视频共用的 QUIC Datagram。协议、缓冲、路径和打包细节见[系统音频传输与播放](SYSTEM-AUDIO.md)。
+系统音频支持会话审批后协商 PCM 或 Opus，并在可用时优先使用与视频共用的 QUIC Datagram。协议、缓冲、路径和打包细节见[系统音频传输与播放](guides/SYSTEM-AUDIO.md)。
 
-独立的麦克风采集与 Opus 回环验证见 [麦克风重定向](MICROPHONE-REDIRECTION.md)。虚拟设备的读端隔离与驱动签名仍需验收。
+独立的麦克风采集与 Opus 回环验证见 [麦克风重定向](design/MICROPHONE-REDIRECTION.md)。虚拟设备的读端隔离与驱动签名仍需验收。
 
 ## 服务与 Windows 权限
 
@@ -100,11 +100,11 @@ Windows Viewer 与 Host 协商 `video-pause-v1` 后，通过已认证控制通�
 
 Host 在输入授权和显示代次校验期间预订管理员输入管道的写入顺序，退出锁后异步等待传输。取得写入权时再次检查授权和桌面 epoch。显示选择与同一次输入共用一次写入预约，确保随后的按键释放消息遵守管道顺序。服务不接受客户端指定的程序路径或会话 ID。管理员权限不等于能控制任何安全桌面，Session 0 也不等于用户桌面。
 
-锁屏、UAC 安全桌面和管理员窗口具有单独的访问限制。不能据服务已安装推断远程登录、UAC 控制或重启后自动共享可用；支持范围与待验证项见[路线](ROADMAP.md)及[服务说明](SERVICE-SETUP-UI.md)。
+锁屏、UAC 安全桌面和管理员窗口具有单独的访问限制。不能据服务已安装推断远程登录、UAC 控制或重启后自动共享可用；支持范围与待验证项见[路线](ROADMAP.md)及[服务说明](guides/SERVICE-SETUP-UI.md)。
 
 性能结论必须附带设备和测量方法，见[当前实测](../benchmarks/README.md)。
 
-Windows Server 管理员账户（包括本机内置 Administrator、域 Administrator 及其他高权限交互式管理员令牌）可以直接安装并从当前交互会话发起共享。界面为网络 Host 创建同一登录会话的中等完整性受限令牌，将令牌所有者与默认 DACL 调整为当前用户并保留登录 SID，管理员组在子进程中为仅拒绝，Host 启动时仍执行自己的权限检查。现有系统服务继续负责经授权的高权限输入，详见[系统服务设置](SERVICE-SETUP-UI.md)。
+Windows Server 管理员账户（包括本机内置 Administrator、域 Administrator 及其他高权限交互式管理员令牌）可以直接安装并从当前交互会话发起共享。界面为网络 Host 创建同一登录会话的中等完整性受限令牌，将令牌所有者与默认 DACL 调整为当前用户并保留登录 SID，管理员组在子进程中为仅拒绝，Host 启动时仍执行自己的权限检查。现有系统服务继续负责经授权的高权限输入，详见[系统服务设置](guides/SERVICE-SETUP-UI.md)。
 
 ### Android 原画无损分块
 

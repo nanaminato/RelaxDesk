@@ -38,7 +38,7 @@
 只校验包：`Tools\Smoke\RelaxDesk.Smoke.exe --collect-package . --verify-only`。
 其他 Windows/RDP 诊断：`Tools\Smoke\RelaxDesk.Smoke.exe --collect-package . --diagnostic-only`，不能算 Home 验收。
 
-最终人工逐项记录见 `docs/PHYSICAL-ACCEPTANCE.md`：两端版本与哈希、系统/显卡/驱动、显示器与 DPI/HDR、LAN 拓扑；真实画面、记事本/IDE/浏览器/Excel、中文/日文输入法、快捷键/五键鼠标、断线释放、各剪贴板格式、目录与大文件、重连/多屏、声音、长时间运行和安装。未做的项目写“未测”。性能须记录实际 FPS、带宽、CPU/GPU/内存及分布；提交/阶段耗时不等于 input-to-photon，不宣称 MSTSC 百分比。
+最终人工逐项记录见 `docs/acceptance/PHYSICAL-ACCEPTANCE.md`：两端版本与哈希、系统/显卡/驱动、显示器与 DPI/HDR、LAN 拓扑；真实画面、记事本/IDE/浏览器/Excel、中文/日文输入法、快捷键/五键鼠标、断线释放、各剪贴板格式、目录与大文件、重连/多屏、声音、长时间运行和安装。未做的项目写“未测”。性能须记录实际 FPS、带宽、CPU/GPU/内存及分布；提交/阶段耗时不等于 input-to-photon，不宣称 MSTSC 百分比。
 
 回传 `logs/home-*.zip` 和双机人工记录，以及包名、ZIP SHA256、`package.json` 提交。日志含系统、驱动、会话、本地路径和性能；回传前检查隐私，不另附屏幕/输入/剪贴板内容或凭证。当前应用日志在 `%LOCALAPPDATA%\RelaxDesk\logs`，`host.log` / `viewer.log` 各最多 2MiB、另保留三份滚动备份；异步尽力写入可能丢失记录。两端关联 ID 不相同，可配合时间和阶段定位。
 
@@ -46,11 +46,11 @@
 
 便携运行即可。需要当前用户安装时双击 `Install-RelaxDesk.cmd`，安装到 `%LOCALAPPDATA%\Programs\RelaxDesk`，创建桌面/开始菜单入口与应用卸载项；不会默认启动共享或注册服务。升级前关闭该安装的应用；使用完整、未添加日志等文件的原始解压包，安装器会复核清单并拒绝修改过的源包。
 
-从 Windows 应用列表卸载，或按 `docs/USER-INSTALL.md` 使用卸载脚本。未知/修改过的文件与独立日志会保留。可选当前用户登录入口必须显式选择，登录后只显示窗口，不开始共享。安装脚本遵循系统 PowerShell 执行策略，不绕过策略或解除下载阻止。
+从 Windows 应用列表卸载，或按 `docs/guides/EXE-INSTALLERS.md` 使用卸载说明。未知/修改过的文件与独立日志会保留。可选当前用户登录入口必须显式选择，登录后只显示窗口，不开始共享。安装脚本遵循系统 PowerShell 执行策略，不绕过策略或解除下载阻止。
 
-受控端点击“启用系统服务”，首次按 Windows 提示授权，显示“已启用”后即可点击“开始共享”。应用自动完成用户身份、安装、启动与连接；已运行的服务直接连接，不重复提权或安装。默认不设置服务开机启动，也不自动共享。开机启动、修复和卸载在“服务设置”。新版源码行为及验证边界见 `docs/SERVICE-SETUP-UI.md`；历史 ZIP 不会因此增加按钮。
+受控端点击“启用系统服务”，首次按 Windows 提示授权，显示“已启用”后即可点击“开始共享”。应用自动完成用户身份、安装、启动与连接；已运行的服务直接连接，不重复提权或安装。默认不设置服务开机启动，也不自动共享。开机启动、修复和卸载在“服务设置”。新版源码行为及验证边界见 `docs/guides/SERVICE-SETUP-UI.md`；历史 ZIP 不会因此增加按钮。
 
-机器级服务仅供单独的管理员部署验收：先阅读 `docs/MACHINE-SERVICE-INSTALL.md` 和 `docs/SESSION-BROKER.md`，在外部完整包目录运行 `Service\RelaxDesk.Service.exe --install-service --package . --owner-sid <目标普通用户SID> --what-if` 查看计划。实际安装去掉 `--what-if`；仅明确加 `--start` 才启动，默认手动启动，仅 `--automatic` 才设自动。程序不自行提权。服务不负责捕获/输入，仍须目标普通用户启动可见 HostShell、选择服务协调、开始共享并逐次批准。
+机器级服务仅供单独的管理员部署验收：先阅读 `docs/guides/SERVICE-SETUP-UI.md` 和 `docs/ARCHITECTURE.md`，在外部完整包目录运行 `Service\RelaxDesk.Service.exe --install-service --package . --owner-sid <目标普通用户SID> --what-if` 查看计划。实际安装去掉 `--what-if`；仅明确加 `--start` 才启动，默认手动启动，仅 `--automatic` 才设自动。程序不自行提权。服务不负责捕获/输入，仍须目标普通用户启动可见 HostShell、选择服务协调、开始共享并逐次批准。
 
 卸载从外部包运行 `Service\RelaxDesk.Service.exe --uninstall-service --owner-sid <同一SID>`。`PendingDelete=true`/退出码2时保留文件，关闭相关服务管理句柄后重试；未知或修改文件保留并报告。真实 SCM、LocalService、开机/登录及安装升级均待操作者专门验收。
 

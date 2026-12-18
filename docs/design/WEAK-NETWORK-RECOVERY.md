@@ -91,7 +91,7 @@ dotnet run --project src/RelaxDesk.Tests -- --relay-direct-control-wpf-reconnect
 
 GPU 测试需要可用的原生图形库和硬件 H.264 编解码。回环重连测试使用 RGB 画面，主动中断两条控制路径，检查冻结画面、原窗口、工具栏和新连接的媒体恢复。双机手动补测全屏、混合 DPI、多显示器授权变化、验证码、锁屏、取消和远端结束；确认断网期间的按键与点击没有送到新会话。
 
-用[弱网测试指南](WEAK-NETWORK-TESTING.md)的双机环境，在隔离测试链路上分别测试直连 TCP、自动模式和实际 QUIC。保持窗口前台，连续滚动带时间标记的内容。每轮稳定 12 秒，分别双向断流 0.5、1、3、5、10 秒，恢复后继续 20 秒。补测只中断视频、持续丢包 10%、30 降至 2 Mbit/s、静止桌面、最小化和手动断开。分别记录连接建立和故障时的实际路径。每组至少 20 轮，报告中位数、P95、失败次数和误重连次数。
+用[弱网测试指南](../benchmarks/WEAK-NETWORK-TESTING.md)的双机环境，在隔离测试链路上分别测试直连 TCP、自动模式和实际 QUIC。保持窗口前台，连续滚动带时间标记的内容。每轮稳定 12 秒，分别双向断流 0.5、1、3、5、10 秒，恢复后继续 20 秒。补测只中断视频、持续丢包 10%、30 降至 2 Mbit/s、静止桌面、最小化和手动断开。分别记录连接建立和故障时的实际路径。每组至少 20 轮，报告中位数、P95、失败次数和误重连次数。
 
 用整形器恢复放行时刻作为起点，记录首个新画面和首次输入产生可见响应的时间。Viewer 日志只能测量观察到的间隙，不能替代外部恢复时刻。目标为 0.5～1 秒断流后额外等待不超过 500 ms，3 秒后 1 秒，5 秒后 1.5 秒，10 秒后 2 秒。上述目标尚未通过物理验收。与 MSTSC 对照时保持机器、分辨率、线路和负载一致。
 
@@ -230,7 +230,7 @@ RelayVideoBudget 记录有效视频吞吐，按实际帧率、回包 RTT、丢�
 - **按 BDP 动态收紧 MsQuic 视频发送队列**：干净高带宽路径保持 248 分片上限；出现丢包、RTT 膨胀或低带宽目标时，按当前目标码率与 RTT 计算 BDP 动态收紧 `rd_quic_video_send_limit`（最低 32 分片），减少过时分片在 MsQuic 队列内积压。
 - **QUIC 低带宽动态组帧超时**：`DatagramVideoChannel` 在观测到持续低吞吐（< 2.5 Mbit/s）时，将 ≥ 64 KiB 大帧的相邻分片间隔上限放宽至 500 ms、总组装寿命按观测吞吐放宽至最高 4.5 秒；高带宽路径保持原 350 ms / 1500 ms 期限。
 - **可靠流长 GOP 与 VBV 峰值约束**：未显式指定自定义 GOP 时，可靠视频路径（TCP/TLS、Relay）自动请求 30 秒长 GOP（原生编码器上限 60 秒 / 1800 帧，MFT 不支持时回退默认 3 秒 GOP），减少周期性大 IDR 尖峰；非固定 QP 模式下尽力设置 1 秒码率的 `CODECAPI_AVEncCommonBufferSize`（下限 64 KiB）抑制首帧与场景切换突发。
-- **两端原生 QUIC 保活与移动端对象池对齐**：Windows 与 Android 原生 QUIC 的 `IdleTimeoutMs` 统一放宽至 12 秒（应用层 3 秒静默回退逻辑不变）；Android `quic_client.cpp` 补齐 `SendBufferingEnabled = FALSE`、`StreamRecvWindowDefault = 512 KiB` 与固定发送缓冲对象池（Android 原生 `.so` 需按 [ANDROID-VIEWER.md](ANDROID-VIEWER.md) 在 NDK 环境重编后方可真机生效）。
+- **两端原生 QUIC 保活与移动端对象池对齐**：Windows 与 Android 原生 QUIC 的 `IdleTimeoutMs` 统一放宽至 12 秒（应用层 3 秒静默回退逻辑不变）；Android `quic_client.cpp` 补齐 `SendBufferingEnabled = FALSE`、`StreamRecvWindowDefault = 512 KiB` 与固定发送缓冲对象池（Android 原生 `.so` 需按 [ANDROID-VIEWER.md](../guides/ANDROID-VIEWER.md) 在 NDK 环境重编后方可真机生效）。
 
 ## 低带宽与连接稳定性后续改进方向（待实现）
 
@@ -246,11 +246,11 @@ RelayVideoBudget 记录有效视频吞吐，按实际帧率、回包 RTT、丢�
 ### P2：无线抗丢包与移动端稳定性
 
 3. **补齐 P 帧抗丢包，避免单包丢失引发 IDR 风暴**
-   - [DatagramVideoChannel.cs](../src/RelaxDesk.Core/Transport/DatagramVideoChannel.cs#L195-L243) 的 `video-key-xor8-v1` 仅对关键帧施加固定 `8+1` 异或冗余，P 帧无保护。后续可评估自适应 FEC（无丢包关闭以省带宽，持续丢包时覆盖多片大 P 帧或小块 Reed-Solomon）及低 RTT 下的单片 NACK 补发。
+   - [DatagramVideoChannel.cs](../../src/RelaxDesk.Core/Transport/DatagramVideoChannel.cs#L195-L243) 的 `video-key-xor8-v1` 仅对关键帧施加固定 `8+1` 异或冗余，P 帧无保护。后续可评估自适应 FEC（无丢包关闭以省带宽，持续丢包时覆盖多片大 P 帧或小块 Reed-Solomon）及低 RTT 下的单片 NACK 补发。
 4. **PMTU 黑洞回退、Android 视口分辨率联动与 QUIC 连接迁移**
    - 针对 VPN / 蜂窝 IPv6 CLAT / PPPoE 路径，当小包心跳正常但满载分片持续丢失时试探下调 Datagram 分片预算（如 900 / 750 字节）；在 Android 端增加基于当前视口有效尺寸的分辨率上限联动（双指放大时按需提档）；评估 MsQuic 连接迁移（Connection Migration）缩短 Wi-Fi 与蜂窝切换时的断流时间。
 
 ### P3：中长期中继架构演进
 
 5. **透明 UDP/QUIC 中继**
-   - [RelayEndpoints.cs](../src/RelaxDesk.Rendezvous/RelayEndpoints.cs#L146-L176) 当前采用 `TLS-over-WebSocket-over-TLS(TCP)`，在弱网下存在双重 TCP 队头阻塞。中长期可在 Rendezvous/Relay 评估增加透明 UDP 数据报中继，使双对称 NAT 无法打洞的会话也能运行端到端 QUIC Datagram。
+   - [RelayEndpoints.cs](../../src/RelaxDesk.Rendezvous/RelayEndpoints.cs#L146-L176) 当前采用 `TLS-over-WebSocket-over-TLS(TCP)`，在弱网下存在双重 TCP 队头阻塞。中长期可在 Rendezvous/Relay 评估增加透明 UDP 数据报中继，使双对称 NAT 无法打洞的会话也能运行端到端 QUIC Datagram。

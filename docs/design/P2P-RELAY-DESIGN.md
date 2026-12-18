@@ -9,7 +9,7 @@
 - Windows 和 Android 使用同一个 `SessionClient`。`ISessionTransport` 为控制、备用 TCP 视频、文件、富剪贴板、反向文件剪贴板、音频和富剪贴板恢复分别打开可靠流。默认实现延续 TCP 直连，Host 继续通过现有监听器接受连接。
 - Host TLS 证书验证、密码、设备证明、首次本机批准和业务通道绑定继续由会话协议处理。传输提供方只有返回可直达的 Host 地址时，客户端才会协商现有 QUIC 视频及其恢复功能。中转提供方应省略这一地址。
 - 运行 `dotnet run --project src/RelaxDesk.Tests` 检查会话、认证与各传输通道。运行 `dotnet run --project src/RelaxDesk.Tests -- --clipboard-recovery-tls` 检查富剪贴板恢复，包括证书替换拒绝。替代传输测试通过现有仅限回环的 TCP 转发器，验证可替换流和端到端 TLS，跨 NAT 中转需要阶段 C 验证。
-- 性能基线沿用[现有 Android LAN 报告](../benchmarks/2026-11-28-s9380-60fps-drops.md)。后续实机用同一 Host、低端 Android 平板、编解码路径和持续滚动负载，先复测 LAN，再对照 P2P 与 Relay。采集实际变化帧率、接收和解码队列、Surface 提交、丢帧及 CPU/GPU/温度。具体采集入口见[采集方法](BENCHMARK-COLLECTION.md)。Windows/Android 实机回归和低端平板基线待测，阶段 A 的完整退出条件仍待验收。
+- 性能基线沿用[现有 Android LAN 报告](../../benchmarks/2026-11-28-s9380-60fps-drops.md)。后续实机用同一 Host、低端 Android 平板、编解码路径和持续滚动负载，先复测 LAN，再对照 P2P 与 Relay。采集实际变化帧率、接收和解码队列、Surface 提交、丢帧及 CPU/GPU/温度。具体采集入口见[采集方法](../benchmarks/BENCHMARK-COLLECTION.md)。Windows/Android 实机回归和低端平板基线待测，阶段 A 的完整退出条件仍待验收。
 
 ### 阶段 B 设备目录
 
@@ -232,7 +232,7 @@ Host 编码前 GPU 等比降采样，支持原始/4K/1440p/1080p/720p（能力�
 
 ### Ubuntu Server 公网验收（2026-12-01）
 
-[测试服务器配置示例](../packaging/relay/servers.example.json)记录了 Ubuntu 和 Windows 两台 Relay 的 HTTPS 地址与目录 UUID。可将 `origin` 和 `serverId` 分别填入 Host 或 Viewer 的「设备目录」设置。使用测试自签证书时，先通过可信渠道核对该服务器的证书指纹。
+[测试服务器配置示例](../../packaging/relay/servers.example.json)记录了 Ubuntu 和 Windows 两台 Relay 的 HTTPS 地址与目录 UUID。可将 `origin` 和 `serverId` 分别填入 Host 或 Viewer 的「设备目录」设置。使用测试自签证书时，先通过可信渠道核对该服务器的证书指纹。
 
 `b8d84e8` 的 Linux x64 自包含发布包在 Ubuntu 26.04.1 LTS 上通过 `relaxdesk-relay.service` 运行。服务使用专用低权限账户并启用开机启动，SQLite 位于 `/var/lib/relaxdesk-relay/relay.db`。服务器以包含公网 IP SAN 的试测自签证书提供 8443/TCP HTTPS。外部测试客户端显式信任所核对证书，`/healthz` 和 `/v1/directory` 均返回 HTTP 200。
 

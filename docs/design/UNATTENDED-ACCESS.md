@@ -25,7 +25,7 @@
 
 覆盖 Windows 11 Home 实体机、Windows Server 本地机器或 VM、目标云服务器。记录每项的 TLS 可达性、Windows 会话、桌面、首帧、键鼠和恢复耗时。测试连接中锁屏、锁后新连接、空闲与活跃 Viewer 场景下断开 MSTSC、Windows 注销与重启、UAC 往返、输出移除恢复、多用户授权隔离、服务升级恢复和卸载。云端退出条件为无需再次打开 MSTSC，即可从 Viewer 完成 Windows 解锁并控制普通桌面。模拟 TLS、WTS 和媒体测试用于回归。
 
-云端当前证据与具体时间线见 [MSTSC 断开故障与验收](RDP-DISCONNECT-INVESTIGATION.md)。
+云端当前证据与具体时间线见 [MSTSC 断开故障与验收](../acceptance/RDP-DISCONNECT-INVESTIGATION.md)。
 
 机器级锁屏授权写入 Broker 的受保护安装记录，默认为关闭。启用要求安装记录、当前服务注册和已验证的 LocalSystem Worker 部署全部一致。安装升级保留原账户的授权，移除 Worker 的升级清除该授权。生产 Broker 要求机器授权同时绑定 Viewer 设备指纹和 Host TLS 证书指纹，才能签发锁屏租约。
 
@@ -57,7 +57,7 @@ Host 转发输入时会携带该 Viewer 显示代次对应的 Worker 代次。�
 
 Windows Host 的 `--locked-console-transport-contract` 将设备证明、Broker 恢复决策、生产 Host 媒体、命名管道和 Viewer 协议串在一条回环 TLS 连接内。它验证锁屏首帧、解锁后新画面及两次确认后的输入，模拟 WTS、桌面和输入。此检查已加入源码与安装负载验证脚本。
 
-本轮验证记录为 .NET SDK 11.0.100 Release 构建 0 个警告、0 个错误；核心套件 14,832 项通过，Broker 跨进程套件 122 项通过，Host 回环 TLS 锁屏交接用例通过，新增 HostShell loopback 附加契约 16 项通过。真实 WTS 控制台附加、Winlogon 画面和实际键鼠仍待 Windows 实机验证；完整记录、实机步骤和缺失证据见[无人值守 MSTSC 断开验收](UNATTENDED-RDP-ACCEPTANCE.md)。
+本轮验证记录为 .NET SDK 11.0.100 Release 构建 0 个警告、0 个错误；核心套件 14,832 项通过，Broker 跨进程套件 122 项通过，Host 回环 TLS 锁屏交接用例通过，新增 HostShell loopback 附加契约 16 项通过。真实 WTS 控制台附加、Winlogon 画面和实际键鼠仍待 Windows 实机验证；完整记录、实机步骤和缺失证据见[无人值守 MSTSC 断开验收](../acceptance/UNATTENDED-RDP-ACCEPTANCE.md)。
 
 普通桌面 Host 使用自动采集模式，先尝试 DXGI。若初始化返回设备不支持或找不到输出，或原生采集模块加载失败，改用 GDI 并写入 `capture_fallback`。锁屏采集使用独立 Worker，Windows 必须为恢复后的控制台提供显示输出。
 
@@ -71,7 +71,7 @@ Windows Host 的 `--locked-console-transport-contract` 将设备证明、Broker 
    可以启用 [TOTP 设备准入](TOTP-DEVICE-ADMISSION.md) 处理首次连接。锁屏和断开 RDP 仍须预先由本机管理员授权该设备及 Host TLS 指纹。Broker 独立验证受保护的机器配置和设备私钥证明。
 
 3. 保持 Windows 账户登录，断开 MSTSC。用已授权 Viewer 重新连接，确认出现 Windows 锁屏，输入由 Windows 验证的解锁凭据。通过**同一条 Viewer 连接**验证普通桌面的画面与键鼠。确认期间无需重新打开 MSTSC，锁屏连接中也没有剪贴板、文件和音频通道。
-4. 保存 [MSTSC 日志](RDP-DISCONNECT-INVESTIGATION.md)。成功时应能关联 `locked_console_device_verified`、`locked_console_session_recovered`、`locked_console_worker_ready` 和 `service_desktop_transition`，并确认原 Host PID 没有改变。如果生产环境拒绝附加，保存 `locked_console_recovery_failed` 的 Win32 错误码以及当前控制台、原 WTS 会话和 Broker 版本。
+4. 保存 [MSTSC 日志](../acceptance/RDP-DISCONNECT-INVESTIGATION.md)。成功时应能关联 `locked_console_device_verified`、`locked_console_session_recovered`、`locked_console_worker_ready` 和 `service_desktop_transition`，并确认原 Host PID 没有改变。如果生产环境拒绝附加，保存 `locked_console_recovery_failed` 的 Win32 错误码以及当前控制台、原 WTS 会话和 Broker 版本。
 5. 验证密码错误和未授权设备不能触发恢复。点击「撤销授权」，再验证旧锁屏租约终止且新连接不能取得锁屏权限。
 
 ## 本轮源码状态（2026-11-29）
@@ -85,6 +85,6 @@ Windows Host 的 `--locked-console-transport-contract` 将设备证明、Broker 
 - Viewer 在 5 次/120 秒窗口内允许 `admission-pending-v5`，并在已进入桌面恢复时允许 `admission-busy-v5`，跨过断开→附加→租约重建的 2–4 秒窗口。
 - 显式停止共享和撤销机器授权都会释放 loopback helper 并抑制/阻止再次附加。
 
-契约验证（真实 Host 进程 + TLS/媒体 + 跨进程测试 Broker，合成 WTS/RDP 客户端）覆盖：Viewer 已连接时断开、附加先于租约重建、新 Viewer 重连、停止抑制、撤销释放。实机 Server 2022 的两个场景、锁定桌面和另一用户控制台仍未验证；步骤、预期日志与缺失证据见[无人值守 MSTSC 断开验收](UNATTENDED-RDP-ACCEPTANCE.md)。
+契约验证（真实 Host 进程 + TLS/媒体 + 跨进程测试 Broker，合成 WTS/RDP 客户端）覆盖：Viewer 已连接时断开、附加先于租约重建、新 Viewer 重连、停止抑制、撤销释放。实机 Server 2022 的两个场景、锁定桌面和另一用户控制台仍未验证；步骤、预期日志与缺失证据见[无人值守 MSTSC 断开验收](../acceptance/UNATTENDED-RDP-ACCEPTANCE.md)。
 
 以下按用户要求作为独立验收项，留到本轮闭环后推进：Windows 注销、开机无人登录、Windows Home、无显示输出。

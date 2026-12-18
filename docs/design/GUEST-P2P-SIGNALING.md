@@ -40,7 +40,7 @@ dotnet build src/RelaxDesk.Tests -p:RelaxDeskIceTests=true
     └──── ICE 选路 → QUIC → 控制流认证及业务流 ──────────┘
 ~~~
 
-[当前 ICE 交换](../src/RelaxDesk.Core/Transport/IceVideoProtocol.cs)依赖已认证的控制流。[现有 Host 信令](../src/RelaxDesk.Core/Rendezvous/DeviceRelayHost.cs)消费中继通道请求。独立 WSS 可保持旧消息格式和票据用途不变，代价是每个自愿加入的 Host 多一条空闲连接。只在服务器和 Host 都开启功能时建立。首版不做第三方通用 STUN、TURN、任意 TCP 代理或公网目标探测服务。
+[当前 ICE 交换](../../src/RelaxDesk.Core/Transport/IceVideoProtocol.cs)依赖已认证的控制流。[现有 Host 信令](../../src/RelaxDesk.Core/Rendezvous/DeviceRelayHost.cs)消费中继通道请求。独立 WSS 可保持旧消息格式和票据用途不变，代价是每个自愿加入的 Host 多一条空闲连接。只在服务器和 Host 都开启功能时建立。首版不做第三方通用 STUN、TURN、任意 TCP 代理或公网目标探测服务。
 
 ## 一次协商
 
@@ -74,9 +74,9 @@ dotnet build src/RelaxDesk.Tests -p:RelaxDeskIceTests=true
 
 ## 最关键的实现工作：让控制流从直连开始
 
-[Host 握手](../src/RelaxDesk.Host/Media/VideoHostSession.Handshake.cs)当前接收 SslStream，已有 QUIC 升级依赖先前会话。仅替换 ICE 消息载体不能实现访客模式。
+[Host 握手](../../src/RelaxDesk.Host/Media/VideoHostSession.Handshake.cs)当前接收 SslStream，已有 QUIC 升级依赖先前会话。仅替换 ICE 消息载体不能实现访客模式。
 
-1. 在 Core 分离候选收集与交换，复用 [libjuice](../src/RelaxDesk.Core/Transport/LibjuiceIceVideoPath.cs) 的实际 UDP socket 和回环桥。聚合一次候选后发送。验证结构化候选重建后仍能双向提名。成功后把 ICE 实例及桥的所有权转给直连会话，释放信令时不可一并释放。
+1. 在 Core 分离候选收集与交换，复用 [libjuice](../../src/RelaxDesk.Core/Transport/LibjuiceIceVideoPath.cs) 的实际 UDP socket 和回环桥。聚合一次候选后发送。验证结构化候选重建后仍能双向提名。成功后把 ICE 实例及桥的所有权转给直连会话，释放信令时不可一并释放。
 2. 先验证最小原型。Host 在提名路径接受新的 QUIC 连接，使用独立协议标识；Viewer 在首条双向可靠流上建立现有控制 TLS，固定已核对的 Host 证书。原型保留内层 TLS，测量握手成本后再决定是否抽象安全流。必须验证两端平台能在没有旧控制流和升级票据时启动。
 3. 在该安全流先交换直接连接挑战，Viewer 用 Start 临时私钥签名双方协商记录摘要和 Host 新鲜随机数，双方核对包含两份候选摘要的同一记录。Host 只消费一次待连接状态。此后才交给正常认证入口。任何信令消息都不能替代 Host 登录或审批。
 4. 将附件和恢复策略约束到本条直连。缺少直连承载的可选功能显示不可用，控制或视频无法直连则结束。不得构建 DeviceRelayTransport、使用旧中继缓存或自动切换目录。信令 Done 仅用于释放资源及统计，不授予权限。已完成的直连不依赖后台在线。

@@ -6,7 +6,7 @@
 
 此链路用于普通桌面中的管理员窗口，以及已有授权连接期间出现的 Windows UAC 安全桌面。UAC 画面由同一交互会话的 SYSTEM 辅助进程采集，经独立、已认证的本机画面管道交给普通 Host 编码与加密发送。切换时更新显示代次，Viewer 显示新画面之前不接收新桌面输入；旧点击不会自动作用于 UAC 按钮。返回普通桌面后恢复原采集路径。
 
-只接受未锁定会话的 Default/Winlogon；Winlogon 还要求前台是 Windows 系统目录中的 consent.exe。未知安全界面、无法验证的状态、锁屏或登录桌面不按 UAC 授权。该功能不关闭 UAC、不修改系统策略、不代表锁屏登录或重启后自动共享。仅普通模式仍会暂停采集与输入。支持及实测范围见 [UAC 与任务栏验收](UAC-DESKTOP-VALIDATION.md)。
+只接受未锁定会话的 Default/Winlogon；Winlogon 还要求前台是 Windows 系统目录中的 consent.exe。未知安全界面、无法验证的状态、锁屏或登录桌面不按 UAC 授权。该功能不关闭 UAC、不修改系统策略、不代表锁屏登录或重启后自动共享。仅普通模式仍会暂停采集与输入。支持及实测范围见 [UAC 与任务栏验收](../acceptance/UAC-DESKTOP-VALIDATION.md)。
 
 ## Windows Server Administrator 直接安装与共享
 
@@ -43,7 +43,7 @@ HostUi/RelaxDesk.HostShell.exe --restricted-host-launch-probe Host/RelaxDesk.Hos
 
 成功使用服务输入时，Host 日志包含 `input_route=service-system-worker`；普通模式为 `input_route=ordinary-user`。服务路径启动失败时报告 `service_input_start_failed` 并拒绝本次连接，不静默降级。断开、设备撤销、服务停止或会话失效会关闭输入授权；正常结束必须收到释放按键/鼠标的确认。
 
-系统服务协调租约中断后，手动共享的 TCP/TLS 监听继续运行。当前 Viewer 授权结束，恢复原 Windows 会话和协调租约后可重新连接。MSTSC 断开期间画面和输入仍取决于原 Windows 会话、桌面及显示设备。复现方法和日志位置见 [MSTSC 断开故障与验收](RDP-DISCONNECT-INVESTIGATION.md)。
+系统服务协调租约中断后，手动共享的 TCP/TLS 监听继续运行。当前 Viewer 授权结束，恢复原 Windows 会话和协调租约后可重新连接。MSTSC 断开期间画面和输入仍取决于原 Windows 会话、桌面及显示设备。复现方法和日志位置见 [MSTSC 断开故障与验收](../acceptance/RDP-DISCONNECT-INVESTIGATION.md)。
 
 可执行真实窗口切换测试（会创建两个临时测试窗口并移动鼠标）：
 
@@ -54,4 +54,4 @@ HostUi/RelaxDesk.HostShell.exe --physical-input-switch-probe service C:/Temp/rel
 
 使用新的输出文件路径，以普通用户运行。第二条要求已更新并连接对应账户的系统服务。测试在两个普通窗口之间切换 12 次，逐一核对鼠标与 F8 的按下/释放；它不代表管理员目标窗口、UAC、真实 Viewer 双机或物理 input-to-photon 已通过。管理员窗口还需使用 Viewer 自带 `--elevated-key-probe`、`--elevated-mouse-probe` 在目标机显式提升后进行远程输入验收。
 
-本机 Server 的真实服务与管理员窗口验收记录见 [服务输入修复与验证](SERVICE-INPUT-VALIDATION.md)。
+本机 Server 的真实服务与管理员窗口验收记录见 [服务输入修复与验证](../acceptance/SERVICE-INPUT-VALIDATION.md)。

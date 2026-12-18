@@ -34,7 +34,7 @@
 | 硬件/软件编码选择 | 不可选 | Windows Viewer 可选自动、优先硬件或仅软件，Host 策略可限制，Viewer 显示实际编码器和回退原因 | 已通过 WPF 回环，待补其他设备的硬件对照 |
 | 码控 / GOP / profile | 服务端自动 | CBR、峰值受限 VBR、恒定质量及 GOP 可配置，H.264 profile 由编码器选择 | 已接入，支持范围取决于本机 MFT |
 | 帧率 / 目标码率 | 无直接选项（由体验档位间接影响） | 15–144 FPS、0.5–100 Mbit/s 档位 | RelaxDesk 更细 |
-| 自动质量 | 带宽自动检测 | 基于 RTT、丢包、队列与掉帧（[AutomaticVideoQuality.cs](../src/RelaxDesk.Core/Media/AutomaticVideoQuality.cs)） | 机制不同，各有取舍 |
+| 自动质量 | 带宽自动检测 | 基于 RTT、丢包、队列与掉帧（[AutomaticVideoQuality.cs](../../src/RelaxDesk.Core/Media/AutomaticVideoQuality.cs)） | 机制不同，各有取舍 |
 | 分辨率 | 连接前设置 + 会话内动态调整 | 连接前与会话内手动上限；Windows Viewer 可按窗口尺寸调整编码上限 | 已实现编码分辨率跟随，物理桌面的显示模式保持独立 |
 | 多显示器 | 逐台映射到本地显示器（`use multimon`） | 单屏、并集画布或逐屏窗口，超限布局使用独立媒体流 | 双 4K 合成验收通过，物理混合 DPI 布局待测 |
 | 缩放 | 智能缩放 / 本机缩放 | 适应窗口 / 1:1 物理像素 / 自定义缩放（本机） | 接近 |
@@ -70,10 +70,10 @@
 
 | 位置 | 配置项 |
 | --- | --- |
-| 全局默认（[ViewerPreferencesStore.cs:9-28](../src/RelaxDesk.Windows/Connection/ViewerPreferencesStore.cs#L9-L28)） | 全屏、GPU 渲染、记住连接、网络模式（自动/TCP/UDP）、文件限速、缩放、帧率、目标码率、分辨率上限、自动质量、音频质量、RGB 无损、H.264 4:4:4、麦克风设备/增益/静音 |
+| 全局默认（[ViewerPreferencesStore.cs:9-28](../../src/RelaxDesk.Windows/Connection/ViewerPreferencesStore.cs#L9-L28)） | 全屏、GPU 渲染、记住连接、网络模式（自动/TCP/UDP）、文件限速、缩放、帧率、目标码率、分辨率上限、自动质量、音频质量、RGB 无损、H.264 4:4:4、麦克风设备/增益/静音 |
 | 每设备覆盖（`SavedComputer.Preferences`） | 同上整套参数，可逐设备不同 |
-| 连接中（会话菜单，[SessionToolbar.xaml.cs:106-142](../src/RelaxDesk.Viewer/Session/SessionToolbar.xaml.cs#L106-L142)） | 帧率、码率、分辨率上限、自动质量、显示器、缩放、刷新画面、音频、麦克风、统计 |
-| Host（[HostWindow.xaml](../src/RelaxDesk.HostShell/Connection/HostWindow.xaml)） | 监听地址/端口、登录用户名密码、TOTP、受信任设备、系统服务、诊断日志、视频上限及编码路径策略 |
+| 连接中（会话菜单，[SessionToolbar.xaml.cs:106-142](../../src/RelaxDesk.Viewer/Session/SessionToolbar.xaml.cs#L106-L142)） | 帧率、码率、分辨率上限、自动质量、显示器、缩放、刷新画面、音频、麦克风、统计 |
+| Host（[HostWindow.xaml](../../src/RelaxDesk.HostShell/Connection/HostWindow.xaml)） | 监听地址/端口、登录用户名密码、TOTP、受信任设备、系统服务、诊断日志、视频上限及编码路径策略 |
 | 命令行 | Host：监听/采集后端；Viewer：大量诊断与契约测试入口 |
 
 Windows Viewer 还提供编码与解码偏好、码控、质量、GOP、渲染和组合键归属。Host 策略见 §7。
@@ -88,13 +88,13 @@ Windows Viewer 还提供编码与解码偏好、码控、质量、GOP、渲染�
 - **需求**：Viewer 逐设备选择"自动 / 优先硬件 / 仅软件"；选择进入协议；Host 按策略执行并把**实际生效值**（含编码器名称，如 `NVIDIA H.264 Encoder MFT`）回显；发生降级时给出原因。
 - **价值**：部分核显/驱动在滚动文字上有块状伪影，可强制软件编码；低端 CPU、虚拟机、远程桌面里的虚拟机可强制硬件；排障时能复现"到底是哪条路径"。
 - **负载保护**：普通桌面的 H.264 软件编码按最近八次编码提交耗时调整发送帧率，目标为编码工作占用约 85% 的帧时间，恢复时逐步升档。当前生效帧率由 Viewer 的实际路径信息显示。该保护只调整帧节奏，独立分辨率策略见 P1-2。
-- **4:2:0 软件编码耗时**：Host 先复用两行色度数据，再用 SSE2 每批处理四个像素的五点滤波和加权。同机三轮 2560×1440 编码 P95 从 51.82–52.09 ms 降至 10.05–10.25 ms，233 组预编码 NV12 样本的字节摘要一致。已通过 Viewer 负载保护、实屏缩放和独立流硬编回退检查。[基准与复测命令](../benchmarks/2026-12-07-software-h264-encode.md)
-- **办公滚动回环**：本机 2560×1440 HDR 的绘制到 WPF 提交 P95，基线软编为 208.58–215.62 ms，优化后软编为 130.66–132.98 ms，硬编为 123.95–131.49 ms。位图探针可指定软编或硬编，并核对每个提交帧使用的路径。两台 Windows 设备经实际链路的结果待采集。[实屏 A/B](../benchmarks/2026-12-07-software-h264-encode.md#1440p-实屏办公滚动)
-- **实屏采样节奏**：在同一 2560×1440 HDR 桌面，连续靶面恢复 WPF 默认合成后，WGC 源帧间隔 P95 从 62.50 降至 41.67 ms。同一 Host 的 4:2:0、4:4:4 和 RGB 实屏回环提交达到 26.81–28.88 FPS，独立靶面的硬编回环达到 28.94–29.40 FPS。靶面准备、源帧到接收及 WPF 提交现在可以分别计时。[靶面与采集对照](../benchmarks/2026-12-07-software-h264-encode.md#连续靶面的-wpf-合成对照)
-- **帧率与待采集时间**：30 FPS 档将采集等待计入 Host 帧预算后，4:2:0 软编在五对 1440p HDR 回环中的提交 FPS 中间值由 28.58 升至 29.62，绘制至提交 P95 中间值由 71.10 降至 60.93 ms。60 FPS 档已进行显式协商和短样本测试，同机 4:2:0 硬编的 WPF 提交为 46.03–47.73 FPS。保持相同名义滚动速度的双机对照仍待采样。[档位与调度对照](../benchmarks/2026-12-07-software-h264-encode.md#30-与-60-fps-的实屏档位对照)
-- **WGC 高帧率采集**：在 144 Hz HDR 实屏中，60 FPS 档将 WGC 最小更新间隔从 16 ms 调整至 8.33 ms，直接采集从约 48 提升至 58.91 FPS。两对生产回环中，4:2:0 硬编的 WPF 提交从 44.68–48.27 提升至 55.82–59.13 FPS，软编从 44.17–44.31 提升至 54.28–55.27 FPS。尾延迟随轮次波动。30 FPS 档恢复系统默认间隔，解包后的 Host 和 Viewer 已通过本机实屏复测。[WGC 对照和解包验证](../benchmarks/2026-12-07-software-h264-encode.md#wgc-高帧率采集间隔)
-- **30 秒稳态复测**：两对硬编实屏回环的提交从 47.60 提升到 55.70–56.12 FPS，绘制至 WPF 提交 P95 从 46.58–46.76 升至 48.25–48.90 ms。另有一轮基线 4:4:4 和两轮新版 4:4:4 完成全窗口。已保留无法取得有效靶面标记的样本，双机对照仍待实测。[稳态样本与边界](../benchmarks/2026-12-07-software-h264-encode.md#30-秒稳态复测)
-- **解包角色的 60 FPS 合成稳态**：同一对解包应用在 1440p 下正序和反序各测试五种模式，每轮测量约 30 秒。WPF 提交为 58.83–59.03 FPS，提交间隔 P95 为 18.46–18.96 ms。4:4:4 解码 P95 为 9.47–9.60 ms。实屏工作负载及物理双机性能仍待测。[各模式记录](../benchmarks/2026-12-07-software-h264-encode.md#解包角色的-60-fps-合成稳态)
+- **4:2:0 软件编码耗时**：Host 先复用两行色度数据，再用 SSE2 每批处理四个像素的五点滤波和加权。同机三轮 2560×1440 编码 P95 从 51.82–52.09 ms 降至 10.05–10.25 ms，233 组预编码 NV12 样本的字节摘要一致。已通过 Viewer 负载保护、实屏缩放和独立流硬编回退检查。[基准与复测命令](../../benchmarks/2026-12-07-software-h264-encode.md)
+- **办公滚动回环**：本机 2560×1440 HDR 的绘制到 WPF 提交 P95，基线软编为 208.58–215.62 ms，优化后软编为 130.66–132.98 ms，硬编为 123.95–131.49 ms。位图探针可指定软编或硬编，并核对每个提交帧使用的路径。两台 Windows 设备经实际链路的结果待采集。[实屏 A/B](../../benchmarks/2026-12-07-software-h264-encode.md#1440p-实屏办公滚动)
+- **实屏采样节奏**：在同一 2560×1440 HDR 桌面，连续靶面恢复 WPF 默认合成后，WGC 源帧间隔 P95 从 62.50 降至 41.67 ms。同一 Host 的 4:2:0、4:4:4 和 RGB 实屏回环提交达到 26.81–28.88 FPS，独立靶面的硬编回环达到 28.94–29.40 FPS。靶面准备、源帧到接收及 WPF 提交现在可以分别计时。[靶面与采集对照](../../benchmarks/2026-12-07-software-h264-encode.md#连续靶面的-wpf-合成对照)
+- **帧率与待采集时间**：30 FPS 档将采集等待计入 Host 帧预算后，4:2:0 软编在五对 1440p HDR 回环中的提交 FPS 中间值由 28.58 升至 29.62，绘制至提交 P95 中间值由 71.10 降至 60.93 ms。60 FPS 档已进行显式协商和短样本测试，同机 4:2:0 硬编的 WPF 提交为 46.03–47.73 FPS。保持相同名义滚动速度的双机对照仍待采样。[档位与调度对照](../../benchmarks/2026-12-07-software-h264-encode.md#30-与-60-fps-的实屏档位对照)
+- **WGC 高帧率采集**：在 144 Hz HDR 实屏中，60 FPS 档将 WGC 最小更新间隔从 16 ms 调整至 8.33 ms，直接采集从约 48 提升至 58.91 FPS。两对生产回环中，4:2:0 硬编的 WPF 提交从 44.68–48.27 提升至 55.82–59.13 FPS，软编从 44.17–44.31 提升至 54.28–55.27 FPS。尾延迟随轮次波动。30 FPS 档恢复系统默认间隔，解包后的 Host 和 Viewer 已通过本机实屏复测。[WGC 对照和解包验证](../../benchmarks/2026-12-07-software-h264-encode.md#wgc-高帧率采集间隔)
+- **30 秒稳态复测**：两对硬编实屏回环的提交从 47.60 提升到 55.70–56.12 FPS，绘制至 WPF 提交 P95 从 46.58–46.76 升至 48.25–48.90 ms。另有一轮基线 4:4:4 和两轮新版 4:4:4 完成全窗口。已保留无法取得有效靶面标记的样本，双机对照仍待实测。[稳态样本与边界](../../benchmarks/2026-12-07-software-h264-encode.md#30-秒稳态复测)
+- **解包角色的 60 FPS 合成稳态**：同一对解包应用在 1440p 下正序和反序各测试五种模式，每轮测量约 30 秒。WPF 提交为 58.83–59.03 FPS，提交间隔 P95 为 18.46–18.96 ms。4:4:4 解码 P95 为 9.47–9.60 ms。实屏工作负载及物理双机性能仍待测。[各模式记录](../../benchmarks/2026-12-07-software-h264-encode.md#解包角色的-60-fps-合成稳态)
 - **验收**：`test-software` 采集后端已存在，可做端到端契约；双机 A/B 用现有 `--office-text-quality software|hardware` 与 `--text-quality-suite` 对比文字清晰度，用 `scripts/measure-resources.ps1` 对比 CPU/GPU。
 
 ### P0-2 体验档位（预设）替代裸参数
@@ -103,7 +103,7 @@ Windows Viewer 还提供编码与解码偏好、码控、质量、GOP、渲染�
 - **需求**：5 个档位（办公 / 文字清晰 / 视频流畅 / 省流弱网 / 兼容模式）+ 自定义；选择档位即写入一组参数；手动改任一参数退回"自定义"（与 MSTSC 体验页的行为一致）。
 - **落点**：`ViewerPreferences` 增加档位字段；连接属性「画面」页与会话菜单共用同一套映射；每设备可覆盖。
 - **风险**：档位与逐设备覆盖、自动质量之间的优先级要明确（建议：档位是参数模板，自动质量是运行时策略，二者不互相改写）。
-- **验收**：契约测试覆盖"档位 → 参数组 → 持久化 → 连接时应用"；更新 [VIEWER-UI.md](VIEWER-UI.md)。
+- **验收**：契约测试覆盖"档位 → 参数组 → 持久化 → 连接时应用"；更新 [VIEWER-UI.md](../guides/VIEWER-UI.md)。
 
 ### P0-3 解码与渲染策略（纯 Viewer，本地生效，不改协议）
 
@@ -127,13 +127,13 @@ Windows Viewer 还提供编码与解码偏好、码控、质量、GOP、渲染�
 
 ### P1-1 码控与质量参数
 
-- CBR、峰值受限 VBR、恒定质量（CQ）、质量等级和 GOP 秒数已接入。B 帧维持 0 以满足低延迟顺序输出。两种本机 MFT 已验证 slice 控制，当前整帧传输仍会丢弃不完整的帧，保留编码器默认分片。[多 slice 实测](../benchmarks/2026-12-06-h264-slice-probe.md)
+- CBR、峰值受限 VBR、恒定质量（CQ）、质量等级和 GOP 秒数已接入。B 帧维持 0 以满足低延迟顺序输出。两种本机 MFT 已验证 slice 控制，当前整帧传输仍会丢弃不完整的帧，保留编码器默认分片。[多 slice 实测](../../benchmarks/2026-12-06-h264-slice-probe.md)
 - **动机**：CBR 在静态办公画面下浪费码率，在滚动时又可能不够；文字场景更吃质量而不是码率。MSTSC 不暴露这些，但 RelaxDesk 可以给出"默认自动 + 高级可调"。
 - **风险**：不同厂商 MFT 对属性支持差异大（设置失败必须可探测）；CQ 模式下码率不可控，弱网可能爆量，需要同时提供码率上限。
 
 ### P1-2 自适应策略参数
 
-- [自动画质策略](../src/RelaxDesk.Core/Media/AutomaticVideoQuality.cs) 以至少 4 秒为采样窗口，连续 2 个拥塞窗口降档，常规升档在流畅优先和省流优先模式下分别需要 6 和 8 个健康窗口。拥塞降档后，连续 3 个窗口达到画面交付和链路稳定要求时，可以提前逐级回升至降档前的帧率和码率。全部变更之间至少间隔 10 秒。
+- [自动画质策略](../../src/RelaxDesk.Core/Media/AutomaticVideoQuality.cs) 以至少 4 秒为采样窗口，连续 2 个拥塞窗口降档，常规升档在流畅优先和省流优先模式下分别需要 6 和 8 个健康窗口。拥塞降档后，连续 3 个窗口达到画面交付和链路稳定要求时，可以提前逐级回升至降档前的帧率和码率。全部变更之间至少间隔 10 秒。
 - Windows Viewer 已提供码率和 FPS 上限、流畅优先或省流优先、允许自动降低分辨率。省流优先从较低的码率起步，拥塞时更快降低码率，恢复后逐步提高码率。
 - Windows 和 Android Viewer 在同一会话内记住 Host 已确认的帧率、码率和分辨率上限。即使随后降档时 Host 回报无需夹取，自动画质仍保留已知上限，并跳过生效值相同的请求。WPF TLS 回环在 15 FPS、2 Mbit/s、720p 的限制下复现并验证了重复请求修复，也检查了手动调档仍能收到 Host 的限制原因。原始日志位于 `build/mstsc-latched-host-video-limits`。
 - Windows Viewer 开启自动画质时，文件传输限速按 Host 已确认的目标码率计算，文件通道建立和重新附加时均使用当前会话值。WPF TLS 回环确认 2 Mbit/s、100 kbit/s 和恢复至 2 Mbit/s 时，文件载荷上限分别为 62,500、3,125 和 62,500 字节/秒。待确认的请求不会提前调整限速。窗口跟随、切换手动画质及文件续传回归通过。日志位于 `build/mstsc-confirmed-file-budget`。
@@ -148,24 +148,24 @@ Windows Viewer 还提供编码与解码偏好、码控、质量、GOP、渲染�
 - Windows Viewer 按设备记住最近一次成功显示的手动选择。重新连接时仅在当前 Host 授权范围内按物理显示器标识恢复。显示器缺失、替换或不在当前授权范围内时，保留 Host 的初始选择。
 - 「所有显示器」在混合 DPI 或旋转的布局中沿用物理像素画布，菜单提示可切换到单独的显示器。
 - Windows Viewer 的 GPU 和兼容位图渲染均可从显示器菜单打开逐屏窗口。超出单帧上限的布局使用独立媒体流。
-- 相关代码：[DisplayTopology.Select](../src/RelaxDesk.Core/Display/Displays.cs#L29-L31)（`all` 为并集）、[HostDisplaySession](../src/RelaxDesk.Host/Media/HostDisplaySession.cs)。
+- 相关代码：[DisplayTopology.Select](../../src/RelaxDesk.Core/Display/Displays.cs#L29-L31)（`all` 为并集）、[HostDisplaySession](../../src/RelaxDesk.Host/Media/HostDisplaySession.cs)。
 
 #### 逐显示器窗口的设计验证
 
 选中「所有显示器」后，在会话显示器菜单选择「为每台显示器打开窗口」。各窗口从同一个解码帧裁出自己的物理像素区域，可独立移动和调整大小。主会话保留总览和会话工具栏。附属窗口使用本机 Windows 系统组合键，普通键鼠输入按焦点和当前 Host 权限发送。选择单屏、拓扑变化或断开会关闭这些窗口。
 
-前台逐屏窗口在点击或滚动前同步已按住的 Ctrl、Shift 和 Alt，失焦时释放已转发的修饰键。独立流窗口的修饰键按下和指针操作携带同一个显示器 ID 与代次。`--display-pointer-input-contracts` 在本机以自有 WPF 窗口和 HWND 检查共享画布和独立流的位图、GPU 输入入口，核对 Win 键归于本机、修饰键先于指针操作、失焦仅释放一次及后台操作被拒绝。该验证检查 Viewer 队列，物理键盘和两端实际输入仍按双机清单复测。[双机复测](PHYSICAL-ACCEPTANCE.md#mstsc-对齐双机复测)
+前台逐屏窗口在点击或滚动前同步已按住的 Ctrl、Shift 和 Alt，失焦时释放已转发的修饰键。独立流窗口的修饰键按下和指针操作携带同一个显示器 ID 与代次。`--display-pointer-input-contracts` 在本机以自有 WPF 窗口和 HWND 检查共享画布和独立流的位图、GPU 输入入口，核对 Win 键归于本机、修饰键先于指针操作、失焦仅释放一次及后台操作被拒绝。该验证检查 Viewer 队列，物理键盘和两端实际输入仍按双机清单复测。[双机复测](../acceptance/PHYSICAL-ACCEPTANCE.md#mstsc-对齐双机复测)
 
 本次 Release 回归通过 4 个逐屏指针场景、92 项 WPF 输入适配检查、445 项 WPF/原生键盘路由检查及 4 个实际 Host/TLS 合成逐屏用例。日志位于 `build/mstsc-display-pointer-input`。
 
 GPU 模式下，解码线程复用同一帧提交各窗口的交换链。WPF 在释放交换链后关闭对应的 HWND。原生探针验证各窗口的裁切像素和零整帧 CPU 读回，Viewer 的 `--gpu-display-session-contracts` 验证回环会话中的多窗口提交、单窗关闭和会话资源回收。
 
-[DisplayWindowLayout](../src/RelaxDesk.Core/Display/DisplayWindowLayout.cs) 验证了几何契约。它按同一套边缘舍入规则划分降采样帧，避免相邻窗口的边界重叠或遗漏。输入先从各窗口视口换算到源显示器的物理像素，再映射到 Host 现有的虚拟桌面坐标。旋转已体现在 Host 发布的物理矩形内。旧拓扑代数、窗口黑边、未获授权的区域及重叠布局均有回退路径。
+[DisplayWindowLayout](../../src/RelaxDesk.Core/Display/DisplayWindowLayout.cs) 验证了几何契约。它按同一套边缘舍入规则划分降采样帧，避免相邻窗口的边界重叠或遗漏。输入先从各窗口视口换算到源显示器的物理像素，再映射到 Host 现有的虚拟桌面坐标。旋转已体现在 Host 发布的物理矩形内。旧拓扑代数、窗口黑边、未获授权的区域及重叠布局均有回退路径。
 
 | 合成布局 | 虚拟桌面像素 | 显示器像素合计 | 验证结果 |
 | --- | ---: | ---: | --- |
 | 1920×1080 主屏和左上方 800×1280 竖屏 | 3,590,400 | 3,097,600 | 一个 2720×1320 帧可切成两个无重叠区域。画布额外包含 492,800 像素 |
-| 两台并排 3840×2160 显示器 | 16,588,800 | 16,588,800 | 双屏并集超过 8,294,400 像素的单帧限制。各屏独立符合该限制，本机已测双路编码负载。[双路 4K 基准](BENCHMARKS.md#concurrent-4k-h264-encoding) |
+| 两台并排 3840×2160 显示器 | 16,588,800 | 16,588,800 | 双屏并集超过 8,294,400 像素的单帧限制。各屏独立符合该限制，本机已测双路编码负载。[双路 4K 基准](../BENCHMARKS.md#concurrent-4k-h264-encoding) |
 
 用 `RelaxDesk.Tests.exe --display-window-layout` 复核分区、输入和画布上限。Viewer 的 `--display-session-contracts` 验证三个 WPF 窗口共享帧、取样像素与原区域一致，并随单屏切换关闭。在同一混合 DPI 双屏环境中仍需对比单画布与多窗口，记录 p95 显示耗时、窗口之间的显示时间差、每帧读回字节及解码次数。区域编码或多路编码需另测 Host 编码负载、总码率与失效区域恢复。
 
@@ -269,7 +269,7 @@ Windows x64 的软件 NV12 转 BGRA 复用了亮度块和双边插值权重，�
 
 含四像素软解的 Windows x64 自包含角色包 `0.4.2-roles.20261207-075429.g4bd5942` 位于 `build/mstsc-four-pixel-color-roles`。两份 ZIP 的 SHA-256、解包清单的 1,495 个文件和两端的新版原生 DLL 均通过校验。从解包目录运行时，双 4K 软件解码 P95 为 56.51–56.63 ms。单屏硬解故障后只有该屏回到软件解码。4:2:0、4:4:4、RGB 刷新恢复三个同机 1440p 实屏用例也各通过 60 个测量帧。退出码和日志记录位于 `build/mstsc-four-pixel-color-role-verification`。物理双机与输入到发光测量仍待验收。
 
-Viewer 的逐屏详细日志按流绑定记录成功解码帧数、分辨率，以及解码和呈现各自的 GPU 读回字节数。本机双 4K 回环中，纯 GPU 窗口两项读回均为 0。位图路径每屏硬解 12 帧累计读回 398,131,200 字节，即每帧 33,177,600 字节。软解读回为 0。注入硬解故障后，左屏软件流读回为 0，右屏仍报告 12 帧硬解读回。日志位于 `build/mstsc-display-readback-diagnostics`。[现场采集方式](PHYSICAL-ACCEPTANCE.md#mstsc-对齐双机复测)
+Viewer 的逐屏详细日志按流绑定记录成功解码帧数、分辨率，以及解码和呈现各自的 GPU 读回字节数。本机双 4K 回环中，纯 GPU 窗口两项读回均为 0。位图路径每屏硬解 12 帧累计读回 398,131,200 字节，即每帧 33,177,600 字节。软解读回为 0。注入硬解故障后，左屏软件流读回为 0，右屏仍报告 12 帧硬解读回。日志位于 `build/mstsc-display-readback-diagnostics`。[现场采集方式](../acceptance/PHYSICAL-ACCEPTANCE.md#mstsc-对齐双机复测)
 
 逐屏软编按最近八次缩放和编码耗时独立调整该流的帧率上限，初始化耗时不计入样本。Host 的详细日志按显示器记录限帧变化。本机 GDI 采集从 2560×1440 缩放到 1280×720，八个连续关键帧均通过 TLS 解码，计算上限由请求的 144 FPS 降至 41 FPS。该上限来自编码耗时，实测呈现帧率和多路总 CPU 占用需另行测量。
 
@@ -290,7 +290,7 @@ Host 为每条独立流复用可取消的高精度帧等待，`display_media_met
 ### P1-4 键盘归属
 
 - Windows Viewer 的显示设置可选择本机、远程或仅全屏时远程。默认仅全屏，远程转发要求远程画面持有焦点且已获输入授权。
-- `Ctrl+Alt+Home` 和 `Ctrl+Alt+Break` 用于控制本地会话。物理键盘验收见 [画面与输入](ARCHITECTURE.md)。
+- `Ctrl+Alt+Home` 和 `Ctrl+Alt+Break` 用于控制本地会话。物理键盘验收见 [画面与输入](../ARCHITECTURE.md)。
 - `--input-ui-contracts` 用合成按键检查全屏切换和焦点失效时的释放。切换前已转发的 Windows 键会补发一次释放，恢复后也不会转发该次按键剩余的重复或释放事件。已在本机按下的键保留在本机。
 - 位图画面的 WPF 按键事件经过同一套组合键归属判断。回归用例向自有窗口发送「本机」模式下的 Windows 键按下和释放事件，确认事件留给本机处理、远程输入队列保持为空。旧构建会在按下事件冒泡时误入远程队列。复现和复测日志位于 `build/mstsc-bitmap-shortcut-routing`。
 
@@ -304,9 +304,9 @@ Host 为每条独立流复用可取消的高精度帧等待，`display_media_met
 
 | 项 | 说明 |
 | --- | --- |
-| HDR 色调映射模式 | 已跑通本机 HDR 捕获，合成对照量化了白色亮度与高光级差的取舍。保留当前曲线，真实内容双机对照待测。[曲线评估](../benchmarks/2026-12-06-hdr-tone-mapping.md) |
-| HEVC / AV1 | 本机已对照 MFT 激活、同质量码率、逐帧编码时序及 D3D11VA 解码。在目标 0.8 和 1.2 Mbit/s 下，零 B 帧的 AV1 QSV 稳态编码包 P95 约 3 ms，默认帧结构约 243 ms。零 B 帧配置的亮度 PSNR 低 2.90–3.89 dB。双机链路、更多设备与发布授权待验证。[实测](../benchmarks/2026-12-06-hevc-av1-office.md#逐帧送入常驻编码器) |
-| 网络面 | Windows Host 和 Viewer 可为目录 HTTPS 与 Relay WSS 选择是否使用系统代理，默认使用。Viewer 按目录服务地址和 UUID 保存，更新后同步应用于关联设备的 Relay 别名。Host QUIC 媒体监听支持固定 UDP 端口和最多 32 个端口的连续范围。已用实际发送端分片数评估 900 与 1200 字节预算，保留协商预算，暂缓整帧 FEC。本机加密 UDP 回环完成 CUBIC 和 BBR 各三轮弱网对照。64 KiB 丢包场景中，BBR 每轮完整帧由 6 增至 22–23，但有一轮无注入丢包时的 P95 达 277.66 ms。当前继续采用默认 CUBIC，实际链路和 DSCP/QoS 待验收。[分片与 FEC 模型](BENCHMARKS.md#quic-video-fragmentation-and-single-parity-fec-model) · [拥塞算法对照](BENCHMARKS.md#cubic-and-bbr-under-loopback-impairment) |
+| HDR 色调映射模式 | 已跑通本机 HDR 捕获，合成对照量化了白色亮度与高光级差的取舍。保留当前曲线，真实内容双机对照待测。[曲线评估](../../benchmarks/2026-12-06-hdr-tone-mapping.md) |
+| HEVC / AV1 | 本机已对照 MFT 激活、同质量码率、逐帧编码时序及 D3D11VA 解码。在目标 0.8 和 1.2 Mbit/s 下，零 B 帧的 AV1 QSV 稳态编码包 P95 约 3 ms，默认帧结构约 243 ms。零 B 帧配置的亮度 PSNR 低 2.90–3.89 dB。双机链路、更多设备与发布授权待验证。[实测](../../benchmarks/2026-12-06-hevc-av1-office.md#逐帧送入常驻编码器) |
+| 网络面 | Windows Host 和 Viewer 可为目录 HTTPS 与 Relay WSS 选择是否使用系统代理，默认使用。Viewer 按目录服务地址和 UUID 保存，更新后同步应用于关联设备的 Relay 别名。Host QUIC 媒体监听支持固定 UDP 端口和最多 32 个端口的连续范围。已用实际发送端分片数评估 900 与 1200 字节预算，保留协商预算，暂缓整帧 FEC。本机加密 UDP 回环完成 CUBIC 和 BBR 各三轮弱网对照。64 KiB 丢包场景中，BBR 每轮完整帧由 6 增至 22–23，但有一轮无注入丢包时的 P95 达 277.66 ms。当前继续采用默认 CUBIC，实际链路和 DSCP/QoS 待验收。[分片与 FEC 模型](../BENCHMARKS.md#quic-video-fragmentation-and-single-parity-fec-model) · [拥塞算法对照](../BENCHMARKS.md#cubic-and-bbr-under-loopback-impairment) |
 | 诊断 | Viewer 的连接信息可导出会话统计、系统版本、编解码器能力及当前会话的白名单事件。全屏工具栏菜单可开启「显示实时连接统计」，持续显示 FPS、应用层码率、传输方式和控制 RTT。默认关闭，按会话启用。Windows Host 与 Viewer 可选择关闭、标准或详细文件日志。详细级别增加指针与媒体采样，部分采样在下次连接时启用。Host 默认标准，Viewer 默认关闭 |
 | Host 隐私 | 已支持空闲与会话时长超时。已评估候选 Windows API，黑屏共享和阻止本地输入暂缓，见 §7 |
 
@@ -318,8 +318,8 @@ Host 为每条独立流复用可取消的高精度帧等待，`display_media_met
 
 ### 5.1 请求值与生效值
 
-- `VideoSettings` 包含帧率、码率、代次和可选的分辨率上限。Host 可按策略降低请求上限，并用 `VideoLimits` 标明改变的字段。Windows 和 Android 在采用生效配置前共同校验请求序号、代次、各字段上限和策略标志。[画质状态模型](../src/RelaxDesk.Core/Media/VideoSettings.cs)
-- 编码器、码控、GOP 和 QP 通过独立的 `VideoProfile` 在握手中请求。Viewer 根据当前帧和 Host 编码诊断显示实际路径、运行时限制和回退原因。[编码偏好](../src/RelaxDesk.Core/Media/VideoProfile.cs)
+- `VideoSettings` 包含帧率、码率、代次和可选的分辨率上限。Host 可按策略降低请求上限，并用 `VideoLimits` 标明改变的字段。Windows 和 Android 在采用生效配置前共同校验请求序号、代次、各字段上限和策略标志。[画质状态模型](../../src/RelaxDesk.Core/Media/VideoSettings.cs)
+- 编码器、码控、GOP 和 QP 通过独立的 `VideoProfile` 在握手中请求。Viewer 根据当前帧和 Host 编码诊断显示实际路径、运行时限制和回退原因。[编码偏好](../../src/RelaxDesk.Core/Media/VideoProfile.cs)
 
 ### 5.2 线上模型
 
@@ -343,7 +343,7 @@ Host 为每条独立流复用可取消的高精度帧等待，`display_media_met
 
 配置协议 v4 允许连接请求携带第 1 代帧率、码率和分辨率上限。Host 用策略夹取并在审批中回送生效值。未提供设置时采用默认值。`RelaxDesk.Smoke <Host.dll> --video-settings initial-policy` 验证 60 FPS、12 Mbit/s、2160p 的请求被限制到 15 FPS、2 Mbit/s、720p，首代画面以 1280×720 解码。Windows 与 Android Viewer 在握手中提交保存值或自动画质的起始档位，并直接采用 Host 回送的配置。WPF 的 `remember`、`video-policy` 和 `experience-preset` 覆盖第 1 代画面。Android 契约验证了夹取后无需重复提交，以及握手期间的新设置在首帧呈现后发出。Android 真机仍待验证。
 
-当前协议另在 Android API 36 x86_64 模拟器上通过 MediaCodec 回环验收。实际 APK 经密码、固定证书和 Host 审批连接，呈现 1280×720 首帧。画质对话框显示初始 15 FPS 和 2 Mbit/s 目标，随后确认同一会话的 10 FPS 新代次。运行方式见 [Android Viewer 构建与验收](ANDROID-VIEWER.md#从源码构建)。
+当前协议另在 Android API 36 x86_64 模拟器上通过 MediaCodec 回环验收。实际 APK 经密码、固定证书和 Host 审批连接，呈现 1280×720 首帧。画质对话框显示初始 15 FPS 和 2 Mbit/s 目标，随后确认同一会话的 10 FPS 新代次。运行方式见 [Android Viewer 构建与验收](../guides/ANDROID-VIEWER.md#从源码构建)。
 
 同一模拟器用 `--encoder-fallback-host` 验证 Windows Host 注入硬编故障后主动发布第 2 代软件 H.264。Android 的 MediaCodec 在原会话呈现回退画面，画质对话框显示硬件编码故障原因。真机 MediaCodec 驱动仍待复测。
 
@@ -412,7 +412,7 @@ Windows Viewer 会话工具栏及 Android Viewer 的统计浮层和视频设置�
 
 ## 6. Windows Viewer 体验档位
 
-档位写入帧率、码率、分辨率上限和编码、解码与渲染偏好。自动画质在运行时使用这些上限。手动修改档位参数会转为「自定义」。[档位映射](../src/RelaxDesk.Windows/Connection/VideoExperiencePresets.cs)
+档位写入帧率、码率、分辨率上限和编码、解码与渲染偏好。自动画质在运行时使用这些上限。手动修改档位参数会转为「自定义」。[档位映射](../../src/RelaxDesk.Windows/Connection/VideoExperiencePresets.cs)
 
 | 档位 | 编码 | 编码器 | H.264 4:2:0 码控 | 帧率 | 目标码率 | 分辨率上限 | 自动画质与呈现 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -434,7 +434,7 @@ Host 的视频设置可限制连接端请求。媒体会话在 Host 进程中读
 | 允许的编码器 | 自动（硬件优先） | 可强制软件（驱动有问题的主机） |
 | 允许的编码族 | 4:2:0 + 4:4:4 + 无损 | 可关闭 4:4:4（依赖外部 FFmpeg，不希望被调用） |
 | 隐私 | 暂缓 | 黑屏和暂停本地输入须由 Host 当次会话单独批准，并保留本机撤销与恢复路径 |
-| 超时/并发 | 已支持单个获批连接的时长上限和输入空闲断开 | 在 Host 设置的「会话超时」中保存 0–1440 分钟，0 表示关闭，重新启动共享生效。环境变量 `RELAXDESK_MAX_SESSION_MINUTES` 和 `RELAXDESK_IDLE_SESSION_MINUTES` 优先于各自的已保存值。从最终批准开始计时。Host 接受普通远程输入或成功转交输入给系统工作进程时重置空闲计时。媒体、心跳、文件传输和本地输入均不重置空闲计时。到期时 Host 发送对应原因并清理会话，Windows 和 Android Viewer 显示原因且不自动重连。两种到期均通过本机实屏回环验证。[本机实屏会话期限](PHYSICAL-ACCEPTANCE.md#本机实屏会话期限) |
+| 超时/并发 | 已支持单个获批连接的时长上限和输入空闲断开 | 在 Host 设置的「会话超时」中保存 0–1440 分钟，0 表示关闭，重新启动共享生效。环境变量 `RELAXDESK_MAX_SESSION_MINUTES` 和 `RELAXDESK_IDLE_SESSION_MINUTES` 优先于各自的已保存值。从最终批准开始计时。Host 接受普通远程输入或成功转交输入给系统工作进程时重置空闲计时。媒体、心跳、文件传输和本地输入均不重置空闲计时。到期时 Host 发送对应原因并清理会话，Windows 和 Android Viewer 显示原因且不自动重连。两种到期均通过本机实屏回环验证。[本机实屏会话期限](../acceptance/PHYSICAL-ACCEPTANCE.md#本机实屏会话期限) |
 
 注意：能力范围（剪贴板/文件/音频/麦克风）**不设开关**，一次审批后全部提供（见 §2）。
 
@@ -452,7 +452,7 @@ Host 开始共享时尝试在当前 Windows 桌面注册 `Ctrl+Alt+Shift+Esc`。
 
 2026-12-08 在 Windows 11 Home 的 VMware 控制台完成两轮人工输入验收。F11 屏蔽期间，来宾测试窗口未收到本机 F8 和点击，仍收到 Host 输入注入路径发送的 F7。F12 和 60 秒到期后，来宾重新收到 F8 和点击。
 
-Host 可以创建会话专用虚拟显示器并单独共享。隐私共享在 Viewer 获批并开始出画后，才将 Windows 切换为仅虚拟输出。结束时恢复原显示拓扑。驱动构建、签名、安装与实机验收见 [虚拟显示器与隐私共享](VIRTUAL-DISPLAY.md)。
+Host 可以创建会话专用虚拟显示器并单独共享。隐私共享在 Viewer 获批并开始出画后，才将 Windows 切换为仅虚拟输出。结束时恢复原显示拓扑。驱动构建、签名、安装与实机验收见 [虚拟显示器与隐私共享](../guides/VIRTUAL-DISPLAY.md)。
 
 - **本机隐私屏。** 使用间接显示驱动和临时显示拓扑切换。实机需要同时观察各物理输出、远端虚拟屏画面和异常退出后的恢复。[间接显示驱动](https://learn.microsoft.com/en-us/windows-hardware/drivers/display/indirect-display-driver-model-overview)
 - **暂停本地键鼠。** 有时限的 Host 界面钩子覆盖当前普通交互桌面的键鼠消息路径；它不参与系统安全桌面或驱动级输入过滤。[键盘钩子](https://learn.microsoft.com/windows/win32/winmsg/lowlevelkeyboardproc) · [鼠标钩子](https://learn.microsoft.com/windows/win32/winmsg/lowlevelmouseproc)
@@ -495,8 +495,8 @@ Host 可以创建会话专用虚拟显示器并单独共享。隐私共享在 Vi
 - Host 的 `video_settings` 日志记录进入配置应用至首个可用关键帧的耗时、其中的 MFT 初始化时间和尝试次数。本机三次切换均一次生成关键帧，应用至关键帧为 270.39–271.62 ms，其中 MFT 初始化占 213.58–216.89 ms。
 - 策略夹取后帧率、分辨率和码率均与当前配置相同的请求，现在复用 MFT 并为新代次生成关键帧。720p 策略用例中，两次配置应用至关键帧的耗时从 275.97–290.76 ms 降至 77.44–78.33 ms，MFT 初始化记录为 0 ms。改变实际编码尺寸的用例仍通过，且会按新尺寸创建编码器。
 - 当分辨率上限变更但计算出的编码尺寸相同，也可复用 MFT。本机 2560×1440 合成源从原画切到 1440p 上限时，Host 到关键帧耗时 43.67 ms，MFT 初始化为 0 ms，Viewer 在 224.9 ms 后确认新代次并呈现同尺寸位图。
-- 显式刷新（包括配置切换所需的关键帧）现在先查询已到达的新帧，再使用仍有效的缓存画面。本机静止 HDR 实屏取帧阶段 P50 从 107.474 ms 降至 0.205 ms。此测量从采集路径开始，配置确认和呈现耗时需另测。[实屏刷新对照](RGB-LOSSLESS-SETTINGS.md)
-- 为缩短 Host 检查刷新和配置请求前的等待，主画面常规原生采集的等待参数降到 16 ms。本机静止 HDR 实屏的单次采集循环等待 P95 从约 111 ms 降到约 32 ms，采集探针 CPU 占单逻辑核心最高 1.30%。[静止采集对照](RGB-LOSSLESS-SETTINGS.md)
+- 显式刷新（包括配置切换所需的关键帧）现在先查询已到达的新帧，再使用仍有效的缓存画面。本机静止 HDR 实屏取帧阶段 P50 从 107.474 ms 降至 0.205 ms。此测量从采集路径开始，配置确认和呈现耗时需另测。[实屏刷新对照](../guides/RGB-LOSSLESS-SETTINGS.md)
+- 为缩短 Host 检查刷新和配置请求前的等待，主画面常规原生采集的等待参数降到 16 ms。本机静止 HDR 实屏的单次采集循环等待 P95 从约 111 ms 降到约 32 ms，采集探针 CPU 占单逻辑核心最高 1.30%。[静止采集对照](../guides/RGB-LOSSLESS-SETTINGS.md)
 - `--remote-gpu-probe <IP> <端口> <用户名> tcp-settings` 可用已保存的密码和已验证指纹测量同尺寸码率变更从请求到 GPU 呈现提交的时间。`gpu-static-settings` 合成回环已验证静止期零新帧、第 2 代仍为 1640×640，GPU 提交无整帧读回。本机一次样本为 249.99 ms，Host 的 Intel Quick Sync 路径因运行期码率更新未生效而重建编码器。物理双机结果待采集。[实屏计时入口](BENCHMARK-COLLECTION.md#remote-gpu-collection)
 - 同尺寸码率切换触发重建时，`video_settings` 的 `mft_init_ms` 计入新编码器构建，`adaptive_bitrate` 另列旧编码器释放时间。1640×640 静止合成回环三次将 Intel Quick Sync 的目标从 8 降到 4 Mbit/s。构建耗时 172.54–189.00 ms，释放耗时 10.11–23.80 ms，请求到 GPU 提交耗时 207.77–226.92 ms。软件峰值 VBR 两轮对照均确认切换到 2 Mbit/s 后仍为峰值 VBR，构建耗时 153.09–167.34 ms。策略夹取后配置保持不变的第 2 代仍报告 0 ms。
 - 码率重建后，Host 先把新关键帧交给发送队列，再由采集线程释放旧编码器。交替执行六对 1640×640 静止合成 TLS 回环，8→4 Mbit/s 的请求到 GPU 提交中位数从 238.41 降至 198.82 ms。Host 应用配置至关键帧中位数从 220.52 降至 178.71 ms，扣除各轮新编码器构建耗时后的中位数从 36.97 降至 9.02 ms。另用同一 2560×1440 HDR 实屏采集设备在进程内运行六对替换，12 张关键帧均可解码，构建完成到关键帧中位数从 27.61 降至 5.56 ms。两组测试均确认清理后原生资源为零。实屏双机仍待测量。
@@ -531,7 +531,7 @@ Host 可以创建会话专用虚拟显示器并单独共享。隐私共享在 Vi
 - 自包含 Windows x64 角色包 `0.4.2-roles.20261206-232854.gf26f58d` 的本机解包验收通过 113 项。新增覆盖逐屏断流与首帧超时、同尺寸解码器和 GPU 交换链复用、体验档位、Host 编码策略、VBR/GOP 及连接文件导入。解包 Viewer 在五个同尺寸代次中只创建一个 GPU 交换链，接收到首帧提交的 P50 为 0.77 ms。4:4:4 诊断 ZIP 的 64 个解码样本 P50/P95 为 3.56/4.06 ms。产物位于验证工作树 `build/mstsc-roles-f26f58d2`，报告位于主工作树 `build/mstsc-package-verify-f26f58d2/result.json`。只读服务预检在当前普通账户返回 `UnauthorizedAccessException`，最终套件显式跳过该项。物理双机未执行。
 - 自包含 Windows x64 角色包 `0.4.2-roles.20261207-004602.g4c6a411` 的本机解包验收通过 118 项。静止合成 TLS 回环确认第 2 代保持 1640×640，码率从 8 降到 4 Mbit/s，GPU 无整帧读回，单次请求到提交为 247.57 ms。包内软件 MFT 探针的三段各输出 90 帧。完整套件的 4:4:4 诊断 ZIP 有 142 个解码样本，P50/P95 为 3.45/4.11 ms。ZIP 位于 `build/mstsc-delivery-roles-4c6a4117`，报告位于 `build/mstsc-delivery-verify-4c6a4117/result.json`。机器级服务预检、原生 ICE 自适应矩阵及物理双机未执行。
 - 在同一桌面按旧、新、新、旧顺序隔离执行 4:4:4 合成回环，各呈现 60 帧。`gf26f58d` 角色包为 9.69–9.71 FPS，`g4c6a411` 为 9.70–9.71 FPS，本轮未复现两版间的呈现速率差异。新包另用内置 FFmpeg 在本机 2560×1440 HDR 采集上提交 30 帧位图，解码 P50/P95 为 19.28/22.56 ms，位图提交为 17.84/19.57 ms。该探针在同一进程内执行采集、编解码和提交。复测日志与解包报告放在同一目录。
-- Viewer 主窗口的位图路径在写锁繁忙时复用一张备用位图。本机三对 2560×1440 HDR 实屏对照中，位图提交 P50 从 18.45–19.12 ms 降到 0.54–0.57 ms，P95 从 20.40–21.41 ms 降到 0.81–1.05 ms。计时止于 WPF 提交，屏幕显示和物理双机链路仍待验收。[4:4:4 提交对照](RGB-LOSSLESS-SETTINGS.md)
+- Viewer 主窗口的位图路径在写锁繁忙时复用一张备用位图。本机三对 2560×1440 HDR 实屏对照中，位图提交 P50 从 18.45–19.12 ms 降到 0.54–0.57 ms，P95 从 20.40–21.41 ms 降到 0.81–1.05 ms。计时止于 WPF 提交，屏幕显示和物理双机链路仍待验收。[4:4:4 提交对照](../guides/RGB-LOSSLESS-SETTINGS.md)
 - 相同 `g4c6a411` 角色包使用 `-VerifyAdaptiveIce -VerifyDirectQuicReconnect` 完成 98 项解包断言，另存于 `build/mstsc-delivery-network-4c6a4117/result.json`。测试客户端用 `-p:RelaxDeskIceTests=true` 构建，原生 DLL 与包内逐字节匹配。直连 TCP 的用例覆盖升级、回落后重新升级、取消和附加失败。原生 ICE 网络变化夹具在重试冷却期间继续接收 324 张 TCP 帧，首帧至升级关键帧为 15.54 秒，切断已选 UDP 路径到恢复 Relay 视频为 1.18 秒。后台升级期间控制、文件、音频和剪贴板连接保持原绑定。关闭后台升级和注入 QUIC 附加失败的用例也通过。源码另外通过 252 项设置与自动画质、28 项逐屏区域与输入、18 项独立媒体流契约。
 - 同一角色包的原生 ICE 补测在上下行各加 180 ms 时，于无丢包观察中收到 61 帧，切断 UDP 后 797 ms 收到 Relay 帧。每 50 个下行 UDP 数据报丢弃一个时，五轮均恢复到同一会话的非空 Relay 关键帧，两轮自动回退用时 4.38–4.46 秒，三轮由夹具断路后用时 723–1225 ms，代理队列无溢出。丢包轮次的 UDP 帧数单独记录，无丢包轮次仍要求至少十帧。三轮断路前仅收到 6–8 帧，修正夹具后均完成了恢复检查。原始记录见同一网络验收目录的 `packaged-ice-delay*-fixed-*.txt`，物理双机 A/B/C 待测。
 - `-VerifyMstscVideo` 增加双 4K 位图的持续软件解码、硬件解码和单屏硬解故障回退。Windows x64 自包含角色包 `0.4.2-roles.20261207-013019.gf4c2e01` 通过 122 项解包断言。三个新用例均通过，每路提交 12 帧并核对末帧变色。在这次解包回环中，双路软件解码 P50 为 164.20–164.34 ms，双路硬件解码含读回为 11.85–17.53 ms。同次解包的 4:4:4 回环呈现 60 帧，解码 P50/P95 为 3.44/4.16 ms。ZIP 位于 `build/mstsc-decode-roles-f4c2e01f`，报告为 `build/mstsc-decode-verify-f4c2e01f/result.json`。本轮跳过机器级服务预览。本机交互桌面只报告一台 2560×1440 屏幕，物理混合 DPI 双屏仍待测。
@@ -540,19 +540,19 @@ Host 可以创建会话专用虚拟显示器并单独共享。隐私共享在 Vi
 - Viewer 主窗口的位图路径统一使用按需提交。解码线程最多排队一个通知，UI 取最新帧，同时保留 WPF 合成回调。最小化时保留最新待提交帧，窗口恢复时可提交它。在相同 Host 的 1640×640、4:2:0 TCP/TLS 合成回环中，按新、旧、新、旧、新顺序各测 60 帧。位图提交速率从 9.76 升至 27.74–27.76 FPS，接收完整媒体帧至提交的 P95 从 35.79–36.43 ms 降至 2.93–3.01 ms。只保留解码通知的试验版位图提交 P95 为 63.75–66.72 ms，最终版本为 0.49–0.51 ms。原始日志分别位于 `build/mstsc-bitmap-dispatch` 和 `build/mstsc-bitmap-dispatch-hybrid`。物理屏幕帧率和双机延迟仍待测。
 - Windows x64 自包含角色包 `0.4.2-roles.20261207-045910.g86c65fd` 含 4:4:4 帧内码流和像素管道优化，ZIP 及 SHA-256 校验文件位于 `build/mstsc-latest-roles-86c65fd0`。`-VerifyPhysicalMotion` 使用解包后的 Host、Viewer 和内置 FFmpeg，在同一台 2560×1440 HDR Windows 机器上验证 4:2:0 和 4:4:4 的生产 TCP/TLS 路径。两组均提交 60 个不同实屏标记，分别为 18.71 和 18.99 FPS。Viewer 解码 P95 分别为 6.29 和 19.28 ms，绘制请求至 WPF 位图提交 P95 分别为 124.87 和 146.06 ms。另在 1640×640 的解包合成回环中提交 60 帧 4:4:4，诊断 ZIP 含 68 个解码样本，P50/P95 为 2.83/3.76 ms。物理双机、混合 DPI 双屏和屏幕发光时刻仍待验收。[实屏运行入口](BENCHMARK-COLLECTION.md#production-host-motion-on-one-windows-machine)
 - 同次验收启用 `-VerifyMstscVideo -VerifyPhysicalMotion -VerifyAdaptiveIce -VerifyDirectQuicReconnect`，共通过 140 项断言。包括媒体版本拒绝、FFmpeg 重启与 4:2:0 回退、独立双 4K 窗口、文件续传、QUIC 回退与原生 ICE 恢复。机器级服务预检本轮跳过。报告位于 `build/mstsc-latest-verify-86c65fd0/result.json`。
-- 待双机复测的 Windows x64 自包含角色包为 `0.4.2-roles.20261207-055158.g9ed052a`。两份 ZIP 及 SHA-256 文件位于 `build/mstsc-session-roles-9ed052a`。同机解包回环使用 2560×1440 物理桌面，4:2:0 与 4:4:4 各提交 60 帧，分别为 17.98 和 18.72 FPS。Viewer 解码 P95 分别为 6.07 和 19.21 ms，绘制请求到 WPF 位图提交 P95 分别为 123.76 和 143.75 ms。解包 Host 的输入空闲和会话时长上限分别在批准后 60.02 和 60.01 秒结束，均释放全部原生资源。解包 Viewer 分别用合成事件验证到期提示和停止重连。实际双机、混合 DPI 双屏和屏幕发光时刻仍待现场验收。[角色包复测](PHYSICAL-ACCEPTANCE.md#mstsc-对齐双机复测)
+- 待双机复测的 Windows x64 自包含角色包为 `0.4.2-roles.20261207-055158.g9ed052a`。两份 ZIP 及 SHA-256 文件位于 `build/mstsc-session-roles-9ed052a`。同机解包回环使用 2560×1440 物理桌面，4:2:0 与 4:4:4 各提交 60 帧，分别为 17.98 和 18.72 FPS。Viewer 解码 P95 分别为 6.07 和 19.21 ms，绘制请求到 WPF 位图提交 P95 分别为 123.76 和 143.75 ms。解包 Host 的输入空闲和会话时长上限分别在批准后 60.02 和 60.01 秒结束，均释放全部原生资源。解包 Viewer 分别用合成事件验证到期提示和停止重连。实际双机、混合 DPI 双屏和屏幕发光时刻仍待现场验收。[角色包复测](../acceptance/PHYSICAL-ACCEPTANCE.md#mstsc-对齐双机复测)
 - 新版角色包同时启用 `-VerifySessionLimits -VerifyMstscVideo -VerifyPhysicalMotion -VerifyAdaptiveIce -VerifyDirectQuicReconnect`，通过 144 项断言，覆盖逐屏解码、文件续传、持续丢包后的 QUIC 回退和原生 ICE 恢复。验收跳过机器级服务预检。报告位于 `build/mstsc-session-role-verify-9ed052a-final/result.json`。
-- 含 Host RGB 压缩更新的 Windows x64 自包含角色包 `0.4.2-roles.20261207-071239.gc263a14` 位于 `build/mstsc-rgb-bounded-roles`。`-VerifyMstscVideo -VerifyPhysicalMotion` 通过 128 项解包断言，报告位于 `build/mstsc-rgb-bounded-package-verification/result.json`。同机 2560×1440 HDR 固定证书回环中，4:2:0、4:4:4 和 RGB 各测量 60 个实屏标记，提交速率为 18.71、18.26 和 18.33 FPS。RGB 用例跳过序号 11，从一次刷新后的独立帧 13 继续呈现。本轮跳过机器级服务预检，物理双机仍待验证。[双机复测](PHYSICAL-ACCEPTANCE.md#mstsc-对齐双机复测)
-- 含 Host 软件 H.264 优化的 Windows x64 自包含角色包 `0.4.2-roles.20261207-081609.g1819c77` 位于 `build/mstsc-encoder-path-roles`。两份 ZIP 的 SHA-256、解包清单中 1,499 个文件和两端原生 DLL 一致性均通过校验。`-VerifyMstscVideo -VerifyPhysicalMotion -VerifyPhysicalEncoderPaths -VerifyAdaptiveIce -VerifyDirectQuicReconnect` 共通过 153 项断言，报告位于 `build/mstsc-encoder-path-package-verification-final/result.json`。软编、硬编各通过 60 帧实屏采样，4:4:4 实屏解码 P95 为 15.48 ms，RGB 跳过序号 11 后通过一次刷新恢复。机器级服务预检已跳过，物理双机仍待现场验收。[包内软硬编与 GPU 采样](../benchmarks/2026-12-07-software-h264-encode.md#解包产物复测)
-- 含 4:4:4 六线程协商的 Windows x64 自包含角色包 `0.4.2-roles.20261207-100445.g3e5535c` 位于 `build/mstsc-444-six-thread-roles`。`-VerifyMstscVideo -SkipMachineServicePreview` 共通过 128 项断言，校验了两份 ZIP 的 SHA-256、解包清单的 1,499 个文件及原生库一致性。16 和 8 个逻辑处理器预算下均呈现了 60 帧合成 1440p 4:4:4，进程检查分别确认了 Host 与 Viewer 的 FFmpeg 编解码启动参数为 6/6 和 4/4。结果位于 `build/mstsc-444-six-thread-role-verification/result.json` 与 `worker-thread-arguments.json`。本轮主屏处于关闭状态，物理采集、双机与机器级服务预检未执行。[六线程对照](RGB-LOSSLESS-SETTINGS.md#444-六线程协商)
+- 含 Host RGB 压缩更新的 Windows x64 自包含角色包 `0.4.2-roles.20261207-071239.gc263a14` 位于 `build/mstsc-rgb-bounded-roles`。`-VerifyMstscVideo -VerifyPhysicalMotion` 通过 128 项解包断言，报告位于 `build/mstsc-rgb-bounded-package-verification/result.json`。同机 2560×1440 HDR 固定证书回环中，4:2:0、4:4:4 和 RGB 各测量 60 个实屏标记，提交速率为 18.71、18.26 和 18.33 FPS。RGB 用例跳过序号 11，从一次刷新后的独立帧 13 继续呈现。本轮跳过机器级服务预检，物理双机仍待验证。[双机复测](../acceptance/PHYSICAL-ACCEPTANCE.md#mstsc-对齐双机复测)
+- 含 Host 软件 H.264 优化的 Windows x64 自包含角色包 `0.4.2-roles.20261207-081609.g1819c77` 位于 `build/mstsc-encoder-path-roles`。两份 ZIP 的 SHA-256、解包清单中 1,499 个文件和两端原生 DLL 一致性均通过校验。`-VerifyMstscVideo -VerifyPhysicalMotion -VerifyPhysicalEncoderPaths -VerifyAdaptiveIce -VerifyDirectQuicReconnect` 共通过 153 项断言，报告位于 `build/mstsc-encoder-path-package-verification-final/result.json`。软编、硬编各通过 60 帧实屏采样，4:4:4 实屏解码 P95 为 15.48 ms，RGB 跳过序号 11 后通过一次刷新恢复。机器级服务预检已跳过，物理双机仍待现场验收。[包内软硬编与 GPU 采样](../../benchmarks/2026-12-07-software-h264-encode.md#解包产物复测)
+- 含 4:4:4 六线程协商的 Windows x64 自包含角色包 `0.4.2-roles.20261207-100445.g3e5535c` 位于 `build/mstsc-444-six-thread-roles`。`-VerifyMstscVideo -SkipMachineServicePreview` 共通过 128 项断言，校验了两份 ZIP 的 SHA-256、解包清单的 1,499 个文件及原生库一致性。16 和 8 个逻辑处理器预算下均呈现了 60 帧合成 1440p 4:4:4，进程检查分别确认了 Host 与 Viewer 的 FFmpeg 编解码启动参数为 6/6 和 4/4。结果位于 `build/mstsc-444-six-thread-role-verification/result.json` 与 `worker-thread-arguments.json`。本轮主屏处于关闭状态，物理采集、双机与机器级服务预检未执行。[六线程对照](../guides/RGB-LOSSLESS-SETTINGS.md#444-六线程协商)
 - `scripts/benchmark-office-motion.ps1` 串行采集双机办公滚动的五种位图模式，交替轮次顺序，核对请求帧率、位图尺寸、标记数和实际编码路径。带编号标记的合成 Host 与解包后的 Viewer 在 1440p、30 FPS 下通过 4:4:4 → RGB → RGB → 4:4:4 四轮固定证书 TLS 回环，每轮单独审批并提交 893 个测量帧。缺少已保存登录时，两轮失败日志与 `INCOMPLETE` 摘要均保留。结果位于 `build/mstsc-office-matrix/{synthetic-proof,negative-proof}/summary.json`。该回环验证采集流程，真实双机和输入到发光仍待现场采样。[双机采集命令](BENCHMARK-COLLECTION.md#repeatable-office-motion-across-two-windows-pcs)
 - 稳态采样记录 UTC 时间窗口，使用 `-MeasureViewerResources` 可关联 Viewer 的 CPU 区间和 GPU 引擎观察。用合成 Host 和 Release Viewer 在本机验证 1440p、30 FPS 的五个模式，各通过一次 TLS 会话审批。每轮提交 892–893 帧，窗口为 30.012–30.027 秒，均找到窗口内的 20 个 Viewer CPU 区间与 21 次 GPU 引擎观察。另启的 Host 采样在硬编轮开始后加入，匹配 8 个 CPU 区间，后四轮各匹配 20 个。`test-benchmark-tools.ps1` 通过 24 项检查。汇总和 Host 记录位于 `build/mstsc-office-resource-matching` 下的 `full-matrix-retry/summary.json` 与 `synthetic-host-resources.json`。双机资源占用与 MSTSC 响应仍待现场验收。[资源采样方法](BENCHMARK-COLLECTION.md#repeatable-office-motion-across-two-windows-pcs)
-- 上一轮验证的角色包是 Windows x64 自包含版 `0.4.2-roles.20261207-105730.g0d8e121`。`build/mstsc-current-role-0d8e121c/roles` 中的两份 ZIP 通过 SHA-256 校验。解包后验证了 1,499 项清单文件，Host 和 Viewer 的原生 DLL 与本次构建一致。启用 `-VerifyMstscVideo -VerifyAdaptiveIce -VerifyDirectQuicReconnect -VerifyFirstFrameDiagnostics -SkipMachineServicePreview` 共通过 144 项断言，另通过 308 项核心画质协议与自适应检查。解包 Viewer 的 4:4:4 诊断 ZIP 含 69 个解码样本，P50/P95 为 2.77/3.41 ms，并记录实际位图路径。关闭垂直同步的 GPU 回环使用 `0x208` 提交标志，独立双 4K GPU 窗口、位图回退、96 项 WPF 输入检查和 QUIC／ICE 恢复也通过。报告为同目录的 `verification/result.json`。本机显示器处于关闭状态，本机实屏、双机和机器级服务预检未执行。[双机采样步骤](PHYSICAL-ACCEPTANCE.md#mstsc-对齐双机复测)
-- 上一轮 Windows x64 自包含包为 `0.4.2-roles.20261207-113127.g6a64c5a`。两份 ZIP 和 SHA-256 文件位于 `build/mstsc-current-role-6a64c5a9/roles`。两端的原生库与上次构建一致。解包校验 1,499 项清单文件，并以相同的自动化选项通过 144 项断言。Viewer 在 Host 固定帧率、码率和分辨率的回环中跳过无效的自动调档，手动请求仍能看到限制原因。4:4:4 诊断 ZIP 的 69 个解码样本 P50/P95 为 2.91/3.59 ms。核心完整套件通过 22,530 项检查。报告位于同目录的 `verification/result.json`。本轮只执行本机自动化回环，物理双机、MSTSC 输入到发光和机器级服务预检仍待验收。[双机采样步骤](PHYSICAL-ACCEPTANCE.md#mstsc-对齐双机复测)
+- 上一轮验证的角色包是 Windows x64 自包含版 `0.4.2-roles.20261207-105730.g0d8e121`。`build/mstsc-current-role-0d8e121c/roles` 中的两份 ZIP 通过 SHA-256 校验。解包后验证了 1,499 项清单文件，Host 和 Viewer 的原生 DLL 与本次构建一致。启用 `-VerifyMstscVideo -VerifyAdaptiveIce -VerifyDirectQuicReconnect -VerifyFirstFrameDiagnostics -SkipMachineServicePreview` 共通过 144 项断言，另通过 308 项核心画质协议与自适应检查。解包 Viewer 的 4:4:4 诊断 ZIP 含 69 个解码样本，P50/P95 为 2.77/3.41 ms，并记录实际位图路径。关闭垂直同步的 GPU 回环使用 `0x208` 提交标志，独立双 4K GPU 窗口、位图回退、96 项 WPF 输入检查和 QUIC／ICE 恢复也通过。报告为同目录的 `verification/result.json`。本机显示器处于关闭状态，本机实屏、双机和机器级服务预检未执行。[双机采样步骤](../acceptance/PHYSICAL-ACCEPTANCE.md#mstsc-对齐双机复测)
+- 上一轮 Windows x64 自包含包为 `0.4.2-roles.20261207-113127.g6a64c5a`。两份 ZIP 和 SHA-256 文件位于 `build/mstsc-current-role-6a64c5a9/roles`。两端的原生库与上次构建一致。解包校验 1,499 项清单文件，并以相同的自动化选项通过 144 项断言。Viewer 在 Host 固定帧率、码率和分辨率的回环中跳过无效的自动调档，手动请求仍能看到限制原因。4:4:4 诊断 ZIP 的 69 个解码样本 P50/P95 为 2.91/3.59 ms。核心完整套件通过 22,530 项检查。报告位于同目录的 `verification/result.json`。本轮只执行本机自动化回环，物理双机、MSTSC 输入到发光和机器级服务预检仍待验收。[双机采样步骤](../acceptance/PHYSICAL-ACCEPTANCE.md#mstsc-对齐双机复测)
 - 补齐上述 PR1 检查后，使用同一对角色 ZIP 和相同选项重新解包，完整验收通过 148 项断言。报告位于 `build/mstsc-pr1-delivery/verification/result.json`。本机显示器处于关闭状态，未复跑实屏用例。
-- 当前双机待测角色包是 Windows x64 自包含版 `0.4.2-roles.20261207-120045.g594345d`。两份 ZIP 和 SHA-256 文件位于 `build/mstsc-current-role-594345d6/roles`。解包校验 1,499 项清单文件。启用 `-VerifyMstscVideo -VerifyAdaptiveIce -VerifyDirectQuicReconnect -VerifyFirstFrameDiagnostics -SkipMachineServicePreview` 通过 150 项断言，新增窗口跟随跳过 Host 上限内的无效请求及文件限速跟踪协商值的检查。解包的 4:4:4 诊断 ZIP 有 69 个解码样本，P50/P95 为 2.83/3.84 ms。报告位于同目录的 `verification/result.json`。本轮为本机合成回环，物理双机和 MSTSC 输入到发光仍待验收。[双机采样步骤](PHYSICAL-ACCEPTANCE.md#mstsc-对齐双机复测)
-- Windows Server 2022 Host 和 Windows 11 Home Viewer 已通过 SSH 转发完成四轮 1440p 短测及两轮 30 秒稳态采样。4:2:0 软编硬解稳态提交 886 帧，4:4:4 提交 436 帧。[双机采样记录](PHYSICAL-ACCEPTANCE.md#双机-ssh-转发媒体采样)
-- 同一对机器在局域网直接运行四轮 30 秒、1440p 稳态采样，每种编码各两轮。4:2:0 提交 29.49–29.50 FPS，4:4:4 提交 14.01–14.06 FPS。4:4:4 应用层视频为 91.09–91.28 Mbit/s，Viewer 网卡协商为 100 Mbit/s。混合 DPI 双屏及 MSTSC 输入到发光仍待验收。[直连采样和套接字证据](PHYSICAL-ACCEPTANCE.md#双机局域网直连媒体采样)
+- 当前双机待测角色包是 Windows x64 自包含版 `0.4.2-roles.20261207-120045.g594345d`。两份 ZIP 和 SHA-256 文件位于 `build/mstsc-current-role-594345d6/roles`。解包校验 1,499 项清单文件。启用 `-VerifyMstscVideo -VerifyAdaptiveIce -VerifyDirectQuicReconnect -VerifyFirstFrameDiagnostics -SkipMachineServicePreview` 通过 150 项断言，新增窗口跟随跳过 Host 上限内的无效请求及文件限速跟踪协商值的检查。解包的 4:4:4 诊断 ZIP 有 69 个解码样本，P50/P95 为 2.83/3.84 ms。报告位于同目录的 `verification/result.json`。本轮为本机合成回环，物理双机和 MSTSC 输入到发光仍待验收。[双机采样步骤](../acceptance/PHYSICAL-ACCEPTANCE.md#mstsc-对齐双机复测)
+- Windows Server 2022 Host 和 Windows 11 Home Viewer 已通过 SSH 转发完成四轮 1440p 短测及两轮 30 秒稳态采样。4:2:0 软编硬解稳态提交 886 帧，4:4:4 提交 436 帧。[双机采样记录](../acceptance/PHYSICAL-ACCEPTANCE.md#双机-ssh-转发媒体采样)
+- 同一对机器在局域网直接运行四轮 30 秒、1440p 稳态采样，每种编码各两轮。4:2:0 提交 29.49–29.50 FPS，4:4:4 提交 14.01–14.06 FPS。4:4:4 应用层视频为 91.09–91.28 Mbit/s，Viewer 网卡协商为 100 Mbit/s。混合 DPI 双屏及 MSTSC 输入到发光仍待验收。[直连采样和套接字证据](../acceptance/PHYSICAL-ACCEPTANCE.md#双机局域网直连媒体采样)
 
 ## 10. 不建议做
 
@@ -565,31 +565,31 @@ Host 可以创建会话专用虚拟显示器并单独共享。隐私共享在 Vi
 
 ## 11. 待实测的问题
 
-1. 已记录 Intel Core Ultra 7 265K 的 1080p30 / 1080p60 软件与硬件编码 CPU 和帧时间。低端 Intel/AMD 覆盖待补。[定时编码结果](../benchmarks/2026-12-06-h264-paced-office.md)
-2. 已在同机测量滚动文字和暗部梯度的亮度及边缘误差。更多驱动和实际桌面负载待测。[画质对照](../benchmarks/2026-12-06-h264-paced-office.md)
-3. 4:4:4 Host 和 Viewer 都按画面尺寸复用 FFmpeg 进程。[本机编解码对照](RGB-LOSSLESS-SETTINGS.md#h264-444-安装及回退)已记录合成帧耗时。[百兆短 GOP 对照](PHYSICAL-ACCEPTANCE.md#444-短-gop-与关键帧限峰)记录了双机稳态帧率、IDR 出画间隔和丢参考帧后的恢复耗时。[IDR 与恢复复测](PHYSICAL-ACCEPTANCE.md#短-gop-的-idr-与恢复复测)记录了缩小 VBV 缓冲并复用已初始化编解码进程后的结果。
+1. 已记录 Intel Core Ultra 7 265K 的 1080p30 / 1080p60 软件与硬件编码 CPU 和帧时间。低端 Intel/AMD 覆盖待补。[定时编码结果](../../benchmarks/2026-12-06-h264-paced-office.md)
+2. 已在同机测量滚动文字和暗部梯度的亮度及边缘误差。更多驱动和实际桌面负载待测。[画质对照](../../benchmarks/2026-12-06-h264-paced-office.md)
+3. 4:4:4 Host 和 Viewer 都按画面尺寸复用 FFmpeg 进程。[本机编解码对照](../guides/RGB-LOSSLESS-SETTINGS.md#h264-444-安装及回退)已记录合成帧耗时。[百兆短 GOP 对照](../acceptance/PHYSICAL-ACCEPTANCE.md#444-短-gop-与关键帧限峰)记录了双机稳态帧率、IDR 出画间隔和丢参考帧后的恢复耗时。[IDR 与恢复复测](../acceptance/PHYSICAL-ACCEPTANCE.md#短-gop-的-idr-与恢复复测)记录了缩小 VBV 缓冲并复用已初始化编解码进程后的结果。
    - Host 将输入管道改为 BGR24，实屏 1440p 缓存帧两轮回环的编码 P50 从 12.57 ms 降为 11.40–11.79 ms。合成交替对照的呈现 FPS 接近，测试结果见同一编解码记录。
-   - Viewer 在可见窗口收到新解码的 4:4:4 帧后提交最新位图。本机 1640×640 TLS 回环从解码完成到提交的 P95 由 43.32–44.71 ms 降至 0.68–0.90 ms。[交替对照记录](RGB-LOSSLESS-SETTINGS.md)
-   - Host 主采集线程使用可取消的高精度帧间等待。同一合成回环请求 30 FPS 时，Host 实际发送从 21.51–21.59 提升到 27.80–27.93 FPS，发送帧间隔 P95 降至 36.55–36.66 ms。[定时器对照记录](RGB-LOSSLESS-SETTINGS.md)
-   - 本机 `--physical-444-bitmap-tls` 将 2560×1440 HDR 实屏的保留帧经固定证书的 TCP/TLS 送至 WPF，三轮各提交 30 帧。采集调用开始至 WPF 提交 P95 为 63.69–65.82 ms。另有 `--physical-bitmap-motion-tls` 使用滚动文字窗口逐帧验证实屏采集、解码及 WPF 位图提交，覆盖 4:2:0 和 4:4:4。物理双机链路仍待验收。[实屏回环记录](RGB-LOSSLESS-SETTINGS.md#动态实屏-420-与-444-对照)
+   - Viewer 在可见窗口收到新解码的 4:4:4 帧后提交最新位图。本机 1640×640 TLS 回环从解码完成到提交的 P95 由 43.32–44.71 ms 降至 0.68–0.90 ms。[交替对照记录](../guides/RGB-LOSSLESS-SETTINGS.md)
+   - Host 主采集线程使用可取消的高精度帧间等待。同一合成回环请求 30 FPS 时，Host 实际发送从 21.51–21.59 提升到 27.80–27.93 FPS，发送帧间隔 P95 降至 36.55–36.66 ms。[定时器对照记录](../guides/RGB-LOSSLESS-SETTINGS.md)
+   - 本机 `--physical-444-bitmap-tls` 将 2560×1440 HDR 实屏的保留帧经固定证书的 TCP/TLS 送至 WPF，三轮各提交 30 帧。采集调用开始至 WPF 提交 P95 为 63.69–65.82 ms。另有 `--physical-bitmap-motion-tls` 使用滚动文字窗口逐帧验证实屏采集、解码及 WPF 位图提交，覆盖 4:2:0 和 4:4:4。物理双机链路仍待验收。[实屏回环记录](../guides/RGB-LOSSLESS-SETTINGS.md#动态实屏-420-与-444-对照)
    - `--remote-bitmap-probe` 复用正常密码登录、指纹验证和审批，可在相同链路分别采样 4:2:0 和 4:4:4。隔离 Host 的 1640×640 合成回环中，两种模式均完成 60 帧测量。Host 禁用 4:4:4 时，探针明确报告收到 4:2:0 并以失败退出。原始记录位于 `build/mstsc-remote-bitmap-probe`，远程实机采样待执行。[运行方法](BENCHMARK-COLLECTION.md#remote-bitmap-collection)
-   - `--physical-host-bitmap-motion-tls <Host.exe> <h264|h264-444>` 使用生产 Host 和 Viewer 在本机通过密码、设备证明与本地审批建立固定证书的 TLS 会话。2560×1440 HDR 实屏合成滚动文字的六轮测量均提交 60 个不同标记，4:2:0 与 4:4:4 的绘制请求至位图提交 P95 分别为 120.96–130.29 和 146.42–159.29 ms。物理双机与 MSTSC 对照仍待执行。[生产 Host 动态实屏记录](RGB-LOSSLESS-SETTINGS.md#生产-host-动态桌面)
-   - 4:4:4 Host 改用 `superfast`、CAVLC 和 CRF 11 后，每帧仍可独立解码。2560×1440 HDR 的三对生产回环中，每轮 60 帧的应用层视频数据平均减少 25.0%，Host 编码 P95 从 16.90–17.31 ms 升到 21.03–21.12 ms。90 帧离线办公文字的 RGB PSNR 从 42.92 dB 升到 43.61 dB。实际 LAN 的延迟净收益待测。[4:4:4 帧内码流对照](RGB-LOSSLESS-SETTINGS.md#444-帧内码流对照)
-   - 同一实屏探针可用 `--downstream-mbps` 只限制加密 TCP 视频下行。在 100 Mbit/s 的三对 1440p HDR 回环中，当前配置的 WPF 提交速率从 11.36–11.44 升至 15.16–15.18 FPS，绘制至提交 P95 从 449.80–454.67 降至 359.07–361.94 ms。80 Mbit/s 也测到改善。不限速对照的提交速率相近，当前配置的 P95 较高。[4:4:4 限速回环](RGB-LOSSLESS-SETTINGS.md#444-视频限速时的实屏回环)
-   - 同样使用 CRF 11 时，HDR 采集从 WGC 池优先取最新帧。在 100 和 80 Mbit/s 的 1440p HDR 回环中，三轮 P95 的中间值分别从 365.02 降到 292.47 ms、从 428.53 降到 336.14 ms。两档提交速率仍分别约为 15 和 12 FPS。计时从绘制请求到 WPF 提交。[HDR 采集对照](RGB-LOSSLESS-SETTINGS.md#hdr-采集优先取最新帧)
-   - 在独立的三对同机实屏对照中，把 4:4:4 的采集和编码安排在当前 TCP 写入的末段后，100 和 80 Mbit/s 的 Host 排队 P50 约为 8 ms。绘制至 WPF 提交 P95 的三轮中间值分别从 297.90 降到 270.27 ms、从 341.47 降到 284.86 ms，提交速率相近。不限速时队列等待接近零。[4:4:4 TCP 采集节奏](RGB-LOSSLESS-SETTINGS.md#444-tcp-采集节奏)
-   - Viewer 为常驻 FFmpeg 使用 256 KiB 像素输出管道。4K 合成码流的解码 P95 从 42.86–53.21 ms 降到 18.76–21.69 ms，BGRA 像素摘要一致。固定 Host 的 1440p HDR 实屏回环中，Viewer 解码 P95 从 24.94–25.49 ms 降到 19.29–19.53 ms，WPF 提交速率仍在约 19 FPS。[像素管道对照](RGB-LOSSLESS-SETTINGS.md#444-本机像素管道缓冲)
-   - 高分辨率 4:4:4 在至少 8 个可用逻辑处理器时使用 4 个编解码线程。不限速的同机 1440p 实屏回环中，编码 P95 从 21.21–21.76 降到 15.45–15.78 ms，解码 P95 从 19.49–20.71 降到 14.28–15.25 ms。100 Mbit/s 下两段编解码也缩短，绘制至 WPF 提交的 P95 范围重叠。[高分辨率线程对照](RGB-LOSSLESS-SETTINGS.md#444-高分辨率编解码线程)
-   - 双方可用逻辑处理器均达到 16 时，可为高分辨率 4:4:4 共同启用 6 线程。固定办公滚动帧的本机 TLS 回环中，两端同时从 4 升到 6 线程后，解码 P95 从 14.44–15.29 降到 13.29–13.62 ms。单端提升 Host 线程的接收吞吐下降，实屏与双机仍待复测。[六线程对照](RGB-LOSSLESS-SETTINGS.md#444-六线程协商)
+   - `--physical-host-bitmap-motion-tls <Host.exe> <h264|h264-444>` 使用生产 Host 和 Viewer 在本机通过密码、设备证明与本地审批建立固定证书的 TLS 会话。2560×1440 HDR 实屏合成滚动文字的六轮测量均提交 60 个不同标记，4:2:0 与 4:4:4 的绘制请求至位图提交 P95 分别为 120.96–130.29 和 146.42–159.29 ms。物理双机与 MSTSC 对照仍待执行。[生产 Host 动态实屏记录](../guides/RGB-LOSSLESS-SETTINGS.md#生产-host-动态桌面)
+   - 4:4:4 Host 改用 `superfast`、CAVLC 和 CRF 11 后，每帧仍可独立解码。2560×1440 HDR 的三对生产回环中，每轮 60 帧的应用层视频数据平均减少 25.0%，Host 编码 P95 从 16.90–17.31 ms 升到 21.03–21.12 ms。90 帧离线办公文字的 RGB PSNR 从 42.92 dB 升到 43.61 dB。实际 LAN 的延迟净收益待测。[4:4:4 帧内码流对照](../guides/RGB-LOSSLESS-SETTINGS.md#444-帧内码流对照)
+   - 同一实屏探针可用 `--downstream-mbps` 只限制加密 TCP 视频下行。在 100 Mbit/s 的三对 1440p HDR 回环中，当前配置的 WPF 提交速率从 11.36–11.44 升至 15.16–15.18 FPS，绘制至提交 P95 从 449.80–454.67 降至 359.07–361.94 ms。80 Mbit/s 也测到改善。不限速对照的提交速率相近，当前配置的 P95 较高。[4:4:4 限速回环](../guides/RGB-LOSSLESS-SETTINGS.md#444-视频限速时的实屏回环)
+   - 同样使用 CRF 11 时，HDR 采集从 WGC 池优先取最新帧。在 100 和 80 Mbit/s 的 1440p HDR 回环中，三轮 P95 的中间值分别从 365.02 降到 292.47 ms、从 428.53 降到 336.14 ms。两档提交速率仍分别约为 15 和 12 FPS。计时从绘制请求到 WPF 提交。[HDR 采集对照](../guides/RGB-LOSSLESS-SETTINGS.md#hdr-采集优先取最新帧)
+   - 在独立的三对同机实屏对照中，把 4:4:4 的采集和编码安排在当前 TCP 写入的末段后，100 和 80 Mbit/s 的 Host 排队 P50 约为 8 ms。绘制至 WPF 提交 P95 的三轮中间值分别从 297.90 降到 270.27 ms、从 341.47 降到 284.86 ms，提交速率相近。不限速时队列等待接近零。[4:4:4 TCP 采集节奏](../guides/RGB-LOSSLESS-SETTINGS.md#444-tcp-采集节奏)
+   - Viewer 为常驻 FFmpeg 使用 256 KiB 像素输出管道。4K 合成码流的解码 P95 从 42.86–53.21 ms 降到 18.76–21.69 ms，BGRA 像素摘要一致。固定 Host 的 1440p HDR 实屏回环中，Viewer 解码 P95 从 24.94–25.49 ms 降到 19.29–19.53 ms，WPF 提交速率仍在约 19 FPS。[像素管道对照](../guides/RGB-LOSSLESS-SETTINGS.md#444-本机像素管道缓冲)
+   - 高分辨率 4:4:4 在至少 8 个可用逻辑处理器时使用 4 个编解码线程。不限速的同机 1440p 实屏回环中，编码 P95 从 21.21–21.76 降到 15.45–15.78 ms，解码 P95 从 19.49–20.71 降到 14.28–15.25 ms。100 Mbit/s 下两段编解码也缩短，绘制至 WPF 提交的 P95 范围重叠。[高分辨率线程对照](../guides/RGB-LOSSLESS-SETTINGS.md#444-高分辨率编解码线程)
+   - 双方可用逻辑处理器均达到 16 时，可为高分辨率 4:4:4 共同启用 6 线程。固定办公滚动帧的本机 TLS 回环中，两端同时从 4 升到 6 线程后，解码 P95 从 14.44–15.29 降到 13.29–13.62 ms。单端提升 Host 线程的接收吞吐下降，实屏与双机仍待复测。[六线程对照](../guides/RGB-LOSSLESS-SETTINGS.md#444-六线程协商)
    - `--video-settings-contracts <Host.dll> h264-444-backpressure` 在 1640×640 合成回环中给发送端每帧增加 100 ms 延时。呈现 30 帧时，Host 编码次数由 72 降至 31–32，发送端报告的丢弃由 39 帧降至 0 帧，发送速率约 9 FPS。4:4:4 在采集和编码前只允许一帧排队。
    - 同机各四轮读取 FFmpeg 编码子进程的累计 CPU 时间。对照构建仅关闭 4:4:4 队列检查，中位数为 359.37 ms，范围 171.88–812.50 ms。优化构建的中位数为 70.32 ms，范围 31.25–187.50 ms。CPU 时间波动较大，真实双机链路仍待测量。
 4. `--display-contracts` 已在合成布局中验证 `all` 并集的输入映射。Host 布局含负原点的 144 DPI 竖屏及 96 DPI 横屏，Viewer 按 100%、125%、150% 和 200% 缩放模拟坐标转换，覆盖适应窗口、降分辨率及 1:1 平移。物理混合 DPI 双屏的画面与指针仍待同场验证。
-5. A/B/C 闭环模型已对比固定时延和丢包基线修正前后的策略：B/C 提前停止降档，恢复码率提高。双机链路验收待测。[弱网模型结果](../benchmarks/2026-12-06-adaptive-network-model.md)
-6. Host 策略界面、包内裁决及安装载荷默认值已验证。干净账户安装后的物理桌面会话待复测。[Host 策略交付验证](../benchmarks/2026-12-06-host-video-policy-delivery.md)
-7. MSTSC 和 RelaxDesk 共用的输入响应靶面可由 `--input-latency-target` 启动。本机 Release 构建通过 92 项 WPF 输入契约，覆盖靶面黑白像素、F8、鼠标左键、重复输入和 F7 重置。相机帧汇总通过 6 项生成数据测试，涵盖等量试次、响应 P50/P95 和超时计数。实机同场拍摄仍待执行。[输入到发光采样](PHYSICAL-ACCEPTANCE.md#mstsc-输入到发光采样)
-8. Windows RGB 原画路径支持 TCP 差分分块。两轮同机 1440p HDR 整像素滚动对照在 60 Mbit/s 下把绘制至 WPF 提交 P95 从 376.58–376.65 ms 降到 158.84–159.39 ms。不限速时差分增加了编解码时间和提交延迟。[RGB 差分实屏回环](RGB-LOSSLESS-SETTINGS.md#windows-rgb-差分实屏回环)
-   - 独立 RGB 帧按块读取 Deflate。1440p 合成分块帧的解码 P95 从 13.35–15.03 ms 降到 9.21–10.94 ms，逐字节验证像素一致。首帧及刷新在双机会话中的收益仍待测。[独立分块解码对照](RGB-LOSSLESS-SETTINGS.md#独立-rgb-分块解码)
-   - 将压缩选择移到发送线程后，不限速的 Host 编码 P50 从 14.64–15.00 ms 降到 10.47–10.77 ms，绘制至提交 P95 未改善。60 Mbit/s 下的提交 P95 两轮分别缩短 6.30 和 7.34 ms，差分帧数保持 58/60。[Host 压缩对照](RGB-LOSSLESS-SETTINGS.md#host-延后选择压缩)
-   - 远程位图探针增加 `rgb-full` 和 `rgb`，采集同一链路上的 Host 采集与编码耗时、Viewer 解码与提交耗时及 RGB 帧类型。生产与试验采集节奏的同机对照保留在原画记录中。[远程位图采样](BENCHMARK-COLLECTION.md#remote-bitmap-collection) · [采集节奏试验](RGB-LOSSLESS-SETTINGS.md#rgb-tcp-采集节奏试验)
+5. A/B/C 闭环模型已对比固定时延和丢包基线修正前后的策略：B/C 提前停止降档，恢复码率提高。双机链路验收待测。[弱网模型结果](../../benchmarks/2026-12-06-adaptive-network-model.md)
+6. Host 策略界面、包内裁决及安装载荷默认值已验证。干净账户安装后的物理桌面会话待复测。[Host 策略交付验证](../../benchmarks/2026-12-06-host-video-policy-delivery.md)
+7. MSTSC 和 RelaxDesk 共用的输入响应靶面可由 `--input-latency-target` 启动。本机 Release 构建通过 92 项 WPF 输入契约，覆盖靶面黑白像素、F8、鼠标左键、重复输入和 F7 重置。相机帧汇总通过 6 项生成数据测试，涵盖等量试次、响应 P50/P95 和超时计数。实机同场拍摄仍待执行。[输入到发光采样](../acceptance/PHYSICAL-ACCEPTANCE.md#mstsc-输入到发光采样)
+8. Windows RGB 原画路径支持 TCP 差分分块。两轮同机 1440p HDR 整像素滚动对照在 60 Mbit/s 下把绘制至 WPF 提交 P95 从 376.58–376.65 ms 降到 158.84–159.39 ms。不限速时差分增加了编解码时间和提交延迟。[RGB 差分实屏回环](../guides/RGB-LOSSLESS-SETTINGS.md#windows-rgb-差分实屏回环)
+   - 独立 RGB 帧按块读取 Deflate。1440p 合成分块帧的解码 P95 从 13.35–15.03 ms 降到 9.21–10.94 ms，逐字节验证像素一致。首帧及刷新在双机会话中的收益仍待测。[独立分块解码对照](../guides/RGB-LOSSLESS-SETTINGS.md#独立-rgb-分块解码)
+   - 将压缩选择移到发送线程后，不限速的 Host 编码 P50 从 14.64–15.00 ms 降到 10.47–10.77 ms，绘制至提交 P95 未改善。60 Mbit/s 下的提交 P95 两轮分别缩短 6.30 和 7.34 ms，差分帧数保持 58/60。[Host 压缩对照](../guides/RGB-LOSSLESS-SETTINGS.md#host-延后选择压缩)
+   - 远程位图探针增加 `rgb-full` 和 `rgb`，采集同一链路上的 Host 采集与编码耗时、Viewer 解码与提交耗时及 RGB 帧类型。生产与试验采集节奏的同机对照保留在原画记录中。[远程位图采样](BENCHMARK-COLLECTION.md#remote-bitmap-collection) · [采集节奏试验](../guides/RGB-LOSSLESS-SETTINGS.md#rgb-tcp-采集节奏试验)
    - 独立的 `--office-motion-target` 按物理像素滚动同一办公文字场景。远程探针使用 `--office-motion` 时只统计不同的画面标记。2560×1440 HDR 同机 TCP/TLS 回环中，4:2:0、4:4:4、整帧 RGB 和差分 RGB 均通过 5 个预热标记及 60 个测量标记，差分 RGB 检出并排除了一次重复提交。标记回绕、重复和缺失计数以及倒序、遮挡、位图不一致的拒绝也通过验证。日志位于 `build/mstsc-remote-office-motion`。[双机滚动步骤](BENCHMARK-COLLECTION.md#repeatable-office-motion-across-two-windows-pcs)
    - 同版本 Host 和 Viewer 自包含角色包 `0.4.2-roles.20261207-073622.g15d4747` 位于 `build/mstsc-office-motion-roles`。本轮校验两份 ZIP 的 SHA-256 和解包清单的 1,495 个文件。从解包目录运行独立靶面、Host 和远程探针，四种模式各通过 60 个测量标记。4:2:0、4:4:4、整帧 RGB 和差分 RGB 的提交速率分别为 21.17、20.57、21.37 和 21.14 FPS。日志位于 `build/mstsc-office-motion-role-verification`。本次是同机实屏回环，物理双机仍待测。

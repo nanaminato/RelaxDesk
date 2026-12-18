@@ -6,7 +6,7 @@
 
 ### 从源码构建管理后台
 
-前端位于 [RelaxDesk.RelayAdmin](../src/RelaxDesk.RelayAdmin/)，采用 Angular 22.3.3、Angular CLI 22.3.1 和 TypeScript 6。构建机需安装 npm 及兼容的 Node.js（22.22.3 以上的 22.x、24.15.0 以上的 24.x 或 26 及以上）。本次验证使用 Node.js 26.10.0。无需全局安装 Angular CLI。
+前端位于 [RelaxDesk.RelayAdmin](../../src/RelaxDesk.RelayAdmin/)，采用 Angular 22.3.3、Angular CLI 22.3.1 和 TypeScript 6。构建机需安装 npm 及兼容的 Node.js（22.22.3 以上的 22.x、24.15.0 以上的 24.x 或 26 及以上）。本次验证使用 Node.js 26.10.0。无需全局安装 Angular CLI。
 
 在仓库根目录执行 `dotnet build src/RelaxDesk.Rendezvous` 或 `dotnet publish src/RelaxDesk.Rendezvous -c Release --self-contained false`。首次构建或依赖清单变化时 MSBuild 会按锁文件运行 npm ci，需能访问 npm 仓库或已缓存依赖。前端源码变化会触发 Angular 生产构建。构建输出与第三方许可随服务程序集发布，部署主机无需安装 Node.js。
 
@@ -196,7 +196,7 @@ Viewer 先核对服务器，再输入或扫码兑换。邀请码至少含 128 �
 
 ## 服务端如何强制执行
 
-现有 [目录查询](../src/RelaxDesk.Rendezvous/Program.cs) 和 [会话申请](../src/RelaxDesk.Rendezvous/RelayEndpoints.cs) 需要共同接入准入检查。[DeviceRelayTransport](../src/RelaxDesk.Core/Transport/DeviceRelayTransport.cs) 的临时密钥继续用于通道证明。新增长期身份仅用于设备准入，并签名绑定本次会话公钥。
+现有 [目录查询](../../src/RelaxDesk.Rendezvous/Program.cs) 和 [会话申请](../../src/RelaxDesk.Rendezvous/RelayEndpoints.cs) 需要共同接入准入检查。[DeviceRelayTransport](../../src/RelaxDesk.Core/Transport/DeviceRelayTransport.cs) 的临时密钥继续用于通道证明。新增长期身份仅用于设备准入，并签名绑定本次会话公钥。
 
 | 接口或路径 | 提议行为 |
 |---|---|
@@ -233,6 +233,6 @@ Windows 使用当前用户受保护的密钥存储，Android 使用 Android Keys
 | 公网访问后台、登录超时、跨站写操作 | 拒绝管理操作，公共 Viewer 授权流程仍正常 |
 | 旧库升级、重启、管理员恢复、数据库不可用 | 保存既有授权，临时请求失效，受限模式不自动开放 |
 
-按现有[基准计划](BENCHMARKS.md)比较授权前后的目录查询、会话建立和首帧 p50/p95，记录额外往返与并发容量。准入检查不进入逐帧转发路径。
+按现有[基准计划](../BENCHMARKS.md)比较授权前后的目录查询、会话建立和首帧 p50/p95，记录额外往返与并发容量。准入检查不进入逐帧转发路径。
 
 交互设计参考 [RFC 8628 的设备确认与远程钓鱼风险](https://www.rfc-editor.org/rfc/rfc8628.html#section-5.4)及 [OWASP 会话管理指南](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html)。本方案使用项目自己的设备签名协议。

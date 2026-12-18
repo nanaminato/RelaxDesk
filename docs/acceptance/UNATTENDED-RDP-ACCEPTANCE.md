@@ -6,7 +6,7 @@
 
 ## 1. 本轮结论
 
-从第一个实际失败点修起。近三次提交（`a3e2890`、`4298779`、`f94911d`）已经加入：拆分附加开关、保存原显示尺寸、把桌面不可用视为可重试、Broker 审批 loopback 附加、以及会话代理协议放行新动作。对照当前源码和 `docs/INDEPENDENT-SESSIONS.md`，本轮确认的首个实际失败点是：
+从第一个实际失败点修起。近三次提交（`a3e2890`、`4298779`、`f94911d`）已经加入：拆分附加开关、保存原显示尺寸、把桌面不可用视为可重试、Broker 审批 loopback 附加、以及会话代理协议放行新动作。对照当前源码和 `docs/design/INDEPENDENT-SESSIONS.md`，本轮确认的首个实际失败点是：
 
 1. **HostShell 的附加路径被一个没有写入者的文件关闭。** `SessionRdpAttach.Enabled()` 读取 `C:\ProgramData\RelaxDesk\rdp\attach-policy.json`，但仓库、安装器和服务设置 UI 都没有创建/更新这个文件。管理员实际授权的“无人值守锁屏访问”记录在 `C:\Program Files\RelaxDesk\Broker\broker-install.json`（`LockedConsoleEnabled`、`Owner`、设备/TLS 指纹），也就是 Broker 在 `rdp-attach-authorize` 中检查的同一份机器记录。因此正常按 UI 授权后，`EnsureAsync` 在到达 Broker 审批前就返回 false，不会启动 loopback RDP，Viewer 只能反复收到 `admission-desktop-unavailable-v5`。
 2. **租约清理可能丢失 Windows 断开原因。** 如果 loopback RDP 在 HostShell 处理 Broker 撤销之前已把会话恢复为 `Active`，旧清理逻辑看到“当前桌面可用”就走了普通 `DISCONNECT`，Host 不能把 `WindowsSessionDisconnected` 发给 Viewer；Viewer 不会进入有界重连，表现为“Host 已拒绝/会话结束”。
@@ -143,7 +143,7 @@ dotnet --version
 
 记录：Server 2022 build、Host/Viewer 版本、原 WTS 会话 ID、控制台 ID、Host PID、监听端口、TLS SHA-256、开始/断开/附加/租约恢复/首帧/首次输入的时刻。
 
-复现前按[故障排查与日志](DIAGNOSTICS.md#收集诊断)开启 Host、HostShell 和 Viewer 的文件诊断日志。期望日志包括 `%LOCALAPPDATA%\RelaxDesk\logs\host-shell.log`、`host.log`、`rdp-attach.log`，以及 Broker 和 Viewer 日志。
+复现前按[故障排查与日志](../guides/DIAGNOSTICS.md#收集诊断)开启 Host、HostShell 和 Viewer 的文件诊断日志。期望日志包括 `%LOCALAPPDATA%\RelaxDesk\logs\host-shell.log`、`host.log`、`rdp-attach.log`，以及 Broker 和 Viewer 日志。
 
 ```
 shell_sharing_intent enabled=true source=user

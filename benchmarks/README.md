@@ -12,8 +12,8 @@
 ## 自行测试
 
 - [指标与比较方法](../docs/BENCHMARKS.md)
-- [采集工具与命令](../docs/BENCHMARK-COLLECTION.md)
-- [弱网与 MSTSC 对比测试指南](../docs/WEAK-NETWORK-TESTING.md)
-- [Windows Home 物理环境验收](../docs/PHYSICAL-ACCEPTANCE.md)
+- [采集工具与命令](../docs/benchmarks/BENCHMARK-COLLECTION.md)
+- [弱网与 MSTSC 对比测试指南](../docs/benchmarks/WEAK-NETWORK-TESTING.md)
+- [Windows Home 物理环境验收](../docs/acceptance/PHYSICAL-ACCEPTANCE.md)
 
 生成的原始日志请保存在本地独立输出目录；提交报告时注明版本、硬件、负载、统计窗口和未测项目。设备结果不能直接推广到其他硬件或正式发布版本。

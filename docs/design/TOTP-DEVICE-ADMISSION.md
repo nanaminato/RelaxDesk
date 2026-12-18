@@ -19,7 +19,7 @@ Host 所有者在本机主动绑定 Microsoft Authenticator、Google Authenticat
 
 ## main 审查与接入点
 
-- README.md、docs/SESSION-ADMISSION.md：现有首次指纹核对、本机批准、撤销、密码修改清除信任、单会话接管契约。
+- README.md、docs/guides/SESSION-ADMISSION.md：现有首次指纹核对、本机批准、撤销、密码修改清除信任、单会话接管契约。
 - src/RelaxDesk.Host/Session/HostAdmission.cs：生产入口 Handle/Authenticate；TLS、设备证明、密码验证、AdmissionRateLimits、SingleSessionAdmission、Known、RequestConsent。当前在 sessions.Begin 后执行审批，新增交互应放在租约申请前，避免未知设备长期占用控制租约。
 - 同文件 passwordAccess/ServiceDeploymentTrust.AllowsPasswordLockedConsole、StartLockedConsole、RequestDirectRdp 与普通桌面的 passwordAccess 自动批准分支：属于独立的机器授权路径，不能因新增 TOTP 而留下旁路；也不能把 TOTP 当作机器授权。
 - src/RelaxDesk.Host/Session/HostConnection.cs：VerifyDeviceIdentity、ValidateRequest、RequestConsent；Run 是另一个入口，必须验证其生产可达性，统一策略或明确禁止其绕过。RequestConsent 的 WatchPeer 不接受审批期间额外消息，不能直接复用为 TOTP 交互。
@@ -78,4 +78,4 @@ Host 所有者范围内 DPAPI 保护 seed，严格 ACL、原子写入；不得�
 - 21 项 Windows DPAPI 检查通过，包括独立进程消费、冷却、回拨和损坏记录。127 项跨进程 Broker IPC 检查及 143 项模拟机器部署检查通过。
 - HostShell 本机审批界面和合成 TLS 均已测试。实际 SCM 部署、双机锁屏、断开 RDP 和验证器扫码矩阵仍需实机完成。
 
-参考：[RFC 6238](https://www.rfc-editor.org/rfc/rfc6238)、[现有准入规范](SESSION-ADMISSION.md)。
+参考：[RFC 6238](https://www.rfc-editor.org/rfc/rfc6238)、[现有准入规范](../guides/SESSION-ADMISSION.md)。
