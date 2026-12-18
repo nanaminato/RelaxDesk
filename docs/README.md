@@ -60,7 +60,7 @@
   - [无人值守与云服务器实现及验收](design/UNATTENDED-ACCESS.md) — 无人值守运行模式与云主机场景
   - [多用户独立会话（RDP Loopback）](design/INDEPENDENT-SESSIONS.md) — RDP Loopback 技术验证与边界
   - [Android 显示与触控改进](design/ANDROID-DISPLAY-INPUT.md) — 显示适配、触控板手势与真机验收
-  - [Android 外接键鼠输入设计](design/ANDROID-EXTERNAL-INPUT-DESIGN.md) — USB OTG / 蓝牙键鼠与 DeX 输入路由提案
+  - [Android 外接键盘、鼠标与触控板输入设计](design/ANDROID-EXTERNAL-INPUT-DESIGN.md) — USB OTG / 蓝牙键鼠、外接触控板与 DeX 输入架构提案
 
 ---
 
