@@ -57,9 +57,9 @@ public sealed partial class WindowsAudio:IAudioEndpoint
             uint flags = exclusive ? 0 : 0x88000000u | (capture && !microphone ? 0x00020000u : 0);
             if (captureReady is not null) flags |= 0x00040000u; // AUDCLNT_STREAMFLAGS_EVENTCALLBACK
             bool scheduledMicrophone = microphone && captureReady is not null && !exclusive;
-            // Keep event-driven reads at the engine cadence while allowing
-            // the client to catch up after a short scheduling stall.
-            long duration = scheduledMicrophone ? SharedMicrophoneBuffer100Ns : 1_000_000;
+            // Keep loopback capture buffer compact (40 ms) while allowing
+            // microphone and render streams to absorb short scheduling stalls.
+            long duration = scheduledMicrophone ? SharedMicrophoneBuffer100Ns : (capture && !microphone ? 400_000 : 1_000_000);
             long period = 0;
             if (exclusive)
             {
@@ -103,7 +103,7 @@ public sealed partial class WindowsAudio:IAudioEndpoint
                     _ = _renderClock.GetFrequency(out _renderFrequency);
                 }
             }
-            if (scheduledMicrophone)
+            if (scheduledMicrophone || !exclusive)
             {
                 uint taskIndex = 0;
                 _audioScheduling = AvSetMmThreadCharacteristics("Audio", ref taskIndex);

@@ -14,10 +14,10 @@ public enum AudioBacklogAction
 /// </summary>
 public sealed class AudioPlaybackWatermark
 {
-    public const double DefaultTargetMs = 40.0;
-    public const double DefaultHighWatermarkMs = 75.0;
-    public const double DefaultHardFlushMs = 150.0;
-    public const int DefaultSustainedHighFrames = 4;
+    public const double DefaultTargetMs = 20.0;
+    public const double DefaultHighWatermarkMs = 45.0;
+    public const double DefaultHardFlushMs = 95.0;
+    public const int DefaultSustainedHighFrames = 3;
 
     private readonly double _targetMs;
     private readonly double _highWatermarkMs;

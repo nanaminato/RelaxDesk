@@ -50,6 +50,7 @@ internal sealed class AndroidAudioPlayer : IDisposable
             long sequence = 0, timestamp = 0;
             long sourceFrames = 0, writtenFrames = 0, lastReport = Stopwatch.GetTimestamp();
             int deviceTimestampSamples = 0;
+            bool startedPlaying = false;
             while (!ct.IsCancellationRequested && !disposed)
             {
                 var frame = decoder is null
@@ -60,6 +61,11 @@ internal sealed class AndroidAudioPlayer : IDisposable
                 sequence = frame.Sequence;
                 timestamp = frame.Timestamp100Ns;
                 if (muted) { drift.Reset(); watermark.Reset(); continue; }
+                if (!startedPlaying)
+                {
+                    output.Play();
+                    startedPlaying = true;
+                }
                 if (frame.Discontinuity)
                 {
                     drift.Reset();
@@ -129,6 +135,7 @@ internal sealed class AndroidAudioPlayer : IDisposable
                         previousPosition = 0;
                         extendedPosition = 0;
                         ReleaseTrack();
+                        startedPlaying = false;
                         if (!disposed && !ct.IsCancellationRequested) output = StartTrack();
                         break; // Samples submitted to the lost endpoint are stale.
                     }
@@ -155,6 +162,13 @@ internal sealed class AndroidAudioPlayer : IDisposable
                     lastReport = firstWrite;
                     report(new(sourceFrames, writtenFrames, frame.Timestamp100Ns,
                         (long)(firstWrite * (10_000_000d / Stopwatch.Frequency)), drift.CorrectionPpm, deviceTimestampSamples, deviceRecoveries));
+                    if (DiagnosticLogPreference.Enabled)
+                    {
+                        var dg = datagrams?.ReadStatistics();
+                        string dgInfo = dg is { } s ? $" dg_target_ms={s.TargetMs:0.0} dg_buf_ms={s.BufferedMs} dg_lost={s.Lost} dg_reord={s.Reordered}" : "";
+                        global::Android.Util.Log.Info("RelaxDeskAudio",
+                            $"audio_watermark queued_ms={queuedBeforeWriteMs:0.0} drops={watermark.DroppedFrames} flushes={watermark.HardFlushes} underruns={output.UnderrunCount}{dgInfo}");
+                    }
                 }
             }
         }
@@ -186,22 +200,39 @@ internal sealed class AndroidAudioPlayer : IDisposable
             .SetChannelMask(ChannelOut.Stereo)!
             .SetEncoding(Encoding.Pcm16bit)!
             .Build();
-        int bufferBytes = Math.Max(minimumBytes, 2 * SystemAudioFormat.PcmBytes);
-        using var builder = new AudioTrack.Builder()
-            .SetAudioAttributes(attributes!)
-            .SetAudioFormat(format!)
-            .SetBufferSizeInBytes(bufferBytes)
-            .SetTransferMode(AudioTrackMode.Stream);
-        builder.SetPerformanceMode(AudioTrackPerformanceMode.LowLatency);
-        var output = builder.Build();
+        // Prefer a compact 40 ms (2 x 20 ms) buffer for LowLatency Fast Track; GetMinBufferSize
+        // often returns the Normal Mixer floor (80+ ms). Fall back if the device rejects it.
+        int compactBytes = 2 * SystemAudioFormat.PcmBytes;
+        int requestedBytes = compactBytes;
+        AudioTrack output;
+        try
+        {
+            using var builder = new AudioTrack.Builder()
+                .SetAudioAttributes(attributes!)
+                .SetAudioFormat(format!)
+                .SetBufferSizeInBytes(compactBytes)
+                .SetTransferMode(AudioTrackMode.Stream);
+            builder.SetPerformanceMode(AudioTrackPerformanceMode.LowLatency);
+            output = builder.Build();
+        }
+        catch
+        {
+            requestedBytes = Math.Max(minimumBytes, compactBytes);
+            using var builder = new AudioTrack.Builder()
+                .SetAudioAttributes(attributes!)
+                .SetAudioFormat(format!)
+                .SetBufferSizeInBytes(requestedBytes)
+                .SetTransferMode(AudioTrackMode.Stream);
+            builder.SetPerformanceMode(AudioTrackPerformanceMode.LowLatency);
+            output = builder.Build();
+        }
         if (DiagnosticLogPreference.Enabled)
         {
             double bufferMs = output.BufferSizeInFrames * 1000d / AudioProtocol.Rate;
             global::Android.Util.Log.Info("RelaxDeskAudio",
-                $"audio_track_started min_bytes={minimumBytes} req_bytes={bufferBytes} actual_frames={output.BufferSizeInFrames} actual_ms={bufferMs:0.0} perf_mode={output.PerformanceMode} rate={output.SampleRate}");
+                $"audio_track_started min_bytes={minimumBytes} req_bytes={requestedBytes} actual_frames={output.BufferSizeInFrames} actual_ms={bufferMs:0.0} perf_mode={output.PerformanceMode} rate={output.SampleRate}");
         }
         track = output;
-        output.Play();
         return output;
     }
 

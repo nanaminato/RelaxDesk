@@ -198,7 +198,7 @@ public sealed class OpusAudioDatagrams
                     double media = (timestamp - _lastMediaTimestamp) / 10000d;
                     _jitterMs += (Math.Abs(arrival - media) - _jitterMs) / 16;
                     double desired = Math.Clamp(20 + 4 * _jitterMs, 20, 120);
-                    _targetMs += Math.Clamp(desired - _targetMs, -0.25, 4);
+                    _targetMs += Math.Clamp(desired - _targetMs, -1.0, 3);
                 }
                 ObserveSourceClock(sequence, timestamp, flags == 1);
                 _lastArrivalMedia = now;
@@ -331,7 +331,7 @@ public sealed class OpusAudioDatagrams
         // Change playout lead gradually while the endpoint consumes its own queue.
         // Resume a new burst at the current target after a silence or starvation.
         if (!_playing) _appliedTargetMs = _targetMs;
-        double adjustment = Math.Clamp(_targetMs - _appliedTargetMs, -0.25, 0.25);
+        double adjustment = Math.Clamp(_targetMs - _appliedTargetMs, -0.5, 0.25);
         _appliedTargetMs += adjustment;
         _slotInterval = TimeSpan.FromMilliseconds(_sourcePacketMs + adjustment);
         _playing = true;

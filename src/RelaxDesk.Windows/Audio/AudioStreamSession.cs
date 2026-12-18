@@ -262,6 +262,7 @@ public sealed class AudioStreamSession:IAsyncDisposable
         long lastPosition = 0;
         IAudioEndpoint? endpoint=null;int retries=0,seenFlush=0,silentStreak=0;long sequence=0,lastTimestamp=0;
         AudioFrame? pending=null;int offset=0;long lastCheck=0,seenDiscontinuity=0;bool discontinuity=true,invalidated=false;
+        bool highResTimer = timeBeginPeriod(1) == 0;
         try
         {
             _lifetime.Token.ThrowIfCancellationRequested();endpoint=_factory();
@@ -401,12 +402,13 @@ public sealed class AudioStreamSession:IAsyncDisposable
                         }
                     }
                 }
-                if(_lifetime.Token.WaitHandle.WaitOne(5))break;
+                if(_lifetime.Token.WaitHandle.WaitOne(_sending ? 2 : 5))break;
             }
         }
         catch(Exception e){Fail(e);}
         finally
         {
+            if (highResTimer) _ = timeEndPeriod(1);
             _captured?.Flush();_suppressed?.Flush();_sendQueueDropped?.Flush();_written?.Flush();_late?.Flush();
             try{endpoint?.Dispose();}catch(Exception e){Fail(e);}
             _outgoing.Writer.TryComplete();_incoming.Flush();_deviceDone.TrySetResult();
@@ -415,4 +417,10 @@ public sealed class AudioStreamSession:IAsyncDisposable
 
     private async Task Join(){await Task.WhenAll(_transport,_deviceDone.Task);Log($"audio_session role={(_sending?"capture":"playback")} packets={Packets} codec={(_useOpus?"opus":"pcm")} transport={(_datagrams is null ? "reliable" : "quic-datagram")} application_payload_bytes={PayloadBytes} plc={PlcFrames} fec={FecFrames} suppressed_silent_frames={SuppressedSilentFrames} send_queue_depth={_outgoing.Reader.Count} device_retries={_deviceRestarts} late_drops={_lateDrops} buffered_frames={_incoming.BufferedFrames}");}
     public async ValueTask DisposeAsync(){if(Interlocked.Exchange(ref _disposed,1)!=0){await Completion;return;}Stop();await Completion;_lifetime.Dispose();}
+
+    [System.Runtime.InteropServices.DllImport("winmm.dll")]
+    private static extern uint timeBeginPeriod(uint uPeriod);
+
+    [System.Runtime.InteropServices.DllImport("winmm.dll")]
+    private static extern uint timeEndPeriod(uint uPeriod);
 }
