@@ -38,7 +38,8 @@ public static class ServiceDesktopWorker
     }
 
     // Both channels have already authenticated the coordinator's SID/PID/session.
-    // Input and GDI capture share one dedicated OS thread, never a UI/CLR pool thread.
+    // Input and secure capture each own a dedicated OS thread (never a UI/CLR pool thread),
+    // so capture waits and pixel readback never block pointer/keyboard injection.
     // A locked-console scope must come from broker authorization, never a Viewer message.
     public static async Task Run(Stream inputChannel, Stream desktopChannel, Guid grant,
         Func<WindowsDisplaySelection> display, CancellationToken cancellation, Action<string>? diagnostic=null,
@@ -50,19 +51,30 @@ public static class ServiceDesktopWorker
         if (lockedConsoleSession is not null &&
             (original.SessionId != lockedConsoleSession || original.ConsoleSessionId != lockedConsoleSession))
             throw new WindowsSessionUnavailableException("physical-console-session-changed");
-        using var thread = new InputDesktopThread();
+        using var inputThread = new InputDesktopThread("RelaxDesk service input");
+        using var captureThread = new InputDesktopThread("RelaxDesk service capture");
+        object stateSync = new();
         WindowsDisplaySelection selection = null!;
         string? consolePrimaryIdentity = null;
         WindowsInputSession? input = null;
         var state = new ServiceDesktopEpoch();
-        ServiceSecureCapture? secureCapture=null;
-        string? lastInputGate=null;
+        ServiceSecureCapture? secureCapture = null;
+        long captureEpoch = 0;
+        string? lastInputGate = null;
         void InputGate(string value)
         {
-            if(lastInputGate==value)return;
-            lastInputGate=value;diagnostic?.Invoke($"service_input_gate={value} desktop_epoch={state.Epoch}");
+            if (lastInputGate == value) return;
+            long currentEpoch;
+            lock (stateSync) currentEpoch = state.Epoch;
+            lastInputGate = value;
+            diagnostic?.Invoke($"service_input_gate={value} desktop_epoch={currentEpoch}");
         }
-        thread.Invoke(() =>
+        static void EnsureUacForeground()
+        {
+            if (!WindowsUacDesktop.ConsentIsForeground())
+                throw new InputDesktopChangedException();
+        }
+        captureThread.Invoke(() =>
         {
             if (reportConsolePrimary)
             {
@@ -73,27 +85,51 @@ public static class ServiceDesktopWorker
                 if (EnsureSnapshotAllowed(attached) != ServiceInputDesktop.LockedConsole || attached.InputDesktop != attached.ThreadDesktop)
                     throw new InputDesktopChangedException();
             }
-            selection = display();
+            var initial = display();
             if (reportConsolePrimary)
             {
-                var topology = ServiceDesktopProtocol.ValidateConsolePrimary(new(selection.Topology, [selection.Device], selection.Device, 1));
+                var topology = ServiceDesktopProtocol.ValidateConsolePrimary(new(initial.Topology, [initial.Device], initial.Device, 1));
                 consolePrimaryIdentity = DisplayTopologyAuthorization.Target(topology, topology.Selected);
             }
-            input = new WindowsInputSession(() => selection);
-            Observe();
+            Volatile.Write(ref selection, initial);
+            Observe(isCaptureThread: true);
         });
-        (WindowsSessionSnapshot Snapshot, ServiceInputDesktop Desktop) Observe()
+        inputThread.Invoke(() =>
         {
-            var before=WindowsSessionAccess.Read();
-            EnsureSnapshotAllowed(before);
-            if(before.InputDesktop!=before.ThreadDesktop){secureCapture?.Dispose();secureCapture=null;}
-            WindowsDesktopSwitch.SyncThreadToInputDesktop();
+            input = new WindowsInputSession(() => Volatile.Read(ref selection), cachePointerGeometry: true, callerVerifiedDesktop: true);
+            Observe(isCaptureThread: false);
+        });
+        (WindowsSessionSnapshot Snapshot, ServiceInputDesktop Desktop) Observe(bool isCaptureThread)
+        {
             var snapshot = WindowsSessionAccess.Read();
             var desktop = EnsureSnapshotAllowed(snapshot);
             if (snapshot.InputDesktop != snapshot.ThreadDesktop)
-                throw new InputDesktopChangedException();
-            if (state.Observe(desktop))
-            { secureCapture?.Dispose();secureCapture=null;input!.ReleaseAll(); }
+            {
+                if (isCaptureThread) { secureCapture?.Dispose(); secureCapture = null; }
+                WindowsDesktopSwitch.SyncThreadToInputDesktop();
+                snapshot = WindowsSessionAccess.Read();
+                desktop = EnsureSnapshotAllowed(snapshot);
+                if (snapshot.InputDesktop != snapshot.ThreadDesktop)
+                    throw new InputDesktopChangedException();
+            }
+            bool changed;
+            lock (stateSync) changed = state.Observe(desktop);
+            if (changed)
+            {
+                if (isCaptureThread)
+                {
+                    secureCapture?.Dispose(); secureCapture = null;
+                    inputThread.Post(() =>
+                    {
+                        try { input?.ReleaseAll(); }
+                        catch (IOException) { }
+                    });
+                }
+                else
+                {
+                    input?.ReleaseAll();
+                }
+            }
             return (snapshot, desktop);
         }
         ServiceInputDesktop EnsureSnapshotAllowed(WindowsSessionSnapshot snapshot)
@@ -102,25 +138,29 @@ public static class ServiceDesktopWorker
                 throw new WindowsSessionUnavailableException(change);
             return AuthorizedDesktop(snapshot, lockedConsoleSession);
         }
-        void BeginTransition()
+        void BeginTransition(bool isCaptureThread)
         {
-            state.BeginTransition();
-            secureCapture?.Dispose();
-            secureCapture = null;
+            lock (stateSync) state.BeginTransition();
+            if (isCaptureThread)
+            {
+                secureCapture?.Dispose();
+                secureCapture = null;
+            }
         }
         bool IsTransition(Exception error) => error is InputDesktopChangedException ||
             error is WindowsSessionUnavailableException { Reason: "input-desktop-unavailable" } ||
             reportConsolePrimary && error is DisplayMetadataUnavailableException;
 
-        void OnDesktop(Action operation) => thread.Invoke(() =>
+        void OnInputDesktop(Action operation) => inputThread.Invoke(() =>
         {
             try { operation(); }
-            catch (IOException error) when (IsTransition(error)) { BeginTransition(); }
+            catch (IOException error) when (IsTransition(error)) { BeginTransition(isCaptureThread: false); }
         });
-        void Release() => OnDesktop(() => { Observe(); input!.ReleaseAll(); });
-        void Select(string device, bool refreshDefaultGeometry = false)
+        void Release() => OnInputDesktop(() => { Observe(isCaptureThread: false); input!.ReleaseAll(); });
+        void Select(string device, bool isCaptureThread, bool refreshDefaultGeometry = false)
         {
-            bool sameDevice = selection.Device == device;
+            var currentSelection = Volatile.Read(ref selection);
+            bool sameDevice = currentSelection.Device == device;
             if (sameDevice && (!refreshDefaultGeometry || consolePrimaryIdentity is null)) return;
             if (consolePrimaryIdentity is not null)
             {
@@ -134,71 +174,108 @@ public static class ServiceDesktopWorker
                     return;
                 if (matches.Length != 1 || matches[0].Id != device)
                     throw new InvalidDataException("Requested output is outside the locked console primary grant");
-                if (sameDevice && DisplayTopologyAuthorization.Same(current, selection.Topology)) return;
+                if (sameDevice && DisplayTopologyAuthorization.Same(current, currentSelection.Topology)) return;
                 var next = new WindowsDisplaySelection(current, device);
                 next.EnsureCurrent();
-                input!.ReleaseAll();
-                BeginTransition();
-                selection = next;
+                if (isCaptureThread) inputThread.Post(() => { try { input?.ReleaseAll(); } catch (IOException) { } });
+                else input?.ReleaseAll();
+                BeginTransition(isCaptureThread);
+                Volatile.Write(ref selection, next);
                 return;
             }
-            input!.ReleaseAll();secureCapture?.Dispose();secureCapture=null;
-            selection = selection.Select(device);
-            selection.EnsureCurrent();
-        }
-        void Inject(RemoteInput command, long epoch) => thread.Invoke(() =>
-        {
-            WindowsSessionSnapshot snapshot;
-            ServiceInputDesktop desktop;
-            try { (snapshot, desktop) = Observe(); }
-            catch (IOException error) when (IsTransition(error))
-            { BeginTransition(); return; }
-            if (desktop == ServiceInputDesktop.UacConsent && !WindowsUacDesktop.ConsentIsForeground()) {InputGate("consent-not-foreground");return;}
-            if (!state.Accept(epoch)) {InputGate("stale-epoch");return;} // Never replay an event from the old visible desktop.
-            WindowsDesktopSwitch.ExpectedInputDesktop = snapshot.InputDesktop;
-            WindowsDesktopSwitch.ExpectedInputAuthorization = () =>
+            if (isCaptureThread)
             {
-                var current = WindowsSessionAccess.Read();
-                var currentDesktop = EnsureSnapshotAllowed(current);
-                if (currentDesktop != desktop || currentDesktop == ServiceInputDesktop.UacConsent && !WindowsUacDesktop.ConsentIsForeground())
-                    throw new InputDesktopChangedException();
-            };
-            try { InputGate(input!.TryInject(command)?"accepted":$"temporarily-blocked win32={input.LastRejectedWin32Error}"); }
-            catch (IOException error) when (IsTransition(error)) { BeginTransition(); }
-            finally { WindowsDesktopSwitch.ExpectedInputDesktop = null; WindowsDesktopSwitch.ExpectedInputAuthorization = null; }
-        });
-        ServiceDesktopFrame Capture(long sequence, string device)
+                secureCapture?.Dispose(); secureCapture = null;
+                inputThread.Post(() => { try { input?.ReleaseAll(); } catch (IOException) { } });
+            }
+            else
+            {
+                input?.ReleaseAll();
+            }
+            var updated = currentSelection.Select(device);
+            updated.EnsureCurrent();
+            Volatile.Write(ref selection, updated);
+        }
+        void Inject(RemoteInput command, long epoch)
+        {
+            bool isMove = command.Kind == "move";
+            inputThread.Post(() =>
+            {
+                WindowsSessionSnapshot snapshot;
+                ServiceInputDesktop desktop;
+                try { (snapshot, desktop) = Observe(isCaptureThread: false); }
+                catch (IOException error) when (IsTransition(error))
+                { BeginTransition(isCaptureThread: false); return; }
+                if (desktop == ServiceInputDesktop.UacConsent && !WindowsUacDesktop.ConsentIsForeground()) { InputGate("consent-not-foreground"); return; }
+                bool accepted;
+                lock (stateSync) accepted = state.Accept(epoch);
+                if (!accepted) { InputGate("stale-epoch"); return; } // Never replay an event from the old visible desktop.
+                WindowsDesktopSwitch.ExpectedInputDesktop = snapshot.InputDesktop;
+                WindowsDesktopSwitch.ExpectedInputAuthorization = desktop == ServiceInputDesktop.UacConsent ? EnsureUacForeground : null;
+                try { InputGate(input!.TryInject(command) ? "accepted" : $"temporarily-blocked win32={input.LastRejectedWin32Error}"); }
+                catch (IOException error) when (IsTransition(error)) { BeginTransition(isCaptureThread: false); }
+                finally { WindowsDesktopSwitch.ExpectedInputDesktop = null; WindowsDesktopSwitch.ExpectedInputAuthorization = null; }
+            }, coalescable: isMove, coalesceKey: epoch);
+        }
+        ServiceDesktopFrame Capture(long sequence, string device, bool includePointer, bool allowUnchanged, out bool ownsPixels)
         {
             ServiceDesktopFrame? frame = null;
-            thread.Invoke(() =>
+            bool owned = false;
+            captureThread.Invoke(() =>
             {
-                var (snapshot, desktop) = Observe();
-                Select(device, refreshDefaultGeometry: desktop == ServiceInputDesktop.UserDesktop);
-                if (desktop == ServiceInputDesktop.UserDesktop) state.Observe(desktop);
-                if (!state.Secure) { frame = new(sequence, state.Epoch, ServiceDesktopKind.Default, 0, 0, []); return; }
-                if (desktop == ServiceInputDesktop.UacConsent && !WindowsUacDesktop.ConsentIsForeground()) { frame = new(sequence,state.Epoch,ServiceDesktopKind.Transition,0,0,[]); return; }
-                long epoch = state.Epoch;
-                secureCapture??=new ServiceSecureCapture(selection,diagnostic);
+                var (snapshot, desktop) = Observe(isCaptureThread: true);
+                Select(device, isCaptureThread: true, refreshDefaultGeometry: desktop == ServiceInputDesktop.UserDesktop);
+                long epoch;
+                bool secure;
+                lock (stateSync)
+                {
+                    if (desktop == ServiceInputDesktop.UserDesktop) state.Observe(desktop);
+                    epoch = state.Epoch;
+                    secure = state.Secure;
+                }
+                if (!secure) { frame = new(sequence, epoch, ServiceDesktopKind.Default, 0, 0, []); return; }
+                if (desktop == ServiceInputDesktop.UacConsent && !WindowsUacDesktop.ConsentIsForeground()) { frame = new(sequence, epoch, ServiceDesktopKind.Transition, 0, 0, []); return; }
+                var activeSelection = Volatile.Read(ref selection);
+                if (secureCapture is not null && captureEpoch != epoch)
+                {
+                    secureCapture.Dispose();
+                    secureCapture = null;
+                }
+                if (secureCapture is null)
+                {
+                    secureCapture = new ServiceSecureCapture(activeSelection, diagnostic);
+                    captureEpoch = epoch;
+                }
                 byte[]? pixels = null;
                 try
                 {
-                    if (reportConsolePrimary) selection.EnsureCurrent();
-                    pixels = secureCapture.Capture();
-                    if (reportConsolePrimary) selection.EnsureCurrent();
+                    if (reportConsolePrimary) activeSelection.EnsureCurrent();
+                    bool hasPixels = secureCapture.Capture(includePointer, allowUnchanged, out pixels);
+                    if (reportConsolePrimary) activeSelection.EnsureCurrent();
                     if (!GetCursorPos(out var pointer))
                         throw new IOException("Secure desktop cursor position unavailable");
-                    var (after, afterDesktop) = Observe();
-                    if (after.InputDesktop != snapshot.InputDesktop || afterDesktop != desktop || state.Epoch != epoch ||
+                    var (after, afterDesktop) = Observe(isCaptureThread: true);
+                    long afterEpoch;
+                    lock (stateSync) afterEpoch = state.Epoch;
+                    if (after.InputDesktop != snapshot.InputDesktop || afterDesktop != desktop || afterEpoch != epoch ||
                         desktop == ServiceInputDesktop.UacConsent && !WindowsUacDesktop.ConsentIsForeground())
                         throw new InputDesktopChangedException();
 
-                    frame = new(sequence, epoch, ServiceDesktopKind.Secure, selection.Bounds.Width,
-                        selection.Bounds.Height, pixels, pointer.X, pointer.Y);
-                    pixels = null; // The capture loop now owns this buffer.
+                    if (!hasPixels)
+                    {
+                        frame = new(sequence, epoch, ServiceDesktopKind.Unchanged, 0, 0, [], pointer.X, pointer.Y);
+                        return;
+                    }
+                    owned = secureCapture.OwnsBuffer(pixels!);
+                    frame = new(sequence, epoch, ServiceDesktopKind.Secure, activeSelection.Bounds.Width,
+                        activeSelection.Bounds.Height, pixels!, pointer.X, pointer.Y);
+                    pixels = null; // Owned by ServiceSecureCapture (if reusable) or cleared after Write.
                 }
                 catch (SecureFramePendingException)
                 {
-                    frame = new(sequence, state.Epoch, ServiceDesktopKind.Transition, 0, 0, []);
+                    long currentEpoch;
+                    lock (stateSync) currentEpoch = state.Epoch;
+                    frame = new(sequence, currentEpoch, ServiceDesktopKind.Transition, 0, 0, []);
                 }
                 catch (Exception error) when (error is IOException or System.Runtime.InteropServices.ExternalException)
                 {
@@ -209,15 +286,19 @@ public static class ServiceDesktopWorker
                         EnsureSnapshotAllowed(current) == desktop &&
                         (desktop != ServiceInputDesktop.UacConsent || WindowsUacDesktop.ConsentIsForeground()))
                         throw;
-                    BeginTransition();
-                    diagnostic?.Invoke($"secure_capture_interrupted desktop_epoch={state.Epoch} error_type={error.GetType().Name} hresult=0x{error.HResult:X8}");
-                    frame = new(sequence, state.Epoch, ServiceDesktopKind.Transition, 0, 0, []);
+                    BeginTransition(isCaptureThread: true);
+                    long currentEpoch;
+                    lock (stateSync) currentEpoch = state.Epoch;
+                    diagnostic?.Invoke($"secure_capture_interrupted desktop_epoch={currentEpoch} error_type={error.GetType().Name} hresult=0x{error.HResult:X8}");
+                    frame = new(sequence, currentEpoch, ServiceDesktopKind.Transition, 0, 0, []);
                 }
                 finally
                 {
-                    if (pixels is not null) System.Security.Cryptography.CryptographicOperations.ZeroMemory(pixels);
+                    if (pixels is not null && (secureCapture is null || !secureCapture.OwnsBuffer(pixels)))
+                        System.Security.Cryptography.CryptographicOperations.ZeroMemory(pixels);
                 }
             });
+            ownsPixels = owned;
             return frame!;
         }
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
@@ -227,15 +308,17 @@ public static class ServiceDesktopWorker
             {
                 ready.CancelAfter(TimeSpan.FromSeconds(2));
                 await Wire.Write(inputChannel, new(AdminInputChannel.Ready, Origin: grant.ToString("N")), ready.Token);
+                var currentSelection = Volatile.Read(ref selection);
                 var desktopReady = reportConsolePrimary
                     ? new Packet(ServiceDesktopProtocol.ConsoleTopologyReady, Origin: grant.ToString("N"),
-                        DisplayState: ServiceDesktopProtocol.ValidateConsolePrimary(new(selection.Topology, [selection.Device], selection.Device, 1)))
-                    : new Packet(ServiceDesktopProtocol.Ready, Origin: grant.ToString("N"));
+                        DisplayState: ServiceDesktopProtocol.ValidateConsolePrimary(new(currentSelection.Topology, [currentSelection.Device], currentSelection.Device, 1)),
+                        PointerSync: true)
+                    : new Packet(ServiceDesktopProtocol.Ready, Origin: grant.ToString("N"), PointerSync: true);
                 await Wire.Write(desktopChannel, desktopReady, ready.Token);
             }
             Task commands = AdminInputChannel.Run(inputChannel, grant,
                 _ => throw new InvalidDataException("Service input requires a desktop epoch"), Release, lifetime.Token,
-                device => OnDesktop(() => { var (_, desktop) = Observe(); Select(device, desktop == ServiceInputDesktop.UserDesktop); }), Inject);
+                device => OnInputDesktop(() => { var (_, desktop) = Observe(isCaptureThread: false); Select(device, isCaptureThread: false, desktop == ServiceInputDesktop.UserDesktop); }), Inject);
             Task capture = CaptureLoop();
             long unavailableSince = 0;
             Task watch = WindowsSessionAccess.Watch(lifetime.Token, authorize: snapshot =>
@@ -258,7 +341,11 @@ public static class ServiceDesktopWorker
                     if (task != first) try { await task; } catch (Exception) { }
             }
         }
-        finally { thread.Invoke(() => {secureCapture?.Dispose();input!.Dispose();}); }
+        finally
+        {
+            captureThread.Invoke(() => { secureCapture?.Dispose(); secureCapture = null; });
+            inputThread.Invoke(() => { input?.Dispose(); });
+        }
 
         async Task CaptureLoop()
         {
@@ -268,14 +355,21 @@ public static class ServiceDesktopWorker
             {
                 var request = await Wire.Read(desktopChannel, lifetime.Token, 2048);
                 if (!AdminInputChannel.ValidDisplay(request.Text) || sequence == long.MaxValue ||
-                    request != new Packet(ServiceDesktopProtocol.Request, sequence + 1, Text: request.Text, Origin: grant.ToString("N")))
+                    request.PointerSync is not (null or true) || request.SkipUnchanged is not (null or true) ||
+                    request != new Packet(ServiceDesktopProtocol.Request, sequence + 1, Text: request.Text, Origin: grant.ToString("N"),
+                        PointerSync: request.PointerSync, SkipUnchanged: request.SkipUnchanged))
                     throw new InvalidDataException("Invalid secure desktop capture binding or sequence");
                 ServiceDesktopFrame frame;
-                try { frame = Capture(++sequence, request.Text!); }
+                bool ownsPixels = false;
+                try { frame = Capture(++sequence, request.Text!, includePointer: request.PointerSync != true, allowUnchanged: request.SkipUnchanged == true, out ownsPixels); }
                 catch (IOException error) when (IsTransition(error))
                 {
                     long epoch = 0;
-                    thread.Invoke(() => { BeginTransition(); epoch = state.Epoch; });
+                    captureThread.Invoke(() =>
+                    {
+                        BeginTransition(isCaptureThread: true);
+                        lock (stateSync) epoch = state.Epoch;
+                    });
                     long now = Environment.TickCount64;
                     if (error is DisplayMetadataUnavailableException && now >= nextMetadataDiagnostic)
                     {
@@ -287,7 +381,11 @@ public static class ServiceDesktopWorker
                 using var deadline = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
                 deadline.CancelAfter(TimeSpan.FromSeconds(2));
                 try { await ServiceDesktopProtocol.Write(desktopChannel, frame, deadline.Token); }
-                finally { if(frame.Pixels.Length != 0) System.Security.Cryptography.CryptographicOperations.ZeroMemory(frame.Pixels); }
+                finally
+                {
+                    if (frame.Pixels.Length != 0 && !ownsPixels)
+                        System.Security.Cryptography.CryptographicOperations.ZeroMemory(frame.Pixels);
+                }
             }
         }
     }

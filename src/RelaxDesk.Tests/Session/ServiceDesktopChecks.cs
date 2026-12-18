@@ -27,11 +27,22 @@ internal static class ServiceDesktopChecks
         foreach (var frame in new[] {
                      new ServiceDesktopFrame(1,1,ServiceDesktopKind.Default,0,0,[]),
                      new ServiceDesktopFrame(2,2,ServiceDesktopKind.Secure,2,3,Enumerable.Range(0,24).Select(i=>(byte)i).ToArray()),
-                     new ServiceDesktopFrame(3,3,ServiceDesktopKind.Transition,0,0,[]) })
+                     new ServiceDesktopFrame(3,3,ServiceDesktopKind.Transition,0,0,[]),
+                     new ServiceDesktopFrame(4,2,ServiceDesktopKind.Unchanged,0,0,[],120,240) })
         {
             using var stream = new MemoryStream(); await ServiceDesktopProtocol.Write(stream,frame,CancellationToken.None); stream.Position=0;
             var copy=await ServiceDesktopProtocol.Read(stream,frame.Sequence,CancellationToken.None);
             Check(copy with { Pixels=[] } == frame with { Pixels=[] }); Check(copy.Pixels.SequenceEqual(frame.Pixels));
+        }
+        using (var reuseStream = new MemoryStream())
+        {
+            var payload = Enumerable.Range(0, 16).Select(i => (byte)(i + 5)).ToArray();
+            var frame = new ServiceDesktopFrame(5, 2, ServiceDesktopKind.Secure, 2, 2, payload, 10, 20);
+            await ServiceDesktopProtocol.Write(reuseStream, frame, CancellationToken.None);
+            reuseStream.Position = 0;
+            byte[] reusable = new byte[16];
+            var copy = await ServiceDesktopProtocol.Read(reuseStream, 5, reusable, CancellationToken.None);
+            Check(ReferenceEquals(copy.Pixels, reusable) && copy.Pixels.SequenceEqual(payload));
         }
         using var valid=new MemoryStream();
         await ServiceDesktopProtocol.Write(valid,new(7,2,ServiceDesktopKind.Secure,2,2,new byte[16]),CancellationToken.None);

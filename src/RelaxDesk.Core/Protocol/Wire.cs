@@ -34,6 +34,7 @@ public record Packet(string Kind, long Sequence = 0, int Width = 0, int Height =
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? ClipboardRecovery = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ClipboardPull = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? PointerSync = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? SkipUnchanged = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] RemotePointerUpdate? Pointer = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool LockedConsoleSas = false,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool RdpTakeover = false,

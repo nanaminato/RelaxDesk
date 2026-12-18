@@ -264,7 +264,7 @@ internal static partial class VideoHostSession
         bool tryHardware = !policyRequiresSoftware && !forceSoftware && backend != "test-software" &&
             !(simulateQualityFallbackFailure && qualitySwitchPending) &&
             encoderPreference != VideoEncoderPreference.SoftwareOnly &&
-            (synthetic || capture is DxgiCaptureBackend || encoderPreference == VideoEncoderPreference.HardwarePreferred);
+            (synthetic || serviceSecure || capture is DxgiCaptureBackend || encoderPreference == VideoEncoderPreference.HardwarePreferred);
         codec = MediaCodec.H264;
         if (tryHardware)
         {
@@ -506,14 +506,17 @@ internal static partial class VideoHostSession
                         if (inServiceSecure && displays?.Switch.Unavailable != true && (displays is null || displays.Switch.Configured))
                         {
                             int preBitrate = bitrateTarget?.Invoke(activeVideo.Bitrate).Bitrate ?? activeVideo.Bitrate;
-                            int preFps = Math.Min(QuicBitrateController.FramesPerSecond(activeVideo.FramesPerSecond, preBitrate), 30);
+                            int preFps = Math.Min(QuicBitrateController.FramesPerSecond(activeVideo.FramesPerSecond, preBitrate), 60);
                             if (frameWait.WaitForCancellation(pacer.Delay(preFps))) break;
                             pacer.Started();
                             pacedServiceSecure = true;
                         }
                         long requestStart = Stopwatch.GetTimestamp();
                         watchdog?.Enter("service-capture");
-                        serviceFrame = serviceDesktop.Capture(displaySelection!.Device, ct).GetAwaiter().GetResult();
+                        if (requestedKeyFrame()) forceNextKeyFrame = true;
+                        bool separateSecurePointer = pointerSync && serviceDesktop.SupportsSeparatePointer;
+                        bool allowUnchangedSecure = inServiceSecure && !forceNextKeyFrame && video?.Pending is null;
+                        serviceFrame = serviceDesktop.Capture(displaySelection!.Device, ct, separateSecurePointer, allowUnchangedSecure).GetAwaiter().GetResult();
                         serviceCaptureMs = Stopwatch.GetElapsedTime(requestStart).TotalMilliseconds;
                         if (serviceFrame.Epoch != desktopEpoch)
                         {
@@ -538,6 +541,7 @@ internal static partial class VideoHostSession
                         }
                         if (displays!.Switch.Ready) serviceDesktop.TryConfirmDisplayed(desktopEpoch);
                         if (serviceFrame.Kind == ServiceDesktopKind.Transition) { inServiceSecure = false; ct.WaitHandle.WaitOne(25); continue; }
+                        if (serviceFrame.Kind == ServiceDesktopKind.Unchanged) { inServiceSecure = true; continue; }
                     }
                     bool serviceSecure = serviceFrame?.Kind == ServiceDesktopKind.Secure;
                     inServiceSecure = serviceSecure;
@@ -583,7 +587,7 @@ internal static partial class VideoHostSession
                         {
                             if (serviceFrame?.Pixels is { Length: > 0 } oldPixels) System.Security.Cryptography.CryptographicOperations.ZeroMemory(oldPixels);
                             watchdog?.Enter("service-capture");
-                            serviceFrame = serviceDesktop.Capture(displaySelection!.Device, ct).GetAwaiter().GetResult();
+                            serviceFrame = serviceDesktop.Capture(displaySelection!.Device, ct, pointerSync && serviceDesktop.SupportsSeparatePointer, allowUnchanged: false).GetAwaiter().GetResult();
                             serviceSecure = serviceFrame.Kind == ServiceDesktopKind.Secure;
                         }
                     }
@@ -682,7 +686,7 @@ internal static partial class VideoHostSession
                     bool bitratePacingLimited = effectiveFps < activeVideo.FramesPerSecond;
                     bool softwarePacingLimited = encoder is { Hardware: false } && !serviceSecure && softwareEncodeRate.Limit < effectiveFps;
                     if (softwarePacingLimited) effectiveFps = softwareEncodeRate.Limit;
-                    if (serviceSecure) effectiveFps = Math.Min(effectiveFps, 30);
+                    if (serviceSecure) effectiveFps = Math.Min(effectiveFps, 60);
                     if (!pacedServiceSecure)
                     {
                         watchdog?.Enter("frame-pacing");
@@ -768,7 +772,8 @@ internal static partial class VideoHostSession
                     var frame = serviceSecure
                         ? new CapturedFrame(serviceFrame!.Width, serviceFrame.Height, serviceFrame.Pixels,
                             new(Stopwatch.GetTimestamp(), 1, [], [], serviceFrame.PointerX - displaySelection!.Bounds.X,
-                                serviceFrame.PointerY - displaySelection.Bounds.Y, false, CaptureMetadata.HostManagedPointer, 0, 0, 0, 0, 0, []))
+                                serviceFrame.PointerY - displaySelection.Bounds.Y, false,
+                                pointerSync && serviceDesktop!.SupportsSeparatePointer ? 0u : CaptureMetadata.HostManagedPointer, 0, 0, 0, 0, 0, []))
                         : synthetic
                             ? backend is ("test-video-settings-static" or "test-desktop-pause" or "test-pointer-sync") && sequence > 0
                                 ? (refresh ? staticFrame : null)

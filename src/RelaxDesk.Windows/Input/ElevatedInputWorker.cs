@@ -17,7 +17,7 @@ public static class ElevatedInputWorker
         var selection = display();
         using var inputThread = new InputDesktopThread();
         WindowsInputSession? input = null;
-        inputThread.Invoke(() => input = new WindowsInputSession(() => selection));
+        inputThread.Invoke(() => input = new WindowsInputSession(() => selection, cachePointerGeometry: true));
         try
         {
             await WhileSessionAvailable(revocation, async lifetime =>

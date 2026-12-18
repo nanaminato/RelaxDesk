@@ -3,7 +3,7 @@ using RelaxDesk.Core.Display;
 
 namespace RelaxDesk.Core.Protocol;
 
-public enum ServiceDesktopKind { Default = 0, Secure = 1, Transition = 2 }
+public enum ServiceDesktopKind { Default = 0, Secure = 1, Transition = 2, Unchanged = 3 }
 public sealed record ServiceDesktopFrame(long Sequence, long Epoch, ServiceDesktopKind Kind, int Width, int Height, byte[] Pixels, int PointerX=0, int PointerY=0);
 
 // Local authenticated IPC only. Raw BGRA has an exact, bounded length; no JSON
@@ -30,8 +30,13 @@ public static class ServiceDesktopProtocol
     public static int Validate(ServiceDesktopFrame frame)
     {
         if (frame.Sequence <= 0 || frame.Epoch is < 1 or > 1_000_000 ||
-            frame.Kind is not (ServiceDesktopKind.Default or ServiceDesktopKind.Secure or ServiceDesktopKind.Transition))
+            frame.Kind is not (ServiceDesktopKind.Default or ServiceDesktopKind.Secure or ServiceDesktopKind.Transition or ServiceDesktopKind.Unchanged))
             throw new InvalidDataException("Invalid service desktop identity/state");
+        if (frame.Kind == ServiceDesktopKind.Unchanged)
+        {
+            if (frame.Width != 0 || frame.Height != 0 || frame.Pixels.Length != 0) throw new InvalidDataException("Unexpected desktop unchanged payload");
+            return 0;
+        }
         if (frame.Kind != ServiceDesktopKind.Secure)
         {
             if (frame.Width != 0 || frame.Height != 0 || frame.Pixels.Length != 0 || frame.PointerX != 0 || frame.PointerY != 0) throw new InvalidDataException("Unexpected desktop status payload");
@@ -60,7 +65,10 @@ public static class ServiceDesktopProtocol
         await stream.WriteAsync(header, cancellation).ConfigureAwait(false);
         if (length != 0) await stream.WriteAsync(frame.Pixels, cancellation).ConfigureAwait(false);
     }
-    public static async Task<ServiceDesktopFrame> Read(Stream stream, long expectedSequence, CancellationToken cancellation)
+    public static Task<ServiceDesktopFrame> Read(Stream stream, long expectedSequence, CancellationToken cancellation) =>
+        Read(stream, expectedSequence, reusableBuffer: null, cancellation);
+
+    public static async Task<ServiceDesktopFrame> Read(Stream stream, long expectedSequence, byte[]? reusableBuffer, CancellationToken cancellation)
     {
         byte[] header = new byte[HeaderSize];
         await stream.ReadExactlyAsync(header, cancellation).ConfigureAwait(false);
@@ -72,13 +80,16 @@ public static class ServiceDesktopProtocol
             BinaryPrimitives.ReadInt32LittleEndian(header.AsSpan(40)),BinaryPrimitives.ReadInt32LittleEndian(header.AsSpan(44)));
         int length = BinaryPrimitives.ReadInt32LittleEndian(header.AsSpan(36));
         if (frame.Sequence != expectedSequence || frame.Epoch is < 1 or > 1_000_000 ||
-            frame.Kind is not (ServiceDesktopKind.Default or ServiceDesktopKind.Secure or ServiceDesktopKind.Transition) ||
+            frame.Kind is not (ServiceDesktopKind.Default or ServiceDesktopKind.Secure or ServiceDesktopKind.Transition or ServiceDesktopKind.Unchanged) ||
             (frame.Kind == ServiceDesktopKind.Secure
                 ? frame.Width <= 0 || frame.Height <= 0 || (long)frame.Width * frame.Height > MaximumPixels || length != (long)frame.Width * frame.Height * 4
-                : frame.Width != 0 || frame.Height != 0 || length != 0 || frame.PointerX != 0 || frame.PointerY != 0))
+                : frame.Kind == ServiceDesktopKind.Unchanged
+                    ? frame.Width != 0 || frame.Height != 0 || length != 0
+                    : frame.Width != 0 || frame.Height != 0 || length != 0 || frame.PointerX != 0 || frame.PointerY != 0))
             throw new InvalidDataException("Service desktop header/binding rejected");
-        byte[] pixels = new byte[length];
-        if (length != 0) await stream.ReadExactlyAsync(pixels, cancellation).ConfigureAwait(false);
+        if (length == 0) return frame;
+        byte[] pixels = reusableBuffer is { Length: > 0 } && reusableBuffer.Length == length ? reusableBuffer : new byte[length];
+        await stream.ReadExactlyAsync(pixels, cancellation).ConfigureAwait(false);
         return frame with { Pixels = pixels };
     }
 }

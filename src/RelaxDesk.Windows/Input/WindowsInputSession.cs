@@ -160,14 +160,16 @@ public sealed class WindowsInputSession : IDisposable
 
     private static uint SendNativeInput(NativeInput[] batch)
     {
-        WindowsDesktopSwitch.SyncThreadToInputDesktop();
+        if (WindowsDesktopSwitch.ExpectedInputDesktop is null)
+            WindowsDesktopSwitch.SyncThreadToInputDesktop();
         WindowsDesktopSwitch.EnsureExpectedInputDesktop();
         return SendInput((uint)batch.Length, batch, NativeInputSize);
     }
 
     private static uint SendNativeSingle(ref NativeInput single)
     {
-        WindowsDesktopSwitch.SyncThreadToInputDesktop();
+        if (WindowsDesktopSwitch.ExpectedInputDesktop is null)
+            WindowsDesktopSwitch.SyncThreadToInputDesktop();
         WindowsDesktopSwitch.EnsureExpectedInputDesktop();
         return SendSingleInput(1, ref single, NativeInputSize);
     }
@@ -175,8 +177,8 @@ public sealed class WindowsInputSession : IDisposable
     public WindowsInputSession() : this(SendNativeInput, Desktop.EnsureInteractiveDesktop,
         () => new(new(0, 0, GetSystemMetrics(0), GetSystemMetrics(1)), new(GetSystemMetrics(76), GetSystemMetrics(77), GetSystemMetrics(78), GetSystemMetrics(79))), true) { }
     public WindowsInputSession(WindowsDisplaySelection selection) : this(SendNativeInput, Desktop.EnsureInteractiveDesktop, () => { selection.EnsureCurrent(); return selection.InputGeometry; }, true) { }
-    public WindowsInputSession(Func<WindowsDisplaySelection> selection, bool cachePointerGeometry = false)
-        : this(SendNativeInput, Desktop.EnsureInteractiveDesktop, () =>
+    public WindowsInputSession(Func<WindowsDisplaySelection> selection, bool cachePointerGeometry = false, bool callerVerifiedDesktop = false)
+        : this(SendNativeInput, callerVerifiedDesktop ? static () => { } : Desktop.EnsureInteractiveDesktop, () =>
         {
             var current = selection();
             current.EnsureCurrent();
