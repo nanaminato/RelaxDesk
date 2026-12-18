@@ -416,7 +416,7 @@ public sealed partial class ViewerWindow
 
         if (mode is not ("deflate" or "lossless" or "automatic"))
         {
-            foreach (int bitrate in new[] { 500_000, 1_000_000, 40_000_000, 100_000_000, 8_000_000 })
+            foreach (int bitrate in new[] { 1_000_000, 4_000_000, 30_000_000, 50_000_000, 100_000_000, 8_000_000 })
             {
                 if (!Enumerable.OfType<ComboBoxItem>(window.videoBitrate.Items).Any(item => Equals(item.Tag, bitrate)))
                     throw new IOException("Bitrate preset missing from the pre-connection menu");

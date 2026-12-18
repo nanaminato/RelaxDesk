@@ -17,7 +17,7 @@ namespace RelaxDesk.Mobile;
 public sealed partial class RemoteSessionActivity
 {
     static readonly int[] VideoFrameRates = [5, 10, 15, 24, 30, 45, 60, 90, 120, 144];
-    static readonly int[] VideoBitrates = [100_000, 250_000, 500_000, 1_000_000, 2_000_000, 4_000_000, 6_000_000, 8_000_000, 12_000_000, 16_000_000, 20_000_000, 30_000_000, 50_000_000, 100_000_000];
+    static readonly int[] VideoBitrates = [1_000_000, 2_000_000, 4_000_000, 6_000_000, 8_000_000, 12_000_000, 16_000_000, 20_000_000, 30_000_000, 50_000_000, 100_000_000];
     static readonly int?[] VideoMaximumHeights = [null, 2160, 1440, 1080, 720];
     static readonly string[] DisplayModeKeys = ["display_fit", "display_fill", "display_pixels"];
     static readonly string[] TrafficUnitLabels = ["kb/s · Mb/s", "KB/s · MB/s"];
