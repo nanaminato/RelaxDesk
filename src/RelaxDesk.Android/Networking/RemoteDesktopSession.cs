@@ -78,6 +78,7 @@ internal sealed partial class RemoteDesktopSession : IDisposable
     public event Action<RemotePointerUpdate>? PointerStyleChanged;
     public event Action<string>? StatusChanged;
     public event Action? FirstFramePresented;
+    public event Action? InputsReleased;
     public Func<Task>? CaptureBeforeRetry { get; set; }
     public volatile bool InputSuspended;
     int presented;
@@ -166,6 +167,7 @@ internal sealed partial class RemoteDesktopSession : IDisposable
             long seq = Interlocked.Increment(ref sequence);
             controlQueue.TryWrite(InputProtocol.Encode(item, seq, gen));
         }
+        InputsReleased?.Invoke();
     }
 
     public void RequestKeyFrame()

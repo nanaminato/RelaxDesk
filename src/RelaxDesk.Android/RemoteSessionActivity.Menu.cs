@@ -99,6 +99,12 @@ public sealed partial class RemoteSessionActivity
             () => { if (session is { } active) ShowLatencyDetails(active); }, chevron: true);
         Section("session_menu_group_tools");
         Row(Resource.Drawable.ic_fluent_copy_24, "session_clipboard_files", null, () => ShowShareMenu(), chevron: true);
+        if (OperatingSystem.IsAndroidVersionAtLeast(26))
+        {
+            Row(Resource.Drawable.ic_fluent_mouse_24, "pointer_capture_title",
+                AndroidStrings.Get(inputRouter?.IsPointerCaptured == true ? "session_state_on" : "session_state_off"),
+                TogglePointerCapture);
+        }
 
         sheet.SetContentView(outer);
         var window = sheet.Window!;

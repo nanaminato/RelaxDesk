@@ -118,7 +118,25 @@ public sealed partial class RemoteSessionActivity
         PaintKeyboardKey(key, state);
         // A modifier stays down until the next tap key completes the chord,
         // until the user taps it again, or until the keyboard is dismissed.
-        session.SendInput(new CoreRemoteInput("key", VirtualKey: vk, ScanCode: scan, Extended: ext, Up: !state));
+        var input = new CoreRemoteInput("key", VirtualKey: vk, ScanCode: scan, Extended: ext, Up: !state);
+        if (inputRouter is not null)
+        {
+            if (state) inputRouter.TrySendOwnedPress(RelaxDesk.Mobile.Media.Input.InputOwner.StickyUi, input);
+            else inputRouter.TrySendOwnedRelease(RelaxDesk.Mobile.Media.Input.InputOwner.StickyUi, input);
+        }
+        else
+        {
+            session.SendInput(input);
+        }
+    }
+
+    void ClearStickyModifiersVisual()
+    {
+        if (stickyAltGr) { stickyAltGr = false; PaintKeyboardKey(altGrKey, false); }
+        if (stickyWin) { stickyWin = false; PaintKeyboardKey(winKey, false); }
+        if (stickyShift) { stickyShift = false; PaintKeyboardKey(shiftKey, false); }
+        if (stickyAlt) { stickyAlt = false; PaintKeyboardKey(altKey, false); }
+        if (stickyCtrl) { stickyCtrl = false; PaintKeyboardKey(ctrlKey, false); }
     }
 
     void ReleaseStickyModifiers()
@@ -194,6 +212,8 @@ public sealed partial class RemoteSessionActivity
         keyboardIme.TextCommitted = SendBridgedText;
         keyboardIme.Backspace = SendBackspace;
         keyboardIme.Enter = SendEnter;
+        keyboardIme.PreImeKeyHandler = (ev, composing) =>
+            inputRouter is not null && inputRouter.TryDispatchKeyEventPreIme(ev, composing);
         var frame = (FrameLayout)sessionRoot;
         var lp = new FrameLayout.LayoutParams(Dp(1), Dp(1)) { Gravity = GravityFlags.Top | GravityFlags.Start };
         int overlayIndex = frame.IndexOfChild(connectOverlay);
@@ -270,6 +290,7 @@ public sealed partial class RemoteSessionActivity
     void ShowSystemKeyboard()
     {
         if (session is not { CanSendInput: true, InputSuspended: false }) return;
+        inputRouter?.ReleaseKeyboardDevices("open_session_keyboard");
         additionalKeyboardPanel.Visibility = ViewStates.Gone;
         keyboardLayoutSwitch.Label.Text = "123";
         keyboardOpen = true;

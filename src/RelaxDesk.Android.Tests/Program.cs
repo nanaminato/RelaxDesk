@@ -165,3 +165,4 @@ if (args is [var fixturePath, ..])
 Console.WriteLine($"Android video settings contracts: {AndroidVideoSettingsTests.Run()}");
 
 Console.WriteLine($"Android burst/expiry/diagnostics contracts: {await AndroidQueueBurstTests.Run()}");
+Console.WriteLine($"Android external input contracts: {RelaxDesk.Android.Tests.ExternalInputTests.Run()}");

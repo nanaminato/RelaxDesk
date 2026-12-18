@@ -148,6 +148,12 @@ public sealed partial class RemoteSessionActivity
         {
             if (ReferenceEquals(session, prepared) && !IsFinishing) statusText.Text = msg;
         });
+        inputRouter?.Trace.Reset();
+        prepared.InputsReleased += () => RunOnUiThread(() =>
+        {
+            if (ReferenceEquals(session, prepared) && !IsFinishing)
+                inputRouter?.OnSessionInputsReleased();
+        });
         prepared.FirstFramePresented += () => RunOnUiThread(() =>
         {
             if (!ReferenceEquals(session, prepared) || IsFinishing) return;

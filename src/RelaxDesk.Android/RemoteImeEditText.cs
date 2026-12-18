@@ -9,19 +9,34 @@ namespace RelaxDesk.Mobile;
 /// <summary>
 /// Off-screen editor that keeps the local IME connected while text commits,
 /// backspaces and Enter are forwarded to the remote desktop.
+/// Intercepts non-text physical keys in Pre-IME so arrows, F-keys and Ctrl/Alt chords
+/// bypass local IME composition in Local IME mode.
 /// </summary>
 internal sealed class RemoteImeEditText : EditText
 {
+    RemoteInputConnection? activeConnection;
+
     public Action<string>? TextCommitted { get; set; }
     public Action? Backspace { get; set; }
     public Action? Enter { get; set; }
+    public Func<KeyEvent, bool, bool>? PreImeKeyHandler { get; set; }
+
+    public bool IsComposing => activeConnection?.IsComposing == true;
 
     public RemoteImeEditText(Context context) : base(context) { }
 
     public override IInputConnection? OnCreateInputConnection(EditorInfo? outAttrs)
     {
         _ = outAttrs;
-        return new RemoteInputConnection(this, TextCommitted, Backspace, Enter);
+        activeConnection = new RemoteInputConnection(this, TextCommitted, Backspace, Enter);
+        return activeConnection;
+    }
+
+    public override bool DispatchKeyEventPreIme(KeyEvent? e)
+    {
+        if (e is not null && PreImeKeyHandler is { } handler && handler(e, IsComposing))
+            return true;
+        return base.DispatchKeyEventPreIme(e);
     }
 }
 
@@ -31,6 +46,8 @@ internal sealed class RemoteInputConnection : BaseInputConnection
     readonly Action? backspace;
     readonly Action? enter;
     string composing = "";
+
+    public bool IsComposing => composing.Length > 0;
 
     public RemoteInputConnection(RemoteImeEditText target, Action<string>? textCommitted, Action? backspace, Action? enter)
         : base(target, true)
@@ -87,5 +104,4 @@ internal sealed class RemoteInputConnection : BaseInputConnection
         }
         return base.SendKeyEvent(e);
     }
-
 }

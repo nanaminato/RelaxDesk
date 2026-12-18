@@ -2,6 +2,7 @@ using Android.Graphics;
 using Android.Views;
 using Android.Widget;
 using RelaxDesk.Mobile.Media;
+using RelaxDesk.Mobile.Media.Input;
 using CoreRemoteInput = RelaxDesk.Core.Input.RemoteInput;
 
 namespace RelaxDesk.Mobile;
@@ -16,8 +17,125 @@ public sealed partial class RemoteSessionActivity
     float pairStartDist;
     (float X, float Y) pairStartFirst, pairStartSecond;
 
+    void InitializeExternalInput()
+    {
+        inputRouter = new AndroidInputRouter(
+            this,
+            viewport,
+            cursorView,
+            stage,
+            () => session,
+            () => touchpadSensitivity,
+            () => Dp(28),
+            () => Dp(24),
+            (scale, fx, fy, panX, panY) =>
+            {
+                viewport.ApplyScaleAndPan(scale, fx, fy, panX, panY);
+                UpdateVideoSurfaceLayout();
+                if (MathF.Abs(scale - 1f) > 0.001f) ShowZoomHint();
+            },
+            onReleaseCaptureAndShowToolbar: () =>
+            {
+                if (sessionPill.Visibility != ViewStates.Visible)
+                    sessionPill.Visibility = ViewStates.Visible;
+                if (!pillExpanded)
+                    collapseBtn.PerformClick();
+            },
+            onSendSecureAttention: () =>
+            {
+                if (session is { SupportsSecureAttention: true } active)
+                    active.SendInput(new CoreRemoteInput("sas"));
+                else
+                    Toast.MakeText(this, AndroidStrings.Get("sas_unsupported"), ToastLength.Short)?.Show();
+            },
+            onStickyModifiersAutoReleased: ClearStickyModifiersVisual,
+            onPointerCaptureStateChanged: UpdatePointerCaptureUi,
+            onExternalHint: isMouse =>
+            {
+                if (ExternalInputPreferences.TryConsumeOneTimeHint(this, isMouse))
+                {
+                    string key = isMouse ? "hint_external_mouse" : "hint_external_keyboard";
+                    Toast.MakeText(this, AndroidStrings.Get(key), ToastLength.Long)?.Show();
+                }
+            });
+
+        deviceMonitor = new InputDeviceMonitor(
+            this,
+            inputRouter.Trace,
+            onDeviceRemoved: id => inputRouter.OnDeviceRemoved(id),
+            onExternalDeviceDetected: info =>
+            {
+                if (info.IsKeyboard && keyboardOpen && ExternalInputPreferences.TryConsumeOneTimeHint(this, isMouse: false))
+                    Toast.MakeText(this, AndroidStrings.Get("hint_external_keyboard"), ToastLength.Long)?.Show();
+            });
+
+        if (OperatingSystem.IsAndroidVersionAtLeast(26))
+        {
+            stage.CapturedPointer += (_, e) =>
+            {
+                if (e.Event is not null)
+                    e.Handled = inputRouter.HandleCapturedPointer(e.Event);
+            };
+        }
+
+        // Touch-accessible exit button shown while pointer capture is active
+        var palette = AndroidTheme.GetPalette(this);
+        exitCaptureBtn = new Button(this)
+        {
+            Text = AndroidStrings.Get("pointer_capture_exit"),
+            TextSize = 12f,
+            Visibility = ViewStates.Gone
+        };
+        exitCaptureBtn.SetAllCaps(false);
+        exitCaptureBtn.SetPadding(Dp(12), 0, Dp(12), 0);
+        exitCaptureBtn.Background = AndroidTheme.MakeRounded(palette.AccentBg, Dp(16));
+        exitCaptureBtn.SetTextColor(palette.AccentText);
+        exitCaptureBtn.Click += (_, _) => inputRouter.ExitPointerCapture();
+        ((FrameLayout)sessionRoot).AddView(exitCaptureBtn, new FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.WrapContent, Dp(36), GravityFlags.Top | GravityFlags.End)
+        {
+            TopMargin = Dp(12),
+            RightMargin = Dp(12)
+        });
+
+        ApplyExternalInputPreferences();
+    }
+
+    void ApplyExternalInputPreferences()
+    {
+        if (inputRouter is null) return;
+        inputRouter.KeyboardPassthrough = ExternalInputPreferences.ReadKeyboardPassthrough(this);
+        inputRouter.ScrollMode = ExternalInputPreferences.ReadScrollMode(this);
+        inputRouter.EdgeAutoPanEnabled = ExternalInputPreferences.ReadEdgeAutoPan(this);
+    }
+
+    void TogglePointerCapture()
+    {
+        if (inputRouter is null) return;
+        if (inputRouter.IsPointerCaptured)
+        {
+            inputRouter.ExitPointerCapture();
+            return;
+        }
+        if (!inputRouter.RequestPointerCapture(HasWindowFocus))
+        {
+            Toast.MakeText(this, AndroidStrings.Get("pointer_capture_unavailable"), ToastLength.Short)?.Show();
+            return;
+        }
+        uiHandler?.PostDelayed(() => inputRouter.CheckPointerCaptureTimeout(), PointerCaptureStateMachine.RequestTimeoutMilliseconds + 50);
+    }
+
+    void UpdatePointerCaptureUi(bool captured)
+    {
+        if (exitCaptureBtn is not null)
+            exitCaptureBtn.Visibility = captured ? ViewStates.Visible : ViewStates.Gone;
+        if (captured)
+            Toast.MakeText(this, AndroidStrings.Get("pointer_capture_active_hint"), ToastLength.Long)?.Show();
+    }
+
     void ResetTouchInput()
     {
+        inputRouter?.ReleaseAll("reset_touch_input");
         ReleaseStickyModifiers();
         session?.ReleaseAllInputs();
         gesture.Reset();
@@ -28,10 +146,32 @@ public sealed partial class RemoteSessionActivity
         movedSinceDown = false;
     }
 
+    void SendTouchButton(int button, bool up)
+    {
+        var input = new CoreRemoteInput("button", Button: button, Up: up);
+        if (inputRouter is not null)
+        {
+            if (up) inputRouter.TrySendOwnedRelease(InputOwner.Touch, input);
+            else inputRouter.TrySendOwnedPress(InputOwner.Touch, input);
+        }
+        else
+        {
+            session?.SendInput(input);
+        }
+    }
+
     void OnStageTouch(object? sender, View.TouchEventArgs e)
     {
         var ev = e.Event;
         if (ev is null || session is null) return;
+
+        // Route physical mouse, stylus and Android 14+ touchpad gestures before touch handling
+        if (inputRouter is not null && inputRouter.TryHandleStageTouch(ev, out bool consumed))
+        {
+            e.Handled = consumed;
+            return;
+        }
+
         e.Handled = true;
         if (!session.CanSendInput || session.InputSuspended) return;
 
@@ -47,7 +187,7 @@ public sealed partial class RemoteSessionActivity
         {
             if (touchpadDragging)
             {
-                session.SendInput(new CoreRemoteInput("button", Button: 1, Up: true));
+                SendTouchButton(1, up: true);
                 touchpadDragging = false;
             }
             touchpadDragCandidate = false;
@@ -87,12 +227,13 @@ public sealed partial class RemoteSessionActivity
                     lastTouchpadTapUpMs = -1;
                     touchpadDragging = false;
                 }
-                else if (viewport.TryViewToNormalized(x, y, true, out int nx, out int ny))
+                else if (inputRouter?.HasAnyMouseButtonHeldByDevice() != true &&
+                         viewport.TryViewToNormalized(x, y, true, out int nx, out int ny))
                 {
                     cursorView.UpdateLocalPosition(x, y);
                     session.SendInput(new CoreRemoteInput("move", X: nx, Y: ny));
                     gesture.BeginDirect();
-                    session.SendInput(new CoreRemoteInput("button", Button: 1, Up: false));
+                    SendTouchButton(1, up: false);
                 }
                 break;
 
@@ -110,7 +251,7 @@ public sealed partial class RemoteSessionActivity
                     {
                         touchpadDragging = true;
                         touchpadDragCandidate = false;
-                        session.SendInput(new CoreRemoteInput("button", Button: 1, Up: false));
+                        SendTouchButton(1, up: false);
                     }
                     if (viewport.TryApplyRelativeDelta(mdx, mdy, touchpadSensitivity, out int rx, out int ry))
                     {
@@ -131,7 +272,7 @@ public sealed partial class RemoteSessionActivity
                 {
                     if (touchpadDragging)
                     {
-                        session.SendInput(new CoreRemoteInput("button", Button: 1, Up: true));
+                        SendTouchButton(1, up: true);
                         touchpadDragging = false;
                         touchpadDragCandidate = false;
                         lastTouchpadTapUpMs = -1;
@@ -157,7 +298,7 @@ public sealed partial class RemoteSessionActivity
                 }
                 else if (gesture.ReleaseDirect())
                 {
-                    session.SendInput(new CoreRemoteInput("button", Button: 1, Up: true));
+                    SendTouchButton(1, up: true);
                 }
                 movedSinceDown = false;
                 touchDownTimeMs = null;
@@ -169,7 +310,7 @@ public sealed partial class RemoteSessionActivity
     {
         bool firstPair = !gesture.MultiplePointers && action == MotionEventActions.PointerDown;
         if (gesture.EnterMultiplePointers())
-            session!.SendInput(new CoreRemoteInput("button", Button: 1, Up: true));
+            SendTouchButton(1, up: true);
         if (pointers > 2)
         {
             gesture.CancelPair();
@@ -259,64 +400,23 @@ public sealed partial class RemoteSessionActivity
 
     void SendTouchClick(int button)
     {
-        session?.SendInput(new CoreRemoteInput("button", Button: button, Up: false));
-        session?.SendInput(new CoreRemoteInput("button", Button: button, Up: true));
+        SendTouchButton(button, up: false);
+        SendTouchButton(button, up: true);
     }
 
     void OnStageGenericMotion(object? sender, View.GenericMotionEventArgs e)
     {
         var ev = e.Event;
-        if (ev is null || session is null) return;
-
-        if (!session.CanSendInput || session.InputSuspended) return;
-        if (ev.Action == MotionEventActions.HoverMove)
-        {
-            if (viewport.TryViewToNormalized(ev.GetX(), ev.GetY(), false, out int nx, out int ny))
-            {
-                cursorView.UpdateLocalPosition(ev.GetX(), ev.GetY());
-                session.SendInput(new CoreRemoteInput("move", X: nx, Y: ny));
-                e.Handled = true;
-            }
-        }
-        else if (ev.Action == MotionEventActions.Scroll)
-        {
-            int wheelY = (int)Math.Round(ev.GetAxisValue(Axis.Vscroll) * 120f);
-            int wheelX = (int)Math.Round(ev.GetAxisValue(Axis.Hscroll) * 120f);
-            if (wheelX != 0 || wheelY != 0)
-            {
-                session.SendInput(new CoreRemoteInput("wheel", WheelX: wheelX, WheelY: wheelY));
-                e.Handled = true;
-            }
-        }
-        else if (ev.ActionMasked is MotionEventActions.ButtonPress or MotionEventActions.ButtonRelease)
-        {
-            // Primary mouse clicks arrive through the touch stream. Secondary,
-            // middle and navigation buttons only arrive as button events.
-            int mapped = ((int)ev.ActionButton) switch
-            {
-                2 => 2,
-                4 => 3,
-                8 => 4,
-                16 => 5,
-                _ => 0
-            };
-            if (mapped != 0)
-            {
-                if (viewport.TryViewToNormalized(ev.GetX(), ev.GetY(), true, out int nx, out int ny))
-                {
-                    cursorView.UpdateLocalPosition(ev.GetX(), ev.GetY());
-                    session.SendInput(new CoreRemoteInput("move", X: nx, Y: ny));
-                }
-                session.SendInput(new CoreRemoteInput("button", Button: mapped,
-                    Up: ev.ActionMasked == MotionEventActions.ButtonRelease));
-                e.Handled = true;
-            }
-        }
+        if (ev is null || session is null || inputRouter is null) return;
+        e.Handled = inputRouter.HandleStageGenericMotion(ev);
     }
 
     public override bool OnKeyDown(Keycode keyCode, KeyEvent? e)
     {
-        if (session is not null && AndroidKeyMapper.TryMap(keyCode, out int vk, out int scan, out bool ext))
+        // Primary physical keyboard routing happens in DispatchKeyEvent / DispatchKeyEventPreIme.
+        // Keep this fallback only when inputRouter is not yet initialized.
+        if (inputRouter is null && session is { CanSendInput: true, InputSuspended: false } &&
+            AndroidKeyMapper.TryMap(keyCode, out int vk, out int scan, out bool ext))
         {
             session.SendInput(new CoreRemoteInput("key", VirtualKey: vk, ScanCode: scan, Extended: ext, Up: false, Repeat: (e?.RepeatCount ?? 0) > 0));
             return true;
@@ -326,7 +426,8 @@ public sealed partial class RemoteSessionActivity
 
     public override bool OnKeyUp(Keycode keyCode, KeyEvent? e)
     {
-        if (session is not null && AndroidKeyMapper.TryMap(keyCode, out int vk, out int scan, out bool ext))
+        if (inputRouter is null && session is not null &&
+            AndroidKeyMapper.TryMap(keyCode, out int vk, out int scan, out bool ext))
         {
             session.SendInput(new CoreRemoteInput("key", VirtualKey: vk, ScanCode: scan, Extended: ext, Up: true));
             return true;

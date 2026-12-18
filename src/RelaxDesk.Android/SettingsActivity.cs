@@ -135,6 +135,22 @@ public sealed partial class SettingsActivity : Activity
         AddOption(Resource.Drawable.ic_fluent_swap_horiz_24, "video_transport",
             AndroidStrings.Get(TransportKey(VideoTransportPreference.Read(this))), ShowTransportDialog);
         AddOption(Resource.Drawable.ic_fluent_volume_up_24, "audio_quality", currentAudio, ShowAudioQualityDialog);
+        StartGroup("settings_group_input");
+        AddOption(Resource.Drawable.ic_fluent_keyboard_24, "external_keyboard_mode",
+            AndroidStrings.Get(ExternalInputPreferences.ReadKeyboardPassthrough(this) ? "external_keyboard_passthrough" : "external_keyboard_local_ime"),
+            ShowExternalKeyboardModeDialog);
+        AddOption(Resource.Drawable.ic_fluent_mouse_24, "edge_auto_pan_title",
+            AndroidStrings.Get(ExternalInputPreferences.ReadEdgeAutoPan(this) ? "session_state_on" : "session_state_off"),
+            () =>
+            {
+                ExternalInputPreferences.WriteEdgeAutoPan(this, !ExternalInputPreferences.ReadEdgeAutoPan(this));
+                ShowSettings();
+            });
+        var devices = InputDeviceMonitor.EnumerateDevices();
+        string deviceSummary = devices.Count == 0
+            ? AndroidStrings.Get("input_devices_none")
+            : AndroidStrings.Format("input_devices_count", devices.Count);
+        AddOption(Resource.Drawable.ic_fluent_info_24, "input_devices_title", deviceSummary, () => ShowInputDevicesDialog(devices));
         StartGroup("settings_group_relay");
         AddOption(Resource.Drawable.ic_fluent_dns_24, "relay_servers", AndroidStrings.Get("relay_servers_hint"),
             () => StartActivity(typeof(RelayServersActivity)));
@@ -283,6 +299,46 @@ public sealed partial class SettingsActivity : Activity
                         Toast.MakeText(this, AndroidStrings.Get(result), ToastLength.Long)?.Show();
                 }
             })!
+            .Show();
+    }
+
+    void ShowExternalKeyboardModeDialog()
+    {
+        string[] labels =
+        [
+            AndroidStrings.Get("external_keyboard_passthrough"),
+            AndroidStrings.Get("external_keyboard_local_ime")
+        ];
+        int checkedIndex = ExternalInputPreferences.ReadKeyboardPassthrough(this) ? 0 : 1;
+        AndroidTheme.CreateDialogBuilder(this)
+            .SetTitle(AndroidStrings.Get("external_keyboard_mode"))!
+            .SetSingleChoiceItems(labels, checkedIndex, (sender, e) =>
+            {
+                ExternalInputPreferences.WriteKeyboardPassthrough(this, e.Which == 0);
+                (sender as Dialog)?.Dismiss();
+                ShowSettings();
+            })!
+            .SetNegativeButton(AndroidStrings.Get("cancel"), (_, _) => { })!
+            .Show();
+    }
+
+    void ShowInputDevicesDialog(List<InputDeviceSummary> devices)
+    {
+        string message = devices.Count == 0
+            ? AndroidStrings.Get("input_devices_none")
+            : string.Join("\n", devices.Select(d =>
+            {
+                List<string> tags = [];
+                if (d.IsKeyboard) tags.Add(AndroidStrings.Get("input_device_keyboard"));
+                if (d.IsMouse) tags.Add(AndroidStrings.Get("input_device_mouse"));
+                if (d.IsTouchpad) tags.Add(AndroidStrings.Get("input_device_touchpad"));
+                string origin = AndroidStrings.Get(d.IsExternal ? "input_device_external" : "input_device_builtin");
+                return $"• {d.Name} ({string.Join(" / ", tags)}, {origin})";
+            }));
+        AndroidTheme.CreateDialogBuilder(this)
+            .SetTitle(AndroidStrings.Get("input_devices_title"))!
+            .SetMessage(message)!
+            .SetPositiveButton(AndroidStrings.Get("ok"), (_, _) => { })!
             .Show();
     }
 

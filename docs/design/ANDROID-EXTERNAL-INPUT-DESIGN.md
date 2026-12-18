@@ -689,4 +689,13 @@ t=1.080 dev=7 src=MOUSE             KEY_UP            keycode=BACK
 
 ## 实施与验证记录
 
-尚无实施。M0 及之后的每个里程碑在此追加记录：日期、提交、自动化测试结果、真机矩阵结果（含“未测”项）、已知限制。
+### 2026-12-18 初始实现（M0–M4 核心路径）与自动化契约验证
+
+已完成平台无关状态层与 Android 平台路由层的初始实现：
+
+- **纯 `net11.0` 状态层**（`src/RelaxDesk.Android.Media/Input/`）：`InputSourceClassifier`、`MouseButtonReconciler`、`InputOwnershipTracker`、`ScrollAccumulator`、`AndroidKeyTable`（evdev 优先 + Keycode 回退，覆盖 104/105 键、小键盘、F1–F24、JIS/韩文常用键及 `Pause` 特殊约定）、`PointerCaptureStateMachine`。
+- **Android 平台层**（`src/RelaxDesk.Android/Input/`、`Storage/`、`RemoteSessionActivity*.cs`、`RemoteImeEditText.cs`、`SettingsActivity.cs`、`RemoteDesktopSession.cs`）：`AndroidInputRouter`、`InputDeviceMonitor`、`InputTrace`、`ExternalInputPreferences`、薄封装 `AndroidKeyMapper`、会话层 `InputsReleased` 同步事件、焦点/顶层恢复/设备移除安全释放、Pre-IME 非文字键拦截、Android 14+ 触控板分类手势、P1 指针捕获入口与触屏退出按钮、放大贴边自动平移、设置页外接键盘模式与输入设备只读列表，以及五种语言本地化文案。
+- **自动化验证**：
+  - `dotnet run --no-restore --project src/RelaxDesk.Android.Tests -c Release` 通过：新增 `ExternalInputTests` **323 项外设输入契约**全部通过，既有全部 Android 托管测试无回归。
+  - `dotnet build src/RelaxDesk.Android -c Release --no-restore -p:SkipProbeAssetCheck=true` 通过：**0 警告、0 错误**。
+- **待真机验证（未测）**：USB OTG / 蓝牙 / 2.4 GHz 鼠标键盘、外接触控板（含 Android 14+ 分类手势与自然滚动符号）、Samsung DeX / Android 16 桌面窗口模式、指针捕获真机行为、以及 M0 采样项 Q1–Q8 均需在目标物理设备上实测并补录结果。

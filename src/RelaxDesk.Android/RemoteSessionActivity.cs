@@ -51,6 +51,9 @@ public sealed partial class RemoteSessionActivity : Activity, ISurfaceHolderCall
     readonly ViewportMapper viewport = new();
     readonly TouchGestureState gesture = new();
     readonly NetworkTrafficRate trafficRate = new();
+    AndroidInputRouter inputRouter = null!;
+    InputDeviceMonitor deviceMonitor = null!;
+    Button exitCaptureBtn = null!;
     bool showTrafficInBytes;
     string trafficHudLine = "";
     float touchpadSensitivity = 1.35f;
@@ -131,6 +134,7 @@ public sealed partial class RemoteSessionActivity : Activity, ISurfaceHolderCall
         BindViews();
         BuildKeyboard();
         BuildKeyboardIme();
+        InitializeExternalInput();
         WireControlHandlers();
         ApplyLocalization();
         ApplyTheme();
@@ -322,6 +326,7 @@ public sealed partial class RemoteSessionActivity : Activity, ISurfaceHolderCall
 
     void StopSession()
     {
+        inputRouter?.ExitPointerCapture();
         ResetTouchInput();
         ClearFrozenVideo();
         sessionCts?.Cancel();
@@ -346,6 +351,8 @@ public sealed partial class RemoteSessionActivity : Activity, ISurfaceHolderCall
     {
         base.OnStart();
         foreground = true;
+        deviceMonitor?.Start(uiHandler);
+        ApplyExternalInputPreferences();
         session?.AttachSurface(activeSurface);
         if (session is { HasPresentedFrame: true } resumed) resumed.NotifyNetworkChanged();
         EnterImmersiveMode();
@@ -355,6 +362,8 @@ public sealed partial class RemoteSessionActivity : Activity, ISurfaceHolderCall
     protected override void OnStop()
     {
         foreground = false;
+        deviceMonitor?.Stop();
+        inputRouter?.ExitPointerCapture();
         latencySheet?.Dismiss();
         sessionMenu?.Dismiss();
         HideKeyboard();
@@ -364,6 +373,56 @@ public sealed partial class RemoteSessionActivity : Activity, ISurfaceHolderCall
         ResetTouchInput();
         session?.AttachSurface(null);
         base.OnStop();
+    }
+
+    public override void OnWindowFocusChanged(bool hasFocus)
+    {
+        base.OnWindowFocusChanged(hasFocus);
+        if (!hasFocus)
+        {
+            inputRouter?.ExitPointerCapture();
+            inputRouter?.ReleaseAll("window_focus_lost");
+        }
+    }
+
+    public override void OnTopResumedActivityChanged(bool isTopResumedActivity)
+    {
+        base.OnTopResumedActivityChanged(isTopResumedActivity);
+        if (!isTopResumedActivity)
+        {
+            inputRouter?.ExitPointerCapture();
+            inputRouter?.ReleaseAll("top_resumed_lost");
+        }
+    }
+
+    public void OnPointerCaptureChanged(bool hasCapture)
+    {
+        inputRouter?.OnPlatformPointerCaptureChanged(hasCapture);
+    }
+
+    public override bool DispatchKeyEvent(KeyEvent? e)
+    {
+        if (e is not null && inputRouter is not null && connectOverlay.Visibility != ViewStates.Visible)
+        {
+            bool editorFocused = ReferenceEquals(CurrentFocus, keyboardIme) && keyboardOpen;
+            bool localUiFocused = sessionMenu?.IsShowing == true || latencySheet?.IsShowing == true ||
+                (CurrentFocus is EditText && !ReferenceEquals(CurrentFocus, keyboardIme));
+            if (inputRouter.TryDispatchKeyEvent(e, editorFocused, localUiFocused))
+                return true;
+        }
+        return base.DispatchKeyEvent(e);
+    }
+
+    public override void OnProvideKeyboardShortcuts(IList<KeyboardShortcutGroup>? data, IMenu? menu, int deviceId)
+    {
+        base.OnProvideKeyboardShortcuts(data, menu, deviceId);
+        if (data is null || !OperatingSystem.IsAndroidVersionAtLeast(24)) return;
+        var items = new List<KeyboardShortcutInfo>
+        {
+            new(AndroidStrings.Get("shortcut_show_toolbar"), Keycode.MoveHome, MetaKeyStates.CtrlOn | MetaKeyStates.AltOn),
+            new(AndroidStrings.Get("shortcut_send_sas"), Keycode.MoveEnd, MetaKeyStates.CtrlOn | MetaKeyStates.AltOn)
+        };
+        data.Add(new KeyboardShortcutGroup("RelaxDesk", items));
     }
 
     protected override void OnDestroy() { StopSession(); base.OnDestroy(); }
