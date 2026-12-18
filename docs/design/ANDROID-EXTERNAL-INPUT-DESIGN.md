@@ -698,4 +698,15 @@ t=1.080 dev=7 src=MOUSE             KEY_UP            keycode=BACK
 - **自动化验证**：
   - `dotnet run --no-restore --project src/RelaxDesk.Android.Tests -c Release` 通过：新增 `ExternalInputTests` **323 项外设输入契约**全部通过，既有全部 Android 托管测试无回归。
   - `dotnet build src/RelaxDesk.Android -c Release --no-restore -p:SkipProbeAssetCheck=true` 通过：**0 警告、0 错误**。
-- **待真机验证（未测）**：USB OTG / 蓝牙 / 2.4 GHz 鼠标键盘、外接触控板（含 Android 14+ 分类手势与自然滚动符号）、Samsung DeX / Android 16 桌面窗口模式、指针捕获真机行为、以及 M0 采样项 Q1–Q8 均需在目标物理设备上实测并补录结果。
+- **待真机验证（未测）**：USB OTG / 蓝牙 / 2.4 GHz 物理键鼠、外接触控板（含 Android 14+ 分类手势与自然滚动符号）、Samsung DeX / Android 16 桌面窗口模式、指针捕获真机行为、以及 M0 采样项 Q1–Q8 均需在目标物理设备上实测并补录结果。
+
+### 2026-12-18 SM-X510 + scrcpy UHID 真机部分验收与 M0 采样
+
+- **环境**：Samsung SM-X510（Android 16 / API 36），安装 commit `0464f3a9` 构建的 Release APK（`com.relaxdesk.viewer.probe-Signed.apk`），通过 `scrcpy 5.0.1 --keyboard=uhid --mouse=uhid` 挂载内核 UHID 键盘（`dev=28`，`Sources: KEYBOARD`，`KeyboardType: 2`）与鼠标（`dev=29`，`Sources: MOUSE`），连接真实 Windows Host（HEVC 2560×1440，TCP/TLS）。
+- **已验证通过（基于用户反馈 + `adb logcat -s RelaxDesk.Input` 5,961 条采样）**：
+  - **零崩溃**：全程 `AndroidRuntime:E` 为 `0`。
+  - **鼠标主键双流去重**：SM-X510（Android 16）每次左键点击确实同时触发 Touch `Down(btn=0x1)` 与 GenericMotion `ButtonPress(abtn=0x1, btn=0x1)`，`MouseButtonReconciler` 正常去重（`dupBtn=58`）。
+  - **鼠标悬停与滚轮**：`HoverEnter`/`HoverMove`/`HoverExit`（49 次 `ButtonPress`、41 次 `Scroll`）路由到 `Mouse`，无异常。
+  - **物理键盘直通与隐私脱敏**：94 条键盘事件走 `passthrough`（真实 evdev 扫描码，如 Left Shift `sc=42`、Enter `sc=28`、Backspace `sc=14`）；可打印键均脱敏为 `printable`；音量键（`kc=24`）正确交还系统（`mode=sys route=SystemNavigation consumed=0`）。
+  - **孤立抬起与生命周期释放**：实测捕获并抑制了 2 次孤立 Enter `Up`（`orphanUp=2`）；`window_focus_lost`、`top_resumed_lost`、`open_session_keyboard`、`reset_touch_input` 共触发 22 次释放，无残留按键；单会话日志上限 2000 条（`trace_limit_reached`）生效。
+- **本次未测项**：鼠标右键/中键/侧键（Q1/Q2 仍待采样）、指针捕获、外接触控板多指手势（Q3/Q5）、物理 USB OTG / 蓝牙键鼠与 DeX 桌面模式（Q4/Q6/Q7）。
