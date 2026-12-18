@@ -39,6 +39,7 @@ internal sealed class AndroidAudioPlayer : IDisposable
             using var decoder = opusBitrate == 0 ? null : new SystemAudioOpusReceiver();
             AudioTrack output = StartTrack();
             var drift = new AudioDriftCorrector();
+            var watermark = new RelaxDesk.Mobile.Media.AudioPlaybackWatermark();
             byte[] scratch = new byte[AudioDriftCorrector.ScratchBytes];
             using var deviceTime = new AudioTimestamp();
             long lastPosition = 0;
@@ -58,8 +59,33 @@ internal sealed class AndroidAudioPlayer : IDisposable
                     throw new InvalidDataException("Replayed or regressed audio");
                 sequence = frame.Sequence;
                 timestamp = frame.Timestamp100Ns;
-                if (muted) { drift.Reset(); continue; }
+                if (muted) { drift.Reset(); watermark.Reset(); continue; }
                 if (frame.Discontinuity)
+                {
+                    drift.Reset();
+                    watermark.Reset();
+                    previousPosition = 0;
+                    extendedPosition = 0;
+                    output.Pause();
+                    output.Flush();
+                    trackFrames = 0;
+                    output.Play();
+                }
+
+                // Evaluate AudioTrack playback backlog before writing to avoid permanently pinned latency
+                uint headPos = (uint)output.PlaybackHeadPosition;
+                bool playbackStarted = writtenFrames > 0 && headPos > 0;
+                uint queuedBeforeWrite = unchecked(trackFrames - headPos);
+                double queuedBeforeWriteMs = queuedBeforeWrite <= AudioProtocol.Rate * 5
+                    ? queuedBeforeWrite * 1000d / AudioProtocol.Rate
+                    : -1d;
+                var backlogAction = watermark.Evaluate(queuedBeforeWriteMs, playbackStarted);
+                if (backlogAction == RelaxDesk.Mobile.Media.AudioBacklogAction.DropFrame)
+                {
+                    sourceFrames += frame.Frames;
+                    continue;
+                }
+                if (backlogAction == RelaxDesk.Mobile.Media.AudioBacklogAction.FlushAndPlay)
                 {
                     drift.Reset();
                     previousPosition = 0;
@@ -68,6 +94,9 @@ internal sealed class AndroidAudioPlayer : IDisposable
                     output.Flush();
                     trackFrames = 0;
                     output.Play();
+                    if (DiagnosticLogPreference.Enabled)
+                        global::Android.Util.Log.Info("RelaxDeskAudio",
+                            $"audio_backlog_flush queued_ms={queuedBeforeWriteMs:0.0} flushes={watermark.HardFlushes} drops={watermark.DroppedFrames}");
                 }
                 long now = Stopwatch.GetTimestamp();
                 if (Stopwatch.GetElapsedTime(lastPosition, now) >= TimeSpan.FromSeconds(10))
@@ -149,21 +178,28 @@ internal sealed class AndroidAudioPlayer : IDisposable
         int minimumBytes = AudioTrack.GetMinBufferSize(AudioProtocol.Rate, ChannelOut.Stereo, Encoding.Pcm16bit);
         if (minimumBytes <= 0) minimumBytes = AudioProtocol.Rate * AudioProtocol.FrameBytes / 20;
         using var attributes = new AudioAttributes.Builder()
-            .SetUsage(AudioUsageKind.Media)!
-            .SetContentType(AudioContentType.Movie)!
+            .SetUsage(AudioUsageKind.Game)!
+            .SetContentType(AudioContentType.Music)!
             .Build();
         using var format = new AudioFormat.Builder()
             .SetSampleRate(AudioProtocol.Rate)!
             .SetChannelMask(ChannelOut.Stereo)!
             .SetEncoding(Encoding.Pcm16bit)!
             .Build();
+        int bufferBytes = Math.Max(minimumBytes, 2 * SystemAudioFormat.PcmBytes);
         using var builder = new AudioTrack.Builder()
             .SetAudioAttributes(attributes!)
             .SetAudioFormat(format!)
-            .SetBufferSizeInBytes(Math.Max(minimumBytes, 2 * SystemAudioFormat.PcmBytes))
+            .SetBufferSizeInBytes(bufferBytes)
             .SetTransferMode(AudioTrackMode.Stream);
         builder.SetPerformanceMode(AudioTrackPerformanceMode.LowLatency);
         var output = builder.Build();
+        if (DiagnosticLogPreference.Enabled)
+        {
+            double bufferMs = output.BufferSizeInFrames * 1000d / AudioProtocol.Rate;
+            global::Android.Util.Log.Info("RelaxDeskAudio",
+                $"audio_track_started min_bytes={minimumBytes} req_bytes={bufferBytes} actual_frames={output.BufferSizeInFrames} actual_ms={bufferMs:0.0} perf_mode={output.PerformanceMode} rate={output.SampleRate}");
+        }
         track = output;
         output.Play();
         return output;

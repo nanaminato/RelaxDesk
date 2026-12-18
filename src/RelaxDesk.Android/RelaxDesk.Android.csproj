@@ -8,6 +8,8 @@
     <ApplicationVersion>21</ApplicationVersion>
     <ApplicationDisplayVersion>0.5</ApplicationDisplayVersion>
     <RelaxDeskRequireOpus Condition="'$(RelaxDeskRequireOpus)' == '' and '$(RelaxDeskRequireIce)' == 'true' and '$(RuntimeIdentifier)' == 'android-arm64'">true</RelaxDeskRequireOpus>
+    <RelaxDeskIncludeLocalNativeLibs Condition="'$(RelaxDeskIncludeLocalNativeLibs)' == ''">true</RelaxDeskIncludeLocalNativeLibs>
+    <RelaxDeskMobileNativeDir Condition="'$(RelaxDeskMobileNativeDir)' == '' and '$(RelaxDeskIncludeLocalNativeLibs)' == 'true' and Exists('$(MSBuildThisFileDirectory)../../build/android-native')">$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)../../build/android-native'))</RelaxDeskMobileNativeDir>
     <AndroidPackageFormats>apk</AndroidPackageFormats>
     <EmbedAssembliesIntoApk>true</EmbedAssembliesIntoApk>
     <AndroidIncludeDebugSymbols>false</AndroidIncludeDebugSymbols>
@@ -22,7 +24,7 @@
     <AndroidNativeLibrary Include="$(RelaxDeskMobileNativeDir)/x86_64/*.so"
                           Condition="'$(RelaxDeskMobileNativeDir)' != ''" Abi="x86_64" />
     <AndroidAsset Include="$(RelaxDeskMobileNativeDir)/arm64-v8a/notices/*"
-                  Condition="'$(RelaxDeskMobileNativeDir)' != '' and '$(RuntimeIdentifier)' == 'android-arm64'"
+                  Condition="'$(RelaxDeskMobileNativeDir)' != '' and ('$(RuntimeIdentifier)' == 'android-arm64' or '$(RuntimeIdentifier)' == '')"
                   Link="ThirdParty/%(Filename)%(Extension)" />
     <AndroidAsset Include="$(RelaxDeskMobileNativeDir)/x86_64/notices/*"
                   Condition="'$(RelaxDeskMobileNativeDir)' != '' and '$(RuntimeIdentifier)' == 'android-x64'"
