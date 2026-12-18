@@ -73,6 +73,21 @@ public sealed class ViewportMapper
         panY = 0f;
     }
 
+    /// <summary>
+    /// Computes a damped incremental pinch scale factor using a minimum span floor so
+    /// closely-placed fingers cannot jump from 1x to 4x over a short drag.
+    /// Telescopes cleanly across frames so pinching out and back returns to the original zoom.
+    /// </summary>
+    public static float ComputePinchScale(float prevDist, float currentDist, float minSpanPx)
+    {
+        if (!float.IsFinite(prevDist) || !float.IsFinite(currentDist) || !float.IsFinite(minSpanPx) ||
+            prevDist <= 0f || currentDist <= 0f)
+            return 1f;
+        float spanFloor = Math.Max(1f, minSpanPx);
+        float scale = (currentDist + spanFloor) / (prevDist + spanFloor);
+        return Math.Clamp(scale, 0.85f, 1.18f);
+    }
+
     public void ApplyScaleAndPan(float scaleFactor, float focusX, float focusY, float deltaX, float deltaY)
     {
         if (!float.IsFinite(scaleFactor) || scaleFactor <= 0) return;

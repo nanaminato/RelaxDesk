@@ -79,6 +79,17 @@ internal static class PipelineAndViewportTests
         mapper.ResetTransform();
         Check(Math.Abs(mapper.Zoom - 1.0f) < 0.01f && mapper.PanX == 0f && mapper.PanY == 0f, "ResetTransform restores 1x centered view");
 
+        // Damped pinch scale: close fingers (60px -> 260px over 20 steps) stays controllable (~1.7x), not 4.0x
+        float accumZoom = 1f;
+        for (int step = 0; step < 20; step++)
+            accumZoom *= ViewportMapper.ComputePinchScale(60f + step * 10f, 70f + step * 10f, 220f);
+        Check(accumZoom > 1.5f && accumZoom < 2.0f, $"Damped pinch stays controllable ({accumZoom:0.00}x)");
+        for (int step = 19; step >= 0; step--)
+            accumZoom *= ViewportMapper.ComputePinchScale(70f + step * 10f, 60f + step * 10f, 220f);
+        Check(Math.Abs(accumZoom - 1.0f) < 0.01f, "Pinching out and back returns to 1.0x");
+        Check(ViewportMapper.ComputePinchScale(0f, 300f, 220f) == 1f, "Invalid prevDist returns 1.0x");
+        Check(ViewportMapper.ComputePinchScale(10f, 5000f, 220f) <= 1.18f, "Single-frame spike is clamped");
+
         foreach (var size in new[] { (2400, 1080), (2304, 1440) })
         {
             mapper.SetViewSize(size.Item1, size.Item2);

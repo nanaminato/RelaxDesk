@@ -192,8 +192,6 @@ public sealed partial class RemoteSessionActivity
             }
             touchpadDragCandidate = false;
             lastTouchpadTapUpMs = -1;
-            touchpadPinchMode = false;
-            touchpadScroll.Reset();
             HandleMultiTouch(ev, action, pointers);
             return;
         }
@@ -333,19 +331,24 @@ public sealed partial class RemoteSessionActivity
         float midX = (first.X + second.X) * 0.5f;
         float midY = (first.Y + second.Y) * 0.5f;
 
-        if (firstPair)
+        if (action == MotionEventActions.PointerDown)
         {
-            secondPointerId = ev.GetPointerId(ev.ActionIndex);
-            var anchor = ev.ActionIndex == 0 ? second : first;
-            bool eligible = !movedSinceDown && touchDownTimeMs is not null &&
-                !TouchGestureState.Moved((touchDownX, touchDownY), anchor, touchSlop);
-            gesture.BeginPair(eligible, ev.EventTime, first, second);
+            if (firstPair)
+            {
+                secondPointerId = ev.GetPointerId(ev.ActionIndex);
+                var anchor = ev.ActionIndex == 0 ? second : first;
+                bool eligible = !movedSinceDown && touchDownTimeMs is not null &&
+                    !TouchGestureState.Moved((touchDownX, touchDownY), anchor, touchSlop);
+                gesture.BeginPair(eligible, ev.EventTime, first, second);
+                pairStartDist = Math.Max(1f, dist);
+                pairStartFirst = first;
+                pairStartSecond = second;
+                touchpadPinchMode = false;
+                touchpadScroll.Reset();
+            }
+            // Always re-anchor distance and midpoint on any 2-finger PointerDown
+            // so lifting and re-placing one finger never causes a sudden zoom jump.
             prevPinchDist = Math.Max(1f, dist);
-            pairStartDist = prevPinchDist;
-            pairStartFirst = first;
-            pairStartSecond = second;
-            touchpadPinchMode = false;
-            touchpadScroll.Reset();
             lastTouchX = midX;
             lastTouchY = midY;
         }
@@ -355,7 +358,7 @@ public sealed partial class RemoteSessionActivity
         }
         else if (action == MotionEventActions.Move && gesture.MovePair(first, second, touchSlop))
         {
-            float scale = dist / Math.Max(1f, prevPinchDist);
+            float scale = ViewportMapper.ComputePinchScale(prevPinchDist, dist, Dp(96));
             viewport.ApplyScaleAndPan(scale, midX, midY, midX - lastTouchX, midY - lastTouchY);
             prevPinchDist = Math.Max(1f, dist);
             lastTouchX = midX;
@@ -375,8 +378,6 @@ public sealed partial class RemoteSessionActivity
             if (MathF.Abs(ratio - 1f) > 0.15f)
             {
                 touchpadPinchMode = true;
-                viewport.ApplyScaleAndPan(dist / Math.Max(1f, pairStartDist), midX, midY, 0, 0);
-                UpdateVideoSurfaceLayout();
                 ShowZoomHint();
             }
             else if (moved)
@@ -388,7 +389,7 @@ public sealed partial class RemoteSessionActivity
         }
         else
         {
-            float scale = dist / Math.Max(1f, prevPinchDist);
+            float scale = ViewportMapper.ComputePinchScale(prevPinchDist, dist, Dp(96));
             viewport.ApplyScaleAndPan(scale, midX, midY, midX - lastTouchX, midY - lastTouchY);
             UpdateVideoSurfaceLayout();
             ShowZoomHint();
