@@ -130,30 +130,44 @@ internal static class PipelineAndViewportTests
         gesture.BeginDirect();
         gesture.Reset();
         Check(!gesture.DirectButtonDown, "Lifecycle reset clears button ownership");
+
+        // Direct pending tap, drag, long press and multi-touch cancellation (no stray left click)
+        gesture.BeginDirectPending();
+        Check(gesture.ConsumeDirectTap() && !gesture.ConsumeDirectTap(), "Direct tap consumes once on release");
+        gesture.BeginDirectPending();
+        Check(gesture.CommitDirectDrag() && gesture.DirectButtonDown && !gesture.ConsumeDirectTap(), "Direct drag commits left button and clears pending tap");
+        Check(gesture.ReleaseDirect() && !gesture.DirectButtonDown, "Direct drag releases left button");
+        gesture.BeginDirectPending();
+        Check(!gesture.EnterMultiplePointers() && !gesture.ConsumeDirectTap(), "Second finger cancels direct pending tap without stray left click");
+        gesture.Reset();
+        gesture.BeginDirectPending();
+        Check(gesture.TryFireLongPress() && gesture.LongPressFired && !gesture.TryFireLongPress(), "Long press fires once");
+        Check(!gesture.CommitDirectDrag() && !gesture.ConsumeDirectTap(), "Fired long press suppresses drag and tap");
+        gesture.Reset();
+
+        // Two-finger / press-and-tap right click (either finger lifting first, relaxed window & slop)
         gesture.EnterMultiplePointers();
         gesture.BeginPair(true, 450, (0, 0), (100, 0));
-        Check(!gesture.MovePair((2, 0), (99, 0), 8), "Small paired jitter does not zoom");
-        Check(gesture.EndPair(true, 530, (2, 0), (99, 0), 8), "Second finger tap emits a right click");
-        Check(gesture.MultiplePointers && !gesture.EndPair(true, 540, (0, 0), (100, 0), 8),
+        Check(!gesture.MovePair((10, 0), (92, 0), 8), "Moderate paired jitter within pair slop does not zoom");
+        Check(gesture.EndPair(780, (10, 0), (92, 0), 8), "Two-finger tap within 400ms and pair slop emits right click regardless of lift order");
+        Check(gesture.MultiplePointers && !gesture.EndPair(790, (0, 0), (100, 0), 8),
             "Pair stays consumed until all fingers lift and never emits a second click");
         gesture.BeginPair(true, 450, (0, 0), (100, 0));
-        Check(gesture.MovePair((0, 0), (109, 0), 8) && gesture.MovePair((0, 0), (100, 0), 8),
+        Check(gesture.MovePair((0, 0), (115, 0), 8) && gesture.MovePair((0, 0), (100, 0), 8),
             "Deliberate movement commits to pinch even when fingers return to their starting positions");
-        Check(!gesture.EndPair(true, 530, (0, 0), (100, 0), 8), "Pinch release never clicks");
+        Check(!gesture.EndPair(530, (0, 0), (100, 0), 8), "Pinch release never clicks");
         gesture.BeginPair(true, 450, (0, 0), (100, 0));
-        Check(!gesture.EndPair(false, 530, (0, 0), (100, 0), 8), "Lifting anchor first does not click");
+        Check(!gesture.EndPair(851, (0, 0), (100, 0), 8), "Holding both fingers past pair tap window does not click");
         gesture.BeginPair(true, 450, (0, 0), (100, 0));
-        Check(!gesture.EndPair(true, 701, (0, 0), (100, 0), 8), "Holding the second finger does not click");
-        gesture.BeginPair(true, 450, (0, 0), (100, 0));
-        Check(!gesture.EndPair(true, 530, (0, 0), (109, 0), 8), "Movement first reported on release does not click");
+        Check(!gesture.EndPair(530, (0, 0), (115, 0), 8), "Movement first reported on release does not click");
         gesture.BeginPair(false, 100, (0, 0), (100, 0));
-        Check(gesture.MovePair((0, 0), (101, 0), 8), "Ordinary two-finger gestures start pinching immediately");
+        Check(gesture.MovePair((0, 0), (101, 0), 8), "Ineligible two-finger gestures start pinching immediately");
         gesture.BeginPair(true, 450, (0, 0), (100, 0));
         gesture.Reset();
-        Check(!gesture.EndPair(true, 530, (0, 0), (100, 0), 8), "Reset cancels the pending right click");
+        Check(!gesture.EndPair(530, (0, 0), (100, 0), 8), "Reset cancels the pending right click");
         gesture.EnterMultiplePointers();
         gesture.BeginPair(true, 100, (0, 0), (100, 0));
-        Check(gesture.EndPair(true, 180, (0, 0), (100, 0), 8),
+        Check(gesture.EndPair(180, (0, 0), (100, 0), 8),
             "Quick two-finger tap emits right click without long press");
 
         // Touchpad wheel scroll keeps sub-step movement, follows natural scrolling and bounds each emit.

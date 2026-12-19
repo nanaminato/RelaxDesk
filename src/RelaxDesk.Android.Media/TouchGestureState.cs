@@ -3,18 +3,63 @@ namespace RelaxDesk.Mobile.Media;
 /// <summary>Tracks button ownership across single/multiple pointer transitions.</summary>
 public sealed class TouchGestureState
 {
-    public const int LongPressMilliseconds = 450;
-    const int SecondTapMilliseconds = 250;
+    public const int LongPressMilliseconds = 420;
+    public const int PairTapMilliseconds = 400;
+    public const float LongPressSlopMultiplier = 1.25f;
+    public const float PairTapSlopMultiplier = 1.75f;
+
     (float X, float Y) firstStart, secondStart;
     long? secondTapStart;
 
+    public bool DirectPending { get; private set; }
     public bool DirectButtonDown { get; private set; }
+    public bool LongPressFired { get; private set; }
     public bool MultiplePointers { get; private set; }
     public bool Pinching { get; private set; }
-    public void BeginDirect() => DirectButtonDown = true;
+
+    public void BeginDirectPending()
+    {
+        DirectPending = true;
+        DirectButtonDown = false;
+        LongPressFired = false;
+    }
+
+    public bool CommitDirectDrag()
+    {
+        if (!DirectPending || DirectButtonDown || LongPressFired || MultiplePointers)
+            return false;
+        DirectPending = false;
+        DirectButtonDown = true;
+        return true;
+    }
+
+    public bool ConsumeDirectTap()
+    {
+        if (!DirectPending || DirectButtonDown || LongPressFired || MultiplePointers)
+            return false;
+        DirectPending = false;
+        return true;
+    }
+
+    public bool TryFireLongPress()
+    {
+        if (MultiplePointers || DirectButtonDown || LongPressFired)
+            return false;
+        DirectPending = false;
+        LongPressFired = true;
+        return true;
+    }
+
+    public void BeginDirect()
+    {
+        DirectPending = false;
+        DirectButtonDown = true;
+    }
+
     public bool EnterMultiplePointers()
     {
         MultiplePointers = true;
+        DirectPending = false;
         return ReleaseDirect();
     }
 
@@ -29,7 +74,8 @@ public sealed class TouchGestureState
 
     public bool MovePair((float X, float Y) first, (float X, float Y) second, float slop)
     {
-        if (secondTapStart.HasValue && PairMoved(first, second, slop))
+        float pairSlop = slop * PairTapSlopMultiplier;
+        if (secondTapStart.HasValue && PairMoved(first, second, pairSlop))
         {
             secondTapStart = null;
             Pinching = true;
@@ -37,11 +83,11 @@ public sealed class TouchGestureState
         return Pinching;
     }
 
-    public bool EndPair(bool secondLifted, long eventTime,
-        (float X, float Y) first, (float X, float Y) second, float slop)
+    public bool EndPair(long eventTime, (float X, float Y) first, (float X, float Y) second, float slop)
     {
-        bool rightClick = secondLifted && secondTapStart is long start &&
-            eventTime - start <= SecondTapMilliseconds && !PairMoved(first, second, slop);
+        float pairSlop = slop * PairTapSlopMultiplier;
+        bool rightClick = secondTapStart is long start &&
+            eventTime - start <= PairTapMilliseconds && !PairMoved(first, second, pairSlop);
         CancelPair();
         return rightClick;
     }
@@ -67,9 +113,12 @@ public sealed class TouchGestureState
         DirectButtonDown = false;
         return release;
     }
+
     public void Reset()
     {
+        DirectPending = false;
         DirectButtonDown = false;
+        LongPressFired = false;
         MultiplePointers = false;
         CancelPair();
     }

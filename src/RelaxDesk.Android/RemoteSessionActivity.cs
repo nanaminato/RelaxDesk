@@ -111,7 +111,6 @@ public sealed partial class RemoteSessionActivity : Activity, ISurfaceHolderCall
     bool pillDragging;
     float lastTouchX, lastTouchY;
     float prevPinchDist;
-    int secondPointerId;
     long? touchDownTimeMs;
     float touchDownX, touchDownY;
     bool movedSinceDown;
