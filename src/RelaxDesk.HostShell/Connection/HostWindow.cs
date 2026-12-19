@@ -133,18 +133,20 @@ internal sealed partial class HostWindow:Window
     // Maps the bound state message to a visual tone; text stays the single source of truth.
     private void UpdateStatusTone()
     {
-        var (dot, halo) = LocalizedText.KeyOf(state, TextBlock.TextProperty) switch
+        string? stateKey = LocalizedText.KeyOf(state, TextBlock.TextProperty);
+        var (dot, halo, pulse) = stateKey switch
         {
-            "Ui.HostWindow.Text345" => ("#16A34A", "#DCFCE7"),
-            "Ui.HostWindow.Text408" => ("#2563EB", "#DBEAFE"),
-            "Ui.HostWindow.Text350" or "Ui.HostWindow.Text355" or "Ui.HostWindow.Text360" => ("#0EA5E9", "#E0F2FE"),
-            "Ui.HostWindow.Text402" or "Ui.HostWindow.Text405" => ("#D97706", "#FEF3C7"),
+            "Ui.HostWindow.Text345" => ("#16A34A", "#DCFCE7", true),
+            "Ui.HostWindow.Text408" => ("#2563EB", "#DBEAFE", true),
+            "Ui.HostWindow.Text350" or "Ui.HostWindow.Text355" or "Ui.HostWindow.Text360" => ("#0EA5E9", "#E0F2FE", true),
+            "Ui.HostWindow.Text402" or "Ui.HostWindow.Text405" => ("#D97706", "#FEF3C7", false),
             "Ui.HostWindow.Text287" or "Ui.HostWindow.Text175" or "Ui.HostWindow.Text311" or "Ui.HostWindow.Text413"
-                or "Ui.HostWindow.Text218" or "Admission.HostCleanupFailed" => ("#DC2626", "#FEE2E2"),
-            _ => ("#94A3B8", "#F1F5F9"),
+                or "Ui.HostWindow.Text218" or "Admission.HostCleanupFailed" => ("#DC2626", "#FEE2E2", false),
+            _ => ("#94A3B8", "#F1F5F9", false),
         };
         StatusDot.Fill = (System.Windows.Media.Brush)new System.Windows.Media.BrushConverter().ConvertFromString(dot)!;
         StatusHalo.Fill = (System.Windows.Media.Brush)new System.Windows.Media.BrushConverter().ConvertFromString(halo)!;
+        FluentMotion.SetStatusPulse(StatusHalo, pulse);
         start.Style = (Style)FindResource(Host.Running || RestartPending ? "DangerButton" : "PrimaryButton");
     }
 
@@ -184,10 +186,12 @@ internal sealed partial class HostWindow:Window
         settingsGroupSecurity.Visibility = category is SettingsCategory.All or SettingsCategory.Security ? Visibility.Visible : Visibility.Collapsed;
         settingsGroupSystem.Visibility = category is SettingsCategory.All or SettingsCategory.System ? Visibility.Visible : Visibility.Collapsed;
         MainScroll.ScrollToTop();
+        if (IsLoaded) FluentMotion.PlayEntrance(SettingsContent, offsetY: 12, durationMs: 180);
     }
 
     internal void ShowPage(bool settings, FrameworkElement? section = null)
     {
+        bool pageChanged = _showingSettings != settings;
         _showingSettings = settings;
         LocalizedText.Bind(PageTitle,"Text",settings ? "Host.PageTitleSettings" : "Host.PageTitleSharing");
         (settings ? connectionNavigation : settingsNavigation).Style = (Style)FindResource("NavButton");
@@ -197,10 +201,15 @@ internal sealed partial class HostWindow:Window
         SettingsContent.Visibility = settings ? Visibility.Visible : Visibility.Collapsed;
         if (settings)
         {
+            if (IsLoaded && pageChanged) FluentMotion.PlaySlideIn(settingsSubNavigation, offsetY: -6, durationMs: 160);
             var category = section == serviceSection ? SettingsCategory.System
                 : section == loginSection ? SettingsCategory.Security
                 : SettingsCategory.All;
             SelectSettingsCategory(category);
+        }
+        else if (IsLoaded && pageChanged)
+        {
+            FluentMotion.PlayEntrance(SharingContent, offsetY: 16, durationMs: 200);
         }
         MainScroll.ScrollToTop();
         if (settings && section is not null)

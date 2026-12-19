@@ -2,8 +2,12 @@ using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Interop;
+using System.Windows.Media;
+using System.Windows.Media.Animation;
+using System.Windows.Media.Effects;
 using System.Windows.Threading;
 using RelaxDesk.Core.Localization;
+using RelaxDesk.SharedUI;
 using RelaxDesk.Windows.Clipboard;
 
 namespace RelaxDesk.Viewer.Clipboard;
@@ -20,10 +24,18 @@ internal sealed class ClipboardPasteWindow : Window
     private readonly bool _sending;
     private readonly CancellationToken _session;
     private readonly DispatcherTimer _timer;
-    private readonly ProgressBar _bar = new() { Height = 8, Maximum = 100, Margin = new(0, 12, 0, 10) };
-    private readonly TextBlock _detail = new() { TextWrapping = TextWrapping.Wrap };
-    private readonly Button _cancel = new() { MinWidth = 94, Padding = new(12, 4, 12, 4), HorizontalAlignment = HorizontalAlignment.Right, Margin = new(0, 14, 0, 0) };
+    private readonly Border _card;
+    private readonly Border _badge;
+    private readonly TextBlock _icon;
+    private readonly TranslateTransform _iconFloat = new();
+    private readonly TextBlock _percent = new() { FontSize = 12, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
+    private readonly ProgressBar _bar = new() { Height = 6, Maximum = 100, Margin = new(0, 12, 0, 10) };
+    private readonly TextBlock _detail = new() { TextWrapping = TextWrapping.Wrap, FontSize = 12 };
+    private readonly Button _cancel = new() { MinWidth = 88, Height = 30, Padding = new(14, 0, 14, 0), HorizontalAlignment = HorizontalAlignment.Right, Margin = new(0, 12, 0, 0) };
     private long _finishedAt = -1;
+    private bool _iconAnimating;
+    private bool _dismissing;
+    private ClipboardPasteProgress.Phase? _lastVisualPhase;
 
     internal ClipboardPasteWindow(Window owner, ClipboardPasteProgress paste, bool sending, CancellationToken session)
     {
@@ -35,26 +47,118 @@ internal sealed class ClipboardPasteWindow : Window
         ShowActivated = false;
         ShowInTaskbar = false;
         Topmost = true;
-        WindowStyle = WindowStyle.ToolWindow;
+        WindowStyle = WindowStyle.None;
+        AllowsTransparency = true;
+        Background = Brushes.Transparent;
         ResizeMode = ResizeMode.NoResize;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         SizeToContent = SizeToContent.Height;
-        Width = 375;
-        var panel = new StackPanel { Margin = new(18) };
-        panel.Children.Add(new TextBlock { Text = paste.Name, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis });
+        Width = 412;
+        UseLayoutRounding = true;
+        SnapsToDevicePixels = true;
+        FontFamily = new FontFamily("Segoe UI Variable Text, Segoe UI, Microsoft YaHei UI");
+        FontSize = 13;
+
+        _icon = new TextBlock
+        {
+            Text = sending ? "\uE898" : "\uE896",
+            FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"),
+            FontSize = 15,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            RenderTransform = _iconFloat
+        };
+        _icon.SetResourceReference(TextBlock.ForegroundProperty, "ControlAccentText");
+
+        _badge = new Border
+        {
+            Width = 34,
+            Height = 34,
+            CornerRadius = new CornerRadius(17),
+            Margin = new Thickness(0, 0, 12, 0),
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = _icon
+        };
+        _badge.SetResourceReference(Border.BackgroundProperty, "ControlSelection");
+
+        var titleText = new TextBlock
+        {
+            Text = Title,
+            FontSize = 11.5,
+            FontWeight = FontWeights.SemiBold
+        };
+        titleText.SetResourceReference(TextBlock.ForegroundProperty, "ControlTextSecondary");
+
+        var fileNameText = new TextBlock
+        {
+            Text = paste.Name,
+            FontSize = 14,
+            FontWeight = FontWeights.SemiBold,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            Margin = new Thickness(0, 1, 0, 0)
+        };
+        fileNameText.SetResourceReference(TextBlock.ForegroundProperty, "ControlText");
+
+        var titleStack = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        titleStack.Children.Add(titleText);
+        titleStack.Children.Add(fileNameText);
+
+        _percent.SetResourceReference(TextBlock.ForegroundProperty, "ControlAccentText");
+        _percent.Margin = new Thickness(10, 0, 0, 0);
+
+        var header = new Grid();
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        Grid.SetColumn(_badge, 0);
+        Grid.SetColumn(titleStack, 1);
+        Grid.SetColumn(_percent, 2);
+        header.Children.Add(_badge);
+        header.Children.Add(titleStack);
+        header.Children.Add(_percent);
+
+        _detail.SetResourceReference(TextBlock.ForegroundProperty, "ControlTextSecondary");
+
+        _cancel.Content = Text("Cancel");
+        _cancel.Click += (_, _) => { paste.Cancel(); Refresh(); };
+
+        var panel = new StackPanel { Margin = new Thickness(18, 16, 18, 16) };
+        panel.Children.Add(header);
         panel.Children.Add(_bar);
         panel.Children.Add(_detail);
         panel.Children.Add(_cancel);
-        Content = panel;
-        _cancel.Content = Text("Cancel");
-        _cancel.Click += (_, _) => { paste.Cancel(); Refresh(); };
+
+        _card = new Border
+        {
+            Margin = new Thickness(12),
+            CornerRadius = new CornerRadius(10),
+            BorderThickness = new Thickness(1),
+            Child = panel,
+            Effect = new DropShadowEffect
+            {
+                BlurRadius = 18,
+                ShadowDepth = 4,
+                Direction = 270,
+                Color = Colors.Black,
+                Opacity = 0.22
+            }
+        };
+        _card.SetResourceReference(Border.BackgroundProperty, "CardSurface");
+        _card.SetResourceReference(Border.BorderBrushProperty, "CardBorder");
+        Content = _card;
+
+        Loaded += (_, _) => FluentMotion.PlaySlideIn(_card, offsetY: 16, durationMs: 200);
         SourceInitialized += (_, _) =>
         {
             nint handle = new WindowInteropHelper(this).Handle;
             SetWindowLong(handle, ExtendedStyle, GetWindowLong(handle, ExtendedStyle) | NoActivate);
             HwndSource.FromHwnd(handle).AddHook(KeepFocus);
         };
-        Closing += (_, _) => paste.Cancel();
+        Closing += (_, _) =>
+        {
+            SetIconMotion(false);
+            paste.Cancel();
+        };
         Closed += (_, _) => _timer!.Stop();
         _timer = new DispatcherTimer(TimeSpan.FromMilliseconds(100), DispatcherPriority.Background, (_, _) => Refresh(), Dispatcher);
         _timer.Start();
@@ -70,11 +174,103 @@ internal sealed class ClipboardPasteWindow : Window
 
     private static string Text(string key) => Strings.Get("Ui.ClipboardPaste." + key);
 
+    private void SetIconMotion(bool active)
+    {
+        if (active == _iconAnimating) return;
+        _iconAnimating = active;
+        if (!active || !FluentMotion.IsEnabled)
+        {
+            _iconFloat.BeginAnimation(TranslateTransform.YProperty, null);
+            _iconFloat.Y = 0;
+            return;
+        }
+
+        double delta = _sending ? -2.2 : 2.2;
+        var anim = new DoubleAnimation(0, delta, new Duration(TimeSpan.FromMilliseconds(720)))
+        {
+            AutoReverse = true,
+            RepeatBehavior = RepeatBehavior.Forever,
+            EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut }
+        };
+        _iconFloat.BeginAnimation(TranslateTransform.YProperty, anim);
+    }
+
+    private void ApplyPhaseVisuals(ClipboardPasteProgress.Phase phase)
+    {
+        if (_lastVisualPhase == phase) return;
+        _lastVisualPhase = phase;
+
+        switch (phase)
+        {
+            case ClipboardPasteProgress.Phase.Transferring:
+                _bar.IsIndeterminate = false;
+                _bar.SetResourceReference(ProgressBar.ForegroundProperty, "ControlAccent");
+                _badge.SetResourceReference(Border.BackgroundProperty, "ControlSelection");
+                _icon.SetResourceReference(TextBlock.ForegroundProperty, "ControlAccentText");
+                _icon.Text = _sending ? "\uE898" : "\uE896";
+                SetIconMotion(true);
+                break;
+            case ClipboardPasteProgress.Phase.Verifying:
+                _bar.IsIndeterminate = true;
+                _bar.SetResourceReference(ProgressBar.ForegroundProperty, "ControlAccent");
+                SetIconMotion(false);
+                break;
+            case ClipboardPasteProgress.Phase.Ready:
+                _bar.IsIndeterminate = false;
+                FluentMotion.AnimateProgress(_bar, 100, 140);
+                _bar.SetResourceReference(ProgressBar.ForegroundProperty, "SuccessText");
+                _badge.SetResourceReference(Border.BackgroundProperty, "ControlHover");
+                _icon.SetResourceReference(TextBlock.ForegroundProperty, "SuccessText");
+                _icon.Text = "\uE73E";
+                SetIconMotion(false);
+                FluentMotion.PlayPopIn(_badge, fromScale: 0.78, durationMs: 180);
+                break;
+            default:
+                _bar.IsIndeterminate = false;
+                _bar.SetResourceReference(ProgressBar.ForegroundProperty, "DangerFill");
+                _badge.SetResourceReference(Border.BackgroundProperty, "DangerSurface");
+                _icon.SetResourceReference(TextBlock.ForegroundProperty, "DangerText");
+                _icon.Text = phase == ClipboardPasteProgress.Phase.Cancelled ? "\uE711" : "\uEA39";
+                SetIconMotion(false);
+                FluentMotion.PlayPopIn(_badge, fromScale: 0.85, durationMs: 160);
+                break;
+        }
+    }
+
+    private void DismissSmoothly()
+    {
+        if (_dismissing) return;
+        _dismissing = true;
+        _timer.Stop();
+        SetIconMotion(false);
+        FluentMotion.PlaySlideOut(_card, offsetY: 14, durationMs: 150, onCompleted: () =>
+        {
+            if (IsLoaded) Close();
+        });
+    }
+
     private void Refresh()
     {
+        if (_dismissing) return;
         if (_session.IsCancellationRequested) { if (IsVisible) Close(); return; }
         var state = _paste.Current;
-        _bar.Value = _paste.TotalBytes == 0 ? 0 : 100.0 * state.Bytes / _paste.TotalBytes;
+        ApplyPhaseVisuals(state.State);
+
+        double pct = _paste.TotalBytes == 0 ? (state.State == ClipboardPasteProgress.Phase.Ready ? 100 : 0) : Math.Clamp(100.0 * state.Bytes / _paste.TotalBytes, 0, 100);
+        if (state.State == ClipboardPasteProgress.Phase.Transferring)
+        {
+            FluentMotion.AnimateProgress(_bar, pct, 140);
+            _percent.Text = $"{Math.Round(pct):0}%";
+        }
+        else if (state.State == ClipboardPasteProgress.Phase.Ready)
+        {
+            _percent.Text = "100%";
+        }
+        else if (state.State == ClipboardPasteProgress.Phase.Verifying)
+        {
+            _percent.Text = string.Empty;
+        }
+
         _cancel.IsEnabled = state.State == ClipboardPasteProgress.Phase.Transferring && !state.Cancelling;
         _detail.Text = state.State switch
         {
@@ -97,6 +293,6 @@ internal sealed class ClipboardPasteWindow : Window
         if (state.State is ClipboardPasteProgress.Phase.Transferring or ClipboardPasteProgress.Phase.Verifying) return;
         long now = Environment.TickCount64;
         if (_finishedAt < 0) _finishedAt = now;
-        if (now - _finishedAt >= (state.State == ClipboardPasteProgress.Phase.Failed ? 4000 : 1200)) Close();
+        if (now - _finishedAt >= (state.State == ClipboardPasteProgress.Phase.Failed ? 4000 : 1200)) DismissSmoothly();
     }
 }

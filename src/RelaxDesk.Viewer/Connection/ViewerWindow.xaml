@@ -43,6 +43,7 @@
         </Border>
         <StackPanel x:Name="connectionFooter" DockPanel.Dock="Bottom" Background="{DynamicResource LayerSurface}">
             <Border Height="1" Background="{DynamicResource CardBorder}" />
+            <ProgressBar x:Name="connectionProgress" Height="3" IsIndeterminate="True" Visibility="Collapsed" />
             <DockPanel Margin="20,12,20,8">
                 <Button x:Name="optionsButton" Content="{ui:Loc Viewer.ShowOptions}" MinWidth="96" />
                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
@@ -52,7 +53,11 @@
                 </StackPanel>
             </DockPanel>
             <StackPanel Margin="24,0,24,6">
-                <TextBlock x:Name="status" TextWrapping="Wrap" Foreground="{DynamicResource ControlTextSecondary}" FontSize="12" />
+                <DockPanel>
+                    <ContentControl x:Name="connectionSpinnerHost" DockPanel.Dock="Left" Visibility="Collapsed"
+                                    Margin="0,0,8,0" VerticalAlignment="Center" Focusable="False" />
+                    <TextBlock x:Name="status" TextWrapping="Wrap" VerticalAlignment="Center" Foreground="{DynamicResource ControlTextSecondary}" FontSize="12" />
+                </DockPanel>
                 <Expander x:Name="errorDetails" Header="{ui:Loc Viewer.ErrorDetails}" Visibility="Collapsed" Margin="0,8,0,0">
                     <StackPanel>
                         <TextBox x:Name="errorReport" IsReadOnly="True" TextWrapping="Wrap" MaxHeight="190"

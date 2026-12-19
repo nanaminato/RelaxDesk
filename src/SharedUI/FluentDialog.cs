@@ -97,6 +97,7 @@ internal static class FluentDialog
             Content = root
         };
         ApplyModernChrome(dialog);
+        FluentMotion.AttachDialogEntrance(dialog);
         return dialog;
     }
 

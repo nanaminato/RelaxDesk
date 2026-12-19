@@ -536,6 +536,15 @@ public sealed partial class ComputerManagerWindow : Window
     {
         LeaveRelaySettings();
         Render();
+        PlayCurrentPageEntrance();
+    }
+
+    private void PlayCurrentPageEntrance()
+    {
+        UIElement target = settings.IsChecked == true
+            ? (_relaySubpage ? relaySettingsPanel : settingsPanel)
+            : deviceScroll;
+        FluentMotion.PlayEntrance(target, offsetY: 16, durationMs: 200);
     }
     private void SearchChanged(object sender, TextChangedEventArgs args) => Render();
     private void SortChanged(object sender, SelectionChangedEventArgs args) => Render();
@@ -565,12 +574,14 @@ public sealed partial class ComputerManagerWindow : Window
             useEditorDialogs: true);
         relaySettingsHost.Content = _relayView;
         Render();
+        FluentMotion.PlayEntrance(relaySettingsPanel, offsetY: 16, durationMs: 200);
     }
 
     private void RelayBackClick(object sender, RoutedEventArgs args)
     {
         LeaveRelaySettings();
         Render();
+        FluentMotion.PlayEntrance(settingsPanel, offsetY: 12, durationMs: 180);
         relayAdmin.Focus();
     }
 

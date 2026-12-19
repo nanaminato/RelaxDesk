@@ -17,6 +17,7 @@
     <Compile Include="../SharedUI/Localization.cs" Link="SharedUI/Localization.cs" />
     <Compile Include="../SharedUI/DesktopAppearance.cs" Link="SharedUI/DesktopAppearance.cs" />
     <Compile Include="../SharedUI/FluentDialog.cs" Link="SharedUI/FluentDialog.cs" />
+    <Compile Include="../SharedUI/FluentMotion.cs" Link="SharedUI/FluentMotion.cs" />
     <Compile Include="../SharedUI/DiagnosticLogToggle.cs" Link="SharedUI/DiagnosticLogToggle.cs" />
     <Compile Include="../SharedUI/DeviceDirectoryWindow.cs" Link="SharedUI/DeviceDirectoryWindow.cs" />
     <Compile Include="../SharedUI/DeviceDirectoryWindowVerification.cs" Link="SharedUI/DeviceDirectoryWindowVerification.cs" />

@@ -34,7 +34,7 @@ internal static class ClipboardPasteWindowVerification
                     if ((GetWindowLong(handle, -20) & 0x08000000) == 0 || GetForegroundWindow() != foreground ||
                         (int)SendMessage(handle, 0x0021, 0, 0) != 3)
                         throw new InvalidOperationException("Paste window can change foreground focus");
-                    var panel = (StackPanel)window.Content;
+                    var panel = window.Content is Border { Child: StackPanel inner } ? inner : (StackPanel)window.Content;
                     var cancel = panel.Children.OfType<Button>().Single();
                     cancel.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                     if (!paste.Current.Cancelling || cancel.IsEnabled || GetForegroundWindow() != foreground)

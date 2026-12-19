@@ -43,7 +43,11 @@
                         <Grid>
                             <ContentPresenter ContentSource="Header" RecognizesAccessKey="True" VerticalAlignment="Center"/>
                             <Border x:Name="ActiveBar" Height="2.5" CornerRadius="1.25" Background="{DynamicResource ControlAccent}"
-                                    VerticalAlignment="Bottom" Margin="0,0,0,-8" Visibility="Collapsed"/>
+                                    VerticalAlignment="Bottom" Margin="0,0,0,-8" Visibility="Collapsed" RenderTransformOrigin="0.5,0.5">
+                                <Border.RenderTransform>
+                                    <ScaleTransform x:Name="ActiveBarScale" ScaleX="1"/>
+                                </Border.RenderTransform>
+                            </Border>
                         </Grid>
                     </Border>
                     <ControlTemplate.Triggers>
@@ -55,6 +59,15 @@
                             <Setter TargetName="ActiveBar" Property="Visibility" Value="Visible"/>
                             <Setter Property="Foreground" Value="{DynamicResource ControlText}"/>
                             <Setter Property="FontWeight" Value="SemiBold"/>
+                            <Trigger.EnterActions>
+                                <BeginStoryboard>
+                                    <Storyboard>
+                                        <DoubleAnimation Storyboard.TargetName="ActiveBarScale" Storyboard.TargetProperty="ScaleX" From="0.25" To="1" Duration="0:0:0.16">
+                                            <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut"/></DoubleAnimation.EasingFunction>
+                                        </DoubleAnimation>
+                                    </Storyboard>
+                                </BeginStoryboard>
+                            </Trigger.EnterActions>
                         </Trigger>
                         <Trigger Property="IsKeyboardFocused" Value="True">
                             <Setter TargetName="Chrome" Property="BorderBrush" Value="{DynamicResource ControlText}"/>
@@ -85,7 +98,11 @@
                                         <StackPanel Orientation="Horizontal">
                                             <TextBlock x:Name="Chevron" Text="&#xE76C;" FontFamily="{StaticResource FluentIconFont}"
                                                        FontSize="10" Foreground="{DynamicResource ControlTextSecondary}"
-                                                       VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                                       VerticalAlignment="Center" Margin="0,0,8,0" RenderTransformOrigin="0.5,0.5">
+                                                <TextBlock.RenderTransform>
+                                                    <RotateTransform x:Name="ExpanderChevronRotate" Angle="0"/>
+                                                </TextBlock.RenderTransform>
+                                            </TextBlock>
                                             <ContentPresenter RecognizesAccessKey="True"/>
                                         </StackPanel>
                                     </Border>
@@ -94,8 +111,25 @@
                                             <Setter TargetName="Chrome" Property="Background" Value="{DynamicResource ControlHover}"/>
                                         </Trigger>
                                         <Trigger Property="IsChecked" Value="True">
-                                            <Setter TargetName="Chevron" Property="Text" Value="&#xE70D;"/>
                                             <Setter TargetName="Chrome" Property="Background" Value="{DynamicResource ControlHover}"/>
+                                            <Trigger.EnterActions>
+                                                <BeginStoryboard>
+                                                    <Storyboard>
+                                                        <DoubleAnimation Storyboard.TargetName="ExpanderChevronRotate" Storyboard.TargetProperty="Angle" To="90" Duration="0:0:0.15">
+                                                            <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut"/></DoubleAnimation.EasingFunction>
+                                                        </DoubleAnimation>
+                                                    </Storyboard>
+                                                </BeginStoryboard>
+                                            </Trigger.EnterActions>
+                                            <Trigger.ExitActions>
+                                                <BeginStoryboard>
+                                                    <Storyboard>
+                                                        <DoubleAnimation Storyboard.TargetName="ExpanderChevronRotate" Storyboard.TargetProperty="Angle" To="0" Duration="0:0:0.15">
+                                                            <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut"/></DoubleAnimation.EasingFunction>
+                                                        </DoubleAnimation>
+                                                    </Storyboard>
+                                                </BeginStoryboard>
+                                            </Trigger.ExitActions>
                                         </Trigger>
                                         <Trigger Property="IsEnabled" Value="False">
                                             <Setter TargetName="Chrome" Property="Opacity" Value="0.45"/>
@@ -104,11 +138,20 @@
                                 </ControlTemplate>
                             </ToggleButton.Template>
                         </ToggleButton>
-                        <ContentPresenter x:Name="ExpandSite" Margin="0,8,0,0" Visibility="Collapsed"/>
+                        <ContentPresenter x:Name="ExpandSite" Margin="0,8,0,0" Visibility="Collapsed" Opacity="0"/>
                     </StackPanel>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsExpanded" Value="True">
                             <Setter TargetName="ExpandSite" Property="Visibility" Value="Visible"/>
+                            <Trigger.EnterActions>
+                                <BeginStoryboard>
+                                    <Storyboard>
+                                        <DoubleAnimation Storyboard.TargetName="ExpandSite" Storyboard.TargetProperty="Opacity" From="0" To="1" Duration="0:0:0.16">
+                                            <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut"/></DoubleAnimation.EasingFunction>
+                                        </DoubleAnimation>
+                                    </Storyboard>
+                                </BeginStoryboard>
+                            </Trigger.EnterActions>
                         </Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>

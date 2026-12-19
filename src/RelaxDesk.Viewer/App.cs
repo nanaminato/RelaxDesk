@@ -49,6 +49,7 @@ public sealed class App : Application
     public static void Main(string[] args)
     {
         VerificationMode=args.Any(value=>value.StartsWith("--",StringComparison.Ordinal));
+        FluentMotion.SuppressAnimations = VerificationMode;
         switch (args)
         {
             case ["--version"]:

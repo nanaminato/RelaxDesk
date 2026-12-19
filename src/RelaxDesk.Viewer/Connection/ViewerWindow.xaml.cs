@@ -88,6 +88,12 @@ public sealed partial class ViewerWindow
         };
         clearRelayTarget.Click += (_, _) => SetRelayTarget(null);
         optionsButton.Click += (_, _) => SetOptionsExpanded(!_optionsExpanded);
+        connectionSpinnerHost.Content = FluentMotion.CreateProgressRing(14, 1.8);
+        connectionOptions.SelectionChanged += (_, e) =>
+        {
+            if (e.Source == connectionOptions && connectionOptions.SelectedContent is UIElement tabContent)
+                FluentMotion.PlayEntrance(tabContent, offsetY: 10, durationMs: 180);
+        };
         cancelConnection.Click += (_, _) =>
         {
             if (_connectionRun is not null) StopConnection();
@@ -172,8 +178,19 @@ public sealed partial class ViewerWindow
         connectionOptions.SelectedIndex = 0;
         connectionOptions.Visibility = expanded ? Visibility.Visible : Visibility.Collapsed;
         basicConnection.Visibility = expanded ? Visibility.Collapsed : Visibility.Visible;
+        FluentMotion.PlayEntrance(expanded ? connectionOptions : basicConnection, offsetY: 10, durationMs: 180);
         LocalizedText.Bind(optionsButton,"Content",expanded ? "Viewer.HideOptions" : "Viewer.ShowOptions");
         Height = Math.Min(expanded ? 610 : 480, SystemParameters.WorkArea.Height);
+    }
+
+    private void UpdateConnectionMotion(bool busy, bool animateStatus)
+    {
+        var nextVisibility = busy ? Visibility.Visible : Visibility.Collapsed;
+        bool started = busy && connectionProgress.Visibility != Visibility.Visible;
+        connectionProgress.Visibility = nextVisibility;
+        connectionSpinnerHost.Visibility = nextVisibility;
+        if (started) FluentMotion.PlaySlideIn(connectionProgress, offsetY: -3, durationMs: 140);
+        if (animateStatus) FluentMotion.PlaySlideIn(status, offsetY: 5, durationMs: 140);
     }
 
     private SessionToolbar? _sessionToolbar;
@@ -252,6 +269,7 @@ public sealed partial class ViewerWindow
         connectionFooter.Visibility = connected ? Visibility.Collapsed : Visibility.Visible;
         if (connected)
         {
+            UpdateConnectionMotion(busy: false, animateStatus: false);
             if (_sessionToolbar is null)
             {
                 _sessionToolbar = new SessionToolbar(this, ToggleFullScreen, () => disconnect.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)),
@@ -275,6 +293,7 @@ public sealed partial class ViewerWindow
                 MinWidth = 540; MinHeight = 450;
                 WindowState = _connectionWindowState;
                 if (WindowState == WindowState.Normal) { Width = _connectionBounds.Width; Height = _connectionBounds.Height; Left = _connectionBounds.Left; Top = _connectionBounds.Top; }
+                if (!_managedSession) FluentMotion.PlayEntrance(connectionCard, offsetY: 12, durationMs: 190);
             }
         }
         _desktopView = connected;

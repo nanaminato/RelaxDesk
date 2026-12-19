@@ -47,6 +47,7 @@ internal sealed class GpuMediaNotice : Window
         notice.SetResourceReference(Border.BackgroundProperty, "CardSurface");
         notice.SetResourceReference(Border.BorderBrushProperty, "CardBorder");
         Content = notice;
+        Loaded += (_, _) => FluentMotion.PlaySlideIn(notice, offsetY: -10, durationMs: 180);
         owner.LocationChanged += OwnerChanged;
         owner.SizeChanged += OwnerChanged;
         owner.Deactivated += OwnerDeactivated;

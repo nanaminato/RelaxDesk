@@ -177,6 +177,7 @@ public sealed partial class ViewerWindow
                         {
                             LocalizedText.Bind(window.mediaNoticeText, "Text", warning);
                             window.mediaNotice.Visibility = Visibility.Visible;
+                            FluentMotion.PlaySlideIn(window.mediaNotice, offsetY: -10, durationMs: 180);
                         }
                         _ = HideMediaNoticeAsync(warning);
                     }

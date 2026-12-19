@@ -23,7 +23,11 @@
                             Padding="{TemplateBinding Padding}" BorderBrush="Transparent" BorderThickness="1">
                             <Grid>
                                 <Border x:Name="navIndicator" Width="3" Height="16" CornerRadius="1.5" Background="{DynamicResource ControlAccent}"
-                                        HorizontalAlignment="Left" VerticalAlignment="Center" Margin="-12,0,0,0" Visibility="Collapsed" />
+                                        HorizontalAlignment="Left" VerticalAlignment="Center" Margin="-12,0,0,0" Visibility="Collapsed" RenderTransformOrigin="0.5,0.5">
+                                    <Border.RenderTransform>
+                                        <ScaleTransform x:Name="navIndicatorScale" ScaleY="1" />
+                                    </Border.RenderTransform>
+                                </Border>
                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                     <TextBlock Text="{TemplateBinding Tag}" FontFamily="{StaticResource IconFont}" FontSize="15"
                                                Foreground="{DynamicResource ControlTextSecondary}" x:Name="navIcon" VerticalAlignment="Center" Margin="0,0,12,0" />
@@ -40,6 +44,15 @@
                                 <Setter TargetName="navIndicator" Property="Visibility" Value="Visible" />
                                 <Setter TargetName="navIcon" Property="Foreground" Value="{DynamicResource ControlAccent}" />
                                 <Setter Property="FontWeight" Value="SemiBold" />
+                                <Trigger.EnterActions>
+                                    <BeginStoryboard>
+                                        <Storyboard>
+                                            <DoubleAnimation Storyboard.TargetName="navIndicatorScale" Storyboard.TargetProperty="ScaleY" From="0.3" To="1" Duration="0:0:0.15">
+                                                <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
+                                            </DoubleAnimation>
+                                        </Storyboard>
+                                    </BeginStoryboard>
+                                </Trigger.EnterActions>
                             </Trigger>
                             <Trigger Property="IsKeyboardFocused" Value="True">
                                 <Setter TargetName="navBorder" Property="BorderBrush" Value="{DynamicResource ControlText}" />
@@ -90,19 +103,63 @@
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
-                        <Border x:Name="cardBorder" Background="{DynamicResource CardSurface}" CornerRadius="8" BorderThickness="1" BorderBrush="{DynamicResource CardBorder}">
+                        <Border x:Name="cardBorder" Background="{DynamicResource CardSurface}" CornerRadius="8" BorderThickness="1" BorderBrush="{DynamicResource CardBorder}" RenderTransformOrigin="0.5,0.5">
+                            <Border.RenderTransform>
+                                <TransformGroup>
+                                    <ScaleTransform x:Name="cardScale" ScaleX="1" ScaleY="1" />
+                                    <TranslateTransform x:Name="cardLift" Y="0" />
+                                </TransformGroup>
+                            </Border.RenderTransform>
                             <ContentPresenter />
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
                                 <Setter TargetName="cardBorder" Property="BorderBrush" Value="{DynamicResource ControlBorder}" />
                                 <Setter TargetName="cardBorder" Property="Background" Value="{DynamicResource ControlSurface}" />
+                                <Trigger.EnterActions>
+                                    <BeginStoryboard>
+                                        <Storyboard>
+                                            <DoubleAnimation Storyboard.TargetName="cardLift" Storyboard.TargetProperty="Y" To="-2" Duration="0:0:0.13">
+                                                <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
+                                            </DoubleAnimation>
+                                        </Storyboard>
+                                    </BeginStoryboard>
+                                </Trigger.EnterActions>
+                                <Trigger.ExitActions>
+                                    <BeginStoryboard>
+                                        <Storyboard>
+                                            <DoubleAnimation Storyboard.TargetName="cardLift" Storyboard.TargetProperty="Y" To="0" Duration="0:0:0.14">
+                                                <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
+                                            </DoubleAnimation>
+                                        </Storyboard>
+                                    </BeginStoryboard>
+                                </Trigger.ExitActions>
                             </Trigger>
                             <Trigger Property="IsKeyboardFocused" Value="True">
                                 <Setter TargetName="cardBorder" Property="BorderBrush" Value="{DynamicResource ControlAccent}" />
                             </Trigger>
                             <Trigger Property="IsPressed" Value="True">
                                 <Setter TargetName="cardBorder" Property="Background" Value="{DynamicResource AppBackground}" />
+                                <Trigger.EnterActions>
+                                    <BeginStoryboard>
+                                        <Storyboard>
+                                            <DoubleAnimation Storyboard.TargetName="cardScale" Storyboard.TargetProperty="ScaleX" To="0.985" Duration="0:0:0.07" />
+                                            <DoubleAnimation Storyboard.TargetName="cardScale" Storyboard.TargetProperty="ScaleY" To="0.985" Duration="0:0:0.07" />
+                                        </Storyboard>
+                                    </BeginStoryboard>
+                                </Trigger.EnterActions>
+                                <Trigger.ExitActions>
+                                    <BeginStoryboard>
+                                        <Storyboard>
+                                            <DoubleAnimation Storyboard.TargetName="cardScale" Storyboard.TargetProperty="ScaleX" To="1" Duration="0:0:0.12">
+                                                <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
+                                            </DoubleAnimation>
+                                            <DoubleAnimation Storyboard.TargetName="cardScale" Storyboard.TargetProperty="ScaleY" To="1" Duration="0:0:0.12">
+                                                <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
+                                            </DoubleAnimation>
+                                        </Storyboard>
+                                    </BeginStoryboard>
+                                </Trigger.ExitActions>
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>

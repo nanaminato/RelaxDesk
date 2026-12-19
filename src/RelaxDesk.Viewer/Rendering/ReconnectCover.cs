@@ -3,6 +3,8 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
+using System.Windows.Media.Effects;
 using System.Windows.Media.Imaging;
 using RelaxDesk.SharedUI;
 
@@ -15,6 +17,7 @@ internal sealed class ReconnectCover : Window
     private readonly FrameworkElement _viewport;
     private readonly Window _viewer;
     private readonly Image _still;
+    private readonly Border _card;
     private readonly Action _cancel;
     private bool _dismissed;
     internal Button CancelButton { get; }
@@ -42,22 +45,36 @@ internal sealed class ReconnectCover : Window
         CancelButton = new Button { HorizontalAlignment = HorizontalAlignment.Center, Padding = new Thickness(16, 5, 16, 5) };
         LocalizedText.Bind(CancelButton, "Content", "Viewer.CancelConnection");
         CancelButton.Click += (_, _) => _cancel();
-        var card = new Border
+        _card = new Border
         {
             HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
             CornerRadius = new CornerRadius(10), Padding = new Thickness(24, 20, 24, 18),
+            BorderThickness = new Thickness(1),
+            Effect = new DropShadowEffect
+            {
+                BlurRadius = 20, ShadowDepth = 4, Direction = 270, Color = Colors.Black, Opacity = 0.28
+            },
             Child = new StackPanel
             {
                 Children =
                 {
                     label,
-                    new ProgressBar { IsIndeterminate = true, Height = 3, Margin = new Thickness(0, 15, 0, 18) },
+                    new ProgressBar { IsIndeterminate = true, Height = 4, Margin = new Thickness(0, 15, 0, 18) },
                     CancelButton
                 }
             }
         };
-        card.SetResourceReference(Border.BackgroundProperty, "CardSurface");
-        Content = new Grid { Children = { _still, card } };
+        _card.SetResourceReference(Border.BackgroundProperty, "CardSurface");
+        _card.SetResourceReference(Border.BorderBrushProperty, "CardBorder");
+        Content = new Grid { Children = { _still, _card } };
+        Loaded += (_, _) =>
+        {
+            if (FluentMotion.IsEnabled)
+            {
+                _still.BeginAnimation(OpacityProperty, new DoubleAnimation(0, .52, FluentMotion.Normal) { EasingFunction = FluentMotion.Decelerate });
+                FluentMotion.PlayPopIn(_card, fromScale: 0.94, durationMs: 190);
+            }
+        };
         SourceInitialized += Align;
         ContentRendered += Align;
         viewer.LocationChanged += Align;
@@ -77,9 +94,25 @@ internal sealed class ReconnectCover : Window
 
     internal void Dismiss()
     {
+        if (_dismissed) return;
         _dismissed = true;
-        ClearFrame();
-        if (IsLoaded) Close();
+        if (!IsLoaded)
+        {
+            ClearFrame();
+            return;
+        }
+        if (!FluentMotion.IsEnabled)
+        {
+            ClearFrame();
+            Close();
+            return;
+        }
+        _still.BeginAnimation(OpacityProperty, new DoubleAnimation(_still.Opacity, 0, FluentMotion.Fast) { EasingFunction = FluentMotion.Accelerate });
+        FluentMotion.PlayPopOut(_card, toScale: 0.96, durationMs: 130, onCompleted: () =>
+        {
+            ClearFrame();
+            if (IsLoaded) Close();
+        });
     }
 
     private void Align(object? sender, EventArgs args)

@@ -6,6 +6,7 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 using System.Windows.Threading;
 using RelaxDesk.Core.Connection;
 using RelaxDesk.Core.Display;
@@ -186,6 +187,8 @@ internal sealed partial class SessionToolbar : Window, IDisposable
     internal int ScreenLeft => _left;
     internal bool IsDragging => _dragging;
     private bool _disposed, _expanded, _pointerInside;
+    private bool? _lastAnimatedExpanded;
+    private int _collapseAnimationGeneration;
     private nint _handle;
     private int _left, _top, _width, _height;
     [StructLayout(LayoutKind.Sequential)] internal struct PixelPoint { public int X, Y; }
@@ -736,11 +739,42 @@ internal sealed partial class SessionToolbar : Window, IDisposable
         int nextHeight = _expanded ? (int)Math.Round(expandedHeight * dpi.DpiScaleY) : 2;
         int nextLeft = _anchorLeft + (int)Math.Round(Math.Max(0, _anchorWidth - nextWidth) * _preferences.HorizontalPosition);
         int nextTop = (int)Math.Round(origin.Y);
-        if (!force && (_left, _top, _width, _height) == (nextLeft, nextTop, nextWidth, nextHeight)) return;
-        bar.Visibility = _expanded ? Visibility.Visible : Visibility.Hidden;
+        bool expandedChanged = _lastAnimatedExpanded.HasValue && _lastAnimatedExpanded.Value != _expanded;
+        if (!force && !expandedChanged && (_left, _top, _width, _height) == (nextLeft, nextTop, nextWidth, nextHeight)) return;
+        _lastAnimatedExpanded = _expanded;
+
+        if (!FluentMotion.IsEnabled || !expandedChanged)
+        {
+            _collapseAnimationGeneration++;
+            FluentMotion.ClearMotionState(bar);
+            ApplyBarChrome(_expanded, nextLeft, nextTop, nextWidth, nextHeight, dpi);
+            return;
+        }
+
+        if (_expanded)
+        {
+            _collapseAnimationGeneration++;
+            ApplyBarChrome(true, nextLeft, nextTop, nextWidth, nextHeight, dpi);
+            FluentMotion.PlaySlideIn(bar, offsetY: -ExpandedHeight, durationMs: 170);
+        }
+        else
+        {
+            int generation = ++_collapseAnimationGeneration;
+            FluentMotion.PlaySlideOut(bar, offsetY: -ExpandedHeight, durationMs: 140, onCompleted: () =>
+            {
+                if (_disposed || _expanded || generation != _collapseAnimationGeneration) return;
+                FluentMotion.ClearMotionState(bar);
+                ApplyBarChrome(false, nextLeft, nextTop, nextWidth, 2, VisualTreeHelper.GetDpi(_owner));
+            });
+        }
+    }
+
+    private void ApplyBarChrome(bool expanded, int nextLeft, int nextTop, int nextWidth, int nextHeight, DpiScale dpi)
+    {
+        bar.Visibility = expanded ? Visibility.Visible : Visibility.Hidden;
         // Collapsed, the 2-pixel strip acts as an accent hint marking where the bar can be revealed.
-        chrome.SetResourceReference(Border.BackgroundProperty, _expanded ? "CardSurface" : "ControlAccent");
-        chrome.BorderThickness = _expanded ? new Thickness(1, 0, 1, 1) : new Thickness(0);
+        chrome.SetResourceReference(Border.BackgroundProperty, expanded ? "CardSurface" : "ControlAccent");
+        chrome.BorderThickness = expanded ? new Thickness(1, 0, 1, 1) : new Thickness(0);
         Width = nextWidth / dpi.DpiScaleX; Height = nextHeight / dpi.DpiScaleY;
         UpdateLayout();
         if (SetWindowPos(_handle, 0, nextLeft, nextTop, nextWidth, nextHeight, 0x214))

@@ -20,6 +20,7 @@ public sealed class App:Application
 
     [STAThread] public static void Main(string[] args)
     {
+        FluentMotion.SuppressAnimations = args.Any(value => value.StartsWith("--", StringComparison.Ordinal));
         switch (args)
         {
             case ["--version"]:

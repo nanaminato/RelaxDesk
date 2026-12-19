@@ -35,6 +35,7 @@ public sealed partial class ViewerWindow
 
     private void SetConnectionPhase(ConnectionPhase phase)
     {
+        bool changed = _connectionPhase != phase;
         _connectionPhase = phase;
         ManagedPhaseChanged?.Invoke(phase);
         if (phase == ConnectionPhase.Connected) ClearConnectionError();
@@ -48,6 +49,9 @@ public sealed partial class ViewerWindow
             ConnectionPhase.Disconnected => Strings.Get("Ui.App.Text223"),
             _ => status.Text
         });
+        bool busy = phase is ConnectionPhase.Connecting or ConnectionPhase.Authenticating
+            or ConnectionPhase.AwaitingApproval or ConnectionPhase.Negotiating or ConnectionPhase.Reconnecting;
+        UpdateConnectionMotion(busy, animateStatus: changed);
     }
 
     private async Task ConnectVideo(bool fullControl = false,
