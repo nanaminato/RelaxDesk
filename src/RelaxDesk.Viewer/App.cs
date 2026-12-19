@@ -152,9 +152,14 @@ public sealed class App : Application
                     { SavedUserName = saved.UserName, VideoSettingsTest = mode == "tcp-settings" };
         }
         nint previousDpi = SetThreadDpiAwarenessContext(-4);
+        UnhandledExceptionEventHandler domainUnhandled = (_, e) =>
+            ViewerSessionLog.RecordUnhandled("appdomain", e.ExceptionObject as Exception, e.IsTerminating);
+        AppDomain.CurrentDomain.UnhandledException += domainUnhandled;
         try
         {
             var app = new App();
+            app.DispatcherUnhandledException += (_, e) =>
+                ViewerSessionLog.RecordUnhandled("dispatcher", e.Exception, terminating: true);
             app.Resources.MergedDictionaries.Add(new ResourceDictionary
             {
                 Source = new Uri("/RelaxDesk.Viewer;component/Themes/ViewerTheme.xaml", UriKind.Relative)
@@ -469,6 +474,11 @@ public sealed class App : Application
                 }
             }
         }
-        finally { ViewerSessionLog.Close(); if (previousDpi != 0) SetThreadDpiAwarenessContext(previousDpi); }
+        finally
+        {
+            AppDomain.CurrentDomain.UnhandledException -= domainUnhandled;
+            ViewerSessionLog.Close();
+            if (previousDpi != 0) SetThreadDpiAwarenessContext(previousDpi);
+        }
     }
 }

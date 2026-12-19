@@ -26,7 +26,7 @@
             <StackPanel>
                 <TextBlock Text="{ui:Loc Ui.HostLoginSettings.Text149}" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource ControlTextSecondary}" Margin="0,0,0,6" />
                 <TextBox x:Name="Fingerprint" Text="{ui:Loc Ui.HostLoginSettings.Text230}" TextWrapping="Wrap" IsReadOnly="True"
-                         FontFamily="Cascadia Mono, Consolas" FontSize="12" Background="{DynamicResource LayerSurface}" Padding="10,8" Margin="0" />
+                         FontFamily="Consolas, Segoe UI, Microsoft YaHei UI" FontSize="12" Background="{DynamicResource LayerSurface}" Padding="10,8" Margin="0" />
             </StackPanel>
         </Border>
     </StackPanel>

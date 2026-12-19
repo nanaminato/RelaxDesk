@@ -33,12 +33,12 @@
                             <TextBlock x:Name="LatencyNote" Text="{ui:Loc Latency.Hint}" TextWrapping="Wrap" Margin="0,0,0,8"/>
                             <TextBlock x:Name="ReportText" Text="{ui:Loc Ui.SessionStatisticsWindow.Text368}"
                                        Foreground="{DynamicResource ControlText}" TextWrapping="Wrap" FontSize="12.5"
-                                       FontFamily="Cascadia Mono, Consolas, Segoe UI Variable Text, Segoe UI" />
+                                       FontFamily="Consolas, Segoe UI Variable Text, Segoe UI, Microsoft YaHei UI" />
                             <Expander x:Name="PerformanceDetails" Header="{ui:Loc Viewer.PerformanceDetails}"
                                       Margin="0,12,0,0" Visibility="Collapsed">
                                 <TextBlock x:Name="PerformanceText" Foreground="{DynamicResource ControlText}" TextWrapping="Wrap"
                                            Margin="0,8,0,0" FontSize="12.5"
-                                           FontFamily="Cascadia Mono, Consolas, Segoe UI Variable Text, Segoe UI" />
+                                           FontFamily="Consolas, Segoe UI Variable Text, Segoe UI, Microsoft YaHei UI" />
                             </Expander>
                         </StackPanel>
                     </ScrollViewer>

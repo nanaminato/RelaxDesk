@@ -1,4 +1,5 @@
 using System.IO;
+using System.Text;
 using RelaxDesk.Core.Input;
 using RelaxDesk.Windows.Diagnostics;
 
@@ -10,6 +11,7 @@ internal static class ViewerSessionLog
         new(LogPath));
 
     private static DiagnosticFileLog? _verification;
+    private static Exception? _lastUnhandled;
     internal static string LogPath => _verification?.FilePath ??
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RelaxDesk", "logs", "viewer.log");
     internal static void VerifyAt(DiagnosticFileLog fixture)
@@ -26,6 +28,27 @@ internal static class ViewerSessionLog
         var log = _verification;
         if (log is null && DiagnosticLogSetting.Viewer.Enabled) log = Normal.Value;
         log?.TryWrite($"correlation_id={correlationId ?? DiagnosticCorrelation.Current} operation={operation} error_type={error?.GetType().Name ?? "none"} hresult=0x{error?.HResult ?? 0:X8}");
+    }
+
+    public static void RecordUnhandled(string source, Exception? error, bool terminating)
+    {
+        if (error is not null && ReferenceEquals(Interlocked.Exchange(ref _lastUnhandled, error), error)) return;
+        var log = _verification;
+        if (log is null && DiagnosticLogSetting.Viewer.Enabled) log = Normal.Value;
+        if (log is null) return;
+        // Deliberately exclude Exception.Message so user-supplied values or credentials cannot leak.
+        var detail = new StringBuilder();
+        detail.Append($"correlation_id={DiagnosticCorrelation.Current} operation=unhandled-exception source={source} terminating={terminating}");
+        detail.Append($" error_type={error?.GetType().FullName ?? "none"} hresult=0x{error?.HResult ?? 0:X8}");
+        if (error?.InnerException is { } inner)
+            detail.Append($" inner_type={inner.GetType().FullName} inner_hresult=0x{inner.HResult:X8}");
+        if (!string.IsNullOrWhiteSpace(error?.StackTrace))
+            detail.Append(" stack=").Append(error.StackTrace);
+        if (!string.IsNullOrWhiteSpace(error?.InnerException?.StackTrace))
+            detail.Append(" inner_stack=").Append(error.InnerException.StackTrace);
+        log.TryWrite(detail.ToString());
+        try { Task.Run(() => log.Flush(TimeSpan.FromMilliseconds(500))).GetAwaiter().GetResult(); }
+        catch { }
     }
 
     public static void Cursor(string? sessionId, string stage, RemotePointerUpdate? update = null,

@@ -41,6 +41,18 @@ internal static class DiagnosticLogVerification
                 }
                 ViewerSessionLog.Record("disconnect");
                 if (!await log.Flush() || !File.ReadAllText(log.FilePath).Contains("operation=disconnect")) throw new IOException("Viewer logging did not recover");
+                Exception capturedCrash;
+                try { throw new FileNotFoundException(secret, new FileNotFoundException(secret)); }
+                catch (Exception thrown) { capturedCrash = thrown; }
+                ViewerSessionLog.RecordUnhandled("dispatcher", capturedCrash, terminating: true);
+                ViewerSessionLog.RecordUnhandled("appdomain", capturedCrash, terminating: true);
+                string crashLog = File.ReadAllText(log.FilePath);
+                if (crashLog.Contains(secret) || !crashLog.Contains("operation=unhandled-exception source=dispatcher terminating=True") ||
+                    !crashLog.Contains("error_type=System.IO.FileNotFoundException") || !crashLog.Contains("inner_type=System.IO.FileNotFoundException") ||
+                    !crashLog.Contains("stack="))
+                    throw new IOException("Viewer unhandled exception logging failed privacy or stack capture contracts");
+                if (crashLog.Contains("operation=unhandled-exception source=appdomain"))
+                    throw new IOException("Viewer unhandled exception logging duplicated the same exception across handlers");
                 ViewerSessionLog.Record($"pipeline-failure path={secret}", new IOException(secret));
                 using (DiagnosticCorrelation.Begin()) ViewerSessionLog.Record("gpu-occluded");
                 if (!await log.Flush()) throw new IOException("Bundle log fixture did not flush");

@@ -10,7 +10,7 @@
         <Border Background="{DynamicResource CardSurface}" BorderBrush="{DynamicResource CardBorder}" BorderThickness="1" CornerRadius="12" Padding="8">
             <ListBox x:Name="Devices" BorderThickness="0" Background="Transparent"
                      MinHeight="170" MaxHeight="260" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                     FontFamily="Cascadia Mono, Consolas, Segoe UI" FontSize="12">
+                     FontFamily="Consolas, Segoe UI, Microsoft YaHei UI" FontSize="12">
                 <ListBox.ItemContainerStyle>
                     <Style TargetType="ListBoxItem">
                         <Setter Property="Padding" Value="12,10" />

@@ -40,13 +40,13 @@
                             <TextBlock Text="{ui:Loc Admission.TotpManualKey}" FontWeight="SemiBold" />
                             <Border Background="{DynamicResource ControlSurface}" BorderBrush="{DynamicResource ControlBorder}"
                                     BorderThickness="1" CornerRadius="4" Padding="10,8" Margin="0,6,0,15">
-                                <TextBlock x:Name="SetupKey" FontFamily="Cascadia Mono, Consolas" FontSize="13" TextWrapping="Wrap" />
+                                <TextBlock x:Name="SetupKey" FontFamily="Consolas, Segoe UI, Microsoft YaHei UI" FontSize="13" TextWrapping="Wrap" />
                             </Border>
                             <Label Target="{Binding ElementName=Code}" Padding="0" Foreground="{DynamicResource ControlTextSecondary}">
                                 <TextBlock Text="{ui:Loc Admission.EnterTotp}" TextWrapping="Wrap" />
                             </Label>
                             <TextBox x:Name="Code" MaxLength="6" InputScope="Digits" MinHeight="38"
-                                     FontFamily="Cascadia Mono, Consolas" FontSize="18" VerticalContentAlignment="Center"
+                                     FontFamily="Consolas, Segoe UI, Microsoft YaHei UI" FontSize="18" VerticalContentAlignment="Center"
                                      Background="{DynamicResource CardSurface}" Margin="0,6,0,7" />
                         </StackPanel>
                     </Grid>

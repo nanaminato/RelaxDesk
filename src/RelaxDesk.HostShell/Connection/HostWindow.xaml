@@ -13,7 +13,7 @@
     <Window.Resources>
         <ResourceDictionary>
             <TextBox x:Key="HostLogPanel" IsReadOnly="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto"
-                     MinHeight="300" MaxHeight="440" FontFamily="Cascadia Mono, Consolas" FontSize="12"
+                     MinHeight="300" MaxHeight="440" FontFamily="Consolas, Segoe UI, Microsoft YaHei UI" FontSize="12"
                      Background="{DynamicResource LayerSurface}" Foreground="{DynamicResource ControlText}" BorderBrush="{DynamicResource CardBorder}" Padding="14,12" Margin="0" />
             <DropShadowEffect x:Key="CardShadow" BlurRadius="10" ShadowDepth="1" Direction="270" Color="Black" Opacity="0.035" />
             <Style x:Key="HostCard" TargetType="Border" BasedOn="{StaticResource SurfaceCard}">

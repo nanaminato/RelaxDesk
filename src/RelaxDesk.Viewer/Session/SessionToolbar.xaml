@@ -116,7 +116,7 @@
                 </Border>
             </DockPanel>
             <TextBlock x:Name="statisticsHud" Visibility="Collapsed" Foreground="{DynamicResource ControlTextSecondary}" Background="{DynamicResource LayerSurface}"
-                       FontSize="11" FontFamily="Cascadia Mono, Consolas, Segoe UI" Height="42" Padding="10,5,10,0"
+                       FontSize="11" FontFamily="Consolas, Segoe UI, Microsoft YaHei UI" Height="42" Padding="10,5,10,0"
                        TextAlignment="Center" TextTrimming="CharacterEllipsis" />
         </StackPanel>
     </Border>
