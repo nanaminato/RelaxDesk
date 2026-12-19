@@ -22,7 +22,9 @@ public sealed partial class WindowsTextClipboard:ILocalFileClipboard,IFileClipbo
     private readonly Action<LocalClipboardFiles>? _localFilesChanged;
     private readonly Action<ClipboardFiles, long>? _remoteFilesReceived;
     private readonly Func<int>? _maxClipboardFiles;
-    private long _observedClipboardVersion, _publishedFileVersion;
+    private readonly Action<int, int>? _clipboardFileLimitExceeded;
+    private long _observedClipboardVersion, _publishedFileVersion, _lastLimitNotifiedSequence;
+    private string? _lastLimitNotifiedOffer;
 
     private int MaxClipboardFiles() => _maxClipboardFiles is null ? ClipboardFiles.MaximumEntries : Math.Clamp(_maxClipboardFiles(), 1, ClipboardFiles.MaximumEntries);
     private readonly object _fileCommandSync=new();
@@ -118,7 +120,18 @@ public sealed partial class WindowsTextClipboard:ILocalFileClipboard,IFileClipbo
     public Task<bool> PrepareVirtualFiles(ClipboardFiles files, long expectedVersion, CancellationToken ct)
         => ScheduleFileCommand(formats =>
         {
-            if (!ClipboardFiles.Valid(files, MaxClipboardFiles())) return false;
+            int max = MaxClipboardFiles();
+            if (files.Paths.Length > max)
+            {
+                string? offerKey = files.Paths.Length > 0 ? files.Paths[0].Split('/')[0] : null;
+                if (offerKey is null || !string.Equals(_lastLimitNotifiedOffer, offerKey, StringComparison.Ordinal))
+                {
+                    _lastLimitNotifiedOffer = offerKey;
+                    _clipboardFileLimitExceeded?.Invoke(files.Paths.Length, max);
+                }
+                return false;
+            }
+            if (!ClipboardFiles.Valid(files, max)) return false;
             var snapshot = ReadFileBaseline(formats);
             return _remoteFilePull is not null && expectedVersion == _fileClipboardVersion &&
                 PublishVirtualFiles(files, snapshot.Version, out _);

@@ -17,7 +17,7 @@ public static class ClipboardFileFormat
     private static string[] Validate(string[] paths,int maxEntries)
     {
         int bound=Math.Clamp(maxEntries,1,ClipboardFiles.MaximumEntries);
-        if(paths.Length is 0||paths.Length>bound)throw new InvalidDataException("Clipboard file count exceeds bound");
+        if(paths.Length==0||paths.Length>bound)throw new InvalidDataException("Clipboard file count exceeds bound");
         foreach(string path in paths)
         {
             if(path.Length is 0 or >32767||path.Any(c=>c<32||"<>\"|?*".Contains(c))||path.StartsWith("\\",StringComparison.Ordinal)||!Path.IsPathFullyQualified(path)||path.AsSpan(2).Contains(':')||Path.GetFullPath(path)!=path||Path.GetDirectoryName(path) is null)throw new InvalidDataException("Unsupported local clipboard path");
@@ -46,5 +46,22 @@ public static class ClipboardFileFormat
             string path=new(chars.Slice(position,length));try{_=Unicode.GetByteCount(path);}catch(EncoderFallbackException){throw new InvalidDataException("Invalid file-drop Unicode");}paths.Add(path);position+=length+1;
         }
         throw new InvalidDataException("Unterminated file-drop list");
+    }
+
+    public static bool TryCountEntries(byte[] bytes,out int count)
+    {
+        count=0;
+        if(bytes.Length is <24 or >MaximumBytes)return false;
+        int offset=BinaryPrimitives.ReadInt32LittleEndian(bytes);
+        if(offset<20||offset>bytes.Length-4||offset%2!=0||(bytes.Length-offset)%2!=0||BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(16))==0)return false;
+        var chars=MemoryMarshal.Cast<byte,char>(bytes.AsSpan(offset));
+        int position=0;
+        while(position<chars.Length)
+        {
+            int length=chars[position..].IndexOf('\0');if(length<0)return false;
+            if(length==0)return count>0;
+            count++;position+=length+1;
+        }
+        return false;
     }
 }

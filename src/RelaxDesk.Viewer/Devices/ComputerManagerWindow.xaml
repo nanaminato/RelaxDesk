@@ -382,6 +382,9 @@
                                 <Label Content="{ui:Loc Diagnostics.LogLevel}" Target="{Binding ElementName=diagnostics}" Padding="0" FontWeight="SemiBold"/>
                                 <ComboBox x:Name="diagnostics" Margin="0,6,0,0"/>
                                 <Border Height="1" Background="{DynamicResource SubtleDivider}" Margin="0,14"/>
+                                <Label Content="{ui:Loc Viewer.ClipboardFileLimit}" Target="{Binding ElementName=clipboardFileLimit}" Padding="0" FontWeight="SemiBold"/>
+                                <ComboBox x:Name="clipboardFileLimit" Width="280" HorizontalAlignment="Left" Margin="0,6,0,0" SelectedValuePath="Tag" SelectionChanged="ClipboardFileLimitChanged"/>
+                                <Border Height="1" Background="{DynamicResource SubtleDivider}" Margin="0,14"/>
                                 <Button x:Name="relayAdmin" Content="{ui:Loc Directory.ManageServers}" Click="RelayAdminClick"
                                         HorizontalAlignment="Left" Padding="16,7" Margin="0" />
                                 <Border Height="1" Background="{DynamicResource SubtleDivider}" Margin="0,14"/>

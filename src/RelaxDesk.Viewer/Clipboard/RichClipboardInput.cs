@@ -43,7 +43,8 @@ public sealed partial class ViewerWindow
                         ClipboardFiles.IsOfferId(root)?root:null);
                 }
                 IContentClipboard provider=_fileClipboardVerificationFactory is not null?_fileClipboardVerificationFactory(local,Remote):new WindowsTextClipboard(fileSources: sources, localFilesChanged: sources is null ? local : null,
-                    remoteFilesReceived: sources is null ? Remote : null, remoteFilePull: pull, maxClipboardFiles: maxClipboardFiles);
+                    remoteFilesReceived: sources is null ? Remote : null, remoteFilePull: pull, maxClipboardFiles: maxClipboardFiles,
+                    clipboardFileLimitExceeded: (count, limit) => ShowClipboardFileLimitNotice(count, limit, ct));
                 ready.TrySetResult(provider as ILocalFileClipboard);return provider;
             }
             catch (ClipboardWorkerBusyException) when (_managedComputer)

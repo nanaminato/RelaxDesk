@@ -66,10 +66,11 @@ public sealed partial class WindowsTextClipboard : ITextClipboard
     public WindowsTextClipboard(WindowsFileRoot? fileRoot=null,Action<ClipboardFiles?>? receiveFileOffer=null,
         ClipboardFileSources? fileSources=null, Action<LocalClipboardFiles>? localFilesChanged=null,
         Action<ClipboardFiles, long>? remoteFilesReceived=null, ClipboardFilePull? remoteFilePull=null,
-        Func<int>? maxClipboardFiles=null)
+        Func<int>? maxClipboardFiles=null, Action<int, int>? clipboardFileLimitExceeded=null)
     {
         _remoteFilePull = remoteFilePull;
         _maxClipboardFiles = maxClipboardFiles;
+        _clipboardFileLimitExceeded = clipboardFileLimitExceeded;
         _clipboardFileRoot=fileRoot;_fileOffer=receiveFileOffer;
         _fileSources=fileSources;_localFilesChanged=localFilesChanged;_remoteFilesReceived=remoteFilesReceived;
         // A stalled delayed-rendering owner cannot accumulate one native thread

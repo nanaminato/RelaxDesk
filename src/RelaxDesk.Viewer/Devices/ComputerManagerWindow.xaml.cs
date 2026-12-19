@@ -32,7 +32,7 @@ public sealed partial class ComputerManagerWindow : Window
     private readonly Dictionary<Guid, Window> _prompts = [];
     private SavedComputers? _collection;
     private Guid? _detailId;
-    private bool _shutdown, _exiting, _loadingLibrary, _updatingThumbnailMode;
+    private bool _shutdown, _exiting, _loadingLibrary, _updatingThumbnailMode, _updatingClipboardFileLimit;
     private bool _relaySubpage;
     private RelayServersView? _relayView;
     private Task _refreshLoop = Task.CompletedTask;
@@ -75,6 +75,7 @@ public sealed partial class ComputerManagerWindow : Window
             };
         }
         if (!App.VerificationMode) DiagnosticLogToggle.Bind(diagnostics, DiagnosticLogSetting.Viewer);
+        ConfigureClipboardFileLimitChoices();
         _sessions.Changed += UpdateStatuses;
         _sessions.Connected += async (device, fingerprint) => await Perform(async () =>
         {
@@ -447,6 +448,7 @@ public sealed partial class ComputerManagerWindow : Window
             AutomaticQualityPreference = before.AutomaticQualityPreference != after.AutomaticQualityPreference ? after.AutomaticQualityPreference : saved.AutomaticQualityPreference,
             AutomaticResolutionReduction = before.AutomaticResolutionReduction != after.AutomaticResolutionReduction ? after.AutomaticResolutionReduction : saved.AutomaticResolutionReduction,
             AutomaticVideoQuality = before.AutomaticVideoQuality != after.AutomaticVideoQuality ? after.AutomaticVideoQuality : saved.AutomaticVideoQuality,
+            ClipboardFileLimit = before.ClipboardFileLimit != after.ClipboardFileLimit ? after.ClipboardFileLimit : saved.ClipboardFileLimit,
             Zoom = before.Zoom != after.Zoom ? after.Zoom : saved.Zoom
         });
     }
@@ -651,6 +653,29 @@ public sealed partial class ComputerManagerWindow : Window
     }
 
     private async void ClearThumbnailsClick(object sender, RoutedEventArgs args) => await Perform(ClearThumbnails);
+
+    private void ConfigureClipboardFileLimitChoices()
+    {
+        _updatingClipboardFileLimit = true;
+        try
+        {
+            clipboardFileLimit.Items.Add(LocalizedText.Bind(new ComboBoxItem { Tag = 128 }, "Content", "Viewer.ClipboardFileLimitDefault"));
+            foreach (int limit in new[] { 256, 512, 1024 })
+                clipboardFileLimit.Items.Add(new ComboBoxItem { Content = limit.ToString(), Tag = limit });
+            int current = _library.DefaultPreferences().ClipboardFileLimit;
+            if (!clipboardFileLimit.Items.OfType<ComboBoxItem>().Any(item => Equals(item.Tag, current)))
+                clipboardFileLimit.Items.Add(new ComboBoxItem { Content = current.ToString(), Tag = current });
+            clipboardFileLimit.SelectedValue = current;
+        }
+        finally { _updatingClipboardFileLimit = false; }
+    }
+
+    private async void ClipboardFileLimitChanged(object sender, SelectionChangedEventArgs args)
+    {
+        if (_updatingClipboardFileLimit || _collection is null || clipboardFileLimit.SelectedValue is not int selected)
+            return;
+        await Perform(async () => await Write(() => _library.SaveClipboardFileLimit(selected)));
+    }
 
     private async Task ClearThumbnails()
     {

@@ -54,6 +54,21 @@ internal sealed class ComputerLibrary(string directory)
         catch (Exception error) when (StorageError(error)) { return ViewerPreferences.OfficeDefaults; }
     }
 
+    public Task<SavedComputers> SaveClipboardFileLimit(int limit)
+    {
+        int normalized = RelaxDesk.Core.Clipboard.ClipboardFiles.NormalizeMaximumEntries(limit);
+        var store = new ViewerPreferencesStore(Path.Combine(directory, "viewer.json"));
+        var updatedDefaults = DefaultPreferences() with { ClipboardFileLimit = normalized };
+        store.Save(updatedDefaults);
+        return Change(current => current with
+        {
+            Entries = current.Entries.Select(entry => entry with
+            {
+                Preferences = entry.Preferences with { ClipboardFileLimit = normalized }
+            }).ToArray()
+        });
+    }
+
     private SavedComputers Import(ConnectionEndpoint[] history)
     {
         var defaults = DefaultPreferences();
