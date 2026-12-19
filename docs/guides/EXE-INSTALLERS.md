@@ -1,6 +1,6 @@
 # Windows 安装、升级与卸载
 
-Host 与 Viewer 使用独立的 Windows x64 包：`RelaxDesk-Host-Setup-x64.exe` 和 `RelaxDesk-Viewer-Setup-x64.exe`。未明确要求自包含时，默认构建依赖 .NET 的包，目标机需要安装 .NET 11 Desktop Runtime（x64）。明确要求自包含时，才将 .NET 运行时打入包内。两个包都随附 FFmpeg，应用从自身目录自动识别。源码构建要求见[项目 README](../../README.md)。
+Host 与 Viewer 使用独立的 Windows x64 包：`RelaxDesk-Host-Setup-x64.exe` 和 `RelaxDesk-Viewer-Setup-x64.exe`。未明确要求自包含时，默认构建依赖 .NET 的包，目标机需要安装 .NET 11 Desktop Runtime（x64）。明确要求自包含时，才将 .NET 运行时打入包内。两个包都随附精简版 FFmpeg 共享运行时（`ffmpeg-shared/` 下的 `avcodec-63.dll`、`avutil-61.dll`、`swresample-7.dll`、`swscale-10.dll`），供 4:4:4 模式进程内直调，无需捆绑独立 `ffmpeg.exe`（如需回退到外部 `ffmpeg.exe`，可通过环境变量 `RELAXDESK_FFMPEG_444` 指定路径）。源码构建要求见[项目 README](../../README.md)。
 
 RelaxPack 安装向导提供英语、简体中文、繁体中文和日语。桌面与开始菜单快捷方式使用固定名称 `RelaxDesk Host` 和 `RelaxDesk Viewer`。
 
@@ -47,6 +47,21 @@ git clone --depth 1 --branch v1.6.1 https://github.com/xiph/opus.git build/opus/
 ./scripts/build-microphone-opus.ps1
 ./scripts/package-roles.ps1 -OutputDirectory $roles -OpusDirectory build/opus/codec
 ./scripts/package-installers.ps1 -RoleDirectory $roles -OutputDirectory build/release-installers -RelaxPackSourceDirectory build/RelaxPack
+```
+
+### 持久化外部依赖缓存（避免清理 `build/` 后重复下载与编译）
+
+`scripts/package-roles.ps1` 默认从 `build/dependencies/` 读取或下载经过校验的 `ffmpeg-9.1-full_build-shared.zip`（SHA-256 固定校验），并从中仅抽取 `avcodec-63.dll`、`avutil-61.dll`、`swresample-7.dll`、`swscale-10.dll` 与许可证文件。如果你经常清理仓库内的 `build/` 目录，建议将依赖放到仓库外的固定目录（例如 `E:\environments\RelaxDesk\dependencies`）：
+
+- 放入 `ffmpeg-9.1-full_build-shared.zip`
+- 将编译好的 Opus 目录放到其中的 `opus-codec\`（含 `opus.dll` 与 `notices\`）
+
+打包时只需设置环境变量 `RELAXDESK_DEPENDENCY_CACHE` 或传入 `-DependencyCacheDirectory`，脚本会自动复用该目录下的 FFmpeg shared 归档与 `opus-codec`（也可继续用 `-FfmpegArchive` 和 `-OpusDirectory` 单独覆盖）：
+
+```powershell
+$env:RELAXDESK_DEPENDENCY_CACHE = 'E:\environments\RelaxDesk\dependencies'
+pwsh -NoProfile -File ./scripts/package-roles.ps1 -OutputDirectory build/release-roles
+pwsh -NoProfile -File ./scripts/package-installers.ps1 -RoleDirectory build/release-roles -OutputDirectory build/release-installers -RelaxPackSourceDirectory build/RelaxPack
 ```
 
 已有工具包时，可用 `-ToolsDirectory` 指向解压后的 RelaxPack bundle。也可传 `-Cli` 指定 EXE、DLL 或工具目录，按需加 `-Engine` 指向原生 x64 bootstrapper。从源码构建时，使用 `-RelaxPackSourceDirectory` 指向独立仓库的检出目录。CI 按 `packaging/relaxpack/SOURCE-REVISION.txt` 固定的提交构建。角色 ZIP 默认要与当前提交匹配；复用历史产物时，用 `-SourceRevision` 提供 ZIP 元数据记录的完整提交。角色包和安装器的输出都应使用 `build/` 下的新目录。

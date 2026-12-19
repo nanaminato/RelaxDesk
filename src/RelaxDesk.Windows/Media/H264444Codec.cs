@@ -58,17 +58,17 @@ public sealed partial class H264444Codec
                 probe[i + 3] = 255;
             }
             using var encoder = codec.CreateEncoder();
-            byte[] encoded = encoder.Encode(probe, 32, 32, cancellation);
+            var (encoded, encodedKey) = encoder.EncodeAccessUnit(probe, 32, 32, forceKeyFrame: true, cancellation);
             for (int i = 0; i < probe.Length; i += 4)
                 (probe[i], probe[i + 2]) = (probe[i + 2], probe[i]);
-            byte[] next = encoder.Encode(probe, 32, 32, cancellation);
+            var (next, nextKey) = encoder.EncodeAccessUnit(probe, 32, 32, forceKeyFrame: false, cancellation);
             if (decode)
             {
                 using var decoder = codec.CreateDecoder();
                 var decoded = new byte[probe.Length];
-                decoder.DecodeInto(encoded, 32, 32, decoded, cancellation);
+                decoder.DecodeInto(encoded, 32, 32, decoded, cancellation, keyFrame: encodedKey);
                 if (decoded[0] < 220 || decoded[2] > 35 || decoded[4] > 35 || decoded[6] < 220) return false;
-                decoder.DecodeInto(next, 32, 32, decoded, cancellation);
+                decoder.DecodeInto(next, 32, 32, decoded, cancellation, keyFrame: nextKey);
                 if (decoded[0] > 35 || decoded[2] < 220 || decoded[4] < 220 || decoded[6] > 35) return false;
             }
             return true;

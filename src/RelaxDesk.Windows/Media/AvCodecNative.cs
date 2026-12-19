@@ -23,6 +23,9 @@ internal static unsafe class AvCodecNative
     internal const int AvErrorEof = -(('E') | ('O' << 8) | ('F' << 16) | (' ' << 24));
     internal const int AvOptSearchChildren = 1;
     internal const int AvPktFlagKey = 0x0001;
+    internal const int AvPictureTypeNone = 0;
+    internal const int AvPictureTypeI = 1;
+    internal const int AvLogQuiet = -8;
     internal const int SwsFastBilinear = 1;
 
     private static readonly object LoadSync = new();
@@ -74,27 +77,32 @@ internal static unsafe class AvCodecNative
             ""
         ];
 
-        (string avcodec, string avutil, string swscale)[] candidates =
+        (string avcodec, string avutil, string swscale, string swresample)[] candidates =
         [
-            ("avcodec-62.dll", "avutil-60.dll", "swscale-9.dll"),
-            ("avcodec-61.dll", "avutil-59.dll", "swscale-8.dll"),
-            ("avcodec-60.dll", "avutil-58.dll", "swscale-7.dll"),
-            ("avcodec.dll", "avutil.dll", "swscale.dll")
+            ("avcodec-63.dll", "avutil-61.dll", "swscale-10.dll", "swresample-7.dll"),
+            ("avcodec-62.dll", "avutil-60.dll", "swscale-9.dll", "swresample-6.dll"),
+            ("avcodec-61.dll", "avutil-59.dll", "swscale-8.dll", "swresample-5.dll"),
+            ("avcodec-60.dll", "avutil-58.dll", "swscale-7.dll", "swresample-4.dll"),
+            ("avcodec.dll", "avutil.dll", "swscale.dll", "swresample.dll")
         ];
 
         foreach (string dir in searchDirs)
         {
-            foreach (var (codecName, utilName, swsName) in candidates)
+            foreach (var (codecName, utilName, swsName, swrName) in candidates)
             {
                 if (!TryLoadLibrary(dir, utilName, out nint utilLib)) continue;
+                // Preload swresample from the same directory so avcodec's import resolves without PATH.
+                TryLoadLibrary(dir, swrName, out nint swrLib);
                 if (!TryLoadLibrary(dir, codecName, out nint codecLib))
                 {
+                    if (swrLib != 0) NativeLibrary.Free(swrLib);
                     NativeLibrary.Free(utilLib);
                     continue;
                 }
                 if (!TryLoadLibrary(dir, swsName, out nint swsLib))
                 {
                     NativeLibrary.Free(codecLib);
+                    if (swrLib != 0) NativeLibrary.Free(swrLib);
                     NativeLibrary.Free(utilLib);
                     continue;
                 }
@@ -104,6 +112,7 @@ internal static unsafe class AvCodecNative
 
                 NativeLibrary.Free(swsLib);
                 NativeLibrary.Free(codecLib);
+                if (swrLib != 0) NativeLibrary.Free(swrLib);
                 NativeLibrary.Free(utilLib);
             }
         }
@@ -125,7 +134,11 @@ internal static unsafe class AvCodecNative
         var getVersion = (delegate* unmanaged[Cdecl]<uint>)verPtr;
         uint version = getVersion();
         uint major = version >> 16;
-        if (major is < 60 or > 62) return null;
+        // Exact x64 AVCodecContext/AVFrame/AVPacket ABI verified against FFmpeg 9.1 (avcodec-63 / avutil-61).
+        if (major != 63) return null;
+
+        if (NativeLibrary.TryGetExport(utilLib, "av_log_set_level", out nint logLevelPtr))
+            ((delegate* unmanaged[Cdecl]<int, void>)logLevelPtr)(AvLogQuiet);
 
         bool Get(nint lib, string name, out nint ptr) => NativeLibrary.TryGetExport(lib, name, out ptr);
         if (!Get(codecLib, "avcodec_find_encoder_by_name", out nint findEnc) ||
@@ -301,6 +314,24 @@ internal static unsafe class AvCodecNative
         [FieldOffset(104)] public int Width;
         [FieldOffset(108)] public int Height;
         [FieldOffset(116)] public int Format;
+        [FieldOffset(120)] public int PictType;
+        [FieldOffset(136)] public long Pts;
+    }
+
+    [StructLayout(LayoutKind.Explicit)]
+    internal struct AvCodecContextHead
+    {
+        [FieldOffset(56)] public long BitRate;
+        [FieldOffset(84)] public AvRational TimeBase;
+        [FieldOffset(100)] public AvRational Framerate;
+        [FieldOffset(112)] public int Width;
+        [FieldOffset(116)] public int Height;
+        [FieldOffset(136)] public int PixFmt;
+        [FieldOffset(200)] public int MaxBFrames;
+        [FieldOffset(332)] public int GopSize;
+        [FieldOffset(448)] public int RcBufferSize;
+        [FieldOffset(464)] public long RcMaxRate;
+        [FieldOffset(656)] public int ThreadCount;
     }
 
     /// <summary>
@@ -370,17 +401,19 @@ internal static unsafe class AvCodecNative
 
             try
             {
-                _api.SetImageSize(_ctx, "video_size", _width, _height);
-                _api.SetPixelFormat(_ctx, "pixel_format", _targetPixFmt);
-                _api.SetRational(_ctx, "time_base", 1, Math.Max(1, _fps));
-                _api.SetRational(_ctx, "framerate", Math.Max(1, _fps), 1);
-                _api.SetOptionInt(_ctx, "g", _gop);
-                _api.SetOptionInt(_ctx, "bf", 0);
-                _api.SetOptionInt(_ctx, "threads", _threads);
+                var ch = (AvCodecContextHead*)_ctx;
+                ch->Width = _width;
+                ch->Height = _height;
+                ch->PixFmt = _targetPixFmt;
+                ch->TimeBase = new AvRational(1, Math.Max(1, _fps));
+                ch->Framerate = new AvRational(Math.Max(1, _fps), 1);
+                ch->GopSize = _gop;
+                ch->MaxBFrames = 0;
+                ch->ThreadCount = _threads;
                 if (_maxBitrate > 0)
                 {
-                    _api.SetOptionInt(_ctx, "maxrate", _maxBitrate);
-                    _api.SetOptionInt(_ctx, "bufsize", Math.Max(2_000_000, _maxBitrate / 4));
+                    ch->RcMaxRate = _maxBitrate;
+                    ch->RcBufferSize = Math.Max(2_000_000, _maxBitrate / 4);
                 }
                 foreach (var (k, v) in _extraOptions) _api.SetOption(_ctx, k, v);
 
@@ -429,9 +462,8 @@ internal static unsafe class AvCodecNative
                 _api.SwsScale(_sws, srcData, srcStride, 0, _height, dstData, dstStride);
             }
 
-            _api.SetOptionInt(_frame, "pts", _pts++);
-            if (forceKeyFrame) _api.SetOption(_frame, "pict_type", "I");
-            else _api.SetOption(_frame, "pict_type", "none");
+            fh->Pts = _pts++;
+            fh->PictType = forceKeyFrame ? AvPictureTypeI : AvPictureTypeNone;
 
             int send = _api.SendFrame(_ctx, _frame);
             if (send < 0) throw new IOException($"avcodec_send_frame failed ({send})");
@@ -499,7 +531,9 @@ internal static unsafe class AvCodecNative
             if (_ctx == 0) throw new IOException("Failed to allocate decoder AVCodecContext");
             try
             {
-                _api.SetOptionInt(_ctx, "threads", threads);
+                var ch = (AvCodecContextHead*)_ctx;
+                ch->ThreadCount = 1;
+                _api.SetOption(_ctx, "flags", "low_delay");
                 if (_api.Open2(_ctx, codec, null) < 0) throw new IOException($"Failed to open decoder {_decoderName}");
                 _frame = _api.FrameAlloc();
                 _pkt = _api.PacketAlloc();

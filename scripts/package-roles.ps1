@@ -12,7 +12,9 @@ Use the project version without a development build suffix.
 .PARAMETER SelfContained
 Includes the .NET runtime with the published Host and Viewer. Omit by default for framework-dependent role packages.
 .PARAMETER FfmpegArchive
-Local copy of the reviewed FFmpeg ZIP. Otherwise uses the build/dependencies cache or downloads it.
+Local copy of the reviewed FFmpeg shared ZIP. Otherwise uses -DependencyCacheDirectory (or RELAXDESK_DEPENDENCY_CACHE / build/dependencies) or downloads it.
+.PARAMETER DependencyCacheDirectory
+Optional persistent directory outside build/ for caching downloaded FFmpeg shared ZIP and prebuilt Opus codec (also honors RELAXDESK_DEPENDENCY_CACHE).
 .PARAMETER MsQuicOpenSslPackage
 Optional reviewed OpenSSL MsQuic package. Mutually exclusive with -MsQuicSchannelPackage.
 .PARAMETER MsQuicSchannelPackage
@@ -35,6 +37,7 @@ param(
     [switch] $StableRelease,
     [switch] $SelfContained,
     [string] $FfmpegArchive = '',
+    [string] $DependencyCacheDirectory = '',
     [string] $MicrophoneDriverDirectory = '',
     [string] $MicrophoneDriverCatalogSha256 = '',
     [string] $OpusDirectory = '',
@@ -128,16 +131,23 @@ try {
         Host=[ordered]@{Name='RelaxDesk-Host-win-x64';Projects=[ordered]@{'RelaxDesk.Host'='Host';'RelaxDesk.HostShell'='HostUi';'RelaxDesk.Service'='Service';'RelaxDesk.ElevatedInput'='ElevatedInput'};Launcher='Start-Host.cmd';Entry='Start-RelaxDesk-Host.cmd';Guide='HOST.md';LocalizedGuide='HOST.zh-CN.md'}
         Viewer=[ordered]@{Name='RelaxDesk-Viewer-win-x64';Projects=[ordered]@{'RelaxDesk.Viewer'='Viewer'};Launcher='Start-Viewer.cmd';Entry='Start-RelaxDesk-Viewer.cmd';Guide='VIEWER.md';LocalizedGuide='VIEWER.zh-CN.md'}
     }
+    if (!$DependencyCacheDirectory) {
+        $DependencyCacheDirectory = if ($env:RELAXDESK_DEPENDENCY_CACHE) { $env:RELAXDESK_DEPENDENCY_CACHE } else { Join-Path $root 'build/dependencies' }
+    }
+    if (!$OpusDirectory) {
+        $cachedOpus = Join-Path $DependencyCacheDirectory 'opus-codec'
+        if (Test-Path -LiteralPath $cachedOpus -PathType Container) { $OpusDirectory = $cachedOpus }
+    }
     $ffmpegVersion = '9.1'
-    $ffmpegHash = 'B9BBBB3ACECE000CBEEC994F856649354E52C773807841E78908374B24D658FD'
+    $ffmpegHash = 'D010A19B78D5EAE62DCA8D4C7F195ACD56DAE8ED6FB85F72821EDD9437DA2898'
     if (!$FfmpegArchive) {
-        $FfmpegArchive = Join-Path $root "build/dependencies/ffmpeg-$ffmpegVersion-essentials_build.zip"
+        $archiveName = "ffmpeg-$ffmpegVersion-full_build-shared.zip"
+        $FfmpegArchive = Join-Path $DependencyCacheDirectory $archiveName
         if (!(Test-Path -LiteralPath $FfmpegArchive -PathType Leaf)) {
             [void][IO.Directory]::CreateDirectory((Split-Path -Parent $FfmpegArchive))
-            $archiveName = "ffmpeg-$ffmpegVersion-essentials_build.zip"
             $sources = @(
-                "https://www.gyan.dev/ffmpeg/builds/packages/$archiveName"
                 "https://github.com/GyanD/codexffmpeg/releases/download/$ffmpegVersion/$archiveName"
+                "https://www.gyan.dev/ffmpeg/builds/packages/$archiveName"
             )
             $downloadErrors = [Collections.Generic.List[Exception]]::new()
             foreach ($source in $sources) {
@@ -153,17 +163,17 @@ try {
                     break
                 } catch {
                     $downloadErrors.Add($_.Exception)
-                    Write-Warning "Could not obtain the reviewed FFmpeg archive from $(([uri]$source).Host)."
+                    Write-Warning "Could not obtain the reviewed FFmpeg shared archive from $(([uri]$source).Host)."
                 } finally {
                     if (Test-Path -LiteralPath $download) { Remove-Item -LiteralPath $download }
                 }
             }
             if (!(Test-Path -LiteralPath $FfmpegArchive -PathType Leaf)) {
-                throw [AggregateException]::new('Could not download the reviewed FFmpeg archive. Supply it with -FfmpegArchive.', $downloadErrors)
+                throw [AggregateException]::new('Could not download the reviewed FFmpeg shared archive. Supply it with -FfmpegArchive.', $downloadErrors)
             }
         }
     }
-    if ((Get-FileHash -LiteralPath $FfmpegArchive -Algorithm SHA256).Hash -cne $ffmpegHash) { throw 'Use the reviewed FFmpeg 9.1 Essentials archive' }
+    if ((Get-FileHash -LiteralPath $FfmpegArchive -Algorithm SHA256).Hash -cne $ffmpegHash) { throw 'Use the reviewed FFmpeg 9.1 Shared archive' }
 
     $roleOutputs = @()
     foreach($role in $roles.Keys){
@@ -182,17 +192,18 @@ try {
                     (Get-Item -LiteralPath $runtime).VersionInfo.FileVersion
                 } elseif ($bundleRuntime) { throw "Bundled MsQuic runtime missing: $project" } else { $null }
 
-                $codec = Join-Path $package "$role/ffmpeg"
+                $codec = Join-Path $package "$role/ffmpeg-shared"
                 $codecNotices = Join-Path $package 'ThirdParty/FFmpeg'
                 [void][IO.Directory]::CreateDirectory($codec)
                 [void][IO.Directory]::CreateDirectory($codecNotices)
                 $ffmpegZip = [IO.Compression.ZipFile]::OpenRead($FfmpegArchive)
                 try {
-                    $prefix = "ffmpeg-$ffmpegVersion-essentials_build"
-                    foreach ($member in @('bin/ffmpeg.exe', 'LICENSE', 'README.txt')) {
+                    $prefix = "ffmpeg-$ffmpegVersion-full_build-shared"
+                    $dllMembers = @('bin/avcodec-63.dll', 'bin/avutil-61.dll', 'bin/swresample-7.dll', 'bin/swscale-10.dll')
+                    foreach ($member in ($dllMembers + @('LICENSE', 'README.txt'))) {
                         $entry = $ffmpegZip.GetEntry("$prefix/$member")
-                        if (!$entry) { throw "Missing FFmpeg archive member: $member" }
-                        $destination = if ($member -eq 'bin/ffmpeg.exe') { $codec } else { $codecNotices }
+                        if (!$entry) { throw "Missing FFmpeg shared archive member: $member" }
+                        $destination = if ($member.StartsWith('bin/')) { $codec } else { $codecNotices }
                         [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, (Join-Path $destination ([IO.Path]::GetFileName($member))), $false)
                     }
                 } finally { $ffmpegZip.Dispose() }

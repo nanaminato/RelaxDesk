@@ -17,6 +17,7 @@ function Invoke-App([string]$Name,[string]$Application,[string[]]$Arguments,[int
     if($info.FileName -eq 'dotnet'){$info.ArgumentList.Add($applicationPath)}
     if ($Arguments[0] -cin @('--h264-444-probe', '--physical-host-bitmap-motion-tls', '--bitmap-probe-contracts')) {
         [void]$info.Environment.Remove('RELAXDESK_FFMPEG_444')
+    [void]$info.Environment.Remove('RELAXDESK_AVCODEC_DIR')
     }
     if ($Arguments -contains "--ice-runtime-check") { [void]$info.Environment.Remove("RELAXDESK_ICE_LIBRARY") }
     if ($IceLibrary) { $info.Environment['RELAXDESK_ICE_LIBRARY'] = $IceLibrary }
@@ -141,7 +142,9 @@ try {
     Confirm ($deployment.x64 -and $usesBundledRuntime -eq $hostPackage.metadata.self_contained -and $deployment.version -ceq $hostPackage.metadata.version) 'Host runtime does not match package metadata'
     foreach ($package in $packages) {
         $roleFolder = if ($package.metadata.role -eq 'host') { 'Host' } else { 'Viewer' }
-        Confirm (Test-Path -LiteralPath (Join-Path $package.root "$roleFolder/ffmpeg/ffmpeg.exe") -PathType Leaf) 'Bundled FFmpeg executable missing'
+        foreach ($dll in @('avcodec-63.dll', 'avutil-61.dll', 'swresample-7.dll', 'swscale-10.dll')) {
+            Confirm (Test-Path -LiteralPath (Join-Path $package.root "$roleFolder/ffmpeg-shared/$dll") -PathType Leaf) "Bundled FFmpeg shared library missing: $dll"
+        }
         foreach ($notice in @('LICENSE','README.txt')) {
             Confirm (Test-Path -LiteralPath (Join-Path $package.root "ThirdParty/FFmpeg/$notice") -PathType Leaf) 'FFmpeg license or build notice missing'
         }
