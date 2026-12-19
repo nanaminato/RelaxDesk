@@ -306,7 +306,7 @@ public sealed partial class ComputerManagerWindow : Window
                 remember = null;
                 _ = Perform(() => Write(() => _library.Save(device with { UserName = credential.UserName },
                     credential.Password, remember: true, expected: device)));
-            });
+            }, _cards.TryGetValue(device.Id, out var card) ? card.Thumbnail : null);
     }
 
     private async Task SaveThumbnail(SavedComputer device, DecodedMedia frame)

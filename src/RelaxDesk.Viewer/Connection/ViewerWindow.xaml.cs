@@ -89,6 +89,7 @@ public sealed partial class ViewerWindow
         clearRelayTarget.Click += (_, _) => SetRelayTarget(null);
         optionsButton.Click += (_, _) => SetOptionsExpanded(!_optionsExpanded);
         connectionSpinnerHost.Content = FluentMotion.CreateProgressRing(14, 1.8);
+        managedHeroRingHost.Content = FluentMotion.CreateProgressRing(72, 2.5);
         connectionOptions.SelectionChanged += (_, e) =>
         {
             if (e.Source == connectionOptions && connectionOptions.SelectedContent is UIElement tabContent)
@@ -100,7 +101,7 @@ public sealed partial class ViewerWindow
             else Close();
         };
         disconnect.IsEnabledChanged += (_, _) => disconnect.Visibility =
-            disconnect.IsEnabled ? Visibility.Visible : Visibility.Collapsed;
+            disconnect.IsEnabled && !_managedSession ? Visibility.Visible : Visibility.Collapsed;
         ConfigureErrorDetails();
         ConfigureViewport();
         ConfigurePointerPresentation();
@@ -185,6 +186,33 @@ public sealed partial class ViewerWindow
 
     private void UpdateConnectionMotion(bool busy, bool animateStatus)
     {
+        if (_managedSession)
+        {
+            connectionProgress.Visibility = Visibility.Collapsed;
+            connectionSpinnerHost.Visibility = Visibility.Collapsed;
+            managedHeroRingHost.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
+            managedHeroProgress.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
+            FluentMotion.SetStatusPulse(managedHeroHalo, busy);
+
+            if (_connectionPhase == ConnectionPhase.Failed)
+            {
+                managedHeroHalo.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, "DangerSurface");
+                managedHeroIcon.Text = "\uEA39";
+                managedHeroIcon.SetResourceReference(TextBlock.ForegroundProperty, "DangerText");
+                managedHeroStatus.SetResourceReference(TextBlock.ForegroundProperty, "DangerText");
+                FluentMotion.PlayPopIn(managedHeroHalo, fromScale: 0.85, durationMs: 170);
+            }
+            else
+            {
+                managedHeroHalo.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, "ControlSelection");
+                managedHeroIcon.Text = "\uE7F4";
+                managedHeroIcon.SetResourceReference(TextBlock.ForegroundProperty, "ControlAccentText");
+                managedHeroStatus.SetResourceReference(TextBlock.ForegroundProperty, "ControlTextSecondary");
+            }
+            if (animateStatus) FluentMotion.PlaySlideIn(managedHeroStatus, offsetY: 6, durationMs: 150);
+            return;
+        }
+
         var nextVisibility = busy ? Visibility.Visible : Visibility.Collapsed;
         bool started = busy && connectionProgress.Visibility != Visibility.Visible;
         connectionProgress.Visibility = nextVisibility;
@@ -265,10 +293,12 @@ public sealed partial class ViewerWindow
             if (WindowState == WindowState.Normal) { Width = 1100; Height = 750; }
         }
         connectionOverlay.Visibility = connected || _managedSession ? Visibility.Collapsed : Visibility.Visible;
+        managedConnectingOverlay.Visibility = !connected && _managedSession ? Visibility.Visible : Visibility.Collapsed;
         windowToolbar.Visibility = connected || _managedSession ? Visibility.Collapsed : Visibility.Visible;
         connectionFooter.Visibility = connected ? Visibility.Collapsed : Visibility.Visible;
         if (connected)
         {
+            FluentMotion.SetStatusPulse(managedHeroHalo, false);
             UpdateConnectionMotion(busy: false, animateStatus: false);
             if (_sessionToolbar is null)
             {

@@ -481,16 +481,24 @@ public sealed partial class ViewerWindow
         LocalizedText.Bind<TabItem>(generalTab, "Header", "Devices.ConnectionTab");
     }
 
-    internal async Task StartComputer(SavedComputer device, ViewerCredential credential, Action retry, Action edit)
+    internal async Task StartComputer(SavedComputer device, ViewerCredential credential, Action retry, Action edit,
+        ImageSource? previewThumbnail = null)
     {
         _managedSession = true;
         _managedName = device.Name;
         ApplyComputer(device);
         _appliedDevicePreferences = _preferences;
         SizeToContent = SizeToContent.Manual;
-        Height = MinHeight = 300;
+        Height = MinHeight = 360;
+        managedHeroTitle.Text = device.Name;
+        managedHeroEndpoint.Text = device.Endpoint?.ToString() ?? device.Relay?.DeviceId ?? "";
+        ApplyManagedBackdrop(previewThumbnail);
+        statusRow.Visibility = Visibility.Collapsed;
+        disconnect.Visibility = Visibility.Collapsed;
         ShowConnectedView(false);
+        FluentMotion.PlayPopIn(managedHeroCard, fromScale: 0.94, durationMs: 200);
         LocalizedText.Bind<TextBlock>(status, "Text", "Viewer.StatusConnecting");
+        UpdateConnectionMotion(busy: true, animateStatus: false);
         optionsButton.Visibility = connect.Visibility = Visibility.Collapsed;
         var buttons = (StackPanel)connect.Parent;
         var tryAgain = LocalizedText.Bind(new Button { Visibility = Visibility.Collapsed }, "Content", "Devices.Retry");
@@ -522,6 +530,34 @@ public sealed partial class ViewerWindow
         {
             tryAgain.Visibility = change.Visibility = Visibility.Visible;
             LocalizedText.Bind<Button>(cancelConnection, "Content", "Devices.Close");
+        }
+    }
+
+    private void ApplyManagedBackdrop(ImageSource? previewThumbnail)
+    {
+        managedBackdropImage.Source = previewThumbnail;
+        if (previewThumbnail is not null)
+        {
+            managedBackdropLayer.Visibility = Visibility.Visible;
+            managedHeroCard.SetResourceReference(Border.BackgroundProperty, "CardSurface");
+            managedHeroCard.SetResourceReference(Border.BorderBrushProperty, "CardBorder");
+            managedHeroCard.BorderThickness = new Thickness(1);
+            managedHeroCard.Effect = new System.Windows.Media.Effects.DropShadowEffect
+            {
+                BlurRadius = 22,
+                ShadowDepth = 4,
+                Direction = 270,
+                Color = Colors.Black,
+                Opacity = 0.16
+            };
+        }
+        else
+        {
+            managedBackdropLayer.Visibility = Visibility.Collapsed;
+            managedHeroCard.Background = Brushes.Transparent;
+            managedHeroCard.BorderBrush = null;
+            managedHeroCard.BorderThickness = new Thickness(0);
+            managedHeroCard.Effect = null;
         }
     }
 }

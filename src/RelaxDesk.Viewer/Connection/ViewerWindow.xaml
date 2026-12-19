@@ -53,7 +53,7 @@
                 </StackPanel>
             </DockPanel>
             <StackPanel Margin="24,0,24,6">
-                <DockPanel>
+                <DockPanel x:Name="statusRow">
                     <ContentControl x:Name="connectionSpinnerHost" DockPanel.Dock="Left" Visibility="Collapsed"
                                     Margin="0,0,8,0" VerticalAlignment="Center" Focusable="False" />
                     <TextBlock x:Name="status" TextWrapping="Wrap" VerticalAlignment="Center" Foreground="{DynamicResource ControlTextSecondary}" FontSize="12" />
@@ -98,6 +98,43 @@
                 </Border>
                 <ScrollBar x:Name="horizontalPan" Grid.Row="1" Orientation="Horizontal" Height="12" Visibility="Collapsed" />
                 <ScrollBar x:Name="verticalPan" Grid.Column="1" Orientation="Vertical" Width="12" Visibility="Collapsed" />
+            </Grid>
+            <Grid x:Name="managedConnectingOverlay" Visibility="Collapsed" Background="{DynamicResource AppBackground}" ClipToBounds="True">
+                <Grid x:Name="managedBackdropLayer" Visibility="Collapsed" IsHitTestVisible="False">
+                    <Image x:Name="managedBackdropImage" Stretch="UniformToFill" Opacity="0.42"
+                           RenderOptions.BitmapScalingMode="HighQuality" RenderTransformOrigin="0.5,0.5">
+                        <Image.RenderTransform>
+                            <ScaleTransform ScaleX="1.08" ScaleY="1.08" />
+                        </Image.RenderTransform>
+                        <Image.Effect>
+                            <BlurEffect Radius="22" KernelType="Gaussian" />
+                        </Image.Effect>
+                    </Image>
+                    <Border Background="{DynamicResource AppBackground}" Opacity="0.58" />
+                </Grid>
+                <Border x:Name="managedHeroCard" VerticalAlignment="Center" HorizontalAlignment="Center"
+                        MaxWidth="420" Margin="24,16" CornerRadius="12" Padding="32,22">
+                    <StackPanel x:Name="managedConnectingContent">
+                        <Grid Width="74" Height="74" HorizontalAlignment="Center">
+                            <Ellipse x:Name="managedHeroHalo" Width="62" Height="62" Fill="{DynamicResource ControlSelection}" />
+                            <ContentControl x:Name="managedHeroRingHost" Focusable="False" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            <TextBlock x:Name="managedHeroIcon" Text="&#xE7F4;" FontFamily="{StaticResource FluentIconFont}"
+                                       FontSize="26" Foreground="{DynamicResource ControlAccentText}"
+                                       HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Grid>
+                        <TextBlock x:Name="managedHeroTitle" FontSize="20" FontWeight="SemiBold"
+                                   Foreground="{DynamicResource ControlText}" TextAlignment="Center"
+                                   TextTrimming="CharacterEllipsis" Margin="0,14,0,2" />
+                        <TextBlock x:Name="managedHeroEndpoint" FontSize="12.5"
+                                   Foreground="{DynamicResource ControlTextSecondary}" TextAlignment="Center"
+                                   TextTrimming="CharacterEllipsis" Margin="0,0,0,16" />
+                        <ProgressBar x:Name="managedHeroProgress" Width="220" Height="4" IsIndeterminate="True"
+                                     HorizontalAlignment="Center" Margin="0,0,0,12" />
+                        <TextBlock x:Name="managedHeroStatus" Text="{Binding Text, ElementName=status}"
+                                   FontSize="13" Foreground="{DynamicResource ControlTextSecondary}"
+                                   TextAlignment="Center" TextWrapping="Wrap" />
+                    </StackPanel>
+                </Border>
             </Grid>
             <ScrollViewer x:Name="connectionOverlay" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                 <Border x:Name="connectionCard" Grid.IsSharedSizeScope="True" Margin="20,14,20,8"

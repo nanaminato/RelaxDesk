@@ -1,5 +1,6 @@
 using RelaxDesk.Viewer.Connection;
 using System.Windows;
+using System.Windows.Media;
 using RelaxDesk.Core.Connection;
 using RelaxDesk.Windows.Connection;
 using RelaxDesk.Windows.Media;
@@ -49,7 +50,8 @@ internal sealed class ComputerSessions
     }
 
     public Task Open(SavedComputer device, Func<CancellationToken, Task<ViewerCredential?>> getCredential,
-        Action retry, Action edit, Action<string> notice, Action<DecodedMedia>? thumbnail, Action? credentialAccepted = null)
+        Action retry, Action edit, Action<string> notice, Action<DecodedMedia>? thumbnail, Action? credentialAccepted = null,
+        ImageSource? previewThumbnail = null)
     {
         var existing = _sessions.Values.FirstOrDefault(entry => entry.Device.Id == device.Id ||
             string.Equals(entry.Device.TrustKey, device.TrustKey, StringComparison.OrdinalIgnoreCase) &&
@@ -97,7 +99,7 @@ internal sealed class ComputerSessions
                     window.Close();
                     next();
                 }
-                await window.StartComputer(device, credential, () => Replace(retry), () => Replace(edit));
+                await window.StartComputer(device, credential, () => Replace(retry), () => Replace(edit), previewThumbnail);
                 keepFailure = !cancellation.IsCancellationRequested && window.CurrentPhase == ConnectionPhase.Failed;
                 if (entry.Connected && !keepFailure && !cancellation.IsCancellationRequested) notice(window.ConnectionMessage);
             }
