@@ -1,9 +1,11 @@
+using Android.App;
 using Android.Content;
 using Android.Content.Res;
 using Android.Graphics;
 using Android.Views;
 using Android.Widget;
 using Orientation = Android.Widget.Orientation;
+using Resource = RelaxDesk.Android.Resource;
 
 namespace RelaxDesk.Mobile;
 
@@ -157,5 +159,95 @@ internal static class FluentUi
             [palette.AccentText.ToArgb(), palette.SecondaryText.ToArgb()]);
         toggle.SetMinHeight(Dp(context, 44));
         return toggle;
+    }
+
+    public static Dialog CreateBottomSheet(Activity activity, ThemePalette palette, string title, int bottomInsetPx,
+        out LinearLayout body, out LinearLayout sheetCard)
+    {
+        var sheet = new Dialog(activity);
+        sheet.RequestWindowFeature((int)WindowFeatures.NoTitle);
+
+        var outer = new FrameLayout(activity);
+        outer.SetPadding(Dp(activity, 8), Dp(activity, 20), Dp(activity, 8), Dp(activity, 8) + bottomInsetPx);
+
+        var card = new LinearLayout(activity) { Orientation = Orientation.Vertical };
+        card.Background = AndroidTheme.MakeRounded(palette.CardBackground, Dp(activity, 20), palette.CardStroke, Dp(activity, 1));
+        card.Elevation = Dp(activity, 8);
+        card.SetPadding(Dp(activity, 18), Dp(activity, 10), Dp(activity, 18), Dp(activity, 16));
+
+        var handle = new View(activity);
+        handle.Background = AndroidTheme.MakeRounded(palette.CardStroke, Dp(activity, 2));
+        handle.LayoutParameters = new LinearLayout.LayoutParams(Dp(activity, 36), Dp(activity, 4))
+        {
+            Gravity = GravityFlags.CenterHorizontal
+        };
+        card.AddView(handle);
+
+        var header = new LinearLayout(activity) { Orientation = Orientation.Horizontal };
+        header.SetGravity(GravityFlags.CenterVertical);
+        header.SetPadding(0, Dp(activity, 6), 0, Dp(activity, 8));
+        header.AddView(Text(activity, title, 19f, palette.PrimaryText, semibold: true),
+            new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f));
+        var close = IconButton(activity, palette, Resource.Drawable.ic_fluent_dismiss_24,
+            AndroidStrings.Get("cancel"), palette.SecondaryText, 40);
+        close.Click += (_, _) => sheet.Dismiss();
+        header.AddView(close, new LinearLayout.LayoutParams(Dp(activity, 40), Dp(activity, 40)));
+        card.AddView(header);
+
+        var content = new LinearLayout(activity) { Orientation = Orientation.Vertical };
+        var scroll = new ScrollView(activity);
+        scroll.AddView(content);
+        card.AddView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, 0, 1f));
+
+        outer.AddView(card, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent,
+            ViewGroup.LayoutParams.WrapContent));
+        sheet.SetContentView(outer);
+
+        var window = sheet.Window!;
+        window.SetGravity(GravityFlags.Bottom | GravityFlags.CenterHorizontal);
+        window.SetBackgroundDrawableResource(global::Android.Resource.Color.Transparent);
+
+        body = content;
+        sheetCard = card;
+        return sheet;
+    }
+
+    public static void ShowBottomSheet(Activity activity, Dialog sheet, View sheetCard)
+    {
+        sheet.Show();
+        sheet.Window?.SetLayout(Math.Min(activity.Resources!.DisplayMetrics!.WidthPixels, Dp(activity, 580)),
+            ViewGroup.LayoutParams.WrapContent);
+        FluentMotion.AnimateSheetIn(sheetCard);
+    }
+
+    public static Spinner StyledSpinner(Context context, ThemePalette palette, string[] items)
+    {
+        var spinner = new Spinner(context);
+        spinner.Adapter = new PaletteSpinnerAdapter(context, items, palette.PrimaryText);
+        spinner.Background = AndroidTheme.MakeRounded(palette.ButtonNeutralBg, Dp(context, 10), palette.CardStroke, Dp(context, 1));
+        spinner.SetPopupBackgroundDrawable(AndroidTheme.MakeRounded(palette.CardBackground, Dp(context, 12), palette.CardStroke, Dp(context, 1)));
+        spinner.SetMinimumHeight(Dp(context, 46));
+        spinner.SetPadding(Dp(context, 12), Dp(context, 6), Dp(context, 12), Dp(context, 6));
+        return spinner;
+    }
+
+    public static LinearLayout SheetActions(Context context, ThemePalette palette, string cancelText, string applyText,
+        Action onCancel, Action onApply)
+    {
+        var row = new LinearLayout(context) { Orientation = Orientation.Horizontal };
+        row.SetGravity(GravityFlags.End | GravityFlags.CenterVertical);
+        row.SetPadding(0, Dp(context, 16), 0, 0);
+
+        var cancel = Button(context, palette, cancelText, heightDp: 44);
+        cancel.Click += (_, _) => onCancel();
+        var apply = Button(context, palette, applyText, primary: true, heightDp: 44);
+        apply.Click += (_, _) => onApply();
+
+        row.AddView(cancel, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, Dp(context, 44))
+        {
+            RightMargin = Dp(context, 10)
+        });
+        row.AddView(apply, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, Dp(context, 44)));
+        return row;
     }
 }

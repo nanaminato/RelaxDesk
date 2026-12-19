@@ -77,7 +77,8 @@ public sealed partial class RemoteSessionActivity
             showHud = !showHud;
             ResetTrafficHud();
             hudText.Text = "";
-            hudText.Visibility = showHud && session is not null ? ViewStates.Visible : ViewStates.Gone;
+            if (showHud && session is not null) FluentMotion.AnimateFadeIn(hudText);
+            else FluentMotion.AnimateFadeOut(hudText);
         };
         disconnectBtn.Click += (_, _) => ReturnToList();
         backListBtn.Click += (_, _) => ReturnToList();
@@ -119,9 +120,19 @@ public sealed partial class RemoteSessionActivity
                 if (!pillDragging)
                 {
                     pillExpanded = !pillExpanded;
-                    pillScroll.Visibility = pillExpanded ? ViewStates.Visible : ViewStates.Gone;
+                    if (pillExpanded)
+                    {
+                        FluentMotion.AnimateFadeIn(pillScroll, FluentMotion.FastMs);
+                        if (FluentMotion.IsEnabled(this))
+                            sessionPill.Animate()?.TranslationX(0f)?.SetDuration(FluentMotion.FastMs)?.Start();
+                        else
+                            sessionPill.TranslationX = 0f;
+                    }
+                    else
+                    {
+                        pillScroll.Visibility = ViewStates.Gone;
+                    }
                     collapseBtn.Text = pillExpanded ? "‹" : "≡";
-                    if (pillExpanded) sessionPill.TranslationX = 0f;
                 }
                 pillDragging = false;
                 e.Handled = true;
@@ -319,8 +330,16 @@ public sealed partial class RemoteSessionActivity
     void ShowConnectionProgress(bool connecting)
     {
         connectionFields.Visibility = connectBtn.Visibility = connecting ? ViewStates.Gone : ViewStates.Visible;
-        connectProgress.Visibility = connecting ? ViewStates.Visible : ViewStates.Gone;
-        if (connecting) statusText.Text = AndroidStrings.Get("status_connecting_tls");
+        if (connecting)
+        {
+            FluentMotion.AnimateFadeIn(connectProgress, FluentMotion.FastMs);
+            statusText.Text = AndroidStrings.Get("status_connecting_tls");
+            FluentMotion.AnimateEntrance(statusText, offsetDp: 6f, durationMs: FluentMotion.FastMs);
+        }
+        else
+        {
+            connectProgress.Visibility = ViewStates.Gone;
+        }
     }
 
     void ShowZoomHint()
@@ -339,34 +358,50 @@ public sealed partial class RemoteSessionActivity
 
     void ShowDisplaySettings()
     {
+        if (IsFinishing || IsDestroyed) return;
         ResetTouchInput();
-        var builder = AndroidTheme.CreateDialogBuilder(this);
-        var dialogCtx = builder.Context!;
-        var layout = new LinearLayout(dialogCtx) { Orientation = Orientation.Vertical };
-        layout.SetPadding(Dp(20), Dp(8), Dp(20), Dp(8));
-        var modes = CreateSettingsSpinner(dialogCtx, DisplayModeKeys.Select(AndroidStrings.Get).ToArray());
+        var p = AndroidTheme.GetPalette(this);
+        var sheet = FluentUi.CreateBottomSheet(this, p, AndroidStrings.Get("display_settings"), insetBottom,
+            out var layout, out var sheetCard);
+
+        layout.AddView(FluentUi.SectionLabel(this, p, AndroidStrings.Get("display_settings")));
+        var modes = FluentUi.StyledSpinner(this, p, DisplayModeKeys.Select(AndroidStrings.Get).ToArray());
         modes.SetSelection((int)viewport.DisplayMode);
-        layout.AddView(modes);
-        layout.AddView(new TextView(dialogCtx) { Text = AndroidStrings.Get("display_pixels_tip") });
-        var label = new TextView(dialogCtx);
-        var sensitivity = new SeekBar(dialogCtx) { Max = 250, Progress = (int)Math.Round(touchpadSensitivity * 100) - 50 };
-        void UpdateLabel() => label.Text = $"{AndroidStrings.Get("touchpad_sensitivity")}: {(sensitivity.Progress + 50) / 100f:0.00}";
+        layout.AddView(modes, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent));
+
+        var tip = FluentUi.Text(this, AndroidStrings.Get("display_pixels_tip"), 12.5f, p.SecondaryText);
+        tip.SetPadding(Dp(4), Dp(6), Dp(4), Dp(10));
+        layout.AddView(tip);
+
+        var sensitivityHeader = new LinearLayout(this) { Orientation = Orientation.Horizontal };
+        sensitivityHeader.SetGravity(GravityFlags.CenterVertical);
+        sensitivityHeader.SetPadding(Dp(4), Dp(8), Dp(4), Dp(6));
+        sensitivityHeader.AddView(FluentUi.Text(this, AndroidStrings.Get("touchpad_sensitivity"), 14f, p.PrimaryText, semibold: true),
+            new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f));
+        var sensitivityChip = FluentUi.Chip(this, "", p.AccentSubtleBg, p.AccentSubtleText);
+        sensitivityHeader.AddView(sensitivityChip);
+        layout.AddView(sensitivityHeader);
+
+        var sensitivity = new SeekBar(this) { Max = 250, Progress = (int)Math.Round(touchpadSensitivity * 100) - 50 };
+        sensitivity.ProgressTintList = ColorStateList.ValueOf(p.AccentBg);
+        sensitivity.ThumbTintList = ColorStateList.ValueOf(p.AccentBg);
+        sensitivity.ProgressBackgroundTintList = ColorStateList.ValueOf(p.CardStroke);
+        void UpdateLabel() => sensitivityChip.Text = $"{(sensitivity.Progress + 50) / 100f:0.00}×";
         sensitivity.ProgressChanged += (_, _) => UpdateLabel();
         UpdateLabel();
-        layout.AddView(label);
-        layout.AddView(sensitivity);
-        var trafficLabel = new TextView(dialogCtx) { Text = AndroidStrings.Get("traffic_rate_unit") };
-        trafficLabel.SetPadding(0, Dp(8), 0, 0);
-        layout.AddView(trafficLabel);
-        var trafficUnits = CreateSettingsSpinner(dialogCtx, TrafficUnitLabels);
+        layout.AddView(sensitivity, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent)
+        {
+            BottomMargin = Dp(8)
+        });
+
+        layout.AddView(FluentUi.SectionLabel(this, p, AndroidStrings.Get("traffic_rate_unit")));
+        var trafficUnits = FluentUi.StyledSpinner(this, p, TrafficUnitLabels);
         trafficUnits.SetSelection(showTrafficInBytes ? 1 : 0);
-        layout.AddView(trafficUnits);
-        var scroll = new ScrollView(dialogCtx);
-        scroll.AddView(layout);
-        builder.SetTitle(AndroidStrings.Get("display_settings"))!
-            .SetView(scroll)!
-            .SetNegativeButton(AndroidStrings.Get("cancel"), (_, _) => { })!
-            .SetPositiveButton(AndroidStrings.Get("video_apply"), (_, _) =>
+        layout.AddView(trafficUnits, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent));
+
+        layout.AddView(FluentUi.SheetActions(this, p, AndroidStrings.Get("cancel"), AndroidStrings.Get("video_apply"),
+            onCancel: () => sheet.Dismiss(),
+            onApply: () =>
             {
                 if ((int)viewport.DisplayMode != modes.SelectedItemPosition)
                     viewport.SetDisplayMode((ViewportDisplayMode)modes.SelectedItemPosition);
@@ -378,118 +413,113 @@ public sealed partial class RemoteSessionActivity
                 editor.PutBoolean("traffic_rate_bytes", showTrafficInBytes);
                 editor.Apply();
                 UpdateVideoSurfaceLayout();
-            })!.Show();
-    }
+                sheet.Dismiss();
+            }));
 
-    Spinner CreateSettingsSpinner(global::Android.Content.Context dialogContext, string[] items)
-    {
-        var palette = AndroidTheme.GetPalette(dialogContext);
-        var spinner = new Spinner(dialogContext);
-        spinner.Adapter = new ArrayAdapter<string>(dialogContext,
-            global::Android.Resource.Layout.SimpleSpinnerDropDownItem, items);
-        spinner.SetPopupBackgroundDrawable(AndroidTheme.MakeRounded(
-            palette.CardBackground, Dp(8), palette.CardStroke, Dp(1)));
-        return spinner;
+        FluentUi.ShowBottomSheet(this, sheet, sheetCard);
     }
 
     void ShowVideoSettings()
     {
+        if (IsFinishing || IsDestroyed) return;
+        ResetTouchInput();
+        var p = AndroidTheme.GetPalette(this);
         if (originalPicture)
         {
-            AndroidTheme.CreateDialogBuilder(this)
-                .SetTitle(AndroidStrings.Get("video_original_picture"))!
-                .SetMessage(AndroidStrings.Get("video_original_picture_hint"))!
-                .SetPositiveButton(AndroidStrings.Get("cancel"), (_, _) => { })!
-                .Show();
+            var infoSheet = FluentUi.CreateBottomSheet(this, p, AndroidStrings.Get("video_original_picture"), insetBottom,
+                out var infoBody, out var infoCard);
+            var hint = FluentUi.Notice(this, p, AndroidStrings.Get("video_original_picture_hint"));
+            infoBody.AddView(hint, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent));
+            var dismissRow = new LinearLayout(this) { Orientation = Orientation.Horizontal };
+            dismissRow.SetGravity(GravityFlags.End);
+            dismissRow.SetPadding(0, Dp(14), 0, 0);
+            var okBtn = FluentUi.Button(this, p, AndroidStrings.Get("cancel"), primary: true, heightDp: 42);
+            okBtn.Click += (_, _) => infoSheet.Dismiss();
+            dismissRow.AddView(okBtn);
+            infoBody.AddView(dismissRow);
+            FluentUi.ShowBottomSheet(this, infoSheet, infoCard);
             return;
         }
-        var builder = AndroidTheme.CreateDialogBuilder(this);
-        var dialogCtx = builder.Context!;
-        var p = AndroidTheme.GetPalette(this);
 
-        var layout = new LinearLayout(dialogCtx) { Orientation = Orientation.Vertical };
-        layout.SetPadding(Dp(20), Dp(10), Dp(20), Dp(10));
+        var sheet = FluentUi.CreateBottomSheet(this, p, AndroidStrings.Get("video_settings"), insetBottom,
+            out var layout, out var sheetCard);
 
-        var currentText = new TextView(dialogCtx) { Text = AndroidStrings.Get("video_current") + " " + session?.VideoSettingsStatus };
-        currentText.SetTextColor(p.SecondaryText);
-        currentText.SetPadding(0, 0, 0, Dp(8));
-        layout.AddView(currentText);
+        var statusBanner = FluentUi.Notice(this, p, AndroidStrings.Get("video_current") + " " + (session?.VideoSettingsStatus ?? ""));
+        layout.AddView(statusBanner, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent)
+        {
+            BottomMargin = Dp(6)
+        });
 
-        var fpsLabel = new TextView(dialogCtx) { Text = AndroidStrings.Get("video_fps") };
-        fpsLabel.SetTextColor(p.PrimaryText);
-        layout.AddView(fpsLabel);
-
-        var fps = CreateSettingsSpinner(dialogCtx, VideoFrameRates.Select(value => $"{value} FPS").ToArray());
+        layout.AddView(FluentUi.SectionLabel(this, p, AndroidStrings.Get("video_fps")));
+        var fps = FluentUi.StyledSpinner(this, p, VideoFrameRates.Select(value => $"{value} FPS").ToArray());
         fps.SetSelection(Math.Max(0, Array.IndexOf(VideoFrameRates, videoPreferences.FramesPerSecond)));
-        layout.AddView(fps);
+        layout.AddView(fps, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent));
 
-        var bitrateLabel = new TextView(dialogCtx) { Text = AndroidStrings.Get("video_bitrate") };
-        bitrateLabel.SetTextColor(p.PrimaryText);
-        bitrateLabel.SetPadding(0, Dp(8), 0, 0);
-        layout.AddView(bitrateLabel);
-
-        var bitrate = CreateSettingsSpinner(dialogCtx,
+        layout.AddView(FluentUi.SectionLabel(this, p, AndroidStrings.Get("video_bitrate")));
+        var bitrate = FluentUi.StyledSpinner(this, p,
             VideoBitrates.Select(value => $"{value / 1_000_000d:0.##} Mbps").ToArray());
         bitrate.SetSelection(Math.Max(0, Array.IndexOf(VideoBitrates, videoPreferences.Bitrate)));
-        layout.AddView(bitrate);
+        layout.AddView(bitrate, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent));
 
         Spinner? resolution = null;
         if (session?.SupportsVideoScaling == true)
         {
-            var resolutionLabel = new TextView(dialogCtx) { Text = AndroidStrings.Get("video_resolution") };
-            resolutionLabel.SetTextColor(p.PrimaryText);
-            resolutionLabel.SetPadding(0, Dp(8), 0, 0);
-            layout.AddView(resolutionLabel);
-            resolution = CreateSettingsSpinner(dialogCtx, VideoMaximumHeights.Select(height => height switch
+            layout.AddView(FluentUi.SectionLabel(this, p, AndroidStrings.Get("video_resolution")));
+            resolution = FluentUi.StyledSpinner(this, p, VideoMaximumHeights.Select(height => height switch
             {
                 null => AndroidStrings.Get("video_resolution_original"),
                 2160 => "4K",
                 _ => $"{height}p"
             }).ToArray());
-            resolution.SetSelection(Array.IndexOf(VideoMaximumHeights, videoPreferences.MaximumHeight));
+            resolution.SetSelection(Math.Max(0, Array.IndexOf(VideoMaximumHeights, videoPreferences.MaximumHeight)));
             resolution.Enabled = !(videoPreferences.Automatic && videoPreferences.AllowResolutionReduction);
-            layout.AddView(resolution);
+            resolution.Alpha = resolution.Enabled ? 1f : 0.45f;
+            layout.AddView(resolution, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent));
         }
-        var automatic = new CheckBox(dialogCtx) { Text = AndroidStrings.Get("video_auto"), Checked = videoPreferences.Automatic };
-        automatic.SetTextColor(p.PrimaryText);
-        automatic.ButtonTintList = ColorStateList.ValueOf(p.AccentBg);
-        layout.AddView(automatic);
 
-        CheckBox? autoResolution = null;
+        var divider = FluentUi.Divider(this, p);
+        layout.AddView(divider, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, Dp(1))
+        {
+            TopMargin = Dp(14),
+            BottomMargin = Dp(6)
+        });
+
+        var automatic = FluentUi.Toggle(this, p, AndroidStrings.Get("video_auto"), videoPreferences.Automatic);
+        layout.AddView(automatic, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent));
+
+        Switch? autoResolution = null;
         if (session?.SupportsVideoScaling == true)
         {
-            autoResolution = new CheckBox(dialogCtx)
-            {
-                Text = AndroidStrings.Get("video_auto_resolution"),
-                Checked = videoPreferences.AllowResolutionReduction,
-                Enabled = videoPreferences.Automatic
-            };
-            autoResolution.SetTextColor(p.PrimaryText);
-            autoResolution.ButtonTintList = ColorStateList.ValueOf(p.AccentBg);
-            layout.AddView(autoResolution);
+            autoResolution = FluentUi.Toggle(this, p, AndroidStrings.Get("video_auto_resolution"), videoPreferences.AllowResolutionReduction);
+            autoResolution.Enabled = videoPreferences.Automatic;
+            autoResolution.Alpha = autoResolution.Enabled ? 1f : 0.45f;
+            layout.AddView(autoResolution, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent));
         }
+
         void UpdateResolutionControls()
         {
-            if (autoResolution is { } resCheck) resCheck.Enabled = automatic.Checked;
+            if (autoResolution is { } resCheck)
+            {
+                resCheck.Enabled = automatic.Checked;
+                resCheck.Animate()?.Alpha(resCheck.Enabled ? 1f : 0.45f)?.SetDuration(FluentMotion.FastMs)?.Start();
+            }
             if (resolution is { } resolutionPicker)
+            {
                 resolutionPicker.Enabled = !(automatic.Checked && autoResolution?.Checked == true);
+                resolutionPicker.Animate()?.Alpha(resolutionPicker.Enabled ? 1f : 0.45f)?.SetDuration(FluentMotion.FastMs)?.Start();
+            }
         }
         automatic.CheckedChange += (_, _) => UpdateResolutionControls();
         if (autoResolution is { } resolutionToggle)
             resolutionToggle.CheckedChange += (_, _) => UpdateResolutionControls();
 
-        var tipText = new TextView(dialogCtx) { Text = AndroidStrings.Get("video_tip"), TextSize = 12f };
-        tipText.SetTextColor(p.SecondaryText);
-        tipText.SetPadding(0, Dp(6), 0, 0);
+        var tipText = FluentUi.Text(this, AndroidStrings.Get("video_tip"), 12.5f, p.SecondaryText);
+        tipText.SetPadding(Dp(4), Dp(6), Dp(4), 0);
         layout.AddView(tipText);
 
-        var scroll = new ScrollView(dialogCtx);
-        scroll.AddView(layout);
-
-        builder.SetTitle(AndroidStrings.Get("video_settings"))!
-            .SetView(scroll)!
-            .SetNegativeButton(AndroidStrings.Get("cancel"), (_, _) => { })!
-            .SetPositiveButton(AndroidStrings.Get("video_apply"), (_, _) =>
+        layout.AddView(FluentUi.SheetActions(this, p, AndroidStrings.Get("cancel"), AndroidStrings.Get("video_apply"),
+            onCancel: () => sheet.Dismiss(),
+            onApply: () =>
             {
                 int? maximumHeight = resolution is null ? videoPreferences.MaximumHeight : VideoMaximumHeights[resolution.SelectedItemPosition];
                 bool allowResolutionReduction = autoResolution?.Checked ?? videoPreferences.AllowResolutionReduction;
@@ -504,7 +534,10 @@ public sealed partial class RemoteSessionActivity
                 editor.PutBoolean("allow_resolution_reduction", videoPreferences.AllowResolutionReduction);
                 editor.Apply();
                 session?.ConfigureVideo(videoPreferences);
-            })!.Show();
+                sheet.Dismiss();
+            }));
+
+        FluentUi.ShowBottomSheet(this, sheet, sheetCard);
     }
 
     void ScheduleHudTick(RemoteDesktopSession activeSession, bool sampleTraffic)

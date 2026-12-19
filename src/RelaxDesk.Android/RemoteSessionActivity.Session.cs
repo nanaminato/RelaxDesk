@@ -162,9 +162,8 @@ public sealed partial class RemoteSessionActivity
             ClearFrozenVideo();
             reconnecting = false;
             prepared.InputSuspended = false;
-            connectOverlay.Visibility = ViewStates.Gone;
-            EnterImmersiveMode();
-            sessionPill.Visibility = ViewStates.Visible;
+            FluentMotion.AnimateOverlayOut(connectOverlay, EnterImmersiveMode);
+            FluentMotion.AnimateEntrance(sessionPill, offsetDp: -12f, durationMs: FluentMotion.NormalMs);
             secureAttentionBtn.Visibility = prepared.SupportsSecureAttention ? ViewStates.Visible : ViewStates.Gone;
         });
         prepared.VideoSizeChanged += (w, h) => RunOnUiThread(() =>
@@ -192,7 +191,8 @@ public sealed partial class RemoteSessionActivity
         reconnecting = retrying;
         if (retrying) extraKeysBar.Visibility = ViewStates.Gone;
         UpdateReconnectScrim();
-        connectOverlay.Visibility = ViewStates.Visible;
+        if (connectOverlay.Visibility != ViewStates.Visible)
+            FluentMotion.AnimateOverlayIn(connectOverlay, connectCard);
         EnterImmersiveMode();
         ShowConnectionProgress(true);
         sessionPill.Visibility = ViewStates.Gone;
@@ -457,10 +457,11 @@ public sealed partial class RemoteSessionActivity
                 Finish();
                 return;
             }
+            DismissUploadBanner(immediate: true);
             sessionPill.Visibility = ViewStates.Gone;
             extraKeysBar.Visibility = ViewStates.Gone;
             hudText.Visibility = ViewStates.Gone;
-            connectOverlay.Visibility = ViewStates.Visible;
+            FluentMotion.AnimateOverlayIn(connectOverlay, connectCard);
             EnterImmersiveMode();
             ShowConnectionProgress(false);
             if (credentialsRejected)

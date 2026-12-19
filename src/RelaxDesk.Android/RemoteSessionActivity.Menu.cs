@@ -112,5 +112,6 @@ public sealed partial class RemoteSessionActivity
         window.SetBackgroundDrawableResource(global::Android.Resource.Color.Transparent);
         sheet.Show();
         window.SetLayout(Math.Min(Resources!.DisplayMetrics!.WidthPixels, Dp(580)), ViewGroup.LayoutParams.WrapContent);
+        FluentMotion.AnimateSheetIn(body);
     }
 }
