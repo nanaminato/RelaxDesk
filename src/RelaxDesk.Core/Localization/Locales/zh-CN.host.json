@@ -174,8 +174,7 @@
     "Ui.HostFilePermissions.Text465": "请选择现有的普通本地目录",
     "Ui.HostWindow.Text474": "还未共享桌面或开放输入。",
     "Ui.HostDisplaySettings.Text492": "选择共享范围；旋转屏和全部屏幕使用兼容捕获。",
-    "Ui.HostWindow.Text518": "（系统未提供白位，使用默认值）"
-  },
+    "Ui.HostWindow.Text518": "（系统未提供白位，使用默认值）",
     "Host.TransferDirectoryTitle": "文件传输目录",
     "Host.TransferDirectoryHint": "默认位置为 Downloads\\RelaxDesk。修改目录前请先停止共享。",
     "Host.TransferDirectoryBrowse": "选择目录",
@@ -189,4 +188,5 @@
     "Host.TransferConflictRename": "重命名保存",
     "Host.TransferConflictCancel": "不传输",
     "Host.TransferReceived": "已接收文件：{0}"
+  }
 }

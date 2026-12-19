@@ -331,22 +331,18 @@
                                                 <TextBlock Text="{ui:Loc Host.TransferDirectoryHint}" Style="{StaticResource RowSubtitle}" />
                                             </StackPanel>
                                         </Grid>
-                                        <Grid Margin="48,10,0,0">
-                                            <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="*" />
-                                                <ColumnDefinition Width="Auto" />
-                                            </Grid.ColumnDefinitions>
-                                            <TextBox x:Name="transferDirectoryPath" IsReadOnly="True" VerticalAlignment="Center" Padding="10,7" Margin="0,0,10,0"
+                                        <StackPanel Margin="48,10,0,0">
+                                            <TextBox x:Name="transferDirectoryPath" IsReadOnly="True" Padding="10,7" Margin="0,0,0,8"
                                                      AutomationProperties.Name="{ui:Loc Host.TransferDirectoryTitle}" />
-                                            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                            <WrapPanel>
                                                 <Button x:Name="browseTransferDirectory" Content="{ui:Loc Host.TransferDirectoryBrowse}"
-                                                        Style="{StaticResource CompactButton}" Margin="0,0,6,0" />
+                                                        Style="{StaticResource CompactButton}" Margin="0,0,8,4" />
                                                 <Button x:Name="openTransferDirectory" Content="{ui:Loc Host.TransferDirectoryOpen}"
-                                                        Style="{StaticResource CompactButton}" Margin="0,0,6,0" />
+                                                        Style="{StaticResource CompactButton}" Margin="0,0,8,4" />
                                                 <Button x:Name="resetTransferDirectory" Content="{ui:Loc Host.TransferDirectoryReset}"
-                                                        Style="{StaticResource CompactButton}" />
-                                            </StackPanel>
-                                        </Grid>
+                                                        Style="{StaticResource CompactButton}" Margin="0,0,0,4" />
+                                            </WrapPanel>
+                                        </StackPanel>
                                         <TextBlock x:Name="transferDirectoryNotice" Style="{StaticResource CollapsingNotice}" Margin="48,6,0,0" />
                                     </StackPanel>
                                 </Border>
