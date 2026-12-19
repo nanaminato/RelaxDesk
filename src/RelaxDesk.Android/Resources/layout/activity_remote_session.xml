@@ -203,13 +203,30 @@
       android:layout_height="match_parent"
       android:background="#FFF3F3F3"
       android:clickable="true"
-      android:focusableInTouchMode="true"
-      android:padding="16dp">
+      android:focusableInTouchMode="true">
+
+    <ImageView
+        android:id="@+id/connect_backdrop"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:scaleType="centerCrop"
+        android:visibility="gone"
+        android:contentDescription="@null"
+        android:importantForAccessibility="no" />
+
+    <View
+        android:id="@+id/connect_backdrop_scrim"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:visibility="gone" />
 
     <ScrollView
+        android:id="@+id/connect_scroll"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:fillViewport="true"
+        android:clipToPadding="false"
+        android:padding="16dp"
         android:scrollbars="none">
 
       <LinearLayout

@@ -30,6 +30,7 @@ public sealed partial class RemoteSessionActivity : Activity, ISurfaceHolderCall
     public const string ExtraHost = "rd_host";
     public const string ExtraPort = "rd_port";
     public const string ExtraUser = "rd_user";
+    internal const string ExtraDeviceId = "rd_device_id";
     internal const string ExtraRelayOrigin = "rd_relay_origin";
     internal const string ExtraRelayNamespace = "rd_relay_namespace";
     internal const string ExtraRelayDevice = "rd_relay_device";
@@ -41,10 +42,12 @@ public sealed partial class RemoteSessionActivity : Activity, ISurfaceHolderCall
     const int LanRequest = 32;
 
     DeviceRelayTarget? relayTarget;
+    Guid deviceId;
     bool declinedRelayLan;
     AndroidPictureMode pictureMode;
     bool originalPicture;
     NetworkMode videoTransport;
+    VideoProfile videoProfile = new();
     int keyboardInset;
     string? relayStunHost;
     bool invalidRelay;
@@ -66,6 +69,7 @@ public sealed partial class RemoteSessionActivity : Activity, ISurfaceHolderCall
 
     View sessionRoot = null!;
     View connectOverlay = null!;
+    View connectScroll = null!;
     View connectionFields = null!;
     LinearLayout connectCard = null!;
     FrameLayout stage = null!;
@@ -143,6 +147,7 @@ public sealed partial class RemoteSessionActivity : Activity, ISurfaceHolderCall
 
         autoConnectPending = PopulateFromIntentOrStore() && savedInstanceState is null;
         UpdateConnectIdentity();
+        ApplyConnectBackdrop();
         hostInput.AfterTextChanged += (_, _) => ClearEditedCredentials();
         portInput.AfterTextChanged += (_, _) => ClearEditedCredentials();
         userInput.AfterTextChanged += (_, _) => ClearEditedCredentials();
@@ -154,17 +159,8 @@ public sealed partial class RemoteSessionActivity : Activity, ISurfaceHolderCall
         pictureMode = OriginalPicturePreference.ReadMode(this);
         originalPicture = pictureMode == AndroidPictureMode.RgbLossless;
         videoTransport = VideoTransportPreference.Read(this);
-        using (var prefs = GetSharedPreferences("relaxdesk_video_v1", global::Android.Content.FileCreationMode.Private))
-        {
-            try
-            {
-                int maximumHeight = prefs!.GetInt("maximum_height", 0);
-                videoPreferences = new AndroidVideoPreferences(prefs.GetInt("fps", 30), prefs.GetInt("bitrate", 8_000_000),
-                    prefs.GetBoolean("automatic", false), maximumHeight == 0 ? null : maximumHeight,
-                    prefs.GetBoolean("allow_resolution_reduction", false)).Validate();
-            }
-            catch (InvalidDataException) { videoPreferences = new(); }
-        }
+        videoPreferences = AndroidConnectionPreferences.ReadVideoPreferences(this);
+        videoProfile = AndroidConnectionPreferences.ReadVideoProfile(this);
         using (var prefs = GetSharedPreferences("relaxdesk_input_v1", global::Android.Content.FileCreationMode.Private))
         {
             float saved = prefs!.GetFloat("sensitivity", 1.35f);
@@ -205,6 +201,9 @@ public sealed partial class RemoteSessionActivity : Activity, ISurfaceHolderCall
         disconnectBtn = FindViewById<Button>(Resource.Id.btn_disconnect)!;
         extraKeysBar = FindViewById<HorizontalScrollView>(Resource.Id.extra_keys_bar)!;
         connectOverlay = FindViewById<View>(Resource.Id.connect_overlay)!;
+        connectScroll = FindViewById<View>(Resource.Id.connect_scroll)!;
+        connectBackdrop = FindViewById<ImageView>(Resource.Id.connect_backdrop)!;
+        connectBackdropScrim = FindViewById<View>(Resource.Id.connect_backdrop_scrim)!;
         connectionFields = FindViewById<View>(Resource.Id.connect_fields)!;
         connectCard = FindViewById<LinearLayout>(Resource.Id.connect_card)!;
         statusText = FindViewById<TextView>(Resource.Id.connect_status)!;
@@ -254,6 +253,8 @@ public sealed partial class RemoteSessionActivity : Activity, ISurfaceHolderCall
 
     bool PopulateFromIntentOrStore()
     {
+        if (Guid.TryParse(Intent?.GetStringExtra(ExtraDeviceId), out var parsedDeviceId))
+            deviceId = parsedDeviceId;
         if (Intent?.GetStringExtra(ExtraRelayOrigin) is { } relayOrigin)
         {
             var settings = DeviceDirectorySettings.Parse(relayOrigin, Intent.GetStringExtra(ExtraRelayNamespace) ?? "");
@@ -268,6 +269,8 @@ public sealed partial class RemoteSessionActivity : Activity, ISurfaceHolderCall
                 return false;
             }
             relayTarget = new(settings with { CertificateSha256 = directoryPin }, id!, pin!);
+            if (deviceId == Guid.Empty)
+                deviceId = ConnectionStore.FindRelay(this, relayTarget)?.Id ?? Guid.Empty;
             string? stun = Intent.GetStringExtra(ExtraStunHost);
             if (stun is { Length: > 0 and <= 253 } && System.Uri.CheckHostName(stun) != UriHostNameType.Unknown) relayStunHost = stun;
             pcName = Intent.GetStringExtra(ExtraName) ?? AndroidStrings.Format("Directory.RelaySelected", id!);
@@ -283,14 +286,19 @@ public sealed partial class RemoteSessionActivity : Activity, ISurfaceHolderCall
         {
             pcName = Intent?.GetStringExtra(ExtraName) ?? intentHost;
             hostInput.Text = intentHost;
-            portInput.Text = (Intent?.GetIntExtra(ExtraPort, 48200) ?? 48200).ToString();
+            int intentPort = Intent?.GetIntExtra(ExtraPort, 48200) ?? 48200;
+            portInput.Text = intentPort.ToString();
             userInput.Text = Intent?.GetStringExtra(ExtraUser) ?? "";
+            if (deviceId == Guid.Empty)
+                deviceId = ConnectionStore.Load(this).FirstOrDefault(e => e.Relay is null &&
+                    string.Equals(e.Host, intentHost, StringComparison.OrdinalIgnoreCase) && e.Port == intentPort)?.Id ?? Guid.Empty;
             return true;
         }
 
         var latest = ConnectionStore.Load(this).FirstOrDefault(entry => entry.Relay is null);
         if (latest is not null)
         {
+            deviceId = latest.Id;
             pcName = latest.Name;
             hostInput.Text = latest.Host;
             portInput.Text = latest.Port.ToString();
@@ -322,6 +330,8 @@ public sealed partial class RemoteSessionActivity : Activity, ISurfaceHolderCall
 
     void ReturnToList()
     {
+        if (session is { HasPresentedFrame: true } active)
+            CaptureDesktopThumbnail(active);
         StopSession();
         Finish();
     }
@@ -365,6 +375,8 @@ public sealed partial class RemoteSessionActivity : Activity, ISurfaceHolderCall
 
     protected override void OnStop()
     {
+        if (session is { HasPresentedFrame: true } active)
+            CaptureDesktopThumbnail(active);
         foreground = false;
         deviceMonitor?.Stop();
         inputRouter?.ExitPointerCapture();
@@ -430,7 +442,14 @@ public sealed partial class RemoteSessionActivity : Activity, ISurfaceHolderCall
         data.Add(new KeyboardShortcutGroup("RelaxDesk", items));
     }
 
-    protected override void OnDestroy() { StopSession(); base.OnDestroy(); }
+    protected override void OnDestroy()
+    {
+        StopSession();
+        connectBackdrop?.SetImageDrawable(null);
+        connectBackdropBitmap?.Dispose();
+        connectBackdropBitmap = null;
+        base.OnDestroy();
+    }
 
     public override void OnRequestPermissionsResult(int requestCode, string[] permissions, Permission[] grantResults)
     {

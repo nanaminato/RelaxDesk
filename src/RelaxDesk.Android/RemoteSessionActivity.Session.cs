@@ -134,7 +134,8 @@ public sealed partial class RemoteSessionActivity
         var prepared = new RemoteDesktopSession
         {
             PictureMode = pictureMode,
-            AudioQuality = AudioQualityPreference.Read(this)
+            AudioQuality = AudioQualityPreference.Read(this),
+            VideoProfile = videoProfile
         };
         prepared.InputSuspended = true;
         prepared.CaptureBeforeRetry = () => FreezeVideoAsync(prepared);
@@ -165,6 +166,7 @@ public sealed partial class RemoteSessionActivity
             FluentMotion.AnimateOverlayOut(connectOverlay, EnterImmersiveMode);
             FluentMotion.AnimateEntrance(sessionPill, offsetDp: -12f, durationMs: FluentMotion.NormalMs);
             secureAttentionBtn.Visibility = prepared.SupportsSecureAttention ? ViewStates.Visible : ViewStates.Gone;
+            uiHandler?.PostDelayed(() => CaptureDesktopThumbnail(prepared), 1500);
         });
         prepared.VideoSizeChanged += (w, h) => RunOnUiThread(() =>
         {

@@ -7,6 +7,7 @@ using Android.OS;
 using Android.Views;
 using Android.Widget;
 using RelaxDesk.Core.Audio;
+using RelaxDesk.Core.Media;
 using RelaxDesk.Core.Transport;
 using Orientation = Android.Widget.Orientation;
 using Resource = RelaxDesk.Android.Resource;
@@ -18,6 +19,8 @@ namespace RelaxDesk.Mobile;
         ConfigChanges.ScreenLayout | ConfigChanges.UiMode)]
 public sealed partial class SettingsActivity : Activity
 {
+    ScrollView? settingsScroll;
+
     protected override void OnCreate(Bundle? savedInstanceState)
     {
         base.OnCreate(savedInstanceState);
@@ -35,6 +38,7 @@ public sealed partial class SettingsActivity : Activity
 
     void ShowSettings()
     {
+        int previousScrollY = settingsScroll?.ScrollY ?? 0;
         var palette = AndroidTheme.GetPalette(this);
         var page = new LinearLayout(this) { Orientation = Orientation.Vertical };
         page.SetBackgroundColor(palette.PageBackground);
@@ -55,6 +59,7 @@ public sealed partial class SettingsActivity : Activity
         page.AddView(bar);
 
         var scroll = new ScrollView(this) { FillViewport = true };
+        settingsScroll = scroll;
         var shell = new LinearLayout(this) { Orientation = Orientation.Vertical };
         shell.SetPadding(Dp(16), Dp(0), Dp(16), Dp(28));
         var metrics = Resources!.DisplayMetrics!;
@@ -67,10 +72,16 @@ public sealed partial class SettingsActivity : Activity
 
         string currentLang = AndroidStrings.SupportedLanguages.FirstOrDefault(l => l.Code == AndroidStrings.CurrentLanguage).DisplayName ?? AndroidStrings.CurrentLanguage;
         string currentTheme = AndroidStrings.Get(AndroidTheme.LabelKey(AndroidTheme.CurrentMode));
-        string currentPicture = AndroidStrings.Get(PictureModeKey(OriginalPicturePreference.ReadMode(this)));
+        var pictureMode = OriginalPicturePreference.ReadMode(this);
+        string currentPicture = AndroidStrings.Get(PictureModeKey(pictureMode));
         string[] audioKeys = ["audio_quality_auto", "audio_quality_saver", "audio_quality_standard", "audio_quality_high", "audio_quality_lossless"];
         int audioIdx = Math.Clamp((int)AudioQualityPreference.Read(this), 0, audioKeys.Length - 1);
         string currentAudio = AndroidStrings.Get(audioKeys[audioIdx]);
+        var videoPrefs = AndroidConnectionPreferences.ReadVideoPreferences(this);
+        var videoProfile = AndroidConnectionPreferences.ReadVideoProfile(this);
+        var currentPreset = AndroidConnectionPreferences.DetectPreset(this);
+        bool saveThumbnails = DeviceThumbnailStore.IsEnabled(this);
+        int thumbnailCount = DeviceThumbnailStore.Count(this);
 
         LinearLayout? card = null;
         bool firstRow = true;
@@ -130,11 +141,74 @@ public sealed partial class SettingsActivity : Activity
         StartGroup("settings_group_appearance");
         AddOption(Resource.Drawable.ic_fluent_translate_24, "select_language", currentLang, ShowLanguageDialog);
         AddOption(Resource.Drawable.ic_fluent_palette_24, "select_theme", currentTheme, ShowThemeDialog);
+        AddOption(Resource.Drawable.ic_fluent_desktop_24, "settings_save_thumbnails",
+            AndroidStrings.Get(saveThumbnails ? "session_state_on" : "session_state_off"),
+            () =>
+            {
+                DeviceThumbnailStore.SetEnabled(this, !saveThumbnails);
+                ShowSettings();
+            });
+        AddOption(Resource.Drawable.ic_fluent_delete_24, "settings_clear_thumbnails",
+            thumbnailCount == 0
+                ? AndroidStrings.Get("settings_thumbnails_empty")
+                : AndroidStrings.Format("settings_thumbnails_count", thumbnailCount),
+            () =>
+            {
+                int cleared = DeviceThumbnailStore.ClearAll(this);
+                Toast.MakeText(this, cleared > 0
+                    ? AndroidStrings.Format("settings_thumbnails_cleared", cleared)
+                    : AndroidStrings.Get("settings_thumbnails_empty"), ToastLength.Short)?.Show();
+                ShowSettings();
+            });
+
         StartGroup("settings_group_connection");
+        AddOption(Resource.Drawable.ic_fluent_check_circle_24, "settings_experience_preset",
+            AndroidStrings.Get(PresetKey(currentPreset)), ShowExperiencePresetDialog);
         AddOption(Resource.Drawable.ic_fluent_image_24, "video_picture_mode", currentPicture, ShowPictureModeDialog);
+        if (pictureMode == AndroidPictureMode.Auto)
+        {
+            AddOption(Resource.Drawable.ic_fluent_refresh_24, "video_auto_codec_priority",
+                AndroidStrings.Get(CodecPriorityKey(videoProfile.CodecPriority)), ShowCodecPriorityDialog);
+        }
         AddOption(Resource.Drawable.ic_fluent_swap_horiz_24, "video_transport",
             AndroidStrings.Get(TransportKey(VideoTransportPreference.Read(this))), ShowTransportDialog);
         AddOption(Resource.Drawable.ic_fluent_volume_up_24, "audio_quality", currentAudio, ShowAudioQualityDialog);
+
+        if (pictureMode != AndroidPictureMode.RgbLossless)
+        {
+            StartGroup("settings_group_video_advanced");
+            AddOption(Resource.Drawable.ic_fluent_settings_24, "video_fps", $"{videoPrefs.FramesPerSecond} FPS", ShowFrameRateDialog);
+            AddOption(Resource.Drawable.ic_fluent_settings_24, "video_bitrate", $"{videoPrefs.Bitrate / 1_000_000d:0.##} Mbps", ShowBitrateDialog);
+            AddOption(Resource.Drawable.ic_fluent_desktop_24, "video_resolution", FormatResolution(videoPrefs.MaximumHeight), ShowResolutionDialog);
+            AddOption(Resource.Drawable.ic_fluent_refresh_24, "video_auto",
+                AndroidStrings.Get(videoPrefs.Automatic ? "session_state_on" : "session_state_off"),
+                () =>
+                {
+                    AndroidConnectionPreferences.WriteVideoPreferences(this, videoPrefs with { Automatic = !videoPrefs.Automatic });
+                    ShowSettings();
+                });
+            if (videoPrefs.Automatic)
+            {
+                AddOption(Resource.Drawable.ic_fluent_desktop_24, "video_auto_resolution",
+                    AndroidStrings.Get(videoPrefs.AllowResolutionReduction ? "session_state_on" : "session_state_off"),
+                    () =>
+                    {
+                        AndroidConnectionPreferences.WriteVideoPreferences(this, videoPrefs with { AllowResolutionReduction = !videoPrefs.AllowResolutionReduction });
+                        ShowSettings();
+                    });
+            }
+            AddOption(Resource.Drawable.ic_fluent_settings_24, "video_encoder_preference",
+                AndroidStrings.Get(EncoderPreferenceKey(videoProfile.Encoder)), ShowEncoderPreferenceDialog);
+            AddOption(Resource.Drawable.ic_fluent_settings_24, "video_gop_seconds",
+                FormatGop(videoProfile.GopSeconds), ShowGopDialog);
+            AddOption(Resource.Drawable.ic_fluent_settings_24, "video_rate_control",
+                AndroidStrings.Get(RateControlKey(videoProfile.RateControl)), ShowRateControlDialog);
+            if (videoProfile.RateControl == VideoRateControlPreference.ConstantQuality)
+            {
+                AddOption(Resource.Drawable.ic_fluent_settings_24, "video_quality_qp",
+                    FormatQp(videoProfile.QualityQp), ShowQualityQpDialog);
+            }
+        }
         StartGroup("settings_group_input");
         AddOption(Resource.Drawable.ic_fluent_keyboard_24, "external_keyboard_mode",
             AndroidStrings.Get(ExternalInputPreferences.ReadKeyboardPassthrough(this) ? "external_keyboard_passthrough" : "external_keyboard_local_ime"),
@@ -159,6 +233,222 @@ public sealed partial class SettingsActivity : Activity
         SetContentView(page);
         AndroidTheme.ApplyWindowChrome(this);
         page.RequestApplyInsets();
+        if (previousScrollY > 0)
+            scroll.Post(() => scroll.ScrollTo(0, previousScrollY));
+    }
+
+    static string PresetKey(AndroidExperiencePreset preset) => preset switch
+    {
+        AndroidExperiencePreset.Balanced => "preset_balanced",
+        AndroidExperiencePreset.LowLatency => "preset_low_latency",
+        AndroidExperiencePreset.CrispOffice => "preset_crisp_office",
+        AndroidExperiencePreset.BandwidthSaver => "preset_bandwidth_saver",
+        AndroidExperiencePreset.Compatibility => "preset_compatibility",
+        _ => "preset_custom"
+    };
+
+    static string CodecPriorityKey(AutoCodecPriority priority) => priority switch
+    {
+        AutoCodecPriority.HevcAv1H264 => "video_auto_codec_priority_hevc_av1_h264",
+        AutoCodecPriority.HevcH264 => "video_auto_codec_priority_hevc_h264",
+        AutoCodecPriority.H264Hevc => "video_auto_codec_priority_h264_hevc",
+        _ => "video_auto_codec_priority_av1_hevc_h264"
+    };
+
+    static string EncoderPreferenceKey(VideoEncoderPreference encoder) => encoder switch
+    {
+        VideoEncoderPreference.HardwarePreferred => "video_encoder_hardware",
+        VideoEncoderPreference.SoftwareOnly => "video_encoder_software",
+        _ => "video_encoder_auto"
+    };
+
+    static string RateControlKey(VideoRateControlPreference rateControl) => rateControl switch
+    {
+        VideoRateControlPreference.ConstantBitrate => "video_rate_control_cbr",
+        VideoRateControlPreference.ConstrainedVariableBitrate => "video_rate_control_peak_vbr",
+        VideoRateControlPreference.ConstantQuality => "video_rate_control_constant_quality",
+        _ => "video_rate_control_auto"
+    };
+
+    static string FormatResolution(int? height) => height switch
+    {
+        null => AndroidStrings.Get("video_resolution_original"),
+        2160 => "4K",
+        _ => $"{height}p"
+    };
+
+    static string FormatGop(int seconds) => seconds == 0
+        ? AndroidStrings.Get("video_gop_auto")
+        : AndroidStrings.Format("video_gop_seconds_value", seconds);
+
+    static string FormatQp(int qp) => qp == 0
+        ? AndroidStrings.Get("video_quality_qp_default")
+        : $"QP {qp}";
+
+    void ShowExperiencePresetDialog()
+    {
+        AndroidExperiencePreset[] presets =
+        [
+            AndroidExperiencePreset.Balanced,
+            AndroidExperiencePreset.LowLatency,
+            AndroidExperiencePreset.CrispOffice,
+            AndroidExperiencePreset.BandwidthSaver,
+            AndroidExperiencePreset.Compatibility
+        ];
+        var current = AndroidConnectionPreferences.DetectPreset(this);
+        AndroidTheme.CreateDialogBuilder(this)
+            .SetTitle(AndroidStrings.Get("settings_experience_preset"))!
+            .SetSingleChoiceItems(presets.Select(p => AndroidStrings.Get(PresetKey(p))).ToArray(),
+                Array.IndexOf(presets, current), (sender, e) =>
+                {
+                    AndroidConnectionPreferences.ApplyPreset(this, presets[e.Which]);
+                    (sender as Dialog)?.Dismiss();
+                    ShowSettings();
+                })!
+            .SetNegativeButton(AndroidStrings.Get("cancel"), (_, _) => { })!
+            .Show();
+    }
+
+    void ShowCodecPriorityDialog()
+    {
+        var priorities = AndroidConnectionPreferences.CodecPriorities;
+        var profile = AndroidConnectionPreferences.ReadVideoProfile(this);
+        AndroidTheme.CreateDialogBuilder(this)
+            .SetTitle(AndroidStrings.Get("video_auto_codec_priority"))!
+            .SetSingleChoiceItems(priorities.Select(p => AndroidStrings.Get(CodecPriorityKey(p))).ToArray(),
+                Math.Max(0, Array.IndexOf(priorities, profile.CodecPriority)), (sender, e) =>
+                {
+                    AndroidConnectionPreferences.WriteVideoProfile(this, profile with { CodecPriority = priorities[e.Which] });
+                    (sender as Dialog)?.Dismiss();
+                    ShowSettings();
+                })!
+            .SetNegativeButton(AndroidStrings.Get("cancel"), (_, _) => { })!
+            .Show();
+    }
+
+    void ShowFrameRateDialog()
+    {
+        var rates = AndroidConnectionPreferences.FrameRates;
+        var current = AndroidConnectionPreferences.ReadVideoPreferences(this);
+        AndroidTheme.CreateDialogBuilder(this)
+            .SetTitle(AndroidStrings.Get("video_fps"))!
+            .SetSingleChoiceItems(rates.Select(r => $"{r} FPS").ToArray(),
+                Math.Max(0, Array.IndexOf(rates, current.FramesPerSecond)), (sender, e) =>
+                {
+                    AndroidConnectionPreferences.WriteVideoPreferences(this, current with { FramesPerSecond = rates[e.Which] });
+                    (sender as Dialog)?.Dismiss();
+                    ShowSettings();
+                })!
+            .SetNegativeButton(AndroidStrings.Get("cancel"), (_, _) => { })!
+            .Show();
+    }
+
+    void ShowBitrateDialog()
+    {
+        var bitrates = AndroidConnectionPreferences.Bitrates;
+        var current = AndroidConnectionPreferences.ReadVideoPreferences(this);
+        AndroidTheme.CreateDialogBuilder(this)
+            .SetTitle(AndroidStrings.Get("video_bitrate"))!
+            .SetSingleChoiceItems(bitrates.Select(b => $"{b / 1_000_000d:0.##} Mbps").ToArray(),
+                Math.Max(0, Array.IndexOf(bitrates, current.Bitrate)), (sender, e) =>
+                {
+                    AndroidConnectionPreferences.WriteVideoPreferences(this, current with { Bitrate = bitrates[e.Which] });
+                    (sender as Dialog)?.Dismiss();
+                    ShowSettings();
+                })!
+            .SetNegativeButton(AndroidStrings.Get("cancel"), (_, _) => { })!
+            .Show();
+    }
+
+    void ShowResolutionDialog()
+    {
+        var heights = AndroidConnectionPreferences.MaximumHeights;
+        var current = AndroidConnectionPreferences.ReadVideoPreferences(this);
+        AndroidTheme.CreateDialogBuilder(this)
+            .SetTitle(AndroidStrings.Get("video_resolution"))!
+            .SetSingleChoiceItems(heights.Select(FormatResolution).ToArray(),
+                Math.Max(0, Array.IndexOf(heights, current.MaximumHeight)), (sender, e) =>
+                {
+                    AndroidConnectionPreferences.WriteVideoPreferences(this, current with { MaximumHeight = heights[e.Which] });
+                    (sender as Dialog)?.Dismiss();
+                    ShowSettings();
+                })!
+            .SetNegativeButton(AndroidStrings.Get("cancel"), (_, _) => { })!
+            .Show();
+    }
+
+    void ShowEncoderPreferenceDialog()
+    {
+        VideoEncoderPreference[] encoders = [VideoEncoderPreference.Auto, VideoEncoderPreference.HardwarePreferred, VideoEncoderPreference.SoftwareOnly];
+        var profile = AndroidConnectionPreferences.ReadVideoProfile(this);
+        AndroidTheme.CreateDialogBuilder(this)
+            .SetTitle(AndroidStrings.Get("video_encoder_preference"))!
+            .SetSingleChoiceItems(encoders.Select(enc => AndroidStrings.Get(EncoderPreferenceKey(enc))).ToArray(),
+                Math.Max(0, Array.IndexOf(encoders, profile.Encoder)), (sender, e) =>
+                {
+                    AndroidConnectionPreferences.WriteVideoProfile(this, profile with { Encoder = encoders[e.Which] });
+                    (sender as Dialog)?.Dismiss();
+                    ShowSettings();
+                })!
+            .SetNegativeButton(AndroidStrings.Get("cancel"), (_, _) => { })!
+            .Show();
+    }
+
+    void ShowGopDialog()
+    {
+        var options = AndroidConnectionPreferences.GopSecondsOptions;
+        var profile = AndroidConnectionPreferences.ReadVideoProfile(this);
+        AndroidTheme.CreateDialogBuilder(this)
+            .SetTitle(AndroidStrings.Get("video_gop_seconds"))!
+            .SetSingleChoiceItems(options.Select(FormatGop).ToArray(),
+                Math.Max(0, Array.IndexOf(options, profile.GopSeconds)), (sender, e) =>
+                {
+                    AndroidConnectionPreferences.WriteVideoProfile(this, profile with { GopSeconds = options[e.Which] });
+                    (sender as Dialog)?.Dismiss();
+                    ShowSettings();
+                })!
+            .SetNegativeButton(AndroidStrings.Get("cancel"), (_, _) => { })!
+            .Show();
+    }
+
+    void ShowRateControlDialog()
+    {
+        VideoRateControlPreference[] modes =
+        [
+            VideoRateControlPreference.Auto,
+            VideoRateControlPreference.ConstantBitrate,
+            VideoRateControlPreference.ConstrainedVariableBitrate,
+            VideoRateControlPreference.ConstantQuality
+        ];
+        var profile = AndroidConnectionPreferences.ReadVideoProfile(this);
+        AndroidTheme.CreateDialogBuilder(this)
+            .SetTitle(AndroidStrings.Get("video_rate_control"))!
+            .SetSingleChoiceItems(modes.Select(m => AndroidStrings.Get(RateControlKey(m))).ToArray(),
+                Math.Max(0, Array.IndexOf(modes, profile.RateControl)), (sender, e) =>
+                {
+                    AndroidConnectionPreferences.WriteVideoProfile(this, profile with { RateControl = modes[e.Which] });
+                    (sender as Dialog)?.Dismiss();
+                    ShowSettings();
+                })!
+            .SetNegativeButton(AndroidStrings.Get("cancel"), (_, _) => { })!
+            .Show();
+    }
+
+    void ShowQualityQpDialog()
+    {
+        var options = AndroidConnectionPreferences.QualityQpOptions;
+        var profile = AndroidConnectionPreferences.ReadVideoProfile(this);
+        AndroidTheme.CreateDialogBuilder(this)
+            .SetTitle(AndroidStrings.Get("video_quality_qp"))!
+            .SetSingleChoiceItems(options.Select(FormatQp).ToArray(),
+                Math.Max(0, Array.IndexOf(options, profile.QualityQp)), (sender, e) =>
+                {
+                    AndroidConnectionPreferences.WriteVideoProfile(this, profile with { QualityQp = options[e.Which] });
+                    (sender as Dialog)?.Dismiss();
+                    ShowSettings();
+                })!
+            .SetNegativeButton(AndroidStrings.Get("cancel"), (_, _) => { })!
+            .Show();
     }
 
     static string TransportKey(NetworkMode mode) => mode switch

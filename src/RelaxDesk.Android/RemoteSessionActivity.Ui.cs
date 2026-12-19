@@ -238,7 +238,7 @@ public sealed partial class RemoteSessionActivity
         float heightDp = safeHeight / density;
 
         int overlayPad = Dp(heightDp < 420f ? 10 : 16);
-        connectOverlay.SetPadding(overlayPad + insetLeft, overlayPad + insetTop, overlayPad + insetRight, overlayPad + loginBottom);
+        connectScroll.SetPadding(overlayPad + insetLeft, overlayPad + insetTop, overlayPad + insetRight, overlayPad + loginBottom);
 
         int cardPad = Dp(heightDp < 420f ? 14 : 20);
         connectCard.SetPadding(cardPad, cardPad, cardPad, cardPad);
@@ -525,14 +525,7 @@ public sealed partial class RemoteSessionActivity
                 bool allowResolutionReduction = autoResolution?.Checked ?? videoPreferences.AllowResolutionReduction;
                 videoPreferences = new(VideoFrameRates[fps.SelectedItemPosition], VideoBitrates[bitrate.SelectedItemPosition],
                     automatic.Checked, maximumHeight, allowResolutionReduction);
-                using var prefs = GetSharedPreferences("relaxdesk_video_v1", global::Android.Content.FileCreationMode.Private);
-                using var editor = prefs!.Edit();
-                editor!.PutInt("fps", videoPreferences.FramesPerSecond);
-                editor.PutInt("bitrate", videoPreferences.Bitrate);
-                editor.PutBoolean("automatic", videoPreferences.Automatic);
-                editor.PutInt("maximum_height", videoPreferences.MaximumHeight ?? 0);
-                editor.PutBoolean("allow_resolution_reduction", videoPreferences.AllowResolutionReduction);
-                editor.Apply();
+                AndroidConnectionPreferences.WriteVideoPreferences(this, videoPreferences);
                 session?.ConfigureVideo(videoPreferences);
                 sheet.Dismiss();
             }));

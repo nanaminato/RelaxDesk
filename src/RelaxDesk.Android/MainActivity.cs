@@ -44,6 +44,7 @@ public sealed partial class MainActivity : Activity
     CancellationTokenSource? presenceScan;
     AndroidDefaultNetworkWatch? presenceNetwork;
     readonly SemaphoreSlim presenceSlots = new(4);
+    readonly List<Bitmap> cardThumbnails = [];
     const int ScanConnectionQrRequest = 21;
 
     protected override void OnCreate(Bundle? savedInstanceState)
@@ -111,6 +112,12 @@ public sealed partial class MainActivity : Activity
         presenceScan?.Dispose();
         presenceScan = null;
         base.OnPause();
+    }
+
+    void DisposeCardThumbnails()
+    {
+        foreach (var bmp in cardThumbnails) bmp.Dispose();
+        cardThumbnails.Clear();
     }
 
     public override void OnConfigurationChanged(Configuration newConfig)
@@ -258,6 +265,7 @@ public sealed partial class MainActivity : Activity
         presenceScan?.Dispose();
         presenceScan = presenceForeground ? new CancellationTokenSource() : null;
         pcListContainer.RemoveAllViews();
+        DisposeCardThumbnails();
         var p = AndroidTheme.GetPalette(this);
         var hosts = ConnectionStore.Load(this);
         if (hosts.Count == 0)
@@ -329,9 +337,28 @@ public sealed partial class MainActivity : Activity
         card.Background = AndroidTheme.MakeInteractive(p.CardBackground, Dp(12), p.RippleColor, p.CardStroke, Dp(1));
         card.Elevation = p.IsLight ? Dp(1) : 0f;
 
+        var previewFrame = card.FindViewById<FrameLayout>(Resource.Id.card_preview_frame)!;
+        previewFrame.Background = AndroidTheme.MakeRounded(p.AccentSubtleBg, Dp(8), p.CardStroke, Dp(1));
+        previewFrame.ClipToOutline = true;
+
         var badge = card.FindViewById<ImageView>(Resource.Id.card_pc_badge)!;
-        badge.Background = AndroidTheme.MakeRounded(p.AccentSubtleBg, Dp(12));
         badge.ImageTintList = ColorStateList.ValueOf(p.AccentSubtleText);
+
+        var thumbView = card.FindViewById<ImageView>(Resource.Id.card_pc_thumbnail)!;
+        var thumb = DeviceThumbnailStore.Load(this, entry.Id);
+        if (thumb is not null)
+        {
+            cardThumbnails.Add(thumb);
+            thumbView.SetImageBitmap(thumb);
+            thumbView.Visibility = ViewStates.Visible;
+            badge.Visibility = ViewStates.Gone;
+        }
+        else
+        {
+            thumbView.SetImageDrawable(null);
+            thumbView.Visibility = ViewStates.Gone;
+            badge.Visibility = ViewStates.Visible;
+        }
 
         var nameView = card.FindViewById<TextView>(Resource.Id.card_pc_name)!;
         nameView.Text = string.IsNullOrWhiteSpace(entry.Name) ? entry.Host : entry.Name;
@@ -460,6 +487,8 @@ public sealed partial class MainActivity : Activity
     {
         if (openingSession) return;
         var intent = new Intent(this, typeof(RemoteSessionActivity));
+        if (entry.Id != Guid.Empty)
+            intent.PutExtra(RemoteSessionActivity.ExtraDeviceId, entry.Id.ToString("D"));
         intent.PutExtra(RemoteSessionActivity.ExtraName, entry.Name);
         intent.PutExtra(RemoteSessionActivity.ExtraUser, entry.Username);
         if (entry.Relay is { } relay)

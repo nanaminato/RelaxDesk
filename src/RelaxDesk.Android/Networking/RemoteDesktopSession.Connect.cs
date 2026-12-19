@@ -326,8 +326,12 @@ internal sealed partial class RemoteDesktopSession
             RecoverIceAfterTcpReconnect = preferTcp && datagrams,
             RecoverDirectQuicAfterTcpReconnect = recoverDirectQuic && datagrams,
             H264Only = !OriginalPicture,
-            OfferHevc = PictureMode is AndroidPictureMode.Auto or AndroidPictureMode.Hevc && LiveVideoDecoder.CanDecodeHevc(),
-            OfferAv1 = PictureMode is AndroidPictureMode.Auto or AndroidPictureMode.Av1 && LiveVideoDecoder.CanDecodeAv1(),
+            OfferHevc = !OriginalPicture && VideoProfile.Encoder != VideoEncoderPreference.SoftwareOnly &&
+                PictureMode is AndroidPictureMode.Auto or AndroidPictureMode.Hevc && LiveVideoDecoder.CanDecodeHevc(),
+            OfferAv1 = !OriginalPicture && VideoProfile.Encoder != VideoEncoderPreference.SoftwareOnly &&
+                VideoProfile.CodecPriority is not (AutoCodecPriority.HevcH264 or AutoCodecPriority.H264Hevc) &&
+                PictureMode is AndroidPictureMode.Auto or AndroidPictureMode.Av1 && LiveVideoDecoder.CanDecodeAv1(),
+            RequestedVideoProfile = !OriginalPicture && VideoProfile != new VideoProfile() ? VideoProfile : null,
             DeflateOnly = OriginalPicture,
             OfferLosslessRgbTiles = OriginalPicture,
             RequestPointerSync = true,

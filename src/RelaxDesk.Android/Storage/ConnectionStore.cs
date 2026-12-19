@@ -92,6 +92,7 @@ internal static class ConnectionStore
         Update(context, list => list.RemoveAll(candidate => candidate.Id == entry.Id ||
             entry.Id == Guid.Empty && Matches(candidate, entry)));
         AndroidDefaultNetworkWatch.DirectPaths.Forget(entry.Id);
+        DeviceThumbnailStore.Delete(context, entry.Id);
     }
 
     static bool Matches(SavedHostEntry candidate, SavedHostEntry entry) =>

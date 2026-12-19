@@ -7,6 +7,9 @@ namespace RelaxDesk.Mobile;
 public sealed partial class RemoteSessionActivity
 {
     ImageView frozenVideo = null!;
+    ImageView connectBackdrop = null!;
+    View connectBackdropScrim = null!;
+    Bitmap? connectBackdropBitmap;
     int freezeGeneration;
     bool reconnecting;
 
@@ -59,9 +62,120 @@ public sealed partial class RemoteSessionActivity
         return done.Task;
     }
 
-    void UpdateReconnectScrim() => connectOverlay.SetBackgroundColor(
-        reconnecting && frozenVideo.Visibility == ViewStates.Visible
-            ? Color.Argb(140, 0, 0, 0) : AndroidTheme.GetPalette(this).OverlayScrim);
+    /// <summary>
+    /// Captures a compact thumbnail from the active remote desktop Surface and saves it
+    /// asynchronously for the home screen PC card and blurred connection backdrop.
+    /// </summary>
+    void CaptureDesktopThumbnail(RemoteDesktopSession source)
+    {
+        var targetId = deviceId;
+        if (targetId == Guid.Empty || !DeviceThumbnailStore.IsEnabled(this)) return;
+        if (!ReferenceEquals(source, session) || !source.HasPresentedFrame || IsDestroyed ||
+            activeSurface is not { IsValid: true } || videoSurface.Width <= 0 || videoSurface.Height <= 0)
+            return;
+
+        double scale = Math.Min(1d, Math.Min(480d / videoSurface.Width, 270d / videoSurface.Height));
+        int width = Math.Max(1, (int)Math.Round(videoSurface.Width * scale));
+        int height = Math.Max(1, (int)Math.Round(videoSurface.Height * scale));
+        var appContext = ApplicationContext;
+        if (appContext is null) return;
+
+        Bitmap? bitmap = null;
+        try
+        {
+            bitmap = Bitmap.CreateBitmap(width, height, Bitmap.Config.Argb8888!);
+            PixelCopy.Request(videoSurface, bitmap, new FrameCopy(result =>
+            {
+                if (result == 0)
+                {
+                    var captured = bitmap;
+                    _ = Task.Run(() =>
+                    {
+                        try { DeviceThumbnailStore.Save(appContext, targetId, captured); }
+                        finally { captured.Dispose(); }
+                    });
+                }
+                else
+                {
+                    bitmap.Dispose();
+                }
+            }), uiHandler!);
+        }
+        catch (Exception error) when (error is Java.Lang.IllegalArgumentException or Java.Lang.IllegalStateException or Java.Lang.OutOfMemoryError)
+        {
+            bitmap?.Dispose();
+        }
+    }
+
+    void ApplyConnectBackdrop()
+    {
+        connectBackdrop.SetImageDrawable(null);
+        connectBackdropBitmap?.Dispose();
+        connectBackdropBitmap = null;
+
+        var raw = deviceId != Guid.Empty ? DeviceThumbnailStore.Load(this, deviceId) : null;
+        if (raw is null)
+        {
+            connectBackdrop.Visibility = ViewStates.Gone;
+            connectBackdropScrim.Visibility = ViewStates.Gone;
+            UpdateReconnectScrim();
+            return;
+        }
+
+        if (OperatingSystem.IsAndroidVersionAtLeast(31))
+        {
+            connectBackdropBitmap = raw;
+            connectBackdrop.SetImageBitmap(raw);
+            connectBackdrop.SetRenderEffect(RenderEffect.CreateBlurEffect(28f, 28f, Shader.TileMode.Clamp!));
+        }
+        else
+        {
+            // Soft downscale blur fallback for Android 10-11 (API 29-30).
+            int smallW = Math.Max(1, raw.Width / 8);
+            int smallH = Math.Max(1, raw.Height / 8);
+            using var tiny = Bitmap.CreateScaledBitmap(raw, smallW, smallH, filter: true);
+            connectBackdropBitmap = tiny is not null
+                ? Bitmap.CreateScaledBitmap(tiny, raw.Width, raw.Height, filter: true)
+                : raw;
+            if (!ReferenceEquals(connectBackdropBitmap, raw)) raw.Dispose();
+            connectBackdrop.SetImageBitmap(connectBackdropBitmap);
+        }
+
+        connectBackdrop.ScaleX = 1.08f;
+        connectBackdrop.ScaleY = 1.08f;
+        connectBackdrop.Alpha = 0.48f;
+        connectBackdrop.Visibility = ViewStates.Visible;
+        connectBackdropScrim.Visibility = ViewStates.Visible;
+        UpdateReconnectScrim();
+    }
+
+    void UpdateReconnectScrim()
+    {
+        var palette = AndroidTheme.GetPalette(this);
+        bool liveFrozen = reconnecting && frozenVideo.Visibility == ViewStates.Visible;
+        if (liveFrozen)
+        {
+            connectBackdrop.Visibility = ViewStates.Gone;
+            connectBackdropScrim.Visibility = ViewStates.Gone;
+            connectOverlay.SetBackgroundColor(Color.Argb(140, 0, 0, 0));
+            return;
+        }
+
+        if (connectBackdropBitmap is not null)
+        {
+            connectBackdrop.Visibility = ViewStates.Visible;
+            connectBackdropScrim.Visibility = ViewStates.Visible;
+            connectOverlay.SetBackgroundColor(palette.PageBackground);
+            var bg = palette.PageBackground;
+            connectBackdropScrim.SetBackgroundColor(Color.Argb(palette.IsLight ? 150 : 165, bg.R, bg.G, bg.B));
+        }
+        else
+        {
+            connectBackdrop.Visibility = ViewStates.Gone;
+            connectBackdropScrim.Visibility = ViewStates.Gone;
+            connectOverlay.SetBackgroundColor(palette.OverlayScrim);
+        }
+    }
 
     void ClearFrozenVideo()
     {

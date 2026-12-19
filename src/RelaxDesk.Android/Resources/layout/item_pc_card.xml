@@ -4,71 +4,92 @@
     android:id="@+id/card_root"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:orientation="horizontal"
-    android:gravity="center_vertical"
+    android:orientation="vertical"
     android:background="@drawable/bg_card_dark"
-    android:paddingLeft="14dp"
-    android:paddingTop="14dp"
-    android:paddingRight="8dp"
-    android:paddingBottom="14dp">
+    android:paddingLeft="12dp"
+    android:paddingTop="12dp"
+    android:paddingRight="12dp"
+    android:paddingBottom="12dp">
 
-  <ImageView
-      android:id="@+id/card_pc_badge"
-      android:layout_width="48dp"
-      android:layout_height="48dp"
-      android:layout_marginRight="12dp"
-      android:padding="12dp"
-      android:src="@drawable/ic_fluent_desktop_24"
-      android:contentDescription="@null"
-      android:importantForAccessibility="no"
-      android:background="@drawable/bg_pill_blue" />
+  <FrameLayout
+      android:id="@+id/card_preview_frame"
+      android:layout_width="match_parent"
+      android:layout_height="124dp"
+      android:layout_marginBottom="10dp"
+      android:background="@drawable/bg_pill_blue">
+
+    <ImageView
+        android:id="@+id/card_pc_badge"
+        android:layout_width="38dp"
+        android:layout_height="38dp"
+        android:layout_gravity="center"
+        android:src="@drawable/ic_fluent_desktop_24"
+        android:contentDescription="@null"
+        android:importantForAccessibility="no" />
+
+    <ImageView
+        android:id="@+id/card_pc_thumbnail"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:scaleType="centerCrop"
+        android:visibility="gone"
+        android:contentDescription="@null"
+        android:importantForAccessibility="no" />
+  </FrameLayout>
 
   <LinearLayout
-      android:layout_width="0dp"
+      android:layout_width="match_parent"
       android:layout_height="wrap_content"
-      android:layout_weight="1"
-      android:layout_marginRight="4dp"
-      android:orientation="vertical">
+      android:orientation="horizontal"
+      android:gravity="center_vertical">
 
-    <TextView
-        android:id="@+id/card_pc_name"
-        android:layout_width="match_parent"
+    <LinearLayout
+        android:layout_width="0dp"
         android:layout_height="wrap_content"
-        android:maxLines="1"
-        android:ellipsize="end"
-        android:textSize="16sp"
-        android:textStyle="bold"
-        android:textColor="#FFF2F4F8" />
+        android:layout_weight="1"
+        android:layout_marginRight="4dp"
+        android:orientation="vertical">
 
-    <TextView
-        android:id="@+id/card_pc_route"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="2dp"
-        android:maxLines="1"
-        android:ellipsize="end"
-        android:textSize="13sp"
-        android:textColor="#FFA0AAB9" />
+      <TextView
+          android:id="@+id/card_pc_name"
+          android:layout_width="match_parent"
+          android:layout_height="wrap_content"
+          android:maxLines="1"
+          android:ellipsize="end"
+          android:textSize="15.5sp"
+          android:textStyle="bold"
+          android:textColor="#FFF2F4F8" />
 
-    <TextView
-        android:id="@+id/card_pc_detail"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="3dp"
-        android:maxLines="1"
-        android:ellipsize="end"
-        android:textSize="12.5sp"
-        android:textColor="#FFA0AAB9" />
+      <TextView
+          android:id="@+id/card_pc_route"
+          android:layout_width="match_parent"
+          android:layout_height="wrap_content"
+          android:layout_marginTop="2dp"
+          android:maxLines="1"
+          android:ellipsize="end"
+          android:textSize="12.5sp"
+          android:textColor="#FFA0AAB9" />
+
+      <TextView
+          android:id="@+id/card_pc_detail"
+          android:layout_width="match_parent"
+          android:layout_height="wrap_content"
+          android:layout_marginTop="4dp"
+          android:maxLines="1"
+          android:ellipsize="end"
+          android:textSize="12sp"
+          android:textColor="#FFA0AAB9" />
+    </LinearLayout>
+
+    <ImageButton
+        android:id="@+id/card_btn_edit"
+        android:layout_width="40dp"
+        android:layout_height="40dp"
+        android:padding="9dp"
+        android:src="@drawable/ic_fluent_edit_24"
+        android:background="@android:color/transparent"
+        android:scaleType="centerInside"
+        android:contentDescription="@null"
+        tools:ignore="ContentDescription" />
   </LinearLayout>
-
-  <ImageButton
-      android:id="@+id/card_btn_edit"
-      android:layout_width="40dp"
-      android:layout_height="40dp"
-      android:padding="9dp"
-      android:src="@drawable/ic_fluent_edit_24"
-      android:background="@android:color/transparent"
-      android:scaleType="centerInside"
-      android:contentDescription="@null"
-      tools:ignore="ContentDescription" />
 </LinearLayout>
