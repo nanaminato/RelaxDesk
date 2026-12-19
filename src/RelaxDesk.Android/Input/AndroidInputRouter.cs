@@ -26,12 +26,15 @@ internal sealed class AndroidInputRouter
     readonly Action<float, float, float, float, float> applyLocalScaleAndPan;
     readonly Action onReleaseCaptureAndShowToolbar;
     readonly Action onSendSecureAttention;
-    readonly Action onStickyModifiersAutoReleased;
+    readonly Action onModifiersChanged;
+    readonly Action onClearImeComposing;
+    readonly Action onUnmappableShortcut;
     readonly Action<bool> onPointerCaptureStateChanged;
     readonly Action<bool> onExternalHint;
 
     readonly MouseButtonReconciler buttonReconciler = new();
     readonly InputOwnershipTracker ownership = new();
+    readonly KeyboardInputEngine keyboardEngine;
     readonly ScrollAccumulator scrollAccumulator = new();
     readonly PointerCaptureStateMachine pointerCapture = new();
     readonly InputTrace trace = new();
@@ -39,7 +42,16 @@ internal sealed class AndroidInputRouter
     bool systemPointerHidden;
     int lastCapturedMouseDeviceId = -1;
 
-    public bool KeyboardPassthrough { get; set; } = true;
+    public KeyboardInputMode KeyboardMode
+    {
+        get => keyboardEngine.Mode;
+        set
+        {
+            if (keyboardEngine.Mode == value) return;
+            ReleaseAll("input_mode_changed");
+            keyboardEngine.Mode = value;
+        }
+    }
     public bool EdgeAutoPanEnabled { get; set; } = true;
     public ScrollEmissionMode ScrollMode
     {
@@ -49,6 +61,8 @@ internal sealed class AndroidInputRouter
 
     public InputTrace Trace => trace;
     public InputOwnershipTracker Ownership => ownership;
+    public KeyboardInputEngine Keyboard => keyboardEngine;
+    public ModifierStateManager Modifiers => keyboardEngine.Modifiers;
     public bool IsPointerCaptured => pointerCapture.IsCaptured;
     public PointerCaptureState CaptureState => pointerCapture.State;
 
@@ -64,7 +78,9 @@ internal sealed class AndroidInputRouter
         Action<float, float, float, float, float> applyLocalScaleAndPan,
         Action onReleaseCaptureAndShowToolbar,
         Action onSendSecureAttention,
-        Action onStickyModifiersAutoReleased,
+        Action onModifiersChanged,
+        Action onClearImeComposing,
+        Action onUnmappableShortcut,
         Action<bool> onPointerCaptureStateChanged,
         Action<bool> onExternalHint)
     {
@@ -79,9 +95,12 @@ internal sealed class AndroidInputRouter
         this.applyLocalScaleAndPan = applyLocalScaleAndPan;
         this.onReleaseCaptureAndShowToolbar = onReleaseCaptureAndShowToolbar;
         this.onSendSecureAttention = onSendSecureAttention;
-        this.onStickyModifiersAutoReleased = onStickyModifiersAutoReleased;
+        this.onModifiersChanged = onModifiersChanged;
+        this.onClearImeComposing = onClearImeComposing;
+        this.onUnmappableShortcut = onUnmappableShortcut;
         this.onPointerCaptureStateChanged = onPointerCaptureStateChanged;
         this.onExternalHint = onExternalHint;
+        this.keyboardEngine = new KeyboardInputEngine(ownership);
     }
 
     bool CanSend => getSession() is { CanSendInput: true, InputSuspended: false };
@@ -421,25 +440,30 @@ internal sealed class AndroidInputRouter
         if (device is not null && OperatingSystem.IsAndroidVersionAtLeast(29) && device.IsExternal)
             onExternalHint(false);
 
-        // When RemoteImeEditText has focus (Local IME mode), let IME handle printable keys;
-        // non-text keys are intercepted earlier in DispatchKeyEventPreIme.
-        if (editorHasFocus && !KeyboardPassthrough)
+        if (keyboardEngine.ShouldPhysicalKeyRouteToLocalIme((int)ev.KeyCode, (int)ev.MetaState, editorHasFocus, keyboardEngine.IsImeComposing))
             return false;
 
-        if (editorHasFocus)
+        if (keyboardEngine.ShouldPhysicalKeyEmitDirectUnicode((int)ev.KeyCode, ev.UnicodeChar, (int)ev.MetaState))
         {
-            // Even if passthrough preference is on, when the user explicitly opened the session keyboard
-            // (RemoteImeEditText focused), respect Local IME mode until closed.
-            return false;
+            if (ev.Action == KeyEventActions.Down && CanSend)
+            {
+                string ch = ((char)ev.UnicodeChar).ToString();
+                var chunks = KeyboardInputEngine.BuildUnicodeChunks(ch);
+                var session = getSession();
+                foreach (var item in chunks)
+                    session?.SendInput(item);
+                trace.LogKey(ev, InputRoute.Keyboard, consumed: true, mode: "text_unicode");
+            }
+            return ev.Action is KeyEventActions.Down or KeyEventActions.Up;
         }
 
-        bool consumed = ForwardPhysicalKey(ev, modeLabel: "passthrough");
+        bool consumed = ForwardPhysicalKey(ev, modeLabel: KeyboardMode == KeyboardInputMode.ScancodePreferred ? "scancode" : "auto_physical");
         return consumed;
     }
 
     /// <summary>
     /// Pre-IME interception called from RemoteImeEditText.DispatchKeyEventPreIme
-    /// when Local IME mode is active.
+    /// when the on-screen IME editor has focus.
     /// </summary>
     public bool TryDispatchKeyEventPreIme(KeyEvent ev, bool imeComposing)
     {
@@ -450,10 +474,104 @@ internal sealed class AndroidInputRouter
         if (route != InputRoute.Keyboard)
             return false;
 
-        if (!InputSourceClassifier.IsLocalImeBypassKey((int)ev.KeyCode, (int)ev.MetaState, imeComposing))
+        if (keyboardEngine.ShouldPhysicalKeyRouteToLocalIme((int)ev.KeyCode, (int)ev.MetaState, editorHasFocus: true, imeComposing))
             return false;
 
-        return ForwardPhysicalKey(ev, modeLabel: "local_ime_bypass");
+        return ForwardPhysicalKey(ev, modeLabel: "pre_ime_bypass");
+    }
+
+    public void HandleExtendedModifierTap(RemoteModifier modifier)
+    {
+        var result = keyboardEngine.HandleExtendedModifierTap(modifier, SystemClock.UptimeMillis(), CanSend);
+        DispatchKeyboardResult(result);
+        trace.LogModifier(modifier, keyboardEngine.Modifiers.GetUiState(modifier), keyboardEngine.Modifiers.ActiveModifierMask, result.Outputs.Length);
+    }
+
+    public void HandleExtendedModifierLongPress(RemoteModifier modifier)
+    {
+        var result = keyboardEngine.HandleExtendedModifierLongPress(modifier, CanSend);
+        DispatchKeyboardResult(result);
+        trace.LogModifier(modifier, keyboardEngine.Modifiers.GetUiState(modifier), keyboardEngine.Modifiers.ActiveModifierMask, result.Outputs.Length);
+    }
+
+    public void HandleExtendedKeyTap(int virtualKey, int scanCode, bool extended)
+    {
+        var result = keyboardEngine.HandleExtendedKeyTap(virtualKey, scanCode, extended, CanSend);
+        DispatchKeyboardResult(result);
+    }
+
+    public void HandleExtendedShiftedKeyTap(int virtualKey, int scanCode)
+    {
+        var result = keyboardEngine.HandleExtendedShiftedKeyTap(virtualKey, scanCode, CanSend);
+        DispatchKeyboardResult(result);
+    }
+
+    public bool HandleImeCommitText(string text, long timestampMs)
+    {
+        var result = keyboardEngine.HandleImeCommitText(text, timestampMs, CanSend);
+        DispatchKeyboardResult(result);
+        trace.LogIme("commit", KeyboardMode, text.Length, keyboardEngine.Modifiers.ActiveModifierMask, result.RouteKind, result.Outputs.Length);
+        return result.Consumed;
+    }
+
+    public bool HandleImeSetComposingText(string text, long timestampMs)
+    {
+        var result = keyboardEngine.HandleImeSetComposingText(text, timestampMs, CanSend);
+        DispatchKeyboardResult(result);
+        if (result.Consumed || result.Outputs.Length > 0)
+            trace.LogIme("composing", KeyboardMode, text.Length, keyboardEngine.Modifiers.ActiveModifierMask, result.RouteKind, result.Outputs.Length);
+        return result.Consumed;
+    }
+
+    public bool HandleImeFinishComposingText(long timestampMs)
+    {
+        var result = keyboardEngine.HandleImeFinishComposingText(timestampMs, CanSend);
+        DispatchKeyboardResult(result);
+        if (result.Outputs.Length > 0 || result.UnmappableShortcutFeedback)
+            trace.LogIme("finish", KeyboardMode, 0, keyboardEngine.Modifiers.ActiveModifierMask, result.RouteKind, result.Outputs.Length);
+        return result.Consumed;
+    }
+
+    public void HandleImeDeleteSurroundingText(int beforeLength, int afterLength)
+    {
+        var result = keyboardEngine.HandleImeDeleteSurroundingText(beforeLength, afterLength, CanSend);
+        DispatchKeyboardResult(result);
+        trace.LogIme("delete", KeyboardMode, beforeLength + afterLength, keyboardEngine.Modifiers.ActiveModifierMask, result.RouteKind, result.Outputs.Length);
+    }
+
+    public bool HandleImeKeyEvent(KeyEvent ev, long timestampMs)
+    {
+        if (ev.Action is not (KeyEventActions.Down or KeyEventActions.Up))
+            return false;
+        bool isDown = ev.Action == KeyEventActions.Down;
+        var result = keyboardEngine.HandleImeKeyEvent(
+            (int)ev.KeyCode,
+            ev.ScanCode,
+            ev.UnicodeChar,
+            (int)ev.MetaState,
+            isDown,
+            timestampMs,
+            CanSend);
+        DispatchKeyboardResult(result);
+        if (isDown && result.Consumed)
+            trace.LogIme("key", KeyboardMode, 0, keyboardEngine.Modifiers.ActiveModifierMask, result.RouteKind, result.Outputs.Length);
+        return result.Consumed;
+    }
+
+    void DispatchKeyboardResult(KeyboardDispatchResult result)
+    {
+        var session = getSession();
+        if (session is not null && result.Outputs.Length > 0)
+        {
+            foreach (var item in result.Outputs)
+                session.SendInput(item);
+        }
+        if (result.ClearImeComposing)
+            onClearImeComposing();
+        if (result.ModifiersChanged)
+            onModifiersChanged();
+        if (result.UnmappableShortcutFeedback)
+            onUnmappableShortcut();
     }
 
     bool ForwardPhysicalKey(KeyEvent ev, string modeLabel)
@@ -519,25 +637,36 @@ internal sealed class AndroidInputRouter
             if (toSend is not null)
                 session.SendInput(toSend);
 
-            // Auto-release StickyUi modifiers when a physical non-modifier key completes a tap
-            if (!IsModifierVk(vk))
-                ReleaseStickyUiModifiers();
+            // Auto-release OneShot UI modifiers when a physical non-modifier key completes a tap;
+            // Locked UI modifiers remain active until explicitly unlocked.
+            if (!ModifierStateManager.IsModifierVirtualKey(vk))
+                ReleaseOneShotUiModifiers();
         }
 
         trace.LogKey(ev, InputRoute.Keyboard, consumed: true, mode: modeLabel);
         return true;
     }
 
-    static bool IsModifierVk(int vk) => vk is 0xA0 or 0xA1 or 0xA2 or 0xA3 or 0xA4 or 0xA5 or 0x5B or 0x5C;
-
-    public void ReleaseStickyUiModifiers()
+    public void ReleaseOneShotUiModifiers()
     {
-        var released = ownership.ReleaseOwner(InputOwner.StickyUi);
+        var released = keyboardEngine.Modifiers.ReleaseOneShotUiModifiers();
         if (released.Length == 0) return;
         var session = getSession();
         foreach (var item in released)
             session?.SendInput(item);
-        onStickyModifiersAutoReleased();
+        onModifiersChanged();
+    }
+
+    public void ReleaseAllUiModifiers()
+    {
+        var released = keyboardEngine.Modifiers.ReleaseAllUiModifiers();
+        if (released.Length > 0)
+        {
+            var session = getSession();
+            foreach (var item in released)
+                session?.SendInput(item);
+        }
+        onModifiersChanged();
     }
 
     public void OnDeviceRemoved(int deviceId)
@@ -556,27 +685,26 @@ internal sealed class AndroidInputRouter
 
     public void ReleaseKeyboardDevices(string reason)
     {
-        // Release all non-button device-owned inputs (keyboard keys)
-        var released = ownership.ReleaseAll();
+        var released = keyboardEngine.ResetAll(includeProtocolRelease: true);
         var session = getSession();
         foreach (var item in released)
             session?.SendInput(item);
         buttonReconciler.Reset();
         scrollAccumulator.Reset();
-        onStickyModifiersAutoReleased();
+        onModifiersChanged();
         trace.LogRelease(reason, released.Length, buttonReconciler.DuplicateSuppressedCount, ownership.OrphanReleaseCount);
     }
 
     public void ReleaseAll(string reason)
     {
-        var released = ownership.ReleaseAll();
+        var released = keyboardEngine.ResetAll(includeProtocolRelease: true);
         var session = getSession();
         foreach (var item in released)
             session?.SendInput(item);
         buttonReconciler.Reset();
         scrollAccumulator.Reset();
         RestoreSystemPointer();
-        onStickyModifiersAutoReleased();
+        onModifiersChanged();
         trace.LogRelease(reason, released.Length, buttonReconciler.DuplicateSuppressedCount, ownership.OrphanReleaseCount);
     }
 
@@ -586,10 +714,10 @@ internal sealed class AndroidInputRouter
     /// </summary>
     public void OnSessionInputsReleased()
     {
-        ownership.Reset();
+        keyboardEngine.OnSessionInputsReleased();
         buttonReconciler.Reset();
         scrollAccumulator.Reset();
-        onStickyModifiersAutoReleased();
+        onModifiersChanged();
         trace.LogRelease("session_reset", 0, buttonReconciler.DuplicateSuppressedCount, ownership.OrphanReleaseCount);
     }
 

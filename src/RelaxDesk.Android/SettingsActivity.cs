@@ -205,9 +205,9 @@ public sealed partial class SettingsActivity : Activity
             }
         }
         StartGroup("settings_group_input");
-        AddOption(Resource.Drawable.ic_fluent_keyboard_24, "external_keyboard_mode",
-            AndroidStrings.Get(ExternalInputPreferences.ReadKeyboardPassthrough(this) ? "external_keyboard_passthrough" : "external_keyboard_local_ime"),
-            ShowExternalKeyboardModeDialog);
+        AddOption(Resource.Drawable.ic_fluent_keyboard_24, "keyboard_input_mode_title",
+            AndroidStrings.Get(KeyboardInputModeKey(ExternalInputPreferences.ReadKeyboardInputMode(this))),
+            ShowKeyboardInputModeDialog);
         AddOption(Resource.Drawable.ic_fluent_mouse_24, "edge_auto_pan_title",
             AndroidStrings.Get(ExternalInputPreferences.ReadEdgeAutoPan(this) ? "session_state_on" : "session_state_off"),
             () =>
@@ -636,22 +636,31 @@ public sealed partial class SettingsActivity : Activity
             .Show();
     }
 
-    void ShowExternalKeyboardModeDialog()
+    static string KeyboardInputModeKey(RelaxDesk.Mobile.Media.Input.KeyboardInputMode mode) => mode switch
     {
-        string[] labels =
+        RelaxDesk.Mobile.Media.Input.KeyboardInputMode.ScancodePreferred => "keyboard_input_mode_scancode",
+        RelaxDesk.Mobile.Media.Input.KeyboardInputMode.TextInput => "keyboard_input_mode_text",
+        _ => "keyboard_input_mode_auto"
+    };
+
+    void ShowKeyboardInputModeDialog()
+    {
+        RelaxDesk.Mobile.Media.Input.KeyboardInputMode[] modes =
         [
-            AndroidStrings.Get("external_keyboard_passthrough"),
-            AndroidStrings.Get("external_keyboard_local_ime")
+            RelaxDesk.Mobile.Media.Input.KeyboardInputMode.Auto,
+            RelaxDesk.Mobile.Media.Input.KeyboardInputMode.ScancodePreferred,
+            RelaxDesk.Mobile.Media.Input.KeyboardInputMode.TextInput
         ];
-        int checkedIndex = ExternalInputPreferences.ReadKeyboardPassthrough(this) ? 0 : 1;
+        var current = ExternalInputPreferences.ReadKeyboardInputMode(this);
         AndroidTheme.CreateDialogBuilder(this)
-            .SetTitle(AndroidStrings.Get("external_keyboard_mode"))!
-            .SetSingleChoiceItems(labels, checkedIndex, (sender, e) =>
-            {
-                ExternalInputPreferences.WriteKeyboardPassthrough(this, e.Which == 0);
-                (sender as Dialog)?.Dismiss();
-                ShowSettings();
-            })!
+            .SetTitle(AndroidStrings.Get("keyboard_input_mode_title"))!
+            .SetSingleChoiceItems(modes.Select(m => AndroidStrings.Get(KeyboardInputModeKey(m))).ToArray(),
+                Math.Max(0, Array.IndexOf(modes, current)), (sender, e) =>
+                {
+                    ExternalInputPreferences.WriteKeyboardInputMode(this, modes[e.Which]);
+                    (sender as Dialog)?.Dismiss();
+                    ShowSettings();
+                })!
             .SetNegativeButton(AndroidStrings.Get("cancel"), (_, _) => { })!
             .Show();
     }

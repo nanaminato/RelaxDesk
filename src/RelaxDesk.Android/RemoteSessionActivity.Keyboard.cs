@@ -6,6 +6,7 @@ using Android.Views.InputMethods;
 using Android.Widget;
 using RelaxDesk.Core.Input;
 using RelaxDesk.Core.Protocol;
+using RelaxDesk.Mobile.Media.Input;
 using CoreRemoteInput = RelaxDesk.Core.Input.RemoteInput;
 using Orientation = Android.Widget.Orientation;
 using Resource = RelaxDesk.Android.Resource;
@@ -22,8 +23,8 @@ public sealed partial class RemoteSessionActivity
     readonly List<SessionKey> keyboardKeys = [];
     readonly List<SessionKey> barKeys = [];
     readonly List<(View Cell, int Weight)> extendedCells = [];
-    bool stickyCtrl, stickyAlt, stickyShift, stickyWin, stickyAltGr;
     bool showingNumericPage = true;
+    long lastUnmappableToastMs;
 
     void BuildKeyboard()
     {
@@ -34,11 +35,11 @@ public sealed partial class RemoteSessionActivity
         extraKeysBar.FillViewport = true;
         barKeys.Clear();
 
-        winKey = MakeKeyboardKey("Win", () => ToggleModifier(ref stickyWin, winKey, 0x5B, 0x5B, true), modifier: true);
-        shiftKey = MakeKeyboardKey("Shift", () => ToggleModifier(ref stickyShift, shiftKey, 0xA0, 0x2A, false), modifier: true);
-        ctrlKey = MakeKeyboardKey("Ctrl", () => ToggleModifier(ref stickyCtrl, ctrlKey, 0xA2, 0x1D, false), modifier: true);
-        altKey = MakeKeyboardKey("Alt", () => ToggleModifier(ref stickyAlt, altKey, 0xA4, 0x38, false), modifier: true);
-        altGrKey = MakeKeyboardKey("AltGr", () => ToggleModifier(ref stickyAltGr, altGrKey, 0xA5, 0x38, true), modifier: true);
+        winKey = MakeModifierKey("Win", RemoteModifier.LeftWin);
+        shiftKey = MakeModifierKey("Shift", RemoteModifier.LeftShift);
+        ctrlKey = MakeModifierKey("Ctrl", RemoteModifier.LeftCtrl);
+        altKey = MakeModifierKey("Alt", RemoteModifier.LeftAlt);
+        altGrKey = MakeModifierKey("AltGr", RemoteModifier.RightAlt);
         AddBarKey(extraKeysRow, winKey);
         AddBarKey(extraKeysRow, shiftKey);
         AddBarKey(extraKeysRow, ctrlKey);
@@ -60,6 +61,18 @@ public sealed partial class RemoteSessionActivity
         BuildAdditionalKeyboard();
     }
 
+    SessionKey MakeModifierKey(string text, RemoteModifier modifier)
+    {
+        var key = MakeKeyboardKey(text, () => inputRouter?.HandleExtendedModifierTap(modifier), modifier: true);
+        key.LongClickable = true;
+        key.LongClick += (_, e) =>
+        {
+            inputRouter?.HandleExtendedModifierLongPress(modifier);
+            e.Handled = true;
+        };
+        return key;
+    }
+
     SessionKey MakeKeyboardKey(string text, Action action, bool modifier = false, float textSize = 12f,
         int? iconResource = null, string? contentDescription = null)
     {
@@ -69,7 +82,7 @@ public sealed partial class RemoteSessionActivity
         };
         key.Click += (_, _) => action();
         keyboardKeys.Add(key);
-        PaintKeyboardKey(key, false);
+        PaintKeyboardKey(key, ModifierLatchState.Inactive);
         return key;
     }
 
@@ -175,89 +188,111 @@ public sealed partial class RemoteSessionActivity
         extraKeysBar.Elevation = Dp(4);
         additionalKeyboardPanel.Background = AndroidTheme.MakeRounded(palette.SessionPillBg, Dp(12), palette.SessionPillStroke, Dp(1));
         additionalKeyboardPanel.Elevation = Dp(6);
-        foreach (var key in keyboardKeys) PaintKeyboardKey(key, IsKeyActive(key));
+        foreach (var key in keyboardKeys) PaintKeyboardKey(key, GetKeyLatchState(key));
     }
 
-    bool IsKeyActive(SessionKey key) =>
-        (ReferenceEquals(key, ctrlKey) && stickyCtrl) ||
-        (ReferenceEquals(key, altKey) && stickyAlt) ||
-        (ReferenceEquals(key, shiftKey) && stickyShift) ||
-        (ReferenceEquals(key, winKey) && stickyWin) ||
-        (ReferenceEquals(key, altGrKey) && stickyAltGr);
+    ModifierLatchState GetKeyLatchState(SessionKey key)
+    {
+        if (inputRouter is null) return ModifierLatchState.Inactive;
+        if (ReferenceEquals(key, ctrlKey)) return inputRouter.Modifiers.GetUiState(RemoteModifier.LeftCtrl);
+        if (ReferenceEquals(key, altKey)) return inputRouter.Modifiers.GetUiState(RemoteModifier.LeftAlt);
+        if (ReferenceEquals(key, shiftKey)) return inputRouter.Modifiers.GetUiState(RemoteModifier.LeftShift);
+        if (ReferenceEquals(key, winKey)) return inputRouter.Modifiers.GetUiState(RemoteModifier.LeftWin);
+        if (ReferenceEquals(key, altGrKey)) return inputRouter.Modifiers.GetUiState(RemoteModifier.RightAlt);
+        return ModifierLatchState.Inactive;
+    }
 
-    void PaintKeyboardKey(SessionKey key, bool active)
+    void PaintKeyboardKey(SessionKey key, ModifierLatchState state)
     {
         var palette = AndroidTheme.GetPalette(this);
-        key.Background = AndroidTheme.MakeInteractive(active ? palette.AccentBg : palette.KeyBg, Dp(6),
+        bool active = state != ModifierLatchState.Inactive;
+        bool locked = state == ModifierLatchState.Locked;
+
+        key.Background = AndroidTheme.MakeInteractive(
+            active ? palette.AccentBg : palette.KeyBg,
+            Dp(6),
             active ? Color.ParseColor("#33FFFFFF") : palette.RippleColor,
-            active ? null : palette.CardStroke, active ? 0 : Dp(1));
+            locked ? palette.AccentText : active ? null : palette.CardStroke,
+            locked ? Dp(2) : active ? 0 : Dp(1));
+
         var foreground = active ? palette.AccentText : palette.KeyText;
         key.Label.SetTextColor(foreground);
+        key.Label.SetTypeface(null, locked ? TypefaceStyle.Bold : TypefaceStyle.Normal);
         key.IconView?.ImageTintList = ColorStateList.ValueOf(foreground);
-        key.Indicator?.SetBackgroundColor(active ? palette.AccentText : palette.HintText);
+
+        if (key.Indicator is { } indicator)
+        {
+            indicator.SetBackgroundColor(active ? palette.AccentText : palette.HintText);
+            if (indicator.LayoutParameters is FrameLayout.LayoutParams lp)
+            {
+                int w = Dp(locked ? 26 : 18);
+                int h = Dp(locked ? 3 : 2);
+                if (lp.Width != w || lp.Height != h)
+                {
+                    lp.Width = w;
+                    lp.Height = h;
+                    indicator.LayoutParameters = lp;
+                }
+            }
+        }
+
+        if (key.LockDot is { } dot)
+        {
+            dot.Visibility = locked ? ViewStates.Visible : ViewStates.Gone;
+            if (locked)
+                dot.Background = AndroidTheme.MakeRounded(palette.AccentText, Dp(3));
+        }
+
+        if (key.BaseText.Length > 0 && key.Indicator is not null)
+        {
+            key.ContentDescription = state switch
+            {
+                ModifierLatchState.OneShot => AndroidStrings.Format("keyboard_modifier_oneshot", key.BaseText),
+                ModifierLatchState.Locked => AndroidStrings.Format("keyboard_modifier_locked", key.BaseText),
+                _ => key.BaseText
+            };
+        }
     }
 
-    void ToggleModifier(ref bool state, SessionKey key, int vk, int scan, bool ext)
+    void RefreshModifierKeyVisuals()
     {
-        if (session is null)
-        {
-            state = false;
-            PaintKeyboardKey(key, false);
-            return;
-        }
-        state = !state;
-        PaintKeyboardKey(key, state);
-        // A modifier stays down until the next tap key completes the chord,
-        // until the user taps it again, or until the keyboard is dismissed.
-        var input = new CoreRemoteInput("key", VirtualKey: vk, ScanCode: scan, Extended: ext, Up: !state);
-        if (inputRouter is not null)
-        {
-            if (state) inputRouter.TrySendOwnedPress(RelaxDesk.Mobile.Media.Input.InputOwner.StickyUi, input);
-            else inputRouter.TrySendOwnedRelease(RelaxDesk.Mobile.Media.Input.InputOwner.StickyUi, input);
-        }
-        else
-        {
-            session.SendInput(input);
-        }
-    }
-
-    void ClearStickyModifiersVisual()
-    {
-        if (stickyAltGr) { stickyAltGr = false; PaintKeyboardKey(altGrKey, false); }
-        if (stickyWin) { stickyWin = false; PaintKeyboardKey(winKey, false); }
-        if (stickyShift) { stickyShift = false; PaintKeyboardKey(shiftKey, false); }
-        if (stickyAlt) { stickyAlt = false; PaintKeyboardKey(altKey, false); }
-        if (stickyCtrl) { stickyCtrl = false; PaintKeyboardKey(ctrlKey, false); }
+        if (ctrlKey is null) return;
+        PaintKeyboardKey(winKey, GetKeyLatchState(winKey));
+        PaintKeyboardKey(shiftKey, GetKeyLatchState(shiftKey));
+        PaintKeyboardKey(ctrlKey, GetKeyLatchState(ctrlKey));
+        PaintKeyboardKey(altKey, GetKeyLatchState(altKey));
+        PaintKeyboardKey(altGrKey, GetKeyLatchState(altGrKey));
     }
 
     void ReleaseStickyModifiers()
     {
-        if (stickyAltGr) ToggleModifier(ref stickyAltGr, altGrKey, 0xA5, 0x38, true);
-        if (stickyWin) ToggleModifier(ref stickyWin, winKey, 0x5B, 0x5B, true);
-        if (stickyShift) ToggleModifier(ref stickyShift, shiftKey, 0xA0, 0x2A, false);
-        if (stickyAlt) ToggleModifier(ref stickyAlt, altKey, 0xA4, 0x38, false);
-        if (stickyCtrl) ToggleModifier(ref stickyCtrl, ctrlKey, 0xA2, 0x1D, false);
+        inputRouter?.ReleaseAllUiModifiers();
     }
 
     void SendTapKey(int vk, int scan, bool ext)
     {
+        if (inputRouter is not null)
+        {
+            inputRouter.HandleExtendedKeyTap(vk, scan, ext);
+            return;
+        }
         if (session is null) return;
         session.SendInput(new CoreRemoteInput("key", VirtualKey: vk, ScanCode: scan, Extended: ext, Up: false));
         session.SendInput(new CoreRemoteInput("key", VirtualKey: vk, ScanCode: scan, Extended: ext, Up: true));
-        ReleaseStickyModifiers();
     }
 
     void SendShiftedSymbol(int vk, int scan)
     {
+        if (inputRouter is not null)
+        {
+            inputRouter.HandleExtendedShiftedKeyTap(vk, scan);
+            return;
+        }
         if (session is null) return;
-        bool temporaryShift = !stickyShift;
-        if (temporaryShift)
-            session.SendInput(new CoreRemoteInput("key", VirtualKey: 0xA0, ScanCode: 0x2A, Extended: false, Up: false));
+        session.SendInput(new CoreRemoteInput("key", VirtualKey: 0xA0, ScanCode: 0x2A, Extended: false, Up: false));
         session.SendInput(new CoreRemoteInput("key", VirtualKey: vk, ScanCode: scan, Extended: false, Up: false));
         session.SendInput(new CoreRemoteInput("key", VirtualKey: vk, ScanCode: scan, Extended: false, Up: true));
-        if (temporaryShift)
-            session.SendInput(new CoreRemoteInput("key", VirtualKey: 0xA0, ScanCode: 0x2A, Extended: false, Up: true));
-        ReleaseStickyModifiers();
+        session.SendInput(new CoreRemoteInput("key", VirtualKey: 0xA0, ScanCode: 0x2A, Extended: false, Up: true));
     }
 
     void SendBackspace() => SendTapKey(0x08, 0x0E, false);
@@ -268,7 +303,15 @@ public sealed partial class RemoteSessionActivity
         if (session is null) return;
         session.SendInput(new CoreRemoteInput("button", Button: 2, Up: false));
         session.SendInput(new CoreRemoteInput("button", Button: 2, Up: true));
-        ReleaseStickyModifiers();
+        inputRouter?.ReleaseOneShotUiModifiers();
+    }
+
+    void ShowUnmappableShortcutFeedback()
+    {
+        long now = global::Android.OS.SystemClock.UptimeMillis();
+        if (now - lastUnmappableToastMs < 1500) return;
+        lastUnmappableToastMs = now;
+        Toast.MakeText(this, AndroidStrings.Get("keyboard_shortcut_unmappable"), ToastLength.Short)?.Show();
     }
 
     void ToggleKeyboard()
@@ -300,11 +343,14 @@ public sealed partial class RemoteSessionActivity
         keyboardIme.SetHintTextColor(Color.Transparent);
         keyboardIme.SetBackgroundColor(Color.Transparent);
         keyboardIme.SetPadding(0, 0, 0, 0);
-        keyboardIme.TextCommitted = SendBridgedText;
-        keyboardIme.Backspace = SendBackspace;
-        keyboardIme.Enter = SendEnter;
+        keyboardIme.TextCommitted = (text, ts) => inputRouter?.HandleImeCommitText(text, ts) == true;
+        keyboardIme.ComposingTextUpdated = (text, ts) => inputRouter?.HandleImeSetComposingText(text, ts) == true;
+        keyboardIme.ComposingFinished = ts => inputRouter?.HandleImeFinishComposingText(ts) == true;
+        keyboardIme.DeleteSurrounding = (before, after) => inputRouter?.HandleImeDeleteSurroundingText(before, after);
+        keyboardIme.ImeKeyHandler = (ev, ts) => inputRouter?.HandleImeKeyEvent(ev, ts) == true;
         keyboardIme.PreImeKeyHandler = (ev, composing) =>
             inputRouter is not null && inputRouter.TryDispatchKeyEventPreIme(ev, composing);
+        keyboardIme.QueryComposing = () => inputRouter?.Keyboard.IsImeComposing == true;
         var frame = (FrameLayout)sessionRoot;
         var lp = new FrameLayout.LayoutParams(Dp(1), Dp(1)) { Gravity = GravityFlags.Top | GravityFlags.Start };
         int overlayIndex = frame.IndexOfChild(connectOverlay);
@@ -312,70 +358,18 @@ public sealed partial class RemoteSessionActivity
         else frame.AddView(keyboardIme, overlayIndex, lp);
     }
 
-    void SendBridgedText(string text)
+    void UpdateImeInputType()
     {
-        if (session is not { CanSendInput: true, InputSuspended: false } target) return;
-        int offset = 0;
-        bool modifiers = stickyCtrl || stickyAlt || stickyShift || stickyWin || stickyAltGr;
-        if (modifiers)
+        if (keyboardIme is null || inputRouter is null) return;
+        var desired = inputRouter.KeyboardMode == KeyboardInputMode.ScancodePreferred
+            ? global::Android.Text.InputTypes.ClassText | global::Android.Text.InputTypes.TextFlagNoSuggestions
+            : global::Android.Text.InputTypes.ClassText;
+        if (keyboardIme.InputType != desired)
         {
-            // Modifier + character committed by the IME becomes a real chord
-            // (Ctrl+C, Win+R, ...), while ordinary typing stays Unicode text.
-            if (text.Length > 0 && TryMapCharacter(text[0], out int vk, out int scan))
-            {
-                SendTapKey(vk, scan, false);
-                offset = 1;
-            }
-            else
-            {
-                ReleaseStickyModifiers();
-            }
+            keyboardIme.InputType = desired;
+            if (keyboardOpen)
+                (GetSystemService(InputMethodService) as InputMethodManager)?.RestartInput(keyboardIme);
         }
-        while (offset < text.Length)
-        {
-            int length = Math.Min(512, text.Length - offset);
-            if (offset + length < text.Length && char.IsHighSurrogate(text[offset + length - 1])) length--;
-            if (length <= 0) break;
-            string chunk = text.Substring(offset, length);
-            if (InputProtocol.TextValid(chunk)) target.SendInput(new CoreRemoteInput("text", Text: chunk));
-            offset += length;
-        }
-    }
-
-    static bool TryMapCharacter(char c, out int vk, out int scan)
-    {
-        char upper = char.ToUpperInvariant(c);
-        if (upper is >= 'A' and <= 'Z')
-        {
-            vk = upper;
-            scan = upper switch
-            {
-                'A' => 0x1E, 'B' => 0x30, 'C' => 0x2E, 'D' => 0x20, 'E' => 0x12, 'F' => 0x21,
-                'G' => 0x22, 'H' => 0x23, 'I' => 0x17, 'J' => 0x24, 'K' => 0x25, 'L' => 0x26,
-                'M' => 0x32, 'N' => 0x31, 'O' => 0x18, 'P' => 0x19, 'Q' => 0x10, 'R' => 0x13,
-                'S' => 0x1F, 'T' => 0x14, 'U' => 0x16, 'V' => 0x2F, 'W' => 0x11, 'X' => 0x2D,
-                'Y' => 0x15, 'Z' => 0x2C, _ => 0
-            };
-            return true;
-        }
-        if (c is >= '0' and <= '9')
-        {
-            vk = c;
-            scan = c switch
-            {
-                '0' => 0x0B, '1' => 0x02, '2' => 0x03, '3' => 0x04, '4' => 0x05,
-                '5' => 0x06, '6' => 0x07, '7' => 0x08, '8' => 0x09, '9' => 0x0A, _ => 0
-            };
-            return true;
-        }
-        if (c == ' ')
-        {
-            vk = 0x20;
-            scan = 0x39;
-            return true;
-        }
-        vk = scan = 0;
-        return false;
     }
 
     void ShowSystemKeyboard()
@@ -402,6 +396,7 @@ public sealed partial class RemoteSessionActivity
         bool wasOpen = keyboardOpen;
         (GetSystemService(InputMethodService) as InputMethodManager)?
             .HideSoftInputFromWindow(keyboardIme.WindowToken, HideSoftInputFlags.None);
+        inputRouter?.Keyboard.DiscardImeComposingState();
         ReleaseStickyModifiers();
         keyboardOpen = false;
         additionalKeyboardPanel.Visibility = ViewStates.Gone;
@@ -576,13 +571,16 @@ public sealed partial class RemoteSessionActivity
 
 sealed class SessionKey : FrameLayout
 {
+    public string BaseText { get; }
     public TextView Label { get; }
     public ImageView? IconView { get; }
     public View? Indicator { get; }
+    public View? LockDot { get; }
 
     public SessionKey(Context context, string text, bool modifier, float textSizeSp = 12f, int? iconResource = null)
         : base(context)
     {
+        BaseText = text;
         Clickable = true;
         Focusable = true;
         Label = new TextView(context) { Text = text, TextSize = textSizeSp, Gravity = GravityFlags.Center };
@@ -609,6 +607,13 @@ sealed class SessionKey : FrameLayout
             {
                 Gravity = GravityFlags.Bottom | GravityFlags.CenterHorizontal,
                 BottomMargin = Dp(context, 4)
+            });
+            LockDot = new View(context) { Visibility = ViewStates.Gone };
+            AddView(LockDot, new LayoutParams(Dp(context, 5), Dp(context, 5))
+            {
+                Gravity = GravityFlags.Top | GravityFlags.End,
+                TopMargin = Dp(context, 4),
+                RightMargin = Dp(context, 4)
             });
         }
     }

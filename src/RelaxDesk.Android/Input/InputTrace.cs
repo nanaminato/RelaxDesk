@@ -65,6 +65,25 @@ internal sealed class InputTrace
         global::Android.Util.Log.Info(Tag, $"device action={action} dev={deviceId} {summary}");
     }
 
+    public void LogIme(string action, KeyboardInputMode mode, int textLength, int modMask, string routeKind, int packetCount)
+    {
+        if (!DiagnosticLogPreference.Enabled) return;
+        if (!TryReserveSlot()) return;
+
+        // Privacy guarantee: never log actual text content or characters.
+        global::Android.Util.Log.Info(Tag,
+            $"ime act={action} mode={mode} len={textLength} mods=0x{modMask:X2} route={routeKind} out={packetCount}");
+    }
+
+    public void LogModifier(RemoteModifier modifier, ModifierLatchState state, int modMask, int packetCount)
+    {
+        if (!DiagnosticLogPreference.Enabled) return;
+        if (!TryReserveSlot()) return;
+
+        global::Android.Util.Log.Info(Tag,
+            $"mod key={modifier} state={state} mask=0x{modMask:X2} out={packetCount}");
+    }
+
     bool TryReserveSlot()
     {
         if (loggedCount < MaximumEntries)

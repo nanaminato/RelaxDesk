@@ -10,24 +10,42 @@ internal static class ExternalInputPreferences
 {
     const string PrefsName = "relaxdesk_input_v1";
     const string KeyKeyboardPassthrough = "external_keyboard_passthrough";
+    const string KeyKeyboardInputMode = "keyboard_input_mode";
     const string KeyScrollPrecision = "scroll_precision";
     const string KeyEdgeAutoPan = "edge_auto_pan";
     const string KeyHintMouseShown = "hint_external_mouse_shown";
     const string KeyHintKeyboardShown = "hint_external_keyboard_shown";
 
-    public static bool ReadKeyboardPassthrough(Context context)
+    public static KeyboardInputMode ReadKeyboardInputMode(Context context)
     {
         using var prefs = context.GetSharedPreferences(PrefsName, FileCreationMode.Private);
-        return prefs?.GetBoolean(KeyKeyboardPassthrough, true) ?? true;
+        if (prefs is null) return KeyboardInputMode.Auto;
+        if (prefs.Contains(KeyKeyboardInputMode))
+        {
+            int raw = prefs.GetInt(KeyKeyboardInputMode, (int)KeyboardInputMode.Auto);
+            return raw is >= (int)KeyboardInputMode.Auto and <= (int)KeyboardInputMode.TextInput
+                ? (KeyboardInputMode)raw
+                : KeyboardInputMode.Auto;
+        }
+        // Migrate legacy external keyboard preference: explicit Local IME -> TextInput, otherwise Auto.
+        bool legacyPassthrough = prefs.GetBoolean(KeyKeyboardPassthrough, true);
+        return legacyPassthrough ? KeyboardInputMode.Auto : KeyboardInputMode.TextInput;
     }
 
-    public static void WriteKeyboardPassthrough(Context context, bool passthrough)
+    public static void WriteKeyboardInputMode(Context context, KeyboardInputMode mode)
     {
         using var prefs = context.GetSharedPreferences(PrefsName, FileCreationMode.Private);
         using var editor = prefs?.Edit();
-        editor?.PutBoolean(KeyKeyboardPassthrough, passthrough);
+        editor?.PutInt(KeyKeyboardInputMode, (int)mode);
+        editor?.PutBoolean(KeyKeyboardPassthrough, mode != KeyboardInputMode.TextInput);
         editor?.Apply();
     }
+
+    public static bool ReadKeyboardPassthrough(Context context) =>
+        ReadKeyboardInputMode(context) != KeyboardInputMode.TextInput;
+
+    public static void WriteKeyboardPassthrough(Context context, bool passthrough) =>
+        WriteKeyboardInputMode(context, passthrough ? KeyboardInputMode.Auto : KeyboardInputMode.TextInput);
 
     public static ScrollEmissionMode ReadScrollMode(Context context)
     {

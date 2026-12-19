@@ -48,7 +48,9 @@ public sealed partial class RemoteSessionActivity
                 else
                     Toast.MakeText(this, AndroidStrings.Get("sas_unsupported"), ToastLength.Short)?.Show();
             },
-            onStickyModifiersAutoReleased: ClearStickyModifiersVisual,
+            onModifiersChanged: RefreshModifierKeyVisuals,
+            onClearImeComposing: () => keyboardIme?.ClearComposingBuffer(),
+            onUnmappableShortcut: ShowUnmappableShortcutFeedback,
             onPointerCaptureStateChanged: UpdatePointerCaptureUi,
             onExternalHint: isMouse =>
             {
@@ -104,9 +106,10 @@ public sealed partial class RemoteSessionActivity
     void ApplyExternalInputPreferences()
     {
         if (inputRouter is null) return;
-        inputRouter.KeyboardPassthrough = ExternalInputPreferences.ReadKeyboardPassthrough(this);
+        inputRouter.KeyboardMode = ExternalInputPreferences.ReadKeyboardInputMode(this);
         inputRouter.ScrollMode = ExternalInputPreferences.ReadScrollMode(this);
         inputRouter.EdgeAutoPanEnabled = ExternalInputPreferences.ReadEdgeAutoPan(this);
+        UpdateImeInputType();
     }
 
     void TogglePointerCapture()

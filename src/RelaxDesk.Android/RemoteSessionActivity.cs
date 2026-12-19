@@ -373,6 +373,12 @@ public sealed partial class RemoteSessionActivity : Activity, ISurfaceHolderCall
         StartPendingAutoConnect();
     }
 
+    protected override void OnPause()
+    {
+        inputRouter?.ReleaseAll("activity_paused");
+        base.OnPause();
+    }
+
     protected override void OnStop()
     {
         if (session is { HasPresentedFrame: true } active)
