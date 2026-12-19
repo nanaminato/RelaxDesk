@@ -153,10 +153,18 @@ public sealed class Hevc444Codec
                             ["global_quality"] = "22",
                             ["low_power"] = "1"
                         };
-                    _native = AvCodecNative.InProcessEncoder.TryCreate(
-                        _hwEncoder, AvCodecNative.AvPixFmtYuv444P, frameWidth, frameHeight,
-                        _fps, GopFrames, _maxBitrate, 2, opts)
-                        ?? throw new IOException($"In-process {_hwEncoder} 4:4:4 encoder unavailable");
+                    int[] pixFmts = _hwEncoder == "hevc_nvenc"
+                        ? [AvCodecNative.AvPixFmtYuv444P, AvCodecNative.AvPixFmtGbrp]
+                        : [AvCodecNative.AvPixFmtBgra, AvCodecNative.AvPixFmtYuv444P];
+                    foreach (int pixFmt in pixFmts)
+                    {
+                        _native = AvCodecNative.InProcessEncoder.TryCreate(
+                            _hwEncoder, pixFmt, frameWidth, frameHeight,
+                            _fps, GopFrames, _maxBitrate, 2, opts);
+                        if (_native is not null) break;
+                    }
+                    if (_native is null)
+                        throw new IOException($"In-process {_hwEncoder} 4:4:4 encoder unavailable");
                     _width = frameWidth;
                     _height = frameHeight;
                 }

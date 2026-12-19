@@ -221,12 +221,25 @@
                                         <ComboBoxItem Content="{ui:Loc Viewer.PictureHevc444}" />
                                         <ComboBoxItem Content="{ui:Loc Viewer.PictureHybridText}" />
                                     </ComboBox>
-                                    <Label Content="{ui:Loc Viewer.ChromaBackend}" Target="{Binding ElementName=chromaBackend}"
-                                           Padding="0" Margin="0,0,0,6" />
-                                    <ComboBox x:Name="chromaBackend" SelectedIndex="0" Margin="0,0,0,12">
-                                        <ComboBoxItem Content="{ui:Loc Viewer.ChromaBackendInProcess}" />
-                                        <ComboBoxItem Content="{ui:Loc Viewer.ChromaBackendFfmpeg}" />
-                                    </ComboBox>
+                                    <StackPanel x:Name="autoCodecPrioritySection">
+                                        <Label Content="{ui:Loc Viewer.AutoCodecPriority}" Target="{Binding ElementName=autoCodecPriority}"
+                                               Padding="0" Margin="0,0,0,6" />
+                                        <ComboBox x:Name="autoCodecPriority" SelectedIndex="0" Margin="0,0,0,12">
+                                            <ComboBoxItem Content="{ui:Loc Viewer.AutoCodecPriority.Av1HevcH264}" />
+                                            <ComboBoxItem Content="{ui:Loc Viewer.AutoCodecPriority.HevcAv1H264}" />
+                                            <ComboBoxItem Content="{ui:Loc Viewer.AutoCodecPriority.HevcH264}" />
+                                            <ComboBoxItem Content="{ui:Loc Viewer.AutoCodecPriority.H264Hevc}" />
+                                            <ComboBoxItem Content="{ui:Loc Viewer.AutoCodecPriority.HighChromaFirst}" />
+                                        </ComboBox>
+                                    </StackPanel>
+                                    <StackPanel x:Name="chromaBackendSection" Visibility="Collapsed">
+                                        <Label Content="{ui:Loc Viewer.ChromaBackend}" Target="{Binding ElementName=chromaBackend}"
+                                               Padding="0" Margin="0,0,0,6" />
+                                        <ComboBox x:Name="chromaBackend" SelectedIndex="0" Margin="0,0,0,12">
+                                            <ComboBoxItem Content="{ui:Loc Viewer.ChromaBackendInProcess}" />
+                                            <ComboBoxItem Content="{ui:Loc Viewer.ChromaBackendFfmpeg}" />
+                                        </ComboBox>
+                                    </StackPanel>
                                     <TextBlock Text="{ui:Loc Viewer.PictureLosslessHint}" TextWrapping="Wrap"
                                                Foreground="{DynamicResource ControlTextSecondary}" Margin="0,0,0,12" />
                                     <Label Content="{ui:Loc Viewer.VideoResolution}" Target="{Binding ElementName=videoMaximumHeight}"
@@ -246,13 +259,15 @@
                                         <ComboBoxItem Content="{ui:Loc Viewer.WindowsShortcutsLocal}" />
                                         <ComboBoxItem Content="{ui:Loc Viewer.WindowsShortcutsRemote}" />
                                     </ComboBox>
-                                    <TextBlock Text="{ui:Loc Viewer.EncoderPreference}" />
-                                    <ComboBox x:Name="videoEncoderPreference" Margin="0,0,0,12"
-                                              AutomationProperties.Name="{ui:Loc Viewer.EncoderPreference}">
-                                        <ComboBoxItem Content="{ui:Loc Viewer.DecodeAuto}" />
-                                        <ComboBoxItem Content="{ui:Loc Viewer.DecodeHardware}" />
-                                        <ComboBoxItem Content="{ui:Loc Viewer.DecodeSoftware}" />
-                                    </ComboBox>
+                                    <StackPanel x:Name="encoderPreferenceSection">
+                                        <TextBlock Text="{ui:Loc Viewer.EncoderPreference}" />
+                                        <ComboBox x:Name="videoEncoderPreference" Margin="0,0,0,12"
+                                                  AutomationProperties.Name="{ui:Loc Viewer.EncoderPreference}">
+                                            <ComboBoxItem Content="{ui:Loc Viewer.DecodeAuto}" />
+                                            <ComboBoxItem Content="{ui:Loc Viewer.DecodeHardware}" />
+                                            <ComboBoxItem Content="{ui:Loc Viewer.DecodeSoftware}" />
+                                        </ComboBox>
+                                    </StackPanel>
                                     <TextBlock Text="{ui:Loc Viewer.DecodeMode}" />
                                     <ComboBox x:Name="videoDecodeMode" Margin="0,0,0,12">
                                         <ComboBoxItem Content="{ui:Loc Viewer.DecodeAuto}" />

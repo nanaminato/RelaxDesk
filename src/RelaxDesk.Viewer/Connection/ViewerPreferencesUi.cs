@@ -17,6 +17,7 @@ public sealed partial class ViewerWindow
     private ViewerPreferencesStore? _preferencesStore;
     private bool _loadingPreferences;
     private Task _preferencesOperation = Task.CompletedTask;
+    private System.Windows.UIElement? _autoCodecPriorityContainer, _chromaBackendContainer, _encoderPreferenceContainer;
 
     private void ConfigurePreferences()
     {
@@ -54,7 +55,8 @@ public sealed partial class ViewerWindow
         windowsShortcuts.SelectionChanged += (_, _) => SavePreferences();
         videoDecodeMode.SelectionChanged += (_, _) => SavePreferences();
         audioQuality.SelectionChanged += (_, _) => SavePreferences();
-        pictureMode.SelectionChanged += (_, _) => SavePreferences();
+        pictureMode.SelectionChanged += (_, _) => { UpdatePictureModeFieldVisibility(); SavePreferences(); };
+        autoCodecPriority.SelectionChanged += (_, _) => { UpdatePictureModeFieldVisibility(); SavePreferences(); };
         chromaBackend.SelectionChanged += (_, _) => SavePreferences();
         networkMode.SelectionChanged += (_, _) => SavePreferences();
         fileRateLimit.SelectionChanged += (_, _) => SavePreferences();
@@ -102,6 +104,8 @@ public sealed partial class ViewerWindow
                     _ => 0
                 };
             chromaBackend.SelectedIndex = (int)_preferences.ChromaBackend;
+            autoCodecPriority.SelectedIndex = (int)_preferences.AutoCodecPriority;
+            UpdatePictureModeFieldVisibility();
             ApplyVideoPreferenceValues();
             if (applyViewport) _viewport = new(_preferences.Zoom, 0, 0);
             _microphoneDeviceId = _preferences.MicrophoneDeviceId;
@@ -190,6 +194,7 @@ public sealed partial class ViewerWindow
             Hevc444 = pictureMode.SelectedIndex == 6,
             HybridTextRefinement = pictureMode.SelectedIndex == 7,
             ChromaBackend = chromaBackend.SelectedIndex >= 0 ? (ChromaBackendPreference)chromaBackend.SelectedIndex : _preferences.ChromaBackend,
+            AutoCodecPriority = autoCodecPriority.SelectedIndex >= 0 ? (AutoCodecPriority)autoCodecPriority.SelectedIndex : _preferences.AutoCodecPriority,
             AutomaticQualityPreference = automaticQualityPreference.SelectedIndex >= 0 ? (AutomaticQualityPreference)automaticQualityPreference.SelectedIndex : _preferences.AutomaticQualityPreference,
             AutomaticResolutionReduction = automaticResolutionReduction.IsChecked == true,
             AutomaticVideoQuality = autoConnectionQuality.IsChecked == true,
@@ -220,5 +225,21 @@ public sealed partial class ViewerWindow
             catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or System.Security.SecurityException)
             { ViewerSessionLog.Record("viewer-preferences-save-failed", new IOException("Viewer preferences unavailable")); }
         }, TaskScheduler.Default);
+    }
+
+    private void UpdatePictureModeFieldVisibility()
+    {
+        int mode = pictureMode.SelectedIndex;
+        bool showAutoPriority = mode is 0 or 7;
+        bool showChromaBackend = mode is 5 or 6 ||
+            (mode == 0 && autoCodecPriority.SelectedIndex == (int)AutoCodecPriority.HighChromaFirst);
+        bool showEncoder = mode is not (4 or 5 or 6);
+
+        (_autoCodecPriorityContainer ?? autoCodecPrioritySection).Visibility =
+            showAutoPriority ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed;
+        (_chromaBackendContainer ?? chromaBackendSection).Visibility =
+            showChromaBackend ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed;
+        (_encoderPreferenceContainer ?? encoderPreferenceSection).Visibility =
+            showEncoder ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed;
     }
 }

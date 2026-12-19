@@ -163,10 +163,14 @@ public sealed partial class ViewerWindow
             using var guest = guestOnly
                 ? await GuestDirectTransport.Connect(target.Relay!, cancellation.Token, WindowsQuicDatagrams.Connect) : null;
             using var relay = guestOnly || target.Relay is null ? null : new DeviceRelayTransport(target.Relay, target.DirectoryAliases) { OpenViewerKey = WindowsDeviceKey.OpenViewer };
-            _hevc444 = target.Hevc444
+            var initialPrefs = initialPreferences ?? window._preferences;
+            bool highChromaAuto = window._smoke is null && !target.RgbLossless && !target.H264444 && !target.Hevc444 &&
+                !target.HybridTextRefinement && initialPrefs.CodecPreference == VideoCodecPreference.Auto &&
+                initialPrefs.AutoCodecPriority == AutoCodecPriority.HighChromaFirst;
+            _hevc444 = target.Hevc444 || highChromaAuto
                 ? await Task.Run(() => Hevc444Codec.Probe(decodeOnly: true, cancellation.Token, target.ChromaBackend), cancellation.Token)
                 : null;
-            _highChroma = target.H264444
+            _highChroma = target.H264444 || target.Hevc444 || highChromaAuto
                 ? await Task.Run(() => H264444Codec.Probe(decode: true, cancellation.Token, target.ChromaBackend), cancellation.Token)
                 : null;
             window.mediaNotice.Visibility = Visibility.Collapsed;
@@ -180,11 +184,13 @@ public sealed partial class ViewerWindow
                 _connectionPreferences = _connectionPreferences with { FramesPerSecond = probeFrameRate };
 
             var encoderPreference = window._smoke?.BitmapProbeEncoder ?? _connectionPreferences.EncoderPreference;
+            var codecPriority = window._smoke is null ? _connectionPreferences.AutoCodecPriority : AutoCodecPriority.Av1HevcH264;
             VideoProfile? requestedVideoProfile = !target.RgbLossless &&
                 (encoderPreference != VideoEncoderPreference.Auto || _connectionPreferences.VideoGopSeconds != 0 ||
-                    _connectionPreferences.VideoRateControl != VideoRateControlPreference.Auto)
+                    _connectionPreferences.VideoRateControl != VideoRateControlPreference.Auto ||
+                    codecPriority != AutoCodecPriority.Av1HevcH264)
                 ? new(encoderPreference, _connectionPreferences.VideoGopSeconds, _connectionPreferences.VideoRateControl,
-                    _connectionPreferences.VideoQualityQp) : null;
+                    _connectionPreferences.VideoQualityQp, codecPriority) : null;
             bool requestVideoScaling = !target.RgbLossless && _highChroma is null && _hevc444 is null && window._requestPointerSyncForVerification &&
                 (!App.VerificationMode || window._allowVideoScalingForVerification);
             var initialVideo = PreferredVideoSettings(_connectionPreferences, 1, requestVideoScaling, out int? initialAutomaticHeight);
@@ -197,6 +203,7 @@ public sealed partial class ViewerWindow
                 _codecPreference is VideoCodecPreference.Auto or VideoCodecPreference.Hevc &&
                 await Task.Run(H264Decoder.CanDecodeHevc, cancellation.Token);
             _offerAv1 = allowHardwareCodecs &&
+                codecPriority is not (AutoCodecPriority.HevcH264 or AutoCodecPriority.H264Hevc) &&
                 _codecPreference is VideoCodecPreference.Auto or VideoCodecPreference.Av1 &&
                 await Task.Run(H264Decoder.CanDecodeAv1, cancellation.Token);
 

@@ -48,6 +48,7 @@ internal static partial class VideoHostSession
         int GopSeconds = 0,
         VideoRateControlPreference RateControl = VideoRateControlPreference.Auto,
         int QualityQp = 0,
+        AutoCodecPriority CodecPriority = AutoCodecPriority.Av1HevcH264,
         EncoderPolicyApplied EncoderPolicy = EncoderPolicyApplied.None,
         Action<Packet>? ReportEncoder = null,
         Action<long>? ReportQueueWait = null,
@@ -260,6 +261,7 @@ internal static partial class VideoHostSession
         VideoRateControlPreference activeRateControl,
         int qualityQp,
         VideoEncoderPreference encoderPreference,
+        AutoCodecPriority codecPriority,
         bool policyRequiresSoftware,
         bool forceSoftware,
         bool synthetic,
@@ -283,48 +285,65 @@ internal static partial class VideoHostSession
         codec = MediaCodec.H264;
         if (tryHardware)
         {
-            if (tryAv1 && !serviceSecure && capture is DxgiCaptureBackend && disableAv1?.Invoke() != true)
+            ReadOnlySpan<MediaCodec> order = codecPriority switch
             {
-                try
-                {
-                    encoder = new(capture as DxgiCaptureBackend, encodedWidth, encodedHeight, hardware: true,
-                        fps: fps, bitrate: desiredBitrate, gopSeconds: gopSeconds, rateControl: activeRateControl,
-                        qualityQp: qp, av1: true);
-                    codec = MediaCodec.Av1;
-                }
-                catch (Exception error) when (error is ExternalException or DllNotFoundException or EntryPointNotFoundException or BadImageFormatException)
-                {
-                    tryAv1 = false;
-                    codec = MediaCodec.H264;
-                    HostSessionLog.Write($"av1_unavailable fallback={(tryHevc ? "hevc" : "h264")} reason={error.Message}");
-                }
-            }
-            if (encoder is null && tryHevc && !serviceSecure && capture is DxgiCaptureBackend && disableHevc?.Invoke() != true)
+                AutoCodecPriority.HevcAv1H264 or AutoCodecPriority.HighChromaFirst => [MediaCodec.Hevc, MediaCodec.Av1, MediaCodec.H264],
+                AutoCodecPriority.HevcH264 => [MediaCodec.Hevc, MediaCodec.H264],
+                AutoCodecPriority.H264Hevc => [MediaCodec.H264, MediaCodec.Hevc],
+                _ => [MediaCodec.Av1, MediaCodec.Hevc, MediaCodec.H264]
+            };
+            foreach (MediaCodec candidate in order)
             {
-                try
+                if (encoder is not null) break;
+                if (candidate == MediaCodec.Av1)
                 {
-                    encoder = new(capture as DxgiCaptureBackend, encodedWidth, encodedHeight, hardware: true,
-                        fps: fps, bitrate: desiredBitrate, gopSeconds: gopSeconds, rateControl: activeRateControl,
-                        qualityQp: qp, hevc: true);
-                    codec = MediaCodec.Hevc;
+                    if (!tryAv1 || serviceSecure || capture is not DxgiCaptureBackend || disableAv1?.Invoke() == true) continue;
+                    try
+                    {
+                        encoder = new(capture as DxgiCaptureBackend, encodedWidth, encodedHeight, hardware: true,
+                            fps: fps, bitrate: desiredBitrate, gopSeconds: gopSeconds, rateControl: activeRateControl,
+                            qualityQp: qp, av1: true);
+                        codec = MediaCodec.Av1;
+                    }
+                    catch (Exception error) when (error is ExternalException or DllNotFoundException or EntryPointNotFoundException or BadImageFormatException)
+                    {
+                        tryAv1 = false;
+                        codec = MediaCodec.H264;
+                        HostSessionLog.Write($"av1_unavailable fallback={(tryHevc ? "hevc" : "h264")} reason={error.Message}");
+                    }
                 }
-                catch (Exception error) when (error is ExternalException or DllNotFoundException or EntryPointNotFoundException or BadImageFormatException)
+                else if (candidate == MediaCodec.Hevc)
                 {
-                    tryHevc = false;
-                    codec = MediaCodec.H264;
-                    HostSessionLog.Write($"hevc_unavailable fallback=h264 reason={error.Message}");
+                    if (!tryHevc || serviceSecure || capture is not DxgiCaptureBackend || disableHevc?.Invoke() == true) continue;
+                    try
+                    {
+                        encoder = new(capture as DxgiCaptureBackend, encodedWidth, encodedHeight, hardware: true,
+                            fps: fps, bitrate: desiredBitrate, gopSeconds: gopSeconds, rateControl: activeRateControl,
+                            qualityQp: qp, hevc: true);
+                        codec = MediaCodec.Hevc;
+                    }
+                    catch (Exception error) when (error is ExternalException or DllNotFoundException or EntryPointNotFoundException or BadImageFormatException)
+                    {
+                        tryHevc = false;
+                        codec = MediaCodec.H264;
+                        HostSessionLog.Write($"hevc_unavailable fallback=h264 reason={error.Message}");
+                    }
                 }
-            }
-            try
-            {
-                encoder ??= new(capture as DxgiCaptureBackend, encodedWidth, encodedHeight, hardware: true,
-                    fps: fps, bitrate: desiredBitrate, gopSeconds: gopSeconds, rateControl: activeRateControl,
-                    qualityQp: qp);
-            }
-            catch (Exception error) when (error is ExternalException or DllNotFoundException or BadImageFormatException)
-            {
-                encoderFallback = EncoderFallbackReason.HardwareUnavailable;
-                Console.WriteLine($"hardware_encoder_unavailable={error.Message}; trying explicit software H264 fallback");
+                else
+                {
+                    try
+                    {
+                        encoder = new(capture as DxgiCaptureBackend, encodedWidth, encodedHeight, hardware: true,
+                            fps: fps, bitrate: desiredBitrate, gopSeconds: gopSeconds, rateControl: activeRateControl,
+                            qualityQp: qp);
+                        codec = MediaCodec.H264;
+                    }
+                    catch (Exception error) when (error is ExternalException or DllNotFoundException or BadImageFormatException)
+                    {
+                        encoderFallback = EncoderFallbackReason.HardwareUnavailable;
+                        Console.WriteLine($"hardware_encoder_unavailable={error.Message}; trying explicit software H264 fallback");
+                    }
+                }
             }
         }
         if (encoder?.Hardware == true && encoderFallback == EncoderFallbackReason.HardwareUnavailable)
@@ -391,6 +410,7 @@ internal static partial class VideoHostSession
         var gopSeconds = options.GopSeconds;
         var rateControl = options.RateControl;
         var qualityQp = options.QualityQp;
+        var codecPriority = options.CodecPriority;
         var encoderPolicy = options.EncoderPolicy;
         var reportQueueWait = options.ReportQueueWait;
         var chromaPacer = options.ChromaPacer;
@@ -943,7 +963,7 @@ internal static partial class VideoHostSession
                         int effectiveGop = gopSeconds != 0 ? gopSeconds : (options.ReliableVideo() ? 30 : 0);
                         encoder = CreateStandardEncoder(capture, backend, capabilities, encodedWidth, encodedHeight,
                             activeVideo.FramesPerSecond, desiredBitrate, effectiveGop, activeRateControl, qualityQp,
-                            encoderPreference, policyRequiresSoftware, forceSoftware, synthetic, serviceSecure,
+                            encoderPreference, codecPriority, policyRequiresSoftware, forceSoftware, synthetic, serviceSecure,
                             simulateQualityFallbackFailure, qualitySwitchPending, requireBitrateTarget, disableHevc, disableAv1,
                             ref tryHevc, ref tryAv1, ref codec, ref encoderFallback);
                         encoderSourceWidth = frame.Width;

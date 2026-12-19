@@ -48,6 +48,7 @@ public sealed record ViewerPreferences
     public bool Hevc444 { get; init; }
     public bool HybridTextRefinement { get; init; }
     public ChromaBackendPreference ChromaBackend { get; init; } = ChromaBackendPreference.InProcess;
+    public AutoCodecPriority AutoCodecPriority { get; init; } = AutoCodecPriority.Av1HevcH264;
     public string? MicrophoneDeviceId { get; init; }
     public double MicrophoneGain { get; init; } = 1;
     public bool MicrophoneMuted { get; init; }
@@ -55,8 +56,8 @@ public sealed record ViewerPreferences
 
     public void Validate()
     {
-        if (!Enum.IsDefined(CodecPreference) || !Enum.IsDefined(ChromaBackend) || Format != 2 || Network is < 0 or > 2 || FileRate is < 0 or > 7 || !Enum.IsDefined(AudioQuality) ||
-            !Enum.IsDefined(AutomaticQualityPreference) || !Enum.IsDefined(WindowsShortcuts) || !Enum.IsDefined(ScalingFilter) || !Enum.IsDefined(DecodeMode) || !new VideoProfile(EncoderPreference, VideoGopSeconds, VideoRateControl, VideoQualityQp).IsValid || !Enum.IsDefined(ExperiencePreset) || !new ViewportOptions(Zoom).Valid)
+        if (!Enum.IsDefined(CodecPreference) || !Enum.IsDefined(ChromaBackend) || !Enum.IsDefined(AutoCodecPriority) || Format != 2 || Network is < 0 or > 2 || FileRate is < 0 or > 7 || !Enum.IsDefined(AudioQuality) ||
+            !Enum.IsDefined(AutomaticQualityPreference) || !Enum.IsDefined(WindowsShortcuts) || !Enum.IsDefined(ScalingFilter) || !Enum.IsDefined(DecodeMode) || !new VideoProfile(EncoderPreference, VideoGopSeconds, VideoRateControl, VideoQualityQp, AutoCodecPriority).IsValid || !Enum.IsDefined(ExperiencePreset) || !new ViewportOptions(Zoom).Valid)
             throw new InvalidDataException("Invalid Viewer preferences");
         VideoSettingsProtocol.Validate(new(FramesPerSecond, Bitrate, 1, VideoMaximumHeight));
         if (!double.IsFinite(MicrophoneGain) || MicrophoneGain is < 0 or > 1 ||

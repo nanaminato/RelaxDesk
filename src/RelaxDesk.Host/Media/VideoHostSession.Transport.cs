@@ -147,6 +147,7 @@ internal static partial class VideoHostSession
                 GopSeconds: hello.VideoProfile?.GopSeconds ?? 0,
                 RateControl: hello.VideoProfile?.RateControl ?? VideoRateControlPreference.Auto,
                 QualityQp: hello.VideoProfile?.QualityQp ?? 0,
+                CodecPriority: hello.VideoProfile?.CodecPriority ?? AutoCodecPriority.Av1HevcH264,
                 EncoderPolicy: (_videoPolicy.ForceSoftwareEncoder ? EncoderPolicyApplied.SoftwareOnly : EncoderPolicyApplied.None) |
                     (_highChromaBlocked ? EncoderPolicyApplied.StandardChroma : EncoderPolicyApplied.None),
                 ReportEncoder: _encoderStatusQueue is null ? null : packet => _encoderStatusQueue.Write(packet),
