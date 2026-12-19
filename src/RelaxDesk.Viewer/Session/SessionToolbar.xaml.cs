@@ -485,11 +485,19 @@ internal sealed partial class SessionToolbar : Window, IDisposable
     }
     internal MenuItem RefreshScreenAction => refreshScreen;
     private Action? _requestScreenRefresh;
+    private Action? _captureThumbnail;
 
     internal void SetScreenRefresh(Action? request)
     {
         _requestScreenRefresh = request;
         refreshScreen.IsEnabled = request is not null;
+    }
+
+    internal void SetCaptureThumbnail(Action? capture)
+    {
+        _captureThumbnail = capture;
+        captureThumbnail.Visibility = capture is not null ? Visibility.Visible : Visibility.Collapsed;
+        captureThumbnail.IsEnabled = capture is not null;
     }
 
     internal MenuItem TextInputAction=>textInput;
@@ -530,6 +538,7 @@ internal sealed partial class SessionToolbar : Window, IDisposable
         DisconnectButton.Click += (_, _) => disconnect();
 
         refreshScreen.Click += (_, _) => { ShortcutMenu.IsOpen = false; _requestScreenRefresh?.Invoke(); };
+        captureThumbnail.Click += (_, _) => { ShortcutMenu.IsOpen = false; _captureThumbnail?.Invoke(); };
         textInput.Click += (_, _) => { ShortcutMenu.IsOpen = false; _openTextInput?.Invoke(); };
         secureAttention.Click += (_, _) => { ShortcutMenu.IsOpen = false; _sendSecureAttention?.Invoke(); };
         foreach (var item in remoteKeys.Items.OfType<MenuItem>())

@@ -2,6 +2,7 @@ using RelaxDesk.Viewer.Connection;
 using System.Windows;
 using System.Windows.Media;
 using RelaxDesk.Core.Connection;
+using RelaxDesk.Core.Media;
 using RelaxDesk.Windows.Connection;
 using RelaxDesk.Windows.Media;
 
@@ -51,7 +52,8 @@ internal sealed class ComputerSessions
 
     public Task Open(SavedComputer device, Func<CancellationToken, Task<ViewerCredential?>> getCredential,
         Action retry, Action edit, Action<string> notice, Action<DecodedMedia>? thumbnail, Action? credentialAccepted = null,
-        ImageSource? previewThumbnail = null)
+        ImageSource? previewThumbnail = null, ThumbnailSourceMode thumbnailMode = ThumbnailSourceMode.Off,
+        string? knownWallpaperSha256 = null, Action<byte[], string>? wallpaperThumbnail = null)
     {
         var existing = _sessions.Values.FirstOrDefault(entry => entry.Device.Id == device.Id ||
             string.Equals(entry.Device.TrustKey, device.TrustKey, StringComparison.OrdinalIgnoreCase) &&
@@ -82,7 +84,11 @@ internal sealed class ComputerSessions
                 window = new ViewerWindow(null, managed: true);
                 entry.Window = window;
                 ConfigureWindowForVerification?.Invoke(window);
-                window.ThumbnailFrame = thumbnail;
+                window.ThumbnailMode = thumbnailMode;
+                window.KnownWallpaperSha256 = knownWallpaperSha256;
+                window.WallpaperThumbnailReceived = wallpaperThumbnail;
+                window.ThumbnailFrame = thumbnailMode == ThumbnailSourceMode.Automatic ? thumbnail : null;
+                window.ManualThumbnailFrame = thumbnailMode != ThumbnailSourceMode.Off ? thumbnail : null;
                 window.ManagedConnected = fingerprint =>
                 {
                     entry.Connected = true;

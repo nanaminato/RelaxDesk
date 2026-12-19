@@ -162,6 +162,12 @@
     "Directory.AccessUnchecked": "認証状態は未確認",
     "Directory.LastConfirmed": "最終確認：{0} · {1}",
     "Directory.AlreadyActive": "この Viewer は認証済みです。再アクティブ化は不要です。",
-    "Directory.SettingsSaved": "サーバー設定を保存しました。"
+    "Directory.SettingsSaved": "サーバー設定を保存しました。",
+    "Devices.ThumbnailMode.Wallpaper": "ホストのデスクトップ壁紙（推奨）",
+    "Devices.ThumbnailMode.Automatic": "リモート画面を自動キャプチャ",
+    "Devices.ThumbnailMode.Manual": "手動キャプチャのみ",
+    "Devices.ThumbnailMode.Off": "オフ（サムネイルを保存しない）",
+    "Devices.CaptureThumbnail": "現在の画面をサムネイルに設定",
+    "Devices.ThumbnailCaptured": "デスクトップのサムネイルを更新しました。"
   }
 }

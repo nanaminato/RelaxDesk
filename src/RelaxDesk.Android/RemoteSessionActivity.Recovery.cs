@@ -1,6 +1,7 @@
 using Android.Graphics;
 using Android.Views;
 using Android.Widget;
+using RelaxDesk.Core.Media;
 
 namespace RelaxDesk.Mobile;
 
@@ -66,10 +67,12 @@ public sealed partial class RemoteSessionActivity
     /// Captures a compact thumbnail from the active remote desktop Surface and saves it
     /// asynchronously for the home screen PC card and blurred connection backdrop.
     /// </summary>
-    void CaptureDesktopThumbnail(RemoteDesktopSession source)
+    void CaptureDesktopThumbnail(RemoteDesktopSession source, bool manual = false)
     {
         var targetId = deviceId;
-        if (targetId == Guid.Empty || !DeviceThumbnailStore.IsEnabled(this)) return;
+        var mode = DeviceThumbnailStore.GetMode(this);
+        if (targetId == Guid.Empty || mode == ThumbnailSourceMode.Off) return;
+        if (!manual && mode != ThumbnailSourceMode.Automatic) return;
         if (!ReferenceEquals(source, session) || !source.HasPresentedFrame || IsDestroyed ||
             activeSurface is not { IsValid: true } || videoSurface.Width <= 0 || videoSurface.Height <= 0)
             return;
@@ -94,6 +97,8 @@ public sealed partial class RemoteSessionActivity
                         try { DeviceThumbnailStore.Save(appContext, targetId, captured); }
                         finally { captured.Dispose(); }
                     });
+                    if (manual && !IsFinishing && !IsDestroyed)
+                        Toast.MakeText(this, AndroidStrings.Get("session_thumbnail_captured"), ToastLength.Short)?.Show();
                 }
                 else
                 {

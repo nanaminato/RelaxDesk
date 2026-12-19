@@ -417,5 +417,12 @@
   "video_rate_control_peak_vbr": "VBR pico",
   "video_rate_control_constant_quality": "Calidad constante (QP)",
   "video_quality_qp": "QP de calidad constante",
-  "video_quality_qp_default": "Predeterminado"
+  "video_quality_qp_default": "Predeterminado",
+  "settings_thumbnail_source": "Origen de miniaturas del escritorio",
+  "thumbnail_mode_wallpaper": "Fondo de pantalla del anfitrión (recomendado)",
+  "thumbnail_mode_auto": "Captura automática de pantalla",
+  "thumbnail_mode_manual": "Solo captura manual",
+  "thumbnail_mode_off": "Desactivado",
+  "session_capture_thumbnail": "Establecer pantalla actual como miniatura",
+  "session_thumbnail_captured": "Miniatura del escritorio actualizada"
 }

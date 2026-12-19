@@ -162,6 +162,12 @@
     "Directory.AccessUnchecked": "Autorización sin comprobar",
     "Directory.LastConfirmed": "Última confirmación: {0} · {1}",
     "Directory.AlreadyActive": "Este visor ya está activado. No hace falta volver a activarlo.",
-    "Directory.SettingsSaved": "Configuración del servidor guardada."
+    "Directory.SettingsSaved": "Configuración del servidor guardada.",
+    "Devices.ThumbnailMode.Wallpaper": "Fondo de pantalla del anfitrión (recomendado)",
+    "Devices.ThumbnailMode.Automatic": "Captura automática de pantalla",
+    "Devices.ThumbnailMode.Manual": "Solo captura manual",
+    "Devices.ThumbnailMode.Off": "Desactivado (no guardar miniaturas)",
+    "Devices.CaptureThumbnail": "Establecer pantalla actual como miniatura",
+    "Devices.ThumbnailCaptured": "Miniatura del escritorio actualizada."
   }
 }

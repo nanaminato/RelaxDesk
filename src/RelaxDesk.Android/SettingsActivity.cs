@@ -80,7 +80,7 @@ public sealed partial class SettingsActivity : Activity
         var videoPrefs = AndroidConnectionPreferences.ReadVideoPreferences(this);
         var videoProfile = AndroidConnectionPreferences.ReadVideoProfile(this);
         var currentPreset = AndroidConnectionPreferences.DetectPreset(this);
-        bool saveThumbnails = DeviceThumbnailStore.IsEnabled(this);
+        var thumbnailMode = DeviceThumbnailStore.GetMode(this);
         int thumbnailCount = DeviceThumbnailStore.Count(this);
 
         LinearLayout? card = null;
@@ -141,13 +141,8 @@ public sealed partial class SettingsActivity : Activity
         StartGroup("settings_group_appearance");
         AddOption(Resource.Drawable.ic_fluent_translate_24, "select_language", currentLang, ShowLanguageDialog);
         AddOption(Resource.Drawable.ic_fluent_palette_24, "select_theme", currentTheme, ShowThemeDialog);
-        AddOption(Resource.Drawable.ic_fluent_desktop_24, "settings_save_thumbnails",
-            AndroidStrings.Get(saveThumbnails ? "session_state_on" : "session_state_off"),
-            () =>
-            {
-                DeviceThumbnailStore.SetEnabled(this, !saveThumbnails);
-                ShowSettings();
-            });
+        AddOption(Resource.Drawable.ic_fluent_desktop_24, "settings_thumbnail_source",
+            AndroidStrings.Get(ThumbnailModeKey(thumbnailMode)), ShowThumbnailModeDialog);
         AddOption(Resource.Drawable.ic_fluent_delete_24, "settings_clear_thumbnails",
             thumbnailCount == 0
                 ? AndroidStrings.Get("settings_thumbnails_empty")
@@ -235,6 +230,38 @@ public sealed partial class SettingsActivity : Activity
         page.RequestApplyInsets();
         if (previousScrollY > 0)
             scroll.Post(() => scroll.ScrollTo(0, previousScrollY));
+    }
+
+    static string ThumbnailModeKey(ThumbnailSourceMode mode) => mode switch
+    {
+        ThumbnailSourceMode.Automatic => "thumbnail_mode_auto",
+        ThumbnailSourceMode.Manual => "thumbnail_mode_manual",
+        ThumbnailSourceMode.Off => "thumbnail_mode_off",
+        _ => "thumbnail_mode_wallpaper"
+    };
+
+    void ShowThumbnailModeDialog()
+    {
+        ThumbnailSourceMode[] modes =
+        [
+            ThumbnailSourceMode.Wallpaper,
+            ThumbnailSourceMode.Automatic,
+            ThumbnailSourceMode.Manual,
+            ThumbnailSourceMode.Off
+        ];
+        var current = DeviceThumbnailStore.GetMode(this);
+        AndroidTheme.CreateDialogBuilder(this)
+            .SetTitle(AndroidStrings.Get("settings_thumbnail_source"))!
+            .SetSingleChoiceItems(modes.Select(m => AndroidStrings.Get(ThumbnailModeKey(m))).ToArray(),
+                Math.Max(0, Array.IndexOf(modes, current)), (sender, e) =>
+                {
+                    var selected = modes[e.Which];
+                    DeviceThumbnailStore.SetMode(this, selected);
+                    (sender as Dialog)?.Dismiss();
+                    ShowSettings();
+                })!
+            .SetNegativeButton(AndroidStrings.Get("cancel"), (_, _) => { })!
+            .Show();
     }
 
     static string PresetKey(AndroidExperiencePreset preset) => preset switch

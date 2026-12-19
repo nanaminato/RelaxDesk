@@ -386,7 +386,12 @@
                                         HorizontalAlignment="Left" Padding="16,7" Margin="0" />
                                 <Border Height="1" Background="{DynamicResource SubtleDivider}" Margin="0,14"/>
                                 <TextBlock Text="{ui:Loc Devices.DesktopThumbnails}" FontWeight="SemiBold" Margin="0,0,0,8"/>
-                                <CheckBox x:Name="saveThumbnails" Content="{ui:Loc Devices.Thumbnails}" Margin="0,0,0,6" Click="ThumbnailSettingClick"/>
+                                <ComboBox x:Name="thumbnailMode" Width="280" HorizontalAlignment="Left" Margin="0,0,0,8" SelectionChanged="ThumbnailModeChanged">
+                                    <ComboBoxItem Content="{ui:Loc Devices.ThumbnailMode.Wallpaper}" />
+                                    <ComboBoxItem Content="{ui:Loc Devices.ThumbnailMode.Automatic}" />
+                                    <ComboBoxItem Content="{ui:Loc Devices.ThumbnailMode.Manual}" />
+                                    <ComboBoxItem Content="{ui:Loc Devices.ThumbnailMode.Off}" />
+                                </ComboBox>
                                 <TextBlock Text="{ui:Loc Devices.ThumbnailNote}" Foreground="{DynamicResource ControlTextSecondary}" FontSize="12.5" TextWrapping="Wrap" Margin="0,0,0,12"/>
                                 <Button Content="{ui:Loc Devices.ClearThumbnails}" Click="ClearThumbnailsClick" HorizontalAlignment="Left" Margin="0" />
                             </StackPanel>

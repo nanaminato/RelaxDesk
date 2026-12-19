@@ -162,6 +162,12 @@
     "Directory.AccessUnchecked": "Autorisation non vérifiée",
     "Directory.LastConfirmed": "Dernière confirmation : {0} · {1}",
     "Directory.AlreadyActive": "Ce contrôleur est déjà activé. Il est inutile de le réactiver.",
-    "Directory.SettingsSaved": "Paramètres du serveur enregistrés."
+    "Directory.SettingsSaved": "Paramètres du serveur enregistrés.",
+    "Devices.ThumbnailMode.Wallpaper": "Fond d'écran de l'hôte (recommandé)",
+    "Devices.ThumbnailMode.Automatic": "Capture automatique de l'écran",
+    "Devices.ThumbnailMode.Manual": "Capture manuelle uniquement",
+    "Devices.ThumbnailMode.Off": "Désactivé (ne pas enregistrer)",
+    "Devices.CaptureThumbnail": "Définir l'écran actuel comme vignette",
+    "Devices.ThumbnailCaptured": "Vignette du bureau mise à jour."
   }
 }

@@ -361,6 +361,7 @@ public sealed partial class ViewerWindow
                 RequestedVideoProfile = requestedVideoProfile,
                 RequestEncoderStatus = true,
                 RequestVideoPause = true,
+                RequestWallpaperThumbnail = window._managedSession && window.ThumbnailMode == ThumbnailSourceMode.Wallpaper,
                 AllowLoopbackDirectCandidatesForTests = _localRelayFixture,
                 ClientPlatform = "Windows",
                 OfferMicrophone = MicrophoneOpusEncoder.IsPackaged,
@@ -606,6 +607,15 @@ public sealed partial class ViewerWindow
             LocalizedText.Bind(window.status, "Text", "Viewer.StatusAuthorized");
             window.ShowConnectedView(true);
             window._sessionToolbar?.SetScreenRefresh(RequestManualRefresh);
+            window._sessionToolbar?.SetCaptureThumbnail(window.ManualThumbnailFrame is null
+                ? null
+                : () =>
+                {
+                    Interlocked.Exchange(ref window._captureManualThumbnailPending, 1);
+                    RequestManualRefresh();
+                });
+            if (_connection.SupportsWallpaperThumbnail && window.ThumbnailMode == ThumbnailSourceMode.Wallpaper)
+                window._outgoing.TryWrite(WallpaperThumbnailProtocol.Request(Interlocked.Increment(ref window._sequence), window.KnownWallpaperSha256));
             if (target.FullScreen && !window._fullScreen) window.ToggleFullScreen();
             if (previousPin is not null) window._outgoing.TryWrite(new("keyframe-v2", ++window._sequence));
             window._independentDisplayClient = _connection;
@@ -780,6 +790,7 @@ public sealed partial class ViewerWindow
             _decoded.Complete();
             while (_decoded.TryRead(out var abandoned)) abandoned.Frame.Dispose();
             window._sessionToolbar?.SetScreenRefresh(null);
+            window._sessionToolbar?.SetCaptureThumbnail(null);
             window._displayGpuRepaint = null;
             window._independentDisplayClient = null;
             _gpuMediaNotice?.Close();

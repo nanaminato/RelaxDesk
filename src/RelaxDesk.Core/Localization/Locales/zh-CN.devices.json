@@ -162,6 +162,12 @@
     "Directory.AccessUnchecked": "尚未检查授权",
     "Directory.LastConfirmed": "上次确认：{0} · {1}",
     "Directory.AlreadyActive": "本机已激活，无需重新激活。",
-    "Directory.SettingsSaved": "已保存服务器设置。"
+    "Directory.SettingsSaved": "已保存服务器设置。",
+    "Devices.ThumbnailMode.Wallpaper": "获取受控端桌面壁纸（推荐）",
+    "Devices.ThumbnailMode.Automatic": "自动截取远程画面",
+    "Devices.ThumbnailMode.Manual": "仅手动截取当前画面",
+    "Devices.ThumbnailMode.Off": "关闭（不保存缩略图）",
+    "Devices.CaptureThumbnail": "将当前画面设为缩略图",
+    "Devices.ThumbnailCaptured": "已更新桌面缩略图。"
   }
 }

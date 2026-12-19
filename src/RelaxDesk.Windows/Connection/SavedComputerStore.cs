@@ -1,5 +1,7 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using RelaxDesk.Core.Connection;
+using RelaxDesk.Core.Media;
 using RelaxDesk.Core.Rendezvous;
 
 namespace RelaxDesk.Windows.Connection;
@@ -68,7 +70,15 @@ public sealed record SavedComputer(Guid Id, string Name, ConnectionEndpoint? End
 }
 
 public sealed record SavedComputers(int Format, SavedComputer[] Entries, bool SaveThumbnails = false, bool ListView = false,
-    DeviceDirectorySettings[]? DirectoryServers = null);
+    DeviceDirectorySettings[]? DirectoryServers = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ThumbnailSourceMode? ThumbnailMode = null)
+{
+    [JsonIgnore]
+    public ThumbnailSourceMode EffectiveThumbnailMode =>
+        ThumbnailMode is { } mode && Enum.IsDefined(mode)
+            ? mode
+            : (SaveThumbnails ? ThumbnailSourceMode.Automatic : ThumbnailSourceMode.Off);
+}
 
 public sealed class SavedComputerStore(string file)
 {

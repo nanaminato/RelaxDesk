@@ -49,7 +49,8 @@ public sealed partial class SessionClient
         MediaProtocol.H264444ShortGop,
         RelayVideoBudget.Progress, MediaLatency.Capability,
         DatagramVideoChannel.RepairCapability,
-        VideoPauseProtocol.Capability
+        VideoPauseProtocol.Capability,
+        WallpaperThumbnailProtocol.Capability
     ];
 
     public Task Connect(string host, int port, string fingerprint, string token, CancellationToken ct) =>
@@ -267,6 +268,7 @@ public sealed partial class SessionClient
             (requestedNetwork is not null || requestDirectAfterTcpReconnect || requestIceAfterTcpReconnect);
         if (requestRepair) offered.Add(DatagramVideoChannel.RepairCapability);
         if (RequestVideoPause) offered.Add(VideoPauseProtocol.Capability);
+        if (RequestWallpaperThumbnail) offered.Add(WallpaperThumbnailProtocol.Capability);
         if (RequestEncoderStatus) offered.Add(VideoEncoderStatusProtocol.CaptureSizeCapability);
         bool requestRebind = RequestTcpVideoRebind && userName is not null && ActiveTransport is DirectTcpSessionTransport &&
             !requestDirectAfterTcpReconnect && Network != NetworkMode.Udp;
@@ -660,6 +662,11 @@ public sealed partial class SessionClient
         if (pauseMarkers > 1 || pauseMarkers == 1 && !RequestVideoPause)
             throw new AuthenticationException("Invalid video pause negotiation");
         SupportsVideoPause = pauseMarkers == 1;
+
+        int wallpaperMarkers = Count(WallpaperThumbnailProtocol.Capability);
+        if (wallpaperMarkers > 1 || wallpaperMarkers == 1 && !RequestWallpaperThumbnail)
+            throw new AuthenticationException("Invalid wallpaper thumbnail negotiation");
+        SupportsWallpaperThumbnail = wallpaperMarkers == 1;
 
         int refreshMarkers = Count(IceVideoProtocol.RefreshCapability);
         bool iceRefresh = refreshMarkers == 1;

@@ -417,5 +417,12 @@
   "video_rate_control_peak_vbr": "峰值 VBR",
   "video_rate_control_constant_quality": "恒定质量（QP）",
   "video_quality_qp": "恒定质量 QP",
-  "video_quality_qp_default": "默认"
+  "video_quality_qp_default": "默认",
+  "settings_thumbnail_source": "桌面缩略图来源",
+  "thumbnail_mode_wallpaper": "受控端桌面壁纸（推荐）",
+  "thumbnail_mode_auto": "自动截取远程画面",
+  "thumbnail_mode_manual": "仅手动截取当前画面",
+  "thumbnail_mode_off": "关闭",
+  "session_capture_thumbnail": "将当前画面设为缩略图",
+  "session_thumbnail_captured": "已更新桌面缩略图"
 }

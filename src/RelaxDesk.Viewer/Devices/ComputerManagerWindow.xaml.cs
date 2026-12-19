@@ -10,6 +10,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using RelaxDesk.Core.Connection;
 using RelaxDesk.Core.Localization;
+using RelaxDesk.Core.Media;
 using RelaxDesk.Core.Rendezvous;
 using RelaxDesk.Core.Transport;
 using RelaxDesk.Viewer.Diagnostics;
@@ -31,7 +32,7 @@ public sealed partial class ComputerManagerWindow : Window
     private readonly Dictionary<Guid, Window> _prompts = [];
     private SavedComputers? _collection;
     private Guid? _detailId;
-    private bool _shutdown, _exiting, _loadingLibrary;
+    private bool _shutdown, _exiting, _loadingLibrary, _updatingThumbnailMode;
     private bool _relaySubpage;
     private RelayServersView? _relayView;
     private Task _refreshLoop = Task.CompletedTask;
@@ -157,15 +158,20 @@ public sealed partial class ComputerManagerWindow : Window
     private void Apply(SavedComputers value)
     {
         _collection = value;
-        saveThumbnails.IsChecked = value.SaveThumbnails;
+        var mode = value.EffectiveThumbnailMode;
+        bool showThumbnails = mode != ThumbnailSourceMode.Off;
+        _updatingThumbnailMode = true;
+        try { thumbnailMode.SelectedIndex = (int)mode; }
+        finally { _updatingThumbnailMode = false; }
         ListView = value.ListView;
         LocalizedText.Bind(viewMode, "Content", ListView ? "Devices.Cards" : "Devices.List");
         foreach (var stale in _cards.Keys.Except(value.Entries.Select(device => device.Id)).ToArray()) _cards.Remove(stale);
         foreach (var device in value.Entries)
         {
             if (!_cards.TryGetValue(device.Id, out var card) || card.Device != device)
-                _cards[device.Id] = new Card(device, value.SaveThumbnails ? _thumbnails.Load(device.Id) : null);
-            else if (!value.SaveThumbnails) card.Thumbnail = null;
+                _cards[device.Id] = new Card(device, showThumbnails ? _thumbnails.Load(device.Id) : null);
+            else if (!showThumbnails) card.Thumbnail = null;
+            else if (card.Thumbnail is null) card.Thumbnail = _thumbnails.Load(device.Id);
         }
         UpdateStatuses();
         Render();
@@ -306,19 +312,38 @@ public sealed partial class ComputerManagerWindow : Window
                 remember = null;
                 _ = Perform(() => Write(() => _library.Save(device with { UserName = credential.UserName },
                     credential.Password, remember: true, expected: device)));
-            }, _cards.TryGetValue(device.Id, out var card) ? card.Thumbnail : null);
+            }, _cards.TryGetValue(device.Id, out var card) ? card.Thumbnail : null,
+            _collection?.EffectiveThumbnailMode ?? ThumbnailSourceMode.Off,
+            _thumbnails.ReadWallpaperHash(device.Id),
+            (jpeg, sha256) => _ = SaveWallpaperThumbnail(device, jpeg, sha256));
     }
 
     private async Task SaveThumbnail(SavedComputer device, DecodedMedia frame)
     {
-        if (_collection?.SaveThumbnails != true || !_cards.TryGetValue(device.Id, out var card) || card.Device.TrustKey != device.TrustKey) return;
+        if (_collection?.EffectiveThumbnailMode is null or ThumbnailSourceMode.Off ||
+            !_cards.TryGetValue(device.Id, out var card) || card.Device.TrustKey != device.TrustKey) return;
         try
         {
             await _thumbnails.Save(device.Id, frame);
-            if (_collection?.SaveThumbnails == true && _cards.TryGetValue(device.Id, out var current) && current.Device.TrustKey == device.TrustKey)
+            if (_collection?.EffectiveThumbnailMode is not (null or ThumbnailSourceMode.Off) &&
+                _cards.TryGetValue(device.Id, out var current) && current.Device.TrustKey == device.TrustKey)
                 current.Thumbnail = _thumbnails.Load(device.Id);
         }
         catch (Exception error) when (ComputerLibrary.StorageError(error)) { ViewerSessionLog.Record("device-thumbnail-save", error); }
+    }
+
+    private async Task SaveWallpaperThumbnail(SavedComputer device, byte[] jpeg, string sha256)
+    {
+        if (_collection?.EffectiveThumbnailMode != ThumbnailSourceMode.Wallpaper ||
+            !_cards.TryGetValue(device.Id, out var card) || card.Device.TrustKey != device.TrustKey) return;
+        try
+        {
+            await _thumbnails.SaveJpeg(device.Id, jpeg, sha256);
+            if (_collection?.EffectiveThumbnailMode == ThumbnailSourceMode.Wallpaper &&
+                _cards.TryGetValue(device.Id, out var current) && current.Device.TrustKey == device.TrustKey)
+                current.Thumbnail = _thumbnails.Load(device.Id);
+        }
+        catch (Exception error) when (ComputerLibrary.StorageError(error)) { ViewerSessionLog.Record("device-wallpaper-save", error); }
     }
 
     private async Task<(ViewerCredential Credential, bool Remember)?> RequestCredential(SavedComputer device, CancellationToken cancellation)
@@ -554,15 +579,23 @@ public sealed partial class ComputerManagerWindow : Window
     private async void ViewClick(object sender, RoutedEventArgs args) => await Perform(() =>
         Write(() => _library.Change(current => current with { ListView = !current.ListView })));
 
-    private async void ThumbnailSettingClick(object sender, RoutedEventArgs args)
+    private async void ThumbnailModeChanged(object sender, SelectionChangedEventArgs args)
     {
-        bool enabled = saveThumbnails.IsChecked == true;
+        if (_updatingThumbnailMode || _collection is null || thumbnailMode.SelectedIndex < 0) return;
+        var selected = (ThumbnailSourceMode)thumbnailMode.SelectedIndex;
+        if (!Enum.IsDefined(selected)) return;
         await Perform(async () =>
         {
-            await Write(() => _library.Change(current => current with { SaveThumbnails = enabled }));
-            if (!enabled) await ClearThumbnails();
+            await Write(() => _library.Change(current => current with
+            {
+                ThumbnailMode = selected,
+                SaveThumbnails = selected != ThumbnailSourceMode.Off
+            }));
+            if (selected == ThumbnailSourceMode.Off) await ClearThumbnails();
         });
-        saveThumbnails.IsChecked = _collection?.SaveThumbnails == true;
+        _updatingThumbnailMode = true;
+        try { thumbnailMode.SelectedIndex = (int)(_collection?.EffectiveThumbnailMode ?? ThumbnailSourceMode.Off); }
+        finally { _updatingThumbnailMode = false; }
     }
 
     private void RelayAdminClick(object sender, RoutedEventArgs args)

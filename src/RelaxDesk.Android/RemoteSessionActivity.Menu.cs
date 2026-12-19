@@ -99,6 +99,11 @@ public sealed partial class RemoteSessionActivity
             () => { if (session is { } active) ShowLatencyDetails(active); }, chevron: true);
         Section("session_menu_group_tools");
         Row(Resource.Drawable.ic_fluent_copy_24, "session_clipboard_files", null, () => ShowShareMenu(), chevron: true);
+        if (deviceId != Guid.Empty && DeviceThumbnailStore.IsEnabled(this))
+        {
+            Row(Resource.Drawable.ic_fluent_camera_24, "session_capture_thumbnail", null,
+                () => { if (session is { } active) CaptureDesktopThumbnail(active, manual: true); });
+        }
         if (OperatingSystem.IsAndroidVersionAtLeast(26))
         {
             Row(Resource.Drawable.ic_fluent_mouse_24, "pointer_capture_title",

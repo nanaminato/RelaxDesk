@@ -418,5 +418,12 @@
   "video_rate_control_peak_vbr": "Peak VBR",
   "video_rate_control_constant_quality": "Constant quality (QP)",
   "video_quality_qp": "Constant quality QP",
-  "video_quality_qp_default": "Default"
+  "video_quality_qp_default": "Default",
+  "settings_thumbnail_source": "Desktop thumbnail source",
+  "thumbnail_mode_wallpaper": "Host desktop wallpaper (recommended)",
+  "thumbnail_mode_auto": "Auto-capture remote screen",
+  "thumbnail_mode_manual": "Manual capture only",
+  "thumbnail_mode_off": "Off",
+  "session_capture_thumbnail": "Set current screen as thumbnail",
+  "session_thumbnail_captured": "Desktop thumbnail updated"
 }

@@ -131,12 +131,26 @@ public sealed partial class RemoteSessionActivity
     {
         HideKeyboard();
         sessionMenu?.Dismiss();
+        var thumbnailMode = DeviceThumbnailStore.GetMode(this);
+        var targetDeviceId = deviceId;
         var prepared = new RemoteDesktopSession
         {
             PictureMode = pictureMode,
             AudioQuality = AudioQualityPreference.Read(this),
-            VideoProfile = videoProfile
+            VideoProfile = videoProfile,
+            RequestWallpaperThumbnail = targetDeviceId != Guid.Empty && thumbnailMode == ThumbnailSourceMode.Wallpaper,
+            KnownWallpaperSha256 = targetDeviceId != Guid.Empty && thumbnailMode == ThumbnailSourceMode.Wallpaper
+                ? DeviceThumbnailStore.ReadWallpaperHash(this, targetDeviceId)
+                : null
         };
+        if (targetDeviceId != Guid.Empty && ApplicationContext is { } appContext)
+        {
+            prepared.WallpaperThumbnailReceived += (jpeg, sha256) =>
+            {
+                if (DeviceThumbnailStore.GetMode(appContext) == ThumbnailSourceMode.Wallpaper)
+                    _ = Task.Run(() => DeviceThumbnailStore.SaveJpeg(appContext, targetDeviceId, jpeg, sha256));
+            };
+        }
         prepared.InputSuspended = true;
         prepared.CaptureBeforeRetry = () => FreezeVideoAsync(prepared);
         prepared.ConfigureVideo(videoPreferences);

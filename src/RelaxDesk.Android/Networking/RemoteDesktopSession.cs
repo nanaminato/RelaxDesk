@@ -82,6 +82,7 @@ internal sealed partial class RemoteDesktopSession : IDisposable
     public event Action<string>? StatusChanged;
     public event Action? FirstFramePresented;
     public event Action? InputsReleased;
+    public event Action<byte[], string>? WallpaperThumbnailReceived;
     public Func<Task>? CaptureBeforeRetry { get; set; }
     public volatile bool InputSuspended;
     int presented;
@@ -97,6 +98,8 @@ internal sealed partial class RemoteDesktopSession : IDisposable
     public SystemAudioQuality AudioQuality { get; init; }
     public AndroidPictureMode PictureMode { get; init; }
     public VideoProfile VideoProfile { get; init; } = new();
+    public bool RequestWallpaperThumbnail { get; init; }
+    public string? KnownWallpaperSha256 { get; init; }
     public bool OriginalPicture => PictureMode == AndroidPictureMode.RgbLossless;
     long mediaBytes;
     readonly Stopwatch qualityClock = Stopwatch.StartNew();

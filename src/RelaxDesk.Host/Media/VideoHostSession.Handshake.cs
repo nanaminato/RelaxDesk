@@ -130,6 +130,7 @@ internal static partial class VideoHostSession
         private bool _offerControlKeepAlive;
         private bool _recoverQuicControl;
         private bool _supportsVideoPause;
+        private bool _supportsWallpaperThumbnail;
         private bool _videoScaling;
 
         // Disposables owned across session lifetime (disposed in reverse order in DisposeAsync)
@@ -209,6 +210,7 @@ internal static partial class VideoHostSession
 
         private long _videoPauseRevision;
         private long _lastVideoPauseRequest;
+        private long _lastWallpaperThumbnailRequest;
         private readonly ConcurrentDictionary<string, long> _independentVideoPause = new(StringComparer.Ordinal);
         private int _forceKeyFrame = 1;
         private long _lastVideoWritten;
@@ -528,6 +530,8 @@ internal static partial class VideoHostSession
 
             _supportsVideoPause = hello.Capabilities?.Contains(VideoPauseProtocol.Capability) == true;
             if (_supportsVideoPause) approved.Add(VideoPauseProtocol.Capability);
+            _supportsWallpaperThumbnail = hello.Capabilities?.Contains(WallpaperThumbnailProtocol.Capability) == true;
+            if (_supportsWallpaperThumbnail) approved.Add(WallpaperThumbnailProtocol.Capability);
 
             await Wire.Write(control, new Packet(
                 FullControlProtocol.Approved,

@@ -188,6 +188,8 @@ public sealed partial class SessionClient : IDisposable
     public bool SupportsH264444ShortGop { get; private set; }
     public bool RequestVideoPause { get; init; }
     public bool SupportsVideoPause { get; private set; }
+    public bool RequestWallpaperThumbnail { get; init; }
+    public bool SupportsWallpaperThumbnail { get; private set; }
     public string[] RequestedFeatures { get; init; } = SessionCapabilities.All;
     public string[] Features { get; private set; } = [];
     public bool SupportsLockedConsoleSas { get; private set; }

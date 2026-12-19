@@ -327,6 +327,11 @@ public sealed partial class ViewerWindow
                     window.ThumbnailFrame = null;
                     thumbnail(frame);
                 }
+                if (Interlocked.Exchange(ref window._captureManualThumbnailPending, 0) != 0 &&
+                    !window._lockedConsoleInput && window.ManualThumbnailFrame is { } manualThumbnail)
+                {
+                    manualThumbnail(frame);
+                }
                 if (_budgetComplete && _decoded.Depth == 0) _cancellation.Cancel();
             }
             catch (Exception error) { Failed("cpu-render", "cpu-submit", error); _cancellation.Cancel(); }
@@ -586,6 +591,13 @@ public sealed partial class ViewerWindow
                         ViewerSessionLog.Record($"video_pause acknowledged={packet.Up} revision={packet.Sequence} video_rx_bytes={Interlocked.Read(ref _videoReceivedBytes)}",
                             correlationId: _diagnosticId);
                     window._videoPauseAcknowledgedForVerification?.Invoke(packet.Up);
+                    return true;
+
+                case WallpaperThumbnailProtocol.ResponseKind when _connection.SupportsWallpaperThumbnail:
+                    if (!WallpaperThumbnailProtocol.ValidResponse(packet))
+                        throw new InvalidDataException("Invalid wallpaper thumbnail response");
+                    if (packet.Data is { Length: > 0 } wallpaperBytes && packet.Text is { } wallpaperSha256)
+                        window.WallpaperThumbnailReceived?.Invoke(wallpaperBytes, wallpaperSha256);
                     return true;
 
                 case "component-unavailable-v5" when packet.Features is [var feature] && _connection.Features.Contains(feature):

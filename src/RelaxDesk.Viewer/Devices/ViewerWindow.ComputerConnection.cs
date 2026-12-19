@@ -3,6 +3,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using RelaxDesk.Core.Connection;
+using RelaxDesk.Core.Media;
 using RelaxDesk.Core.Rendezvous;
 using RelaxDesk.Core.Transport;
 using RelaxDesk.Windows.Connection;
@@ -24,6 +25,11 @@ public sealed partial class ViewerWindow
     private string _managedSessionFingerprint = "";
     internal Action<ConnectionPhase>? ManagedPhaseChanged { get; set; }
     internal Action<DecodedMedia>? ThumbnailFrame { get; set; }
+    internal Action<DecodedMedia>? ManualThumbnailFrame { get; set; }
+    internal ThumbnailSourceMode ThumbnailMode { get; set; } = ThumbnailSourceMode.Off;
+    internal string? KnownWallpaperSha256 { get; set; }
+    internal Action<byte[], string>? WallpaperThumbnailReceived { get; set; }
+    internal int _captureManualThumbnailPending;
     internal string ConnectionMessage => status.Text;
     internal ConnectionPhase CurrentPhase => _connectionPhase;
 

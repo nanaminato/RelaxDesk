@@ -6,6 +6,7 @@ using RelaxDesk.Core.Connection;
 using RelaxDesk.Core.Display;
 using RelaxDesk.Core.Input;
 using RelaxDesk.Core.Media;
+using RelaxDesk.Windows.Media;
 using RelaxDesk.Core.Protocol;
 using RelaxDesk.Core.Transport;
 using RelaxDesk.Host.Diagnostics;
@@ -168,6 +169,10 @@ internal static partial class VideoHostSession
 
                 case VideoPauseProtocol.Request:
                     await HandleVideoPauseAsync(packet);
+                    return true;
+
+                case WallpaperThumbnailProtocol.RequestKind:
+                    await HandleWallpaperThumbnailRequestAsync(packet);
                     return true;
 
                 default:
@@ -345,6 +350,19 @@ internal static partial class VideoHostSession
                      _displayWorkers.TryGetValue(packet.DisplayId, out var displayWorker) && !displayWorker.IsCompleted)
                 _independentVideoPause[packet.DisplayId] = revision;
             await WriteControlAsync(VideoPauseProtocol.Response(packet));
+        }
+
+        private async Task HandleWallpaperThumbnailRequestAsync(Packet packet)
+        {
+            if (!_supportsWallpaperThumbnail || !WallpaperThumbnailProtocol.ValidRequest(packet) ||
+                packet.Sequence <= _lastWallpaperThumbnailRequest)
+                throw new InvalidDataException("Invalid wallpaper thumbnail request");
+            _lastWallpaperThumbnailRequest = packet.Sequence;
+            var result = await Task.Run(() => WindowsWallpaperThumbnail.TryCapture(packet.Text), _session!.Token);
+            if (result is null)
+                await WriteControlAsync(WallpaperThumbnailProtocol.Response(packet.Sequence, 0, 0, null, null));
+            else
+                await WriteControlAsync(WallpaperThumbnailProtocol.Response(packet.Sequence, result.Width, result.Height, result.JpegData, result.Sha256));
         }
 
         private async Task HandleKeyFrameRequestAsync(Packet packet)

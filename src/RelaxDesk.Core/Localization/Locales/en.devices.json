@@ -162,6 +162,12 @@
     "Directory.AccessUnchecked": "Authorization not checked",
     "Directory.LastConfirmed": "Last confirmed: {0} · {1}",
     "Directory.AlreadyActive": "This Viewer is already active. There is no need to reactivate it.",
-    "Directory.SettingsSaved": "Server settings saved."
+    "Directory.SettingsSaved": "Server settings saved.",
+    "Devices.ThumbnailMode.Wallpaper": "Host desktop wallpaper (recommended)",
+    "Devices.ThumbnailMode.Automatic": "Auto-capture remote screen",
+    "Devices.ThumbnailMode.Manual": "Manual capture only",
+    "Devices.ThumbnailMode.Off": "Off (do not save thumbnails)",
+    "Devices.CaptureThumbnail": "Set current screen as thumbnail",
+    "Devices.ThumbnailCaptured": "Desktop thumbnail updated."
   }
 }

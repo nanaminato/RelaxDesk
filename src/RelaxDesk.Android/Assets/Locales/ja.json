@@ -417,5 +417,12 @@
   "video_rate_control_peak_vbr": "ピーク VBR",
   "video_rate_control_constant_quality": "一定品質（QP）",
   "video_quality_qp": "一定品質 QP",
-  "video_quality_qp_default": "既定"
+  "video_quality_qp_default": "既定",
+  "settings_thumbnail_source": "デスクトップサムネイルの取得元",
+  "thumbnail_mode_wallpaper": "ホストのデスクトップ壁紙（推奨）",
+  "thumbnail_mode_auto": "リモート画面を自動キャプチャ",
+  "thumbnail_mode_manual": "手動キャプチャのみ",
+  "thumbnail_mode_off": "オフ",
+  "session_capture_thumbnail": "現在の画面をサムネイルに設定",
+  "session_thumbnail_captured": "デスクトップサムネイルを更新しました"
 }

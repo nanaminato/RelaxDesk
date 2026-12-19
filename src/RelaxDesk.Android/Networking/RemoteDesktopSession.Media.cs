@@ -250,6 +250,15 @@ internal sealed partial class RemoteDesktopSession
                     continue;
                 }
 
+                if (packet.Kind == WallpaperThumbnailProtocol.ResponseKind && client.SupportsWallpaperThumbnail)
+                {
+                    if (!WallpaperThumbnailProtocol.ValidResponse(packet))
+                        throw new InvalidDataException("Invalid wallpaper thumbnail response");
+                    if (packet.Data is { Length: > 0 } wallpaperBytes && packet.Text is { } wallpaperSha256)
+                        WallpaperThumbnailReceived?.Invoke(wallpaperBytes, wallpaperSha256);
+                    continue;
+                }
+
                 if (VideoSettingsProtocol.IsState(packet.Kind))
                 {
                     if (videoSettings!.Receive(packet)) RequestKeyFrame();

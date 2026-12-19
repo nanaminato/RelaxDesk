@@ -108,6 +108,8 @@ internal sealed partial class RemoteDesktopSession
         Volatile.Write(ref supportsVideoPause, client.SupportsVideoPause ? 1 : 0);
         if (client.SupportsVideoPause && Volatile.Read(ref videoPaused) != 0)
             controlQueue.TryWrite(VideoPauseProtocol.Change(Interlocked.Increment(ref sequence), true));
+        if (client.SupportsWallpaperThumbnail && RequestWallpaperThumbnail)
+            controlQueue.TryWrite(WallpaperThumbnailProtocol.Request(Interlocked.Increment(ref sequence), KnownWallpaperSha256));
         if (!string.IsNullOrEmpty(client.VerifiedFingerprint))
             onFingerprintVerified?.Invoke(client.VerifiedFingerprint);
 
@@ -339,6 +341,7 @@ internal sealed partial class RemoteDesktopSession
             AllowRelayResolutionReduction = !OriginalPicture && offeredPreferences.Automatic && offeredPreferences.AllowResolutionReduction,
             RequestVideoScaling = !OriginalPicture,
             RequestVideoPause = true,
+            RequestWallpaperThumbnail = RequestWallpaperThumbnail,
             RequestedInitialVideoSettings = offeredPreferences.RequestedSettings(allowScaling: !OriginalPicture),
             RequestPointerCompression = true,
             RequestFileResume = false,

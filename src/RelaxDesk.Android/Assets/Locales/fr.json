@@ -417,5 +417,12 @@
   "video_rate_control_peak_vbr": "VBR crête",
   "video_rate_control_constant_quality": "Qualité constante (QP)",
   "video_quality_qp": "QP qualité constante",
-  "video_quality_qp_default": "Par défaut"
+  "video_quality_qp_default": "Par défaut",
+  "settings_thumbnail_source": "Source des vignettes du bureau",
+  "thumbnail_mode_wallpaper": "Fond d'écran de l'hôte (recommandé)",
+  "thumbnail_mode_auto": "Capture automatique de l'écran",
+  "thumbnail_mode_manual": "Capture manuelle uniquement",
+  "thumbnail_mode_off": "Désactivé",
+  "session_capture_thumbnail": "Définir l'écran actuel comme vignette",
+  "session_thumbnail_captured": "Vignette du bureau mise à jour"
 }

@@ -1,35 +1,69 @@
 using Android.Content;
 using Android.Graphics;
+using RelaxDesk.Core.Media;
 
 namespace RelaxDesk.Mobile;
 
 /// <summary>
-/// Persists compact desktop preview thumbnails per saved computer, mirroring the desktop Viewer's
-/// device-thumbnails cache. Controlled by the user's SaveThumbnails preference.
+/// Persists compact desktop preview thumbnails per saved computer, supporting Host wallpaper sync,
+/// automatic session capture, manual capture, or disabled mode.
 /// </summary>
 internal static class DeviceThumbnailStore
 {
     const string PrefsName = "relaxdesk_settings_v1";
     const string KeySaveThumbnails = "save_thumbnails";
+    const string KeyThumbnailMode = "thumbnail_source_mode";
     const string DirectoryName = "device-thumbnails";
-    const int MaxWidth = 480;
-    const int MaxHeight = 270;
+    const int MaxWidth = WallpaperThumbnailProtocol.MaxWidth;
+    const int MaxHeight = WallpaperThumbnailProtocol.MaxHeight;
     const int JpegQuality = 82;
 
     static readonly object Sync = new();
 
-    public static bool IsEnabled(Context context)
+    public static ThumbnailSourceMode GetMode(Context context)
     {
         using var prefs = context.GetSharedPreferences(PrefsName, FileCreationMode.Private);
-        return prefs?.GetBoolean(KeySaveThumbnails, true) ?? true;
+        if (prefs is null) return ThumbnailSourceMode.Wallpaper;
+        if (prefs.Contains(KeyThumbnailMode))
+        {
+            var mode = (ThumbnailSourceMode)prefs.GetInt(KeyThumbnailMode, (int)ThumbnailSourceMode.Wallpaper);
+            if (Enum.IsDefined(mode)) return mode;
+        }
+        return prefs.GetBoolean(KeySaveThumbnails, true)
+            ? ThumbnailSourceMode.Wallpaper
+            : ThumbnailSourceMode.Off;
     }
 
-    public static void SetEnabled(Context context, bool enabled)
+    public static void SetMode(Context context, ThumbnailSourceMode mode)
     {
+        if (!Enum.IsDefined(mode)) mode = ThumbnailSourceMode.Wallpaper;
         using var prefs = context.GetSharedPreferences(PrefsName, FileCreationMode.Private);
         using var editor = prefs?.Edit();
-        editor?.PutBoolean(KeySaveThumbnails, enabled);
+        editor?.PutInt(KeyThumbnailMode, (int)mode);
+        editor?.PutBoolean(KeySaveThumbnails, mode != ThumbnailSourceMode.Off);
         editor?.Apply();
+    }
+
+    public static bool IsEnabled(Context context) => GetMode(context) != ThumbnailSourceMode.Off;
+
+    public static string? ReadWallpaperHash(Context context, Guid deviceId)
+    {
+        if (deviceId == Guid.Empty || !IsEnabled(context)) return null;
+        string jpg = FilePath(context, deviceId);
+        string hashPath = HashPath(context, deviceId);
+        lock (Sync)
+        {
+            if (!File.Exists(jpg) || !File.Exists(hashPath)) return null;
+            try
+            {
+                string hash = File.ReadAllText(hashPath).Trim();
+                return WallpaperThumbnailProtocol.IsValidSha256(hash) ? hash : null;
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                return null;
+            }
+        }
     }
 
     public static Bitmap? Load(Context context, Guid deviceId)
@@ -44,6 +78,33 @@ internal static class DeviceThumbnailStore
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or Java.Lang.OutOfMemoryError)
         {
             return null;
+        }
+    }
+
+    public static void SaveJpeg(Context context, Guid deviceId, byte[] jpeg, string sha256)
+    {
+        if (deviceId == Guid.Empty || !IsEnabled(context) ||
+            jpeg.Length is < 4 or > WallpaperThumbnailProtocol.MaxBytes ||
+            !WallpaperThumbnailProtocol.IsValidSha256(sha256))
+            return;
+        try
+        {
+            string dir = DirectoryPath(context);
+            string target = FilePath(context, deviceId);
+            string hashTarget = HashPath(context, deviceId);
+            string temp = target + ".tmp";
+            lock (Sync)
+            {
+                Directory.CreateDirectory(dir);
+                File.WriteAllBytes(temp, jpeg);
+                File.Move(temp, target, overwrite: true);
+                File.WriteAllText(hashTarget, sha256);
+            }
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            if (DiagnosticLogPreference.Enabled)
+                global::Android.Util.Log.Warn("RelaxDesk", $"wallpaper_thumbnail_save_failed error={error.GetType().Name}");
         }
     }
 
@@ -71,6 +132,7 @@ internal static class DeviceThumbnailStore
 
             string dir = DirectoryPath(context);
             string target = FilePath(context, deviceId);
+            string hashTarget = HashPath(context, deviceId);
             string temp = target + ".tmp";
             lock (Sync)
             {
@@ -84,6 +146,7 @@ internal static class DeviceThumbnailStore
                     }
                 }
                 File.Move(temp, target, overwrite: true);
+                TryDelete(hashTarget);
             }
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or Java.Lang.OutOfMemoryError)
@@ -103,6 +166,7 @@ internal static class DeviceThumbnailStore
         lock (Sync)
         {
             TryDelete(FilePath(context, deviceId));
+            TryDelete(HashPath(context, deviceId));
         }
     }
 
@@ -117,10 +181,10 @@ internal static class DeviceThumbnailStore
             {
                 if (TryDelete(file)) removed++;
             }
-            foreach (string file in Directory.EnumerateFiles(dir, "*.tmp"))
-            {
+            foreach (string file in Directory.EnumerateFiles(dir, "*.sha256"))
                 TryDelete(file);
-            }
+            foreach (string file in Directory.EnumerateFiles(dir, "*.tmp"))
+                TryDelete(file);
         }
         return removed;
     }
@@ -139,6 +203,9 @@ internal static class DeviceThumbnailStore
 
     static string FilePath(Context context, Guid deviceId) =>
         System.IO.Path.Combine(DirectoryPath(context), $"{deviceId:N}.jpg");
+
+    static string HashPath(Context context, Guid deviceId) =>
+        System.IO.Path.Combine(DirectoryPath(context), $"{deviceId:N}.sha256");
 
     static bool TryDelete(string path)
     {

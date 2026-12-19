@@ -79,6 +79,9 @@
                 <MenuItem x:Name="refreshScreen" Header="{ui:Loc Viewer.RefreshRemoteScreen}" IsEnabled="False">
                     <MenuItem.Icon><TextBlock Text="&#xE72C;" FontFamily="{StaticResource IconFont}" FontSize="16" /></MenuItem.Icon>
                 </MenuItem>
+                <MenuItem x:Name="captureThumbnail" Header="{ui:Loc Devices.CaptureThumbnail}" Visibility="Collapsed">
+                    <MenuItem.Icon><TextBlock Text="&#xE722;" FontFamily="{StaticResource IconFont}" FontSize="16" /></MenuItem.Icon>
+                </MenuItem>
                 <Separator />
                 <MenuItem x:Name="audio" Header="{ui:Loc Ui.SessionToolbar.Text165}" IsEnabled="False">
                     <MenuItem.Icon><TextBlock Text="&#xE767;" FontFamily="{StaticResource IconFont}" FontSize="16" /></MenuItem.Icon>
