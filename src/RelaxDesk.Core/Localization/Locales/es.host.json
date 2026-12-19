@@ -175,5 +175,18 @@
     "Ui.HostWindow.Text474": "No se han iniciado compartición ni entrada.",
     "Ui.HostDisplaySettings.Text492": "Seleccione el ámbito; pantallas giradas o todas usan captura compatible.",
     "Ui.HostWindow.Text518": "(blanco del sistema no disponible; valor predeterminado)"
-  }
+  },
+    "Host.TransferDirectoryTitle": "Carpeta de transferencia de archivos",
+    "Host.TransferDirectoryHint": "Predeterminado: Downloads\\RelaxDesk. Detén el uso compartido antes de cambiarla.",
+    "Host.TransferDirectoryBrowse": "Elegir carpeta",
+    "Host.TransferDirectoryOpen": "Abrir",
+    "Host.TransferDirectoryReset": "Restablecer",
+    "Host.TransferDirectorySaved": "Carpeta de transferencia guardada.",
+    "Host.TransferDirectoryResetDone": "Carpeta de transferencia predeterminada restablecida.",
+    "Host.TransferConflictTitle": "Archivo duplicado",
+    "Host.TransferConflictMessage": "\"{0}\" ya existe en la carpeta de transferencia. Elige qué hacer:",
+    "Host.TransferConflictOverwrite": "Sobrescribir",
+    "Host.TransferConflictRename": "Conservar ambos",
+    "Host.TransferConflictCancel": "No transferir",
+    "Host.TransferReceived": "Archivo recibido: {0}"
 }

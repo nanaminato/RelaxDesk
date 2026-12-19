@@ -6,16 +6,23 @@ using RelaxDesk.Windows.Clipboard;
 
 namespace RelaxDesk.Windows.Transfers;
 
+public enum UploadConflictResolution
+{
+    Reject,
+    Overwrite,
+    Rename
+}
+
 // One independently authorized operation at a time. Resumable resources remain
 // inside the process-local, bounded store; a new grant is mandatory to reattach.
-public sealed class FileTransferServer(WindowsFileRoot? root, AccessGate gate, FileTransferResumeStore? resumes = null, Func<bool>? canRetain = null,Func<CancellationToken,Task<IFileClipboardPublisher?>>? clipboardPublisher=null, ClipboardFileSources? fileSources=null, Action<ClipboardPasteProgress>? pasteStarted=null, string? resumeOwner = null)
+public sealed class FileTransferServer(WindowsFileRoot? root, AccessGate gate, FileTransferResumeStore? resumes = null, Func<bool>? canRetain = null,Func<CancellationToken,Task<IFileClipboardPublisher?>>? clipboardPublisher=null, ClipboardFileSources? fileSources=null, Action<ClipboardPasteProgress>? pasteStarted=null, string? resumeOwner = null, Func<string, CancellationToken, Task<UploadConflictResolution>>? resolveUploadConflict = null, Action<string>? uploadCompleted = null)
 {
     private sealed class TransportFailure(Exception cause) : IOException("File transport interrupted", cause);
     public static bool IsTransportInterrupted(Exception error) => error is TransportFailure;
     public async Task Run(Stream data, CancellationToken ct)
     {
         if (root is null && fileSources is null) throw new InvalidOperationException("Missing clipboard sources");
-        IncomingTransferFile? upload = null; FileTransferResumeStore.Entry? retained = null; string? activeId = null;
+        IncomingTransferFile? upload = null; FileTransferResumeStore.Entry? retained = null; string? activeId = null; string? activeUploadPath = null; bool activeUploadDirect = false;
         var clipboardStages = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         bool interrupted = false;
         string? windowId = null, failedWindow = null;
@@ -49,6 +56,8 @@ public sealed class FileTransferServer(WindowsFileRoot? root, AccessGate gate, F
             if (retained is { } entry) { retained = null; upload = null; await resumes!.Remove(entry); }
             else if (upload is { } partial) { upload = null; await partial.DisposeAsync(); }
             activeId = null;
+            activeUploadPath = null;
+            activeUploadDirect = false;
         }
         async Task<TransferMessage> Acknowledgement(string id)
         {
@@ -66,6 +75,43 @@ public sealed class FileTransferServer(WindowsFileRoot? root, AccessGate gate, F
         {
             if (!gate.Allows(SessionCapabilities.ClipboardFiles))
                 throw new UnauthorizedAccessException("File clipboard grant absent");
+        }
+        bool IsDirectUpload(string path) =>
+            !path.Contains('/') && !path.StartsWith("RelaxDesk-Clipboard-", StringComparison.OrdinalIgnoreCase);
+        static string CandidateRenamedPath(string fileName, int attempt)
+        {
+            string stem = Path.GetFileNameWithoutExtension(fileName);
+            string extension = Path.GetExtension(fileName);
+            string suffix = attempt <= 999 ? $" ({attempt})" : $"-{Guid.NewGuid().ToString("N")[..6]}";
+            int maxStem = Math.Max(1, 200 - extension.Length - suffix.Length);
+            if (stem.Length > maxStem) stem = stem[..maxStem].TrimEnd('.', ' ');
+            if (stem.Length == 0) stem = "file";
+            return TransferPaths.Relative(stem + suffix + extension);
+        }
+        async Task<(IncomingTransferFile File, string Path)> BeginDirectUpload(string requestedPath, long length, bool overwrite)
+        {
+            if (root is null) throw new UnauthorizedAccessException("Transfer root unavailable");
+            try { return (root.CreateUpload(requestedPath, length, overwrite), requestedPath); }
+            catch (TransferRejectedException error) when (error.Code == "exists" && !overwrite && resolveUploadConflict is not null)
+            {
+                var decision = await resolveUploadConflict(requestedPath, ct);
+                Authorize();
+                switch (decision)
+                {
+                    case UploadConflictResolution.Overwrite:
+                        return (root.CreateUpload(requestedPath, length, overwrite: true), requestedPath);
+                    case UploadConflictResolution.Rename:
+                        for (int attempt = 1; attempt <= 1005; attempt++)
+                        {
+                            string candidate = CandidateRenamedPath(requestedPath, attempt);
+                            try { return (root.CreateUpload(candidate, length, overwrite: false), candidate); }
+                            catch (TransferRejectedException next) when (next.Code == "exists") { }
+                        }
+                        throw new TransferRejectedException("exists");
+                    default:
+                        throw new TransferRejectedException("cancelled");
+                }
+            }
         }
         void AuthorizeClipboardStage(string path, bool createStage = false)
         {
@@ -233,27 +279,37 @@ public sealed class FileTransferServer(WindowsFileRoot? root, AccessGate gate, F
                         case "forget" when upload is null && retained is null && resumes is not null:
                             await resumes.Forget(message.ResumeToken!, resumeOwner); await Send(new("result", message.Id)); break;
                         case "upload" when upload is null && retained is null:
-                            AuthorizeClipboardStage(message.Path!);
+                            bool directUpload = IsDirectUpload(message.Path!);
+                            if (!directUpload) AuthorizeClipboardStage(message.Path!);
+                            else if (root is null) throw new UnauthorizedAccessException("Clipboard pull is read-only");
+                            string targetPath = message.Path!;
                             if (message.Resumable)
                             {
                                 retained = message.ResumeToken is null ? await resumes!.Begin(message.Path!, message.Length, message.Overwrite, false, resumeOwner) : await resumes!.Resume(message.ResumeToken, message.Path!, message.Length, message.Overwrite, false, resumeOwner);
                                 upload = retained.Upload;
                             }
+                            else if (directUpload) (upload, targetPath) = await BeginDirectUpload(message.Path!, message.Length, message.Overwrite);
                             else upload = root!.CreateUpload(message.Path!, message.Length, message.Overwrite);
                             activeId = message.Id;
+                            activeUploadPath = targetPath;
+                            activeUploadDirect = directUpload;
                             await Send(new("ready", message.Id, Length: message.Length, Offset: retained?.Committed == true ? retained.Length : upload!.ReceivedBytes,
                                 ResumeToken: retained?.Token, Hash: retained is null ? null : retained.Committed ? retained.FinalHash : upload!.PrefixHash, Completed: retained?.Committed == true)); break;
                         case "chunk" when upload is not null && message.Id == activeId:
-                            if (fileSources is not null) AuthorizeClipboardSource();
+                            if (fileSources is not null && !activeUploadDirect) AuthorizeClipboardSource();
                             await upload.Write(message.Offset, message.Data!, ct);
                             if (FileTransferWindow.NeedsAck(++uploadChunks, upload.ReceivedBytes == upload.ExpectedBytes))
                                 await Send(new("progress", message.Id, Offset: upload.ReceivedBytes, Length: upload.ExpectedBytes));
                             break;
                         case "complete" when upload is not null && message.Id == activeId:
-                            if (fileSources is not null) AuthorizeClipboardSource();
+                            if (fileSources is not null && !activeUploadDirect) AuthorizeClipboardSource();
                             await upload.Commit(message.Hash!, ct); await upload.DisposeAsync(); upload = null;
+                            string? finishedPath = activeUploadDirect ? activeUploadPath : null;
+                            activeUploadPath = null; activeUploadDirect = false;
                             if (retained is not null) { retained.Upload = null; retained.Committed = true; retained.FinalHash = message.Hash!; } else activeId = null;
-                            await Send(new("result", message.Id)); break;
+                            if (finishedPath is not null) uploadCompleted?.Invoke(finishedPath);
+                            await Send(new("result", message.Id));
+                            break;
                         case "committed" when retained is { Download: false, Committed: true } && message.Id == activeId:
                             await Discard(); break;
                         case "cancel" when message.Id == windowId || message.Id == activeId:

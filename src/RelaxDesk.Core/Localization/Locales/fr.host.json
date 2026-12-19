@@ -175,5 +175,18 @@
     "Ui.HostWindow.Text474": "Partage et saisie non démarrés.",
     "Ui.HostDisplaySettings.Text492": "Choisissez le périmètre ; les écrans tournés ou tous les écrans utilisent la capture compatible.",
     "Ui.HostWindow.Text518": "(blanc système indisponible ; valeur par défaut)"
-  }
+  },
+    "Host.TransferDirectoryTitle": "Dossier de transfert de fichiers",
+    "Host.TransferDirectoryHint": "Par défaut : Downloads\\RelaxDesk. Arrêtez le partage avant de modifier le dossier.",
+    "Host.TransferDirectoryBrowse": "Choisir un dossier",
+    "Host.TransferDirectoryOpen": "Ouvrir",
+    "Host.TransferDirectoryReset": "Par défaut",
+    "Host.TransferDirectorySaved": "Dossier de transfert enregistré.",
+    "Host.TransferDirectoryResetDone": "Dossier de transfert par défaut restauré.",
+    "Host.TransferConflictTitle": "Fichier en double",
+    "Host.TransferConflictMessage": "« {0} » existe déjà dans le dossier de transfert. Choisissez une action :",
+    "Host.TransferConflictOverwrite": "Remplacer",
+    "Host.TransferConflictRename": "Conserver les deux",
+    "Host.TransferConflictCancel": "Ne pas transférer",
+    "Host.TransferReceived": "Fichier reçu : {0}"
 }

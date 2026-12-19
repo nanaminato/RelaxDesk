@@ -22,6 +22,31 @@ public static class TransferPaths
         }
         return string.Join('/', segments);
     }
+
+    public static string SanitizeFileName(string? name, string fallback = "file")
+    {
+        if (string.IsNullOrWhiteSpace(name)) return fallback;
+        string trimmed = name.Trim();
+        int slash = trimmed.LastIndexOfAny(['/', '\\']);
+        if (slash >= 0) trimmed = trimmed[(slash + 1)..];
+        var chars = new char[Math.Min(trimmed.Length, 200)];
+        int length = 0;
+        foreach (char c in trimmed)
+        {
+            if (length >= chars.Length) break;
+            chars[length++] = c < 32 || "<>:\"|?*/\\".Contains(c) ? '_' : c;
+        }
+        string cleaned = new string(chars, 0, length).TrimEnd('.', ' ');
+        if (cleaned.Length == 0 || cleaned is "." or "..") return fallback;
+        if (cleaned.StartsWith(".relaxdesk-", StringComparison.OrdinalIgnoreCase))
+            cleaned = "_" + cleaned;
+        string stem = cleaned.Split('.')[0].TrimEnd(' ').ToUpperInvariant();
+        if (stem is "CON" or "PRN" or "AUX" or "NUL" or "CONIN$" or "CONOUT$" ||
+            stem.Length == 4 && (stem.StartsWith("COM", StringComparison.Ordinal) || stem.StartsWith("LPT", StringComparison.Ordinal)) && "123456789¹²³".Contains(stem[3]))
+            cleaned = "_" + cleaned;
+        try { return Relative(cleaned); }
+        catch (InvalidDataException) { return fallback; }
+    }
 }
 
 public static class TransferLimits

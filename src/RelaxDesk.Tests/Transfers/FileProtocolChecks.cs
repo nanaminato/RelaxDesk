@@ -118,6 +118,12 @@ internal static class FileProtocolChecks
         Check(link.Observe(10, 0, 1) == 500_000);
         Check(link.Observe(12, 0, 2) == 1_000_000);
         Check(link.Observe(120, 0, 3) == 500_000);
+        Check(TransferPaths.SanitizeFileName("photo.jpg") == "photo.jpg");
+        Check(TransferPaths.SanitizeFileName("folder/sub\\a:b*c?.txt ") == "a_b_c_.txt");
+        Check(TransferPaths.SanitizeFileName("CON.txt") == "_CON.txt");
+        Check(TransferPaths.SanitizeFileName(".relaxdesk-tmp") == "_.relaxdesk-tmp");
+        Check(TransferPaths.SanitizeFileName("...", "fallback.bin") == "fallback.bin");
+        Check(TransferPaths.SanitizeFileName(null, "fallback.bin") == "fallback.bin");
         Check(link.Observe(10, 1, 4) == 250_000);
         Check(link.Observe(10, 1, 4) == 500_000);
         string resumeToken=new string('A',64),prefix=new string('B',64);

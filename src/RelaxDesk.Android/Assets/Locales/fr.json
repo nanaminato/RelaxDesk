@@ -375,5 +375,12 @@
   "hint_external_keyboard": "Clavier externe détecté. Fermez le clavier visuel pour la saisie directe.",
   "shortcut_show_toolbar": "Libérer le pointeur et afficher la barre",
   "shortcut_send_sas": "Envoyer Ctrl+Alt+Suppr",
-  "sas_unsupported": "Cet hôte ne prend pas en charge Ctrl+Alt+Suppr"
+  "sas_unsupported": "Cet hôte ne prend pas en charge Ctrl+Alt+Suppr",
+    "share_uploading": "Envoi du fichier",
+    "share_preparing": "Préparation du fichier…",
+    "share_cancel": "Annuler",
+    "share_cancelled": "Envoi annulé",
+    "share_failed_exists": "Un fichier portant le même nom existe déjà sur le PC",
+    "share_failed_disk_full": "Espace disque insuffisant sur le PC",
+    "share_failed_access": "Le PC a refusé l\u0027écriture dans le dossier de transfert"
 }

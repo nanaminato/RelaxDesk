@@ -376,5 +376,12 @@
   "hint_external_keyboard": "External keyboard detected. Close the on-screen keyboard for direct key input.",
   "shortcut_show_toolbar": "Release pointer capture & show toolbar",
   "shortcut_send_sas": "Send Ctrl+Alt+Del",
-  "sas_unsupported": "This host does not support Ctrl+Alt+Del"
+  "sas_unsupported": "This host does not support Ctrl+Alt+Del",
+    "share_uploading": "Uploading file",
+    "share_preparing": "Preparing file…",
+    "share_cancel": "Cancel",
+    "share_cancelled": "Upload cancelled",
+    "share_failed_exists": "A file with the same name already exists on the PC",
+    "share_failed_disk_full": "Not enough free disk space on the PC",
+    "share_failed_access": "The PC rejected writing to the transfer folder"
 }

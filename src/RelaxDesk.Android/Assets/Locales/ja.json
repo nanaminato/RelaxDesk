@@ -375,5 +375,12 @@
   "hint_external_keyboard": "外付けキーボードを検出しました。画面キーボードを閉じると物理キーを直接入力できます。",
   "shortcut_show_toolbar": "ポインターロック解除とツールバー表示",
   "shortcut_send_sas": "Ctrl+Alt+Del を送信",
-  "sas_unsupported": "接続先ホストは Ctrl+Alt+Del に対応していません"
+  "sas_unsupported": "接続先ホストは Ctrl+Alt+Del に対応していません",
+    "share_uploading": "ファイルをアップロード中",
+    "share_preparing": "ファイルを準備中…",
+    "share_cancel": "キャンセル",
+    "share_cancelled": "アップロードがキャンセルされました",
+    "share_failed_exists": "PC に同名のファイルが既に存在します",
+    "share_failed_disk_full": "PC のディスク空き容量が不足しています",
+    "share_failed_access": "PC 側で転送フォルダーへの書き込みが拒否されました"
 }

@@ -375,5 +375,12 @@
   "hint_external_keyboard": "已连接外接键盘，关闭会话键盘可直接按物理键输入。",
   "shortcut_show_toolbar": "释放鼠标锁定并显示工具栏",
   "shortcut_send_sas": "发送 Ctrl+Alt+Del",
-  "sas_unsupported": "当前受控端不支持发送 Ctrl+Alt+Del"
+  "sas_unsupported": "当前受控端不支持发送 Ctrl+Alt+Del",
+    "share_uploading": "正在上传文件",
+    "share_preparing": "正在准备文件…",
+    "share_cancel": "取消",
+    "share_cancelled": "上传已取消",
+    "share_failed_exists": "电脑端已存在同名文件",
+    "share_failed_disk_full": "电脑端磁盘空间不足",
+    "share_failed_access": "电脑端拒绝写入传输目录"
 }

@@ -8,7 +8,7 @@ using RelaxDesk.Windows.Diagnostics;
 
 namespace RelaxDesk.HostShell.Hosting;
 
-internal sealed record HostEvent(string Kind, string? Address = null, string? SessionId = null, string[]? Features = null,int? ExitCode=null,int Generation=0,bool FullControl=false,string? DeviceFingerprint=null,string? RequestId=null,string? DesktopReason=null, string? ServerFingerprint=null, bool PasswordLogin=false, bool ReconnectOnly=false, string? ClientPlatform=null);
+internal sealed record HostEvent(string Kind, string? Address = null, string? SessionId = null, string[]? Features = null,int? ExitCode=null,int Generation=0,bool FullControl=false,string? DeviceFingerprint=null,string? RequestId=null,string? DesktopReason=null, string? ServerFingerprint=null, bool PasswordLogin=false, bool ReconnectOnly=false, string? ClientPlatform=null, string? FileName=null);
 
 internal sealed class HostProcess
 {
@@ -126,7 +126,7 @@ internal sealed class HostProcess
                     if(type!="ended")Emit(new(type,address,id,features,FullControl:data.RootElement.TryGetProperty("fullControl",out var fullControl)&&fullControl.ValueKind==JsonValueKind.True,DeviceFingerprint:data.RootElement.TryGetProperty("deviceFingerprint",out var device)?device.GetString():null,RequestId:data.RootElement.TryGetProperty("requestId",out var request)?request.GetString():null,DesktopReason:data.RootElement.TryGetProperty("desktopReason",out var desktop)?desktop.GetString():null,
                         ServerFingerprint:data.RootElement.TryGetProperty("serverFingerprint",out var server)?server.GetString():null,
                         PasswordLogin:data.RootElement.TryGetProperty("passwordLogin",out var login)&&login.ValueKind==JsonValueKind.True,
-                        ReconnectOnly:data.RootElement.TryGetProperty("reconnectOnly",out var reconnect)&&reconnect.ValueKind==JsonValueKind.True, ClientPlatform:data.RootElement.TryGetProperty("clientPlatform",out var platform)?platform.GetString():null));continue;
+                        ReconnectOnly:data.RootElement.TryGetProperty("reconnectOnly",out var reconnect)&&reconnect.ValueKind==JsonValueKind.True, ClientPlatform:data.RootElement.TryGetProperty("clientPlatform",out var platform)?platform.GetString():null, FileName:data.RootElement.TryGetProperty("fileName",out var fileName)?fileName.GetString():null));continue;
                 }
                 lock(Lines){if(Lines.Count>=200)Lines.RemoveAt(0);Lines.Add(line);}
                 Diagnostic?.Invoke(line);
@@ -193,6 +193,13 @@ internal sealed class HostProcess
         var child=_process;string? id=expectedSessionId??SessionId;
         if(child is null||!Pending||id is null||id!=SessionId)return Task.CompletedTask;
         Pending=false;return Send(child,(allow?(remember?"APPROVE_REMEMBER":newDevice?"APPROVE_NEW":"APPROVE"):"DENY")+" "+id);
+    }
+    public Task DecideUploadConflict(string sessionId, string requestId, string action)
+    {
+        var child = _process;
+        if (child is null || string.IsNullOrEmpty(sessionId) || sessionId != SessionId || string.IsNullOrEmpty(requestId))
+            return Task.CompletedTask;
+        return Send(child, $"FILE_CONFLICT {sessionId} {requestId} {action}");
     }
     public Task RevokeDevice(string fingerprint) =>
         _process is { } child ? Send(child, "REVOKE " + fingerprint) : Task.CompletedTask;

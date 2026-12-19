@@ -84,6 +84,7 @@ internal sealed partial class HostWindow:Window
         }
 
         ConfigureDisplaySettings();
+        ConfigureTransferDirectory();
         ConfigureVideoPolicy(videoPolicyStore ?? HostVideoPolicyStore.CurrentUser());
         ConfigureSessionLimits(sessionLimitsStore ?? HostSessionLimitsStore.CurrentUser());
         ConfigureLoginSettings();
@@ -116,7 +117,7 @@ internal sealed partial class HostWindow:Window
         System.ComponentModel.DependencyPropertyDescriptor.FromProperty(TextBlock.TextProperty, typeof(TextBlock))
             .AddValueChanged(state, (_, _) => UpdateStatusTone());
         UpdateStatusTone();
-        Closed += async (_, _) => { CloseRequest(); await Host.CloseLog(); };
+        Closed += async (_, _) => { CloseRequest(); CloseUploadConflictDialog(); await Host.CloseLog(); };
         start.Click += async (_, _) =>
         {
             if (Host.Running || RestartPending) await StopSharing();
@@ -344,8 +345,8 @@ internal sealed partial class HostWindow:Window
             }
             if (_openingVirtualDisplay && (_virtualSharingDisplay is null || _virtualDisplayGuard is not { HasExited: false }))
                 throw new IOException(Strings.Get("Host.VirtualDisplayTimeout"));
-            if(address is not null)ip.Text=address;if(number.HasValue)port.Text=number.Value.ToString();if(!int.TryParse(port.Text,out int selected))throw new ArgumentException(Strings.Get("Ui.HostWindow.Text398"));ip.IsEnabled=port.IsEnabled=start.IsEnabled=false;SetDisplayConfigurationEnabled(false);LocalizedText.Bind(state,"Text","Ui.HostWindow.Text350");await Host.Start(_application,ip.Text.Trim(),selected,backend,_selectedFileRoot,_virtualSharingDisplay ?? SelectedDisplay,_loginVerifierForTests,ServiceRequired,_virtualSharingIdentity);}
-        catch(Exception e){if(!recovering)_sharingRequested=false;LocalizedText.Bind(state,"Text","Ui.HostWindow.Text287");detail.Text=e.Message;ip.IsEnabled=port.IsEnabled=start.IsEnabled=true;SetDisplayConfigurationEnabled(true);}
+            if(address is not null)ip.Text=address;if(number.HasValue)port.Text=number.Value.ToString();if(!int.TryParse(port.Text,out int selected))throw new ArgumentException(Strings.Get("Ui.HostWindow.Text398"));ip.IsEnabled=port.IsEnabled=start.IsEnabled=false;SetDisplayConfigurationEnabled(false);SetTransferDirectoryControlsEnabled(false);LocalizedText.Bind(state,"Text","Ui.HostWindow.Text350");await Host.Start(_application,ip.Text.Trim(),selected,backend,_selectedFileRoot,_virtualSharingDisplay ?? SelectedDisplay,_loginVerifierForTests,ServiceRequired,_virtualSharingIdentity);}
+        catch(Exception e){if(!recovering)_sharingRequested=false;LocalizedText.Bind(state,"Text","Ui.HostWindow.Text287");detail.Text=e.Message;ip.IsEnabled=port.IsEnabled=start.IsEnabled=true;SetDisplayConfigurationEnabled(true);SetTransferDirectoryControlsEnabled(true);}
         finally{UpdateServiceControls();}
     }
 
@@ -560,8 +561,14 @@ internal sealed partial class HostWindow:Window
                     if(!info.GetProperty("white_level_known").GetBoolean()) color.Text+=Strings.Get("Ui.HostWindow.Text518");
                 }
                 catch(JsonException){}break;
-            case "session-ended" when _displayedSessionId == change.SessionId:CloseRequest();_displayedSessionId=null;_activeInput=false;LocalizedText.Bind(state,"Text","Ui.HostWindow.Text089");LocalizedText.Bind(detail,"Text","Ui.HostWindow.Text361");break;
-            case "ended":case "stopped":DirectoryListening(null);_displayedSessionId=null;_activeInput=false;_desktopNotice=null;LocalizedText.Bind(state,"Text",kind=="stopped"?"Ui.HostWindow.Text198":"Host.ListenerEnded");CloseRequest();ip.IsEnabled=port.IsEnabled=start.IsEnabled=true;SetDisplayConfigurationEnabled(true);
+            case "file-conflict" when _displayedSessionId == change.SessionId && change.RequestId is { } conflictId && change.FileName is { } conflictFile:
+                PromptUploadConflict(change.SessionId!, conflictId, conflictFile);
+                break;
+            case "file-received" when _displayedSessionId == change.SessionId && change.FileName is { } receivedFile:
+                detail.Text = Strings.Format("Host.TransferReceived", receivedFile);
+                break;
+            case "session-ended" when _displayedSessionId == change.SessionId:CloseRequest();CloseUploadConflictDialog();_displayedSessionId=null;_activeInput=false;LocalizedText.Bind(state,"Text","Ui.HostWindow.Text089");LocalizedText.Bind(detail,"Text","Ui.HostWindow.Text361");break;
+            case "ended":case "stopped":DirectoryListening(null);_displayedSessionId=null;_activeInput=false;_desktopNotice=null;LocalizedText.Bind(state,"Text",kind=="stopped"?"Ui.HostWindow.Text198":"Host.ListenerEnded");CloseRequest();CloseUploadConflictDialog();ip.IsEnabled=port.IsEnabled=start.IsEnabled=true;SetDisplayConfigurationEnabled(true);SetTransferDirectoryControlsEnabled(true);
                 LocalizedText.Bind(detail,"Text","Host.ListenerClosed");
                 if(kind=="ended"&&change.ExitCode==WorkerRestartBudget.DllInitializationFailed)
                     LocalizedText.Bind(detail,"Text","Host.DllInitializationFailed");

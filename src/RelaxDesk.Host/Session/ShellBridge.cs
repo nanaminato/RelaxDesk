@@ -3,6 +3,7 @@ using RelaxDesk.Core;
 using RelaxDesk.Core.Connection;
 using RelaxDesk.Core.Protocol;
 using RelaxDesk.Host.Diagnostics;
+using RelaxDesk.Windows.Transfers;
 
 namespace RelaxDesk.Host.Session;
 
@@ -34,8 +35,8 @@ internal sealed class ShellBridge : IDisposable
         _stop = stop;
         if (readCommands) _ = Task.Run(ReadCommands);
     }
-    public static void Emit(string type, string? address = null, int port = 0, string[]? features = null, string? sessionId = null, bool fullControl = false, string? deviceFingerprint = null, string? requestId = null, string? desktopReason = null, string? serverFingerprint = null, bool passwordLogin = false, bool reconnectOnly = false, string? clientPlatform = null)
-        => Console.WriteLine("RD_EVENT " + JsonSerializer.Serialize(new { type, address, port, features, sessionId, fullControl, deviceFingerprint, requestId, desktopReason, serverFingerprint, passwordLogin, reconnectOnly, clientPlatform, version = BuildIdentity.Version }));
+    public static void Emit(string type, string? address = null, int port = 0, string[]? features = null, string? sessionId = null, bool fullControl = false, string? deviceFingerprint = null, string? requestId = null, string? desktopReason = null, string? serverFingerprint = null, bool passwordLogin = false, bool reconnectOnly = false, string? clientPlatform = null, string? fileName = null)
+        => Console.WriteLine("RD_EVENT " + JsonSerializer.Serialize(new { type, address, port, features, sessionId, fullControl, deviceFingerprint, requestId, desktopReason, serverFingerprint, passwordLogin, reconnectOnly, clientPlatform, fileName, version = BuildIdentity.Version }));
     public Session Begin()
     {
         lock (_sync)
@@ -77,8 +78,24 @@ internal sealed class ShellBridge : IDisposable
                     _stop.Cancel();
                     return;
                 }
-                if (line.Length > 96) continue;
+                if (line.Length > 160) continue;
                 string[] parts = line.Split(' ');
+                if (parts.Length == 4 && parts[0] == "FILE_CONFLICT")
+                {
+                    lock (_sync)
+                    {
+                        var scope = _current?.Id == parts[1] ? _current : null;
+                        if (scope is null) continue;
+                        UploadConflictResolution resolution = parts[3] switch
+                        {
+                            "OVERWRITE" => UploadConflictResolution.Overwrite,
+                            "RENAME" => UploadConflictResolution.Rename,
+                            _ => UploadConflictResolution.Reject
+                        };
+                        scope.TryResolveUploadConflict(parts[2], resolution);
+                    }
+                    continue;
+                }
                 if (parts.Length != 2) continue;
                 lock (_sync)
                 {
@@ -139,6 +156,7 @@ internal sealed class ShellBridge : IDisposable
         internal bool Requested;
         internal bool Remember;
         internal string? Device;
+        private readonly Dictionary<string, TaskCompletionSource<UploadConflictResolution>> _uploadConflicts = new(StringComparer.Ordinal);
         private bool _disposed;
         private int _windowsDisconnected;
         internal bool WindowsDisconnected => Volatile.Read(ref _windowsDisconnected) != 0;
@@ -171,12 +189,41 @@ internal sealed class ShellBridge : IDisposable
                 return Consent.Decision.WaitAsync(cancellation);
             }
         }
+        public async Task<UploadConflictResolution> RequestUploadConflictAsync(string fileName, CancellationToken cancellation)
+        {
+            string requestId = Guid.NewGuid().ToString("N");
+            var tcs = new TaskCompletionSource<UploadConflictResolution>(TaskCreationOptions.RunContinuationsAsynchronously);
+            lock (_owner._sync)
+            {
+                if (_disposed || _uploadConflicts.Count >= 16) return UploadConflictResolution.Reject;
+                _uploadConflicts[requestId] = tcs;
+                Emit("file-conflict", sessionId: Id, requestId: requestId, fileName: fileName);
+            }
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation, Lifetime.Token);
+            deadline.CancelAfter(TimeSpan.FromSeconds(25));
+            try { return await tcs.Task.WaitAsync(deadline.Token); }
+            catch (OperationCanceledException) { return UploadConflictResolution.Reject; }
+            finally
+            {
+                lock (_owner._sync) _uploadConflicts.Remove(requestId);
+            }
+        }
+
+        internal void TryResolveUploadConflict(string requestId, UploadConflictResolution resolution)
+        {
+            if (_uploadConflicts.Remove(requestId, out var tcs))
+                tcs.TrySetResult(resolution);
+        }
+
         public void Dispose()
         {
             lock (_owner._sync)
             {
                 if (_disposed) return;
                 _disposed = true;
+                foreach (var pending in _uploadConflicts.Values)
+                    pending.TrySetResult(UploadConflictResolution.Reject);
+                _uploadConflicts.Clear();
                 if (ReferenceEquals(_owner._current, this)) _owner._current = null;
                 if (ReferenceEquals(_owner._pendingConsent, this)) _owner._pendingConsent = null;
                 Consent.Dispose(); Lifetime.Cancel(); Lifetime.Dispose();

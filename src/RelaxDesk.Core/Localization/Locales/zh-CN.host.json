@@ -175,5 +175,18 @@
     "Ui.HostWindow.Text474": "还未共享桌面或开放输入。",
     "Ui.HostDisplaySettings.Text492": "选择共享范围；旋转屏和全部屏幕使用兼容捕获。",
     "Ui.HostWindow.Text518": "（系统未提供白位，使用默认值）"
-  }
+  },
+    "Host.TransferDirectoryTitle": "文件传输目录",
+    "Host.TransferDirectoryHint": "默认位置为 Downloads\\RelaxDesk。修改目录前请先停止共享。",
+    "Host.TransferDirectoryBrowse": "选择目录",
+    "Host.TransferDirectoryOpen": "打开",
+    "Host.TransferDirectoryReset": "恢复默认",
+    "Host.TransferDirectorySaved": "传输目录已保存。",
+    "Host.TransferDirectoryResetDone": "已恢复默认传输目录。",
+    "Host.TransferConflictTitle": "同名文件冲突",
+    "Host.TransferConflictMessage": "传输目录中已存在同名文件“{0}”，请选择处理方式：",
+    "Host.TransferConflictOverwrite": "覆盖",
+    "Host.TransferConflictRename": "重命名保存",
+    "Host.TransferConflictCancel": "不传输",
+    "Host.TransferReceived": "已接收文件：{0}"
 }

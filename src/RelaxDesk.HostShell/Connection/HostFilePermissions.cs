@@ -1,36 +1,237 @@
+using System.Diagnostics;
 using System.IO;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Threading;
+using Microsoft.Win32;
 using RelaxDesk.Core.Localization;
+using RelaxDesk.SharedUI;
 using RelaxDesk.Windows.Transfers;
 
 namespace RelaxDesk.HostShell.Connection;
 
 internal sealed partial class HostWindow
 {
+    private readonly HostTransferDirectoryStore _transferDirectoryStore = HostTransferDirectoryStore.CurrentUser();
     private string? _selectedFileRoot;
+    private Window? _activeConflictDialog;
+
+    private void ConfigureTransferDirectory()
+    {
+        RefreshTransferDirectoryDisplay();
+        browseTransferDirectory.Click += async (_, _) => await BrowseTransferDirectoryAsync();
+        openTransferDirectory.Click += (_, _) => OpenTransferDirectoryInExplorer();
+        resetTransferDirectory.Click += async (_, _) => await ResetTransferDirectoryAsync();
+    }
+
+    private void RefreshTransferDirectoryDisplay()
+    {
+        try
+        {
+            string effective = _selectedFileRoot ?? _transferDirectoryStore.ResolveEffectiveDirectory();
+            _selectedFileRoot = effective;
+            transferDirectoryPath.Text = effective;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            transferDirectoryPath.Text = HostTransferDirectoryStore.DefaultDirectory();
+            transferDirectoryNotice.Text = error.Message;
+        }
+    }
+
+    private void SetTransferDirectoryControlsEnabled(bool enabled)
+    {
+        browseTransferDirectory.IsEnabled = enabled;
+        resetTransferDirectory.IsEnabled = enabled;
+    }
 
     private void EnsureDefaultFileRoot()
     {
         _selectedFileRoot = null;
-        string path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RelaxDesk", "Transfers");
         try
         {
-            Directory.CreateDirectory(path);
-            _ = new WindowsFileRoot(path);
-            _selectedFileRoot = path;
+            _selectedFileRoot = _transferDirectoryStore.ResolveEffectiveDirectory();
+            transferDirectoryPath.Text = _selectedFileRoot;
         }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-        { throw new IOException("Cannot create the file clipboard staging directory",error); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            throw new IOException("Cannot create the file transfer directory", error);
+        }
     }
+
+    private async Task BrowseTransferDirectoryAsync()
+    {
+        if (Host.Running || RestartPending)
+        {
+            LocalizedText.Bind(transferDirectoryNotice, "Text", "Ui.HostFilePermissions.Text451");
+            return;
+        }
+        var dialog = new OpenFolderDialog
+        {
+            Title = Strings.Get("Host.TransferDirectoryTitle"),
+            InitialDirectory = Directory.Exists(transferDirectoryPath.Text) ? transferDirectoryPath.Text : HostTransferDirectoryStore.DefaultDirectory()
+        };
+        if (dialog.ShowDialog(this) != true || string.IsNullOrWhiteSpace(dialog.FolderName)) return;
+        try
+        {
+            await SelectFileRoot(dialog.FolderName);
+            _transferDirectoryStore.SaveCustomDirectory(_selectedFileRoot);
+            transferDirectoryPath.Text = _selectedFileRoot!;
+            LocalizedText.Bind(transferDirectoryNotice, "Text", "Host.TransferDirectorySaved");
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or InvalidOperationException)
+        {
+            transferDirectoryNotice.Text = error.Message;
+        }
+    }
+
+    private async Task ResetTransferDirectoryAsync()
+    {
+        if (Host.Running || RestartPending)
+        {
+            LocalizedText.Bind(transferDirectoryNotice, "Text", "Ui.HostFilePermissions.Text451");
+            return;
+        }
+        try
+        {
+            await Task.Run(() => _transferDirectoryStore.SaveCustomDirectory(null));
+            _selectedFileRoot = _transferDirectoryStore.ResolveEffectiveDirectory();
+            transferDirectoryPath.Text = _selectedFileRoot;
+            LocalizedText.Bind(transferDirectoryNotice, "Text", "Host.TransferDirectoryResetDone");
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            transferDirectoryNotice.Text = error.Message;
+        }
+    }
+
+    private void OpenTransferDirectoryInExplorer()
+    {
+        try
+        {
+            string target = _selectedFileRoot ?? _transferDirectoryStore.ResolveEffectiveDirectory();
+            Directory.CreateDirectory(target);
+            Process.Start(new ProcessStartInfo(target) { UseShellExecute = true });
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception or InvalidOperationException)
+        {
+            transferDirectoryNotice.Text = error.Message;
+        }
+    }
+
     internal async Task SelectFileRoot(string directory)
     {
-        if (Host.Running||RestartPending) throw new InvalidOperationException(Strings.Get("Ui.HostFilePermissions.Text451"));
-        string full = Path.GetFullPath(directory);
+        if (Host.Running || RestartPending) throw new InvalidOperationException(Strings.Get("Ui.HostFilePermissions.Text451"));
+        string full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(directory));
         await Task.Run(() =>
         {
-            if (full.StartsWith("\\", StringComparison.Ordinal) || new DriveInfo(Path.GetPathRoot(full)!).DriveType is not (DriveType.Fixed or DriveType.Removable or DriveType.Ram) || !Directory.Exists(full) || (File.GetAttributes(full) & FileAttributes.ReparsePoint) != 0)
-                throw new IOException(Strings.Get("Ui.HostFilePermissions.Text465"));
+            HostTransferDirectoryStore.ValidateDirectory(full);
+            if (!Directory.Exists(full)) throw new IOException(Strings.Get("Ui.HostFilePermissions.Text465"));
+            _ = new WindowsFileRoot(full);
         });
-        if (Host.Running||RestartPending) throw new InvalidOperationException(Strings.Get("Ui.HostFilePermissions.Text120"));
+        if (Host.Running || RestartPending) throw new InvalidOperationException(Strings.Get("Ui.HostFilePermissions.Text120"));
         _selectedFileRoot = full;
+        if (transferDirectoryPath is not null) transferDirectoryPath.Text = full;
+    }
+
+    private void CloseUploadConflictDialog()
+    {
+        if (_activeConflictDialog is { } dialog)
+        {
+            _activeConflictDialog = null;
+            dialog.Close();
+        }
+    }
+
+    private void PromptUploadConflict(string sessionId, string requestId, string fileName)
+    {
+        CloseUploadConflictDialog();
+        string decision = "REJECT";
+        bool decided = false;
+        void Commit(string action, Window dialog)
+        {
+            if (decided) return;
+            decided = true;
+            decision = action;
+            dialog.Close();
+        }
+
+        var dialog = new Window
+        {
+            Title = Strings.Get("Host.TransferConflictTitle"),
+            Width = 460,
+            SizeToContent = SizeToContent.Height,
+            ResizeMode = ResizeMode.NoResize,
+            WindowStartupLocation = WindowStartupLocation.CenterScreen,
+            Topmost = true,
+            ShowInTaskbar = true,
+            Background = Background,
+            Foreground = Foreground,
+            FontFamily = FontFamily,
+            FontSize = 14
+        };
+
+        var root = new StackPanel { Margin = new Thickness(22, 18, 22, 18) };
+        root.Children.Add(new TextBlock
+        {
+            Text = Strings.Format("Host.TransferConflictMessage", fileName),
+            TextWrapping = TextWrapping.Wrap,
+            FontWeight = FontWeights.SemiBold,
+            Margin = new Thickness(0, 0, 0, 8)
+        });
+        root.Children.Add(new TextBlock
+        {
+            Text = _selectedFileRoot ?? transferDirectoryPath.Text,
+            TextWrapping = TextWrapping.Wrap,
+            FontSize = 12,
+            Opacity = 0.75,
+            Margin = new Thickness(0, 0, 0, 16)
+        });
+
+        var buttons = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right };
+        var overwriteButton = new Button
+        {
+            Content = Strings.Get("Host.TransferConflictOverwrite"),
+            Padding = new Thickness(14, 7, 14, 7),
+            Margin = new Thickness(0, 0, 8, 0)
+        };
+        var renameButton = new Button
+        {
+            Content = Strings.Get("Host.TransferConflictRename"),
+            Padding = new Thickness(14, 7, 14, 7),
+            Margin = new Thickness(0, 0, 8, 0),
+            Style = (Style)FindResource("PrimaryButton"),
+            IsDefault = true
+        };
+        var cancelButton = new Button
+        {
+            Content = Strings.Get("Host.TransferConflictCancel"),
+            Padding = new Thickness(14, 7, 14, 7),
+            IsCancel = true
+        };
+
+        overwriteButton.Click += (_, _) => Commit("OVERWRITE", dialog);
+        renameButton.Click += (_, _) => Commit("RENAME", dialog);
+        cancelButton.Click += (_, _) => Commit("REJECT", dialog);
+
+        buttons.Children.Add(overwriteButton);
+        buttons.Children.Add(renameButton);
+        buttons.Children.Add(cancelButton);
+        root.Children.Add(buttons);
+        dialog.Content = root;
+
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(24) };
+        timer.Tick += (_, _) => { timer.Stop(); Commit("REJECT", dialog); };
+        dialog.Closed += (_, _) =>
+        {
+            timer.Stop();
+            if (ReferenceEquals(_activeConflictDialog, dialog)) _activeConflictDialog = null;
+            _ = Host.DecideUploadConflict(sessionId, requestId, decision);
+        };
+
+        _activeConflictDialog = dialog;
+        timer.Start();
+        dialog.Show();
+        dialog.Activate();
     }
 }

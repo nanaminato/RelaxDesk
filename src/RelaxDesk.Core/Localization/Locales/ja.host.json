@@ -175,5 +175,18 @@
     "Ui.HostWindow.Text474": "画面共有と入力は未開始です。",
     "Ui.HostDisplaySettings.Text492": "共有範囲を選択します。回転・全画面は互換キャプチャです。",
     "Ui.HostWindow.Text518": "（システム白レベル未提供・既定値使用）"
-  }
+  },
+    "Host.TransferDirectoryTitle": "ファイル転送フォルダー",
+    "Host.TransferDirectoryHint": "既定: Downloads\\RelaxDesk。変更する前に共有を停止してください。",
+    "Host.TransferDirectoryBrowse": "フォルダーを選択",
+    "Host.TransferDirectoryOpen": "開く",
+    "Host.TransferDirectoryReset": "既定に戻す",
+    "Host.TransferDirectorySaved": "転送フォルダーを保存しました。",
+    "Host.TransferDirectoryResetDone": "既定の転送フォルダーに戻しました。",
+    "Host.TransferConflictTitle": "同名ファイルの確認",
+    "Host.TransferConflictMessage": "転送フォルダーに「{0}」が既に存在します。処理を選択してください：",
+    "Host.TransferConflictOverwrite": "上書き",
+    "Host.TransferConflictRename": "別名で保存",
+    "Host.TransferConflictCancel": "転送しない",
+    "Host.TransferReceived": "ファイルを受信しました：{0}"
 }

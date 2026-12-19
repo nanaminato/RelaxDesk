@@ -175,5 +175,18 @@
     "Ui.HostWindow.Text474": "Desktop sharing and input have not started.",
     "Ui.HostDisplaySettings.Text492": "Select sharing scope; rotated/all displays use compatibility capture.",
     "Ui.HostWindow.Text518": "(system white level unavailable; using default)"
-  }
+  },
+    "Host.TransferDirectoryTitle": "File transfer directory",
+    "Host.TransferDirectoryHint": "Default: Downloads\\RelaxDesk. Stop sharing before changing the folder.",
+    "Host.TransferDirectoryBrowse": "Choose folder",
+    "Host.TransferDirectoryOpen": "Open",
+    "Host.TransferDirectoryReset": "Reset default",
+    "Host.TransferDirectorySaved": "Transfer directory saved.",
+    "Host.TransferDirectoryResetDone": "Restored default transfer directory.",
+    "Host.TransferConflictTitle": "Duplicate file",
+    "Host.TransferConflictMessage": "\"{0}\" already exists in the transfer directory. Choose what to do:",
+    "Host.TransferConflictOverwrite": "Overwrite",
+    "Host.TransferConflictRename": "Keep both",
+    "Host.TransferConflictCancel": "Do not transfer",
+    "Host.TransferReceived": "Received file: {0}"
 }

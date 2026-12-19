@@ -215,5 +215,74 @@ public static class FileClipboardContracts
             try{await worker;}catch(Exception error)when(error is IOException or OperationCanceledException or ObjectDisposedException){}
         }
         Console.WriteLine("PASS clipboard-only server: staged upload, copied folder outside staging, session scope, Host file copy after rich-channel EOF, and live revocation");
+        await VerifyDirectUploadAndConflicts(root, sources, Path.GetDirectoryName(source)!);
+    }
+
+    private static async Task VerifyDirectUploadAndConflicts(WindowsFileRoot root, ClipboardFileSources sources, string fixtures)
+    {
+        var store = new HostTransferDirectoryStore(Path.Combine(fixtures, "host-transfer-dir.json"));
+        string customDir = Path.Combine(fixtures, "custom-transfers");
+        store.SaveCustomDirectory(customDir);
+        if (!string.Equals(store.ResolveEffectiveDirectory(), Path.GetFullPath(customDir), StringComparison.OrdinalIgnoreCase))
+            throw new IOException("Custom transfer directory did not persist");
+        store.SaveCustomDirectory(null);
+        if (store.LoadCustomDirectory() is not null)
+            throw new IOException("Resetting transfer directory did not clear custom path");
+
+        var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        CancellationToken ct = timeout.Token;
+        using var viewer = new TcpClient();
+        var accepting = listener.AcceptTcpClientAsync(ct);
+        await viewer.ConnectAsync((IPEndPoint)listener.LocalEndpoint, ct);
+        using var server = await accepting;
+        listener.Stop();
+
+        var gate = new AccessGate();
+        gate.Approve([SessionCapabilities.FileTransfer, SessionCapabilities.ClipboardFiles]);
+        var decisions = new Queue<UploadConflictResolution>([UploadConflictResolution.Reject, UploadConflictResolution.Rename, UploadConflictResolution.Overwrite]);
+        var completed = new List<string>();
+        var worker = new FileTransferServer(root, gate, fileSources: sources,
+            resolveUploadConflict: (_, _) => Task.FromResult(decisions.Dequeue()),
+            uploadCompleted: name => completed.Add(name)).Run(server.GetStream(), ct);
+        await using var client = new FileTransferClient(viewer.GetStream(), ct, supportsClipboardFiles: true);
+        try
+        {
+            using (var initial = new MemoryStream("v1"u8.ToArray()))
+                await client.Upload("direct.txt", initial, overwrite: false, ct);
+            if (completed is not ["direct.txt"]) throw new IOException("Direct upload completion callback did not fire");
+
+            try
+            {
+                using var rejected = new MemoryStream("v2"u8.ToArray());
+                await client.Upload("direct.txt", rejected, overwrite: false, ct);
+                throw new InvalidOperationException("Rejected duplicate upload succeeded");
+            }
+            catch (TransferRejectedException error) when (error.Code == "cancelled") { }
+
+            using (var renamed = new MemoryStream("v3"u8.ToArray()))
+                await client.Upload("direct.txt", renamed, overwrite: false, ct);
+            if (!completed.Contains("direct (1).txt")) throw new IOException("Renamed duplicate upload did not create direct (1).txt");
+
+            using (var replaced = new MemoryStream("v4"u8.ToArray()))
+                await client.Upload("direct.txt", replaced, overwrite: false, ct);
+
+            await using var readOriginal = root.OpenRead("direct.txt");
+            using var reader1 = new StreamReader(readOriginal.Stream);
+            if (await reader1.ReadToEndAsync(ct) != "v4") throw new IOException("Overwrite conflict resolution did not replace file");
+
+            await using var readRenamed = root.OpenRead("direct (1).txt");
+            using var reader2 = new StreamReader(readRenamed.Stream);
+            if (await reader2.ReadToEndAsync(ct) != "v3") throw new IOException("Renamed duplicate file contents mismatch");
+        }
+        finally
+        {
+            timeout.Cancel();
+            viewer.Close();
+            server.Close();
+            try { await worker; } catch (Exception error) when (error is IOException or OperationCanceledException or ObjectDisposedException) { }
+        }
+        Console.WriteLine("PASS direct upload with clipboard sources enabled + duplicate conflict resolution (reject/rename/overwrite) + transfer directory store");
     }
 }

@@ -228,7 +228,9 @@ internal static partial class VideoHostSession
                     ? new FileTransferServer(null, _gate, fileSources: _clipboardSources)
                     : new FileTransferServer(_fileRoot, _gate, _resumeFiles ? fileResumes : null,
                         () => !stop.IsCancellationRequested, token => _clipboardReady.Task.WaitAsync(token), _clipboardSources,
-                        resumeOwner: deviceFingerprint);
+                        resumeOwner: deviceFingerprint,
+                        resolveUploadConflict: shellSession is null ? null : (fileName, ct) => shellSession.RequestUploadConflictAsync(fileName, ct),
+                        uploadCompleted: shellSession is null ? null : fileName => ShellBridge.Emit("file-received", sessionId: shellSession.Id, fileName: fileName));
                 try { await server.Run(current, _fileSession!.Token); }
                 catch (Exception error) when (_fileRecovery && FileTransferServer.IsTransportInterrupted(error) &&
                     !_fileSession!.IsCancellationRequested && _gate.Allows(SessionCapabilities.FileTransfer))

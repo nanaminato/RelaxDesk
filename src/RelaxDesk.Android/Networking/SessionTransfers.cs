@@ -64,16 +64,17 @@ internal sealed class SessionTransfers : IAsyncDisposable
     {
         Token = token;
         gate.Approve(client.Features);
-        if (client.Data is { } data) files = new(data, token, maximumBytesPerSecond: 512 * 1024);
+        if (client.Data is { } data) files = new(data, token, maximumBytesPerSecond: 20 * 1024 * 1024);
         if (client.ClipboardData is { } stream)
             clipboard = new(stream, () => text, gate, token, receiveFiles: false);
     }
 
-    public Task Upload(string name, Stream source)
+    public async Task Upload(string name, Stream source, Action<TransferProgress>? progress = null, CancellationToken ct = default)
     {
         if (!CanUpload || string.IsNullOrWhiteSpace(name) || name is "." or ".." ||
             name.IndexOfAny(['/', '\\', ':']) >= 0) throw new InvalidDataException();
-        return files!.Upload(name, source, overwrite: false, Token);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(Token, ct);
+        await files!.Upload(name, source, overwrite: false, linked.Token, progress: progress);
     }
 
     public void Revoke(string feature)
