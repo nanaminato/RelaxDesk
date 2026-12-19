@@ -58,7 +58,7 @@ public sealed partial class SettingsActivity : Activity
         bar.AddView(title);
         page.AddView(bar);
 
-        var scroll = new ScrollView(this) { FillViewport = true };
+        var scroll = FluentUi.CreateScrollView(this, fillViewport: true);
         settingsScroll = scroll;
         var shell = new LinearLayout(this) { Orientation = Orientation.Vertical };
         shell.SetPadding(Dp(16), Dp(0), Dp(16), Dp(28));

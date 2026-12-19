@@ -21,6 +21,7 @@ public sealed partial class RemoteSessionActivity
     static readonly int?[] VideoMaximumHeights = [null, 2160, 1440, 1080, 720];
     static readonly string[] DisplayModeKeys = ["display_fit", "display_fill", "display_pixels"];
     static readonly string[] TrafficUnitLabels = ["kb/s · Mb/s", "KB/s · MB/s"];
+    int lastLayoutWidth, lastLayoutHeight;
 
     void WireControlHandlers()
     {
@@ -28,6 +29,12 @@ public sealed partial class RemoteSessionActivity
         {
             viewport.SetViewSize(stage.Width, stage.Height);
             UpdateVideoSurfaceLayout();
+            if (stage.Width != lastLayoutWidth || stage.Height != lastLayoutHeight)
+            {
+                lastLayoutWidth = stage.Width;
+                lastLayoutHeight = stage.Height;
+                ApplyResponsiveLayout();
+            }
         };
         stage.Touch += OnStageTouch;
         stage.GenericMotion += OnStageGenericMotion;
@@ -232,9 +239,11 @@ public sealed partial class RemoteSessionActivity
     {
         var dm = Resources!.DisplayMetrics!;
         float density = Math.Max(1f, dm.Density);
-        int safeWidth = Math.Max(1, dm.WidthPixels - insetLeft - insetRight);
+        int rootWidth = sessionRoot.Width > 0 ? sessionRoot.Width : dm.WidthPixels;
+        int rootHeight = sessionRoot.Height > 0 ? sessionRoot.Height : dm.HeightPixels;
+        int safeWidth = Math.Max(1, rootWidth - insetLeft - insetRight);
         int loginBottom = Math.Max(insetBottom, keyboardInset);
-        int safeHeight = Math.Max(1, dm.HeightPixels - insetTop - loginBottom);
+        int safeHeight = Math.Max(1, rootHeight - insetTop - loginBottom);
         float heightDp = safeHeight / density;
 
         int overlayPad = Dp(heightDp < 420f ? 10 : 16);
@@ -267,16 +276,21 @@ public sealed partial class RemoteSessionActivity
         }
 
         int bottomInset = Math.Max(insetBottom, keyboardInset);
-        int additionalHeight = additionalKeyboardPanel.Height > 0
-            ? additionalKeyboardPanel.Height
-            : Dp(12 + AdditionalKeyboardRows * (AdditionalKeyHeightDp + 4));
+        float viewportSafeHeightDp = Math.Max(1, rootHeight - insetTop - insetBottom) / density;
+        var keyboardMetrics = KeyboardLayoutMetrics.Compute(safeWidth / density, viewportSafeHeightDp, CountVisibleBarKeys());
+        ApplyKeyboardResponsiveLayout(keyboardMetrics);
+
+        int horizontalMarginPx = Dp(keyboardMetrics.PanelHorizontalMarginDp);
+        var (panelWidthPx, panelLeftMarginPx) = KeyboardLayoutMetrics.ComputeHorizontalPlacement(
+            rootWidth, insetLeft, insetRight, horizontalMarginPx, Dp(keyboardMetrics.PanelWidthDp));
+        int additionalHeight = Dp(keyboardMetrics.AdditionalPanelHeightDp);
         if (additionalKeyboardPanel.LayoutParameters is FrameLayout.LayoutParams additionalLp)
         {
-            additionalLp.Width = Math.Min(Math.Max(1, safeWidth - Dp(16)), Dp(720));
-            additionalLp.LeftMargin = Dp(8) + insetLeft;
-            additionalLp.RightMargin = Dp(8) + insetRight;
-            additionalLp.BottomMargin = Dp(8) + insetBottom;
-            additionalLp.Gravity = GravityFlags.Bottom | GravityFlags.CenterHorizontal;
+            additionalLp.Width = panelWidthPx;
+            additionalLp.LeftMargin = panelLeftMarginPx;
+            additionalLp.RightMargin = 0;
+            additionalLp.BottomMargin = Dp(6) + insetBottom;
+            additionalLp.Gravity = GravityFlags.Bottom | GravityFlags.Left;
             additionalKeyboardPanel.LayoutParameters = additionalLp;
         }
         bool additionalVisible = additionalKeyboardPanel.Visibility == ViewStates.Visible;
@@ -285,15 +299,15 @@ public sealed partial class RemoteSessionActivity
         {
             if (keyboardVisible || additionalVisible)
             {
-                // Keyboard mode mirrors Windows App: the shortcut bar sits
-                // directly above the IME, or above the additional keyboard.
-                keysLp.Width = ViewGroup.LayoutParams.WrapContent;
-                keysLp.LeftMargin = Dp(8) + insetLeft;
-                keysLp.RightMargin = Dp(8) + insetRight;
+                // Keyboard mode mirrors Windows App: the shortcut bar matches the
+                // extended keyboard width and sits directly above the IME or pad.
+                keysLp.Width = panelWidthPx;
+                keysLp.LeftMargin = panelLeftMarginPx;
+                keysLp.RightMargin = 0;
                 keysLp.BottomMargin = additionalVisible
-                    ? Dp(8) + insetBottom + additionalHeight + Dp(6)
-                    : Dp(8) + bottomInset;
-                keysLp.Gravity = GravityFlags.Bottom | GravityFlags.CenterHorizontal;
+                    ? Dp(6) + insetBottom + additionalHeight + Dp(keyboardMetrics.BarToPanelGapDp)
+                    : Dp(6) + bottomInset;
+                keysLp.Gravity = GravityFlags.Bottom | GravityFlags.Left;
                 extraKeysBar.SetPadding(0, 0, 0, 0);
             }
             else

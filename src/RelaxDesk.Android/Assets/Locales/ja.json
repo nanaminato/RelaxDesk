@@ -351,6 +351,7 @@
   "keyboard_insert": "挿入",
   "keyboard_delete": "Delete",
   "keyboard_number_keys": "数字キー",
+  "keyboard_special_keys": "特殊キー",
   "keyboard_function_keys": "機能キー",
   "keyboard_screenshot": "画面キャプチャ (Print Screen)",
   "keyboard_right_click": "右クリック",

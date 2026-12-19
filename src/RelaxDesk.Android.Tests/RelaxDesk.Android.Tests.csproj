@@ -16,5 +16,6 @@
     <Compile Include="../RelaxDesk.Android/Networking/AndroidVideoRecovery.cs" Link="AndroidVideoRecovery.cs" />
     <Compile Include="../RelaxDesk.Android/Networking/TransportStatus.cs" Link="TransportStatus.cs" />
     <Compile Include="../RelaxDesk.Android/Networking/SessionTransfers.cs" Link="SessionTransfers.cs" />
+    <Compile Include="../RelaxDesk.Android/Input/KeyboardLayoutMetrics.cs" Link="KeyboardLayoutMetrics.cs" />
   </ItemGroup>
 </Project>

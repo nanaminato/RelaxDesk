@@ -17,38 +17,12 @@ public sealed partial class RemoteSessionActivity
         ResetTouchInput();
         sessionMenu?.Dismiss();
         var palette = AndroidTheme.GetPalette(this);
-        var sheet = sessionMenu = new Dialog(this);
+        var sheet = sessionMenu = FluentUi.CreateBottomSheet(this, palette, AndroidStrings.Get("Directory.MoreActions"),
+            insetBottom, out var body, out var sheetCard);
         sheet.DismissEvent += (_, _) =>
         {
             if (ReferenceEquals(sessionMenu, sheet)) sessionMenu = null;
         };
-        sheet.RequestWindowFeature((int)WindowFeatures.NoTitle);
-
-        var outer = new FrameLayout(this);
-        outer.SetPadding(Dp(8), Dp(20), Dp(8), Dp(8) + insetBottom);
-        var body = new LinearLayout(this) { Orientation = Orientation.Vertical };
-        body.Background = AndroidTheme.MakeRounded(palette.CardBackground, Dp(20), palette.CardStroke, Dp(1));
-        body.Elevation = Dp(8);
-        body.SetPadding(Dp(16), Dp(10), Dp(16), Dp(14));
-        var scroll = new ScrollView(this);
-        scroll.AddView(body);
-        outer.AddView(scroll, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent,
-            ViewGroup.LayoutParams.WrapContent));
-
-        var handle = new View(this);
-        handle.Background = AndroidTheme.MakeRounded(palette.CardStroke, Dp(2));
-        handle.LayoutParameters = new LinearLayout.LayoutParams(Dp(36), Dp(4)) { Gravity = GravityFlags.CenterHorizontal };
-        body.AddView(handle);
-        var header = new LinearLayout(this) { Orientation = Orientation.Horizontal };
-        header.SetGravity(GravityFlags.CenterVertical);
-        header.SetPadding(0, Dp(4), 0, Dp(2));
-        header.AddView(FluentUi.Text(this, AndroidStrings.Get("Directory.MoreActions"), 19, palette.PrimaryText,
-            semibold: true), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f));
-        var close = FluentUi.IconButton(this, palette, Resource.Drawable.ic_fluent_dismiss_24,
-            AndroidStrings.Get("cancel"), palette.SecondaryText, 40);
-        close.Click += (_, _) => sheet.Dismiss();
-        header.AddView(close, new LinearLayout.LayoutParams(Dp(40), Dp(40)));
-        body.AddView(header);
 
         void Section(string key)
         {
@@ -111,12 +85,6 @@ public sealed partial class RemoteSessionActivity
                 TogglePointerCapture);
         }
 
-        sheet.SetContentView(outer);
-        var window = sheet.Window!;
-        window.SetGravity(GravityFlags.Bottom | GravityFlags.CenterHorizontal);
-        window.SetBackgroundDrawableResource(global::Android.Resource.Color.Transparent);
-        sheet.Show();
-        window.SetLayout(Math.Min(Resources!.DisplayMetrics!.WidthPixels, Dp(580)), ViewGroup.LayoutParams.WrapContent);
-        FluentMotion.AnimateSheetIn(body);
+        FluentUi.ShowBottomSheet(this, sheet, sheetCard);
     }
 }

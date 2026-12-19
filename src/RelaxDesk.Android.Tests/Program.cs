@@ -185,3 +185,4 @@ Console.WriteLine($"Android video settings contracts: {AndroidVideoSettingsTests
 Console.WriteLine($"Android burst/expiry/diagnostics contracts: {await AndroidQueueBurstTests.Run()}");
 Console.WriteLine($"Android external input contracts: {RelaxDesk.Android.Tests.ExternalInputTests.Run()}");
 Console.WriteLine($"Android audio watermark contracts: {RelaxDesk.Android.Tests.AudioPlaybackWatermarkTests.Run()}");
+Console.WriteLine($"Android keyboard layout contracts: {RelaxDesk.Android.Tests.KeyboardLayoutMetricsTests.Run()}");

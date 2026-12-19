@@ -554,7 +554,7 @@ public sealed partial class MainActivity : Activity
             container.AddView(resetTrust);
         }
 
-        var scroll = new ScrollView(dialogCtx);
+        var scroll = FluentUi.CreateScrollView(dialogCtx, padRightDp: 6);
         scroll.AddView(container);
 
         builder

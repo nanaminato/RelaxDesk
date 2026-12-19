@@ -159,7 +159,7 @@ public sealed class RelayServersActivity : Activity
         }
         page.AddView(bar);
 
-        var scroll = new ScrollView(this) { FillViewport = true };
+        var scroll = FluentUi.CreateScrollView(this, fillViewport: true);
         var column = new LinearLayout(this) { Orientation = Orientation.Vertical };
         var metrics = Resources!.DisplayMetrics!;
         int targetWidth = Math.Min(Dp(760), Math.Max(1, metrics.WidthPixels - Dp(32)));

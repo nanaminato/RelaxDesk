@@ -74,7 +74,7 @@ public sealed class RemoteProbeActivity : Activity, ISurfaceHolderCallback
         formCard.AddView(connect);
 
         entriesShell.AddView(formCard, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent));
-        var scroll = new ScrollView(this);
+        var scroll = FluentUi.CreateScrollView(this, padRightDp: 10);
         scroll.AddView(entriesShell);
         form = scroll;
         root.AddView(form, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, 0, 3));

@@ -180,6 +180,7 @@ public sealed partial class RemoteSessionActivity
             FluentMotion.AnimateOverlayOut(connectOverlay, EnterImmersiveMode);
             FluentMotion.AnimateEntrance(sessionPill, offsetDp: -12f, durationMs: FluentMotion.NormalMs);
             secureAttentionBtn.Visibility = prepared.SupportsSecureAttention ? ViewStates.Visible : ViewStates.Gone;
+            ApplyResponsiveLayout();
             uiHandler?.PostDelayed(() => CaptureDesktopThumbnail(prepared), 1500);
         });
         prepared.VideoSizeChanged += (w, h) => RunOnUiThread(() =>

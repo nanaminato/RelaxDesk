@@ -15,42 +15,47 @@ namespace RelaxDesk.Mobile;
 public sealed partial class RemoteSessionActivity
 {
     SessionKey ctrlKey = null!, altKey = null!, shiftKey = null!, winKey = null!, altGrKey = null!;
-    SessionKey secureAttentionBtn = null!, keyboardLayoutSwitch = null!;
-    LinearLayout additionalKeyboardPanel = null!, functionKeyboardPage = null!, numericKeyboardPage = null!;
+    SessionKey secureAttentionBtn = null!, keyboardLayoutSwitch = null!, rightPageToggleKey = null!;
+    LinearLayout extraKeysRow = null!;
+    LinearLayout additionalKeyboardPanel = null!, numericKeyboardPage = null!, specialKeyboardPage = null!;
+    View leftMiddleGap = null!, middleRightGap = null!;
     readonly List<SessionKey> keyboardKeys = [];
+    readonly List<SessionKey> barKeys = [];
+    readonly List<(View Cell, int Weight)> extendedCells = [];
     bool stickyCtrl, stickyAlt, stickyShift, stickyWin, stickyAltGr;
-    const int AdditionalKeyboardRows = 4;
-    const int AdditionalKeyHeightDp = 50;
+    bool showingNumericPage = true;
 
     void BuildKeyboard()
     {
-        var row = FindViewById<LinearLayout>(Resource.Id.extra_keys_row)!;
-        row.RemoveAllViews();
-        row.SetPadding(Dp(2), Dp(2), Dp(2), Dp(2));
+        extraKeysRow = FindViewById<LinearLayout>(Resource.Id.extra_keys_row)!;
+        extraKeysRow.RemoveAllViews();
+        extraKeysRow.SetPadding(Dp(2), Dp(2), Dp(2), Dp(2));
         extraKeysBar.HorizontalScrollBarEnabled = false;
+        extraKeysBar.FillViewport = true;
+        barKeys.Clear();
 
         winKey = MakeKeyboardKey("Win", () => ToggleModifier(ref stickyWin, winKey, 0x5B, 0x5B, true), modifier: true);
         shiftKey = MakeKeyboardKey("Shift", () => ToggleModifier(ref stickyShift, shiftKey, 0xA0, 0x2A, false), modifier: true);
         ctrlKey = MakeKeyboardKey("Ctrl", () => ToggleModifier(ref stickyCtrl, ctrlKey, 0xA2, 0x1D, false), modifier: true);
         altKey = MakeKeyboardKey("Alt", () => ToggleModifier(ref stickyAlt, altKey, 0xA4, 0x38, false), modifier: true);
         altGrKey = MakeKeyboardKey("AltGr", () => ToggleModifier(ref stickyAltGr, altGrKey, 0xA5, 0x38, true), modifier: true);
-        AddBarKey(row, winKey);
-        AddBarKey(row, shiftKey);
-        AddBarKey(row, ctrlKey);
-        AddBarKey(row, altKey);
-        AddBarKey(row, altGrKey);
-        AddBarKey(row, MakeKeyboardKey("Del", () => SendTapKey(0x2E, 0x53, true)));
-        AddBarKey(row, MakeKeyboardKey("Esc", () => SendTapKey(0x1B, 0x01, false)));
-        AddBarKey(row, MakeKeyboardKey("Tab", () => SendTapKey(0x09, 0x0F, false)));
+        AddBarKey(extraKeysRow, winKey);
+        AddBarKey(extraKeysRow, shiftKey);
+        AddBarKey(extraKeysRow, ctrlKey);
+        AddBarKey(extraKeysRow, altKey);
+        AddBarKey(extraKeysRow, altGrKey);
+        AddBarKey(extraKeysRow, MakeKeyboardKey("Del", () => SendTapKey(0x2E, 0x53, true)));
+        AddBarKey(extraKeysRow, MakeKeyboardKey("Esc", () => SendTapKey(0x1B, 0x01, false)));
+        AddBarKey(extraKeysRow, MakeKeyboardKey("Tab", () => SendTapKey(0x09, 0x0F, false)));
         keyboardLayoutSwitch = MakeKeyboardKey("123", ToggleKeyboardLayout);
-        AddBarKey(row, keyboardLayoutSwitch);
+        AddBarKey(extraKeysRow, keyboardLayoutSwitch);
         secureAttentionBtn = MakeKeyboardKey("Ctrl+Alt+Del", () =>
         {
             session?.SendInput(new CoreRemoteInput("sas"));
             ReleaseStickyModifiers();
         }, textSize: 10.5f);
         secureAttentionBtn.Visibility = ViewStates.Gone;
-        AddBarKey(row, secureAttentionBtn);
+        AddBarKey(extraKeysRow, secureAttentionBtn);
 
         BuildAdditionalKeyboard();
     }
@@ -70,12 +75,98 @@ public sealed partial class RemoteSessionActivity
 
     void AddBarKey(LinearLayout row, SessionKey key)
     {
+        barKeys.Add(key);
         key.SetPadding(Dp(10), 0, Dp(10), 0);
         key.SetMinimumWidth(Dp(48));
         row.AddView(key, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, Dp(40))
         {
             LeftMargin = Dp(2), RightMargin = Dp(2), TopMargin = Dp(2), BottomMargin = Dp(2)
         });
+    }
+
+    int CountVisibleBarKeys()
+    {
+        int count = 0;
+        foreach (var key in barKeys)
+            if (key.Visibility == ViewStates.Visible) count++;
+        return count;
+    }
+
+    void ApplyKeyboardResponsiveLayout(KeyboardLayoutMetrics metrics)
+    {
+        int panelPadH = Dp(metrics.PanelHorizontalPaddingDp);
+        int panelPadV = Dp(metrics.PanelVerticalPaddingDp);
+        additionalKeyboardPanel.SetPadding(panelPadH, panelPadV, panelPadH, panelPadV);
+
+        int gapPx = Dp(metrics.GroupGapDp);
+        if (leftMiddleGap.LayoutParameters is LinearLayout.LayoutParams lmLp && lmLp.Width != gapPx)
+        {
+            lmLp.Width = gapPx;
+            leftMiddleGap.LayoutParameters = lmLp;
+        }
+        if (middleRightGap.LayoutParameters is LinearLayout.LayoutParams mrLp && mrLp.Width != gapPx)
+        {
+            mrLp.Width = gapPx;
+            middleRightGap.LayoutParameters = mrLp;
+        }
+
+        int keyHeightPx = Dp(metrics.KeyHeightDp);
+        int keyMarginPx = Dp(metrics.KeyMarginDp);
+        foreach (var (cell, weight) in extendedCells)
+        {
+            if (cell.LayoutParameters is LinearLayout.LayoutParams cellLp)
+            {
+                if (cellLp.Height != keyHeightPx || cellLp.LeftMargin != keyMarginPx || cellLp.Weight != weight)
+                {
+                    cellLp.Height = keyHeightPx;
+                    cellLp.Weight = weight;
+                    cellLp.LeftMargin = keyMarginPx;
+                    cellLp.RightMargin = keyMarginPx;
+                    cellLp.TopMargin = keyMarginPx;
+                    cellLp.BottomMargin = keyMarginPx;
+                    cell.LayoutParameters = cellLp;
+                }
+            }
+        }
+
+        int barKeyHeightPx = Dp(metrics.BarKeyHeightDp);
+        int barKeyMarginPx = Dp(metrics.BarKeyMarginDp);
+        if (extraKeysRow.LayoutParameters is FrameLayout.LayoutParams rowLp)
+        {
+            int targetRowWidth = metrics.StretchBarKeys
+                ? ViewGroup.LayoutParams.MatchParent
+                : ViewGroup.LayoutParams.WrapContent;
+            if (rowLp.Width != targetRowWidth)
+            {
+                rowLp.Width = targetRowWidth;
+                extraKeysRow.LayoutParameters = rowLp;
+            }
+        }
+
+        foreach (var key in barKeys)
+        {
+            if (key.LayoutParameters is not LinearLayout.LayoutParams keyLp) continue;
+            if (metrics.StretchBarKeys)
+            {
+                key.SetMinimumWidth(0);
+                key.SetPadding(Dp(4), 0, Dp(4), 0);
+                keyLp.Width = 0;
+                keyLp.Weight = 1f;
+            }
+            else
+            {
+                key.SetMinimumWidth(Dp(48));
+                key.SetPadding(Dp(10), 0, Dp(10), 0);
+                keyLp.Width = ViewGroup.LayoutParams.WrapContent;
+                keyLp.Weight = 0f;
+            }
+            keyLp.Height = barKeyHeightPx;
+            keyLp.LeftMargin = barKeyMarginPx;
+            keyLp.RightMargin = barKeyMarginPx;
+            keyLp.TopMargin = barKeyMarginPx;
+            keyLp.BottomMargin = barKeyMarginPx;
+            key.LayoutParameters = keyLp;
+        }
     }
 
     void ApplyKeyboardTheme(ThemePalette palette)
@@ -327,119 +418,155 @@ public sealed partial class RemoteSessionActivity
             .HideSoftInputFromWindow(keyboardIme.WindowToken, HideSoftInputFlags.None);
         keyboardIme.ClearFocus();
         keyboardOpen = true;
-        ShowFunctionKeyboardPage();
+        ApplyRightKeyboardPage();
         additionalKeyboardPanel.Visibility = ViewStates.Visible;
         extraKeysBar.Visibility = ViewStates.Visible;
         keyboardLayoutSwitch.Label.Text = "ABC";
         ApplyResponsiveLayout();
-        additionalKeyboardPanel.Post(() => ApplyResponsiveLayout());
     }
 
-    void ShowFunctionKeyboardPage()
+    void ToggleRightKeyboardPage()
     {
-        numericKeyboardPage.Visibility = ViewStates.Gone;
-        functionKeyboardPage.Visibility = ViewStates.Visible;
+        showingNumericPage = !showingNumericPage;
+        ApplyRightKeyboardPage();
     }
 
-    void ShowNumericKeyboardPage()
+    void ApplyRightKeyboardPage()
     {
-        functionKeyboardPage.Visibility = ViewStates.Gone;
-        numericKeyboardPage.Visibility = ViewStates.Visible;
+        numericKeyboardPage.Visibility = showingNumericPage ? ViewStates.Visible : ViewStates.Gone;
+        specialKeyboardPage.Visibility = showingNumericPage ? ViewStates.Gone : ViewStates.Visible;
+        string toggleLabel = AndroidStrings.Get(showingNumericPage ? "keyboard_special_keys" : "keyboard_number_keys");
+        rightPageToggleKey.Label.Text = toggleLabel;
+        rightPageToggleKey.ContentDescription = toggleLabel;
     }
 
     void BuildAdditionalKeyboard()
     {
+        extendedCells.Clear();
         additionalKeyboardPanel = new LinearLayout(this)
         {
-            Orientation = Orientation.Vertical,
+            Orientation = Orientation.Horizontal,
             Visibility = ViewStates.Gone
         };
-        additionalKeyboardPanel.SetPadding(Dp(4), Dp(6), Dp(4), Dp(6));
-        functionKeyboardPage = new LinearLayout(this) { Orientation = Orientation.Vertical };
-        numericKeyboardPage = new LinearLayout(this) { Orientation = Orientation.Vertical, Visibility = ViewStates.Gone };
-        additionalKeyboardPanel.AddView(functionKeyboardPage, new LinearLayout.LayoutParams(-1, -2));
-        additionalKeyboardPanel.AddView(numericKeyboardPage, new LinearLayout.LayoutParams(-1, -2));
+        additionalKeyboardPanel.SetPadding(Dp(4), Dp(4), Dp(4), Dp(4));
 
-        void AddRow(LinearLayout page, params (SessionKey? Key, int Weight)[] cells)
+        var leftGroup = new LinearLayout(this) { Orientation = Orientation.Vertical };
+        var middleGroup = new LinearLayout(this) { Orientation = Orientation.Vertical };
+        var rightGroupHost = new FrameLayout(this);
+        numericKeyboardPage = new LinearLayout(this) { Orientation = Orientation.Vertical };
+        specialKeyboardPage = new LinearLayout(this) { Orientation = Orientation.Vertical, Visibility = ViewStates.Gone };
+        rightGroupHost.AddView(numericKeyboardPage, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent));
+        rightGroupHost.AddView(specialKeyboardPage, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent));
+
+        leftMiddleGap = new Space(this);
+        middleRightGap = new Space(this);
+        additionalKeyboardPanel.AddView(leftGroup, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f));
+        additionalKeyboardPanel.AddView(leftMiddleGap, new LinearLayout.LayoutParams(Dp(20), ViewGroup.LayoutParams.MatchParent));
+        additionalKeyboardPanel.AddView(middleGroup, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f));
+        additionalKeyboardPanel.AddView(middleRightGap, new LinearLayout.LayoutParams(Dp(20), ViewGroup.LayoutParams.MatchParent));
+        additionalKeyboardPanel.AddView(rightGroupHost, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f));
+
+        void AddRow(LinearLayout group, params (SessionKey? Key, int Weight)[] cells)
         {
             var row = new LinearLayout(this) { Orientation = Orientation.Horizontal };
             foreach (var (key, weight) in cells)
             {
                 var cell = key is null ? (View)new Space(this) : key;
                 if (key is not null) key.SetPadding(0, 0, 0, 0);
-                row.AddView(cell, new LinearLayout.LayoutParams(0, Dp(AdditionalKeyHeightDp), weight)
+                extendedCells.Add((cell, weight));
+                row.AddView(cell, new LinearLayout.LayoutParams(0, Dp(46), weight)
                 {
                     LeftMargin = Dp(2), RightMargin = Dp(2), TopMargin = Dp(2), BottomMargin = Dp(2)
                 });
             }
-            page.AddView(row, new LinearLayout.LayoutParams(-1, -2));
+            group.AddView(row, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent));
         }
 
         SessionKey Key(string label, Action action, float size = 12f) => MakeKeyboardKey(label, action, textSize: size);
+        SessionKey Digit(string label, int vk, int scan) => Key(label, () => SendTapKey(vk, scan, false), 14f);
+
+        // Left 3x4 group: F1-F12 (persistent across both right-hand modes)
+        AddRow(leftGroup,
+            (Key("F1", () => SendTapKey(0x70, 0x3B, false), 12f), 1),
+            (Key("F2", () => SendTapKey(0x71, 0x3C, false), 12f), 1),
+            (Key("F3", () => SendTapKey(0x72, 0x3D, false), 12f), 1));
+        AddRow(leftGroup,
+            (Key("F4", () => SendTapKey(0x73, 0x3E, false), 12f), 1),
+            (Key("F5", () => SendTapKey(0x74, 0x3F, false), 12f), 1),
+            (Key("F6", () => SendTapKey(0x75, 0x40, false), 12f), 1));
+        AddRow(leftGroup,
+            (Key("F7", () => SendTapKey(0x76, 0x41, false), 12f), 1),
+            (Key("F8", () => SendTapKey(0x77, 0x42, false), 12f), 1),
+            (Key("F9", () => SendTapKey(0x78, 0x43, false), 12f), 1));
+        AddRow(leftGroup,
+            (Key("F10", () => SendTapKey(0x79, 0x44, false), 12f), 1),
+            (Key("F11", () => SendTapKey(0x7A, 0x57, false), 12f), 1),
+            (Key("F12", () => SendTapKey(0x7B, 0x58, false), 12f), 1));
+
+        // Middle 3x4 group: tools, edit keys, arithmetic column (/, *, -, +), and right-group mode toggle
         var mouse = MakeKeyboardKey("", SendRightClick, iconResource: Resource.Drawable.ic_fluent_mouse_24,
             contentDescription: AndroidStrings.Get("keyboard_right_click"));
         var screenshot = MakeKeyboardKey("", () => SendTapKey(0x2C, 0x37, true),
             iconResource: Resource.Drawable.ic_fluent_camera_24,
             contentDescription: AndroidStrings.Get("keyboard_screenshot"));
         var backspace = Key("⌫", SendBackspace, 18f);
-        var slash = Key("/", () => SendTapKey(0xBF, 0x35, false), 14f);
-        var home = Key("Home", () => SendTapKey(0x24, 0x47, true), 11f);
-        var up = Key("↑", () => SendTapKey(0x26, 0x48, true), 17f);
-        var pageUp = Key("PgUp", () => SendTapKey(0x21, 0x49, true), 10.5f);
-        var f1 = Key("F1", () => SendTapKey(0x70, 0x3B, false), 11f);
-        var f2 = Key("F2", () => SendTapKey(0x71, 0x3C, false), 11f);
-        var f3 = Key("F3", () => SendTapKey(0x72, 0x3D, false), 11f);
-        var f4 = Key("F4", () => SendTapKey(0x73, 0x3E, false), 11f);
-        var f5 = Key("F5", () => SendTapKey(0x74, 0x3F, false), 11f);
-        var f6 = Key("F6", () => SendTapKey(0x75, 0x40, false), 11f);
         var enterIcon = Key("↵", SendEnter, 18f);
+        var slash = Key("/", () => SendTapKey(0xBF, 0x35, false), 14f);
         var star = Key("*", () => SendShiftedSymbol(0x38, 0x09), 14f);
-        var left = Key("←", () => SendTapKey(0x25, 0x4B, true), 17f);
-        var right = Key("→", () => SendTapKey(0x27, 0x4D, true), 17f);
-        var f7 = Key("F7", () => SendTapKey(0x76, 0x41, false), 11f);
-        var f8 = Key("F8", () => SendTapKey(0x77, 0x42, false), 11f);
-        var f9 = Key("F9", () => SendTapKey(0x78, 0x43, false), 11f);
         var minus = Key("-", () => SendTapKey(0xBD, 0x0C, false), 14f);
-        var end = Key("End", () => SendTapKey(0x23, 0x4F, true), 11f);
-        var down = Key("↓", () => SendTapKey(0x28, 0x50, true), 17f);
-        var pageDown = Key("PgDn", () => SendTapKey(0x22, 0x51, true), 10.5f);
-        var f10 = Key("F10", () => SendTapKey(0x79, 0x44, false), 11f);
-        var f11 = Key("F11", () => SendTapKey(0x7A, 0x57, false), 11f);
-        var f12 = Key("F12", () => SendTapKey(0x7B, 0x58, false), 11f);
-        var numberKeys = Key(AndroidStrings.Get("keyboard_number_keys"), ShowNumericKeyboardPage, 11f);
         var plus = Key("+", () => SendShiftedSymbol(0xBB, 0x0D), 14f);
-        var insert = Key(AndroidStrings.Get("keyboard_insert"), () => SendTapKey(0x2D, 0x52, true), 11f);
-        var delete = Key(AndroidStrings.Get("keyboard_delete"), () => SendTapKey(0x2E, 0x53, true), 11f);
-        var enter = Key("Enter", SendEnter, 11f);
+        rightPageToggleKey = Key(AndroidStrings.Get("keyboard_special_keys"), ToggleRightKeyboardPage, 12f);
 
-        AddRow(functionKeyboardPage, (f1, 1), (f2, 1), (f3, 1), (mouse, 1), (backspace, 1), (slash, 1), (home, 1), (up, 1), (pageUp, 1));
-        AddRow(functionKeyboardPage, (f4, 1), (f5, 1), (f6, 1), (screenshot, 1), (enterIcon, 1), (star, 1), (left, 1), (null, 1), (right, 1));
-        AddRow(functionKeyboardPage, (f7, 1), (f8, 1), (f9, 1), (null, 1), (minus, 1), (null, 1), (end, 1), (down, 1), (pageDown, 1));
-        AddRow(functionKeyboardPage, (f10, 1), (f11, 1), (f12, 1), (numberKeys, 2), (plus, 1), (insert, 1), (delete, 1), (enter, 1));
+        AddRow(middleGroup, (mouse, 1), (backspace, 1), (slash, 1));
+        AddRow(middleGroup, (screenshot, 1), (enterIcon, 1), (star, 1));
+        AddRow(middleGroup, (null, 1), (null, 1), (minus, 1));
+        AddRow(middleGroup, (rightPageToggleKey, 2), (plus, 1));
 
-        SessionKey Digit(string label, int vk, int scan) => Key(label, () => SendTapKey(vk, scan, false), 14f);
-        var numericBackspace = Key("⌫", SendBackspace, 18f);
-        var numericSlash = Key("/", () => SendTapKey(0xBF, 0x35, false), 14f);
-        var numericStar = Key("*", () => SendShiftedSymbol(0x38, 0x09), 14f);
-        var numericTab = Key("Tab", () => SendTapKey(0x09, 0x0F, false), 12f);
-        var numericMinus = Key("-", () => SendTapKey(0xBD, 0x0C, false), 14f);
-        var numericEsc = Key("Esc", () => SendTapKey(0x1B, 0x01, false), 12f);
-        var numericPlus = Key("+", () => SendShiftedSymbol(0xBB, 0x0D), 14f);
-        var numericEnter = Key("↵", SendEnter, 18f);
-        var functionKeys = Key(AndroidStrings.Get("keyboard_function_keys"), ShowFunctionKeyboardPage, 10.5f);
+        // Right 3x4 group (Numpad page)
+        AddRow(numericKeyboardPage,
+            (Digit("7", 0x37, 0x08), 1),
+            (Digit("8", 0x38, 0x09), 1),
+            (Digit("9", 0x39, 0x0A), 1));
+        AddRow(numericKeyboardPage,
+            (Digit("4", 0x34, 0x05), 1),
+            (Digit("5", 0x35, 0x06), 1),
+            (Digit("6", 0x36, 0x07), 1));
+        AddRow(numericKeyboardPage,
+            (Digit("1", 0x31, 0x02), 1),
+            (Digit("2", 0x32, 0x03), 1),
+            (Digit("3", 0x33, 0x04), 1));
+        AddRow(numericKeyboardPage,
+            (Digit("0", 0x30, 0x0B), 1),
+            (Digit(".", 0xBE, 0x34), 1),
+            (Key("Enter", SendEnter, 12f), 1));
 
-        AddRow(numericKeyboardPage, (Digit("7", 0x37, 0x08), 1), (Digit("8", 0x38, 0x09), 1), (Digit("9", 0x39, 0x0A), 1), (numericSlash, 1), (numericBackspace, 1));
-        AddRow(numericKeyboardPage, (Digit("4", 0x34, 0x05), 1), (Digit("5", 0x35, 0x06), 1), (Digit("6", 0x36, 0x07), 1), (numericStar, 1), (numericTab, 1));
-        AddRow(numericKeyboardPage, (Digit("1", 0x31, 0x02), 1), (Digit("2", 0x32, 0x03), 1), (Digit("3", 0x33, 0x04), 1), (numericMinus, 1), (numericEsc, 1));
-        AddRow(numericKeyboardPage, (Digit("0", 0x30, 0x0B), 1), (Digit(".", 0xBE, 0x34), 1), (numericPlus, 1), (numericEnter, 1), (functionKeys, 1));
+        // Right 3x4 group (Special / navigation page)
+        AddRow(specialKeyboardPage,
+            (Key("Home", () => SendTapKey(0x24, 0x47, true), 11.5f), 1),
+            (Key("↑", () => SendTapKey(0x26, 0x48, true), 17f), 1),
+            (Key("PgUp", () => SendTapKey(0x21, 0x49, true), 11.5f), 1));
+        AddRow(specialKeyboardPage,
+            (Key("←", () => SendTapKey(0x25, 0x4B, true), 17f), 1),
+            (null, 1),
+            (Key("→", () => SendTapKey(0x27, 0x4D, true), 17f), 1));
+        AddRow(specialKeyboardPage,
+            (Key("End", () => SendTapKey(0x23, 0x4F, true), 11.5f), 1),
+            (Key("↓", () => SendTapKey(0x28, 0x50, true), 17f), 1),
+            (Key("PgDn", () => SendTapKey(0x22, 0x51, true), 11.5f), 1));
+        AddRow(specialKeyboardPage,
+            (Key(AndroidStrings.Get("keyboard_insert"), () => SendTapKey(0x2D, 0x52, true), 11.5f), 1),
+            (Key(AndroidStrings.Get("keyboard_delete"), () => SendTapKey(0x2E, 0x53, true), 11.5f), 1),
+            (Key("Enter", SendEnter, 12f), 1));
+
+        ApplyRightKeyboardPage();
 
         var frame = (FrameLayout)sessionRoot;
         var lp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent)
         {
             Gravity = GravityFlags.Bottom | GravityFlags.CenterHorizontal,
-            BottomMargin = Dp(8),
-            LeftMargin = Dp(8),
-            RightMargin = Dp(8)
+            BottomMargin = Dp(6),
+            LeftMargin = Dp(6),
+            RightMargin = Dp(6)
         };
         int overlayIndex = frame.IndexOfChild(connectOverlay);
         if (overlayIndex < 0) frame.AddView(additionalKeyboardPanel, lp);

@@ -161,6 +161,20 @@ internal static class FluentUi
         return toggle;
     }
 
+    public static ScrollView CreateScrollView(Context context, bool fillViewport = false,
+        int padLeftDp = 0, int padTopDp = 0, int padRightDp = 0, int padBottomDp = 0)
+    {
+        var scroll = new ScrollView(context)
+        {
+            FillViewport = fillViewport,
+            ScrollBarStyle = ScrollbarStyles.OutsideOverlay
+        };
+        scroll.SetClipToPadding(false);
+        if (padLeftDp > 0 || padTopDp > 0 || padRightDp > 0 || padBottomDp > 0)
+            scroll.SetPadding(Dp(context, padLeftDp), Dp(context, padTopDp), Dp(context, padRightDp), Dp(context, padBottomDp));
+        return scroll;
+    }
+
     public static Dialog CreateBottomSheet(Activity activity, ThemePalette palette, string title, int bottomInsetPx,
         out LinearLayout body, out LinearLayout sheetCard)
     {
@@ -173,19 +187,21 @@ internal static class FluentUi
         var card = new LinearLayout(activity) { Orientation = Orientation.Vertical };
         card.Background = AndroidTheme.MakeRounded(palette.CardBackground, Dp(activity, 20), palette.CardStroke, Dp(activity, 1));
         card.Elevation = Dp(activity, 8);
-        card.SetPadding(Dp(activity, 18), Dp(activity, 10), Dp(activity, 18), Dp(activity, 16));
+        // Reserve an 18dp right gutter inside the ScrollView so OutsideOverlay scrollbars stay well clear of content.
+        card.SetPadding(Dp(activity, 20), Dp(activity, 10), Dp(activity, 6), Dp(activity, 16));
 
         var handle = new View(activity);
         handle.Background = AndroidTheme.MakeRounded(palette.CardStroke, Dp(activity, 2));
         handle.LayoutParameters = new LinearLayout.LayoutParams(Dp(activity, 36), Dp(activity, 4))
         {
-            Gravity = GravityFlags.CenterHorizontal
+            Gravity = GravityFlags.CenterHorizontal,
+            RightMargin = Dp(activity, 14)
         };
         card.AddView(handle);
 
         var header = new LinearLayout(activity) { Orientation = Orientation.Horizontal };
         header.SetGravity(GravityFlags.CenterVertical);
-        header.SetPadding(0, Dp(activity, 6), 0, Dp(activity, 8));
+        header.SetPadding(0, Dp(activity, 6), Dp(activity, 14), Dp(activity, 8));
         header.AddView(Text(activity, title, 19f, palette.PrimaryText, semibold: true),
             new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f));
         var close = IconButton(activity, palette, Resource.Drawable.ic_fluent_dismiss_24,
@@ -195,7 +211,7 @@ internal static class FluentUi
         card.AddView(header);
 
         var content = new LinearLayout(activity) { Orientation = Orientation.Vertical };
-        var scroll = new ScrollView(activity);
+        var scroll = CreateScrollView(activity, padRightDp: 18);
         scroll.AddView(content);
         card.AddView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, 0, 1f));
 

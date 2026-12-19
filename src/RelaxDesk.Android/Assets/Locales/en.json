@@ -352,6 +352,7 @@
   "keyboard_insert": "Ins",
   "keyboard_delete": "Delete",
   "keyboard_number_keys": "123",
+  "keyboard_special_keys": "Special",
   "keyboard_function_keys": "F1–F12",
   "keyboard_screenshot": "Print screen",
   "keyboard_right_click": "Right mouse click",

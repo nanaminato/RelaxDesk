@@ -243,7 +243,7 @@ public sealed partial class MainActivity
             addAlias = new Button(context);
         }
 
-        var scroll = new ScrollView(context);
+        var scroll = FluentUi.CreateScrollView(context, padRightDp: 6);
         scroll.AddView(fields);
         builder.SetTitle(AndroidStrings.Get(fromQr || existing is null ? "qr_relay_title" : "dialog_edit_pc"))!
             .SetView(scroll)!.SetPositiveButton(AndroidStrings.Get(scanned is null ? "save" : "qr_save_connect"), (_, _) => { })!
