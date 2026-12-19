@@ -382,5 +382,8 @@
     "share_cancelled": "Subida cancelada",
     "share_failed_exists": "Ya existe un archivo con el mismo nombre en el PC",
     "share_failed_disk_full": "No hay suficiente espacio en disco en el PC",
-    "share_failed_access": "El PC rechazó escribir en la carpeta de transferencia"
+    "share_failed_access": "El PC rechazó escribir en la carpeta de transferencia",
+    "share_started": "Subiendo {0} (ver progreso en el PC)",
+    "session_keepalive_channel": "Sesión remota activa",
+    "session_keepalive_text": "Sesión remota activa · toca para volver"
 }

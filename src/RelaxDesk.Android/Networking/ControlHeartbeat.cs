@@ -6,13 +6,14 @@ namespace RelaxDesk.Mobile;
 internal static class ControlHeartbeat
 {
     internal static readonly TimeSpan Interval = TimeSpan.FromSeconds(5);
-    static readonly TimeSpan SendTimeout = TimeSpan.FromSeconds(5);
+    internal static readonly TimeSpan BackgroundInterval = TimeSpan.FromSeconds(3);
+    static readonly TimeSpan SendTimeout = TimeSpan.FromSeconds(8);
 
-    internal static async Task Run(Func<CancellationToken, Task> sendPing, CancellationToken stop)
+    internal static async Task Run(Func<CancellationToken, Task> sendPing, CancellationToken stop, Func<bool>? isBackground = null)
     {
-        using var timer = new PeriodicTimer(Interval);
-        while (await timer.WaitForNextTickAsync(stop).ConfigureAwait(false))
+        while (!stop.IsCancellationRequested)
         {
+            await Task.Delay(isBackground?.Invoke() == true ? BackgroundInterval : Interval, stop).ConfigureAwait(false);
             stop.ThrowIfCancellationRequested();
             using var write = CancellationTokenSource.CreateLinkedTokenSource(stop);
             write.CancelAfter(SendTimeout);

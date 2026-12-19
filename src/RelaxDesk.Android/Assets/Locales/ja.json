@@ -382,5 +382,8 @@
     "share_cancelled": "アップロードがキャンセルされました",
     "share_failed_exists": "PC に同名のファイルが既に存在します",
     "share_failed_disk_full": "PC のディスク空き容量が不足しています",
-    "share_failed_access": "PC 側で転送フォルダーへの書き込みが拒否されました"
+    "share_failed_access": "PC 側で転送フォルダーへの書き込みが拒否されました",
+    "share_started": "{0} をアップロード中（PC 側で進捗確認・中止可）",
+    "session_keepalive_channel": "リモートセッション維持",
+    "session_keepalive_text": "リモートセッション接続中 · タップして戻る"
 }

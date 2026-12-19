@@ -382,5 +382,8 @@
     "share_cancelled": "上传已取消",
     "share_failed_exists": "电脑端已存在同名文件",
     "share_failed_disk_full": "电脑端磁盘空间不足",
-    "share_failed_access": "电脑端拒绝写入传输目录"
+    "share_failed_access": "电脑端拒绝写入传输目录",
+    "share_started": "正在上传 {0}（可在电脑端查看与取消）",
+    "session_keepalive_channel": "远程会话保活",
+    "session_keepalive_text": "远程会话保持中 · 点击返回"
 }

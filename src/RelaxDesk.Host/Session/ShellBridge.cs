@@ -3,6 +3,7 @@ using RelaxDesk.Core;
 using RelaxDesk.Core.Connection;
 using RelaxDesk.Core.Protocol;
 using RelaxDesk.Host.Diagnostics;
+using RelaxDesk.Windows.Clipboard;
 using RelaxDesk.Windows.Transfers;
 
 namespace RelaxDesk.Host.Session;
@@ -35,8 +36,8 @@ internal sealed class ShellBridge : IDisposable
         _stop = stop;
         if (readCommands) _ = Task.Run(ReadCommands);
     }
-    public static void Emit(string type, string? address = null, int port = 0, string[]? features = null, string? sessionId = null, bool fullControl = false, string? deviceFingerprint = null, string? requestId = null, string? desktopReason = null, string? serverFingerprint = null, bool passwordLogin = false, bool reconnectOnly = false, string? clientPlatform = null, string? fileName = null)
-        => Console.WriteLine("RD_EVENT " + JsonSerializer.Serialize(new { type, address, port, features, sessionId, fullControl, deviceFingerprint, requestId, desktopReason, serverFingerprint, passwordLogin, reconnectOnly, clientPlatform, fileName, version = BuildIdentity.Version }));
+    public static void Emit(string type, string? address = null, int port = 0, string[]? features = null, string? sessionId = null, bool fullControl = false, string? deviceFingerprint = null, string? requestId = null, string? desktopReason = null, string? serverFingerprint = null, bool passwordLogin = false, bool reconnectOnly = false, string? clientPlatform = null, string? fileName = null, long bytes = 0, long totalBytes = 0, double bytesPerSecond = 0, string? phase = null)
+        => Console.WriteLine("RD_EVENT " + JsonSerializer.Serialize(new { type, address, port, features, sessionId, fullControl, deviceFingerprint, requestId, desktopReason, serverFingerprint, passwordLogin, reconnectOnly, clientPlatform, fileName, bytes, totalBytes, bytesPerSecond, phase, version = BuildIdentity.Version }));
     public Session Begin()
     {
         lock (_sync)
@@ -80,6 +81,15 @@ internal sealed class ShellBridge : IDisposable
                 }
                 if (line.Length > 160) continue;
                 string[] parts = line.Split(' ');
+                if (parts.Length == 3 && parts[0] == "FILE_UPLOAD_CANCEL")
+                {
+                    lock (_sync)
+                    {
+                        var scope = _current?.Id == parts[1] ? _current : null;
+                        scope?.TryCancelUpload(parts[2]);
+                    }
+                    continue;
+                }
                 if (parts.Length == 4 && parts[0] == "FILE_CONFLICT")
                 {
                     lock (_sync)
@@ -157,6 +167,7 @@ internal sealed class ShellBridge : IDisposable
         internal bool Remember;
         internal string? Device;
         private readonly Dictionary<string, TaskCompletionSource<UploadConflictResolution>> _uploadConflicts = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, ClipboardPasteProgress> _activeUploads = new(StringComparer.Ordinal);
         private bool _disposed;
         private int _windowsDisconnected;
         internal bool WindowsDisconnected => Volatile.Read(ref _windowsDisconnected) != 0;
@@ -215,6 +226,56 @@ internal sealed class ShellBridge : IDisposable
                 tcs.TrySetResult(resolution);
         }
 
+        public void TrackUploadProgress(ClipboardPasteProgress progress)
+        {
+            string requestId = Guid.NewGuid().ToString("N");
+            lock (_owner._sync)
+            {
+                if (_disposed || _activeUploads.Count >= 8) return;
+                _activeUploads[requestId] = progress;
+            }
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    ClipboardPasteProgress.Snapshot? last = null;
+                    while (!Lifetime.IsCancellationRequested)
+                    {
+                        var snapshot = progress.Current;
+                        if (snapshot != last)
+                        {
+                            last = snapshot;
+                            string phase = snapshot.State switch
+                            {
+                                ClipboardPasteProgress.Phase.Transferring when snapshot.Cancelling => "cancelling",
+                                ClipboardPasteProgress.Phase.Transferring => "transferring",
+                                ClipboardPasteProgress.Phase.Verifying => "verifying",
+                                ClipboardPasteProgress.Phase.Ready => "ready",
+                                ClipboardPasteProgress.Phase.Cancelled => "cancelled",
+                                _ => "failed"
+                            };
+                            Emit("file-upload-progress", sessionId: Id, requestId: requestId, fileName: progress.Name,
+                                bytes: snapshot.Bytes, totalBytes: progress.TotalBytes, bytesPerSecond: snapshot.BytesPerSecond, phase: phase);
+                            if (snapshot.State is ClipboardPasteProgress.Phase.Ready or ClipboardPasteProgress.Phase.Cancelled or ClipboardPasteProgress.Phase.Failed)
+                                break;
+                        }
+                        await Task.Delay(120, Lifetime.Token);
+                    }
+                }
+                catch (OperationCanceledException) { }
+                finally
+                {
+                    lock (_owner._sync) _activeUploads.Remove(requestId);
+                }
+            });
+        }
+
+        internal void TryCancelUpload(string requestId)
+        {
+            if (_activeUploads.TryGetValue(requestId, out var progress))
+                progress.Cancel();
+        }
+
         public void Dispose()
         {
             lock (_owner._sync)
@@ -224,6 +285,9 @@ internal sealed class ShellBridge : IDisposable
                 foreach (var pending in _uploadConflicts.Values)
                     pending.TrySetResult(UploadConflictResolution.Reject);
                 _uploadConflicts.Clear();
+                foreach (var upload in _activeUploads.Values)
+                    upload.Cancel();
+                _activeUploads.Clear();
                 if (ReferenceEquals(_owner._current, this)) _owner._current = null;
                 if (ReferenceEquals(_owner._pendingConsent, this)) _owner._pendingConsent = null;
                 Consent.Dispose(); Lifetime.Cancel(); Lifetime.Dispose();

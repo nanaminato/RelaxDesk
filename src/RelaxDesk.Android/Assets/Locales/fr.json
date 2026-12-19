@@ -382,5 +382,8 @@
     "share_cancelled": "Envoi annulé",
     "share_failed_exists": "Un fichier portant le même nom existe déjà sur le PC",
     "share_failed_disk_full": "Espace disque insuffisant sur le PC",
-    "share_failed_access": "Le PC a refusé l\u0027écriture dans le dossier de transfert"
+    "share_failed_access": "Le PC a refusé l\u0027écriture dans le dossier de transfert",
+    "share_started": "Envoi de {0} (suivi sur le PC)",
+    "session_keepalive_channel": "Session distante active",
+    "session_keepalive_text": "Session distante active · appuyer pour revenir"
 }

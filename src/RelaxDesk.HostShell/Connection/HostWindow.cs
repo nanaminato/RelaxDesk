@@ -117,7 +117,7 @@ internal sealed partial class HostWindow:Window
         System.ComponentModel.DependencyPropertyDescriptor.FromProperty(TextBlock.TextProperty, typeof(TextBlock))
             .AddValueChanged(state, (_, _) => UpdateStatusTone());
         UpdateStatusTone();
-        Closed += async (_, _) => { CloseRequest(); CloseUploadConflictDialog(); await Host.CloseLog(); };
+        Closed += async (_, _) => { CloseRequest(); CloseUploadConflictDialog(); CloseUploadProgressWindow(); await Host.CloseLog(); };
         start.Click += async (_, _) =>
         {
             if (Host.Running || RestartPending) await StopSharing();
@@ -564,11 +564,14 @@ internal sealed partial class HostWindow:Window
             case "file-conflict" when _displayedSessionId == change.SessionId && change.RequestId is { } conflictId && change.FileName is { } conflictFile:
                 PromptUploadConflict(change.SessionId!, conflictId, conflictFile);
                 break;
+            case "file-upload-progress" when _displayedSessionId == change.SessionId:
+                UpdateUploadProgress(change);
+                break;
             case "file-received" when _displayedSessionId == change.SessionId && change.FileName is { } receivedFile:
                 detail.Text = Strings.Format("Host.TransferReceived", receivedFile);
                 break;
-            case "session-ended" when _displayedSessionId == change.SessionId:CloseRequest();CloseUploadConflictDialog();_displayedSessionId=null;_activeInput=false;LocalizedText.Bind(state,"Text","Ui.HostWindow.Text089");LocalizedText.Bind(detail,"Text","Ui.HostWindow.Text361");break;
-            case "ended":case "stopped":DirectoryListening(null);_displayedSessionId=null;_activeInput=false;_desktopNotice=null;LocalizedText.Bind(state,"Text",kind=="stopped"?"Ui.HostWindow.Text198":"Host.ListenerEnded");CloseRequest();CloseUploadConflictDialog();ip.IsEnabled=port.IsEnabled=start.IsEnabled=true;SetDisplayConfigurationEnabled(true);SetTransferDirectoryControlsEnabled(true);
+            case "session-ended" when _displayedSessionId == change.SessionId:CloseRequest();CloseUploadConflictDialog();CloseUploadProgressWindow();_displayedSessionId=null;_activeInput=false;LocalizedText.Bind(state,"Text","Ui.HostWindow.Text089");LocalizedText.Bind(detail,"Text","Ui.HostWindow.Text361");break;
+            case "ended":case "stopped":DirectoryListening(null);_displayedSessionId=null;_activeInput=false;_desktopNotice=null;LocalizedText.Bind(state,"Text",kind=="stopped"?"Ui.HostWindow.Text198":"Host.ListenerEnded");CloseRequest();CloseUploadConflictDialog();CloseUploadProgressWindow();ip.IsEnabled=port.IsEnabled=start.IsEnabled=true;SetDisplayConfigurationEnabled(true);SetTransferDirectoryControlsEnabled(true);
                 LocalizedText.Bind(detail,"Text","Host.ListenerClosed");
                 if(kind=="ended"&&change.ExitCode==WorkerRestartBudget.DllInitializationFailed)
                     LocalizedText.Bind(detail,"Text","Host.DllInitializationFailed");

@@ -143,6 +143,7 @@ public sealed partial class RemoteSessionActivity
         viewport.ResetPointer();
         cursorView.ApplyStyle(new(RemoteCursorMode.Default));
         prepared.AttachSurface(foreground ? activeSurface : null);
+        if (!foreground) prepared.SetVideoPaused(true);
 
         prepared.StatusChanged += msg => RunOnUiThread(() =>
         {
@@ -157,6 +158,7 @@ public sealed partial class RemoteSessionActivity
         prepared.FirstFramePresented += () => RunOnUiThread(() =>
         {
             if (!ReferenceEquals(session, prepared) || IsFinishing) return;
+            SessionKeepAliveService.Start(this);
             ClearFrozenVideo();
             reconnecting = false;
             prepared.InputSuspended = false;
@@ -273,6 +275,7 @@ public sealed partial class RemoteSessionActivity
             }
             finally
             {
+                SessionKeepAliveService.Stop(this);
                 password = "";
                 if (DiagnosticLogPreference.Enabled)
                     global::Android.Util.Log.Info("RelaxDesk", $"session_end replaced={replaced} cancelled={cts.IsCancellationRequested}");

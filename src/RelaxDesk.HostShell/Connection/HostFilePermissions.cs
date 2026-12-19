@@ -5,6 +5,7 @@ using System.Windows.Controls;
 using System.Windows.Threading;
 using Microsoft.Win32;
 using RelaxDesk.Core.Localization;
+using RelaxDesk.HostShell.Hosting;
 using RelaxDesk.SharedUI;
 using RelaxDesk.Windows.Transfers;
 
@@ -15,6 +16,7 @@ internal sealed partial class HostWindow
     private readonly HostTransferDirectoryStore _transferDirectoryStore = HostTransferDirectoryStore.CurrentUser();
     private string? _selectedFileRoot;
     private Window? _activeConflictDialog;
+    private TransferProgressWindow? _activeUploadProgress;
 
     private void ConfigureTransferDirectory()
     {
@@ -141,6 +143,35 @@ internal sealed partial class HostWindow
             _activeConflictDialog = null;
             dialog.Close();
         }
+    }
+
+    private void CloseUploadProgressWindow()
+    {
+        if (_activeUploadProgress is { } progress)
+        {
+            _activeUploadProgress = null;
+            progress.Close();
+        }
+    }
+
+    private void UpdateUploadProgress(HostEvent change)
+    {
+        if (change.SessionId is not { } sessionId || change.RequestId is not { } requestId ||
+            change.FileName is not { } fileName || change.Phase is not { } phase)
+            return;
+        if (_activeUploadProgress is null || _activeUploadProgress.RequestId != requestId)
+        {
+            CloseUploadProgressWindow();
+            if (phase is "ready" or "cancelled" or "failed") return;
+            var window = new TransferProgressWindow(requestId, fileName, () => _ = Host.CancelUpload(sessionId, requestId));
+            window.Closed += (_, _) =>
+            {
+                if (ReferenceEquals(_activeUploadProgress, window)) _activeUploadProgress = null;
+            };
+            _activeUploadProgress = window;
+            window.Show();
+        }
+        _activeUploadProgress.UpdateProgress(fileName, change.Bytes, change.TotalBytes, change.BytesPerSecond, phase);
     }
 
     private void PromptUploadConflict(string sessionId, string requestId, string fileName)

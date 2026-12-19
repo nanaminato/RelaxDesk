@@ -48,6 +48,8 @@ internal sealed partial class RemoteDesktopSession
             if (action == NetworkProbeAction.Ping && !controlQueue.TryWrite(new Packet("ping-v2")))
                 throw new IOException("Could not queue the network recovery probe");
 
+            if (Volatile.Read(ref videoPaused) != 0) continue;
+
             if (client.Video.TransportName == "UDP" && videoRecovery.CanSendInput && !networkProbe.ChangePending)
             {
                 videoQueue?.PollBootstrap();
@@ -238,6 +240,16 @@ internal sealed partial class RemoteDesktopSession
                     continue;
                 }
 
+                if (packet.Kind == VideoPauseProtocol.Acknowledgement && client.SupportsVideoPause)
+                {
+                    if (!VideoPauseProtocol.ValidResponse(packet) || packet.Sequence <= acknowledgedVideoPause)
+                        throw new InvalidDataException("Invalid video pause acknowledgement");
+                    acknowledgedVideoPause = packet.Sequence;
+                    if (DiagnosticLogPreference.Enabled)
+                        global::Android.Util.Log.Info("RelaxDesk", $"video_pause acknowledged={packet.Up} revision={packet.Sequence}");
+                    continue;
+                }
+
                 if (VideoSettingsProtocol.IsState(packet.Kind))
                 {
                     if (videoSettings!.Receive(packet)) RequestKeyFrame();
@@ -288,7 +300,7 @@ internal sealed partial class RemoteDesktopSession
         client.Latency.Pong(rtt, client.SupportsMediaClock ? packet.VideoQueue?.Clock100Ns : null);
         telemetry.RecordRtt(rtt);
         var sample = telemetry.Sample();
-        if (!OriginalPicture && videoSettings is { } settings)
+        if (!OriginalPicture && Volatile.Read(ref videoPaused) == 0 && videoSettings is { } settings)
         {
             var network = client.ReadVideoNetworkStatistics();
             settings.Observe(new ConnectionQualitySample(qualityClock.Elapsed.TotalSeconds, rtt,

@@ -328,6 +328,7 @@ public sealed partial class RemoteSessionActivity : Activity, ISurfaceHolderCall
 
     void StopSession()
     {
+        SessionKeepAliveService.Stop(this);
         inputRouter?.ExitPointerCapture();
         ResetTouchInput();
         ClearFrozenVideo();
@@ -356,6 +357,7 @@ public sealed partial class RemoteSessionActivity : Activity, ISurfaceHolderCall
         deviceMonitor?.Start(uiHandler);
         ApplyExternalInputPreferences();
         session?.AttachSurface(activeSurface);
+        session?.SetVideoPaused(false);
         if (session is { HasPresentedFrame: true } resumed) resumed.NotifyNetworkChanged();
         EnterImmersiveMode();
         StartPendingAutoConnect();
@@ -373,6 +375,7 @@ public sealed partial class RemoteSessionActivity : Activity, ISurfaceHolderCall
         ResetTrafficHud();
         passInput.Text = "";
         ResetTouchInput();
+        session?.SetVideoPaused(true);
         session?.AttachSurface(null);
         base.OnStop();
     }

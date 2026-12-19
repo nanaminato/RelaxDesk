@@ -3,7 +3,6 @@ using Android.Content;
 using Android.Widget;
 using Microsoft.Win32.SafeHandles;
 using RelaxDesk.Core.Transfers;
-using System.Diagnostics;
 
 namespace RelaxDesk.Mobile;
 
@@ -64,68 +63,22 @@ public sealed partial class RemoteSessionActivity
 
         var uploadCts = CancellationTokenSource.CreateLinkedTokenSource(target.Token);
         activeUploadCts = uploadCts;
-        bool userCancelled = false;
-
-        var layout = new LinearLayout(this) { Orientation = Orientation.Vertical };
-        int pad = (int)(20 * Resources!.DisplayMetrics!.Density);
-        layout.SetPadding(pad, pad / 2, pad, pad / 2);
-        var statusText = new TextView(this) { Text = AndroidStrings.Get("share_preparing") };
-        var progressBar = new ProgressBar(this, null, global::Android.Resource.Attribute.ProgressBarStyleHorizontal)
-        {
-            Indeterminate = true,
-            Max = 100
-        };
-        layout.AddView(statusText);
-        layout.AddView(progressBar);
-
-        var progressDialog = AndroidTheme.CreateDialogBuilder(this)
-            .SetTitle(AndroidStrings.Get("share_uploading"))!
-            .SetView(layout)!
-            .SetCancelable(false)!
-            .SetNegativeButton(AndroidStrings.Get("share_cancel"), (_, _) =>
-            {
-                userCancelled = true;
-                uploadCts.Cancel();
-            })!
-            .Show();
 
         try
         {
             var resolver = ContentResolver!;
             string cache = CacheDir!.AbsolutePath;
-            long lastUiUpdate = 0;
+            string rawName = ResolveDisplayName(resolver, uri);
+            string safeName = TransferPaths.SanitizeFileName(rawName, $"file-{DateTimeOffset.UtcNow:yyyyMMdd-HHmmss}");
+            Toast.MakeText(this, AndroidStrings.Format("share_started", safeName), ToastLength.Short)?.Show();
 
             await Task.Run(async () =>
             {
-                string rawName = ResolveDisplayName(resolver, uri);
-                string safeName = TransferPaths.SanitizeFileName(rawName, $"file-{DateTimeOffset.UtcNow:yyyyMMdd-HHmmss}");
-                RunOnUiThread(() => progressDialog?.SetTitle(safeName));
-
                 await using var opened = await OpenSeekableUploadSourceAsync(resolver, uri, cache, uploadCts.Token);
-                await target.Upload(safeName, opened.Stream, progress =>
-                {
-                    long now = Stopwatch.GetTimestamp();
-                    if (progress.Completed < progress.Total &&
-                        Stopwatch.GetElapsedTime(lastUiUpdate, now).TotalMilliseconds < 180)
-                        return;
-                    lastUiUpdate = now;
-                    int percent = progress.Total > 0 ? (int)Math.Clamp(progress.Completed * 100L / progress.Total, 0, 100) : 100;
-                    string text = $"{percent}% · {FormatTransferSpeed(progress.BytesPerSecond)}";
-                    RunOnUiThread(() =>
-                    {
-                        if (progressDialog?.IsShowing != true) return;
-                        progressBar.Indeterminate = false;
-                        progressBar.Progress = percent;
-                        statusText.Text = text;
-                    });
-                }, uploadCts.Token);
+                await target.Upload(safeName, opened.Stream, progress: null, uploadCts.Token);
             }, uploadCts.Token);
 
             if (session?.Transfers == target) ShareMessage("done");
-        }
-        catch (OperationCanceledException) when (userCancelled)
-        {
-            if (session?.Transfers == target) ShareMessage("cancelled");
         }
         catch (Exception) when (target.Token.IsCancellationRequested) { }
         catch (TransferRejectedException rejected)
@@ -150,7 +103,6 @@ public sealed partial class RemoteSessionActivity
         }
         finally
         {
-            progressDialog?.Dismiss();
             if (ReferenceEquals(activeUploadCts, uploadCts)) activeUploadCts = null;
             uploadCts.Dispose();
         }
@@ -239,11 +191,4 @@ public sealed partial class RemoteSessionActivity
             throw;
         }
     }
-
-    static string FormatTransferSpeed(double bytesPerSecond) => bytesPerSecond switch
-    {
-        >= 1024 * 1024 => $"{bytesPerSecond / (1024 * 1024):F1} MB/s",
-        >= 1024 => $"{bytesPerSecond / 1024:F0} KB/s",
-        _ => $"{Math.Max(0, bytesPerSecond):F0} B/s"
-    };
 }

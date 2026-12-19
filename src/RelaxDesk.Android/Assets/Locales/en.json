@@ -383,5 +383,8 @@
     "share_cancelled": "Upload cancelled",
     "share_failed_exists": "A file with the same name already exists on the PC",
     "share_failed_disk_full": "Not enough free disk space on the PC",
-    "share_failed_access": "The PC rejected writing to the transfer folder"
+    "share_failed_access": "The PC rejected writing to the transfer folder",
+    "share_started": "Uploading {0} (view progress on PC)",
+    "session_keepalive_channel": "Active remote session",
+    "session_keepalive_text": "Remote session active · tap to return"
 }

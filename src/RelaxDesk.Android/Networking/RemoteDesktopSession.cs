@@ -43,6 +43,9 @@ internal sealed partial class RemoteDesktopSession : IDisposable
     long activeDisplayGeneration;
     long lastKeyFrameRequestTimestamp;
     int disposed;
+    int supportsVideoPause;
+    int videoPaused;
+    long acknowledgedVideoPause;
 
     internal volatile SessionTransfers? Transfers;
     NetworkMode preferredTransport;
@@ -133,6 +136,17 @@ internal sealed partial class RemoteDesktopSession : IDisposable
         }
         if (OriginalPicture && surface is not null && sessionCts is not null)
             RequestKeyFrame();
+    }
+
+    public void SetVideoPaused(bool paused)
+    {
+        int next = paused ? 1 : 0;
+        if (Interlocked.Exchange(ref videoPaused, next) == next) return;
+        if (Volatile.Read(ref supportsVideoPause) == 0 || sessionCts is not { IsCancellationRequested: false }) return;
+        if (!paused) videoQueue?.RequestRecovery();
+        long rev = Interlocked.Increment(ref sequence);
+        if (controlQueue.TryWrite(VideoPauseProtocol.Change(rev, paused)) && DiagnosticLogPreference.Enabled)
+            global::Android.Util.Log.Info("RelaxDesk", $"video_pause requested={paused}");
     }
 
     public bool SendInput(CoreRemoteInput input)

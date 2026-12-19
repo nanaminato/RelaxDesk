@@ -15,7 +15,7 @@ public enum UploadConflictResolution
 
 // One independently authorized operation at a time. Resumable resources remain
 // inside the process-local, bounded store; a new grant is mandatory to reattach.
-public sealed class FileTransferServer(WindowsFileRoot? root, AccessGate gate, FileTransferResumeStore? resumes = null, Func<bool>? canRetain = null,Func<CancellationToken,Task<IFileClipboardPublisher?>>? clipboardPublisher=null, ClipboardFileSources? fileSources=null, Action<ClipboardPasteProgress>? pasteStarted=null, string? resumeOwner = null, Func<string, CancellationToken, Task<UploadConflictResolution>>? resolveUploadConflict = null, Action<string>? uploadCompleted = null)
+public sealed class FileTransferServer(WindowsFileRoot? root, AccessGate gate, FileTransferResumeStore? resumes = null, Func<bool>? canRetain = null,Func<CancellationToken,Task<IFileClipboardPublisher?>>? clipboardPublisher=null, ClipboardFileSources? fileSources=null, Action<ClipboardPasteProgress>? pasteStarted=null, string? resumeOwner = null, Func<string, CancellationToken, Task<UploadConflictResolution>>? resolveUploadConflict = null, Action<string>? uploadCompleted = null, Action<ClipboardPasteProgress>? uploadStarted = null)
 {
     private sealed class TransportFailure(Exception cause) : IOException("File transport interrupted", cause);
     public static bool IsTransportInterrupted(Exception error) => error is TransportFailure;
@@ -23,6 +23,7 @@ public sealed class FileTransferServer(WindowsFileRoot? root, AccessGate gate, F
     {
         if (root is null && fileSources is null) throw new InvalidOperationException("Missing clipboard sources");
         IncomingTransferFile? upload = null; FileTransferResumeStore.Entry? retained = null; string? activeId = null; string? activeUploadPath = null; bool activeUploadDirect = false;
+        ClipboardPasteProgress? activeUploadProgress = null; System.Diagnostics.Stopwatch? activeUploadClock = null;
         var clipboardStages = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         bool interrupted = false;
         string? windowId = null, failedWindow = null;
@@ -51,8 +52,14 @@ public sealed class FileTransferServer(WindowsFileRoot? root, AccessGate gate, F
             if (message.Sequence != ++incomingSequence) throw new InvalidDataException("File data sequence mismatch");
             return message;
         }
-        async Task Discard()
+        async Task Discard(ClipboardPasteProgress.Phase? terminalPhase = null)
         {
+            if (activeUploadProgress is { } progress)
+            {
+                activeUploadProgress = null;
+                activeUploadClock = null;
+                if (terminalPhase is { } phase) progress.Finish(phase);
+            }
             if (retained is { } entry) { retained = null; upload = null; await resumes!.Remove(entry); }
             else if (upload is { } partial) { upload = null; await partial.DisposeAsync(); }
             activeId = null;
@@ -293,27 +300,41 @@ public sealed class FileTransferServer(WindowsFileRoot? root, AccessGate gate, F
                             activeId = message.Id;
                             activeUploadPath = targetPath;
                             activeUploadDirect = directUpload;
+                            if (directUpload && uploadStarted is not null)
+                            {
+                                activeUploadProgress = new ClipboardPasteProgress(targetPath, message.Length);
+                                activeUploadClock = System.Diagnostics.Stopwatch.StartNew();
+                                uploadStarted(activeUploadProgress);
+                            }
                             await Send(new("ready", message.Id, Length: message.Length, Offset: retained?.Committed == true ? retained.Length : upload!.ReceivedBytes,
                                 ResumeToken: retained?.Token, Hash: retained is null ? null : retained.Committed ? retained.FinalHash : upload!.PrefixHash, Completed: retained?.Committed == true)); break;
                         case "chunk" when upload is not null && message.Id == activeId:
                             if (fileSources is not null && !activeUploadDirect) AuthorizeClipboardSource();
+                            activeUploadProgress?.CheckCancellation();
                             await upload.Write(message.Offset, message.Data!, ct);
+                            if (activeUploadProgress is not null && activeUploadClock is not null)
+                                activeUploadProgress.Report(upload.ReceivedBytes, upload.ReceivedBytes / Math.Max(.001, activeUploadClock.Elapsed.TotalSeconds));
                             if (FileTransferWindow.NeedsAck(++uploadChunks, upload.ReceivedBytes == upload.ExpectedBytes))
                                 await Send(new("progress", message.Id, Offset: upload.ReceivedBytes, Length: upload.ExpectedBytes));
                             break;
                         case "complete" when upload is not null && message.Id == activeId:
                             if (fileSources is not null && !activeUploadDirect) AuthorizeClipboardSource();
+                            activeUploadProgress?.CheckCancellation();
+                            activeUploadProgress?.Finish(ClipboardPasteProgress.Phase.Verifying);
                             await upload.Commit(message.Hash!, ct); await upload.DisposeAsync(); upload = null;
                             string? finishedPath = activeUploadDirect ? activeUploadPath : null;
+                            var finishedProgress = activeUploadProgress;
+                            activeUploadProgress = null; activeUploadClock = null;
                             activeUploadPath = null; activeUploadDirect = false;
                             if (retained is not null) { retained.Upload = null; retained.Committed = true; retained.FinalHash = message.Hash!; } else activeId = null;
+                            finishedProgress?.Finish(ClipboardPasteProgress.Phase.Ready);
                             if (finishedPath is not null) uploadCompleted?.Invoke(finishedPath);
                             await Send(new("result", message.Id));
                             break;
                         case "committed" when retained is { Download: false, Committed: true } && message.Id == activeId:
                             await Discard(); break;
                         case "cancel" when message.Id == windowId || message.Id == activeId:
-                            await Discard(); await Send(new("result", message.Id, Error: "cancelled")); break;
+                            await Discard(ClipboardPasteProgress.Phase.Cancelled); await Send(new("result", message.Id, Error: "cancelled")); break;
                         case "download" when upload is null && retained is null: await Download(message); break;
                         default: throw new InvalidDataException("Invalid transfer state/operation");
                     }
@@ -324,7 +345,7 @@ public sealed class FileTransferServer(WindowsFileRoot? root, AccessGate gate, F
                     // of a per-file error on an already broken stream.
                     if (error is TransportFailure) throw;
                     if (message.Id == windowId) { failedWindow = windowId; trailing = 0; windowId = null; }
-                    await Discard();
+                    await Discard(error is TransferRejectedException { Code: "cancelled" } ? ClipboardPasteProgress.Phase.Cancelled : ClipboardPasteProgress.Phase.Failed);
                     string reason = error is TransferRejectedException rejected ? rejected.Code : error is InvalidDataException ? "invalid-data" : error is UnauthorizedAccessException ? "access-denied" : "file-io";
                     await Send(new("result", message.Id, Error: reason));
                 }
@@ -334,6 +355,9 @@ public sealed class FileTransferServer(WindowsFileRoot? root, AccessGate gate, F
         { interrupted = error is not TransferRejectedException; throw; }
         finally
         {
+            activeUploadProgress?.Finish(ClipboardPasteProgress.Phase.Failed);
+            activeUploadProgress = null;
+            activeUploadClock = null;
             if (retained is { } entry) { retained = null; upload = null; await resumes!.Suspend(entry, interrupted && canRetain?.Invoke() == true); }
             else if (upload is not null) await upload.DisposeAsync();
         }

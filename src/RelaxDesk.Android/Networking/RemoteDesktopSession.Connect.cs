@@ -105,6 +105,9 @@ internal sealed partial class RemoteDesktopSession
         long connectedAt = Stopwatch.GetTimestamp();
         SupportsSecureAttention = client.SupportsLockedConsoleSas;
         SupportsVideoScaling = client.SupportsVideoScaling;
+        Volatile.Write(ref supportsVideoPause, client.SupportsVideoPause ? 1 : 0);
+        if (client.SupportsVideoPause && Volatile.Read(ref videoPaused) != 0)
+            controlQueue.TryWrite(VideoPauseProtocol.Change(Interlocked.Increment(ref sequence), true));
         if (!string.IsNullOrEmpty(client.VerifiedFingerprint))
             onFingerprintVerified?.Invoke(client.VerifiedFingerprint);
 
@@ -184,9 +187,9 @@ internal sealed partial class RemoteDesktopSession
         var heartbeatTask = ControlHeartbeat.Run(token =>
         {
             long seq = Interlocked.Increment(ref sequence);
-            controlQueue.TryWrite(new Packet("ping-v2", Sequence: seq, QueryVideoQueue: true));
+            controlQueue.TryWrite(new Packet("ping-v2", Sequence: seq, QueryVideoQueue: Volatile.Read(ref videoPaused) == 0 ? true : null));
             return Task.CompletedTask;
-        }, activeCts.Token);
+        }, activeCts.Token, () => Volatile.Read(ref videoPaused) != 0);
         var networkProbeTask = RunNetworkProbeAsync(client, activeCts.Token);
         var audioOffers = Channel.CreateBounded<Packet>(new BoundedChannelOptions(1) { SingleReader = true, SingleWriter = true });
         using var audioLifetime = CancellationTokenSource.CreateLinkedTokenSource(activeCts.Token);
@@ -331,6 +334,7 @@ internal sealed partial class RemoteDesktopSession
             AdaptRelayVideo = !OriginalPicture,
             AllowRelayResolutionReduction = !OriginalPicture && offeredPreferences.Automatic && offeredPreferences.AllowResolutionReduction,
             RequestVideoScaling = !OriginalPicture,
+            RequestVideoPause = true,
             RequestedInitialVideoSettings = offeredPreferences.RequestedSettings(allowScaling: !OriginalPicture),
             RequestPointerCompression = true,
             RequestFileResume = false,
