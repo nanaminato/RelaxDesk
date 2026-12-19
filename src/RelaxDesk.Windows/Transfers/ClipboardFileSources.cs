@@ -4,10 +4,12 @@ using RelaxDesk.Core.Transfers;
 namespace RelaxDesk.Windows.Transfers;
 
 // A session exposes only the files explicitly copied in Explorer and their descendants.
-public sealed class ClipboardFileSources
+public sealed class ClipboardFileSources(Func<int>? maxEntries = null)
 {
     private const string Prefix = "RelaxDesk-Offer-";
     private const int RetainedOffers = 8;
+
+    private int MaxEntries() => maxEntries is null ? ClipboardFiles.MaximumEntries : Math.Clamp(maxEntries(), 1, ClipboardFiles.MaximumEntries);
 
     private sealed record Source(WindowsFileRoot Root, TransferEntry Entry);
 
@@ -42,7 +44,7 @@ public sealed class ClipboardFileSources
                 throw new IOException("Copied entries must have distinct names");
         }
         var files = new ClipboardFiles(sources.Values.Select(source => source.Entry.Path).ToArray());
-        if (!ClipboardFiles.Valid(files)) throw new InvalidDataException("Invalid clipboard file list");
+        if (!ClipboardFiles.Valid(files, MaxEntries())) throw new InvalidDataException("Invalid clipboard file list");
         lock (_sync)
         {
             // Keep recent snapshots resolvable while an already-started paste is

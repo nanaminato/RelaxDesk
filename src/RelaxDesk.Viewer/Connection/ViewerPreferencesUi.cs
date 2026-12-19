@@ -60,6 +60,7 @@ public sealed partial class ViewerWindow
         chromaBackend.SelectionChanged += (_, _) => SavePreferences();
         networkMode.SelectionChanged += (_, _) => SavePreferences();
         fileRateLimit.SelectionChanged += (_, _) => SavePreferences();
+        clipboardFileLimit.SelectionChanged += (_, _) => SavePreferences();
         videoFrameRate.SelectionChanged += (_, _) => SavePreferences();
         videoBitrate.SelectionChanged += (_, _) => SavePreferences();
         Closing += (_, _) => { SavePreferences(); _preferencesOperation.GetAwaiter().GetResult(); };
@@ -86,6 +87,9 @@ public sealed partial class ViewerWindow
             var controls = PreferenceChecks();
             for (int i = 0; i < controls.Length; i++) controls[i].IsChecked = values[i];
             networkMode.SelectedIndex = _preferences.Network; fileRateLimit.SelectedIndex = _preferences.FileRate;
+            if (!clipboardFileLimit.Items.OfType<ComboBoxItem>().Any(item => Equals(item.Tag, _preferences.ClipboardFileLimit)))
+                clipboardFileLimit.Items.Add(new ComboBoxItem { Content = _preferences.ClipboardFileLimit.ToString(), Tag = _preferences.ClipboardFileLimit });
+            clipboardFileLimit.SelectedValue = _preferences.ClipboardFileLimit;
             videoEncoderPreference.SelectedIndex = (int)_preferences.EncoderPreference;
             automaticQualityPreference.SelectedIndex = (int)_preferences.AutomaticQualityPreference;
             windowsShortcuts.SelectedIndex = (int)_preferences.WindowsShortcuts;
@@ -131,6 +135,9 @@ public sealed partial class ViewerWindow
             videoFrameRate.Items.Add(new ComboBoxItem { Content = $"{fps} FPS",Tag = fps });
         foreach (int rate in VideoBitrateChoices.BitsPerSecond)
             videoBitrate.Items.Add(new ComboBoxItem { Content = VideoBitrateChoices.Label(rate), Tag = rate });
+        clipboardFileLimit.Items.Add(LocalizedText.Bind(new ComboBoxItem { Tag = 128 }, "Content", "Viewer.ClipboardFileLimitDefault"));
+        foreach (int limit in new[] { 256, 512, 1024 })
+            clipboardFileLimit.Items.Add(new ComboBoxItem { Content = limit.ToString(), Tag = limit });
     }
 
     private void ApplyVideoPreferenceValues()
@@ -169,7 +176,9 @@ public sealed partial class ViewerWindow
         {
             FullScreen = startFullScreen.IsChecked == true, Gpu = gpuRendering.IsChecked == true,
             RememberConnections = rememberConnections.IsChecked == true, Network = Math.Max(0, networkMode.SelectedIndex),
-            FileRate = Math.Max(0, fileRateLimit.SelectedIndex), Zoom = CurrentViewport.Zoom,
+            FileRate = Math.Max(0, fileRateLimit.SelectedIndex),
+            ClipboardFileLimit = clipboardFileLimit.SelectedValue is int fileLimit ? fileLimit : _preferences.ClipboardFileLimit,
+            Zoom = CurrentViewport.Zoom,
             FramesPerSecond = videoFrameRate.SelectedValue is int fps ? fps : _preferences.FramesPerSecond,
             Bitrate = videoBitrate.SelectedValue is int bitrate ? bitrate : _preferences.Bitrate,
             VideoMaximumHeight = videoMaximumHeight.SelectedValue is int height ? height == 0 ? null : height : _preferences.VideoMaximumHeight,

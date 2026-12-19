@@ -33,7 +33,9 @@ static class ClipboardFileChecks
         int count=0;void Check(bool value){if(!value)throw new IOException($"File clipboard core contract {count+1} failed");count++;}
         void Reject(Action run){try{run();throw new Exception("Invalid clipboard operation accepted");}catch(InvalidDataException){count++;}}
         var valid=new ClipboardFiles(["文件.txt","folder/subdir"]);Check(ClipboardFiles.Valid(valid));
-        foreach(string[] paths in new[]{Array.Empty<string>(),new[]{"C:/private.txt"},new[]{"../escape"},new[]{"/absolute"},new[]{"x\\y"},new[]{"a.txt","A.txt"},new[]{"a/x.txt","b/x.txt"},new[]{"parent","parent/child"},new[]{"a:stream"},new[]{"CON"},new[]{"bad\0name"},Enumerable.Range(0,129).Select(i=>i+".txt").ToArray()})Check(!ClipboardFiles.Valid(new(paths)));
+        foreach(string[] paths in new[]{Array.Empty<string>(),new[]{"C:/private.txt"},new[]{"../escape"},new[]{"/absolute"},new[]{"x\\y"},new[]{"a.txt","A.txt"},new[]{"a/x.txt","b/x.txt"},new[]{"parent","parent/child"},new[]{"a:stream"},new[]{"CON"},new[]{"bad\0name"},Enumerable.Range(0,ClipboardFiles.MaximumEntries+1).Select(i=>i+".txt").ToArray()})Check(!ClipboardFiles.Valid(new(paths)));
+        var overDefault=new ClipboardFiles(Enumerable.Range(0,ClipboardFiles.DefaultMaximumEntries+1).Select(i=>i+".txt").ToArray());
+        Check(!ClipboardFiles.Valid(overDefault,ClipboardFiles.DefaultMaximumEntries)&&ClipboardFiles.Valid(overDefault,256)&&ClipboardFiles.Valid(new(Enumerable.Range(0,ClipboardFiles.MaximumEntries).Select(i=>i+".txt").ToArray())));
         Check(ClipboardContentRules.Valid(new ClipboardContent(Files:valid)));Check(!ClipboardContentRules.Valid(new ClipboardContent(Text:"path",Files:valid)));Check(!ClipboardContentRules.Valid(new ClipboardContent(Clear:true,Files:valid)));
         var owned=valid.Own();owned.Paths[0]="changed";Check(valid.Paths[0]=="文件.txt");Check(!valid.ToString().Contains("文件"));
         Reject(()=>SessionCapabilities.Validate([SessionCapabilities.ClipboardFiles]));

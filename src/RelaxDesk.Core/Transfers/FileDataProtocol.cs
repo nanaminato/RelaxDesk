@@ -26,7 +26,7 @@ public static class FileDataProtocol
     // then carries the original 32 ASCII id bytes, sequence, offset and data.
     public const byte ChunkTag = 2;
     public const int ChunkHeaderBytes = 49;
-    public const int EnvelopeLimit = 256 * 1024;
+    public const int EnvelopeLimit = 384 * 1024;
 
     private static bool IsAsciiHex64(string value)
     {

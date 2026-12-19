@@ -1,5 +1,6 @@
 using System.Text.Json;
 using RelaxDesk.Core.Audio;
+using RelaxDesk.Core.Clipboard;
 using RelaxDesk.Core.Connection;
 using RelaxDesk.Core.Display;
 using RelaxDesk.Core.Media;
@@ -34,6 +35,7 @@ public sealed record ViewerPreferences
     public bool RememberConnections { get; init; } = true;
     public int Network { get; init; }
     public int FileRate { get; init; }
+    public int ClipboardFileLimit { get; init; } = ClipboardFiles.DefaultMaximumEntries;
     public int Zoom { get; init; } = 100;
     public int FramesPerSecond { get; init; } = 30;
     public int Bitrate { get; init; } = 8_000_000;
@@ -56,7 +58,8 @@ public sealed record ViewerPreferences
 
     public void Validate()
     {
-        if (!Enum.IsDefined(CodecPreference) || !Enum.IsDefined(ChromaBackend) || !Enum.IsDefined(AutoCodecPriority) || Format != 2 || Network is < 0 or > 2 || FileRate is < 0 or > 7 || !Enum.IsDefined(AudioQuality) ||
+        if (!Enum.IsDefined(CodecPreference) || !Enum.IsDefined(ChromaBackend) || !Enum.IsDefined(AutoCodecPriority) || Format != 2 || Network is < 0 or > 2 || FileRate is < 0 or > 7 ||
+            ClipboardFileLimit is < ClipboardFiles.DefaultMaximumEntries or > ClipboardFiles.MaximumEntries || !Enum.IsDefined(AudioQuality) ||
             !Enum.IsDefined(AutomaticQualityPreference) || !Enum.IsDefined(WindowsShortcuts) || !Enum.IsDefined(ScalingFilter) || !Enum.IsDefined(DecodeMode) || !new VideoProfile(EncoderPreference, VideoGopSeconds, VideoRateControl, VideoQualityQp, AutoCodecPriority).IsValid || !Enum.IsDefined(ExperiencePreset) || !new ViewportOptions(Zoom).Valid)
             throw new InvalidDataException("Invalid Viewer preferences");
         VideoSettingsProtocol.Validate(new(FramesPerSecond, Bitrate, 1, VideoMaximumHeight));

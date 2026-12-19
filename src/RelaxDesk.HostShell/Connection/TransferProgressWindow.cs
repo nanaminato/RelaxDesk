@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
@@ -34,6 +35,10 @@ internal sealed class TransferProgressWindow : Window
     private bool _terminal;
     private bool _iconAnimating;
     private bool _dismissing;
+    private bool _dragging;
+    private Point _dragStartScreen;
+    private double _dragStartLeft;
+    private double _dragStartTop;
     private string? _lastVisualPhase;
 
     internal string RequestId { get; }
@@ -125,6 +130,7 @@ internal sealed class TransferProgressWindow : Window
             Margin = new Thickness(12),
             CornerRadius = new CornerRadius(10),
             BorderThickness = new Thickness(1),
+            Cursor = Cursors.SizeAll,
             Child = panel,
             Effect = new DropShadowEffect
             {
@@ -137,9 +143,14 @@ internal sealed class TransferProgressWindow : Window
         };
         _card.SetResourceReference(Border.BackgroundProperty, "CardSurface");
         _card.SetResourceReference(Border.BorderBrushProperty, "CardBorder");
+        _card.MouseLeftButtonDown += OnCardMouseLeftButtonDown;
+        _card.MouseMove += OnCardMouseMove;
+        _card.MouseLeftButtonUp += (_, _) => EndDrag();
+        _card.LostMouseCapture += (_, _) => EndDrag();
         Content = _card;
 
         _cancel.Content = Text("Cancel");
+        _cancel.Cursor = Cursors.Arrow;
         _cancel.Click += (_, _) =>
         {
             if (_terminal || _cancelling) return;
@@ -165,6 +176,7 @@ internal sealed class TransferProgressWindow : Window
         };
         Closing += (_, _) =>
         {
+            EndDrag();
             _closeTimer.Stop();
             SetIconMotion(false);
             if (!_terminal && !_cancelling)
@@ -180,6 +192,50 @@ internal sealed class TransferProgressWindow : Window
         if (message != MouseActivate) return 0;
         handled = true;
         return 3; // MA_NOACTIVATE delivers the click without stealing desktop focus.
+    }
+
+    private void OnCardMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (_dismissing || e.ButtonState != MouseButtonState.Pressed || IsInsideCancel(e.OriginalSource as DependencyObject))
+            return;
+        _dragging = true;
+        _dragStartScreen = PointToScreen(e.GetPosition(this));
+        _dragStartLeft = Left;
+        _dragStartTop = Top;
+        _card.CaptureMouse();
+        e.Handled = true;
+    }
+
+    private void OnCardMouseMove(object sender, MouseEventArgs e)
+    {
+        if (!_dragging) return;
+        if (e.LeftButton != MouseButtonState.Pressed)
+        {
+            EndDrag();
+            return;
+        }
+        Point currentScreen = PointToScreen(e.GetPosition(this));
+        DpiScale dpi = VisualTreeHelper.GetDpi(this);
+        Left = _dragStartLeft + (currentScreen.X - _dragStartScreen.X) / dpi.DpiScaleX;
+        Top = _dragStartTop + (currentScreen.Y - _dragStartScreen.Y) / dpi.DpiScaleY;
+    }
+
+    private void EndDrag()
+    {
+        if (!_dragging) return;
+        _dragging = false;
+        if (_card.IsMouseCaptured)
+            _card.ReleaseMouseCapture();
+    }
+
+    private bool IsInsideCancel(DependencyObject? source)
+    {
+        while (source is not null)
+        {
+            if (ReferenceEquals(source, _cancel)) return true;
+            source = source is Visual ? VisualTreeHelper.GetParent(source) : LogicalTreeHelper.GetParent(source);
+        }
+        return false;
     }
 
     private static string Text(string key) => Strings.Get("Ui.ClipboardPaste." + key);
@@ -253,6 +309,7 @@ internal sealed class TransferProgressWindow : Window
     {
         if (_dismissing) return;
         _dismissing = true;
+        EndDrag();
         SetIconMotion(false);
         FluentMotion.PlaySlideOut(_card, offsetY: 16, durationMs: 150, onCompleted: () =>
         {

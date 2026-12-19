@@ -24,9 +24,11 @@ public sealed partial class ViewerWindow
             throw new System.IO.InvalidDataException("Clipboard test provider is loopback-only");
         _fileClipboardLifetime=CancellationTokenSource.CreateLinkedTokenSource(ct);
         var ready=new TaskCompletionSource<ILocalFileClipboard?>(TaskCreationOptions.RunContinuationsAsynchronously);_localFileClipboard=ready;
-        var sources = connection.ClipboardPullData is null ? null : new ClipboardFileSources();
+        Func<int> maxClipboardFiles = () => _preferences.ClipboardFileLimit;
+        var sources = connection.ClipboardPullData is null ? null : new ClipboardFileSources(maxClipboardFiles);
         var pull = sources is null ? null : new ClipboardFilePull(_fileClient!, gate, _fileClipboardLifetime.Token,
-            message => ViewerSessionLog.Record(message), pasteStarted: paste => ShowClipboardPaste(paste, false, ct));
+            message => ViewerSessionLog.Record(message), pasteStarted: paste => ShowClipboardPaste(paste, false, ct),
+            maxEntries: maxClipboardFiles);
         if (sources is not null)
             _clipboardPullServer = ServeClipboardPull(connection.ClipboardPullData!, sources, gate, _fileClipboardLifetime.Token, paste => ShowClipboardPaste(paste, true, ct));
         IContentClipboard Create()
@@ -41,7 +43,7 @@ public sealed partial class ViewerWindow
                         ClipboardFiles.IsOfferId(root)?root:null);
                 }
                 IContentClipboard provider=_fileClipboardVerificationFactory is not null?_fileClipboardVerificationFactory(local,Remote):new WindowsTextClipboard(fileSources: sources, localFilesChanged: sources is null ? local : null,
-                    remoteFilesReceived: sources is null ? Remote : null, remoteFilePull: pull);
+                    remoteFilesReceived: sources is null ? Remote : null, remoteFilePull: pull, maxClipboardFiles: maxClipboardFiles);
                 ready.TrySetResult(provider as ILocalFileClipboard);return provider;
             }
             catch (ClipboardWorkerBusyException) when (_managedComputer)

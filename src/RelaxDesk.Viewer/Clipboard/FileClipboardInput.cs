@@ -153,7 +153,7 @@ public sealed partial class ViewerWindow
     {if(!FileClipboardAllowed||_localFileClipboard is null)throw new IOException(Strings.Get("Ui.FileClipboardInput.Text259"));return await _localFileClipboard.Task.WaitAsync(ct)??throw new IOException(Strings.Get("Ui.FileClipboardInput.Text257"));}
 
     private async Task<FileClipboardTransfer> FileClipboardFlow(CancellationToken ct)
-    {if(_fileClipboardTransfer is not null)return _fileClipboardTransfer;var local=await LocalFileClipboard(ct);return _fileClipboardTransfer??=new(_fileClient!,_fileQueue!,local,()=>FileClipboardAllowed);}
+    {if(_fileClipboardTransfer is not null)return _fileClipboardTransfer;var local=await LocalFileClipboard(ct);return _fileClipboardTransfer??=new(_fileClient!,_fileQueue!,local,()=>FileClipboardAllowed,()=>_preferences.ClipboardFileLimit);}
 
     private void StopFileClipboard()
     {_fileClipboardLifetime?.Cancel();SetFileClipboardStatus("");}

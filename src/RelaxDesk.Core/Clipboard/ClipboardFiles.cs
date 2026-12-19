@@ -11,12 +11,14 @@ public sealed record ClipboardFiles(string[] Paths)
     public static bool IsOfferId(string path)=>path.StartsWith(OfferPrefix,StringComparison.Ordinal)&&
         Guid.TryParseExact(path.AsSpan(OfferPrefix.Length),"N",out var id)&&path.AsSpan(OfferPrefix.Length).SequenceEqual(id.ToString("N"));
 
-    public const int MaximumEntries=128,MaximumBytes=64*1024;
+    public const int DefaultMaximumEntries=128,MaximumEntries=1024,MaximumBytes=256*1024;
+    public static int NormalizeMaximumEntries(int value)=>Math.Clamp(value,DefaultMaximumEntries,MaximumEntries);
     public override string ToString()=>"ClipboardFiles (paths redacted)";
     public ClipboardFiles Own()=>new(Paths.ToArray());
-    public static bool Valid(ClipboardFiles? files)
+    public static bool Valid(ClipboardFiles? files,int maxEntries=MaximumEntries)
     {
-        if(files?.Paths is not {Length:>0 and <=MaximumEntries})return false;
+        int bound=Math.Clamp(maxEntries,1,MaximumEntries);
+        if(files?.Paths is not {Length:>0}||files.Paths.Length>bound)return false;
         try
         {
             if(files.Paths.Any(path=>TransferPaths.Relative(path)!=path)||files.Paths.Distinct(StringComparer.OrdinalIgnoreCase).Count()!=files.Paths.Length)return false;

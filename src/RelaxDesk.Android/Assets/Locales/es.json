@@ -50,6 +50,7 @@
   "share_queued": "En cola",
   "share_copied": "Texto copiado",
   "share_done": "Archivo enviado",
+  "share_done_batch": "{0} archivos enviados",
   "share_failed": "Error: comprueba tamaño, permisos y nombre",
   "Viewer.SessionPaths": "Vídeo {0} · Control {1}",
   "Viewer.AudioPath": "Audio {0}",

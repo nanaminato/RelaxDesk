@@ -351,6 +351,14 @@
                                             <ColumnDefinition Width="Auto" MinWidth="88" SharedSizeGroup="ConnectionLabel" />
                                             <ColumnDefinition />
                                         </Grid.ColumnDefinitions>
+                                        <Label Style="{StaticResource FieldLabel}" Content="{ui:Loc Viewer.ClipboardFileLimit}" Target="{Binding ElementName=clipboardFileLimit}" />
+                                        <ComboBox x:Name="clipboardFileLimit" Grid.Column="1" SelectedValuePath="Tag" />
+                                    </Grid>
+                                    <Grid Style="{StaticResource FieldRow}">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" MinWidth="88" SharedSizeGroup="ConnectionLabel" />
+                                            <ColumnDefinition />
+                                        </Grid.ColumnDefinitions>
                                         <Label Style="{StaticResource FieldLabel}" Content="{ui:Loc Common.Language}" Target="{Binding ElementName=languageSelector}" />
                                         <ComboBox x:Name="languageSelector" Grid.Column="1" DisplayMemberPath="DisplayName" SelectedValuePath="Code"
                                                   ToolTip="{ui:Loc Common.LanguageHint}" />

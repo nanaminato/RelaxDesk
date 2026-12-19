@@ -50,6 +50,7 @@
   "share_queued": "已加入发送队列",
   "share_copied": "已复制到平板",
   "share_done": "上传完成",
+  "share_done_batch": "已上传 {0} 个文件",
   "share_failed": "上传失败，请检查文件大小、权限或同名文件",
   "Viewer.SessionPaths": "视频 {0} · 控制 {1}",
   "Viewer.AudioPath": "音频 {0}",

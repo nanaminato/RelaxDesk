@@ -21,7 +21,10 @@ public sealed partial class WindowsTextClipboard:ILocalFileClipboard,IFileClipbo
     private readonly ClipboardFileSources? _fileSources;
     private readonly Action<LocalClipboardFiles>? _localFilesChanged;
     private readonly Action<ClipboardFiles, long>? _remoteFilesReceived;
+    private readonly Func<int>? _maxClipboardFiles;
     private long _observedClipboardVersion, _publishedFileVersion;
+
+    private int MaxClipboardFiles() => _maxClipboardFiles is null ? ClipboardFiles.MaximumEntries : Math.Clamp(_maxClipboardFiles(), 1, ClipboardFiles.MaximumEntries);
     private readonly object _fileCommandSync=new();
     private Action<ClipboardFormats>? _fileCommand;
     private Action? _cancelFileCommand;
@@ -115,6 +118,7 @@ public sealed partial class WindowsTextClipboard:ILocalFileClipboard,IFileClipbo
     public Task<bool> PrepareVirtualFiles(ClipboardFiles files, long expectedVersion, CancellationToken ct)
         => ScheduleFileCommand(formats =>
         {
+            if (!ClipboardFiles.Valid(files, MaxClipboardFiles())) return false;
             var snapshot = ReadFileBaseline(formats);
             return _remoteFilePull is not null && expectedVersion == _fileClipboardVersion &&
                 PublishVirtualFiles(files, snapshot.Version, out _);
@@ -138,7 +142,7 @@ public sealed partial class WindowsTextClipboard:ILocalFileClipboard,IFileClipbo
     },ct);
     public Task<bool> PublishFiles(string[] paths,long expectedVersion,CancellationToken ct)
     {
-        byte[] bytes=ClipboardFileFormat.Encode(paths);
+        byte[] bytes=ClipboardFileFormat.Encode(paths,MaxClipboardFiles());
         string marker="publish:"+Guid.NewGuid().ToString("N");
         return ScheduleFileCommand(formats=>
         {

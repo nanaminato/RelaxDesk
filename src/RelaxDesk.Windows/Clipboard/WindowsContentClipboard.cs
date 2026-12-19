@@ -169,7 +169,7 @@ public sealed partial class WindowsTextClipboard:IContentClipboard
                 if(!ReadMemory(15,ClipboardFileFormat.MaximumBytes,out var drop))return false;
                 sequence=GetClipboardSequenceNumber();
                 string[]? paths=null;
-                if(drop is not null)try{paths=ClipboardFileFormat.Decode(drop);}catch(Exception error)when(error is InvalidDataException or IOException or ArgumentException){}
+                if(drop is not null)try{paths=ClipboardFileFormat.Decode(drop,MaxClipboardFiles());}catch(Exception error)when(error is InvalidDataException or IOException or ArgumentException){}
                 bool samePaths=paths is not null&&_observedFilePaths is not null&&paths.SequenceEqual(_observedFilePaths,StringComparer.OrdinalIgnoreCase);
                 bool echo=paths is not null&&(paths.SequenceEqual(_publishedFilePaths,StringComparer.OrdinalIgnoreCase)||paths.Any(IsStagedFile));
                 bool localFileSelection=false;
@@ -255,9 +255,13 @@ public sealed partial class WindowsTextClipboard:IContentClipboard
         Verify();Desktop.EnsureInteractiveDesktop();writtenVersion=expectedVersion;
         if(!ClipboardContentRules.Valid(content))throw new InvalidDataException("Invalid clipboard content");
         if (content.Files is not null && _remoteFilePull is not null)
+        {
+            if (!ClipboardFiles.Valid(content.Files, MaxClipboardFiles())) return false;
             return PublishVirtualFiles(content.Files, expectedVersion, out writtenVersion);
+        }
         if(content.Files is not null&&_clipboardFileRoot is null)
         {
+            if (!ClipboardFiles.Valid(content.Files, MaxClipboardFiles())) return false;
             if(_fileOffer is null&&_remoteFilesReceived is null)throw new IOException("File clipboard receiver not configured");
             if(GetClipboardSequenceNumber()!=expectedVersion)return false;
             _remoteFilesReceived?.Invoke(content.Files.Own(),_fileClipboardVersion);

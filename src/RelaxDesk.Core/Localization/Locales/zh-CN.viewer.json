@@ -100,6 +100,8 @@
     "Viewer.FileRateLimit": "文件限速:",
     "Viewer.FileRateDefault": "20 MiB/s（默认）",
     "Viewer.FileRateUnlimited": "不限速",
+    "Viewer.ClipboardFileLimit": "复制文件上限:",
+    "Viewer.ClipboardFileLimitDefault": "128（默认）",
     "Viewer.FrameRateLimit": "帧率上限",
     "Viewer.ExportDiagnosticBundle": "导出诊断包",
     "Viewer.DiagnosticBundleFilter": "ZIP 压缩包",

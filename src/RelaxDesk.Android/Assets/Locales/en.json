@@ -50,6 +50,7 @@
   "share_queued": "Queued",
   "share_copied": "Copied locally",
   "share_done": "Uploaded",
+  "share_done_batch": "Uploaded {0} files",
   "share_failed": "Upload failed. Check size, permissions or duplicate names",
   "Viewer.SessionPaths": "Video {0} · Control {1}",
   "Viewer.AudioPath": "Audio {0}",

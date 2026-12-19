@@ -50,6 +50,7 @@
   "share_queued": "送信待ち",
   "share_copied": "コピーしました",
   "share_done": "アップロード完了",
+  "share_done_batch": "{0} 個のファイルをアップロードしました",
   "share_failed": "サイズ、権限、同名ファイルを確認してください",
   "Viewer.SessionPaths": "映像 {0} · 操作 {1}",
   "Viewer.AudioPath": "音声 {0}",

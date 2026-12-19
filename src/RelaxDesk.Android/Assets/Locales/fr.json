@@ -50,6 +50,7 @@
   "share_queued": "En attente",
   "share_copied": "Texte copié",
   "share_done": "Envoi terminé",
+  "share_done_batch": "{0} fichiers envoyés",
   "share_failed": "Échec : vérifier taille, droits et nom",
   "Viewer.SessionPaths": "Vidéo {0} · Contrôle {1}",
   "Viewer.AudioPath": "Audio {0}",

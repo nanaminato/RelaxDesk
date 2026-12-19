@@ -78,6 +78,7 @@ public sealed partial class RemoteSessionActivity
             using var picker = new Intent(Intent.ActionOpenDocument);
             picker.AddCategory(Intent.CategoryOpenable);
             picker.SetType("*/*");
+            picker.PutExtra(Intent.ExtraAllowMultiple, true);
             pendingUpload = target;
             StartActivityForResult(picker, UploadRequest);
         });
@@ -89,6 +90,7 @@ public sealed partial class RemoteSessionActivity
         View root,
         FrameLayout iconTile,
         ImageView iconView,
+        TextView titleView,
         TextView percentView,
         TextView detailView,
         ProgressBar bar,
@@ -98,6 +100,7 @@ public sealed partial class RemoteSessionActivity
         public View Root { get; } = root;
         public FrameLayout IconTile { get; } = iconTile;
         public ImageView IconView { get; } = iconView;
+        public TextView TitleView { get; } = titleView;
         public TextView PercentView { get; } = percentView;
         public TextView DetailView { get; } = detailView;
         public ProgressBar Bar { get; } = bar;
@@ -170,7 +173,7 @@ public sealed partial class RemoteSessionActivity
         (sessionRoot as ViewGroup)?.AddView(card, lp);
         activeUploadBanner = card;
         FluentMotion.AnimateEntrance(card, offsetDp: 18f, durationMs: FluentMotion.NormalMs);
-        return new UploadProgressOverlay(card, iconTile, iconView, percent, detail, bar, cancelBtn, palette);
+        return new UploadProgressOverlay(card, iconTile, iconView, title, percent, detail, bar, cancelBtn, palette);
     }
 
     void DismissUploadBanner(bool immediate = false, long delayMs = 0)
@@ -196,52 +199,99 @@ public sealed partial class RemoteSessionActivity
         else StartFade();
     }
 
+    static List<global::Android.Net.Uri> ExtractSelectedUris(Intent? data)
+    {
+        var uris = new List<global::Android.Net.Uri>();
+        if (data?.ClipData is { ItemCount: > 0 } clip)
+        {
+            for (int i = 0; i < clip.ItemCount; i++)
+            {
+                if (clip.GetItemAt(i)?.Uri is { Scheme: "content" } itemUri)
+                    uris.Add(itemUri);
+            }
+        }
+        else if (data?.Data is { Scheme: "content" } singleUri)
+        {
+            uris.Add(singleUri);
+        }
+        return uris;
+    }
+
     protected override async void OnActivityResult(int requestCode, Result resultCode, Intent? data)
     {
         base.OnActivityResult(requestCode, resultCode, data);
         if (requestCode != UploadRequest) return;
         var target = pendingUpload;
         pendingUpload = null;
-        if (target == null || resultCode != Result.Ok || data?.Data is not { Scheme: "content" } uri) return;
+        if (target == null || resultCode != Result.Ok) return;
+        var uris = ExtractSelectedUris(data);
+        if (uris.Count == 0) return;
         if (session?.Transfers != target || !target.CanUpload || activeUploadCts != null) { ShareMessage("unavailable"); return; }
 
         var uploadCts = CancellationTokenSource.CreateLinkedTokenSource(target.Token);
         activeUploadCts = uploadCts;
         UploadProgressOverlay? overlay = null;
+        int totalFiles = uris.Count;
+        int uploadedCount = 0;
 
         try
         {
             var resolver = ContentResolver!;
             string cache = CacheDir!.AbsolutePath;
-            string rawName = ResolveDisplayName(resolver, uri);
-            string safeName = TransferPaths.SanitizeFileName(rawName, $"file-{DateTimeOffset.UtcNow:yyyyMMdd-HHmmss}");
-            overlay = ShowUploadBanner(safeName, uploadCts);
-            long lastUiUpdateMs = 0;
+            string firstRawName = ResolveDisplayName(resolver, uris[0]);
+            string firstSafeName = TransferPaths.SanitizeFileName(firstRawName, $"file-{DateTimeOffset.UtcNow:yyyyMMdd-HHmmss}");
+            string firstLabel = totalFiles > 1 ? $"(1/{totalFiles}) {firstSafeName}" : firstSafeName;
+            overlay = ShowUploadBanner(firstLabel, uploadCts);
 
-            await Task.Run(async () =>
+            for (int i = 0; i < totalFiles; i++)
             {
-                await using var opened = await OpenSeekableUploadSourceAsync(resolver, uri, cache, uploadCts.Token);
-                await target.Upload(safeName, opened.Stream, progress: p =>
+                uploadCts.Token.ThrowIfCancellationRequested();
+                var uri = uris[i];
+                string rawName = i == 0 ? firstRawName : ResolveDisplayName(resolver, uri);
+                string safeName = i == 0 ? firstSafeName : TransferPaths.SanitizeFileName(rawName, $"file-{DateTimeOffset.UtcNow:yyyyMMdd-HHmmss}-{i + 1}");
+                string displayLabel = totalFiles > 1 ? $"({i + 1}/{totalFiles}) {safeName}" : safeName;
+                int fileIndex = i;
+
+                if (i > 0 && overlay is not null && !IsFinishing && !IsDestroyed)
                 {
-                    long now = SystemClock.ElapsedRealtime();
-                    if (p.Completed < p.Total && now - lastUiUpdateMs < 90) return;
-                    lastUiUpdateMs = now;
-                    RunOnUiThread(() =>
+                    overlay.TitleView.Text = displayLabel;
+                    overlay.DetailView.Text = AndroidStrings.Format("share_started", safeName);
+                    overlay.PercentView.Text = "0%";
+                    overlay.Bar.Progress = 0;
+                }
+
+                long lastUiUpdateMs = 0;
+                await Task.Run(async () =>
+                {
+                    await using var opened = await OpenSeekableUploadSourceAsync(resolver, uri, cache, uploadCts.Token);
+                    await target.Upload(safeName, opened.Stream, progress: p =>
                     {
-                        if (IsFinishing || IsDestroyed || overlay is null) return;
-                        double fraction = p.Total <= 0 ? 1.0 : Math.Clamp((double)p.Completed / p.Total, 0.0, 1.0);
-                        FluentMotion.AnimateProgress(overlay.Bar, (int)Math.Round(fraction * 1000.0));
-                        overlay.PercentView.Text = $"{Math.Round(fraction * 100.0):0}%";
-                        double mbDone = p.Completed / 1048576.0;
-                        double mbTotal = p.Total / 1048576.0;
-                        double mbps = p.BytesPerSecond / 1048576.0;
-                        overlay.DetailView.Text = $"{mbDone:0.0} / {mbTotal:0.0} MB · {mbps:0.0} MB/s";
-                    });
+                        long now = SystemClock.ElapsedRealtime();
+                        if (p.Completed < p.Total && now - lastUiUpdateMs < 90) return;
+                        lastUiUpdateMs = now;
+                        RunOnUiThread(() =>
+                        {
+                            if (IsFinishing || IsDestroyed || overlay is null) return;
+                            double fraction = p.Total <= 0 ? 1.0 : Math.Clamp((double)p.Completed / p.Total, 0.0, 1.0);
+                            FluentMotion.AnimateProgress(overlay.Bar, (int)Math.Round(fraction * 1000.0));
+                            overlay.PercentView.Text = $"{Math.Round(fraction * 100.0):0}%";
+                            double mbDone = p.Completed / 1048576.0;
+                            double mbTotal = p.Total / 1048576.0;
+                            double mbps = p.BytesPerSecond / 1048576.0;
+                            string prefix = totalFiles > 1 ? $"{fileIndex + 1}/{totalFiles} · " : "";
+                            overlay.DetailView.Text = $"{prefix}{mbDone:0.0} / {mbTotal:0.0} MB · {mbps:0.0} MB/s";
+                        });
+                    }, uploadCts.Token);
                 }, uploadCts.Token);
-            }, uploadCts.Token);
+
+                uploadedCount++;
+            }
 
             if (session?.Transfers == target)
             {
+                string doneText = totalFiles > 1
+                    ? AndroidStrings.Format("share_done_batch", uploadedCount)
+                    : AndroidStrings.Get("share_done");
                 if (overlay is not null)
                 {
                     FluentMotion.AnimateProgress(overlay.Bar, 1000);
@@ -252,13 +302,13 @@ public sealed partial class RemoteSessionActivity
                     overlay.PercentView.Text = "100%";
                     overlay.PercentView.Background = AndroidTheme.MakeRounded(overlay.Palette.SuccessSubtleBg, Dp(999));
                     overlay.PercentView.SetTextColor(overlay.Palette.SuccessSubtleText);
-                    overlay.DetailView.Text = AndroidStrings.Get("share_done");
+                    overlay.DetailView.Text = doneText;
                     overlay.CancelButton.Visibility = ViewStates.Gone;
                     DismissUploadBanner(delayMs: 1400);
                 }
                 else
                 {
-                    ShareMessage("done");
+                    Toast.MakeText(this, doneText, ToastLength.Short)?.Show();
                 }
             }
             else

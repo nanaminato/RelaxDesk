@@ -100,6 +100,8 @@
     "Viewer.FileRateLimit": "File rate limit:",
     "Viewer.FileRateDefault": "20 MiB/s (Default)",
     "Viewer.FileRateUnlimited": "Unlimited",
+    "Viewer.ClipboardFileLimit": "Clipboard file limit:",
+    "Viewer.ClipboardFileLimitDefault": "128 (Default)",
     "Viewer.FrameRateLimit": "Frame rate",
     "Viewer.ExportDiagnosticBundle": "Export diagnostic bundle",
     "Viewer.DiagnosticBundleFilter": "ZIP archive",

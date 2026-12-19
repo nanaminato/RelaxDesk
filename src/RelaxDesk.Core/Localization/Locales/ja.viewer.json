@@ -100,6 +100,8 @@
     "Viewer.FileRateLimit": "ファイル速度制限:",
     "Viewer.FileRateDefault": "20 MiB/s（既定）",
     "Viewer.FileRateUnlimited": "制限なし",
+    "Viewer.ClipboardFileLimit": "コピーファイル上限:",
+    "Viewer.ClipboardFileLimitDefault": "128（既定）",
     "Viewer.FrameRateLimit": "フレーム上限",
     "Viewer.ExportDiagnosticBundle": "診断情報をエクスポート",
     "Viewer.DiagnosticBundleFilter": "ZIP アーカイブ",

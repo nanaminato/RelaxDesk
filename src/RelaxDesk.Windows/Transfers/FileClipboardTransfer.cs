@@ -8,13 +8,14 @@ namespace RelaxDesk.Windows.Transfers;
 // Confirmed file clipboard copy uses the ordinary scoped transfer queue. A
 // CF_HDROP publication occurs only after every job commits; no app paste/drag
 // injection and no virtual OLE file object is involved.
-public sealed class FileClipboardTransfer(FileTransferClient client,FileTransferQueue queue,ILocalFileClipboard local,Func<bool> allowed)
+public sealed class FileClipboardTransfer(FileTransferClient client,FileTransferQueue queue,ILocalFileClipboard local,Func<bool> allowed,Func<int>? maxClipboardFiles=null)
 {
     private ClipboardFiles? _uploaded;
     private string[]? _downloaded;
     private WindowsFileRoot? _downloadRoot;
     public bool CanPrepareRemote=>_uploaded is not null;
     public bool CanPrepareLocal=>_downloaded is not null;
+    private int MaxClipboardFiles()=>maxClipboardFiles is null?ClipboardFiles.MaximumEntries:Math.Clamp(maxClipboardFiles(),1,ClipboardFiles.MaximumEntries);
     private void Check(CancellationToken ct){ct.ThrowIfCancellationRequested();if(!allowed()||!queue.Enabled||!client.Active)throw new IOException(Strings.Get("Ui.FileClipboardTransfer.Text260"));}
     private static string Stage()=>"RelaxDesk-Clipboard-"+Guid.NewGuid().ToString("N");
 
@@ -38,13 +39,13 @@ public sealed class FileClipboardTransfer(FileTransferClient client,FileTransfer
     }
     public async Task Upload(LocalClipboardFiles selection,CancellationToken ct)
     {
-        Check(ct);_=ClipboardFileFormat.Encode(selection.Paths);
+        Check(ct);int maxEntries=MaxClipboardFiles();_=ClipboardFileFormat.Encode(selection.Paths,maxEntries);
         var fresh=await local.ReadFiles(ct);if(fresh is null||fresh.Version!=selection.Version||!fresh.Paths.SequenceEqual(selection.Paths,StringComparer.OrdinalIgnoreCase))throw new IOException(Strings.Get("Ui.FileClipboardTransfer.Text331"));
         long version=await client.ClipboardVersion(ct);Check(ct);string stage=Stage();await client.CreateDirectory(stage,ct);
         Guid[] jobs=await queue.EnqueueUploads(selection.Paths,stage,ct);var completed=await Complete(jobs,ct);Check(ct);
         string[] tops=selection.Paths.Select(path=>stage+"/"+Path.GetFileName(path)).ToArray();
         _uploaded=new(completed.Where(job=>tops.Contains(job.RemotePath,StringComparer.OrdinalIgnoreCase)).Select(job=>job.RemotePath).ToArray());
-        if(!ClipboardFiles.Valid(_uploaded)||_uploaded.Paths.Length!=selection.Paths.Length)throw new IOException(Strings.Get("Ui.FileClipboardTransfer.Text274"));
+        if(!ClipboardFiles.Valid(_uploaded,maxEntries)||_uploaded.Paths.Length!=selection.Paths.Length)throw new IOException(Strings.Get("Ui.FileClipboardTransfer.Text274"));
         if(await local.ClipboardVersion(ct)!=selection.Version)throw new IOException(Strings.Get("Ui.FileClipboardTransfer.Text330"));
         await client.PrepareClipboard(_uploaded,version,ct);
     }
@@ -60,7 +61,7 @@ public sealed class FileClipboardTransfer(FileTransferClient client,FileTransfer
     }
     public async Task Download(ClipboardFiles offer,string destination,CancellationToken ct,long? expectedVersion=null)
     {
-        Check(ct);if(!ClipboardFiles.Valid(offer))throw new InvalidDataException("Invalid clipboard file offer");
+        Check(ct);if(!ClipboardFiles.Valid(offer,MaxClipboardFiles()))throw new InvalidDataException("Invalid clipboard file offer");
         long prior=expectedVersion??await local.ClipboardVersion(ct);
         if(expectedVersion is not null&&await local.ClipboardVersion(ct)!=prior)throw new IOException(Strings.Get("Ui.FileClipboardTransfer.Text330"));
         var entries=new List<TransferEntry>();foreach(string path in offer.Paths)entries.Add(await Describe(path,ct));

@@ -17,20 +17,25 @@ public sealed class ClipboardFilePull
     private readonly Action<string> _diagnostic;
     private readonly string _stagingDirectory;
     private readonly Action<ClipboardPasteProgress>? _pasteStarted;
+    private readonly Func<int>? _maxEntries;
     private readonly List<WeakReference<ClipboardReadSpool>> _openFiles = [];
 
     public ClipboardFilePull(FileTransferClient client, AccessGate gate, CancellationToken lifetime,
-        Action<string> diagnostic, string? stagingDirectory = null, Action<ClipboardPasteProgress>? pasteStarted = null)
+        Action<string> diagnostic, string? stagingDirectory = null, Action<ClipboardPasteProgress>? pasteStarted = null,
+        Func<int>? maxEntries = null)
     {
         _client = client;
         _gate = gate;
         _lifetime = lifetime;
         _diagnostic = diagnostic;
         _pasteStarted = pasteStarted;
+        _maxEntries = maxEntries;
         _stagingDirectory = stagingDirectory ?? Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RelaxDesk", "Clipboard");
         lifetime.Register(CloseFiles);
     }
+
+    private int MaxEntries() => _maxEntries is null ? ClipboardFiles.MaximumEntries : Math.Clamp(_maxEntries(), 1, ClipboardFiles.MaximumEntries);
 
     private void CloseFiles()
     {
@@ -51,9 +56,9 @@ public sealed class ClipboardFilePull
             throw new IOException("Clipboard file permission or channel unavailable");
     }
 
-    internal static bool ValidOffer(ClipboardFiles files)
+    internal static bool ValidOffer(ClipboardFiles files, int maxEntries = ClipboardFiles.MaximumEntries)
     {
-        if (!ClipboardFiles.Valid(files)) return false;
+        if (!ClipboardFiles.Valid(files, maxEntries)) return false;
         string id = files.Paths[0].Split('/')[0];
         return ClipboardFiles.IsOfferId(id) && files.Paths.All(path =>
             path.StartsWith(id + "/", StringComparison.Ordinal) && !path.AsSpan(id.Length + 1).Contains('/'));
@@ -61,7 +66,7 @@ public sealed class ClipboardFilePull
 
     internal async Task<Item[]> Describe(ClipboardFiles files)
     {
-        if (!ValidOffer(files)) throw new InvalidDataException("Invalid clipboard pull offer");
+        if (!ValidOffer(files, MaxEntries())) throw new InvalidDataException("Invalid clipboard pull offer");
         string root = files.Paths[0].Split('/')[0];
         var selected = files.Paths.ToHashSet(StringComparer.Ordinal);
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
