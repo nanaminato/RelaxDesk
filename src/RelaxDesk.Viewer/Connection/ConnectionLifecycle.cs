@@ -20,7 +20,7 @@ public sealed partial class ViewerWindow
     private ConnectionPhase _connectionPhase;
     private int _connectionGeneration;
 
-    private sealed record ConnectionTarget(string Host, int Port, bool Strict, string Pin, string Token, string[] Features, bool FullScreen = false,int DisplayVersion=DisplayProtocol.TopologyVersion,NetworkMode Network=NetworkMode.Auto,bool FullControl=false,string? UserName=null,DeviceRelayTarget? Relay=null, bool RgbLossless=false, bool H264444=false, IReadOnlyList<ConnectionEndpoint>? AdditionalDirectEndpoints=null, Guid DeviceProfileId=default, ConnectionPathPreference PathPreference=ConnectionPathPreference.Automatic, ConnectionEndpoint? RequiredDirectEndpoint=null, bool RecoverUdpAfterTcpReconnect=false, IReadOnlyList<DeviceRelayTarget>? DirectoryAliases=null)
+    private sealed record ConnectionTarget(string Host, int Port, bool Strict, string Pin, string Token, string[] Features, bool FullScreen = false,int DisplayVersion=DisplayProtocol.TopologyVersion,NetworkMode Network=NetworkMode.Auto,bool FullControl=false,string? UserName=null,DeviceRelayTarget? Relay=null, bool RgbLossless=false, bool H264444=false, IReadOnlyList<ConnectionEndpoint>? AdditionalDirectEndpoints=null, Guid DeviceProfileId=default, ConnectionPathPreference PathPreference=ConnectionPathPreference.Automatic, ConnectionEndpoint? RequiredDirectEndpoint=null, bool RecoverUdpAfterTcpReconnect=false, IReadOnlyList<DeviceRelayTarget>? DirectoryAliases=null, bool Hevc444=false, bool HybridTextRefinement=false, ChromaBackendPreference ChromaBackend=ChromaBackendPreference.InProcess)
     { public override string ToString() => "ConnectionTarget [credentials redacted]"; }
 
     private sealed record AttemptResult(Exception? Error, bool Established, string Pin, string[] Features, bool FullScreen, bool Stable,
@@ -88,7 +88,14 @@ public sealed partial class ViewerWindow
             case 5:
                 target = target with { H264444 = true };
                 break;
+            case 6:
+                target = target with { Hevc444 = true };
+                break;
+            case 7:
+                target = target with { HybridTextRefinement = true };
+                break;
         }
+        target = target with { ChromaBackend = _preferences.ChromaBackend };
 
         if (_smoke?.RequireUdp == true) target = target with { Network = NetworkMode.Udp };
         await RunConnection(target, attemptForVerification);

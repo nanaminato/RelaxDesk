@@ -32,6 +32,7 @@ public sealed partial class H264444Codec
         private readonly int _outputPipeBytes;
         private readonly bool _allowSixThreads;
         private readonly MemoryStream _input = new();
+        private AvCodecNative.InProcessDecoder? _native;
         private Process? _process;
         private NamedPipeServerStream? _pixelPipe;
         private int _width, _height, _timestamp;
@@ -62,6 +63,14 @@ public sealed partial class H264444Codec
                 Reset();
                 _width = frameWidth;
                 _height = frameHeight;
+            }
+
+            if (_codec.IsInProcess)
+            {
+                _native ??= AvCodecNative.InProcessDecoder.TryCreate("h264", _allowSixThreads ? 6 : 4)
+                    ?? throw new IOException("In-process H.264 4:4:4 decoder unavailable");
+                _native.DecodeIntoBgra(data, frameWidth, frameHeight, pixels);
+                return;
             }
 
             try
@@ -106,7 +115,7 @@ public sealed partial class H264444Codec
 
         private Process Start()
         {
-            var info = CreateStartInfo(_codec._executable, "quiet", _filterThreads);
+            var info = CreateStartInfo(_codec._executable!, "quiet", _filterThreads);
             string[] arguments = ["-probesize", "32", "-analyzeduration", "1",
                 "-threads", CodecThreadCount(_width * _height, _allowSixThreads).ToString(CultureInfo.InvariantCulture),
                 "-thread_type", "slice", "-flags", "+low_delay", "-max_pixels", "8294400",
@@ -297,6 +306,7 @@ public sealed partial class H264444Codec
         internal void Reset()
         {
             _timestamp = 0;
+            _native?.Reset();
             _pixelPipe?.Dispose();
             _pixelPipe = null;
             if (_process is null) return;
@@ -309,6 +319,8 @@ public sealed partial class H264444Codec
 
         public void Dispose()
         {
+            _native?.Dispose();
+            _native = null;
             Reset();
             _input.Dispose();
         }

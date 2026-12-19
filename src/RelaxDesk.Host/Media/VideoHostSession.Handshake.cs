@@ -93,6 +93,7 @@ internal static partial class VideoHostSession
         private bool _iceRecovery;
         private bool _highChromaBlocked;
         private H264444Codec? _highChroma;
+        private Hevc444Codec? _hevc444;
         private bool _chromaShortGop;
         private bool _offerQuic;
         private bool _directRecovery;
@@ -372,10 +373,18 @@ internal static partial class VideoHostSession
             _iceVideo = hello.IceVideo == true && _datagrams is not null
                 ? LibjuiceIceVideoPath.TryOpen(new IPEndPoint(IPAddress.Loopback, _datagrams.Port), diagnostic: HostSessionLog.Write) : null;
 
-            _highChromaBlocked = !_videoPolicy.AllowH264444 && hello.Capabilities?.Contains("h264-444") == true;
-            _highChroma = _videoPolicy.AllowH264444 && !_lockedConsole && backend is not ("test-deflate" or "test-oversized-udp" or "test-microphone") &&
+            var chromaBackend = hello.Capabilities?.Contains(MediaProtocol.ChromaFfmpegBackend) == true
+                ? ChromaBackendPreference.FfmpegSubprocess : ChromaBackendPreference.InProcess;
+            _highChromaBlocked = !_videoPolicy.AllowH264444 &&
+                (hello.Capabilities?.Contains("h264-444") == true || hello.Capabilities?.Contains(MediaProtocol.Hevc444) == true);
+            _hevc444 = _videoPolicy.AllowH264444 && !_lockedConsole && backend is not ("test-deflate" or "test-oversized-udp" or "test-microphone") &&
+                capabilityList.Contains("h264") && hello.Capabilities?.Contains(MediaProtocol.Hevc444) == true
+                ? Hevc444Codec.Probe(decodeOnly: false, stop, chromaBackend) : null;
+            if (_hevc444 is not null) capabilityList.Add(MediaProtocol.Hevc444);
+
+            _highChroma = _hevc444 is null && _videoPolicy.AllowH264444 && !_lockedConsole && backend is not ("test-deflate" or "test-oversized-udp" or "test-microphone") &&
                 capabilityList.Contains("h264") && hello.Capabilities?.Contains("h264-444") == true
-                ? H264444Codec.Probe(decode: false, stop) : null;
+                ? H264444Codec.Probe(decode: false, stop, chromaBackend) : null;
             _chromaShortGop = _highChroma is not null && chromaShortGopFixture && hello.Network == NetworkMode.Tcp &&
                 hello.Capabilities?.Contains(MediaProtocol.H264444ShortGop) == true;
             if (_highChroma is not null)
@@ -385,6 +394,10 @@ internal static partial class VideoHostSession
                     capabilityList.Add(MediaProtocol.H264444SixThreads);
                 if (_chromaShortGop) capabilityList.Add(MediaProtocol.H264444ShortGop);
             }
+            if (_hevc444 is null && _highChroma is null && !_lockedConsole &&
+                capabilityList.Contains("h264") && capabilityList.Contains(LosslessRgbTiles.Capability) &&
+                hello.Capabilities?.Contains(MediaProtocol.HybridTextRefinement) == true)
+                capabilityList.Add(MediaProtocol.HybridTextRefinement);
 
             _offerQuic = _datagrams is not null && (hello.IceVideo != true || _iceVideo is not null);
             _directRecovery = hello.QuicRecovery == true || _directAfterTcpReconnect;

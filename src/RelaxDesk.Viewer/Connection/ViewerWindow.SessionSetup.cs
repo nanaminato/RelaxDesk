@@ -65,6 +65,7 @@ public sealed partial class ViewerWindow
         private BitmapSessionProbe? _bitmapProbe;
         private int _confirmedPort;
         private H264444Codec? _highChroma;
+        private Hevc444Codec? _hevc444;
         private bool _negotiated444;
         private string? _displayedMediaWarning;
         private GpuMediaNotice? _gpuMediaNotice;
@@ -162,8 +163,11 @@ public sealed partial class ViewerWindow
             using var guest = guestOnly
                 ? await GuestDirectTransport.Connect(target.Relay!, cancellation.Token, WindowsQuicDatagrams.Connect) : null;
             using var relay = guestOnly || target.Relay is null ? null : new DeviceRelayTransport(target.Relay, target.DirectoryAliases) { OpenViewerKey = WindowsDeviceKey.OpenViewer };
+            _hevc444 = target.Hevc444
+                ? await Task.Run(() => Hevc444Codec.Probe(decodeOnly: true, cancellation.Token, target.ChromaBackend), cancellation.Token)
+                : null;
             _highChroma = target.H264444
-                ? await Task.Run(() => H264444Codec.Probe(decode: true, cancellation.Token), cancellation.Token)
+                ? await Task.Run(() => H264444Codec.Probe(decode: true, cancellation.Token, target.ChromaBackend), cancellation.Token)
                 : null;
             window.mediaNotice.Visibility = Visibility.Collapsed;
             _localRelayFixture = App.VerificationMode && window._relayControlMigrationForVerification &&
@@ -181,12 +185,12 @@ public sealed partial class ViewerWindow
                     _connectionPreferences.VideoRateControl != VideoRateControlPreference.Auto)
                 ? new(encoderPreference, _connectionPreferences.VideoGopSeconds, _connectionPreferences.VideoRateControl,
                     _connectionPreferences.VideoQualityQp) : null;
-            bool requestVideoScaling = !target.RgbLossless && _highChroma is null && window._requestPointerSyncForVerification &&
+            bool requestVideoScaling = !target.RgbLossless && _highChroma is null && _hevc444 is null && window._requestPointerSyncForVerification &&
                 (!App.VerificationMode || window._allowVideoScalingForVerification);
             var initialVideo = PreferredVideoSettings(_connectionPreferences, 1, requestVideoScaling, out int? initialAutomaticHeight);
-            _codecPreference = window._smoke is null && !target.RgbLossless && !target.H264444
+            _codecPreference = window._smoke is null && !target.RgbLossless && !target.H264444 && !target.Hevc444
                 ? _connectionPreferences.CodecPreference : VideoCodecPreference.Auto;
-            bool allowHardwareCodecs = window._smoke is null && !target.RgbLossless && !target.H264444 &&
+            bool allowHardwareCodecs = window._smoke is null && !target.RgbLossless && !target.H264444 && !target.Hevc444 &&
                 encoderPreference != VideoEncoderPreference.SoftwareOnly &&
                 _connectionPreferences.DecodeMode != VideoDecodeMode.Software;
             _offerHevc = allowHardwareCodecs &&
@@ -357,8 +361,11 @@ public sealed partial class ViewerWindow
                 RequestAudioDatagrams = true,
                 AudioQuality = window._preferences.AudioQuality,
                 DeflateOnly = target.RgbLossless,
-                OfferLosslessRgbTiles = target.RgbLossless && window._smoke?.BitmapProbeRgbFullFrames != true,
+                OfferLosslessRgbTiles = (target.RgbLossless || target.HybridTextRefinement) && window._smoke?.BitmapProbeRgbFullFrames != true,
                 OfferH264444 = _highChroma is not null,
+                OfferHevc444 = _hevc444 is not null,
+                OfferChromaFfmpegBackend = target.ChromaBackend == ChromaBackendPreference.FfmpegSubprocess,
+                OfferHybridTextRefinement = target.HybridTextRefinement && _highChroma is null && _hevc444 is null,
                 OfferH264444SixThreads = H264444Codec.CanUseSixThreads,
                 OfferH264444ShortGop = window._smoke?.BitmapProbeChromaShortGop == true,
                 Transport = (ISessionTransport?)guest ?? window._smoke?.BitmapProbeTransport ?? relay,
@@ -693,14 +700,15 @@ public sealed partial class ViewerWindow
 
         private void TryInitializeGpuView()
         {
-            _negotiated444 = _connection.Capabilities.Contains("h264-444");
+            _negotiated444 = _connection.Capabilities.Contains("h264-444") || _connection.Capabilities.Contains(MediaProtocol.Hevc444);
+            bool negotiatedHybrid = _connection.Capabilities.Contains(MediaProtocol.HybridTextRefinement);
             if (window._smoke?.BitmapProbeCodec == MediaCodec.H264444)
             {
                 Console.WriteLine($"bitmap_probe_444 six_threads={_connection.SupportsH264444SixThreads}");
                 if (window._smoke.BitmapProbeChromaShortGop)
                     Console.WriteLine($"bitmap_probe_444_short_gop enabled={_connection.SupportsH264444ShortGop}");
             }
-            if (_negotiated444 || !_connection.Capabilities.Contains("h264")) _preferGpu = false;
+            if (_negotiated444 || negotiatedHybrid || !_connection.Capabilities.Contains("h264")) _preferGpu = false;
             if (!_preferGpu) return;
             try
             {

@@ -42,6 +42,7 @@ internal static partial class VideoHostSession
         Action<long, long>? DesktopChanged = null,
         Action<PointerObservation>? PointerUpdated = null,
         H264444Codec? HighChroma = null,
+        Hevc444Codec? Hevc444 = null,
         bool RequireBitrateTarget = false,
         VideoEncoderPreference EncoderPreference = VideoEncoderPreference.Auto,
         int GopSeconds = 0,
@@ -177,6 +178,7 @@ internal static partial class VideoHostSession
             MediaCodec codec,
             H264Encoder? encoder,
             H264444Codec.Encoder? highChromaEncoder,
+            Hevc444Codec.Encoder? hevc444Encoder,
             VideoSettings activeVideo,
             int effectiveFps,
             int configuredBitrate,
@@ -203,16 +205,26 @@ internal static partial class VideoHostSession
                 _reportedQualityQp = _reportedRateMode == EncoderRateMode.ConstantQuality ? encoder?.ReadQualityQp() : null;
             }
             bool standard = MediaProtocol.IsStandardVideo(codec);
-            var rateMode = codec == MediaCodec.H264444 ? EncoderRateMode.ConstantQuality : _reportedRateMode;
+            var rateMode = codec == MediaCodec.H264444 ? EncoderRateMode.ConstantQuality
+                : codec == MediaCodec.Hevc444 ? EncoderRateMode.ConstrainedVariableBitrate
+                : _reportedRateMode;
+            string encoderName = codec == MediaCodec.H264444 ? (highChromaEncoder?.BackendName ?? "libx264rgb")
+                : codec == MediaCodec.Hevc444 ? (hevc444Encoder?.BackendName ?? "hevc_444")
+                : _reportedName ?? "Deflate";
+            int? reportedBitrate = standard && encoder is not null ? configuredBitrate
+                : codec == MediaCodec.Hevc444 ? hevc444Encoder?.MaxBitrate : null;
+            int? reportedGop = codec == MediaCodec.H264444 ? highChromaEncoder?.GopFrames
+                : codec == MediaCodec.Hevc444 ? hevc444Encoder?.GopFrames
+                : standard ? _reportedGopFrames : null;
             var status = new VideoEncoderStatus(
                 VideoEncoderStatusProtocol.BaseCodec(packet.Codec),
                 packet.HardwareEncoded,
-                codec == MediaCodec.H264444 ? "FFmpeg libx264rgb" : _reportedName ?? "Deflate",
+                encoderName,
                 packet.Width, packet.Height, packet.VideoGeneration, effectiveFps,
-                standard && encoder is not null ? configuredBitrate : null,
+                reportedBitrate,
                 rateMode,
-                codec == MediaCodec.H264444 ? highChromaEncoder?.GopFrames : standard ? _reportedGopFrames : null,
-                codec == MediaCodec.H264444 ? EncoderFallbackReason.None : encoderFallback,
+                reportedGop,
+                MediaProtocol.IsHighChromaVideo(codec) ? EncoderFallbackReason.None : encoderFallback,
                 standard ? encoderPolicy : encoderPolicy & EncoderPolicyApplied.StandardChroma,
                 GopAdjusted: standard && gopSeconds != 0 && _reportedGopFrames != activeVideo.FramesPerSecond * gopSeconds,
                 RateControlAdjusted: standard && requestedRateControl != VideoRateControlPreference.Auto && rateMode != _requestedRateMode,
@@ -373,6 +385,7 @@ internal static partial class VideoHostSession
         var desktopChanged = options.DesktopChanged;
         var pointerUpdated = options.PointerUpdated;
         var highChroma = options.HighChroma;
+        var hevc444 = options.Hevc444;
         var requireBitrateTarget = options.RequireBitrateTarget;
         var encoderPreference = options.EncoderPreference;
         var gopSeconds = options.GopSeconds;
@@ -408,8 +421,13 @@ internal static partial class VideoHostSession
         string? qualityFallbackFixture = backend == "test-quality-budget"
             ? Environment.GetEnvironmentVariable("RELAXDESK_TEST_CBR_INIT_FAILURE") : null;
         bool simulateQualityFallbackFailure = qualityFallbackFixture is "1" or "oversized";
+        int initialChromaBitrate = video?.Current.Bitrate ?? H264444Codec.DefaultMaxBitrate;
+        int initialChromaFps = video?.Current.FramesPerSecond ?? 60;
         using var highChromaEncoder = highChroma?.CreateEncoder(measureChromaCpu, capabilities.Contains(MediaProtocol.H264444SixThreads),
-            shortGop: capabilities.Contains(MediaProtocol.H264444ShortGop));
+            shortGop: capabilities.Contains(MediaProtocol.H264444ShortGop), targetBitrate: initialChromaBitrate);
+        using var hevc444Encoder = hevc444?.CreateEncoder(targetBitrate: initialChromaBitrate, fps: initialChromaFps);
+        bool hybridTextRefinement = capabilities.Contains(MediaProtocol.HybridTextRefinement);
+        bool hybridRefined = false, needKeyFrameAfterRefine = false;
 
         var clock = Stopwatch.StartNew();
         long sequence = 0, previousDrops = 0;
@@ -702,7 +720,7 @@ internal static partial class VideoHostSession
                     var (desiredBitrate, queueOnly) = bitrateTarget?.Invoke(activeVideo.Bitrate) ?? (activeVideo.Bitrate, false);
                     int effectiveFps = activeVideo.FramesPerSecond;
                     // 4:4:4 CRF and RGB lossless do not encode to the H.264 bitrate target.
-                    if (MediaProtocol.IsStandardVideo(codec) && (highChroma is null || serviceSecure))
+                    if (MediaProtocol.IsStandardVideo(codec) && ((highChroma is null && hevc444 is null) || serviceSecure))
                         effectiveFps = QuicBitrateController.FramesPerSecond(effectiveFps, desiredBitrate);
                     if (encoder is not null && rejectedBitrate == desiredBitrate)
                         effectiveFps = BitrateRebuildPolicy.Pace(effectiveFps, configuredBitrate, desiredBitrate, queueOnly);
@@ -718,7 +736,7 @@ internal static partial class VideoHostSession
                     }
                     // RGB and 4:4:4 can skip unsent captures. Keep at most one pending
                     // frame behind the sender to limit capture and encode work on a slow link.
-                    int queueLimit = !options.ReliableVideo() && highChroma is null && MediaProtocol.IsStandardVideo(codec)
+                    int queueLimit = !options.ReliableVideo() && highChroma is null && hevc444 is null && MediaProtocol.IsStandardVideo(codec)
                         ? QuicSendStatistics.HostVideoQueueCapacity : 1;
                     if (!serviceSecure && options.ReliableVideo() && options.WaitForViewer())
                     {
@@ -737,7 +755,7 @@ internal static partial class VideoHostSession
                         if (ct.IsCancellationRequested) break;
                         continue;
                     }
-                    if (highChroma is not null && !serviceSecure && !forceNextKeyFrame && video?.Pending is null &&
+                    if ((highChroma is not null || hevc444 is not null) && !serviceSecure && !forceNextKeyFrame && video?.Pending is null &&
                         chromaPacer?.Delay() is { Ticks: > 0 } chromaDelay)
                     {
                         if (frameWait.WaitForCancellation(chromaDelay)) break;
@@ -782,6 +800,7 @@ internal static partial class VideoHostSession
                         : pendingStaticSettleFrames > 0 ? Math.Clamp(1000 / effectiveFps, 8, 50)
                         : refresh || idlePolls < 8 ? 16 : idlePolls < 24 ? 32 : 50;
                     bool isStaticSettle = false;
+                    bool isHybridRefine = false;
                     if (backend == "test-pointer-sync" && clock.ElapsedMilliseconds >= nextSyntheticPointerMs &&
                         syntheticPointerStep < SyntheticPointerStepCount && (sequence > 0 || syntheticPointerStep == 0))
                     {
@@ -812,6 +831,18 @@ internal static partial class VideoHostSession
                         frame = settleFrame;
                         pendingStaticSettleFrames--;
                         isStaticSettle = true;
+                    }
+                    else if (frame is null && !synthetic && !serviceSecure && !refresh && hybridTextRefinement &&
+                        !hybridRefined && pendingStaticSettleFrames == 0 && idlePolls >= 4 &&
+                        MediaProtocol.IsStandardVideo(codec) && capture?.CachedFrame() is { } refineFrame)
+                    {
+                        frame = refineFrame;
+                        isHybridRefine = true;
+                        hybridRefined = true;
+                    }
+                    else if (frame is not null && !isStaticSettle)
+                    {
+                        hybridRefined = false;
                     }
                     if ((oversizedTest || qualityFallbackFixture == "oversized" && qualitySwitchPending ||
                         backend == "test-quality-budget" && activeRateControl == VideoRateControlPreference.ConstantQuality &&
@@ -905,7 +936,7 @@ internal static partial class VideoHostSession
 
                     stage = "encoder-init";
                     watchdog?.Enter(stage);
-                    if (encoder is null && MediaProtocol.IsStandardVideo(codec) && (highChroma is null || serviceSecure))
+                    if (encoder is null && MediaProtocol.IsStandardVideo(codec) && ((highChroma is null && hevc444 is null) || serviceSecure))
                     {
                         softwareEncodeRate.Reset();
                         long encoderInitStarted = Stopwatch.GetTimestamp();
@@ -1006,7 +1037,28 @@ internal static partial class VideoHostSession
                          backend == "test-pending-encoder-fallback" && video?.Pending == activeVideo))
                         throw new ExternalException("Injected hardware encoder runtime failure", unchecked((int)0x80004005));
 
-                    if (highChroma is not null && !serviceSecure)
+                    if (hevc444 is not null && !serviceSecure)
+                    {
+                        byte[] chromaPixels = CaptureFrameRefresh.ReadPixels(capture!, frame, ref readbackBuffer);
+                        try
+                        {
+                            var accessUnit = hevc444Encoder!.EncodeAccessUnit(chromaPixels, frame.Width, frame.Height, force, ct);
+                            encoded = new(accessUnit.Data, accessUnit.KeyFrame, timestamp);
+                            codec = MediaCodec.Hevc444;
+                        }
+                        catch (Exception error) when (error is IOException or InvalidDataException or System.ComponentModel.Win32Exception)
+                        {
+                            HostSessionLog.Write($"hevc_444_fallback type={error.GetType().Name}");
+                            hevc444Encoder!.Dispose();
+                            hevc444 = null;
+                            encoderFallback = EncoderFallbackReason.HighChromaFailed;
+                            unreportedRuntimeFallback = encoderFallback;
+                            codec = MediaCodec.H264;
+                            forceNextKeyFrame = true;
+                            continue;
+                        }
+                    }
+                    else if (highChroma is not null && !serviceSecure)
                     {
                         byte[] chromaPixels = CaptureFrameRefresh.ReadPixels(capture!, frame, ref readbackBuffer);
                         if (backend == "test-h264-444-runtime-fallback" && sequence == 15)
@@ -1032,8 +1084,19 @@ internal static partial class VideoHostSession
                             continue;
                         }
                     }
+                    else if (isHybridRefine && losslessTiles && !serviceSecure)
+                    {
+                        byte[] refinePixels = CaptureFrameRefresh.ReadPixels(capture!, frame, ref readbackBuffer);
+                        if (scaled) refinePixels = BgraDownsampling.Resize(refinePixels, frame.Width, frame.Height, encodedWidth, encodedHeight);
+                        byte[]? tiles = LosslessRgbTiles.TryEncode(refinePixels, encodedWidth, encodedHeight);
+                        var compressed = DeflateBgra.Encode(refinePixels, tiles);
+                        tiledRgb = compressed.Tiled;
+                        encoded = new(compressed.Data, true, timestamp);
+                        needKeyFrameAfterRefine = true;
+                    }
                     else if (!serviceSecure && encoder is { Hardware: true } && capture is DxgiCaptureBackend)
                     {
+                        if (needKeyFrameAfterRefine) { force = true; needKeyFrameAfterRefine = false; }
                         encoded = encoder.EncodeGpu(timestamp, force);
                     }
                     else
@@ -1042,7 +1105,11 @@ internal static partial class VideoHostSession
                             ? CaptureFrameRefresh.ReadPixels(capture!, frame, ref readbackBuffer)
                             : frame.Bgra ?? capture!.ReadPixels(frame);
                         if (scaled) encodePixels = BgraDownsampling.Resize(encodePixels, frame.Width, frame.Height, encodedWidth, encodedHeight);
-                        if (encoder is not null) encoded = encoder.EncodeBgra(encodePixels, timestamp, force);
+                        if (encoder is not null)
+                        {
+                            if (needKeyFrameAfterRefine) { force = true; needKeyFrameAfterRefine = false; }
+                            encoded = encoder.EncodeBgra(encodePixels, timestamp, force);
+                        }
                         else if (losslessDelta && !serviceSecure)
                         {
                             // Only the sender knows the reference that made it onto the wire.
@@ -1169,20 +1236,24 @@ internal static partial class VideoHostSession
                     byte[] wireMetadata = pointerEncoder?.Encode(frameMetadata) ?? CaptureMetadataCodec.Encode(frameMetadata);
                     if (capture is DxgiCaptureBackend)
                         dxgiCounters.WirePointerBytes += BinaryPrimitives.ReadInt32LittleEndian(wireMetadata.AsSpan(12));
+                    MediaCodec wireCodec = isHybridRefine
+                        ? (tiledRgb ? MediaCodec.DeflateBgraTiles : MediaCodec.DeflateBgra)
+                        : (tiledRgb ? MediaCodec.DeflateBgraTiles : codec);
+                    bool wireHardware = !isHybridRefine && (codec == MediaCodec.Hevc444 || (MediaProtocol.IsStandardVideo(codec) && encoder?.Hardware == true));
                     var packet = new MediaFrame(
-                        tiledRgb ? MediaCodec.DeflateBgraTiles : codec, ++sequence, encoded.Timestamp, encodedWidth, encodedHeight,
-                        encoded.KeyFrame, MediaProtocol.IsStandardVideo(codec) && encoder?.Hardware == true,
+                        wireCodec, ++sequence, encoded.Timestamp, encodedWidth, encodedHeight,
+                        encoded.KeyFrame, wireHardware,
                         (long)(captureMs * 1000), (long)(encodeMs * 1000), wireMetadata, encoded.Data,
                         frameGeneration, video is null ? 0 : activeVideo.Generation);
                     reportProgress?.Invoke(captureCount, sequence);
-                    statusReporter?.ReportIfChanged(packet, codec, encoder, highChromaEncoder, activeVideo, effectiveFps,
+                    statusReporter?.ReportIfChanged(packet, isHybridRefine ? MediaCodec.DeflateBgra : codec, encoder, highChromaEncoder, hevc444Encoder, activeVideo, effectiveFps,
                         configuredBitrate, encoderFallback, qualityBudgetExceeded, softwarePacingLimited, bitratePacingLimited,
                         frame.Width, frame.Height);
 
                     stage = "queue-publish";
                     watchdog?.Enter(stage);
                     long enqueuedAt = Stopwatch.GetTimestamp();
-                    if (packet.Codec == MediaCodec.H264444) chromaPacer?.Prepared(enqueuedAt - captureStarted);
+                    if (MediaProtocol.IsHighChromaVideo(packet.Codec)) chromaPacer?.Prepared(enqueuedAt - captureStarted);
                     queue.Write(new(packet, enqueuedAt, deltaSource, pauseRevision));
                     watchdog?.Enter("post-publish");
                     if (recovery.FramePublished())

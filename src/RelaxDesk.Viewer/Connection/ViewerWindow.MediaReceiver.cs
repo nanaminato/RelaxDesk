@@ -81,7 +81,8 @@ public sealed partial class ViewerWindow
                 var result = new MediaDecoder(KeyFrame, Diagnostic, preferHardware, _highChroma,
                     _cancellation.Token, losslessRgbDelta: _connection.SupportsLosslessRgbDelta,
                     allowChromaSixThreads: _connection.SupportsH264444SixThreads,
-                    chromaShortGop: _connection.SupportsH264444ShortGop) { Recovery = _keyRecovery };
+                    chromaShortGop: _connection.SupportsH264444ShortGop,
+                    hevc444: _hevc444) { Recovery = _keyRecovery };
                 if (window._chromaStageTimingForVerification || detailedMetrics)
                     result.EnableChromaStageTiming();
                 return result;
@@ -197,6 +198,7 @@ public sealed partial class ViewerWindow
                 bool capHevc = _connection.Capabilities.Contains(MediaProtocol.Hevc);
                 bool capAv1 = _connection.Capabilities.Contains(MediaProtocol.Av1);
                 bool capH264444 = _connection.Capabilities.Contains("h264-444");
+                bool capHevc444 = _connection.Capabilities.Contains(MediaProtocol.Hevc444);
                 bool capDeflate = _connection.Capabilities.Contains("deflate");
                 var nativePointer = new CaptureMetadataCodec.NativePointerDecoder();
                 while (!_cancellation.IsCancellationRequested)
@@ -275,6 +277,7 @@ public sealed partial class ViewerWindow
                         MediaCodec.Hevc => capHevc,
                         MediaCodec.Av1 => capAv1,
                         MediaCodec.H264444 => capH264444,
+                        MediaCodec.Hevc444 => capHevc444,
                         _ => capDeflate
                     };
                     if (!codecNegotiated ||

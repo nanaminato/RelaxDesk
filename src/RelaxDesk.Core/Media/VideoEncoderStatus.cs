@@ -49,8 +49,9 @@ public static class VideoEncoderStatusProtocol
     public static bool Valid(Packet packet) =>
         packet.EncoderStatus is { } status &&
         packet == new Packet(Kind, packet.Sequence, EncoderStatus: status) && packet.Sequence > 0 &&
-        status.Codec is MediaCodec.Av1 or MediaCodec.Hevc or MediaCodec.H264 or MediaCodec.H264444 or MediaCodec.DeflateBgra &&
-        (!status.Hardware || MediaProtocol.IsStandardVideo(status.Codec)) && (status.Codec is not (MediaCodec.Hevc or MediaCodec.Av1) || status.Hardware) &&
+        status.Codec is MediaCodec.Av1 or MediaCodec.Hevc or MediaCodec.H264 or MediaCodec.H264444 or MediaCodec.Hevc444 or MediaCodec.DeflateBgra &&
+        (!status.Hardware || MediaProtocol.IsStandardVideo(status.Codec) || status.Codec == MediaCodec.Hevc444) &&
+        (status.Codec is not (MediaCodec.Hevc or MediaCodec.Av1) || status.Hardware) &&
         status.Name is { Length: > 0 and <= NameLimit } && !string.IsNullOrWhiteSpace(status.Name) &&
         !status.Name.Any(char.IsControl) &&
         status.Width > 0 && status.Height > 0 && (long)status.Width * status.Height <= 8_294_400 &&
@@ -59,7 +60,8 @@ public static class VideoEncoderStatusProtocol
             (long)status.CaptureWidth * status.CaptureHeight <= DisplayTopology.MaximumFramePixels) &&
         status.VideoGeneration is >= 1 and <= 1_000_000 && status.FrameRateLimit is >= 5 and <= 144 &&
         (status.TargetBitrate is null ||
-            MediaProtocol.IsStandardVideo(status.Codec) && status.TargetBitrate is >= VideoSettingsProtocol.MinimumBitrate and <= VideoSettingsProtocol.MaximumBitrate) &&
+            (MediaProtocol.IsStandardVideo(status.Codec) || status.Codec == MediaCodec.Hevc444) &&
+            status.TargetBitrate is >= VideoSettingsProtocol.MinimumBitrate and <= VideoSettingsProtocol.MaximumBitrate) &&
         (status.GopFrames is null || status.GopFrames is >= 1 and <= (144 * VideoProfile.MaximumGopSeconds)) &&
         (!(status.GopAdjusted || status.RateControlAdjusted || status.QualityBudgetExceeded) || MediaProtocol.IsStandardVideo(status.Codec)) &&
         (!status.SoftwarePacingLimited || status is { Codec: MediaCodec.H264, Hardware: false }) &&
@@ -67,7 +69,7 @@ public static class VideoEncoderStatusProtocol
         Enum.IsDefined(status.RateMode) && Enum.IsDefined(status.Fallback) &&
         (status.Policy & ~(EncoderPolicyApplied.SoftwareOnly | EncoderPolicyApplied.StandardChroma)) == 0 &&
         (!status.Policy.HasFlag(EncoderPolicyApplied.SoftwareOnly) || status.Codec == MediaCodec.H264 && !status.Hardware) &&
-        (!status.Policy.HasFlag(EncoderPolicyApplied.StandardChroma) || status.Codec != MediaCodec.H264444);
+        (!status.Policy.HasFlag(EncoderPolicyApplied.StandardChroma) || !MediaProtocol.IsHighChromaVideo(status.Codec));
 
     public static MediaCodec BaseCodec(MediaCodec codec) => codec is MediaCodec.DeflateBgraTiles or MediaCodec.DeflateBgraDelta
         ? MediaCodec.DeflateBgra : codec;

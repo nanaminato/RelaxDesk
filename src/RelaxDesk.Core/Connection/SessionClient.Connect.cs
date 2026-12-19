@@ -241,23 +241,28 @@ public sealed partial class SessionClient
         bool requestFileRecovery = RequestFileRecovery && requestResume && userName is not null;
         if (H264Only && DeflateOnly) throw new InvalidOperationException("Conflicting video codec preferences");
 
-        bool requestHevc = OfferHevc && !DeflateOnly && !OfferH264444;
-        bool requestAv1 = OfferAv1 && !DeflateOnly && !OfferH264444;
-        var offered = new List<string>(24);
+        bool requestHevc = OfferHevc && !DeflateOnly && !OfferH264444 && !OfferHevc444;
+        bool requestAv1 = OfferAv1 && !DeflateOnly && !OfferH264444 && !OfferHevc444;
+        var offered = new List<string>(28);
         if (DeflateOnly) offered.Add("deflate");
         else if (H264Only) offered.Add("h264");
         else
         {
             offered.Add("h264");
             offered.Add("deflate");
+            if (OfferHevc444) offered.Add(MediaProtocol.Hevc444);
             if (OfferH264444) offered.Add("h264-444");
+            if ((OfferHevc444 || OfferH264444) && OfferChromaFfmpegBackend)
+                offered.Add(MediaProtocol.ChromaFfmpegBackend);
+            if (OfferHybridTextRefinement && !OfferHevc444 && !OfferH264444)
+                offered.Add(MediaProtocol.HybridTextRefinement);
         }
         bool has444 = !DeflateOnly && !H264Only && OfferH264444;
         bool requestChromaSixThreads = userName is not null && OfferH264444SixThreads && has444;
         if (requestChromaSixThreads) offered.Add(MediaProtocol.H264444SixThreads);
         bool requestChromaShortGop = userName is not null && OfferH264444ShortGop && Network == NetworkMode.Tcp && has444;
         if (requestChromaShortGop) offered.Add(MediaProtocol.H264444ShortGop);
-        bool requestRgbTiles = userName is not null && OfferLosslessRgbTiles && DeflateOnly;
+        bool requestRgbTiles = userName is not null && OfferLosslessRgbTiles && (DeflateOnly || OfferHybridTextRefinement);
         bool requestRepair = RequestKeyFrameRepair && userName is not null && !DeflateOnly &&
             (requestedNetwork is not null || requestDirectAfterTcpReconnect || requestIceAfterTcpReconnect);
         if (requestRepair) offered.Add(DatagramVideoChannel.RepairCapability);
@@ -814,7 +819,9 @@ public sealed partial class SessionClient
         SupportsFileResume = approval.FileResume;
         FileScope = approval.FileScope;
 
-        if (Capabilities.Any(c => c is not ("h264" or "deflate") && !(OfferH264444 && c == "h264-444") && !(requestHevc && c == MediaProtocol.Hevc) && !(requestAv1 && c == MediaProtocol.Av1)))
+        if (Capabilities.Any(c => c is not ("h264" or "deflate") && !(OfferH264444 && c == "h264-444") &&
+            !(OfferHevc444 && c == MediaProtocol.Hevc444) && !(OfferHybridTextRefinement && c == MediaProtocol.HybridTextRefinement) &&
+            !(requestHevc && c == MediaProtocol.Hevc) && !(requestAv1 && c == MediaProtocol.Av1)))
             throw new InvalidDataException("Unknown negotiated capability");
         if (approval.Text is not { Length: 64 } || !approval.Text.All(char.IsAsciiHexDigit) ||
             (lockedConsole ? approval.DataTicket is not null :

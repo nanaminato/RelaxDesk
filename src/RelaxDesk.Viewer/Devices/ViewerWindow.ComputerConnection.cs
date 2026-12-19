@@ -522,7 +522,8 @@ public sealed partial class ViewerWindow
             credential.Password, RequestedFeatures(), _preferences.FullScreen, Network: network, FullControl: true,
             UserName: credential.UserName, Relay: relay, RgbLossless: _preferences.RgbLossless, H264444: _preferences.H264444,
             AdditionalDirectEndpoints: directEndpoints, DeviceProfileId: device.Id, PathPreference: device.PathPreference,
-            RequiredDirectEndpoint: device.RequiredDirectEndpoint, DirectoryAliases: aliases);
+            RequiredDirectEndpoint: device.RequiredDirectEndpoint, DirectoryAliases: aliases,
+            Hevc444: _preferences.Hevc444, HybridTextRefinement: _preferences.HybridTextRefinement, ChromaBackend: _preferences.ChromaBackend);
 
         Show();
         await RunConnection(target);

@@ -141,6 +141,7 @@ internal static partial class VideoHostSession
                 DesktopChanged: (epoch, generation) => Volatile.Write(ref _desktopBinding, new(epoch, generation)),
                 PointerUpdated: _pointerQueue is null ? null : item => _pointerQueue.Write(item),
                 HighChroma: _highChroma,
+                Hevc444: _hevc444,
                 RequireBitrateTarget: _videoPolicy.MaximumBitrate is not null,
                 EncoderPreference: hello.VideoProfile?.Encoder ?? VideoEncoderPreference.Auto,
                 GopSeconds: hello.VideoProfile?.GopSeconds ?? 0,

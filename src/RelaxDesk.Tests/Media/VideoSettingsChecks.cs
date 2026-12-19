@@ -68,6 +68,11 @@ internal static class VideoSettingsChecks
         Check(!VideoEncoderStatusProtocol.Valid(encoderPacket with { Sequence = 0 }));
         Check(!VideoEncoderStatusProtocol.Valid(encoderPacket with { EncoderStatus = encoder with { Name = "wrong\nname" } }));
         Check(!VideoEncoderStatusProtocol.Valid(encoderPacket with { EncoderStatus = encoder with { Codec = MediaCodec.H264444 } }));
+        var hevc444Status = encoder with { Codec = MediaCodec.Hevc444, Hardware = true, Name = "hevc_nvenc 4:4:4 (in-process)" };
+        Check(VideoEncoderStatusProtocol.Valid(encoderPacket with { EncoderStatus = hevc444Status }));
+        Check(!VideoEncoderStatusProtocol.Valid(encoderPacket with { EncoderStatus = hevc444Status with { Policy = EncoderPolicyApplied.StandardChroma } }));
+        Check(MediaProtocol.IsHighChromaVideo(MediaCodec.H264444) && MediaProtocol.IsHighChromaVideo(MediaCodec.Hevc444));
+        Check(!MediaProtocol.IsHighChromaVideo(MediaCodec.Hevc));
         var policyStatus = encoder with { Policy = EncoderPolicyApplied.SoftwareOnly | EncoderPolicyApplied.StandardChroma };
         Check(VideoEncoderStatusProtocol.Valid(encoderPacket with { EncoderStatus = policyStatus }));
         Check(!VideoEncoderStatusProtocol.Valid(encoderPacket with { EncoderStatus = policyStatus with { Hardware = true } }));

@@ -14,16 +14,41 @@ public sealed partial class H264444Codec
 
 
     public const string PathVariable = "RELAXDESK_FFMPEG_444";
-    private readonly string _executable;
+    public const int DefaultMaxBitrate = 35_000_000;
+    public const int DefaultCrf = 18;
+    private readonly string? _executable;
 
-    private H264444Codec(string executable) => _executable = executable;
+    public bool IsInProcess { get; }
+    public string BackendName => IsInProcess ? "libx264rgb (in-process)" : "libx264rgb (FFmpeg)";
 
-    public static H264444Codec? Probe(bool decode, CancellationToken cancellation)
+    private H264444Codec(string? executable, bool inProcess)
     {
+        _executable = executable;
+        IsInProcess = inProcess;
+    }
+
+    public static int ClampMaxBitrate(int requestedBitrate) =>
+        requestedBitrate <= 0 ? DefaultMaxBitrate : Math.Clamp(requestedBitrate, 4_000_000, 85_000_000);
+
+    public static H264444Codec? Probe(bool decode, CancellationToken cancellation,
+        ChromaBackendPreference backend = ChromaBackendPreference.InProcess)
+    {
+        if (backend == ChromaBackendPreference.InProcess &&
+            AvCodecNative.HasEncoder("libx264rgb") && (!decode || AvCodecNative.HasDecoder("h264")))
+        {
+            var inProcess = new H264444Codec(null, inProcess: true);
+            if (VerifyCodec(inProcess, decode, cancellation)) return inProcess;
+        }
+
         string bundled = Path.Combine(AppContext.BaseDirectory, "ffmpeg", "ffmpeg.exe");
         string? path = File.Exists(bundled) ? bundled : Environment.GetEnvironmentVariable(PathVariable);
         if (string.IsNullOrWhiteSpace(path) || !Path.IsPathFullyQualified(path) || !File.Exists(path)) return null;
-        var codec = new H264444Codec(path);
+        var subprocess = new H264444Codec(path, inProcess: false);
+        return VerifyCodec(subprocess, decode, cancellation) ? subprocess : null;
+    }
+
+    private static bool VerifyCodec(H264444Codec codec, bool decode, CancellationToken cancellation)
+    {
         try
         {
             byte[] probe = new byte[32 * 32 * 4];
@@ -42,27 +67,31 @@ public sealed partial class H264444Codec
                 using var decoder = codec.CreateDecoder();
                 var decoded = new byte[probe.Length];
                 decoder.DecodeInto(encoded, 32, 32, decoded, cancellation);
-                if (decoded[0] < 220 || decoded[2] > 35 || decoded[4] > 35 || decoded[6] < 220) return null;
+                if (decoded[0] < 220 || decoded[2] > 35 || decoded[4] > 35 || decoded[6] < 220) return false;
                 decoder.DecodeInto(next, 32, 32, decoded, cancellation);
-                if (decoded[0] > 35 || decoded[2] < 220 || decoded[4] < 220 || decoded[6] > 35) return null;
+                if (decoded[0] > 35 || decoded[2] < 220 || decoded[4] < 220 || decoded[6] > 35) return false;
             }
-            return codec;
+            return true;
         }
         catch (Exception error) when (error is IOException or InvalidDataException or Win32Exception or UnauthorizedAccessException)
         {
-            return null;
+            return false;
         }
     }
 
-    public Encoder CreateEncoder(bool measureWorkerCpu = false, bool allowSixThreads = false, bool shortGop = false)
-        => new(_executable, measureWorkerCpu, allowSixThreads, shortGop);
+    public Encoder CreateEncoder(bool measureWorkerCpu = false, bool allowSixThreads = false, bool shortGop = false,
+        int targetBitrate = DefaultMaxBitrate)
+        => new(_executable, IsInProcess, measureWorkerCpu, allowSixThreads, shortGop, ClampMaxBitrate(targetBitrate));
 
     public sealed class Encoder : IDisposable
     {
-        private readonly string _executable;
+        private readonly string? _executable;
+        private readonly bool _inProcess;
         private readonly bool _measureWorkerCpu;
         private readonly bool _allowSixThreads;
         private readonly bool _shortGop;
+        private readonly int _maxBitrate;
+        private AvCodecNative.InProcessEncoder? _native;
         private Process? _process;
         private Task<Process?>? _refreshWorker;
         private CancellationTokenSource? _refreshWorkerStop;
@@ -70,14 +99,19 @@ public sealed partial class H264444Codec
         private int _width;
         private int _height;
 
-        internal Encoder(string executable, bool measureWorkerCpu, bool allowSixThreads, bool shortGop)
+        internal Encoder(string? executable, bool inProcess, bool measureWorkerCpu, bool allowSixThreads, bool shortGop, int maxBitrate)
         {
             _executable = executable;
+            _inProcess = inProcess;
             _measureWorkerCpu = measureWorkerCpu;
             _allowSixThreads = allowSixThreads;
             _shortGop = shortGop;
+            _maxBitrate = maxBitrate;
         }
 
+        public bool IsInProcess => _inProcess;
+        public string BackendName => _inProcess ? "libx264rgb (in-process)" : "libx264rgb (FFmpeg)";
+        public int MaxBitrate => _maxBitrate;
         public TimeSpan? WorkerCpuTime { get; private set; }
         public int GopFrames => _shortGop ? 15 : 1;
         internal bool UsedWarmWorker { get; private set; }
@@ -95,6 +129,31 @@ public sealed partial class H264444Codec
             cancellation.ThrowIfCancellationRequested();
             bool resized = _width != frameWidth || _height != frameHeight;
             UsedWarmWorker = false;
+
+            if (_inProcess)
+            {
+                if (_native is null || resized)
+                {
+                    _native?.Dispose();
+                    int threads = CodecThreadCount(frameWidth * frameHeight, _allowSixThreads);
+                    int gop = _shortGop ? 15 : 30;
+                    _native = AvCodecNative.InProcessEncoder.TryCreate(
+                        "libx264rgb", AvCodecNative.AvPixFmtBgr24, frameWidth, frameHeight,
+                        _shortGop ? 30 : 60, gop, _maxBitrate, threads,
+                        new Dictionary<string, string>
+                        {
+                            ["preset"] = _shortGop ? "veryfast" : "superfast",
+                            ["tune"] = "zerolatency",
+                            ["crf"] = DefaultCrf.ToString(CultureInfo.InvariantCulture),
+                            ["coder"] = "vlc",
+                            ["profile"] = "high444"
+                        }) ?? throw new IOException("In-process libx264rgb encoder unavailable");
+                    _width = frameWidth;
+                    _height = frameHeight;
+                }
+                return _native.EncodeBgra(bgra, forceKeyFrame);
+            }
+
             bool newStream = _process is null || resized || _shortGop && forceKeyFrame;
             if (newStream)
             {
@@ -140,11 +199,13 @@ public sealed partial class H264444Codec
 
         private Process Start(int frameWidth, int frameHeight, bool warmForRefresh = false)
         {
-            var info = CreateStartInfo(_executable, "quiet");
+            var info = CreateStartInfo(_executable!, "quiet");
             string gopFrames = GopFrames.ToString(CultureInfo.InvariantCulture);
+            string maxRate = _maxBitrate.ToString(CultureInfo.InvariantCulture);
+            string bufSize = Math.Max(2_000_000, _maxBitrate / 4).ToString(CultureInfo.InvariantCulture);
             string[] gop = _shortGop
-                ? ["-g", gopFrames, "-keyint_min", gopFrames, "-sc_threshold", "0", "-bf", "0", "-maxrate", "85M", "-bufsize", "6M"]
-                : ["-g", gopFrames];
+                ? ["-g", gopFrames, "-keyint_min", gopFrames, "-sc_threshold", "0", "-bf", "0", "-maxrate", maxRate, "-bufsize", bufSize]
+                : ["-g", gopFrames, "-bf", "0", "-maxrate", maxRate, "-bufsize", bufSize];
             // Frame zero initializes the input and encoder. The first real frame must start a new reference chain.
             string[] refresh = warmForRefresh ? ["-force_key_frames", "expr:eq(n,1)", "-forced-idr", "1"] : [];
             string[] arguments = ["-f", "rawvideo", "-pixel_format", "bgr24", "-video_size",
@@ -152,8 +213,9 @@ public sealed partial class H264444Codec
                 "-probesize", "32", "-analyzeduration", "1", "-i", "pipe:0", "-map", "0:v",
                 "-c:v", "libx264rgb", "-threads", CodecThreadCount(frameWidth * frameHeight, _allowSixThreads).ToString(CultureInfo.InvariantCulture),
                 "-pix_fmt", "bgr24", "-profile:v", "high444",
-                // Use CAVLC for the low-latency decode path.
-                "-preset", _shortGop ? "veryfast" : "superfast", "-coder", "vlc", "-tune", "zerolatency", "-crf", "11", ..gop, ..refresh,
+                // Use CAVLC for the low-latency decode path, with bounded VBV maxrate to prevent link saturation.
+                "-preset", _shortGop ? "veryfast" : "superfast", "-coder", "vlc", "-tune", "zerolatency",
+                "-crf", DefaultCrf.ToString(CultureInfo.InvariantCulture), ..gop, ..refresh,
                 "-f", "tee", "[f=framecrc:flush_packets=1:onfail=abort]pipe:2|[f=h264:flush_packets=1:onfail=abort]pipe:1"];
             foreach (string argument in arguments) info.ArgumentList.Add(argument);
             return Process.Start(info) ?? throw new IOException("FFmpeg did not start");
@@ -254,6 +316,8 @@ public sealed partial class H264444Codec
         public void Dispose()
         {
             _packedPixels = null;
+            _native?.Dispose();
+            _native = null;
             try { DiscardRefreshWorker(); }
             finally { StopWorker(); }
         }
@@ -409,7 +473,7 @@ public sealed partial class H264444Codec
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
         deadline.CancelAfter(TimeSpan.FromSeconds(5));
         var ct = deadline.Token;
-        var info = CreateStartInfo(_executable, "error");
+        var info = CreateStartInfo(_executable!, "error");
         foreach (var argument in arguments) info.ArgumentList.Add(argument);
         using var process = Process.Start(info) ?? throw new IOException("FFmpeg did not start");
         using var kill = ct.Register(() =>

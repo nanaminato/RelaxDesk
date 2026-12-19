@@ -179,6 +179,9 @@ public sealed partial class SessionClient : IDisposable
     public bool OfferHevc { get; init; }
     public bool OfferAv1 { get; init; }
     public bool OfferH264444 { get; init; }
+    public bool OfferHevc444 { get; init; }
+    public bool OfferChromaFfmpegBackend { get; init; }
+    public bool OfferHybridTextRefinement { get; init; }
     public bool OfferH264444SixThreads { get; init; }
     public bool SupportsH264444SixThreads { get; private set; }
     public bool OfferH264444ShortGop { get; init; }

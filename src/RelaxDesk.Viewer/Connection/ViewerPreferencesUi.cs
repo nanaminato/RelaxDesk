@@ -55,6 +55,7 @@ public sealed partial class ViewerWindow
         videoDecodeMode.SelectionChanged += (_, _) => SavePreferences();
         audioQuality.SelectionChanged += (_, _) => SavePreferences();
         pictureMode.SelectionChanged += (_, _) => SavePreferences();
+        chromaBackend.SelectionChanged += (_, _) => SavePreferences();
         networkMode.SelectionChanged += (_, _) => SavePreferences();
         fileRateLimit.SelectionChanged += (_, _) => SavePreferences();
         videoFrameRate.SelectionChanged += (_, _) => SavePreferences();
@@ -89,7 +90,9 @@ public sealed partial class ViewerWindow
             videoScalingFilter.SelectedIndex = (int)_preferences.ScalingFilter;
             videoDecodeMode.SelectedIndex = (int)_preferences.DecodeMode;
             audioQuality.SelectedIndex = (int)_preferences.AudioQuality;
-            pictureMode.SelectedIndex = _preferences.H264444 ? 5
+            pictureMode.SelectedIndex = _preferences.HybridTextRefinement ? 7
+                : _preferences.Hevc444 ? 6
+                : _preferences.H264444 ? 5
                 : _preferences.RgbLossless ? 4
                 : _preferences.CodecPreference switch
                 {
@@ -98,6 +101,7 @@ public sealed partial class ViewerWindow
                     VideoCodecPreference.H264 => 3,
                     _ => 0
                 };
+            chromaBackend.SelectedIndex = (int)_preferences.ChromaBackend;
             ApplyVideoPreferenceValues();
             if (applyViewport) _viewport = new(_preferences.Zoom, 0, 0);
             _microphoneDeviceId = _preferences.MicrophoneDeviceId;
@@ -183,6 +187,9 @@ public sealed partial class ViewerWindow
             },
             RgbLossless = pictureMode.SelectedIndex == 4,
             H264444 = pictureMode.SelectedIndex == 5,
+            Hevc444 = pictureMode.SelectedIndex == 6,
+            HybridTextRefinement = pictureMode.SelectedIndex == 7,
+            ChromaBackend = chromaBackend.SelectedIndex >= 0 ? (ChromaBackendPreference)chromaBackend.SelectedIndex : _preferences.ChromaBackend,
             AutomaticQualityPreference = automaticQualityPreference.SelectedIndex >= 0 ? (AutomaticQualityPreference)automaticQualityPreference.SelectedIndex : _preferences.AutomaticQualityPreference,
             AutomaticResolutionReduction = automaticResolutionReduction.IsChecked == true,
             AutomaticVideoQuality = autoConnectionQuality.IsChecked == true,

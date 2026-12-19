@@ -9,6 +9,12 @@ public enum VideoEncoderPreference
 
 public enum VideoRateControlPreference { Auto, ConstantBitrate, ConstrainedVariableBitrate, ConstantQuality }
 
+public enum ChromaBackendPreference
+{
+    InProcess,
+    FfmpegSubprocess
+}
+
 public sealed record VideoProfile(VideoEncoderPreference Encoder = VideoEncoderPreference.Auto,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     int GopSeconds = 0,

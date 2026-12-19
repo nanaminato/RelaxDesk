@@ -58,6 +58,7 @@ public sealed class MediaDecoder : IDisposable
     private readonly Action<string> _diagnostic;
     private H264Decoder? _decoder;
     private readonly H264444Codec.Decoder? _chroma444;
+    private readonly Hevc444Codec.Decoder? _hevc444;
     private readonly CancellationToken _cancellation;
     private readonly bool _losslessRgbDelta;
     private readonly bool _chromaShortGop;
@@ -74,12 +75,13 @@ public sealed class MediaDecoder : IDisposable
     internal bool ReusedFirstFrame { get; private set; }
     public MediaDecoder(Action requestKeyFrame, Action<string>? diagnostic = null, bool preferHardware = true,
         H264444Codec? highChroma = null, CancellationToken cancellation = default, bool losslessRgbDelta = false,
-        bool allowChromaSixThreads = false, bool chromaShortGop = false)
+        bool allowChromaSixThreads = false, bool chromaShortGop = false, Hevc444Codec? hevc444 = null)
     {
         _requestKeyFrame = requestKeyFrame;
         _diagnostic = diagnostic ?? (_ => { });
         _disableHardware = !preferHardware;
         _chroma444 = highChroma?.CreateDecoder(allowSixThreads: allowChromaSixThreads);
+        _hevc444 = hevc444?.CreateDecoder();
         _cancellation = cancellation;
         _losslessRgbDelta = losslessRgbDelta;
         _chromaShortGop = chromaShortGop;
@@ -202,6 +204,17 @@ public sealed class MediaDecoder : IDisposable
                     return null;
                 }
             }
+            else if (_codec == MediaCodec.Hevc444)
+            {
+                if (_hevc444 is null) throw new InvalidDataException("HEVC 4:4:4 decoder unavailable");
+                try { _hevc444.DecodeInto(frame.Data, _width, _height, pixels, _cancellation, frame.KeyFrame); }
+                catch (Exception error) when (!frame.KeyFrame && error is IOException or InvalidDataException)
+                {
+                    _diagnostic($"HEVC 4:4:4 reference lost: {error.Message}");
+                    WaitForKeyFrame();
+                    return null;
+                }
+            }
             else if (_codec == MediaCodec.DeflateBgra)
             {
                 if (!DecodeRgb(frame, pixels)) return null;
@@ -303,5 +316,6 @@ public sealed class MediaDecoder : IDisposable
         }
         _decoder?.Dispose();
         _chroma444?.Dispose();
+        _hevc444?.Dispose();
     }
 }

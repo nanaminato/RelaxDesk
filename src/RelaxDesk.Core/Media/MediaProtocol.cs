@@ -4,7 +4,7 @@ using System.Threading.Channels;
 
 namespace RelaxDesk.Core.Media;
 
-public enum MediaCodec : ushort { DeflateBgra = 1, H264 = 2, H264444 = 3, DeflateBgraTiles = 4, DeflateBgraDelta = 5, Hevc = 6, Av1 = 7 }
+public enum MediaCodec : ushort { DeflateBgra = 1, H264 = 2, H264444 = 3, DeflateBgraTiles = 4, DeflateBgraDelta = 5, Hevc = 6, Av1 = 7, Hevc444 = 8 }
 
 public sealed record MediaFrame(MediaCodec Codec, long Sequence, long Timestamp100Ns, int Width, int Height,
     bool KeyFrame, bool HardwareEncoded, long CaptureMicroseconds, long EncodeMicroseconds, byte[] Metadata, byte[] Data, long DisplayGeneration = 0, int VideoGeneration = 0);
@@ -14,6 +14,9 @@ public static class MediaProtocol
     public const int HeaderSize = 72, PayloadLimit = 32 * 1024 * 1024, MetadataLimit = 1024 * 1024;
     public const string Hevc = "hevc";
     public const string Av1 = "av1";
+    public const string Hevc444 = "hevc-444";
+    public const string ChromaFfmpegBackend = "chroma-ffmpeg-backend";
+    public const string HybridTextRefinement = "hybrid-text-refine";
     public const string H264444SixThreads = "h264-444-six-threads";
     public const string H264444ShortGop = "h264-444-short-gop-test";
     private const uint Magic = 0x324D4452; // RDM2
@@ -47,12 +50,15 @@ public static class MediaProtocol
 
     public static bool IsStandardVideo(MediaCodec? codec) => codec is MediaCodec.H264 or MediaCodec.Hevc or MediaCodec.Av1;
 
+    public static bool IsHighChromaVideo(MediaCodec? codec) => codec is MediaCodec.H264444 or MediaCodec.Hevc444;
+
     private static void ValidateFields(MediaCodec codec, long sequence, long timestamp100Ns, int width, int height,
         bool keyFrame, bool hardwareEncoded, long captureMicroseconds, long encodeMicroseconds,
         int metadataLength, int payloadLength, long displayGeneration, int videoGeneration)
     {
-        if (codec is not (MediaCodec.DeflateBgra or MediaCodec.H264 or MediaCodec.H264444 or MediaCodec.DeflateBgraTiles or MediaCodec.DeflateBgraDelta or MediaCodec.Hevc or MediaCodec.Av1) ||
+        if (codec is not (MediaCodec.DeflateBgra or MediaCodec.H264 or MediaCodec.H264444 or MediaCodec.DeflateBgraTiles or MediaCodec.DeflateBgraDelta or MediaCodec.Hevc or MediaCodec.Av1 or MediaCodec.Hevc444) ||
             (codec is MediaCodec.Hevc or MediaCodec.Av1 && (!hardwareEncoded || ((width | height) & 1) != 0)) ||
+            (codec == MediaCodec.Hevc444 && ((width | height) & 1) != 0) ||
             (codec == MediaCodec.DeflateBgraDelta && (keyFrame || hardwareEncoded)) ||
             (codec == MediaCodec.DeflateBgraTiles && (!keyFrame || hardwareEncoded)) ||
             sequence <= 0 || timestamp100Ns < 0 ||
