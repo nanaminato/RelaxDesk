@@ -65,6 +65,11 @@ public sealed class WindowsFileRoot
     public TransferEntry[] List(string relative, int offset)
     {
         if (offset is < 0 or > TransferPaths.MaximumEntries) throw new InvalidDataException("Invalid directory page");
+        return ListChildren(relative).Skip(offset).Take(TransferLimits.ListPage).ToArray();
+    }
+
+    internal TransferEntry[] ListChildren(string relative, bool strict = false)
+    {
         string directory = Resolve(relative, true); using var lease = DirectoryLease.Acquire(directory, false);
         VerifyIdentity();
         var files = new DirectoryInfo(directory).EnumerateFileSystemInfos().Take(TransferPaths.MaximumEntries + 1).ToArray();
@@ -74,12 +79,13 @@ public sealed class WindowsFileRoot
         {
             if ((item.Attributes & FileAttributes.ReparsePoint) != 0 || item.Name.StartsWith(".relaxdesk-", StringComparison.OrdinalIgnoreCase)) continue;
             string name = relative.Length == 0 ? item.Name : relative.Replace('\\', '/') + "/" + item.Name;
-            try { name = TransferPaths.Relative(name); } catch (InvalidDataException) { continue; }
+            try { name = TransferPaths.Relative(name); } catch (InvalidDataException) when (!strict) { continue; }
             bool folder = (item.Attributes & FileAttributes.Directory) != 0;
             long length = folder ? 0 : ((FileInfo)item).Length;
+            if (strict && length > TransferLimits.MaximumFileBytes) throw new TransferRejectedException("invalid-data");
             if (length <= TransferLimits.MaximumFileBytes) result.Add(new(name, folder, length));
         }
-        return result.Skip(offset).Take(TransferLimits.ListPage).ToArray();
+        return result.ToArray();
     }
     public TransferReadFile OpenRead(string relative)
     {

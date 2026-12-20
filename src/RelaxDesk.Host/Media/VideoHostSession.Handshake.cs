@@ -86,7 +86,7 @@ internal static partial class VideoHostSession
         private string[] _features = [];
         private WindowsFileRoot? _fileRoot;
         private ClipboardFileSources? _clipboardSources;
-        private bool _resumeFiles, _durableUploads;
+        private bool _resumeFiles, _durableUploads, _clipboardDownloads;
         private bool _fileRecovery;
         private bool _iceAfterTcpReconnect;
         private bool _directAfterTcpReconnect;
@@ -358,6 +358,8 @@ internal static partial class VideoHostSession
             _durableUploads = hello.FileResume && _fileRoot is not null && fileResumes is not null &&
                 !string.IsNullOrEmpty(deviceFingerprint) && hello.ClipboardPull is null &&
                 hello.Capabilities?.Count(value => value == FileDataProtocol.DurableCapability) == 1;
+            _clipboardDownloads = _durableUploads && _clipboardSources != null &&
+                hello.Capabilities?.Count(value => value == FileDataProtocol.DownloadCapability) == 1;
             _resumeFiles = _durableUploads || hello.FileResume && _fileRoot is not null && fileResumes is not null && _clipboardSources is null;
             _fileRecovery = _resumeFiles && (attachments is not null || _synthetic) &&
                 hello.Capabilities?.Contains(FileRecoveryProtocol.Capability) == true;
@@ -528,6 +530,7 @@ internal static partial class VideoHostSession
             if (_offerControlFallback) approved.Add(ControlFallbackChannel.Capability);
             if (_offerControlKeepAlive) approved.Add(ControlFallbackChannel.KeepAliveCapability);
             if (_durableUploads) approved.Add(FileDataProtocol.DurableCapability);
+            if (_clipboardDownloads) approved.Add(FileDataProtocol.DownloadCapability);
             if (_fileRecovery && _dataTicket is not null) approved.Add(FileRecoveryProtocol.Capability);
             if (_offerTcpFallback) approved.Add(TcpVideoFallbackProtocol.Capability);
             if (_offerDirectControl) approved.Add(DirectControlMigration.Capability);

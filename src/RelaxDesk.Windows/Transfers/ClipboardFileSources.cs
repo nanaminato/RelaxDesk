@@ -11,7 +11,7 @@ public sealed class ClipboardFileSources(Func<int>? maxEntries = null)
 
     private int MaxEntries() => maxEntries is null ? ClipboardFiles.MaximumEntries : Math.Clamp(maxEntries(), 1, ClipboardFiles.MaximumEntries);
 
-    private sealed record Source(WindowsFileRoot Root, TransferEntry Entry);
+    private sealed record Source(WindowsFileRoot Root, TransferEntry Entry, string Stamp);
 
     private sealed record Offer(string Id, Dictionary<string, Source> Sources);
 
@@ -40,7 +40,7 @@ public sealed class ClipboardFileSources(Func<int>? maxEntries = null)
             _ = root.DescribeClipboard([full]);
             bool directory = Directory.Exists(full);
             long length = directory ? 0 : new FileInfo(full).Length;
-            if (!sources.TryAdd(name, new(root, new(id + "/" + name, directory, length))))
+            if (!sources.TryAdd(name, new(root, new(id + "/" + name, directory, length), CopiedTree.Stamp(root, name, directory))))
                 throw new IOException("Copied entries must have distinct names");
         }
         var files = new ClipboardFiles(sources.Values.Select(source => source.Entry.Path).ToArray());
@@ -91,6 +91,17 @@ public sealed class ClipboardFileSources(Func<int>? maxEntries = null)
         var folder = FindSource(offer, relative);
         return folder.Root.List(relative, offset).Select(entry => entry with { Path = offer.Id + "/" + entry.Path })
             .Where(entry => TransferPaths.Relative(entry.Path) == entry.Path).ToArray();
+    }
+
+    internal CopiedTree Pin(string path, CancellationToken ct)
+    {
+        var offer = Find(path);
+        if (path.Length <= offer.Id.Length || TransferPaths.Relative(path) != path)
+            throw new TransferRejectedException("path-denied");
+        var name = path[(offer.Id.Length + 1)..];
+        if (!offer.Sources.TryGetValue(name, out var source) || source.Entry.Path != path)
+            throw new TransferRejectedException("path-denied");
+        return new CopiedTree(source.Root, source.Entry with { Path = name }, source.Stamp, ct);
     }
 
     public TransferReadFile OpenRead(string path)

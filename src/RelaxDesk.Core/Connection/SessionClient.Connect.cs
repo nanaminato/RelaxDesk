@@ -38,7 +38,7 @@ public sealed partial class SessionClient
         TcpVideoFallbackProtocol.Capability,
         TcpVideoFallbackProtocol.KeepAliveCapability,
         FileRecoveryProtocol.Capability,
-        FileDataProtocol.DurableCapability,
+        FileDataProtocol.DurableCapability, FileDataProtocol.DownloadCapability,
         ControlFallbackChannel.Capability,
         ControlFallbackChannel.KeepAliveCapability,
         DirectControlMigration.Capability,
@@ -303,6 +303,8 @@ public sealed partial class SessionClient
         if (requestAudioDatagrams) offered.Add(OpusAudioDatagrams.Capability);
         if (requestAudioRecovery) offered.Add(AudioRecoveryProtocol.Capability);
         if (RequestDurableUpload && requestResume) offered.Add(FileDataProtocol.DurableCapability);
+        if (RequestClipboardDownload && RequestDurableUpload && requestResume && !RequestClipboardPull &&
+            requestedFeatures.Contains(SessionCapabilities.ClipboardFiles)) offered.Add(FileDataProtocol.DownloadCapability);
         if (requestFileRecovery) offered.Add(FileRecoveryProtocol.Capability);
 
         byte[]? secret = userName is null ? null : PasswordVerifier.EncodePassword(password!);
@@ -705,6 +707,11 @@ public sealed partial class SessionClient
         if (durableMarkers > 1 || durableMarkers == 1 && (!RequestDurableUpload || !approval.FileResume || approval.DataTicket is null))
             throw new AuthenticationException("Invalid durable upload negotiation");
         SupportsDurableUpload = durableMarkers == 1;
+        int downloadMarkers = Count(FileDataProtocol.DownloadCapability);
+        if (downloadMarkers > 1 || downloadMarkers == 1 && (!RequestClipboardDownload || !SupportsDurableUpload ||
+            RequestClipboardPull || approval.Features?.Contains(SessionCapabilities.ClipboardFiles) != true))
+            throw new AuthenticationException("Invalid clipboard download negotiation");
+        SupportsClipboardDownload = downloadMarkers == 1;
 
         int controlFallbackMarkers = Count(ControlFallbackChannel.Capability);
         if (controlFallbackMarkers > 1 || controlFallbackMarkers == 1 && (!RequestControlFallback || !requestQuicControl))

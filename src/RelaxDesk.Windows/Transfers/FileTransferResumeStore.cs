@@ -118,6 +118,7 @@ public sealed partial class FileTransferResumeStore : IAsyncDisposable
         {
             // The Host joins its file worker before clearing/rebinding scope.
             if (_entries.Any(entry => entry.Active)) throw new InvalidOperationException("Cannot clear an active file worker");
+            _pins.Clear();
             abandoned = _entries.ToArray(); _entries.Clear(); _scope = Guid.NewGuid().ToString("N");
         }
         foreach (var entry in abandoned) await Release(entry);
@@ -126,7 +127,12 @@ public sealed partial class FileTransferResumeStore : IAsyncDisposable
     private async Task Prune()
     {
         Entry[] expired;
-        lock (_sync) { expired = _entries.Where(entry => !entry.Active && entry.Expires <= _clock.GetUtcNow()).ToArray(); foreach (var entry in expired) _entries.Remove(entry); }
+        lock (_sync)
+        {
+            PrunePins();
+            expired = _entries.Where(entry => !entry.Active && entry.Expires <= _clock.GetUtcNow()).ToArray();
+            foreach (var entry in expired) _entries.Remove(entry);
+        }
         foreach (var entry in expired) await Release(entry);
     }
     public async ValueTask DisposeAsync()

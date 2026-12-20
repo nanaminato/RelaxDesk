@@ -16,7 +16,7 @@ public enum UploadConflictResolution
 
 // One independently authorized operation at a time. Resumable resources remain
 // inside the process-local, bounded store; a new grant is mandatory to reattach.
-public sealed class FileTransferServer(WindowsFileRoot? root, AccessGate gate, FileTransferResumeStore? resumes = null, Func<bool>? canRetain = null,Func<CancellationToken,Task<IFileClipboardPublisher?>>? clipboardPublisher=null, ClipboardFileSources? fileSources=null, Action<ClipboardPasteProgress>? pasteStarted=null, string? resumeOwner = null, Func<string, CancellationToken, Task<UploadConflictResolution>>? resolveUploadConflict = null, Action<string>? uploadCompleted = null, Action<ClipboardPasteProgress>? uploadStarted = null, bool durableUploads = false, BandwidthCoordinator? bandwidth = null)
+public sealed class FileTransferServer(WindowsFileRoot? root, AccessGate gate, FileTransferResumeStore? resumes = null, Func<bool>? canRetain = null,Func<CancellationToken,Task<IFileClipboardPublisher?>>? clipboardPublisher=null, ClipboardFileSources? fileSources=null, Action<ClipboardPasteProgress>? pasteStarted=null, string? resumeOwner = null, Func<string, CancellationToken, Task<UploadConflictResolution>>? resolveUploadConflict = null, Action<string>? uploadCompleted = null, Action<ClipboardPasteProgress>? uploadStarted = null, bool durableUploads = false, BandwidthCoordinator? bandwidth = null, bool clipboardDownloads = false, Action<long, long>? downloadResumed = null)
 {
     private sealed class TransportFailure(Exception cause) : IOException("File transport interrupted", cause);
     public static bool IsTransportInterrupted(Exception error) => error is TransportFailure;
@@ -160,7 +160,8 @@ public sealed class FileTransferServer(WindowsFileRoot? root, AccessGate gate, F
         }
         async Task Download(TransferMessage request)
         {
-            bool fromClipboard = IsClipboardSource(request.Path!);
+            bool pinned = request.Kind == "download-open";
+            bool fromClipboard = pinned || IsClipboardSource(request.Path!);
             TransferReadFile? legacySource = null;
             ClipboardPasteProgress? paste = null;
             var clock = System.Diagnostics.Stopwatch.StartNew();
@@ -172,7 +173,9 @@ public sealed class FileTransferServer(WindowsFileRoot? root, AccessGate gate, F
                 {
                     AuthorizeClipboardSource();
                     if (request.Resumable) throw new TransferRejectedException("resume-unavailable");
-                    legacySource = fileSources!.OpenRead(request.Path!);
+                    legacySource = pinned
+                        ? await resumes!.DownloadTree(resumeOwner!, request.ResumeToken!).Open(request.Path!)
+                        : fileSources!.OpenRead(request.Path!);
                 }
                 else if (request.Resumable)
                 {
@@ -193,11 +196,14 @@ public sealed class FileTransferServer(WindowsFileRoot? root, AccessGate gate, F
                 byte[] buffer = new byte[TransferLimits.ChunkBytes]; source.Stream.Position = cached ? offset : 0;
                 for (long done = cached ? offset : 0; done < offset;)
                 {
-                    Authorize(); int size = await source.Stream.ReadAsync(buffer.AsMemory(0, (int)Math.Min(buffer.Length, offset - done)), ct);
+                    Authorize();
+                    if (pinned) AuthorizeClipboardSource();
+                    int size = await source.Stream.ReadAsync(buffer.AsMemory(0, (int)Math.Min(buffer.Length, offset - done)), ct);
                     if (size == 0) throw new TransferRejectedException("source-changed"); hash.AppendData(buffer, 0, size); done += size;
                 }
                 string prefix = Convert.ToHexString(hash.GetCurrentHash());
                 if (request.ResumeToken is not null && !CryptographicOperations.FixedTimeEquals(Convert.FromHexString(prefix), Convert.FromHexString(request.Hash!))) throw new TransferRejectedException("source-changed");
+                if (pinned && offset > 0) downloadResumed?.Invoke(offset, length);
                 var window = new FileTransferWindow();
                 await Send(new("ready", request.Id, Length: length, Offset: offset, ResumeToken: retained?.Token, Hash: retained is null ? null : prefix));
                 while (offset < length)
@@ -265,7 +271,7 @@ public sealed class FileTransferServer(WindowsFileRoot? root, AccessGate gate, F
                         }
                         continue;
                     }
-                    if (message.Kind is "upload" or "upload-open" or "download" && upload is null && retained is null)
+                    if (message.Kind is "upload" or "upload-open" or "download" or "download-open" && upload is null && retained is null)
                     {
                         windowId = message.Id;
                         uploadChunks = 0;
@@ -274,6 +280,29 @@ public sealed class FileTransferServer(WindowsFileRoot? root, AccessGate gate, F
                     if (message.Kind is "upload-open" or "upload-cancel" or "upload-status" or "suspend" &&
                         (!durableUploads || resumes is null || string.IsNullOrEmpty(resumeOwner)))
                         throw new InvalidDataException("Durable uploads not negotiated");
+                    if (message.Kind is "download-pin" or "download-page" or "download-release" or "download-open")
+                    {
+                        if (!clipboardDownloads || fileSources == null || resumes == null || string.IsNullOrEmpty(resumeOwner) ||
+                            upload != null || retained != null || durable != null)
+                            throw new TransferRejectedException("access-denied");
+                        AuthorizeClipboardSource();
+                        if (message.Kind == "download-release")
+                        {
+                            resumes.ReleaseDownload(resumeOwner, message.ResumeToken!);
+                            await Send(new("result", message.Id));
+                        }
+                        else if (message.Kind == "download-open") await Download(message);
+                        else
+                        {
+                            var added = message.Kind == "download-pin" ? fileSources.Pin(message.Path!, ct) : null;
+                            Authorize();
+                            AuthorizeClipboardSource();
+                            var tree = resumes.DownloadTree(resumeOwner, message.ResumeToken!, added);
+                            var page = tree.Entries.Skip((int)message.Offset).Take(TransferLimits.ListPage).ToArray();
+                            await Send(new("entries", message.Id, Offset: message.Offset, Entries: page));
+                        }
+                        continue;
+                    }
                     if (fileSources != null && (message.Resumable || message.Kind == "forget"))
                         throw new InvalidDataException("Legacy resume cannot access clipboard files");
                     if (message.Resumable && resumes is null) throw new InvalidDataException("File resume not negotiated");

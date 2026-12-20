@@ -39,7 +39,7 @@ public sealed class DurableUpload(Guid id, string credential, string hash, Func<
 
 // Single operation per independent authenticated data channel. Peers acknowledge
 // cumulative offsets across a bounded window on the ordered file stream.
-public sealed class FileTransferClient : IAsyncDisposable
+public sealed partial class FileTransferClient : IAsyncDisposable
 {
     private sealed class ChannelInterrupted(Exception cause) : IOException("File data transport interrupted", cause);
 
@@ -51,6 +51,7 @@ public sealed class FileTransferClient : IAsyncDisposable
     private long _rate; // Zero disables upload/download pacing; chunk and authorization bounds still apply.
     private long _linkRateCeiling; // Zero means no link-adaptive cap.
     public BandwidthCoordinator? Bandwidth { get; init; }
+    public bool SupportsClipboardDownload { get; }
     public bool SupportsDurableUpload { get; }
     public bool SupportsResume { get; }
     public bool SupportsClipboardFiles{get;}
@@ -83,12 +84,13 @@ public sealed class FileTransferClient : IAsyncDisposable
     }
     public void RetireTransportForRecovery() => FailChannel(new ChannelInterrupted(new IOException("Host offered a replacement file channel")));
     public const long MinimumLinkRateBytesPerSecond = 1, MaximumRateBytesPerSecond = 1024L * 1024 * 1024;
-    public FileTransferClient(Stream data, CancellationToken session, long maximumBytesPerSecond = 20 * 1024 * 1024, bool supportsResume = false,bool supportsClipboardFiles=false, bool supportsDurableUpload = false)
+    public FileTransferClient(Stream data, CancellationToken session, long maximumBytesPerSecond = 20 * 1024 * 1024, bool supportsResume = false,bool supportsClipboardFiles=false, bool supportsDurableUpload = false, bool supportsClipboardDownload = false)
     {
         if (maximumBytesPerSecond != 0 && (maximumBytesPerSecond is < 64 * 1024 or > MaximumRateBytesPerSecond)) throw new ArgumentOutOfRangeException(nameof(maximumBytesPerSecond));
         _data = data; _rate = maximumBytesPerSecond; SupportsResume = supportsResume; _sessionToken = session; _lifetime = CancellationTokenSource.CreateLinkedTokenSource(session);
         SupportsClipboardFiles=supportsClipboardFiles;
         SupportsDurableUpload = supportsDurableUpload;
+        SupportsClipboardDownload = supportsClipboardFiles && supportsClipboardDownload;
         _heartbeat = Task.Run(async () =>
         {
             try
@@ -478,8 +480,10 @@ public sealed class FileTransferClient : IAsyncDisposable
         }
         finally { _operation.Release(); if (success && resume is not null) resume.Token = null; }
     }
-    public async Task Download(string relative, Func<long, IIncomingTransferFile> destination, CancellationToken ct, TransferControl? control = null, Action<TransferProgress>? progress = null, TransferResumeState? resume = null)
+    public async Task Download(string relative, Func<long, IIncomingTransferFile> destination, CancellationToken ct, TransferControl? control = null, Action<TransferProgress>? progress = null, TransferResumeState? resume = null, ClipboardCheckpoint? checkpoint = null)
     {
+        if (checkpoint != null && (!SupportsClipboardDownload || resume != null))
+            throw new TransferRejectedException("resume-unavailable");
         using var job = CancellationTokenSource.CreateLinkedTokenSource(ct, _lifetime.Token); ct = job.Token;
         relative = TransferPaths.Relative(relative); bool resumable = SupportsResume && resume is not null;
         if (resume is not null) { if (!resumable) await resume.DisposeAsync(); else resume.Bind(relative, true, 0); }
@@ -489,6 +493,12 @@ public sealed class FileTransferClient : IAsyncDisposable
         {
             async Task<TransferMessage> Begin()
             {
+                if (checkpoint is not null)
+                {
+                    await Send(new("download-open", id, Path: relative, ResumeToken: checkpoint.Token,
+                        Offset: checkpoint.Offset, Hash: checkpoint.Prefix));
+                    return await Response(id, "ready", timeout: TimeSpan.FromMinutes(10));
+                }
                 await Send(new("download", id, Path: relative, Resumable: resumable, ResumeToken: resumable ? resume!.Token : null,
                     Offset: resumable && resume!.Token is not null ? resume.Sink!.ReceivedBytes : 0, Hash: resumable && resume!.Token is not null ? resume.Sink!.PrefixHash : null));
                 return await Response(id, "ready");
@@ -500,7 +510,7 @@ public sealed class FileTransferClient : IAsyncDisposable
             active = true;
             int chunks = 0;
             double credit = 0;
-            if (resumable != (ready.ResumeToken is not null) || !resumable && ready.Offset != 0 || ready.Completed) throw new InvalidDataException("Download resume response mismatch");
+            if (resumable != (ready.ResumeToken is not null) || !resumable && ready.Offset != (checkpoint?.Offset ?? 0) || ready.Completed) throw new InvalidDataException("Download resume response mismatch");
             if (resumable)
             {
                 if (resume!.Sink is not null && resume.Length != ready.Length) throw new TransferRejectedException("source-changed");

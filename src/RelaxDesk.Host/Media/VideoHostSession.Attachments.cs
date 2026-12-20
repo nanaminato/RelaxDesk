@@ -232,7 +232,9 @@ internal static partial class VideoHostSession
                     ? new FileTransferServer(null, _gate, fileSources: _clipboardSources)
                     : new FileTransferServer(_fileRoot, _gate, _resumeFiles ? fileResumes : null,
                         () => !stop.IsCancellationRequested, token => _clipboardReady.Task.WaitAsync(token), _clipboardSources,
-                        resumeOwner: deviceFingerprint, durableUploads: _durableUploads, bandwidth: _durableUploads ? _bandwidth : null,
+                        resumeOwner: deviceFingerprint, clipboardDownloads: _clipboardDownloads,
+                        downloadResumed: (offset, length) => HostSessionLog.Write($"clipboard_download_resume offset={offset} length={length}"),
+                        durableUploads: _durableUploads, bandwidth: _durableUploads ? _bandwidth : null,
                         resolveUploadConflict: shellSession is null ? null : (fileName, ct) => shellSession.RequestUploadConflictAsync(fileName, ct),
                         uploadCompleted: shellSession is null ? null : fileName => ShellBridge.Emit("file-received", sessionId: shellSession.Id, fileName: fileName),
                         uploadStarted: shellSession is null ? null : progress => shellSession.TrackUploadProgress(progress));
