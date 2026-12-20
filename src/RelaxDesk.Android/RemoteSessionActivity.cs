@@ -65,7 +65,10 @@ public sealed partial class RemoteSessionActivity : Activity, ISurfaceHolderCall
     TextView zoomText = null!;
     int zoomHintVersion;
     RemoteDesktopSession? session;
-    CancellationTokenSource? sessionCts;
+    internal RemoteSessionManager? manager;
+    internal bool VisibleForPrompt => foreground && !IsFinishing && !IsDestroyed;
+    internal (Guid, AndroidPictureMode, VideoProfile, DeviceRelayTarget?, NetworkMode, string?) SessionOptions =>
+        (deviceId, pictureMode, videoProfile, relayTarget, videoTransport, relayStunHost);
 
     View sessionRoot = null!;
     View connectOverlay = null!;
@@ -126,6 +129,7 @@ public sealed partial class RemoteSessionActivity : Activity, ISurfaceHolderCall
         DiagnosticLogPreference.Load(this);
         AndroidTheme.Init(this);
         LoadUserPreferences();
+        pendingUpload = savedInstanceState?.GetString("upload_host");
 
         Window?.AddFlags(WindowManagerFlags.KeepScreenOn);
         Window?.SetSoftInputMode(SoftInput.AdjustResize);
@@ -144,7 +148,10 @@ public sealed partial class RemoteSessionActivity : Activity, ISurfaceHolderCall
         ApplyTheme();
         ApplyResponsiveLayout();
 
-        autoConnectPending = PopulateFromIntentOrStore() && savedInstanceState is null;
+        autoConnectPending = PopulateFromIntentOrStore() && savedInstanceState is null &&
+            Intent?.GetStringExtra("rd_session") is null;
+        if (savedInstanceState?.GetString("rd_session") is { } sessionId)
+            Intent?.PutExtra("rd_session", sessionId);
         UpdateConnectIdentity();
         ApplyConnectBackdrop();
         hostInput.AfterTextChanged += (_, _) => ClearEditedCredentials();
@@ -220,6 +227,7 @@ public sealed partial class RemoteSessionActivity : Activity, ISurfaceHolderCall
         portInput = FindViewById<EditText>(Resource.Id.input_port)!;
         userInput = FindViewById<EditText>(Resource.Id.input_user)!;
         passInput = FindViewById<EditText>(Resource.Id.input_password)!;
+        passInput.SaveEnabled = false;
         rememberPassCheck = FindViewById<CheckBox>(Resource.Id.chk_remember_password)!;
         backListBtn = FindViewById<Button>(Resource.Id.btn_back_list)!;
         connectBtn = FindViewById<Button>(Resource.Id.btn_connect)!;
@@ -331,17 +339,42 @@ public sealed partial class RemoteSessionActivity : Activity, ISurfaceHolderCall
     {
         if (session is { HasPresentedFrame: true } active)
             CaptureDesktopThumbnail(active);
+        if (manager is { } owner && owner.Pending is { Length: > 0 } pending)
+        {
+            AndroidTheme.CreateDialogBuilder(this)
+                .SetTitle(AndroidStrings.Get("tasks_disconnect"))!
+                .SetItems([AndroidStrings.Get("tasks_keep"), AndroidStrings.Get("tasks_pause"),
+                    AndroidStrings.Get("tasks_cancel")], (_, e) =>
+                {
+                    if (e.Which == 0) owner.ContinueUploads();
+                    else
+                    {
+                        var jobs = AndroidUploadSources.Jobs;
+                        foreach (var job in pending)
+                        {
+                            if (e.Which == 1) jobs.Pause(job.Id);
+                            else jobs.Cancel(job.Id);
+                        }
+                        StopSession();
+                    }
+                    Finish();
+                })!.Show();
+            return;
+        }
         StopSession();
         Finish();
     }
 
+#pragma warning disable CA1422
+    public override void OnBackPressed() => ReturnToList();
+#pragma warning restore CA1422
+
     void StopSession()
     {
-        SessionKeepAliveService.Stop(this);
+        manager?.Stop();
         inputRouter?.ExitPointerCapture();
         ResetTouchInput();
         ClearFrozenVideo();
-        sessionCts?.Cancel();
     }
 
     int Dp(int dp) => (int)Math.Round(dp * Resources!.DisplayMetrics!.Density);
@@ -363,8 +396,25 @@ public sealed partial class RemoteSessionActivity : Activity, ISurfaceHolderCall
     {
         base.OnStart();
         foreground = true;
+        WatchUploads();
         deviceMonitor?.Start(uiHandler);
         ApplyExternalInputPreferences();
+        if (RemoteSessionManager.Current is { } owner &&
+            (Intent?.GetStringExtra("rd_session") == owner.SessionId.ToString() ||
+             int.TryParse(portInput.Text, out int port) && owner.Matches(hostInput.Text ?? "", port, userInput.Text ?? "", relayTarget)))
+        {
+            autoConnectPending = false;
+            owner.Attach(this);
+        }
+        else if (manager is { EndMessage: { } reason })
+        {
+            manager = null;
+            DismissUploadBanner(immediate: true);
+            sessionPill.Visibility = extraKeysBar.Visibility = hudText.Visibility = ViewStates.Gone;
+            FluentMotion.AnimateOverlayIn(connectOverlay, connectCard);
+            ShowConnectionProgress(false);
+            statusText.Text = reason;
+        }
         session?.AttachSurface(activeSurface);
         session?.SetVideoPaused(false);
         if (session is { HasPresentedFrame: true } resumed) resumed.NotifyNetworkChanged();
@@ -375,6 +425,7 @@ public sealed partial class RemoteSessionActivity : Activity, ISurfaceHolderCall
     protected override void OnPause()
     {
         inputRouter?.ReleaseAll("activity_paused");
+        session?.ReleaseAllInputs();
         base.OnPause();
     }
 
@@ -392,8 +443,7 @@ public sealed partial class RemoteSessionActivity : Activity, ISurfaceHolderCall
         ResetTrafficHud();
         passInput.Text = "";
         ResetTouchInput();
-        session?.SetVideoPaused(true);
-        session?.AttachSurface(null);
+        manager?.Detach(this);
         base.OnStop();
     }
 
@@ -447,9 +497,16 @@ public sealed partial class RemoteSessionActivity : Activity, ISurfaceHolderCall
         data.Add(new KeyboardShortcutGroup("RelaxDesk", items));
     }
 
+    protected override void OnSaveInstanceState(Bundle outState)
+    {
+        if (manager is { } owner) outState.PutString("rd_session", owner.SessionId.ToString());
+        outState.PutString("upload_host", pendingUpload);
+        base.OnSaveInstanceState(outState);
+    }
+
     protected override void OnDestroy()
     {
-        StopSession();
+        manager?.Detach(this);
         connectBackdrop?.SetImageDrawable(null);
         connectBackdropBitmap?.Dispose();
         connectBackdropBitmap = null;

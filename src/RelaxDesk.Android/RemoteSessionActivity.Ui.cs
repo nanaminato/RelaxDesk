@@ -547,11 +547,13 @@ public sealed partial class RemoteSessionActivity
         FluentUi.ShowBottomSheet(this, sheet, sheetCard);
     }
 
+    int hudGeneration;
     void ScheduleHudTick(RemoteDesktopSession activeSession, bool sampleTraffic)
     {
+        int generation = ++hudGeneration;
         uiHandler?.PostDelayed(() =>
         {
-            if (!ReferenceEquals(session, activeSession) || IsFinishing || IsDestroyed) return;
+            if (generation != hudGeneration || !ReferenceEquals(session, activeSession) || IsFinishing || IsDestroyed) return;
             if (showHud && foreground)
             {
                 if (sampleTraffic)

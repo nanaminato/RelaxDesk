@@ -76,6 +76,10 @@ public sealed partial class MainActivity : Activity
         }));
 
         btnAddPc.Click += (_, _) => ShowAddComputer();
+        var transfers = FluentUi.IconButton(this, AndroidTheme.GetPalette(this),
+            Resource.Drawable.ic_fluent_swap_horiz_24, AndroidStrings.Get("tasks_title"), AndroidTheme.GetPalette(this).PrimaryText, 42);
+        transfers.Click += (_, _) => StartActivity(typeof(FileTasksActivity));
+        appBar.AddView(transfers, appBar.IndexOfChild(btnMoreMenu));
         btnMoreMenu.Click += (_, _) => StartActivity(typeof(SettingsActivity));
 
         ApplyLocalization();

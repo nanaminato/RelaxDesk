@@ -5,7 +5,7 @@ using Android.Graphics;
 using Android.OS;
 using Android.Views;
 using Android.Widget;
-using Microsoft.Win32.SafeHandles;
+using RelaxDesk.Mobile.Media;
 using RelaxDesk.Core.Transfers;
 using Orientation = Android.Widget.Orientation;
 using Resource = RelaxDesk.Android.Resource;
@@ -15,8 +15,7 @@ namespace RelaxDesk.Mobile;
 public sealed partial class RemoteSessionActivity
 {
     const int UploadRequest = 4821;
-    SessionTransfers? pendingUpload;
-    CancellationTokenSource? activeUploadCts;
+    string? pendingUpload;
     View? activeUploadBanner;
 
     void ShareMessage(string key) => Toast.MakeText(this, AndroidStrings.Get("share_" + key), ToastLength.Short)?.Show();
@@ -72,17 +71,20 @@ public sealed partial class RemoteSessionActivity
             ShareMessage("copied");
         });
 
-        ActionRow(Resource.Drawable.ic_fluent_add_24, "share_upload", target.CanUpload && pendingUpload == null && activeUploadCts == null, () =>
+        ActionRow(Resource.Drawable.ic_fluent_add_24, "share_upload", target.CanUpload && pendingUpload == null, () =>
         {
-            if (!target.CanUpload || pendingUpload != null || activeUploadCts != null) { ShareMessage("unavailable"); return; }
+            if (!target.CanUpload || pendingUpload != null) { ShareMessage("unavailable"); return; }
             using var picker = new Intent(Intent.ActionOpenDocument);
             picker.AddCategory(Intent.CategoryOpenable);
             picker.SetType("*/*");
             picker.PutExtra(Intent.ExtraAllowMultiple, true);
-            pendingUpload = target;
+            picker.AddFlags(ActivityFlags.GrantReadUriPermission | ActivityFlags.GrantPersistableUriPermission);
+            pendingUpload = target.Host;
+            if (!target.SupportsDurableUpload) ShareMessage("legacy");
             StartActivityForResult(picker, UploadRequest);
         });
 
+        ActionRow(Resource.Drawable.ic_fluent_swap_horiz_24, "tasks_title", true, () => StartActivity(typeof(FileTasksActivity)));
         FluentUi.ShowBottomSheet(this, sheet, sheetCard);
     }
 
@@ -108,7 +110,7 @@ public sealed partial class RemoteSessionActivity
         public ThemePalette Palette { get; } = palette;
     }
 
-    UploadProgressOverlay ShowUploadBanner(string fileName, CancellationTokenSource uploadCts)
+    UploadProgressOverlay ShowUploadBanner(string fileName, Guid id)
     {
         DismissUploadBanner(immediate: true);
         var palette = AndroidTheme.GetPalette(this);
@@ -147,7 +149,7 @@ public sealed partial class RemoteSessionActivity
         cancelBtn.Click += (_, _) =>
         {
             cancelBtn.Enabled = false;
-            try { uploadCts.Cancel(); } catch (ObjectDisposedException) { }
+            AndroidUploadSources.Jobs.Cancel(id);
         };
         top.AddView(cancelBtn, new LinearLayout.LayoutParams(Dp(34), Dp(34)) { LeftMargin = Dp(4) });
         card.AddView(top);
@@ -217,224 +219,87 @@ public sealed partial class RemoteSessionActivity
         return uris;
     }
 
-    protected override async void OnActivityResult(int requestCode, Result resultCode, Intent? data)
+    protected override void OnActivityResult(int requestCode, Result resultCode, Intent? data)
     {
         base.OnActivityResult(requestCode, resultCode, data);
         if (requestCode != UploadRequest) return;
-        var target = pendingUpload;
+        string? host = pendingUpload;
         pendingUpload = null;
-        if (target == null || resultCode != Result.Ok) return;
-        var uris = ExtractSelectedUris(data);
-        if (uris.Count == 0) return;
-        if (session?.Transfers != target || !target.CanUpload || activeUploadCts != null) { ShareMessage("unavailable"); return; }
-
-        var uploadCts = CancellationTokenSource.CreateLinkedTokenSource(target.Token);
-        activeUploadCts = uploadCts;
-        UploadProgressOverlay? overlay = null;
-        int totalFiles = uris.Count;
-        int uploadedCount = 0;
-
+        if (resultCode != Result.Ok || host == null) return;
         try
         {
-            var resolver = ContentResolver!;
-            string cache = CacheDir!.AbsolutePath;
-            string firstRawName = ResolveDisplayName(resolver, uris[0]);
-            string firstSafeName = TransferPaths.SanitizeFileName(firstRawName, $"file-{DateTimeOffset.UtcNow:yyyyMMdd-HHmmss}");
-            string firstLabel = totalFiles > 1 ? $"(1/{totalFiles}) {firstSafeName}" : firstSafeName;
-            overlay = ShowUploadBanner(firstLabel, uploadCts);
+            foreach (var uri in ExtractSelectedUris(data)) AndroidUploadSources.Instance.Enqueue(host, uri);
+        }
+        catch (Exception error) when (error is IOException or Java.Lang.Exception or UnauthorizedAccessException)
+        {
+            ShareMessage("failed");
+        }
+    }
 
-            for (int i = 0; i < totalFiles; i++)
+    UploadProgressOverlay? overlay;
+    Guid bannerId;
+    int progressVersion;
+    void WatchUploads()
+    {
+        int version = ++progressVersion;
+        long displayed = -1;
+        void Tick()
+        {
+            if (version != progressVersion || IsDestroyed || !foreground || IsFinishing) return;
+            if (session?.Transfers is { } target)
             {
-                uploadCts.Token.ThrowIfCancellationRequested();
-                var uri = uris[i];
-                string rawName = i == 0 ? firstRawName : ResolveDisplayName(resolver, uri);
-                string safeName = i == 0 ? firstSafeName : TransferPaths.SanitizeFileName(rawName, $"file-{DateTimeOffset.UtcNow:yyyyMMdd-HHmmss}-{i + 1}");
-                string displayLabel = totalFiles > 1 ? $"({i + 1}/{totalFiles}) {safeName}" : safeName;
-                int fileIndex = i;
-
-                if (i > 0 && overlay is not null && !IsFinishing && !IsDestroyed)
+                var jobs = AndroidUploadSources.Jobs;
+                if (displayed != jobs.Revision)
                 {
-                    overlay.TitleView.Text = displayLabel;
-                    overlay.DetailView.Text = AndroidStrings.Format("share_started", safeName);
-                    overlay.PercentView.Text = "0%";
-                    overlay.Bar.Progress = 0;
-                }
-
-                long lastUiUpdateMs = 0;
-                await Task.Run(async () =>
-                {
-                    await using var opened = await OpenSeekableUploadSourceAsync(resolver, uri, cache, uploadCts.Token);
-                    await target.Upload(safeName, opened.Stream, progress: p =>
-                    {
-                        long now = SystemClock.ElapsedRealtime();
-                        if (p.Completed < p.Total && now - lastUiUpdateMs < 90) return;
-                        lastUiUpdateMs = now;
-                        RunOnUiThread(() =>
-                        {
-                            if (IsFinishing || IsDestroyed || overlay is null) return;
-                            double fraction = p.Total <= 0 ? 1.0 : Math.Clamp((double)p.Completed / p.Total, 0.0, 1.0);
-                            FluentMotion.AnimateProgress(overlay.Bar, (int)Math.Round(fraction * 1000.0));
-                            overlay.PercentView.Text = $"{Math.Round(fraction * 100.0):0}%";
-                            double mbDone = p.Completed / 1048576.0;
-                            double mbTotal = p.Total / 1048576.0;
-                            double mbps = p.BytesPerSecond / 1048576.0;
-                            string prefix = totalFiles > 1 ? $"{fileIndex + 1}/{totalFiles} · " : "";
-                            overlay.DetailView.Text = $"{prefix}{mbDone:0.0} / {mbTotal:0.0} MB · {mbps:0.0} MB/s";
-                        });
-                    }, uploadCts.Token);
-                }, uploadCts.Token);
-
-                uploadedCount++;
-            }
-
-            if (session?.Transfers == target)
-            {
-                string doneText = totalFiles > 1
-                    ? AndroidStrings.Format("share_done_batch", uploadedCount)
-                    : AndroidStrings.Get("share_done");
-                if (overlay is not null)
-                {
-                    FluentMotion.AnimateProgress(overlay.Bar, 1000);
-                    overlay.Bar.ProgressTintList = ColorStateList.ValueOf(overlay.Palette.SuccessSubtleText);
-                    overlay.IconTile.Background = AndroidTheme.MakeRounded(overlay.Palette.SuccessSubtleBg, Dp(10));
-                    overlay.IconView.SetImageResource(Resource.Drawable.ic_fluent_check_circle_24);
-                    overlay.IconView.ImageTintList = ColorStateList.ValueOf(overlay.Palette.SuccessSubtleText);
-                    overlay.PercentView.Text = "100%";
-                    overlay.PercentView.Background = AndroidTheme.MakeRounded(overlay.Palette.SuccessSubtleBg, Dp(999));
-                    overlay.PercentView.SetTextColor(overlay.Palette.SuccessSubtleText);
-                    overlay.DetailView.Text = doneText;
-                    overlay.CancelButton.Visibility = ViewStates.Gone;
-                    DismissUploadBanner(delayMs: 1400);
-                }
-                else
-                {
-                    Toast.MakeText(this, doneText, ToastLength.Short)?.Show();
+                    displayed = jobs.Revision;
+                    var all = jobs.Snapshot().Where(j => j.Host == target.Host).ToArray();
+                    var job = all.FirstOrDefault(j => j.State == UploadState.Running)
+                        ?? all.FirstOrDefault(j => j.State == UploadState.Queued)
+                        ?? all.LastOrDefault(j => j.Id == bannerId);
+                    if (job != null) RenderJob(job, all.Count(j => j.State == UploadState.Completed));
                 }
             }
-            else
-            {
-                DismissUploadBanner(immediate: true);
-            }
+            uiHandler?.PostDelayed(Tick, 150);
         }
-        catch (System.OperationCanceledException)
+        Tick();
+    }
+
+    void RenderJob(UploadJob job, int count)
+    {
+        if (job.State is not (UploadState.Running or UploadState.Queued or UploadState.Completed))
         {
-            DismissUploadBanner(immediate: false);
-            if (!target.Token.IsCancellationRequested && session?.Transfers == target) ShareMessage("cancelled");
-        }
-        catch (Exception) when (target.Token.IsCancellationRequested)
-        {
-            DismissUploadBanner(immediate: true);
-        }
-        catch (TransferRejectedException rejected)
-        {
-            DismissUploadBanner(immediate: false);
-            if (DiagnosticLogPreference.Enabled)
-                global::Android.Util.Log.Warn("RelaxDesk", $"file_upload_rejected code={rejected.Code}");
-            if (session?.Transfers == target)
-                ShareMessage(rejected.Code switch
+            if (job.State == UploadState.Failed)
+                ShareMessage(job.Reason switch
                 {
-                    "exists" => "failed_exists",
-                    "cancelled" => "cancelled",
-                    "disk-full" => "failed_disk_full",
-                    "access-denied" => "failed_access",
-                    _ => "failed"
+                    "exists" => "failed_exists", "disk-full" => "failed_disk_full",
+                    "access-denied" => "failed_access", "resume-unavailable" => "legacy", _ => "failed"
                 });
+            DismissUploadBanner();
+            overlay = null;
+            bannerId = default;
+            return;
         }
-        catch (Exception error)
+        if (overlay == null || bannerId != job.Id)
         {
-            DismissUploadBanner(immediate: false);
-            if (DiagnosticLogPreference.Enabled)
-                global::Android.Util.Log.Warn("RelaxDesk", $"file_upload_failed type={error.GetType().Name}");
-            if (session?.Transfers == target) ShareMessage("failed");
+            overlay = ShowUploadBanner(job.Path, job.Id);
+            bannerId = job.Id;
         }
-        finally
-        {
-            if (ReferenceEquals(activeUploadCts, uploadCts)) activeUploadCts = null;
-            uploadCts.Dispose();
-        }
-    }
-
-    static string ResolveDisplayName(ContentResolver resolver, global::Android.Net.Uri uri)
-    {
-        try
-        {
-            using var cursor = resolver.Query(uri, ["_display_name"], null, null, null);
-            if (cursor?.MoveToFirst() == true && cursor.GetString(0) is { Length: > 0 } name)
-                return name;
-        }
-        catch (Java.Lang.Exception) { }
-        return uri.LastPathSegment ?? "";
-    }
-
-    sealed class OpenedUploadSource(Stream stream, IDisposable? owner) : IAsyncDisposable
-    {
-        public Stream Stream { get; } = stream;
-        public async ValueTask DisposeAsync()
-        {
-            try { await Stream.DisposeAsync(); }
-            finally { owner?.Dispose(); }
-        }
-    }
-
-    static async Task<OpenedUploadSource> OpenSeekableUploadSourceAsync(
-        ContentResolver resolver, global::Android.Net.Uri uri, string cache, CancellationToken ct)
-    {
-        var afd = resolver.OpenAssetFileDescriptor(uri, "r");
-        if (afd != null)
-        {
-            try
-            {
-                if (afd.StartOffset == 0 && afd.Length is >= 0 and <= TransferLimits.MaximumFileBytes &&
-                    afd.ParcelFileDescriptor is { } pfd && pfd.Fd >= 0)
-                {
-                    var handle = new SafeFileHandle((nint)pfd.Fd, ownsHandle: false);
-                    var direct = new FileStream(handle, FileAccess.Read, 65536, isAsync: false);
-                    try
-                    {
-                        if (direct.CanSeek && direct.Length == afd.Length)
-                        {
-                            direct.Position = 0;
-                            var result = new OpenedUploadSource(direct, afd);
-                            afd = null;
-                            return result;
-                        }
-                    }
-                    catch (Exception error) when (error is IOException or NotSupportedException) { }
-                    direct.Dispose();
-                }
-            }
-            catch (Exception error) when (error is IOException or NotSupportedException or Java.Lang.Exception) { }
-            finally { afd?.Dispose(); }
-        }
-
-        // Fallback for virtual or pipe content providers that are not directly seekable.
-        using var source = resolver.OpenInputStream(uri) ?? throw new IOException();
-        var file = new FileStream(System.IO.Path.Combine(cache, System.IO.Path.GetRandomFileName()), FileMode.CreateNew,
-            FileAccess.ReadWrite, FileShare.None, 65536, FileOptions.DeleteOnClose | FileOptions.Asynchronous);
-        try
-        {
-            byte[] buffer = new byte[65536];
-            using var space = new global::Android.OS.StatFs(cache);
-            long nextCheck = 0;
-            int count;
-            while ((count = await source.ReadAsync(buffer, ct)) > 0)
-            {
-                if (file.Length + count > TransferLimits.MaximumFileBytes) throw new IOException();
-                if (file.Length >= nextCheck)
-                {
-                    space.Restat(cache);
-                    if (space.AvailableBytes < TransferLimits.MinimumFreeBytes + 4194304) throw new IOException();
-                    nextCheck = file.Length + 4194304;
-                }
-                await file.WriteAsync(buffer.AsMemory(0, count), ct);
-            }
-            file.Position = 0;
-            return new OpenedUploadSource(file, null);
-        }
-        catch
-        {
-            await file.DisposeAsync();
-            throw;
-        }
+        bool done = job.State == UploadState.Completed;
+        double fraction = done ? 1 : job.Length <= 0 ? 0 : Math.Clamp((double)job.Confirmed / job.Length, 0, 1);
+        FluentMotion.AnimateProgress(overlay.Bar, (int)Math.Round(fraction * 1000));
+        overlay.PercentView.Text = $"{fraction:P0}";
+        if (job.Length >= 0)
+            overlay.DetailView.Text = $"{job.Confirmed / 1048576d:0.0} / {job.Length / 1048576d:0.0} MiB · {job.Speed / 1048576d:0.0} MiB/s";
+        if (!done) return;
+        overlay.Bar.ProgressTintList = ColorStateList.ValueOf(overlay.Palette.SuccessSubtleText);
+        overlay.IconTile.Background = AndroidTheme.MakeRounded(overlay.Palette.SuccessSubtleBg, Dp(10));
+        overlay.IconView.SetImageResource(Resource.Drawable.ic_fluent_check_circle_24);
+        overlay.IconView.ImageTintList = ColorStateList.ValueOf(overlay.Palette.SuccessSubtleText);
+        overlay.PercentView.SetTextColor(overlay.Palette.SuccessSubtleText);
+        overlay.DetailView.Text = count > 1 ? AndroidStrings.Format("share_done_batch", count) : AndroidStrings.Get("share_done");
+        overlay.CancelButton.Visibility = ViewStates.Gone;
+        DismissUploadBanner(delayMs: 1400);
+        overlay = null;
+        bannerId = default;
     }
 }

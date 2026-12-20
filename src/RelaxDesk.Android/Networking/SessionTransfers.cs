@@ -1,7 +1,9 @@
+using RelaxDesk.Mobile.Media;
 using RelaxDesk.Core.Clipboard;
 using RelaxDesk.Core.Connection;
 using RelaxDesk.Core.Protocol;
 using RelaxDesk.Core.Transfers;
+using RelaxDesk.Core.Transport;
 
 namespace RelaxDesk.Mobile;
 
@@ -53,38 +55,77 @@ internal sealed class SessionTransfers : IAsyncDisposable
     readonly AccessGate gate = new();
     readonly ManualTextClipboard text = new();
     readonly ClipboardContentSession? clipboard;
-    readonly FileTransferClient? files;
+    readonly FileTransferManager? jobs;
+    readonly SessionClient client;
+    readonly BandwidthCoordinator? bandwidth;
+    FileTransferClient? files;
+    Task? recovery;
+    public string Host => client.SupportsDurableUpload
+        ? client.VerifiedFingerprint + "/" + client.FileScope : client.VerifiedFingerprint;
+    public bool SupportsDurableUpload => client.SupportsDurableUpload;
     public CancellationToken Token { get; }
     public bool CanUpload => !Token.IsCancellationRequested && gate.Allows(SessionCapabilities.FileTransfer) && files?.Active == true;
     public bool CanCopy => !Token.IsCancellationRequested && gate.Allows(SessionCapabilities.ClipboardText) && clipboard?.Completion.IsCompleted == false;
     public string? Received => CanCopy ? text.Received : null;
     public bool Send(string? value) => CanCopy && text.Send(value);
 
-    public SessionTransfers(SessionClient client, CancellationToken token)
+    public SessionTransfers(SessionClient client, CancellationToken token, FileTransferManager? jobs = null, BandwidthCoordinator? bandwidth = null)
     {
         Token = token;
+        this.jobs = jobs;
+        this.bandwidth = bandwidth;
+        this.client = client;
         gate.Approve(client.Features);
-        if (client.Data is { } data) files = new(data, token, maximumBytesPerSecond: 20 * 1024 * 1024);
+        if (client.Data is { } data) Attach(data);
         if (client.ClipboardData is { } stream)
             clipboard = new(stream, () => text, gate, token, receiveFiles: false);
     }
 
-    public async Task Upload(string name, Stream source, Action<TransferProgress>? progress = null, CancellationToken ct = default)
+    void Attach(Stream stream)
     {
-        if (!CanUpload || string.IsNullOrWhiteSpace(name) || name is "." or ".." ||
-            name.IndexOfAny(['/', '\\', ':']) >= 0) throw new InvalidDataException();
-        using var linked = CancellationTokenSource.CreateLinkedTokenSource(Token, ct);
-        await files!.Upload(name, source, overwrite: false, linked.Token, progress: progress);
+        files = new(stream, Token, supportsResume: client.SupportsFileResume, supportsDurableUpload: SupportsDurableUpload) { Bandwidth = bandwidth };
+        if (CanUpload) jobs?.Attach(Host, files);
+    }
+
+    public void Recover(Packet offer)
+    {
+        if (!client.SupportsFileRecovery || !FileRecoveryProtocol.IsOffer(offer) || recovery != null)
+            throw new InvalidDataException("Unexpected file recovery offer");
+        recovery = RecoverAsync(offer);
+    }
+
+    async Task RecoverAsync(Packet offer)
+    {
+        try
+        {
+            if (files is { } previous)
+            {
+                jobs?.Detach(previous);
+                previous.RetireTransportForRecovery();
+                await previous.DisposeAsync();
+            }
+            var stream = await client.ReattachFile(offer, Token);
+            if (gate.Allows(SessionCapabilities.FileTransfer) && !Token.IsCancellationRequested) Attach(stream);
+            else stream.Dispose();
+        }
+        catch (Exception error) when (error is IOException or OperationCanceledException or
+            System.Security.Authentication.AuthenticationException or ObjectDisposedException) { }
     }
 
     public void Revoke(string feature)
     {
         gate.RevokeFeature(feature);
-        if (feature == SessionCapabilities.FileTransfer) files?.RetireTransportForRecovery();
+        if (feature == SessionCapabilities.FileTransfer && files is { } current)
+        {
+            jobs?.Detach(current, revoked: true);
+            current.RetireTransportForRecovery();
+        }
     }
 
     public async ValueTask DisposeAsync()
     {
+        if (recovery is not null) await recovery;
+        if (files is not null) jobs?.Detach(files);
         if (clipboard is not null) await clipboard.DisposeAsync();
         if (files is not null) await files.DisposeAsync();
     }

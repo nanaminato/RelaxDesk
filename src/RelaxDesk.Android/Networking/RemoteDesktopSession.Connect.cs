@@ -122,9 +122,11 @@ internal sealed partial class RemoteDesktopSession
             packet => { if (!controlQueue.TryWrite(packet)) throw new IOException("Control queue full"); });
 
         using var activeCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        await using var transfers = new SessionTransfers(client, activeCts.Token);
+        await using var transfers = new SessionTransfers(client, activeCts.Token, AndroidUploadSources.Jobs, bandwidth);
         Transfers = transfers;
         sessionCts = activeCts;
+        Connected = true;
+        Established?.Invoke();
 
         lock (videoSettingsLock)
             videoSettings = client.VideoVersion == VideoSettingsProtocol.Version && client.VideoSettings is { } initialVideo
@@ -344,7 +346,9 @@ internal sealed partial class RemoteDesktopSession
             RequestWallpaperThumbnail = RequestWallpaperThumbnail,
             RequestedInitialVideoSettings = offeredPreferences.RequestedSettings(allowScaling: !OriginalPicture),
             RequestPointerCompression = true,
-            RequestFileResume = false,
+            RequestFileResume = true,
+            RequestDurableUpload = true,
+            RequestFileRecovery = true,
             RequestAudioRecovery = true,
             SupportsSystemOpus = SystemAudioOpus.IsPackaged,
             AudioQuality = AudioQuality,
@@ -490,6 +494,7 @@ internal sealed partial class RemoteDesktopSession
                     var network = client.ReadVideoNetworkStatistics();
                     global::Android.Util.Log.Info("RelaxDeskContinuity", System.Text.Json.JsonSerializer.Serialize(new
                     {
+                        qos = bandwidth.Snapshot, file_path = client.FilePath.ToString(),
                         video_sequence = videoRecovery.LastSequence,
                         accepted_frames = videoRecovery.ReceivedFrames,
                         host_depth = client.HostVideoQueue?.Depth,

@@ -21,6 +21,7 @@ internal sealed partial class RemoteDesktopSession : IDisposable
 {
     readonly AndroidPipelineTelemetry telemetry = new();
     readonly AndroidPipelineDiagnostics diagnostics = new();
+    readonly BandwidthCoordinator bandwidth = new();
     readonly OutgoingControlQueue controlQueue = new(256);
     readonly PressedRemoteInputs pressedInputs = new();
     readonly PointerMetadataParser pointerParser = new();
@@ -55,6 +56,7 @@ internal sealed partial class RemoteDesktopSession : IDisposable
     SessionPaths UpdateSessionPaths(SessionClient client)
     {
         var paths = client.ReadSessionPaths();
+        bandwidth.SetPath(videoPaused == 0, sharedMedium: true, client.FilePath == SessionPath.Relay);
         string status = paths.Describe(
             (video, control) => AndroidStrings.Format("Viewer.SessionPaths", video, control),
             AndroidStrings.Get("Viewer.PathDirect"), includeTransport: true);
@@ -73,9 +75,12 @@ internal sealed partial class RemoteDesktopSession : IDisposable
         lock (audioLock)
         {
             audioMuted = muted;
-            if (audioPlayer is not null) audioPlayer.Muted = muted;
+            if (audioPlayer is not null) audioPlayer.Muted = muted || videoPaused != 0;
         }
     }
+    public (int Width, int Height) VideoSize { get; private set; }
+    public bool Connected { get; private set; }
+    public event Action? Established;
     public event Action<int, int>? VideoSizeChanged;
     public event Action<RemotePointerState>? PointerUpdated;
     public event Action<RemotePointerUpdate>? PointerStyleChanged;
@@ -138,19 +143,29 @@ internal sealed partial class RemoteDesktopSession : IDisposable
             currentSurface = surface;
             decoder?.SetSurface(surface);
         }
-        if (OriginalPicture && surface is not null && sessionCts is not null)
+        if (surface is not null && sessionCts is not null && videoPaused == 0)
+        {
+            videoQueue?.RequestRecovery();
             RequestKeyFrame();
+        }
     }
 
     public void SetVideoPaused(bool paused)
     {
         int next = paused ? 1 : 0;
         if (Interlocked.Exchange(ref videoPaused, next) == next) return;
-        if (Volatile.Read(ref supportsVideoPause) == 0 || sessionCts is not { IsCancellationRequested: false }) return;
-        if (!paused) videoQueue?.RequestRecovery();
-        long rev = Interlocked.Increment(ref sequence);
-        if (controlQueue.TryWrite(VideoPauseProtocol.Change(rev, paused)) && DiagnosticLogPreference.Enabled)
-            global::Android.Util.Log.Info("RelaxDesk", $"video_pause requested={paused}");
+        lock (audioLock) if (audioPlayer is not null) audioPlayer.Muted = paused || audioMuted;
+        if (Volatile.Read(ref supportsVideoPause) != 0 && sessionCts is { IsCancellationRequested: false })
+        {
+            long rev = Interlocked.Increment(ref sequence);
+            if (controlQueue.TryWrite(VideoPauseProtocol.Change(rev, paused)) && DiagnosticLogPreference.Enabled)
+                global::Android.Util.Log.Info("RelaxDesk", $"video_pause requested={paused}");
+        }
+        if (!paused && Connected)
+        {
+            videoQueue?.RequestRecovery();
+            RequestKeyFrame();
+        }
     }
 
     public bool SendInput(CoreRemoteInput input)

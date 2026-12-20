@@ -28,6 +28,12 @@ if (args is ["--serve-recovery-probe", var recoveryAsset])
     return;
 }
 
+if (args is ["--qos-matrix"])
+{
+    await BandwidthMatrix.Run();
+    return;
+}
+await BackgroundContracts.Run();
 ConnectionQrChecks.Run();
 SavedHostDocumentChecks.Run();
 RelayServerDocumentChecks.Run();

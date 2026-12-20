@@ -1,3 +1,4 @@
+using RelaxDesk.Mobile.Media;
 using System.Security.Authentication;
 using Android.App;
 using Android.Content.PM;
@@ -127,69 +128,55 @@ public sealed partial class RemoteSessionActivity
         passInput.Text = "";
     }
 
-    RemoteDesktopSession PrepareSession(bool retrying = false)
+    internal void BindSession(RemoteDesktopSession prepared, bool retrying)
     {
+        if (session == prepared || IsDestroyed || IsFinishing) return;
+        UnbindSession();
         HideKeyboard();
         sessionMenu?.Dismiss();
-        var thumbnailMode = DeviceThumbnailStore.GetMode(this);
-        var targetDeviceId = deviceId;
-        var prepared = new RemoteDesktopSession
-        {
-            PictureMode = pictureMode,
-            AudioQuality = AudioQualityPreference.Read(this),
-            VideoProfile = videoProfile,
-            RequestWallpaperThumbnail = targetDeviceId != Guid.Empty && thumbnailMode == ThumbnailSourceMode.Wallpaper,
-            KnownWallpaperSha256 = targetDeviceId != Guid.Empty && thumbnailMode == ThumbnailSourceMode.Wallpaper
-                ? DeviceThumbnailStore.ReadWallpaperHash(this, targetDeviceId)
-                : null
-        };
-        if (targetDeviceId != Guid.Empty && ApplicationContext is { } appContext)
-        {
-            prepared.WallpaperThumbnailReceived += (jpeg, sha256) =>
-            {
-                if (DeviceThumbnailStore.GetMode(appContext) == ThumbnailSourceMode.Wallpaper)
-                    _ = Task.Run(() => DeviceThumbnailStore.SaveJpeg(appContext, targetDeviceId, jpeg, sha256));
-            };
-        }
-        prepared.InputSuspended = true;
-        prepared.CaptureBeforeRetry = () => FreezeVideoAsync(prepared);
-        prepared.ConfigureVideo(videoPreferences);
         session = prepared;
         viewport.ResetPointer();
         cursorView.ApplyStyle(new(RemoteCursorMode.Default));
         prepared.AttachSurface(foreground ? activeSurface : null);
-        if (!foreground) prepared.SetVideoPaused(true);
+        prepared.SetVideoPaused(!foreground);
+        audioMuted = prepared.AudioMuted;
+        prepared.CaptureBeforeRetry = () => FreezeVideoAsync(prepared);
 
-        prepared.StatusChanged += msg => RunOnUiThread(() =>
+        prepared.StatusChanged += OnStatusChanged;
+        void OnStatusChanged(string msg) => RunOnUiThread(() =>
         {
             if (ReferenceEquals(session, prepared) && !IsFinishing) statusText.Text = msg;
         });
         inputRouter?.Trace.Reset();
-        prepared.InputsReleased += () => RunOnUiThread(() =>
+        prepared.InputsReleased += OnInputsReleased;
+        void OnInputsReleased() => RunOnUiThread(() =>
         {
             if (ReferenceEquals(session, prepared) && !IsFinishing)
                 inputRouter?.OnSessionInputsReleased();
         });
-        prepared.FirstFramePresented += () => RunOnUiThread(() =>
+        prepared.FirstFramePresented += OnFirstFramePresented;
+        void OnFirstFramePresented() => RunOnUiThread(() =>
         {
             if (!ReferenceEquals(session, prepared) || IsFinishing) return;
-            SessionKeepAliveService.Start(this);
+
             ClearFrozenVideo();
             reconnecting = false;
-            prepared.InputSuspended = false;
+            prepared.InputSuspended = !foreground;
             FluentMotion.AnimateOverlayOut(connectOverlay, EnterImmersiveMode);
             FluentMotion.AnimateEntrance(sessionPill, offsetDp: -12f, durationMs: FluentMotion.NormalMs);
             secureAttentionBtn.Visibility = prepared.SupportsSecureAttention ? ViewStates.Visible : ViewStates.Gone;
             ApplyResponsiveLayout();
             uiHandler?.PostDelayed(() => CaptureDesktopThumbnail(prepared), 1500);
         });
-        prepared.VideoSizeChanged += (w, h) => RunOnUiThread(() =>
+        prepared.VideoSizeChanged += OnVideoSizeChanged;
+        void OnVideoSizeChanged(int w, int h) => RunOnUiThread(() =>
         {
             if (!ReferenceEquals(session, prepared) || IsFinishing) return;
             viewport.SetVideoSize(w, h);
             UpdateVideoSurfaceLayout();
         });
-        prepared.PointerUpdated += ptr => RunOnUiThread(() =>
+        prepared.PointerUpdated += OnPointerUpdated;
+        void OnPointerUpdated(RemotePointerState ptr) => RunOnUiThread(() =>
         {
             if (!ReferenceEquals(session, prepared) || IsFinishing) return;
             cursorView.ApplyRemoteState(ptr);
@@ -199,7 +186,8 @@ public sealed partial class RemoteSessionActivity
                     cursorView.UpdateLocalPosition(vx, vy);
             }
         });
-        prepared.PointerStyleChanged += update => RunOnUiThread(() =>
+        prepared.PointerStyleChanged += OnPointerStyleChanged;
+        void OnPointerStyleChanged(RemotePointerUpdate update) => RunOnUiThread(() =>
         {
             if (ReferenceEquals(session, prepared) && !IsFinishing && !IsDestroyed)
                 cursorView.ApplyStyle(update);
@@ -218,24 +206,29 @@ public sealed partial class RemoteSessionActivity
         ResetTrafficHud();
         hudText.Text = "";
         ScheduleHudTick(prepared, sampleTraffic: true);
-        return prepared;
+        unsubscribe = () =>
+        {
+            prepared.InputsReleased -= OnInputsReleased;
+            prepared.FirstFramePresented -= OnFirstFramePresented;
+            prepared.VideoSizeChanged -= OnVideoSizeChanged;
+            prepared.StatusChanged -= OnStatusChanged;
+            prepared.PointerUpdated -= OnPointerUpdated;
+            prepared.PointerStyleChanged -= OnPointerStyleChanged;
+            prepared.CaptureBeforeRetry = null;
+        };
+        if (prepared.VideoSize is { Width: > 0 } size) OnVideoSizeChanged(size.Width, size.Height);
+        if (prepared.HasPresentedFrame) OnFirstFramePresented();
+        else if (retrying) statusText.Text = AndroidStrings.Get("status_reconnecting");
     }
 
-    Task<RemoteDesktopSession?> ReplaceSessionAsync(RemoteDesktopSession previous, CancellationToken token)
+    Action? unsubscribe;
+    internal void UnbindSession()
     {
-        var ready = new TaskCompletionSource<RemoteDesktopSession?>(TaskCreationOptions.RunContinuationsAsynchronously);
-        RunOnUiThread(() =>
-        {
-            if (!ReferenceEquals(session, previous) || token.IsCancellationRequested || IsFinishing || IsDestroyed)
-            {
-                ready.TrySetResult(null);
-                return;
-            }
-            ResetTouchInput();
-            previous.Dispose();
-            ready.TrySetResult(PrepareSession(retrying: true));
-        });
-        return ready.Task;
+        inputRouter?.ReleaseAll("session_detached");
+        ResetTouchInput();
+        unsubscribe?.Invoke();
+        unsubscribe = null;
+        session = null;
     }
 
     void BeginSessionConnect(string ip, int port, string username, string password)
@@ -271,149 +264,22 @@ public sealed partial class RemoteSessionActivity
             return;
         }
 
-        var cts = new CancellationTokenSource();
-        sessionCts = cts;
-        var activeSession = PrepareSession();
-
-        _ = Task.Run(async () =>
+        var owner = RemoteSessionManager.Acquire(this, ip, port, username);
+        if (!owner.Matches(ip, port, username, route))
         {
-            string endMessage = AndroidStrings.Get("disconnected");
-            bool credentialsRejected = false;
-            bool replaced = false;
-            try
-            {
-                activeSession = await RunReconnectLoopAsync(
-                    activeSession, ip, port, username, password, route, saved, directEntry,
-                    pinToUse, pathPreference, additional, cts.Token).ConfigureAwait(false);
-            }
-            catch (Exception error)
-            {
-                (endMessage, credentialsRejected, replaced) = MapSessionError(error, cts.IsCancellationRequested);
-            }
-            finally
-            {
-                SessionKeepAliveService.Stop(this);
-                password = "";
-                if (DiagnosticLogPreference.Enabled)
-                    global::Android.Util.Log.Info("RelaxDesk", $"session_end replaced={replaced} cancelled={cts.IsCancellationRequested}");
-            }
-
-            FinishSessionOnUi(activeSession, ip, port, username, route, endMessage, credentialsRejected, replaced);
-        });
-    }
-
-    async Task<RemoteDesktopSession> RunReconnectLoopAsync(
-        RemoteDesktopSession activeSession,
-        string ip,
-        int port,
-        string username,
-        string password,
-        DeviceRelayTarget? route,
-        SavedHostEntry? saved,
-        SavedHostEntry directEntry,
-        string pinToUse,
-        ConnectionPathPreference pathPreference,
-        IReadOnlyList<ConnectionEndpoint>? additional,
-        CancellationToken sessionToken)
-    {
-        string? approvedPin = null;
-        var outage = new System.Diagnostics.Stopwatch();
-        int retry = 0;
-        bool recoveringDesktop = false;
-        bool recoveringNetwork = false;
-        bool preferRelayTcp = false;
-        while (true)
-        {
-            bool recovering = retry > 0;
-            using var attempt = CancellationTokenSource.CreateLinkedTokenSource(sessionToken);
-            if (recovering)
-            {
-                var remaining = ConnectionRecovery.RecoveryWindow - outage.Elapsed;
-                if (remaining <= TimeSpan.Zero) throw new TimeoutException(AndroidStrings.Get("err_reconnect_exhausted"));
-                attempt.CancelAfter(remaining);
-            }
-            var visible = new System.Diagnostics.Stopwatch();
-            activeSession.FirstFramePresented += () =>
-            {
-                visible.Start();
-                if (recovering) attempt.CancelAfter(Timeout.InfiniteTimeSpan);
-            };
-            string? verified = null;
-            var observedSession = activeSession;
-            using var network = AndroidDefaultNetworkWatch.Start(this, () => observedSession.HasPresentedFrame,
-                observedSession.NotifyNetworkChanged);
-            try
-            {
-                await activeSession.RunAsync(ip, port, approvedPin ?? pinToUse, username, password,
-                    AndroidDeviceKey.OpenProbeKey,
-                    (pin, token) => recovering || route is not null && !route.MatchesFingerprint(pin)
-                        ? Task.FromResult(false) : ConfirmServerCertificateAsync(pin, token),
-                    pin =>
-                    {
-                        verified = pin;
-                        if (!recovering && route is null)
-                            ConnectionStore.SaveOrUpdate(this, directEntry with
-                            { Fingerprint = pin, Username = username, LastUsedUtcTicks = DateTime.UtcNow.Ticks });
-                        else if (!recovering && route is not null && pin != pinToUse && route.MatchesFingerprint(pin) &&
-                            ConnectionStore.FindRelay(this, route) is { } verifiedRelay)
-                            ConnectionStore.SaveOrUpdate(this, verifiedRelay with { Fingerprint = pin });
-                    }, attempt.Token,
-                    recovering ? null : ConfirmSessionTakeoverAsync,
-                    recovering ? null : ConfirmRdpTakeoverAsync, reconnectOnly: recovering, relayTarget: route,
-                    preferTcp: preferRelayTcp, videoTransport: videoTransport, stunHost: relayStunHost, requestTotp: RequestTotpAsync,
-                    additionalDirectEndpoints: preferRelayTcp && pathPreference != ConnectionPathPreference.DirectOnly ? null : additional,
-                    directPathCache: network is not null && (!preferRelayTcp || pathPreference == ConnectionPathPreference.DirectOnly) && HasLanPermission()
-                        ? AndroidDefaultNetworkWatch.DirectPaths : null,
-                    deviceProfileId: saved?.Id ?? Guid.Empty, pathPreference: pathPreference,
-                    requiredDirectEndpoint: saved?.RequiredDirectEndpoint,
-                    directoryAliases: route == saved?.Relay ? saved?.AdditionalDirectoryAliases : null,
-                    allowLocalCandidates: HasLanPermission()).ConfigureAwait(false);
-                return activeSession;
-            }
-            catch (Exception error) when (!sessionToken.IsCancellationRequested)
-            {
-                if (activeSession.HasPresentedFrame)
-                {
-                    approvedPin = verified ?? approvedPin;
-                    if (visible.Elapsed >= TimeSpan.FromSeconds(10))
-                    {
-                        retry = 0;
-                        outage.Reset();
-                        recoveringDesktop = false;
-                        recoveringNetwork = false;
-                    }
-                }
-                var transportRecovery = ConnectionRecovery.EvaluateTransportFailure(error, approvedPin is not null,
-                    activeSession.RequiresTcpRecovery, recoveringNetwork, activeSession.NetworkChangePending, route is not null);
-                recoveringNetwork = transportRecovery.RecoveringNetwork;
-                preferRelayTcp |= videoTransport == NetworkMode.Auto && transportRecovery.ForceTcp;
-                bool retryDesktop = ConnectionRecovery.CanRetryDesktop(error, recoveringDesktop);
-                if (approvedPin is null || !(retryDesktop || transportRecovery.Retry)) throw;
-                if (!outage.IsRunning) outage.Start();
-                recoveringDesktop |= retryDesktop;
-                var delay = ConnectionRecovery.Delay(++retry, outage.Elapsed, Random.Shared.NextDouble());
-                if (delay is null) throw new TimeoutException(AndroidStrings.Get("err_reconnect_exhausted"), error);
-                if (DiagnosticLogPreference.Enabled)
-                    global::Android.Util.Log.Info("RelaxDesk", $"reconnect_wait attempt={retry} desktop={recoveringDesktop} cause={error.GetType().Name} delay_ms={(int)delay.Value.TotalMilliseconds}");
-                var replacement = await ReplaceSessionAsync(activeSession, sessionToken).ConfigureAwait(false);
-                if (replacement is null) return activeSession;
-                activeSession = replacement;
-                RunOnUiThread(() =>
-                {
-                    if (!IsFinishing && !IsDestroyed) statusText.Text = AndroidStrings.Get("status_reconnecting");
-                });
-                bool networkAvailable = false;
-                if (recoveringNetwork && network is not null)
-                    networkAvailable = await network.WaitForNewDefaultNetwork(delay.Value, sessionToken).ConfigureAwait(false);
-                else
-                    await Task.Delay(delay.Value, sessionToken).ConfigureAwait(false);
-                if (DiagnosticLogPreference.Enabled)
-                    global::Android.Util.Log.Info("RelaxDesk", $"reconnect_resume attempt={retry} trigger={(networkAvailable ? "default-network" : "backoff")}");
-            }
+            ShowConnectionProgress(false);
+            statusText.Text = AndroidStrings.Get("session_busy");
+            return;
         }
+        if (OperatingSystem.IsAndroidVersionAtLeast(33) &&
+            CheckSelfPermission("android.permission.POST_NOTIFICATIONS") != Permission.Granted &&
+            !ShouldShowRequestPermissionRationale("android.permission.POST_NOTIFICATIONS"))
+            RequestPermissions(["android.permission.POST_NOTIFICATIONS"], 33);
+        owner.Attach(this);
+        owner.Connect(ip, port, username, password, route, saved, directEntry, pinToUse, pathPreference, additional);
     }
 
-    static (string Message, bool CredentialsRejected, bool Replaced) MapSessionError(Exception error, bool cancelled) => error switch
+    internal static (string Message, bool CredentialsRejected, bool Replaced) MapSessionError(Exception error, bool cancelled) => error switch
     {
         System.OperationCanceledException when cancelled => (AndroidStrings.Get("disconnected"), false, false),
         GuestSignalingException => (AndroidStrings.Get("Devices.GuestSignalingFailed"), false, false),
@@ -447,7 +313,7 @@ public sealed partial class RemoteSessionActivity
         _ => ($"{error.GetType().Name}: {error.Message}", false, false)
     };
 
-    void FinishSessionOnUi(
+    internal void FinishSessionOnUi(
         RemoteDesktopSession activeSession,
         string ip,
         int port,
@@ -463,10 +329,8 @@ public sealed partial class RemoteSessionActivity
             ResetTouchInput();
             ClearFrozenVideo();
             reconnecting = false;
-            activeSession.Dispose();
-            session = null;
-            sessionCts?.Dispose();
-            sessionCts = null;
+            UnbindSession();
+            manager = null;
             if (IsFinishing || IsDestroyed) return;
             if (replaced)
             {
@@ -483,7 +347,6 @@ public sealed partial class RemoteSessionActivity
             ShowConnectionProgress(false);
             if (credentialsRejected)
             {
-                PasswordStore.Clear(this, ip, port, username, route);
                 passInput.Text = "";
                 if (foreground) passInput.RequestFocus();
             }
@@ -495,20 +358,20 @@ public sealed partial class RemoteSessionActivity
         });
     }
 
-    Task<bool> ConfirmSessionTakeoverAsync(CancellationToken ct) => ConnectionConfirmation.Show(this,
+    internal Task<bool> ConfirmSessionTakeoverAsync(CancellationToken ct) => ConnectionConfirmation.Show(this,
         AndroidStrings.Get("takeover_title"),
         AndroidStrings.Get("takeover_msg"),
         AndroidStrings.Get("takeover_accept"), ct);
 
-    Task<bool> ConfirmRdpTakeoverAsync(CancellationToken ct) => ConnectionConfirmation.Show(this,
+    internal Task<bool> ConfirmRdpTakeoverAsync(CancellationToken ct) => ConnectionConfirmation.Show(this,
         AndroidStrings.Get("takeover_title"),
         AndroidStrings.Get("rdp_takeover_msg"),
         AndroidStrings.Get("takeover_accept"), ct);
 
-    Task<bool> ConfirmServerCertificateAsync(string fingerprint, CancellationToken ct) =>
+    internal Task<bool> ConfirmServerCertificateAsync(string fingerprint, CancellationToken ct) =>
         ConnectionConfirmation.VerifyHost(this, fingerprint, ct);
 
-    async Task<TotpAnswer?> RequestTotpAsync(CancellationToken ct)
+    internal async Task<TotpAnswer?> RequestTotpAsync(CancellationToken ct)
     {
         var completion = new TaskCompletionSource<TotpAnswer?>(TaskCreationOptions.RunContinuationsAsynchronously);
         AlertDialog? dialog = null;

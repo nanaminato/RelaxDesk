@@ -1,0 +1,88 @@
+using RelaxDesk.Core.Transport;
+using RelaxDesk.Core.Transfers;
+using RelaxDesk.Mobile.Media;
+
+internal static class BackgroundContracts
+{
+    sealed class Sources : IUploadSources
+    {
+        public Task<UploadSource> Open(UploadJob job, CancellationToken token) =>
+            Task.FromResult(new UploadSource(new MemoryStream([1, 2, 3])));
+        public void Release(UploadJob job, bool releaseGrant) { }
+    }
+
+    public static async Task Run()
+    {
+        int count = 0;
+        void Check(bool condition)
+        {
+            if (!condition) throw new InvalidOperationException($"Background contract {count + 1}");
+            count++;
+        }
+        var slot = new SessionSlot<SessionLifetime>();
+        int created = 0;
+        var sessions = await Task.WhenAll(Enumerable.Range(0, 64).Select(_ => Task.Run(() =>
+            slot.Acquire(() => { Interlocked.Increment(ref created); return new(); }))));
+        using var owner = sessions.First();
+        Check(created == 1 && sessions.All(s => s.SessionId == owner.SessionId));
+        long generation = owner.Advance();
+        using var attempt = owner.Attempt();
+        attempt.Cancel();
+        Check(!owner.Token.IsCancellationRequested);
+        using var next = owner.Attempt();
+        Check(owner.Current(owner.Advance()) && !owner.Current(generation) && !next.IsCancellationRequested);
+        owner.Stop();
+        Check(next.IsCancellationRequested && slot.Release(owner));
+        using var replacement = slot.Acquire(() => new());
+        Check(!slot.Release(owner) && replacement == slot.Current);
+
+        string dir = Directory.CreateTempSubdirectory("rd-upload-").FullName;
+        try
+        {
+            var sources = new Sources();
+            var jobs = new FileTransferManager(dir, sources);
+            var a = jobs.Enqueue("host A", "content://fixture/1", "a.bin");
+            var b = jobs.Enqueue("host B", "content://fixture/2", "b.bin");
+            var c = jobs.Enqueue("host A", "content://fixture/3", "c.bin");
+            jobs.Pause(a);
+            jobs.Cancel(b);
+            jobs.Cancel(b);
+            var restored = new FileTransferManager(dir, sources);
+            Check(restored.Snapshot().Single(j => j.Id == a) is { State: UploadState.Paused, Reason: "user" });
+            Check(restored.Snapshot().Single(j => j.Id == b).State == UploadState.Cancelled);
+            Check(restored.Snapshot().Single(j => j.Id == c).Reason == "restart");
+            restored.Resume(b);
+            Check(restored.Snapshot().Single(j => j.Id == b).State == UploadState.Cancelled);
+            restored.Resume(c);
+            using var session = new CancellationTokenSource();
+            await using var files = new FileTransferClient(new MemoryStream(), session.Token);
+            restored.Attach("host B", files);
+            await Task.Delay(20);
+            Check(restored.Snapshot().Single(j => j.Id == c).State == UploadState.Queued);
+            Check(restored.Snapshot().Single(j => j.Id == a).State == UploadState.Paused);
+            try { await files.QueryUpload(a, "", session.Token); Check(false); }
+            catch (TransferRejectedException e) { Check(e.Code == "resume-unavailable"); }
+        }
+        finally { Directory.Delete(dir, true); }
+
+        var qos = new BandwidthCoordinator(65536);
+        List<int> order = [];
+        Task Mark(int number) { lock (order) order.Add(number); return Task.CompletedTask; }
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+        var first = qos.Send(SendPriority.File, 8192, () => Mark(3), timeout.Token);
+        using var cancel = new CancellationTokenSource();
+        var cancelled = qos.Send(SendPriority.File, 8192, () => Mark(-1), cancel.Token);
+        var last = qos.Send(SendPriority.File, 8192, () => Mark(4), timeout.Token);
+        cancel.Cancel();
+        try { await cancelled; Check(false); } catch (OperationCanceledException) { Check(true); }
+        await qos.Send(SendPriority.Control, 0, () => Mark(1), timeout.Token);
+        await qos.Send(SendPriority.Media, 1024, () => Mark(2), timeout.Token);
+        await Task.WhenAll(first, last);
+        Check(order.SequenceEqual([1, 2, 3, 4]) && qos.Snapshot.Waiting == 0);
+        qos.ObserveControl(1, 0, 10);
+        long before = qos.Snapshot.Budget;
+        qos.ObserveControl(15, 5, 90);
+        Check(qos.Snapshot.Budget < before);
+        Console.WriteLine($"PASS {count} background ownership, journal, priority and cancellation checks");
+    }
+}

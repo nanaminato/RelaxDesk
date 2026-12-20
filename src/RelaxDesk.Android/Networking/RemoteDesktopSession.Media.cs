@@ -9,6 +9,7 @@ using RelaxDesk.Core.Input;
 using RelaxDesk.Core.Media;
 using RelaxDesk.Core.Protocol;
 using RelaxDesk.Core.Transport;
+using RelaxDesk.Core.Transfers;
 using RelaxDesk.Mobile.Media;
 
 namespace RelaxDesk.Mobile;
@@ -18,7 +19,7 @@ internal sealed partial class RemoteDesktopSession
     async Task RunControlWriterAsync(SessionClient client, CancellationToken ct)
     {
         long writtenSequence = 0;
-        await foreach (var packet in controlQueue.ReadAllAsync(ct).ConfigureAwait(false))
+        await foreach (var packet in controlQueue.ReadAllAsync(ct, (_, ms) => bandwidth.ObserveControl(ms, controlQueue.Depth)).ConfigureAwait(false))
         {
             var ordered = packet.Kind is QuicRecoveryProtocol.IceDescriptionKind or QuicRecoveryProtocol.ResultKind or QuicRecoveryProtocol.ControlReadyKind
                 ? packet : packet with { Sequence = ++writtenSequence };
@@ -30,10 +31,10 @@ internal sealed partial class RemoteDesktopSession
                 (videoSettings ?? throw new InvalidDataException("Missing video settings session")).BindRequestSequence(ordered.Sequence);
             if (ordered.Kind == "ping-v2")
             {
-                if (ordered.QueryVideoQueue is null) networkProbe.Sent(ordered.Sequence);
+                if (packet.Sequence == 0 && ordered.QueryVideoQueue is null) networkProbe.Sent(ordered.Sequence);
                 pendingPings[ordered.Sequence] = (Stopwatch.GetTimestamp(), packet.Sequence);
             }
-            await client.WriteControl(ordered, ct).ConfigureAwait(false);
+            await bandwidth.Send(SendPriority.Control, 0, () => client.WriteControl(ordered, ct), ct).ConfigureAwait(false);
         }
     }
 
@@ -117,7 +118,7 @@ internal sealed partial class RemoteDesktopSession
                     })) : null;
                 lock (audioLock)
                 {
-                    player.Muted = audioMuted;
+                    player.Muted = audioMuted || videoPaused != 0;
                     audioPlayer = player;
                     audioPathStatus = AndroidStrings.Format("Viewer.AudioPath",
                         SessionPaths.Label(path, AndroidStrings.Get("Viewer.PathDirect"), includeTransport: true)) +
@@ -215,6 +216,11 @@ internal sealed partial class RemoteDesktopSession
                 if (ConnectionRecovery.IsExplicitEnd(packet))
                     throw new RemoteSessionEndedException(packet.EndReason);
 
+                if (packet.Kind == FileRecoveryProtocol.OfferKind)
+                {
+                    Transfers?.Recover(packet);
+                    continue;
+                }
                 if (packet.Kind == AudioRecoveryProtocol.OfferKind)
                 {
                     if (client.SupportsAudioRecovery && AudioRecoveryProtocol.IsOffer(packet, 0))
@@ -307,6 +313,7 @@ internal sealed partial class RemoteDesktopSession
         double rtt = Stopwatch.GetElapsedTime(sent.Timestamp).TotalMilliseconds;
         onPong();
         client.Latency.Pong(rtt, client.SupportsMediaClock ? packet.VideoQueue?.Clock100Ns : null);
+        bandwidth.ObserveControl(bandwidth.Snapshot.ControlQueueMs, controlQueue.Depth, rtt);
         telemetry.RecordRtt(rtt);
         var sample = telemetry.Sample();
         if (!OriginalPicture && Volatile.Read(ref videoPaused) == 0 && videoSettings is { } settings)
@@ -355,6 +362,7 @@ internal sealed partial class RemoteDesktopSession
                 PictureMode == AndroidPictureMode.H264 && frame.Codec != MediaCodec.H264)
                 throw new NotSupportedException(AndroidStrings.Get("video_codec_unavailable"));
             Interlocked.Add(ref mediaBytes, frame.Data.Length);
+            bandwidth.Delivered(0, frame.Data.Length);
             long losslessStarted = 0;
             if (lossless is not null)
             {
@@ -378,6 +386,7 @@ internal sealed partial class RemoteDesktopSession
             {
                 lastW = frame.Width;
                 lastH = frame.Height;
+                VideoSize = (lastW, lastH);
                 VideoSizeChanged?.Invoke(lastW, lastH);
             }
 
