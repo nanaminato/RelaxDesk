@@ -68,7 +68,11 @@ Windows Viewer 的显示设置控制主会话窗口的 Windows 组合键归属�
 
 Android 后台会话由 RemoteSessionManager 管理，文件任务独立记录到应用私有目录。新端可协商 `durable-upload-v1`，沿用 v2 二进制分块。见[后台会话与上传调度](design/ANDROID-BACKGROUND-UPLOAD-QOS.md)和[分环境验收结果](acceptance/ANDROID-BACKGROUND-UPLOAD.md)。
 
-Android 的上传和下载共用 `FileTransferManager`、任务日志与现有前台服务。用户主动查询当前的 Windows 复制清单，需同时具备 `clipboard.files` 和 `file.transfer` 授权。文件通道按页列出本次复制的顶层文件，用户选择后按原始清单 ID 逐个下载。切换剪贴板不会把已确认的任务改指向新内容。复制引用仅留在内存，文件通道替换、撤权或进程重启后不重新提交。下载写到 Android MediaStore 的待发布记录，校验长度和 SHA-256 后发布。取消或失败时清理未发布记录，冷启动时按应用私有记录回收残留项。详见[手机端操作](guides/ANDROID-VIEWER.md)和[下载验收](acceptance/ANDROID-CLIPBOARD-DOWNLOAD.md)。
+Android 的上传和下载共用 `FileTransferManager`、任务日志与现有前台服务。用户主动查询当前的 Windows 复制清单，需同时具备 `clipboard.files` 和 `file.transfer` 授权。未协商新能力时沿用单次连接内的文件下载。新版 Android 另行协商 `clipboard-download-v1`，要求持久上传、设备签名身份、文件恢复范围及剪贴板文件授权。沿用已认证的有序文件流，不增加监听端口。
+
+- `download-pin` 只接受当前会话中已复制的顶层选择。主机遍历时排除重解析点，以相对路径、类型、长度、卷及文件标识、创建和修改时间固定清单。每个根最多 10,000 项，`download-page` 每页最多 64 项。任务使用独立随机 256 位凭据并绑定已验证设备，主机保留最多 128 份、合计 50,000 项的内存清单。独立于 8 份剪贴板历史，24 小时未访问、恢复范围清除或 Host 进程退出会失效。
+- Android 在私有目录保存清单、任务凭据、已提交条目序号及待发布 MediaStore 行的引用。一个顶层文件夹作为一项任务，空目录也记录在清单中。确认追加任务时，先让当前文件流排空已发送的窗口，再处理清单请求。退出、暂停或连接重建后，按实际待发布文件长度重新计算 SHA-256 前缀。
+- `download-open` 复查授权和源文件身份，只能读取已固定清单中的文件。主机校验前缀后按请求偏移发送剩余二进制块。接收端核对完整长度和 SHA-256 后逐文件发布。暂停保留当前部分，完成或取消时尝试通过 `download-release` 释放清单，离线未送达的释放请求由主机超时回收。详见[手机端操作](guides/ANDROID-VIEWER.md)和[下载验收](acceptance/ANDROID-CLIPBOARD-DOWNLOAD.md)。
 
 文件传输使用第二版数据帧，Host、Windows Viewer 和 Android 连接端需配套更新。仍使用会话绑定的独立加密流。控制消息保持长度前缀和 JSON。文件块改用 4 字节小端长度、1 字节标识 0x02、32 字节 ASCII 请求 ID、8 字节小端序号、8 字节小端偏移量和 1 至 65536 字节原始数据。接收端检查长度、序号、请求、偏移和权限，完整文件仍须通过 SHA-256 校验。
 
