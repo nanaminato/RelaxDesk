@@ -1,6 +1,6 @@
 # RelaxNetLab 弱网与 QUIC 复测
 
-后续抓包、自动画质与 Android 原生 QUIC 实测见[第二轮报告](NETLAB-ADAPTIVE.md)。
+后续抓包、自动画质与 Android 原生 QUIC 实测见[第二轮报告](NETLAB-ADAPTIVE.md)。复核时 Windows 实际出口协商速率为 100 Mbps。本文的 500 Mbps 仅为整形配置，真实 500 Mbps 链路尚未验证。
 
 2026-12-20，在 RelaxDesk `1f6ef849` 的基础上开发，性能调整为 `0a2dfd19`，测试工具为 `cdf9c048`。配套 RelaxNetLab `b2c3d1e` 从 `cfeb89d` 派生。Windows x64、.NET 11、SM-X510 Android 16。历史基线和仍需专用设备完成的项目见[首次验收](ANDROID-BACKGROUND-UPLOAD.md)。
 
