@@ -36,7 +36,7 @@ start_relay() {
   docker run --pull never -d --name "$name" -p 127.0.0.1::8443 \
     --mount "type=volume,src=$name,dst=/data" \
     --mount "type=bind,src=$tmp/relay.pfx,dst=/certs/relay.pfx,readonly" \
-    -e "Access__Mode=$mode" -e Relay__MaxSessions=3 -e Kestrel__Certificates__Default__Path=/certs/relay.pfx \
+    -e "Access__Mode=$mode" -e "Relay__MaxSessions=${2:-3}" -e Kestrel__Certificates__Default__Path=/certs/relay.pfx \
     -e Kestrel__Certificates__Default__Password "$image" >/dev/null
   url="https://$(docker port "$name" 8443/tcp)"
   if ! curl -fsS --retry 10 --retry-delay 1 --retry-all-errors --max-time 4 \
@@ -67,5 +67,14 @@ if [[ $# -eq 3 ]]; then
   load_id=$(directory_id)
   openssl x509 -in "$tmp/cert.pem" -outform der -out "$tmp/relay.cer"
   python3 packaging/relay/measure.py "$arch" "$name" "$url" "$tmp/relay.cer" "$3"
+  test "$(directory_id)" = "$load_id"
+
+  # Restore the standard session limit on a clean volume without relaxing rate limits.
+  docker rm -f "$name" >/dev/null
+  docker volume rm "$name" >/dev/null
+  docker volume create "$name" >/dev/null
+  start_relay Public 128
+  load_id=$(directory_id)
+  python3 packaging/relay/capacity.py "$arch" "$name" "$url" "$tmp/relay.cer" "$3"
   test "$(directory_id)" = "$load_id"
 fi

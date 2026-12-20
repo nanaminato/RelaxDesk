@@ -84,7 +84,8 @@ internal static partial class DeviceRelayChecks
         public ValueTask DisposeAsync() => _received.DisposeAsync();
     }
 
-    public static async Task RunContainer(string origin, string certificate, string? hostPath, TimeSpan? soakDuration = null)
+    public static async Task RunContainer(string origin, string certificate, string? hostPath, TimeSpan? soakDuration = null,
+        int? capacitySessions = null)
     {
         using var cert = X509CertificateLoader.LoadCertificateFromFile(certificate);
         var server = new Uri(origin);
@@ -109,8 +110,14 @@ internal static partial class DeviceRelayChecks
         using var client = new HttpClient(Handler()) { BaseAddress = server };
         var identity = await client.GetFromJsonAsync<DeviceDirectoryServer>("/v1/directory", ct.Token)
                        ?? throw new IOException("Container directory unavailable");
+        var settings = new DeviceDirectorySettings(server, identity.ServerId, serverPin ?? throw new IOException("Missing Relay TLS fingerprint"));
+        if (capacitySessions is int sessions)
+        {
+            await RunCapacity(settings, Handler, sessions, (int)soakDuration!.Value.TotalSeconds, ct.Token);
+            return;
+        }
         var folder = Directory.CreateTempSubdirectory("relaxdesk-relay-container-");
-        try { await Run(new(server, identity.ServerId, serverPin ?? throw new IOException("Missing Relay TLS fingerprint")), Handler,
+        try { await Run(settings, Handler,
             hostPath, folder.FullName, ct.Token, soakDuration: soakDuration, relayOnly: true); }
         finally { folder.Delete(recursive: true); }
     }

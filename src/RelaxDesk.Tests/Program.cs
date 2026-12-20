@@ -192,6 +192,12 @@ switch (args)
     }
     case ["--relay-container", var relayOrigin, var relayCertificate, var containerHostPath]:
         await DeviceRelayChecks.RunContainer(relayOrigin, relayCertificate, containerHostPath); return;
+    case ["--relay-container-capacity", var capacityOrigin, var capacityCert, var capacityCount, var duration]:
+        if (!int.TryParse(capacityCount, out int capacitySessions) || capacitySessions is < 1 or > 128 ||
+            !int.TryParse(duration, out int seconds) || seconds is < 15 or > 7200 || seconds % 15 != 0)
+            throw new ArgumentException("Expected 1–128 sessions and 15–7200 seconds in 15-second windows");
+        await DeviceRelayChecks.RunContainer(capacityOrigin, capacityCert, null, TimeSpan.FromSeconds(seconds), capacitySessions);
+        return;
     case ["--relay-container-soak", var soakOrigin, var soakCertificate, var containerSeconds]:
         await DeviceRelayChecks.RunContainer(soakOrigin, soakCertificate, hostPath: null, soakDuration: RelaySoakDuration(containerSeconds));
         return;

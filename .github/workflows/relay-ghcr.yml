@@ -8,9 +8,8 @@ on:
       - '.github/workflows/relay-ghcr.yml'
       - 'packaging/relay/Dockerfile'
       - 'packaging/relay/test-image.sh'
-      - 'packaging/relay/measure.py'
-      - 'packaging/relay/test_measure.py'
-      - 'src/RelaxDesk.Tests/Rendezvous/DeviceRelayChecks.cs'
+      - 'packaging/relay/*.py'
+      - 'src/RelaxDesk.Tests/Rendezvous/DeviceRelayChecks*.cs'
       - 'src/RelaxDesk.Tests/RelaxDesk.Tests.csproj'
       - 'src/RelaxDesk.Tests/Program.cs'
       - 'src/RelaxDesk.Rendezvous/**'
@@ -18,13 +17,25 @@ on:
       - 'src/RelaxDesk.Core/**'
       - 'Directory.Build.*'
       - 'global.json'
+  schedule:
+    - cron: '23 3 * * 0'
   workflow_dispatch:
+    inputs:
+      soak_minutes:
+        description: Continuous load duration in minutes
+        type: choice
+        options: ['10', '60', '120']
+        default: '10'
+      test_only:
+        description: Measure capacity without publishing to GHCR
+        type: boolean
+        default: true
 
 permissions:
   contents: read
 
 concurrency:
-  group: relay-ghcr-${{ github.ref }}
+  group: relay-ghcr-${{ github.ref }}-${{ (github.event_name == 'schedule' || inputs.test_only) && 'measure' || 'publish' }}
   cancel-in-progress: false
 
 env:
@@ -44,7 +55,8 @@ jobs:
     env:
       ARCH: ${{ matrix.arch }}
       RID: ${{ matrix.rid }}
-    timeout-minutes: 15
+      RELAY_SOAK_MINUTES: ${{ github.event_name == 'schedule' && '60' || inputs.soak_minutes || '10' }}
+    timeout-minutes: 145
     permissions:
       contents: read
     outputs:
@@ -74,7 +86,7 @@ jobs:
       - name: Build the native load generator and check the performance gates
         run: |
           set -euo pipefail
-          python3 packaging/relay/test_measure.py -v
+          python3 -m unittest discover -s packaging/relay -p 'test_*.py' -v
           dotnet build src/RelaxDesk.Tests -c Release -o build/relay-load
       - name: Build the native Linux image
         run: |
@@ -85,12 +97,17 @@ jobs:
             --label "org.opencontainers.image.version=$GITHUB_REF_NAME" \
             --label "org.opencontainers.image.title=RelaxDesk Relay" \
             -f packaging/relay/Dockerfile -t "$IMAGE:sha-$GITHUB_SHA-$ARCH" build/relay-publish
-      - name: Run native HTTPS, concurrent WSS and performance checks
+      - name: Run native HTTPS, WSS, capacity tiers and sustained load
         run: |
           set -euo pipefail
           bash packaging/relay/test-image.sh "$IMAGE:sha-$GITHUB_SHA-$ARCH" "$ARCH" build/relay-load/RelaxDesk.Tests.dll
           jq -e --arg arch "$ARCH" --arg sha "$GITHUB_SHA" \
             '.status == "PASS" and .architecture == $arch and .commit == $sha' build/relay-results/report.json
+          jq -e --arg arch "$ARCH" --arg sha "$GITHUB_SHA" --argjson minutes "$RELAY_SOAK_MINUTES" '
+            .status == "PASS" and .architecture == $arch and .commit == $sha and
+            .capacity_floor == 128 and [.tiers[].sessions] == [1,8,32,64,96,128] and
+            all(.tiers[]; .status == "PASS") and .soak.status == "PASS" and
+            .soak.sessions == 32 and .soak.seconds >= ($minutes * 60)' build/relay-results/capacity.json
       - name: Retain measurements even on failure
         if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
@@ -101,12 +118,14 @@ jobs:
           retention-days: 14
           overwrite: true
       - name: Save the exact tested image
+        if: github.event_name != 'schedule' && !inputs.test_only
         id: archive
         run: |
           set -euo pipefail
           docker image save -o build/relay.tar "$IMAGE:sha-$GITHUB_SHA-$ARCH"
           echo "$ARCH=$(sha256sum build/relay.tar | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        if: steps.archive.outcome == 'success'
         with:
           name: relay-image-${{ matrix.arch }}
           path: build/relay.tar
@@ -117,6 +136,7 @@ jobs:
 
   # This dependency covers the entire matrix. No test job can write to GHCR.
   publish:
+    if: github.event_name != 'schedule' && !inputs.test_only
     needs: test
     strategy:
       fail-fast: false
