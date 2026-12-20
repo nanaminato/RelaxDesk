@@ -233,10 +233,11 @@ public sealed class FileTransferClient : IAsyncDisposable
         catch (Exception error) when (error is ChannelInterrupted or InvalidDataException) { FailChannel(error); throw; }
         finally { _operation.Release(); }
     }
-    public async Task<string?> LatestClipboardOffer(CancellationToken ct)
+    public async Task<string?> LatestClipboardOffer(CancellationToken ct, bool waitForChannel = false)
     {
         if(!SupportsClipboardFiles)throw new InvalidOperationException("File clipboard not negotiated");
-        if(!await _operation.WaitAsync(0,ct))return null;
+        if (waitForChannel) await _operation.WaitAsync(ct);
+        else if (!await _operation.WaitAsync(0, ct)) return null;
         try
         {
             string id=Guid.NewGuid().ToString("N");
@@ -253,18 +254,24 @@ public sealed class FileTransferClient : IAsyncDisposable
 
     public async Task<ClipboardFiles> ReadClipboardOffer(string offerId,CancellationToken ct)
     {
-        if(!SupportsClipboardFiles||!ClipboardFiles.IsOfferId(offerId))throw new InvalidDataException("Invalid clipboard offer ID");
-        var paths=new List<string>();
+        return new ClipboardFiles((await ListClipboardOffer(offerId, ct)).Select(entry => entry.Path).ToArray());
+    }
+
+    public async Task<TransferEntry[]> ListClipboardOffer(string offerId, CancellationToken ct)
+    {
+        if (!SupportsClipboardFiles || !ClipboardFiles.IsOfferId(offerId))
+            throw new InvalidDataException("Invalid clipboard offer ID");
+        var items = new List<TransferEntry>();
         for(int offset=0;offset<ClipboardFiles.MaximumEntries;offset+=TransferLimits.ListPage)
         {
             var entries=await List(offerId,offset,ct);
-            paths.AddRange(entries.Select(entry=>entry.Path));
+            items.AddRange(entries);
             if(entries.Length<TransferLimits.ListPage)break;
         }
-        var files=new ClipboardFiles(paths.ToArray());
+        var files=new ClipboardFiles(items.Select(item => item.Path).ToArray());
         if(!ClipboardFiles.Valid(files)||files.Paths.Any(path=>!path.StartsWith(offerId+"/",StringComparison.Ordinal)||path.AsSpan(offerId.Length+1).Contains('/')))
             throw new InvalidDataException("Invalid clipboard offer entries");
-        return files;
+        return items.ToArray();
     }
 
     public async Task CreateDirectory(string relative, CancellationToken ct)
@@ -559,7 +566,8 @@ public sealed class FileTransferClient : IAsyncDisposable
         }
         finally
         {
-            if (sink is not null) await sink.DisposeAsync(); _operation.Release();
+            try { if (sink is not null) await sink.DisposeAsync(); }
+            finally { _operation.Release(); }
             if (success && resume is not null) resume.Token = null;
         }
     }

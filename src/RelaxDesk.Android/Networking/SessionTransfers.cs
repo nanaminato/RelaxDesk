@@ -40,6 +40,8 @@ internal sealed class ManualTextClipboard : IContentClipboard
     {
         lock (sync)
         {
+            // Accept a file announcement without writing it to Android's clipboard.
+            // Only an explicit user request will query the current offer and its sizes.
             writtenVersion = snapshot.Version;
             if (!started || expectedVersion != writtenVersion) return false;
             snapshot = new(++writtenVersion, content.Text is null ? null : new(Text: content.Text), Echo: true);
@@ -65,6 +67,12 @@ internal sealed class SessionTransfers : IAsyncDisposable
     public bool SupportsDurableUpload => client.SupportsDurableUpload;
     public CancellationToken Token { get; }
     public bool CanUpload => !Token.IsCancellationRequested && gate.Allows(SessionCapabilities.FileTransfer) && files?.Active == true;
+    public bool CanDownload => CanUpload && gate.Allows(SessionCapabilities.ClipboardFiles);
+    public Task<DownloadSelection> PreviewDownloads(CancellationToken ct) =>
+        CanDownload && files is { } current && jobs != null
+            ? jobs.Preview(current, ct)
+            : throw new TransferRejectedException("access-denied");
+
     public bool CanCopy => !Token.IsCancellationRequested && gate.Allows(SessionCapabilities.ClipboardText) && clipboard?.Completion.IsCompleted == false;
     public string? Received => CanCopy ? text.Received : null;
     public bool Send(string? value) => CanCopy && text.Send(value);
@@ -78,13 +86,15 @@ internal sealed class SessionTransfers : IAsyncDisposable
         gate.Approve(client.Features);
         if (client.Data is { } data) Attach(data);
         if (client.ClipboardData is { } stream)
-            clipboard = new(stream, () => text, gate, token, receiveFiles: false);
+            clipboard = new(stream, () => text, gate, token, receiveFiles: gate.Allows(SessionCapabilities.ClipboardFiles));
     }
 
     void Attach(Stream stream)
     {
-        files = new(stream, Token, supportsResume: client.SupportsFileResume, supportsDurableUpload: SupportsDurableUpload) { Bandwidth = bandwidth };
-        if (CanUpload) jobs?.Attach(Host, files);
+        files = new(stream, Token, supportsResume: client.SupportsFileResume,
+            supportsClipboardFiles: gate.Allows(SessionCapabilities.ClipboardFiles),
+            supportsDurableUpload: SupportsDurableUpload) { Bandwidth = bandwidth };
+        if (CanUpload) jobs?.Attach(Host, files, () => CanDownload);
     }
 
     public void Recover(Packet offer)
@@ -115,6 +125,8 @@ internal sealed class SessionTransfers : IAsyncDisposable
     public void Revoke(string feature)
     {
         gate.RevokeFeature(feature);
+        if (feature == SessionCapabilities.ClipboardFiles && files is { } source)
+            jobs?.ExpireDownloads(source, "access-denied");
         if (feature == SessionCapabilities.FileTransfer && files is { } current)
         {
             jobs?.Detach(current, revoked: true);

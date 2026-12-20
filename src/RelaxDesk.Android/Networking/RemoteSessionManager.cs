@@ -34,8 +34,8 @@ internal sealed class RemoteSessionManager
     bool started, transfersOnly;
     volatile string? verifiedHost;
     public string? HostIdentity => active?.Transfers?.Host ?? verifiedHost;
-    public UploadJob[] Pending => AndroidUploadSources.Jobs.Snapshot()
-        .Where(j => j.Host == HostIdentity && j.Pending && j.State != UploadState.Cancelling).ToArray();
+    public TransferJob[] Pending => AndroidUploadSources.Jobs.Snapshot()
+        .Where(j => j.Host == HostIdentity && j.Pending && j.State != TransferState.Cancelling).ToArray();
 
     public string? EndMessage { get; private set; }
 
@@ -63,7 +63,7 @@ internal sealed class RemoteSessionManager
         });
     }
 
-    public void ContinueUploads()
+    public void ContinueTransfers()
     {
         transfersOnly = true;
         void Check()

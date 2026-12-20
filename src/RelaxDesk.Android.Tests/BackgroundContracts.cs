@@ -6,9 +6,9 @@ internal static class BackgroundContracts
 {
     sealed class Sources : IUploadSources
     {
-        public Task<UploadSource> Open(UploadJob job, CancellationToken token) =>
+        public Task<UploadSource> Open(TransferJob job, CancellationToken token) =>
             Task.FromResult(new UploadSource(new MemoryStream([1, 2, 3])));
-        public void Release(UploadJob job, bool releaseGrant) { }
+        public void Release(TransferJob job, bool releaseGrant) { }
     }
 
     public static async Task Run()
@@ -48,18 +48,18 @@ internal static class BackgroundContracts
             jobs.Cancel(b);
             jobs.Cancel(b);
             var restored = new FileTransferManager(dir, sources);
-            Check(restored.Snapshot().Single(j => j.Id == a) is { State: UploadState.Paused, Reason: "user" });
-            Check(restored.Snapshot().Single(j => j.Id == b).State == UploadState.Cancelled);
+            Check(restored.Snapshot().Single(j => j.Id == a) is { State: TransferState.Paused, Reason: "user" });
+            Check(restored.Snapshot().Single(j => j.Id == b).State == TransferState.Cancelled);
             Check(restored.Snapshot().Single(j => j.Id == c).Reason == "restart");
             restored.Resume(b);
-            Check(restored.Snapshot().Single(j => j.Id == b).State == UploadState.Cancelled);
+            Check(restored.Snapshot().Single(j => j.Id == b).State == TransferState.Cancelled);
             restored.Resume(c);
             using var session = new CancellationTokenSource();
             await using var files = new FileTransferClient(new MemoryStream(), session.Token);
             restored.Attach("host B", files);
             await Task.Delay(20);
-            Check(restored.Snapshot().Single(j => j.Id == c).State == UploadState.Queued);
-            Check(restored.Snapshot().Single(j => j.Id == a).State == UploadState.Paused);
+            Check(restored.Snapshot().Single(j => j.Id == c).State == TransferState.Queued);
+            Check(restored.Snapshot().Single(j => j.Id == a).State == TransferState.Paused);
             try { await files.QueryUpload(a, "", session.Token); Check(false); }
             catch (TransferRejectedException e) { Check(e.Code == "resume-unavailable"); }
         }

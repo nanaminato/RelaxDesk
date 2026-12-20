@@ -286,6 +286,8 @@ switch (args)
         await LargeFileResumeSmoke.Run(largeResumeHost,largeResumeFixtures);return;
     case ["--file-root-contracts", var fileFixture]:
         await FileTransferContracts.Run(fileFixture); return;
+    case ["--mobile-downloads"]:
+        await MobileDownloadSmoke.Run(); return;
     case [var mobileHost, "--mobile-uploads", var mobileFixtures]:
         await FileTransferSmoke.Run(mobileHost, mobileFixtures, mobile: true); return;
     case [var fileHost, var fileMode, var fileOutput] when fileMode is "--file-transfer":

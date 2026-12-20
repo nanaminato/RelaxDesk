@@ -5,23 +5,25 @@ using RelaxDesk.Core.Transfers;
 
 namespace RelaxDesk.Mobile.Media;
 
-public enum UploadState { Queued, Running, Waiting, Paused, Cancelling, Cancelled, Completed, Failed }
+public enum TransferState { Queued, Running, Waiting, Paused, Cancelling, Cancelled, Completed, Failed }
 
-public sealed record UploadJob(Guid Id, string Host, string Source, string Path, string Credential,
-    UploadState State = UploadState.Queued, string Reason = "", long Length = -1, string? Hash = null,
-    long Confirmed = 0, bool Durable = false, double Speed = 0)
+public sealed record TransferJob(Guid Id, string Host, string Source, string Path, string Credential,
+    TransferState State = TransferState.Queued, string Reason = "", long Length = -1, string? Hash = null,
+    long Confirmed = 0, bool Durable = false, double Speed = 0, bool Download = false, string? LocalUri = null)
 {
-    public bool Pending => State is UploadState.Queued or UploadState.Running or UploadState.Waiting or UploadState.Cancelling;
+    // The host's copied-file reference is valid only on the original connection.
+    [JsonIgnore] public string? OfferPath { get; init; }
+    public bool Pending => State is TransferState.Queued or TransferState.Running or TransferState.Waiting or TransferState.Cancelling;
     public override string ToString() => $"{Id:N} {State} {Confirmed}/{Length}";
 }
 
-[JsonSerializable(typeof(UploadJob[]))]
-internal sealed partial class UploadJson : JsonSerializerContext;
+[JsonSerializable(typeof(TransferJob[]))]
+internal sealed partial class TransferJson : JsonSerializerContext;
 
 public interface IUploadSources
 {
-    Task<UploadSource> Open(UploadJob job, CancellationToken token);
-    void Release(UploadJob job, bool releaseGrant);
+    Task<UploadSource> Open(TransferJob job, CancellationToken token);
+    void Release(TransferJob job, bool releaseGrant);
 }
 
 public sealed class UploadSource(Stream stream, IDisposable? owner = null) : IAsyncDisposable
@@ -36,12 +38,12 @@ public sealed class UploadSource(Stream stream, IDisposable? owner = null) : IAs
 
 // One pump per private journal. Only a single operation can own the ordered file stream.
 // Commands are recorded before signalling the worker, including when no connection exists.
-public sealed class FileTransferManager
+public sealed partial class FileTransferManager
 {
     readonly Lock sync = new();
     readonly string journal;
     readonly IUploadSources sources;
-    readonly List<UploadJob> jobs;
+    readonly List<TransferJob> jobs;
     readonly HashSet<Guid> verified = [];
     FileTransferClient? channel;
     string? host;
@@ -50,21 +52,24 @@ public sealed class FileTransferManager
     bool pumping;
     long revision;
     public long Revision => Interlocked.Read(ref revision);
-    public UploadJob[] Snapshot() { lock (sync) return jobs.ToArray(); }
+    public TransferJob[] Snapshot() { lock (sync) return jobs.ToArray(); }
 
-    public FileTransferManager(string directory, IUploadSources sources)
+    public FileTransferManager(string directory, IUploadSources sources, IDownloadStore? downloads = null)
     {
         this.sources = sources;
+        this.downloads = downloads;
         Directory.CreateDirectory(directory);
         journal = System.IO.Path.Combine(directory, "uploads.json");
         jobs = File.Exists(journal)
-            ? (JsonSerializer.Deserialize(File.ReadAllBytes(journal), UploadJson.Default.UploadJobArray)
+            ? (JsonSerializer.Deserialize(File.ReadAllBytes(journal), TransferJson.Default.TransferJobArray)
                 ?? throw new InvalidDataException()).ToList() : [];
         for (int i = 0; i < jobs.Count; i++)
         {
             var job = jobs[i];
-            if (job.State is UploadState.Running or UploadState.Queued or UploadState.Waiting)
-                jobs[i] = job with { State = UploadState.Paused, Reason = "restart", Speed = 0 };
+            if (job.Download && job.Pending)
+                jobs[i] = job with { State = TransferState.Failed, Reason = "expired", Speed = 0 };
+            else if (job.State is TransferState.Running or TransferState.Queued or TransferState.Waiting)
+                jobs[i] = job with { State = TransferState.Paused, Reason = "restart", Speed = 0 };
         }
     }
 
@@ -72,7 +77,7 @@ public sealed class FileTransferManager
     {
         using (var stream = new FileStream(journal + ".tmp", FileMode.Create, FileAccess.Write, FileShare.None))
         {
-            JsonSerializer.Serialize(stream, jobs.ToArray(), UploadJson.Default.UploadJobArray);
+            JsonSerializer.Serialize(stream, jobs.ToArray(), TransferJson.Default.TransferJobArray);
             stream.Flush(true);
         }
         File.Move(journal + ".tmp", journal, true);
@@ -82,25 +87,41 @@ public sealed class FileTransferManager
     public Guid Enqueue(string identity, string source, string name)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(identity);
-        var job = new UploadJob(Guid.NewGuid(), identity, source, TransferPaths.Relative(name),
+        var job = new TransferJob(Guid.NewGuid(), identity, source, TransferPaths.Relative(name),
             Convert.ToHexString(RandomNumberGenerator.GetBytes(32)));
         lock (sync)
         {
-            jobs.RemoveAll(j => j.State is UploadState.Completed or UploadState.Cancelled);
-            if (jobs.Count >= 64) throw new TransferRejectedException("busy");
-            jobs.Add(job);
-            try { Save(); } catch { jobs.Remove(job); throw; }
-            Wake();
+            AddJobs([job]);
         }
         return job.Id;
     }
 
-    public void Attach(string identity, FileTransferClient client)
+    void AddJobs(TransferJob[] batch)
+    {
+        int excess = jobs.Count + batch.Length - MaximumJobs;
+        var removable = jobs.Where(j => j.Id != running && (j.State is TransferState.Completed or TransferState.Cancelled ||
+            j.Download && j.State == TransferState.Failed)).Take(Math.Max(0, excess)).ToArray();
+        if (removable.Length < excess) throw new TransferRejectedException("busy");
+        foreach (var old in removable) jobs.Remove(old);
+        jobs.AddRange(batch);
+        try { Save(); }
+        catch
+        {
+            jobs.RemoveRange(jobs.Count - batch.Length, batch.Length);
+            jobs.AddRange(removable);
+            throw;
+        }
+        Wake();
+    }
+
+    public void Attach(string identity, FileTransferClient client, Func<bool>? allowDownload = null)
     {
         lock (sync)
         {
+            if (channel != null && channel != client) Detach(channel);
+            downloadGrant = allowDownload;
             for (int i = 0; i < jobs.Count; i++)
-                if (jobs[i].Host == identity && jobs[i].State == UploadState.Cancelling)
+                if (jobs[i].Host == identity && jobs[i].State == TransferState.Cancelling)
                     jobs[i] = jobs[i] with { Reason = "" };
             host = identity;
             channel = client;
@@ -113,44 +134,49 @@ public sealed class FileTransferManager
         lock (sync)
         {
             if (channel != client) return;
+            ExpireDownloads(client, revoked ? "access-denied" : "expired");
             channel = null;
+            downloadGrant = null;
             verified.Clear();
             if (revoked)
-                foreach (var item in jobs.Where(j => j.Host == host && j.Pending && j.State != UploadState.Cancelling).ToArray())
+                foreach (var item in jobs.Where(j => j.Host == host && j.Pending && j.State != TransferState.Cancelling).ToArray())
                     Pause(item.Id, "access-denied");
             slice?.Cancel();
         }
     }
 
-    public void Pause(Guid id, string reason = "user") => Command(id, UploadState.Paused, reason);
-    public void Resume(Guid id) => Command(id, UploadState.Queued, "");
-    public void Cancel(Guid id) => Command(id, UploadState.Cancelling, "");
+    public void Pause(Guid id, string reason = "user") => Command(id, TransferState.Paused, reason);
+    public void Resume(Guid id) => Command(id, TransferState.Queued, "");
+    public void Cancel(Guid id) => Command(id, TransferState.Cancelling, "");
 
-    void Command(Guid id, UploadState state, string reason)
+    void Command(Guid id, TransferState state, string reason)
     {
         lock (sync)
         {
             int i = jobs.FindIndex(j => j.Id == id);
             if (i < 0) return;
             var job = jobs[i];
-            if (job.State is UploadState.Completed or UploadState.Cancelled or UploadState.Cancelling) return;
-            if (state == UploadState.Queued && job.State is not (UploadState.Paused or UploadState.Failed)) return;
-            if (state == UploadState.Paused && !job.Pending) return;
-            if (state == UploadState.Cancelling && !job.Durable && running != id) state = UploadState.Cancelled;
-            jobs[i] = job with { State = state, Reason = reason, Speed = 0 };
+            if (job.Download && (state != TransferState.Cancelling || !job.Pending)) return;
+            if (job.State is TransferState.Completed or TransferState.Cancelled or TransferState.Cancelling) return;
+            if (state == TransferState.Queued && job.State is not (TransferState.Paused or TransferState.Failed)) return;
+            if (state == TransferState.Paused && !job.Pending) return;
+            if (state == TransferState.Cancelling && !job.Durable && running != id) state = TransferState.Cancelled;
+            jobs[i] = job with { State = state, Reason = reason, Speed = 0,
+                OfferPath = state == TransferState.Cancelled ? null : job.OfferPath };
             try { Save(); } catch { jobs[i] = job; throw; }
             verified.Remove(id);
             if (running == id) slice?.Cancel();
-            if (state == UploadState.Cancelled || state == UploadState.Cancelling && running != id) Cleanup(jobs[i]);
+            if (state == TransferState.Cancelled || state == TransferState.Cancelling && running != id) Cleanup(jobs[i]);
             Wake();
         }
     }
 
-    void Cleanup(UploadJob job)
+    void Cleanup(TransferJob job)
     {
+        if (job.Download) return;
         verified.Remove(job.Id);
         try { sources.Release(job, !jobs.Any(j => j.Id != job.Id && j.Source == job.Source &&
-            j.State is not (UploadState.Completed or UploadState.Cancelled or UploadState.Cancelling))); }
+            j.State is not (TransferState.Completed or TransferState.Cancelled or TransferState.Cancelling))); }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
     }
 
@@ -165,72 +191,94 @@ public sealed class FileTransferManager
     {
         while (true)
         {
-            UploadJob job;
+            TransferJob job;
             FileTransferClient client;
             CancellationToken token;
             lock (sync)
             {
-                int i = jobs.FindIndex(j => j.Host == host && j.State == UploadState.Cancelling && j.Reason != "retry-cancel");
-                if (i < 0) i = jobs.FindIndex(j => j.Host == host && j.State is UploadState.Queued or UploadState.Waiting);
+                int i = jobs.FindIndex(j => j.Host == host && j.State == TransferState.Cancelling && j.Reason != "retry-cancel");
+                if (i < 0) i = jobs.FindIndex(j => j.Host == host && j.State is TransferState.Queued or TransferState.Waiting);
                 if (i < 0 || channel is not { Active: true } connected) { pumping = false; return; }
                 client = connected;
                 job = jobs[i];
-                if (job.State != UploadState.Cancelling)
-                    job = jobs[i] = job with { State = UploadState.Running, Reason = "", Speed = 0 };
+                if (job.State != TransferState.Cancelling)
+                    job = jobs[i] = job with { State = TransferState.Running, Reason = "", Speed = 0 };
                 running = job.Id;
                 slice = new();
                 token = slice.Token;
                 Interlocked.Increment(ref revision);
             }
 
-            UploadState result = UploadState.Completed;
+            TransferState result = TransferState.Completed;
             string reason = "";
+            SavedDownload? saved = null;
             try
             {
-                if (job.State == UploadState.Cancelling)
+                if (job.Download) saved = await Receive(job, client, token);
+                else if (job.State == TransferState.Cancelling)
                 {
                     if (!job.Durable || !await client.CancelUpload(job.Id, job.Credential, token))
-                        result = UploadState.Cancelled;
+                        result = TransferState.Cancelled;
                 }
-                else if (!await Send(job, client, token)) result = UploadState.Queued;
+                else if (!await Send(job, client, token)) result = TransferState.Queued;
             }
             catch (Exception error) when (error is not OutOfMemoryException)
             {
                 bool lost = !client.Active || token.IsCancellationRequested;
-                result = lost ? UploadState.Waiting : UploadState.Failed;
+                result = lost ? TransferState.Waiting : TransferState.Failed;
                 reason = lost ? "network" : error is TransferRejectedException rejected ? rejected.Code : "file-io";
-                if (reason == "cancelled") result = UploadState.Cancelled;
+                if (job.Download && lost) (result, reason) = (TransferState.Failed, "expired");
+                if (reason == "cancelled") result = TransferState.Cancelled;
             }
             lock (sync)
             {
                 int i = jobs.FindIndex(j => j.Id == job.Id);
                 var latest = jobs[i];
-                // Once the Host reports atomic commit, a late cancel cannot undo it.
-                if (result is not (UploadState.Completed or UploadState.Cancelled))
+                // A late cancel cannot undo a completed commit on either endpoint.
+                if (result is not (TransferState.Completed or TransferState.Cancelled))
                 {
-                    if (latest.State == UploadState.Cancelling)
+                    if (latest.State == TransferState.Cancelling)
                     {
-                        result = latest.Durable ? UploadState.Cancelling : UploadState.Cancelled;
-                        reason = job.State == UploadState.Cancelling && channel == client ? "retry-cancel" : "";
+                        result = latest.Durable ? TransferState.Cancelling : TransferState.Cancelled;
+                        reason = job.State == TransferState.Cancelling && channel == client ? "retry-cancel" : "";
                     }
-                    else if (latest.State is UploadState.Paused or UploadState.Queued)
+                    else if (latest.State is TransferState.Paused or TransferState.Queued or TransferState.Failed)
                         (result, reason) = (latest.State, latest.Reason);
                 }
                 jobs.RemoveAt(i);
                 var final = latest with { State = result, Reason = reason, Speed = 0,
-                    Confirmed = result == UploadState.Completed ? latest.Length : latest.Confirmed };
+                    OfferPath = null, LocalUri = saved?.Uri, Path = saved?.Name ?? latest.Path,
+                    Confirmed = result == TransferState.Completed ? latest.Length : latest.Confirmed };
                 jobs.Add(final);
+                if (!client.Active) ExpireDownloads(client);
                 slice!.Dispose();
                 slice = null;
                 running = default;
-                if (result is UploadState.Completed or UploadState.Cancelled or UploadState.Cancelling) Cleanup(final);
+                if (result is TransferState.Completed or TransferState.Cancelled or TransferState.Cancelling) Cleanup(final);
                 try { Save(); }
                 catch (Exception error) when (error is IOException or UnauthorizedAccessException) { pumping = false; return; }
             }
         }
     }
 
-    async Task<bool> Send(UploadJob job, FileTransferClient client, CancellationToken token)
+    Action<TransferProgress> Track(Guid id)
+    {
+        long lastSaved = Environment.TickCount64;
+        return p =>
+        {
+            lock (sync)
+            {
+                int i = jobs.FindIndex(j => j.Id == id);
+                jobs[i] = jobs[i] with { Confirmed = p.Completed, Speed = p.BytesPerSecond };
+                Interlocked.Increment(ref revision);
+                if (jobs[i].Download || Environment.TickCount64 - lastSaved < 1000) return;
+                Save();
+                lastSaved = Environment.TickCount64;
+            }
+        };
+    }
+
+    async Task<bool> Send(TransferJob job, FileTransferClient client, CancellationToken token)
     {
         if (job.Durable && !client.SupportsDurableUpload) throw new TransferRejectedException("resume-unavailable");
         await using var source = await sources.Open(job, token);
@@ -258,32 +306,19 @@ public sealed class FileTransferManager
             Save();
         }
 
-        long lastSaved = Environment.TickCount64;
-        void Progress(TransferProgress p)
-        {
-            lock (sync)
-            {
-                int i = jobs.FindIndex(j => j.Id == job.Id);
-                jobs[i] = jobs[i] with { Confirmed = p.Completed, Speed = p.BytesPerSecond };
-                Interlocked.Increment(ref revision);
-                if (Environment.TickCount64 - lastSaved < 1000) return;
-                Save();
-                lastSaved = Environment.TickCount64;
-            }
-        }
         bool Yield()
         {
             lock (sync) return jobs.Any(j => j.Host == host && j.Id != job.Id &&
-                (j.State == UploadState.Cancelling && j.Reason != "retry-cancel" ||
-                 j.State is UploadState.Queued or UploadState.Waiting));
+                (j.State == TransferState.Cancelling && j.Reason != "retry-cancel" ||
+                 j.State is TransferState.Queued or TransferState.Waiting));
         }
         bool Urgent()
         {
-            lock (sync) return jobs.Any(j => j.Host == host && j.Id != job.Id &&
-                j.State == UploadState.Cancelling && j.Reason != "retry-cancel");
+            lock (sync) return previewing > 0 || jobs.Any(j => j.Host == host && j.Id != job.Id &&
+                j.State == TransferState.Cancelling && j.Reason != "retry-cancel");
         }
         var ticket = client.SupportsDurableUpload ? new DurableUpload(job.Id, job.Credential, hash!, Yield, Urgent) : null;
-        await client.Upload(job.Path, stream, false, token, progress: Progress, durable: ticket);
+        await client.Upload(job.Path, stream, false, token, progress: Track(job.Id), durable: ticket);
         return ticket?.Yielded != true;
     }
 }

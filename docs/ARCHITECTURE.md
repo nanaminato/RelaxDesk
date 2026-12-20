@@ -68,6 +68,8 @@ Windows Viewer 的显示设置控制主会话窗口的 Windows 组合键归属�
 
 Android 后台会话由 RemoteSessionManager 管理，文件任务独立记录到应用私有目录。新端可协商 `durable-upload-v1`，沿用 v2 二进制分块。见[后台会话与上传调度](design/ANDROID-BACKGROUND-UPLOAD-QOS.md)和[分环境验收结果](acceptance/ANDROID-BACKGROUND-UPLOAD.md)。
 
+Android 的上传和下载共用 `FileTransferManager`、任务日志与现有前台服务。用户主动查询当前的 Windows 复制清单，需同时具备 `clipboard.files` 和 `file.transfer` 授权。文件通道按页列出本次复制的顶层文件，用户选择后按原始清单 ID 逐个下载。切换剪贴板不会把已确认的任务改指向新内容。复制引用仅留在内存，文件通道替换、撤权或进程重启后不重新提交。下载写到 Android MediaStore 的待发布记录，校验长度和 SHA-256 后发布。取消或失败时清理未发布记录，冷启动时按应用私有记录回收残留项。详见[手机端操作](guides/ANDROID-VIEWER.md)和[下载验收](acceptance/ANDROID-CLIPBOARD-DOWNLOAD.md)。
+
 文件传输使用第二版数据帧，Host、Windows Viewer 和 Android 连接端需配套更新。仍使用会话绑定的独立加密流。控制消息保持长度前缀和 JSON。文件块改用 4 字节小端长度、1 字节标识 0x02、32 字节 ASCII 请求 ID、8 字节小端序号、8 字节小端偏移量和 1 至 65536 字节原始数据。接收端检查长度、序号、请求、偏移和权限，完整文件仍须通过 SHA-256 校验。
 
 收发双方每 4 块确认一次累计偏移，尾批不足 4 块也要确认。初始窗口为 2 批，按确认延迟在 1 至 4 批间调整，最多允许 1 MiB 文件数据在途。暂停和低速等待时，使用当前任务 ID 的单向心跳，不占用确认序列。中断后，锁定源文件保留至多 17 个内存哈希状态，以覆盖接收端可能确认的前缀。Windows 原生 QUIC 仅对文件优先级的流开放 32 个并发发送槽，每槽最多 16 KiB。

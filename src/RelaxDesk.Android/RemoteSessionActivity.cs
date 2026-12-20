@@ -341,18 +341,19 @@ public sealed partial class RemoteSessionActivity : Activity, ISurfaceHolderCall
             CaptureDesktopThumbnail(active);
         if (manager is { } owner && owner.Pending is { Length: > 0 } pending)
         {
+            bool canPause = pending.All(job => !job.Download);
+            string[] options = canPause ? ["tasks_keep", "tasks_pause", "tasks_cancel"] : ["tasks_keep", "tasks_cancel"];
             AndroidTheme.CreateDialogBuilder(this)
                 .SetTitle(AndroidStrings.Get("tasks_disconnect"))!
-                .SetItems([AndroidStrings.Get("tasks_keep"), AndroidStrings.Get("tasks_pause"),
-                    AndroidStrings.Get("tasks_cancel")], (_, e) =>
+                .SetItems(options.Select(key => AndroidStrings.Get(key)).ToArray(), (_, e) =>
                 {
-                    if (e.Which == 0) owner.ContinueUploads();
+                    if (e.Which == 0) owner.ContinueTransfers();
                     else
                     {
                         var jobs = AndroidUploadSources.Jobs;
                         foreach (var job in pending)
                         {
-                            if (e.Which == 1) jobs.Pause(job.Id);
+                            if (canPause && e.Which == 1) jobs.Pause(job.Id);
                             else jobs.Cancel(job.Id);
                         }
                         StopSession();
@@ -396,7 +397,7 @@ public sealed partial class RemoteSessionActivity : Activity, ISurfaceHolderCall
     {
         base.OnStart();
         foreground = true;
-        WatchUploads();
+        WatchTransfers();
         deviceMonitor?.Start(uiHandler);
         ApplyExternalInputPreferences();
         if (RemoteSessionManager.Current is { } owner &&
@@ -409,7 +410,7 @@ public sealed partial class RemoteSessionActivity : Activity, ISurfaceHolderCall
         else if (manager is { EndMessage: { } reason })
         {
             manager = null;
-            DismissUploadBanner(immediate: true);
+            DismissTransferBanner(immediate: true);
             sessionPill.Visibility = extraKeysBar.Visibility = hudText.Visibility = ViewStates.Gone;
             FluentMotion.AnimateOverlayIn(connectOverlay, connectCard);
             ShowConnectionProgress(false);

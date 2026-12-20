@@ -338,7 +338,7 @@ public sealed partial class RemoteSessionActivity
                 Finish();
                 return;
             }
-            DismissUploadBanner(immediate: true);
+            DismissTransferBanner(immediate: true);
             sessionPill.Visibility = ViewStates.Gone;
             extraKeysBar.Visibility = ViewStates.Gone;
             hudText.Visibility = ViewStates.Gone;

@@ -14,8 +14,8 @@ internal sealed class AndroidUploadSources(Context app) : IUploadSources
     static string DirectoryPath(Context app) => Path.Combine(app.NoBackupFilesDir!.AbsolutePath, "uploads");
     readonly Lazy<FileTransferManager> jobs = new(() =>
     {
-        var manager = new FileTransferManager(DirectoryPath(app), Instance);
-        var active = manager.Snapshot().Where(j => j.State is not (UploadState.Completed or UploadState.Cancelled or UploadState.Cancelling))
+        var manager = new FileTransferManager(DirectoryPath(app), Instance, new AndroidDownloads(app));
+        var active = manager.Snapshot().Where(j => !j.Download && j.State is not (TransferState.Completed or TransferState.Cancelled or TransferState.Cancelling))
             .Select(j => j.Id.ToString("N")).ToHashSet();
         foreach (string path in Directory.EnumerateFiles(DirectoryPath(app), "*.stage*"))
             if (path.EndsWith(".tmp", StringComparison.Ordinal) || !active.Contains(Path.GetFileNameWithoutExtension(path)))
@@ -32,8 +32,8 @@ internal sealed class AndroidUploadSources(Context app) : IUploadSources
         Jobs.Enqueue(host, uri.ToString()!, name);
     }
 
-    string Stage(UploadJob job) => Path.Combine(DirectoryPath(app), job.Id.ToString("N") + ".stage");
-    public Task<UploadSource> Open(UploadJob job, CancellationToken token)
+    string Stage(TransferJob job) => Path.Combine(DirectoryPath(app), job.Id.ToString("N") + ".stage");
+    public Task<UploadSource> Open(TransferJob job, CancellationToken token)
     {
         var resolver = app.ContentResolver!;
         var uri = Uri.Parse(job.Source)!;
@@ -41,7 +41,7 @@ internal sealed class AndroidUploadSources(Context app) : IUploadSources
         return OpenSeekableUploadSourceAsync(resolver, uri, DirectoryPath(app), Stage(job), persistent, token);
     }
 
-    public void Release(UploadJob job, bool releaseGrant)
+    public void Release(TransferJob job, bool releaseGrant)
     {
         File.Delete(Stage(job));
         if (!releaseGrant) return;

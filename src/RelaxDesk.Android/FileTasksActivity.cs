@@ -1,4 +1,5 @@
 using Android.App;
+using Android.Content;
 using Android.OS;
 using Android.Widget;
 using RelaxDesk.Mobile.Media;
@@ -13,7 +14,7 @@ public sealed class FileTasksActivity : Activity
     LinearLayout list = null!;
     long revision = -1;
     readonly Dictionary<Guid, TextView> statusViews = [];
-    UploadJob[] previous = [];
+    TransferJob[] previous = [];
     Guid? sessionId;
     int generation;
 
@@ -64,14 +65,45 @@ public sealed class FileTasksActivity : Activity
 
     protected override void OnStop() { ++generation; base.OnStop(); }
 
-    static string Describe(UploadJob job)
+    internal static string Size(long bytes) => bytes switch
+    {
+        < 1024 => $"{bytes} B",
+        < 1048576 => $"{bytes / 1024d:0.0} KiB",
+        < 1073741824 => $"{bytes / 1048576d:0.00} MiB",
+        _ => $"{bytes / 1073741824d:0.00} GiB"
+    };
+
+    static string Describe(TransferJob job)
     {
         string status = AndroidStrings.Get("tasks_" + job.State);
-        string info = job.Length < 0 ? "" : $" · {job.Confirmed / 1048576d:0.00}/{job.Length / 1048576d:0.00} MiB";
+        string info = job.Length < 0 ? "" : $" · {Size(job.Confirmed)} / {Size(job.Length)}";
+        if (job.Speed > 0) info += $" · {Size((long)job.Speed)}/s";
         return $"{job.Host[..Math.Min(10, job.Host.Length)]} · {status}{info}";
     }
 
-    void Render(FileTransferManager jobs, RemoteSessionManager? owner, UploadJob[] snapshot)
+    void OpenDownload(string location, bool share)
+    {
+        try
+        {
+            var uri = global::Android.Net.Uri.Parse(location)!;
+            if (uri.Scheme != "content" || uri.Authority != "media") throw new IOException();
+            var mime = ContentResolver!.GetType(uri) ?? "application/octet-stream";
+            var intent = new Intent(share ? Intent.ActionSend : Intent.ActionView);
+            if (share)
+            {
+                intent.SetType(mime);
+                intent.PutExtra(Intent.ExtraStream, uri);
+                intent.ClipData = ClipData.NewRawUri("", uri);
+            }
+            else intent.SetDataAndType(uri, mime);
+            intent.AddFlags(ActivityFlags.GrantReadUriPermission);
+            StartActivity(share ? Intent.CreateChooser(intent, AndroidStrings.Get("tasks_share")) : intent);
+        }
+        catch (Exception ex) when (ex is Java.Lang.Exception or IOException)
+        { Toast.MakeText(this, AndroidStrings.Get("tasks_open_failed"), ToastLength.Short)?.Show(); }
+    }
+
+    void Render(FileTransferManager jobs, RemoteSessionManager? owner, TransferJob[] snapshot)
     {
         var palette = AndroidTheme.GetPalette(this);
         list.RemoveAllViews();
@@ -95,12 +127,26 @@ public sealed class FileTasksActivity : Activity
             list.AddView(FluentUi.Text(this, AndroidStrings.Get("tasks_empty"), 16, palette.SecondaryText));
         foreach (var job in snapshot)
         {
-            var title = FluentUi.Text(this, job.Path, 17, palette.PrimaryText, semibold: true);
+            var title = FluentUi.Text(this, (job.Download ? "↓ " : "↑ ") + job.Path, 17, palette.PrimaryText, semibold: true);
             title.SetPadding(0, 36, 0, 6);
             list.AddView(title);
             statusViews[job.Id] = FluentUi.Text(this, Describe(job), 14, palette.SecondaryText);
             list.AddView(statusViews[job.Id]);
-            string? reason = job.Reason switch
+            if (job.Download && job.State == TransferState.Completed && job.LocalUri is { } uri)
+            {
+                list.AddView(FluentUi.Text(this, AndroidStrings.Get("share_saved"), 14, palette.SecondaryText));
+                var actions = new LinearLayout(this) { Orientation = Orientation.Horizontal };
+                Add(actions, "tasks_open", () => OpenDownload(uri, false));
+                Add(actions, "tasks_share", () => OpenDownload(uri, true));
+                list.AddView(actions);
+                continue;
+            }
+            string? reason = job.Download && job.State == TransferState.Failed ? job.Reason switch
+            {
+                "disk-full" => "share_no_space", "invalid-data" => "share_integrity",
+                "source-changed" => "tasks_changed", "expired" or "access-denied" => "share_expired",
+                _ => "share_download_failed"
+            } : job.Reason switch
             {
                 "restart" or "timeout" => "tasks_" + job.Reason,
                 "source-changed" => "tasks_changed", "exists" => "share_failed_exists",
@@ -108,9 +154,13 @@ public sealed class FileTasksActivity : Activity
                 "resume-unavailable" => "share_legacy", _ => null
             };
             if (reason != null) list.AddView(FluentUi.Text(this, AndroidStrings.Get(reason), 14, palette.SecondaryText));
-            if (job.State is UploadState.Completed or UploadState.Cancelled or UploadState.Cancelling) continue;
+            if (job.State is TransferState.Completed or TransferState.Cancelled or TransferState.Cancelling) continue;
             var row = new LinearLayout(this) { Orientation = Orientation.Horizontal };
-            if (job.Pending) Add(row, "tasks_pause", () => jobs.Pause(job.Id));
+            if (job.Download)
+            {
+                if (!job.Pending) continue;
+            }
+            else if (job.Pending) Add(row, "tasks_pause", () => jobs.Pause(job.Id));
             else Add(row, "tasks_resume", () =>
             {
                 if (owner?.HostIdentity != job.Host)
