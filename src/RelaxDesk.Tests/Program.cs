@@ -19,6 +19,22 @@ using RelaxDesk.Tests.Transport;
 
 switch (args)
 {
+#if WINDOWS
+    case ["--netlab-path", var fixtureHost, "Direct" or "DirectQuic" or "P2P" or "Relay"] when NetLabHop.Enabled:
+        DeviceRelayChecks.NetLabPath = args[2];
+        await DeviceDirectoryChecks.Run(fixtureHost);
+        return;
+    case ["--netlab-android"] when NetLabHop.Enabled:
+        using (var proxy = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 49328))
+        using (var stop = new CancellationTokenSource(TimeSpan.FromSeconds(32)))
+        {
+            proxy.Start();
+            Console.WriteLine("Android gateway ready");
+            try { await NetLabHop.Proxy(proxy, new(System.Net.IPAddress.Loopback, 49327), stop.Token); }
+            catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+        }
+        return;
+#endif
     case ["--weak-network-recovery"]:
         Console.WriteLine($"PASS {await VideoStallChecks.Run()} weak network recovery checks"); return;
     case ["--short-optimizations"]:

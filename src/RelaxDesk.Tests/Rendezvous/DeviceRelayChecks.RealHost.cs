@@ -119,6 +119,7 @@ internal static partial class DeviceRelayChecks
             if (managedHost) start.ArgumentList.Add(hostApplication);
             foreach (string arg in new[] { "--shell", "--file-root", root, "127.0.0.1", endpoint.Port.ToString(CultureInfo.InvariantCulture), backend })
                 start.ArgumentList.Add(arg);
+            start.Environment.Remove("RD_LAB_TOKEN");
             start.Environment["RELAXDESK_TEST_PASSWORD_VERIFIER"] = JsonSerializer.Serialize(PasswordVerifier.Create("relay-fixture", password));
             if (ice?.InterruptHostProbe == true) start.Environment["RELAXDESK_TEST_ICE_NETWORK_CHANGE"] = "1";
             if (ice?.DropDirectControlBinding == true) start.Environment["RELAXDESK_TEST_DROP_DIRECT_CONTROL_BIND"] = "1";

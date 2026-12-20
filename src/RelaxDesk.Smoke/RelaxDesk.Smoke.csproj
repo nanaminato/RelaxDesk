@@ -21,4 +21,7 @@
     <None Include="$(RelaxDeskOpusDirectory)/OPUS-COPYING.txt" Link="ThirdParty/Opus/OPUS-COPYING.txt"
           CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
+  <ItemGroup>
+    <Compile Include="../RelaxDesk.Tests/NetLabHop.cs" Link="NetLabHop.cs" />
+  </ItemGroup>
 </Project>

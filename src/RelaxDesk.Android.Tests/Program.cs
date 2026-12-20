@@ -28,9 +28,9 @@ if (args is ["--serve-recovery-probe", var recoveryAsset])
     return;
 }
 
-if (args is ["--qos-matrix"])
+if (args is ["--qos-matrix" or "--qos-window"])
 {
-    await BandwidthMatrix.Run();
+    await BandwidthMatrix.Run(windowed: args[0] == "--qos-window");
     return;
 }
 await BackgroundContracts.Run();

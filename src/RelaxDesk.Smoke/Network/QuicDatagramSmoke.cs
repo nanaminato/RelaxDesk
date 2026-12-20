@@ -13,7 +13,7 @@ namespace RelaxDesk.Smoke.Network;
 internal static class QuicDatagramSmoke
 {
     public static async Task Run(string native, bool pkcs12 = false, bool impairment = false, bool queueComparison = false,
-        bool mixedMedia = false)
+        bool mixedMedia = false, bool largeFrames = false)
     {
         string library = Path.GetFullPath(native);
         NativeLibrary.SetDllImportResolver(typeof(WindowsQuicDatagrams).Assembly,
@@ -24,7 +24,12 @@ internal static class QuicDatagramSmoke
             : SessionCertificate.Create();
         try
         {
-            if (mixedMedia)
+            if (largeFrames)
+            {
+                foreach (bool repair in new[] { false, true })
+                    await MeasureDelivery(certificate, 65536, NetLabHop.Enabled ? 0 : 100, false, repair: repair, lab: NetLabHop.Enabled);
+            }
+            else if (mixedMedia)
             {
                 foreach (int limit in new[] { 248, 32, 32, 248 })
                     await MeasureDelivery(certificate, 64 * 1024, dropEvery: 100, shaped: false, sendLimit: limit, mixedMedia: true);
@@ -56,28 +61,30 @@ internal static class QuicDatagramSmoke
     }
 
     private static async Task MeasureDelivery(X509Certificate2 certificate, int bytes, int dropEvery, bool shaped,
-        int? sendLimit = null, bool mixedMedia = false)
+        int? sendLimit = null, bool mixedMedia = false, bool repair = false, bool lab = false)
     {
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         using var host = WindowsQuicDatagrams.Listen(IPAddress.Loopback, certificate);
         if (sendLimit is int limit) host.SetVideoSendLimit(limit);
-        await using var relay = new UdpLossRelay(new(IPAddress.Loopback, host.Port));
-        using var viewer = WindowsQuicDatagrams.Connect(relay.Endpoint, certificate);
+        await using var relay = lab ? null : new UdpLossRelay(new(IPAddress.Loopback, host.Port));
+        using var hop = lab ? new NetLabHop.Udp(new(IPAddress.Loopback, host.Port)) : null;
+        using var viewer = WindowsQuicDatagrams.Connect(hop?.Endpoint ?? relay!.Endpoint, certificate);
         int budget = Math.Min(await host.WaitForBudget(deadline.Token), await viewer.WaitForBudget(deadline.Token));
-        var writer = new DatagramVideoChannel(budget, host.SendAsync, host.ReceiveAsync);
+        var writer = new DatagramVideoChannel(budget, host.SendAsync, host.ReceiveAsync) { KeyFrameRepair = repair };
         const string ticket = "loopback audio";
         var audioWriter = mixedMedia ? new OpusAudioDatagrams(host, budget, ticket) : null;
         var audioReader = mixedMedia ? new OpusAudioDatagrams(viewer, budget, ticket) : null;
         var reader = new DatagramVideoChannel(budget, viewer.SendAsync,
-            audioReader is null ? viewer.ReceiveAsync : audioReader.ReceiveVideo);
-        if (dropEvery > 0) relay.EnableLoss(dropEvery);
-        if (shaped) relay.EnableShaping();
+            audioReader is null ? viewer.ReceiveAsync : audioReader.ReceiveVideo) { KeyFrameRepair = repair };
+        if (dropEvery > 0) relay!.EnableLoss(dropEvery);
+        if (shaped) relay!.EnableShaping();
         const int offered = 50;
         var payload = new byte[bytes];
         new Random(44).NextBytes(payload);
         var smallPayload = mixedMedia ? payload[..(8 * 1024)] : payload;
         var sent = new long[offered];
         var samples = new List<double>(offered);
+        var submits = new List<double>(offered);
         var burstSamples = new List<double>(offered / 5);
         var audioPayload = new byte[320];
         new Random(45).NextBytes(audioPayload);
@@ -95,6 +102,7 @@ internal static class QuicDatagramSmoke
             Volatile.Write(ref sent[i], System.Diagnostics.Stopwatch.GetTimestamp());
             await writer.Write(new(MediaCodec.H264, i + 1, i * 1_000_000L, 1280, 720, true, false, 0, 0, [], FramePayload(i)),
                 deadline.Token);
+            submits.Add(System.Diagnostics.Stopwatch.GetElapsedTime(sent[i]).TotalMilliseconds);
             var remaining = TimeSpan.FromMilliseconds((i + 1) * 100) - System.Diagnostics.Stopwatch.GetElapsedTime(origin);
             if (remaining > TimeSpan.Zero) await Task.Delay(remaining, deadline.Token);
         }
@@ -102,12 +110,12 @@ internal static class QuicDatagramSmoke
         await Task.Delay(300, deadline.Token);
         await reading.CancelAsync();
         await Task.WhenAll(receive, audioReceive);
-        if (dropEvery == 0 && !shaped && samples.Count != offered ||
-            dropEvery > 0 && relay.Dropped == 0 || shaped && (relay.Shaped == 0 || relay.ReorderedPairs == 0) ||
+        if (lab && samples.Count == 0 || !lab && dropEvery == 0 && !shaped && samples.Count != offered ||
+            dropEvery > 0 && relay!.Dropped == 0 || shaped && (relay!.Shaped == 0 || relay.ReorderedPairs == 0) ||
             mixedMedia && audioSamples.Count == 0)
             throw new IOException("QUIC delivery probe did not exercise its configured path");
         Console.WriteLine(FormattableString.Invariant(
-            $"QUIC delivery max_payload_bytes={bytes} packet_budget={budget} send_limit={sendLimit ?? 248} drop_every={dropEvery} shaped={shaped} complete={samples.Count}/{offered} udp_dropped={relay.Dropped} reordered_pairs={relay.ReorderedPairs} frame_p95_ms={P95(samples)}"));
+            $"QUIC delivery max_payload_bytes={bytes} packet_budget={budget} send_limit={sendLimit ?? 248} drop_every={dropEvery} shaped={shaped} complete={samples.Count}/{offered} udp_dropped={relay?.Dropped ?? 0} reordered_pairs={relay?.ReorderedPairs ?? 0} frame_p95_ms={P95(samples)} repair={repair} submit_p95_ms={P95(submits)} rx_drops={viewer.ReadPathStatistics()?.ReceiverQueueDrops} cc={host.ReadCongestionSettings()?.Algorithm} repaired={reader.RepairedFragments} retired={reader.ReadStatistics().DiscardedAssemblies}"));
         if (audioReader is not null)
         {
             Console.WriteLine(FormattableString.Invariant(

@@ -322,6 +322,9 @@ switch (args)
         await ProductionQuicSmoke.VerifyUnavailableHost(hostWithoutUdp); return;
     case ["--quic-datagram-probe", var quicNative]:
         await QuicDatagramSmoke.Run(quicNative); return;
+    case ["--quic-large-frames", var largeFrameNative]:
+        await QuicDatagramSmoke.Run(largeFrameNative, largeFrames: true);
+        return;
     case ["--quic-datagram-impairment", var impairedQuicNative]:
         await QuicDatagramSmoke.Run(impairedQuicNative, impairment: true); return;
     case ["--quic-datagram-send-queue", var queueNative]:

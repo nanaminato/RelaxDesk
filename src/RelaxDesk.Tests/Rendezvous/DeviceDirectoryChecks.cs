@@ -149,6 +149,18 @@ internal static class DeviceDirectoryChecks
             using var wire = new HttpClient(TrustedHandler()) { BaseAddress = https };
             serverId = (await wire.GetFromJsonAsync<DeviceDirectoryServer>(Route, ct))!.ServerId;
             Check(serverId != Guid.Empty, "Persistent server namespace");
+#if WINDOWS
+            if (DeviceRelayChecks.NetLabPath is not null)
+            {
+                try
+                {
+                    await DeviceRelayChecks.RunNetLab(hostPath!, folder, new(https, serverId, cert.GetCertHashString(HashAlgorithmName.SHA256)),
+                        TrustedHandler, wire, ct);
+                }
+                finally { await server.StopAsync(ct); }
+                return;
+            }
+#endif
             using var directory = new DeviceDirectoryClient(https, serverId, TrustedHandler());
             using var wrongNamespace = new DeviceDirectoryClient(https, Guid.NewGuid(), TrustedHandler());
 

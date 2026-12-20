@@ -18,4 +18,7 @@
     <Compile Include="../RelaxDesk.Android/Networking/SessionTransfers.cs" Link="SessionTransfers.cs" />
     <Compile Include="../RelaxDesk.Android/Input/KeyboardLayoutMetrics.cs" Link="KeyboardLayoutMetrics.cs" />
   </ItemGroup>
+  <ItemGroup>
+    <Compile Include="../RelaxDesk.Tests/NetLabHop.cs" Link="NetLabHop.cs" />
+  </ItemGroup>
 </Project>
