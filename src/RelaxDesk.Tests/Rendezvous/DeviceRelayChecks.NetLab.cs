@@ -3,6 +3,9 @@ using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
 using System.Security.Cryptography;
+using RelaxDesk.Core.Audio;
+using RelaxDesk.Core.Media;
+using RelaxDesk.Mobile.Media;
 using RelaxDesk.Core.Connection;
 using RelaxDesk.Core.Protocol;
 using RelaxDesk.Core.Rendezvous;
@@ -33,7 +36,10 @@ internal static partial class DeviceRelayChecks
     {
         public async Task MeasurePath(string mode)
         {
-            bool lowRate = Environment.GetEnvironmentVariable("RD_LAB_VIDEO") == "low";
+            string? profile = Environment.GetEnvironmentVariable("RD_LAB_VIDEO");
+            bool lowRate = profile == "low";
+            bool automatic = profile == "auto";
+            bool opus = automatic || profile == "fixed";
             bool direct = mode.StartsWith("Direct", StringComparison.Ordinal);
             bool quic = mode is "DirectQuic" or "P2P";
             using var listener = new TcpListener(IPAddress.Loopback, 0);
@@ -65,7 +71,8 @@ internal static partial class DeviceRelayChecks
                     },
                     RequestQuicFile = quic, RequestQuicControl = quic, RequestQuicAttachments = quic,
                     RequestFileResume = true, RequestDurableUpload = true, RequestKeyFrameRepair = quic,
-                    RequestVideoScaling = lowRate,
+                    SupportsSystemOpus = opus,
+                    RequestVideoScaling = lowRate || automatic,
                     RequestedInitialVideoSettings = lowRate ? new(5, 144000, 1, 720) : new(10, 512000, 1)
                 };
                 var connecting = viewer.ConnectWithPassword(direct ? "127.0.0.1" : _route.DeviceId,
@@ -95,6 +102,16 @@ internal static partial class DeviceRelayChecks
                 var first = await viewer.Video.Read(_ct);
                 Console.WriteLine($"video={(lowRate ? "low" : "standard")} codec={first.Codec} size={first.Width}x{first.Height}");
                 await viewer.WriteControl(new Packet("display-ready-v2", 1, DisplayGeneration: first.DisplayGeneration), _ct);
+                if (opus && (viewer.AudioData == null || viewer.SystemAudioOpusBitrate == 0))
+                    throw new IOException("Expected a negotiated Opus audio stream");
+                Console.WriteLine($"profile={profile ?? "legacy"} audio_bps={viewer.SystemAudioOpusBitrate}");
+                var timer = Stopwatch.StartNew();
+                long mediaBytes = 0;
+                var desired = new AndroidVideoPreferences(10, 512000, Automatic: true);
+                Packet? change = null;
+                var settings = automatic ? new AndroidVideoSettings(viewer.VideoSettings!, desired,
+                    p => change = p, allowScaling: true, negotiatedPreferences: desired) : null;
+                settings?.Presented(first);
                 var qos = new BandwidthCoordinator();
                 qos.SetPath(true, true, mode == "Relay");
                 int frames = 0;
@@ -106,20 +123,33 @@ internal static partial class DeviceRelayChecks
                         while (true)
                         {
                             var frame = await viewer.Video.Read(media.Token);
+                            settings?.Presented(frame);
+                            Interlocked.Add(ref mediaBytes, frame.Data.Length);
                             qos.Delivered(0, frame.Data.Length);
                             Interlocked.Increment(ref frames);
                         }
                     }
                     catch (OperationCanceledException) when (media.IsCancellationRequested) { }
                 }
+                async Task ReadSound()
+                {
+                    try
+                    {
+                        var stream = new OpusAudioStream();
+                        while (opus) await stream.Read(viewer.AudioData!, media.Token);
+                    }
+                    catch (OperationCanceledException) when (media.IsCancellationRequested) { }
+                }
                 var reading = ReadFrames();
+                var sound = ReadSound();
                 var queue = new OutgoingControlQueue();
                 var waits = new List<double>();
                 var rtts = new List<double>();
                 long seq = 3;
+                int probes = 0;
                 async Task Ping()
                 {
-                    var packet = new Packet("ping-v2", ++seq);
+                    var packet = new Packet("ping-v2", ++seq, QueryVideoQueue: automatic ? true : null);
                     await using var reader = queue.ReadAllAsync(_ct).GetAsyncEnumerator();
                     var next = reader.MoveNextAsync();
                     var queuedAt = Stopwatch.GetTimestamp();
@@ -130,13 +160,46 @@ internal static partial class DeviceRelayChecks
                         waits.Add(Stopwatch.GetElapsedTime(queuedAt).TotalMilliseconds);
                         return viewer.WriteControl(packet, _ct);
                     }, _ct);
+                    // A state update or a late probe pong is not the requested
+                    // pong. Keep the original deadline across unrelated reads.
+                    Task? deadline = !viewer.ControlUsesQuic && qos.TcpProbeDelay is { } timeout
+                        ? Task.Delay(timeout, _ct) : null;
                     while (true)
                     {
-                        var response = await viewer.ReadControl(_ct);
-                        if (response.Kind == "pong-v2" && response.Sequence == seq) break;
+                        var pending = viewer.ReadControl(_ct);
+                        if (deadline != null && await Task.WhenAny(pending, deadline) != pending && !pending.IsCompleted)
+                        {
+                            await viewer.WriteControl(new Packet("ping-v2", ++seq), _ct);
+                            probes++;
+                            deadline = null;
+                        }
+                        var response = await pending;
+                        if (settings != null && VideoSettingsProtocol.IsState(response.Kind))
+                        {
+                            settings.Receive(response);
+                            Console.WriteLine($"quality_ack fps={settings.Current.FramesPerSecond} bps={settings.Current.Bitrate} generation={settings.Current.Generation}");
+                        }
+                        if (response.Kind == "pong-v2" && response.Sequence == packet.Sequence)
+                        {
+                            viewer.ObserveControlPong(response);
+                            break;
+                        }
                     }
                     rtts.Add(clock.Elapsed.TotalMilliseconds);
                     qos.ObserveControl(waits[^1], queue.Depth, rtts[^1]);
+                    if (settings != null)
+                    {
+                        settings.Observe(new ConnectionQualitySample(timer.Elapsed.TotalSeconds, rtts[^1],
+                            Volatile.Read(ref frames), Interlocked.Read(ref mediaBytes), 0, viewer.VideoTransportRevision,
+                            viewer.HostVideoQueue, viewer.ReadVideoNetworkStatistics()?.HostSend,
+                            UsesDatagramVideo: quic, Relay: mode == "Relay"));
+                        if (change is { } request)
+                        {
+                            change = null;
+                            settings.BindRequestSequence(++seq);
+                            await viewer.WriteControl(request with { Sequence = seq }, _ct);
+                        }
+                    }
                     await Task.Delay(15, _ct);
                 }
                 static double P95(List<double> data) => data.Order().ElementAt((int)Math.Ceiling(data.Count * .95) - 1);
@@ -168,12 +231,12 @@ internal static partial class DeviceRelayChecks
                 await upload;
                 CheckPath();
                 await media.CancelAsync();
-                await reading;
+                await Task.WhenAll(reading, sound);
                 if (frames <= before || waits.Count == 0) throw new IOException("Missing media or control samples during upload");
                 if (!(await File.ReadAllBytesAsync(Path.Combine(_root, "netlab.bin"), _ct)).SequenceEqual(bytes))
                     throw new IOException("File mismatch");
                 Console.WriteLine(FormattableString.Invariant(
-                    $"path={expected} repair={viewer.KeyFrameRepair} uploaded={bytes.Length} frames={frames-before} samples={waits.Count} queue_p95={P95(waits):F3} idle_p95={baseline:F2} loaded_p95={P95(rtts):F2} extra={P95(rtts)-baseline:F2} file_Mbps={bytes.Length * 8e-6 / time.Elapsed.TotalSeconds:F3}"));
+                    $"path={expected} repair={viewer.KeyFrameRepair} uploaded={bytes.Length} frames={frames-before} probes={probes} samples={waits.Count} queue_p95={P95(waits):F3} idle_p95={baseline:F2} loaded_p95={P95(rtts):F2} extra={P95(rtts)-baseline:F2} file_Mbps={bytes.Length * 8e-6 / time.Elapsed.TotalSeconds:F3}"));
             }
             finally { udp?.Dispose(); }
         }

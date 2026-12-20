@@ -29,26 +29,43 @@ async def paired(profile, scenario, hop):
 
     channels = {}
     active = set()
+    mobile = aio.Queue()
+    flows = {}
+    totals = {}
 
-    async def accept(reader, writer):
+    def record(channel, side, sock):
+        info = sock.getsockopt(socket.IPPROTO_TCP, socket.TCP_INFO, 104)
+        totals[f"{channel}.{side}"] = dict(port=sock.getsockname()[1],
+            retrans=int.from_bytes(info[100:104], "little"),
+            srttUs=int.from_bytes(info[68:72], "little"))
+
+    async def accept(reader, writer, device=False):
         inner = None
         try:
-            if writer.get_extra_info("peername")[0] != peer:
+            if writer.get_extra_info("peername")[0] != (tablet if device else peer):
                 return
-            channel, side = identify(await aio.wait_for(reader.readexactly(26), 2))
+            if device:
+                channel, side = await aio.wait_for(mobile.get(), 2), 0
+            else:
+                channel, side = identify(await aio.wait_for(reader.readexactly(26), 2))
             if (channel, side) in active or channel not in channels and not hop.tcp:
                 return
             active.add((channel, side))
             if channel not in channels:
                 channels[channel] = hop.tcp.pop()
             incoming, inner = await aio.open_connection(sock=channels[channel][side])
-            writer.write(b"K")
+            flows[channel, side] = channels[channel][side]
+            if not device:
+                writer.write(b"K")
+                if tablet and side == 1:
+                    mobile.put_nowait(channel)
             await aio.gather(copy(reader, inner), copy(incoming, writer))
         except (OSError, ValueError, TimeoutError, aio.IncompleteReadError):
             pass
         finally:
             writer.close()
             if inner:
+                record(channel, side, flows.pop((channel, side)))
                 inner.close()
 
     udp = socket.socket(type=socket.SOCK_DGRAM)
@@ -60,19 +77,22 @@ async def paired(profile, scenario, hop):
         try:
             data = source.recv(65536)
             if destination in clients:
-                udp.sendto(data, clients[destination])
+                sender = local if tablet and destination == (0, 0) else udp
+                sender.sendto(data, clients[destination])
         except BlockingIOError:
             pass
 
-    def receive():
+    def receive(device=False):
         try:
-            data, addr = udp.recvfrom(65536)
-            if addr[0] != peer:
+            data, addr = (local if device else udp).recvfrom(65536)
+            if addr[0] != (tablet if device else peer):
                 return
             if addr in endpoints:
                 endpoints[addr].send(data)
                 return
-            channel, side = identify(data)
+            if device and (0, 1) not in clients:
+                return
+            channel, side = (0, 0) if device else identify(data)
             if (channel, side) in clients or channel not in pairs and not hop.udp:
                 return
             if channel not in pairs:
@@ -81,25 +101,44 @@ async def paired(profile, scenario, hop):
             endpoints[addr] = sock
             clients[channel, side] = addr
             loop.add_reader(sock, send, sock, (channel, side))
-            udp.sendto(b"K", addr)
+            if device:
+                sock.send(data)
+            else:
+                udp.sendto(b"K", addr)
         except (ValueError, BlockingIOError):
             pass
 
-    with udp:
-        async with await aio.start_server(lambda r, w: start(accept(r, w)), *bind):
+    from contextlib import AsyncExitStack
+    with udp, socket.socket(type=socket.SOCK_DGRAM) as local:
+        async with AsyncExitStack() as stack:
+            await stack.enter_async_context(await aio.start_server(lambda r, w: start(accept(r, w)), *bind))
+            if tablet:
+                # The physical client speaks the unmodified TLS/QUIC protocol.
+                local.setblocking(False)
+                local.bind((lan, 48200))
+                loop.add_reader(local, receive, True)
+                await stack.enter_async_context(await aio.start_server(
+                    lambda r, w: start(accept(r, w, True)), lan, 48200))
             hop.advance()
             loop.add_reader(udp, receive)
             print(token.hex(), flush=True)
             try:
                 await aio.wait_for(done.wait(), 36)
             finally:
+                if tablet:
+                    loop.remove_reader(local)
                 loop.remove_reader(udp)
+                for key, sock in flows.items():
+                    record(*key, sock)
                 for task in tasks:
                     task.cancel()
-                print(json.dumps(dict(hop.advance(True), tcp=len(channels), udp=len(pairs))), flush=True)
+                print(json.dumps(dict(hop.advance(True), flows=totals, tcp=len(channels), udp=len(pairs))), flush=True)
 
 
-gateway, peer, port, rate, delay, loss = sys.argv[1:]
+gateway, peer, port, rate, delay, loss, trace, lan, tablet = sys.argv[1:]
 stage = dict(durationMs=36000, rateMbps=int(rate), delayMs=int(delay), lossPercent=int(loss), queuePackets=96)
 plan = dict(protocol="all", stages=[stage] + [dict(stage, durationMs=2000)] * 2)
-run_packet(((gateway, int(port)), peer), plan, paired, **({"high_capacity": True} if int(rate) == 500 else {}))
+options = {"high_capacity": True} if int(rate) == 500 else {}
+if trace == "1":
+    options["observer"] = Trace()
+run_packet(((gateway, int(port)), peer), plan, paired, **options)

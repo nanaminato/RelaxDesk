@@ -8,6 +8,7 @@ import shlex
 import subprocess
 import sys
 import zlib
+import uuid
 
 import paramiko
 
@@ -18,14 +19,25 @@ def run(root, target, user, peer, port, rate, delay, loss, *child):
         raise ValueError("Expected two distinct Tailscale IPv4 addresses")
     if int(rate) not in (1, 2, 5, 20, 100, 500) or not 48000 <= int(port) <= 49000:
         raise ValueError("Bad profile")
+    lan = os.getenv("RD_LAB_LAN", "")
+    tablet = os.getenv("RD_LAB_TABLET", "")
+    if lan or tablet:
+        network = ipaddress.ip_network(lan + "/24", strict=False)
+        if (not all(ipaddress.ip_address(i) in network and ipaddress.ip_address(i).is_private
+                    and not ipaddress.ip_address(i).is_loopback for i in (lan, tablet))
+                or lan == tablet or network.version != 4 or child[:2] != ("python", "scripts/netlab/mobile.py")):
+            raise ValueError("Expected a dedicated LAN peer and the mobile test endpoint")
     source = (Path(root) / "src/RelaxNetLab.Linux/packet.py").read_bytes()
+    capture = os.getenv("RD_LAB_CAPTURE")
+    if capture:
+        source += b"\n" + Path(__file__).with_name("trace.py").read_bytes()
     source += b"\n" + Path(__file__).with_name("pair.py").read_bytes()
     encoded = base64.b64encode(zlib.compress(source)).decode("ascii")
     loader = f"import zlib,base64;exec(zlib.decompress(base64.b64decode('{encoded}')))"
     command = shlex.join(["sudo", "-S", "-p", "", "--", "systemd-run", "--quiet", "--pipe", "--collect", "--wait",
                           "-p", "RuntimeMaxSec=55", "-p", "TimeoutStopSec=2", "-p", "KillMode=control-group",
                           "-p", "ProtectHome=yes", "-p", "PrivateTmp=yes", "-p", "NoNewPrivileges=yes",
-                          "/usr/bin/python3", "-I", "-c", loader, target, peer, port, rate, delay, loss])
+                          "/usr/bin/python3", "-I", "-c", loader, target, peer, port, rate, delay, loss, "1" if capture else "0", lan, tablet])
     with paramiko.SSHClient() as client:
         client.load_host_keys(str(Path.home() / ".ssh/known_hosts"))
         password = sys.stdin.readline().rstrip("\r\n")
@@ -48,6 +60,18 @@ def run(root, target, user, peer, port, rate, delay, loss, *child):
         finally:
             control.channel.shutdown_write()
             lines = out.readlines()
+            if capture and lines and "capture" in lines[0]:
+                report = json.loads(lines.pop(0))
+                raw = zlib.decompress(base64.b64decode(report.pop("capture")))
+                directory = Path(capture)
+                directory.mkdir(parents=True, exist_ok=True)
+                name = uuid.uuid4().hex
+                (directory / (name + ".bin")).write_bytes(raw)
+                print(f"trace={name} packets={len(raw)//25} drops={report['captureDrops']} capped={report['capped']}", flush=True)
+                if not raw or report["capped"] or report["captureDrops"]:
+                    raise RuntimeError("Incomplete packet capture")
+            elif capture:
+                raise failure()
             print("".join(lines), end="", flush=True)
             if out.channel.recv_exit_status() or len(lines) != 2 or not json.loads(lines[1])["packetCleanup"]:
                 raise failure()
