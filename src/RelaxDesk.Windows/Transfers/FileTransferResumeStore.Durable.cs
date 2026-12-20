@@ -162,7 +162,7 @@ public sealed partial class FileTransferResumeStore
     }
 
     // Opaque root identity survives process restart and changes if the selected directory is replaced.
-    public string DurableScope => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(_root.Identity)))[..32];
+    public string DurableScope => _root.Scope;
 
     internal DurableLease OpenDurable(string owner, TransferMessage request)
     {

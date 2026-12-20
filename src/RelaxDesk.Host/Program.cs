@@ -39,13 +39,16 @@ bool shellMode = args.Length > 0 && args[0] == "--shell";
 if (shellMode) args = args[1..];
 bool listenMode = args.Length > 0 && args[0] == "--listen";
 if (listenMode) args = args[1..];
-string? selectedFileRoot = null,selectedDisplay=null,displayIdentity=null;
-while(args is [var option,var value,.. var remaining]&&option is "--file-root" or "--display" or "--display-identity")
+string? selectedFileRoot = null,selectedDisplay=null,displayIdentity=null,browseScope=null;
+while(args is [var option,var value,.. var remaining]&&option is "--file-root" or "--browse-scope" or "--display" or "--display-identity")
 {
     switch (option)
     {
         case "--file-root":
             selectedFileRoot = Path.GetFullPath(value);
+            break;
+        case "--browse-scope":
+            browseScope = value;
             break;
         case "--display":
             selectedDisplay = value;
@@ -57,6 +60,8 @@ while(args is [var option,var value,.. var remaining]&&option is "--file-root" o
 
     args = remaining;
 }
+if (browseScope != null && (!shellMode || selectedFileRoot == null || browseScope.Length != 32 || !browseScope.All(char.IsAsciiHexDigit)))
+    throw new ArgumentException("Browsing requires a selected Host Shell transfer directory.");
 if (displayIdentity is not null && (!shellMode || selectedDisplay is null or "all" ||
     displayIdentity.Length != 64 || !displayIdentity.All(char.IsAsciiHexDigit)))
     throw new ArgumentException("Virtual display identity requires an explicit display in Host Shell mode.");
@@ -67,6 +72,8 @@ switch (args)
     case ["--status-fixture"]:
         await HostStatusFixture.Run(); return;
 #if RELAXDESK_TABLET_ACCEPTANCE
+    case ["--tablet-transfer-fixture", "--browse"]:
+        await PhysicalMotionHostFixture.Run(transfers: true, browse: true); return;
     case ["--tablet-transfer-fixture"]:
         await PhysicalMotionHostFixture.Run(transfers: true); return;
 #endif
@@ -452,7 +459,7 @@ using var listener = syntheticBackend ? HostListenAddress.CreateListener(address
 using var stop = new CancellationTokenSource();
 using var shell = shellMode ? new ShellBridge(stop) : null;
 await using var diagnosticLifetime=HostSessionLog.Lifetime;
-await using var fileResumes=selectedFileRoot is null?null:new FileTransferResumeStore(selectedFileRoot,diagnostic:HostSessionLog.Write);
+await using var fileResumes=selectedFileRoot is null?null:new FileTransferResumeStore(selectedFileRoot,diagnostic:HostSessionLog.Write,browseScope:browseScope);
 Console.CancelKeyPress += (_, e) =>
 {
     e.Cancel = true;

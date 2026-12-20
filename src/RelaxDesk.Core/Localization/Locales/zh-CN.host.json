@@ -176,6 +176,7 @@
     "Ui.HostDisplaySettings.Text492": "选择共享范围；旋转屏和全部屏幕使用兼容捕获。",
     "Ui.HostWindow.Text518": "（系统未提供白位，使用默认值）",
     "Host.TransferDirectoryTitle": "文件传输目录",
+    "Host.AllowTransferBrowse": "允许已授权设备浏览并下载此目录及子目录中的文件",
     "Host.TransferDirectoryHint": "默认位置为 Downloads\\RelaxDesk。修改目录前请先停止共享。",
     "Host.TransferDirectoryBrowse": "选择目录",
     "Host.TransferDirectoryOpen": "打开",

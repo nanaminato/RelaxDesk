@@ -7,6 +7,7 @@ internal sealed class CopiedTree
 {
     readonly WindowsFileRoot root;
     readonly Dictionary<string, string> stamps = new(StringComparer.Ordinal);
+    public bool Browsing { get; }
     public TransferEntry[] Entries { get; }
 
     internal static string Stamp(WindowsFileRoot root, string name, bool directory)
@@ -27,9 +28,10 @@ internal sealed class CopiedTree
         return $"{WindowsFileRoot.Stamp(info)}:{info.Written.dwHighDateTime:X8}{info.Written.dwLowDateTime:X8}:{file.Stream.Length}";
     }
 
-    public CopiedTree(WindowsFileRoot root, TransferEntry top, string expected, CancellationToken ct)
+    public CopiedTree(WindowsFileRoot root, TransferEntry top, string expected, CancellationToken ct, bool browsing = false)
     {
         this.root = root;
+        Browsing = browsing;
         using var topLease = top.Directory ? WindowsFileRoot.DirectoryLease.Acquire(root.Resolve(top.Path), false) : null;
         var items = new List<TransferEntry> { top };
         for (int i = 0; i < items.Count; i++)
@@ -43,7 +45,7 @@ internal sealed class CopiedTree
                 using var lease = WindowsFileRoot.DirectoryLease.Acquire(root.Resolve(entry.Path), false);
                 if (WindowsFileRoot.Stamp(WindowsFileRoot.Information(lease.Last)) != stamp)
                     throw new TransferRejectedException("source-changed");
-                var children = root.ListChildren(entry.Path, strict: true);
+                var children = root.ListChildren(entry.Path, strict: true, browsing: browsing);
                 if (items.Count + children.Length > TransferPaths.MaximumEntries)
                     throw new TransferRejectedException("invalid-data");
                 items.AddRange(children);
@@ -78,7 +80,7 @@ public sealed partial class FileTransferResumeStore
             _pins.Remove(token);
     }
 
-    internal CopiedTree DownloadTree(string owner, string token, CopiedTree? added = null)
+    internal CopiedTree DownloadTree(string owner, string token, CopiedTree? added = null, bool allowBrowse = false)
     {
         if (string.IsNullOrEmpty(owner) || !_root.SameIdentity()) throw new TransferRejectedException("access-denied");
         lock (_sync)
@@ -88,12 +90,14 @@ public sealed partial class FileTransferResumeStore
             var expires = _clock.GetUtcNow().AddHours(24);
             if (added != null)
             {
+                if (added.Browsing && !allowBrowse) throw new TransferRejectedException("access-denied");
                 if (_pins.Count >= 128 || _pins.Values.Sum(p => p.Tree.Entries.Length) + added.Entries.Length > 50000 ||
                     !_pins.TryAdd(token, new(owner, added, expires))) throw new TransferRejectedException("busy");
                 return added;
             }
             if (!_pins.TryGetValue(token, out var pin) || pin.Owner != owner)
                 throw new TransferRejectedException("resume-unavailable");
+            if (pin.Tree.Browsing && !allowBrowse) throw new TransferRejectedException("access-denied");
             _pins[token] = pin with { Expires = expires };
             return pin.Tree;
         }

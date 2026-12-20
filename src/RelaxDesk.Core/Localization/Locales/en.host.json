@@ -176,6 +176,7 @@
     "Ui.HostDisplaySettings.Text492": "Select sharing scope; rotated/all displays use compatibility capture.",
     "Ui.HostWindow.Text518": "(system white level unavailable; using default)",
     "Host.TransferDirectoryTitle": "File transfer directory",
+    "Host.AllowTransferBrowse": "Allow authorized devices to browse and download files in this folder and its subfolders",
     "Host.TransferDirectoryHint": "Default: Downloads\\RelaxDesk. Stop sharing before changing the folder.",
     "Host.TransferDirectoryBrowse": "Choose folder",
     "Host.TransferDirectoryOpen": "Open",

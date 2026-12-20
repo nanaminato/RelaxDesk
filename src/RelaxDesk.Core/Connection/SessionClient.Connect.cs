@@ -38,7 +38,7 @@ public sealed partial class SessionClient
         TcpVideoFallbackProtocol.Capability,
         TcpVideoFallbackProtocol.KeepAliveCapability,
         FileRecoveryProtocol.Capability,
-        FileDataProtocol.DurableCapability, FileDataProtocol.DownloadCapability,
+        FileDataProtocol.DurableCapability, FileDataProtocol.DownloadCapability, FileDataProtocol.BrowseCapability,
         ControlFallbackChannel.Capability,
         ControlFallbackChannel.KeepAliveCapability,
         DirectControlMigration.Capability,
@@ -304,7 +304,11 @@ public sealed partial class SessionClient
         if (requestAudioRecovery) offered.Add(AudioRecoveryProtocol.Capability);
         if (RequestDurableUpload && requestResume) offered.Add(FileDataProtocol.DurableCapability);
         if (RequestClipboardDownload && RequestDurableUpload && requestResume && !RequestClipboardPull &&
-            requestedFeatures.Contains(SessionCapabilities.ClipboardFiles)) offered.Add(FileDataProtocol.DownloadCapability);
+            requestedFeatures.Contains(SessionCapabilities.ClipboardFiles))
+        {
+            offered.Add(FileDataProtocol.DownloadCapability);
+            if (RequestTransferBrowse) offered.Add(FileDataProtocol.BrowseCapability);
+        }
         if (requestFileRecovery) offered.Add(FileRecoveryProtocol.Capability);
 
         byte[]? secret = userName is null ? null : PasswordVerifier.EncodePassword(password!);
@@ -712,6 +716,10 @@ public sealed partial class SessionClient
             RequestClipboardPull || approval.Features?.Contains(SessionCapabilities.ClipboardFiles) != true))
             throw new AuthenticationException("Invalid clipboard download negotiation");
         SupportsClipboardDownload = downloadMarkers == 1;
+        int browseMarkers = Count(FileDataProtocol.BrowseCapability);
+        if (browseMarkers > 1 || browseMarkers == 1 && (!RequestTransferBrowse || !SupportsClipboardDownload))
+            throw new AuthenticationException("Invalid transfer folder negotiation");
+        SupportsTransferBrowse = browseMarkers == 1;
 
         int controlFallbackMarkers = Count(ControlFallbackChannel.Capability);
         if (controlFallbackMarkers > 1 || controlFallbackMarkers == 1 && (!RequestControlFallback || !requestQuicControl))

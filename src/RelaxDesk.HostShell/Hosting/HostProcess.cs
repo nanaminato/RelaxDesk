@@ -45,7 +45,7 @@ internal sealed class HostProcess
         }
     }
     internal ValueTask CloseLog() => _lifecycle.IsValueCreated ? _lifecycle.Value.DisposeAsync() : ValueTask.CompletedTask;
-    public async Task Start(string application,string ip,int port,string backend="auto",string? fileRoot=null,string? display=null,PasswordVerifier? testVerifier=null,bool serviceInput=false, string? displayIdentity=null)
+    public async Task Start(string application,string ip,int port,string backend="auto",string? fileRoot=null,string? display=null,PasswordVerifier? testVerifier=null,bool serviceInput=false, string? displayIdentity=null, string? browseScope=null)
     {
         if(Running) throw new InvalidOperationException(Strings.Get("Ui.HostProcess.Text122"));
         if(!HostListenAddress.TryParseSelection(ip,out var address,out _)||port is <1 or >65535)throw new ArgumentException(Strings.Get("Ui.HostProcess.Text464"));
@@ -59,6 +59,7 @@ internal sealed class HostProcess
             start.Environment["RELAXDESK_TEST_PASSWORD_VERIFIER"] = JsonSerializer.Serialize(testVerifier);
         _fileRootConfigured=!string.IsNullOrWhiteSpace(fileRoot);
         if(_fileRootConfigured){start.ArgumentList.Add("--file-root");start.ArgumentList.Add(Path.GetFullPath(fileRoot!));}
+        if (browseScope != null) { start.ArgumentList.Add("--browse-scope"); start.ArgumentList.Add(browseScope); }
         if(display is not null){start.ArgumentList.Add("--display");start.ArgumentList.Add(display);}
         if(displayIdentity is not null){start.ArgumentList.Add("--display-identity");start.ArgumentList.Add(displayIdentity);}
         foreach(string value in new[]{ip,port.ToString(),backend})start.ArgumentList.Add(value);

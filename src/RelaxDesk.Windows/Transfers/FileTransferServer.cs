@@ -16,13 +16,15 @@ public enum UploadConflictResolution
 
 // One independently authorized operation at a time. Resumable resources remain
 // inside the process-local, bounded store; a new grant is mandatory to reattach.
-public sealed class FileTransferServer(WindowsFileRoot? root, AccessGate gate, FileTransferResumeStore? resumes = null, Func<bool>? canRetain = null,Func<CancellationToken,Task<IFileClipboardPublisher?>>? clipboardPublisher=null, ClipboardFileSources? fileSources=null, Action<ClipboardPasteProgress>? pasteStarted=null, string? resumeOwner = null, Func<string, CancellationToken, Task<UploadConflictResolution>>? resolveUploadConflict = null, Action<string>? uploadCompleted = null, Action<ClipboardPasteProgress>? uploadStarted = null, bool durableUploads = false, BandwidthCoordinator? bandwidth = null, bool clipboardDownloads = false, Action<long, long>? downloadResumed = null)
+public sealed class FileTransferServer(WindowsFileRoot? root, AccessGate gate, FileTransferResumeStore? resumes = null, Func<bool>? canRetain = null,Func<CancellationToken,Task<IFileClipboardPublisher?>>? clipboardPublisher=null, ClipboardFileSources? fileSources=null, Action<ClipboardPasteProgress>? pasteStarted=null, string? resumeOwner = null, Func<string, CancellationToken, Task<UploadConflictResolution>>? resolveUploadConflict = null, Action<string>? uploadCompleted = null, Action<ClipboardPasteProgress>? uploadStarted = null, bool durableUploads = false, BandwidthCoordinator? bandwidth = null, bool clipboardDownloads = false, Action<long, long>? downloadResumed = null, bool transferBrowse = false)
 {
     private sealed class TransportFailure(Exception cause) : IOException("File transport interrupted", cause);
     public static bool IsTransportInterrupted(Exception error) => error is TransportFailure;
     public async Task Run(Stream data, CancellationToken ct)
     {
         if (root is null && fileSources is null) throw new InvalidOperationException("Missing clipboard sources");
+        var browser = transferBrowse && resumes?.AllowsBrowsing(root) == true ? new TransferDirectoryBrowser(root!) : null;
+        bool CanBrowse() => browser != null && resumes!.AllowsBrowsing(root);
         IncomingTransferFile? upload = null; FileTransferResumeStore.Entry? retained = null; string? activeId = null; string? activeUploadPath = null; bool activeUploadDirect = false;
         ClipboardPasteProgress? activeUploadProgress = null; System.Diagnostics.Stopwatch? activeUploadClock = null;
         FileTransferResumeStore.DurableLease? durable = null;
@@ -174,7 +176,7 @@ public sealed class FileTransferServer(WindowsFileRoot? root, AccessGate gate, F
                     AuthorizeClipboardSource();
                     if (request.Resumable) throw new TransferRejectedException("resume-unavailable");
                     legacySource = pinned
-                        ? await resumes!.DownloadTree(resumeOwner!, request.ResumeToken!).Open(request.Path!)
+                        ? await resumes!.DownloadTree(resumeOwner!, request.ResumeToken!, allowBrowse: CanBrowse()).Open(request.Path!)
                         : fileSources!.OpenRead(request.Path!);
                 }
                 else if (request.Resumable)
@@ -280,13 +282,22 @@ public sealed class FileTransferServer(WindowsFileRoot? root, AccessGate gate, F
                     if (message.Kind is "upload-open" or "upload-cancel" or "upload-status" or "suspend" &&
                         (!durableUploads || resumes is null || string.IsNullOrEmpty(resumeOwner)))
                         throw new InvalidDataException("Durable uploads not negotiated");
-                    if (message.Kind is "download-pin" or "download-page" or "download-release" or "download-open")
+                    if (message.Kind is "browse-list" or "browse-pin" or "download-pin" or "download-page" or "download-release" or "download-open")
                     {
                         if (!clipboardDownloads || fileSources == null || resumes == null || string.IsNullOrEmpty(resumeOwner) ||
                             upload != null || retained != null || durable != null)
                             throw new TransferRejectedException("access-denied");
                         AuthorizeClipboardSource();
-                        if (message.Kind == "download-release")
+                        if (message.Kind is "browse-list" or "browse-pin" && !CanBrowse())
+                            throw new TransferRejectedException("access-denied");
+                        if (message.Kind == "browse-list")
+                        {
+                            var entries = browser!.List(message.Path!, (int)message.Offset, ct);
+                            Authorize();
+                            AuthorizeClipboardSource();
+                            await Send(new("entries", message.Id, Offset: message.Offset, Entries: entries));
+                        }
+                        else if (message.Kind == "download-release")
                         {
                             resumes.ReleaseDownload(resumeOwner, message.ResumeToken!);
                             await Send(new("result", message.Id));
@@ -294,10 +305,15 @@ public sealed class FileTransferServer(WindowsFileRoot? root, AccessGate gate, F
                         else if (message.Kind == "download-open") await Download(message);
                         else
                         {
-                            var added = message.Kind == "download-pin" ? fileSources.Pin(message.Path!, ct) : null;
+                            var added = message.Kind switch
+                            {
+                                "browse-pin" => browser!.Pin(message.Path!, ct),
+                                "download-pin" => fileSources.Pin(message.Path!, ct),
+                                _ => null
+                            };
                             Authorize();
                             AuthorizeClipboardSource();
-                            var tree = resumes.DownloadTree(resumeOwner, message.ResumeToken!, added);
+                            var tree = resumes.DownloadTree(resumeOwner, message.ResumeToken!, added, CanBrowse());
                             var page = tree.Entries.Skip((int)message.Offset).Take(TransferLimits.ListPage).ToArray();
                             await Send(new("entries", message.Id, Offset: message.Offset, Entries: page));
                         }

@@ -342,6 +342,8 @@ internal sealed partial class HostWindow:Window
                 if(PasswordLoginSettings.Read() is null) throw new IOException(Strings.Get("Ui.HostWindow.Text452"));
             }
             if(_selectedFileRoot is null)EnsureDefaultFileRoot();
+            if (_browseScope != null && new RelaxDesk.Windows.Transfers.WindowsFileRoot(_selectedFileRoot!).Scope != _browseScope)
+                allowTransferBrowse.IsChecked = false;
             if (!recovering)
             {
                 _restartOrigin = ReadRecoveryDesktop();
@@ -354,7 +356,7 @@ internal sealed partial class HostWindow:Window
             }
             if (_openingVirtualDisplay && (_virtualSharingDisplay is null || _virtualDisplayGuard is not { HasExited: false }))
                 throw new IOException(Strings.Get("Host.VirtualDisplayTimeout"));
-            if(address is not null)ip.Text=address;if(number.HasValue)port.Text=number.Value.ToString();if(!int.TryParse(port.Text,out int selected))throw new ArgumentException(Strings.Get("Ui.HostWindow.Text398"));ip.IsEnabled=port.IsEnabled=start.IsEnabled=false;SetDisplayConfigurationEnabled(false);SetTransferDirectoryControlsEnabled(false);LocalizedText.Bind(state,"Text","Ui.HostWindow.Text350");await Host.Start(_application,ip.Text.Trim(),selected,backend,_selectedFileRoot,_virtualSharingDisplay ?? SelectedDisplay,_loginVerifierForTests,ServiceRequired,_virtualSharingIdentity);}
+            if(address is not null)ip.Text=address;if(number.HasValue)port.Text=number.Value.ToString();if(!int.TryParse(port.Text,out int selected))throw new ArgumentException(Strings.Get("Ui.HostWindow.Text398"));ip.IsEnabled=port.IsEnabled=start.IsEnabled=false;SetDisplayConfigurationEnabled(false);SetTransferDirectoryControlsEnabled(false);LocalizedText.Bind(state,"Text","Ui.HostWindow.Text350");await Host.Start(_application,ip.Text.Trim(),selected,backend,_selectedFileRoot,_virtualSharingDisplay ?? SelectedDisplay,_loginVerifierForTests,ServiceRequired,_virtualSharingIdentity,_browseScope);}
         catch(Exception e){if(!recovering)_sharingRequested=false;LocalizedText.Bind(state,"Text","Ui.HostWindow.Text287");detail.Text=e.Message;ip.IsEnabled=port.IsEnabled=start.IsEnabled=true;SetDisplayConfigurationEnabled(true);SetTransferDirectoryControlsEnabled(true);}
         finally{UpdateServiceControls();}
     }

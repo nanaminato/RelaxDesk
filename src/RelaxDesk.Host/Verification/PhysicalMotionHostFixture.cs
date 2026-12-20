@@ -29,7 +29,7 @@ internal static class PhysicalMotionHostFixture
         [10, _, _, _] or [172, >= 16 and <= 31, _, _] or [192, 168, _, _];
 
     public static async Task Run(bool verifySessionLimits = false, IPEndPoint? endpoint = null, IPAddress? allowedPeer = null,
-        bool shortGop = false, bool transfers = false)
+        bool shortGop = false, bool transfers = false, bool browse = false)
     {
         WindowsInputPrivilege.EnsureOrdinaryProcess();
         WindowsSessionAccess.EnsureAllowed();
@@ -56,7 +56,7 @@ internal static class PhysicalMotionHostFixture
             var display = new WindowsDisplaySelection((string?)null);
             // Separate the upload destination from the ephemeral approval store.
             string? root = transfers ? folder.CreateSubdirectory("uploads").FullName : null;
-            await using var resumes = root == null ? null : new FileTransferResumeStore(root);
+            await using var resumes = root == null ? null : new FileTransferResumeStore(root, browseScope: browse ? new WindowsFileRoot(root).Scope : null);
             if (root != null) Console.WriteLine("RD_FIXTURE_UPLOADS " + root);
             var host = new HostAdmission(identity, shell, verifier, "dxgi", root, resumes, display.Device, lifetime.Token, trust,
                 maximumSessionDuration: verifySessionLimits ? HostSessionDuration.Resolve(HostSessionDuration.Variable, 0) : null,

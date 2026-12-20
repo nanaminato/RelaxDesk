@@ -24,6 +24,7 @@ public static class FileDataProtocol
 {
     // File wire v2. Control messages remain JSON. A binary chunk is tagged,
     // then carries the original 32 ASCII id bytes, sequence, offset and data.
+    public const string BrowseCapability = "transfer-browse-v1";
     public const string DownloadCapability = "clipboard-download-v1";
     public const string DurableCapability = "durable-upload-v1";
     public const byte ChunkTag = 2;
@@ -53,8 +54,8 @@ public static class FileDataProtocol
             message.Data is { Length: > TransferLimits.ChunkBytes } || message.Entries is { Length: > TransferLimits.ListPage } ||
             message.Hash is not null && !IsAsciiHex64(message.Hash) || message.Error is { Length: > 64 })
             throw new InvalidDataException("Invalid file data envelope");
-        if (message.Path is not null) _ = TransferPaths.Relative(message.Path, message.Kind == "list");
-        if (message.ResumeToken is not null && (!IsAsciiHex64(message.ResumeToken) || message.Kind is not ("upload" or "download" or "ready" or "forget" or "upload-open" or "upload-status" or "upload-cancel" or "download-pin" or "download-page" or "download-open" or "download-release")) ||
+        if (message.Path is not null) _ = TransferPaths.Relative(message.Path, message.Kind is "list" or "browse-list");
+        if (message.ResumeToken is not null && (!IsAsciiHex64(message.ResumeToken) || message.Kind is not ("upload" or "download" or "ready" or "forget" or "upload-open" or "upload-status" or "upload-cancel" or "browse-pin" or "download-pin" or "download-page" or "download-open" or "download-release")) ||
             message.Resumable && message.Kind is not ("upload" or "download") || message.Completed && (message.Kind != "ready" || message.ResumeToken is null) ||
             message.ResumeToken is not null && message.Kind is "upload" or "download" && !message.Resumable ||
             message.Kind == "ready" && message.ResumeToken is not null && (message.Hash is null || message.Offset > message.Length))
@@ -70,6 +71,10 @@ public static class FileDataProtocol
             "clipboard-get" => HasOnlyClipboardFields(message, allowOffset: false, allowClipboard: false),
             "clipboard-version" => message.Offset <= uint.MaxValue && HasOnlyClipboardFields(message, allowOffset: true, allowClipboard: false),
             "clipboard-set" => message.Offset <= uint.MaxValue && HasOnlyClipboardFields(message, allowOffset: true, allowClipboard: true),
+            "browse-list" => message.Path != null && TransferPaths.Relative(message.Path, true) == message.Path &&
+                message.Length == 0 && message.Offset <= TransferPaths.MaximumEntries,
+            "browse-pin" => message.Path != null && TransferPaths.Relative(message.Path) == message.Path &&
+                message.Length == 0 && message.Offset == 0 && message.ResumeToken != null,
             "download-pin" or "download-open" or "download-page" or "download-release" =>
                 message.ResumeToken != null && message.Length == 0 && !message.Completed && !message.Overwrite &&
                 (message.Kind switch

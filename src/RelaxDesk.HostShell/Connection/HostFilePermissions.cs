@@ -15,12 +15,27 @@ internal sealed partial class HostWindow
 {
     private readonly HostTransferDirectoryStore _transferDirectoryStore = HostTransferDirectoryStore.CurrentUser();
     private string? _selectedFileRoot;
+    private string? _browseScope;
     private Window? _activeConflictDialog;
     private TransferProgressWindow? _activeUploadProgress;
 
     private void ConfigureTransferDirectory()
     {
         RefreshTransferDirectoryDisplay();
+        allowTransferBrowse.Unchecked += (_, _) => _browseScope = null;
+        allowTransferBrowse.Checked += (_, _) =>
+        {
+            try
+            {
+                if (_selectedFileRoot == null) EnsureDefaultFileRoot();
+                _browseScope = new WindowsFileRoot(_selectedFileRoot!).Scope;
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException)
+            {
+                allowTransferBrowse.IsChecked = false;
+                transferDirectoryNotice.Text = error.Message;
+            }
+        };
         browseTransferDirectory.Click += async (_, _) => await BrowseTransferDirectoryAsync();
         openTransferDirectory.Click += (_, _) => OpenTransferDirectoryInExplorer();
         resetTransferDirectory.Click += async (_, _) => await ResetTransferDirectoryAsync();
@@ -45,6 +60,7 @@ internal sealed partial class HostWindow
     {
         browseTransferDirectory.IsEnabled = enabled;
         resetTransferDirectory.IsEnabled = enabled;
+        allowTransferBrowse.IsEnabled = enabled;
     }
 
     private void EnsureDefaultFileRoot()
@@ -97,6 +113,7 @@ internal sealed partial class HostWindow
         try
         {
             await Task.Run(() => _transferDirectoryStore.SaveCustomDirectory(null));
+            allowTransferBrowse.IsChecked = false;
             _selectedFileRoot = _transferDirectoryStore.ResolveEffectiveDirectory();
             transferDirectoryPath.Text = _selectedFileRoot;
             LocalizedText.Bind(transferDirectoryNotice, "Text", "Host.TransferDirectoryResetDone");
@@ -132,6 +149,7 @@ internal sealed partial class HostWindow
             _ = new WindowsFileRoot(full);
         });
         if (Host.Running || RestartPending) throw new InvalidOperationException(Strings.Get("Ui.HostFilePermissions.Text120"));
+        allowTransferBrowse.IsChecked = false;
         _selectedFileRoot = full;
         if (transferDirectoryPath is not null) transferDirectoryPath.Text = full;
     }

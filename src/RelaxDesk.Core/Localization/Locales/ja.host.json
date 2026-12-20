@@ -176,6 +176,7 @@
     "Ui.HostDisplaySettings.Text492": "共有範囲を選択します。回転・全画面は互換キャプチャです。",
     "Ui.HostWindow.Text518": "（システム白レベル未提供・既定値使用）",
     "Host.TransferDirectoryTitle": "ファイル転送フォルダー",
+    "Host.AllowTransferBrowse": "許可したデバイスによるこのフォルダーとサブフォルダーの閲覧とダウンロードを許可",
     "Host.TransferDirectoryHint": "既定: Downloads\\RelaxDesk。変更する前に共有を停止してください。",
     "Host.TransferDirectoryBrowse": "フォルダーを選択",
     "Host.TransferDirectoryOpen": "開く",

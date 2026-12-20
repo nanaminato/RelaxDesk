@@ -22,6 +22,7 @@ public sealed class WindowsFileRoot
     }
 
     internal string Identity => _identity;
+    public string Scope => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(_identity)))[..32];
     internal static string Stamp(FileInformation info) => $"{info.Volume:X8}:{info.IndexHigh:X8}{info.IndexLow:X8}:{info.Created.dwHighDateTime:X8}{info.Created.dwLowDateTime:X8}";
     public bool SameIdentity() { using var lease=DirectoryLease.Acquire(_root,false);return Stamp(Information(lease.Last))==_identity; }
     internal static string Extended(string path) => path.StartsWith(@"\\?\", StringComparison.Ordinal) ? path : @"\\?\" + path;
@@ -68,7 +69,7 @@ public sealed class WindowsFileRoot
         return ListChildren(relative).Skip(offset).Take(TransferLimits.ListPage).ToArray();
     }
 
-    internal TransferEntry[] ListChildren(string relative, bool strict = false)
+    internal TransferEntry[] ListChildren(string relative, bool strict = false, bool browsing = false)
     {
         string directory = Resolve(relative, true); using var lease = DirectoryLease.Acquire(directory, false);
         VerifyIdentity();
@@ -78,6 +79,7 @@ public sealed class WindowsFileRoot
         foreach (var item in files.OrderBy(item => item.Name, StringComparer.OrdinalIgnoreCase))
         {
             if ((item.Attributes & FileAttributes.ReparsePoint) != 0 || item.Name.StartsWith(".relaxdesk-", StringComparison.OrdinalIgnoreCase)) continue;
+            if (browsing && !TransferDirectoryBrowser.Visible(item.Name, item.Attributes)) continue;
             string name = relative.Length == 0 ? item.Name : relative.Replace('\\', '/') + "/" + item.Name;
             try { name = TransferPaths.Relative(name); } catch (InvalidDataException) when (!strict) { continue; }
             bool folder = (item.Attributes & FileAttributes.Directory) != 0;

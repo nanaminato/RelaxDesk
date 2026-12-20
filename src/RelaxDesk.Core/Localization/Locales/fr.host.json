@@ -176,6 +176,7 @@
     "Ui.HostDisplaySettings.Text492": "Choisissez le périmètre ; les écrans tournés ou tous les écrans utilisent la capture compatible.",
     "Ui.HostWindow.Text518": "(blanc système indisponible ; valeur par défaut)",
     "Host.TransferDirectoryTitle": "Dossier de transfert de fichiers",
+    "Host.AllowTransferBrowse": "Autoriser les appareils approuvés à parcourir et télécharger les fichiers de ce dossier et de ses sous-dossiers",
     "Host.TransferDirectoryHint": "Par défaut : Downloads\\RelaxDesk. Arrêtez le partage avant de modifier le dossier.",
     "Host.TransferDirectoryBrowse": "Choisir un dossier",
     "Host.TransferDirectoryOpen": "Ouvrir",

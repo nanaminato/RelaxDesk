@@ -342,6 +342,9 @@
                                                 <Button x:Name="resetTransferDirectory" Content="{ui:Loc Host.TransferDirectoryReset}"
                                                         Style="{StaticResource CompactButton}" Margin="0,0,0,4" />
                                             </WrapPanel>
+                                            <CheckBox x:Name="allowTransferBrowse" Style="{StaticResource ToggleSwitch}" Margin="0,8,0,0">
+                                                <TextBlock Text="{ui:Loc Host.AllowTransferBrowse}" MaxWidth="260" TextWrapping="Wrap" />
+                                            </CheckBox>
                                         </StackPanel>
                                         <TextBlock x:Name="transferDirectoryNotice" Style="{StaticResource CollapsingNotice}" Margin="48,6,0,0" />
                                     </StackPanel>

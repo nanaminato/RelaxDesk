@@ -35,9 +35,14 @@ public sealed partial class FileTransferResumeStore : IAsyncDisposable
         public long CurrentOffset, PreviousOffset;
         public override string ToString() => "Resume entry [paths/tickets redacted]";
     }
-    public FileTransferResumeStore(string directory, TimeProvider? clock = null, Action<string>? diagnostic = null)
+    readonly string? _browseScope;
+    public bool AllowsBrowsing(WindowsFileRoot? root) =>
+        root != null && _browseScope == root.Scope && _root.Identity == root.Identity && root.SameIdentity();
+
+    public FileTransferResumeStore(string directory, TimeProvider? clock = null, Action<string>? diagnostic = null, string? browseScope = null)
     {
         _directory = Path.GetFullPath(directory); _root = new(_directory); _clock = clock ?? TimeProvider.System; _diagnostic = diagnostic;
+        if (browseScope == _root.Scope) _browseScope = browseScope;
         _cleanup = Task.Run(async () =>
         {
             using var timer = new PeriodicTimer(TimeSpan.FromSeconds(10));

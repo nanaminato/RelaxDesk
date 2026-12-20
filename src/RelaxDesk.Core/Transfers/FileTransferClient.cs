@@ -51,6 +51,7 @@ public sealed partial class FileTransferClient : IAsyncDisposable
     private long _rate; // Zero disables upload/download pacing; chunk and authorization bounds still apply.
     private long _linkRateCeiling; // Zero means no link-adaptive cap.
     public BandwidthCoordinator? Bandwidth { get; init; }
+    public bool SupportsTransferBrowse { get; }
     public bool SupportsClipboardDownload { get; }
     public bool SupportsDurableUpload { get; }
     public bool SupportsResume { get; }
@@ -84,13 +85,14 @@ public sealed partial class FileTransferClient : IAsyncDisposable
     }
     public void RetireTransportForRecovery() => FailChannel(new ChannelInterrupted(new IOException("Host offered a replacement file channel")));
     public const long MinimumLinkRateBytesPerSecond = 1, MaximumRateBytesPerSecond = 1024L * 1024 * 1024;
-    public FileTransferClient(Stream data, CancellationToken session, long maximumBytesPerSecond = 20 * 1024 * 1024, bool supportsResume = false,bool supportsClipboardFiles=false, bool supportsDurableUpload = false, bool supportsClipboardDownload = false)
+    public FileTransferClient(Stream data, CancellationToken session, long maximumBytesPerSecond = 20 * 1024 * 1024, bool supportsResume = false,bool supportsClipboardFiles=false, bool supportsDurableUpload = false, bool supportsClipboardDownload = false, bool supportsTransferBrowse = false)
     {
         if (maximumBytesPerSecond != 0 && (maximumBytesPerSecond is < 64 * 1024 or > MaximumRateBytesPerSecond)) throw new ArgumentOutOfRangeException(nameof(maximumBytesPerSecond));
         _data = data; _rate = maximumBytesPerSecond; SupportsResume = supportsResume; _sessionToken = session; _lifetime = CancellationTokenSource.CreateLinkedTokenSource(session);
         SupportsClipboardFiles=supportsClipboardFiles;
         SupportsDurableUpload = supportsDurableUpload;
         SupportsClipboardDownload = supportsClipboardFiles && supportsClipboardDownload;
+        SupportsTransferBrowse = SupportsClipboardDownload && supportsTransferBrowse;
         _heartbeat = Task.Run(async () =>
         {
             try
