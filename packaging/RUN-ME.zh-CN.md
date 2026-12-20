@@ -2,7 +2,7 @@
 
 本指南对应本目录 `package.json` 的版本与提交。请两端使用同一完整包，解压到新的可写本地目录；不要直接在 ZIP 中启动或只复制 EXE。随包包含 .NET 运行时，不需要 SDK、Visual Studio、Git 或 Python。程序未经代码签名；第三方声明见 `ThirdParty/`。RelaxDesk 采用 [0BSD（零条款 BSD 许可证）](https://opensource.org/license/0bsd)。
 
-当前是待真机验收的完整办公候选版。自动化通过不代表 Windows Home、可见桌面、真实输入、声音可听或办公性能通过。历史版本记录见仓库文档，不能据此判断当前包功能。
+Windows Home 双机办公体验仍需人工验收。自动检查覆盖协议和程序行为，实际显示、输入与声音需在会话中确认。
 
 ## 双机连接
 
@@ -38,7 +38,7 @@
 只校验包：`Tools\Smoke\RelaxDesk.Smoke.exe --collect-package . --verify-only`。
 其他 Windows/RDP 诊断：`Tools\Smoke\RelaxDesk.Smoke.exe --collect-package . --diagnostic-only`，不能算 Home 验收。
 
-最终人工逐项记录见 `docs/acceptance/PHYSICAL-ACCEPTANCE.md`：两端版本与哈希、系统/显卡/驱动、显示器与 DPI/HDR、LAN 拓扑；真实画面、记事本/IDE/浏览器/Excel、中文/日文输入法、快捷键/五键鼠标、断线释放、各剪贴板格式、目录与大文件、重连/多屏、声音、长时间运行和安装。未做的项目写“未测”。性能须记录实际 FPS、带宽、CPU/GPU/内存及分布；提交/阶段耗时不等于 input-to-photon，不宣称 MSTSC 百分比。
+按仓库中的 `docs/acceptance/PHYSICAL-ACCEPTANCE.md` 逐项检查连接、画面、输入、剪贴板、文件、声音、多屏、重连、长时间运行和安装。已测试项只写「通过」或「未通过」，未执行的项目单列为「未测试」。性能对照方法见 `docs/BENCHMARKS.md`。
 
 回传 `logs/home-*.zip` 和双机人工记录，以及包名、ZIP SHA256、`package.json` 提交。日志含系统、驱动、会话、本地路径和性能；回传前检查隐私，不另附屏幕/输入/剪贴板内容或凭证。当前应用日志在 `%LOCALAPPDATA%\RelaxDesk\logs`，`host.log` / `viewer.log` 各最多 2MiB、另保留三份滚动备份；异步尽力写入可能丢失记录。两端关联 ID 不相同，可配合时间和阶段定位。
 

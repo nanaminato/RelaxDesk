@@ -2,7 +2,7 @@
 
 ## 设计概述
 
-RelaxDesk 在 Windows 被控端（Host）与连接端（Viewer）之间通过独立的控制消息通道同步远程鼠标样式与可见性，同时保留控制端零延迟本地硬件/系统光标移动：
+RelaxDesk 在 Windows 被控端（Host）与连接端（Viewer）之间通过独立的控制消息通道同步远程鼠标样式与可见性，同时保留控制端本地硬件/系统光标移动：
 
 1. **DXGI 光标采集与状态去重**：Host 优先复用现有 DXGI Desktop Duplication 管线，通过 `PointerShapeBufferSize`、`GetFramePointerShape` 及 `PointerPosition.Visible` 获取光标位图、热点与可见性。`PointerSyncTracker` 仅在光标形状、热点、类型或可见性发生变化时生成 `pointer-state-v1` 更新；单纯的坐标移动（`PointerX` / `PointerY`）不触发消息发送，也不再触发多余的视频帧编码。
 2. **独立于视频流与编解码**：协商 `PointerSync` 后，光标更新经由低延迟 TLS 控制通道独立发送，视频帧元数据不再重复携带光标位图；画面完全静止或视频处于低帧率档位时，光标样式依然即时更新。
@@ -33,7 +33,7 @@ dotnet build/artifacts/bin/RelaxDesk.Viewer/release/RelaxDesk.Viewer.dll --point
 
 ---
 
-## Windows 双机实机验证步骤
+## 未测试的 Windows 双机场景
 
 HDR 测试时保留 Host 的 HDR 设置。在 `host.log` 中确认 `capture_color` 显示 `hdr_active=true` 和 `capture_api=Windows.Graphics.Capture`。将 Viewer 的鼠标移到远端链接和可编辑文本框。按同一个 `session_id` 核对 Host 的 `source=wgc-win32 mode=Shape` 和 Viewer 的 `effective_mode=Shape`，并目视确认两处分别显示手形和 I 形、画面内没有双光标。WGC 视频保持无光标叠加，Host 使用 Win32 读取当前光标，静止画面时仍可发送样式变化。
 
@@ -60,7 +60,7 @@ HDR 测试时保留 Host 的 HDR 设置。在 `host.log` 中确认 `capture_colo
 6. **可选：真实主机光标样本采集探针**
    - 在已保存凭据与服务器指纹的控制端可执行：
      ```powershell
-     RelaxDesk.Viewer.exe --remote-pointer-probe <host-ip> <port> <username> <fresh-output-dir> gpu
+     RelaxDesk.Viewer.exe --remote-pointer-probe '<host-ip>' '<port>' '<username>' '<fresh-output-dir>' gpu
      ```
    - 在 60 秒采样期间，把鼠标移到远端链接、文本框和窗口边缘并各停留片刻。`result.json` 的 `observations` 每 50 毫秒检查一次远程画面内的 Win32 系统光标，最多记录 256 次状态变化。
    - `ExpectedMode=Shape` 且 `Displayed=remote_shape` 表示 Win32 正在使用 Viewer 创建的远程光标句柄。可用 `BitmapSha256` 在 `shapes` 中找到对应的 `pointer-*.bin`，检查收到的像素。`ExpectedMode=Shape` 且 `Displayed=system_arrow` 表示此时实际显示的是系统箭头。`other_cursor` 表示其他句柄。

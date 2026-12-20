@@ -1,37 +1,12 @@
-# Windows 双向文件剪贴板验收
+# Windows 剪贴板
 
-## 实际根因（本机真实剪贴板复现）
+| 验收项 | 结果 |
+| --- | --- |
+| Windows 会话首次写入时从 Viewer 复制文本并在 Host 粘贴 | 通过 |
 
-真实 Windows 剪贴板回归测试 `--windows-file-clipboard` 在修复前稳定失败于“发布文件列表”一步。根因不是版本排序算法本身，而是 Win32 剪贴板序号（`GetClipboardSequenceNumber`）的读取时机：
+## 未测试
 
-1. `EmptyClipboard` 和每次 `SetClipboardData` 都会改变序号，`CloseClipboard` 期间 Windows 还会合成派生格式并最终确定序号。
-2. 适配器在 `CloseClipboard` 之前读取序号并把它记为 `writtenVersion` / `publishedFileVersion`，因此写完后真实序号已经继续前进。
-3. 下一轮轮询看到“序号变化”，把本次远程写入误判为新的本地复制：
-   - Viewer 会把刚下载并发布的远端文件重新当成本地复制上传；
-   - Host 会把自己刚发布的 `CF_HDROP` 重新描述成文件提供；
-   - 文件列表、文本和图片在两端来回覆盖，表现为“复制后粘贴不到”“旧内容覆盖新内容”或状态回环。
-4. `7ffbaa2` 只调整了“已排队远端更新与新本地复制”的排序；它没有修正写后序号，也没有真实 Windows 测试覆盖。新增的原生测试默认在剪贴板非空时跳过，所以没有捕获这个失败。
-
-此前修复后同一测试通过，并加入本机快照格式 `RelaxDesk.ClipboardSnapshot`。后续修复补上了剪贴板管理器重新发布内容但丢弃该标记的情况。
-
-## 本次修复
-
-- Windows 剪贴板从未写入时，序号可能为 `0`。适配器会尝试打开剪贴板并读取空快照，使接收端可以写入第一条同步内容。
-- 建立会话时只记录已有内容。连接后重新复制初始快照中的文本时，即使内容完全相同也会同步一次。
-- 所有写操作（文本、HTML、图片、`CF_HDROP` 文件列表）在 `CloseClipboard` 之后读取最终序号，再记录 `writtenVersion` 和发布版本。
-- 每次写入附带本机专用快照标记；读取时返回 `ClipboardContentSnapshot.Echo`。同步器吸收 `Echo` 状态，不再把远程写入当成新的本地复制。
-- 文件发布按规范化路径列表去重；连续观察到相同路径时复用选择。默认暂存目录中已接收的文件不会自动再次发送。连续复制相同路径会合并，复制其他内容后再选回原路径会重新发送。
-- 文件发布基线跟踪内容变化，最终写入仍在 Win32 剪贴板锁内核对实际序号。系统只推进序号时可以继续传输，目标剪贴板换成不同内容时旧文件不会覆盖它。
-- Viewer 本地文件选择丢弃已排队的冲突更新。文件通过独立通道发送，因此该事件不产生对端看不到的富剪贴板修订号。
-- 富剪贴板从收到帧首字节起按读取进展计时，发送端按块写入。每次读写停滞 10 秒才超时。富通道发生 I/O 故障后，已授权的文件剪贴板可继续双向使用。Viewer 通过独立文件通道查询 Host 当前选择并下载，已处理的清单不会重复下载。查询只返回会话内的复制快照，清空或替换 Host 剪贴板后停止公布旧快照。两端更新后还会协商富通道自动恢复。Host 通过当前控制 TLS 通道发送短时一次性票据。Viewer 用原 Host 证书指纹建立新 TLS 并绑定，保留现有授权、剪贴板版本和工作线程。双方每空闲 5 秒发送心跳，连续 20 秒收不到帧首字节会触发恢复。重试间隔逐渐增加，最长间隔 15 秒。恢复后文本、图片及 HTML 继续同步；断流时已经开始发送的半帧可能需要重新复制。
-- 会话结束时只清除本适配器发布且仍属于它的 `CF_HDROP`；后续替换成文本、HTML 或图片的剪贴板内容不会被误清空。
-- `ClipboardFileSources` 保留最近 8 个快照，已开始的大目录粘贴/列目录不会因为 Host 又复制了别的内容而立即失效；会话结束统一 `Clear()`，不保留指向已结束会话的路径。
-- Host 侧不再要求 `shellSessionId` 才创建文件来源；直接启动且位于交互式用户会话时也可提供文件剪贴板。
-- 文本、HTML 和图片取消产品级大小上限：
-  - 文本从 64 KiB、HTML 从 512 KiB、PNG 从 8 MiB 上限改为仅保留 `int` 可寻址和 PNG 字段的工程边界（最大 65535 像素边长，像素总量约 5.28 亿）。
-  - 原生 WIC 编码/解码同步放宽；编码输出缓冲区按实际尺寸分配，不再固定 8 MiB。
-  - 文本、HTML 和规范化后的 PNG 使用内容联判，标记丢失时仍可识别内容相同的回显。
-- 新增诊断 `clipboard_rich_echo`（仅版本号）和原有 `clipboard_rich_collision`（本地版本 + 排队的远端修订号），不记录路径或剪贴板内容。
+双向资源管理器粘贴、受保护目录、按需图片、真实剪贴板与 TLS 断流恢复、完整套件复测和性能对照。
 
 ## Viewer 上的受保护目录
 
@@ -50,7 +25,7 @@
 
 ## 自动化入口
 
-从仓库根目录运行。原生测试会改写当前交互式 Windows 剪贴板，必须在已登录的测试桌面执行；不加参数时如果剪贴板已有内容会以退出码 2 跳过（这是旧测试未真正执行的原因）。测试账号可加 `--replace-current-clipboard`；测试结束只恢复调用前的文本，若原来是图片或文件不会恢复。
+从仓库根目录运行。原生测试会改写当前交互式 Windows 剪贴板，必须在已登录的测试桌面执行；不加参数时如果剪贴板已有内容会以退出码 2 跳过。测试账号可加 `--replace-current-clipboard`；测试结束只恢复调用前的文本，若原来是图片或文件不会恢复。
 
 ```powershell
 dotnet run --project src/RelaxDesk.Tests -- --clipboard-content
@@ -78,7 +53,7 @@ dotnet run --project src/RelaxDesk.Smoke -- --clipboard-image-contracts
 
 ## Windows Home 双机操作清单
 
-两台机器安装同一提交构建，使用普通用户登录，在真实 LAN 上连接并批准设备。每组同时测试 Host → Viewer 和 Viewer → Host。记录 OS 版本、连接类型、应用提交、复制和首次粘贴时间、失败时日志时间段，以及两端 `%LOCALAPPDATA%\RelaxDesk\logs` 中的 `clipboard_rich_*`、`file_transfer_*`、`channel_traffic` 记录。
+使用同版 Host 与 Viewer，以普通用户连接并批准。按下表在两个方向分别复测。
 
 | 场景 | 操作及通过条件 |
 | --- | --- |
@@ -108,18 +83,6 @@ Get-ChildItem -LiteralPath $root -Force -Recurse |
         else { "file $relative $($_.Length) $((Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash)" }
     } | Sort-Object
 ```
-
-## 当前验证状态
-
-- 2026-12-10 在 `192.168.1.3` 部署剪贴板热修复并重启。目标使用关闭剪贴板重定向的远程桌面登录，Windows 剪贴板序号在登录后和测试文本框就绪时均为 `0`。新版 RelaxDesk Viewer 通过 LAN 复制一次文本，经 RelaxDesk 输入通道发送一次 Ctrl+V。目标文本框收到完整文本，粘贴时序号为 `6`。此验收覆盖重启后该 Windows 会话的首次粘贴。
-
-- `--clipboard-pull` 验证 Windows Shell 格式枚举、虚拟文件描述符和原生 COM `IStream::Read`。双向各读取 80 MiB，要求首次读取前文件内容计数为零，读取后字节数和 SHA-256 匹配。该检查使用本机 TCP 回环与 OLE 数据对象，不会改写系统剪贴板。
-
-- `--file-clipboard-contracts` 增加 80 MiB 单文件的双向 TCP 回环校验，分别比较内容字节计数和 SHA-256，并输出传输耗时。该检查使用剪贴板替身，覆盖现有暂存传输路径。Viewer 文件复制失败日志会保留 `rejection` 协议错误码，例如 `clipboard-changed` 或 `disk-full`，日志不含文件路径。
-
-- 本次通过 118 项富剪贴板、37 项文件剪贴板核心契约、36 项 Windows 文件传输契约和 29 项 WIC 图片契约。
-- 本次原生剪贴板测试无法在执行环境运行，Windows 返回 `thread-desktop-unsupported`。完整核心套件与独立 TLS 恢复用例在当前执行环境的会话证书准备阶段受阻。TCP 换连回归覆盖心跳、首次失败重试、双向内容恢复和撤权。真实 Explorer 双机验收和性能测试仍待在目标机器执行。
-
 
 ## Windows 图片按需粘贴
 

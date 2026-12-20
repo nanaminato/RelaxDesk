@@ -1,8 +1,19 @@
-# Android 真机音频验收
+# Android 系统音频
+
+| 验收项 | 结果 |
+| --- | --- |
+| Opus 经 TCP/TLS 和 QUIC Datagram 写入播放端 | 通过 |
+| 单独丢弃音频数据报后切到可靠通道，再恢复到 Datagram | 通过 |
+| TCP 对照和音频回升期间视频提交间隔不超过 1 秒 | 未通过 |
+| 设备 ID 连接在长时稳态内保持同一会话 | 未通过 |
+
+## 未测试
+
+Wi-Fi 与蜂窝切换、仅阻断全部 UDP 后的恢复、长时漂移及外部录制的物理音画偏差。
 
 ## 环境与采集
 
-使用支持蜂窝数据的 ARM64 Android 真机、同一 Windows Host 和可在两条网络上访问的设备 ID 或 Host 地址。通过 USB ADB 采集，保持 USB 共享网络关闭。Wi-Fi 版平板可测试同网段 QUIC 和 Wi-Fi 故障，但不能代替 Wi-Fi ↔ 蜂窝测试。保持 Viewer 前台，关闭自动锁屏。记录 Host 和 APK 提交、手机型号、Android 版本、音频输出设备、测试内容及网络类型。录制外部声画时保持同一音频路由。
+使用支持蜂窝数据的 ARM64 Android 真机、同一 Windows Host 和可在两条网络上访问的设备 ID 或 Host 地址。通过 USB ADB 采集，保持 USB 共享网络关闭。Wi-Fi 版平板可测试同网段 QUIC 和 Wi-Fi 故障，但不能代替 Wi-Fi ↔ 蜂窝测试。保持 Viewer 前台，关闭自动锁屏。录制外部声画时保持同一音频路由。
 
 用项目现有 Android NDK 脚本构建 `arm64-v8a` 的 QUIC/ICE 和 Opus。构建 APK 时传入 `RelaxDeskRequireIce=true`、`RelaxDeskRequireOpus=true` 与 `RelaxDeskMobileNativeDir`，并使用 `scripts/verify-android-ice-package.ps1` 校验最终包的 QUIC 原生导出。测试设备有既有 Viewer 时，可用 `-p:ApplicationId=com.relaxdesk.viewer.acceptance` 生成独立安装的验收 APK。安装后在「设置 → 诊断」启用日志，音质选自动、画质选标准。必须从首个音频写入日志确认 `transport=QUIC-Datagram`，视频 UDP 自身不足以证明音频 Datagram 生效。
 
@@ -40,7 +51,7 @@ python $collector report --run $run "build/$run.log" > "build/$run.json"
 | UDP 单独不可用 | 在可控路由器上仅屏蔽会话 UDP，保留 TCP，持续至少 20 秒以覆盖首轮失败探测，然后解除屏蔽。 | 同会话内应先出现可靠音频首写，再出现一次 Datagram 首写。失败探测期间可靠音频仍有写入，恢复后再注入小于两秒的短时 UDP 中断，确认未频繁切换。 |
 | 仅 Wi-Fi 设备 | 用同一脚本完成稳态与 UDP 单独不可用。若准备了两张 Wi-Fi 网络，可测 Wi-Fi → Wi-Fi 路由变化。 | 清楚注明没有蜂窝能力。关闭唯一 Wi-Fi 导致全部路径失联，只能验证断网恢复。 |
 
-每次转移附近检查 `video_age_ms`、`pong_age_ms` 和 `telemetry_gap_ms`。播放有持续动作时，若视频最大软件提交间隔超过 1 秒、最近匹配 Pong 的年龄超过 8 秒（Android 心跳周期为 5 秒）、采集间隔超过 8 秒，或会话关联 ID 改变，记录事件及影响，标为未满足本轮连续性标准。仅看累计帧数无法排除中途卡顿。采样窗口约 5 秒，控制年龄为采样值。精确停顿起止和网络切换时刻应结合打点与外部录制。
+每次转移附近检查 `video_age_ms`、`pong_age_ms` 和 `telemetry_gap_ms`。播放有持续动作时，若视频最大软件提交间隔超过 1 秒、最近匹配 Pong 的年龄超过 8 秒（Android 心跳周期为 5 秒）、采集间隔超过 8 秒，或会话关联 ID 改变，将连续性标为「未通过」。仅看累计帧数无法排除中途卡顿。采样窗口约 5 秒，控制年龄为采样值。精确停顿起止和网络切换时刻应结合打点与外部录制。
 
 ## 单独丢弃音频 Datagram
 
@@ -73,14 +84,4 @@ ffmpeg -f lavfi -i "testsrc2=size=640x360:rate=30" -f lavfi -i "aevalsrc=0.01*si
 python $collector physical-av build/av-pulses-observed.csv
 ```
 
-输出包含有符号音画偏差、绝对偏差的 P95 和首末偏差变化量。以稳态绝对偏差 P95 ≤ 80 ms、首末偏差变化绝对值 ≤ 20 ms 作为本轮建议阈值。报告中将软件提交估计、外部录制结果与采集装置精度分列。实机无录制时保留待测结论。
-
-## 2026-12-06 真机基线
-
-Samsung SM-X510，Android API 36，ARM64，ADB 仅报告 Wi-Fi 网络。使用仓库固定的 MsQuic、QuicTLS 和 libjuice 源码重新构建原生库，ARM64 APK 原生导出检查和设备端 ICE/QUIC 自检通过。原 Viewer 因签名差异不能原位升级，经授权卸载后安装新版。
-
-经 USB ADB reverse 运行 75.07 秒的 Opus/TCP/TLS 对照。平板同一会话内提交增量为 1,499 个视频帧，收到 15 个匹配 Pong，取得 7 次设备时间戳观测。估算软件提交偏差中位数为 +20.1 ms，P95 为 +32.1 ms。首个采样窗口包含 3.74 秒视频帧间隔，超过连续性阈值。对照的合成采集速率不用于判断实际长时漂移。这一组数据也不能用于判断 Wi-Fi Datagram 或外部物理音画偏差。
-
-同一平板通过设备 ID 的 TCP 对照按要求在 42 分 39 秒结束。Host 在约第 40 分钟记录直连 TCP 视频中断和控制流 EOF，报告包含多个会话关联 ID，未满足同一会话稳态标准。
-
-随后使用局域网 IP 直连，平板首写确认系统音频为 Opus/QUIC Datagram，视频和控制均走 DirectQuic。首次注入未观察到音频回退，改用验收 Host 同目录的标记并核对 Host 丢包日志后，60.10 秒复测确认音频在注入 2.265 秒后回退到 TCP/TLS，在注入 49.805 秒后回到 Datagram。首次回升探测被丢弃，实际只发生一次回退和一次回升。期间同一会话收到 12 个匹配 Pong，视频和控制路径未变，视频提交增量为 1,074 帧。回升后出现一次 4.45 秒的视频提交间隔，未达到 1 秒连续性标准。Host 同期仍在编码，具体停顿原因待定位。此轮验证的是音频独立丢包，蜂窝换网和外部物理音画偏差未测。
+输出包含有符号音画偏差、绝对偏差的 P95 和首末偏差变化量。以稳态绝对偏差 P95 ≤ 80 ms、首末偏差变化绝对值 ≤ 20 ms 作为建议阈值。报告中将软件提交估计、外部录制结果与采集装置精度分列。缺少实机录制时列为未测试结论。

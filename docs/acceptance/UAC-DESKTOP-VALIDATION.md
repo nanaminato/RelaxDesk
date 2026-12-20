@@ -1,6 +1,16 @@
-﻿# UAC 安全桌面与 Server 任务栏验收
+# UAC 安全桌面与任务栏
 
-实现日期：2026-11-28。此文件区分实现、自动化契约与真实 Windows 测试；本轮真实结果见下方。
+| 验收项 | 结果 |
+| --- | --- |
+| 服务输入切换任务栏窗口并发送按键 | 通过 |
+| UAC 提示画面传输与返回普通桌面 | 通过 |
+| 安全桌面鼠标定位和按键取消的完整流程 | 未通过 |
+
+## 未测试
+
+Windows Home 回归用例：更新完整被控端及其系统服务，在局域网连接后请求运行一个无害的管理员程序。请从连接端点击 UAC「是」，确认同一连接恢复普通桌面、可以继续移动鼠标和键入，被控端仍显示正在共享。随后重新触发并点击「否」，再次确认恢复。保存 Host 和服务诊断。切换期间若采集被打断，可查看 `secure_capture_interrupted`，以及恢复时的 `service_desktop_transition`。锁屏或切换 Windows 会话仍应结束原连接。
+
+Windows Home 双机、全部 Windows 10/11 和不同 Server 管理策略、Windows 11 Administrator Protection、远程 UAC 鼠标确认按钮、不同 GPU/多显示器/HDR，以及物理 input-to-photon/MSTSC 对比需分别记录。不会修改策略以让测试通过。
 
 ## 链路与权限
 
@@ -32,27 +42,6 @@ HostUi/RelaxDesk.HostShell.exe --uac-consent-trigger C:/Temp/relaxdesk-uac-trigg
 ## 自动化范围
 
 Core 增加安全桌面帧头/长度/截断、单调 epoch、旧点击拒绝、同分辨率桌面切换呈现屏障测试；Windows 契约覆盖锁定/未知锁状态拒绝；IPC 覆盖画面管道单实例及普通进程不能冒充 SYSTEM。模拟数据不代表真实 UAC 验收通过。
-
-## 尚需硬件覆盖
-
-Windows Home 回归用例：更新完整被控端及其系统服务，在局域网连接后请求运行一个无害的管理员程序。请从连接端点击 UAC「是」，确认同一连接恢复普通桌面、可以继续移动鼠标和键入，被控端仍显示正在共享。随后重新触发并点击「否」，再次确认恢复。保存 Host 和服务诊断。切换期间若采集被打断，可查看 `secure_capture_interrupted`，以及恢复时的 `service_desktop_transition`。锁屏或切换 Windows 会话仍应结束原连接。
-
-Windows Home 双机、全部 Windows 10/11 和不同 Server 管理策略、Windows 11 Administrator Protection、远程 UAC 鼠标确认按钮、不同 GPU/多显示器/HDR，以及物理 input-to-photon/MSTSC 对比需分别记录。不会修改策略以让测试通过。
-
-## 本机初轮观察
-
-Windows Server 2022 上通过真实 SCM/SYSTEM 通道完成 12 次 Explorer 任务栏点击，包含两个专用窗口的最小化恢复；两边均收到 6 组 F8 按下/释放。Shell 按可执行文件分组命名按钮，验收以独立 AppUserModelID 创建两个组，并在真实前台变化后确认按钮映射，避免将异步点击写入完成误当作已经激活窗口。
-
-安全桌面采集初轮获得了 Winlogon 画面；画面传输及鼠标操作仍在本轮真实验证中，不能据此标为全部通过。后台读帧不依赖 WPF 同步上下文，防止本机 UAC 切换使 UI 验收阻塞；本机输入发生短暂拒绝时不重放点击/按键，也不因此断开整个已授权连接。
-
-## 本轮实际结果（2026-11-28）
-
-- 构建环境：Windows Server 2022，.NET SDK 11.0.100；本机真实 SCM 服务已升级。
-- `build/uac-taskbar-confirmed.json`：PASS，12 次真实任务栏点击，两个最小化窗口恢复、各 6 组 F8 按下/释放。
-- 生产 TCP/TLS 连接使用随机密码、设备密钥证明和证书固定。`build/uac-tls-dedicated/uac-through-tls.png` 已人工查看，包含完整真实 UAC 凭据提示框；生产采集、编码、媒体传输和软件解码正常。默认桌面恢复后生成新的显示代次，恢复原 DXGI 编码链路。
-- SYSTEM 诊断记录 `service_input_gate=temporarily-blocked desktop_epoch=2`，鼠标位置未达到目标，Escape 未执行。因此**安全桌面输入没有通过真实验收**。本环境的提权提示由外部管理设施自动填写并关闭；不能仅凭这一现象断言是它调用了 BlockInput，也不能以此替代真实鼠标/键盘验证。没有关闭 UAC、修改策略或尝试解除其他程序的输入阻塞。
-- 修正了首帧暂未到达时错误地永久回退 GDI、物理鼠标坐标，以及测试解码器跨异步线程使用的问题。输入短暂失败不重放点击/按键，桌面变更会拒绝旧输入。
-- 自动化：Core 13989、服务 IPC 75、Windows 会话 92、输入状态/线程 70 项通过。此结果不等于真实 UAC 输入通过；Home 双机、管理员确认按钮操作及性能测量仍未完成。
 
 ## 生产传输复测
 
