@@ -93,6 +93,10 @@ foreach ($mode in '--mobile-uploads','--file-transfer','--file-transfer-udp','--
 dotnet run --project src/RelaxDesk.Smoke -c Release --no-build -- --quic-datagram-impairment $native
 ```
 
+## 弱网续测
+
+本节下方列出首次验收时的待测项。后续已执行 [RelaxNetLab 网关、QUIC 对照、六档带宽与 Android 实机复测](NETLAB-QOS.md)，仍需补齐高延迟、多轮长测和物理网络切换。
+
 ## 仍待实机验收
 
 1. 在专用设备上安装相同独立包，Windows Host 选择空测试目录，核对证书并批准设备。启用诊断，记下 PID、generation、file_path、control_path。分别允许和拒绝通知。长按修饰键和鼠标键后切后台、锁屏再返回，验证无卡键、无历史输入，第一张新帧可解码，其他 Viewer 不受影响。
