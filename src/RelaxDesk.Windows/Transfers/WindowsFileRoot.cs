@@ -21,7 +21,8 @@ public sealed class WindowsFileRoot
         _identity = Stamp(Information(locked.Last));
     }
 
-    private static string Stamp(FileInformation info) => $"{info.Volume:X8}:{info.IndexHigh:X8}{info.IndexLow:X8}:{info.Created.dwHighDateTime:X8}{info.Created.dwLowDateTime:X8}";
+    internal string Identity => _identity;
+    internal static string Stamp(FileInformation info) => $"{info.Volume:X8}:{info.IndexHigh:X8}{info.IndexLow:X8}:{info.Created.dwHighDateTime:X8}{info.Created.dwLowDateTime:X8}";
     public bool SameIdentity() { using var lease=DirectoryLease.Acquire(_root,false);return Stamp(Information(lease.Last))==_identity; }
     internal static string Extended(string path) => path.StartsWith(@"\\?\", StringComparison.Ordinal) ? path : @"\\?\" + path;
     internal string Resolve(string relative, bool allowRoot = false)
@@ -114,6 +115,20 @@ public sealed class WindowsFileRoot
             if (File.Exists(destination) && (File.GetAttributes(destination) & FileAttributes.ReparsePoint) != 0) throw new IOException("Destination is a reparse point");
             EnsureSpace(expectedBytes);
             return new(destination, expectedBytes, overwrite, lease, () => EnsureSpace(TransferLimits.ChunkBytes), transient);
+        }
+        catch { lease.Dispose(); throw; }
+    }
+
+    internal IncomingTransferFile ReopenUpload(string relative, long length, Guid temporary, string stamp, long offset, bool deleting = false, bool overwrite = false)
+    {
+        var destination = Resolve(relative);
+        var lease = DirectoryLease.Acquire(Path.GetDirectoryName(destination)!, false);
+        try
+        {
+            VerifyIdentity();
+            if (!deleting && ((!overwrite && File.Exists(destination)) || Directory.Exists(destination))) throw new TransferRejectedException("exists");
+            return new(destination, length, overwrite, lease, () => EnsureSpace(TransferLimits.ChunkBytes),
+                false, temporary, stamp, offset);
         }
         catch { lease.Dispose(); throw; }
     }

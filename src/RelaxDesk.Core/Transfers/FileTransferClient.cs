@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Security.Cryptography;
 using RelaxDesk.Core.Clipboard;
+using RelaxDesk.Core.Transport;
 
 namespace RelaxDesk.Core.Transfers;
 
@@ -25,6 +26,17 @@ public sealed class TransferRejectedException(string code) : IOException("File o
     public string Code { get; } = code;
 }
 
+public sealed class DurableUpload(Guid id, string credential, string hash, Func<bool>? shouldYield = null, Func<bool>? urgent = null)
+{
+    public Guid Id { get; } = id;
+    internal string Credential { get; } = credential;
+    internal string Hash { get; } = hash;
+    internal bool Urgent => urgent?.Invoke() == true;
+    internal bool ShouldYield => shouldYield?.Invoke() == true;
+    public bool Yielded { get; internal set; }
+    public override string ToString() => $"Upload {Id:N}";
+}
+
 // Single operation per independent authenticated data channel. Peers acknowledge
 // cumulative offsets across a bounded window on the ordered file stream.
 public sealed class FileTransferClient : IAsyncDisposable
@@ -38,6 +50,8 @@ public sealed class FileTransferClient : IAsyncDisposable
     private readonly Task _heartbeat;
     private long _rate; // Zero disables upload/download pacing; chunk and authorization bounds still apply.
     private long _linkRateCeiling; // Zero means no link-adaptive cap.
+    public BandwidthCoordinator? Bandwidth { get; init; }
+    public bool SupportsDurableUpload { get; }
     public bool SupportsResume { get; }
     public bool SupportsClipboardFiles{get;}
     public long UploadedBytes => Interlocked.Read(ref _uploadedBytes);
@@ -69,11 +83,12 @@ public sealed class FileTransferClient : IAsyncDisposable
     }
     public void RetireTransportForRecovery() => FailChannel(new ChannelInterrupted(new IOException("Host offered a replacement file channel")));
     public const long MinimumLinkRateBytesPerSecond = 1, MaximumRateBytesPerSecond = 1024L * 1024 * 1024;
-    public FileTransferClient(Stream data, CancellationToken session, long maximumBytesPerSecond = 20 * 1024 * 1024, bool supportsResume = false,bool supportsClipboardFiles=false)
+    public FileTransferClient(Stream data, CancellationToken session, long maximumBytesPerSecond = 20 * 1024 * 1024, bool supportsResume = false,bool supportsClipboardFiles=false, bool supportsDurableUpload = false)
     {
         if (maximumBytesPerSecond != 0 && (maximumBytesPerSecond is < 64 * 1024 or > MaximumRateBytesPerSecond)) throw new ArgumentOutOfRangeException(nameof(maximumBytesPerSecond));
         _data = data; _rate = maximumBytesPerSecond; SupportsResume = supportsResume; _sessionToken = session; _lifetime = CancellationTokenSource.CreateLinkedTokenSource(session);
         SupportsClipboardFiles=supportsClipboardFiles;
+        SupportsDurableUpload = supportsDurableUpload;
         _heartbeat = Task.Run(async () =>
         {
             try
@@ -131,13 +146,19 @@ public sealed class FileTransferClient : IAsyncDisposable
     private async Task Send(TransferMessage message, CancellationToken ct = default)
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token, ct); deadline.CancelAfter(TimeSpan.FromSeconds(15));
-        try { await FileDataProtocol.Write(_data, message with { Sequence = ++_sent }, deadline.Token); }
+        Task Write() => FileDataProtocol.Write(_data, message with { Sequence = ++_sent }, deadline.Token);
+        try
+        {
+            if (Bandwidth == null) await Write();
+            else await Bandwidth.Send(message.Kind == "chunk" ? SendPriority.File : SendPriority.Control,
+                message.Data?.Length ?? 0, Write, deadline.Token);
+        }
         catch (Exception error) when (error is IOException or OperationCanceledException or ObjectDisposedException) { throw new ChannelInterrupted(error); }
     }
 
-    private async Task<TransferMessage> Read(CancellationToken ct = default)
+    private async Task<TransferMessage> Read(CancellationToken ct = default, TimeSpan? timeout = null)
     {
-        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token, ct); deadline.CancelAfter(TimeSpan.FromSeconds(30));
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token, ct); deadline.CancelAfter(timeout ?? TimeSpan.FromSeconds(30));
         TransferMessage message;
         try { message = await FileDataProtocol.Read(_data, deadline.Token); }
         catch (Exception error) when (error is IOException or OperationCanceledException or ObjectDisposedException) { throw new ChannelInterrupted(error); }
@@ -145,9 +166,9 @@ public sealed class FileTransferClient : IAsyncDisposable
         return message;
     }
 
-    private async Task<TransferMessage> Response(string id, string kind, CancellationToken ct = default)
+    private async Task<TransferMessage> Response(string id, string kind, CancellationToken ct = default, TimeSpan? timeout = null)
     {
-        var message = await Read(ct);
+        var message = await Read(ct, timeout);
         if (message.Id != id) throw new InvalidDataException("File response request mismatch");
         if (message.Kind == "result" && message.Error is { } error) throw new TransferRejectedException(error);
         if (message.Kind != kind) throw new InvalidDataException("Unexpected file response");
@@ -291,37 +312,101 @@ public sealed class FileTransferClient : IAsyncDisposable
         { if (entered) FailChannel(error); return false; }
         finally { if (entered) _operation.Release(); await resume.DisposeAsync(); }
     }
-    public async Task Upload(string relative, Stream source, bool overwrite, CancellationToken ct, TransferControl? control = null, Action<TransferProgress>? progress = null, TransferResumeState? resume = null)
+    public Task<TransferMessage> QueryUpload(Guid id, string credential, CancellationToken ct) =>
+        InspectUpload("upload-status", id, credential, ct);
+
+    // True means the Host had already committed before this cancellation arrived.
+    public async Task<bool> CancelUpload(Guid id, string credential, CancellationToken ct) =>
+        (await InspectUpload("upload-cancel", id, credential, ct)).Kind == "committed";
+
+    async Task<TransferMessage> InspectUpload(string kind, Guid transfer, string credential, CancellationToken ct)
+    {
+        if (!SupportsDurableUpload) throw new TransferRejectedException("resume-unavailable");
+        string id = transfer.ToString("N");
+        await _operation.WaitAsync(ct);
+        try
+        {
+            await Send(new(kind, id, ResumeToken: credential));
+            var reply = await Read();
+            if (reply.Id != id) throw new InvalidDataException("Upload status mismatch");
+            if (reply.Error is { } error) throw new TransferRejectedException(error);
+            if (kind == "upload-cancel" ? reply.Kind is not ("result" or "committed") :
+                reply.Kind != "ready" || reply.ResumeToken != credential)
+                throw new InvalidDataException("Invalid upload status");
+            return reply;
+        }
+        catch (Exception error) when (error is ChannelInterrupted or InvalidDataException) { FailChannel(error); throw; }
+        finally { _operation.Release(); }
+    }
+
+    async Task SuspendUpload(string id, long length, Action<TransferProgress>? progress)
+    {
+        await Send(new("suspend", id));
+        for (int i = 0; i <= FileTransferWindow.MaxChunks + 1; i++)
+        {
+            var reply = await Read();
+            if (reply.Id != id) throw new InvalidDataException("Upload suspension mismatch");
+            if (reply.Kind == "progress") continue;
+            if (reply.Kind == "result" && reply.Error == null && reply.Offset <= length)
+            {
+                progress?.Invoke(new(reply.Offset, length, 0, null));
+                return;
+            }
+            throw new InvalidDataException("Invalid upload suspension");
+        }
+        throw new InvalidDataException("Missing upload suspension");
+    }
+
+    public async Task Upload(string relative, Stream source, bool overwrite, CancellationToken ct, TransferControl? control = null, Action<TransferProgress>? progress = null, TransferResumeState? resume = null, DurableUpload? durable = null)
     {
         using var job = CancellationTokenSource.CreateLinkedTokenSource(ct, _lifetime.Token); ct = job.Token;
         relative = TransferPaths.Relative(relative);
         if (!source.CanSeek || source.Length is < 0 or > TransferLimits.MaximumFileBytes) throw new InvalidDataException("Unsupported source stream");
+        if (durable != null) durable.Yielded = false;
+        if (durable != null && (!SupportsDurableUpload || resume != null || overwrite))
+            throw new TransferRejectedException("resume-unavailable");
         bool resumable = SupportsResume && resume is not null;
         if (resume is not null) { if (!resumable) await resume.DisposeAsync(); else resume.Bind(relative, false, source.Length); }
-        await _operation.WaitAsync(ct); string id = Guid.NewGuid().ToString("N"); bool active = false, success = false;
+        await _operation.WaitAsync(ct); string id = (durable?.Id ?? Guid.NewGuid()).ToString("N"); bool active = false, success = false;
         try
         {
             long length = source.Length; var clock = Stopwatch.StartNew(); var notification = Stopwatch.StartNew();
             async Task<TransferMessage> Begin()
-            { await Send(new("upload", id, Path: relative, Length: length, Overwrite: overwrite, Resumable: resumable, ResumeToken: resumable ? resume!.Token : null)); return await Response(id, "ready"); }
+            {
+                if (durable != null)
+                    await Send(new("upload-open", id, Path: relative, Length: length, Hash: durable.Hash, ResumeToken: durable.Credential));
+                else
+                    await Send(new("upload", id, Path: relative, Length: length, Overwrite: overwrite,
+                        Resumable: resumable, ResumeToken: resumable ? resume!.Token : null));
+                return await Response(id, "ready");
+            }
             TransferMessage ready;
             try { ready = await Begin(); }
             catch (TransferRejectedException error) when (error.Code == "resume-unavailable" && resumable && resume!.Token is not null)
             { await resume.DisposeAsync(); resume.Bind(relative, false, length); ready = await Begin(); }
             active = true;
             var window = new FileTransferWindow();
-            if (ready.Length != length || ready.Offset > length || resumable != (ready.ResumeToken is not null) || !resumable && ready.Offset != 0) throw new InvalidDataException("Upload resume response mismatch");
+            if (ready.Length != length || ready.Offset > length || (durable is null
+                ? resumable != (ready.ResumeToken is not null) || !resumable && ready.Offset != 0
+                : ready.ResumeToken != durable.Credential || ready.Hash != durable.Hash || ready.Completed && ready.Offset != length)) throw new InvalidDataException("Upload resume response mismatch");
             long offset = ready.Offset, start = offset;
+            long confirmed = offset;
+            Bandwidth?.Resume(offset);
             if (resumable) { resume!.Token = ready.ResumeToken; resume.LastStartOffset = offset; }
             bool cached = false;
             using var hash = resumable ? resume!.UploadHash(source, offset, out cached) : IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-            if (!cached) await TransferResumeState.HashPrefix(source, offset, hash, ct);
+            if (durable != null) source.Position = offset;
+            else if (!cached) await TransferResumeState.HashPrefix(source, offset, hash, ct);
             if (resumable) resume!.LastPrefixReadBytes = cached ? 0 : offset;
             if (resumable && !TransferResumeState.SameHash(ready.Hash!, Convert.ToHexString(hash.GetCurrentHash()))) throw new TransferRejectedException("source-changed");
-            if (offset > 0) Report(progress, offset, length, clock, start);
+            if (offset > 0 || durable != null) Report(progress, offset, length, clock, start);
             if (ready.Completed)
             {
-                active = false; success = true; await CommitAcknowledged(id); await resume!.DisposeAsync(); Report(progress, length, length, clock, start); return;
+                active = false;
+                success = true;
+                if (resumable) { await CommitAcknowledged(id); await resume!.DisposeAsync(); }
+                Report(progress, length, length, clock, start);
+                return;
             }
             byte[] buffer = new byte[TransferLimits.ChunkBytes];
             double credit = 0;
@@ -330,9 +415,12 @@ public sealed class FileTransferClient : IAsyncDisposable
                 await WaitPause(control, ct, id); ct.ThrowIfCancellationRequested(); var chunkClock = Stopwatch.StartNew();
                 long budget = EffectiveRateLimitBytesPerSecond;
                 int chunkSize = budget == 0 ? buffer.Length : (int)Math.Clamp(budget / 4, 1, buffer.Length);
+                if (Bandwidth != null) chunkSize = Math.Min(chunkSize, Bandwidth.ChunkBytes);
                 int size = await source.ReadAsync(buffer.AsMemory(0, (int)Math.Min(chunkSize, length - offset)), ct);
                 if (size == 0) throw new IOException("Source file changed during transfer");
-                if (resumable) resume!.BeforeChunk(source, hash, offset); hash.AppendData(buffer, 0, size); if (resumable) resume!.AfterChunk(hash, offset + size);
+                if (resumable) resume!.BeforeChunk(source, hash, offset);
+                if (durable == null) hash.AppendData(buffer, 0, size);
+                if (resumable) resume!.AfterChunk(hash, offset + size);
                 await Send(new("chunk", id, Offset: offset, Data: size == buffer.Length ? buffer : buffer[..size])); Interlocked.Add(ref _uploadedBytes, size);
                 offset += size;
                 window.Sent(offset, offset == length);
@@ -340,15 +428,30 @@ public sealed class FileTransferClient : IAsyncDisposable
                 {
                     var acknowledgement = await Response(id, "progress");
                     window.Confirm(acknowledgement);
+                    Bandwidth?.Delivered(acknowledgement.Offset - confirmed, 0);
+                    confirmed = acknowledgement.Offset;
                     if (notification.ElapsedMilliseconds >= 100 || acknowledgement.Offset == length)
                     {
                         Report(progress, acknowledgement.Offset, length, clock, start);
                         notification.Restart();
                     }
                 }
-                credit = await Pace(size, chunkClock, ct, id, credit);
+                if (durable != null && offset < length && (durable.Urgent ||
+                    (offset - start >= 8 * 1024 * 1024 || clock.Elapsed.TotalSeconds >= 8) && durable.ShouldYield))
+                {
+                    active = false;
+                    await SuspendUpload(id, source.Length, progress);
+                    durable.Yielded = true;
+                    return;
+                }
+                if (Bandwidth == null) credit = await Pace(size, chunkClock, ct, id, credit);
             }
-            ct.ThrowIfCancellationRequested(); await Send(new("complete", id, Hash: Convert.ToHexString(hash.GetHashAndReset()))); await Response(id, "result"); active = false; success = true;
+            ct.ThrowIfCancellationRequested();
+            await Send(new("complete", id, Hash: durable?.Hash ?? Convert.ToHexString(hash.GetHashAndReset())));
+            // A resumed file may require a complete disk read before it can be atomically committed.
+            await Response(id, "result", timeout: durable == null ? null : TimeSpan.FromMinutes(10));
+            active = false;
+            success = true;
             if (resumable) { await CommitAcknowledged(id); await resume!.DisposeAsync(); }
             Report(progress, length, length, clock, start);
         }
@@ -357,7 +460,12 @@ public sealed class FileTransferClient : IAsyncDisposable
             bool transport = error is ChannelInterrupted || _sessionToken.IsCancellationRequested || _lifetime.IsCancellationRequested;
             bool keep = resumable && resume!.Token is not null && transport;
             if (transport) FailChannel(error);
-            else if (active) { await Abort(id); keep = false; }
+            else if (active && durable != null && error is not TransferRejectedException)
+            {
+                try { await SuspendUpload(id, source.Length, progress); }
+                catch (Exception failure) { FailChannel(failure); }
+            }
+            else if (active && durable == null) { await Abort(id); keep = false; }
             if (!keep && resume is not null) await resume.DisposeAsync();
             throw;
         }
@@ -397,7 +505,8 @@ public sealed class FileTransferClient : IAsyncDisposable
                 resume.LastStartOffset = ready.Offset;
             }
             else sink = destination(ready.Length);
-            long offset = ready.Offset, start = offset; var clock = Stopwatch.StartNew(); var notification = Stopwatch.StartNew();
+            long offset = ready.Offset, start = offset;
+            var clock = Stopwatch.StartNew(); var notification = Stopwatch.StartNew();
             if (offset > 0) Report(progress, offset, ready.Length, clock, start);
             while (true)
             {

@@ -3,9 +3,9 @@ using RelaxDesk.Core.Transfers;
 
 namespace RelaxDesk.Windows.Transfers;
 
-// Process-local only. Authorization is checked by the current data worker before
+// Legacy v2 entries are process-local. Authorization is checked by the current data worker before
 // every lookup; a ticket never grants a new session access to this directory.
-public sealed class FileTransferResumeStore : IAsyncDisposable
+public sealed partial class FileTransferResumeStore : IAsyncDisposable
 {
     public const int MaximumEntries = 8;
     public const long MaximumRetainedBytes = 64L * 1024 * 1024 * 1024;

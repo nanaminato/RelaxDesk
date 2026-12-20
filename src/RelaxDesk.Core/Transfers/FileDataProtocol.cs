@@ -24,6 +24,7 @@ public static class FileDataProtocol
 {
     // File wire v2. Control messages remain JSON. A binary chunk is tagged,
     // then carries the original 32 ASCII id bytes, sequence, offset and data.
+    public const string DurableCapability = "durable-upload-v1";
     public const byte ChunkTag = 2;
     public const int ChunkHeaderBytes = 49;
     public const int EnvelopeLimit = 384 * 1024;
@@ -52,12 +53,12 @@ public static class FileDataProtocol
             message.Hash is not null && !IsAsciiHex64(message.Hash) || message.Error is { Length: > 64 })
             throw new InvalidDataException("Invalid file data envelope");
         if (message.Path is not null) _ = TransferPaths.Relative(message.Path, message.Kind == "list");
-        if (message.ResumeToken is not null && (!IsAsciiHex64(message.ResumeToken) || message.Kind is not ("upload" or "download" or "ready" or "forget")) ||
+        if (message.ResumeToken is not null && (!IsAsciiHex64(message.ResumeToken) || message.Kind is not ("upload" or "download" or "ready" or "forget" or "upload-open" or "upload-status" or "upload-cancel")) ||
             message.Resumable && message.Kind is not ("upload" or "download") || message.Completed && (message.Kind != "ready" || message.ResumeToken is null) ||
             message.ResumeToken is not null && message.Kind is "upload" or "download" && !message.Resumable ||
             message.Kind == "ready" && message.ResumeToken is not null && (message.Hash is null || message.Offset > message.Length))
             throw new InvalidDataException("Invalid resume envelope");
-        if (message.Data is not null && message.Kind != "chunk" || message.Entries is not null && message.Kind != "entries" || message.Hash is not null && !(message.Kind == "complete" || message.Kind is "ready" or "download" && message.ResumeToken is not null) || message.Error is not null && message.Kind != "result" || message.Overwrite && message.Kind != "upload")
+        if (message.Data is not null && message.Kind != "chunk" || message.Entries is not null && message.Kind != "entries" || message.Hash is not null && !(message.Kind is "complete" or "upload-open" || message.Kind is "ready" or "download" && message.ResumeToken is not null) || message.Error is not null && message.Kind != "result" || message.Overwrite && message.Kind != "upload")
             throw new InvalidDataException("Unexpected file data fields");
         if (message.Entries is { } entries)
             foreach (var entry in entries)
@@ -68,6 +69,11 @@ public static class FileDataProtocol
             "clipboard-get" => HasOnlyClipboardFields(message, allowOffset: false, allowClipboard: false),
             "clipboard-version" => message.Offset <= uint.MaxValue && HasOnlyClipboardFields(message, allowOffset: true, allowClipboard: false),
             "clipboard-set" => message.Offset <= uint.MaxValue && HasOnlyClipboardFields(message, allowOffset: true, allowClipboard: true),
+            "upload-open" => message.Path is not null && !message.Path.Contains('/') && !message.Path.Contains('\\') &&
+                message.Hash is not null && message.ResumeToken is not null && message.Offset == 0,
+            "upload-status" or "upload-cancel" => message.ResumeToken is not null && message.Path is null &&
+                message.Offset == 0 && message.Length == 0,
+            "suspend" => message.Path is null && message.Offset == 0 && message.Length == 0,
             "upload" => message.Path is not null && message.Data is null && message.Hash is null && message.Offset == 0,
             "download" => message.Path is not null && message.Data is null && (message.ResumeToken is null ? message.Hash is null && message.Offset == 0 : message.Hash is not null),
             "mkdir" => message.Path is not null && message.Data is null,

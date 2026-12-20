@@ -80,6 +80,25 @@ internal static class FileProtocolChecks
         Reject(() => TransferLimits.ValidateChunk(-1, 0, 0, 1));
         Reject(() => TransferLimits.ValidateChunk(TransferLimits.MaximumFileBytes + 1, 0, 0, 1));
         string id = Guid.NewGuid().ToString("N");
+        string credential = new('D', 64);
+        var open = new TransferMessage("upload-open", id, 1, "mobile.bin", Length: large, Hash: new string('B', 64), ResumeToken: credential);
+        foreach (var operation in new[] { open, new("suspend", id, 2),
+            new("upload-status", id, 3, ResumeToken: credential), new("upload-cancel", id, 4, ResumeToken: credential) })
+        {
+            using var wire = new MemoryStream();
+            await FileDataProtocol.Write(wire, operation, default);
+            wire.Position = 0;
+            Check(await FileDataProtocol.Read(wire, default) == operation);
+            Check(!operation.ToString().Contains(credential));
+        }
+        Reject(() => FileDataProtocol.Validate(open with { ResumeToken = null }));
+        Reject(() => FileDataProtocol.Validate(open with { ResumeToken = new string('x', 64) }));
+        Reject(() => FileDataProtocol.Validate(open with { Hash = null }));
+        Reject(() => FileDataProtocol.Validate(open with { Path = "folder/file" }));
+        Reject(() => FileDataProtocol.Validate(open with { Overwrite = true }));
+        Reject(() => FileDataProtocol.Validate(open with { Offset = large }));
+        Reject(() => FileDataProtocol.Validate(new("upload-cancel", id, 1)));
+        Reject(() => FileDataProtocol.Validate(new("suspend", id, 1, ResumeToken: credential)));
         foreach (var message in new[] { new TransferMessage("upload", id, 1, "目录/file", Length: large), new("download",id,1,"目录/file"),new("list",id,1,""),new("mkdir",id,1,"empty"),new("chunk",id,1,Offset:large,Data:[1]),new("complete",id,1,Hash:new string('A',64)),new("result",id,1,Error:"exists"),new("entries",id,1,Entries:[new("目录/file",false,large)]),new("ready",id,1,Length:large),new("progress",id,1,Offset:large),new("cancel",id,1),new("ping",id,1),new("pong",id,1) })
         {
             using var bytes=new MemoryStream();await FileDataProtocol.Write(bytes,message,default);bytes.Position=0;

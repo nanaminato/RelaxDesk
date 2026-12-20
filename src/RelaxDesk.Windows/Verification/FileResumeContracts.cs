@@ -22,20 +22,20 @@ public static class FileResumeContracts
     {
         public readonly TcpClient Client, Server;
         public readonly FileTransferClient Files;
-        private readonly CancellationTokenSource _stop = new(TimeSpan.FromSeconds(30));
+        private readonly CancellationTokenSource _stop = new(TimeSpan.FromMinutes(15));
         private readonly Task _worker;
         public Exception? Error;
-        public Link(TcpClient client, TcpClient server, WindowsFileRoot root, FileTransferResumeStore store, string? dropKind = null)
+        public Link(TcpClient client, TcpClient server, WindowsFileRoot root, FileTransferResumeStore store, string? dropKind = null, string? owner = null, UploadConflictResolution? conflict = null)
         {
             Client = client; Server = server; Client.NoDelay = Server.NoDelay = true;
             var gate = new AccessGate(); gate.Approve([SessionCapabilities.FileTransfer]);
-            _worker = Task.Run(async () => { try { await new FileTransferServer(root, gate, store, () => true).Run(server.GetStream(), _stop.Token); } catch (Exception e) when (e is IOException or OperationCanceledException or ObjectDisposedException) { Error = e; } finally { Server.Dispose(); } });
-            Files = new(dropKind is null ? client.GetStream() : new DropEnvelope(client.GetStream(), dropKind), _stop.Token, supportsResume: true);
+            _worker = Task.Run(async () => { try { await new FileTransferServer(root, gate, store, () => true, resumeOwner: owner, durableUploads: owner != null, resolveUploadConflict: conflict is null ? null : (_, _) => Task.FromResult(conflict.Value)).Run(server.GetStream(), _stop.Token); } catch (Exception e) when (e is IOException or OperationCanceledException or ObjectDisposedException) { Error = e; } finally { Server.Dispose(); } });
+            Files = new(dropKind is null ? client.GetStream() : new DropEnvelope(client.GetStream(), dropKind), _stop.Token, maximumBytesPerSecond: owner != null ? 0 : 20 * 1024 * 1024, supportsResume: true, supportsDurableUpload: owner != null);
         }
-        public static async Task<Link> Open(WindowsFileRoot root, FileTransferResumeStore store, string? dropKind = null)
+        public static async Task<Link> Open(WindowsFileRoot root, FileTransferResumeStore store, string? dropKind = null, string? owner = null, UploadConflictResolution? conflict = null)
         {
             var listener = new TcpListener(IPAddress.Loopback, 0); listener.Start();
-            try { var client = new TcpClient(); await client.ConnectAsync((IPEndPoint)listener.LocalEndpoint); var server = await listener.AcceptTcpClientAsync(); return new(client, server, root, store, dropKind); }
+            try { var client = new TcpClient(); await client.ConnectAsync((IPEndPoint)listener.LocalEndpoint); var server = await listener.AcceptTcpClientAsync(); return new(client, server, root, store, dropKind, owner, conflict); }
             finally { listener.Stop(); }
         }
         public void Cut() => Client.Close();
@@ -48,7 +48,6 @@ public static class FileResumeContracts
         private readonly byte[] _header = new byte[4];
         private byte[]? _body;
         private int _copied;
-        private bool _chunkPayload;
         public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken ct = default)
         {
             int size = await inner.ReadAsync(buffer, ct); if (size == 0) return 0;
@@ -64,7 +63,7 @@ public static class FileResumeContracts
                 {
                     bool cut;
                     if (_body[0] == FileDataProtocol.ChunkTag) cut = kind == "chunk";
-                    else { using var json = JsonDocument.Parse(_body); cut = json.RootElement.GetProperty("Kind").GetString() == kind; } _body = null; _copied = 0;
+                    else { using var json = JsonDocument.Parse(_body); cut = json.RootElement.GetProperty("Kind").GetString() == kind && (!json.RootElement.TryGetProperty("Error", out var error) || error.ValueKind == JsonValueKind.Null); } _body = null; _copied = 0;
                     if (cut) { inner.Dispose(); throw new IOException("Injected lost final envelope"); }
                 }
             }
@@ -72,12 +71,14 @@ public static class FileResumeContracts
         }
         public override async ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken ct = default)
         {
-            if (kind == "chunk-write" && _chunkPayload)
+            int header = 4 + FileDataProtocol.ChunkHeaderBytes;
+            if (kind == "chunk-write" && buffer.Length > header && buffer.Span[4] == FileDataProtocol.ChunkTag)
             {
+                // v2 sends the binary header and payload in one pooled write. Cut inside that frame.
+                await inner.WriteAsync(buffer[..header], ct);
                 inner.Dispose();
                 throw new IOException("Injected unsent chunk payload");
             }
-            _chunkPayload = buffer.Length == 4 + FileDataProtocol.ChunkHeaderBytes && buffer.Span[4] == FileDataProtocol.ChunkTag;
             await inner.WriteAsync(buffer, ct);
         }
         public override bool CanRead => true; public override bool CanWrite => true; public override bool CanSeek => false;
@@ -86,6 +87,130 @@ public static class FileResumeContracts
         public override void Write(byte[] buffer, int offset, int count) => inner.Write(buffer, offset, count); public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException(); public override void SetLength(long value) => throw new NotSupportedException();
         protected override void Dispose(bool disposing) { if (disposing) inner.Dispose(); base.Dispose(disposing); }
     }
+    public static async Task Durable(string fixtures, bool large)
+    {
+        string directory = Path.Combine(Path.GetFullPath(fixtures), "upload-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        var root = new WindowsFileRoot(directory);
+        var ct = CancellationToken.None;
+        const string owner = "authenticated-fixture-A";
+        static void Check(bool result) { if (!result) throw new InvalidDataException("Durable upload contract failed"); }
+        static async Task Reject(Task action, string reason)
+        {
+            try { await action; }
+            catch (TransferRejectedException e) when (e.Code == reason) { return; }
+            throw new InvalidDataException("Expected " + reason);
+        }
+        static string Secret() => Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+        long[] sizes = large ? [1L << 30, (4L << 30) + 123] : [0, 17, 4 * 1024 * 1024 + 7];
+        foreach (long length in sizes)
+        {
+            string name = $"{length}.bin";
+            var sourcePath = Path.Combine(directory, "generated.source");
+            await using var source = new FileStream(sourcePath, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None,
+                65536, FileOptions.DeleteOnClose | FileOptions.Asynchronous);
+            source.SetLength(length);
+            if (length > 0)
+            {
+                source.Position = length - 1;
+                source.WriteByte(123);
+                source.Position = 0;
+            }
+            string hash = Convert.ToHexString(await SHA256.HashDataAsync(source));
+            var id = Guid.NewGuid();
+            string proof = Secret();
+            var ticket = new DurableUpload(id, proof, hash);
+            var timer = System.Diagnostics.Stopwatch.StartNew();
+            if (length > 65536)
+            {
+                await using var firstStore = new FileTransferResumeStore(directory);
+                await using var interrupted = await Link.Open(root, firstStore, "progress", owner);
+                try { await interrupted.Files.Upload(name, source, false, ct, durable: ticket); throw new InvalidDataException(); }
+                catch (IOException) { }
+                await interrupted.Ended;
+                Check(!File.Exists(Path.Combine(directory, name)));
+            }
+            await using var store = new FileTransferResumeStore(directory);
+            await using (var second = await Link.Open(root, store, "result", owner))
+            {
+                if (length > 65536)
+                {
+                    var status = await second.Files.QueryUpload(id, proof, ct);
+                    Check(status.Offset > 0 && status.Offset < length);
+                    Console.WriteLine($"resume length={length} checkpoint={status.Offset}");
+                    await Reject(second.Files.QueryUpload(id, Secret(), ct), "resume-unavailable");
+                    await using var other = await Link.Open(root, store, owner: "authenticated-fixture-B");
+                    await Reject(other.Files.QueryUpload(id, proof, ct), "resume-unavailable");
+                    await Reject(second.Files.Upload(name, source, false, ct, durable: new(id, proof, Secret())), "source-changed");
+                }
+                try { await second.Files.Upload(name, source, false, ct, durable: ticket); throw new InvalidDataException(); }
+                catch (IOException) { }
+                await second.Ended;
+            }
+            await using var final = await Link.Open(root, store, owner: owner);
+            Check((await final.Files.QueryUpload(id, proof, ct)).Completed);
+            await final.Files.Upload(name, source, false, ct, durable: ticket);
+            Check(await final.Files.CancelUpload(id, proof, ct));
+            var output = Path.Combine(directory, name);
+            await using (var file = File.OpenRead(output))
+                Check(file.Length == length && Convert.ToHexString(await SHA256.HashDataAsync(file)) == hash);
+            await Reject(final.Files.Upload(name, source, false, ct, durable: new(Guid.NewGuid(), Secret(), hash)), "exists");
+            File.Delete(output);
+            Console.WriteLine($"PASS durable bytes={length} elapsed_ms={timer.ElapsedMilliseconds} sha256={hash}");
+        }
+        if (!large)
+        {
+            await using var store = new FileTransferResumeStore(directory);
+            await using var link = await Link.Open(root, store, owner: owner);
+            var id = Guid.NewGuid();
+            string proof = Secret();
+            var source = new MemoryStream(RandomNumberGenerator.GetBytes(10 * 1024 * 1024));
+            var hash = Convert.ToHexString(SHA256.HashData(source));
+            var ticket = new DurableUpload(id, proof, hash, () => true);
+            await link.Files.Upload("slice.bin", source, false, ct, durable: ticket);
+            Check(ticket.Yielded && (await link.Files.QueryUpload(id, proof, ct)).Offset > 0);
+            string conflict = Path.Combine(directory, "slice.bin");
+            await File.WriteAllBytesAsync(conflict, [42]);
+            await Reject(link.Files.Upload("slice.bin", source, false, ct, durable: ticket), "exists");
+            Check(!await link.Files.CancelUpload(id, proof, ct));
+            Check(!await link.Files.CancelUpload(id, proof, ct));
+            Check(File.ReadAllBytes(conflict) is [42]);
+            File.Delete(conflict);
+            await Reject(link.Files.Upload("slice.bin", source, false, ct, durable: ticket), "cancelled");
+            var mismatch = Guid.NewGuid();
+            await Reject(link.Files.Upload("damaged.bin", new MemoryStream([1, 2, 3]), false, ct,
+                durable: new(mismatch, proof, Secret())), "invalid-data");
+            Check(!File.Exists(Path.Combine(directory, "damaged.bin")));
+            Check(!await link.Files.CancelUpload(mismatch, proof, ct));
+            await File.WriteAllBytesAsync(conflict, [42]);
+            await using (var rename = await Link.Open(root, store, owner: owner, conflict: UploadConflictResolution.Rename))
+            {
+                var renamed = new DurableUpload(Guid.NewGuid(), Secret(), hash, () => true);
+                await rename.Files.Upload("slice.bin", source, false, ct, durable: renamed);
+                Check(renamed.Yielded);
+                await rename.Files.Upload("slice.bin", source, false, ct, durable: renamed);
+                Check(File.ReadAllBytes(conflict) is [42]);
+                string other = Path.Combine(directory, "slice (1).bin");
+                Check(Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(other))) == hash);
+                File.Delete(other);
+            }
+            await using (var overwrite = await Link.Open(root, store, owner: owner, conflict: UploadConflictResolution.Overwrite))
+            {
+                var approved = new DurableUpload(Guid.NewGuid(), Secret(), hash, () => true);
+                await overwrite.Files.Upload("slice.bin", source, false, ct, durable: approved);
+                Check(approved.Yielded);
+                await Reject(link.Files.Upload("slice.bin", source, false, ct, durable: approved), "exists");
+                Check(File.ReadAllBytes(conflict) is [42]);
+                await overwrite.Files.Upload("slice.bin", source, false, ct, durable: approved);
+                Check(Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(conflict))) == hash);
+            }
+            File.Delete(conflict);
+            Check(!Directory.EnumerateFiles(directory).Any());
+            Console.WriteLine("PASS durable suspension, duplicate cancellation, no cancelled replay");
+        }
+        Directory.Delete(directory);
+    }
+
     public static async Task Run(string fixtures)
     {
         string fixture = Path.Combine(Path.GetFullPath(fixtures), "resume-" + Guid.NewGuid().ToString("N"));

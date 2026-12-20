@@ -38,6 +38,7 @@ public sealed partial class SessionClient
         TcpVideoFallbackProtocol.Capability,
         TcpVideoFallbackProtocol.KeepAliveCapability,
         FileRecoveryProtocol.Capability,
+        FileDataProtocol.DurableCapability,
         ControlFallbackChannel.Capability,
         ControlFallbackChannel.KeepAliveCapability,
         DirectControlMigration.Capability,
@@ -301,6 +302,7 @@ public sealed partial class SessionClient
         bool requestAudioDatagrams = RequestAudioDatagrams && requestAudioRecovery && opusOffer is not null;
         if (requestAudioDatagrams) offered.Add(OpusAudioDatagrams.Capability);
         if (requestAudioRecovery) offered.Add(AudioRecoveryProtocol.Capability);
+        if (RequestDurableUpload && requestResume) offered.Add(FileDataProtocol.DurableCapability);
         if (requestFileRecovery) offered.Add(FileRecoveryProtocol.Capability);
 
         byte[]? secret = userName is null ? null : PasswordVerifier.EncodePassword(password!);
@@ -699,6 +701,10 @@ public sealed partial class SessionClient
         if (fileRecoveryMarkers > 1 || fileRecoveryMarkers == 1 && (!requestFileRecovery || !approval.FileResume || approval.DataTicket is null))
             throw new AuthenticationException("Invalid file recovery negotiation");
         SupportsFileRecovery = fileRecoveryMarkers == 1;
+        int durableMarkers = Count(FileDataProtocol.DurableCapability);
+        if (durableMarkers > 1 || durableMarkers == 1 && (!RequestDurableUpload || !approval.FileResume || approval.DataTicket is null))
+            throw new AuthenticationException("Invalid durable upload negotiation");
+        SupportsDurableUpload = durableMarkers == 1;
 
         int controlFallbackMarkers = Count(ControlFallbackChannel.Capability);
         if (controlFallbackMarkers > 1 || controlFallbackMarkers == 1 && (!RequestControlFallback || !requestQuicControl))
