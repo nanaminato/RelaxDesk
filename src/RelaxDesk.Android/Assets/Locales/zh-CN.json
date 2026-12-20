@@ -442,6 +442,7 @@
   "share_destination": "保存到 Download/RelaxDesk",
   "share_saved": "已保存到 Download/RelaxDesk",
   "share_no_files": "请先在远程电脑的资源管理器中复制文件",
+  "share_folder": "文件夹",
   "share_folders": "仅支持文件，已跳过文件夹",
   "share_busy": "文件通道正忙，请稍后重试",
   "share_queue_full": "队列最多 64 个任务，请减少选择或等待任务完成",

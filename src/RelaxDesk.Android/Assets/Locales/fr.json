@@ -442,6 +442,7 @@
   "share_destination": "Enregistrer dans Download/RelaxDesk",
   "share_saved": "Enregistré dans Download/RelaxDesk",
   "share_no_files": "Copiez des fichiers dans l’Explorateur du PC distant.",
+  "share_folder": "Dossier",
   "share_folders": "Seuls les fichiers sont pris en charge. Dossiers ignorés.",
   "share_busy": "Canal occupé. Réessayez plus tard.",
   "share_queue_full": "64 tâches maximum. Réduisez la sélection ou attendez la fin des transferts.",

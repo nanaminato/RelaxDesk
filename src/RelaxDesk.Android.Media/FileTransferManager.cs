@@ -9,7 +9,8 @@ public enum TransferState { Queued, Running, Waiting, Paused, Cancelling, Cancel
 
 public sealed record TransferJob(Guid Id, string Host, string Source, string Path, string Credential,
     TransferState State = TransferState.Queued, string Reason = "", long Length = -1, string? Hash = null,
-    long Confirmed = 0, bool Durable = false, double Speed = 0, bool Download = false, string? LocalUri = null)
+    long Confirmed = 0, bool Durable = false, double Speed = 0, bool Download = false, string? LocalUri = null,
+    bool Folder = false, int NextEntry = 0, long FinishedBytes = 0)
 {
     // The host's copied-file reference is valid only on the original connection.
     [JsonIgnore] public string? OfferPath { get; init; }
@@ -18,6 +19,7 @@ public sealed record TransferJob(Guid Id, string Host, string Source, string Pat
 }
 
 [JsonSerializable(typeof(TransferJob[]))]
+[JsonSerializable(typeof(TransferEntry[]))]
 internal sealed partial class TransferJson : JsonSerializerContext;
 
 public interface IUploadSources
@@ -66,11 +68,20 @@ public sealed partial class FileTransferManager
         for (int i = 0; i < jobs.Count; i++)
         {
             var job = jobs[i];
-            if (job.Download && job.Pending)
+            if (job.Download && job.State == TransferState.Cancelling)
+                jobs[i] = job with { State = TransferState.Cancelled, Speed = 0 };
+            else if (job.Download && !job.Durable && job.Pending)
                 jobs[i] = job with { State = TransferState.Failed, Reason = "expired", Speed = 0 };
             else if (job.State is TransferState.Running or TransferState.Queued or TransferState.Waiting)
                 jobs[i] = job with { State = TransferState.Paused, Reason = "restart", Speed = 0 };
         }
+        if (downloads is IResumableDownloadStore storage)
+            storage.Recover(jobs.Where(j => j.Download && j.Durable &&
+                j.State is not (TransferState.Cancelled or TransferState.Completed)).Select(j => j.Id).ToHashSet());
+        foreach (string file in Directory.EnumerateFiles(directory, "*.manifest"))
+            if (Guid.TryParseExact(Path.GetFileNameWithoutExtension(file), "N", out var id) &&
+                !jobs.Any(j => j.Id == id && j.Download && j.Durable && j.State is not (TransferState.Completed or TransferState.Cancelled)))
+                File.Delete(file);
     }
 
     void Save()
@@ -111,6 +122,7 @@ public sealed partial class FileTransferManager
             jobs.AddRange(removable);
             throw;
         }
+        foreach (var old in removable.Where(j => j.Download && j.Durable)) Cleanup(old);
         Wake();
     }
 
@@ -156,11 +168,13 @@ public sealed partial class FileTransferManager
             int i = jobs.FindIndex(j => j.Id == id);
             if (i < 0) return;
             var job = jobs[i];
-            if (job.Download && (state != TransferState.Cancelling || !job.Pending)) return;
+            if (job.Download && !job.Durable && (state != TransferState.Cancelling || !job.Pending)) return;
+            if (job.Download && job.Durable && state == TransferState.Queued &&
+                job.Reason is "resume-unavailable" or "source-changed" or "access-denied" or "invalid-data") return;
             if (job.State is TransferState.Completed or TransferState.Cancelled or TransferState.Cancelling) return;
             if (state == TransferState.Queued && job.State is not (TransferState.Paused or TransferState.Failed)) return;
             if (state == TransferState.Paused && !job.Pending) return;
-            if (state == TransferState.Cancelling && !job.Durable && running != id) state = TransferState.Cancelled;
+            if (state == TransferState.Cancelling && (!job.Durable || job.Download) && running != id) state = TransferState.Cancelled;
             jobs[i] = job with { State = state, Reason = reason, Speed = 0,
                 OfferPath = state == TransferState.Cancelled ? null : job.OfferPath };
             try { Save(); } catch { jobs[i] = job; throw; }
@@ -173,7 +187,11 @@ public sealed partial class FileTransferManager
 
     void Cleanup(TransferJob job)
     {
-        if (job.Download) return;
+        if (job.Download)
+        {
+            if (job.Durable) CleanupDownload(job);
+            return;
+        }
         verified.Remove(job.Id);
         try { sources.Release(job, !jobs.Any(j => j.Id != job.Id && j.Source == job.Source &&
             j.State is not (TransferState.Completed or TransferState.Cancelled or TransferState.Cancelling))); }
@@ -182,7 +200,7 @@ public sealed partial class FileTransferManager
 
     void Wake()
     {
-        if (pumping || channel is not { Active: true }) return;
+        if (pumping || previewing > 0 || channel is not { Active: true }) return;
         pumping = true;
         _ = Task.Run(Pump);
     }
@@ -198,7 +216,7 @@ public sealed partial class FileTransferManager
             {
                 int i = jobs.FindIndex(j => j.Host == host && j.State == TransferState.Cancelling && j.Reason != "retry-cancel");
                 if (i < 0) i = jobs.FindIndex(j => j.Host == host && j.State is TransferState.Queued or TransferState.Waiting);
-                if (i < 0 || channel is not { Active: true } connected) { pumping = false; return; }
+                if (previewing > 0 || i < 0 || channel is not { Active: true } connected) { pumping = false; return; }
                 client = connected;
                 job = jobs[i];
                 if (job.State != TransferState.Cancelling)
@@ -214,7 +232,12 @@ public sealed partial class FileTransferManager
             SavedDownload? saved = null;
             try
             {
-                if (job.Download) saved = await Receive(job, client, token);
+                if (job.Download && job.Durable)
+                {
+                    saved = await ReceiveTree(job, client, token);
+                    if (saved == null) result = TransferState.Queued;
+                }
+                else if (job.Download) saved = await Receive(job, client, token);
                 else if (job.State == TransferState.Cancelling)
                 {
                     if (!job.Durable || !await client.CancelUpload(job.Id, job.Credential, token))
@@ -227,7 +250,8 @@ public sealed partial class FileTransferManager
                 bool lost = !client.Active || token.IsCancellationRequested;
                 result = lost ? TransferState.Waiting : TransferState.Failed;
                 reason = lost ? "network" : error is TransferRejectedException rejected ? rejected.Code : "file-io";
-                if (job.Download && lost) (result, reason) = (TransferState.Failed, "expired");
+                if (job.Download && job.Durable && lost && client.Active) (result, reason) = (TransferState.Queued, "");
+                if (job.Download && !job.Durable && lost) (result, reason) = (TransferState.Failed, "expired");
                 if (reason == "cancelled") result = TransferState.Cancelled;
             }
             lock (sync)
@@ -239,7 +263,7 @@ public sealed partial class FileTransferManager
                 {
                     if (latest.State == TransferState.Cancelling)
                     {
-                        result = latest.Durable ? TransferState.Cancelling : TransferState.Cancelled;
+                        result = latest.Durable && !latest.Download ? TransferState.Cancelling : TransferState.Cancelled;
                         reason = job.State == TransferState.Cancelling && channel == client ? "retry-cancel" : "";
                     }
                     else if (latest.State is TransferState.Paused or TransferState.Queued or TransferState.Failed)
@@ -247,21 +271,23 @@ public sealed partial class FileTransferManager
                 }
                 jobs.RemoveAt(i);
                 var final = latest with { State = result, Reason = reason, Speed = 0,
-                    OfferPath = null, LocalUri = saved?.Uri, Path = saved?.Name ?? latest.Path,
+                    OfferPath = null, LocalUri = latest.Folder ? null : saved?.Uri, Path = saved?.Name ?? latest.Path,
                     Confirmed = result == TransferState.Completed ? latest.Length : latest.Confirmed };
                 jobs.Add(final);
                 if (!client.Active) ExpireDownloads(client);
                 slice!.Dispose();
                 slice = null;
                 running = default;
-                if (result is TransferState.Completed or TransferState.Cancelled or TransferState.Cancelling) Cleanup(final);
                 try { Save(); }
                 catch (Exception error) when (error is IOException or UnauthorizedAccessException) { pumping = false; return; }
+                if (result is TransferState.Completed or TransferState.Cancelled or TransferState.Cancelling ||
+                    final.Download && final.State == TransferState.Failed &&
+                    reason is "resume-unavailable" or "source-changed" or "access-denied" or "invalid-data") Cleanup(final);
             }
         }
     }
 
-    Action<TransferProgress> Track(Guid id)
+    Action<TransferProgress> Track(Guid id, long baseline = 0)
     {
         long lastSaved = Environment.TickCount64;
         return p =>
@@ -269,9 +295,9 @@ public sealed partial class FileTransferManager
             lock (sync)
             {
                 int i = jobs.FindIndex(j => j.Id == id);
-                jobs[i] = jobs[i] with { Confirmed = p.Completed, Speed = p.BytesPerSecond };
+                jobs[i] = jobs[i] with { Confirmed = baseline + p.Completed, Speed = p.BytesPerSecond };
                 Interlocked.Increment(ref revision);
-                if (jobs[i].Download || Environment.TickCount64 - lastSaved < 1000) return;
+                if (jobs[i].Download && !jobs[i].Durable || Environment.TickCount64 - lastSaved < 1000) return;
                 Save();
                 lastSaved = Environment.TickCount64;
             }

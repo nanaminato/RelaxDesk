@@ -443,6 +443,7 @@
   "share_destination": "Save to Download/RelaxDesk",
   "share_saved": "Saved to Download/RelaxDesk",
   "share_no_files": "Copy files in File Explorer on the remote PC first.",
+  "share_folder": "Folder",
   "share_folders": "Only files are supported. Folders skipped.",
   "share_busy": "File channel busy. Try again shortly.",
   "share_queue_full": "Up to 64 tasks. Select fewer files or wait for transfers to finish.",

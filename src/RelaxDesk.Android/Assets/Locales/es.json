@@ -442,6 +442,7 @@
   "share_destination": "Guardar en Download/RelaxDesk",
   "share_saved": "Guardado en Download/RelaxDesk",
   "share_no_files": "Copia archivos en el Explorador del PC remoto.",
+  "share_folder": "Carpeta",
   "share_folders": "Solo se admiten archivos. Se omitieron las carpetas.",
   "share_busy": "Canal ocupado. Vuelve a intentarlo.",
   "share_queue_full": "Máximo de 64 tareas. Selecciona menos archivos o espera a que terminen las transferencias.",

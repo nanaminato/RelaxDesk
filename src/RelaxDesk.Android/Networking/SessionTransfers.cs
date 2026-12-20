@@ -93,6 +93,7 @@ internal sealed class SessionTransfers : IAsyncDisposable
     {
         files = new(stream, Token, supportsResume: client.SupportsFileResume,
             supportsClipboardFiles: gate.Allows(SessionCapabilities.ClipboardFiles),
+            supportsClipboardDownload: client.SupportsClipboardDownload,
             supportsDurableUpload: SupportsDurableUpload) { Bandwidth = bandwidth };
         if (CanUpload) jobs?.Attach(Host, files, () => CanDownload);
     }

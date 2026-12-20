@@ -1,13 +1,15 @@
 using Android.Content;
 using Android.Provider;
 using Android.Webkit;
+using Microsoft.Win32.SafeHandles;
+using ParcelFileDescriptor = Android.OS.ParcelFileDescriptor;
 using RelaxDesk.Core.Transfers;
 using RelaxDesk.Mobile.Media;
 using Uri = Android.Net.Uri;
 
 namespace RelaxDesk.Mobile;
 
-internal sealed class AndroidDownloads : IDownloadStore
+internal sealed class AndroidDownloads : IResumableDownloadStore
 {
     readonly ContentResolver resolver;
     readonly string directory;
@@ -37,20 +39,100 @@ internal sealed class AndroidDownloads : IDownloadStore
         catch (Exception e) when (e is Java.Lang.Exception or IOException or UnauthorizedAccessException) { }
     }
 
-    public IPendingDownload Create(string name, long length)
+    string Marker(Guid id) => Path.Combine(directory, id.ToString("N") + ".pending");
+
+    public void Recover(IReadOnlySet<Guid> active)
+    {
+        foreach (string path in Directory.EnumerateFiles(directory, "*.pending"))
+            if (Guid.TryParseExact(Path.GetFileNameWithoutExtension(path), "N", out var id) && !active.Contains(id))
+                Discard(id);
+    }
+
+    (int Index, Uri Uri)? ReadMarker(Guid id)
+    {
+        string path = Marker(id);
+        if (!File.Exists(path)) return null;
+        var parts = File.ReadAllText(path).Split('/');
+        if (parts.Length != 2 || !int.TryParse(parts[0], out var index) ||
+            !long.TryParse(parts[1], out var row) || row <= 0)
+            throw new InvalidDataException("Invalid pending download");
+        return (index, ContentUris.WithAppendedId(Collection, row)!);
+    }
+
+    public void Discard(Guid id)
+    {
+        if (ReadMarker(id) is { } marker) Discard(marker.Uri, Marker(id));
+    }
+
+    public void CreateDirectory(string relative)
+    {
+        // MediaStore creates the parent hierarchy for a pending row. Removing
+        // that unpublished row leaves an empty folder without a visible sentinel.
+        var uri = Insert(relative + "/RelaxDesk-" + Guid.NewGuid().ToString("N") + ".tmp");
+        if (resolver.Delete(uri, "is_pending = 1", null) != 1) throw new IOException("Directory creation failed");
+    }
+
+    public IPendingDownload Open(Guid id, int index, string relative, long length)
+    {
+        string marker = Marker(id);
+        var previous = ReadMarker(id);
+        if (previous != null && previous.Value.Index != index)
+        {
+            Discard(id);
+            previous = null;
+        }
+        var uri = previous?.Uri ?? Insert(relative);
+        ParcelFileDescriptor? fd = null;
+        try
+        {
+            if (previous == null)
+            {
+                File.WriteAllText(marker + ".tmp", $"{index}/{ContentUris.ParseId(uri)}");
+                File.Move(marker + ".tmp", marker, true);
+            }
+            using var row = resolver.Query(uri, ["is_pending"], null, null, null);
+            if (row?.MoveToFirst() != true || row.GetInt(0) != 1)
+                throw new TransferRejectedException("resume-unavailable");
+            fd = resolver.OpenFileDescriptor(uri, "rw") ?? throw new IOException("Cannot open pending download");
+            CheckSpace(Math.Max(0, length - Math.Max(0, fd.StatSize)));
+            var handle = new SafeFileHandle((nint)fd.Fd, ownsHandle: false);
+            var stream = new FileStream(handle, FileAccess.ReadWrite, 65536, isAsync: false);
+            return new Pending(this, uri, marker, stream, Path.GetFileName(relative), fd);
+        }
+        catch
+        {
+            fd?.Close();
+            fd?.Dispose();
+            if (previous == null) Discard(uri, marker);
+            throw;
+        }
+    }
+
+    void CheckSpace(long length)
     {
         using var space = new global::Android.OS.StatFs(volume);
         if (space.AvailableBytes < length + TransferLimits.MinimumFreeBytes)
             throw new TransferRejectedException("disk-full");
+    }
 
+    Uri Insert(string relative)
+    {
+        if (TransferPaths.Relative(relative) != relative) throw new InvalidDataException("Invalid folder path");
+        string name = Path.GetFileName(relative);
         string extension = Path.GetExtension(name).TrimStart('.').ToLowerInvariant();
         string mime = MimeTypeMap.Singleton?.GetMimeTypeFromExtension(extension) ?? "application/octet-stream";
         using var values = new ContentValues();
         values.Put("_display_name", name);
         values.Put("mime_type", mime);
-        values.Put("relative_path", "Download/RelaxDesk/");
+        values.Put("relative_path", "Download/RelaxDesk/" + relative[..(relative.Length - name.Length)]);
         values.Put("is_pending", 1);
-        var uri = resolver.Insert(Collection, values) ?? throw new IOException("Cannot create download");
+        return resolver.Insert(Collection, values) ?? throw new IOException("Cannot create download");
+    }
+
+    public IPendingDownload Create(string name, long length)
+    {
+        CheckSpace(length);
+        var uri = Insert(name);
         string marker = Path.Combine(directory, ContentUris.ParseId(uri).ToString(System.Globalization.CultureInfo.InvariantCulture));
         try
         {
@@ -65,14 +147,27 @@ internal sealed class AndroidDownloads : IDownloadStore
         }
     }
 
-    sealed class Pending(AndroidDownloads store, Uri uri, string marker, Stream stream, string name) : IPendingDownload
+    sealed class Pending(AndroidDownloads store, Uri uri, string marker, Stream stream, string name, ParcelFileDescriptor? descriptor = null) : IPendingDownload
     {
         bool published;
         public Stream Output { get; } = stream;
 
+        bool closed;
+        void Close()
+        {
+            if (closed) return;
+            closed = true;
+            try { Output.Dispose(); }
+            finally
+            {
+                descriptor?.Close();
+                descriptor?.Dispose();
+            }
+        }
+
         public SavedDownload Publish()
         {
-            Output.Dispose();
+            Close();
             using var values = new ContentValues();
             values.Put("is_pending", 0);
             if (store.resolver.Update(uri, values, null, null) != 1) throw new IOException("Cannot publish download");
@@ -91,8 +186,8 @@ internal sealed class AndroidDownloads : IDownloadStore
         public void Dispose()
         {
             if (published) return;
-            try { Output.Dispose(); }
-            finally { store.Discard(uri, marker); }
+            try { Close(); }
+            finally { if (descriptor == null) store.Discard(uri, marker); }
         }
     }
 }

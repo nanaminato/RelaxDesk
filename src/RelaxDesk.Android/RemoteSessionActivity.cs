@@ -341,7 +341,7 @@ public sealed partial class RemoteSessionActivity : Activity, ISurfaceHolderCall
             CaptureDesktopThumbnail(active);
         if (manager is { } owner && owner.Pending is { Length: > 0 } pending)
         {
-            bool canPause = pending.All(job => !job.Download);
+            bool canPause = pending.All(job => !job.Download || job.Durable);
             string[] options = canPause ? ["tasks_keep", "tasks_pause", "tasks_cancel"] : ["tasks_keep", "tasks_cancel"];
             AndroidTheme.CreateDialogBuilder(this)
                 .SetTitle(AndroidStrings.Get("tasks_disconnect"))!

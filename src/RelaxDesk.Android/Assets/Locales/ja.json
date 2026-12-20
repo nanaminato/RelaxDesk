@@ -442,6 +442,7 @@
   "share_destination": "Download/RelaxDesk に保存",
   "share_saved": "Download/RelaxDesk に保存しました",
   "share_no_files": "リモート PC のエクスプローラーでファイルをコピーしてください。",
+  "share_folder": "フォルダー",
   "share_folders": "ファイルのみ対応。フォルダーは除外しました。",
   "share_busy": "転送中です。後で再試行してください。",
   "share_queue_full": "最大 64 件です。選択数を減らすか完了をお待ちください。",

@@ -38,7 +38,7 @@ public sealed partial class RemoteSessionActivity
             }
 
             string[] labels = selection.Files.Select(file =>
-                $"{System.IO.Path.GetFileName(file.Path)}  ·  {FileTasksActivity.Size(file.Length)}").ToArray();
+                $"{System.IO.Path.GetFileName(file.Path)}  ·  {(file.Directory ? AndroidStrings.Get("share_folder") : FileTasksActivity.Size(file.Length))}").ToArray();
             bool[] selected = Enumerable.Repeat(labels.Length <= FileTransferManager.MaximumJobs, labels.Length).ToArray();
             string title = AndroidStrings.Get("share_destination");
             if (selection.FolderCount > 0) title += "\n" + AndroidStrings.Get("share_folders");
@@ -46,19 +46,22 @@ public sealed partial class RemoteSessionActivity
                 .SetTitle(title)!
                 .SetMultiChoiceItems(labels, selected, (_, e) => selected[e.Which] = e.IsChecked)!
                 .SetNegativeButton(AndroidStrings.Get("cancel"), (_, _) => { })!
-                .SetPositiveButton(AndroidStrings.Get("share_save"), (_, _) =>
+                .SetPositiveButton(AndroidStrings.Get("share_save"), async (_, _) =>
                 {
                     if (!Visible() || !selected.Any(value => value)) return;
                     try
                     {
                         if (!target.CanDownload) { ShareMessage("expired"); return; }
                         var indices = Enumerable.Range(0, selected.Length).Where(i => selected[i]);
-                        AndroidUploadSources.Jobs.EnqueueDownloads(selection, indices);
+                        ShareMessage("preparing");
+                        await Task.Run(() => AndroidUploadSources.Jobs.EnqueueDownloadsAsync(selection, indices, target.Token));
+                        if (!Visible()) return;
                         ShareMessage("queued");
                         StartActivity(typeof(FileTasksActivity));
                     }
+                    catch (System.OperationCanceledException) { if (Visible()) ShareMessage("expired"); }
                     catch (TransferRejectedException ex) { ShareMessage(ex.Code == "busy" ? "queue_full" : "expired"); }
-                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or Java.Lang.Exception)
+                    catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or ObjectDisposedException or Java.Lang.Exception)
                     { ShareMessage("download_failed"); }
                 })!.Show();
         }

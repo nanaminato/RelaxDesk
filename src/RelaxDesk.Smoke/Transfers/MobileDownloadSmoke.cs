@@ -11,10 +11,33 @@ namespace RelaxDesk.Smoke.Transfers;
 // The fixture never reads or changes the user's clipboard.
 internal static class MobileDownloadSmoke
 {
-    sealed class Storage : IUploadSources, IDownloadStore
+    sealed class Storage : IUploadSources, IResumableDownloadStore
     {
         public readonly Dictionary<string, byte[]> Saved = [];
         public int Discarded;
+        public readonly HashSet<string> Folders = [];
+        public readonly Dictionary<Guid, MemoryStream> Incomplete = [];
+        public long ResumedAt;
+        public void Recover(IReadOnlySet<Guid> active) { }
+        public void Discard(Guid id) => Incomplete.Remove(id);
+        public void CreateDirectory(string relative) => Folders.Add(relative);
+        public IPendingDownload Open(Guid id, int index, string relative, long length)
+        {
+            if (!Incomplete.TryGetValue(id, out var stream)) Incomplete[id] = stream = new MemoryStream();
+            if (stream.Length > 0) ResumedAt = stream.Length;
+            return new Partial(this, id, relative, stream);
+        }
+        sealed class Partial(Storage store, Guid id, string name, MemoryStream stream) : IPendingDownload
+        {
+            public Stream Output => stream;
+            public SavedDownload Publish()
+            {
+                store.Saved.Add(name, stream.ToArray());
+                store.Discard(id);
+                return new(name, "content://media/" + name);
+            }
+            public void Dispose() { }
+        }
         public Task<UploadSource> Open(TransferJob job, CancellationToken token) =>
             Task.FromResult(new UploadSource(new MemoryStream([7, 8, 9])));
         public void Release(TransferJob job, bool releaseGrant)
@@ -44,7 +67,11 @@ internal static class MobileDownloadSmoke
     public static async Task Run()
     {
         var temp = Directory.CreateTempSubdirectory("rd-mobile-transfer-");
-        try { await Run(temp.FullName); }
+        try
+        {
+            await Run(temp.FullName);
+            await Resume(Directory.CreateDirectory(Path.Combine(temp.FullName, "resume")).FullName);
+        }
         finally { temp.Delete(true); }
     }
 
@@ -97,7 +124,7 @@ internal static class MobileDownloadSmoke
         }
         byte[] data = new byte[262147];
         new Random(42).NextBytes(data);
-        string first = FileOf("文档.bin", data);
+        string first = FileOf("鏂囨。.bin", data);
         string big = FileOf("big.bin", new byte[4194304]);
         string changed = FileOf("changed.bin", [1]);
         offers.Describe([first, shared, FileOf("empty.txt", []), big, changed]);
@@ -117,7 +144,7 @@ internal static class MobileDownloadSmoke
         Check(restart.Snapshot().Single(j => j.Id == active.Id) is { State: TransferState.Failed, Reason: "expired" });
         jobs.Cancel(active.Id);
         await Until(all => all.All(j => !j.Pending));
-        Check(store.Saved.Count == 2 && store.Saved["文档.bin"].SequenceEqual(data) && store.Saved["empty.txt"].Length == 0);
+        Check(store.Saved.Count == 2 && store.Saved["鏂囨。.bin"].SequenceEqual(data) && store.Saved["empty.txt"].Length == 0);
         Check(store.Discarded == 1 && jobs.Snapshot().Single(j => j.Id == active.Id).State == TransferState.Cancelled);
         Check(jobs.Snapshot().Single(j => j.Path == "changed.bin").Reason == "source-changed");
         Check(File.ReadAllBytes(Path.Combine(shared, "upload.bin")).SequenceEqual(new byte[] { 7, 8, 9 }));
@@ -134,5 +161,157 @@ internal static class MobileDownloadSmoke
         limit.Cancel();
         try { await worker; } catch (Exception ex) when (ex is OperationCanceledException or IOException) { }
         Console.WriteLine($"PASS {checks} mobile clipboard download and shared upload queue checks over Windows loopback");
+    }
+
+    sealed class Link : IAsyncDisposable
+    {
+        readonly TcpClient phone = new() { NoDelay = true };
+        readonly CancellationTokenSource stop = new();
+        TcpClient pc = null!;
+        Task worker = null!;
+        public FileTransferClient Client = null!;
+
+        public static async Task<Link> Start(FileTransferResumeStore store, ClipboardFileSources sources,
+            string device, CancellationToken token)
+        {
+            var link = new Link();
+            using var listener = new TcpListener(IPAddress.Loopback, 0);
+            listener.Start();
+            await link.phone.ConnectAsync((IPEndPoint)listener.LocalEndpoint, token);
+            link.pc = await listener.AcceptTcpClientAsync(token);
+            link.pc.NoDelay = true;
+            var grant = new AccessGate();
+            grant.Approve(SessionCapabilities.All);
+            var host = new FileTransferServer(null, grant, store, fileSources: sources,
+                resumeOwner: device, clipboardDownloads: true);
+            link.worker = host.Run(link.pc.GetStream(), link.stop.Token);
+            link.Client = new FileTransferClient(link.phone.GetStream(), link.stop.Token, 1048576,
+                supportsClipboardFiles: true, supportsClipboardDownload: true);
+            return link;
+        }
+
+        public void Cut() => pc.Dispose();
+
+        public async ValueTask DisposeAsync()
+        {
+            stop.Cancel();
+            await Client.DisposeAsync();
+            phone.Dispose();
+            pc.Dispose();
+            try { await worker; } catch (Exception ex) when (ex is IOException or OperationCanceledException or ObjectDisposedException) { }
+            stop.Dispose();
+        }
+    }
+
+    static async Task Resume(string dir)
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var ct = deadline.Token;
+        var storage = new Storage();
+        var offers = new ClipboardFileSources();
+        await using var pins = new FileTransferResumeStore(dir);
+        await using var first = await Link.Start(pins, offers, "device", ct);
+        var queue = new FileTransferManager(dir, storage, storage);
+        int count = 0;
+        void Check(bool ok)
+        {
+            if (!ok) throw new IOException($"Pinned download check {count + 1}");
+            count++;
+        }
+        async Task Until(Func<TransferJob[], bool> done)
+        {
+            while (!done(queue.Snapshot()))
+            {
+                if (queue.Snapshot().FirstOrDefault(j => j.State == TransferState.Failed) is { } failure)
+                    throw new IOException($"{failure.Path} failed: {failure.Reason}");
+                await Task.Delay(10, ct);
+            }
+        }
+
+        var folder = Directory.CreateDirectory(Path.Combine(dir, "资料")).FullName;
+        Directory.CreateDirectory(Path.Combine(folder, "nested", "empty"));
+        for (int i = 0; i < 66; i++) File.WriteAllBytes(Path.Combine(folder, "nested", $"{i}.txt"), [(byte)i]);
+        byte[] payload = new byte[3145731];
+        new Random(32).NextBytes(payload);
+        string large = Path.Combine(folder, "large.bin");
+        File.WriteAllBytes(large, payload);
+        queue.Attach("host", first.Client, () => true);
+        offers.Describe([folder]);
+        var preview = await queue.Preview(first.Client, ct);
+        Check(preview.Files.Single().Directory);
+        await queue.EnqueueDownloadsAsync(preview, [0], ct);
+        await Until(all => all.Single().Confirmed > 0);
+        var tree = queue.Snapshot().Single();
+        Check(tree.Folder && tree.Durable && tree.Length == payload.Length + 66);
+        var extra = Path.Combine(dir, "added.txt");
+        File.WriteAllText(extra, "new");
+        for (int i = 0; i < 12; i++) offers.Describe([extra]);
+        File.WriteAllText(Path.Combine(folder, "late.txt"), "not selected");
+        await queue.EnqueueDownloadsAsync(await queue.Preview(first.Client, ct), [0], ct);
+        Check(queue.Snapshot().Length == 2);
+        Check(queue.Snapshot().Single(j => j.Id == tree.Id).Confirmed < payload.Length);
+        await Until(all => all.Any(j => j.Id == tree.Id && j.State == TransferState.Running && j.Confirmed >= 524288));
+        queue.Pause(tree.Id);
+        await Until(all => all.Any(j => j.Path == "added.txt" && j.State == TransferState.Completed));
+        await first.Client.LatestClipboardOffer(ct, waitForChannel: true);
+        queue.Detach(first.Client);
+        var partial = storage.Incomplete[tree.Id];
+        Check(partial.Length > 0 && partial.Length < payload.Length);
+        offers.Clear();
+        queue = new FileTransferManager(dir, storage, storage);
+        await using var other = await Link.Start(pins, offers, "other-device", ct);
+        try
+        {
+            await other.Client.Download("资料/large.bin", _ => throw new InvalidOperationException(), ct,
+                checkpoint: new(tree.Credential, 0, Convert.ToHexString(System.Security.Cryptography.SHA256.HashData([]))));
+            Check(false);
+        }
+        catch (TransferRejectedException error) { Check(error.Code == "resume-unavailable"); }
+        await using var next = await Link.Start(pins, offers, "device", ct);
+        async Task RejectOpen(string path, long offset, string reason)
+        {
+            try
+            {
+                await next.Client.Download(path, _ => throw new InvalidOperationException(), ct,
+                    checkpoint: new(tree.Credential, offset, new string('0', 64)));
+                Check(false);
+            }
+            catch (TransferRejectedException error) { Check(error.Code == reason); }
+        }
+        await RejectOpen("资料/late.txt", 0, "path-denied");
+        await RejectOpen("资料/large.bin", 1024, "source-changed");
+        queue.Attach("host", next.Client, () => true);
+        Check(queue.Snapshot().Single(j => j.Id == tree.Id).State == TransferState.Paused);
+        long checkpoint = partial.Length;
+        queue.Resume(tree.Id);
+        await Until(all => all.Single(j => j.Id == tree.Id).Confirmed > checkpoint);
+        Console.WriteLine($"Mobile folder resumed at {storage.ResumedAt} bytes (saved {checkpoint})");
+        Check(storage.ResumedAt == checkpoint);
+        next.Cut();
+        await Until(all => all.Single(j => j.Id == tree.Id).State == TransferState.Waiting);
+        queue.Detach(next.Client);
+        checkpoint = partial.Length;
+        await using var recovered = await Link.Start(pins, offers, "device", ct);
+        queue.Attach("host", recovered.Client, () => true);
+        await Until(all => all.All(j => !j.Pending));
+        Check(storage.ResumedAt == checkpoint && recovered.Client.DownloadedBytes == payload.Length - checkpoint + 66);
+        Check(storage.Saved["资料/large.bin"].SequenceEqual(payload) && storage.Saved.Count == 68);
+        Check(storage.Folders.Contains("资料/nested/empty") && !storage.Saved.ContainsKey("资料/late.txt"));
+        Check(storage.Incomplete.Count == 0);
+        var client = recovered.Client;
+        offers.Describe([large]);
+        await queue.EnqueueDownloadsAsync(await queue.Preview(client, ct), [0], ct);
+        await Until(all => all.Any(j => j.Path == "large.bin" && j.Confirmed > 0));
+        var changed = queue.Snapshot().Single(j => j.Path == "large.bin");
+        queue.Pause(changed.Id);
+        await client.LatestClipboardOffer(ct, waitForChannel: true);
+        File.Delete(large);
+        File.WriteAllBytes(large, new byte[payload.Length]);
+        queue.Resume(changed.Id);
+        await Until(all => all.Single(j => j.Id == changed.Id).State == TransferState.Failed);
+        Check(queue.Snapshot().Single(j => j.Id == changed.Id).Reason == "source-changed");
+        queue.Cancel(changed.Id);
+        Check(!storage.Incomplete.ContainsKey(changed.Id));
+        Console.WriteLine($"PASS {count} pinned manifest, concurrent append, pause, cold restart, identity, disconnect and exact byte resume checks");
     }
 }

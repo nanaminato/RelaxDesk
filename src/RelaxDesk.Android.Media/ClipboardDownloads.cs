@@ -13,7 +13,8 @@ public interface IDownloadStore
 public interface IPendingDownload : IDisposable
 {
     Stream Output { get; }
-    // Dispose discards the unpublished object, including on failed publication.
+    // Legacy writers discard on dispose. Resumable writers keep the unpublished
+    // row until Publish or an explicit Discard by the queue.
     SavedDownload Publish();
 }
 
@@ -26,7 +27,7 @@ public sealed class DownloadSelection
     internal DownloadSelection(FileTransferClient owner, TransferEntry[] entries)
     {
         Owner = owner;
-        Files = Array.AsReadOnly(entries.Where(e => !e.Directory).ToArray());
+        Files = Array.AsReadOnly(entries.Where(e => owner.SupportsClipboardDownload || !e.Directory).ToArray());
         FolderCount = entries.Length - Files.Count;
     }
 }
@@ -45,13 +46,26 @@ public sealed partial class FileTransferManager
             throw new TransferRejectedException("access-denied");
     }
 
-    public async Task<DownloadSelection> Preview(FileTransferClient client, CancellationToken ct)
+    void BeginMetadata(FileTransferClient client)
     {
         lock (sync)
         {
             RequireDownload(client);
             previewing++;
+            // The data stream is ordered. Drain the in-flight window and reopen
+            // at the local checkpoint once the foreground operation has finished.
+            if (jobs.Any(j => j.Id == running && j.Download && j.Durable)) slice?.Cancel();
         }
+    }
+
+    void EndMetadata()
+    {
+        lock (sync) { previewing--; Wake(); }
+    }
+
+    public async Task<DownloadSelection> Preview(FileTransferClient client, CancellationToken ct)
+    {
+        BeginMetadata(client);
         try
         {
             var offer = await client.LatestClipboardOffer(ct, waitForChannel: true);
@@ -60,11 +74,13 @@ public sealed partial class FileTransferManager
             lock (sync) RequireDownload(client);
             return new(client, entries);
         }
-        finally { lock (sync) previewing--; }
+        finally { EndMetadata(); }
     }
 
     public void EnqueueDownloads(DownloadSelection selection, IEnumerable<int> selected)
     {
+        if (selection.Owner.SupportsClipboardDownload)
+            throw new InvalidOperationException("Use EnqueueDownloadsAsync for protected manifests");
         lock (sync)
         {
             RequireDownload(selection.Owner);
@@ -89,9 +105,12 @@ public sealed partial class FileTransferManager
             for (int i = 0; i < jobs.Count; i++)
             {
                 var job = jobs[i];
-                if (!job.Download || !job.Pending || job.State == TransferState.Cancelling) continue;
+                if (job.Host != host || !job.Download || job.State == TransferState.Cancelling) continue;
+                if (!job.Pending && !(job.Durable && job.State == TransferState.Paused && reason == "access-denied")) continue;
+                if (job.Durable && reason == "expired") continue;
                 jobs[i] = job with { State = TransferState.Failed, Reason = reason, Speed = 0, OfferPath = null };
                 if (job.Id == running) slice?.Cancel();
+                else if (job.Durable) CleanupDownload(job);
                 Interlocked.Increment(ref revision);
             }
         }
@@ -119,6 +138,24 @@ public sealed partial class FileTransferManager
         readonly IncrementalHash hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         long received;
         public SavedDownload? Saved { get; private set; }
+        public long Received => received;
+
+        public async Task<ClipboardCheckpoint> ReadPrefix(string token, CancellationToken ct)
+        {
+            Stream stream = pending.Output;
+            if (!stream.CanSeek || !stream.CanRead || stream.Length > length)
+                throw new TransferRejectedException("source-changed");
+            stream.Position = 0;
+            if (stream.Length == 0) return new(token, 0, Convert.ToHexString(hash.GetCurrentHash()));
+            var buffer = new byte[TransferLimits.ChunkBytes];
+            int size;
+            while ((size = await stream.ReadAsync(buffer, ct)) > 0)
+            {
+                hash.AppendData(buffer, 0, size);
+                received += size;
+            }
+            return new(token, received, Convert.ToHexString(hash.GetCurrentHash()));
+        }
 
         public async Task Write(long offset, byte[] data, CancellationToken ct)
         {
@@ -139,8 +176,11 @@ public sealed partial class FileTransferManager
             Saved = pending.Publish();
         }
 
+        bool disposed;
         public ValueTask DisposeAsync()
         {
+            if (disposed) return ValueTask.CompletedTask;
+            disposed = true;
             hash.Dispose();
             pending.Dispose();
             return ValueTask.CompletedTask;

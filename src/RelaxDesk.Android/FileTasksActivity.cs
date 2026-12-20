@@ -127,14 +127,15 @@ public sealed class FileTasksActivity : Activity
             list.AddView(FluentUi.Text(this, AndroidStrings.Get("tasks_empty"), 16, palette.SecondaryText));
         foreach (var job in snapshot)
         {
-            var title = FluentUi.Text(this, (job.Download ? "↓ " : "↑ ") + job.Path, 17, palette.PrimaryText, semibold: true);
+            var title = FluentUi.Text(this, (job.Download ? "↓ " : "↑ ") + job.Path + (job.Folder ? "/" : ""), 17, palette.PrimaryText, semibold: true);
             title.SetPadding(0, 36, 0, 6);
             list.AddView(title);
             statusViews[job.Id] = FluentUi.Text(this, Describe(job), 14, palette.SecondaryText);
             list.AddView(statusViews[job.Id]);
-            if (job.Download && job.State == TransferState.Completed && job.LocalUri is { } uri)
+            if (job.Download && job.State == TransferState.Completed)
             {
-                list.AddView(FluentUi.Text(this, AndroidStrings.Get("share_saved"), 14, palette.SecondaryText));
+                list.AddView(FluentUi.Text(this, AndroidStrings.Get("share_saved") + (job.Folder ? "/" + job.Path : ""), 14, palette.SecondaryText));
+                if (job.LocalUri is not { } uri) continue;
                 var actions = new LinearLayout(this) { Orientation = Orientation.Horizontal };
                 Add(actions, "tasks_open", () => OpenDownload(uri, false));
                 Add(actions, "tasks_share", () => OpenDownload(uri, true));
@@ -144,7 +145,7 @@ public sealed class FileTasksActivity : Activity
             string? reason = job.Download && job.State == TransferState.Failed ? job.Reason switch
             {
                 "disk-full" => "share_no_space", "invalid-data" => "share_integrity",
-                "source-changed" => "tasks_changed", "expired" or "access-denied" => "share_expired",
+                "source-changed" => "tasks_changed", "expired" or "access-denied" or "resume-unavailable" => "share_expired",
                 _ => "share_download_failed"
             } : job.Reason switch
             {
@@ -156,9 +157,9 @@ public sealed class FileTasksActivity : Activity
             if (reason != null) list.AddView(FluentUi.Text(this, AndroidStrings.Get(reason), 14, palette.SecondaryText));
             if (job.State is TransferState.Completed or TransferState.Cancelled or TransferState.Cancelling) continue;
             var row = new LinearLayout(this) { Orientation = Orientation.Horizontal };
-            if (job.Download)
+            if (job.Download && (!job.Durable || job.Reason is "resume-unavailable" or "source-changed" or "access-denied" or "invalid-data"))
             {
-                if (!job.Pending) continue;
+                if (!job.Pending && !job.Durable) continue;
             }
             else if (job.Pending) Add(row, "tasks_pause", () => jobs.Pause(job.Id));
             else Add(row, "tasks_resume", () =>
