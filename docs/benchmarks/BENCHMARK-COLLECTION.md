@@ -29,22 +29,9 @@ For a two-PC statistics overhead comparison, keep the Host workload, transport, 
 For a scripted bitmap comparison on a direct TCP connection, use the office motion target and run the same Viewer probe with and without the trailing `--statistics-on`. Run `--office-motion-target --fps 30` on the Host desktop first and use an already approved and saved Viewer login. The probe uses a 30-second steady interval following its warmup. The enabled run opens the full statistics dialog from the first frame and fails if it does not refresh. The bitmap probe reports the state and update count, submitted FPS and bytes, stage percentiles, average Viewer CPU from probe initialization through reporting, and the ending working set.
 
 ```powershell
-RelaxDesk.Viewer.exe --remote-bitmap-probe <IP> <port> <user> h264-software --office-motion --steady-state --fps 30
-RelaxDesk.Viewer.exe --remote-bitmap-probe <IP> <port> <user> h264-software --office-motion --steady-state --fps 30 --statistics-on
+RelaxDesk.Viewer.exe --remote-bitmap-probe '<IP>' '<port>' '<user>' h264-software --office-motion --steady-state --fps 30
+RelaxDesk.Viewer.exe --remote-bitmap-probe '<IP>' '<port>' '<user>' h264-software --office-motion --steady-state --fps 30 --statistics-on
 ```
-
-On 2026-12-08, two Windows PCs used direct LAN TCP/TLS and the same source build based on `ff92f9e8` with the statistics changes. The Host captured the 2560 × 1440 office motion target at a 30 FPS request, using H.264 software encoding. The Viewer used hardware decoding and WPF bitmap presentation. The six runs used closed, open, open, closed, closed, open order. Each submitted 885 marked frames in 30.005–30.031 seconds after about 3 seconds of warmup. The open dialog refreshed 33 times in every run. Both modes retained the same background session counters.
-
-| Per-run metric | Closed median (range) | Open median (range) |
-| --- | ---: | ---: |
-| Submitted FPS | 29.49 (29.47–29.49) | 29.49 (29.48–29.50) |
-| Viewer CPU, % of all logical processors | 0.96 (0.84–1.15) | 1.14 (0.94–1.17) |
-| Viewer ending working set, MiB | 451.38 (437.03–465.61) | 473.11 (471.84–476.31) |
-| Receive to render submission P50, ms | 6.63 (6.57–6.69) | 6.46 (6.44–6.54) |
-| Receive to render submission P95, ms | 7.62 (7.44–7.66) | 7.22 (7.05–7.25) |
-| Submission interval P95, ms | 37.44 (37.22–39.22) | 38.11 (37.35–40.04) |
-
-Opening the dialog increased the median ending working set by 21.73 MiB. The observed CPU ranges overlapped and median FPS was unchanged. The receive-to-submission differences are observations from three runs per mode on this renderer. Raw run logs and the summary are in `build/issue-7-two-pc/measurements.json` and its adjacent run directories. This experiment did not collect physical input-to-photon or GPU engine utilization.
 
 Omit `-ArtifactsDirectory` for conventional project build paths. For a final self-contained bundle, use `-PackageRoot <extracted-bundle>` instead; it launches EXEs without a globally installed SDK/runtime. Default renderer modes also include `gpu`, which requires actual supported window/Present conditions; explicitly select runnable modes when blocked. Selected modes are recorded and never presented as a complete four-mode comparison. `Frames` is 60–1800; renderer tests use a fixed received-media budget, not equal wall-clock duration or guaranteed submitted/displayed FPS.
 
@@ -61,19 +48,19 @@ Tool verification (Windows PowerShell 5.1 and PowerShell 7 supported):
 python scripts/test-summarize-renderers.py
 ```
 
-The first uses its own real process for identity/CPU/memory contracts without desktop/input operations. Python uses invented fixtures to verify summary integrity; those values are not benchmark samples. Record each run's version, exit status and limitations. Current measurements are listed in the [benchmark index](../../benchmarks/README.md).
+The first uses its own real process for identity/CPU/memory contracts without desktop/input operations. Python uses invented fixtures to verify summary integrity; those values are not benchmark samples. Record each run's version, exit status and limitations. See the [benchmark checklist](../../benchmarks/README.md).
 
 ## Remote bitmap collection
 
 Start password sharing on the Host. On the Viewer computer, connect normally, verify the Host fingerprint, save the login and disconnect. Run the modes being compared over the same link, with the same display and a repeatable moving desktop workload on the Host. Approve the connection if prompted. Keep the Viewer window visible during each run.
 
 ```powershell
-RelaxDesk.Viewer.exe --remote-bitmap-probe <IP> <port> <user> h264
-RelaxDesk.Viewer.exe --remote-bitmap-probe <IP> <port> <user> h264-hardware
-RelaxDesk.Viewer.exe --remote-bitmap-probe <IP> <port> <user> h264-software
-RelaxDesk.Viewer.exe --remote-bitmap-probe <IP> <port> <user> h264-444
-RelaxDesk.Viewer.exe --remote-bitmap-probe <IP> <port> <user> rgb-full
-RelaxDesk.Viewer.exe --remote-bitmap-probe <IP> <port> <user> rgb
+RelaxDesk.Viewer.exe --remote-bitmap-probe '<IP>' '<port>' '<user>' h264
+RelaxDesk.Viewer.exe --remote-bitmap-probe '<IP>' '<port>' '<user>' h264-hardware
+RelaxDesk.Viewer.exe --remote-bitmap-probe '<IP>' '<port>' '<user>' h264-software
+RelaxDesk.Viewer.exe --remote-bitmap-probe '<IP>' '<port>' '<user>' h264-444
+RelaxDesk.Viewer.exe --remote-bitmap-probe '<IP>' '<port>' '<user>' rgb-full
+RelaxDesk.Viewer.exe --remote-bitmap-probe '<IP>' '<port>' '<user>' rgb
 ```
 
 The Viewer uses its saved login and verified fingerprint on TCP/TLS. The probe observes video and leaves input, clipboard, file and audio actions inactive locally. After five warmup submissions it measures 60 frames at the same resolution and display and video generations. A codec fallback, geometry or generation change, or incomplete sample fails the run. The sample has 45 seconds from connection.
@@ -118,10 +105,10 @@ Append `--fps 30` or `--fps 60` to both the motion target and the cadence probe 
 ### Production Host motion on one Windows machine
 
 ```powershell
-RelaxDesk.Viewer.exe --physical-host-bitmap-motion-tls <Host.exe> h264
-RelaxDesk.Viewer.exe --physical-host-bitmap-motion-tls <Host.exe> h264-hardware
-RelaxDesk.Viewer.exe --physical-host-bitmap-motion-tls <Host.exe> h264-software
-RelaxDesk.Viewer.exe --physical-host-bitmap-motion-tls <Host.exe> h264-444
+RelaxDesk.Viewer.exe --physical-host-bitmap-motion-tls '<Host.exe>' h264
+RelaxDesk.Viewer.exe --physical-host-bitmap-motion-tls '<Host.exe>' h264-hardware
+RelaxDesk.Viewer.exe --physical-host-bitmap-motion-tls '<Host.exe>' h264-software
+RelaxDesk.Viewer.exe --physical-host-bitmap-motion-tls '<Host.exe>' h264-444
 ```
 
 Run from the unlocked console with local approval selected in the Host's admission policy. Use matching binaries and working FFmpeg for 4:4:4. The probe starts a loopback-only Host with an ephemeral certificate and a random password. The Viewer pins that certificate, proves possession of an ephemeral device key, and receives a one-time local approval over the test Host's stdio bridge. The Host uses its current video policy and captures the primary display at its physical resolution.
@@ -132,7 +119,7 @@ A temporary scrolling window requests numbered paints at up to 30 FPS using the 
 
 The standalone target records `office_motion_display` when it closes. The same-machine probe includes it in its summary. `initial` and `latest` are the first and last session display states reported by Windows. `off_events` counts entry into the off state, including an initial off notification. Preserve this line with a failed run when the target keeps rendering and its marker is missing from the capture. [Windows session display notifications](https://learn.microsoft.com/windows/win32/power/power-setting-guids)
 
-`paint_request_to_submit` measures from requesting the numbered paint to submitting its decoded bitmap on the same machine. `host_capture` and `host_encode` are the timings in the submitted frame headers. `bitmap_motion_host` includes the Host process CPU percentage normalized by logical processor count and covers the Host media session including warmup. This source also uses the default WPF composition mode. Physical display timing and performance across two machines have separate acceptance runs. [Recorded motion measurements](../guides/RGB-LOSSLESS-SETTINGS.md#生产-host-动态桌面)
+`paint_request_to_submit` measures from requesting the numbered paint to submitting its decoded bitmap on the same machine. `host_capture` and `host_encode` are the timings in the submitted frame headers. `bitmap_motion_host` includes the Host process CPU percentage normalized by logical processor count and covers the Host media session including warmup. This source also uses the default WPF composition mode. Physical display timing and performance across two machines have separate acceptance runs. [Two-PC comparison](../acceptance/PHYSICAL-ACCEPTANCE.md#mstsc-对齐双机复测)
 
 The same-machine probe uses the source timestamp in capture metadata to report `paint_request_to_source` and `source_to_receive` when the timestamp falls between the paint request and receipt of the complete frame, and the source-to-receive interval can contain the measured Host encode time. `bitmap_probe_source_timing` counts included and excluded samples for these two stages. `source_to_receive` includes capture delivery, encoding, backlog and transport. `receive_to_submit` measures the remaining interval through WPF submission. The Host's `queue_wait` reports time from application enqueue to dequeue. Each stage reports its own sample count and distribution. [Windows Graphics Capture frame timestamp](https://learn.microsoft.com/uwp/api/windows.graphics.capture.direct3d11captureframe.systemrelativetime)
 
@@ -155,7 +142,7 @@ Pass `-VerifyPhysicalEncoderPaths` to check both `h264-software` and `h264-hardw
 Start password sharing in the Host window. On the Viewer computer, save the Host credentials and verify the fingerprint in a normal connection, then disconnect. Keep the desktop active during the Auto recovery sample so that both transports receive frames. Approve the connection in the Host window if prompted.
 
 ```powershell
-./scripts/benchmark-renderers.ps1 -ArtifactsDirectory build/my-artifacts -OutputDirectory benchmarks/my-remote-gpu -Modes desktop-gpu-udp,desktop-gpu-auto-recovery -CaptureHostAddress <IP> -CaptureHostPort 48200 -CaptureHostUser <user>
+./scripts/benchmark-renderers.ps1 -ArtifactsDirectory build/my-artifacts -OutputDirectory benchmarks/my-remote-gpu -Modes desktop-gpu-udp,desktop-gpu-auto-recovery -CaptureHostAddress '<IP>' -CaptureHostPort 48200 -CaptureHostUser '<user>'
 python scripts/summarize-renderers.py benchmarks/my-remote-gpu --modes desktop-gpu-udp desktop-gpu-auto-recovery
 ```
 
@@ -164,7 +151,7 @@ Both modes use timed samples and collect GPU presentation and resources from the
 For a same-size bitrate change over TCP, keep the Host desktop still and run the Viewer probe with the saved Host credentials and verified fingerprint.
 
 ```powershell
-RelaxDesk.Viewer.exe --remote-gpu-probe <IP> <port> <user> tcp-settings
+RelaxDesk.Viewer.exe --remote-gpu-probe '<IP>' '<port>' '<user>' tcp-settings
 ```
 
 The probe waits 1.5 seconds after the initial GPU presentation, then requests a new H.264 bitrate. `video_settings_probe` reports the time from queuing the request to the first successful GPU submission of the acknowledged generation. Use samples with `idle_window_frames=0` when comparing idle capture. Repeat on each Host build with the same Viewer, display and encoder. Pair the Viewer timings with the Host's `video_settings` generation and its `adaptive_bitrate` record. On rebuilds, `mft_init_ms` measures construction of the replacement encoder and `previous_dispose_ms` measures disposal of the previous encoder. The Viewer result measures software presentation latency through the GPU submission.

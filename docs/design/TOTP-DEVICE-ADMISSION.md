@@ -71,11 +71,8 @@ Host 所有者范围内 DPAPI 保护 seed，严格 ACL、原子写入；不得�
 3. 在 Windows 系统服务设置中授权指定 Viewer 设备和 Host 指纹。停止共享，清除 Host 受信任设备列表，再开始共享。分别从锁屏和断开 RDP 的源会话连接，验证首次 TOTP 完成后还须提供 Broker 挑战签名。使用第二个未获机器授权的设备重复测试，核查 Broker 未发放 Worker 租约。记录控制台被占用或 Windows 拒绝附加时的结果。
 4. 验证共享期间撤销设备会结束活动连接。重新绑定或停止共享时取消待处理的授权请求。记录 Host 与 Broker 诊断，检查验证码和种子均未出现在日志中。
 
-### 本地自动化结果
+### 未测试
 
-- Windows Release 解决方案和 Android x64 live-only APK 均已构建。Android 平台无关测试通过。
-- Core 的 33 项 TOTP 检查及 62 项会话准入检查通过，覆盖本机 TLS 上的动态码确认、拒绝、取消和自动重连。完整协议、TLS、Relay 回归通过。
-- 21 项 Windows DPAPI 检查通过，包括独立进程消费、冷却、回拨和损坏记录。127 项跨进程 Broker IPC 检查及 143 项模拟机器部署检查通过。
-- HostShell 本机审批界面和合成 TLS 均已测试。实际 SCM 部署、双机锁屏、断开 RDP 和验证器扫码矩阵仍需实机完成。
+实际 SCM 部署、双机锁屏、断开 RDP 和不同验证器的扫码授权。
 
 参考：[RFC 6238](https://www.rfc-editor.org/rfc/rfc6238)、[现有准入规范](../guides/SESSION-ADMISSION.md)。

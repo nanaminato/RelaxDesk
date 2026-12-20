@@ -1,7 +1,5 @@
 # Android 后台会话、可恢复上传与传输调度
 
-日期为 2026-12-20。基线为执行 `git fetch origin` 后一致的 HEAD 与 origin/main，均为 `e8c29ded452e29097ad82ab36faeb44229fe42c8`。相对 `314c6130` 有 15 个提交，涉及 127 个文件。沿用 Fluent 动效、手势和键盘、缩略图、HEVC 与编码回退、剪贴板文件限制及 Host 进度窗口。工作范围对应 Phase 2 可靠性和 Phase 4 移动端兼容性。
-
 ## 谁持有会话
 
 进程内只允许一个活动远程桌面。相同主机、端口、用户和 Relay 路由重用现有对象，其他目标提示先返回当前会话。新建的 `SessionSlot` 按对象身份释放，迟到的清理不能释放下一个所有者。
@@ -82,7 +80,7 @@ Host 在当前用户 LocalApplicationData/RelaxDesk/UploadJournal 下按目录�
 
 已建立的 ping、pong 和有效输入在序列化时省略默认值。认证与能力协商保持原格式，旧读端使用相同默认值。对 TCP 控制，前台且最近 1 秒发过文件、队列为空、最低 RTT 不超过 100 ms 时，如果普通带统计心跳迟迟未返回，最多再发一个新序号的普通 ping。后续数据段可帮助 TCP 发现丢失的尾段。主请求继续等原序号，辅助响应不会替代主响应、确认网络恢复或重放输入。队列忙、退后台、切至 QUIC、取消或原请求已完成时放弃。该逻辑不修改 Windows TCP 参数和系统策略。
 
-[抓包和真机原生 QUIC 复验](../acceptance/NETLAB-ADAPTIVE.md)
+[原生 QUIC 和自动画质验收](../acceptance/NETLAB-ADAPTIVE.md)
 
 ## Windows 发送端的 QUIC 实验选项
 
@@ -90,4 +88,4 @@ Host 进程启动前显式设置 `RELAXDESK_QUIC_VIDEO_CC=bbr` 可在创建 MsQu
 
 加密数据包丢失、分片损坏与发送积压需分别观察。用 64 KiB H.264 标记的随机负载保持请求节奏，交叉比较是否使用已协商的 XOR 修复和实际生效的拥塞控制算法。只对收到且内容正确的帧计算延迟，同时报告交付分母、写入耗时和接收队列丢弃。参考 [RelaxNetLab 弱网复测](../acceptance/NETLAB-QOS.md)。
 
-[运行命令、测量数据、未验收项及真机复测步骤](../acceptance/ANDROID-BACKGROUND-UPLOAD.md)
+[上传验收与复测步骤](../acceptance/ANDROID-BACKGROUND-UPLOAD.md)

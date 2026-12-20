@@ -28,9 +28,7 @@ dotnet build src/RelaxDesk.Tests -p:RelaxDeskIceTests=true
 
 目录测试通过真实 HTTPS/WSS 和模拟 ICE 验证策略与签名。Windows 回环测试独立使用真实 libjuice、QUIC、TLS 和本机测试监听器，不包含桌面采集。双机验收需在两个不同网络启用上述仅信令实例，分别用 Windows 和 Android 连接，核对 Host 拒绝与批准、首帧、键鼠、附件、断线回收及禁用 UDP 后的失败行为。记录业务 Relay 会话和转发字节均为零后再判断通过。
 
-## 后续目标设计
-
-## 架构选择
+## 后续架构设计
 
 复用 Rendezvous 进程、HTTPS 入口、Host 目录身份和租约。新增独立的 GuestSignalBroker，仅接受有限状态的结构化消息，不调用 RelayBroker.StartSession，不产生中继票据，也不把访客连接桥接至 Host 本地监听端口。
 

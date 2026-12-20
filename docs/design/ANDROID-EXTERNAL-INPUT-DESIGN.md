@@ -2,11 +2,9 @@
 
 | 项目 | 内容 |
 | --- | --- |
-| 状态 | 设计提案，尚未实现；本文不包含运行时代码改动 |
+| 状态 | 核心输入路由已实现，外设兼容性仍需验证 |
 | 适用组件 | Android Viewer（`src/RelaxDesk.Android`、`src/RelaxDesk.Android.Media`） |
-| 审查基线 | `main` @ `b3d7aff1`（2026-12-18） |
 | 前置文档 | [Android 连接端](../guides/ANDROID-VIEWER.md)、[Android 显示与触控改进](ANDROID-DISPLAY-INPUT.md)、[键盘、输入法与鼠标](../guides/INPUT.md)、[架构](../ARCHITECTURE.md) |
-| 取代 | 同名文件的初版英文提纲（见 Git 历史 `18a71b6d`） |
 
 > [!IMPORTANT]
 > 本文中标注“**待真机确认**”的平台行为来自 Android 框架源码与公开文档的推断，必须先完成 [M0 输入事件采样](#18-交付计划与退出标准)，在真实 USB OTG / 蓝牙设备上记录事件序列后再定稿实现。任何未经真机验证的路径都不能在验收报告中写为“已验证”。
@@ -115,7 +113,7 @@ flowchart LR
 | 指针捕获 | `View.RequestPointerCapture()`（API 26）需要窗口焦点；捕获后鼠标事件以 `SOURCE_MOUSE_RELATIVE` 和相对位移送达 `OnCapturedPointerEvent`；失焦时系统自动释放并回调 `OnPointerCaptureChange` | 作为可选 P1 模式，必须提供可靠退出方式 |
 | 系统光标 | `View.PointerIcon`（API 24）可设为 `PointerIcon.TypeNull` 隐藏系统光标，或用 `PointerIcon.Create(bitmap, hotX, hotY)` 显示自定义光标 | 用于消除双光标，并评估系统光标显示远程形状 |
 | 多窗口 | Android 10+ 多窗口下所有可见 Activity 都处于 resumed 状态，失焦不一定触发 `OnPause`；焦点变化通过 `OnWindowFocusChanged` 和 `OnTopResumedActivityChanged` 通知 | 释放触发点不能只依赖 `OnStop`/`OnPause` |
-| 配置变化 | `RemoteSessionActivity` 已声明 `ConfigChanges.Keyboard | KeyboardHidden`，插拔键盘不会重建 Activity | 插拔时通过 `OnConfigurationChanged` 和设备监听更新状态 |
+| 配置变化 | `RemoteSessionActivity` 已声明 `ConfigChanges.Keyboard \| KeyboardHidden`，插拔键盘不会重建 Activity | 插拔时通过 `OnConfigurationChanged` 和设备监听更新状态 |
 | 大屏方向 | Android 16 起，面向 API 36+ 的应用在最小宽度 ≥600dp 的屏幕上会忽略方向锁定和不可调整大小声明 | DeX 和平板窗口中 `SensorLandscape` 不能作为布局假设，视口与坐标映射必须适配任意窗口尺寸 |
 | 系统保留快捷键 | Android 没有供普通应用截获系统快捷键的公开 API；`Meta` 组合、`Alt+Tab`（DeX）等可能在到达应用前被系统处理 | 文档化限制，并提供会话键盘条和本地快捷组合作为替代 |
 
@@ -513,7 +511,7 @@ Reset()                → 只清空本地状态，不返回输入（会话层�
 
 可打印键脱敏是为了防止诊断日志成为键盘记录。`RemoteInput.ToString()` 已对按键、文字和位置脱敏，`InputTrace` 不得绕过这一约定输出 `RemoteInput` 内容。
 
-M0 采样使用同一个 `InputTrace`，采样结果整理为[附录 B](#附录-b事件序列样例) 格式，附在验收记录中。
+M0 采样使用同一个 `InputTrace`，采样结果整理为[附录 B](#附录-b事件序列样例) 格式，用于排查重复或遗漏的输入事件。
 
 ---
 
@@ -564,7 +562,7 @@ M0 采样使用同一个 `InputTrace`，采样结果整理为[附录 B](#附录-
 
 ### 17.4 验收记录
 
-每条记录包含：Android 设备型号与版本、外设型号与连接方式、RelaxDesk 两端版本、Host Windows 版本与键盘布局、测试项、结果（通过 / 失败 / 未测）、`InputTrace` 摘要。未执行的项写“未测”，不推断结果。记录追加到本文末尾“实施与验证记录”一节。
+每项只列测试场景与「通过」或「未通过」。未执行的项目单列在「未测试」中。
 
 ---
 
@@ -577,7 +575,7 @@ M0 采样使用同一个 `InputTrace`，采样结果整理为[附录 B](#附录-
 | **M2 物理鼠标** | `MouseInputHandler`、`MouseButtonReconciler`、侧键消费、画面外策略、隐藏系统光标、滚轮余量累积 | 自动化测试通过；真机鼠标行全部通过，且两种触控模式结果一致 |
 | **M3 物理键盘** | `DispatchKeyEvent` 与 Pre-IME 拦截、两种键盘模式、`AndroidKeyTable`、本地控制组合 | 自动化测试通过；真机键盘行通过；会话键盘与附加键盘无回归 |
 | **M4 P1 增强** | 指针捕获、外接触控板分类手势、精细滚动对比、系统光标显示远程形状对比、贴边自动平移、DeX 与桌面窗口验证 | 各对比项附测量数据；指针捕获退出路径全部通过 |
-| **M5 文档与验收** | 更新 [Android 连接端](../guides/ANDROID-VIEWER.md) 和 [键盘、输入法与鼠标](../guides/INPUT.md)；完成完整矩阵 | 矩阵每项都有“通过 / 失败 / 未测”结论和设备信息 |
+| **M5 文档与验收** | 更新 [Android 连接端](../guides/ANDROID-VIEWER.md) 和 [键盘、输入法与鼠标](../guides/INPUT.md)；完成完整矩阵 | 列出各项结果并保留未测试清单 |
 | P2 | 手写笔压感与按键、手柄、外接显示器与多显示器 UX | 单独排期，可能需要协议决策 |
 
 M1–M3 可分别作为独立 PR，每个 PR 保持构建通过、测试通过，并附带相应的真机记录或明确的“未测”说明。
@@ -668,7 +666,6 @@ evdev 键码（`KeyEvent.ScanCode`）到 Windows Set 1 扫描码。主键区 evd
 M0 采样按以下格式记录（示例为预期形态，并非实测）：
 
 ```text
-# 设备：<型号> Android <版本>；外设：<型号>（USB OTG）
 # 动作：在视频区域内单击右键
 t=0.000 dev=7 src=MOUSE tool=MOUSE  HOVER_MOVE        btn=0x00 inside=1
 t=0.120 dev=7 src=MOUSE tool=MOUSE  BUTTON_PRESS      action_btn=0x02 btn=0x02 inside=1
@@ -687,26 +684,23 @@ t=1.080 dev=7 src=MOUSE             KEY_UP            keycode=BACK
 
 ---
 
-## 实施与验证记录
+## 实现范围与验收
 
-### 2026-12-18 初始实现（M0–M4 核心路径）与自动化契约验证
+### 核心输入路由
 
 已完成平台无关状态层与 Android 平台路由层的初始实现：
 
 - **纯 `net11.0` 状态层**（`src/RelaxDesk.Android.Media/Input/`）：`InputSourceClassifier`、`MouseButtonReconciler`、`InputOwnershipTracker`、`ScrollAccumulator`、`AndroidKeyTable`（evdev 优先 + Keycode 回退，覆盖 104/105 键、小键盘、F1–F24、JIS/韩文常用键及 `Pause` 特殊约定）、`PointerCaptureStateMachine`。
 - **Android 平台层**（`src/RelaxDesk.Android/Input/`、`Storage/`、`RemoteSessionActivity*.cs`、`RemoteImeEditText.cs`、`SettingsActivity.cs`、`RemoteDesktopSession.cs`）：`AndroidInputRouter`、`InputDeviceMonitor`、`InputTrace`、`ExternalInputPreferences`、薄封装 `AndroidKeyMapper`、会话层 `InputsReleased` 同步事件、焦点/顶层恢复/设备移除安全释放、Pre-IME 非文字键拦截、Android 14+ 触控板分类手势、P1 指针捕获入口与触屏退出按钮、放大贴边自动平移、设置页外接键盘模式与输入设备只读列表，以及五种语言本地化文案。
-- **自动化验证**：
-  - `dotnet run --no-restore --project src/RelaxDesk.Android.Tests -c Release` 通过：新增 `ExternalInputTests` **323 项外设输入契约**全部通过，既有全部 Android 托管测试无回归。
-  - `dotnet build src/RelaxDesk.Android -c Release --no-restore -p:SkipProbeAssetCheck=true` 通过：**0 警告、0 错误**。
-- **待真机验证（未测）**：USB OTG / 蓝牙 / 2.4 GHz 物理键鼠、外接触控板（含 Android 14+ 分类手势与自然滚动符号）、Samsung DeX / Android 16 桌面窗口模式、指针捕获真机行为、以及 M0 采样项 Q1–Q8 均需在目标物理设备上实测并补录结果。
 
-### 2026-12-18 SM-X510 + scrcpy UHID 真机部分验收与 M0 采样
+### 验收
 
-- **环境**：Samsung SM-X510（Android 16 / API 36），安装 commit `0464f3a9` 构建的 Release APK（`com.relaxdesk.viewer.probe-Signed.apk`），通过 `scrcpy 5.0.1 --keyboard=uhid --mouse=uhid` 挂载内核 UHID 键盘（`dev=28`，`Sources: KEYBOARD`，`KeyboardType: 2`）与鼠标（`dev=29`，`Sources: MOUSE`），连接真实 Windows Host（HEVC 2560×1440，TCP/TLS）。
-- **已验证通过（基于用户反馈 + `adb logcat -s RelaxDesk.Input` 5,961 条采样）**：
-  - **零崩溃**：全程 `AndroidRuntime:E` 为 `0`。
-  - **鼠标主键双流去重**：SM-X510（Android 16）每次左键点击确实同时触发 Touch `Down(btn=0x1)` 与 GenericMotion `ButtonPress(abtn=0x1, btn=0x1)`，`MouseButtonReconciler` 正常去重（`dupBtn=58`）。
-  - **鼠标悬停与滚轮**：`HoverEnter`/`HoverMove`/`HoverExit`（49 次 `ButtonPress`、41 次 `Scroll`）路由到 `Mouse`，无异常。
-  - **物理键盘直通与隐私脱敏**：94 条键盘事件走 `passthrough`（真实 evdev 扫描码，如 Left Shift `sc=42`、Enter `sc=28`、Backspace `sc=14`）；可打印键均脱敏为 `printable`；音量键（`kc=24`）正确交还系统（`mode=sys route=SystemNavigation consumed=0`）。
-  - **孤立抬起与生命周期释放**：实测捕获并抑制了 2 次孤立 Enter `Up`（`orphanUp=2`）；`window_focus_lost`、`top_resumed_lost`、`open_session_keyboard`、`reset_touch_input` 共触发 22 次释放，无残留按键；单会话日志上限 2000 条（`trace_limit_reached`）生效。
-- **本次未测项**：鼠标右键/中键/侧键（Q1/Q2 仍待采样）、指针捕获、外接触控板多指手势（Q3/Q5）、物理 USB OTG / 蓝牙键鼠与 DeX 桌面模式（Q4/Q6/Q7）。
+| 验收项 | 结果 |
+| --- | --- |
+| UHID 鼠标主键双流去重、悬停与滚轮 | 通过 |
+| UHID 键盘直通、可打印字符脱敏和音量键交还系统 | 通过 |
+| 孤立抬键过滤、失焦释放与日志上限 | 通过 |
+
+### 未测试
+
+物理 USB OTG、蓝牙与 2.4 GHz 键鼠，右键、中键、侧键和指针捕获。外接触控板的多指手势、Android 14 及以上手势分类和自然滚动方向，DeX 与 Android 桌面窗口模式仍需按 M0 的 Q1–Q8 分别采样。

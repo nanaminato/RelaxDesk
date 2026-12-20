@@ -1,19 +1,17 @@
-# 性能实测
+# 性能测试索引
 
-这里只保留近期、对评估 RelaxDesk 有帮助的实测报告。内部构建日志、逐阶段开发验收和已被替代的测试输出不再随当前源码保留；需要追溯时可查看 Git 历史。
+按场景选择测试方法。验收结果只标记通过或未通过，未执行或证据不足的部分单列。原始采样保存在测试输出目录。
 
-## 当前结果
+| 场景 | 复测方法 |
+| --- | --- |
+| 桌面、输入和实际显示 | [端到端验收](../docs/acceptance/PHYSICAL-ACCEPTANCE.md) |
+| 编解码、传输、声音和资源 | [性能基准](../docs/BENCHMARKS.md) · [采集命令](../docs/benchmarks/BENCHMARK-COLLECTION.md) |
+| 同条件办公对照 | [MSTSC 功能对照](../docs/benchmarks/MSTSC-COMPARISON.md) · [弱网测试](../docs/benchmarks/WEAK-NETWORK-TESTING.md) |
+| 文件传输与自动画质 | [网关测试](../docs/acceptance/NETLAB-QOS.md) · [控制延迟](../docs/acceptance/NETLAB-ADAPTIVE.md) |
 
-- [2026-12-06 系统音频编解码和传输回环](2026-12-06-system-audio.md)
-- [2026-11-28：Android LAN 真机性能与丢帧对照](2026-11-28-s9380-60fps-drops.md)：2560×1440、Wi-Fi、硬件 H.264，包含两轮前后对照、测量方法和限制。
+## 未测试
 
-目前没有稳定 60 FPS、物理 input-to-photon 或同条件 MSTSC 对比的完整验证结果，也没有已实现“80% MSTSC 性能”的结论。
-
-## 自行测试
-
-- [指标与比较方法](../docs/BENCHMARKS.md)
-- [采集工具与命令](../docs/benchmarks/BENCHMARK-COLLECTION.md)
-- [弱网与 MSTSC 对比测试指南](../docs/benchmarks/WEAK-NETWORK-TESTING.md)
-- [Windows Home 物理环境验收](../docs/acceptance/PHYSICAL-ACCEPTANCE.md)
-
-生成的原始日志请保存在本地独立输出目录；提交报告时注明版本、硬件、负载、统计窗口和未测项目。设备结果不能直接推广到其他硬件或正式发布版本。
+- **显示与输入**　持续 60 FPS、4K、双机 GPU 负载、物理输入到屏幕显示的延迟和同条件 MSTSC 对照。
+- **编码与画质**　多 GPU 和不同驱动下的 HDR、码率控制与实际编解码协商。用相同内容和实际输出码率比较画质，补齐 4:4:4 尾延迟的配对样本，复测低端硬件的长时间桌面滚动。
+- **无线网络**　测量链路容量和无线重传，区分 Wi-Fi、TCP 与接收调度对帧间隔的影响。
+- **音频与移动端**　长时听感、采集与播放时钟漂移、物理音画同步及 Android 持续负载下的温升。

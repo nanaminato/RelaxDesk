@@ -64,9 +64,9 @@ Windows Viewer 的显示设置控制主会话窗口的 Windows 组合键归属�
 
 四种画面的 QUIC 支持、TCP 独立换流票据及首帧约束见[弱网恢复](design/WEAK-NETWORK-RECOVERY.md)。
 
-初始控制连接使用 TCP/TLS。文件、富剪贴板和音频使用独立绑定的 TLS 通道。它们通过会话票据与已认证连接关联，不接受独立的未授权操作。Windows 剪贴板用本机快照标记、内容摘要和文件路径识别远程回显与重复观测，写后序号在关闭剪贴板后确定；文本、HTML 和图片没有产品级大小上限，只有缓冲区和 PNG 字段的工程边界。Windows 双方协商按需文件粘贴时，复制只同步会话内清单，目标通过 OLE 发布虚拟文件。目标首次读取文件流时才在对应的文件 TLS 通道分块拉取内容，Shell 可逐块读取，涉及文件末尾的读取等待 SHA-256 校验。支持异步提取的 Shell 目标可在后台读取。Host 反向拉取使用独立的一次性绑定票据和同一证书，双方文件通道在此模式下仅允许读取已复制的选择。与旧版本连接时使用原有的暂存和 `CF_HDROP` 流程。富剪贴板发生 I/O 断流时，Viewer 改用已授权的文件 TLS 通道查询 Host 当前的文件复制快照。双方协商恢复时，Host 通过控制流发放一次性票据，Viewer 用相同证书指纹重建富剪贴板 TLS，复用原会话授权与剪贴板状态。测试入口、根因和双机步骤见[验收清单](acceptance/CLIPBOARD-WINDOWS-ACCEPTANCE.md)。
+初始控制连接使用 TCP/TLS。文件、富剪贴板和音频使用独立绑定的 TLS 通道。它们通过会话票据与已认证连接关联，不接受独立的未授权操作。Windows 剪贴板用本机快照标记、内容摘要和文件路径识别远程回显与重复观测，写后序号在关闭剪贴板后确定；文本、HTML 和图片没有产品级大小上限，只有缓冲区和 PNG 字段的工程边界。Windows 双方协商按需文件粘贴时，复制只同步会话内清单，目标通过 OLE 发布虚拟文件。目标首次读取文件流时才在对应的文件 TLS 通道分块拉取内容，Shell 可逐块读取，涉及文件末尾的读取等待 SHA-256 校验。支持异步提取的 Shell 目标可在后台读取。Host 反向拉取使用独立的一次性绑定票据和同一证书，双方文件通道在此模式下仅允许读取已复制的选择。与旧版本连接时使用原有的暂存和 `CF_HDROP` 流程。富剪贴板发生 I/O 断流时，Viewer 改用已授权的文件 TLS 通道查询 Host 当前的文件复制快照。双方协商恢复时，Host 通过控制流发放一次性票据，Viewer 用相同证书指纹重建富剪贴板 TLS，复用原会话授权与剪贴板状态。测试入口和双机步骤见[验收清单](acceptance/CLIPBOARD-WINDOWS-ACCEPTANCE.md)。
 
-Android 后台会话由 RemoteSessionManager 管理，文件任务独立记录到应用私有目录。新端可协商 `durable-upload-v1`，沿用 v2 二进制分块。见[后台会话与上传调度](design/ANDROID-BACKGROUND-UPLOAD-QOS.md)和[分环境验收结果](acceptance/ANDROID-BACKGROUND-UPLOAD.md)。
+Android 后台会话由 RemoteSessionManager 管理，文件任务独立记录到应用私有目录。新端可协商 `durable-upload-v1`，沿用 v2 二进制分块。见[后台会话与上传调度](design/ANDROID-BACKGROUND-UPLOAD-QOS.md)和[上传验收](acceptance/ANDROID-BACKGROUND-UPLOAD.md)。
 
 Android 的上传和下载共用 `FileTransferManager`、任务日志与现有前台服务。用户主动查询当前的 Windows 复制清单，需同时具备 `clipboard.files` 和 `file.transfer` 授权。未协商新能力时沿用单次连接内的文件下载。新版 Android 另行协商 `clipboard-download-v1`，要求持久上传、设备签名身份、文件恢复范围及剪贴板文件授权。沿用已认证的有序文件流，不增加监听端口。
 
@@ -96,7 +96,7 @@ Windows Viewer 和 Android 各自保存一份显式的 Relay 服务器清单（H
 
 新版 Windows 双方通过会话审批协商图片按需传输。富剪贴板流同步短期图片标识，目标通过 Windows 延迟渲染登记 PNG 与 DIBV5。应用读取任一格式时，目标通过同一已授权的 TLS 剪贴板流请求当前图片，后续格式复用已拉取的字节。图片响应不进入输入队列，源内容替换后不再提供旧标识，剪贴板所有者结束时不会为未读取的通知主动下载。旧版沿用当前即时传输格式。
 
-当前连接使用密码与设备私钥证明、证书固定和首次设备本机批准。受信任设备仍需有效密码；设备可撤销。Host 同时只允许一个控制会话。详见[连接安全](guides/SESSION-ADMISSION.md)。
+当前连接使用密码与设备私钥证明、证书固定和首次设备授权。受信任设备仍需有效密码；设备可撤销。Host 同时只允许一个控制会话。详见[连接安全](guides/SESSION-ADMISSION.md)。
 
 Windows Viewer 与 Host 协商 `video-pause-v1` 后，通过已认证控制通道发送带递增序号的暂停或恢复请求。主窗口和所有依赖主视频流的分屏都最小化时暂停主视频，独立显示流按各自窗口暂停。Host 暂停受影响的帧采集、编码和发送，保留已打开的资源以便恢复。恢复沿用当前画质，从新采集的关键帧或独立帧开始发送。QUIC 视频保活继续发送，系统声音和已获授权的麦克风沿用现有通道。Windows 播放端在暂停期间按音频时钟播放，恢复视频提交后重新锚定音画同步。与旧版 Host 连接时沿用原来的发帧行为。
 
@@ -114,7 +114,7 @@ Host 在输入授权和显示代次校验期间预订管理员输入管道的写
 
 锁屏、UAC 安全桌面和管理员窗口具有单独的访问限制。不能据服务已安装推断远程登录、UAC 控制或重启后自动共享可用；支持范围与待验证项见[路线](ROADMAP.md)及[服务说明](guides/SERVICE-SETUP-UI.md)。
 
-性能结论必须附带设备和测量方法，见[当前实测](../benchmarks/README.md)。
+采集与呈现的计时口径见[性能基准](BENCHMARKS.md)。
 
 Windows Server 管理员账户（包括本机内置 Administrator、域 Administrator 及其他高权限交互式管理员令牌）可以直接安装并从当前交互会话发起共享。界面为网络 Host 创建同一登录会话的中等完整性受限令牌，将令牌所有者与默认 DACL 调整为当前用户并保留登录 SID，管理员组在子进程中为仅拒绝，Host 启动时仍执行自己的权限检查。现有系统服务继续负责经授权的高权限输入，详见[系统服务设置](guides/SERVICE-SETUP-UI.md)。
 
@@ -131,4 +131,4 @@ Android 原画与 Host 在密码认证的 TCP 或 QUIC 视频会话中协商 `rg
 
 Windows Viewer 成功打开 HEVC D3D11 解码器后，在连接请求中设置可选的 `hevc` 字段。Host 接受时在批准能力列表中同时保留 `h264` 并加入 `hevc`。视频流使用独立的媒体编码 ID，并携带 Annex B HEVC 访问单元。随机访问帧携带 VPS、SPS 和 PPS。Host 在实际采集分辨率初始化硬件编码器。Viewer 在实际分辨率初始化解码器，无法使用时通过已认证控制通道发送带 `hevc` 字段的 `keyframe-v2`，令 Host 在本会话停用 HEVC 并刷新为 H.264 关键帧。普通关键帧请求不会停用 HEVC。Android 在选出支持 HEVC 的硬件 MediaCodec 后使用相同协商，在收到包含 VPS/SPS/PPS 的关键帧后配置 Surface 解码。编解码切换会丢弃旧参考链。Android 解码失败时在原控制连接请求 H.264，并忽略仍在途的 HEVC 帧。
 
-在具备兼容设备的 Windows 上运行 `RelaxDesk.Host.exe --codec-test hevc`，记录 720p 合成画面的编解码耗时及样本画质。双机验收时用标准画面模式确认工具栏显示 H.265，再用旧版对端、仅软件解码或缺少 HEVC 能力的设备复测 H.264。切换显示器或传输分辨率时核对首帧和输入。记录 GPU、驱动、Windows 版本、协商结果及切换前后的首帧时间。
+在具备兼容设备的 Windows 上运行 `RelaxDesk.Host.exe --codec-test hevc`，记录 720p 合成画面的编解码耗时及样本画质。双机验收时用标准画面模式确认工具栏显示 H.265，再用旧版对端、仅软件解码或缺少 HEVC 能力的设备复测 H.264。切换显示器或传输分辨率时核对首帧和输入。比较协商结果及切换前后的首帧时间。
