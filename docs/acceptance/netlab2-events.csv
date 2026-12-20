@@ -1,0 +1,25 @@
+run,source,event
+verify/r4,Android,"12-20 10:31:13.345 24382 24544 I RelaxDesk: Session connected: displayGen=1, videoGen=1, transport=UDP, control_transport=QUIC, ice=False, direct_tcp_video=False, fallback=none file_quic=True clipboard_quic=True opus_local=True audio_quality=Automatic key_repair=True"
+verify/r4,Android,12-20 10:31:13.616 24382 24554 I RelaxDesk: MediaCodec configured: c2.exynos.h264.decoder 1640x640 low_latency=True adaptive=True
+verify/r4,Android,12-20 10:31:13.639 24382 24425 I RelaxDesk: first_frame_presented transport=UDP quic_rtt_us=38975  after_connect_ms=298 attempt_ms=2289 reconnect=False video_path=DirectQuic control_path=DirectQuic
+verify/r4,Android,12-20 10:31:23.836 24382 24427 I RelaxDesk: MediaCodec configured: c2.exynos.h264.decoder 1640x640 low_latency=True adaptive=True
+verify/r4,Android,12-20 10:31:24.421 24382 24556 I RelaxDesk: video_request height= bitrate=100000 fps=5
+verify/r4,Host,video_settings generation=2 fps_limit=5 target_bitrate=100000 codec=H264 accepted_setting_mask=15 apply_to_keyframe_ms=380.02 mft_init_ms=175.95 keyframe_attempts=1
+verify/r4,Host,bytes=98304 sha256=3a3ed164e42500a1c5b2d0093f0a813d27dc50d038f330cc100a7e70ece2e6e4
+verify/r5,Android,"12-20 10:32:02.974 24869 24911 I RelaxDesk: Session connected: displayGen=1, videoGen=1, transport=UDP, control_transport=QUIC, ice=False, direct_tcp_video=False, fallback=none file_quic=True clipboard_quic=True opus_local=True audio_quality=Automatic key_repair=True"
+verify/r5,Android,12-20 10:32:03.227 24869 24908 I RelaxDesk: MediaCodec configured: c2.exynos.h264.decoder 1640x640 low_latency=True adaptive=True
+verify/r5,Android,12-20 10:32:03.259 24869 25002 I RelaxDesk: first_frame_presented transport=UDP quic_rtt_us=30335  after_connect_ms=289 attempt_ms=2997 reconnect=False video_path=DirectQuic control_path=DirectQuic
+verify/r5,Android,12-20 10:32:12.507 24869 24906 I RelaxDesk: MediaCodec configured: c2.exynos.h264.decoder 1640x640 low_latency=True adaptive=True
+verify/r5,Host,bytes=2097152 sha256=5647f05ec18958947d32874eeb788fa396a05d0bab7c1b71f112ceb7e9b31eee
+device-release/r4,Android,"12-20 10:43:28.301 26657 27404 I RelaxDesk: Session connected: displayGen=1, videoGen=1, transport=UDP, control_transport=QUIC, ice=False, direct_tcp_video=False, fallback=none file_quic=True clipboard_quic=True opus_local=True audio_quality=Automatic key_repair=True"
+device-release/r4,Android,12-20 10:43:28.692 26657 27404 I RelaxDesk: MediaCodec configured: c2.exynos.h264.decoder 1640x640 low_latency=True adaptive=True
+device-release/r4,Android,12-20 10:43:28.711 26657 27414 I RelaxDesk: first_frame_presented transport=UDP quic_rtt_us=40501  after_connect_ms=415 attempt_ms=5567 reconnect=False video_path=DirectQuic control_path=DirectQuic
+device-release/r4,Android,12-20 10:43:38.896 26657 27493 I RelaxDesk: MediaCodec configured: c2.exynos.h264.decoder 1640x640 low_latency=True adaptive=True
+device-release/r4,Host,bytes=98304 sha256=3a3ed164e42500a1c5b2d0093f0a813d27dc50d038f330cc100a7e70ece2e6e4
+device-release/retest,Android,"12-20 10:49:48.699 28694 28966 I RelaxDesk: Session connected: displayGen=1, videoGen=1, transport=UDP, control_transport=QUIC, ice=False, direct_tcp_video=False, fallback=none file_quic=True clipboard_quic=True opus_local=True audio_quality=Automatic key_repair=True"
+device-release/retest,Android,12-20 10:49:48.971 28694 29012 I RelaxDesk: MediaCodec configured: c2.exynos.h264.decoder 1640x640 low_latency=True adaptive=True
+device-release/retest,Android,12-20 10:49:48.993 28694 29012 I RelaxDesk: first_frame_presented transport=UDP quic_rtt_us=37224  after_connect_ms=297 attempt_ms=2347 reconnect=False video_path=DirectQuic control_path=DirectQuic
+device-release/retest,Android,12-20 10:50:02.534 28694 28960 I RelaxDesk: MediaCodec configured: c2.exynos.h264.decoder 1640x640 low_latency=True adaptive=True
+device-release/retest,Android,12-20 10:50:13.897 28694 28966 I RelaxDesk: video_request height= bitrate=256000 fps=5
+device-release/retest,Host,video_settings generation=2 fps_limit=5 target_bitrate=256000 codec=H264 accepted_setting_mask=15 apply_to_keyframe_ms=378.79 mft_init_ms=174.27 keyframe_attempts=1
+device-release/retest,Host,bytes=98304 sha256=3a3ed164e42500a1c5b2d0093f0a813d27dc50d038f330cc100a7e70ece2e6e4
