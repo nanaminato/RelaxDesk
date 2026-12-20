@@ -54,4 +54,4 @@ HostUi/RelaxDesk.HostShell.exe --physical-input-switch-probe service C:/Temp/rel
 
 使用新的输出文件路径，以普通用户运行。第二条要求已更新并连接对应账户的系统服务。测试在两个普通窗口之间切换 12 次，逐一核对鼠标与 F8 的按下/释放；它不代表管理员目标窗口、UAC、真实 Viewer 双机或物理 input-to-photon 已通过。管理员窗口还需使用 Viewer 自带 `--elevated-key-probe`、`--elevated-mouse-probe` 在目标机显式提升后进行远程输入验收。
 
-本机 Server 的真实服务与管理员窗口验收记录见 [服务输入修复与验证](../acceptance/SERVICE-INPUT-VALIDATION.md)。
+管理员窗口的操作步骤见[服务输入验收](../acceptance/SERVICE-INPUT-VALIDATION.md)。

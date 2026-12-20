@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 182" width="1000" height="182" role="img" aria-labelledby="title" font-family="Segoe UI, Microsoft YaHei UI, PingFang SC, Noto Sans CJK SC, sans-serif">
+  <title id="title">Windows 安装角色与启动方式</title>
+  <rect width="1000" height="182" rx="20" fill="#f2f7fc"/>
+  <circle cx="167" cy="54" r="30" fill="#0869bc"/>
+  <path d="M3 4h26v18H3z M12 28h8m-4-6v6 M11 14l5-5 5 5m-5-5v9" transform="translate(151 38)" fill="none" stroke="white" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="167" y="120" text-anchor="middle" font-size="25" font-weight="600" fill="#172f4b">Host</text>
+  <text x="167" y="153" text-anchor="middle" font-size="20" font-weight="400" fill="#415e78">被远程操作的电脑</text>
+  <path d="M333 28v124" stroke="#cbdced" stroke-width="2"/>
+  <circle cx="500" cy="54" r="30" fill="#0869bc"/>
+  <path d="M3 4h26v18H3z M9 28h14m-7-6v6 M11 13h10m-5-5v10" transform="translate(484 38)" fill="none" stroke="white" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="500" y="120" text-anchor="middle" font-size="25" font-weight="600" fill="#172f4b">Viewer</text>
+  <text x="500" y="153" text-anchor="middle" font-size="20" font-weight="400" fill="#415e78">发起连接的电脑</text>
+  <path d="M667 28v124" stroke="#cbdced" stroke-width="2"/>
+  <circle cx="833" cy="54" r="30" fill="#007568"/>
+  <path d="M2 9l14-7 14 7v14l-14 7-14-7z M2 9l14 7 14-7M16 16v14M9 5l14 7v5" transform="translate(817 38)" fill="none" stroke="white" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="833" y="120" text-anchor="middle" font-size="25" font-weight="600" fill="#172f4b">安装包或便携包</text>
+  <text x="833" y="153" text-anchor="middle" font-size="20" font-weight="400" fill="#415e78">运行向导或完整解压</text>
+</svg>

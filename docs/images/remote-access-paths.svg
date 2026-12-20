@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 352" width="1000" height="352" role="img" aria-labelledby="title" font-family="Segoe UI, Microsoft YaHei UI, PingFang SC, Noto Sans CJK SC, sans-serif">
+  <title id="title">按连接路径选择 Viewer 中的地址和端口或设备 ID</title>
+  <rect width="1000" height="352" rx="20" fill="#f2f7fc"/>
+  <circle cx="62" cy="51" r="30" fill="#0869bc"/>
+  <path d="M3 4h26v18H3z M9 28h14m-7-6v6" transform="translate(46 35)" fill="none" stroke="white" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="116" y="59" text-anchor="start" font-size="24" font-weight="600" fill="#172f4b">局域网直连</text>
+  <path d="M310 51h65l-9-7m9 7-9 7" fill="none" stroke="#91aac3" stroke-width="2.5"/>
+  <text x="556" y="59" text-anchor="middle" font-size="23" font-weight="400" fill="#415e78">Host 局域网 IP</text>
+  <text x="703" y="59" text-anchor="middle" font-size="26" font-weight="400" fill="#0869bc">+</text>
+  <text x="846" y="59" text-anchor="middle" font-size="23" font-weight="400" fill="#172f4b">Host 监听端口</text>
+  <circle cx="62" cy="134" r="30" fill="#0869bc"/>
+  <path d="M2 4h10v8H2zM20 4h10v8H20zM11 22h10v8H11zM7 12v5h18v-5m-9 5v5" transform="translate(46 118)" fill="none" stroke="white" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="116" y="142" text-anchor="start" font-size="24" font-weight="600" fill="#172f4b">虚拟组网</text>
+  <path d="M310 134h65l-9-7m9 7-9 7" fill="none" stroke="#91aac3" stroke-width="2.5"/>
+  <text x="556" y="142" text-anchor="middle" font-size="23" font-weight="400" fill="#415e78">Host 虚拟网卡 IP</text>
+  <text x="703" y="142" text-anchor="middle" font-size="26" font-weight="400" fill="#0869bc">+</text>
+  <text x="846" y="142" text-anchor="middle" font-size="23" font-weight="400" fill="#172f4b">Host 监听端口</text>
+  <circle cx="62" cy="217" r="30" fill="#0869bc"/>
+  <path d="M30 16a14 14 0 1 1-28 0 14 14 0 1 1 28 0M2 16h28M16 2q-13 14 0 28 13-14 0-28" transform="translate(46 201)" fill="none" stroke="white" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="116" y="225" text-anchor="start" font-size="24" font-weight="600" fill="#172f4b">TCP 端口转发</text>
+  <path d="M310 217h65l-9-7m9 7-9 7" fill="none" stroke="#91aac3" stroke-width="2.5"/>
+  <text x="556" y="225" text-anchor="middle" font-size="23" font-weight="400" fill="#415e78">转发服务器地址</text>
+  <text x="703" y="225" text-anchor="middle" font-size="26" font-weight="400" fill="#0869bc">+</text>
+  <text x="846" y="225" text-anchor="middle" font-size="23" font-weight="400" fill="#172f4b">对外映射端口</text>
+  <circle cx="62" cy="300" r="30" fill="#007568"/>
+  <path d="M3 3h26v10H3zM3 19h26v10H3zM8 8h2m-2 16h2" transform="translate(46 284)" fill="none" stroke="white" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="116" y="308" text-anchor="start" font-size="24" font-weight="600" fill="#172f4b">设备 ID</text>
+  <path d="M310 300h65l-9-7m9 7-9 7" fill="none" stroke="#91aac3" stroke-width="2.5"/>
+  <text x="556" y="308" text-anchor="middle" font-size="23" font-weight="400" fill="#415e78">已配置的中继服务器</text>
+  <text x="703" y="308" text-anchor="middle" font-size="26" font-weight="400" fill="#0869bc">+</text>
+  <text x="846" y="308" text-anchor="middle" font-size="23" font-weight="400" fill="#172f4b">9 位设备 ID</text>
+</svg>

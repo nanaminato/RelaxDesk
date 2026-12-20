@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 182" width="1000" height="182" role="img" aria-labelledby="title" font-family="Segoe UI, Microsoft YaHei UI, PingFang SC, Noto Sans CJK SC, sans-serif">
+  <title id="title">连接失败时按顺序排查</title>
+  <rect width="1000" height="182" rx="20" fill="#f2f7fc"/>
+  <circle cx="125" cy="54" r="30" fill="#0869bc"/>
+  <path d="M1 16Q16 -6 31 16 16 38 1 16M21 16a5 5 0 1 1-10 0 5 5 0 1 1 10 0" transform="translate(109 38)" fill="none" stroke="white" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="125" y="120" text-anchor="middle" font-size="25" font-weight="600" fill="#172f4b">查看共享状态</text>
+  <text x="125" y="153" text-anchor="middle" font-size="20" font-weight="400" fill="#415e78">确认 Host 已开始共享</text>
+  <path d="M179 54h142l-9-7m9 7-9 7" fill="none" stroke="#91aac3" stroke-width="2.5" stroke-linecap="round"/>
+  <circle cx="375" cy="54" r="30" fill="#0869bc"/>
+  <path d="M2 4h10v8H2zM20 4h10v8H20zM11 22h10v8H11zM7 12v5h18v-5m-9 5v5" transform="translate(359 38)" fill="none" stroke="white" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="375" y="120" text-anchor="middle" font-size="25" font-weight="600" fill="#172f4b">检查网络</text>
+  <text x="375" y="153" text-anchor="middle" font-size="20" font-weight="400" fill="#415e78">核对地址、端口和路由</text>
+  <path d="M429 54h142l-9-7m9 7-9 7" fill="none" stroke="#91aac3" stroke-width="2.5" stroke-linecap="round"/>
+  <circle cx="625" cy="54" r="30" fill="#007568"/>
+  <path d="M18 19a9 9 0 1 0-6-6L2 23v6h6v-4h4v-4h4zM22 9h1" transform="translate(609 38)" fill="none" stroke="white" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="625" y="120" text-anchor="middle" font-size="25" font-weight="600" fill="#172f4b">检查身份</text>
+  <text x="625" y="153" text-anchor="middle" font-size="20" font-weight="400" fill="#415e78">核对指纹、密码和授权</text>
+  <path d="M679 54h142l-9-7m9 7-9 7" fill="none" stroke="#91aac3" stroke-width="2.5" stroke-linecap="round"/>
+  <circle cx="875" cy="54" r="30" fill="#007568"/>
+  <path d="M5 2h15l7 7v21H5zM20 2v8h7M11 16h10m-10 6h8" transform="translate(859 38)" fill="none" stroke="white" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="875" y="120" text-anchor="middle" font-size="25" font-weight="600" fill="#172f4b">查看错误详情</text>
+  <text x="875" y="153" text-anchor="middle" font-size="20" font-weight="400" fill="#415e78">按失败阶段查日志</text>
+</svg>

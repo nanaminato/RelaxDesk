@@ -17,8 +17,8 @@
 收到签名后的包后，从管理员 PowerShell 执行安装。脚本使用 Windows SDK 的 SignTool 核对驱动签名、目录成员以及 RelaxDesk 硬件 ID，再将驱动暂存到 Windows 驱动存储。
 
 ```powershell
-./scripts/install-virtual-display-driver.ps1 -DriverDirectory <签名包解压目录> -VerifyOnly
-./scripts/install-virtual-display-driver.ps1 -DriverDirectory <签名包解压目录>
+./scripts/install-virtual-display-driver.ps1 -DriverDirectory '<签名包解压目录>' -VerifyOnly
+./scripts/install-virtual-display-driver.ps1 -DriverDirectory '<签名包解压目录>'
 ```
 
 设备实例由 Host 在会话时创建，签名驱动仅需先暂存到驱动存储。常规 Host 安装包不自动安装该驱动。每次创建临时设备时，Host 界面请求 UAC 提权。使用当前交互账户的管理员令牌批准，以便同一账户的专用管道完成进程校验。负责监听网络和采集的 Host 沿用普通权限。
@@ -34,8 +34,8 @@
 
 在已暂存驱动且处于解锁状态的测试机上，从交互控制台以管理员身份运行 `RelaxDesk.HostShell.exe --virtual-display-lab`。验证程序会切换活动显示输出，并在正常停止、管道断开、测试租约进程被终止及恢复进程被终止后核对原拓扑。
 
-2026-12-08，Windows 11 Home 26300 VMware 虚拟机在测试签名模式下完成驱动暂存和虚拟屏创建。扩展模式和隐私模式均通过正常停止及管道断开验证，原 VMware 显示拓扑恢复，临时虚拟输出移除。隐私模式下 Windows 仅报告虚拟输出为活动路径。Host 使用的原生采集后端在切换前后均采集到 2560 × 1440 像素帧，切换后 GDI 也采集到了同尺寸画面。强制终止持有管道的测试租约进程后，独立恢复进程也恢复了原拓扑。
+生产 Host 的传输验收可在同一测试控制台运行 `RelaxDesk.HostShell.exe --virtual-display-host-lab <RelaxDesk.Host.exe>`。此命令要求测试账户尚未配置 Host 登录，使用一次性密码验证器和独立设备密钥，监听 TCP 回环地址，并在退出时清理密码验证器。附加 `<RelaxDesk.Viewer.exe>` 可运行 WPF 呈现验收。
 
-实体机验收需使用微软签名的驱动。先用 `RelaxDesk.HostShell.exe --virtual-display-preflight` 核对快照，再验证真实 Viewer 连接及首帧切换、实体显示器停用与恢复、键鼠屏蔽和紧急快捷键。虚拟机也通过了恢复进程被强制终止后的 Host 快照恢复。实体机的锁屏、多显示器、热插拔和恢复进程异常退出需要分别验收。
+## 未测试
 
-生产 Host 的传输验收可在同一测试控制台运行 `RelaxDesk.HostShell.exe --virtual-display-host-lab <RelaxDesk.Host.exe>`。此命令要求测试账户尚未配置 Host 登录，使用一次性密码验证器和独立设备密钥，监听 TCP 回环地址，并在退出时清理密码验证器。上述虚拟机通过了密码认证、设备审批、首帧事件、隐私切换、同一连接接收新拓扑和首个关键帧，以及恢复原显示拓扑。附加 `<RelaxDesk.Viewer.exe>` 可运行 WPF 呈现验收。同一虚拟机内的全屏 WPF Viewer 已通过测试，在隐私切换后呈现第 2 代显示拓扑的 2560 × 1440 画面，停止后恢复原显示。
+实体机验收需使用微软签名的驱动。先用 `RelaxDesk.HostShell.exe --virtual-display-preflight` 核对快照，再验证真实 Viewer 连接及首帧切换、实体显示器停用与恢复、键鼠屏蔽和紧急快捷键。实体机的锁屏、多显示器、热插拔和恢复进程异常退出需要分别验收。

@@ -6,11 +6,11 @@ RelaxPack 安装向导提供英语、简体中文、繁体中文和日语。桌�
 
 ## 安装
 
-![Windows 安装包选择：被控电脑装 Host，发起连接的电脑装 Viewer，便携版须完整解压](../images/windows-installation.png)
+![Windows 安装包选择：被控电脑装 Host，发起连接的电脑装 Viewer，便携版须完整解压](../images/windows-installation.svg)
 
 1. 运行需要的角色安装器，按向导完成安装。默认目录为当前用户的 `%LOCALAPPDATA%\Programs\RelaxDesk\Host` 或 `Viewer`。
 2. 从桌面或开始菜单的 `RelaxDesk Host` / `RelaxDesk Viewer` 打开对应应用。支持该功能的 Viewer 安装器还会注册 `rdesk`，可在 Win+R 中输入运行；便携 ZIP 不注册此命令。
-3. 设置 Host 登录信息并开始共享，再由 Viewer 连接。首次设备需要 Host 本机批准，受信任设备仍需密码。
+3. 设置 Host 登录信息并开始共享，再由 Viewer 连接。新设备默认由 Host 用户批准，也可按策略输入动态码，受信任设备仍需密码。
 
 两个角色可并存、分别卸载。普通应用安装不自动安装系统服务、开启桌面共享或添加防火墙规则。系统服务由 Host 内的[服务设置](SERVICE-SETUP-UI.md)单独管理。
 
@@ -51,7 +51,7 @@ git clone --depth 1 --branch v1.6.1 https://github.com/xiph/opus.git build/opus/
 
 ### 持久化外部依赖缓存（避免清理 `build/` 后重复下载与编译）
 
-`scripts/package-roles.ps1` 默认从 `build/dependencies/` 读取或下载经过校验的 `ffmpeg-9.1-full_build-shared.zip`（SHA-256 固定校验），并从中仅抽取 `avcodec-63.dll`、`avutil-61.dll`、`swresample-7.dll`、`swscale-10.dll` 与许可证文件。如果你经常清理仓库内的 `build/` 目录，建议将依赖放到仓库外的固定目录（例如 `E:\environments\RelaxDesk\dependencies`）：
+`scripts/package-roles.ps1` 默认从 `build/dependencies/` 读取或下载经过校验的 `ffmpeg-9.1-full_build-shared.zip`（SHA-256 固定校验），并从中仅抽取 `avcodec-63.dll`、`avutil-61.dll`、`swresample-7.dll`、`swscale-10.dll` 与许可证文件。如果你经常清理仓库内的 `build/` 目录，建议将依赖放到仓库外的固定目录（例如 `%LOCALAPPDATA%\RelaxDesk\dependencies`）：
 
 - 放入 `ffmpeg-9.1-full_build-shared.zip`
 - 将编译好的 Opus 目录放到其中的 `opus-codec\`（含 `opus.dll` 与 `notices\`）
@@ -59,7 +59,7 @@ git clone --depth 1 --branch v1.6.1 https://github.com/xiph/opus.git build/opus/
 打包时只需设置环境变量 `RELAXDESK_DEPENDENCY_CACHE` 或传入 `-DependencyCacheDirectory`，脚本会自动复用该目录下的 FFmpeg shared 归档与 `opus-codec`（也可继续用 `-FfmpegArchive` 和 `-OpusDirectory` 单独覆盖）：
 
 ```powershell
-$env:RELAXDESK_DEPENDENCY_CACHE = 'E:\environments\RelaxDesk\dependencies'
+$env:RELAXDESK_DEPENDENCY_CACHE = "$env:LOCALAPPDATA\RelaxDesk\dependencies"
 pwsh -NoProfile -File ./scripts/package-roles.ps1 -OutputDirectory build/release-roles
 pwsh -NoProfile -File ./scripts/package-installers.ps1 -RoleDirectory build/release-roles -OutputDirectory build/release-installers -RelaxPackSourceDirectory build/RelaxPack
 ```
@@ -93,17 +93,6 @@ pwsh -NoProfile -File ./scripts/package-installers.ps1 -RoleDirectory build/rele
 ```powershell
 ./packaging/relaxpack/Test-RoleUpgrade.ps1 -FreshOnly -VerifyStandardDelivery -NextCandidates build/release-installers -OutputDirectory build/standard-delivery-test
 ```
-
-### RelaxPack 独立仓库迁移后的 Windows Home 实机验收
-
-2026-12-05 在 Windows 11 Home x64（26H2，构建 26300.9974）的本机控制台验收了 RelaxDesk 提交 `fe54a057` 的四个标准安装包。安装前核对了 Host、Viewer 两种部署模式的 SHA-256，并用旧版登记的卸载程序移除了原有 Host 和 Viewer。[标准安装包 CI 产物](https://github.com/nanaminato/RelaxDesk/actions/runs/47526106655#artifacts)
-
-| 部署模式 | 实机验收结果 |
-| --- | --- |
-| 框架依赖 | Host 和 Viewer 均在默认目录完成安装和卸载。核对了应用版本、开始菜单与桌面快捷方式、已安装应用登记和安装大小，并验证 Viewer 可通过 `rdesk.exe` 启动。卸载保留了安装目录外的测试数据。 |
-| 自包含 | Host 和 Viewer 均成功安装并启动。操作者在 Host 批准连接，在 Viewer 看到远程画面，并确认对被控端记事本的鼠标点击和键盘输入均正常。Viewer 日志中的最后一条首帧记录走 Direct TCP，会话建立到首帧为 1,167 毫秒，为单次测量。 |
-
-自包含版的两个缓存卸载器均返回成功。安装目录、开始菜单与桌面快捷方式、已安装应用登记和 Viewer 的 `rdesk.exe` 别名均已清除。两个卸载注册表子键仍存在，均无值或子键。本次实机连接与键鼠验收使用自包含版。
 
 ## 使用 Inno Setup 构建回退包
 
@@ -146,4 +135,4 @@ Host 和 Viewer 角色包默认构建并包含 libjuice 1.7.6。两份包的清�
 
 ## 发行限制
 
-当前仍为实验版，代码签名、SmartScreen、不同 Home 设备和真实服务部署需分别确认，不把安装器自动化当作完整发行验收。旧候选包路径、哈希和逐次安装记录已移除；历史版本可从 Git 历史追溯。
+签名、SmartScreen、Windows Home 双机、干净账户安装与真实服务部署仍需分别验收。

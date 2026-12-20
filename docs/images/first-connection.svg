@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 182" width="1000" height="182" role="img" aria-labelledby="title" font-family="Segoe UI, Microsoft YaHei UI, PingFang SC, Noto Sans CJK SC, sans-serif">
+  <title id="title">首次连接的四个步骤</title>
+  <rect width="1000" height="182" rx="20" fill="#f2f7fc"/>
+  <circle cx="125" cy="54" r="30" fill="#0869bc"/>
+  <path d="M3 4h26v18H3z M12 28h8m-4-6v6 M11 14l5-5 5 5m-5-5v9" transform="translate(109 38)" fill="none" stroke="white" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="125" y="120" text-anchor="middle" font-size="25" font-weight="600" fill="#172f4b">Host 开始共享</text>
+  <text x="125" y="153" text-anchor="middle" font-size="20" font-weight="400" fill="#415e78">设置用户名与密码</text>
+  <path d="M179 54h142l-9-7m9 7-9 7" fill="none" stroke="#91aac3" stroke-width="2.5" stroke-linecap="round"/>
+  <circle cx="375" cy="54" r="30" fill="#0869bc"/>
+  <path d="M3 4h26v18H3z M9 28h14m-7-6v6 M11 13h10m-5-5v10" transform="translate(359 38)" fill="none" stroke="white" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="375" y="120" text-anchor="middle" font-size="25" font-weight="600" fill="#172f4b">Viewer 添加电脑</text>
+  <text x="375" y="153" text-anchor="middle" font-size="20" font-weight="400" fill="#415e78">输入地址或扫码</text>
+  <path d="M429 54h142l-9-7m9 7-9 7" fill="none" stroke="#91aac3" stroke-width="2.5" stroke-linecap="round"/>
+  <circle cx="625" cy="54" r="30" fill="#007568"/>
+  <path d="M16 2L4 7v7q0 10 12 16 12-6 12-16V7z M10 15l4 4 8-8" transform="translate(609 38)" fill="none" stroke="white" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="625" y="120" text-anchor="middle" font-size="25" font-weight="600" fill="#172f4b">核对证书指纹</text>
+  <text x="625" y="153" text-anchor="middle" font-size="20" font-weight="400" fill="#415e78">逐字核对 SHA-256</text>
+  <path d="M679 54h142l-9-7m9 7-9 7" fill="none" stroke="#91aac3" stroke-width="2.5" stroke-linecap="round"/>
+  <circle cx="875" cy="54" r="30" fill="#007568"/>
+  <path d="M5 16l7 7L27 8" transform="translate(859 38)" fill="none" stroke="white" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="875" y="120" text-anchor="middle" font-size="25" font-weight="600" fill="#172f4b">授权连接</text>
+  <text x="875" y="153" text-anchor="middle" font-size="20" font-weight="400" fill="#415e78">主机批准或输入动态码</text>
+</svg>
