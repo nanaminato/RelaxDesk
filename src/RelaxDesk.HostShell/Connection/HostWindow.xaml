@@ -314,7 +314,7 @@
                                 </Border>
                                 <Border Style="{StaticResource RowDivider}" />
                                 <!-- File Transfer Directory Row -->
-                                <Border Style="{StaticResource SettingsRow}">
+                                <Border x:Name="transferSettings" Style="{StaticResource SettingsRow}">
                                     <StackPanel>
                                         <Grid>
                                             <Grid.ColumnDefinitions>
@@ -342,9 +342,23 @@
                                                 <Button x:Name="resetTransferDirectory" Content="{ui:Loc Host.TransferDirectoryReset}"
                                                         Style="{StaticResource CompactButton}" Margin="0,0,0,4" />
                                             </WrapPanel>
-                                            <CheckBox x:Name="allowTransferBrowse" Style="{StaticResource ToggleSwitch}" Margin="0,8,0,0">
-                                                <TextBlock Text="{ui:Loc Host.AllowTransferBrowse}" MaxWidth="260" TextWrapping="Wrap" />
-                                            </CheckBox>
+                                            <Border Background="{DynamicResource LayerSurface}" BorderBrush="{DynamicResource CardBorder}"
+                                                    BorderThickness="1" CornerRadius="10" Padding="12,10" Margin="0,8,0,0">
+                                                <DockPanel>
+                                                    <CheckBox x:Name="allowTransferBrowse" Style="{StaticResource ToggleSwitch}"
+                                                              DockPanel.Dock="Right" Margin="12,0,0,0"
+                                                              AutomationProperties.Name="{ui:Loc Host.AllowTransferBrowse}" />
+                                                    <TextBlock Text="{ui:Loc Host.AllowTransferBrowse}" Style="{StaticResource RowTitle}" TextWrapping="Wrap" />
+                                                </DockPanel>
+                                            </Border>
+                                            <Border x:Name="sendToStatus" Visibility="Collapsed" Background="{DynamicResource ControlSelection}"
+                                                    CornerRadius="10" Padding="12,10" Margin="0,8,0,0">
+                                                <DockPanel>
+                                                    <TextBlock Text="&#xE724;" FontFamily="{StaticResource FluentIconFont}" FontSize="17"
+                                                               VerticalAlignment="Center" Margin="0,0,12,0" />
+                                                    <TextBlock Text="{ui:Loc Host.SendToHint}" TextWrapping="Wrap" />
+                                                </DockPanel>
+                                            </Border>
                                         </StackPanel>
                                         <TextBlock x:Name="transferDirectoryNotice" Style="{StaticResource CollapsingNotice}" Margin="48,6,0,0" />
                                     </StackPanel>

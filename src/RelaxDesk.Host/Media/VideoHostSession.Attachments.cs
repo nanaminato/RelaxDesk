@@ -222,9 +222,39 @@ internal static partial class VideoHostSession
             HostSessionLog.Write("test_audio_transport_cut");
         }
 
+        private async Task RunSendToAsync(CancellationToken ct)
+        {
+            var id = Guid.NewGuid();
+            void Notify(string kind) => ShellBridge.Emit(kind, sessionId: shellSession!.Id, requestId: id.ToString("N"));
+            void RequireGrant()
+            {
+                ct.ThrowIfCancellationRequested();
+                if (!_gate.Allows(SessionCapabilities.FileTransfer) || !_gate.Allows(SessionCapabilities.ClipboardFiles))
+                    throw new UnauthorizedAccessException();
+            }
+            try
+            {
+                await ExplorerSendTo.Listen(id, () => Notify("send-to-ready"), async paths =>
+                {
+                    RequireGrant();
+                    string offer = _clipboardSources!.SendTo(paths);
+                    RequireGrant();
+                    await WriteControlAsync(new(SendToProtocol.OfferKind, paths.Length, Text: offer));
+                }, ct);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or ObjectDisposedException)
+            {
+                HostSessionLog.Write($"send_to_unavailable error_type={error.GetType().Name}");
+            }
+            finally { Notify("send-to-ended"); }
+        }
+
         private async Task RunFileWorkerAsync()
         {
             var current = _dataTraffic!;
+            using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(_fileSession!.Token);
+            var sendTo = _sendTo ? RunSendToAsync(lifetime.Token) : Task.CompletedTask;
             IncomingConnection? recovered = null;
             try
             {
@@ -273,6 +303,8 @@ internal static partial class VideoHostSession
             }
             finally
             {
+                lifetime.Cancel();
+                await sendTo;
                 current.Dispose();
                 recovered?.Dispose();
                 if (fileResumes is not null && stop.IsCancellationRequested) await fileResumes.Clear();

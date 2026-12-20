@@ -3,8 +3,8 @@ using RelaxDesk.Core.Transfers;
 
 namespace RelaxDesk.Windows.Transfers;
 
-// A session exposes only the files explicitly copied in Explorer and their descendants.
-public sealed class ClipboardFileSources(Func<int>? maxEntries = null)
+// A session exposes only the files explicitly selected in Explorer and their descendants.
+public sealed class ClipboardFileSources(Func<int>? maxEntries = null, TimeProvider? clock = null)
 {
     private const string Prefix = "RelaxDesk-Offer-";
     private const int RetainedOffers = 8;
@@ -17,6 +17,8 @@ public sealed class ClipboardFileSources(Func<int>? maxEntries = null)
 
     private readonly object _sync = new();
     private readonly List<Offer> _offers = [];
+    private readonly List<(Offer Selection, DateTimeOffset Expires)> _sent = [];
+    private DateTimeOffset Now => (clock ?? TimeProvider.System).GetUtcNow();
     private string? _latest;
 
     public TransferEntry[] Latest()
@@ -28,7 +30,17 @@ public sealed class ClipboardFileSources(Func<int>? maxEntries = null)
 
     public static bool IsOfferPath(string path) => path.StartsWith(Prefix, StringComparison.OrdinalIgnoreCase);
 
-    public ClipboardFiles Describe(string[] absolutePaths)
+    public ClipboardFiles Describe(string[] absolutePaths) => Describe(absolutePaths, sendTo: false);
+
+    public string SendTo(string[] absolutePaths)
+    {
+        if (absolutePaths.Length is 0 or > SendToProtocol.MaximumItems ||
+            absolutePaths.Any(path => string.IsNullOrWhiteSpace(path) || !Path.IsPathFullyQualified(path)))
+            throw new InvalidDataException("Invalid Explorer selection");
+        return Describe(absolutePaths, sendTo: true).Paths[0].Split('/')[0];
+    }
+
+    private ClipboardFiles Describe(string[] absolutePaths, bool sendTo)
     {
         string id = Prefix + Guid.NewGuid().ToString("N");
         var sources = new Dictionary<string, Source>(StringComparer.OrdinalIgnoreCase);
@@ -47,6 +59,13 @@ public sealed class ClipboardFileSources(Func<int>? maxEntries = null)
         if (!ClipboardFiles.Valid(files, MaxEntries())) throw new InvalidDataException("Invalid clipboard file list");
         lock (_sync)
         {
+            if (sendTo)
+            {
+                _sent.RemoveAll(entry => entry.Expires <= Now);
+                if (_sent.Count >= SendToProtocol.MaximumOffers) _sent.RemoveAt(0);
+                _sent.Add((new Offer(id, sources), Now + SendToProtocol.Lifetime));
+                return files;
+            }
             // Keep recent snapshots resolvable while an already-started paste is
             // still listing or opening them. The list is bounded and cleared at
             // session teardown, so no path survives a disconnect.
@@ -58,16 +77,23 @@ public sealed class ClipboardFileSources(Func<int>? maxEntries = null)
     }
 
     // Session teardown: drop every snapshot so no path survives a disconnect.
-    public void Clear() { lock (_sync) { _latest=null;_offers.Clear(); } }
+    public void Clear() { lock (_sync) { _latest=null;_offers.Clear();_sent.Clear(); } }
 
-    private Offer Find(string path)
+    private Offer Find(string path, bool pin = false)
     {
         lock (_sync)
         {
             var offer = _offers.LastOrDefault(candidate =>
                 path.Equals(candidate.Id, StringComparison.OrdinalIgnoreCase) ||
                 path.StartsWith(candidate.Id + "/", StringComparison.OrdinalIgnoreCase));
-            if (offer is null) throw new IOException("Clipboard selection is no longer available");
+            if (offer == null)
+            {
+                _sent.RemoveAll(entry => entry.Expires <= Now);
+                foreach (var sent in _sent)
+                    if (path == sent.Selection.Id || pin && path.StartsWith(sent.Selection.Id + "/", StringComparison.Ordinal))
+                        return sent.Selection;
+                throw new IOException("Selection is no longer available");
+            }
             return offer;
         }
     }
@@ -95,7 +121,7 @@ public sealed class ClipboardFileSources(Func<int>? maxEntries = null)
 
     internal CopiedTree Pin(string path, CancellationToken ct)
     {
-        var offer = Find(path);
+        var offer = Find(path, pin: true);
         if (path.Length <= offer.Id.Length || TransferPaths.Relative(path) != path)
             throw new TransferRejectedException("path-denied");
         var name = path[(offer.Id.Length + 1)..];

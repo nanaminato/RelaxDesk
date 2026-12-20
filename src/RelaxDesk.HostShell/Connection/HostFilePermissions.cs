@@ -19,6 +19,38 @@ internal sealed partial class HostWindow
     private Window? _activeConflictDialog;
     private TransferProgressWindow? _activeUploadProgress;
 
+    private SendToShortcut? _sendTo;
+
+    private void UpdateSendTo(HostEvent change)
+    {
+        if (change.Kind == "send-to-ready" && change.SessionId != null && change.SessionId == Host.SessionId &&
+            Guid.TryParseExact(change.RequestId, "N", out var id))
+        {
+            sendToStatus.Visibility = Visibility.Collapsed;
+            _sendTo?.Dispose();
+            _sendTo = null;
+            try
+            {
+                _sendTo = new SendToShortcut(id, Host.ProcessId,
+                    Environment.GetFolderPath(Environment.SpecialFolder.SendTo, Environment.SpecialFolderOption.Create));
+                sendToStatus.Visibility = Visibility.Visible;
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or
+                System.Runtime.InteropServices.COMException or InvalidOperationException or System.Reflection.TargetInvocationException)
+            {
+                LocalizedText.Bind(transferDirectoryNotice, "Text", "Host.SendToFailure");
+            }
+        }
+        else if (_sendTo != null && (change.Kind is "stopped" or "ended" or "listening" ||
+            change.Kind == "session-ended" && change.SessionId == _displayedSessionId ||
+            change.Kind == "send-to-ended" && change.RequestId == _sendTo.Id.ToString("N")))
+        {
+            _sendTo.Dispose();
+            _sendTo = null;
+            sendToStatus.Visibility = Visibility.Collapsed;
+        }
+    }
+
     private void ConfigureTransferDirectory()
     {
         RefreshTransferDirectoryDisplay();
@@ -205,69 +237,42 @@ internal sealed partial class HostWindow
             dialog.Close();
         }
 
-        var dialog = new Window
-        {
-            Title = Strings.Get("Host.TransferConflictTitle"),
-            Width = 460,
-            SizeToContent = SizeToContent.Height,
-            ResizeMode = ResizeMode.NoResize,
-            WindowStartupLocation = WindowStartupLocation.CenterScreen,
-            Topmost = true,
-            ShowInTaskbar = true,
-            Background = Background,
-            Foreground = Foreground,
-            FontFamily = FontFamily,
-            FontSize = 14
-        };
-
-        var root = new StackPanel { Margin = new Thickness(22, 18, 22, 18) };
+        var root = new StackPanel();
         root.Children.Add(new TextBlock
         {
             Text = Strings.Format("Host.TransferConflictMessage", fileName),
             TextWrapping = TextWrapping.Wrap,
-            FontWeight = FontWeights.SemiBold,
-            Margin = new Thickness(0, 0, 0, 8)
+            LineHeight = 21
         });
-        root.Children.Add(new TextBlock
+        var destination = new TextBlock
         {
             Text = _selectedFileRoot ?? transferDirectoryPath.Text,
             TextWrapping = TextWrapping.Wrap,
             FontSize = 12,
-            Opacity = 0.75,
-            Margin = new Thickness(0, 0, 0, 16)
-        });
+            Margin = new Thickness(0, 8, 0, 0)
+        };
+        destination.SetResourceReference(TextBlock.ForegroundProperty, "ControlTextSecondary");
+        root.Children.Add(destination);
 
-        var buttons = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right };
-        var overwriteButton = new Button
+        string title = Strings.Get("Host.TransferConflictTitle");
+        var dialog = FluentDialog.CreateShell(null, title, root, out var actions, 510, FluentDialogTone.Warning, title);
+        dialog.Topmost = true;
+        var overwriteButton = FluentDialog.CreateButton(Strings.Get("Host.TransferConflictOverwrite"), destructive: true);
+        var renameButton = FluentDialog.CreateButton(Strings.Get("Host.TransferConflictRename"), primary: true,
+            isDefault: true, margin: new(8, 0, 8, 0));
+        var cancelButton = FluentDialog.CreateButton(Strings.Get("Host.TransferConflictCancel"));
+        dialog.PreviewKeyDown += (_, e) =>
         {
-            Content = Strings.Get("Host.TransferConflictOverwrite"),
-            Padding = new Thickness(14, 7, 14, 7),
-            Margin = new Thickness(0, 0, 8, 0)
-        };
-        var renameButton = new Button
-        {
-            Content = Strings.Get("Host.TransferConflictRename"),
-            Padding = new Thickness(14, 7, 14, 7),
-            Margin = new Thickness(0, 0, 8, 0),
-            Style = (Style)FindResource("PrimaryButton"),
-            IsDefault = true
-        };
-        var cancelButton = new Button
-        {
-            Content = Strings.Get("Host.TransferConflictCancel"),
-            Padding = new Thickness(14, 7, 14, 7),
-            IsCancel = true
+            if (e.Key == System.Windows.Input.Key.Escape) { e.Handled = true; Commit("REJECT", dialog); }
         };
 
         overwriteButton.Click += (_, _) => Commit("OVERWRITE", dialog);
         renameButton.Click += (_, _) => Commit("RENAME", dialog);
         cancelButton.Click += (_, _) => Commit("REJECT", dialog);
 
-        buttons.Children.Add(overwriteButton);
-        buttons.Children.Add(renameButton);
-        buttons.Children.Add(cancelButton);
-        root.Children.Add(buttons);
-        dialog.Content = root;
+        actions.Children.Add(overwriteButton);
+        actions.Children.Add(renameButton);
+        actions.Children.Add(cancelButton);
 
         var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(24) };
         timer.Tick += (_, _) => { timer.Stop(); Commit("REJECT", dialog); };

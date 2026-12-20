@@ -38,7 +38,7 @@ public sealed partial class SessionClient
         TcpVideoFallbackProtocol.Capability,
         TcpVideoFallbackProtocol.KeepAliveCapability,
         FileRecoveryProtocol.Capability,
-        FileDataProtocol.DurableCapability, FileDataProtocol.DownloadCapability, FileDataProtocol.BrowseCapability,
+        FileDataProtocol.DurableCapability, FileDataProtocol.DownloadCapability, FileDataProtocol.BrowseCapability, SendToProtocol.Capability,
         ControlFallbackChannel.Capability,
         ControlFallbackChannel.KeepAliveCapability,
         DirectControlMigration.Capability,
@@ -307,6 +307,7 @@ public sealed partial class SessionClient
             requestedFeatures.Contains(SessionCapabilities.ClipboardFiles))
         {
             offered.Add(FileDataProtocol.DownloadCapability);
+            if (RequestSendTo) offered.Add(SendToProtocol.Capability);
             if (RequestTransferBrowse) offered.Add(FileDataProtocol.BrowseCapability);
         }
         if (requestFileRecovery) offered.Add(FileRecoveryProtocol.Capability);
@@ -720,6 +721,10 @@ public sealed partial class SessionClient
         if (browseMarkers > 1 || browseMarkers == 1 && (!RequestTransferBrowse || !SupportsClipboardDownload))
             throw new AuthenticationException("Invalid transfer folder negotiation");
         SupportsTransferBrowse = browseMarkers == 1;
+        int sendMarkers = Count(SendToProtocol.Capability);
+        if (sendMarkers > 1 || sendMarkers == 1 && (!RequestSendTo || !SupportsClipboardDownload))
+            throw new AuthenticationException("Invalid Send To negotiation");
+        SupportsSendTo = sendMarkers == 1;
 
         int controlFallbackMarkers = Count(ControlFallbackChannel.Capability);
         if (controlFallbackMarkers > 1 || controlFallbackMarkers == 1 && (!RequestControlFallback || !requestQuicControl))

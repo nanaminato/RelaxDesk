@@ -18,6 +18,7 @@ internal sealed class HostProcess
     private bool _stopping;
     private readonly SemaphoreSlim _commands = new(1);
     public string? SessionId { get; private set; }
+    internal int ProcessId => _process?.Id ?? 0;
     public bool Running => _process is not null;
     public IPEndPoint? ListeningEndpoint { get; private set; }
     public int Generation{get;private set;}

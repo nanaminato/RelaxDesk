@@ -56,6 +56,14 @@ public sealed class App:Application
         var app=new App();
         switch (args)
         {
+            case ["--send-to-contracts"]:
+                try { SendToVerification.Run(); Console.WriteLine("PASS Send To shell link, Unicode file and folder, helper, IPC, cleanup and collision checks"); }
+                catch (Exception error) { Console.Error.WriteLine(error); Environment.ExitCode = 1; }
+                break;
+            case ["--send-to", var destination, var process, .. var files] when
+                Guid.TryParseExact(destination, "N", out var id) && uint.TryParse(process, out var pid):
+                SendToShortcut.Send(id, pid, files);
+                break;
             case ["--secure-desktop-probe",var secureOutput]:
                 SecureDesktopVerification.Run(app,secureOutput);
                 break;

@@ -86,7 +86,7 @@ internal static partial class VideoHostSession
         private string[] _features = [];
         private WindowsFileRoot? _fileRoot;
         private ClipboardFileSources? _clipboardSources;
-        private bool _resumeFiles, _durableUploads, _clipboardDownloads, _transferBrowse;
+        private bool _resumeFiles, _durableUploads, _clipboardDownloads, _transferBrowse, _sendTo;
         private bool _fileRecovery;
         private bool _iceAfterTcpReconnect;
         private bool _directAfterTcpReconnect;
@@ -365,6 +365,8 @@ internal static partial class VideoHostSession
                 hello.Capabilities?.Contains(FileRecoveryProtocol.Capability) == true;
             string? fileScope = _resumeFiles ? await fileResumes!.Scope() : null;
             if (_durableUploads) fileScope = fileResumes!.DurableScope;
+            _sendTo = _clipboardDownloads && shellSession != null && hello.ClientPlatform == "Android" &&
+                hello.Capabilities?.Count(value => value == SendToProtocol.Capability) == 1;
             _transferBrowse = _clipboardDownloads && fileResumes!.AllowsBrowsing(_fileRoot) &&
                 hello.Capabilities?.Count(value => value == FileDataProtocol.BrowseCapability) == 1;
 
@@ -533,6 +535,7 @@ internal static partial class VideoHostSession
             if (_offerControlKeepAlive) approved.Add(ControlFallbackChannel.KeepAliveCapability);
             if (_durableUploads) approved.Add(FileDataProtocol.DurableCapability);
             if (_clipboardDownloads) approved.Add(FileDataProtocol.DownloadCapability);
+            if (_sendTo) approved.Add(SendToProtocol.Capability);
             if (_transferBrowse) approved.Add(FileDataProtocol.BrowseCapability);
             if (_fileRecovery && _dataTicket is not null) approved.Add(FileRecoveryProtocol.Capability);
             if (_offerTcpFallback) approved.Add(TcpVideoFallbackProtocol.Capability);

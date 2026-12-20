@@ -69,6 +69,31 @@ internal sealed partial class HostWindow
                     var encoder = new PngBitmapEncoder(); encoder.Frames.Add(BitmapFrame.Create(bitmap));
                     using var file = File.Create(Path.Combine(output, $"host-{width}-{settings}.png")); encoder.Save(file);
                 }
+                if (window.allowTransferBrowse.IsChecked == true || window.sendToStatus.IsVisible)
+                    throw new IOException("File browsing or Send To unexpectedly active");
+                window.sendToStatus.Visibility = Visibility.Visible;
+                window.transferSettings.BringIntoView();
+                await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                window.UpdateLayout();
+                if (!window.sendToStatus.IsVisible || window.MainScroll.ExtentWidth > window.MainScroll.ViewportWidth + 1)
+                    throw new IOException("Transfer settings exceed the narrow viewport");
+                {
+                    var root = window.transferSettings;
+                    var bitmap = new RenderTargetBitmap((int)Math.Ceiling(root.ActualWidth), (int)Math.Ceiling(root.ActualHeight), 96, 96, PixelFormats.Pbgra32);
+                    var visual = new DrawingVisual();
+                    using (var dc = visual.RenderOpen())
+                    {
+                        var area = new Rect(0, 0, root.ActualWidth, root.ActualHeight);
+                        dc.DrawRectangle((Brush)root.FindResource("CardSurface"), null, area);
+                        dc.DrawRectangle(new VisualBrush(root), null, area);
+                    }
+                    bitmap.Render(visual);
+                    var encoder = new PngBitmapEncoder();
+                    encoder.Frames.Add(BitmapFrame.Create(bitmap));
+                    using var file = File.Create(Path.Combine(output, "settings-transfer.png"));
+                    encoder.Save(file);
+                }
+                window.sendToStatus.Visibility = Visibility.Collapsed;
                 window.Width = 940; window.Height = 670;
                 window.ShowPage(true);
                 foreach (var (button, fileName, expectedVisible, expectedHidden) in new (System.Windows.Controls.Button, string, FrameworkElement, FrameworkElement)[]

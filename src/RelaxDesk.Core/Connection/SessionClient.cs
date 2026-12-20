@@ -224,6 +224,8 @@ public sealed partial class SessionClient : IDisposable
     public VideoSettings? RequestedInitialVideoSettings { get; init; }
     public bool RequestEncoderStatus { get; init; }
     public DisplaySessionInfo? DisplayState { get; private set; }
+    public bool RequestSendTo { get; init; }
+    public bool SupportsSendTo { get; private set; }
     public bool RequestTransferBrowse { get; init; }
     public bool SupportsTransferBrowse { get; private set; }
     public bool RequestClipboardDownload { get; init; }

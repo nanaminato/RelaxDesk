@@ -82,7 +82,7 @@ internal sealed class TransferProgressWindow : Window
         {
             Width = 34,
             Height = 34,
-            CornerRadius = new CornerRadius(17),
+            CornerRadius = new CornerRadius(9),
             Margin = new Thickness(0, 0, 12, 0),
             VerticalAlignment = VerticalAlignment.Center,
             Child = _icon
@@ -150,7 +150,8 @@ internal sealed class TransferProgressWindow : Window
         Content = _card;
 
         _cancel.Content = Text("Cancel");
-        _cancel.Cursor = Cursors.Arrow;
+        _cancel.SetResourceReference(StyleProperty, "CompactButton");
+        _cancel.Cursor = Cursors.Hand;
         _cancel.Click += (_, _) =>
         {
             if (_terminal || _cancelling) return;

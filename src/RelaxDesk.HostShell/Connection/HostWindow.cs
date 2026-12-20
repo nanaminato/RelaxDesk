@@ -117,7 +117,7 @@ internal sealed partial class HostWindow:Window
         System.ComponentModel.DependencyPropertyDescriptor.FromProperty(TextBlock.TextProperty, typeof(TextBlock))
             .AddValueChanged(state, (_, _) => UpdateStatusTone());
         UpdateStatusTone();
-        Closed += async (_, _) => { CloseRequest(); CloseUploadConflictDialog(); CloseUploadProgressWindow(); await Host.CloseLog(); };
+        Closed += async (_, _) => { _sendTo?.Dispose(); CloseRequest(); CloseUploadConflictDialog(); CloseUploadProgressWindow(); await Host.CloseLog(); };
         start.Click += async (_, _) =>
         {
             if (Host.Running || RestartPending) await StopSharing();
@@ -430,6 +430,7 @@ internal sealed partial class HostWindow:Window
     {
         if(change.Generation!=0&&change.Generation!=Host.Generation)return;
         string kind=change.Kind;string? value=change.Address;
+        UpdateSendTo(change);
         if ((kind is "admin-starting" or "admin-ready" or "admin-deployment-unavailable" or "admin-start-failed" or "admin-worker-lost" or
                 "ordinary-input-blocked" or "ordinary-input-restored") &&
             (_displayedSessionId is null || change.SessionId != _displayedSessionId)) return;
