@@ -1,12 +1,14 @@
 # 自建 Relay 的 Viewer 准入与管理后台
 
+先按 [Docker 部署指南](../guides/RELAY-DOCKER.md)准备镜像、证书和数据卷。下文介绍运行后的授权和后台管理。
+
 ## 当前版本使用说明
 
 单实例 Rendezvous 支持本机命令和 Web 管理后台签发邀请码、管理员直接批准 Viewer、Windows 和 Android 激活、SQLite 长期授权与撤销。[独立访客信令](GUEST-P2P-SIGNALING.md)仍为实验功能。本文后半部是目标设计。
 
 ### 从源码构建管理后台
 
-前端位于 [RelaxDesk.RelayAdmin](../../src/RelaxDesk.RelayAdmin/)，采用 Angular 22.3.3、Angular CLI 22.3.1 和 TypeScript 6。构建机需安装 npm 及兼容的 Node.js（22.22.3 以上的 22.x、24.15.0 以上的 24.x 或 26 及以上）。本次验证使用 Node.js 26.10.0。无需全局安装 Angular CLI。
+前端位于 [RelaxDesk.RelayAdmin](../../src/RelaxDesk.RelayAdmin/)，采用 Angular 22.3.3、Angular CLI 22.3.1 和 TypeScript 6。构建机需安装 npm 及兼容的 Node.js（22.22.3 以上的 22.x、24.15.0 以上的 24.x 或 26 及以上）。无需全局安装 Angular CLI。
 
 在仓库根目录执行 `dotnet build src/RelaxDesk.Rendezvous` 或 `dotnet publish src/RelaxDesk.Rendezvous -c Release --self-contained false`。首次构建或依赖清单变化时 MSBuild 会按锁文件运行 npm ci，需能访问 npm 仓库或已缓存依赖。前端源码变化会触发 Angular 生产构建。构建输出与第三方许可随服务程序集发布，部署主机无需安装 Node.js。
 
@@ -21,7 +23,7 @@ ASPNETCORE_URLS=https://0.0.0.0:8443;https://127.0.0.1:9443
 Admin__Origin=https://localhost:9443
 ~~~
 
-在发布目录执行以下命令。数据库路径必须与正在运行的新版服务一致。容器内可在命令前加 docker exec 和容器名。
+在发布目录执行以下命令。数据库路径必须与正在运行的新版服务一致。使用仓库的 Compose 模板时，在部署目录给命令加 `docker compose exec -T relay` 前缀。
 
 ~~~sh
 dotnet RelaxDesk.Rendezvous.dll --init-admin
@@ -88,12 +90,12 @@ Windows 和 Android Viewer 使用自动路径时调用 `POST /v1/viewer/route`�
 
 ### 发放和撤销### 发放和撤销
 
-先启动新版服务初始化数据库。在运行中的容器内执行以下命令，使用与服务器相同的工作目录和 Directory__Database。将容器名替换为实际名称。直接部署时省去 docker exec 和容器名，在发布目录运行相同 dotnet 命令。需手动指定数据库时，将 --Directory:Database 和绝对路径放在命令末尾。
+服务首次启动会初始化数据库。使用仓库的 Compose 模板时，在部署目录执行以下命令。直接部署时省去 `docker compose exec -T relay`，在发布目录运行相同的 `dotnet` 命令，并使用服务的 `Directory__Database` 设置。也可在命令末尾加 `--Directory:Database` 和数据库的绝对路径。
 
 ~~~sh
-docker exec relaxdesk-relay dotnet RelaxDesk.Rendezvous.dll --issue-viewer-invite
-docker exec relaxdesk-relay dotnet RelaxDesk.Rendezvous.dll --list-viewers
-docker exec relaxdesk-relay dotnet RelaxDesk.Rendezvous.dll --revoke-viewer <授权ID>
+docker compose exec -T relay dotnet RelaxDesk.Rendezvous.dll --issue-viewer-invite
+docker compose exec -T relay dotnet RelaxDesk.Rendezvous.dll --list-viewers
+docker compose exec -T relay dotnet RelaxDesk.Rendezvous.dll --revoke-viewer '<授权ID>'
 ~~~
 
 1. 签发命令只显示一次 32 位十六进制邀请码。通过可信渠道交给目标用户，避免将输出记录到共享日志。有效期 30 分钟，仅能成功兑换一次。

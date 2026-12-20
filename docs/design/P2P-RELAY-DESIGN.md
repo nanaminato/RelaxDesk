@@ -1,6 +1,6 @@
 # 设备 ID、异地连接与 P2P
 
-自建服务器的控制端准入见[Viewer 邀请码与撤销命令](RELAY-VIEWER-ACCESS.md)。可单独开放访客 P2P 协商，访客直连失败时不回退到中继。
+部署见 [Docker 中转服务器指南](../guides/RELAY-DOCKER.md)，控制端准入见[Viewer 邀请码与撤销命令](RELAY-VIEWER-ACCESS.md)。可单独开放访客 P2P 协商，访客直连失败时不回退到中继。
 
 状态：阶段 A–D 已接入设备目录、Relay 和 Windows ICE/STUN UDP 视频。阶段 E 已接入 Android 可选原生数据报路径和切网重连，Windows 文件、剪贴板和音频已接入 QUIC 可靠流。Windows 和 Android 已接入审批后的 QUIC 控制流和 TCP 重连。
 
@@ -42,19 +42,20 @@ Windows 和 Android Viewer 点击「查询设备」时会先验证目录服务�
 
 同一服务端口提供 HTTPS 目录和 WSS 信令／转发。Host 出站建立经过设备私钥授权的信令连接，并为每个通道主动打开数据连接。Host 桥只连接当前共享进程的本地监听地址。Viewer 使用会话临时 P-256 密钥签名通道申请，服务端按设备、会话、角色、通道和序号匹配，Host 侧通道票据一次有效。控制、视频、文件、富剪贴板及恢复、反向文件剪贴板和音频各用独立的可靠字节流。服务端外层 TLS 终止后转发的是内层 Host TLS 密文。密码、设备证明、审批和业务通道绑定仍在内层完成。首次手动 Relay 连接会再次提示核对真实 Host TLS 指纹。Relay 凭据和选中的 ID 不写入直连历史或凭据库。
 
-在仓库根目录构建和运行 Linux 容器。将受客户端信任、匹配域名的 PFX 放在 `/srv/relaxdesk/certs`，并在部署环境中注入其密码。容器使用非 root 的 `app` 用户，需能读取该 PFX。SQLite 命名卷保留服务器 UUID 和设备登记。
+[Docker 部署指南](../guides/RELAY-DOCKER.md)包含镜像构建与离线导入、Compose、证书配置、授权和数据卷备份。以下参数用于调整单实例 Relay 的资源限制。可在 Compose 的 `services.relay.environment` 下设置，修改后重建容器。
 
-```bash
-dotnet publish src/RelaxDesk.Rendezvous -c Release -p:UseAppHost=false -o build/relay-publish
-docker build -f packaging/relay/Dockerfile -t relaxdesk-relay build/relay-publish
-docker run -d --name relaxdesk-relay --restart unless-stopped -p 8443:8443 \
-  --mount type=volume,src=relaxdesk-relay-data,dst=/data \
-  --mount type=bind,src=/srv/relaxdesk/certs,dst=/certs,readonly \
-  -e Kestrel__Certificates__Default__Path=/certs/relay.pfx \
-  -e Kestrel__Certificates__Default__Password relaxdesk-relay
-```
+| 环境变量 | 默认值 | 允许范围 |
+| --- | --- | --- |
+| `Relay__BytesPerSecond` | 每通道每方向 8 MiB/s | 65536–67108864 字节/秒 |
+| `Relay__ChannelByteLimit` | 每通道双向合计 16 GiB | 65536–1099511627776 字节 |
+| `Relay__IdleSeconds` | 3600 秒 | 30–86400 秒 |
+| `Relay__PairTimeoutSeconds` | 12 秒 | 1–12 秒 |
+| `Relay__MaxHosts` | 128 | 1–128 |
+| `Relay__MaxSessions` | 128 | 1–128 |
+| `Relay__MaxSessionsPerHost` | 4 | 1–4 |
+| `Relay__MaxPendingChannels` | 256 | 1–256 |
 
-只需对外提供服务的 8443/TCP 或自选 HTTPS 端口。使用反向代理时保留 WebSocket 升级并以 HTTPS 连接服务。健康检查为 `GET /healthz`。指标通过 .NET `RelaxDesk.Relay` Meter 暴露转发字节数与活跃隧道数，无设备标签。默认每通道每方向 8 MiB/s、双向合计 16 GiB、空闲 3600 秒，可用 `Relay__BytesPerSecond`、`Relay__ChannelByteLimit`、`Relay__IdleSeconds` 调整。目录和 Relay 仍按单进程部署。Android 的远控能力沿用 Android Viewer 当前支持的范围。
+Host 信令断开后释放会话和待配对通道名额。达到配对容量上限时，已认证的通道申请收到 HTTP 503。超过配对时限后，Relay 关闭等待连接，对应票据失效。`RelaxDesk.Relay` Meter 提供流量、活跃隧道和配对结果等指标。
 
 ```powershell
 dotnet build RelaxDesk.sln -c Release
@@ -63,23 +64,17 @@ dotnet run --project src/RelaxDesk.Tests -c Release --no-build -- --relay-host s
 
 上述检查从设备 ID 开始，经本机 HTTPS/WSS 中转到合成 Windows Host，覆盖内层证书替换拒绝、密码和首次批准、画面、合成输入、文件、剪贴板、音频和断开。后续用独立网络上的 Host 和 Viewer 按同一清单验证双机和跨 NAT，记录链路、断网恢复及控制流在文件并发下的尾延迟。
 
-独立容器回归可用 `dotnet run --project src/RelaxDesk.Tests -c Release -- --relay-container https://127.0.0.1:<端口> <签发证书.cer> <RelaxDesk.Host.dll>`。测试仅接受回环 HTTPS，以传入证书建立测试专用信任根，并强制视频和所有业务通道走容器的 WSS。合成 Host 使用 `RelaxDeskNativePath` 构建参数装入 `RelaxDesk.Native.dll`。本机 Linux 容器验收确认服务以非 root 用户运行，`/healthz` 正常，保留 SQLite 命名卷重启后 `/v1/directory` 返回相同 UUID。使用 Docker 动态端口时，重启后重新读取端口。
-
-可按部署容量调低并发上限。配置项 `Relay__MaxHosts`、`Relay__MaxSessions`、`Relay__MaxSessionsPerHost` 和 `Relay__MaxPendingChannels` 默认分别为 128、128、4 和 256。各项最小值为 1，最大值为各自默认值。Host 信令断开后释放会话和未配对通道名额。通过认证的通道申请在待配对队列满时收到 HTTP 503，客户端可按恢复策略重试。
+独立容器回归可用 `dotnet run --project src/RelaxDesk.Tests -c Release -- --relay-container https://127.0.0.1:<端口> <签发证书.cer> <RelaxDesk.Host.dll>`。测试仅接受回环 HTTPS，以传入证书建立测试专用信任根，并强制视频和所有业务通道走容器的 WSS。合成 Host 使用 `RelaxDeskNativePath` 构建参数装入 `RelaxDesk.Native.dll`。使用 Docker 动态端口时，重启后重新读取端口。仅在独立回环测试容器上为该测试设置 `Access__Mode=Public`。
 
 `relaxdesk.relay.channel_events` 以固定的 `outcome` 统计配对成功、授权拒绝、配对容量耗尽、配对超时、通道配额耗尽和空闲超时（`idle_timeout`）。指标不带设备 ID、票据或网络地址。运行 `dotnet run --project src/RelaxDesk.Tests -c Release -- --device-directory` 可验证生产 HTTPS/WSS 路径。测试将文件通道额度设为 128 KiB，将空闲超时设为 30 秒，验证文件流达到上限后关闭、无流量的音频通道到期关闭，以及双向 TLS 控制连接仍可传输数据。
 
 `relaxdesk.relay.forwarded_bytes` 使用固定的 `channel` 和 `direction` 标签。独立 Relay 回归通过传入的签发证书验证初次 HTTPS 连接，并记录已验证的服务端证书指纹供后续备用目录连接使用。该流程不需要修改操作系统的信任库。
 
-`Relay__PairTimeoutSeconds` 默认 12 秒，可设为 1–12 秒。Host 未在期限内连接对应通道时，Relay 关闭等待连接，票据随即失效，并释放待配对名额。回环测试验证超时后新会话可复用名额。
-
 同一回环检查将会话容量设为 3，验证多个已配对会话同时转发、拒绝超额申请、拒绝用另一 Viewer 的身份绑定通道，以及断开一个会话后新会话接续转发。服务停止后，活跃隧道计数归零。
 
 运行 `dotnet run --project src/RelaxDesk.Tests -c Release -- --relay-soak 600` 可重复执行 10 分钟的并发建连、传输、退出和容量回收。持续时间可设为 1–1800 秒。检查会验证每轮数据、保留同一条端到端 TLS 控制连接，并检查服务停止后活跃隧道归零。输出 Relay 转发字节数、平均吞吐及每约 10 秒的工作集、专用内存、句柄数和累计 CPU 时间。进程采样包含同进程的服务和回环客户端，可用于比较同一工作负载的趋势。独立服务的部署容量及真实网络性能仍需按部署环境测量。
 
-构建当前 Relay 镜像后，可用 PowerShell 运行 `./scripts/test-relay-container-soak.ps1 -Image relaxdesk-relay -Seconds 120`。脚本将独立容器绑定到本机回环，设置三会话容量，约每 10 秒记录容器 CPU、内存、任务数和网络字节数。客户端每 30 秒续租 Host 目录记录，校验每轮双向数据、超额拒绝和退出后的容量回收。客户端日志中的进程资源属于负载客户端，服务数据见 `container.log`。脚本结束时清理临时容器和数据卷，保留日志。
-
-更新 HTTPS 证书时，先准备好匹配原域名且受客户端信任的新 PFX，再停止容器、替换挂载目录中的 PFX 并启动容器。PFX 密码变化时用新的环境变量重建容器，继续挂载原 SQLite 数据卷。启动后检查 `/healthz` 和 `/v1/directory`，确认服务器 UUID 保持一致，再检查 Host 重新上线。重启会断开当前中转会话，客户端和 Host 需重新获取票据。自动化覆盖重启后原有设备 ID、撤销记录、旧票据失效，以及替换证书后的 TLS 信任检查。
+将 `$tag` 设为实际镜像标签后，可用 PowerShell 运行 `./scripts/test-relay-container-soak.ps1 -Image "relaxdesk-relay:$tag" -Seconds 120`。脚本将独立容器绑定到本机回环，设置三会话容量，约每 10 秒记录容器 CPU、内存、任务数和网络字节数。客户端每 30 秒续租 Host 目录记录，校验每轮双向数据、超额拒绝和退出后的容量回收。客户端日志中的进程资源属于负载客户端，服务数据见 `container.log`。脚本结束时清理临时容器和数据卷，保留日志。
 
 ### 阶段 D Windows UDP 视频
 

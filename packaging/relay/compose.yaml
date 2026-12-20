@@ -1,0 +1,26 @@
+name: relaxdesk-relay
+services:
+  relay:
+    image: "${RELAY_IMAGE:?Set RELAY_IMAGE to the image tag or digest you pulled, imported or built}"
+    pull_policy: never
+    restart: unless-stopped
+    ports:
+      - "${RELAY_BIND:-127.0.0.1}:${RELAY_PORT:-8443}:8443/tcp"
+    environment:
+      Kestrel__Certificates__Default__Path: /certs/relay.pfx
+      Kestrel__Certificates__Default__Password: "${RELAY_PFX_PASSWORD:?Set the PFX password in the deployment environment}"
+      Access__Mode: "${RELAY_ACCESS_MODE:-Mixed}"
+    volumes:
+      - type: bind
+        source: ./relay.pfx
+        target: /certs/relay.pfx
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: volume
+        source: relay-data
+        target: /data
+volumes:
+  relay-data:
+    external: true
+    name: "${RELAY_VOLUME:-relaxdesk-relay-data}"

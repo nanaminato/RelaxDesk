@@ -4,7 +4,7 @@
 
 ![局域网用 Host 局域网地址，虚拟组网用虚拟网卡地址，TCP 转发用转发地址和映射端口，设备 ID 连接选择服务器并输入九位编号。](../images/remote-access-paths.svg)
 
-**已有设备 ID** 时，在 Viewer 添加计算机，选择 Host 注册的中继服务器，核对服务器身份并查询 9 位设备 ID。连接时仍须核对 Host 证书并取得授权。部署方法见[自建 Relay 指南](../design/RELAY-VIEWER-ACCESS.md)。
+**已有设备 ID** 时，在 Viewer 添加计算机，选择 Host 注册的中继服务器，核对服务器身份并查询 9 位设备 ID。连接时仍须核对 Host 证书并取得授权。自建服务见 [Docker 部署指南](RELAY-DOCKER.md)，管理权限见 [Viewer 邀请码和撤销](../design/RELAY-VIEWER-ACCESS.md)。
 
 **没有设备 ID** 时，可以使用下面的虚拟组网或转发方案。控制、画面、文件、剪贴板和系统音频可共用同一个 TCP 监听端口，通过 TLS 保护。网络和两端支持时还可协商 QUIC。
 
