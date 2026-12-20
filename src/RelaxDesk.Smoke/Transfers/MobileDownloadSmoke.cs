@@ -70,6 +70,7 @@ internal static class MobileDownloadSmoke
         try
         {
             await Run(temp.FullName);
+            await Browse(Directory.CreateDirectory(Path.Combine(temp.FullName, "browser")).FullName);
             await Resume(Directory.CreateDirectory(Path.Combine(temp.FullName, "resume")).FullName);
         }
         finally { temp.Delete(true); }
@@ -172,7 +173,7 @@ internal static class MobileDownloadSmoke
         public FileTransferClient Client = null!;
 
         public static async Task<Link> Start(FileTransferResumeStore store, ClipboardFileSources sources,
-            string device, CancellationToken token)
+            string device, CancellationToken token, WindowsFileRoot? root = null, bool browse = false)
         {
             var link = new Link();
             using var listener = new TcpListener(IPAddress.Loopback, 0);
@@ -182,11 +183,11 @@ internal static class MobileDownloadSmoke
             link.pc.NoDelay = true;
             var grant = new AccessGate();
             grant.Approve(SessionCapabilities.All);
-            var host = new FileTransferServer(null, grant, store, fileSources: sources,
+            var host = new FileTransferServer(root, grant, store, fileSources: sources, transferBrowse: browse,
                 resumeOwner: device, clipboardDownloads: true);
             link.worker = host.Run(link.pc.GetStream(), link.stop.Token);
             link.Client = new FileTransferClient(link.phone.GetStream(), link.stop.Token, 1048576,
-                supportsClipboardFiles: true, supportsClipboardDownload: true);
+                supportsClipboardFiles: true, supportsClipboardDownload: true, supportsTransferBrowse: root != null);
             return link;
         }
 
@@ -201,6 +202,85 @@ internal static class MobileDownloadSmoke
             try { await worker; } catch (Exception ex) when (ex is IOException or OperationCanceledException or ObjectDisposedException) { }
             stop.Dispose();
         }
+    }
+
+    static async Task Browse(string dir)
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var ct = deadline.Token;
+        int checks = 0;
+        void Check(bool ok)
+        {
+            if (!ok) throw new IOException($"Transfer browser check {checks + 1}");
+            checks++;
+        }
+        async Task Reject(Func<Task> action, string reason)
+        {
+            try { await action(); Check(false); }
+            catch (TransferRejectedException e) { Check(e.Code == reason); }
+        }
+
+        foreach (string path in new[] { "../outside", "C:/Windows", @"subolder", ".relaxdesk-temp", "/absolute" })
+        {
+            try { FileDataProtocol.Validate(new("browse-list", Guid.NewGuid().ToString("N"), 1, path)); Check(false); }
+            catch (InvalidDataException) { Check(true); }
+        }
+
+        string shared = Directory.CreateDirectory(Path.Combine(dir, "shared")).FullName;
+        string nested = Directory.CreateDirectory(Path.Combine(shared, "资料", "sub")).FullName;
+        string single = Path.Combine(shared, "资料", "one.bin");
+        File.WriteAllBytes(single, [1]);
+        File.WriteAllBytes(Path.Combine(nested, "two.bin"), [2]);
+        File.WriteAllBytes(Path.Combine(nested, ".relaxdesk-temp"), [3]);
+        Directory.CreateDirectory(Path.Combine(nested, "RelaxDesk-Clipboard-test"));
+        Directory.CreateDirectory(Path.Combine(shared, "RelaxDesk-Clipboard-test"));
+        File.WriteAllBytes(Path.Combine(shared, "hidden"), [4]);
+        File.SetAttributes(Path.Combine(shared, "hidden"), FileAttributes.Hidden);
+        for (int i = 0; i < 67; i++) File.WriteAllBytes(Path.Combine(shared, $"{i}.txt"), [(byte)i]);
+        var root = new WindowsFileRoot(shared);
+        var offers = new ClipboardFileSources();
+        await using var disabled = new FileTransferResumeStore(shared);
+        await using var denied = await Link.Start(disabled, offers, "device", ct, root, true);
+        await Reject(() => denied.Client.Browse("", ct), "access-denied");
+        await using var store = new FileTransferResumeStore(shared, browseScope: root.Scope);
+        await using var legacy = await Link.Start(store, offers, "device", ct, root);
+        await Reject(() => legacy.Client.Browse("", ct), "access-denied");
+        await using var live = await Link.Start(store, offers, "device", ct, root, true);
+        var client = live.Client;
+        var storage = new Storage();
+        var queue = new FileTransferManager(dir, storage, storage);
+        queue.Attach("host", client, () => true);
+        var page = await queue.Browse(client, "", ct);
+        Check(page.Files.Count == 68 && page.Files[0].Path == "资料" && page.Files[0].Directory);
+        Check(!page.Files.Any(e => e.Path.Contains("Clipboard") || e.Path == "hidden"));
+        string token = new('A', 64);
+        await Reject(() => client.PinDownload(new("资料/one.bin", false, 1), token, ct, true), "path-denied");
+        await Reject(() => client.Browse("RelaxDesk-Clipboard-test", ct), "path-denied");
+        await Reject(() => client.PinDownload(page.Files[0], token, ct, true), "path-denied");
+        var selection = await queue.Browse(client, "资料", ct);
+        Check(selection.Files.Count == 2 && selection.Files[1].Path == "资料/one.bin");
+        File.WriteAllBytes(single, [1, 2]);
+        await Reject(() => queue.EnqueueDownloadsAsync(selection, [0, 1], ct), "source-changed");
+        Check(queue.Snapshot().Length == 0);
+        selection = await queue.Browse(client, "资料", ct);
+        Check(selection.Files[1].Length == 2);
+        await client.PinDownload(selection.Files[1], token, ct, true);
+        await Reject(() => legacy.Client.Download("one.bin", _ => throw new InvalidOperationException(), ct,
+            checkpoint: new(token, 0, new string('0', 64))), "access-denied");
+        await queue.EnqueueDownloadsAsync(selection, [0, 1], ct);
+        await queue.Browse(client, "", ct);
+        while (queue.Snapshot().Any(job => job.Pending)) await Task.Delay(10, ct);
+        Check(queue.Snapshot().Length == 2 && queue.Snapshot().All(job => job.State == TransferState.Completed));
+        Check(storage.Saved.Count == 2 && storage.Saved["sub/two.bin"].Single() == 2 && storage.Saved["one.bin"].Length == 2);
+        Check(storage.Folders.SetEquals(["sub"]));
+        Check(queue.Snapshot().All(job => job.FromBrowser && job.Durable));
+        queue.Detach(client);
+        Directory.Move(shared, shared + "-old");
+        Directory.CreateDirectory(shared);
+        await store.Scope();
+        Check(!store.AllowsBrowsing(new WindowsFileRoot(shared)));
+        await Reject(() => client.Browse("", ct), "access-denied");
+        Console.WriteLine($"PASS {checks} transfer folder browsing, authorization, pagination and queue checks");
     }
 
     static async Task Resume(string dir)

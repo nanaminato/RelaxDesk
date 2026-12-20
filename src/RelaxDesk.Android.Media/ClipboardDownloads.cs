@@ -24,9 +24,11 @@ public sealed class DownloadSelection
     public IReadOnlyList<TransferEntry> Files { get; }
     public int FolderCount { get; }
 
-    internal DownloadSelection(FileTransferClient owner, TransferEntry[] entries)
+    internal bool FromBrowser { get; }
+    internal DownloadSelection(FileTransferClient owner, TransferEntry[] entries, bool fromBrowser = false)
     {
         Owner = owner;
+        FromBrowser = fromBrowser;
         Files = Array.AsReadOnly(entries.Where(e => owner.SupportsClipboardDownload || !e.Directory).ToArray());
         FolderCount = entries.Length - Files.Count;
     }
@@ -61,6 +63,19 @@ public sealed partial class FileTransferManager
     void EndMetadata()
     {
         lock (sync) { previewing--; Wake(); }
+    }
+
+    public async Task<DownloadSelection> Browse(FileTransferClient client, string directory, CancellationToken ct)
+    {
+        BeginMetadata(client);
+        try
+        {
+            var entries = await client.Browse(directory, ct);
+            ct.ThrowIfCancellationRequested();
+            lock (sync) RequireDownload(client);
+            return new(client, entries, fromBrowser: true);
+        }
+        finally { EndMetadata(); }
     }
 
     public async Task<DownloadSelection> Preview(FileTransferClient client, CancellationToken ct)

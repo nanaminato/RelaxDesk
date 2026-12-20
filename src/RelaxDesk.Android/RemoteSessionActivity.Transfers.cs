@@ -139,6 +139,11 @@ public sealed partial class RemoteSessionActivity
 
         ActionRow(Resource.Drawable.ic_download_24, "share_download", target.CanDownload && !readingDownloads,
             () => _ = ChooseDownloads(target));
+        ActionRow(Resource.Drawable.ic_folder_24, "share_browse", target.CanDownload && !readingDownloads, () =>
+        {
+            if (target.CanBrowse) ShowTransferBrowser(target);
+            else ShareMessage("browse_disabled");
+        });
         ActionRow(Resource.Drawable.ic_fluent_swap_horiz_24, "tasks_title", true, () => StartActivity(typeof(FileTasksActivity)));
         FluentUi.ShowBottomSheet(this, sheet, sheetCard);
     }

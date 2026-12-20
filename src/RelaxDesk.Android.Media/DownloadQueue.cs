@@ -39,9 +39,9 @@ public sealed partial class FileTransferManager
                 var selectedRoot = selection.Files[index];
                 var job = new TransferJob(Guid.NewGuid(), "", "", Path.GetFileName(selectedRoot.Path),
                     Convert.ToHexString(RandomNumberGenerator.GetBytes(32)), Download: true, Durable: true,
-                    Folder: selectedRoot.Directory);
+                    Folder: selectedRoot.Directory) { FromBrowser = selection.FromBrowser };
                 batch.Add(job);
-                var tree = await client.PinDownload(selectedRoot, job.Credential, ct);
+                var tree = await client.PinDownload(selectedRoot, job.Credential, ct, selection.FromBrowser);
                 using (var file = new FileStream(Manifest(job.Id), FileMode.CreateNew, FileAccess.Write, FileShare.None))
                 {
                     JsonSerializer.Serialize(file, tree, TransferJson.Default.TransferEntryArray);
@@ -92,6 +92,7 @@ public sealed partial class FileTransferManager
 
     async Task<SavedDownload?> ReceiveTree(TransferJob job, FileTransferClient client, CancellationToken ct)
     {
+        if (job.FromBrowser && !client.SupportsTransferBrowse) throw new TransferRejectedException("access-denied");
         if (downloads is not IResumableDownloadStore store || !client.SupportsClipboardDownload)
             throw new TransferRejectedException("resume-unavailable");
         var entries = JsonSerializer.Deserialize(await File.ReadAllBytesAsync(Manifest(job.Id), ct),

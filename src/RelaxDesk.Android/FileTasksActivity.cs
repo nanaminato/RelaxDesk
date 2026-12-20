@@ -145,6 +145,8 @@ public sealed class FileTasksActivity : Activity
             string? reason = job.Download && job.State == TransferState.Failed ? job.Reason switch
             {
                 "disk-full" => "share_no_space", "invalid-data" => "share_integrity",
+                "access-denied" when job.FromBrowser => "share_browse_failure",
+                _ when job.FromBrowser => "share_browse_changed",
                 "source-changed" => "tasks_changed", "expired" or "access-denied" or "resume-unavailable" => "share_expired",
                 _ => "share_download_failed"
             } : job.Reason switch

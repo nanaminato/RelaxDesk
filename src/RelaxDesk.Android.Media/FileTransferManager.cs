@@ -12,6 +12,7 @@ public sealed record TransferJob(Guid Id, string Host, string Source, string Pat
     long Confirmed = 0, bool Durable = false, double Speed = 0, bool Download = false, string? LocalUri = null,
     bool Folder = false, int NextEntry = 0, long FinishedBytes = 0)
 {
+    public bool FromBrowser { get; init; }
     // The host's copied-file reference is valid only on the original connection.
     [JsonIgnore] public string? OfferPath { get; init; }
     public bool Pending => State is TransferState.Queued or TransferState.Running or TransferState.Waiting or TransferState.Cancelling;

@@ -68,6 +68,12 @@ internal sealed class SessionTransfers : IAsyncDisposable
     public CancellationToken Token { get; }
     public bool CanUpload => !Token.IsCancellationRequested && gate.Allows(SessionCapabilities.FileTransfer) && files?.Active == true;
     public bool CanDownload => CanUpload && gate.Allows(SessionCapabilities.ClipboardFiles);
+    public bool CanBrowse => CanDownload && files?.SupportsTransferBrowse == true;
+    public Task<DownloadSelection> Browse(string directory, CancellationToken ct) =>
+        CanBrowse && files is { } current && jobs != null
+            ? jobs.Browse(current, directory, ct)
+            : throw new TransferRejectedException("access-denied");
+
     public Task<DownloadSelection> PreviewDownloads(CancellationToken ct) =>
         CanDownload && files is { } current && jobs != null
             ? jobs.Preview(current, ct)
@@ -94,6 +100,7 @@ internal sealed class SessionTransfers : IAsyncDisposable
         files = new(stream, Token, supportsResume: client.SupportsFileResume,
             supportsClipboardFiles: gate.Allows(SessionCapabilities.ClipboardFiles),
             supportsClipboardDownload: client.SupportsClipboardDownload,
+            supportsTransferBrowse: client.SupportsTransferBrowse,
             supportsDurableUpload: SupportsDurableUpload) { Bandwidth = bandwidth };
         if (CanUpload) jobs?.Attach(Host, files, () => CanDownload);
     }

@@ -353,6 +353,7 @@ internal sealed partial class RemoteDesktopSession
             RequestFileResume = true,
             RequestDurableUpload = true,
             RequestClipboardDownload = true,
+            RequestTransferBrowse = true,
             RequestFileRecovery = true,
             RequestAudioRecovery = true,
             SupportsSystemOpus = SystemAudioOpus.IsPackaged,
