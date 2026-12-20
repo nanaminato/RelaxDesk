@@ -278,12 +278,16 @@ switch (args)
         try{ClipboardImageContracts.Run();}catch(Exception error){Console.Error.WriteLine(error);Environment.ExitCode=1;}return;
     case ["--input-contracts"]:
         InputContracts.Run();return;
+    case ["--durable-upload", var uploadDirectory, var mode] when mode is "small" or "large":
+        await FileResumeContracts.Durable(uploadDirectory, mode == "large"); return;
     case ["--file-resume-contracts",var resumeFixtures]:
         await FileResumeContracts.Run(resumeFixtures);return;
     case [var largeResumeHost,"--file-resume-large",var largeResumeFixtures]:
         await LargeFileResumeSmoke.Run(largeResumeHost,largeResumeFixtures);return;
     case ["--file-root-contracts", var fileFixture]:
         await FileTransferContracts.Run(fileFixture); return;
+    case [var mobileHost, "--mobile-uploads", var mobileFixtures]:
+        await FileTransferSmoke.Run(mobileHost, mobileFixtures, mobile: true); return;
     case [var fileHost, var fileMode, var fileOutput] when fileMode is "--file-transfer":
         await FileTransferSmoke.Run(fileHost, fileOutput); return;
     case [var udpFileHost, "--file-transfer-udp", var udpFileOutput]:

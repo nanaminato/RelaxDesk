@@ -19,7 +19,7 @@ namespace RelaxDesk.Smoke.Transfers;
 
 internal static class FileTransferSmoke
 {
-    public static async Task Run(string hostPath, string outputDirectory, bool udp = false, bool autoRecovery = false, int downloadRounds = 1)
+    public static async Task Run(string hostPath, string outputDirectory, bool udp = false, bool autoRecovery = false, int downloadRounds = 1, bool mobile = false)
     {
         string fixture = Path.Combine(Path.GetFullPath(outputDirectory), "tls-" + Guid.NewGuid().ToString("N"));
         string hostRoot = Path.Combine(fixture, "host"), viewerRoot = Path.Combine(fixture, "viewer");
@@ -39,6 +39,8 @@ internal static class FileTransferSmoke
         using var client = new SessionClient
         {
             RequestedFeatures = SessionCapabilities.All,
+            RequestDurableUpload = mobile,
+            OpenDeviceKey = mobile ? () => ECDsa.Create(ECCurve.NamedCurves.nistP256) : null,
             Network = autoRecovery ? NetworkMode.Auto : udp ? NetworkMode.Udp : NetworkMode.Tcp,
             RequestQuicRecovery = autoRecovery,
             ConnectQuic = udp || autoRecovery ? (endpoint, certificate) =>
@@ -125,9 +127,16 @@ internal static class FileTransferSmoke
                             await Wire.Write(client.Control, new("keyframe-v2", ++sequence), running.Token);
                         var timer = Stopwatch.StartNew(); await Wire.Write(client.Control, new("ping-v2", ++sequence), running.Token);
                         var reply = await Wire.Read(client.Control, running.Token);
-                        while (reply.Kind == VideoSettingsProtocol.StateKind || reply.Kind == QuicRecoveryProtocol.OfferKind && autoRecovery)
+                        while (reply.Kind == VideoSettingsProtocol.StateKind || reply.Kind == QuicRecoveryProtocol.OfferKind && autoRecovery ||
+                            reply.Features is [var feature] && SessionCapabilities.IsClipboard(feature) &&
+                            reply == new Packet("component-unavailable-v5", Features: reply.Features))
                         {
-                            if (reply.Kind == VideoSettingsProtocol.StateKind)
+                            if (reply.Kind == "component-unavailable-v5")
+                            {
+                                // This fixture intentionally has no OS clipboard worker.
+                                Console.WriteLine($"Optional clipboard worker unavailable: {reply.Features![0]}");
+                            }
+                            else if (reply.Kind == VideoSettingsProtocol.StateKind)
                             {
                                 if (configuredControl.Task.IsCompleted || reply != new Packet(VideoSettingsProtocol.StateKind,2,VideoVersion:VideoSettingsProtocol.Version,VideoSettings:new(10,512_000,2)))
                                     throw new IOException("Unexpected mixed-transfer video settings state");
@@ -140,17 +149,23 @@ internal static class FileTransferSmoke
                             }
                             reply = await Wire.Read(client.Control, running.Token);
                         }
-                        if (reply.Kind != "pong-v2" || reply.Sequence != sequence) throw new IOException("Control failed during transfer");
+                        if (reply.Kind != "pong-v2" || reply.Sequence != sequence) throw new IOException($"Control failed during transfer: {reply.Kind} {reply.Sequence} expected={sequence} component={reply.Features?.FirstOrDefault()}");
                         rtt.Add(timer.Elapsed.TotalMilliseconds); await Task.Delay(25, running.Token);
                     }
                 }
                 catch (Exception error) { configuredControl.TrySetException(error); throw; }
             });
             await Task.WhenAll(configuredVideo.Task, configuredControl.Task).WaitAsync(running.Token);
+            if (mobile)
+            {
+                if (!client.SupportsDurableUpload) throw new InvalidDataException("Device-bound upload negotiation failed");
+                await MobileUploadSmoke.Run(client, hostRoot, viewerRoot, running.Token);
+            }
             relay?.EnableShaping(budget);
             if (budget is not null)
             { mediaLink?.ShareDownstream(budget); fileLink?.ShareDownstream(budget); audioLink?.ShareDownstream(budget); }
             Console.WriteLine("PASS mixed-transfer source configured at 512000 bit/s, 10 FPS before shared 524288 B/s shaping; fixture settings only");
+            if (!mobile)
             {
                 // Give the active-upload assertion a real observation window.
                 // An unlimited loopback upload can finish between two frame/pong samples.
@@ -277,6 +292,12 @@ internal static class FileTransferSmoke
             await host.WaitForExitAsync(timeout.Token);string output=await logs;
             if(host.ExitCode!=0||!output.Contains("native_live_resources=0"))throw new IOException("Host transfer cleanup failed");
             double[] samples=rtt.Order().ToArray();
+            if (mobile)
+            {
+                if (frames == 0 || samples.Length < 20) throw new IOException("No concurrent control/media samples");
+                Console.WriteLine($"PASS authenticated mobile upload queue over pinned TLS, frames={frames} control_samples={samples.Length} control_p95_ms={samples[(int)Math.Ceiling(samples.Length * .95) - 1]:F2}");
+                return;
+            }
             string checks = "separate pinned/one-use data binding, scoped Unicode download, empty upload/download, SHA256, overwrite consent, folder listing, cancel and reusable channel";
             if (!autoRecovery) checks += ", scoped Unicode upload and upload pause with data heartbeat";
             Console.WriteLine($"PASS file TLS media_transport={client.Video.TransportName}: {checks}; media_frames={frames} control_samples={samples.Length} control_p95_ms={(samples.Length==0?0:samples[(int)Math.Ceiling(samples.Length*.95)-1]):F2}; loopback synthetic video, real fixture files only; fixtures={fixture}");
