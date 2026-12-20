@@ -124,6 +124,8 @@ internal sealed partial class RemoteDesktopSession
         using var activeCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         await using var transfers = new SessionTransfers(client, activeCts.Token, AndroidUploadSources.Jobs, bandwidth);
         Transfers = transfers;
+        void NotifyIncoming() => SessionKeepAliveService.NotifyIncoming(transfers.Incoming());
+        transfers.OffersChanged += NotifyIncoming;
         sessionCts = activeCts;
         Connected = true;
         Established?.Invoke();
@@ -244,6 +246,8 @@ internal sealed partial class RemoteDesktopSession
         {
             RequiresTcpRecovery = client.RequiresTcpRecovery;
             ReleaseAllInputs();
+            transfers.OffersChanged -= NotifyIncoming;
+            SessionKeepAliveService.NotifyIncoming([]);
             Transfers = null;
             activeCts.Cancel();
             videoQueue?.Complete();
@@ -354,6 +358,7 @@ internal sealed partial class RemoteDesktopSession
             RequestDurableUpload = true,
             RequestClipboardDownload = true,
             RequestTransferBrowse = true,
+            RequestSendTo = true,
             RequestFileRecovery = true,
             RequestAudioRecovery = true,
             SupportsSystemOpus = SystemAudioOpus.IsPackaged,

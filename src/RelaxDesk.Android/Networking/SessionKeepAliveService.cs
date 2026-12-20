@@ -10,6 +10,31 @@ public sealed class SessionKeepAliveService : Service
 {
     const string ChannelId = "relaxdesk_session_keepalive";
     const int NotificationId = 48201;
+    const int IncomingId = 48202;
+
+    internal static void NotifyIncoming(IncomingOffer[] offers)
+    {
+        var context = Application.Context;
+        if (context.GetSystemService(NotificationService) is not NotificationManager manager) return;
+        try
+        {
+            if (offers.Length == 0) { manager.Cancel(IncomingId); return; }
+            var tasks = new Intent(context, typeof(FileTasksActivity));
+            tasks.SetFlags(ActivityFlags.SingleTop | ActivityFlags.ClearTop);
+            var pending = PendingIntent.GetActivity(context, 2, tasks,
+                PendingIntentFlags.UpdateCurrent | PendingIntentFlags.Immutable);
+            var notice = new Notification.Builder(context, ChannelId)
+                .SetContentTitle(AndroidStrings.Get("tasks_from_pc"))
+                .SetContentText(AndroidStrings.Format("tasks_incoming", offers.Sum(item => item.Count)))
+                .SetSmallIcon(context.ApplicationInfo?.Icon ?? global::Android.Resource.Drawable.StatNotifySync)
+                .SetContentIntent(pending)
+                .SetTimeoutAfter(Math.Max(1, offers[^1].Expires - System.Environment.TickCount64))
+                .SetVisibility(NotificationVisibility.Private)
+                .SetAutoCancel(true).Build();
+            manager.Notify(IncomingId, notice);
+        }
+        catch (Java.Lang.Exception) { } // The in-app inbox also works without notification permission.
+    }
 
     RemoteSessionManager? owner;
 

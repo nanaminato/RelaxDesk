@@ -18,6 +18,7 @@ public sealed partial class RemoteSessionActivity
     string? pendingUpload;
     View? activeTransferBanner;
     bool readingDownloads;
+    TransferPicker? transferPicker;
 
     async Task ChooseDownloads(SessionTransfers target)
     {
@@ -37,33 +38,7 @@ public sealed partial class RemoteSessionActivity
                 return;
             }
 
-            string[] labels = selection.Files.Select(file =>
-                $"{System.IO.Path.GetFileName(file.Path)}  ·  {(file.Directory ? AndroidStrings.Get("share_folder") : FileTasksActivity.Size(file.Length))}").ToArray();
-            bool[] selected = Enumerable.Repeat(labels.Length <= FileTransferManager.MaximumJobs, labels.Length).ToArray();
-            string title = AndroidStrings.Get("share_destination");
-            if (selection.FolderCount > 0) title += "\n" + AndroidStrings.Get("share_folders");
-            AndroidTheme.CreateDialogBuilder(this)
-                .SetTitle(title)!
-                .SetMultiChoiceItems(labels, selected, (_, e) => selected[e.Which] = e.IsChecked)!
-                .SetNegativeButton(AndroidStrings.Get("cancel"), (_, _) => { })!
-                .SetPositiveButton(AndroidStrings.Get("share_save"), async (_, _) =>
-                {
-                    if (!Visible() || !selected.Any(value => value)) return;
-                    try
-                    {
-                        if (!target.CanDownload) { ShareMessage("expired"); return; }
-                        var indices = Enumerable.Range(0, selected.Length).Where(i => selected[i]);
-                        ShareMessage("preparing");
-                        await Task.Run(() => AndroidUploadSources.Jobs.EnqueueDownloadsAsync(selection, indices, target.Token));
-                        if (!Visible()) return;
-                        ShareMessage("queued");
-                        StartActivity(typeof(FileTasksActivity));
-                    }
-                    catch (System.OperationCanceledException) { if (Visible()) ShareMessage("expired"); }
-                    catch (TransferRejectedException ex) { ShareMessage(ex.Code == "busy" ? "queue_full" : "expired"); }
-                    catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or ObjectDisposedException or Java.Lang.Exception)
-                    { ShareMessage("download_failed"); }
-                })!.Show();
+            (transferPicker ??= new(this)).Show(target, selection);
         }
         catch (System.OperationCanceledException) { if (Visible()) ShareMessage("busy"); }
         catch (Exception ex) when (ex is IOException or InvalidDataException or ObjectDisposedException or Java.Lang.Exception)
@@ -108,6 +83,7 @@ public sealed partial class RemoteSessionActivity
             body.AddView(row, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent));
         }
 
+        body.AddView(FluentUi.SectionLabel(this, palette, AndroidStrings.Get("tasks_clipboard")));
         ActionRow(Resource.Drawable.ic_fluent_copy_24, "share_send", target.CanCopy, () =>
         {
             if (GetSystemService(ClipboardService) is not ClipboardManager clipboard || !target.CanCopy)
@@ -124,7 +100,9 @@ public sealed partial class RemoteSessionActivity
             ShareMessage("copied");
         });
 
-        ActionRow(Resource.Drawable.ic_fluent_add_24, "share_upload", target.CanUpload && pendingUpload == null, () =>
+        body.AddView(FluentUi.Divider(this, palette), new LinearLayout.LayoutParams(-1, Dp(1)) { TopMargin = Dp(6) });
+        body.AddView(FluentUi.SectionLabel(this, palette, AndroidStrings.Get("tasks_files")));
+        ActionRow(Resource.Drawable.ic_upload_24, "share_upload", target.CanUpload && pendingUpload == null, () =>
         {
             if (!target.CanUpload || pendingUpload != null) { ShareMessage("unavailable"); return; }
             using var picker = new Intent(Intent.ActionOpenDocument);
@@ -141,7 +119,7 @@ public sealed partial class RemoteSessionActivity
             () => _ = ChooseDownloads(target));
         ActionRow(Resource.Drawable.ic_folder_24, "share_browse", target.CanDownload && !readingDownloads, () =>
         {
-            if (target.CanBrowse) ShowTransferBrowser(target);
+            if (target.CanBrowse) (transferPicker ??= new(this)).Show(target);
             else ShareMessage("browse_disabled");
         });
         ActionRow(Resource.Drawable.ic_fluent_swap_horiz_24, "tasks_title", true, () => StartActivity(typeof(FileTasksActivity)));
@@ -184,7 +162,7 @@ public sealed partial class RemoteSessionActivity
 
         var iconTile = new FrameLayout(this);
         iconTile.Background = AndroidTheme.MakeRounded(palette.AccentSubtleBg, Dp(10));
-        var iconView = FluentUi.Icon(this, Resource.Drawable.ic_fluent_swap_horiz_24, palette.AccentSubtleText, 18);
+        var iconView = FluentUi.Icon(this, download ? Resource.Drawable.ic_download_24 : Resource.Drawable.ic_upload_24, palette.AccentSubtleText, 18);
         iconTile.AddView(iconView, new FrameLayout.LayoutParams(Dp(18), Dp(18)) { Gravity = GravityFlags.Center });
         top.AddView(iconTile, new LinearLayout.LayoutParams(Dp(34), Dp(34)) { RightMargin = Dp(10) });
 
@@ -212,6 +190,7 @@ public sealed partial class RemoteSessionActivity
             AndroidUploadSources.Jobs.Cancel(id);
         };
         top.AddView(cancelBtn, new LinearLayout.LayoutParams(Dp(34), Dp(34)) { LeftMargin = Dp(4) });
+        infoStack.Click += (_, _) => StartActivity(typeof(FileTasksActivity));
         card.AddView(top);
 
         var bar = new ProgressBar(this, null, global::Android.Resource.Attribute.ProgressBarStyleHorizontal)
@@ -299,6 +278,43 @@ public sealed partial class RemoteSessionActivity
     TransferProgressOverlay? overlay;
     Guid bannerId;
     int progressVersion;
+    View? incomingBanner;
+    IncomingOffer? shownOffer;
+    void HideIncomingBanner()
+    {
+        if (incomingBanner?.Parent is ViewGroup parent) parent.RemoveView(incomingBanner);
+        incomingBanner = null;
+        shownOffer = null;
+    }
+
+    void ShowIncomingBanner(IncomingOffer? latest)
+    {
+        if (latest == shownOffer) return;
+        HideIncomingBanner();
+        if (latest == null || sessionRoot is not ViewGroup root) return;
+        shownOffer = latest;
+        var palette = AndroidTheme.GetPalette(this);
+        var card = FluentUi.Card(this, palette, 14, 14, 10);
+        card.Orientation = Orientation.Horizontal;
+        card.SetGravity(GravityFlags.CenterVertical);
+        card.Elevation = Dp(8);
+        card.AddView(FluentUi.IconTile(this, palette, Resource.Drawable.ic_download_24, 36, 20));
+        var label = FluentUi.Text(this, AndroidStrings.Format("tasks_incoming", latest.Count), 14, palette.PrimaryText, true);
+        card.AddView(label, new LinearLayout.LayoutParams(0, -2, 1) { LeftMargin = Dp(12), RightMargin = Dp(8) });
+        var review = FluentUi.Button(this, palette, AndroidStrings.Get("tasks_review"), primary: true, heightDp: 38);
+        review.Click += (_, _) => StartActivity(typeof(FileTasksActivity));
+        card.AddView(review);
+        var close = FluentUi.IconButton(this, palette, Resource.Drawable.ic_fluent_dismiss_24, AndroidStrings.Get("cancel"));
+        close.Click += (_, _) => root.RemoveView(card);
+        card.AddView(close);
+        incomingBanner = card;
+        root.AddView(card, new FrameLayout.LayoutParams(Math.Min(Dp(460), Resources!.DisplayMetrics!.WidthPixels - Dp(24)), -2)
+        {
+            Gravity = GravityFlags.CenterHorizontal | GravityFlags.Top, TopMargin = Dp(74) + insetTop
+        });
+        FluentMotion.AnimateEntrance(card);
+    }
+
     void WatchTransfers()
     {
         int version = ++progressVersion;
@@ -306,6 +322,7 @@ public sealed partial class RemoteSessionActivity
         void Tick()
         {
             if (version != progressVersion || IsDestroyed || !foreground || IsFinishing) return;
+            ShowIncomingBanner(session?.Transfers?.Incoming().LastOrDefault());
             if (session?.Transfers is { } target)
             {
                 var jobs = AndroidUploadSources.Jobs;
@@ -329,7 +346,8 @@ public sealed partial class RemoteSessionActivity
         if (job.State is not (TransferState.Running or TransferState.Queued or TransferState.Completed))
         {
             if (job.State == TransferState.Failed)
-                ShareMessage(job.Download ? "download_failed" : job.Reason switch
+                if (job.FromSendTo) Toast.MakeText(this, AndroidStrings.Get("tasks_sent_error"), ToastLength.Short)?.Show();
+                else ShareMessage(job.Download ? job.FromBrowser ? "browse_changed" : "download_failed" : job.Reason switch
                 {
                     "exists" => "failed_exists", "disk-full" => "failed_disk_full",
                     "access-denied" => "failed_access", "resume-unavailable" => "legacy", _ => "failed"
@@ -341,7 +359,7 @@ public sealed partial class RemoteSessionActivity
         }
         if (overlay == null || bannerId != job.Id)
         {
-            overlay = ShowTransferBanner((job.Download ? "↓ " : "↑ ") + job.Path, job.Id, job.Download);
+            overlay = ShowTransferBanner(job.Path, job.Id, job.Download);
             bannerId = job.Id;
         }
         bool done = job.State == TransferState.Completed;
@@ -349,7 +367,8 @@ public sealed partial class RemoteSessionActivity
         FluentMotion.AnimateProgress(overlay.Bar, (int)Math.Round(fraction * 1000));
         overlay.PercentView.Text = $"{fraction:P0}";
         if (job.Length >= 0)
-            overlay.DetailView.Text = $"{job.Confirmed / 1048576d:0.0} / {job.Length / 1048576d:0.0} MiB · {job.Speed / 1048576d:0.0} MiB/s";
+            overlay.DetailView.Text = $"{FileTasksActivity.Size(job.Confirmed)} / {FileTasksActivity.Size(job.Length)}" +
+                (job.Speed > 0 ? $" · {FileTasksActivity.Size((long)job.Speed)}/s" : "");
         if (!done) return;
         overlay.Bar.ProgressTintList = ColorStateList.ValueOf(overlay.Palette.SuccessSubtleText);
         overlay.IconTile.Background = AndroidTheme.MakeRounded(overlay.Palette.SuccessSubtleBg, Dp(10));

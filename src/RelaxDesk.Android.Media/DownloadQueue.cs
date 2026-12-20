@@ -39,7 +39,7 @@ public sealed partial class FileTransferManager
                 var selectedRoot = selection.Files[index];
                 var job = new TransferJob(Guid.NewGuid(), "", "", Path.GetFileName(selectedRoot.Path),
                     Convert.ToHexString(RandomNumberGenerator.GetBytes(32)), Download: true, Durable: true,
-                    Folder: selectedRoot.Directory) { FromBrowser = selection.FromBrowser };
+                    Folder: selectedRoot.Directory) { FromBrowser = selection.FromBrowser, FromSendTo = selection.FromSendTo };
                 batch.Add(job);
                 var tree = await client.PinDownload(selectedRoot, job.Credential, ct, selection.FromBrowser);
                 using (var file = new FileStream(Manifest(job.Id), FileMode.CreateNew, FileAccess.Write, FileShare.None))

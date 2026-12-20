@@ -33,6 +33,7 @@ internal sealed class RemoteSessionManager
     RemoteDesktopSession? active;
     bool started, transfersOnly;
     volatile string? verifiedHost;
+    public SessionTransfers? Transfers => active?.Transfers;
     public string? HostIdentity => active?.Transfers?.Host ?? verifiedHost;
     public TransferJob[] Pending => AndroidUploadSources.Jobs.Snapshot()
         .Where(j => j.Host == HostIdentity && j.Pending && j.State != TransferState.Cancelling).ToArray();

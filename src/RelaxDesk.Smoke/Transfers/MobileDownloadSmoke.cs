@@ -70,6 +70,7 @@ internal static class MobileDownloadSmoke
         try
         {
             await Run(temp.FullName);
+            await SendTo(Directory.CreateDirectory(Path.Combine(temp.FullName, "send-to")).FullName);
             await Browse(Directory.CreateDirectory(Path.Combine(temp.FullName, "browser")).FullName);
             await Resume(Directory.CreateDirectory(Path.Combine(temp.FullName, "resume")).FullName);
         }
@@ -202,6 +203,78 @@ internal static class MobileDownloadSmoke
             try { await worker; } catch (Exception ex) when (ex is IOException or OperationCanceledException or ObjectDisposedException) { }
             stop.Dispose();
         }
+    }
+
+    sealed class OfferClock : TimeProvider
+    {
+        public DateTimeOffset Now = DateTimeOffset.UtcNow;
+        public override DateTimeOffset GetUtcNow() => Now;
+    }
+
+    static async Task SendTo(string dir)
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var ct = deadline.Token;
+        int checks = 0;
+        void Check(bool ok)
+        {
+            if (!ok) throw new IOException($"Send To check {checks + 1}");
+            checks++;
+        }
+        void Reject(Action action)
+        {
+            try { action(); }
+            catch (Exception e) when (e is IOException or InvalidDataException) { Check(true); return; }
+            throw new InvalidOperationException("Selection should be unavailable");
+        }
+        var clock = new OfferClock();
+        var offers = new ClipboardFileSources(clock: clock);
+        string source = Directory.CreateDirectory(Path.Combine(dir, "outgoing")).FullName;
+        string folder = Directory.CreateDirectory(Path.Combine(source, "folder")).FullName;
+        string file = Path.Combine(source, "a file.txt");
+        File.WriteAllBytes(file, [7, 8, 9]);
+        File.WriteAllBytes(Path.Combine(folder, "item.bin"), [1, 2]);
+        offers.Describe([file]);
+        string latest = offers.Latest().Single().Path;
+        Reject(() => offers.SendTo([]));
+        Reject(() => offers.SendTo(["relative.txt"]));
+        Reject(() => offers.SendTo(Enumerable.Repeat(file, 65).ToArray()));
+        string id = offers.SendTo([file, folder]);
+        var notice = new Packet(SendToProtocol.OfferKind, 2, Text: id);
+        Check(SendToProtocol.Valid(notice));
+        Check(!SendToProtocol.Valid(notice with { Text = file }));
+        Check(!SendToProtocol.Valid(notice with { Sequence = 65 }));
+        Check(!SendToProtocol.Valid(notice with { Width = 1 }));
+        Check(offers.Latest().Single().Path == latest);
+        for (int i = 0; i < 12; i++) offers.Describe([file]);
+        Check(offers.List(id, 0).Length == 2);
+        Reject(() => offers.OpenRead(id + "/a file.txt"));
+        Reject(() => offers.List(id + "/folder", 0));
+        Reject(() => new ClipboardFileSources().List(id, 0));
+
+        await using var store = new FileTransferResumeStore(dir);
+        await using var link = await Link.Start(store, offers, "phone", ct);
+        var phone = new Storage();
+        var jobs = new FileTransferManager(dir, phone, phone);
+        jobs.Attach("host", link.Client, () => true);
+        var selection = await jobs.Preview(link.Client, ct, id);
+        Check(selection.Files.Count == 2 && selection.Files[1].Directory);
+        Check(jobs.Snapshot().Length == 0 && phone.Saved.Count == 0);
+        await jobs.EnqueueDownloadsAsync(selection, [0, 1], ct);
+        for (int i = 0; i < SendToProtocol.MaximumOffers; i++) offers.SendTo([file]);
+        Reject(() => offers.List(id, 0));
+        string other = offers.SendTo([folder]);
+        clock.Now += SendToProtocol.Lifetime;
+        Reject(() => offers.List(other, 0));
+        while (jobs.Snapshot().Any(job => job.Pending)) await Task.Delay(10, ct);
+        Check(jobs.Snapshot().All(job => job.FromSendTo && job.Durable && job.State == TransferState.Completed));
+        Check(phone.Saved["a file.txt"].SequenceEqual(new byte[] { 7, 8, 9 }));
+        Check(phone.Saved["folder/item.bin"].SequenceEqual(new byte[] { 1, 2 }));
+        string after = offers.SendTo([file]);
+        offers.Clear();
+        Reject(() => offers.List(after, 0));
+        jobs.Detach(link.Client);
+        Console.WriteLine($"PASS {checks} Send To selection, isolation, consent, expiry and pinned queue checks");
     }
 
     static async Task Browse(string dir)

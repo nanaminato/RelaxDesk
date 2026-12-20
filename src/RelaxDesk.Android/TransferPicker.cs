@@ -11,13 +11,16 @@ using Layout = Android.Widget.LinearLayout.LayoutParams;
 
 namespace RelaxDesk.Mobile;
 
-public sealed partial class RemoteSessionActivity
+internal sealed class TransferPicker(Activity host)
 {
     Dialog? browserDialog;
+    public void Dismiss() => browserDialog?.Dismiss();
+    int Dp(int value) => FluentUi.Dp(host, value);
+    void ShareMessage(string key) => Toast.MakeText(host, AndroidStrings.Get("share_" + key), ToastLength.Short)?.Show();
 
     // System back (including gesture navigation) cancels the platform dialog.
     // The explicit close button always dismisses the entire browser.
-    sealed class BrowserDialog(RemoteSessionActivity owner) : Dialog(owner)
+    sealed class BrowserDialog(Activity owner) : Dialog(owner)
     {
         public Func<bool>? NavigateUp { get; set; }
         public override void Cancel()
@@ -26,8 +29,8 @@ public sealed partial class RemoteSessionActivity
         }
     }
 
-    sealed class BrowserRows(RemoteSessionActivity activity, ThemePalette palette, IReadOnlyList<TransferEntry> items,
-        HashSet<int> selected, Action<int> toggle, Action<string> open) : BaseAdapter<TransferEntry>
+    sealed class BrowserRows(Activity activity, ThemePalette palette, IReadOnlyList<TransferEntry> items,
+        HashSet<int> selected, Action<int> toggle, Action<string>? open) : BaseAdapter<TransferEntry>
     {
         public override int Count => items.Count;
         public override TransferEntry this[int position] => items[position];
@@ -40,38 +43,38 @@ public sealed partial class RemoteSessionActivity
             readonly TextView name, detail;
             int index;
 
-            public Row(RemoteSessionActivity owner, ThemePalette colors, BrowserRows adapter) : base(owner)
+            public Row(Activity owner, ThemePalette colors, BrowserRows adapter) : base(owner)
             {
                 Orientation = Orientation.Horizontal;
                 SetGravity(GravityFlags.CenterVertical);
-                SetPadding(0, owner.Dp(6), 0, owner.Dp(6));
-                Background = AndroidTheme.MakeInteractive(Color.Transparent, owner.Dp(8), colors.RippleColor);
+                SetPadding(0, FluentUi.Dp(owner, 6), 0, FluentUi.Dp(owner, 6));
+                Background = AndroidTheme.MakeInteractive(Color.Transparent, FluentUi.Dp(owner, 8), colors.RippleColor);
                 icon = FluentUi.Icon(owner, Resource.Drawable.ic_folder_24, colors.AccentSubtleText, 25);
-                AddView(icon, new Layout(owner.Dp(25), owner.Dp(25)) { LeftMargin = owner.Dp(6), RightMargin = owner.Dp(12) });
+                AddView(icon, new Layout(FluentUi.Dp(owner, 25), FluentUi.Dp(owner, 25)) { LeftMargin = FluentUi.Dp(owner, 6), RightMargin = FluentUi.Dp(owner, 12) });
                 var labels = new LinearLayout(owner) { Orientation = Orientation.Vertical };
                 name = FluentUi.Text(owner, "", 15, colors.PrimaryText, semibold: true);
                 name.SetSingleLine(true);
                 name.Ellipsize = global::Android.Text.TextUtils.TruncateAt.Middle;
                 detail = FluentUi.Text(owner, "", 13, colors.SecondaryText);
-                detail.SetPadding(0, owner.Dp(3), 0, 0);
+                detail.SetPadding(0, FluentUi.Dp(owner, 3), 0, 0);
                 labels.AddView(name);
                 labels.AddView(detail);
                 AddView(labels, new Layout(0, ViewGroup.LayoutParams.WrapContent, 1));
                 arrow = FluentUi.Icon(owner, Resource.Drawable.ic_fluent_chevron_right_24, colors.SecondaryText, 18);
                 AddView(arrow);
                 check = new CheckBox(owner) { ButtonTintList = ColorStateList.ValueOf(colors.AccentBg) };
-                AddView(check, new Layout(owner.Dp(48), owner.Dp(48)));
+                AddView(check, new Layout(FluentUi.Dp(owner, 48), FluentUi.Dp(owner, 48)));
                 check.Click += (_, _) => adapter.Toggle(index);
                 Click += (_, _) => adapter.Activate(index);
             }
 
-            public void Bind(int position, TransferEntry item, bool chosen)
+            public void Bind(int position, TransferEntry item, bool chosen, bool browsing)
             {
                 index = position;
                 name.Text = System.IO.Path.GetFileName(item.Path);
                 detail.Text = item.Directory ? AndroidStrings.Get("share_folder") : FileTasksActivity.Size(item.Length);
                 icon.SetImageResource(item.Directory ? Resource.Drawable.ic_folder_24 : Resource.Drawable.ic_document_24);
-                arrow.Visibility = item.Directory ? ViewStates.Visible : ViewStates.Gone;
+                arrow.Visibility = browsing && item.Directory ? ViewStates.Visible : ViewStates.Gone;
                 check.ContentDescription = name.Text;
                 check.Checked = chosen;
             }
@@ -80,65 +83,69 @@ public sealed partial class RemoteSessionActivity
         void Toggle(int index) => toggle(index);
         void Activate(int index)
         {
-            if (items[index].Directory) open(items[index].Path);
+            if (items[index].Directory && open != null) open(items[index].Path);
             else toggle(index);
         }
 
         public override View GetView(int position, View? convertView, ViewGroup? parent)
         {
             var row = convertView as Row ?? new Row(activity, palette, this);
-            row.Bind(position, items[position], selected.Contains(position));
+            row.Bind(position, items[position], selected.Contains(position), open != null);
             return row;
         }
     }
 
-    void ShowTransferBrowser(SessionTransfers target)
+    public void Show(SessionTransfers target, DownloadSelection? preview = null, IncomingOffer? offer = null)
     {
-        if (browserDialog != null || !target.CanBrowse) return;
-        var colors = AndroidTheme.GetPalette(this);
-        var dialog = new BrowserDialog(this);
+        bool browsing = preview == null;
+        if (browserDialog != null || !target.CanDownload || browsing && !target.CanBrowse) return;
+        string heading = browsing ? "share_browse" : offer != null ? "tasks_from_pc" : "share_download";
+        var colors = AndroidTheme.GetPalette(host);
+        var dialog = new BrowserDialog(host);
         dialog.SetCanceledOnTouchOutside(false);
         dialog.RequestWindowFeature((int)WindowFeatures.NoTitle);
-        var card = FluentUi.Card(this, colors, 18, 16, 12);
-        var header = new LinearLayout(this) { Orientation = Orientation.Horizontal };
+        var card = FluentUi.Card(host, colors, 18, 16, 12);
+        var header = new LinearLayout(host) { Orientation = Orientation.Horizontal };
         header.SetGravity(GravityFlags.CenterVertical);
-        header.AddView(FluentUi.Text(this, AndroidStrings.Get("share_browse"), 18, colors.PrimaryText, true),
+        header.AddView(FluentUi.Text(host, AndroidStrings.Get(heading), 18, colors.PrimaryText, true),
             new Layout(0, Layout.WrapContent, 1));
-        var close = FluentUi.IconButton(this, colors, Resource.Drawable.ic_fluent_dismiss_24, AndroidStrings.Get("cancel"));
+        var close = FluentUi.IconButton(host, colors, Resource.Drawable.ic_fluent_dismiss_24, AndroidStrings.Get("cancel"));
         close.Click += (_, _) => dialog.Dismiss();
         header.AddView(close);
         card.AddView(header);
 
-        var nav = new LinearLayout(this) { Orientation = Orientation.Horizontal };
+        var nav = new LinearLayout(host) { Orientation = Orientation.Horizontal };
         nav.SetGravity(GravityFlags.CenterVertical);
         nav.Background = AndroidTheme.MakeRounded(colors.AccentSubtleBg, Dp(10));
-        var up = FluentUi.IconButton(this, colors, Resource.Drawable.ic_fluent_arrow_left_24, AndroidStrings.Get("share_browse_up"));
-        var path = FluentUi.Text(this, "", 14, colors.AccentSubtleText, true);
+        var up = FluentUi.IconButton(host, colors, Resource.Drawable.ic_fluent_arrow_left_24, AndroidStrings.Get("share_browse_up"));
+        var path = FluentUi.Text(host, "", 14, colors.AccentSubtleText, true);
         path.SetSingleLine(true);
         path.Ellipsize = global::Android.Text.TextUtils.TruncateAt.Start;
-        var refresh = FluentUi.IconButton(this, colors, Resource.Drawable.ic_fluent_refresh_24, AndroidStrings.Get("share_browse_refresh"));
+        var refresh = FluentUi.IconButton(host, colors, Resource.Drawable.ic_fluent_refresh_24, AndroidStrings.Get("share_browse_refresh"));
         nav.AddView(up);
         nav.AddView(path, new Layout(0, Layout.WrapContent, 1));
         nav.AddView(refresh);
         card.AddView(nav, new Layout(Layout.MatchParent, Layout.WrapContent) { TopMargin = Dp(6), BottomMargin = Dp(6) });
 
-        var list = new ListView(this) { DividerHeight = 0 };
-        var status = FluentUi.Text(this, "", 15, colors.SecondaryText);
+        if (!browsing) nav.Visibility = ViewStates.Gone;
+        var list = new ListView(host) { DividerHeight = 0 };
+        var status = FluentUi.Text(host, "", 15, colors.SecondaryText);
         status.Gravity = GravityFlags.Center;
         card.AddView(list, new Layout(Layout.MatchParent, 0, 1));
         card.AddView(status, new Layout(Layout.MatchParent, 0, 1));
-        card.AddView(FluentUi.Divider(this, colors), new Layout(Layout.MatchParent, Dp(1)));
-        var footer = new LinearLayout(this) { Orientation = Orientation.Horizontal };
+        card.AddView(FluentUi.Divider(host, colors), new Layout(Layout.MatchParent, Dp(1)));
+        var footer = new LinearLayout(host) { Orientation = Orientation.Horizontal };
         footer.SetGravity(GravityFlags.CenterVertical);
-        var all = FluentUi.Button(this, colors, "");
-        var count = FluentUi.Text(this, "", 13, colors.SecondaryText);
+        var all = FluentUi.Button(host, colors, "");
+        var count = FluentUi.Text(host, "", 13, colors.SecondaryText);
         count.Gravity = GravityFlags.Center;
-        var save = FluentUi.Button(this, colors, AndroidStrings.Get("share_save"), primary: true);
+        var save = FluentUi.Button(host, colors, AndroidStrings.Get(offer == null ? "share_save" : "tasks_receive"), primary: true);
         footer.AddView(all);
         footer.AddView(count, new Layout(0, Layout.WrapContent, 1));
         footer.AddView(save);
         card.AddView(footer, new Layout(Layout.MatchParent, Layout.WrapContent) { TopMargin = Dp(10) });
-        var destination = FluentUi.Text(this, AndroidStrings.Get("share_destination"), 12, colors.SecondaryText);
+        var destination = FluentUi.Text(host, AndroidStrings.Get("share_destination"), 12, colors.SecondaryText);
+        if (preview?.FolderCount > 0) destination.Text += " · " + AndroidStrings.Get("share_folders");
         destination.Gravity = GravityFlags.Center;
         destination.SetPadding(0, Dp(6), 0, 0);
         card.AddView(destination);
@@ -150,7 +157,7 @@ public sealed partial class RemoteSessionActivity
         bool busy = false;
         var lifetime = CancellationTokenSource.CreateLinkedTokenSource(target.Token);
         var token = lifetime.Token;
-        bool Visible() => browserDialog == dialog && foreground && !IsDestroyed && !IsFinishing && session?.Transfers == target;
+        bool Visible() => browserDialog == dialog && !host.IsDestroyed && !host.IsFinishing && RemoteSessionManager.Current?.Transfers == target;
         void Update()
         {
             int total = selection?.Files.Count ?? 0;
@@ -195,7 +202,7 @@ public sealed partial class RemoteSessionActivity
                 var result = await Task.Run(() => target.Browse(folder, token), token);
                 if (!Visible() || !target.CanBrowse) return;
                 selection = result;
-                list.Adapter = rows = new BrowserRows(this, colors, result.Files, selected, Toggle, child => _ = Load(child));
+                list.Adapter = rows = new BrowserRows(host, colors, result.Files, selected, Toggle, child => _ = Load(child));
                 status.Text = AndroidStrings.Get("share_browse_empty");
             }
             catch (Exception error) when (error is IOException or InvalidDataException or ObjectDisposedException or
@@ -227,18 +234,21 @@ public sealed partial class RemoteSessionActivity
             Update();
             try
             {
+                if (offer != null && !target.Incoming().Contains(offer)) throw new TransferRejectedException("access-denied");
                 var indices = selected.Order().ToArray();
                 await Task.Run(() => AndroidUploadSources.Jobs.EnqueueDownloadsAsync(source, indices, token), token);
+                if (offer != null) target.Dismiss(offer);
                 if (!Visible()) return;
                 dialog.Dismiss();
                 ShareMessage("queued");
-                StartActivity(typeof(FileTasksActivity));
+                if (host is not FileTasksActivity) host.StartActivity(typeof(FileTasksActivity));
             }
             catch (TransferRejectedException error) when (error.Code == "busy") { if (Visible()) ShareMessage("queue_full"); }
             catch (Exception error) when (error is IOException or InvalidDataException or ObjectDisposedException or
                 System.OperationCanceledException or UnauthorizedAccessException or Java.Lang.Exception)
             {
-                if (Visible()) ShareMessage("browse_changed");
+                if (Visible()) Toast.MakeText(host, AndroidStrings.Get(offer != null ? "tasks_sent_error" :
+                    browsing ? "share_browse_changed" : "share_download_failed"), ToastLength.Short)?.Show();
             }
             finally { busy = false; if (Visible()) Update(); }
         };
@@ -251,7 +261,7 @@ public sealed partial class RemoteSessionActivity
         };
         dialog.SetContentView(card);
         dialog.Window!.SetBackgroundDrawableResource(global::Android.Resource.Color.Transparent);
-        var disconnect = target.Token.Register(() => RunOnUiThread(() =>
+        var disconnect = target.Token.Register(() => host.RunOnUiThread(() =>
         {
             if (browserDialog == dialog) dialog.Dismiss();
         }));
@@ -265,9 +275,17 @@ public sealed partial class RemoteSessionActivity
         };
         dialog.Show();
         browserDialog = dialog;
-        var metrics = Resources!.DisplayMetrics!;
+        var metrics = host.Resources!.DisplayMetrics!;
+        int height = preview == null ? 680 : 188 + Math.Min(8, preview.Files.Count) * 64;
         dialog.Window.SetLayout(Math.Min(metrics.WidthPixels - Dp(24), Dp(580)),
-            Math.Min(metrics.HeightPixels - Dp(64), Dp(680)));
-        _ = Load("");
+            Math.Min(metrics.HeightPixels - Dp(72), Dp(height)));
+        if (preview == null) _ = Load("");
+        else
+        {
+            selection = preview;
+            if (preview.Files.Count <= FileTransferManager.MaximumJobs) selected.UnionWith(Enumerable.Range(0, preview.Files.Count));
+            list.Adapter = rows = new BrowserRows(host, colors, preview.Files, selected, Toggle, null);
+            Update();
+        }
     }
 }

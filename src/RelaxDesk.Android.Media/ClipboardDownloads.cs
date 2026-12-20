@@ -25,6 +25,7 @@ public sealed class DownloadSelection
     public int FolderCount { get; }
 
     internal bool FromBrowser { get; }
+    internal bool FromSendTo { get; init; }
     internal DownloadSelection(FileTransferClient owner, TransferEntry[] entries, bool fromBrowser = false)
     {
         Owner = owner;
@@ -78,16 +79,16 @@ public sealed partial class FileTransferManager
         finally { EndMetadata(); }
     }
 
-    public async Task<DownloadSelection> Preview(FileTransferClient client, CancellationToken ct)
+    public async Task<DownloadSelection> Preview(FileTransferClient client, CancellationToken ct, string? sentOffer = null)
     {
         BeginMetadata(client);
         try
         {
-            var offer = await client.LatestClipboardOffer(ct, waitForChannel: true);
+            var offer = sentOffer ?? await client.LatestClipboardOffer(ct, waitForChannel: true);
             TransferEntry[] entries = offer == null ? [] : await client.ListClipboardOffer(offer, ct);
             ct.ThrowIfCancellationRequested();
             lock (sync) RequireDownload(client);
-            return new(client, entries);
+            return new(client, entries) { FromSendTo = sentOffer != null };
         }
         finally { EndMetadata(); }
     }

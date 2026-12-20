@@ -226,6 +226,11 @@ internal sealed partial class RemoteDesktopSession
                 if (ConnectionRecovery.IsExplicitEnd(packet))
                     throw new RemoteSessionEndedException(packet.EndReason);
 
+                if (packet.Kind == SendToProtocol.OfferKind)
+                {
+                    Transfers?.ReceiveOffer(packet);
+                    continue;
+                }
                 if (packet.Kind == FileRecoveryProtocol.OfferKind)
                 {
                     Transfers?.Recover(packet);

@@ -437,7 +437,8 @@ public sealed partial class RemoteSessionActivity : Activity, ISurfaceHolderCall
         foreground = false;
         deviceMonitor?.Stop();
         inputRouter?.ExitPointerCapture();
-        browserDialog?.Dismiss();
+        transferPicker?.Dismiss();
+        HideIncomingBanner();
         latencySheet?.Dismiss();
         sessionMenu?.Dismiss();
         HideKeyboard();

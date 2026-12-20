@@ -52,9 +52,53 @@ internal sealed class ManualTextClipboard : IContentClipboard
     public void Dispose() { lock (sync) { started = false; snapshot = new(0, null); } }
 }
 
+internal sealed record IncomingOffer(string Id, int Count, long Expires);
+
 internal sealed class SessionTransfers : IAsyncDisposable
 {
+    readonly List<IncomingOffer> incoming = [];
     readonly AccessGate gate = new();
+    public event Action? OffersChanged;
+
+    public IncomingOffer[] Incoming()
+    {
+        lock (incoming)
+        {
+            incoming.RemoveAll(item => item.Expires <= Environment.TickCount64);
+            return CanDownload ? incoming.ToArray() : [];
+        }
+    }
+
+    public void ReceiveOffer(Packet packet)
+    {
+        if (!client.SupportsSendTo || !SendToProtocol.Valid(packet))
+            throw new InvalidDataException("Invalid Send To request");
+        if (Token.IsCancellationRequested || !gate.Allows(SessionCapabilities.FileTransfer) ||
+            !gate.Allows(SessionCapabilities.ClipboardFiles)) return;
+        lock (incoming)
+        {
+            if (incoming.Any(item => item.Id == packet.Text)) return;
+            if (incoming.Count >= SendToProtocol.MaximumOffers) incoming.RemoveAt(0);
+            incoming.Add(new(packet.Text!, (int)packet.Sequence, Environment.TickCount64 + (long)SendToProtocol.Lifetime.TotalMilliseconds));
+        }
+        OffersChanged?.Invoke();
+    }
+
+    public void Dismiss(IncomingOffer item)
+    {
+        lock (incoming) incoming.Remove(item);
+        OffersChanged?.Invoke();
+    }
+
+    public async Task<DownloadSelection> Review(IncomingOffer item, CancellationToken ct)
+    {
+        if (!Incoming().Contains(item) || files is not { } current || jobs == null)
+            throw new TransferRejectedException("access-denied");
+        var result = await jobs.Preview(current, ct, item.Id);
+        if (result.Files.Count != item.Count || !Incoming().Contains(item))
+            throw new TransferRejectedException("source-changed");
+        return result;
+    }
     readonly ManualTextClipboard text = new();
     readonly ClipboardContentSession? clipboard;
     readonly FileTransferManager? jobs;
@@ -133,6 +177,11 @@ internal sealed class SessionTransfers : IAsyncDisposable
     public void Revoke(string feature)
     {
         gate.RevokeFeature(feature);
+        if (feature is SessionCapabilities.FileTransfer or SessionCapabilities.ClipboardFiles)
+        {
+            lock (incoming) incoming.Clear();
+            OffersChanged?.Invoke();
+        }
         if (feature == SessionCapabilities.ClipboardFiles && files is { } source)
             jobs?.ExpireDownloads(source, "access-denied");
         if (feature == SessionCapabilities.FileTransfer && files is { } current)
