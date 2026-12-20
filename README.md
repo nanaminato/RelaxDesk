@@ -50,7 +50,7 @@
 | 在两台电脑间传文件 | 在一端资源管理器复制文件或文件夹，在另一端粘贴。文字、图片和 HTML 也可通过剪贴板传递 |
 | 把文件发到手机 | Windows 右键「发送到」，手机查看清单再接收。也可[下载已复制的文件或浏览授权目录](docs/guides/ANDROID-VIEWER.md#send-to) |
 | 听到远程电脑的声音 | 在会话菜单检查[系统音频](docs/guides/SYSTEM-AUDIO.md)、静音和音量 |
-| 自建中转服务器 | 按 [Docker 部署指南](docs/guides/RELAY-DOCKER.md) 构建或导入 Linux 镜像，配置 HTTPS、数据卷和 Viewer 邀请码 |
+| 自建中转服务器 | `docker pull ghcr.io/nanaminato/relaxdesk-relay:latest`，按 [Docker 部署指南](docs/guides/RELAY-DOCKER.md) 配置 HTTPS、数据卷和 Viewer 邀请码 |
 | 从外网连接 | 查看[虚拟组网、转发与设备 ID](docs/guides/REMOTE-ACCESS.zh-CN.md)。首次使用建议先在局域网确认能够正常连接 |
 | 排查连接、黑屏或输入问题 | 先看[故障排查](docs/guides/DIAGNOSTICS.md)。管理员窗口和 UAC 的权限要求见[系统服务](docs/guides/SERVICE-SETUP-UI.md) |
 

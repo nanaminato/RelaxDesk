@@ -20,7 +20,7 @@ RelaxDesk lets you control a Windows 10 or 11 computer, including Home editions,
 - Copy and paste files between Windows computers in File Explorer. Use **Send to** to offer selected files to a connected Android device. Review the selection on the device before accepting it.
 - For access outside your LAN, see the [network setup guide](docs/guides/REMOTE-ACCESS.zh-CN.md). For connection failures, see [diagnostics](docs/guides/DIAGNOSTICS.md).
 
-For a self-hosted device directory and relay, see the [Docker deployment guide](docs/guides/RELAY-DOCKER.md) and [Compose template](packaging/relay/compose.yaml). Build the Linux image locally or load an exported image archive.
+For a self-hosted device directory and relay on Linux x64, run `docker pull ghcr.io/nanaminato/relaxdesk-relay:latest`. Follow the [Docker deployment guide](docs/guides/RELAY-DOCKER.md) to configure HTTPS, persistent storage and Viewer access with the [Compose template](packaging/relay/compose.yaml).
 
 ## Build on Windows x64
 

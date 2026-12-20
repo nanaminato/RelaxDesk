@@ -1,7 +1,7 @@
 name: relaxdesk-relay
 services:
   relay:
-    image: "${RELAY_IMAGE:?Set RELAY_IMAGE to the locally built or imported tag}"
+    image: "${RELAY_IMAGE:?Set RELAY_IMAGE to the image tag or digest you pulled, imported or built}"
     pull_policy: never
     restart: unless-stopped
     ports:
