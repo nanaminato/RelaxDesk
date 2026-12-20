@@ -7,6 +7,8 @@ namespace RelaxDesk.Mobile.Media;
 public interface IResumableDownloadStore : IDownloadStore
 {
     void Recover(IReadOnlySet<Guid> active);
+    // Read-only. Return null if the matching unpublished entry cannot be measured.
+    long? PendingLength(Guid id, int index);
     void Discard(Guid id);
     void CreateDirectory(string relative);
     // A reopened stream contains only the unpublished prefix of this job/entry.
@@ -15,6 +17,22 @@ public interface IResumableDownloadStore : IDownloadStore
 
 public sealed partial class FileTransferManager
 {
+    void RestoreDownloadProgress(IResumableDownloadStore storage)
+    {
+        for (int i = 0; i < jobs.Count; i++)
+        {
+            var job = jobs[i];
+            if (!job.Download || !job.Durable || job.State != TransferState.Paused ||
+                job.FinishedBytes < 0 || job.FinishedBytes >= job.Length) continue;
+
+            // The journal is throttled and can be either ahead of or behind the file.
+            // This corrects the display only. ReadPrefix still verifies the bytes on resume.
+            if (storage.PendingLength(job.Id, job.NextEntry) is long bytes &&
+                bytes is >= 0 and <= TransferLimits.MaximumFileBytes && bytes <= job.Length - job.FinishedBytes)
+                jobs[i] = job with { Confirmed = job.FinishedBytes + bytes, Speed = 0 };
+        }
+    }
+
     string Manifest(Guid id) => Path.Combine(Path.GetDirectoryName(journal)!, id.ToString("N") + ".manifest");
 
     public async Task EnqueueDownloadsAsync(DownloadSelection selection, IEnumerable<int> selected, CancellationToken ct)

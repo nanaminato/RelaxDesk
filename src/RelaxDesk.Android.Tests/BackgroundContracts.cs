@@ -11,6 +11,52 @@ internal static class BackgroundContracts
         public void Release(TransferJob job, bool releaseGrant) { }
     }
 
+    sealed class PendingFiles : IResumableDownloadStore
+    {
+        public readonly Dictionary<(Guid, int), long> Lengths = [];
+        public readonly List<(Guid, int)> Reads = [];
+        public void Recover(IReadOnlySet<Guid> active) { }
+        public long? PendingLength(Guid id, int index)
+        {
+            Reads.Add((id, index));
+            return Lengths.TryGetValue((id, index), out long size) ? size : null;
+        }
+        public IPendingDownload Create(string name, long length) => throw new InvalidOperationException();
+        public IPendingDownload Open(Guid id, int index, string relative, long length) => throw new InvalidOperationException();
+        public void CreateDirectory(string relative) => throw new InvalidOperationException();
+        public void Discard(Guid id) => throw new InvalidOperationException();
+    }
+
+    static void CheckDownloadRecovery(string dir, Action<bool> check)
+    {
+        var cache = new PendingFiles();
+        var folder = new TransferJob(Guid.NewGuid(), "pc", "", "tree", "ticket", TransferState.Running,
+            Length: 900_000_000, Confirmed: 263_585_792, Speed: 65_536, Download: true, Durable: true,
+            Folder: true, NextEntry: 4, FinishedBytes: 1_024);
+        var single = folder with { Id = Guid.NewGuid(), Folder = false, NextEntry = 0, FinishedBytes = 0,
+            State = TransferState.Paused, Reason = "user", Confirmed = 8192 };
+        var empty = single with { Id = Guid.NewGuid() };
+        var unknown = single with { Id = Guid.NewGuid() };
+        var oversized = folder with { Id = Guid.NewGuid() };
+        var uploaded = single with { Id = Guid.NewGuid(), Download = false };
+        var done = single with { Id = Guid.NewGuid(), State = TransferState.Completed, Confirmed = single.Length };
+        cache.Lengths[(folder.Id, 4)] = 267_452_416;
+        cache.Lengths[(single.Id, 0)] = 4096;
+        cache.Lengths[(empty.Id, 0)] = 0;
+        cache.Lengths[(oversized.Id, 4)] = folder.Length;
+        var initial = new[] { folder, single, empty, unknown, oversized, uploaded, done };
+        File.WriteAllBytes(Path.Combine(dir, "uploads.json"), System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(initial));
+        var jobs = new FileTransferManager(dir, new Sources(), cache);
+        var restored = jobs.Snapshot();
+        check(restored[0] is { State: TransferState.Paused, Reason: "restart", Confirmed: 267_453_440,
+            NextEntry: 4, FinishedBytes: 1024, Speed: 0 });
+        check(restored[1] is { State: TransferState.Paused, Reason: "user", Confirmed: 4096 });
+        check(restored[2].Confirmed == 0);
+        check(restored[3].Confirmed == unknown.Confirmed && restored[4].Confirmed == oversized.Confirmed);
+        check(restored[5] == uploaded && restored[6] == done && cache.Reads.Count == 5);
+        check(jobs.Snapshot()[0].Confirmed == restored[0].Confirmed && cache.Reads.Count == 5);
+    }
+
     public static async Task Run()
     {
         int count = 0;
@@ -39,6 +85,7 @@ internal static class BackgroundContracts
         string dir = Directory.CreateTempSubdirectory("rd-upload-").FullName;
         try
         {
+            CheckDownloadRecovery(Directory.CreateDirectory(Path.Combine(dir, "downloads")).FullName, Check);
             var sources = new Sources();
             var jobs = new FileTransferManager(dir, sources);
             var a = jobs.Enqueue("host A", "content://fixture/1", "a.bin");

@@ -78,8 +78,11 @@ public sealed partial class FileTransferManager
                 jobs[i] = job with { State = TransferState.Paused, Reason = "restart", Speed = 0 };
         }
         if (downloads is IResumableDownloadStore storage)
+        {
             storage.Recover(jobs.Where(j => j.Download && j.Durable &&
                 j.State is not (TransferState.Cancelled or TransferState.Completed)).Select(j => j.Id).ToHashSet());
+            RestoreDownloadProgress(storage);
+        }
         foreach (string file in Directory.EnumerateFiles(directory, "*.manifest"))
             if (Guid.TryParseExact(Path.GetFileNameWithoutExtension(file), "N", out var id) &&
                 !jobs.Any(j => j.Id == id && j.Download && j.Durable && j.State is not (TransferState.Completed or TransferState.Cancelled)))

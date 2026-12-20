@@ -19,6 +19,7 @@ internal static class MobileDownloadSmoke
         public readonly Dictionary<Guid, MemoryStream> Incomplete = [];
         public long ResumedAt;
         public void Recover(IReadOnlySet<Guid> active) { }
+        public long? PendingLength(Guid id, int index) => Incomplete.GetValueOrDefault(id)?.Length;
         public void Discard(Guid id) => Incomplete.Remove(id);
         public void CreateDirectory(string relative) => Folders.Add(relative);
         public IPendingDownload Open(Guid id, int index, string relative, long length)
@@ -435,6 +436,7 @@ internal static class MobileDownloadSmoke
         await RejectOpen("资料/large.bin", 1024, "source-changed");
         queue.Attach("host", next.Client, () => true);
         Check(queue.Snapshot().Single(j => j.Id == tree.Id).State == TransferState.Paused);
+        Check(queue.Snapshot().Single(j => j.Id == tree.Id).Confirmed == partial.Length);
         long checkpoint = partial.Length;
         queue.Resume(tree.Id);
         await Until(all => all.Single(j => j.Id == tree.Id).Confirmed > checkpoint);

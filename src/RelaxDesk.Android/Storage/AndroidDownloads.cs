@@ -59,6 +59,26 @@ internal sealed class AndroidDownloads : IResumableDownloadStore
         return (index, ContentUris.WithAppendedId(Collection, row)!);
     }
 
+    public long? PendingLength(Guid id, int index)
+    {
+        try
+        {
+            if (ReadMarker(id) is not { } marker || marker.Index != index) return null;
+            using var row = resolver.Query(marker.Uri, ["is_pending"], null, null, null);
+            if (row?.MoveToFirst() != true || row.GetInt(0) != 1) return null;
+
+            // MediaStore's cached size can lag behind writes to a pending row.
+            using var descriptor = resolver.OpenFileDescriptor(marker.Uri, "r");
+            if (descriptor == null) return null;
+            try { return descriptor.StatSize; }
+            finally { descriptor.Close(); }
+        }
+        catch (Exception error) when (error is Java.Lang.Exception or IOException or InvalidDataException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
     public void Discard(Guid id)
     {
         if (ReadMarker(id) is { } marker) Discard(marker.Uri, Marker(id));
