@@ -4,6 +4,12 @@
     <OutputType>Exe</OutputType>
     <PlatformTarget>x64</PlatformTarget>
   </PropertyGroup>
+  <PropertyGroup Condition="'$(RelaxDeskTabletAcceptance)' == 'true'">
+    <!-- Use dotnet RelaxDesk.Host.dll for this isolated build. Windows can deny
+         PFX import to an apphost in the test output directory. -->
+    <UseAppHost>false</UseAppHost>
+    <DefineConstants>$(DefineConstants);RELAXDESK_TABLET_ACCEPTANCE</DefineConstants>
+  </PropertyGroup>
   <PropertyGroup Condition="'$(RelaxDeskAudioAcceptance)' == 'true'">
     <DefineConstants>$(DefineConstants);RELAXDESK_AUDIO_ACCEPTANCE</DefineConstants>
   </PropertyGroup>

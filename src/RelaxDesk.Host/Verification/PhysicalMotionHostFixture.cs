@@ -9,6 +9,7 @@ using RelaxDesk.Windows.Display;
 using RelaxDesk.Windows.Input;
 using RelaxDesk.Windows.Media;
 using RelaxDesk.Windows.Session;
+using RelaxDesk.Windows.Transfers;
 
 namespace RelaxDesk.Host.Verification;
 
@@ -28,12 +29,14 @@ internal static class PhysicalMotionHostFixture
         [10, _, _, _] or [172, >= 16 and <= 31, _, _] or [192, 168, _, _];
 
     public static async Task Run(bool verifySessionLimits = false, IPEndPoint? endpoint = null, IPAddress? allowedPeer = null,
-        bool shortGop = false)
+        bool shortGop = false, bool transfers = false)
     {
         WindowsInputPrivilege.EnsureOrdinaryProcess();
         WindowsSessionAccess.EnsureAllowed();
 
-        using var lifetime = new CancellationTokenSource(TimeSpan.FromSeconds(verifySessionLimits ? 90 : 55));
+        if (transfers && (endpoint != null || allowedPeer != null))
+            throw new ArgumentException("Tablet transfer fixture is loopback-only");
+        using var lifetime = new CancellationTokenSource(TimeSpan.FromSeconds(transfers ? 900 : verifySessionLimits ? 90 : 55));
         string? configuration = await Console.In.ReadLineAsync(lifetime.Token);
         if (configuration is not { Length: > 0 and <= 1024 } ||
             JsonSerializer.Deserialize<PasswordVerifier>(configuration) is not { IsValid: true } verifier)
@@ -51,7 +54,11 @@ internal static class PhysicalMotionHostFixture
             var trust = new DeviceTrustStore(Path.Combine(folder.FullName, "trust.json"));
             var fixturePolicy = new WindowsTotpPolicyStore(policyPath, fixtureId, TimeProvider.System);
             var display = new WindowsDisplaySelection((string?)null);
-            var host = new HostAdmission(identity, shell, verifier, "dxgi", null, null, display.Device, lifetime.Token, trust,
+            // Separate the upload destination from the ephemeral approval store.
+            string? root = transfers ? folder.CreateSubdirectory("uploads").FullName : null;
+            await using var resumes = root == null ? null : new FileTransferResumeStore(root);
+            if (root != null) Console.WriteLine("RD_FIXTURE_UPLOADS " + root);
+            var host = new HostAdmission(identity, shell, verifier, "dxgi", root, resumes, display.Device, lifetime.Token, trust,
                 maximumSessionDuration: verifySessionLimits ? HostSessionDuration.Resolve(HostSessionDuration.Variable, 0) : null,
                 idleSessionDuration: verifySessionLimits ? HostSessionDuration.Resolve(HostSessionDuration.IdleVariable, 0) : null,
                 totpPolicyStore: fixturePolicy, chromaShortGopFixture: shortGop);
@@ -61,7 +68,7 @@ internal static class PhysicalMotionHostFixture
         finally
         {
             try { Registry.CurrentUser.DeleteSubKeyTree(policyPath, throwOnMissingSubKey: false); }
-            finally { folder.Delete(); }
+            finally { folder.Delete(recursive: transfers); }
         }
     }
 }

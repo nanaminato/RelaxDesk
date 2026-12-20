@@ -66,6 +66,10 @@ switch (args)
         Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(WindowsDisplays.Enumerate()));return;
     case ["--status-fixture"]:
         await HostStatusFixture.Run(); return;
+#if RELAXDESK_TABLET_ACCEPTANCE
+    case ["--tablet-transfer-fixture"]:
+        await PhysicalMotionHostFixture.Run(transfers: true); return;
+#endif
     case ["--physical-motion-host-fixture"]:
         await PhysicalMotionHostFixture.Run(); return;
     case ["--physical-motion-host-fixture", "--session-limits"]:
