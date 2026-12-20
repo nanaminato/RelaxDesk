@@ -19,7 +19,7 @@ public sealed class BandwidthCoordinator(long ceiling = 20 * 1024 * 1024)
     long acked, received, up, down, throughput, resumeOffset;
     double credit, rtt, baseline = double.PositiveInfinity, delay;
     bool interactive = true, shared, relay;
-    int depth;
+    int depth, highRttSamples;
 
     public BandwidthSnapshot Snapshot
     {
@@ -37,14 +37,21 @@ public sealed class BandwidthCoordinator(long ceiling = 20 * 1024 * 1024)
         {
             delay = Math.Max(0, queueMs);
             depth = queueDepth;
+            bool congested = false;
             if (roundTripMs is > 0 and < 60000)
             {
                 rtt = roundTripMs.Value;
                 baseline = Math.Min(baseline, rtt);
+                // A single lost ping / pong can cost a full retransmission timeout.
+                // Queue-only updates neither count as another RTT nor clear pressure.
+                highRttSamples = rtt > baseline + (interactive ? 20 : 60)
+                    ? Math.Min(2, highRttSamples + 1) : 0;
+                congested = highRttSamples == 2;
             }
-            if ((depth > 3 || delay > 8 || roundTripMs != null && rtt > baseline + (interactive ? 20 : 60)) &&
+            if ((depth > 3 || delay > 8 || congested) &&
                 Stopwatch.GetElapsedTime(lastCut).TotalMilliseconds > 300)
             {
+                highRttSamples = 0;
                 lastCut = Stopwatch.GetTimestamp();
                 rate = Math.Max(16384, rate * 2 / 3);
                 credit = 0;
@@ -83,7 +90,12 @@ public sealed class BandwidthCoordinator(long ceiling = 20 * 1024 * 1024)
             if (acked > 0 && depth < 3 && delay < 8 && rtt <= baseline + (interactive ? 20 : 60))
             {
                 if (throughput >= Budget() * .7)
-                    rate = Math.Min(maximum, rate + Math.Max(8192, interactive ? rate / 2 : rate));
+                {
+                    // Avoid immediately refilling the queue after a pressure cut.
+                    bool recovering = interactive && lastCut != 0 && Stopwatch.GetElapsedTime(lastCut, now).TotalSeconds < 3;
+                    long step = recovering ? rate / 10 : interactive ? rate / 2 : rate;
+                    rate = Math.Min(maximum, rate + Math.Max(4096, step));
+                }
                 else if (elapsed < 2 && throughput > 0 && throughput < rate / 2)
                     rate = Math.Max(16384, throughput * 5 / 4);
             }
@@ -136,7 +148,7 @@ public sealed class BandwidthCoordinator(long ceiling = 20 * 1024 * 1024)
                     {
                         if (lane == 1) break;
                         long budget = Budget(), now = Stopwatch.GetTimestamp();
-                        credit = Math.Min(Math.Max(bytes, budget * .025), credit + Stopwatch.GetElapsedTime(last, now).TotalSeconds * budget);
+                        credit = Math.Min(Math.Max(bytes, budget * (interactive ? .010 : .025)), credit + Stopwatch.GetElapsedTime(last, now).TotalSeconds * budget);
                         last = now;
                         if (credit >= bytes) { credit -= bytes; break; }
                         wait = Math.Clamp((int)Math.Ceiling((bytes - credit) * 1000 / budget), 1, 50);

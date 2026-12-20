@@ -1,3 +1,4 @@
+#define QUIC_API_ENABLE_PREVIEW_FEATURES
 #include "third_party/msquic/msquic.h"
 #include <wincrypt.h>
 #include <array>
@@ -217,7 +218,21 @@ HRESULT configure(Endpoint& self, const wchar_t* dll, PCCERT_CONTEXT certificate
     settings.StreamRecvWindowDefault = 512 * 1024;
     settings.IsSet.SendBufferingEnabled = TRUE;
     settings.SendBufferingEnabled = FALSE;
+    // Sender-only opt-in. Do not change the congestion policy for a viewer's uploads.
+    wchar_t policy[4]{};
+    if (self.server && GetEnvironmentVariableW(L"RELAXDESK_QUIC_VIDEO_CC", policy, 4) == 3 &&
+        wcscmp(policy, L"bbr") == 0) {
+        settings.IsSet.CongestionControlAlgorithm = TRUE;
+        settings.CongestionControlAlgorithm = QUIC_CONGESTION_CONTROL_ALGORITHM_BBR;
+    }
     result = self.api->ConfigurationOpen(self.registration, &alpn, 1, &settings, sizeof(settings), nullptr, &self.configuration);
+    if (settings.IsSet.CongestionControlAlgorithm &&
+        (result == QUIC_STATUS_NOT_SUPPORTED || result == QUIC_STATUS_INVALID_PARAMETER)) {
+        // Older MsQuic runtimes can reject the optional algorithm.
+        settings.IsSet.CongestionControlAlgorithm = FALSE;
+        settings.CongestionControlAlgorithm = 0;
+        result = self.api->ConfigurationOpen(self.registration, &alpn, 1, &settings, sizeof(settings), nullptr, &self.configuration);
+    }
     if (FAILED(result)) return result;
     QUIC_CREDENTIAL_CONFIG credentials{};
     if (self.server && serverPfx) {

@@ -81,6 +81,14 @@ internal static class BackgroundContracts
         Check(order.SequenceEqual([1, 2, 3, 4]) && qos.Snapshot.Waiting == 0);
         qos.ObserveControl(1, 0, 10);
         long before = qos.Snapshot.Budget;
+        qos.ObserveControl(1, 0, 245);
+        qos.ObserveControl(1, 0, 11);
+        qos.ObserveControl(1, 0, 44);
+        qos.ObserveControl(1, 0);
+        Check(qos.Snapshot.Budget == before);
+        qos.ObserveControl(1, 0, 45);
+        Check(qos.Snapshot.Budget < before);
+        qos = new BandwidthCoordinator(65536);
         qos.ObserveControl(15, 5, 90);
         Check(qos.Snapshot.Budget < before);
         Console.WriteLine($"PASS {count} background ownership, journal, priority and cancellation checks");
