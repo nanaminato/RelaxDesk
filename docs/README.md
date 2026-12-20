@@ -15,6 +15,7 @@
   - [统一构建指南](guides/BUILD.md) — 开发运行、环境检查、测试、打包与依赖缓存
   - [Windows 安装、升级与卸载](guides/EXE-INSTALLERS.md) — 标准 RelaxPack EXE 安装包与便携包
   - [系统服务设置](guides/SERVICE-SETUP-UI.md) — HostShell 一键启用、修复与卸载系统服务
+  - [Docker 部署中转服务器](guides/RELAY-DOCKER.md) — 镜像构建、离线导入、Compose、授权与备份
   - [公网与异地访问](guides/REMOTE-ACCESS.zh-CN.md) — 虚拟组网、设备 ID 和 frp 配置
 - **客户端与功能使用**
   - [Windows 连接端使用](guides/VIEWER-UI.md) — 连接管理、显示缩放、编码协商与统计面板

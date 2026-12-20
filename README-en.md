@@ -20,6 +20,8 @@ RelaxDesk lets you control a Windows 10 or 11 computer, including Home editions,
 - Copy and paste files between Windows computers in File Explorer. Use **Send to** to offer selected files to a connected Android device. Review the selection on the device before accepting it.
 - For access outside your LAN, see the [network setup guide](docs/guides/REMOTE-ACCESS.zh-CN.md). For connection failures, see [diagnostics](docs/guides/DIAGNOSTICS.md).
 
+For a self-hosted device directory and relay, see the [Docker deployment guide](docs/guides/RELAY-DOCKER.md) and [Compose template](packaging/relay/compose.yaml). Build the Linux image locally or load an exported image archive.
+
 ## Build on Windows x64
 
 Install PowerShell 7.2+, the [.NET 11.0.100 SDK](global.json), Visual Studio C++ desktop tools with CMake and Ninja, and Windows SDK 10.0.26100.0 or later. Run this command at the repository root.

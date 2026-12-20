@@ -27,6 +27,8 @@
 
 ## 按目标构建
 
+自建中转服务器请按 [Docker 镜像与部署指南](RELAY-DOCKER.md)单独发布 `RelaxDesk.Rendezvous`。桌面端构建不包含服务端镜像。
+
 | 命令 | 执行内容 | 额外要求 |
 | --- | --- | --- |
 | `./build.ps1 -Check` | 检查当前目标所需的环境，检查后退出 | 可以与其他选项一起使用，例如 `-Check -Full -Test` |
