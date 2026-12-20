@@ -50,12 +50,11 @@ Push-Location $root
 try {
     if ([bool]$MicrophoneDriverDirectory -ne [bool]$MicrophoneDriverCatalogSha256) { throw 'Supply both microphone driver directory and reviewed catalog SHA-256.' }
     if ($MicrophoneDriverDirectory -and !$OpusDirectory) { throw 'A microphone driver package requires the Opus build directory.' }
-    if ($OpusDirectory) {
-        $OpusDirectory = (Resolve-Path -LiteralPath $OpusDirectory).Path
-        foreach ($asset in @('opus.dll', 'OPUS-COPYING.txt')) {
-            if (!(Test-Path -LiteralPath (Join-Path $OpusDirectory $asset) -PathType Leaf)) { throw "Missing Opus build asset: $asset" }
-        }
+    . "$PSScriptRoot/Build.Dependencies.ps1"
+    if (!$DependencyCacheDirectory) {
+        $DependencyCacheDirectory = if ($env:RELAXDESK_DEPENDENCY_CACHE) { $env:RELAXDESK_DEPENDENCY_CACHE } else { Join-Path $root 'build/dependencies' }
     }
+    $OpusDirectory = Resolve-RelaxDeskOpus $OpusDirectory $DependencyCacheDirectory
     $env:DOTNET_CLI_HOME=Join-Path $root '.dotnet'
     $revision=& git rev-parse HEAD
     if($LASTEXITCODE){throw 'Source revision unavailable'}
@@ -131,50 +130,8 @@ try {
         Host=[ordered]@{Name='RelaxDesk-Host-win-x64';Projects=[ordered]@{'RelaxDesk.Host'='Host';'RelaxDesk.HostShell'='HostUi';'RelaxDesk.Service'='Service';'RelaxDesk.ElevatedInput'='ElevatedInput'};Launcher='Start-Host.cmd';Entry='Start-RelaxDesk-Host.cmd';Guide='HOST.md';LocalizedGuide='HOST.zh-CN.md'}
         Viewer=[ordered]@{Name='RelaxDesk-Viewer-win-x64';Projects=[ordered]@{'RelaxDesk.Viewer'='Viewer'};Launcher='Start-Viewer.cmd';Entry='Start-RelaxDesk-Viewer.cmd';Guide='VIEWER.md';LocalizedGuide='VIEWER.zh-CN.md'}
     }
-    if (!$DependencyCacheDirectory) {
-        $DependencyCacheDirectory = if ($env:RELAXDESK_DEPENDENCY_CACHE) { $env:RELAXDESK_DEPENDENCY_CACHE } else { Join-Path $root 'build/dependencies' }
-    }
-    if (!$OpusDirectory) {
-        $cachedOpus = Join-Path $DependencyCacheDirectory 'opus-codec'
-        if (Test-Path -LiteralPath $cachedOpus -PathType Container) { $OpusDirectory = $cachedOpus }
-    }
-    $ffmpegVersion = '9.1'
-    $ffmpegHash = 'D010A19B78D5EAE62DCA8D4C7F195ACD56DAE8ED6FB85F72821EDD9437DA2898'
-    if (!$FfmpegArchive) {
-        $archiveName = "ffmpeg-$ffmpegVersion-full_build-shared.zip"
-        $FfmpegArchive = Join-Path $DependencyCacheDirectory $archiveName
-        if (!(Test-Path -LiteralPath $FfmpegArchive -PathType Leaf)) {
-            [void][IO.Directory]::CreateDirectory((Split-Path -Parent $FfmpegArchive))
-            $sources = @(
-                "https://github.com/GyanD/codexffmpeg/releases/download/$ffmpegVersion/$archiveName"
-                "https://www.gyan.dev/ffmpeg/builds/packages/$archiveName"
-            )
-            $downloadErrors = [Collections.Generic.List[Exception]]::new()
-            foreach ($source in $sources) {
-                $download = "$FfmpegArchive.$([Guid]::NewGuid().ToString('N')).download"
-                try {
-                    Invoke-WebRequest -Uri $source -OutFile $download
-                    if ((Get-FileHash -LiteralPath $download -Algorithm SHA256).Hash -cne $ffmpegHash) { throw 'FFmpeg archive SHA-256 mismatch' }
-                    try { Move-Item -LiteralPath $download -Destination $FfmpegArchive }
-                    catch {
-                        if (!(Test-Path -LiteralPath $FfmpegArchive -PathType Leaf) -or
-                            (Get-FileHash -LiteralPath $FfmpegArchive -Algorithm SHA256).Hash -cne $ffmpegHash) { throw }
-                    }
-                    break
-                } catch {
-                    $downloadErrors.Add($_.Exception)
-                    Write-Warning "Could not obtain the reviewed FFmpeg shared archive from $(([uri]$source).Host)."
-                } finally {
-                    if (Test-Path -LiteralPath $download) { Remove-Item -LiteralPath $download }
-                }
-            }
-            if (!(Test-Path -LiteralPath $FfmpegArchive -PathType Leaf)) {
-                throw [AggregateException]::new('Could not download the reviewed FFmpeg shared archive. Supply it with -FfmpegArchive.', $downloadErrors)
-            }
-        }
-    }
-    if ((Get-FileHash -LiteralPath $FfmpegArchive -Algorithm SHA256).Hash -cne $ffmpegHash) { throw 'Use the reviewed FFmpeg 9.1 Shared archive' }
-
+    $ffmpeg = Resolve-RelaxDeskFFmpeg $DependencyCacheDirectory $FfmpegArchive
+    $ffmpegVersion = $ffmpeg.Version
     $roleOutputs = @()
     foreach($role in $roles.Keys){
         $definition=$roles[$role];$package=Join-Path $output $definition.Name
@@ -191,22 +148,6 @@ try {
                 $quicVersion = if (Test-Path -LiteralPath $runtime -PathType Leaf) {
                     (Get-Item -LiteralPath $runtime).VersionInfo.FileVersion
                 } elseif ($bundleRuntime) { throw "Bundled MsQuic runtime missing: $project" } else { $null }
-
-                $codec = Join-Path $package "$role/ffmpeg-shared"
-                $codecNotices = Join-Path $package 'ThirdParty/FFmpeg'
-                [void][IO.Directory]::CreateDirectory($codec)
-                [void][IO.Directory]::CreateDirectory($codecNotices)
-                $ffmpegZip = [IO.Compression.ZipFile]::OpenRead($FfmpegArchive)
-                try {
-                    $prefix = "ffmpeg-$ffmpegVersion-full_build-shared"
-                    $dllMembers = @('bin/avcodec-63.dll', 'bin/avutil-61.dll', 'bin/swresample-7.dll', 'bin/swscale-10.dll')
-                    foreach ($member in ($dllMembers + @('LICENSE', 'README.txt'))) {
-                        $entry = $ffmpegZip.GetEntry("$prefix/$member")
-                        if (!$entry) { throw "Missing FFmpeg shared archive member: $member" }
-                        $destination = if ($member.StartsWith('bin/')) { $codec } else { $codecNotices }
-                        [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, (Join-Path $destination ([IO.Path]::GetFileName($member))), $false)
-                    }
-                } finally { $ffmpegZip.Dispose() }
             }
             if (!$bundleRuntime) { continue }
             $assets=Get-Content -LiteralPath "$artifacts/obj/$project/project.assets.json" -Raw | ConvertFrom-Json
@@ -228,23 +169,7 @@ try {
                 if(!$found){throw "Runtime notices missing: $($library.name)"}
             }
         }
-        if($iceDirectory){
-            Copy-Item -LiteralPath (Join-Path $iceDirectory 'juice.dll') -Destination (Join-Path $package $role)
-            if ($role -eq 'Host') {
-                Copy-Item -LiteralPath (Join-Path $iceDirectory 'juice.dll') -Destination (Join-Path $package 'HostUi')
-            }
-            $iceNotices=Join-Path $package "ThirdParty/libjuice-$iceVersion"
-            [void][IO.Directory]::CreateDirectory($iceNotices)
-            Copy-Item -LiteralPath (Join-Path $iceDirectory 'libjuice-LICENSE') -Destination (Join-Path $iceNotices 'LICENSE')
-            'https://github.com/paullouisageneau/libjuice/tree/9924b454794e00237192c799b7d07d9c7b00af2e' |
-                Set-Content -LiteralPath (Join-Path $iceNotices 'SOURCE.txt') -Encoding ascii
-        }
-        if ($OpusDirectory) {
-            Copy-Item -LiteralPath (Join-Path $OpusDirectory 'opus.dll') -Destination (Join-Path $package $role)
-            $opusNotices = Join-Path $package 'ThirdParty/Opus'
-            [void][IO.Directory]::CreateDirectory($opusNotices)
-            Copy-Item -LiteralPath (Join-Path $OpusDirectory 'OPUS-COPYING.txt') -Destination $opusNotices
-        }
+        Copy-RelaxDeskMedia $ffmpeg $iceDirectory $OpusDirectory $package $role
         $microphoneDriverVersion = $null
         $microphoneCatalogHash = $null
         $microphoneMemberHashes = $null
