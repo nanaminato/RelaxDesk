@@ -30,6 +30,7 @@
     "Ui.ClipboardPaste.Verifying": "正在校验文件…",
     "Ui.ClipboardPaste.Sent": "已发送到远程主机",
     "Ui.ClipboardPaste.Ready": "正在交给资源管理器",
+    "Ui.ClipboardPaste.Paused": "已暂停",
     "Ui.ClipboardPaste.Cancelled": "传输已取消",
     "Ui.ClipboardPaste.Failed": "传输失败",
     "Ui.FileClipboardInput.Text257": "文件剪贴板不可用",

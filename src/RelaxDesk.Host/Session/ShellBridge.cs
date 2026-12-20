@@ -251,12 +251,13 @@ internal sealed class ShellBridge : IDisposable
                                 ClipboardPasteProgress.Phase.Transferring => "transferring",
                                 ClipboardPasteProgress.Phase.Verifying => "verifying",
                                 ClipboardPasteProgress.Phase.Ready => "ready",
+                                ClipboardPasteProgress.Phase.Paused => "paused",
                                 ClipboardPasteProgress.Phase.Cancelled => "cancelled",
                                 _ => "failed"
                             };
                             Emit("file-upload-progress", sessionId: Id, requestId: requestId, fileName: progress.Name,
                                 bytes: snapshot.Bytes, totalBytes: progress.TotalBytes, bytesPerSecond: snapshot.BytesPerSecond, phase: phase);
-                            if (snapshot.State is ClipboardPasteProgress.Phase.Ready or ClipboardPasteProgress.Phase.Cancelled or ClipboardPasteProgress.Phase.Failed)
+                            if (snapshot.State is ClipboardPasteProgress.Phase.Ready or ClipboardPasteProgress.Phase.Cancelled or ClipboardPasteProgress.Phase.Failed or ClipboardPasteProgress.Phase.Paused)
                                 break;
                         }
                         await Task.Delay(120, Lifetime.Token);

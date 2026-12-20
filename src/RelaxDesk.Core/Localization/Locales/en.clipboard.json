@@ -30,6 +30,7 @@
     "Ui.ClipboardPaste.Verifying": "Verifying file…",
     "Ui.ClipboardPaste.Sent": "Sent to host",
     "Ui.ClipboardPaste.Ready": "Handing off to File Explorer",
+    "Ui.ClipboardPaste.Paused": "Paused",
     "Ui.ClipboardPaste.Cancelled": "Transfer cancelled",
     "Ui.ClipboardPaste.Failed": "Transfer failed",
     "Ui.FileClipboardInput.Text257": "File clipboard unavailable",

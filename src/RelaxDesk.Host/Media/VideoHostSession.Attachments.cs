@@ -105,7 +105,11 @@ internal static partial class VideoHostSession
                         _audioLifetime.Token, HostSessionLog.Write,
                         frameDiagnostic: DiagnosticLogSetting.Host.Detailed
                             ? line => HostSessionLog.WriteSample($"{line} session_id={_diagnosticSessionId}") : null,
-                        opusBitrate: SystemAudioFormat.ParseBitrate(_opusFormat), datagrams: path);
+                        opusBitrate: SystemAudioFormat.ParseBitrate(_opusFormat), datagrams: path)
+                    {
+                        Bandwidth = _bandwidth,
+                        SuppressCapture = () => hello.ClientPlatform == "Android" && Volatile.Read(ref _videoPauseRevision) < 0
+                    };
                     Volatile.Write(ref _activeAudio, sound);
                     if (path is null && _offerAudioDatagrams)
                     {
@@ -228,7 +232,7 @@ internal static partial class VideoHostSession
                     ? new FileTransferServer(null, _gate, fileSources: _clipboardSources)
                     : new FileTransferServer(_fileRoot, _gate, _resumeFiles ? fileResumes : null,
                         () => !stop.IsCancellationRequested, token => _clipboardReady.Task.WaitAsync(token), _clipboardSources,
-                        resumeOwner: deviceFingerprint,
+                        resumeOwner: deviceFingerprint, durableUploads: _durableUploads, bandwidth: _durableUploads ? _bandwidth : null,
                         resolveUploadConflict: shellSession is null ? null : (fileName, ct) => shellSession.RequestUploadConflictAsync(fileName, ct),
                         uploadCompleted: shellSession is null ? null : fileName => ShellBridge.Emit("file-received", sessionId: shellSession.Id, fileName: fileName),
                         uploadStarted: shellSession is null ? null : progress => shellSession.TrackUploadProgress(progress));

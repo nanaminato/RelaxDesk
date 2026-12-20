@@ -30,6 +30,7 @@
     "Ui.ClipboardPaste.Verifying": "Vérification du fichier…",
     "Ui.ClipboardPaste.Sent": "Fichier envoyé à l’hôte",
     "Ui.ClipboardPaste.Ready": "Remise à l’Explorateur de fichiers",
+    "Ui.ClipboardPaste.Paused": "En pause",
     "Ui.ClipboardPaste.Cancelled": "Transfert annulé",
     "Ui.ClipboardPaste.Failed": "Échec du transfert",
     "Ui.FileClipboardInput.Text257": "Presse-papiers de fichiers indisponible",

@@ -4,7 +4,7 @@ namespace RelaxDesk.Windows.Clipboard;
 
 public sealed class ClipboardPasteProgress(string name, long totalBytes)
 {
-    public enum Phase { Transferring, Verifying, Ready, Cancelled, Failed }
+    public enum Phase { Transferring, Verifying, Ready, Cancelled, Failed, Paused }
     public sealed record Snapshot(long Bytes, double BytesPerSecond, Phase State, bool Cancelling = false);
 
     private readonly object _sync = new();

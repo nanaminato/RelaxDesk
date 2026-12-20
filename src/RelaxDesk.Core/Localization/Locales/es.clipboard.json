@@ -30,6 +30,7 @@
     "Ui.ClipboardPaste.Verifying": "Verificando archivo…",
     "Ui.ClipboardPaste.Sent": "Archivo enviado al host",
     "Ui.ClipboardPaste.Ready": "Entregando al Explorador de archivos",
+    "Ui.ClipboardPaste.Paused": "En pausa",
     "Ui.ClipboardPaste.Cancelled": "Transferencia cancelada",
     "Ui.ClipboardPaste.Failed": "Error de transferencia",
     "Ui.FileClipboardInput.Text257": "Portapapeles de archivos no disponible",

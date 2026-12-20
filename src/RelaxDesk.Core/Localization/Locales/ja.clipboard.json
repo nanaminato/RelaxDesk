@@ -30,6 +30,7 @@
     "Ui.ClipboardPaste.Verifying": "ファイルを検証中…",
     "Ui.ClipboardPaste.Sent": "ホストに送信済み",
     "Ui.ClipboardPaste.Ready": "エクスプローラーに引き渡し中",
+    "Ui.ClipboardPaste.Paused": "一時停止中",
     "Ui.ClipboardPaste.Cancelled": "転送をキャンセルしました",
     "Ui.ClipboardPaste.Failed": "転送に失敗しました",
     "Ui.FileClipboardInput.Text257": "ファイルクリップボードを利用できません",

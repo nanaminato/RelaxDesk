@@ -290,6 +290,12 @@ internal sealed class TransferProgressWindow : Window
                 SetIconMotion(false);
                 FluentMotion.PlayPopIn(_badge, fromScale: 0.78, durationMs: 180);
                 break;
+            case "paused":
+                _bar.IsIndeterminate = false;
+                _bar.SetResourceReference(ProgressBar.ForegroundProperty, "ControlAccent");
+                _icon.Text = "\uE769";
+                SetIconMotion(false);
+                break;
             case "cancelling":
                 SetIconMotion(false);
                 break;
@@ -338,7 +344,7 @@ internal sealed class TransferProgressWindow : Window
             _percent.Text = string.Empty;
         }
 
-        _terminal = phase is "ready" or "cancelled" or "failed";
+        _terminal = phase is "ready" or "cancelled" or "failed" or "paused";
         _cancel.IsEnabled = phase == "transferring" && !_cancelling;
         _detail.Text = phase switch
         {
@@ -347,6 +353,7 @@ internal sealed class TransferProgressWindow : Window
                 bytes / 1048576.0, totalBytes / 1048576.0, bytesPerSecond / 1048576.0),
             "verifying" => Text("Verifying"),
             "ready" => Text("Ready"),
+            "paused" => Text("Paused"),
             "cancelled" => Text("Cancelled"),
             _ => Text("Failed")
         };

@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Threading.Channels;
 using RelaxDesk.Core.Audio;
+using RelaxDesk.Core.Transport;
 
 namespace RelaxDesk.Windows.Audio;
 
@@ -112,6 +113,9 @@ public sealed class AudioStreamSession:IAsyncDisposable
         Volatile.Write(ref _opusLossPercent, percent);
     }
 
+    public BandwidthCoordinator? Bandwidth { get; init; }
+    public Func<bool>? SuppressCapture { get; init; }
+
     public void SetVolume(double value,bool mute)
     {
         if(!double.IsFinite(value)||value is <0 or >1)throw new ArgumentOutOfRangeException(nameof(value));
@@ -156,8 +160,10 @@ public sealed class AudioStreamSession:IAsyncDisposable
                     lastSent = frame.Sequence;
                     if (opus is not null)
                     {
-                        await opus.Send(_stream, frame, outgoingFrame.Discontinuity, Volatile.Read(ref _targetBitrate),
+                        Task WriteOpus() => opus.Send(_stream, frame, outgoingFrame.Discontinuity, Volatile.Read(ref _targetBitrate),
                             recordOpusPacket, deadline.Token, _datagrams, Volatile.Read(ref _opusLossPercent), reportOpusWrite);
+                        if (Bandwidth == null) await WriteOpus();
+                        else await Bandwidth.Send(SendPriority.Media, frame.Data.Length, WriteOpus, deadline.Token);
                         continue;
                     }
 
@@ -165,7 +171,9 @@ public sealed class AudioStreamSession:IAsyncDisposable
                     bool completed = false;
                     try
                     {
-                        await AudioProtocol.Write(_stream, outgoingFrame, deadline.Token);
+                        Task WritePcm() => AudioProtocol.Write(_stream, outgoingFrame, deadline.Token);
+                        if (Bandwidth == null) await WritePcm();
+                        else await Bandwidth.Send(SendPriority.Media, frame.Data.Length, WritePcm, deadline.Token);
                         completed = true;
                     }
                     finally
@@ -301,6 +309,11 @@ public sealed class AudioStreamSession:IAsyncDisposable
                         if(frame.Timestamp100Ns>=lastTimestamp)
                         {
                             lastTimestamp=frame.Timestamp100Ns;
+                            if (SuppressCapture?.Invoke() == true)
+                            {
+                                discontinuity = true;
+                                continue;
+                            }
                             if(AudioProtocol.IsSilent(frame.Data))
                             {
                                 if(++silentStreak>2)

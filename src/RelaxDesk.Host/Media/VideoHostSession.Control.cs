@@ -33,7 +33,7 @@ internal static partial class VideoHostSession
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(_session!.Token);
             deadline.CancelAfter(TimeSpan.FromSeconds(2));
             await _controlWrite!.WaitAsync(deadline.Token);
-            try { await WriteControlPacketAsync(packet, deadline.Token); }
+            try { await _bandwidth.Send(SendPriority.Control, 0, () => WriteControlPacketAsync(packet, deadline.Token), deadline.Token); }
             finally { _controlWrite.Release(); }
         }
 

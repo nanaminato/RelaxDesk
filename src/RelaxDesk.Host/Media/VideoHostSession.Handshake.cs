@@ -86,7 +86,7 @@ internal static partial class VideoHostSession
         private string[] _features = [];
         private WindowsFileRoot? _fileRoot;
         private ClipboardFileSources? _clipboardSources;
-        private bool _resumeFiles;
+        private bool _resumeFiles, _durableUploads;
         private bool _fileRecovery;
         private bool _iceAfterTcpReconnect;
         private bool _directAfterTcpReconnect;
@@ -150,6 +150,7 @@ internal static partial class VideoHostSession
         private IncomingConnection? _audioConnection;
         private CancellationTokenSource? _session;
         private SslStream? _quicControl;
+        private readonly BandwidthCoordinator _bandwidth = new();
         private SemaphoreSlim? _controlWrite;
         private CancellationTokenSource? _audioLifetime;
         private FileTransferClient? _clipboardPullClient;
@@ -354,10 +355,14 @@ internal static partial class VideoHostSession
             _clipboardSources = !_synthetic && _features.Contains(SessionCapabilities.ClipboardFiles) ? new ClipboardFileSources() : null;
             if (!_lockedConsole && _fileRoot is null) throw new InvalidDataException("Current session requires file staging");
 
-            _resumeFiles = hello.FileResume && _fileRoot is not null && fileResumes is not null && _clipboardSources is null;
+            _durableUploads = hello.FileResume && _fileRoot is not null && fileResumes is not null &&
+                !string.IsNullOrEmpty(deviceFingerprint) && hello.ClipboardPull is null &&
+                hello.Capabilities?.Count(value => value == FileDataProtocol.DurableCapability) == 1;
+            _resumeFiles = _durableUploads || hello.FileResume && _fileRoot is not null && fileResumes is not null && _clipboardSources is null;
             _fileRecovery = _resumeFiles && (attachments is not null || _synthetic) &&
                 hello.Capabilities?.Contains(FileRecoveryProtocol.Capability) == true;
             string? fileScope = _resumeFiles ? await fileResumes!.Scope() : null;
+            if (_durableUploads) fileScope = fileResumes!.DurableScope;
 
             _iceAfterTcpReconnect = hello.Kind == FullControlProtocol.PasswordRequest && hello.ReconnectOnly &&
                 hello.Network is null && hello.IceVideo is null &&
@@ -522,6 +527,7 @@ internal static partial class VideoHostSession
                 hello.Capabilities?.Contains(QuicRecoveryProtocol.ControlCapability) == true;
             if (_offerControlFallback) approved.Add(ControlFallbackChannel.Capability);
             if (_offerControlKeepAlive) approved.Add(ControlFallbackChannel.KeepAliveCapability);
+            if (_durableUploads) approved.Add(FileDataProtocol.DurableCapability);
             if (_fileRecovery && _dataTicket is not null) approved.Add(FileRecoveryProtocol.Capability);
             if (_offerTcpFallback) approved.Add(TcpVideoFallbackProtocol.Capability);
             if (_offerDirectControl) approved.Add(DirectControlMigration.Capability);

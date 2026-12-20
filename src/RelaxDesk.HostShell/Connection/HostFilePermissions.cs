@@ -161,8 +161,8 @@ internal sealed partial class HostWindow
             return;
         if (_activeUploadProgress is null || _activeUploadProgress.RequestId != requestId)
         {
+            if (phase is "ready" or "cancelled" or "failed" or "paused") return;
             CloseUploadProgressWindow();
-            if (phase is "ready" or "cancelled" or "failed") return;
             var window = new TransferProgressWindow(requestId, fileName, () => _ = Host.CancelUpload(sessionId, requestId));
             window.Closed += (_, _) =>
             {

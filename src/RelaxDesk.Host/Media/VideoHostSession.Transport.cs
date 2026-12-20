@@ -762,14 +762,16 @@ internal static partial class VideoHostSession
                         if (pauseRevision != Volatile.Read(ref _videoPauseRevision)) continue;
                         if (losslessTcp)
                         {
-                            await ((TcpTlsVideoChannel)output).WriteLossless(frame, TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(20), _session!.Token);
+                            await _bandwidth.Send(SendPriority.Media, frameBytes,
+                                () => ((TcpTlsVideoChannel)output).WriteLossless(frame, TimeSpan.FromSeconds(2),
+                                    TimeSpan.FromSeconds(20), _session!.Token), _session!.Token);
                             rgbReference = queued.Rgb is not null && ReferenceEquals(output, _videoChannel) ? queued : null;
                             rgbDeltaCount = delta ? rgbDeltaCount + 1 : 0;
                             if (delta || timer.ElapsedMilliseconds >= 250)
                                 HostSessionLog.WriteSample($"rgb_video_send sequence={frame.Sequence} bytes={frame.Data.Length} elapsed_ms={timer.ElapsedMilliseconds} codec={frame.Codec}");
                         }
                         else
-                            await output.Write(frame, deadline.Token);
+                            await _bandwidth.Send(SendPriority.Media, frameBytes, () => output.Write(frame, deadline.Token), deadline.Token);
                         if (_chromaShortGop) lastChromaSequence = frame.Codec == MediaCodec.H264444 ? frame.Sequence : 0;
                         sendPacer?.RecordSend(frameBytes, timer.ElapsedTicks);
                         if (usingRecoveredUdp && Volatile.Read(ref _recoveryAborted) == 0)
