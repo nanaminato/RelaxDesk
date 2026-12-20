@@ -2,7 +2,16 @@
 # Exercise only a loopback listener with a disposable certificate and volume.
 set -euo pipefail
 image=${1:?Provide a local Relay image tag or digest}
-test "$(docker image inspect "$image" --format '{{.Os}}/{{.Architecture}} {{.Config.User}}')" = 'linux/amd64 app'
+case "$(uname -m)" in
+  x86_64) native=amd64 ;;
+  aarch64|arm64) native=arm64 ;;
+  *) echo "Unsupported runner architecture: $(uname -m)" >&2; exit 1 ;;
+esac
+arch=${2:-$native}
+test "$native" = "$arch"
+actual=$(docker image inspect "$image" --format '{{.Os}}/{{.Architecture}} {{.Config.User}}')
+echo "Runner $native, image $actual"
+test "$actual" = "linux/$arch app"
 tmp=$(mktemp -d)
 name="relay-check-$(openssl rand -hex 10)"
 cleanup() {
