@@ -287,6 +287,20 @@ async Task Reject(byte[] bytes) { try { await Wire.Read(new MemoryStream(bytes))
 var gate = new AccessGate(); var input = new Packet("input", 1, Code: 65);
 Check(!gate.Accept(input)); gate.Approve(); Check(gate.Accept(input)); Check(!gate.Accept(input)); Check(!gate.Accept(input with { Sequence = 2, X = -1 })); Check(!gate.Accept(input with { Sequence = 2, Kind = "fixture-frame" })); Check(gate.Accept(input with { Sequence = 2 })); gate.Revoke(); Check(!gate.Accept(input with { Sequence = 3 })); gate.Approve(); Check(gate.Accept(input));
 using var stream = new MemoryStream(); var packet = new Packet("fixture-frame", 7, 2, 2, [1, 2, 3]); await Wire.Write(stream, packet); stream.Position = 0; var read = await Wire.Read(stream); Check(read.Kind == packet.Kind && read.Sequence == 7 && read.Data!.SequenceEqual(packet.Data!));
+foreach (var small in new Packet[]
+{
+    new("ping-v2", 1), new("ping-v2", 2, QueryVideoQueue: true),
+    new("pong-v2", 3, VideoQueue: new(0, 0, 0), QuicSend: new(100, 0), AudioSendQueue: new(0, 0)),
+    new("input-v2", 4, Input: new("move", X: 0, Y: 120)),
+    new("input-v2", 5, Input: new("key", VirtualKey: 16, RepeatCount: 0))
+})
+{
+    using var compact = new MemoryStream();
+    await Wire.Write(compact, small);
+    if (small.Kind == "ping-v2") Check(compact.Length < 90);
+    compact.Position = 0;
+    Check(await Wire.Read(compact) == small);
+}
 using (var wire = new CountingWireStream())
 {
     await Wire.Write(wire, new("input-v2", 1, Input: new("move", X: 20, Y: 30)));

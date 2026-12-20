@@ -80,6 +80,16 @@ internal static class BackgroundContracts
         await Task.WhenAll(first, last);
         Check(order.SequenceEqual([1, 2, 3, 4]) && qos.Snapshot.Waiting == 0);
         qos.ObserveControl(1, 0, 10);
+        Check(qos.TcpProbeDelay == TimeSpan.FromMilliseconds(35));
+        qos.SetPath(false, true, true);
+        Check(qos.TcpProbeDelay == null);
+        qos.SetPath(true, false, false);
+        var probes = new List<RelaxDesk.Core.Protocol.Packet>();
+        await RelaxDesk.Mobile.ControlHeartbeat.ProbeOnce(8, TimeSpan.Zero, _ => false, probes.Add, timeout.Token);
+        await RelaxDesk.Mobile.ControlHeartbeat.ProbeOnce(9, TimeSpan.Zero, _ => true, probes.Add, cancel.Token);
+        Check(probes.Count == 0);
+        await RelaxDesk.Mobile.ControlHeartbeat.ProbeOnce(10, TimeSpan.Zero, seq => seq == 10, probes.Add, timeout.Token);
+        Check(probes.Single() == new RelaxDesk.Core.Protocol.Packet("ping-v2", -10));
         long before = qos.Snapshot.Budget;
         qos.ObserveControl(1, 0, 245);
         qos.ObserveControl(1, 0, 11);
@@ -90,6 +100,16 @@ internal static class BackgroundContracts
         Check(qos.Snapshot.Budget < before);
         qos = new BandwidthCoordinator(65536);
         qos.ObserveControl(15, 5, 90);
+        Check(qos.Snapshot.Budget < before);
+        qos = new BandwidthCoordinator();
+        qos.SetPath(true, true, true);
+        qos.ObserveControl(0, 0, 30);
+        await qos.Send(SendPriority.File, 1024, () => Mark(5), timeout.Token);
+        before = qos.Snapshot.Budget;
+        qos.ObserveControl(0, 0, 80);
+        qos.ObserveControl(0, 0, 70);
+        Check(qos.Snapshot.Budget == before);
+        qos.ObserveControl(0, 0, 90);
         Check(qos.Snapshot.Budget < before);
         Console.WriteLine($"PASS {count} background ownership, journal, priority and cancellation checks");
     }

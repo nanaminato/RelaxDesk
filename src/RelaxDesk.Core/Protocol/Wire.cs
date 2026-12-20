@@ -149,6 +149,14 @@ public static class Wire
     public const int Limit = 32 * 1024 * 1024;
     private const int CombinedWriteLimit = 4096;
 
+    // Keep admission and capability payloads unchanged. Omit default values
+    // only for frequent established-session messages. A zero RepeatCount is
+    // invalid and must survive serialization (the constructor default is 1).
+    private static readonly PacketJsonContext CompactControl = new(new JsonSerializerOptions
+    {
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingDefault
+    });
+
     private static readonly PacketJsonContext StrictAdmission = new(new JsonSerializerOptions
     {
         UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
@@ -161,8 +169,10 @@ public static class Wire
         using var framed = new PooledFramedBufferWriter();
         try
         {
+            bool compact = packet.Kind is "ping-v2" or "pong-v2" && packet.Input is null ||
+                packet.Kind == "input-v2" && packet.HasOnlyInputV2Fields() && packet.Input is { RepeatCount: > 0 };
             using (var writer = new Utf8JsonWriter(framed))
-                JsonSerializer.Serialize(writer, packet, PacketJsonContext.Default.Packet);
+                JsonSerializer.Serialize(writer, packet, compact ? CompactControl.Packet : PacketJsonContext.Default.Packet);
             if (framed.BodyLength > Limit) throw new InvalidDataException("Packet too large");
             if (framed.BodyLength <= CombinedWriteLimit)
             {

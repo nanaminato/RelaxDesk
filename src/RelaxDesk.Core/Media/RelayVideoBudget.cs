@@ -41,6 +41,14 @@ public sealed class RelayVideoBudget
         return target == current ? null : target;
     }
 
+    public void HoldReducedQuality(double seconds)
+    {
+        StartupPending = false;
+        previous = null;
+        lastChange = seconds;
+        healthy = 0;
+    }
+
     public const string Progress = "relay-video-progress-v1";
     ConnectionQualitySample? previous;
     double floorRtt = double.PositiveInfinity;
@@ -72,6 +80,9 @@ public sealed class RelayVideoBudget
         bool allowResolutionReduction = false)
     {
         var prior = previous;
+        // High frequency pongs must accumulate a whole measurement interval.
+        if (prior != null && sample.TransportRevision == prior.TransportRevision &&
+            sample.Seconds - prior.Seconds is >= 0 and < .5) return null;
         previous = sample;
         if (prior is null || prior.TransportRevision != sample.TransportRevision ||
             sample.Seconds - prior.Seconds is < 0.5 or > 12 ||

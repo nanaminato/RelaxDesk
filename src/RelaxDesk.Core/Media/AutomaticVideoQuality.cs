@@ -21,6 +21,58 @@ public sealed class AutomaticVideoQuality(AutomaticQualityPreference preference 
     private bool _recoveryProbe;
     private double _lossFloor, _quietRtt, _quietLoss;
     private int _quietWindows;
+    private ConnectionQualitySample? _shortWindow;
+    private int _slowWindows, _lateSamples;
+    private double _shortFloor = double.PositiveInfinity;
+
+    // Fast path for a moving desktop on a narrow link. Do not infer a slow
+    // connection from silence, one retransmission, or a stable long RTT.
+    public VideoSettings? ObserveNarrowLink(ConnectionQualitySample sample, VideoSettings current, bool allowScaling)
+    {
+        if (!double.IsFinite(sample.Seconds) || !double.IsFinite(sample.RttMilliseconds) ||
+            sample.RttMilliseconds <= 0 || sample.Frames < 0 || sample.MediaBytes < 0) return null;
+        var prior = _shortWindow;
+        if (prior == null || sample.TransportRevision != prior.TransportRevision ||
+            sample.UsesDatagramVideo != prior.UsesDatagramVideo || sample.Relay != prior.Relay ||
+            sample.Seconds < prior.Seconds || sample.Seconds - prior.Seconds > 6 ||
+            sample.Frames < prior.Frames || sample.MediaBytes < prior.MediaBytes)
+        {
+            _shortWindow = sample;
+            _lateSamples = _slowWindows = 0;
+            _shortFloor = sample.RttMilliseconds;
+            return null;
+        }
+        _shortFloor = Math.Min(_shortFloor, sample.RttMilliseconds);
+        if (sample.RttMilliseconds > _shortFloor + 22) _lateSamples++;
+        double seconds = sample.Seconds - prior.Seconds;
+        if (seconds < .5) return null;
+        _shortWindow = sample;
+        double bits = (sample.MediaBytes - prior.MediaBytes) * 8d / seconds;
+        double fps = (sample.Frames - prior.Frames) / seconds;
+        bool backlog = sample.HostQueue is { } q && prior.HostQueue is { } old &&
+            (q.BackpressureMilliseconds - old.BackpressureMilliseconds > 100 * seconds || q.Dropped > old.Dropped);
+        bool late = _lateSamples >= 2 || (seconds >= 1 && _lateSamples > 0);
+        _lateSamples = 0;
+        bool slow = bits is >= 50_000 and <= 1_200_000 && fps > 0 &&
+            (late || backlog || (sample.RttMilliseconds >= 120 && fps < current.FramesPerSecond * .6));
+        _slowWindows = slow ? _slowWindows + 1 : 0;
+        if (_slowWindows < 2 || sample.Seconds - _lastChange < 10) return null;
+        int bitrate = Math.Max(VideoSettingsProtocol.MinimumBitrate,
+            Math.Min(current.Bitrate / 2, (int)Math.Min(360_000, bits * .65)));
+        int cadence = Math.Max(5, Math.Min(current.FramesPerSecond / 2, bitrate / 45000));
+        var target = current with
+        {
+            FramesPerSecond = cadence, Bitrate = bitrate,
+            MaximumHeight = allowScaling ? 720 : current.MaximumHeight
+        };
+        if (target == current) return null;
+        _recoveryLimit ??= current;
+        _recoveryProbe = false;
+        _previous = null;
+        _slowWindows = 0;
+        _lastChange = sample.Seconds;
+        return target;
+    }
 
     public static VideoSettings Initial(int fpsCeiling, int bitrateCeiling, int generation, bool allowScaling = false,
         AutomaticQualityPreference preference = AutomaticQualityPreference.Smoothness)

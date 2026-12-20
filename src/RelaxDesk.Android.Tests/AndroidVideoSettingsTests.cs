@@ -15,6 +15,9 @@ internal static class AndroidVideoSettingsTests
         int checks = 0;
         void Check(bool pass) { if (!pass) throw new Exception("Android video settings contract " + checks); checks++; }
         void Reject(Action action) { try { action(); } catch (InvalidDataException) { checks++; return; } throw new Exception("Invalid settings accepted"); }
+        Check(RelaxDesk.Mobile.ControlHeartbeat.Cadence(false, true).TotalSeconds == 1);
+        Check(RelaxDesk.Mobile.ControlHeartbeat.Cadence(true, true).TotalSeconds == 3);
+        Check(RelaxDesk.Mobile.ControlHeartbeat.Cadence(false, false).TotalSeconds == 5);
         var clock = new Clock();
         List<Packet> sent = [];
         AndroidVideoSettings settings = null!;
@@ -322,6 +325,51 @@ internal static class AndroidVideoSettingsTests
         settings.Observe(new(45, 40, 20, 200000, 0, 1, Relay: true));
         settings.Observe(new(50, 350, 35, 400000, 0, 1, Relay: true));
         Check(sent.Count == 2 && sent.Last().VideoSettings == new VideoSettings(5, 288_000, 2, 1440));
+        sent.Clear();
+        var startup = new AndroidVideoPreferences(30, 8_000_000, Automatic: true);
+        var initial = startup.StartupSettings(true, false);
+        Check(initial == new VideoSettings(10, 512000, 1));
+        Check(startup.StartupSettings(true, true) == VideoSettingsProtocol.Default);
+        Check((startup with { Automatic = false }).StartupSettings(true, false) == VideoSettingsProtocol.Default);
+        settings = new(initial, startup, Send, clock, negotiatedPreferences: startup, probeStartup: true);
+        settings.Presented(Frame(1));
+        for (int i = 0; i <= 2; ++i) settings.Observe(new(i, 20, 10 * i, 60000 * i, 0, 0));
+        Check(sent.Single().VideoSettings == new VideoSettings(15, 1024000, 1));
+        settings.Observe(new(3, 20, 30, 180000, 0, 0));
+        Check(sent.Count == 1);
+        sent.Clear();
+        settings = new(initial, startup, Send, clock, negotiatedPreferences: startup, probeStartup: true);
+        settings.Presented(Frame(1));
+        for (int i = 1; i <= 4; ++i)
+            settings.Observe(new(i, 20, 10 * i, 60000 * i, 0, 0,
+                HostSend: new((ulong)i * 100, (ulong)i), UsesDatagramVideo: true));
+        Check(sent.Count == 0);
+        settings.Observe(new(5, 20, 50, 300000, 0, 0, HostSend: new(500, 5), UsesDatagramVideo: true));
+        Check(sent.Single().VideoSettings == new VideoSettings(12, 640000, 1));
+        foreach (bool viaRelay in new[] { false, true })
+        {
+            sent.Clear();
+            var narrow = new AndroidVideoPreferences(10, 512000, Automatic: true);
+            settings = new(new(10, 512000, 1), narrow, Send, clock, allowScaling: true,
+                negotiatedPreferences: narrow, relayBootstrap: viaRelay);
+            settings.Presented(Frame(1));
+            void NarrowSample(int i, double rtt, int path = 0) =>
+                settings.Observe(new(i, rtt, i * 8, i * 60000, 0, path, Relay: viaRelay));
+            NarrowSample(0, 15);
+            NarrowSample(1, 300);
+            NarrowSample(2, 20);
+            NarrowSample(3, 180, 1);
+            NarrowSample(4, 180, 1);
+            Check(sent.Count == 0);
+            NarrowSample(5, 240, 1);
+            NarrowSample(6, 250, 1);
+            Check(sent.Count == 1 && sent[0].VideoSettings is { FramesPerSecond: 5, Bitrate: 256000, MaximumHeight: null });
+            Ack(5, 256000, 2);
+            settings.Presented(Frame(2));
+            clock.Seconds += 6;
+            settings.Pump(7);
+            Check(sent.Count == 1);
+        }
         return checks;
     }
 }

@@ -21,6 +21,11 @@ internal sealed partial class RemoteDesktopSession
         long writtenSequence = 0;
         await foreach (var packet in controlQueue.ReadAllAsync(ct, (_, ms) => bandwidth.ObserveControl(ms, controlQueue.Depth)).ConfigureAwait(false))
         {
+            // Negative values are local references to a still outstanding ping.
+            // The single writer always assigns a new positive wire sequence.
+            bool tailProbe = packet.Kind == "ping-v2" && packet.Sequence < 0;
+            if (tailProbe && (!pendingPings.ContainsKey(-packet.Sequence) || client.ControlUsesQuic ||
+                Volatile.Read(ref videoPaused) != 0 || controlQueue.Depth != 0)) continue;
             var ordered = packet.Kind is QuicRecoveryProtocol.IceDescriptionKind or QuicRecoveryProtocol.ResultKind or QuicRecoveryProtocol.ControlReadyKind
                 ? packet : packet with { Sequence = ++writtenSequence };
             // The Host binds the replacement ticket to the actual wire sequence.
@@ -29,12 +34,17 @@ internal sealed partial class RemoteDesktopSession
                 continue;
             if (ordered.Kind == VideoSettingsProtocol.RequestKind)
                 (videoSettings ?? throw new InvalidDataException("Missing video settings session")).BindRequestSequence(ordered.Sequence);
-            if (ordered.Kind == "ping-v2")
+            if (!tailProbe && ordered.Kind == "ping-v2")
             {
                 if (packet.Sequence == 0 && ordered.QueryVideoQueue is null) networkProbe.Sent(ordered.Sequence);
                 pendingPings[ordered.Sequence] = (Stopwatch.GetTimestamp(), packet.Sequence);
             }
             await bandwidth.Send(SendPriority.Control, 0, () => client.WriteControl(ordered, ct), ct).ConfigureAwait(false);
+            if (ordered is { Kind: "ping-v2", QueryVideoQueue: true, Text: null } &&
+                !client.ControlUsesQuic && bandwidth.TcpProbeDelay is { } delay)
+                _ = ControlHeartbeat.ProbeOnce(ordered.Sequence, delay,
+                    id => pendingPings.ContainsKey(id) && controlQueue.Depth == 0 && Volatile.Read(ref videoPaused) == 0,
+                    probe => controlQueue.TryWrite(probe), ct);
         }
     }
 

@@ -138,7 +138,8 @@ internal sealed partial class RemoteDesktopSession
                             global::Android.Util.Log.Info("RelaxDesk", $"video_request height={change.MaximumHeight} bitrate={change.Bitrate} fps={change.FramesPerSecond}");
                     },
                     allowScaling: client.SupportsVideoScaling, initialLimits: client.VideoLimits,
-                    negotiatedPreferences: offeredPreferences, relayBootstrap: client.RelayBootstrap)
+                    negotiatedPreferences: offeredPreferences, relayBootstrap: client.RelayBootstrap,
+                    probeStartup: !OriginalPicture)
                 : throw new InvalidDataException("Host does not support video settings");
 
         var audioVideoClock = new AudioPlaybackClock();
@@ -188,12 +189,15 @@ internal sealed partial class RemoteDesktopSession
         StatusChanged?.Invoke(AndroidStrings.Get("status_connected_receiving"));
 
         var controlWriteTask = RunControlWriterAsync(client, activeCts.Token);
+        long approvedAt = Stopwatch.GetTimestamp();
         var heartbeatTask = ControlHeartbeat.Run(token =>
         {
             long seq = Interlocked.Increment(ref sequence);
             controlQueue.TryWrite(new Packet("ping-v2", Sequence: seq, QueryVideoQueue: Volatile.Read(ref videoPaused) == 0 ? true : null));
             return Task.CompletedTask;
-        }, activeCts.Token, () => Volatile.Read(ref videoPaused) != 0);
+        }, activeCts.Token, () => Volatile.Read(ref videoPaused) != 0,
+            () => !OriginalPicture && offeredPreferences.Automatic &&
+                Stopwatch.GetElapsedTime(approvedAt) < TimeSpan.FromSeconds(15));
         var networkProbeTask = RunNetworkProbeAsync(client, activeCts.Token);
         var audioOffers = Channel.CreateBounded<Packet>(new BoundedChannelOptions(1) { SingleReader = true, SingleWriter = true });
         using var audioLifetime = CancellationTokenSource.CreateLinkedTokenSource(activeCts.Token);
@@ -344,7 +348,7 @@ internal sealed partial class RemoteDesktopSession
             RequestVideoScaling = !OriginalPicture,
             RequestVideoPause = true,
             RequestWallpaperThumbnail = RequestWallpaperThumbnail,
-            RequestedInitialVideoSettings = offeredPreferences.RequestedSettings(allowScaling: !OriginalPicture),
+            RequestedInitialVideoSettings = offeredPreferences.StartupSettings(allowScaling: !OriginalPicture, originalPicture: OriginalPicture),
             RequestPointerCompression = true,
             RequestFileResume = true,
             RequestDurableUpload = true,

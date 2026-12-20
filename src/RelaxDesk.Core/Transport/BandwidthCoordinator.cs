@@ -14,12 +14,16 @@ public sealed class BandwidthCoordinator(long ceiling = 20 * 1024 * 1024)
     readonly int[] queued = new int[3];
     readonly LinkedList<TaskCompletionSource> bulk = new();
     readonly long maximum = ceiling is >= 65536 and <= 1073741824 ? ceiling : throw new ArgumentOutOfRangeException(nameof(ceiling));
-    long rate = Math.Min(ceiling, 512 * 1024);
-    long last = Stopwatch.GetTimestamp(), sampleStart, lastCut, uploadStart;
-    long acked, received, up, down, throughput, resumeOffset;
+    long rate = Math.Min(ceiling, 128 * 1024);
+    long last = Stopwatch.GetTimestamp(), sampleStart, lastCut, uploadStart, lastGrowth;
+    long acked, received, up, down, throughput, resumeOffset, pressureRate;
     double credit, rtt, baseline = double.PositiveInfinity, delay;
     bool interactive = true, shared, relay;
     int depth, highRttSamples;
+    long lastFile;
+    // Do not charge the uploader for jitter already present with video alone.
+    double idleJitter;
+    double DelayLimit => interactive ? 14 + Math.Min(idleJitter, 16) : 60;
 
     public BandwidthSnapshot Snapshot
     {
@@ -42,19 +46,43 @@ public sealed class BandwidthCoordinator(long ceiling = 20 * 1024 * 1024)
             {
                 rtt = roundTripMs.Value;
                 baseline = Math.Min(baseline, rtt);
+                bool idle = lastFile == 0 || Stopwatch.GetElapsedTime(lastFile).TotalSeconds > 2;
+                if (idle)
+                    idleJitter += (Math.Min(32, rtt - baseline) - idleJitter) / 4;
                 // A single lost ping / pong can cost a full retransmission timeout.
                 // Queue-only updates neither count as another RTT nor clear pressure.
-                highRttSamples = rtt > baseline + (interactive ? 20 : 60)
-                    ? Math.Min(2, highRttSamples + 1) : 0;
-                congested = highRttSamples == 2;
+                // At low relay rates a single WSS loss can delay several
+                // heartbeats despite a nearly empty file stream. Require a
+                // longer run before cutting again, never mask a local queue.
+                int required = interactive && relay && rate <= 128 * 1024 ? 3 : 2;
+                highRttSamples = !idle && rtt > baseline + DelayLimit
+                    ? Math.Min(required, highRttSamples + 1) : 0;
+                congested = highRttSamples >= required;
             }
             if ((depth > 3 || delay > 8 || congested) &&
                 Stopwatch.GetElapsedTime(lastCut).TotalMilliseconds > 300)
             {
                 highRttSamples = 0;
                 lastCut = Stopwatch.GetTimestamp();
+                // Keep the last pressure point for conservative recovery.
+                pressureRate = rate;
                 rate = Math.Max(16384, rate * 2 / 3);
                 credit = 0;
+            }
+        }
+    }
+
+    // A later TCP segment can expose a lost tail to ACK/SACK recovery.
+    // Never retransmit input or use the later response as the original RTT.
+    public TimeSpan? TcpProbeDelay
+    {
+        get
+        {
+            lock (sync)
+            {
+                if (!interactive || depth != 0 || baseline > 100 || lastFile == 0 ||
+                    Stopwatch.GetElapsedTime(lastFile).TotalSeconds > 1) return null;
+                return TimeSpan.FromMilliseconds(Math.Max(35, baseline + DelayLimit));
             }
         }
     }
@@ -64,7 +92,7 @@ public sealed class BandwidthCoordinator(long ceiling = 20 * 1024 * 1024)
         lock (sync)
         {
             resumeOffset = offset;
-            uploadStart = 0;
+            uploadStart = lastGrowth = 0;
             acked = 0;
         }
     }
@@ -78,29 +106,46 @@ public sealed class BandwidthCoordinator(long ceiling = 20 * 1024 * 1024)
             acked += upload;
             received += download;
             var elapsed = Stopwatch.GetElapsedTime(sampleStart).TotalSeconds;
-            if (elapsed < .5) return;
-            down = Math.Max((long)(received / elapsed), down * 9 / 10);
-            received = 0;
-            sampleStart = now;
-            if (uploadStart == 0) { throughput = 0; return; }
+            if (elapsed >= .5)
+            {
+                down = Math.Max((long)(received / elapsed), down * 9 / 10);
+                received = 0;
+                sampleStart = now;
+                if (uploadStart == 0 || upload == 0 && Stopwatch.GetElapsedTime(uploadStart, now).TotalSeconds > 2)
+                {
+                    uploadStart = acked = throughput = 0;
+                }
+            }
+            // Video delivery must not close the file sample before its ACK arrives.
+            if (upload <= 0) return;
             elapsed = Stopwatch.GetElapsedTime(uploadStart, now).TotalSeconds;
-            if (elapsed < .45) return;
+            if (elapsed < .20) return;
             throughput = (long)(acked / elapsed);
             up = Math.Max(throughput, up * 9 / 10);
-            if (acked > 0 && depth < 3 && delay < 8 && rtt <= baseline + (interactive ? 20 : 60))
+            if (acked > 0 && depth < 3 && delay < 8 && rtt <= baseline + DelayLimit - 2)
             {
-                if (throughput >= Budget() * .7)
+                if (throughput >= Budget() * .78)
                 {
-                    // Avoid immediately refilling the queue after a pressure cut.
-                    bool recovering = interactive && lastCut != 0 && Stopwatch.GetElapsedTime(lastCut, now).TotalSeconds < 3;
-                    long step = recovering ? rate / 10 : interactive ? rate / 2 : rate;
-                    rate = Math.Min(maximum, rate + Math.Max(4096, step));
+                    double sinceCut = lastCut == 0 ? double.PositiveInfinity : Stopwatch.GetElapsedTime(lastCut, now).TotalSeconds;
+                    bool recovering = interactive && sinceCut < 4;
+                    if (!recovering || sinceCut > .45 && Stopwatch.GetElapsedTime(lastGrowth, now).TotalSeconds >= .4)
+                    {
+                        // Double only while ACKs keep pace on a clear link. Near a
+                        // previous congestion point probe in much smaller steps.
+                        bool nearLimit = interactive && pressureRate > 0 && rate >= pressureRate / 2 && sinceCut < 8;
+                        // A relay has a second congestion window. A full doubling
+                        // can fill the proxy before the next end-to-end ACK.
+                        long step = recovering || nearLimit ? rate / 12 :
+                            interactive && relay ? rate / 2 : rate;
+                        rate = Math.Min(maximum, rate + Math.Max(2048, step));
+                        lastGrowth = now;
+                    }
                 }
                 else if (elapsed < 2 && throughput > 0 && throughput < rate / 2)
                     rate = Math.Max(16384, throughput * 5 / 4);
             }
             acked = 0;
-            uploadStart = upload > 0 ? now : 0;
+            uploadStart = now;
         }
     }
 
@@ -112,7 +157,7 @@ public sealed class BandwidthCoordinator(long ceiling = 20 * 1024 * 1024)
 
     public int ChunkBytes
     {
-        get { lock (sync) return (int)Math.Clamp(Budget() / (interactive ? 100 : 40), 1024, 65536); }
+        get { lock (sync) return (int)Math.Clamp(Budget() / (interactive ? 160 : 40), 1024, 65536); }
     }
 
     // File stream producers take turns, one complete frame per admission. Control has reserved
@@ -139,6 +184,7 @@ public sealed class BandwidthCoordinator(long ceiling = 20 * 1024 * 1024)
         try
         {
             if (turn != null) await turn.Task.WaitAsync(cancellation).ConfigureAwait(false);
+            double oversleep = 0;
             while (lane > 0)
             {
                 int wait = 1;
@@ -148,13 +194,23 @@ public sealed class BandwidthCoordinator(long ceiling = 20 * 1024 * 1024)
                     {
                         if (lane == 1) break;
                         long budget = Budget(), now = Stopwatch.GetTimestamp();
-                        credit = Math.Min(Math.Max(bytes, budget * (interactive ? .010 : .025)), credit + Stopwatch.GetElapsedTime(last, now).TotalSeconds * budget);
+                        // Coarse timers can wake at 15.6 ms even for a 6 ms delay.
+                        // Preserve at most another 10 ms of earned tokens, never
+                        // credited in advance and never accumulated while idle.
+                        double burst = budget * (interactive ? .010 : .025);
+                        if (interactive && down > 0) burst += Math.Min(bytes, 4096);
+                        if (interactive && oversleep > .003)
+                            burst = Math.Max(burst, budget * (.010 + Math.Min(.010, oversleep)));
+                        credit = Math.Min(Math.Max(bytes, burst),
+                            credit + Stopwatch.GetElapsedTime(last, now).TotalSeconds * budget);
                         last = now;
-                        if (credit >= bytes) { credit -= bytes; break; }
+                        if (credit >= bytes) { credit -= bytes; lastFile = now; break; }
                         wait = Math.Clamp((int)Math.Ceiling((bytes - credit) * 1000 / budget), 1, 50);
                     }
                 }
+                long started = Stopwatch.GetTimestamp();
                 await Task.Delay(wait, cancellation).ConfigureAwait(false);
+                oversleep = Stopwatch.GetElapsedTime(started).TotalSeconds - wait / 1000d;
             }
             cancellation.ThrowIfCancellationRequested();
             writing = write();

@@ -12,6 +12,15 @@ public sealed record AndroidVideoPreferences(int FramesPerSecond = 30, int Bitra
         return this;
     }
 
+    // Only automatic sessions probe upwards. Manual choices and lossless RGB
+    // retain their full initial offer, including the user's resolution cap.
+    public VideoSettings StartupSettings(bool allowScaling, bool originalPicture)
+    {
+        var target = RequestedSettings(allowScaling);
+        return !Automatic || originalPicture || target.Bitrate <= 512000 ? target :
+            target with { Bitrate = 512000, FramesPerSecond = Math.Min(10, target.FramesPerSecond) };
+    }
+
     public VideoSettings RequestedSettings(bool allowScaling, int generation = 1)
     {
         if (!Automatic)
@@ -27,7 +36,7 @@ public sealed record AndroidVideoPreferences(int FramesPerSecond = 30, int Bitra
 // A desired change waits for presentation + acknowledgement + protocol cooldown.
 public sealed class AndroidVideoSettings(VideoSettings initial, AndroidVideoPreferences preferences,
     Action<Packet> send, TimeProvider? clock = null, bool allowScaling = false,
-    VideoPolicyLimits initialLimits = VideoPolicyLimits.None, AndroidVideoPreferences? negotiatedPreferences = null, bool relayBootstrap = false)
+    VideoPolicyLimits initialLimits = VideoPolicyLimits.None, AndroidVideoPreferences? negotiatedPreferences = null, bool relayBootstrap = false, bool probeStartup = false)
 {
     readonly object sync = new();
     readonly ViewerVideoSettings model = new(initial, clock, initialLimits, allowScaling);
@@ -36,6 +45,12 @@ public sealed class AndroidVideoSettings(VideoSettings initial, AndroidVideoPref
     VideoQualityRecovery recovery = new();
     public bool LargeFrameProtection { get { lock (sync) return recovery.Active; } }
     bool restore = preferences != negotiatedPreferences;
+    bool probing = probeStartup && preferences.Automatic && preferences == negotiatedPreferences &&
+        initial.Bitrate <= 512000 && initial.Bitrate < preferences.Bitrate;
+    ConnectionQualitySample? probeSample;
+    double probeFloor = double.PositiveInfinity;
+    double? probeStart;
+    int clearSamples;
     RelayVideoBudget? relay = relayBootstrap ? new(clock) : null;
 
     public VideoSettings Current { get { lock (sync) return model.Current; } }
@@ -53,6 +68,7 @@ public sealed class AndroidVideoSettings(VideoSettings initial, AndroidVideoPref
         value.Validate();
         lock (sync)
         {
+            probing = false;
             desired = value;
             recovery = new();
             automatic = new();
@@ -88,6 +104,7 @@ public sealed class AndroidVideoSettings(VideoSettings initial, AndroidVideoPref
         lock (sync)
         {
             if (!model.Ready) return;
+            if (probing && !restore && !recovery.Active) return;
             if (relay is { StartupPending: true } && !restore)
             {
                 var ceiling = model.ApplyKnownHostLimits(new(desired.FramesPerSecond, desired.Bitrate,
@@ -111,6 +128,7 @@ public sealed class AndroidVideoSettings(VideoSettings initial, AndroidVideoPref
     {
         lock (sync)
         {
+            probing = false;
             if (relay is not null) return;
             if (allowScaling && !restore && recovery.ShouldReduceAfterStall(seconds))
             {
@@ -124,10 +142,74 @@ public sealed class AndroidVideoSettings(VideoSettings initial, AndroidVideoPref
         }
     }
 
+    void Probe(ConnectionQualitySample sample)
+    {
+        probeStart ??= sample.Seconds;
+        var prior = probeSample;
+        probeSample = sample;
+        if (prior == null || prior.TransportRevision != sample.TransportRevision ||
+            sample.Seconds - prior.Seconds is <= 0 or > 6 || prior.Relay != sample.Relay)
+        {
+            probeFloor = sample.RttMilliseconds;
+            clearSamples = 0;
+            return;
+        }
+        probeFloor = Math.Min(probeFloor, sample.RttMilliseconds);
+        double seconds = sample.Seconds - prior.Seconds;
+        bool clear = sample.RttMilliseconds <= probeFloor + 12 && sample.RttMilliseconds < 80 &&
+            sample.Frames - prior.Frames >= model.Current.FramesPerSecond * seconds * .7 &&
+            sample.MediaBytes > prior.MediaBytes && sample.ViewerDrops == prior.ViewerDrops &&
+            sample.HostQueue is not { Depth: > 0 };
+        clearSamples = clear ? clearSamples + 1 : 0;
+        // Short RTT runs are not evidence of headroom if datagrams are
+        // already being lost. A full doubling can obscure several heartbeats.
+        bool lossy = sample.UsesDatagramVideo && sample.HostSend is { SentPackets: >= 100 } send &&
+            send.EstimatedLostPackets > send.SentPackets * .005;
+        if (clearSamples >= (lossy ? 4 : 2))
+        {
+            var ceiling = model.ApplyKnownHostLimits(desired.RequestedSettings(allowScaling, model.Current.Generation));
+            var next = ceiling with
+            {
+                Bitrate = Math.Min(ceiling.Bitrate, model.Current.Bitrate + model.Current.Bitrate / (lossy ? 4 : 1)),
+                FramesPerSecond = Math.Min(ceiling.FramesPerSecond, model.Current.FramesPerSecond + (lossy ? 2 : 5))
+            };
+            clearSamples = 0;
+            probing = next != ceiling;
+            if (!probing) relay?.HoldReducedQuality(sample.Seconds);
+            Request(next);
+        }
+    }
+
     public void Observe(ConnectionQualitySample sample)
     {
         lock (sync)
         {
+            if (desired.Automatic && model.Ready && !restore && !recovery.Active &&
+                automatic.ObserveNarrowLink(sample, model.Current, allowScaling && desired.AllowResolutionReduction) is { } fast &&
+                model.ApplyKnownHostLimits(fast) != model.Current)
+            {
+                probing = false;
+                if (sample.Relay && allowScaling)
+                {
+                    relay ??= new(clock, startup: false);
+                    relay.HoldReducedQuality(sample.Seconds);
+                }
+                Request(fast);
+                return;
+            }
+            if (probing)
+            {
+                if (recovery.Active || restore || probeStart is double started && sample.Seconds - started > 25)
+                {
+                    probing = false;
+                    relay?.HoldReducedQuality(sample.Seconds);
+                }
+                else
+                {
+                    if (model.Ready) Probe(sample);
+                    return;
+                }
+            }
             if (sample.Relay && allowScaling)
             {
                 relay ??= new(clock, startup: false);
