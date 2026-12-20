@@ -8,7 +8,7 @@
 | 滚动和文字清晰度 | [双机办公负载](benchmarks/BENCHMARK-COLLECTION.md#repeatable-office-motion-across-two-windows-pcs) | 固定文字、滚动速度和缩放，对比实际提交率、间隔、重复帧、边缘和色差 |
 | 视频路径能否恢复 | [弱网测试](benchmarks/WEAK-NETWORK-TESTING.md) | 分别中断 UDP 和全部路径，检查首个可解码帧、实际呈现和按键释放 |
 | 文件传输是否影响操作 | [网关测试](acceptance/NETLAB-QOS.md) | 比较同一链路空载和带载时的控制 RTT、排队及吞吐，核对文件内容 |
-| 中转镜像能否发布 | [原生并发测试](#中转服务器原生并发测试) | AMD64 和 ARM64 独立检查吞吐、控制往返时间、超限拒绝和容量回收 |
+| 中转镜像能否发布 | [原生并发测试](#中转服务器原生并发测试) | AMD64 和 ARM64 分别检查会话回收、六档并发和持续负载下的交付率、控制延迟 |
 | 声音是否连续 | [Android 音频验收](acceptance/ANDROID-AUDIO-ACCEPTANCE.md) | 同会话对齐采集、发送、接收、播放窗口，外部录制验证声画偏差 |
 
 ## 对照原则
@@ -167,15 +167,13 @@ dotnet run --project src/RelaxDesk.Tests -c Release -- --audio-core-contracts
 
 [GHCR 工作流](guides/RELAY-DOCKER.md#自动发布)在 AMD64 与 ARM64 的原生 Linux 运行器上分别启动候选镜像和对应架构的 .NET 负载程序。两边使用相同的检查和门槛，逐项独立判定。所有连接都限定在回环地址，运行结束后清理临时容器、证书和数据卷。
 
-### 负载与校验
+### 会话回收与短时吞吐
 
 - 保留一条端到端 TLS 控制会话。另建两个 WSS 会话，验证错误密钥被拒绝、三会话容量已满时不能申请第四个会话。
 - 第一组并发传输结束后，关闭其中一个会话，要求在 5 秒内重新取得名额并建立替代会话，再进行第二组传输。每组两路，每路 32 个 8 KiB 数据块，逐块核对内容和序号，每轮共 1 MiB。每组传输开始后通过原控制会话发送一次回显，检查返回内容并记录往返时间。
 - 运行至少 60 秒，每轮间隔约 1 秒，每 30 秒检查 Host 续租。首轮计入结果。协议或内容校验失败、采样不足、架构不符或汇总与逐轮数据不一致时判定失败。
 
-### 发布门槛
-
-以下是回归检查的初始门槛，数值在 [measure.py](../packaging/relay/measure.py) 中定义。每个平台都必须满足所有条件。
+以下是会话回收测试的门槛，数值在 [measure.py](../packaging/relay/measure.py) 中定义。每个平台都必须满足所有条件。
 
 | 指标 | 通过条件 | 统计口径 |
 | --- | --- | --- |
@@ -187,6 +185,37 @@ dotnet run --project src/RelaxDesk.Tests -c Release -- --audio-core-contracts
 
 P50 和 P95 使用最近秩。`docker stats` 至少采样三次，报告容器 CPU 百分比的样本均值及内存采样最大值。资源数据用于诊断，不参与性能阈值比较。负载程序输出的工作集和 CPU 时间只对应负载客户端。测试结果不代表网络带宽上限、客户端输入延迟或生产服务器的最大会话数。
 
+### 分档压力与长时间稳定性
+
+用同一候选镜像和全新数据卷测试，恢复 128 个会话的上限。保留每个 Host 最多 4 个会话的限制和原有请求限流。每档独立建连，所有会话就绪后才计时。[负载程序](../src/RelaxDesk.Tests/Rendezvous/DeviceRelayChecks.Capacity.cs)为每个会话创建独立的 Viewer 密钥，经目录注册和授权后配对两条 WSS 隧道。控制和视频各有一条端到端 TLS 连接。
+
+| 测试 | 同时在线的会话数 | 持续时间 | 回答的问题 |
+| --- | --- | --- | --- |
+| 分档压力 | 1、8、32、64、96、128 | 每档 15 秒 | 哪些档位能满足相同的单会话负载和延迟要求 |
+| 发布前长稳 | 32 | 10 分钟 | 保持同一批会话时，是否出现断线、续租失败或短时停顿 |
+| 扩展长稳 | 32 | 每周 60 分钟，手动可选 10、60、120 分钟 | 在更长的时间内检查每个窗口的质量及资源变化 |
+
+每个会话的 Host 每秒发送 16 个 16 KiB 模拟视频块，目标为 **0.25 MiB/s**。Viewer 逐块校验内容并回传序号，同时每秒发起 4 次 32 字节控制回显。各会话错开发送，错过的时隙不补发。每个 Host 每 30 秒续租一次。信令断开、载荷错误、超时或续租失败会中止测试，程序不会重连来掩盖故障。
+
+[capacity.py](../packaging/relay/capacity.py) 按下表检查**每个 15 秒窗口**。任一窗口未通过、会话缺失或采样不足都会阻止发布。长稳阶段沿用同一批连接，只重置窗口计数。
+
+| 指标 | 通过条件 | 统计口径 |
+| --- | --- | --- |
+| 总交付率 | ≥ 90% | 全部已校验视频块数 ÷（会话数 × 16 × 实际秒数） |
+| 最低单会话交付率 | ≥ 80% | 逐会话计算视频交付率，取最低值 |
+| 最低控制回显完成率 | ≥ 90% | 逐会话计算已校验回显次数 ÷（4 × 实际秒数），取最低值 |
+| 控制 RTT P95 | ≤ 100 ms | 汇集窗口内所有控制回显，按最近秩取值 |
+
+### 读懂容量报告
+
+在 `capacity.json` 中先看 `status` 和 `capacity_floor`。后者是从最低档开始连续通过的最高档。例如 64 档失败时，即使更高档通过，也只报告 32。长稳结果单独看 `soak`，不能把短时通过的会话数当成长稳结果。
+
+- `tiers` 和 `soak` 分别给出各档及长稳的有效吞吐、控制 RTT P95/P99、续租次数和容器资源。`windows` 保留逐窗指标，`failures` 指向未达标的窗口。用 `tier-*.log` 和 `soak.log` 核对逐会话数据。
+- `mib_s` 只统计已校验的视频载荷，分母是所有会话就绪后的实际测量时长。128 档目标为 32 MiB/s。公网部署还要分别留足服务器入站和出站带宽，并考虑控制、音频、文件和协议开销。
+- `container` 是测量期间的 `docker stats` 样本。CPU 取均值，多核累计可超过 100%。内存报告采样峰值和最后 20% 与最初 20% 样本的中位数之差。结合时间序列和多轮结果判断内存趋势，单次差值不能证明泄漏。
+
+比较两种架构时使用相同提交、时长和档位。负载程序与中转容器共享运行器资源，测试只覆盖回环网络和模拟业务。即使通过 128 档，也只能说明达到该配置上限下的目标负载。评估真实部署时还需用计划中的服务器、独立客户端和真实链路复测。
+
 ### Linux 复测
 
 使用与目标镜像相同架构的 Linux 主机。准备 Docker、.NET SDK、Node.js 和 npm、Python 3、Bash、OpenSSL、curl 和 jq。在仓库根目录执行以下命令。测候选版本时把 `image` 改为对应标签或摘要，使用同一提交的客户端代码。
@@ -196,13 +225,14 @@ set -euo pipefail
 image=ghcr.io/nanaminato/relaxdesk-relay:latest
 docker pull "$image"
 arch=$(docker version --format '{{.Server.Arch}}')
-python3 packaging/relay/test_measure.py -v
+python3 -m unittest discover -s packaging/relay -p 'test_*.py' -v
 dotnet build src/RelaxDesk.Tests -c Release -o build/relay-load
 bash packaging/relay/test-image.sh "$image" "$arch" build/relay-load/RelaxDesk.Tests.dll
-cat build/relay-results/report.json
+jq '{status, capacity_floor, tiers: [.tiers[] | {sessions, mib_s, control_p95_ms, status}],
+     soak: (.soak | {sessions, seconds, mib_s, control_p95_ms, memory_delta_mib, status})}' build/relay-results/capacity.json
 ```
 
-第三个参数指定负载程序。省略它时只检查 HTTPS 和容器重建。并发测试在专用回环容器中临时使用 `Public` 模式和三会话上限，无需修改部署中的访问策略。结果保存在 `build/relay-results/`，再次复测前请另存需要比较的文件。
+第三个参数指定负载程序。省略它时只检查 HTTPS 和容器重建。要复测一小时，在执行脚本前设置 `export RELAY_SOAK_MINUTES=60`。脚本只在专用回环容器中临时使用 `Public` 模式，不修改部署中的访问策略。结果保存在 `build/relay-results/`，再次复测前请另存需要比较的文件。
 
 ## 传输与会话
 

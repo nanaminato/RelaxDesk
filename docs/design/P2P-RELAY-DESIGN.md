@@ -74,7 +74,7 @@ dotnet run --project src/RelaxDesk.Tests -c Release --no-build -- --relay-host s
 
 运行 `dotnet run --project src/RelaxDesk.Tests -c Release -- --relay-soak 600` 可重复执行 10 分钟的并发建连、传输、退出和容量回收。持续时间可设为 1–1800 秒。检查会验证每轮数据、保留同一条端到端 TLS 控制连接，并检查服务停止后活跃隧道归零。输出 Relay 转发字节数、平均吞吐及每约 10 秒的工作集、专用内存、句柄数和累计 CPU 时间。进程采样包含同进程的服务和回环客户端，可用于比较同一工作负载的趋势。独立服务的部署容量及真实网络性能仍需按部署环境测量。
 
-发布前的 AMD64 和 ARM64 检查见[原生并发测试](../BENCHMARKS.md#中转服务器原生并发测试)。
+镜像发布前在 AMD64 和 ARM64 上分别验证会话回收、1 至 128 个会话的分档压力和 32 个持续在线会话。各档使用独立的控制与视频通道。负载模型、发布条件及容量解释见[原生并发测试](../BENCHMARKS.md#中转服务器原生并发测试)。
 
 将 `$tag` 设为实际镜像标签后，可用 PowerShell 运行 `./scripts/test-relay-container-soak.ps1 -Image "relaxdesk-relay:$tag" -Seconds 120`。脚本将独立容器绑定到本机回环，设置三会话容量，约每 10 秒记录容器 CPU、内存、任务数和网络字节数。客户端每 30 秒续租 Host 目录记录，校验每轮双向数据、超额拒绝和退出后的容量回收。客户端日志中的进程资源属于负载客户端，服务数据见 `container.log`。脚本结束时清理临时容器和数据卷，保留日志。
 

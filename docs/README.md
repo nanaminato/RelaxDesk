@@ -59,7 +59,7 @@
 
 ## 性能与配置
 
-- [中转服务器原生并发测试](BENCHMARKS.md#中转服务器原生并发测试) — 双架构发布门槛与复测命令
+- [中转服务器原生并发测试](BENCHMARKS.md#中转服务器原生并发测试) — 双架构分档压力、长稳测试、容量报告与复测命令
 - [性能测试索引](../benchmarks/README.md) — 按场景选择复测方法
 - [合成基准采集工具](benchmarks/BENCHMARK-COLLECTION.md) — 可复现的采集与探针命令
 - [低带宽与弱网性能测试指南](benchmarks/WEAK-NETWORK-TESTING.md) — 弱网拓扑与 MSTSC 办公室对照步骤
