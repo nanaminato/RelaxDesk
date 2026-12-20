@@ -71,7 +71,9 @@ internal static class UnifiedSessionChecks
                     throw new InvalidDataException("Viewer did not send the expected initial video request");
                 if (hello.Kind != (audioRecoveryOnly ? FullControlProtocol.PasswordRequest : FullControlProtocol.Request))
                     throw new IOException("Wrong approval mode");
-                if (!hello.Capabilities!.SequenceEqual(audioRecoveryOnly ? ["h264", "deflate", AudioRecoveryProtocol.Capability] : ["h264", "deflate"]))
+                if (!hello.Capabilities!.SequenceEqual(audioRecoveryOnly
+                    ? ["h264", "deflate", AudioRecoveryProtocol.Capability, MediaLatency.Capability]
+                    : ["h264", "deflate", MediaLatency.Capability]))
                     throw new InvalidOperationException("Unexpected codec or recovery capability offer");
                 if(alternate && (hello.Network is not null || hello.QuicRecovery is not null || hello.ClipboardPull != "v1"))
                     throw new InvalidDataException("Alternate transport did not negotiate the expected capabilities");
