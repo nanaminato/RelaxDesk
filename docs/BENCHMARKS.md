@@ -8,6 +8,7 @@
 | 滚动和文字清晰度 | [双机办公负载](benchmarks/BENCHMARK-COLLECTION.md#repeatable-office-motion-across-two-windows-pcs) | 固定文字、滚动速度和缩放，对比实际提交率、间隔、重复帧、边缘和色差 |
 | 视频路径能否恢复 | [弱网测试](benchmarks/WEAK-NETWORK-TESTING.md) | 分别中断 UDP 和全部路径，检查首个可解码帧、实际呈现和按键释放 |
 | 文件传输是否影响操作 | [网关测试](acceptance/NETLAB-QOS.md) | 比较同一链路空载和带载时的控制 RTT、排队及吞吐，核对文件内容 |
+| 中转镜像能否发布 | [原生并发测试](#中转服务器原生并发测试) | AMD64 和 ARM64 独立检查吞吐、控制往返时间、超限拒绝和容量回收 |
 | 声音是否连续 | [Android 音频验收](acceptance/ANDROID-AUDIO-ACCEPTANCE.md) | 同会话对齐采集、发送、接收、播放窗口，外部录制验证声画偏差 |
 
 ## 对照原则
@@ -161,6 +162,47 @@ dotnet run --project src/RelaxDesk.Tests -c Release -- --audio-core-contracts
 - 分别在高码率视频和大文件并发下跑 10 分钟，在不同端点和设备切换下跑 60 分钟。记录缓冲、迟到、PLC/FEC、设备/传输恢复、吞吐、CPU 和内存。
 - 用同步视听脉冲、相机及音频回采测量延迟与音画偏差。WASAPI padding、AudioTrack 写入和源/提交时钟估算可用于定位各阶段。
 - 依正式发布参数重建相同架构的有/无 Opus 包，测最终包体差值。
+
+## 中转服务器原生并发测试
+
+[GHCR 工作流](guides/RELAY-DOCKER.md#自动发布)在 AMD64 与 ARM64 的原生 Linux 运行器上分别启动候选镜像和对应架构的 .NET 负载程序。两边使用相同的检查和门槛，逐项独立判定。所有连接都限定在回环地址，运行结束后清理临时容器、证书和数据卷。
+
+### 负载与校验
+
+- 保留一条端到端 TLS 控制会话。另建两个 WSS 会话，验证错误密钥被拒绝、三会话容量已满时不能申请第四个会话。
+- 第一组并发传输结束后，关闭其中一个会话，要求在 5 秒内重新取得名额并建立替代会话，再进行第二组传输。每组两路，每路 32 个 8 KiB 数据块，逐块核对内容和序号，每轮共 1 MiB。每组传输开始后通过原控制会话发送一次回显，检查返回内容并记录往返时间。
+- 运行至少 60 秒，每轮间隔约 1 秒，每 30 秒检查 Host 续租。首轮计入结果。协议或内容校验失败、采样不足、架构不符或汇总与逐轮数据不一致时判定失败。
+
+### 发布门槛
+
+以下是回归检查的初始门槛，数值在 [measure.py](../packaging/relay/measure.py) 中定义。每个平台都必须满足所有条件。
+
+| 指标 | 通过条件 | 统计口径 |
+| --- | --- | --- |
+| 完整轮数 | ≥ 30 | 每轮都完成并发校验、会话替换与两次控制回显 |
+| 整体吞吐 | ≥ 0.5 MiB/s | 已核验字节数除以整个测量窗口，包含建连、回收和轮间等待 |
+| 传输阶段吞吐 | ≥ 2 MiB/s | 已核验字节数除以两组并发交换的累计实际耗时。每组并行的两路只计一次时间 |
+| 单轮 P95 | ≤ 1000 ms | 从本轮申请会话到完成第二组传输和控制回显，不含轮间等待 |
+| 控制 RTT P95 | ≤ 200 ms | 从写入原控制通道到收到同一标记，每轮两个样本 |
+
+P50 和 P95 使用最近秩。`docker stats` 至少采样三次，报告容器 CPU 百分比的样本均值及内存采样最大值。资源数据用于诊断，不参与性能阈值比较。负载程序输出的工作集和 CPU 时间只对应负载客户端。测试结果不代表网络带宽上限、客户端输入延迟或生产服务器的最大会话数。
+
+### Linux 复测
+
+使用与目标镜像相同架构的 Linux 主机。准备 Docker、.NET SDK、Node.js 和 npm、Python 3、Bash、OpenSSL、curl 和 jq。在仓库根目录执行以下命令。测候选版本时把 `image` 改为对应标签或摘要，使用同一提交的客户端代码。
+
+```bash
+set -euo pipefail
+image=ghcr.io/nanaminato/relaxdesk-relay:latest
+docker pull "$image"
+arch=$(docker version --format '{{.Server.Arch}}')
+python3 packaging/relay/test_measure.py -v
+dotnet build src/RelaxDesk.Tests -c Release -o build/relay-load
+bash packaging/relay/test-image.sh "$image" "$arch" build/relay-load/RelaxDesk.Tests.dll
+cat build/relay-results/report.json
+```
+
+第三个参数指定负载程序。省略它时只检查 HTTPS 和容器重建。并发测试在专用回环容器中临时使用 `Public` 模式和三会话上限，无需修改部署中的访问策略。结果保存在 `build/relay-results/`，再次复测前请另存需要比较的文件。
 
 ## 传输与会话
 
