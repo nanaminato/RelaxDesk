@@ -8,6 +8,11 @@ on:
       - '.github/workflows/relay-ghcr.yml'
       - 'packaging/relay/Dockerfile'
       - 'packaging/relay/test-image.sh'
+      - 'packaging/relay/measure.py'
+      - 'packaging/relay/test_measure.py'
+      - 'src/RelaxDesk.Tests/Rendezvous/DeviceRelayChecks.cs'
+      - 'src/RelaxDesk.Tests/RelaxDesk.Tests.csproj'
+      - 'src/RelaxDesk.Tests/Program.cs'
       - 'src/RelaxDesk.Rendezvous/**'
       - 'src/RelaxDesk.RelayAdmin/**'
       - 'src/RelaxDesk.Core/**'
@@ -27,7 +32,7 @@ env:
   DOCKER_CONFIG: /tmp/relay-docker-config
 
 jobs:
-  publish:
+  test:
     if: github.repository == 'nanaminato/RelaxDesk' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
     strategy:
       fail-fast: false
@@ -42,10 +47,9 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: read
-      packages: write
     outputs:
-      amd64: ${{ steps.push.outputs.amd64 }}
-      arm64: ${{ steps.push.outputs.arm64 }}
+      amd64: ${{ steps.archive.outputs.amd64 }}
+      arm64: ${{ steps.archive.outputs.arm64 }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
@@ -67,7 +71,12 @@ jobs:
             --self-contained false -p:UseAppHost=false -o build/relay-publish
           test -s build/relay-publish/libe_sqlite3.so
           cp LICENSE build/relay-publish/LICENSE
-      - name: Build and test the native Linux image
+      - name: Build the native load generator and check the performance gates
+        run: |
+          set -euo pipefail
+          python3 packaging/relay/test_measure.py -v
+          dotnet build src/RelaxDesk.Tests -c Release -o build/relay-load
+      - name: Build the native Linux image
         run: |
           set -euo pipefail
           docker build --pull --platform "linux/$ARCH" --provenance=false \
@@ -76,7 +85,68 @@ jobs:
             --label "org.opencontainers.image.version=$GITHUB_REF_NAME" \
             --label "org.opencontainers.image.title=RelaxDesk Relay" \
             -f packaging/relay/Dockerfile -t "$IMAGE:sha-$GITHUB_SHA-$ARCH" build/relay-publish
-          bash packaging/relay/test-image.sh "$IMAGE:sha-$GITHUB_SHA-$ARCH" "$ARCH"
+      - name: Run native HTTPS, concurrent WSS and performance checks
+        run: |
+          set -euo pipefail
+          bash packaging/relay/test-image.sh "$IMAGE:sha-$GITHUB_SHA-$ARCH" "$ARCH" build/relay-load/RelaxDesk.Tests.dll
+          jq -e --arg arch "$ARCH" --arg sha "$GITHUB_SHA" \
+            '.status == "PASS" and .architecture == $arch and .commit == $sha' build/relay-results/report.json
+      - name: Retain measurements even on failure
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: relay-performance-${{ matrix.arch }}
+          path: build/relay-results/
+          if-no-files-found: warn
+          retention-days: 14
+          overwrite: true
+      - name: Save the exact tested image
+        id: archive
+        run: |
+          set -euo pipefail
+          docker image save -o build/relay.tar "$IMAGE:sha-$GITHUB_SHA-$ARCH"
+          echo "$ARCH=$(sha256sum build/relay.tar | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: relay-image-${{ matrix.arch }}
+          path: build/relay.tar
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+          overwrite: true
+
+  # This dependency covers the entire matrix. No test job can write to GHCR.
+  publish:
+    needs: test
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: amd64, runner: ubuntu-24.04 }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    permissions:
+      packages: write
+    env:
+      ARCH: ${{ matrix.arch }}
+      ARCHIVE_SHA: ${{ needs.test.outputs[matrix.arch] }}
+    outputs:
+      amd64: ${{ steps.push.outputs.amd64 }}
+      arm64: ${{ steps.push.outputs.arm64 }}
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        with:
+          name: relay-image-${{ matrix.arch }}
+      - name: Validate the tested archive, architecture and revision
+        run: |
+          set -euo pipefail
+          [[ "$ARCHIVE_SHA" =~ ^[a-f0-9]{64}$ ]]
+          echo "$ARCHIVE_SHA  relay.tar" | sha256sum --check
+          docker image load -i relay.tar
+          ref="$IMAGE:sha-$GITHUB_SHA-$ARCH"
+          test "$(docker image inspect "$ref" --format '{{.Os}}/{{.Architecture}} {{.Config.User}}')" = "linux/$ARCH app"
+          test "$(docker image inspect "$ref" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')" = "$GITHUB_SHA"
       - name: Push the platform image
         id: push
         env:

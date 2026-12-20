@@ -241,14 +241,27 @@ internal static partial class DeviceRelayChecks
                     if (lease?.DeviceId != deviceId) throw new IOException("Relay soak lost its Host directory lease");
                     nextHeartbeat = elapsed.Elapsed + TimeSpan.FromSeconds(30);
                 }
-                validatedPayloadBytes += await VerifyConcurrentGroups();
-                // Read on both endpoints to service WebSocket keepalive and verify the original group survives churn.
-                await endToEndViewer.WriteAsync(marker.AsMemory(), ct);
-                await endToEndHost.ReadExactlyAsync(loaded.AsMemory(0, 1), ct);
-                await endToEndHost.WriteAsync(loaded.AsMemory(0, 1), ct);
-                await endToEndViewer.ReadExactlyAsync(loaded.AsMemory(0, 1), ct);
-                if (loaded[0] != marker[0]) throw new IOException("Relay changed the soak control marker");
+                var controlMs = new List<double>(2);
+                var started = Stopwatch.GetTimestamp();
+                var (bytes, transferMs) = await VerifyConcurrentGroups(EchoControl);
+                double waveMs = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+                validatedPayloadBytes += bytes;
                 waves++;
+                Console.WriteLine("RELAY_WAVE " + JsonSerializer.Serialize(new { waves, bytes, transferMs, waveMs, controlMs }));
+
+                // Sample the persistent inner TLS session while each pair of other sessions is exchanging data.
+                async Task EchoControl()
+                {
+                    marker[0]++;
+                    var sent = Stopwatch.GetTimestamp();
+                    await endToEndViewer.WriteAsync(marker.AsMemory(), ct);
+                    await endToEndHost.ReadExactlyAsync(loaded.AsMemory(0, 1), ct);
+                    await endToEndHost.WriteAsync(loaded.AsMemory(0, 1), ct);
+                    await endToEndViewer.ReadExactlyAsync(loaded.AsMemory(0, 1), ct);
+                    if (loaded[0] != marker[0]) throw new IOException("Relay changed the soak control marker");
+                    controlMs.Add(Stopwatch.GetElapsedTime(sent).TotalMilliseconds);
+                }
+
                 if (elapsed.Elapsed >= nextSample)
                 {
                     SampleProcess();
@@ -257,7 +270,13 @@ internal static partial class DeviceRelayChecks
                 if (elapsed.Elapsed < duration) await Task.Delay(TimeSpan.FromSeconds(1), ct);
             }
             while (elapsed.Elapsed < duration);
+            elapsed.Stop();
             SampleProcess();
+            Console.WriteLine("RELAY_TOTAL " + JsonSerializer.Serialize(new
+            {
+                waves, validatedPayloadBytes, seconds = elapsed.Elapsed.TotalSeconds,
+                architecture = System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture.ToString()
+            }));
             Console.WriteLine($"PASS Relay soak completed {waves} concurrent connect, transfer and disconnect waves");
             Console.WriteLine($"Relay concurrent payload validated {validatedPayloadBytes:N0} bytes ({validatedPayloadBytes / elapsed.Elapsed.TotalSeconds / 1024:F1} KiB/s)");
             return;
@@ -445,7 +464,7 @@ internal static partial class DeviceRelayChecks
             return JsonSerializer.Deserialize<DeviceRelayOffer>(buffer.AsSpan(0, frame.Count))!;
         }
 
-        async Task<long> VerifyConcurrentGroups()
+        async Task<(long Bytes, double TransferMs)> VerifyConcurrentGroups(Func<Task>? probe = null)
         {
             const int payloadSize = 8192;
             int samples = soakDuration.HasValue ? 32 : 4;
@@ -467,7 +486,8 @@ internal static partial class DeviceRelayChecks
                 if (full.StatusCode != HttpStatusCode.NotFound) throw new IOException("Relay accepted a group beyond its configured capacity");
             }
 
-            await Task.WhenAll(Exchange(firstViewer, firstHost), Exchange(secondHost, secondViewer));
+            double transferMs = 0;
+            await ExchangePair(firstViewer, firstHost, secondHost, secondViewer);
             await firstViewer.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, null, ct);
 
             using var recovery = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -489,10 +509,22 @@ internal static partial class DeviceRelayChecks
             using var replacementViewer = await Open(DeviceRelayProtocol.ViewerPath, replacementGroup, SessionStreamKind.Control);
             var replacementOffer = await ReceiveOffer();
             using var replacementHost = await Open(DeviceRelayProtocol.HostStreamPath, replacementOffer.Ticket, replacementOffer.Kind);
-            await Task.WhenAll(Exchange(secondViewer, secondHost), Exchange(replacementViewer, replacementHost));
+            await ExchangePair(secondViewer, secondHost, replacementViewer, replacementHost);
             if (soakDuration is null)
                 Console.WriteLine("PASS concurrent HTTPS/WSS Relay groups preserve payloads and recover capacity after one disconnects");
-            return 4L * samples * payloadSize;
+            return (4L * samples * payloadSize, transferMs);
+
+            async Task ExchangePair(ClientWebSocket a, ClientWebSocket b, ClientWebSocket c, ClientWebSocket d)
+            {
+                // Count concurrent exchanges once in wall time, excluding setup, recovery and the pacing delay.
+                async Task Transfer()
+                {
+                    var start = Stopwatch.GetTimestamp();
+                    await Task.WhenAll(Exchange(a, b), Exchange(c, d));
+                    transferMs += Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+                }
+                await Task.WhenAll(Transfer(), probe?.Invoke() ?? Task.CompletedTask);
+            }
 
             async Task Exchange(ClientWebSocket sender, ClientWebSocket receiver)
             {
@@ -500,6 +532,7 @@ internal static partial class DeviceRelayChecks
                 byte[] received = new byte[sent.Length];
                 for (int sample = 0; sample < samples; sample++)
                 {
+                    sent[0] = (byte)sample;
                     await sender.SendAsync(sent.AsMemory(), WebSocketMessageType.Binary, true, ct);
                     int offset = 0;
                     while (offset < received.Length)
