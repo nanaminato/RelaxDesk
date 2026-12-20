@@ -4,22 +4,43 @@
 
 ## 1. 从 GHCR 拉取镜像
 
-公开镜像可匿名拉取，无需登录 GitHub。部署机需要 Linux x64、Docker Engine 和 Docker Compose v2 或更高版本。镜像已包含 ASP.NET Core 运行时和管理页面，部署机无需安装 .NET 或 Node.js。
+公开镜像支持 **Linux AMD64 和 ARM64**。两种架构共用一个标签，Docker 按服务器架构自动选择。部署机需要 Docker Engine 和 Docker Compose v2 或更高版本，无需登录 GitHub 或另装 .NET、Node.js。
 
 ```bash
 image=ghcr.io/nanaminato/relaxdesk-relay:latest
 docker pull "$image"
+docker version --format '{{.Server.Os}}/{{.Server.Arch}}'
 docker image inspect "$image" --format '{{.Os}}/{{.Architecture}} {{.Config.User}} {{index .Config.Labels "org.opencontainers.image.revision"}}'
-docker image inspect "$image" --format '{{range .RepoDigests}}{{println .}}{{end}}' | grep '^ghcr.io/nanaminato/relaxdesk-relay@sha256:'
 ```
 
-检查输出中的 `linux/amd64 app`、源码提交和 `sha256:…` 摘要。首次部署可用 `latest`。需要可重复部署时，将最后一条命令输出的完整 `ghcr.io/nanaminato/relaxdesk-relay@sha256:…` 填入 `RELAY_IMAGE`，并在目标机按该引用拉取。
+检查 Docker 服务端和镜像的架构是否一致。镜像以 `app` 用户运行，最后一列是源码提交号。Compose 模板不固定 `platform`，两种架构使用同一配置。
+
+| Linux 主机 | Docker 平台 | .NET 发布目标 |
+| --- | --- | --- |
+| x86_64（Intel / AMD） | `linux/amd64` | `linux-x64` |
+| aarch64（64 位 ARM） | `linux/arm64` | `linux-arm64` |
+
+### 固定版本和检查架构
+
+首次体验可用 `latest`。生产部署建议固定**多架构索引摘要**。在装有 Docker Buildx 的机器上运行下面的命令，确认输出中有两个平台。脚本从顶部 `Digest` 提取索引摘要。各平台条目下的摘要只对应单个平台。
+
+```bash
+repo=ghcr.io/nanaminato/relaxdesk-relay
+index=$(docker buildx imagetools inspect "$repo:latest")
+printf '%s\n' "$index"
+digest=$(printf '%s\n' "$index" | awk '/^Digest:/ {print $2}')
+if [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+  docker pull "$repo@$digest" && printf 'RELAY_IMAGE=%s@%s\n' "$repo" "$digest"
+fi
+```
+
+将输出的 `RELAY_IMAGE=…` 一行填入第二步的 `.env`。这样两种主机都能固定同一版本，同时各自使用原生镜像。
 
 | 引用 | 什么时候更新 |
 | --- | --- |
 | `latest` | `main` 分支上影响 Relay 的改动通过构建和拉取验证后更新 |
-| `sha-<40 位 Git 提交号>` | 每次发布先推送提交标签，供独立运行器拉取验证 |
-| `v<版本号>` | 推送对应 Git 版本标签后生成，与 Git 标签同名。旧版本不会自动补发 |
+| `sha-<40 位 Git 提交号>` | 两种架构的镜像都通过初测后创建，供两台独立运行器拉取验证 |
+| `v<版本号>` | 推送对应 Git 版本标签后生成，与 Git 标签同名。旧版本不会自动补发，早期标签可能只有 AMD64 |
 
 [镜像版本](https://github.com/nanaminato/RelaxDesk/pkgs/container/relaxdesk-relay) · [发布工作流](https://github.com/nanaminato/RelaxDesk/actions/workflows/relay-ghcr.yml) · [离线部署和本地构建](#离线部署和本地构建)
 
@@ -130,40 +151,52 @@ test -s "$backup/rendezvous.db"
 
 ## 离线部署和本地构建
 
-在能访问 GHCR 的 Linux x64 Docker 主机上拉取并导出镜像。把 tar、校验文件和第二步的两个模板一起传到目标机。
+在能访问 GHCR 的 Docker 主机上，按**离线目标机**的架构选择 `arch`。下面以 ARM64 为例，AMD64 目标机将其改为 `amd64`。[`docker image save --platform`](https://docs.docker.com/reference/cli/docker/image/save/) 需要 Docker API 1.48 或更高版本。旧版可在同架构且只有目标平台镜像的 Docker 引擎上执行普通 `docker pull` 和 `docker image save`。
 
 ```bash
+arch=arm64
 image=ghcr.io/nanaminato/relaxdesk-relay:latest
-docker pull "$image" &&
-  docker image save -o relaxdesk-relay.tar "$image" &&
-  sha256sum relaxdesk-relay.tar > relaxdesk-relay.tar.sha256
+archive="relaxdesk-relay-$arch.tar"
+docker pull --platform "linux/$arch" "$image" &&
+  docker image save --platform "linux/$arch" -o "$archive" "$image" &&
+  sha256sum "$archive" > "$archive.sha256"
 ```
 
-在离线服务器上校验并导入，核对加载的引用后继续[第二步](#2-准备-compose-和证书)。
+把对应架构的 tar、校验文件和第二步的两个模板一起传到目标机。确认 `arch` 与导出时相同，校验并导入。检查实际加载的架构后继续[第二步](#2-准备-compose-和证书)。
 
 ```bash
-sha256sum -c relaxdesk-relay.tar.sha256 && docker image load -i relaxdesk-relay.tar
+arch=arm64
+archive="relaxdesk-relay-$arch.tar"
+sha256sum -c "$archive.sha256" &&
+  docker image load -i "$archive" &&
+  docker image inspect ghcr.io/nanaminato/relaxdesk-relay:latest --format '{{.Os}}/{{.Architecture}}'
 ```
 
 ### 直接从源码构建
 
 构建机需要 Git、.NET SDK 11.0.100 同功能带的稳定补丁、Node.js 和 npm（[管理后台依赖](../design/RELAY-VIEWER-ACCESS.md#从源码构建管理后台)），以及可运行 Linux 容器的 Docker。发布项目会自动构建并嵌入 Angular 管理页面。无需编译 Windows 客户端。
 
-在仓库根目录用 PowerShell 7.4 或更高版本运行，确保 Docker 引擎使用 Linux x64。请使用与客户端匹配的源码。下面以提交号命名镜像，也可自行选择尚未使用的标签。
+在仓库根目录用 PowerShell 7.4 或更高版本运行，Docker 引擎须为 Linux AMD64 或 ARM64。脚本读取引擎架构并选择匹配的 .NET 发布目标，确保镜像中的 SQLite 原生库能够加载。请使用与客户端匹配的源码。下面以提交号命名镜像，也可自行选择尚未使用的标签。
 
 ```powershell
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
-$tag = git rev-parse --short HEAD
+$arch = docker version --format '{{.Server.Arch}}'
+$rid = switch ($arch) {
+    'amd64' { 'linux-x64' }
+    'arm64' { 'linux-arm64' }
+    default { throw "不支持的架构 $arch" }
+}
+$tag = "$(git rev-parse --short HEAD)-$arch"
 $publish = "build/relay-publish-$tag"
 if (Test-Path $publish) { throw '请使用新的发布目录' }
-dotnet publish src/RelaxDesk.Rendezvous -c Release -r linux-x64 --self-contained false -p:UseAppHost=false -o $publish
+dotnet publish src/RelaxDesk.Rendezvous -c Release -r $rid --self-contained false -p:UseAppHost=false -o $publish
 Copy-Item LICENSE "$publish/LICENSE"
-docker build -f packaging/relay/Dockerfile -t "relaxdesk-relay:$tag" $publish
+docker build --platform "linux/$arch" -f packaging/relay/Dockerfile -t "relaxdesk-relay:$tag" $publish
 docker image inspect "relaxdesk-relay:$tag" --format '{{.Os}}/{{.Architecture}} {{.Config.User}}'
 ```
 
-预期输出 `linux/amd64 app`。Dockerfile 只复制发布目录，**不要把仓库根目录用作构建上下文**。证书、数据库和部署配置均放在镜像外。构建机和部署机使用同一 Docker 引擎时可跳过导出与导入。
+预期输出 `linux/amd64 app` 或 `linux/arm64 app`。Dockerfile 只复制发布目录，**不要把仓库根目录用作构建上下文**。证书、数据库和部署配置均放在镜像外。构建机和部署机使用同一 Docker 引擎时可跳过导出与导入。
 
 部署机需要使用同一版本的 Compose 模板和配置样例。跨机器部署时，将下列命令生成的 tar 和校验文件，以及 `packaging/relay/` 中的 `compose.yaml` 和 `relay.env.example` 一起传到服务器上的独立部署目录。
 
@@ -188,12 +221,16 @@ docker image ls relaxdesk-relay
 
 [GitHub Actions](../../.github/workflows/relay-ghcr.yml) 在 `main` 的服务、共享核心、管理前端或镜像构建文件变更时触发，也支持推送 `v` 后跟数字的版本标签，或在 Actions 页手动运行。工作流使用仓库的 `GITHUB_TOKEN` 发布，无需在仓库保存个人令牌。
 
-构建阶段先用临时证书和隔离数据卷测试 HTTPS 及服务器 UUID，再推送提交标签。第二台运行器从 GHCR 重新拉取，核对摘要和源码标签，重复启动与重建测试，最后为同一份清单设置 `latest` 或版本标签。发布摘要见工作流的 Summary。仅出现提交标签时，请检查验证步骤是否通过。`latest` 跟踪主分支的中转构建，生产部署建议固定摘要。
+1. AMD64 和 ARM64 原生运行器分别发布服务端，打包对应架构的 SQLite 库。用临时证书和隔离数据卷测试 HTTPS 与重建后的 UUID。
+2. 两种平台都通过后，按各自的镜像摘要组装提交索引，并核对索引仅包含这两个平台、摘要逐一匹配。
+3. 两台全新运行器匿名拉取同一个索引，检查 Docker 自动选中的架构、源码提交和非 root 用户，重新执行启动与重建测试。
+4. 两端全部通过后才更新 `latest` 或版本标签。发布摘要见工作流 Summary。若只看到按架构或提交命名的标签，请检查索引与验证任务。
 
 ## 故障排查
 
 | 现象 | 优先检查 |
 | --- | --- |
+| `no matching manifest` 或 `exec format error` | 核对 Docker 服务端架构，检查标签是否包含所需平台、是否固定了单架构摘要、离线 tar 是否匹配目标机。移除不匹配的 `platform` 或 `DOCKER_DEFAULT_PLATFORM` 设置 |
 | 找不到镜像 | 检查 `docker image inspect` 能否找到 `RELAY_IMAGE` 指定的完整名称或摘要，并确认拉取与部署使用同一 Docker 引擎 |
 | 容器反复重启 | 查看日志，检查 PFX 路径、密码、读取权限和 `/data` 写权限 |
 | 本机可用，客户端超时 | 检查 `RELAY_BIND`、端口映射、DNS 和防火墙。默认只绑定回环 |
@@ -205,10 +242,11 @@ docker image ls relaxdesk-relay
 
 | 验收项 | 结果 |
 | --- | --- |
-| GHCR 主分支自动发布、匿名拉取、摘要和源码提交校验 | 通过 |
-| Linux x64 镜像构建、导出和导入 | 通过 |
+| GHCR 主分支发布双架构索引，匿名拉取并核对两种平台、摘要和源码提交 | 通过 |
+| AMD64 和 ARM64 原生构建、同一索引自动选择平台及 HTTPS 重建检查 | 通过 |
+| AMD64 和 ARM64 分平台导出与导入，校验归档、源码版本与 SQLite 库架构 | 通过 |
 | 非 root 启动、HTTPS 健康检查、目录查询、邀请码签发与授权列表 | 通过 |
 | 停机复制数据库，保留数据卷重建容器后服务器 UUID 不变 | 通过 |
-| 隔离容器并发连接、传输、断开与容量回收 | 通过 |
+| 两个架构的隔离容器并发连接、传输、断开与容量回收 | 通过 |
 
-**未测试**　Git 版本标签触发发布、公网域名与反向代理、跨 NAT 真机连接、长期负载、备份恢复后的生产回退，以及 ARM64 镜像。
+**未测试**　Git 版本标签触发发布、公网域名与反向代理、跨 NAT 真机连接、长期负载、ARM64 原生并发性能和备份恢复后的生产回退。
