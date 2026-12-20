@@ -22,12 +22,12 @@ RelaxDesk lets you control a Windows 10 or 11 computer, including Home editions,
 
 ## Build on Windows x64
 
-Use .NET SDK 11.0.100, Windows SDK 10.0.26100.0 or later, and the C++20 build tools.
+Install PowerShell 7.2+, the [.NET 11.0.100 SDK](global.json), Visual Studio C++ desktop tools with CMake and Ninja, and Windows SDK 10.0.26100.0 or later. Run this command at the repository root.
 
 ```powershell
-./scripts/build-native.ps1
-dotnet build RelaxDesk.sln -c Release
-dotnet run --project src/RelaxDesk.Tests -c Release
+./build.ps1
 ```
+
+Open `build/desktop/` and run `Start-RelaxDesk-Host.cmd` or `Start-RelaxDesk-Viewer.cmd`. Keep the sibling folders together. Use `-Check` to check prerequisites, `-Full` to include ICE, Opus and FFmpeg, or `-Test` for the solution and integration tests (requires Node.js and npm). See the [build guide](docs/guides/BUILD.md) for packages, installers and Android builds.
 
 See the [architecture](docs/ARCHITECTURE.md), [acceptance checklist](docs/acceptance/PHYSICAL-ACCEPTANCE.md), [benchmark methods](docs/BENCHMARKS.md) and [license](LICENSE).

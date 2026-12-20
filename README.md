@@ -57,18 +57,15 @@
 
 ## 从源码构建
 
-环境要求：Windows x64、已固定版本 `.NET SDK 11.0.100`、Windows SDK `10.0.26100.0` 或更新版本，以及 C++20 原生构建工具链。
+在 Windows x64 上准备 PowerShell 7.2+、[.NET SDK 11.0.100](global.json)、Visual Studio C++ 桌面工具（含 CMake 和 Ninja）以及 Windows SDK 10.0.26100.0 或更新版本。在仓库根目录运行一条命令。
 
 ```powershell
-# 1. 构建原生图形与编解码模块
-./scripts/build-native.ps1
-
-# 2. 构建解决方案
-dotnet build RelaxDesk.sln -c Release
-
-# 3. 运行自动化测试
-dotnet run --project src/RelaxDesk.Tests -c Release
+./build.ps1
 ```
+
+打开 `build/desktop/`，双击 `Start-RelaxDesk-Host.cmd` 或 `Start-RelaxDesk-Viewer.cmd`。请保留同目录中的全部组件。
+
+用 `./build.ps1 -Check` 检查环境，`-Full` 加入 ICE、Opus 与 FFmpeg，`-Test` 构建完整解决方案并测试（需 Node.js 和 npm）。发布 ZIP、安装器或 Android APK 见[统一构建指南](docs/guides/BUILD.md)。
 
 [系统架构](docs/ARCHITECTURE.md) · [路线图](docs/ROADMAP.md) · [性能测试方法](docs/BENCHMARKS.md) · [构建安装包](docs/guides/EXE-INSTALLERS.md#从源码构建标准-relaxpack-安装包)
 

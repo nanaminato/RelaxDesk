@@ -1,6 +1,6 @@
 # Windows 安装、升级与卸载
 
-Host 与 Viewer 使用独立的 Windows x64 包：`RelaxDesk-Host-Setup-x64.exe` 和 `RelaxDesk-Viewer-Setup-x64.exe`。未明确要求自包含时，默认构建依赖 .NET 的包，目标机需要安装 .NET 11 Desktop Runtime（x64）。明确要求自包含时，才将 .NET 运行时打入包内。两个包都随附精简版 FFmpeg 共享运行时（`ffmpeg-shared/` 下的 `avcodec-63.dll`、`avutil-61.dll`、`swresample-7.dll`、`swscale-10.dll`），供 4:4:4 模式进程内直调，无需捆绑独立 `ffmpeg.exe`（如需回退到外部 `ffmpeg.exe`，可通过环境变量 `RELAXDESK_FFMPEG_444` 指定路径）。源码构建要求见[项目 README](../../README.md)。
+Host 与 Viewer 使用独立的 Windows x64 包：`RelaxDesk-Host-Setup-x64.exe` 和 `RelaxDesk-Viewer-Setup-x64.exe`。未明确要求自包含时，默认构建依赖 .NET 的包，目标机需要安装 .NET 11 Desktop Runtime（x64）。明确要求自包含时，才将 .NET 运行时打入包内。两个包都随附精简版 FFmpeg 共享运行时（`ffmpeg-shared/` 下的 `avcodec-63.dll`、`avutil-61.dll`、`swresample-7.dll`、`swscale-10.dll`），供 4:4:4 模式进程内直调，无需捆绑独立 `ffmpeg.exe`（如需回退到外部 `ffmpeg.exe`，可通过环境变量 `RELAXDESK_FFMPEG_444` 指定路径）。源码构建要求见[统一构建指南](BUILD.md)。
 
 RelaxPack 安装向导提供英语、简体中文、繁体中文和日语。桌面与开始菜单快捷方式使用固定名称 `RelaxDesk Host` 和 `RelaxDesk Viewer`。
 
@@ -20,7 +20,7 @@ RelaxPack 安装向导提供英语、简体中文、繁体中文和日语。桌�
 
 关闭对应程序后安装新版本或重新安装。文件被占用、被修改或收据不匹配时先检查提示，不要强制覆盖未知文件。配置、设备信任、日志等数据与程序目录分开，卸载应用不意味着清空全部个人数据。
 
-从 Inno 版本切换至 RelaxPack 时，先按角色卸载原安装，再运行新安装包。安装程序复用默认目录。回退时先卸载 RelaxPack，再按角色安装 Inno 版本。两种部署模式已在 Windows Home 的干净标准账户中完成静默切换、Viewer 数据保留和回退验收。[迁移验收](../../packaging/relaxpack/README.md)
+从 Inno 版本切换至 RelaxPack 时，先按角色卸载原安装，再运行新安装包。安装程序复用默认目录。回退时先卸载 RelaxPack，再按角色安装 Inno 版本。[迁移验收](../../packaging/relaxpack/README.md)
 
 从旧的中文快捷方式版本升级时，安装器会在确认旧快捷方式指向本次安装目录后将其移除，避免旧版本文件清理后留下失效入口；不指向本安装目录的快捷方式不会被改动。
 
@@ -36,17 +36,25 @@ RelaxPack 安装向导提供英语、简体中文、繁体中文和日语。桌�
 
 ## 从源码构建标准 RelaxPack 安装包
 
-在 Windows x64 上从仓库根目录执行以下命令。先生成两个默认依赖 .NET 的角色 ZIP，再交给独立的 RelaxPack CLI 和安装引擎。明确要求自包含时，在 `package-roles.ps1` 命令加上 `-SelfContained`。
+先按[统一构建指南](BUILD.md)准备工具链。在已提交且干净的 Git 仓库根目录运行。脚本会生成两个依赖 .NET 的角色 ZIP，再编译并校验安装器。
 
 ```powershell
-git clone https://github.com/nanaminato/RelaxPack.git build/RelaxPack
-$relaxPackRevision = (Get-Content packaging/relaxpack/SOURCE-REVISION.txt -Raw).Trim()
-git -C build/RelaxPack checkout --detach $relaxPackRevision
-$roles = 'build/release-roles'
-git clone --depth 1 --branch v1.6.1 https://github.com/xiph/opus.git build/opus/source
-./scripts/build-microphone-opus.ps1
-./scripts/package-roles.ps1 -OutputDirectory $roles -OpusDirectory build/opus/codec
-./scripts/package-installers.ps1 -RoleDirectory $roles -OutputDirectory build/release-installers -RelaxPackSourceDirectory build/RelaxPack
+./build.ps1 -Installer
+```
+
+只需要 ZIP 时用 `./build.ps1 -Package`。输出位于 `build/packages/<编号>/` 和 `build/installers/<编号>/`。默认编号为时间戳，可用 `-BuildId` 指定新编号。明确需要自包含时添加 `-SelfContained`。
+
+统一入口首次运行会检出固定版本的 Opus、libjuice 和 RelaxPack。后续运行复用已有源码和构建缓存。已有 `build/RelaxPack` 必须与 `packaging/relaxpack/SOURCE-REVISION.txt` 指向的提交一致，脚本会保留本地修改并在不匹配时停止。
+
+### 分阶段构建
+
+`scripts/package-roles.ps1` 负责发布应用、生成角色清单与 ZIP 校验文件。`scripts/package-installers.ps1` 调用 RelaxPack 校验输入、编译并检查交付文件。需要单独重做安装器时，下面的命令复用已有 ZIP 和准备好的 RelaxPack 源码。将 `$id` 改为已有的角色包编号。
+
+```powershell
+$id = 'existing-build-id'
+$roles = "build/packages/$id"
+$installers = "build/installers/$(Get-Date -Format 'yyyyMMdd-HHmmss-fff')"
+./scripts/package-installers.ps1 -RoleDirectory $roles -OutputDirectory $installers -RelaxPackSourceDirectory build/RelaxPack
 ```
 
 ### 持久化外部依赖缓存（避免清理 `build/` 后重复下载与编译）
@@ -54,17 +62,16 @@ git clone --depth 1 --branch v1.6.1 https://github.com/xiph/opus.git build/opus/
 `scripts/package-roles.ps1` 默认从 `build/dependencies/` 读取或下载经过校验的 `ffmpeg-9.1-full_build-shared.zip`（SHA-256 固定校验），并从中仅抽取 `avcodec-63.dll`、`avutil-61.dll`、`swresample-7.dll`、`swscale-10.dll` 与许可证文件。如果你经常清理仓库内的 `build/` 目录，建议将依赖放到仓库外的固定目录（例如 `%LOCALAPPDATA%\RelaxDesk\dependencies`）：
 
 - 放入 `ffmpeg-9.1-full_build-shared.zip`
-- 将编译好的 Opus 目录放到其中的 `opus-codec\`（含 `opus.dll` 与 `notices\`）
+- 将编译好的 Opus 目录放到其中的 `opus-codec\`（含 `opus.dll` 与 `OPUS-COPYING.txt`）
 
-打包时只需设置环境变量 `RELAXDESK_DEPENDENCY_CACHE` 或传入 `-DependencyCacheDirectory`，脚本会自动复用该目录下的 FFmpeg shared 归档与 `opus-codec`（也可继续用 `-FfmpegArchive` 和 `-OpusDirectory` 单独覆盖）：
+打包时只需设置环境变量 `RELAXDESK_DEPENDENCY_CACHE` 或传入 `-DependencyCacheDirectory`，脚本会自动复用该目录下的 FFmpeg shared 归档与 `opus-codec`。直接调用 `scripts/package-roles.ps1` 时还可以用 `-FfmpegArchive` 和 `-OpusDirectory` 单独覆盖。
 
 ```powershell
 $env:RELAXDESK_DEPENDENCY_CACHE = "$env:LOCALAPPDATA\RelaxDesk\dependencies"
-pwsh -NoProfile -File ./scripts/package-roles.ps1 -OutputDirectory build/release-roles
-pwsh -NoProfile -File ./scripts/package-installers.ps1 -RoleDirectory build/release-roles -OutputDirectory build/release-installers -RelaxPackSourceDirectory build/RelaxPack
+./build.ps1 -Installer
 ```
 
-已有工具包时，可用 `-ToolsDirectory` 指向解压后的 RelaxPack bundle。也可传 `-Cli` 指定 EXE、DLL 或工具目录，按需加 `-Engine` 指向原生 x64 bootstrapper。从源码构建时，使用 `-RelaxPackSourceDirectory` 指向独立仓库的检出目录。CI 按 `packaging/relaxpack/SOURCE-REVISION.txt` 固定的提交构建。角色 ZIP 默认要与当前提交匹配；复用历史产物时，用 `-SourceRevision` 提供 ZIP 元数据记录的完整提交。角色包和安装器的输出都应使用 `build/` 下的新目录。
+直接调用 `scripts/package-installers.ps1` 时，可用 `-ToolsDirectory` 指向解压后的 RelaxPack bundle。也可传 `-Cli` 指定 EXE、DLL 或工具目录，按需加 `-Engine` 指向原生 x64 bootstrapper。从源码构建时，使用 `-RelaxPackSourceDirectory` 指向独立仓库的检出目录。CI 按 `packaging/relaxpack/SOURCE-REVISION.txt` 固定的提交构建。角色 ZIP 默认要与当前提交匹配；复用历史产物时，用 `-SourceRevision` 提供 ZIP 元数据记录的完整提交。角色包和安装器的输出都应使用 `build/` 下的新目录。
 
 | 失败阶段 | 优先检查 |
 | --- | --- |
@@ -84,14 +91,17 @@ pwsh -NoProfile -File ./scripts/package-installers.ps1 -RoleDirectory build/rele
 
 两个 Setup.exe 和安装对话框使用对应角色的图标。构建脚本从角色载荷标注的提交读取图标，避免混用当前工作区的品牌资源。
 
-标准名称的框架依赖 Host 和 Viewer 已在 Windows Home 的干净标准账户中通过验收。静默安装未指定目录，确认了默认位置、显式选择桌面组件后的两类快捷方式、已安装应用登记、Viewer 的 `rdesk.exe` Shell 启动，以及缓存卸载后的清理。该次验收验证的是本地构建产物。
+### 安装验收
 
-随后下载并校验了 `7a69831` 的四个标准 CI 安装包，两种部署模式各在独立的 Windows Home 标准账户中通过同一套验收。两轮还核对了应用版本、登记图标和安装大小，以及安装目录外数据的保留。CI 对照的两种迁移模式各通过 81 项检查，包含标准快捷方式和 Inno 回退。[标准交付与迁移报告](https://github.com/nanaminato/RelaxDesk/actions/runs/47117131627#artifacts)
+| 验收项 | 结果 |
+| --- | --- |
+| 默认安装目录、快捷方式、应用登记、Viewer 运行别名及卸载清理 | 通过 |
+| 保留应用数据、从 Inno 切换至 RelaxPack 并回退 | 通过 |
 
-使用干净的 Windows 标准账户复测交付目录。脚本会操作该账户的默认 RelaxDesk 目录、快捷方式、应用登记和 Viewer 别名。存在同名安装或登记时会停止。
+使用干净的 Windows 标准账户复测交付目录。将 `$installers` 设为本次交付目录。脚本会操作该账户的默认 RelaxDesk 目录、快捷方式、应用登记和 Viewer 别名。存在同名安装或登记时会停止。
 
 ```powershell
-./packaging/relaxpack/Test-RoleUpgrade.ps1 -FreshOnly -VerifyStandardDelivery -NextCandidates build/release-installers -OutputDirectory build/standard-delivery-test
+./packaging/relaxpack/Test-RoleUpgrade.ps1 -FreshOnly -VerifyStandardDelivery -NextCandidates $installers -OutputDirectory "build/standard-delivery-$(Get-Date -Format yyyyMMdd-HHmmss-fff)"
 ```
 
 ## 使用 Inno Setup 构建回退包
@@ -123,7 +133,7 @@ Host 和 Viewer 角色包默认构建并包含 libjuice 1.7.6。两份包的清�
 
 .NET 依赖模式为默认设置。明确要求自包含时给第一条命令加 `-SelfContained`，让 Host 和 Viewer 携带 .NET 运行时。Host 的特权服务和输入辅助进程按现有部署契约始终携带自己的运行时。第一步生成两个便携 ZIP 和对应的 `.sha256` 文件。已有同一提交的两个 ZIP 和校验文件时，可以把 `$roles` 指向该目录并直接做第二步。两个输出路径都必须是 `build/` 下尚不存在的目录。打包失败后重试时使用新的输出路径。
 
-第一个脚本会缓存并校验 FFmpeg 9.1 Essentials ZIP。发布者网站下载失败时会尝试同一发布者的 GitHub Release，两处下载都必须通过同一个固定的 SHA-256 校验。离线构建可用 `-FfmpegArchive` 指定同一归档。FFmpeg 的许可证和构建说明随包附带。公开分发时还需安排可获得与该二进制对应的完整源码，参考 [FFmpeg 许可说明](https://ffmpeg.org/legal.html)。
+第一个脚本会缓存并校验 FFmpeg 9.1 Full Shared ZIP。GitHub Release 下载失败时会尝试发布者网站，两处下载都必须通过同一个固定的 SHA-256 校验。离线构建可用 `-FfmpegArchive` 指定同一归档。FFmpeg 的许可证和构建说明随包附带。公开分发时还需安排可获得与该二进制对应的完整源码，参考 [FFmpeg 许可说明](https://ffmpeg.org/legal.html)。
 
 第二步生成 `RelaxDesk-Host-Setup-x64.exe`、`RelaxDesk-Viewer-Setup-x64.exe`、各自的 `.sha256` 文件和 `installers.json`。交付时用 `installers.json` 核对版本、源码提交和 SHA-256。编译器的签名与产物的签名是两回事，当前脚本生成的 EXE 标记为 `UNSIGNED_EXPERIMENTAL`。
 

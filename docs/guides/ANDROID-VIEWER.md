@@ -80,11 +80,12 @@ Android 连接端与 Windows 共用[弱网停帧检测和恢复策略](../design
 
 ## 从源码构建
 
-需要仓库固定的 .NET SDK、Android workload、对应 Android SDK 和 JDK。项目目标为 `net11.0-android37.0`；workload 的稳定性应单独确认，稳定 .NET SDK 不代表 Android workload 一定为稳定版。
+[统一构建入口](BUILD.md)使用仓库固定的 .NET SDK 和 Android workload，目标为 `net11.0-android37.0`。设置 `ANDROID_HOME` 指向含 API 37.0 的 Android SDK，`JAVA_HOME` 指向 JDK 21。运行以下命令检查环境并构建基础 ARM64 APK。基础版不打入可选原生库。
 
 ```powershell
+./build.ps1 -Android -Check
+./build.ps1 -Android
 dotnet run --project src/RelaxDesk.Android.Tests -c Release
-dotnet build src/RelaxDesk.Android/RelaxDesk.Android.csproj -c Release -r android-arm64 -p:SkipProbeAssetCheck=true
 ```
 
 `SkipProbeAssetCheck` 用于仅连接真实 Host 的构建，跳过本地合成素材检查；不跳过认证或 Host 批准。需要本地媒体探针时，先按 `scripts/generate-android-probe.sh` 的环境要求生成素材。安装自行构建的 APK 前检查签名和来源；本页不提供通用发布包或正式签名保证。
@@ -115,7 +116,7 @@ ARM64 ICE 构建默认要求 Opus。首次准备需将 Xiph Opus v1.6.1 源码�
 
 ```powershell
 ./scripts/build-android-opus.ps1 -NdkDirectory $env:ANDROID_NDK_HOME -Abi arm64-v8a
-dotnet build src/RelaxDesk.Android -c Release -r android-arm64 -p:SkipProbeAssetCheck=true -p:RelaxDeskRequireIce=true -p:RelaxDeskRequireOpus=true "-p:RelaxDeskMobileNativeDir=$PWD/build/android-native"
+./build.ps1 -Android -Full
 ```
 
 用 `scripts/verify-android-ice-package.ps1 -Apk <APK路径> -Abi arm64-v8a` 检查最终 APK 中的 ELF 架构、原生库和通知文件。传入 `-ReadElf` 并指定 GNU `readelf` 或 NDK 的 `llvm-readelf.exe`，还可校验 Viewer 调用的原生函数均已导出。两个 Android 工作流均启用此检查。实际加载与 UDP 视频升级仍需在设备上验收。
