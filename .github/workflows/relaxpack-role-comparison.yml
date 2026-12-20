@@ -6,6 +6,8 @@ on:
       - '.github/workflows/relaxpack-role-comparison.yml'
       - 'scripts/test-exe-installers.ps1'
       - 'scripts/package-roles.ps1'
+      - 'scripts/Build.Dependencies.ps1'
+      - 'scripts/Build.Windows.ps1'
       - 'scripts/package-exe-installers.ps1'
       - 'scripts/confirm-role-microphone-driver.ps1'
       - 'scripts/stage-virtual-microphone-driver.ps1'

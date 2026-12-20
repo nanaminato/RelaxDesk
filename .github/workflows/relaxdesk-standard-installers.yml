@@ -5,8 +5,9 @@ on:
     branches: [main]
     paths:
       - '.github/workflows/relaxdesk-standard-installers.yml'
+      - 'build.ps1'
       - 'scripts/**'
-      - 'packaging/relaxpack/**'
+      - 'packaging/**'
       - 'src/**'
       - 'Directory.Build.*'
       - 'global.json'
@@ -16,6 +17,23 @@ permissions:
   contents: read
 
 jobs:
+  desktop:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          global-json-file: global.json
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '26.10.0'
+      - name: Build desktop, test the solution and check both launchers
+        shell: pwsh
+        run: ./build.ps1 -Test
+
   package:
     runs-on: windows-2025
     timeout-minutes: 25
@@ -47,24 +65,17 @@ jobs:
         if: matrix.deployment == 'framework-dependent'
         shell: pwsh
         run: dotnet run --project src/RelaxDesk.Smoke -c Release -- --virtual-microphone-authorization
-      - name: Build the pinned Opus library
-        shell: pwsh
-        run: |
-          git clone --depth 1 --branch v1.6.1 https://github.com/xiph/opus.git build/opus/source
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          ./scripts/build-microphone-opus.ps1
       - name: Publish role ZIPs and compile standard installers
         shell: pwsh
         env:
           ROLE_DEPLOYMENT: ${{ matrix.deployment }}
         run: |
           $selfContained = $env:ROLE_DEPLOYMENT -eq 'self-contained'
-          ./scripts/package-roles.ps1 -OutputDirectory build/standard-roles -SelfContained:$selfContained -OpusDirectory build/opus/codec
-          ./scripts/package-installers.ps1 -RoleDirectory build/standard-roles -OutputDirectory build/standard-installers -RelaxPackSourceDirectory build/RelaxPack
+          ./build.ps1 -Installer -BuildId standard -SelfContained:$selfContained
       - name: Verify the two standard installers
         shell: pwsh
         run: |
-          $output = 'build/standard-installers'
+          $output = 'build/installers/standard'
           $cli = 'build/RelaxPack/src/RelaxPack.Cli/bin/Release/net11.0/RelaxPack.Cli.dll'
           $records = @(Get-Content "$output/candidates.json" -Raw | ConvertFrom-Json)
           $checksums = @(Get-Content "$output/SHA256SUMS.txt")
@@ -88,9 +99,9 @@ jobs:
         with:
           name: relaxdesk-standard-installers-${{ matrix.deployment }}
           path: |
-            build/standard-installers/*-Setup-x64.exe
-            build/standard-installers/SHA256SUMS.txt
-            build/standard-installers/candidates.json
+            build/installers/standard/*-Setup-x64.exe
+            build/installers/standard/SHA256SUMS.txt
+            build/installers/standard/candidates.json
           if-no-files-found: error
           compression-level: 0
           retention-days: 14
