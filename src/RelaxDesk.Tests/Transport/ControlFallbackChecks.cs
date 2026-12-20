@@ -165,11 +165,13 @@ internal static class ControlFallbackChecks
             throw new IOException("The unacknowledged key down did not reach the Host");
         await viewer.Write(up, ct);
         var response = viewer.Read(ct);
-        if (await host.Read(ct) != up || host.UsesPrimary || viewer.UsesPrimary || releases != 0)
+        if (await host.Read(ct) != up || host.UsesPrimary || releases != 0)
             throw new IOException("Fallback duplicated the delivered key down, lost the key up or reset held input");
         var reply = new Packet("pong-v2", Sequence: 3);
         await host.Write(reply, ct);
-        if (await response != reply)
+        // The Host can receive the replayed key up before the Viewer publishes
+        // its switch. Reading the reply synchronizes with that local commit.
+        if (await response != reply || viewer.UsesPrimary || releases != 0)
             throw new IOException("Control did not stay available after fallback");
         var end = new Packet("session-ended-v2", Text: "host-ended", EndReason: SessionEndReason.ReplacedByViewer);
         var finish = host.TryEndOnStandby(end, ct);
