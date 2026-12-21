@@ -15,7 +15,7 @@ using RelaxDesk.Mobile.Media;
 #endif
 
 // Linked only into Windows integration tests and the separate Android QA package.
-internal sealed class VideoLab(int window, int delay, int bitrate, int seconds, int budget)
+internal sealed class VideoLab(int window, int delay, int bitrate, int seconds, int budget, bool striped)
 {
     public int Delay => delay;
     public int Window => window;
@@ -23,7 +23,14 @@ internal sealed class VideoLab(int window, int delay, int bitrate, int seconds, 
     public int Seconds => seconds;
     public int RepairPercent => budget;
     public bool Parity => budget is 3 or 6;
-    public readonly HashSet<long> Repairs = [];
+    public bool Striped => striped;
+    private readonly HashSet<long> Repairs = [];
+    private readonly HashSet<long> Pairs = [];
+    public void Repaired(long sequence, bool pair)
+    {
+        Repairs.Add(sequence);
+        if (pair) Pairs.Add(sequence);
+    }
     public int Target => bitrate;
     public VideoSettings Settings => new(30, Parity ? bitrate * (100 - budget) / 100 : bitrate, 1);
     public Func<MediaFrame, int>? Budget => window == 0 ? null : _ =>
@@ -42,7 +49,8 @@ internal sealed class VideoLab(int window, int delay, int bitrate, int seconds, 
         int.Parse(Environment.GetEnvironmentVariable("RD_VIDEO_DELAY") ?? "0"),
         int.Parse(Environment.GetEnvironmentVariable("RD_VIDEO_BITRATE") ?? "2000000"),
         RunSeconds,
-        int.Parse(Environment.GetEnvironmentVariable("RD_VIDEO_FEC") ?? "0"));
+        int.Parse(Environment.GetEnvironmentVariable("RD_VIDEO_FEC") ?? "0"),
+        Environment.GetEnvironmentVariable("RD_VIDEO_STRIPE") == "1");
 
     private sealed class Output : IDisposable
     {
@@ -128,7 +136,7 @@ internal sealed class VideoLab(int window, int delay, int bitrate, int seconds, 
     )
     {
         var channel = viewer.MeasurementChannel ?? throw new IOException("Missing QUIC video");
-        if (channel.PredictionRepair != Parity || viewer.VideoSettings?.Bitrate != Settings.Bitrate)
+        if (channel.PredictionRepair != Parity || channel.StripedRepair != striped || viewer.VideoSettings?.Bitrate != Settings.Bitrate)
             throw new IOException("Prediction budget mismatch");
         var display = new DisplayViewerSession(viewer.DisplayState!, viewer.DisplayVersion == DisplayProtocol.TopologyVersion);
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -295,7 +303,8 @@ internal sealed class VideoLab(int window, int delay, int bitrate, int seconds, 
             decodeP99 = P99(decodeAge),
             window, delay, injected, seconds, received, bytes, keys, requests, blocked, retries, recoveredPresents,
             channel.Holds, channel.Salvaged, channel.LongestHoldMs, channel.RepairedFragments,
-            budget, channel.RepairedPredictions, repairedOutputs = stamps.Count(Repairs.Contains),
+            budget, striped, channel.RepairedPairs, channel.RepairedPredictions, repairedOutputs = stamps.Count(Repairs.Contains),
+            pairOutputs = stamps.Count(Pairs.Contains),
 #if WINDOWS
             samples = errors.Count, lumaMae = errors.Count == 0 ? (double?)null : errors.Values.Average(),
 #endif

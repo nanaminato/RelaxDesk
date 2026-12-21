@@ -73,7 +73,9 @@ public sealed partial class SessionClient : IDisposable
 
     public bool RequestKeyFrameRepair { get; init; }
     internal bool RequestPredictionRepair { get; init; }
-    internal Action<long>? PredictionRepaired { get; init; }
+    internal bool RequestStripedRepair { get; init; }
+    internal bool StripedRepair { get; private set; }
+    internal Action<long, bool>? PredictionRepaired { get; init; }
     internal bool PredictionRepair { get; private set; }
     public Func<bool>? VideoBootstrapStalled { get; init; }
     public bool KeyFrameRepair { get; private set; }

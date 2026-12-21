@@ -10,6 +10,7 @@ param(
     [ValidateSet('off','late','burst','mixed')][string]$Event='off',
     [switch]$RetryBusy,
     [ValidateSet(0,3,6)][int]$PredictionRepair=0,
+    [switch]$Striped,
     [ValidateSet(0,2,6)][int]$Settle=0,
     [switch]$SampleQuality,
     [switch]$RecoveryGuard,
@@ -32,6 +33,7 @@ $variables = @{
     RD_VIDEO_BITRATE="$Bitrate"
     RD_VIDEO_SECONDS="$Seconds"
     RD_VIDEO_FEC="$PredictionRepair"
+    RD_VIDEO_STRIPE=if ($Striped) { '1' } else { '0' }
     RD_VIDEO_SETTLE="$Settle"
     RD_VIDEO_QUALITY=if ($SampleQuality) { '1' } else { '0' }
     RD_VIDEO_RECOVERY_GUARD=if ($RecoveryGuard) { '1' } else { '0' }
@@ -43,6 +45,7 @@ if (($Tablet -or $GatewayLan -or $AdbTransport) -and !($Tablet -and $GatewayLan 
     throw 'Specify GatewayLan, Tablet and AdbTransport together'
 }
 $saved = @{}
+if ($Striped -and (!$PredictionRepair -or $TailDelay)) { throw 'Striped requires a parity budget and gateway-only injection' }
 if ($Seconds -gt 16 -and $Settle) { throw 'Refinement trace requires a short run' }
 if ($Adaptive -and ($Window -or $Settle)) { throw 'Adaptive selects its own window' }
 if ($RetryBusy -and ($Tablet -or !($Window -or $Adaptive))) { throw 'Busy retry requires a Windows reorder experiment' }

@@ -16,10 +16,15 @@ public sealed partial class DatagramVideoChannel : IVideoFrameChannel
     private const uint Magic = 0x31464452; // RDF1
     public const string RepairCapability = "video-key-xor8-v1";
     public const string PredictionCapability = "video-prediction-xor8-lab-v1";
+    public const string StripeCapability = "video-prediction-stripe2-lab-v1";
+    private const uint StripeData = 0x33464452; // RDF3
+    private const uint StripeParity = 0x33584452; // RDX3
+    public bool StripedRepair { get; init; }
+    public long RepairedPairs { get; private set; }
     private const uint PredictionMagic = 0x32584452; // RDX2, independent opt-in
     public bool PredictionRepair { get; init; }
     public int PredictionBudgetPercent { get; init; } = 6;
-    internal Action<long>? PredictionRepaired { get; init; }
+    internal Action<long, bool>? PredictionRepaired { get; init; }
     public long RepairedPredictions { get; private set; }
     public long PredictionParityBytes { get; private set; }
     private long _repairCredit;
@@ -85,6 +90,7 @@ public sealed partial class DatagramVideoChannel : IVideoFrameChannel
         public readonly bool[] Received = new bool[fragments];
         public Dictionary<int, RepairGroup>? Groups;
         public int Repaired;
+        public bool Striped;
         public readonly long Started = started;
         public long LastProgress = started;
         public bool Expired(TimeProvider clock, double observedBitsPerSecond = 0)
@@ -220,35 +226,38 @@ public sealed partial class DatagramVideoChannel : IVideoFrameChannel
         const int lanes = 8;
         int fragments = (int)((length + _fragmentBytes - 1) / _fragmentBytes);
         // Test sessions reserve 3 or 6% from their encoder target. Charge exact parity bytes
-        // against actual payload, never accumulate more than two parity packets of credit.
+        // against actual payload. Bound carry to one full group plus one packet.
         bool protectPrediction = false;
         if (PredictionRepair && PredictionBudgetPercent is 3 or 6 && KeyFrameRepair && MediaProtocol.IsStandardVideo(frame.Codec))
         {
             long charge = headerOffset * (100L - PredictionBudgetPercent);
-            _repairCredit = Math.Min(2 * charge, _repairCredit + (long)frame.Data.Length * PredictionBudgetPercent);
-            if (!frame.KeyFrame && fragments is >= 2 and <= GroupSize && _repairCredit >= charge)
+            _repairCredit = Math.Min((StripedRepair ? 3 : 2) * charge, _repairCredit + (long)frame.Data.Length * PredictionBudgetPercent);
+            long cost = StripedRepair ? 2 * charge : charge;
+            bool eligible = StripedRepair ? fragments is >= 4 and <= 2 * GroupSize : fragments is >= 2 and <= GroupSize;
+            if (!frame.KeyFrame && eligible && _repairCredit >= cost)
             {
                 protectPrediction = true;
-                _repairCredit -= charge;
+                _repairCredit -= cost;
             }
         }
+        bool striped = protectPrediction && StripedRepair;
         byte[]? parity = KeyFrameRepair && (frame.KeyFrame || protectPrediction) && MediaProtocol.IsStandardVideo(frame.Codec) && length > _fragmentBytes
             ? System.Buffers.ArrayPool<byte>.Shared.Rent(headerOffset * lanes) : null;
         try
         {
             MediaProtocol.WriteHeader(frame, datagram.AsSpan(headerOffset));
-            BinaryPrimitives.WriteUInt32LittleEndian(datagram, Magic);
+            BinaryPrimitives.WriteUInt32LittleEndian(datagram, striped ? StripeData : Magic);
             BinaryPrimitives.WriteInt64LittleEndian(datagram.AsSpan(4), frame.Sequence);
             BinaryPrimitives.WriteInt32LittleEndian(datagram.AsSpan(12), (int)length);
             int stripe = parity is null ? 1 : lanes * GroupSize;
             for (int first = 0; first < fragments; first += stripe)
             {
-                int groups = Math.Min(lanes, (fragments - first + GroupSize - 1) / GroupSize);
+                int groups = striped ? 2 : Math.Min(lanes, (fragments - first + GroupSize - 1) / GroupSize);
                 int columns = parity is null ? 1 : GroupSize;
                 for (int column = 0; column < columns; column++)
                 for (int lane = 0; lane < (parity is null ? 1 : groups); lane++)
                 {
-                    int index = first + lane * GroupSize + column;
+                    int index = striped ? column * 2 + lane : first + lane * GroupSize + column;
                     if (index >= fragments) continue;
                     int offset = index * _fragmentBytes;
                     cancellation.ThrowIfCancellationRequested();
@@ -265,7 +274,8 @@ public sealed partial class DatagramVideoChannel : IVideoFrameChannel
                         if (column == 0)
                         {
                             datagram.AsSpan(0, HeaderSize).CopyTo(block);
-                            BinaryPrimitives.WriteUInt32LittleEndian(block, protectPrediction ? PredictionMagic : RepairMagic);
+                            BinaryPrimitives.WriteUInt32LittleEndian(block, striped ? StripeParity :
+                                protectPrediction ? PredictionMagic : RepairMagic);
                             block[HeaderSize..].Clear();
                         }
                         Xor(block[HeaderSize..], datagram.AsSpan(HeaderSize, count));
@@ -276,7 +286,9 @@ public sealed partial class DatagramVideoChannel : IVideoFrameChannel
                 if (parity is not null)
                     for (int lane = 0; lane < groups; lane++)
                     {
-                        await _send(parity.AsMemory(lane * headerOffset, headerOffset), cancellation);
+                        // Alternate lanes across the last data / first parity boundary too.
+                        int sendLane = striped ? (lane + fragments) % 2 : lane;
+                        await _send(parity.AsMemory(sendLane * headerOffset, headerOffset), cancellation);
                         if (protectPrediction) PredictionParityBytes += headerOffset;
                     }
             }
@@ -420,9 +432,10 @@ public sealed partial class DatagramVideoChannel : IVideoFrameChannel
     {
         if (message.Length < HeaderSize || message.Length > HeaderSize + _fragmentBytes) return default;
         uint magic = BinaryPrimitives.ReadUInt32LittleEndian(message);
-        bool prediction = PredictionRepair && magic == PredictionMagic;
+        bool striped = StripedRepair && PredictionRepair && KeyFrameRepair && magic is StripeData or StripeParity;
+        bool prediction = striped ? magic == StripeParity : PredictionRepair && !StripedRepair && magic == PredictionMagic;
         bool parity = KeyFrameRepair && (magic == RepairMagic || prediction);
-        if (!parity && magic != Magic) return default;
+        if (!parity && magic != Magic && !striped) return default;
 
         long sequence = BinaryPrimitives.ReadInt64LittleEndian(message[4..]);
         int bytes = BinaryPrimitives.ReadInt32LittleEndian(message[12..]);
@@ -431,8 +444,15 @@ public sealed partial class DatagramVideoChannel : IVideoFrameChannel
         int fragments = (bytes + _fragmentBytes - 1) / _fragmentBytes;
         if (index < 0 || index >= fragments) return default;
         int offset = index * _fragmentBytes;
-        if (parity && (fragments == 1 || index % GroupSize != 0)) return default;
-        if (prediction && fragments > GroupSize) return default;
+        if (striped)
+        {
+            if (fragments is < 4 or > 2 * GroupSize || parity && index > 1) return default;
+        }
+        else
+        {
+            if (parity && (fragments == 1 || index % GroupSize != 0)) return default;
+            if (prediction && fragments > GroupSize) return default;
+        }
         if (message.Length != HeaderSize + (parity ? _fragmentBytes : Math.Min(_fragmentBytes, bytes - offset))) return default;
         if (parity && sequence <= _retiredSequence) return default;
 
@@ -472,10 +492,10 @@ public sealed partial class DatagramVideoChannel : IVideoFrameChannel
                 RetireThrough(oldest, RetirementReason.Capacity);
             }
             var frame = !parity && index == 0 ? ReadHeader(message[HeaderSize..], sequence, bytes) : null;
-            _pending.Add(sequence, assembly = new Assembly(bytes, fragments, _clock.GetTimestamp(), frame));
+            _pending.Add(sequence, assembly = new Assembly(bytes, fragments, _clock.GetTimestamp(), frame) { Striped = striped });
             Volatile.Write(ref _depth, _pending.Count);
         }
-        if (assembly.Length != bytes) return default;
+        if (assembly.Length != bytes || assembly.Striped != striped) return default;
         // A newer sequence can arrive first and expire before a lower one.
         // Keep its slot until the prefix expires or a frame advances the watermark.
         if (assembly.Expired(_clock, _observedBitsPerSecond)) return default;
@@ -485,9 +505,9 @@ public sealed partial class DatagramVideoChannel : IVideoFrameChannel
             StoreFragment(assembly, sequence, index, message[HeaderSize..]);
         }
         if (KeyFrameRepair && assembly.Count < fragments &&
-            (assembly.Frame?.KeyFrame != false || PredictionRepair && fragments <= GroupSize))
+            (assembly.Frame?.KeyFrame != false || striped || PredictionRepair && !StripedRepair && fragments <= GroupSize))
         {
-            int start = index - index % GroupSize;
+            int start = striped ? index % 2 : index - index % GroupSize;
             var groups = assembly.Groups ??= new();
             if (!groups.TryGetValue(start, out var group)) groups[start] = group = new(_fragmentBytes);
             if (parity && group.HasParity) return default;
@@ -498,7 +518,8 @@ public sealed partial class DatagramVideoChannel : IVideoFrameChannel
             if (group.HasParity)
             {
                 int missing = -1;
-                for (int i = start; i < Math.Min(start + GroupSize, fragments); i++)
+                int end = striped ? fragments : Math.Min(start + GroupSize, fragments);
+                for (int i = start; i < end; i += striped ? 2 : 1)
                 {
                     if (assembly.Received[i]) continue;
                     if (missing >= 0) return default;
@@ -511,17 +532,20 @@ public sealed partial class DatagramVideoChannel : IVideoFrameChannel
                     if (PredictionRepair && assembly.Frame is { } header && (group.Prediction == header.KeyFrame ||
                         group.Prediction && !MediaProtocol.IsStandardVideo(header.Codec)))
                         throw new InvalidDataException("Inconsistent video parity type");
-                    if (group.Prediction)
-                    {
-                        RepairedPredictions++;
-                        PredictionRepaired?.Invoke(sequence);
-                    }
                     RepairedFragments++;
                     assembly.Repaired++;
                 }
             }
         }
         if (assembly.Count != fragments) return default;
+        if (striped && (assembly.Frame!.KeyFrame || !MediaProtocol.IsStandardVideo(assembly.Frame.Codec)))
+            throw new InvalidDataException("Invalid striped video header");
+        if (PredictionRepair && assembly.Repaired > 0 && !assembly.Frame!.KeyFrame)
+        {
+            RepairedPredictions++;
+            if (assembly.Repaired == 2) RepairedPairs++;
+            PredictionRepaired?.Invoke(sequence, assembly.Repaired == 2);
+        }
         double assemblySeconds = _clock.GetElapsedTime(assembly.Started).TotalSeconds;
         if (assembly.Length >= ProgressFrameBytes && assemblySeconds >= 0.05)
         {

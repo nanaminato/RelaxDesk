@@ -51,6 +51,7 @@ public sealed partial class SessionClient
         RelayVideoBudget.Progress, MediaLatency.Capability,
         DatagramVideoChannel.RepairCapability,
         DatagramVideoChannel.PredictionCapability,
+        DatagramVideoChannel.StripeCapability,
         VideoPauseProtocol.Capability,
         WallpaperThumbnailProtocol.Capability
     ];
@@ -269,7 +270,8 @@ public sealed partial class SessionClient
         bool requestRepair = RequestKeyFrameRepair && userName is not null && !DeflateOnly &&
             (requestedNetwork is not null || requestDirectAfterTcpReconnect || requestIceAfterTcpReconnect);
         if (requestRepair) offered.Add(DatagramVideoChannel.RepairCapability);
-        if (requestRepair && RequestPredictionRepair) offered.Add(DatagramVideoChannel.PredictionCapability);
+        if (requestRepair && RequestPredictionRepair)
+            offered.Add(RequestStripedRepair ? DatagramVideoChannel.StripeCapability : DatagramVideoChannel.PredictionCapability);
         if (RequestVideoPause) offered.Add(VideoPauseProtocol.Capability);
         if (RequestWallpaperThumbnail) offered.Add(WallpaperThumbnailProtocol.Capability);
         if (RequestEncoderStatus) offered.Add(VideoEncoderStatusProtocol.CaptureSizeCapability);
@@ -688,9 +690,12 @@ public sealed partial class SessionClient
             requestIceRecovery || requestIceAfterTcpReconnect, requestRepair,
             Count(QuicRecoveryProtocol.IceCapability), Count(DatagramVideoChannel.RepairCapability));
         int prediction = Count(DatagramVideoChannel.PredictionCapability);
-        if (prediction > 1 || prediction == 1 && (!KeyFrameRepair || !RequestPredictionRepair))
+        int striped = Count(DatagramVideoChannel.StripeCapability);
+        if (prediction + striped > 1 || prediction + striped == 1 &&
+            (!KeyFrameRepair || !RequestPredictionRepair || RequestStripedRepair != (striped == 1)))
             throw new AuthenticationException("Invalid prediction parity negotiation");
-        PredictionRepair = prediction == 1;
+        PredictionRepair = prediction + striped == 1;
+        StripedRepair = striped == 1;
 
         if (audioFormatMarkers.Count > 1 || audioFormatMarkers.Count == 1 &&
             (audioFormatMarkers[0] != opusOffer || approval.AudioTicket is null ||

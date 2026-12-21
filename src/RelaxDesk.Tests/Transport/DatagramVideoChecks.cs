@@ -218,6 +218,44 @@ internal static class DatagramVideoChecks
                 await experimental.Write(predictive with { Sequence = 3 + i }, default);
                 Check(experimental.PredictionParityBytes * 94 <= (2 * key.Data.Length + (i + 1) * predictive.Data.Length) * 6);
             }
+            foreach (int fragmentCount in new[] { 4, 5, 8, 15, 16 })
+            {
+                var striped = new DatagramVideoChannel(1200, (bytes, _) =>
+                {
+                    wire.Add(bytes.ToArray());
+                    return ValueTask.CompletedTask;
+                }, _ => throw new InvalidOperationException(), videoGeneration: true)
+                { KeyFrameRepair = true, PredictionRepair = true, StripedRepair = true };
+                await striped.Write(large, default);
+                wire.Clear();
+                var data = predictive with { Data = key.Data[..(fragmentCount * 1180 - 250)] };
+                await striped.Write(data, default);
+                Check(wire.Count == fragmentCount + 2 && striped.PredictionParityBytes == 2400);
+                foreach (bool reverse in new[] { false, true })
+                for (int at = 0; at < fragmentCount + 1; at++)
+                {
+                    var surviving = wire.Where((_, i) => i < at || i > at + 1);
+                    var input = new Queue<byte[]>((reverse ? surviving.Reverse() : surviving).SelectMany(p => new[] { p, p }));
+                    var rx = new DatagramVideoChannel(1200, (_, _) => ValueTask.CompletedTask,
+                        _ => ValueTask.FromResult<ReadOnlyMemory<byte>>(input.Dequeue()), videoGeneration: true)
+                        { KeyFrameRepair = true, PredictionRepair = true, StripedRepair = true };
+                    var restored = await rx.Read(default);
+                    Check(restored.Sequence == 2 && restored.Data.SequenceEqual(data.Data) &&
+                        restored.Metadata.SequenceEqual(data.Metadata) && rx.RepairedPairs == (at < fragmentCount - 1 ? 1 : 0));
+                }
+                var stripeWire = wire.ToArray();
+                wire.Clear();
+                await sender.Write(key with { Sequence = 3 }, default);
+                foreach (bool enabled in new[] { false, true })
+                {
+                    // Supply a newer key so an unnegotiated or unrecoverable stripe cannot stall the reader.
+                    var input = new Queue<byte[]>(stripeWire.Where((_, i) => !enabled || i != 0 && i != 2).Concat(wire));
+                    var rx = new DatagramVideoChannel(1200, (_, _) => ValueTask.CompletedTask,
+                        _ => ValueTask.FromResult<ReadOnlyMemory<byte>>(input.Dequeue()), videoGeneration: true)
+                        { KeyFrameRepair = true, PredictionRepair = true, StripedRepair = enabled };
+                    Check((await rx.Read(default)).Sequence == 3);
+                }
+            }
         }
         int retries = 0, index = 0;
         var forced = new DatagramVideoChannel(1200, (_, _) => ValueTask.CompletedTask,

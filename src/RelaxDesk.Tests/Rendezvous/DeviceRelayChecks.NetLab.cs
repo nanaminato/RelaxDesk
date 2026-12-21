@@ -72,7 +72,8 @@ internal static partial class DeviceRelayChecks
                     ReorderBudget = video?.Budget,
                     AdaptiveReorder = video?.Adaptive == true,
                     RequestPredictionRepair = video?.Parity == true,
-                    PredictionRepaired = seq => video?.Repairs.Add(seq),
+                    RequestStripedRepair = video?.Striped == true,
+                    PredictionRepaired = video is null ? null : video.Repaired,
                     TestVideoReceive = video is { Delay: > 0 } ? video.Impair : null,
                     OpenIceVideo = mode == "P2P" ? () => LibjuiceIceVideoPath.TryOpen() : null,
                     ConnectQuic = (endpoint, certificate) =>

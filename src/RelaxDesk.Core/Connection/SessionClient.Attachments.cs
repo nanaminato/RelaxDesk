@@ -304,6 +304,7 @@ public sealed partial class SessionClient
                     {
                         LargeFrameLost = OnLargeFrameLost, KeyFrameRepair = KeyFrameRepair, ReorderBudget = ReorderBudget,
                         AdaptiveReorder = AdaptiveReorder,
+                        StripedRepair = StripedRepair,
                         PredictionRepair = PredictionRepair, PredictionRepaired = PredictionRepaired
                     };
                     candidate = null;

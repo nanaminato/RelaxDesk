@@ -37,6 +37,8 @@ switch (args)
 #endif
     case ["--weak-network-recovery"]:
         Console.WriteLine($"PASS {await VideoStallChecks.Run()} weak network recovery checks"); return;
+    case ["--datagram-repair"]:
+        Console.WriteLine($"PASS {await DatagramVideoChecks.Run(includeSockets: false)} video datagram checks"); return;
     case ["--short-optimizations"]:
         await ShortOptimizationChecks.Run(report: true); return;
     case ["--pipeline-metrics"]:
