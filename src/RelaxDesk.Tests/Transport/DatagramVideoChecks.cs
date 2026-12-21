@@ -257,6 +257,51 @@ internal static class DatagramVideoChecks
                 }
             }
         }
+        // A successor can be complete before its own parity arrives. While it
+        // waits for the missing predecessor, late parity must not publish it.
+        foreach (bool stripe in new[] { false, true })
+        foreach (bool repairSuccessor in new[] { false, true })
+        {
+            var link = new Queue<ReadOnlyMemory<byte>>();
+            var tx = new DatagramVideoChannel(1200, (part, _) =>
+            {
+                link.Enqueue(part.ToArray());
+                return ValueTask.CompletedTask;
+            }, _ => throw new InvalidOperationException(), videoGeneration: true)
+            { KeyFrameRepair = true, PredictionRepair = true, StripedRepair = stripe };
+            var rx = new DatagramVideoChannel(1200, (_, _) => throw new InvalidOperationException(),
+                _ => ValueTask.FromResult(link.Dequeue()), videoGeneration: true, clock: new TestClock())
+            {
+                KeyFrameRepair = true, PredictionRepair = true, StripedRepair = stripe,
+                ReorderBudget = _ => 10, AdaptiveReorder = true
+            };
+            var continuity = new VideoContinuity();
+            await tx.Write(frame with { Data = new byte[60000] }, default);
+            Check(continuity.Accept(await rx.Read(default)));
+            link.Clear();
+            var predecessor = new List<byte[]>();
+            var plain = new DatagramVideoChannel(1200, (part, _) =>
+            {
+                predecessor.Add(part.ToArray());
+                return ValueTask.CompletedTask;
+            }, _ => throw new InvalidOperationException(), videoGeneration: true);
+            await plain.Write(frame with { Sequence = 2, KeyFrame = false, Timestamp100Ns = 330000 }, default);
+            foreach (var packet in predecessor.SkipLast(1)) link.Enqueue(packet);
+            await tx.Write(frame with { Sequence = 3, KeyFrame = false, Timestamp100Ns = 660000 }, default);
+            var arriving = link.ToArray();
+            link.Clear();
+            foreach (var (pos, packet) in arriving.Index())
+                if (!repairSuccessor || pos != predecessor.Count + 1) link.Enqueue(packet);
+            link.Enqueue(arriving[^1]);
+            link.Enqueue(predecessor[^1]);
+            await tx.Write(frame with { Sequence = 4, Timestamp100Ns = 990000 }, default);
+            for (int expected = 2; expected <= 4; expected++)
+            {
+                var output = await rx.Read(default);
+                Check(continuity.Accept(output) && output.Sequence == expected && output.Data.SequenceEqual(frame.Data));
+            }
+            Check(rx.Holds == 1 && rx.Salvaged == 1 && rx.ReadStatistics().ReassemblyDepth == 0);
+        }
         int retries = 0, index = 0;
         var forced = new DatagramVideoChannel(1200, (_, _) => ValueTask.CompletedTask,
             _ => retries == 0 ? throw new DatagramSilenceException() : ValueTask.FromResult<ReadOnlyMemory<byte>>(packets[index++]),

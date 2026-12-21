@@ -496,6 +496,9 @@ public sealed partial class DatagramVideoChannel : IVideoFrameChannel
             Volatile.Write(ref _depth, _pending.Count);
         }
         if (assembly.Length != bytes || assembly.Striped != striped) return default;
+        // A complete successor may still occupy a slot during a predecessor
+        // hold. Its remaining parity packets must not complete it a second time.
+        if (assembly.Count == fragments) return default;
         // A newer sequence can arrive first and expire before a lower one.
         // Keep its slot until the prefix expires or a frame advances the watermark.
         if (assembly.Expired(_clock, _observedBitsPerSecond)) return default;
