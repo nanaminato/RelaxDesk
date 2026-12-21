@@ -1,6 +1,28 @@
 import unittest
 
-from video import minute_windows, refinement
+from video import minute_windows, refinement, traffic
+from compare_video import compare
+
+
+class VideoPairs(unittest.TestCase):
+    def test_peak_exact_boundary_and_both_directions(self):
+        rows = [(0, 2, 0, 0, 0, 4), (50_000_000, 3, 0, 0, 0, 2), (100_000_000, 3, 0, 0, 0, 9)]
+        self.assertEqual(traffic(rows), (3, {2: 4, 3: 11}, 11, .1))
+        with self.assertRaises(ValueError):
+            traffic(rows[1:])
+
+    def test_matched_budget_and_zero_baseline(self):
+        base = dict(run="a", seconds=90, budget=0, bps=2_000_000, total=1000, freeze=0,
+                    p95=10, p99=20, max=45, fps=30, relativeAgeP99=35, decodeP99=4, over100PerMinute=0)
+        candidate = dict(base, run="b", budget=6, bps=1_880_000, total=1030, freeze=.2, p99=21)
+        row = compare(base, candidate)
+        self.assertTrue(row["within3Pct"])
+        self.assertIsNone(row["freezePct"])
+        self.assertEqual((row["freezePoints"], row["p99Ms"]), (.2, 1))
+        self.assertFalse(compare(base, dict(candidate, total=1031))["within3Pct"])
+        for key, value in (("bps", 2_000_000), ("seconds", 14), ("device", "other"), ("event", "late"), ("chartSamples", 3)):
+            with self.assertRaises(ValueError):
+                compare(base, dict(candidate, **{key: value}))
 
 
 class RefinementTests(unittest.TestCase):

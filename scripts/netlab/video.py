@@ -3,11 +3,36 @@ import csv
 import json
 import math
 from itertools import pairwise
+from collections import deque
 from pathlib import Path
 import re
 import sys
 
 from analyze import decode
+
+
+def traffic(records):
+    # Include handshake, warmup, media, parity, control and retries in both
+    # directions. Bound history to the sliding window even on a long soak.
+    amounts = {2: 0, 3: 0}
+    window = deque()
+    count = rolling = peak = 0
+    last = start = None
+    for timestamp, src, _, _, _, payload, *_ in records:
+        if start is None:
+            start = timestamp
+        # AF_PACKET delivery may be slightly out of order across CPUs.
+        last = max(last or timestamp, timestamp)
+        while window and window[0][0] <= last - 100_000_000:
+            rolling -= window.popleft()[1]
+        window.append((last, payload))
+        rolling += payload
+        peak = max(peak, rolling)
+        amounts[src] += payload
+        count += 1
+    if not count or last <= start or min(amounts.values()) <= 0:
+        raise ValueError("Empty or one-way trace")
+    return count, amounts, peak, round((last - start) / 1e9, 3)
 
 
 def minute_windows(presents, seconds):
@@ -64,6 +89,9 @@ def summarize(log):
     result = json.loads(one("VIDEO ")[6:])
     if result['seconds'] > 16 and result.get('warmup') != 10:
         raise ValueError("Missing warmup")
+    if (result['frames'] != len(result['presents']) or
+            any(b < a for a, b in pairwise(result['presents']))):
+        raise ValueError("Inconsistent presentation trace")
     if len(result['presents']) != len(result['stamps']) or ('warmup' in result and any(
             t < 0 or t > result["seconds"] * 1000 for t in result['presents'])):
         raise ValueError("Invalid measurement window")
@@ -74,20 +102,18 @@ def summarize(log):
     trace = re.fullmatch(r"trace=([0-9a-f]{32}) packets=(\d+) drops=0 capped=False", one("trace="))
     if not trace:
         raise ValueError(f"{log.name}: incomplete capture")
-    amounts = {2: 0, 3: 0}
-    records = 0
-    for _, src, _, _, _, payload, *_ in decode(log.parent / "trace" / (trace[1] + ".bin")):
-        amounts[src] += payload
-        records += 1
-    if records != int(trace[2]) or min(amounts.values()) <= 0:
+    records, amounts, peak, span = traffic(decode(log.parent / "trace" / (trace[1] + ".bin")))
+    if records != int(trace[2]):
         raise ValueError(f"{log.name}: invalid trace")
     if any(a >= b for a, b in zip(result['stamps'], result['stamps'][1:])):
         raise ValueError(f"{log.name}: repeated/out-of-order display")
     row = dict(run=log.stem, profile=one("netem "), down=amounts[3], up=amounts[2],
-               total=sum(amounts.values()), downDrops=counters['hopDownDrops'], upDrops=counters['hopUpDrops'],
+               total=sum(amounts.values()), peak100ms=peak, traceSeconds=span,
+               downDrops=counters['hopDownDrops'], upDrops=counters['hopUpDrops'],
                rttUs=result["path"]["Quic"]["RttMicroseconds"],
                queueDrops=result["path"]["Quic"]["ReceiverQueueDrops"],
-               missing=result["path"]["Frames"]["MissingFrames"], bps=result["settings"]["Bitrate"])
+               missing=result["path"]["Frames"]["MissingFrames"], bps=result["settings"]["Bitrate"],
+               sourceFps=result["settings"]["FramesPerSecond"])
     row.update((k, round(v, 3) if isinstance(v, float) else v)
                for k, v in result.items() if k not in ("path", "presents", "stamps", "settings"))
     row.update(refinement(lines, result))
