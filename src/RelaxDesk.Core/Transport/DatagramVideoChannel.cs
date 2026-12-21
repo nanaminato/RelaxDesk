@@ -144,6 +144,10 @@ public sealed class DatagramVideoChannel : IVideoFrameChannel
     internal Action? LargeFrameLost { get; init; }
     private long? _lastMinorLoss;
     private readonly Action<string>? _recoveryDiagnostic;
+    private static long _nextPath;
+    private readonly long _path = Interlocked.Increment(ref _nextPath);
+    private sealed record Retirement(int Bytes, long At, List<int> Missing);
+    private Dictionary<long, Retirement>? _retirements;
     private int _sendSamples, _incompleteSamples, _completeSamples, _lateSamples, _repairSamples;
     private long _receivedFragments;
     private readonly byte[] _heartbeatProbe = new byte[12];
@@ -352,7 +356,7 @@ public sealed class DatagramVideoChannel : IVideoFrameChannel
             if (_recoveryDiagnostic is not null && _completeSamples < 8)
             {
                 ++_completeSamples;
-                _recoveryDiagnostic($"quic_video_complete frame={frame.Sequence} key={frame.KeyFrame}");
+                _recoveryDiagnostic($"quic_video_complete frame={frame.Sequence} key={frame.KeyFrame} path={_path} display={frame.DisplayGeneration} video={frame.VideoGeneration}");
             }
             return frame;
         }
@@ -391,6 +395,14 @@ public sealed class DatagramVideoChannel : IVideoFrameChannel
 
         if (sequence <= _retiredSequence)
         {
+            if (_retirements is not null && _retirements.TryGetValue(sequence, out var sample) &&
+                sample.Bytes == bytes && sample.Missing.Remove(index) && sample.Missing.Count == 0)
+            {
+                _retirements.Remove(sequence);
+                double delay = _clock.GetElapsedTime(sample.At).TotalMilliseconds;
+                _recoveryDiagnostic!(FormattableString.Invariant(
+                    $"quic_video_late_coverage frame={sequence} path={_path} all_missing_seen=True delay_ms={delay:F3}"));
+            }
             if (_recoveryDiagnostic is not null && _lateSamples < 32)
             {
                 ++_lateSamples;
@@ -514,7 +526,16 @@ public sealed class DatagramVideoChannel : IVideoFrameChannel
                 {
                     ++_incompleteSamples;
                     long ageMs = (long)_clock.GetElapsedTime(assembly.Started).TotalMilliseconds;
-                    _recoveryDiagnostic($"quic_video_incomplete frame={_pending.GetKeyAtIndex(0)} received={assembly.Count} expected={assembly.Received.Length} header={assembly.Frame is not null} reason={reason} age_ms={ageMs} retired_through={sequence} first_missing={Array.IndexOf(assembly.Received, false)} last_missing={Array.LastIndexOf(assembly.Received, false)}");
+                    long id = _pending.GetKeyAtIndex(0);
+                    int count = assembly.Received.Length - assembly.Count;
+                    // Only the first twelve losses per path, never retain a payload or a bitmap.
+                    var missing = new List<int>(4);
+                    for (int i = 0; i < assembly.Received.Length && missing.Count < 4; i++)
+                        if (!assembly.Received[i]) missing.Add(i);
+                    long at = _clock.GetTimestamp();
+                    if (count <= missing.Count)
+                        (_retirements ??= new()).Add(id, new(assembly.Length, at, missing));
+                    _recoveryDiagnostic($"quic_video_incomplete frame={id} received={assembly.Count} expected={assembly.Received.Length} header={assembly.Frame is not null} reason={reason} age_ms={ageMs} retired_through={sequence} first_missing={missing[0]} last_missing={Array.LastIndexOf(assembly.Received, false)} path={_path} display={assembly.Frame?.DisplayGeneration} video={assembly.Frame?.VideoGeneration} retired_ticks={at} missing={count} indices={string.Join(',', missing)} late_coverage=unknown");
                 }
             }
             if (assembly.Groups is { } groups)

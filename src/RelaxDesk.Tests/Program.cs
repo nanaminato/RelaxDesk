@@ -47,6 +47,8 @@ switch (args)
         await DisplayVideoChannelChecks.Run(); return;
     case ["--automatic-quality-network-model"]:
         AutomaticQualityNetworkChecks.Run(report: true); return;
+    case ["--video-impairment-replay", .. var replayOptions]:
+        await VideoImpairmentReplay.Run(replayOptions); return;
     case ["--datagram-slice-loss"]:
         await DatagramVideoChecks.VerifySliceLoss(); return;
     case ["--datagram-loss-model"]:
@@ -480,6 +482,7 @@ Check(!modeGate.AcceptControl(new Packet("ping-v2", 3, QuicSend: new(2, 1))));
 count += await DatagramVideoChecks.Run(includeSockets: args is not ["--core"]);
 count += await QuicMediaAttachmentChecks.VerifyBootstrapFallback();
 count += await DatagramVideoChecks.VerifySliceLoss();
+count += await VideoImpairmentReplay.Check();
 count += await ShortcutChecks.Run();
 count += await ClipboardChecks.Run();
 count += await ClipboardContentChecks.Run();

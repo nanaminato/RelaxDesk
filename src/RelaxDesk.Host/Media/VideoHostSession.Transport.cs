@@ -661,6 +661,8 @@ internal static partial class VideoHostSession
                     if (!oversized && queueWait > 250)
                     {
                         stale++;
+                        if (stale <= 12)
+                            HostSessionLog.WriteSample($"video_skip reason=queue_age frame={queued.Frame.Sequence} display={queued.Frame.DisplayGeneration} video={queued.Frame.VideoGeneration} wait_ms={(long)queueWait}");
                         Interlocked.Exchange(ref _forceKeyFrame, 1);
                         continue;
                     }
@@ -784,12 +786,14 @@ internal static partial class VideoHostSession
                     }
                     catch (Exception error) when (usingRecoveredUdp && !_session!.IsCancellationRequested && QuicDatagramAttachment.Recoverable(error))
                     {
+                        HostSessionLog.WriteSample($"video_send_failed frame={frame.Sequence} video={frame.VideoGeneration} path=recovered_udp type={error.GetType().Name}");
                         AbortRecoveredPath(error is DatagramFrameSizeException ? "udp-frame-too-large" : "udp-host-send-interrupted");
                         continue;
                     }
                     catch (Exception error) when (!usingStandby && _standbyVideo is not null && !_session!.IsCancellationRequested &&
                         QuicDatagramAttachment.Recoverable(error))
                     {
+                        HostSessionLog.WriteSample($"video_send_failed frame={frame.Sequence} video={frame.VideoGeneration} path=initial_udp type={error.GetType().Name}");
                         RequestTcpFallback(_directTcpStandby ? TcpVideoFallbackProtocol.Reason :
                             error is DatagramFrameSizeException ? "udp-frame-too-large" : "udp-host-send-interrupted");
                         if (error is not DatagramFrameSizeException || !independentlyDecodable)

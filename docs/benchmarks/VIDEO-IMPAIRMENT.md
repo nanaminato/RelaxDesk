@@ -1,0 +1,20 @@
+# 视频分片重放
+
+基准 `bdf2d39ebd2cc09981beb7273e893177f0f60b62`，Windows x64、.NET SDK 11.0.100。运行以下命令生成逐轮 JSONL 与一秒的逐片明细。结果文件放在忽略目录，提交号由同一工作树的 git 命令记录。
+
+```powershell
+New-Item -ItemType Directory -Force artifacts/video-replay
+git rev-parse HEAD > artifacts/video-replay/sha.txt
+dotnet build src/RelaxDesk.Tests -c Release
+dotnet run --no-build --project src/RelaxDesk.Tests -c Release -- --video-impairment-replay > artifacts/video-replay/replay.jsonl
+dotnet run --no-build --project src/RelaxDesk.Tests -c Release -- --video-impairment-replay --trace late-5 > artifacts/video-replay/detail.jsonl
+```
+
+## PR 1 基线与口径
+
+- 调用实际 DatagramVideoChannel 的 Write 和 Read，使用本地虚拟微秒时钟。每秒 30 个带序号的合成媒体包，1280×720 H.264 头，载荷 4800 字节，每半秒固定独立帧 20000 字节，1200 字节分片上限。逐帧检查所有字段、载荷、元数据和单调序号。没有真实压缩或解码。恒定独立帧计划使损伤前后发送字节可比，恢复请求仅通过 KeyFrameRecovery 计数，不驱动编码器。不能从中推断真机恢复时长或画质。
+- 每轮从启动起计 90 秒，种子 71/72/73，正向串行化速率 5 和 20 Mbps，无反向流量、底层拥塞控制或反馈。random05/1/3 分别独立丢 0.5/1/3%，burst 每包以 1/350 概率启动连续 2–5 包丢失，outage 每秒 [100,350) ms 中断，late-N 每三秒让第二帧尾片比后继完整晚 N ms，mixed 为 1% 加晚 4 ms。明细的 Sent 和 Arrival 为相对微秒，null 表示丢失。重复包不重复计费。
+- Admitted 是 VideoContinuity 接受的不同源帧数。Fps 和 Missing 使用此口径。间隔含首尾，整轮最近秩，FreezePercent 为各间隔超过 100 ms 的多余部分之和除以轨迹时长再乘百。RecoveryMs 从连续性首次拒绝到下一次接受，Unrecovered 标记结束时尚未恢复的拒绝事件。末帧丢失且没有后继时看 Missing 和尾间隔。Bytes 是单向应用数据报总字节，含分片头、媒体头、元数据、KeyPayload、PredictedPayload 和 ParityBytes。峰值为对齐的 100 ms 和 1 秒窗口字节。未测线速。
+- 在基准代码加入测试夹具后保存 before.jsonl，再加入诊断保存 pr1.jsonl。72 轮的字节、交付、断档、恢复与间隔逐项相同。夹具的 PeakDepth 从仅交付后读取改为每次收包前也读取，干净轨迹从漏报 0 更正为 1。5 Mbps 种子 71 每轮 16,860,600 字节，干净时 2700 帧、冻结 0%，晚 2/5/10/25/80 ms 均为 2280 帧、30 次断档、冻结 13.33%，随机 1% 为 2035 帧、82 次断档、冻结 20.48%。这是固定 GOP 下的连续性代理值。
+- 开启详细诊断后按本地连接关联号和 path 分段，每路径最多记录前 12 次淘汰、每次至多 4 个缺片索引。仅在缺片全部被后续等长数据报覆盖时记录 quic_video_late_coverage。缺少该记录仍为未知，尤其是缺首片、校验片、超过上限或日志截断时。不能据此认定可解码。retired_ticks 只在同进程内有意义。接收溢出沿用 QuicPathStatistics.ReceiverQueueDrops，发送队列丢弃沿用 HostSend.VideoQueueDrops，另记过期跳帧和触发回退的发送失败。PipelineMetrics 新增窗口 P99，最多 4096 样本，不能把各窗口分位数平均。
+- 仍需专用双机、Android 和网关注入，按 LAN、ICE、直连、Relay 与实际承载分段，验证呈现、输入响应、文字误差、网络总量、资源及 30 分钟稳定性。此处未采集屏幕或输入，未在生产环境注入损伤。回退时按提交逆序 git revert。

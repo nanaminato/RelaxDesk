@@ -5,6 +5,7 @@ namespace RelaxDesk.Core.Media;
 public sealed record StageTiming(string Name, int Samples, double P50Milliseconds, double P95Milliseconds)
 {
     public double? RecentMeanMilliseconds { get; init; }
+    public double P99Milliseconds { get; init; }
 }
 
 public sealed record PipelineSnapshot(long Frames, long ApplicationBytes, double ElapsedSeconds, long Dropped, int QueueDepth, double? CpuPercent, long? WorkingSetBytes, long InvalidSamples, StageTiming[] Stages);
@@ -106,6 +107,7 @@ public sealed class PipelineMetrics
             double P(double q) => sorted[Math.Clamp((int)Math.Ceiling(sorted.Length * q) - 1, 0, sorted.Length - 1)];
             return new StageTiming(pair.Key, sorted.Length, P(.5), P(.95))
             {
+                P99Milliseconds = P(.99),
                 RecentMeanMilliseconds = pair.Value.Where(sample => _clock.GetElapsedTime(sample.At, now).TotalSeconds <= 10)
                     .Average(sample => (double?)sample.Milliseconds)
             };

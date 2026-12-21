@@ -16,7 +16,7 @@ internal static class MetricsChecks
         var clock=new Clock();var metrics=new PipelineMetrics(clock);
         for(int i=0;i<10;i++)metrics.Frame(100000);for(int i=1;i<=100;i++)metrics.Add("decode",i);clock.Advance(2000);
         var first=metrics.Snapshot(7,2);Check(first.Frames==10&&first.ApplicationBytes==1_000_000&&first.ElapsedSeconds==2&&first.Dropped==7&&first.QueueDepth==2);
-        Check(first.Stages is [{Name:"decode",Samples:100,P50Milliseconds:50,P95Milliseconds:95}]);
+        Check(first.Stages is [{Name:"decode",Samples:100,P50Milliseconds:50,P95Milliseconds:95,P99Milliseconds:99}]);
         var rate=PipelineRate.Between(null,first);Check(rate.FramesPerSecond==5&&rate.ApplicationMegabitsPerSecond==4);
         metrics.Frame(500000);clock.Advance(1000);var next=metrics.Snapshot(7,0);rate=PipelineRate.Between(first,next);Check(rate.FramesPerSecond==1&&rate.ApplicationMegabitsPerSecond==4);
         Check(PipelineRate.Between(next,next)==new PipelineRate(0,0));Check(PipelineRate.Between(next,first)==new PipelineRate(0,0));

@@ -240,6 +240,8 @@ jq '{status, capacity_floor, tiers: [.tiers[] | {sessions, mib_s, control_p95_ms
 
 ### 数据报、丢包和拥塞控制
 
+[视频分片重放](benchmarks/VIDEO-IMPAIRMENT.md)给出确定性乱序、随机和连续丢包、断流的运行命令及统计口径。
+
 分片模型只计算独立丢包下的完整帧概率。实测需同时检查帧交付率、超时、队列丢弃和音频间隔。比较 CUBIC 和 BBR 时使用相同负载，交替运行并读取实际生效配置。
 
 ```powershell
