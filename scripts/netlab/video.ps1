@@ -6,6 +6,8 @@ param(
     [ValidateRange(0,3)][int]$Loss=0,
     [ValidateSet(0,2,5,10)][int]$Window=0,
     [ValidateRange(0,10)][int]$TailDelay=0,
+    [ValidateSet('off','late','burst')][string]$Event='off',
+    [switch]$RetryBusy,
     [ValidateSet(0,3,6)][int]$PredictionRepair=0,
     [ValidateSet(0,2,6)][int]$Settle=0,
     [switch]$SampleQuality,
@@ -24,6 +26,8 @@ $variables = @{
     RD_LAB_CAPTURE=(Join-Path (Resolve-Path $OutputDirectory) 'trace')
     RD_VIDEO_WINDOW="$Window"
     RD_VIDEO_DELAY="$TailDelay"
+    RD_VIDEO_EVENT=$Event.ToLowerInvariant()
+    RD_VIDEO_RETRY=if ($RetryBusy) { '1' } else { '0' }
     RD_VIDEO_BITRATE="$Bitrate"
     RD_VIDEO_SECONDS="$Seconds"
     RD_VIDEO_FEC="$PredictionRepair"
@@ -38,6 +42,8 @@ if (($Tablet -or $GatewayLan -or $AdbTransport) -and !($Tablet -and $GatewayLan 
     throw 'Specify GatewayLan, Tablet and AdbTransport together'
 }
 $saved = @{}
+if ($RetryBusy -and ($Tablet -or !$Window)) { throw 'Busy retry requires a Windows reorder experiment' }
+if ($Event -ne 'off' -and ($TailDelay -or $Settle)) { throw 'Run gateway events separately' }
 if ($RecoveryGuard -and $Settle -ne 2) { throw 'Recovery guard requires -Settle 2' }
 if ($SampleQuality -and ($Tablet -or !$Settle)) { throw 'Sampling requires Windows and -Settle' }
 if ($Settle -and ($PredictionRepair -or $Window -or $TailDelay)) { throw 'Run refinement separately' }

@@ -75,6 +75,12 @@ def summarize(log):
     row.update((k, round(v, 3) if isinstance(v, float) else v)
                for k, v in result.items() if k not in ("path", "presents", "stamps", "settings"))
     row.update(refinement(lines, result))
+    if "source" not in row:
+        row['over100PerMinute'] = round(result['over100'] * 60 / result['seconds'], 2)
+    if 'event' in counters:
+        if counters['eventErrors'] or counters['eventCount'] < 1:
+            raise ValueError("Missing or failed UDP events")
+        row.update({key: value for key, value in counters.items() if key.startswith("event")})
     return row
 
 

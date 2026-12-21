@@ -72,12 +72,15 @@ async def paired(profile, scenario, hop):
     udp.setblocking(False)
     udp.bind(bind)
     pairs, endpoints, clients = {}, {}, {}
+    events = VideoEvents(event, loop)
 
     def send(source, destination):
         try:
             data = source.recv(65536)
             if destination in clients:
                 sender = local if tablet and destination == (0, 0) else udp
+                if destination[1] == 0 and event != "off" and events.intercept(sender, data, clients[destination]):
+                    return
                 sender.sendto(data, clients[destination])
         except BlockingIOError:
             pass
@@ -132,10 +135,11 @@ async def paired(profile, scenario, hop):
                     record(*key, sock)
                 for task in tasks:
                     task.cancel()
-                print(json.dumps(dict(hop.advance(True), flows=totals, tcp=len(channels), udp=len(pairs))), flush=True)
+                extra = events.finish() if event != "off" else {}
+                print(json.dumps(dict(hop.advance(True), flows=totals, tcp=len(channels), udp=len(pairs), **extra)), flush=True)
 
 
-gateway, peer, port, rate, delay, loss, trace, lan, tablet = sys.argv[1:]
+gateway, peer, port, rate, delay, loss, trace, lan, tablet, event = sys.argv[1:]
 stage = dict(durationMs=36000, rateMbps=int(rate), delayMs=int(delay), lossPercent=int(loss), queuePackets=96)
 plan = dict(protocol="all", stages=[stage] + [dict(stage, durationMs=2000)] * 2)
 options = {"high_capacity": True} if int(rate) == 500 else {}

@@ -29,15 +29,19 @@ def run(root, target, user, peer, port, rate, delay, loss, *child):
             raise ValueError("Expected a dedicated LAN peer and the mobile test endpoint")
     source = (Path(root) / "src/RelaxNetLab.Linux/packet.py").read_bytes()
     capture = os.getenv("RD_LAB_CAPTURE")
+    event = os.getenv("RD_VIDEO_EVENT") or "off"
+    if event != "off" and (not capture or event not in ("burst", "late") or os.getenv("RD_LAB_VIDEO") != "motion"):
+        raise ValueError("UDP events require an instrumented video run")
     if capture:
         source += b"\n" + Path(__file__).with_name("trace.py").read_bytes()
+    source += b"\n" + Path(__file__).with_name("events.py").read_bytes()
     source += b"\n" + Path(__file__).with_name("pair.py").read_bytes()
     encoded = base64.b64encode(zlib.compress(source)).decode("ascii")
     loader = f"import zlib,base64;exec(zlib.decompress(base64.b64decode('{encoded}')))"
     command = shlex.join(["sudo", "-S", "-p", "", "--", "systemd-run", "--quiet", "--pipe", "--collect", "--wait",
                           "-p", "RuntimeMaxSec=55", "-p", "TimeoutStopSec=2", "-p", "KillMode=control-group",
                           "-p", "ProtectHome=yes", "-p", "PrivateTmp=yes", "-p", "NoNewPrivileges=yes",
-                          "/usr/bin/python3", "-I", "-c", loader, target, peer, port, rate, delay, loss, "1" if capture else "0", lan, tablet])
+                          "/usr/bin/python3", "-I", "-c", loader, target, peer, port, rate, delay, loss, "1" if capture else "0", lan, tablet, event])
     with paramiko.SSHClient() as client:
         client.load_host_keys(str(Path.home() / ".ssh/known_hosts"))
         password = sys.stdin.readline().rstrip("\r\n")
