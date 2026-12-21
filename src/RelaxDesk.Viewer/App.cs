@@ -215,6 +215,14 @@ public sealed class App : Application
                         case ["--relay-server-ui-contracts"]:
                             RelayServersView.Verify(app, new Window { Width = 320, Height = 200 });
                             break;
+                        case ["--office-settle-quality", "software" or "hardware" or "hevc" or "av1"]:
+                            try { OfficeTextQuality.RunSettle(args[1]); }
+                            catch (System.Runtime.InteropServices.ExternalException error)
+                            {
+                                Console.Error.WriteLine($"Settle probe failed for {args[1]}: {error.Message}");
+                                Environment.ExitCode = 2;
+                            }
+                            break;
                         case ["--office-text-quality", "software" or "hardware"]:
                             OfficeTextQuality.Run(args[1] == "hardware");
                             break;

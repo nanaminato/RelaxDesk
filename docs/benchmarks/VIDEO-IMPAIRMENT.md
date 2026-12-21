@@ -63,3 +63,38 @@ mixed 最差轮次为 5 Mbps 种子 72，0→5 ms 从 36.48% 降至 26.08%。纯
 | 6% | 13,032,000 | 42 | 2387 | 83 | 8.55% | 37124 |
 
 同组最差种子 72 为 25.99% / 18.06% / 12.23%。6% 预算下少了 1,080,000 字节预测载荷，且短时峰值上升。合成数据不能证明同画质，未模拟反馈驱动的独立帧节省、拥塞、突发对校验的相关损失或补发。保持离线，任何上线都须另行协商能力，禁止复用旧能力语义。
+
+## PR 5 静态精修字节与文字质量
+
+基准 e9548eb1。使用现有 Release 原生库（本机 SHA-256 为 C24FB48BD97FE3E7E72073C8BB9B487EF026807703C1E9DF07228DBCE788997F），运行以下命令。脚本默认各跑三轮，生成 settle/comparison.csv 与逐轮 JSONL。AV1 需要支持的设备，另跑 `./scripts/benchmark-static-refinement.ps1 -Modes av1`，本机返回 0x8000FFFF，没有兼容的 D3D11 AV1 编码器。
+
+```powershell
+dotnet build src/RelaxDesk.Host -c Release
+dotnet build src/RelaxDesk.Viewer -c Release
+./scripts/benchmark-static-refinement.ps1
+dotnet run --project src/RelaxDesk.Tests -c Release -- --pipeline-metrics
+```
+
+复用 OfficeTextQuality 的 1280×720 文字和误差计算。每轮 30 FPS 时间戳，前 24 帧每帧滚动 6 行像素，随后重复最后画面 6 次，比较同一码流的 0/1/2/6 次精修前缀。输出的 100/300/500/1000 ms 采样按源帧周期取当时最后已输出画面，无新帧则保留旧图。耗时为完整 30 次提交的本机 API 最近秩 P95，包含解码回读。没有真实网络、显示时钟或后续动态 GOP。以下字节为整段编码载荷。
+
+| 8 Mbps 编码路径 | 默认 6 帧 → 候选 | 载荷字节 | 节省 | 亮度 MAE | 彩色语法误差 |
+|---|---|---|---:|---|---|
+| Intel Quick Sync H.264 | 6 → 2 | 714841 → 601513 | 15.85% | 0.319 → 0.321 | 8.862 → 8.864 |
+| Intel Hardware H265 | 6 → 2 | 694696 → 581352 | 16.32% | 0.278 → 0.286 | 8.979 → 8.977 |
+| Microsoft software H264 | 6 → 6 | 475905 → 475905 | 0% | 0.718 → 0.718 | 9.580 → 9.580 |
+
+三轮的上述载荷与误差一致，2/5 Mbps 均保留 6 帧。2 Mbps 硬件 H.264 的第 2 次到第 6 次精修将 MAE 从 1.875 降至 1.420，过早停止会明显退化。脚本标出任一采样亮度或彩色误差升幅超过 5% 的结果供复核。
+
+Host 启动前可设置 `$env:RELAXDESK_STATIC_REFINEMENT_BUDGET='1'`。默认关闭，删除环境变量并重启可回退。只为 DXGI、非 Hybrid、硬件 H.264/HEVC 的连续缓存预测输出试验。目标每帧每像素至少 0.25 bit，前两次已用至少半个标称帧的字节时，取消后四次缓存采集。切换、强制刷新与真实动态帧继续走原路径。阈值仅有单机素材支持。未验证实际 DXGI Host → Viewer 端到端节省、其他驱动与内容、运动重启后的码控或 Hybrid 连带开销。
+
+## 回归入口
+
+```powershell
+dotnet run --project src/RelaxDesk.Tests -c Release -- --core
+dotnet run --project src/RelaxDesk.Tests -c Release -- --weak-network-recovery
+dotnet run --project src/RelaxDesk.Tests -c Release -- --datagram-slice-loss
+dotnet run --project src/RelaxDesk.Tests -c Release -- --datagram-loss-model
+dotnet run --project src/RelaxDesk.Android.Tests -c Release
+```
+
+本轮 Core 通过 31456 项（不含完整 TLS 套件），弱网恢复 286 项，阶段指标 39 项，自动画质模型 179 项。Android 托管测试通过。Windows Viewer、Host 与 Tests Release 构建通过。以上没有替代配对、跨机互通、网关整形和物理验收。

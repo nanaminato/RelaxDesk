@@ -486,6 +486,9 @@ internal static partial class VideoHostSession
         long videoSettingsApplyStarted = 0;
         double videoSettingsEncoderInitMs = 0;
         int pendingStaticSettleFrames = 0;
+        bool limitRefinement = !hybridTextRefinement &&
+            Environment.GetEnvironmentVariable("RELAXDESK_STATIC_REFINEMENT_BUDGET") == "1";
+        int firstSettleBytes = 0;
         CapturedFrame? staticFrame = null;
         byte[]? readbackBuffer = null;
         DxgiCaptureBackend? colorSource = null;
@@ -1220,8 +1223,18 @@ internal static partial class VideoHostSession
                     forceNextKeyFrame &= !encoded.KeyFrame;
                     if (!isStaticSettle)
                     {
+                        firstSettleBytes = 0;
                         if (encoded.KeyFrame) pendingStaticSettleFrames = 0;
                         else if (hasDesktopChange && MediaProtocol.IsStandardVideo(codec)) pendingStaticSettleFrames = 6;
+                    }
+                    else if (limitRefinement && capture is DxgiCaptureBackend && !encoded.KeyFrame &&
+                        encoded.Timestamp == timestamp && configuredBitrate == desiredBitrate)
+                    {
+                        if (pendingStaticSettleFrames == 5) firstSettleBytes = encoded.Data.Length;
+                        if (pendingStaticSettleFrames == 4 &&
+                            StaticRefinementBudget.CanStop(codec, encoder?.Hardware == true, encodedWidth, encodedHeight,
+                                activeVideo.FramesPerSecond, configuredBitrate, firstSettleBytes, encoded.Data.Length))
+                            pendingStaticSettleFrames = 0;
                     }
 
                     encodeMetrics.Add(synthetic ? "generate" : "acquire", captureMs);

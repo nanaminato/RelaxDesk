@@ -13,6 +13,16 @@ internal static class MetricsChecks
     internal static async Task<int> Run()
     {
         int checks=0;void Check(bool value){if(!value)throw new Exception("Live metrics contract");checks++;}
+        foreach (var codec in new[] { MediaCodec.H264, MediaCodec.Hevc })
+        {
+            Check(StaticRefinementBudget.CanStop(codec, true, 1280, 720, 30, 8_000_000, 11860, 6882));
+            Check(!StaticRefinementBudget.CanStop(codec, true, 1280, 720, 30, 2_000_000, 11860, 6882));
+            Check(!StaticRefinementBudget.CanStop(codec, true, 1280, 720, 60, 8_000_000, 11860, 6882));
+            Check(!StaticRefinementBudget.CanStop(codec, true, 1280, 720, 30, 8_000_000, 0, 28000));
+            Check(!StaticRefinementBudget.CanStop(codec, true, 1280, 720, 30, 8_000_000, 79, 109));
+            Check(!StaticRefinementBudget.CanStop(codec, false, 1280, 720, 30, 8_000_000, 28000, 28000));
+        }
+        Check(!StaticRefinementBudget.CanStop(MediaCodec.Av1, true, 1280, 720, 30, 8_000_000, 28000, 28000));
         var clock=new Clock();var metrics=new PipelineMetrics(clock);
         for(int i=0;i<10;i++)metrics.Frame(100000);for(int i=1;i<=100;i++)metrics.Add("decode",i);clock.Advance(2000);
         var first=metrics.Snapshot(7,2);Check(first.Frames==10&&first.ApplicationBytes==1_000_000&&first.ElapsedSeconds==2&&first.Dropped==7&&first.QueueDepth==2);
