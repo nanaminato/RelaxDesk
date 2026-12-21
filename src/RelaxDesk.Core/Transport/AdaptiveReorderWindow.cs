@@ -10,6 +10,25 @@ internal sealed class AdaptiveReorderWindow
     private long expiredSequence;
     private int expiredIndex;
     private long started;
+    private double bestTransit = double.PositiveInfinity;
+    private long sampledAt;
+
+    // Clock offsets cancel within one stream. Let the minimum drift gradually
+    // upward after a path change rather than retaining a stale minimum forever.
+    public void Delivered(long nowMs, long timestamp100Ns)
+    {
+        double transit = nowMs - timestamp100Ns / 10000d;
+        bestTransit = Math.Min(transit, bestTransit + Math.Max(0, nowMs - sampledAt) * .002);
+        sampledAt = nowMs;
+    }
+
+    public int LimitByTransit(long nowMs, long timestamp100Ns, long step100Ns, int cap)
+    {
+        double extra = Math.Max(0, nowMs - timestamp100Ns / 10000d - bestTransit);
+        double frameMs = Math.Clamp(step100Ns / 10000d, 1, 50);
+        if (extra >= frameMs) return 0;
+        return Math.Min(cap, (int)(frameMs - extra));
+    }
 
     public int Budget(long nowMs, int ceiling)
     {

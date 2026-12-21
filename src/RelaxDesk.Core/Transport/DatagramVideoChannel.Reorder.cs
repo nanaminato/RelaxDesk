@@ -17,6 +17,7 @@ public sealed partial class DatagramVideoChannel
     private TimeSpan _limit;
     internal int Holds { get; private set; }
     internal int Salvaged { get; private set; }
+    internal int TransitVetoes { get; private set; }
     internal double LongestHoldMs { get; private set; }
 
     private static (MediaCodec, int, int, long, int) StreamOf(MediaFrame f) =>
@@ -35,6 +36,7 @@ public sealed partial class DatagramVideoChannel
         }
         else if (frame.Sequence != _lastDelivered + 1 || _continuous != StreamOf(frame))
             _continuous = null;
+        if (_continuous is not null) _adaptive?.Delivered(NowMs, frame.Timestamp100Ns);
     }
 
     private (MediaCodec, int, int, long, int)? _lastStream;
@@ -53,8 +55,12 @@ public sealed partial class DatagramVideoChannel
         if (milliseconds is <= 0 or > 10) return false;
         if (_adaptive is not null)
         {
-            milliseconds = _adaptive.Budget(NowMs, milliseconds);
+            long nowMs = NowMs;
+            milliseconds = _adaptive.Budget(nowMs, milliseconds);
             if (milliseconds == 0) return false;
+            milliseconds = _adaptive.LimitByTransit(nowMs, successor.Timestamp100Ns,
+                successor.Timestamp100Ns - predecessor.Timestamp100Ns, milliseconds);
+            if (milliseconds == 0) { TransitVetoes++; return false; }
             _heldMissing = Array.IndexOf(prior.Received, false);
         }
         long now = _clock.GetTimestamp();

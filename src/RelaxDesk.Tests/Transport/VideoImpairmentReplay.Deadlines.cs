@@ -15,6 +15,10 @@ internal static partial class VideoImpairmentReplay
         }
 
         var adaptive = new AdaptiveReorderWindow();
+        adaptive.Delivered(100, 900_000_000);
+        Expect(adaptive.LimitByTransit(166, 900_660_000, 330_000, 7) == 7);
+        Expect(adaptive.LimitByTransit(197, 900_660_000, 330_000, 7) == 2);
+        Expect(adaptive.LimitByTransit(200, 900_660_000, 330_000, 7) == 0);
         Expect(adaptive.Budget(0, 10) == 7 && adaptive.Budget(0, 1) == 1);
         adaptive.Observe(1, 2, 7, 7, false);
         adaptive.Observe(2, 2, 107, 7, false);
@@ -65,11 +69,11 @@ internal static partial class VideoImpairmentReplay
                 [], new byte[100], generation, generation);
             await writer.Write(key, default);
             Expect((await reader.Read(default)).Sequence == 1);
-            await writer.Write(key with { Sequence = 2, Timestamp100Ns = 20, KeyFrame = false, Data = new byte[2000] }, default);
+            await writer.Write(key with { Sequence = 2, Timestamp100Ns = mode == "adaptive" ? 330000 : 20, KeyFrame = false, Data = new byte[2000] }, default);
             var head = wire.Dequeue();
             var tail = wire.Dequeue();
             wire.Enqueue(head);
-            await writer.Write(key with { Sequence = 3, Timestamp100Ns = 30, KeyFrame = false,
+            await writer.Write(key with { Sequence = 3, Timestamp100Ns = mode == "adaptive" ? 660000 : 30, KeyFrame = false,
                 VideoGeneration = mode == "generation" ? 2 : generation }, default);
             if (mode == "new-key") await writer.Write(key with { Sequence = 4, Timestamp100Ns = 40, VideoGeneration = 2 }, default);
             if (mode == "duplicate")
