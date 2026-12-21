@@ -201,6 +201,8 @@ public sealed partial class ViewerWindow
                 bool capHevc444 = _connection.Capabilities.Contains(MediaProtocol.Hevc444);
                 bool capDeflate = _connection.Capabilities.Contains("deflate");
                 var nativePointer = new CaptureMetadataCodec.NativePointerDecoder();
+                bool allowBusyRetry = _connection.ReorderBudget is not null &&
+                    Environment.GetEnvironmentVariable("RELAXDESK_VIDEO_RETRY_BUSY") == "1";
                 bool retryBusyPresent = false;
                 while (!_cancellation.IsCancellationRequested)
                 {
@@ -358,7 +360,7 @@ public sealed partial class ViewerWindow
                             var canvasBefore = sharedGpuMetrics is null ? default : renderer.Timing;
                             ulong busyBefore = renderer.Timing.Busy;
                             bool shown = !deferred && renderer.Present(surface.Surface, frame.Metadata, drawnViewport, showPointer: window._remotePointerVisible, systemPointer: true);
-                            retryBusyPresent = !shown && !deferred && _connection.ReorderBudget is not null &&
+                            retryBusyPresent = !shown && !deferred && allowBusyRetry &&
                                 renderer.Timing.Busy > busyBefore;
                             if (!deferred) sharedGpuMetrics?.RecordCanvas(shown, canvasBefore, renderer.Timing);
                             else _repaintSignal.Set();
