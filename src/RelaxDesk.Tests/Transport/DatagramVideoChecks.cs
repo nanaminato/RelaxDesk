@@ -257,6 +257,36 @@ internal static class DatagramVideoChecks
                 }
             }
         }
+        // Exact wire charges, including parity headers, stay inside each
+        // reservation at both MTUs, even across very large and tiny frames.
+        foreach (int budget in new[] { 3, 6 })
+        foreach (int mtu in new[] { 900, 1200 })
+        {
+            long payload = 0, parityBytes = 0;
+            int parityPackets = 0;
+            var tx = new DatagramVideoChannel(mtu, (part, _) =>
+            {
+                if (part.Span.StartsWith("RDX3"u8))
+                {
+                    parityBytes += part.Length;
+                    parityPackets++;
+                }
+                return ValueTask.CompletedTask;
+            }, _ => throw new InvalidOperationException(), videoGeneration: true)
+            { KeyFrameRepair = true, PredictionRepair = true, StripedRepair = true, PredictionBudgetPercent = budget };
+            for (int i = 1; i <= 100; i++)
+            {
+                int number = i % 22 + 1;
+                int size = number * (mtu - 20) - 150;
+                payload += size;
+                int before = parityPackets;
+                await tx.Write(frame with { Sequence = i, KeyFrame = false, Data = new byte[size] }, default);
+                Check(parityPackets == before || number is >= 4 and <= 16 && parityPackets == before + 2);
+                Check(tx.PredictionParityBytes == parityBytes && parityBytes == parityPackets * mtu &&
+                    parityBytes * (100 - budget) <= payload * budget);
+            }
+            Check(parityPackets > 0);
+        }
         // A successor can be complete before its own parity arrives. While it
         // waits for the missing predecessor, late parity must not publish it.
         foreach (bool stripe in new[] { false, true })
