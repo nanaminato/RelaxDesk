@@ -344,8 +344,25 @@ public sealed partial class ViewerWindow
                 if (ReferenceEquals(window._session, _cancellation) && !_cancellation.IsCancellationRequested) window.ReleaseHeldInputs();
             });
 
+            int gapWindow = Environment.GetEnvironmentVariable("RELAXDESK_VIDEO_REORDER_MS") switch
+            {
+                "2" => 2, "5" => 5, "10" => 10, _ => 0
+            };
+            int ReorderBudget(MediaFrame frame)
+            {
+                if (_keyRecovery.Pending || Volatile.Read(ref _videoPaused) ||
+                    window._videoSettingsSession is not { Ready: true } model) return 0;
+                var settings = model.Current;
+                if (settings.Generation != frame.VideoGeneration) return 0;
+                long last = Interlocked.Read(ref _lastPresentation);
+                if (last == 0) return 0;
+                int remaining = 100 - (int)Math.Ceiling(Stopwatch.GetElapsedTime(last).TotalMilliseconds);
+                return Math.Min(remaining, Math.Min(gapWindow, 500 / settings.FramesPerSecond));
+            }
+
             var client = new SessionClient
             {
+                ReorderBudget = gapWindow == 0 ? null : ReorderBudget,
                 VideoReceiveDiagnostic = DiagnosticLogSetting.Viewer.Detailed
                     ? message => ViewerSessionLog.Record(message, correlationId: _diagnosticId) : null,
                 RequestKeyFrameRepair = !target.RgbLossless && (canOfferUdp || target.RecoverUdpAfterTcpReconnect),

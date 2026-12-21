@@ -139,6 +139,15 @@ MediaFrame Av1(long n, bool key = false) => Frame(n, key) with
 };
 Reject(() => new AvcFrameGate().Accept(Av1(1, true)), "Unnegotiated AV1 accepted");
 var av1Gate = new AvcFrameGate(allowHevc: true, allowAv1: true);
+foreach (var make in new Func<long, bool, MediaFrame>[] { Frame, Hevc, Av1 })
+{
+    var queue = new BoundedAvcQueue(allowHevc: true, allowAv1: true);
+    Check(queue.TryEnqueue(make(1, true), out _) && queue.TryDequeue(out _), "Bootstrap before loss");
+    Check(!queue.TryEnqueue(make(3, false), out _) && !queue.TryEnqueue(make(4, false), out _) &&
+        !queue.TryDequeue(out _), "No dependent samples reach MediaCodec after a network gap");
+    Check(queue.TryEnqueue(make(5, true), out _) && queue.TryDequeue(out var resumed) &&
+        resumed.Action == FrameAction.Reconfigure, "Independent frame restores decoding after loss");
+}
 Check(av1Gate.Accept(Av1(1, true)) == FrameAction.Reconfigure, "Negotiated AV1 starts from keyframe");
 Check(av1Gate.Accept(Av1(2)) == FrameAction.Decode, "Continuous AV1 decode");
 Check(av1Gate.Accept(Hevc(3, true)) == FrameAction.Reconfigure, "AV1 fallback reconfigures as HEVC");

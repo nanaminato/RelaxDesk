@@ -77,6 +77,7 @@ public sealed partial class SessionClient : IDisposable
     public long RepairedFragments => _datagramVideo?.RepairedFragments ?? 0;
     public Action? LargeVideoFrameLost { get; init; }
     public Action<string>? VideoReceiveDiagnostic { get; init; }
+    internal Func<MediaFrame, int>? ReorderBudget { get; init; }
     public string? DiagnosticSessionId { get; private set; }
 
     public ISessionTransport? Transport { get; init; }

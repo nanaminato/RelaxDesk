@@ -299,7 +299,10 @@ public sealed partial class SessionClient
                     Video = _datagramVideo = new DatagramVideoChannel(budget, candidate.SendAsync, receiveVideo,
                         DisplayVersion != 0, VideoVersion != 0, detectSilence: true,
                         missingTailDetected: () => MissingVideoTailDetected?.Invoke(), udpOnly: Network == NetworkMode.Udp,
-                        recoveryDiagnostic: VideoReceiveDiagnostic) { LargeFrameLost = OnLargeFrameLost, KeyFrameRepair = KeyFrameRepair };
+                        recoveryDiagnostic: VideoReceiveDiagnostic)
+                    {
+                        LargeFrameLost = OnLargeFrameLost, KeyFrameRepair = KeyFrameRepair, ReorderBudget = ReorderBudget
+                    };
                     candidate = null;
                 }
             }

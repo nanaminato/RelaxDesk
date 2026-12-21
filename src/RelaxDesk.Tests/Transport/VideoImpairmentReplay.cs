@@ -14,17 +14,43 @@ internal static partial class VideoImpairmentReplay
         public long Now;
         public override long TimestampFrequency => 1_000_000;
         public override long GetTimestamp() => Now;
+        private Alarm? _alarm;
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            if (_alarm != null || period != Timeout.InfiniteTimeSpan) throw new IOException("Expected one deadline");
+            return _alarm = new Alarm(this, Now + dueTime.Ticks / 10, () => callback(state));
+        }
+        public void Advance(long until, CancellationToken ct)
+        {
+            if (_alarm is { } timer && timer.At <= until)
+            {
+                Now = timer.At;
+                timer.Fire();
+                ct.ThrowIfCancellationRequested();
+                throw new IOException("Deadline did not cancel the active receive");
+            }
+            if (until < Now) throw new IOException("Replay time moved backwards");
+            Now = until;
+        }
+        private sealed class Alarm(Clock clock, long at, Action fire) : ITimer
+        {
+            public long At => at;
+            public void Fire() => fire();
+            public bool Change(TimeSpan dueTime, TimeSpan period) => throw new NotSupportedException();
+            public void Dispose() => clock._alarm = null;
+            public ValueTask DisposeAsync() { Dispose(); return default; }
+        }
     }
 
     private sealed record Packet(long Sequence, int Index, bool Parity, byte[] Bytes, long Sent, long? Arrival, bool Duplicate = false);
     private sealed record Scenario(string Name, int Fps = 30, int Mbps = 5, int Seed = 71, int Seconds = 1,
-        bool Single = false, bool Independent = false, MediaCodec Codec = MediaCodec.H264);
+        bool Single = false, bool Independent = false, MediaCodec Codec = MediaCodec.H264, int Window = 0);
     private sealed record Result(Scenario Source, long Bytes, long KeyPayload, long PredictedPayload, long ParityBytes,
         long Peak100Ms, long Peak1s, int Lost, long Repairs, long Discarded, int Delivered, int Admitted,
         double Fps, int Missing, int Requests, int Episodes, double[] RecoveryMs, bool Unrecovered,
         int Samples, double P50Ms, double P95Ms, double P99Ms, double MaxMs,
         double Over100PerMinute, double Over250PerMinute, double Over500PerMinute, double FreezePercent,
-        double? FirstMs, double MaxTransitMs, int PeakDepth);
+        double? FirstMs, double MaxTransitMs, int PeakDepth, int Holds, int Salvaged, double LongestHoldMs);
 
     private static async Task<Result> Measure(Scenario s, TextWriter? trace = null, Action<string>? diagnostic = null)
     {
@@ -60,10 +86,19 @@ internal static partial class VideoImpairmentReplay
         {
             depth = Math.Max(depth, reader!.ReadStatistics().ReassemblyDepth);
             ct.ThrowIfCancellationRequested();
-            if (!incoming.TryDequeue(out var packet)) throw new EndOfStreamException();
-            clock.Now = packet.Arrival!.Value;
+            if (!incoming.TryPeek(out var packet))
+            {
+                clock.Advance((clock.Now / 1_000_000 + 1) * 1_000_000, ct);
+                throw new EndOfStreamException();
+            }
+            clock.Advance(packet.Arrival!.Value, ct);
+            incoming.Dequeue();
             return ValueTask.FromResult<ReadOnlyMemory<byte>>(packet.Bytes);
-        }, true, true, clock, recoveryDiagnostic: diagnostic) { KeyFrameRepair = true };
+        }, true, true, clock, recoveryDiagnostic: diagnostic)
+        {
+            KeyFrameRepair = true,
+            ReorderBudget = s.Window == 0 ? null : _ => Math.Min(s.Window, 500 / s.Fps)
+        };
 
         // Generate a second at a time to keep packet memory bounded. Each starts with an independent frame.
         for (int second = 0; second < s.Seconds; second++)
@@ -162,7 +197,7 @@ internal static partial class VideoImpairmentReplay
             (double)admitted / s.Seconds, s.Seconds * s.Fps - admitted, requests, recoveries.Count + (gap.HasValue ? 1 : 0),
             recoveries.ToArray(), gap.HasValue, intervals.Count, P(.5), P(.95), P(.99), intervals[^1],
             Rate(100), Rate(250), Rate(500), intervals.Sum(x => Math.Max(0, x - 100)) / (10 * s.Seconds),
-            first / 1000d, maxTransit, depth);
+            first / 1000d, maxTransit, depth, reader.Holds, reader.Salvaged, reader.LongestHoldMs);
     }
 
     internal static async Task<int> Check()
@@ -195,14 +230,35 @@ internal static partial class VideoImpairmentReplay
             !log.Any(line => line.Contains("all_missing_seen=True")));
         Expect((await Measure(new("clean", Fps: 60))) is { Admitted: 60, PeakDepth: 1 });
         Expect(JsonSerializer.Serialize(await Measure(new("mixed"))) == JsonSerializer.Serialize(await Measure(new("mixed"))));
-        return checks;
+        foreach (var codec in new[] { MediaCodec.H264, MediaCodec.Hevc, MediaCodec.Av1 })
+        foreach (bool single in new[] { false, true })
+        {
+            foreach (int window in new[] { 2, 5, 10 })
+            foreach (int delay in new[] { 2, 5, 10, 25, 80 })
+            {
+                var result = await Measure(new($"late-{delay}", Single: single, Codec: codec, Window: window));
+                Expect(result.Holds == 1 && result.LongestHoldMs == Math.Min(window, delay) &&
+                    result.Admitted == (delay < window ? 30 : 16) && result.PeakDepth <= 2 &&
+                    result.Episodes == (delay < window ? 0 : 1));
+            }
+            Expect((await Measure(new("late-2", Single: single, Independent: true, Codec: codec, Window: 10))) is
+                { Episodes: 0, Admitted: 29, PeakDepth: <= 2 });
+        }
+        Expect((await Measure(new("header", Window: 10, Single: true))) is { Episodes: 1, PeakDepth: 1 });
+        Expect((await Measure(new("missing", Window: 10))) is { Episodes: 1, PeakDepth: 2, LongestHoldMs: 10 });
+        Expect((await Measure(new("clean", Window: 10))) is { Holds: 0, Admitted: 30 });
+        Expect((await Measure(new("clean", Fps: 60, Window: 10))) is { Holds: 0, Admitted: 60 });
+        Expect((await Measure(new("late-9", Fps: 60, Mbps: 20, Window: 10))).Episodes == 1);
+        return checks + await CheckDeadlines();
     }
 
     internal static async Task Run(string[] options)
     {
+        int window = options is ["--window", "0" or "2" or "5" or "10", ..] ? int.Parse(options[1]) : 0;
+        if (window != 0 || options is ["--window", "0", ..]) options = options[2..];
         if (options is ["--trace", var profile])
         {
-            Console.WriteLine(JsonSerializer.Serialize(await Measure(new(profile), Console.Out)));
+            Console.WriteLine(JsonSerializer.Serialize(await Measure(new(profile, Window: window), Console.Out)));
             return;
         }
         if (options.Length != 0) throw new ArgumentException("Expected [--trace PROFILE]");
@@ -211,6 +267,6 @@ internal static partial class VideoImpairmentReplay
         foreach (int mbps in new[] { 5, 20 })
         foreach (string profileName in new[] { "clean", "random05", "random1", "random3", "burst", "mixed", "outage",
                      "late-2", "late-5", "late-10", "late-25", "late-80" })
-            Console.WriteLine(JsonSerializer.Serialize(await Measure(new(profileName, Mbps: mbps, Seed: seed, Seconds: 90))));
+            Console.WriteLine(JsonSerializer.Serialize(await Measure(new(profileName, Mbps: mbps, Seed: seed, Seconds: 90, Window: window))));
     }
 }

@@ -143,7 +143,10 @@ public sealed partial class SessionClient
                 (Func<CancellationToken, ValueTask<ReadOnlyMemory<byte>>>)candidate.ReceiveAsync;
             var channel = new DatagramVideoChannel(budget, candidate.SendAsync, receiveVideo,
                 DisplayVersion != 0, VideoVersion != 0, detectSilence: true, missingTailDetected: () => MissingVideoTailDetected?.Invoke(),
-                recoveryDiagnostic: diagnostic is null ? VideoReceiveDiagnostic : Report) { LargeFrameLost = OnLargeFrameLost, KeyFrameRepair = KeyFrameRepair };
+                recoveryDiagnostic: diagnostic is null ? VideoReceiveDiagnostic : Report)
+            {
+                LargeFrameLost = OnLargeFrameLost, KeyFrameRepair = KeyFrameRepair, ReorderBudget = ReorderBudget
+            };
             var recovered = new RecoveredVideoPath(candidate, recoveryIce, audioRoot);
             if (Video is not AutoFallbackVideoChannel automatic ||
                 Interlocked.CompareExchange(ref _recoveredVideoPath, recovered, null) is not null)

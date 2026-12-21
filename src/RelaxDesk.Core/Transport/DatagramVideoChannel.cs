@@ -7,7 +7,7 @@ namespace RelaxDesk.Core.Transport;
 
 // Datagram authentication, connection binding, pacing and socket lifetime are
 // owned by the transport supplying these delegates.
-public sealed class DatagramVideoChannel : IVideoFrameChannel
+public sealed partial class DatagramVideoChannel : IVideoFrameChannel
 {
     private static readonly byte[] Heartbeat = [0x52, 0x44, 0x48, 0x31]; // RDH1
     private const uint HeartbeatMagic = 0x31484452; // RDH1
@@ -306,13 +306,24 @@ public sealed class DatagramVideoChannel : IVideoFrameChannel
 
     private async Task<MediaFrame> ReadUntilDeadline(CancellationToken cancellation, TimeSpan deadline)
     {
+        cancellation.ThrowIfCancellationRequested();
+        if (_held is not null) return Deliver(ReleaseSuccessor());
         using var silence = _detectSilence ? CancellationTokenSource.CreateLinkedTokenSource(cancellation) : null;
         silence?.CancelAfter(deadline);
         while (true)
         {
             cancellation.ThrowIfCancellationRequested();
             ReadOnlyMemory<byte> message;
-            try { message = await _receive(silence?.Token ?? cancellation); }
+            try
+            {
+                if (_held is not null)
+                {
+                    var resumed = await WaitForPredecessor(silence?.Token ?? cancellation, silence);
+                    RecordHold(resumed);
+                    return Deliver(resumed);
+                }
+                message = await _receive(silence?.Token ?? cancellation);
+            }
             catch (OperationCanceledException) when (silence?.IsCancellationRequested == true && !cancellation.IsCancellationRequested)
             {
                 ReportRecoveryRead("silence");
@@ -338,28 +349,33 @@ public sealed class DatagramVideoChannel : IVideoFrameChannel
             cancellation.ThrowIfCancellationRequested();
             if (_recoveryDiagnostic is not null) ++_receivedFragments;
             var frame = Add(message.Span);
-            if (frame is null) continue;
-            if (_lastDelivered != 0) Interlocked.Add(ref _missing, frame.Sequence - _lastDelivered - 1);
-            long arrival = _clock.GetTimestamp();
-            if (_lastDelivered != 0 && frame.Sequence - _lastDelivered == 1 && frame.Timestamp100Ns > _lastMediaTimestamp)
-            {
-                double receiveInterval = _clock.GetElapsedTime(_lastArrival, arrival).TotalMilliseconds;
-                double sourceInterval = (frame.Timestamp100Ns - _lastMediaTimestamp) / 10_000d;
-                double sample = Math.Abs(receiveInterval - sourceInterval);
-                Volatile.Write(ref _arrivalJitter, double.IsNaN(_arrivalJitter) ? sample : _arrivalJitter + (sample - _arrivalJitter) / 16);
-            }
-            _lastArrival = arrival;
-            _lastMediaTimestamp = frame.Timestamp100Ns;
-            _lastDelivered = frame.Sequence;
-            _lastTailProbe = null;
-            Interlocked.Increment(ref _delivered);
-            if (_recoveryDiagnostic is not null && _completeSamples < 8)
-            {
-                ++_completeSamples;
-                _recoveryDiagnostic($"quic_video_complete frame={frame.Sequence} key={frame.KeyFrame} path={_path} display={frame.DisplayGeneration} video={frame.VideoGeneration}");
-            }
-            return frame;
+            if (frame is not null) return Deliver(frame);
         }
+    }
+
+    private MediaFrame Deliver(MediaFrame frame)
+    {
+        if (ReorderBudget is not null) ObserveContinuity(frame);
+        if (_lastDelivered != 0) Interlocked.Add(ref _missing, frame.Sequence - _lastDelivered - 1);
+        long arrival = _clock.GetTimestamp();
+        if (_lastDelivered != 0 && frame.Sequence - _lastDelivered == 1 && frame.Timestamp100Ns > _lastMediaTimestamp)
+        {
+            double receiveInterval = _clock.GetElapsedTime(_lastArrival, arrival).TotalMilliseconds;
+            double sourceInterval = (frame.Timestamp100Ns - _lastMediaTimestamp) / 10_000d;
+            double sample = Math.Abs(receiveInterval - sourceInterval);
+            Volatile.Write(ref _arrivalJitter, double.IsNaN(_arrivalJitter) ? sample : _arrivalJitter + (sample - _arrivalJitter) / 16);
+        }
+        _lastArrival = arrival;
+        _lastMediaTimestamp = frame.Timestamp100Ns;
+        _lastDelivered = frame.Sequence;
+        _lastTailProbe = null;
+        Interlocked.Increment(ref _delivered);
+        if (_recoveryDiagnostic is not null && _completeSamples < 8)
+        {
+            ++_completeSamples;
+            _recoveryDiagnostic($"quic_video_complete frame={frame.Sequence} key={frame.KeyFrame} path={_path} display={frame.DisplayGeneration} video={frame.VideoGeneration}");
+        }
+        return frame;
     }
 
     private static bool IsHeartbeat(ReadOnlySpan<byte> message, out long latestSequence)
@@ -416,8 +432,10 @@ public sealed class DatagramVideoChannel : IVideoFrameChannel
             if (fragments == 1)
             {
                 if (_pending.Count == MaxPending && sequence <= _pending.GetKeyAtIndex(0)) return default;
+                var single = MediaProtocol.ReadDatagramFrame(message[HeaderSize..], sequence, _displayGeneration, _videoGeneration);
+                if (ReorderBudget is not null && TryHold(single, null)) return null;
                 RetireThrough(sequence, RetirementReason.NewerFrameCompleted);
-                return MediaProtocol.ReadDatagramFrame(message[HeaderSize..], sequence, _displayGeneration, _videoGeneration);
+                return single;
             }
             if (_pending.Count == MaxPending)
             {
@@ -477,6 +495,7 @@ public sealed class DatagramVideoChannel : IVideoFrameChannel
             ++_repairSamples;
             _recoveryDiagnostic($"quic_video_reassembled frame={sequence} repaired={assembly.Repaired} fragments={fragments}");
         }
+        if (ReorderBudget is not null && TryHold(assembly.Frame!, assembly)) return null;
         RetireThrough(sequence, RetirementReason.NewerFrameCompleted);
         return assembly.Frame;
     }
