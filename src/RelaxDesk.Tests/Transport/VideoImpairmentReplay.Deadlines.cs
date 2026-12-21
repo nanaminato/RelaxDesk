@@ -14,7 +14,21 @@ internal static partial class VideoImpairmentReplay
             checks++;
         }
 
-        foreach (string mode in new[] { "silent", "cancel", "new-key", "generation", "legacy", "duplicate", "busy", "no-key", "closed" })
+        var adaptive = new AdaptiveReorderWindow();
+        Expect(adaptive.Budget(0, 10) == 7 && adaptive.Budget(0, 1) == 1);
+        adaptive.Observe(1, 2, 7, 7, false);
+        adaptive.Observe(2, 2, 107, 7, false);
+        Expect(adaptive.Budget(110, 10) == 2);
+        adaptive.Late(2, 1, 108);
+        Expect(adaptive.Budget(110, 10) == 2);
+        adaptive.Late(2, 2, 109);
+        Expect(adaptive.Budget(110, 10) == 10);
+        for (int i = 0; i < 4; i++) adaptive.Observe(3+i, 1, 200+i*20, 5, false);
+        adaptive.Late(6, 1, 280);
+        Expect(adaptive.Budget(1259, 10) == 0 && adaptive.Budget(1260, 10) == 4);
+        adaptive.Observe(7, 1, 1300, 2, true);
+        Expect(adaptive.Budget(1301, 10) == 4 && adaptive.Budget(1301, 0) == 0);
+        foreach (string mode in new[] { "silent", "cancel", "new-key", "generation", "legacy", "duplicate", "busy", "no-key", "closed", "adaptive" })
         {
             var clock = new Clock();
             var wire = new Queue<byte[]>();
@@ -43,6 +57,7 @@ internal static partial class VideoImpairmentReplay
                 finally { active--; }
             }, mode != "legacy", mode != "legacy", clock, detectSilence: true)
             {
+                AdaptiveReorder = mode == "adaptive",
                 ReorderBudget = frame => mode == "busy" || frame.VideoGeneration == 0 ? 0 : 5
             };
             int generation = mode == "legacy" ? 0 : 1;
@@ -80,7 +95,7 @@ internal static partial class VideoImpairmentReplay
             }
             var result = await pending;
             Expect(active == 0 && result.Sequence == (mode == "new-key" ? 4 : 3));
-            Expect(clock.Now == (mode switch { "silent" or "duplicate" => 8000, "new-key" => 4000, _ => 3000 }));
+            Expect(clock.Now == (mode switch { "silent" or "duplicate" or "adaptive" => 8000, "new-key" => 4000, _ => 3000 }));
             Expect(reader.ReadStatistics().ReassemblyDepth == 0);
             wire.Enqueue(tail);
             await writer.Write(key with { Sequence = 5, Timestamp100Ns = 50, VideoGeneration = mode == "legacy" ? 0 : 2 }, default);

@@ -70,6 +70,7 @@ internal static partial class DeviceRelayChecks
                     OpenDeviceKey = () => ECDsa.Create(_viewerKey.ExportParameters(true)),
                     RequestDirectTcp = false,
                     ReorderBudget = video?.Budget,
+                    AdaptiveReorder = video?.Adaptive == true,
                     RequestPredictionRepair = video?.Parity == true,
                     PredictionRepaired = seq => video?.Repairs.Add(seq),
                     TestVideoReceive = video is { Delay: > 0 } ? video.Impair : null,

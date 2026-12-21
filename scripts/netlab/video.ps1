@@ -5,6 +5,7 @@ param(
     [ValidateSet(5,20)][int]$Rate=20,
     [ValidateRange(0,3)][int]$Loss=0,
     [ValidateSet(0,2,5,10)][int]$Window=0,
+    [switch]$Adaptive,
     [ValidateRange(0,10)][int]$TailDelay=0,
     [ValidateSet('off','late','burst','mixed')][string]$Event='off',
     [switch]$RetryBusy,
@@ -24,7 +25,7 @@ $log = Join-Path $OutputDirectory "$id.log"
 $variables = @{
     RD_LAB_VIDEO='motion'
     RD_LAB_CAPTURE=(Join-Path (Resolve-Path $OutputDirectory) 'trace')
-    RD_VIDEO_WINDOW="$Window"
+    RD_VIDEO_WINDOW=if ($Adaptive) { '-1' } else { "$Window" }
     RD_VIDEO_DELAY="$TailDelay"
     RD_VIDEO_EVENT=$Event.ToLowerInvariant()
     RD_VIDEO_RETRY=if ($RetryBusy) { '1' } else { '0' }
@@ -43,7 +44,8 @@ if (($Tablet -or $GatewayLan -or $AdbTransport) -and !($Tablet -and $GatewayLan 
 }
 $saved = @{}
 if ($Seconds -gt 16 -and $Settle) { throw 'Refinement trace requires a short run' }
-if ($RetryBusy -and ($Tablet -or !$Window)) { throw 'Busy retry requires a Windows reorder experiment' }
+if ($Adaptive -and ($Window -or $Settle)) { throw 'Adaptive selects its own window' }
+if ($RetryBusy -and ($Tablet -or !($Window -or $Adaptive))) { throw 'Busy retry requires a Windows reorder experiment' }
 if ($Event -ne 'off' -and ($TailDelay -or $Settle)) { throw 'Run gateway events separately' }
 if ($RecoveryGuard -and $Settle -ne 2) { throw 'Recovery guard requires -Settle 2' }
 if ($SampleQuality -and ($Tablet -or !$Settle)) { throw 'Sampling requires Windows and -Settle' }

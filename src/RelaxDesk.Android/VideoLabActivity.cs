@@ -53,6 +53,7 @@ public sealed class VideoLabActivity : Activity, ISurfaceHolderCallback
                     RequestKeyFrameRepair = true, RequestQuicFile = true, RequestQuicAttachments = true,
                     RequestQuicControl = true, RequestedInitialVideoSettings = lab.Settings,
                     RequestPredictionRepair = lab.Parity,
+                    AdaptiveReorder = lab.Adaptive,
                     PredictionRepaired = seq => lab.Repairs.Add(seq),
                     ReorderBudget = lab.Budget, TestVideoReceive = lab.Delay == 0 ? null : lab.Impair
                 };

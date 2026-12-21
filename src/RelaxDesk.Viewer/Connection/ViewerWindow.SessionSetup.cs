@@ -344,9 +344,10 @@ public sealed partial class ViewerWindow
                 if (ReferenceEquals(window._session, _cancellation) && !_cancellation.IsCancellationRequested) window.ReleaseHeldInputs();
             });
 
-            int gapWindow = Environment.GetEnvironmentVariable("RELAXDESK_VIDEO_REORDER_MS") switch
+            var reorderOption = Environment.GetEnvironmentVariable("RELAXDESK_VIDEO_REORDER_MS");
+            int gapWindow = reorderOption switch
             {
-                "2" => 2, "5" => 5, "10" => 10, _ => 0
+                "2" => 2, "5" => 5, "10" or "auto" => 10, _ => 0
             };
             int ReorderBudget(MediaFrame frame)
             {
@@ -363,6 +364,7 @@ public sealed partial class ViewerWindow
             var client = new SessionClient
             {
                 ReorderBudget = gapWindow == 0 ? null : ReorderBudget,
+                AdaptiveReorder = reorderOption == "auto",
                 VideoReceiveDiagnostic = DiagnosticLogSetting.Viewer.Detailed
                     ? message => ViewerSessionLog.Record(message, correlationId: _diagnosticId) : null,
                 RequestKeyFrameRepair = !target.RgbLossless && (canOfferUdp || target.RecoverUdpAfterTcpReconnect),

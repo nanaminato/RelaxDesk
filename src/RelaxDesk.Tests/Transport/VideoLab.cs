@@ -19,6 +19,7 @@ internal sealed class VideoLab(int window, int delay, int bitrate, int seconds, 
 {
     public int Delay => delay;
     public int Window => window;
+    public bool Adaptive => window == -1;
     public int Seconds => seconds;
     public int RepairPercent => budget;
     public bool Parity => budget is 3 or 6;
@@ -26,7 +27,7 @@ internal sealed class VideoLab(int window, int delay, int bitrate, int seconds, 
     public int Target => bitrate;
     public VideoSettings Settings => new(30, Parity ? bitrate * (100 - budget) / 100 : bitrate, 1);
     public Func<MediaFrame, int>? Budget => window == 0 ? null : _ =>
-        recovery.Pending || last == 0 || clock.Elapsed.TotalMilliseconds - last > 90 ? 0 : window;
+        recovery.Pending || last == 0 || clock.Elapsed.TotalMilliseconds - last > 90 ? 0 : Adaptive ? 10 : window;
 
     readonly Stopwatch clock = new();
     readonly KeyFrameRecovery recovery = new();

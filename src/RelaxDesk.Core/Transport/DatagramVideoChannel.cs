@@ -438,6 +438,7 @@ public sealed partial class DatagramVideoChannel : IVideoFrameChannel
 
         if (sequence <= _retiredSequence)
         {
+            if (!parity) _adaptive?.Late(sequence, index, NowMs);
             if (_retirements is not null && _retirements.TryGetValue(sequence, out var sample) &&
                 sample.Bytes == bytes && sample.Missing.Remove(index) && sample.Missing.Count == 0)
             {

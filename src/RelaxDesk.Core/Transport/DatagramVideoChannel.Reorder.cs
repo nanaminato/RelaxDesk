@@ -7,6 +7,10 @@ public sealed partial class DatagramVideoChannel
 {
     // Null on normal paths. The consumer can veto a hold for decoder or presentation pressure.
     internal Func<MediaFrame, int>? ReorderBudget { get; init; }
+    private AdaptiveReorderWindow? _adaptive;
+    internal bool AdaptiveReorder { init => _adaptive = value ? new() : null; }
+    private int _heldMissing;
+    private long NowMs => (long)_clock.GetElapsedTime(0, _clock.GetTimestamp()).TotalMilliseconds;
     private (MediaCodec Codec, int Width, int Height, long Display, int Video)? _continuous;
     private MediaFrame? _held;
     private long _holdStarted;
@@ -21,11 +25,19 @@ public sealed partial class DatagramVideoChannel
     private void ObserveContinuity(MediaFrame frame)
     {
         if (frame.KeyFrame && MediaProtocol.IsStandardVideo(frame.Codec))
+        {
+            if (_adaptive is not null && _lastStream != StreamOf(frame))
+            {
+                _lastStream = StreamOf(frame);
+                _adaptive = new();
+            }
             _continuous = StreamOf(frame);
+        }
         else if (frame.Sequence != _lastDelivered + 1 || _continuous != StreamOf(frame))
             _continuous = null;
     }
 
+    private (MediaCodec, int, int, long, int)? _lastStream;
     private bool TryHold(MediaFrame successor, Assembly? completed)
     {
         if (_held is not null || successor.KeyFrame || _continuous is null ||
@@ -39,6 +51,12 @@ public sealed partial class DatagramVideoChannel
 
         int milliseconds = ReorderBudget!(successor);
         if (milliseconds is <= 0 or > 10) return false;
+        if (_adaptive is not null)
+        {
+            milliseconds = _adaptive.Budget(NowMs, milliseconds);
+            if (milliseconds == 0) return false;
+            _heldMissing = Array.IndexOf(prior.Received, false);
+        }
         long now = _clock.GetTimestamp();
         // Conservative even for large frames. Don't turn an old assembly into playback backlog.
         long oldest = Math.Min(prior.Started, completed?.Started ?? now);
@@ -73,6 +91,7 @@ public sealed partial class DatagramVideoChannel
         double wait = _clock.GetElapsedTime(_holdStarted).TotalMilliseconds;
         LongestHoldMs = Math.Max(LongestHoldMs, wait);
         bool salvaged = delivered.Sequence == _lastDelivered + 1;
+        _adaptive?.Observe(_lastDelivered + 1, _heldMissing, NowMs, wait, salvaged);
         if (salvaged) Salvaged++;
         if (Holds <= 12)
             _recoveryDiagnostic?.Invoke(FormattableString.Invariant(

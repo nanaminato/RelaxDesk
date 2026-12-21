@@ -303,6 +303,7 @@ public sealed partial class SessionClient
                         recoveryDiagnostic: VideoReceiveDiagnostic)
                     {
                         LargeFrameLost = OnLargeFrameLost, KeyFrameRepair = KeyFrameRepair, ReorderBudget = ReorderBudget,
+                        AdaptiveReorder = AdaptiveReorder,
                         PredictionRepair = PredictionRepair, PredictionRepaired = PredictionRepaired
                     };
                     candidate = null;
