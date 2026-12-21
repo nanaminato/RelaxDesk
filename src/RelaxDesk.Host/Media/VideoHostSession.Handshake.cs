@@ -122,6 +122,7 @@ internal static partial class VideoHostSession
         private bool _microphoneAvailable;
         private string? _microphoneUnavailable;
         private bool _repairKeys;
+        private int _predictionBudget;
         private bool _mediaClock;
         private RelayFrameWindow? _relayWindow;
         private bool _offerAudioDatagrams;
@@ -511,6 +512,12 @@ internal static partial class VideoHostSession
                 _relayWindow = new();
             }
             if (_repairKeys) approved.Add(DatagramVideoChannel.RepairCapability);
+            // Only the synthetic N90 fixture reserves bitrate for RDX2. Never send it
+            // based solely on the existing key-frame capability.
+            if (_repairKeys && backend == "test-clipboard-files" &&
+                hello.Capabilities?.Count(static x => x == DatagramVideoChannel.PredictionCapability) == 1)
+                _predictionBudget = Environment.GetEnvironmentVariable("RD_VIDEO_FEC") switch { "3" => 3, "6" => 6, _ => 0 };
+            if (_predictionBudget > 0) approved.Add(DatagramVideoChannel.PredictionCapability);
 
             _offerAudioDatagrams = _opusFormat is not null && _audioRecovery && (_offerQuic || _recoverVideo) &&
                 hello.Capabilities?.Contains(OpusAudioDatagrams.Capability) == true;
@@ -661,7 +668,8 @@ internal static partial class VideoHostSession
             _videoChannel = _quicBudget != 0
                 ? new DatagramVideoChannel(_quicBudget,
                     hello.Network == NetworkMode.Auto ? _datagrams!.SendVideoWithStallLimitAsync : _datagrams!.SendAsync,
-                    _datagrams!.ReceiveAsync, _displayVersion != 0, _video is not null) { KeyFrameRepair = _repairKeys }
+                    _datagrams!.ReceiveAsync, _displayVersion != 0, _video is not null)
+                    { KeyFrameRepair = _repairKeys, PredictionRepair = _predictionBudget > 0, PredictionBudgetPercent = _predictionBudget }
                 : new TcpTlsVideoChannel(media!, _displayVersion != 0, _video is not null);
             _standbyVideo = (_directTcpStandby || _quicBudget != 0 || _recoverVideo) && _standbyMedia is not null
                 ? new TcpTlsVideoChannel(_standbyMedia, _displayVersion != 0, _video is not null) : null;

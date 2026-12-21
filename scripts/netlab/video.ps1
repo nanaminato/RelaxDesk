@@ -6,6 +6,7 @@ param(
     [ValidateRange(0,3)][int]$Loss=0,
     [ValidateSet(0,2,5,10)][int]$Window=0,
     [ValidateRange(0,10)][int]$TailDelay=0,
+    [ValidateSet(0,3,6)][int]$PredictionRepair=0,
     [ValidateRange(5,16)][int]$Seconds=14,
     [ValidateRange(100000,10000000)][int]$Bitrate=2000000,
     [string]$GatewayLan, [string]$Tablet, [int]$AdbTransport,
@@ -22,6 +23,7 @@ $variables = @{
     RD_VIDEO_DELAY="$TailDelay"
     RD_VIDEO_BITRATE="$Bitrate"
     RD_VIDEO_SECONDS="$Seconds"
+    RD_VIDEO_FEC="$PredictionRepair"
     RD_LAB_LAN=$GatewayLan
     RD_LAB_TABLET=$Tablet
     RD_VIDEO_ADB="$AdbTransport"

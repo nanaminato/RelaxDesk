@@ -50,6 +50,7 @@ public sealed partial class SessionClient
         MediaProtocol.H264444ShortGop,
         RelayVideoBudget.Progress, MediaLatency.Capability,
         DatagramVideoChannel.RepairCapability,
+        DatagramVideoChannel.PredictionCapability,
         VideoPauseProtocol.Capability,
         WallpaperThumbnailProtocol.Capability
     ];
@@ -268,6 +269,7 @@ public sealed partial class SessionClient
         bool requestRepair = RequestKeyFrameRepair && userName is not null && !DeflateOnly &&
             (requestedNetwork is not null || requestDirectAfterTcpReconnect || requestIceAfterTcpReconnect);
         if (requestRepair) offered.Add(DatagramVideoChannel.RepairCapability);
+        if (requestRepair && RequestPredictionRepair) offered.Add(DatagramVideoChannel.PredictionCapability);
         if (RequestVideoPause) offered.Add(VideoPauseProtocol.Capability);
         if (RequestWallpaperThumbnail) offered.Add(WallpaperThumbnailProtocol.Capability);
         if (RequestEncoderStatus) offered.Add(VideoEncoderStatusProtocol.CaptureSizeCapability);
@@ -685,6 +687,10 @@ public sealed partial class SessionClient
         (_supportsIceRecovery, KeyFrameRepair) = ValidateVideoRecovery(approval,
             requestIceRecovery || requestIceAfterTcpReconnect, requestRepair,
             Count(QuicRecoveryProtocol.IceCapability), Count(DatagramVideoChannel.RepairCapability));
+        int prediction = Count(DatagramVideoChannel.PredictionCapability);
+        if (prediction > 1 || prediction == 1 && (!KeyFrameRepair || !RequestPredictionRepair))
+            throw new AuthenticationException("Invalid prediction parity negotiation");
+        PredictionRepair = prediction == 1;
 
         if (audioFormatMarkers.Count > 1 || audioFormatMarkers.Count == 1 &&
             (audioFormatMarkers[0] != opusOffer || approval.AudioTicket is null ||

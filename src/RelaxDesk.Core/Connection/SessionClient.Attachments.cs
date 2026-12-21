@@ -302,7 +302,8 @@ public sealed partial class SessionClient
                         missingTailDetected: () => MissingVideoTailDetected?.Invoke(), udpOnly: Network == NetworkMode.Udp,
                         recoveryDiagnostic: VideoReceiveDiagnostic)
                     {
-                        LargeFrameLost = OnLargeFrameLost, KeyFrameRepair = KeyFrameRepair, ReorderBudget = ReorderBudget
+                        LargeFrameLost = OnLargeFrameLost, KeyFrameRepair = KeyFrameRepair, ReorderBudget = ReorderBudget,
+                        PredictionRepair = PredictionRepair, PredictionRepaired = PredictionRepaired
                     };
                     candidate = null;
                 }

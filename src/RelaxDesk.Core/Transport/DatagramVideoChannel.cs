@@ -15,6 +15,14 @@ public sealed partial class DatagramVideoChannel : IVideoFrameChannel
     public static readonly TimeSpan SilenceLimit = TimeSpan.FromSeconds(3);
     private const uint Magic = 0x31464452; // RDF1
     public const string RepairCapability = "video-key-xor8-v1";
+    public const string PredictionCapability = "video-prediction-xor8-lab-v1";
+    private const uint PredictionMagic = 0x32584452; // RDX2, independent opt-in
+    public bool PredictionRepair { get; init; }
+    public int PredictionBudgetPercent { get; init; } = 6;
+    internal Action<long>? PredictionRepaired { get; init; }
+    public long RepairedPredictions { get; private set; }
+    public long PredictionParityBytes { get; private set; }
+    private long _repairCredit;
     private const uint RepairMagic = 0x31584452; // RDX1
     private const int GroupSize = 8;
     public bool KeyFrameRepair { get; init; }
@@ -43,6 +51,7 @@ public sealed partial class DatagramVideoChannel : IVideoFrameChannel
         public readonly byte[] Bytes;
         public readonly int Size;
         public bool HasParity;
+        public bool Prediction;
 
         public RepairGroup(int size)
         {
@@ -210,7 +219,20 @@ public sealed partial class DatagramVideoChannel : IVideoFrameChannel
         // then affect different groups without changing the receiver format.
         const int lanes = 8;
         int fragments = (int)((length + _fragmentBytes - 1) / _fragmentBytes);
-        byte[]? parity = KeyFrameRepair && frame.KeyFrame && MediaProtocol.IsStandardVideo(frame.Codec) && length > _fragmentBytes
+        // Test sessions reserve 3 or 6% from their encoder target. Charge exact parity bytes
+        // against actual payload, never accumulate more than two parity packets of credit.
+        bool protectPrediction = false;
+        if (PredictionRepair && PredictionBudgetPercent is 3 or 6 && KeyFrameRepair && MediaProtocol.IsStandardVideo(frame.Codec))
+        {
+            long charge = headerOffset * (100L - PredictionBudgetPercent);
+            _repairCredit = Math.Min(2 * charge, _repairCredit + (long)frame.Data.Length * PredictionBudgetPercent);
+            if (!frame.KeyFrame && fragments is >= 2 and <= GroupSize && _repairCredit >= charge)
+            {
+                protectPrediction = true;
+                _repairCredit -= charge;
+            }
+        }
+        byte[]? parity = KeyFrameRepair && (frame.KeyFrame || protectPrediction) && MediaProtocol.IsStandardVideo(frame.Codec) && length > _fragmentBytes
             ? System.Buffers.ArrayPool<byte>.Shared.Rent(headerOffset * lanes) : null;
         try
         {
@@ -243,7 +265,7 @@ public sealed partial class DatagramVideoChannel : IVideoFrameChannel
                         if (column == 0)
                         {
                             datagram.AsSpan(0, HeaderSize).CopyTo(block);
-                            BinaryPrimitives.WriteUInt32LittleEndian(block, RepairMagic);
+                            BinaryPrimitives.WriteUInt32LittleEndian(block, protectPrediction ? PredictionMagic : RepairMagic);
                             block[HeaderSize..].Clear();
                         }
                         Xor(block[HeaderSize..], datagram.AsSpan(HeaderSize, count));
@@ -253,7 +275,10 @@ public sealed partial class DatagramVideoChannel : IVideoFrameChannel
                 }
                 if (parity is not null)
                     for (int lane = 0; lane < groups; lane++)
+                    {
                         await _send(parity.AsMemory(lane * headerOffset, headerOffset), cancellation);
+                        if (protectPrediction) PredictionParityBytes += headerOffset;
+                    }
             }
         }
         finally
@@ -395,7 +420,8 @@ public sealed partial class DatagramVideoChannel : IVideoFrameChannel
     {
         if (message.Length < HeaderSize || message.Length > HeaderSize + _fragmentBytes) return default;
         uint magic = BinaryPrimitives.ReadUInt32LittleEndian(message);
-        bool parity = KeyFrameRepair && magic == RepairMagic;
+        bool prediction = PredictionRepair && magic == PredictionMagic;
+        bool parity = KeyFrameRepair && (magic == RepairMagic || prediction);
         if (!parity && magic != Magic) return default;
 
         long sequence = BinaryPrimitives.ReadInt64LittleEndian(message[4..]);
@@ -406,6 +432,7 @@ public sealed partial class DatagramVideoChannel : IVideoFrameChannel
         if (index < 0 || index >= fragments) return default;
         int offset = index * _fragmentBytes;
         if (parity && (fragments == 1 || index % GroupSize != 0)) return default;
+        if (prediction && fragments > GroupSize) return default;
         if (message.Length != HeaderSize + (parity ? _fragmentBytes : Math.Min(_fragmentBytes, bytes - offset))) return default;
         if (parity && sequence <= _retiredSequence) return default;
 
@@ -456,12 +483,15 @@ public sealed partial class DatagramVideoChannel : IVideoFrameChannel
             if (assembly.Received[index]) return default;
             StoreFragment(assembly, sequence, index, message[HeaderSize..]);
         }
-        if (KeyFrameRepair && assembly.Count < fragments && assembly.Frame?.KeyFrame != false)
+        if (KeyFrameRepair && assembly.Count < fragments &&
+            (assembly.Frame?.KeyFrame != false || PredictionRepair && fragments <= GroupSize))
         {
             int start = index - index % GroupSize;
             var groups = assembly.Groups ??= new();
             if (!groups.TryGetValue(start, out var group)) groups[start] = group = new(_fragmentBytes);
             if (parity && group.HasParity) return default;
+            if (PredictionRepair && parity && assembly.Frame is { } known && known.KeyFrame == prediction) return default;
+            if (parity) group.Prediction = prediction;
             group.HasParity |= parity;
             Xor(group.Bytes, message[HeaderSize..]);
             if (group.HasParity)
@@ -477,6 +507,14 @@ public sealed partial class DatagramVideoChannel : IVideoFrameChannel
                 {
                     int size = Math.Min(bytes - missing * _fragmentBytes, _fragmentBytes);
                     StoreFragment(assembly, sequence, missing, group.Bytes.AsSpan(0, size));
+                    if (PredictionRepair && assembly.Frame is { } header && (group.Prediction == header.KeyFrame ||
+                        group.Prediction && !MediaProtocol.IsStandardVideo(header.Codec)))
+                        throw new InvalidDataException("Inconsistent video parity type");
+                    if (group.Prediction)
+                    {
+                        RepairedPredictions++;
+                        PredictionRepaired?.Invoke(sequence);
+                    }
                     RepairedFragments++;
                     assembly.Repaired++;
                 }

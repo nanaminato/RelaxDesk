@@ -72,6 +72,9 @@ public sealed partial class SessionClient : IDisposable
     private long _preparedRecoveryControl;
 
     public bool RequestKeyFrameRepair { get; init; }
+    internal bool RequestPredictionRepair { get; init; }
+    internal Action<long>? PredictionRepaired { get; init; }
+    internal bool PredictionRepair { get; private set; }
     public Func<bool>? VideoBootstrapStalled { get; init; }
     public bool KeyFrameRepair { get; private set; }
     public long RepairedFragments => _datagramVideo?.RepairedFragments ?? 0;

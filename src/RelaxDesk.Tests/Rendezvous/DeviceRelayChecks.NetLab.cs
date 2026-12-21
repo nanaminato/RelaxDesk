@@ -70,6 +70,8 @@ internal static partial class DeviceRelayChecks
                     OpenDeviceKey = () => ECDsa.Create(_viewerKey.ExportParameters(true)),
                     RequestDirectTcp = false,
                     ReorderBudget = video?.Budget,
+                    RequestPredictionRepair = video?.Parity == true,
+                    PredictionRepaired = seq => video?.Repairs.Add(seq),
                     TestVideoReceive = video is { Delay: > 0 } ? video.Impair : null,
                     OpenIceVideo = mode == "P2P" ? () => LibjuiceIceVideoPath.TryOpen() : null,
                     ConnectQuic = (endpoint, certificate) =>

@@ -42,7 +42,7 @@ public sealed class VideoLabActivity : Activity, ISurfaceHolderCallback
             var surface = holder.Surface!;
             string report = await Task.Run(async () =>
             {
-                var lab = new VideoLab(int.Parse(input[4]), int.Parse(input[5]), int.Parse(input[6]), int.Parse(input[7]));
+                var lab = new VideoLab(int.Parse(input[4]), int.Parse(input[5]), int.Parse(input[6]), int.Parse(input[7]), int.Parse(input[8]));
                 using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
                 using var viewer = new SessionClient
                 {
@@ -51,6 +51,8 @@ public sealed class VideoLabActivity : Activity, ISurfaceHolderCallback
                     RequestDirectTcp = false, ConnectQuic = MobileQuicDatagrams.Connect,
                     RequestKeyFrameRepair = true, RequestQuicFile = true, RequestQuicAttachments = true,
                     RequestQuicControl = true, RequestedInitialVideoSettings = lab.Settings,
+                    RequestPredictionRepair = lab.Parity,
+                    PredictionRepaired = seq => lab.Repairs.Add(seq),
                     ReorderBudget = lab.Budget, TestVideoReceive = lab.Delay == 0 ? null : lab.Impair
                 };
                 await viewer.ConnectWithPassword(input[0], 48200, input[1], input[2], input[3],

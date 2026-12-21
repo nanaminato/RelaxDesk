@@ -31,7 +31,7 @@ internal static partial class DeviceRelayChecks
             await Adb(files + "mkdir -p files");
             await Adb(files + "rm -f files/report");
             await Adb(files + "\"sh -c 'cat > files/request'\"",
-                string.Join('\n', lan, _fingerprint, _user, _password, lab.Window, lab.Delay, lab.Settings.Bitrate, lab.Seconds));
+                string.Join('\n', lan, _fingerprint, _user, _password, lab.Window, lab.Delay, lab.Target, lab.Seconds, lab.RepairPercent));
             await Adb($"am start --user 0 -n {package}/.Run");
 
             async Task<string> Result()

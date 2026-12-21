@@ -15,12 +15,16 @@ using RelaxDesk.Mobile.Media;
 #endif
 
 // Linked only into Windows integration tests and the separate Android QA package.
-internal sealed class VideoLab(int window, int delay, int bitrate, int seconds)
+internal sealed class VideoLab(int window, int delay, int bitrate, int seconds, int budget)
 {
     public int Delay => delay;
     public int Window => window;
     public int Seconds => seconds;
-    public VideoSettings Settings => new(30, bitrate, 1);
+    public int RepairPercent => budget;
+    public bool Parity => budget is 3 or 6;
+    public readonly HashSet<long> Repairs = [];
+    public int Target => bitrate;
+    public VideoSettings Settings => new(30, Parity ? bitrate * (100 - budget) / 100 : bitrate, 1);
     public Func<MediaFrame, int>? Budget => window == 0 ? null : _ =>
         recovery.Pending || last == 0 || clock.Elapsed.TotalMilliseconds - last > 90 ? 0 : window;
 
@@ -34,7 +38,8 @@ internal sealed class VideoLab(int window, int delay, int bitrate, int seconds)
         int.Parse(Environment.GetEnvironmentVariable("RD_VIDEO_WINDOW") ?? "0"),
         int.Parse(Environment.GetEnvironmentVariable("RD_VIDEO_DELAY") ?? "0"),
         int.Parse(Environment.GetEnvironmentVariable("RD_VIDEO_BITRATE") ?? "2000000"),
-        int.Parse(Environment.GetEnvironmentVariable("RD_VIDEO_SECONDS") ?? "12"));
+        int.Parse(Environment.GetEnvironmentVariable("RD_VIDEO_SECONDS") ?? "12"),
+        int.Parse(Environment.GetEnvironmentVariable("RD_VIDEO_FEC") ?? "0"));
 
     private sealed class Output : IDisposable
     {
@@ -120,6 +125,8 @@ internal sealed class VideoLab(int window, int delay, int bitrate, int seconds)
     )
     {
         var channel = viewer.MeasurementChannel ?? throw new IOException("Missing QUIC video");
+        if (channel.PredictionRepair != Parity || viewer.VideoSettings?.Bitrate != Settings.Bitrate)
+            throw new IOException("Prediction budget mismatch");
         var display = new DisplayViewerSession(viewer.DisplayState!, viewer.DisplayVersion == DisplayProtocol.TopologyVersion);
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct);
         var token = lifetime.Token;
@@ -241,6 +248,7 @@ internal sealed class VideoLab(int window, int delay, int bitrate, int seconds)
             device = Device(), first.Width, first.Height, first.HardwareEncoded, settings = viewer.VideoSettings,
             window, delay, injected, seconds, received, bytes, keys, requests, blocked, retries, recoveredPresents,
             channel.Holds, channel.Salvaged, channel.LongestHoldMs, channel.RepairedFragments,
+            budget, channel.RepairedPredictions, repairedOutputs = stamps.Count(Repairs.Contains),
             path = viewer.ReadVideoNetworkStatistics(), frames = presents.Count, fps = presents.Count / (double)seconds,
             p95 = P(.95), p99 = P(.99), max = gaps[^1], over100 = gaps.Count(g => g > 100),
             freeze = gaps.Sum(g => Math.Max(0, g - 100)) / (10 * seconds), presents, stamps

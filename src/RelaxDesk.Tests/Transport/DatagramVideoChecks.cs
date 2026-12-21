@@ -182,6 +182,42 @@ internal static class DatagramVideoChecks
             var incomplete = new DatagramVideoChannel(1200, (_, _) => ValueTask.CompletedTask,
                 _ => ValueTask.FromResult<ReadOnlyMemory<byte>>(loss.Dequeue()), videoGeneration: true) { KeyFrameRepair = true };
             Check((await incomplete.Read(CancellationToken.None)).Sequence == 2);
+
+            var predictive = key with { Sequence = 2, KeyFrame = false, Data = key.Data[..5000] };
+            wire.Clear();
+            await sender.Write(predictive, default);
+            Check(wire.Count == 5 && sender.PredictionParityBytes == 0);
+            var experimental = new DatagramVideoChannel(1200, (bytes, _) =>
+            {
+                wire.Add(bytes.ToArray());
+                return ValueTask.CompletedTask;
+            }, _ => throw new InvalidOperationException(), videoGeneration: true)
+            { KeyFrameRepair = true, PredictionRepair = true };
+            await experimental.Write(key, default);
+            wire.Clear();
+            await experimental.Write(predictive, default);
+            Check(wire.Count == 6 && experimental.PredictionParityBytes == 1200);
+            var protectedFrame = wire.ToArray();
+            wire.Clear();
+            await experimental.Write(key with { Sequence = 3 }, default);
+            foreach (var (enabled, omitted, expected) in new[]
+                     { (true, 0, 2), (true, 4, 2), (true, -1, 3), (false, 0, 3) })
+            {
+                var packetsLeft = protectedFrame.Where((_, i) => omitted < 0 ? i >= 2 : i != omitted);
+                var input = new Queue<byte[]>(packetsLeft.Reverse().Concat(wire));
+                var rx = new DatagramVideoChannel(1200, (_, _) => ValueTask.CompletedTask,
+                    _ => ValueTask.FromResult<ReadOnlyMemory<byte>>(input.Dequeue()), videoGeneration: true)
+                    { KeyFrameRepair = true, PredictionRepair = enabled };
+                var output = await rx.Read(default);
+                Check(output.Sequence == expected && output.Data.SequenceEqual(expected == 2 ? predictive.Data : key.Data));
+                Check(rx.RepairedPredictions == (expected == 2 ? 1 : 0));
+            }
+            for (int i = 1; i <= 100; i++)
+            {
+                wire.Clear();
+                await experimental.Write(predictive with { Sequence = 3 + i }, default);
+                Check(experimental.PredictionParityBytes * 94 <= (2 * key.Data.Length + (i + 1) * predictive.Data.Length) * 6);
+            }
         }
         int retries = 0, index = 0;
         var forced = new DatagramVideoChannel(1200, (_, _) => ValueTask.CompletedTask,
