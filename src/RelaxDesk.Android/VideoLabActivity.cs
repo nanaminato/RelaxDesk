@@ -43,6 +43,7 @@ public sealed class VideoLabActivity : Activity, ISurfaceHolderCallback
             string report = await Task.Run(async () =>
             {
                 var lab = new VideoLab(int.Parse(input[4]), int.Parse(input[5]), int.Parse(input[6]), int.Parse(input[7]), int.Parse(input[8]));
+                if (lab.Seconds is > 16 and <= 1200) stop.CancelAfter(TimeSpan.FromSeconds(lab.Seconds + 23));
                 using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
                 using var viewer = new SessionClient
                 {
@@ -63,7 +64,9 @@ public sealed class VideoLabActivity : Activity, ISurfaceHolderCallback
                 await viewer.WriteControl(new Packet("display-ready-v2", 1, DisplayGeneration: first.DisplayGeneration), stop.Token);
                 return lab.Measure(viewer, first, stop.Token, surface);
             });
-            File.WriteAllText(Path.Combine(root, "report"), "VIDEO " + report);
+            var temp = Path.Combine(root, "partial");
+            File.WriteAllText(temp, "VIDEO " + report);
+            File.Move(temp, Path.Combine(root, "report"), true);
         }
         catch (Exception error)
         {

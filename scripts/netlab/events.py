@@ -5,6 +5,7 @@ class VideoEvents:
     def __init__(self, mode, loop):
         self.mode, self.loop = mode, loop
         self.packets = self.count = self.errors = 0
+        self.lost = 0
         self.pending = None
         self.total_ms = 0.
 
@@ -12,10 +13,11 @@ class VideoEvents:
         self.packets += 1
         if self.packets < 200:
             return False
-        if self.mode == "burst" and self.packets % 200 in (0, 1):
+        if self.mode in ("burst", "mixed") and self.packets % 200 in (0, 1):
             self.count += 1
+            self.lost += 1
             return True
-        if self.mode == "late" and self.packets % 100 == 0 and self.pending is None:
+        if self.mode in ("late", "mixed") and self.packets % 100 == 0 and self.pending is None:
             start = self.loop.time()
 
             def release():
@@ -36,4 +38,5 @@ class VideoEvents:
             self.pending.cancel()
         return dict(event=self.mode, eventPackets=self.packets, eventCount=self.count,
                     eventErrors=self.errors, eventCancelled=int(self.pending is not None),
-                    eventMeanMs=round(self.total_ms / max(1, self.count), 3))
+                    eventLost=self.lost, eventDelayed=self.count - self.lost,
+                    eventMeanMs=round(self.total_ms / max(1, self.count - self.lost), 3))

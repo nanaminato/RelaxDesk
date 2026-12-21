@@ -29,8 +29,13 @@ def run(root, target, user, peer, port, rate, delay, loss, *child):
             raise ValueError("Expected a dedicated LAN peer and the mobile test endpoint")
     source = (Path(root) / "src/RelaxNetLab.Linux/packet.py").read_bytes()
     capture = os.getenv("RD_LAB_CAPTURE")
+    seconds = int(os.getenv("RD_VIDEO_SECONDS") or 14) if os.getenv("RD_LAB_VIDEO") == "motion" else 14
+    if not 5 <= seconds <= 1200 or seconds > 16 and not capture:
+        raise ValueError("Expected 5–1200 seconds and a trace for long tests")
+    extra = seconds + 10 if seconds > 16 else 0
+    stage_seconds = 36 if not extra else extra + 26
     event = os.getenv("RD_VIDEO_EVENT") or "off"
-    if event != "off" and (not capture or event not in ("burst", "late") or os.getenv("RD_LAB_VIDEO") != "motion"):
+    if event != "off" and (not capture or event not in ("burst", "late", "mixed") or os.getenv("RD_LAB_VIDEO") != "motion"):
         raise ValueError("UDP events require an instrumented video run")
     if capture:
         source += b"\n" + Path(__file__).with_name("trace.py").read_bytes()
@@ -39,14 +44,14 @@ def run(root, target, user, peer, port, rate, delay, loss, *child):
     encoded = base64.b64encode(zlib.compress(source)).decode("ascii")
     loader = f"import zlib,base64;exec(zlib.decompress(base64.b64decode('{encoded}')))"
     command = shlex.join(["sudo", "-S", "-p", "", "--", "systemd-run", "--quiet", "--pipe", "--collect", "--wait",
-                          "-p", "RuntimeMaxSec=55", "-p", "TimeoutStopSec=2", "-p", "KillMode=control-group",
+                          "-p", f"RuntimeMaxSec={stage_seconds + 19}", "-p", "TimeoutStopSec=2", "-p", "KillMode=control-group",
                           "-p", "ProtectHome=yes", "-p", "PrivateTmp=yes", "-p", "NoNewPrivileges=yes",
-                          "/usr/bin/python3", "-I", "-c", loader, target, peer, port, rate, delay, loss, "1" if capture else "0", lan, tablet, event])
+                          "/usr/bin/python3", "-I", "-c", loader, target, peer, port, rate, delay, loss, "1" if capture else "0", lan, tablet, event, str(stage_seconds)])
     with paramiko.SSHClient() as client:
         client.load_host_keys(str(Path.home() / ".ssh/known_hosts"))
         password = sys.stdin.readline().rstrip("\r\n")
         client.connect(target, username=user, password=password, allow_agent=False, look_for_keys=False, timeout=6)
-        control, out, errors = client.exec_command(command, timeout=45)
+        control, out, errors = client.exec_command(command, timeout=stage_seconds + 9)
         control.write(password+"\n")
         control.flush()
         def failure():
@@ -60,7 +65,7 @@ def run(root, target, user, peer, port, rate, delay, loss, *child):
         try:
             env = dict(os.environ, RD_LAB_ENDPOINT=f"{target}:{port}", RD_LAB_TOKEN=token,
                        RD_LAB_RATE=rate, RD_LAB_DELAY=delay, RD_LAB_LOSS=loss)
-            code = subprocess.run(child, env=env, timeout=34, stdin=subprocess.DEVNULL).returncode
+            code = subprocess.run(child, env=env, timeout=stage_seconds - 2, stdin=subprocess.DEVNULL).returncode
         finally:
             control.channel.shutdown_write()
             lines = out.readlines()

@@ -23,7 +23,7 @@ internal static partial class DeviceRelayChecks
         Func<SocketsHttpHandler> handler, HttpClient wire, CancellationToken ct)
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        deadline.CancelAfter(TimeSpan.FromSeconds(28));
+        deadline.CancelAfter(TimeSpan.FromSeconds(VideoLab.RunSeconds > 16 ? VideoLab.RunSeconds + 28 : 28));
         using var sockets = new HttpMessageInvoker(handler());
         using var directory = new DeviceDirectoryClient(settings.Origin, settings.ServerId, handler());
         await using var harness = await RealHostHarness.StartAsync(hostPath, folder, settings, handler, sockets,

@@ -6,13 +6,13 @@ param(
     [ValidateRange(0,3)][int]$Loss=0,
     [ValidateSet(0,2,5,10)][int]$Window=0,
     [ValidateRange(0,10)][int]$TailDelay=0,
-    [ValidateSet('off','late','burst')][string]$Event='off',
+    [ValidateSet('off','late','burst','mixed')][string]$Event='off',
     [switch]$RetryBusy,
     [ValidateSet(0,3,6)][int]$PredictionRepair=0,
     [ValidateSet(0,2,6)][int]$Settle=0,
     [switch]$SampleQuality,
     [switch]$RecoveryGuard,
-    [ValidateRange(5,16)][int]$Seconds=14,
+    [ValidateRange(5,1200)][int]$Seconds=14,
     [ValidateRange(100000,10000000)][int]$Bitrate=2000000,
     [string]$GatewayLan, [string]$Tablet, [int]$AdbTransport,
     [string]$OutputDirectory='artifacts/live-video'
@@ -42,6 +42,7 @@ if (($Tablet -or $GatewayLan -or $AdbTransport) -and !($Tablet -and $GatewayLan 
     throw 'Specify GatewayLan, Tablet and AdbTransport together'
 }
 $saved = @{}
+if ($Seconds -gt 16 -and $Settle) { throw 'Refinement trace requires a short run' }
 if ($RetryBusy -and ($Tablet -or !$Window)) { throw 'Busy retry requires a Windows reorder experiment' }
 if ($Event -ne 'off' -and ($TailDelay -or $Settle)) { throw 'Run gateway events separately' }
 if ($RecoveryGuard -and $Settle -ne 2) { throw 'Recovery guard requires -Settle 2' }

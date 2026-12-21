@@ -71,6 +71,10 @@ internal static class DeviceDirectoryChecks
     private static async Task RunChecks(string folder, string? hostPath, IceRelayFixture? ice, TimeSpan? soakDuration)
     {
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(80) + (soakDuration ?? TimeSpan.Zero));
+#if WINDOWS
+        if (DeviceRelayChecks.NetLabPath is not null && VideoLab.RunSeconds > 16)
+            deadline.CancelAfter(TimeSpan.FromSeconds(VideoLab.RunSeconds + 32));
+#endif
         var ct = deadline.Token;
         int checks = 0;
         void Check(bool condition, string contract)

@@ -5,6 +5,20 @@ from events import VideoEvents
 
 
 class EventTests(unittest.TestCase):
+    def test_mixed_events_do_not_double_count_loss(self):
+        loop = Mock()
+        loop.time.side_effect = [1, 1.037, 2, 2.038]
+        events = VideoEvents("mixed", loop)
+        hits = []
+        for i in range(1, 502):
+            if events.intercept(Mock(), None, None):
+                hits.append(i)
+                if events.pending is not None:
+                    loop.call_later.call_args.args[1]()
+        self.assertEqual(hits, [200, 201, 300, 400, 401, 500])
+        stats = events.finish()
+        self.assertEqual((stats["eventLost"], stats["eventDelayed"], stats["eventMeanMs"]), (4, 2, 37.5))
+
     def test_burst_counts_packets_at_the_shaped_egress(self):
         events = VideoEvents("burst", None)
         lost = [i for i in range(1, 500) if events.intercept(None, None, None)]

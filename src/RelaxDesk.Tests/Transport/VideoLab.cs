@@ -34,11 +34,13 @@ internal sealed class VideoLab(int window, int delay, int bitrate, int seconds, 
     int injected;
 
 #if WINDOWS
+    public static int RunSeconds => Environment.GetEnvironmentVariable("RD_LAB_VIDEO") == "motion" &&
+        int.TryParse(Environment.GetEnvironmentVariable("RD_VIDEO_SECONDS"), out int value) && value is >= 5 and <= 1200 ? value : 12;
     public static VideoLab FromEnvironment() => new(
         int.Parse(Environment.GetEnvironmentVariable("RD_VIDEO_WINDOW") ?? "0"),
         int.Parse(Environment.GetEnvironmentVariable("RD_VIDEO_DELAY") ?? "0"),
         int.Parse(Environment.GetEnvironmentVariable("RD_VIDEO_BITRATE") ?? "2000000"),
-        int.Parse(Environment.GetEnvironmentVariable("RD_VIDEO_SECONDS") ?? "12"),
+        RunSeconds,
         int.Parse(Environment.GetEnvironmentVariable("RD_VIDEO_FEC") ?? "0"));
 
     private sealed class Output : IDisposable
@@ -135,6 +137,11 @@ internal sealed class VideoLab(int window, int delay, int bitrate, int seconds, 
         long sequence = 1, bytes = 0, prior = 0;
         var presents = new List<double>();
         var stamps = new List<long>();
+        int warmup = seconds > 16 ? 10 : 0;
+        var relativeAge = new List<double>();
+        var decodeAge = new List<double>();
+        var arrival = new Dictionary<long, double>();
+        int warmOutputs = 0;
         void Refresh()
         {
             viewer.WriteControl(new Packet("keyframe-v2", ++sequence), token).GetAwaiter().GetResult();
@@ -145,7 +152,12 @@ internal sealed class VideoLab(int window, int delay, int bitrate, int seconds, 
             if (frame.Sequence <= prior) throw new IOException("Presentation order regressed");
             prior = frame.Sequence;
             if (frame.KeyFrame) recovery.Reset();
-            presents.Add(last = clock.Elapsed.TotalMilliseconds);
+            last = clock.Elapsed.TotalMilliseconds;
+            if (last < warmup * 1000) { warmOutputs++; return; }
+            if (last > (warmup + seconds) * 1000) return;
+            presents.Add(last - warmup * 1000);
+            relativeAge.Add(last - frame.Timestamp100Ns / 10000d);
+            if (arrival.TryGetValue(prior, out var arrived)) decodeAge.Add(last - arrived);
             stamps.Add(prior);
         }
 #if WINDOWS
@@ -203,7 +215,7 @@ internal sealed class VideoLab(int window, int delay, int bitrate, int seconds, 
         try
         {
             clock.Start();
-            lifetime.CancelAfter(TimeSpan.FromSeconds(seconds));
+            lifetime.CancelAfter(TimeSpan.FromSeconds(seconds + warmup));
             var current = first;
             while (!token.IsCancellationRequested)
             {
@@ -213,6 +225,7 @@ internal sealed class VideoLab(int window, int delay, int bitrate, int seconds, 
                 if (current.KeyFrame) keys++;
                 bytes += current.Data.Length;
                 received++;
+                arrival[current.Sequence] = clock.Elapsed.TotalMilliseconds;
                 Decode(current);
                 pending = viewer.Video.Read(token);
 #if WINDOWS
@@ -267,13 +280,18 @@ internal sealed class VideoLab(int window, int delay, int bitrate, int seconds, 
 #endif
         }
         ct.ThrowIfCancellationRequested();
-        if (presents.Count < 2 || viewer.VideoTransportRevision != 0 || clock.Elapsed.TotalSeconds < seconds - .1)
+        if (presents.Count < 2 || viewer.VideoTransportRevision != 0 || clock.Elapsed.TotalSeconds < seconds + warmup - .1)
             throw new IOException($"Invalid video run ({presents.Count} outputs, {received} in, {Device()}, revision {viewer.VideoTransportRevision})");
         double[] gaps = presents.Append(seconds * 1000d).Zip(presents.Prepend(0d), (a,b) => Math.Max(0,a-b)).Order().ToArray();
         double P(double q) => gaps[(int)Math.Ceiling(q * gaps.Length)-1];
+        relativeAge.Sort();
+        decodeAge.Sort();
+        static double P99(List<double> data) => data[(int)Math.Ceiling(.99 * data.Count) - 1];
         return JsonSerializer.Serialize(new
         {
             device = Device(), first.Width, first.Height, first.HardwareEncoded, settings = viewer.VideoSettings,
+            warmup, warmOutputs, relativeAgeP99 = P99(relativeAge) - relativeAge[0],
+            decodeP99 = P99(decodeAge),
             window, delay, injected, seconds, received, bytes, keys, requests, blocked, retries, recoveredPresents,
             channel.Holds, channel.Salvaged, channel.LongestHoldMs, channel.RepairedFragments,
             budget, channel.RepairedPredictions, repairedOutputs = stamps.Count(Repairs.Contains),

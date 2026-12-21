@@ -66,7 +66,8 @@ async def run():
                     "dotnet", "src/RelaxDesk.Tests/bin/Release/net11.0-windows/RelaxDesk.Tests.dll",
                     "--netlab-path", "src/RelaxDesk.Host/bin/Release/net11.0-windows/RelaxDesk.Host.exe", "DirectQuic")
                 try:
-                    if await asyncio.wait_for(process.wait(), 29):
+                    seconds = int(os.getenv("RD_VIDEO_SECONDS") or 14)
+                    if await asyncio.wait_for(process.wait(), seconds + 30 if seconds > 16 else 29):
                         raise RuntimeError("Mobile video run failed")
                 finally:
                     if process.returncode is None:

@@ -7,6 +7,9 @@ import zlib
 
 
 class Trace:
+    def __init__(self, long_run=False):
+        self.limit = (32 if long_run else 8) * 1024 * 1024
+
     def start(self):
         if (os.readlink("/proc/self/ns/net") == os.readlink("/proc/1/ns/net")
                 or socket.if_nameindex() != [(1, "lo")]):
@@ -44,7 +47,7 @@ class Trace:
                 seq, ack = struct.unpack_from("!II", head, 24)
                 flags = head[33]
                 header = 20 + (head[32] >> 4) * 4
-            if size >= header and len(self.records) < 8 * 1024 * 1024:
+            if size >= header and len(self.records) < self.limit:
                 self.records.extend(struct.pack("!QBBHHHIIB", stamp, head[15], head[9], src, dst,
                                                 size - header, seq, ack, flags))
 
@@ -54,4 +57,4 @@ class Trace:
         _, drops = struct.unpack("II", self.sock.getsockopt(263, 6, 8))  # PACKET_STATISTICS
         self.sock.close()
         print(json.dumps(dict(capture=base64.b64encode(zlib.compress(self.records, 1)).decode(),
-                              captureDrops=drops, capped=len(self.records) >= 8 * 1024 * 1024)), flush=True)
+                              captureDrops=drops, capped=len(self.records) >= self.limit)), flush=True)

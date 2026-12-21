@@ -51,6 +51,11 @@ def summarize(log):
             raise ValueError(f"{log.name}: missing or ambiguous {prefix}")
         return items[0]
     result = json.loads(one("VIDEO ")[6:])
+    if result['seconds'] > 16 and result.get('warmup') != 10:
+        raise ValueError("Missing warmup")
+    if len(result['presents']) != len(result['stamps']) or any(
+            t < 0 or t > result["seconds"] * 1000 for t in result['presents']):
+        raise ValueError("Invalid measurement window")
     counters = json.loads(one('{"hopUpPackets"'))
     if not json.loads(one('{"packetCleanup"'))["packetCleanup"] or not min(
             counters["hopUpPackets"], counters["hopDownPackets"], counters["udp"]):
