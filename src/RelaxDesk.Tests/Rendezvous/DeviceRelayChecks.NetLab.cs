@@ -37,6 +37,12 @@ internal static partial class DeviceRelayChecks
         public async Task MeasurePath(string mode)
         {
             string? profile = Environment.GetEnvironmentVariable("RD_LAB_VIDEO");
+            var video = profile == "motion" ? VideoLab.FromEnvironment() : null;
+            if (video != null && !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("RD_LAB_TABLET")))
+            {
+                await MeasureTablet(video);
+                return;
+            }
             bool lowRate = profile == "low";
             bool automatic = profile == "auto";
             bool opus = automatic || profile == "fixed";
@@ -63,6 +69,8 @@ internal static partial class DeviceRelayChecks
                     Network = quic ? NetworkMode.Auto : NetworkMode.Tcp,
                     OpenDeviceKey = () => ECDsa.Create(_viewerKey.ExportParameters(true)),
                     RequestDirectTcp = false,
+                    ReorderBudget = video?.Budget,
+                    TestVideoReceive = video is { Delay: > 0 } ? video.Impair : null,
                     OpenIceVideo = mode == "P2P" ? () => LibjuiceIceVideoPath.TryOpen() : null,
                     ConnectQuic = (endpoint, certificate) =>
                     {
@@ -73,7 +81,7 @@ internal static partial class DeviceRelayChecks
                     RequestFileResume = true, RequestDurableUpload = true, RequestKeyFrameRepair = quic,
                     SupportsSystemOpus = opus,
                     RequestVideoScaling = lowRate || automatic,
-                    RequestedInitialVideoSettings = lowRate ? new(5, 144000, 1, 720) : new(10, 512000, 1)
+                    RequestedInitialVideoSettings = video?.Settings ?? (lowRate ? new(5, 144000, 1, 720) : new(10, 512000, 1))
                 };
                 var connecting = viewer.ConnectWithPassword(direct ? "127.0.0.1" : _route.DeviceId,
                     direct ? ((IPEndPoint)listener.LocalEndpoint).Port : 48200, _fingerprint, _user, _password,
@@ -102,6 +110,12 @@ internal static partial class DeviceRelayChecks
                 var first = await viewer.Video.Read(_ct);
                 Console.WriteLine($"video={(lowRate ? "low" : "standard")} codec={first.Codec} size={first.Width}x{first.Height}");
                 await viewer.WriteControl(new Packet("display-ready-v2", 1, DisplayGeneration: first.DisplayGeneration), _ct);
+                if (video is not null)
+                {
+                    Console.WriteLine("VIDEO " + await Task.Run(() => video.Measure(viewer, first, _ct), _ct));
+                    CheckPath();
+                    return;
+                }
                 if (opus && (viewer.AudioData == null || viewer.SystemAudioOpusBitrate == 0))
                     throw new IOException("Expected a negotiated Opus audio stream");
                 Console.WriteLine($"profile={profile ?? "legacy"} audio_bps={viewer.SystemAudioOpusBitrate}");

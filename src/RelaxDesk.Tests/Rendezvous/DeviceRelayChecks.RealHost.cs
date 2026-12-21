@@ -94,7 +94,13 @@ internal static partial class DeviceRelayChecks
             Func<SocketsHttpHandler> handler, HttpMessageInvoker sockets, HttpClient wire, DeviceDirectoryClient directory, CancellationToken ct,
             IceRelayFixture? ice, bool relayOnly)
         {
-            using var reservation = new TcpListener(IPAddress.Loopback, 0);
+#if WINDOWS
+            bool mobileLab = NetLabPath == "DirectQuic" && Environment.GetEnvironmentVariable("RD_LAB_VIDEO") == "motion" &&
+                !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("RD_LAB_TABLET"));
+#else
+            bool mobileLab = false;
+#endif
+            using var reservation = new TcpListener(IPAddress.Loopback, mobileLab ? 49327 : 0);
             reservation.Start();
             var endpoint = (IPEndPoint)reservation.LocalEndpoint;
             reservation.Stop();
@@ -120,6 +126,7 @@ internal static partial class DeviceRelayChecks
             foreach (string arg in new[] { "--shell", "--file-root", root, "127.0.0.1", endpoint.Port.ToString(CultureInfo.InvariantCulture), backend })
                 start.ArgumentList.Add(arg);
             start.Environment.Remove("RD_LAB_TOKEN");
+            if (mobileLab) start.Environment["RELAXDESK_QUIC_PORT_RANGE"] = "48200";
             start.Environment["RELAXDESK_TEST_PASSWORD_VERIFIER"] = JsonSerializer.Serialize(PasswordVerifier.Create("relay-fixture", password));
             if (ice?.InterruptHostProbe == true) start.Environment["RELAXDESK_TEST_ICE_NETWORK_CHANGE"] = "1";
             if (ice?.DropDirectControlBinding == true) start.Environment["RELAXDESK_TEST_DROP_DIRECT_CONTROL_BIND"] = "1";

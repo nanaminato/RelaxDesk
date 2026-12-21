@@ -1,0 +1,250 @@
+#if WINDOWS || VIDEO_LAB
+using System.Buffers.Binary;
+using System.Diagnostics;
+using System.Text.Json;
+using RelaxDesk.Core.Connection;
+using RelaxDesk.Core.Display;
+using RelaxDesk.Core.Media;
+using RelaxDesk.Core.Protocol;
+using RelaxDesk.Core.Transport;
+#if WINDOWS
+using RelaxDesk.Windows.Media;
+#else
+using RelaxDesk.Mobile;
+using RelaxDesk.Mobile.Media;
+#endif
+
+// Linked only into Windows integration tests and the separate Android QA package.
+internal sealed class VideoLab(int window, int delay, int bitrate, int seconds)
+{
+    public int Delay => delay;
+    public int Window => window;
+    public int Seconds => seconds;
+    public VideoSettings Settings => new(30, bitrate, 1);
+    public Func<MediaFrame, int>? Budget => window == 0 ? null : _ =>
+        recovery.Pending || last == 0 || clock.Elapsed.TotalMilliseconds - last > 90 ? 0 : window;
+
+    readonly Stopwatch clock = new();
+    readonly KeyFrameRecovery recovery = new();
+    double last;
+    int injected;
+
+#if WINDOWS
+    public static VideoLab FromEnvironment() => new(
+        int.Parse(Environment.GetEnvironmentVariable("RD_VIDEO_WINDOW") ?? "0"),
+        int.Parse(Environment.GetEnvironmentVariable("RD_VIDEO_DELAY") ?? "0"),
+        int.Parse(Environment.GetEnvironmentVariable("RD_VIDEO_BITRATE") ?? "2000000"),
+        int.Parse(Environment.GetEnvironmentVariable("RD_VIDEO_SECONDS") ?? "12"));
+
+    private sealed class Output : IDisposable
+    {
+        readonly TaskCompletionSource<nint> ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        readonly Thread thread;
+        System.Windows.Threading.Dispatcher? dispatcher;
+        public nint Handle => ready.Task.GetAwaiter().GetResult();
+        public Output()
+        {
+            thread = new Thread(() =>
+            {
+                try
+                {
+                    dispatcher = System.Windows.Threading.Dispatcher.CurrentDispatcher;
+                    using var window = new System.Windows.Interop.HwndSource(
+                        new System.Windows.Interop.HwndSourceParameters("RelaxDesk NetLab", 640, 320)
+                        { WindowStyle = 0x10C80000, PositionX = 30, PositionY = 50 });
+                    ready.SetResult(window.Handle);
+                    System.Windows.Threading.Dispatcher.Run();
+                }
+                catch (Exception error) { ready.TrySetException(error); }
+            }) { IsBackground = true };
+            thread.SetApartmentState(ApartmentState.STA);
+            thread.Start();
+            _ = Handle;
+        }
+        public void Dispose()
+        {
+            dispatcher!.InvokeShutdown();
+            thread.Join();
+        }
+    }
+#endif
+
+    // Controlled cross-frame reorder after QUIC authentication. Copy only the
+    // selected tail, never retain the carrier's reusable buffer across receives.
+    public Func<CancellationToken, ValueTask<ReadOnlyMemory<byte>>> Impair(int mtu,
+        Func<CancellationToken, ValueTask<ReadOnlyMemory<byte>>> receive)
+    {
+        byte[]? tail = null;
+        long held = 0, prediction = 0;
+        bool release = false;
+        int width = mtu - 20;
+        return async ct =>
+        {
+            while (true)
+            {
+                if (release)
+                {
+                    release = false;
+                    var copy = tail!;
+                    tail = null;
+                    await Task.Delay(delay, ct);
+                    injected++;
+                    return copy;
+                }
+                var packet = await receive(ct);
+                var data = packet.Span;
+                if (data.Length < 20 || BinaryPrimitives.ReadUInt32LittleEndian(data) != 0x31464452) return packet;
+                long seq = BinaryPrimitives.ReadInt64LittleEndian(data[4..]);
+                int length = BinaryPrimitives.ReadInt32LittleEndian(data[12..]);
+                int index = BinaryPrimitives.ReadInt32LittleEndian(data[16..]);
+                if (index == 0 && seq % 30 == 10 && length > width &&
+                    MediaProtocol.ReadDatagramParsedHeader(data[20..], seq, length, true, true) is { KeyFrame: false })
+                    prediction = seq;
+                bool final = (index + 1L) * width >= length;
+                if (tail is null && prediction == seq && final)
+                {
+                    held = seq;
+                    tail = packet.ToArray();
+                    continue;
+                }
+                if (tail is not null && seq > held && final) release = true;
+                return packet;
+            }
+        };
+    }
+
+    public string Measure(SessionClient viewer, MediaFrame first, CancellationToken ct
+#if VIDEO_LAB
+        , Android.Views.Surface surface
+#endif
+    )
+    {
+        var channel = viewer.MeasurementChannel ?? throw new IOException("Missing QUIC video");
+        var display = new DisplayViewerSession(viewer.DisplayState!, viewer.DisplayVersion == DisplayProtocol.TopologyVersion);
+        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var token = lifetime.Token;
+        int requests = 0, keys = 0, received = 0, blocked = 0;
+        int retries = 0, recoveredPresents = 0;
+        long sequence = 1, bytes = 0, prior = 0;
+        var presents = new List<double>();
+        var stamps = new List<long>();
+        void Refresh()
+        {
+            viewer.WriteControl(new Packet("keyframe-v2", ++sequence), token).GetAwaiter().GetResult();
+            requests++;
+        }
+        void Presented(MediaFrame frame)
+        {
+            if (frame.Sequence <= prior) throw new IOException("Presentation order regressed");
+            prior = frame.Sequence;
+            if (frame.KeyFrame) recovery.Reset();
+            presents.Add(last = clock.Elapsed.TotalMilliseconds);
+            stamps.Add(prior);
+        }
+#if WINDOWS
+        using var output = new Output();
+        using var decoder = new MediaDecoder(Refresh, cancellation: token) { Recovery = recovery };
+        D3D11Renderer? renderer = null;
+        DecodedSurface? retained = null;
+        bool retryBusy = Environment.GetEnvironmentVariable("RD_VIDEO_RETRY") == "1";
+        int generation = 0;
+        string Device() => "D3D11";
+        void Decode(MediaFrame frame)
+        {
+            retained?.Dispose();
+            retained = null;
+            var decoded = retained = decoder.DecodeSurface(frame);
+            if (decoded is null) return;
+            if (generation != decoder.Generation)
+            {
+                renderer?.Dispose();
+                renderer = new D3D11Renderer(decoded.Surface, output.Handle);
+                generation = decoder.Generation;
+            }
+            ulong before = renderer!.Timing.Busy;
+            if (renderer.Present(decoded.Surface, frame.Metadata, showPointer: false)) Presented(frame);
+            else
+            {
+                blocked++;
+                if (retryBusy && renderer.Timing.Busy > before) return;
+            }
+            decoded.Dispose();
+            retained = null;
+        }
+#else
+        var queue = new BoundedAvcQueue(onKeyFrameNeeded: Refresh);
+        bool started = false;
+        using var decoder = new LiveVideoDecoder(new(), new(), () => { if (started) Refresh(); },
+            () => throw new IOException("HEVC rejected"), () => throw new IOException("AV1 rejected"), Presented);
+        decoder.SetSurface(surface);
+        started = true;
+        string Device() => decoder.ActiveCodecName;
+        void Decode(MediaFrame frame)
+        {
+            if (!queue.TryEnqueue(frame, out _)) { blocked++; return; }
+            if (queue.TryDequeue(out var item)) decoder.ProcessFrame(item, token);
+        }
+#endif
+        Task<MediaFrame>? pending = null;
+        try
+        {
+            clock.Start();
+            lifetime.CancelAfter(TimeSpan.FromSeconds(seconds));
+            var current = first;
+            while (!token.IsCancellationRequested)
+            {
+                if (!display.AcceptFrame(current) || current.VideoGeneration != first.VideoGeneration ||
+                    current.Codec != MediaCodec.H264 || viewer.Video.TransportName != "UDP")
+                    throw new IOException($"Changed at {received} frames/{presents.Count} presents: {viewer.Video.TransportName} {viewer.VideoFallback} {current.Codec} v={current.VideoGeneration} d={current.DisplayGeneration} keys={keys} drops={blocked} reason={viewer.ReadVideoNetworkStatistics()?.Quic?.ReceiverQueueDrops}");
+                if (current.KeyFrame) keys++;
+                bytes += current.Data.Length;
+                received++;
+                Decode(current);
+                pending = viewer.Video.Read(token);
+#if WINDOWS
+                if (retained is not null && !pending.Wait(12, CancellationToken.None))
+                {
+                    retries++;
+                    if (renderer!.Present(retained.Surface, retained.Frame.Metadata, showPointer: false))
+                    {
+                        Presented(retained.Frame);
+                        recoveredPresents++;
+                    }
+                }
+#endif
+                while (!pending.Wait(5, CancellationToken.None))
+                {
+#if VIDEO_LAB
+                    decoder.DrainOutput();
+#endif
+                    if (recovery.TryRequest(timer: true)) Refresh();
+                }
+                current = pending.GetAwaiter().GetResult();
+            }
+        }
+        catch (Exception ex) when (ex.GetBaseException() is OperationCanceledException && token.IsCancellationRequested) { }
+        finally
+        {
+            lifetime.Cancel();
+#if WINDOWS
+            retained?.Dispose();
+            renderer?.Dispose();
+#endif
+        }
+        ct.ThrowIfCancellationRequested();
+        if (presents.Count < 2 || viewer.VideoTransportRevision != 0 || clock.Elapsed.TotalSeconds < seconds - .1)
+            throw new IOException($"Invalid video run ({presents.Count} outputs, {received} in, {Device()}, revision {viewer.VideoTransportRevision})");
+        double[] gaps = presents.Append(seconds * 1000d).Zip(presents.Prepend(0d), (a,b) => Math.Max(0,a-b)).Order().ToArray();
+        double P(double q) => gaps[(int)Math.Ceiling(q * gaps.Length)-1];
+        return JsonSerializer.Serialize(new
+        {
+            device = Device(), first.Width, first.Height, first.HardwareEncoded, settings = viewer.VideoSettings,
+            window, delay, injected, seconds, received, bytes, keys, requests, blocked, retries, recoveredPresents,
+            channel.Holds, channel.Salvaged, channel.LongestHoldMs, channel.RepairedFragments,
+            path = viewer.ReadVideoNetworkStatistics(), frames = presents.Count, fps = presents.Count / (double)seconds,
+            p95 = P(.95), p99 = P(.99), max = gaps[^1], over100 = gaps.Count(g => g > 100),
+            freeze = gaps.Sum(g => Math.Max(0, g - 100)) / (10 * seconds), presents, stamps
+        });
+    }
+}
+#endif

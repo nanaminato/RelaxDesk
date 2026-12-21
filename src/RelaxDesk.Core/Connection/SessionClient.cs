@@ -78,6 +78,9 @@ public sealed partial class SessionClient : IDisposable
     public Action? LargeVideoFrameLost { get; init; }
     public Action<string>? VideoReceiveDiagnostic { get; init; }
     internal Func<MediaFrame, int>? ReorderBudget { get; init; }
+    internal Func<int, Func<CancellationToken, ValueTask<ReadOnlyMemory<byte>>>,
+        Func<CancellationToken, ValueTask<ReadOnlyMemory<byte>>>>? TestVideoReceive { get; init; }
+    internal DatagramVideoChannel? MeasurementChannel => _datagramVideo;
     public string? DiagnosticSessionId { get; private set; }
 
     public ISessionTransport? Transport { get; init; }

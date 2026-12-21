@@ -201,6 +201,7 @@ public sealed partial class ViewerWindow
                 bool capHevc444 = _connection.Capabilities.Contains(MediaProtocol.Hevc444);
                 bool capDeflate = _connection.Capabilities.Contains("deflate");
                 var nativePointer = new CaptureMetadataCodec.NativePointerDecoder();
+                bool retryBusyPresent = false;
                 while (!_cancellation.IsCancellationRequested)
                 {
                     if (pendingRead is null)
@@ -223,7 +224,10 @@ public sealed partial class ViewerWindow
                         RejectAv1("no decoded frames");
                     bool pollOutput = renderer?.OutputBlocked == true || gpuOutputs.HasBlockedOutput ||
                         (!hevcRejected && hevcPendingSince != 0) || (!av1Rejected && av1PendingSince != 0);
-                    int signal = WaitHandle.WaitAny(wake, pollOutput ? 100 : Timeout.Infinite);
+                    // A recovered pair can finish in one refresh interval. Retry the latest
+                    // busy surface once, while the in-flight media read still has priority.
+                    int signal = WaitHandle.WaitAny(wake, retryBusyPresent ? 12 : pollOutput ? 100 : Timeout.Infinite);
+                    retryBusyPresent = false;
                     if (signal == 2) break;
                     if (signal is 1 or WaitHandle.WaitTimeout)
                     {
@@ -352,7 +356,10 @@ public sealed partial class ViewerWindow
                             var targets = Volatile.Read(ref window._displayGpuTargets);
                             sharedGpuMetrics?.BeginFrame(surface, receivedAt, targets);
                             var canvasBefore = sharedGpuMetrics is null ? default : renderer.Timing;
+                            ulong busyBefore = renderer.Timing.Busy;
                             bool shown = !deferred && renderer.Present(surface.Surface, frame.Metadata, drawnViewport, showPointer: window._remotePointerVisible, systemPointer: true);
+                            retryBusyPresent = !shown && !deferred && _connection.ReorderBudget is not null &&
+                                renderer.Timing.Busy > busyBefore;
                             if (!deferred) sharedGpuMetrics?.RecordCanvas(shown, canvasBefore, renderer.Timing);
                             else _repaintSignal.Set();
 

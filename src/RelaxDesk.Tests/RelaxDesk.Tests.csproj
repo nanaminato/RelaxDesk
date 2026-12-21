@@ -5,6 +5,7 @@
     <OutputType>Exe</OutputType>
   </PropertyGroup>
   <ItemGroup>
+    <FrameworkReference Include="Microsoft.WindowsDesktop.App.WPF" Condition="'$(RelaxDeskIceTests)' == 'true'" />
     <ProjectReference Include="../RelaxDesk.Core/RelaxDesk.Core.csproj" />
     <ProjectReference Include="../RelaxDesk.Rendezvous/RelaxDesk.Rendezvous.csproj" />
     <ProjectReference Include="../RelaxDesk.Android.Media/RelaxDesk.Android.Media.csproj" Condition="'$(RelaxDeskIceTests)' == 'true'" />

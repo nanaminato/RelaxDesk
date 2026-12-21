@@ -14,6 +14,14 @@
     <EmbedAssembliesIntoApk>true</EmbedAssembliesIntoApk>
     <AndroidIncludeDebugSymbols>false</AndroidIncludeDebugSymbols>
   </PropertyGroup>
+  <PropertyGroup Condition="'$(VideoLab)' == 'true' and '$(Configuration)' == 'Debug'">
+    <ApplicationId>com.relaxdesk.viewer.videolab</ApplicationId>
+    <ApplicationTitle>RelaxDesk Video Lab</ApplicationTitle>
+    <DefineConstants>$(DefineConstants);VIDEO_LAB</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(VideoLab)' == 'true' and '$(Configuration)' == 'Debug'">
+    <Compile Include="../RelaxDesk.Tests/Transport/VideoLab.cs" Link="VideoLab.cs" />
+  </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Otp.NET" Version="1.4.1" GeneratePathProperty="true" />
     <PackageReference Include="ZXing.Net" Version="0.16.11" GeneratePathProperty="true" />

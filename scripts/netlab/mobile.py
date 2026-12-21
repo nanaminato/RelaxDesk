@@ -61,7 +61,19 @@ async def run():
         tasks.extend([asyncio.create_task(pump(host, link)), asyncio.create_task(pump(link, host))])
         print("Mobile gateway ready", flush=True)
         try:
-            await asyncio.sleep(31)
+            if os.getenv("RD_LAB_VIDEO") == "motion" and os.getenv("RD_LAB_TABLET"):
+                process = await asyncio.create_subprocess_exec(
+                    "dotnet", "src/RelaxDesk.Tests/bin/Release/net11.0-windows/RelaxDesk.Tests.dll",
+                    "--netlab-path", "src/RelaxDesk.Host/bin/Release/net11.0-windows/RelaxDesk.Host.exe", "DirectQuic")
+                try:
+                    if await asyncio.wait_for(process.wait(), 29):
+                        raise RuntimeError("Mobile video run failed")
+                finally:
+                    if process.returncode is None:
+                        process.kill()
+                        await process.wait()
+            else:
+                await asyncio.sleep(31)
             for task in tasks:
                 if task.done():
                     task.result()
