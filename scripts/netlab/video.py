@@ -37,13 +37,21 @@ def traffic(records):
 
 def minute_windows(presents, seconds):
     """Complete one-minute slices, clipping gaps to each window."""
+    previous = 0
     for minute in range(seconds // 60):
         start = minute * 60000
         end = start + 60000
         times = [t for t in presents if start <= t < end]
         gaps = sorted(b - a for a, b in pairwise([start, *times, end]))
+        # A gap crossing a minute boundary gets its 100 ms allowance only
+        # once. Attribute just the frozen part overlapping this minute.
+        frozen = 0
+        for t in times:
+            frozen += max(0, t - max(start, previous + 100))
+            previous = t
+        frozen += max(0, end - max(start, previous + 100))
         yield dict(minute=minute + 1, frames=len(times), p99=round(gaps[math.ceil(.99 * len(gaps)) - 1], 3),
-                   freeze=round(sum(max(0, gap - 100) for gap in gaps) / 600, 3), worst=round(max(gaps), 3))
+                   freeze=round(frozen / 600, 3), worst=round(max(gaps), 3))
 
 
 def refinement(lines, result):
@@ -118,7 +126,11 @@ def summarize(log):
                for k, v in result.items() if k not in ("path", "presents", "stamps", "settings"))
     row.update(refinement(lines, result))
     if "source" not in row:
-        row['over100PerMinute'] = round(result['over100'] * 60 / result['seconds'], 2)
+        gaps = sorted(b - a for a, b in pairwise([0, *result['presents'], result['seconds'] * 1000]))
+        row['p50'] = round(gaps[(len(gaps) - 1) // 2], 3)
+        for threshold in (100, 250, 500):
+            count = sum(g > threshold for g in gaps)
+            row[f'over{threshold}PerMinute'] = round(count * 60 / result['seconds'], 2)
         if result['seconds'] >= 120:
             windows = list(minute_windows(result['presents'], result['seconds']))
             row['worstMinuteFreeze'] = max(w['freeze'] for w in windows)

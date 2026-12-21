@@ -26,6 +26,10 @@ class VideoPairs(unittest.TestCase):
 
 
 class RefinementTests(unittest.TestCase):
+    def test_freeze_allowance_spans_minute_boundaries(self):
+        windows = list(minute_windows([59950, 60150], 180))
+        self.assertEqual([w["freeze"] for w in windows], [99.75, 99.75, 100])
+
     def test_full_minutes_and_no_double_counting(self):
         windows = list(minute_windows([0, 59999, 60000, 120001], 121))
         self.assertEqual([w["frames"] for w in windows], [2, 1])
