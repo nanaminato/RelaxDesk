@@ -353,6 +353,12 @@ internal static class AndroidVideoSettingsTests
             settings = new(new(10, 512000, 1), narrow, Send, clock, allowScaling: true,
                 negotiatedPreferences: narrow, relayBootstrap: viaRelay);
             settings.Presented(Frame(1));
+            for (int i = 0; i < 4; i++)
+                settings.Observe(new(i, i == 2 ? 310 : 180, 3 * i, 30000 * i, 0, 0, new(0, 0, 0), Relay: viaRelay));
+            Check(sent.Count == 0);
+            settings = new(new(10, 512000, 1), narrow, Send, clock, allowScaling: true,
+                negotiatedPreferences: narrow, relayBootstrap: viaRelay);
+            settings.Presented(Frame(1));
             void NarrowSample(int i, double rtt, int path = 0) =>
                 settings.Observe(new(i, rtt, i * 8, i * 60000, 0, path, Relay: viaRelay));
             NarrowSample(0, 15);

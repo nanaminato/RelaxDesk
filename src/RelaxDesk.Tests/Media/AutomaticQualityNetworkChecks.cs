@@ -92,6 +92,35 @@ internal static class AutomaticQualityNetworkChecks
                 Check(current.Bitrate >= (profile.Name == "B" ? 2_000_000 : 1_250_000));
             }
         }
+        foreach (string stimulus in new[] { "quiet", "spike", "backpressure", "inflation", "migration", "drops", "queue", "unknown" })
+        {
+            var policy = new AutomaticVideoQuality();
+            var current = new VideoSettings(30, 4_000_000, 1, 1080);
+            VideoSettings? action = null;
+            int second = 0;
+            for (; second <= 6; second++)
+            {
+                int pressure = stimulus == "backpressure" ? second * 200 : 0;
+                int drops = stimulus == "drops" ? second : 0;
+                double rtt = stimulus switch
+                {
+                    "inflation" when second > 0 => 250,
+                    "spike" when second == 2 => 310,
+                    "migration" when second >= 2 => 300,
+                    _ => 180
+                };
+                var sample = new ConnectionQualitySample(second, rtt, second * 3, second * 30000, 0,
+                    stimulus == "migration" && second >= 2 ? 1 : 0,
+                    stimulus == "unknown" ? null : new(stimulus == "queue" ? 1 : 0, drops, pressure), UsesDatagramVideo: true);
+                action = policy.ObserveNarrowLink(sample, current, allowScaling: true);
+                if (action is not null) break;
+            }
+            int? changedAt = action is null ? null : second;
+            if (report) Console.WriteLine(JsonSerializer.Serialize(new { stimulus, changedAt, current, action }));
+            if (stimulus is "backpressure" or "inflation" or "drops" or "queue")
+                Check(changedAt == 2 && action == new VideoSettings(5, 156000, 1, 720));
+            else Check(action is null);
+        }
         Console.WriteLine($"PASS {checks} adaptive network-model checks across A/B/C and both preferences");
         return checks;
     }

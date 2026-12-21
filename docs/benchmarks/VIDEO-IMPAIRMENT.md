@@ -41,3 +41,11 @@ foreach ($w in 0,2,5,10) {
 | late-5 | 10 | 30 / 30 | 2700 | 0 | 0% |
 
 mixed 最差轮次为 5 Mbps 种子 72，0→5 ms 从 36.48% 降至 26.08%。纯随机丢失、突发和中断没有挽救收益，未补齐的缺口额外推迟断档通知最多一个窗口。虚拟时间无法验证真实定时器调度、GPU 呈现或现网乱序分布。保持默认关闭。
+
+## PR 3 窄带快速保护
+
+基准 e4ab855b。运行 `dotnet run --project src/RelaxDesk.Tests -c Release -- --automatic-quality-network-model` 与 `dotnet run --project src/RelaxDesk.Android.Tests -c Release`。用相同输入调用实际 ObserveNarrowLink，结果见 pr3-before.log、pr3-after.log。此快速入口目前由 Android 自动画质使用。
+
+每秒 3 帧、30000 字节、RTT 180 ms、空队列的低活动样本，原先第 2 秒建议从 30 FPS、4 Mbps、1080p 上限降至 5 FPS、156 kbps、720p。单次 310 ms 尖峰也相同。换路径到稳定 300 ms 时第 4 秒出现同样降档。修改后这三组 6 秒内均不降档。持续背压、队列丢帧、持续升至 250 ms 仍在第 2 秒给出相同保护建议，新增连续非空队列用例也在第 2 秒触发。常规窗口、Host 限速和授权不变。
+
+只对以绝对 RTT 和低帧率为依据的快速分支增加连续排队证据。缺少队列遥测且 RTT 平稳时可能较晚发现真实容量下降。未测真机可读性恢复或总体字节，未改变 Host 采集节奏、跨层控制或 Relay 策略。

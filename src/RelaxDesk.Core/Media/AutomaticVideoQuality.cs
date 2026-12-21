@@ -53,8 +53,11 @@ public sealed class AutomaticVideoQuality(AutomaticQualityPreference preference 
             (q.BackpressureMilliseconds - old.BackpressureMilliseconds > 100 * seconds || q.Dropped > old.Dropped);
         bool late = _lateSamples >= 2 || (seconds >= 1 && _lateSamples > 0);
         _lateSamples = 0;
+        // Low activity at the path's normal RTT can be a mostly static desktop.
+        // Require independent evidence of pressure before taking the fast cut.
+        bool queued = sample.HostQueue is { Depth: > 0 } && prior.HostQueue is { Depth: > 0 };
         bool slow = bits is >= 50_000 and <= 1_200_000 && fps > 0 &&
-            (late || backlog || (sample.RttMilliseconds >= 120 && fps < current.FramesPerSecond * .6));
+            (late || backlog || (queued && sample.RttMilliseconds >= 120 && fps < current.FramesPerSecond * .6));
         _slowWindows = slow ? _slowWindows + 1 : 0;
         if (_slowWindows < 2 || sample.Seconds - _lastChange < 10) return null;
         int bitrate = Math.Max(VideoSettingsProtocol.MinimumBitrate,
