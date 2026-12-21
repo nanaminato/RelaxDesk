@@ -44,18 +44,24 @@ internal static partial class VideoImpairmentReplay
 
     private sealed record Packet(long Sequence, int Index, bool Parity, byte[] Bytes, long Sent, long? Arrival, bool Duplicate = false);
     private sealed record Scenario(string Name, int Fps = 30, int Mbps = 5, int Seed = 71, int Seconds = 1,
-        bool Single = false, bool Independent = false, MediaCodec Codec = MediaCodec.H264, int Window = 0);
+        bool Single = false, bool Independent = false, MediaCodec Codec = MediaCodec.H264, int Window = 0,
+        int? Protection = null);
     private sealed record Result(Scenario Source, long Bytes, long KeyPayload, long PredictedPayload, long ParityBytes,
         long Peak100Ms, long Peak1s, int Lost, long Repairs, long Discarded, int Delivered, int Admitted,
         double Fps, int Missing, int Requests, int Episodes, double[] RecoveryMs, bool Unrecovered,
         int Samples, double P50Ms, double P95Ms, double P99Ms, double MaxMs,
         double Over100PerMinute, double Over250PerMinute, double Over500PerMinute, double FreezePercent,
-        double? FirstMs, double MaxTransitMs, int PeakDepth, int Holds, int Salvaged, double LongestHoldMs);
+        double? FirstMs, double MaxTransitMs, int PeakDepth, int Holds, int Salvaged, double LongestHoldMs,
+        int ParityLost, int PredictionRepaired, int RepairAdmitted);
 
     private static async Task<Result> Measure(Scenario s, TextWriter? trace = null, Action<string>? diagnostic = null)
     {
         var clock = new Clock();
         var random = new Random(s.Seed);
+        var parityRandom = new Random(s.Seed + 10000);
+        var protectedFrames = new Dictionary<long, (byte[] Parity, long At)>();
+        var repaired = new HashSet<long>();
+        int parityLost = 0, repairAdmitted = 0;
         var continuity = new VideoContinuity();
         var recovery = new KeyFrameRecovery(clock);
         var incoming = new Queue<Packet>();
@@ -104,6 +110,7 @@ internal static partial class VideoImpairmentReplay
         for (int second = 0; second < s.Seconds; second++)
         {
             outgoing.Clear();
+            protectedFrames.Clear();
             expected.Clear();
             for (int i = 0; i < s.Fps; i++)
             {
@@ -111,6 +118,7 @@ internal static partial class VideoImpairmentReplay
                 long source = second * 1_000_000L + i * 1_000_000L / s.Fps;
                 bool key = i == 0 || i == s.Fps / 2 || (s.Independent && i == 2);
                 int size = key ? 20_000 : s.Single && i == 2 ? 300 : 4800;
+                if (!key && s.Protection is int percent) size = Payload(i, percent);
                 if (key) keys += size; else predicted += size;
                 var data = new byte[size];
                 Array.Fill(data, (byte)sequence);
@@ -119,12 +127,24 @@ internal static partial class VideoImpairmentReplay
                     0, 0, [1, 2], data, 1, 1);
                 expected.Add(sequence, frame);
                 sent = Math.Max(sent, source);
+                int start = outgoing.Count;
                 await writer.Write(frame, default);
+                if (s.Protection is int budget && Protect(i, budget))
+                {
+                    var parts = System.Runtime.InteropServices.CollectionsMarshal.AsSpan(outgoing)[start..];
+                    if (parts.Length != 5 || key) throw new IOException("Changed fragment layout");
+                    sent += Budget * 8 / s.Mbps;
+                    peaks[sent / 100_000] += Budget;
+                    bytes += Budget;
+                    parity += Budget;
+                    protectedFrames.Add(sequence, (EncodeParity(parts), sent));
+                }
             }
 
             long target = second * s.Fps + 2;
             long successor = outgoing.Last(p => p.Sequence == target + 1 && !p.Parity).Sent;
             var events = new List<Packet>();
+            int perThousand = s.Name switch { "random05" => 5, "random1" or "mixed" => 10, "random3" => 30, _ => 0 };
             foreach (var p in outgoing)
             {
                 bool tail = p.Sequence == target && p.Index == 4;
@@ -133,7 +153,6 @@ internal static partial class VideoImpairmentReplay
                     arrival = successor + 1000L * int.Parse(s.Name[5..]);
                 if (s.Name == "duplicate") events.Add(p with { Duplicate = true });
                 if (s.Name == "burst" && burst == 0 && random.Next(350) == 0) burst = random.Next(2, 6);
-                int perThousand = s.Name switch { "random05" => 5, "random1" or "mixed" => 10, "random3" => 30, _ => 0 };
                 if (s.Name == "mixed" && tail && second % 3 == 0) arrival = successor + 4000;
                 if (s.Name == "parity-late" && p.Sequence == 1 && p.Parity) arrival += 2000;
                 if (burst > 0 || (perThousand > 0 && random.Next(1000) < perThousand) ||
@@ -153,6 +172,15 @@ internal static partial class VideoImpairmentReplay
                     loss++;
                 }
                 events.Add(p with { Arrival = arrival });
+            }
+            foreach (var (sequence, repair) in protectedFrames)
+            {
+                if (parityRandom.Next(1000) < perThousand) { parityLost++; continue; }
+                if (Recover(repair.Parity, events.Where(p => p.Sequence == sequence), repair.At) is { } restored)
+                {
+                    repaired.Add(sequence);
+                    events.Add(restored);
+                }
             }
             foreach (var p in events.OrderBy(p => p.Arrival))
             {
@@ -182,6 +210,7 @@ internal static partial class VideoImpairmentReplay
                 gap = null;
                 first ??= clock.Now;
                 admitted++;
+                if (repaired.Contains(frame.Sequence)) repairAdmitted++;
                 maxTransit = Math.Max(maxTransit, (clock.Now - frame.Timestamp100Ns / 10) / 1000d);
                 intervals.Add((clock.Now - previous) / 1000d);
                 previous = clock.Now;
@@ -197,7 +226,8 @@ internal static partial class VideoImpairmentReplay
             (double)admitted / s.Seconds, s.Seconds * s.Fps - admitted, requests, recoveries.Count + (gap.HasValue ? 1 : 0),
             recoveries.ToArray(), gap.HasValue, intervals.Count, P(.5), P(.95), P(.99), intervals[^1],
             Rate(100), Rate(250), Rate(500), intervals.Sum(x => Math.Max(0, x - 100)) / (10 * s.Seconds),
-            first / 1000d, maxTransit, depth, reader.Holds, reader.Salvaged, reader.LongestHoldMs);
+            first / 1000d, maxTransit, depth, reader.Holds, reader.Salvaged, reader.LongestHoldMs,
+            parityLost, repaired.Count, repairAdmitted);
     }
 
     internal static async Task<int> Check()

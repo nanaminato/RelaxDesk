@@ -47,6 +47,8 @@ switch (args)
         await DisplayVideoChannelChecks.Run(); return;
     case ["--automatic-quality-network-model"]:
         AutomaticQualityNetworkChecks.Run(report: true); return;
+    case ["--video-protection-replay"]:
+        await VideoImpairmentReplay.Protection(report: true); return;
     case ["--video-impairment-replay", .. var replayOptions]:
         await VideoImpairmentReplay.Run(replayOptions); return;
     case ["--datagram-slice-loss"]:
@@ -483,6 +485,7 @@ count += await DatagramVideoChecks.Run(includeSockets: args is not ["--core"]);
 count += await QuicMediaAttachmentChecks.VerifyBootstrapFallback();
 count += await DatagramVideoChecks.VerifySliceLoss();
 count += await VideoImpairmentReplay.Check();
+count += await VideoImpairmentReplay.Protection(report: false);
 count += await ShortcutChecks.Run();
 count += await ClipboardChecks.Run();
 count += await ClipboardContentChecks.Run();
