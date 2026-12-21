@@ -20,6 +20,25 @@ using RelaxDesk.Tests.Transport;
 switch (args)
 {
 #if WINDOWS
+    case ["--video-chart-check"]:
+    {
+        var chart = new byte[1640 * 640 * 4];
+        for (int phase = 0; phase < 16; phase++)
+        {
+            RelaxDesk.Windows.Verification.VideoLabChart.Paint(chart, phase);
+            if (RelaxDesk.Windows.Verification.VideoLabChart.Measure(chart) != (0d, 0d))
+                throw new InvalidDataException("Synthetic chart reference mismatch");
+        }
+        Array.Clear(chart);
+        try
+        {
+            RelaxDesk.Windows.Verification.VideoLabChart.Measure(chart);
+            throw new InvalidDataException("Missing marker accepted");
+        }
+        catch (IOException e) when (e.Message == "Unreadable chart marker") { }
+        Console.WriteLine("PASS 16 reference phases and missing chart marker");
+        return;
+    }
     case ["--netlab-path", var fixtureHost, "Direct" or "DirectQuic" or "P2P" or "Relay"] when NetLabHop.Enabled:
         DeviceRelayChecks.NetLabPath = args[2];
         await DeviceDirectoryChecks.Run(fixtureHost);

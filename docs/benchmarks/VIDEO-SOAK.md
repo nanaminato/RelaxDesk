@@ -21,3 +21,7 @@ python -B -m unittest discover -s scripts/netlab
 `-PredictionRepair 6 -Striped` 在测试专用 test-clipboard-files 后端和双方都协商 video-prediction-stripe2-lab-v1 时生效，与旧的实验单校验互斥，依赖原关键帧保护。对选中的 4–16 片预测帧，RDF3 数据按序发送，两个 RDX3 校验使用 0/1 标识偶数片和奇数片，最后一片之后先发另一组校验。原关键帧和未保护帧不改格式。只用同帧数据，没有跨帧等待。校验按两包完整数据报同时扣费，最多积累三包额度。目标码率先减 3% 或 6%。预算和帧大小决定实际覆盖，不能保证修复任意两片。丢失两个同组片、长突发、校验不足时仍需原恢复流程。
 
 `--datagram-repair` 验证 H.264/HEVC 奇偶组首尾、相邻两片、乱序和重复、同组多丢、未协商及超限保护。RepairedPairs 统计组帧时实际补齐两片的预测帧数。pairOutputs 在后续轮次按序号核对其提交数。
+
+## 独立画质采样
+
+`-Chart` 在合成视频顶部滚动 2 倍像素的黑色、红色、蓝色 3×5 数字，单独做最多 90 秒的质量对比。每秒最多采样一次 Windows 全尺寸 D3D11 背缓冲或 Android 测试 Surface 的 PixelCopy，不访问本机桌面。根据图中位置标记匹配参考，不假定异步拷贝对应最新提交。chartLuma 为数字带亮度 MAE，chartColor 为彩色字笔画的 RGB 通道 MAE，0–255 单位。未显示帧不计，采样数另列。画质采样会引入 GPU 读回和主机工作量，结果不可代替正常呈现性能。使用 `--video-chart-check` 校验 16 种位置和错误标识。`python scripts/netlab/video.py --minutes <log>` 可复核长测每个完整分钟的帧数、冻结和间隔。

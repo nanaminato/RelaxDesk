@@ -21,6 +21,7 @@
   </PropertyGroup>
   <ItemGroup Condition="'$(VideoLab)' == 'true' and '$(Configuration)' == 'Debug'">
     <Compile Include="../RelaxDesk.Tests/Transport/VideoLab.cs" Link="VideoLab.cs" />
+    <Compile Include="../RelaxDesk.Windows/Verification/VideoLabChart.cs" Link="VideoLabChart.cs" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Otp.NET" Version="1.4.1" GeneratePathProperty="true" />

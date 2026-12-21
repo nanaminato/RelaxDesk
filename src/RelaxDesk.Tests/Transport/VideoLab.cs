@@ -7,6 +7,7 @@ using RelaxDesk.Core.Display;
 using RelaxDesk.Core.Media;
 using RelaxDesk.Core.Protocol;
 using RelaxDesk.Core.Transport;
+using RelaxDesk.Windows.Verification;
 #if WINDOWS
 using RelaxDesk.Windows.Media;
 #else
@@ -24,6 +25,7 @@ internal sealed class VideoLab(int window, int delay, int bitrate, int seconds, 
     public int RepairPercent => budget;
     public bool Parity => budget is 3 or 6;
     public bool Striped => striped;
+    public bool Chart { get; init; }
     private readonly HashSet<long> Repairs = [];
     private readonly HashSet<long> Pairs = [];
     public void Repaired(long sequence, bool pair)
@@ -50,7 +52,8 @@ internal sealed class VideoLab(int window, int delay, int bitrate, int seconds, 
         int.Parse(Environment.GetEnvironmentVariable("RD_VIDEO_BITRATE") ?? "2000000"),
         RunSeconds,
         int.Parse(Environment.GetEnvironmentVariable("RD_VIDEO_FEC") ?? "0"),
-        Environment.GetEnvironmentVariable("RD_VIDEO_STRIPE") == "1");
+        Environment.GetEnvironmentVariable("RD_VIDEO_STRIPE") == "1")
+    { Chart = Environment.GetEnvironmentVariable("RD_VIDEO_QUALITY") == "2" };
 
     private sealed class Output : IDisposable
     {
@@ -129,6 +132,28 @@ internal sealed class VideoLab(int window, int delay, int bitrate, int seconds, 
         };
     }
 
+#if VIDEO_LAB
+    sealed class CopyCallback(Action<int> completed) : Java.Lang.Object, Android.Views.PixelCopy.IOnPixelCopyFinishedListener
+    {
+        public void OnPixelCopyFinished(int result) => completed(result);
+    }
+
+    private static byte[] ReadChart(Android.Views.Surface surface, CancellationToken ct)
+    {
+        using var bitmap = Android.Graphics.Bitmap.CreateBitmap(VideoLabChart.Width, VideoLabChart.Height,
+            Android.Graphics.Bitmap.Config.Argb8888!);
+        var done = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var handler = new Android.OS.Handler(Android.OS.Looper.MainLooper!);
+        using var callback = new CopyCallback(result => done.TrySetResult(result));
+        Android.Views.PixelCopy.Request(surface, bitmap, callback, handler);
+        if (done.Task.WaitAsync(TimeSpan.FromSeconds(2), ct).GetAwaiter().GetResult() != 0)
+            throw new IOException("Chart Surface copy failed");
+        var pixels = new int[bitmap.Width * bitmap.Height];
+        bitmap.GetPixels(pixels, 0, bitmap.Width, 0, 0, bitmap.Width, bitmap.Height);
+        return System.Runtime.InteropServices.MemoryMarshal.AsBytes(pixels.AsSpan()).ToArray();
+    }
+#endif
+
     public string Measure(SessionClient viewer, MediaFrame first, CancellationToken ct
 #if VIDEO_LAB
         , Android.Views.Surface surface
@@ -151,6 +176,8 @@ internal sealed class VideoLab(int window, int delay, int bitrate, int seconds, 
         var decodeAge = new List<double>();
         var arrival = new Dictionary<long, double>();
         int warmOutputs = 0;
+        int nextSample = warmup * 1000 + 800;
+        var chartErrors = new List<(double Luma, double Color)>();
         void Refresh()
         {
             viewer.WriteControl(new Packet("keyframe-v2", ++sequence), token).GetAwaiter().GetResult();
@@ -173,7 +200,7 @@ internal sealed class VideoLab(int window, int delay, int bitrate, int seconds, 
         bool quality = Environment.GetEnvironmentVariable("RD_VIDEO_QUALITY") == "1" &&
             Environment.GetEnvironmentVariable("RD_VIDEO_SETTLE") is "2" or "6";
         var errors = new Dictionary<int, double>();
-        using var output = new Output(quality);
+        using var output = new Output(quality || Chart);
         using var decoder = new MediaDecoder(Refresh, cancellation: token) { Recovery = recovery };
         D3D11Renderer? renderer = null;
         DecodedSurface? retained = null;
@@ -196,6 +223,12 @@ internal sealed class VideoLab(int window, int delay, int bitrate, int seconds, 
             if (renderer.Present(decoded.Surface, frame.Metadata, showPointer: false))
             {
                 Presented(frame);
+                if (Chart && last >= nextSample)
+                {
+                    nextSample += 1000;
+                    if (renderer.Snapshot(decoded.Surface, VideoLabChart.Width, VideoLabChart.Height) is { } sample)
+                        chartErrors.Add(VideoLabChart.Measure(sample));
+                }
                 if (quality) return;
             }
             else
@@ -236,6 +269,13 @@ internal sealed class VideoLab(int window, int delay, int bitrate, int seconds, 
                 received++;
                 arrival[current.Sequence] = clock.Elapsed.TotalMilliseconds;
                 Decode(current);
+#if VIDEO_LAB
+                if (Chart && last >= nextSample)
+                {
+                    nextSample += 1000;
+                    chartErrors.Add(VideoLabChart.Measure(ReadChart(surface, token)));
+                }
+#endif
                 pending = viewer.Video.Read(token);
 #if WINDOWS
                 if (retryBusy && retained is not null && retained.Frame.Sequence > prior && !pending.Wait(12, CancellationToken.None))
@@ -305,6 +345,8 @@ internal sealed class VideoLab(int window, int delay, int bitrate, int seconds, 
             channel.Holds, channel.Salvaged, channel.LongestHoldMs, channel.RepairedFragments,
             budget, striped, channel.RepairedPairs, channel.RepairedPredictions, repairedOutputs = stamps.Count(Repairs.Contains),
             pairOutputs = stamps.Count(Pairs.Contains),
+            chartSamples = chartErrors.Count, chartLuma = chartErrors.Count == 0 ? (double?)null : chartErrors.Average(x => x.Luma),
+            chartColor = chartErrors.Count == 0 ? (double?)null : chartErrors.Average(x => x.Color),
 #if WINDOWS
             samples = errors.Count, lumaMae = errors.Count == 0 ? (double?)null : errors.Values.Average(),
 #endif

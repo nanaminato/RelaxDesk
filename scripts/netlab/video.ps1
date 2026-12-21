@@ -13,6 +13,7 @@ param(
     [switch]$Striped,
     [ValidateSet(0,2,6)][int]$Settle=0,
     [switch]$SampleQuality,
+    [switch]$Chart,
     [switch]$RecoveryGuard,
     [ValidateRange(5,1200)][int]$Seconds=14,
     [ValidateRange(100000,10000000)][int]$Bitrate=2000000,
@@ -35,7 +36,7 @@ $variables = @{
     RD_VIDEO_FEC="$PredictionRepair"
     RD_VIDEO_STRIPE=if ($Striped) { '1' } else { '0' }
     RD_VIDEO_SETTLE="$Settle"
-    RD_VIDEO_QUALITY=if ($SampleQuality) { '1' } else { '0' }
+    RD_VIDEO_QUALITY=if ($Chart) { '2' } elseif ($SampleQuality) { '1' } else { '0' }
     RD_VIDEO_RECOVERY_GUARD=if ($RecoveryGuard) { '1' } else { '0' }
     RD_LAB_LAN=$GatewayLan
     RD_LAB_TABLET=$Tablet
@@ -45,6 +46,7 @@ if (($Tablet -or $GatewayLan -or $AdbTransport) -and !($Tablet -and $GatewayLan 
     throw 'Specify GatewayLan, Tablet and AdbTransport together'
 }
 $saved = @{}
+if ($Chart -and ($Settle -or $SampleQuality -or $Seconds -gt 90)) { throw 'Use a separate motion chart run of at most 90 seconds' }
 if ($Striped -and (!$PredictionRepair -or $TailDelay)) { throw 'Striped requires a parity budget and gateway-only injection' }
 if ($Seconds -gt 16 -and $Settle) { throw 'Refinement trace requires a short run' }
 if ($Adaptive -and ($Window -or $Settle)) { throw 'Adaptive selects its own window' }
@@ -65,6 +67,7 @@ try {
         & "$PSScriptRoot/paths.ps1" -Peer $Peer -Rates $Rate -Modes DirectQuic -Loss $Loss *> $log
     }
     if ($Settle -and !(Select-String -LiteralPath $log -Pattern '^lab_sample ' -Quiet)) { throw 'No source trace' }
+    if ($Chart -and !(Select-String -LiteralPath $log -Pattern '"chartSamples":[1-9]' -Quiet)) { throw 'No chart samples' }
     python "$PSScriptRoot/video.py" $log
     if ($LASTEXITCODE) { throw "Invalid run $log" }
 } finally {

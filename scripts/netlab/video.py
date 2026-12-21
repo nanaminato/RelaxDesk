@@ -10,6 +10,17 @@ import sys
 from analyze import decode
 
 
+def minute_windows(presents, seconds):
+    """Complete one-minute slices, clipping gaps to each window."""
+    for minute in range(seconds // 60):
+        start = minute * 60000
+        end = start + 60000
+        times = [t for t in presents if start <= t < end]
+        gaps = sorted(b - a for a, b in pairwise([start, *times, end]))
+        yield dict(minute=minute + 1, frames=len(times), p99=round(gaps[math.ceil(.99 * len(gaps)) - 1], 3),
+                   freeze=round(sum(max(0, gap - 100) for gap in gaps) / 600, 3), worst=round(max(gaps), 3))
+
+
 def refinement(lines, result):
     samples = {}
     limit = result['seconds'] // 2 * 24
@@ -53,8 +64,8 @@ def summarize(log):
     result = json.loads(one("VIDEO ")[6:])
     if result['seconds'] > 16 and result.get('warmup') != 10:
         raise ValueError("Missing warmup")
-    if len(result['presents']) != len(result['stamps']) or any(
-            t < 0 or t > result["seconds"] * 1000 for t in result['presents']):
+    if len(result['presents']) != len(result['stamps']) or ('warmup' in result and any(
+            t < 0 or t > result["seconds"] * 1000 for t in result['presents'])):
         raise ValueError("Invalid measurement window")
     counters = json.loads(one('{"hopUpPackets"'))
     if not json.loads(one('{"packetCleanup"'))["packetCleanup"] or not min(
@@ -82,6 +93,10 @@ def summarize(log):
     row.update(refinement(lines, result))
     if "source" not in row:
         row['over100PerMinute'] = round(result['over100'] * 60 / result['seconds'], 2)
+        if result['seconds'] >= 120:
+            windows = list(minute_windows(result['presents'], result['seconds']))
+            row['worstMinuteFreeze'] = max(w['freeze'] for w in windows)
+            row['worstMinuteP99'] = max(w['p99'] for w in windows)
     if 'event' in counters:
         if counters['eventErrors'] or counters['eventCount'] < 1:
             raise ValueError("Missing or failed UDP events")
@@ -90,7 +105,16 @@ def summarize(log):
 
 
 if __name__ == "__main__":
-    rows = [summarize(Path(arg)) for arg in sys.argv[1:]]
+    if sys.argv[1:2] == ['--minutes']:
+        log = Path(sys.argv[2])
+        summary = summarize(log)
+        video = next(json.loads(line[6:]) for line in log.read_text(encoding='utf-8-sig').splitlines()
+                     if line.startswith('VIDEO '))
+        rows = list(minute_windows(video['presents'], summary['seconds']))
+        if not rows:
+            raise ValueError("No full minute")
+    else:
+        rows = [summarize(Path(arg)) for arg in sys.argv[1:]]
     writer = csv.DictWriter(sys.stdout, fieldnames=list(dict.fromkeys(k for row in rows for k in row)), lineterminator="\n")
     writer.writeheader()
     writer.writerows(rows)

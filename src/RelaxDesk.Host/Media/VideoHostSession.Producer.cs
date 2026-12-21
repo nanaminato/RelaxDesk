@@ -489,6 +489,7 @@ internal static partial class VideoHostSession
         var refinementTest = backend == "test-clipboard-files"
             ? Environment.GetEnvironmentVariable("RD_VIDEO_SETTLE") : null;
         bool scripted = refinementTest is "6" or "2";
+        bool chart = backend == "test-clipboard-files" && Environment.GetEnvironmentVariable("RD_VIDEO_QUALITY") == "2";
         bool recoveryGuard = scripted && Environment.GetEnvironmentVariable("RD_VIDEO_RECOVERY_GUARD") == "1";
         int motionSamples = 0;
         long motionStart = -1;
@@ -863,6 +864,7 @@ internal static partial class VideoHostSession
                     watchdog?.Enter("capture-metadata");
                     idlePolls = frame is null && !refresh ? Math.Min(24, idlePolls + 1) : 0;
                     if (scripted && !paused) staticFrame = frame;
+                    if (chart && frame?.Bgra is { } chartPixels) VideoLabChart.Paint(chartPixels, (int)(sequence % 16));
                     if (frame is null && (!synthetic || scripted) && !serviceSecure && !refresh && pendingStaticSettleFrames > 0 &&
                         MediaProtocol.IsStandardVideo(codec) && encoder is not null &&
                         (scripted ? staticFrame : capture?.CachedFrame()) is { } settleFrame)
