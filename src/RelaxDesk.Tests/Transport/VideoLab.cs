@@ -47,7 +47,7 @@ internal sealed class VideoLab(int window, int delay, int bitrate, int seconds, 
         readonly Thread thread;
         System.Windows.Threading.Dispatcher? dispatcher;
         public nint Handle => ready.Task.GetAwaiter().GetResult();
-        public Output()
+        public Output(bool quality)
         {
             thread = new Thread(() =>
             {
@@ -55,8 +55,8 @@ internal sealed class VideoLab(int window, int delay, int bitrate, int seconds, 
                 {
                     dispatcher = System.Windows.Threading.Dispatcher.CurrentDispatcher;
                     using var window = new System.Windows.Interop.HwndSource(
-                        new System.Windows.Interop.HwndSourceParameters("RelaxDesk NetLab", 640, 320)
-                        { WindowStyle = 0x10C80000, PositionX = 30, PositionY = 50 });
+                        new System.Windows.Interop.HwndSourceParameters("RelaxDesk NetLab", quality ? 1640 : 640, quality ? 640 : 320)
+                        { WindowStyle = quality ? unchecked((int)0x90000000) : 0x10C80000, PositionX = 30, PositionY = 50 });
                     ready.SetResult(window.Handle);
                     System.Windows.Threading.Dispatcher.Run();
                 }
@@ -149,7 +149,10 @@ internal sealed class VideoLab(int window, int delay, int bitrate, int seconds, 
             stamps.Add(prior);
         }
 #if WINDOWS
-        using var output = new Output();
+        bool quality = Environment.GetEnvironmentVariable("RD_VIDEO_QUALITY") == "1" &&
+            Environment.GetEnvironmentVariable("RD_VIDEO_SETTLE") is "2" or "6";
+        var errors = new Dictionary<int, double>();
+        using var output = new Output(quality);
         using var decoder = new MediaDecoder(Refresh, cancellation: token) { Recovery = recovery };
         D3D11Renderer? renderer = null;
         DecodedSurface? retained = null;
@@ -169,7 +172,11 @@ internal sealed class VideoLab(int window, int delay, int bitrate, int seconds, 
                 generation = decoder.Generation;
             }
             ulong before = renderer!.Timing.Busy;
-            if (renderer.Present(decoded.Surface, frame.Metadata, showPointer: false)) Presented(frame);
+            if (renderer.Present(decoded.Surface, frame.Metadata, showPointer: false))
+            {
+                Presented(frame);
+                if (quality) return;
+            }
             else
             {
                 blocked++;
@@ -209,7 +216,7 @@ internal sealed class VideoLab(int window, int delay, int bitrate, int seconds, 
                 Decode(current);
                 pending = viewer.Video.Read(token);
 #if WINDOWS
-                if (retained is not null && !pending.Wait(12, CancellationToken.None))
+                if (retryBusy && retained is not null && retained.Frame.Sequence > prior && !pending.Wait(12, CancellationToken.None))
                 {
                     retries++;
                     if (renderer!.Present(retained.Surface, retained.Frame.Metadata, showPointer: false))
@@ -221,6 +228,27 @@ internal sealed class VideoLab(int window, int delay, int bitrate, int seconds, 
 #endif
                 while (!pending.Wait(5, CancellationToken.None))
                 {
+#if WINDOWS
+                    // Separate quality runs only. Sample the synthetic backbuffer once per
+                    // completed stop, well after presentation. No readback on a moving desktop.
+                    if (quality && retained is not null && prior == retained.Frame.Sequence &&
+                        clock.Elapsed.TotalMilliseconds - last >= 300)
+                    {
+                        int step = (int)retained.Metadata.Accumulated;
+                        if (step > 0 && step % 24 == 0 && !errors.ContainsKey(step) &&
+                            renderer!.Snapshot(retained.Surface, 1640, 640) is { } bgra)
+                        {
+                            byte[] source = RelaxDesk.Windows.Verification.CodecVerification.Pattern(1640, 640, (step - 1) % 200);
+                            long difference = 0;
+                            for (int i = 0; i < bgra.Length; i += 4)
+                                difference += Math.Abs(29 * (bgra[i] - source[i]) + 150 * (bgra[i + 1] - source[i + 1]) +
+                                    77 * (bgra[i + 2] - source[i + 2]));
+                            errors.Add(step, difference / (256d * 1640 * 640));
+                        }
+                        retained.Dispose();
+                        retained = null;
+                    }
+#endif
 #if VIDEO_LAB
                     decoder.DrainOutput();
 #endif
@@ -249,6 +277,9 @@ internal sealed class VideoLab(int window, int delay, int bitrate, int seconds, 
             window, delay, injected, seconds, received, bytes, keys, requests, blocked, retries, recoveredPresents,
             channel.Holds, channel.Salvaged, channel.LongestHoldMs, channel.RepairedFragments,
             budget, channel.RepairedPredictions, repairedOutputs = stamps.Count(Repairs.Contains),
+#if WINDOWS
+            samples = errors.Count, lumaMae = errors.Count == 0 ? (double?)null : errors.Values.Average(),
+#endif
             path = viewer.ReadVideoNetworkStatistics(), frames = presents.Count, fps = presents.Count / (double)seconds,
             p95 = P(.95), p99 = P(.99), max = gaps[^1], over100 = gaps.Count(g => g > 100),
             freeze = gaps.Sum(g => Math.Max(0, g - 100)) / (10 * seconds), presents, stamps

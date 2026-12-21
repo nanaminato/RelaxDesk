@@ -7,6 +7,13 @@ internal static partial class DeviceRelayChecks
 {
     private sealed partial class RealHostHarness
     {
+        private async Task DrainFixture()
+        {
+            while (await _process.StandardOutput.ReadLineAsync(_ct) is { } line)
+                if (line.StartsWith("lab_sample ", StringComparison.Ordinal))
+                    Console.WriteLine(line);
+        }
+
         private async Task MeasureTablet(VideoLab lab)
         {
             const string package = "com.relaxdesk.viewer.videolab";
@@ -51,7 +58,7 @@ internal static partial class DeviceRelayChecks
             if (request.GetProperty("clientPlatform").GetString() != "Android" ||
                 !request.GetProperty("passwordLogin").GetBoolean()) throw new IOException("Unexpected test peer");
             await SendAsync("APPROVE " + request.GetProperty("sessionId").GetString());
-            _ = _process.StandardOutput.BaseStream.CopyToAsync(Stream.Null, _ct);
+            _ = DrainFixture();
             Console.WriteLine(await result);
         }
     }

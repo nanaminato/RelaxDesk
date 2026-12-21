@@ -7,6 +7,9 @@ param(
     [ValidateSet(0,2,5,10)][int]$Window=0,
     [ValidateRange(0,10)][int]$TailDelay=0,
     [ValidateSet(0,3,6)][int]$PredictionRepair=0,
+    [ValidateSet(0,2,6)][int]$Settle=0,
+    [switch]$SampleQuality,
+    [switch]$RecoveryGuard,
     [ValidateRange(5,16)][int]$Seconds=14,
     [ValidateRange(100000,10000000)][int]$Bitrate=2000000,
     [string]$GatewayLan, [string]$Tablet, [int]$AdbTransport,
@@ -24,6 +27,9 @@ $variables = @{
     RD_VIDEO_BITRATE="$Bitrate"
     RD_VIDEO_SECONDS="$Seconds"
     RD_VIDEO_FEC="$PredictionRepair"
+    RD_VIDEO_SETTLE="$Settle"
+    RD_VIDEO_QUALITY=if ($SampleQuality) { '1' } else { '0' }
+    RD_VIDEO_RECOVERY_GUARD=if ($RecoveryGuard) { '1' } else { '0' }
     RD_LAB_LAN=$GatewayLan
     RD_LAB_TABLET=$Tablet
     RD_VIDEO_ADB="$AdbTransport"
@@ -32,6 +38,9 @@ if (($Tablet -or $GatewayLan -or $AdbTransport) -and !($Tablet -and $GatewayLan 
     throw 'Specify GatewayLan, Tablet and AdbTransport together'
 }
 $saved = @{}
+if ($RecoveryGuard -and $Settle -ne 2) { throw 'Recovery guard requires -Settle 2' }
+if ($SampleQuality -and ($Tablet -or !$Settle)) { throw 'Sampling requires Windows and -Settle' }
+if ($Settle -and ($PredictionRepair -or $Window -or $TailDelay)) { throw 'Run refinement separately' }
 try {
     foreach ($key in $variables.Keys) {
         $saved[$key] = [Environment]::GetEnvironmentVariable($key)
@@ -43,6 +52,7 @@ try {
     } else {
         & "$PSScriptRoot/paths.ps1" -Peer $Peer -Rates $Rate -Modes DirectQuic -Loss $Loss *> $log
     }
+    if ($Settle -and !(Select-String -LiteralPath $log -Pattern '^lab_sample ' -Quiet)) { throw 'No source trace' }
     python "$PSScriptRoot/video.py" $log
     if ($LASTEXITCODE) { throw "Invalid run $log" }
 } finally {

@@ -16,6 +16,8 @@ internal static class MetricsChecks
         foreach (var codec in new[] { MediaCodec.H264, MediaCodec.Hevc })
         {
             Check(StaticRefinementBudget.CanStop(codec, true, 1280, 720, 30, 8_000_000, 11860, 6882));
+            Check(!StaticRefinementBudget.CanStop(codec, true, 1280, 720, 30, 8_000_000, 11860, 6882, 999));
+            Check(StaticRefinementBudget.CanStop(codec, true, 1280, 720, 30, 8_000_000, 11860, 6882, 1000));
             Check(!StaticRefinementBudget.CanStop(codec, true, 1280, 720, 30, 2_000_000, 11860, 6882));
             Check(!StaticRefinementBudget.CanStop(codec, true, 1280, 720, 60, 8_000_000, 11860, 6882));
             Check(!StaticRefinementBudget.CanStop(codec, true, 1280, 720, 30, 8_000_000, 0, 28000));

@@ -5,9 +5,11 @@ namespace RelaxDesk.Core.Media;
 public static class StaticRefinementBudget
 {
     public static bool CanStop(MediaCodec codec, bool hardware, int width, int height,
-        int fps, int bitrate, int firstBytes, int secondBytes)
+        int fps, int bitrate, int firstBytes, int secondBytes, long sinceRecoveryMs = long.MaxValue)
     {
-        if (!hardware || codec is not (MediaCodec.H264 or MediaCodec.Hevc) ||
+        // Recent refresh requests or producer drops make output size a poor
+        // indication of what was received. Preserve the original repeat limit.
+        if (sinceRecoveryMs < 1000 || !hardware || codec is not (MediaCodec.H264 or MediaCodec.Hevc) ||
             width <= 0 || height <= 0 || fps is < 5 or > 144 || bitrate <= 0 ||
             firstBytes <= 0 || secondBytes <= 0) return false;
 

@@ -1,11 +1,46 @@
 """Summarize one VIDEO report per isolated N90 run, including setup traffic."""
 import csv
 import json
+import math
+from itertools import pairwise
 from pathlib import Path
 import re
 import sys
 
 from analyze import decode
+
+
+def refinement(lines, result):
+    samples = {}
+    limit = result['seconds'] // 2 * 24
+    for line in lines:
+        if not line.startswith("lab_sample "):
+            continue
+        _, seq, step, kind, size = line.split()
+        if kind not in ("motion", "cached", "refresh") or int(seq) in samples:
+            raise ValueError("Malformed refinement trace")
+        samples[int(seq)] = int(step), kind, int(size)
+    if not samples:
+        return {}
+    if any(seq not in samples for seq in result["stamps"]):
+        raise ValueError("Missing source sample")
+    motion = [step for step, kind, _ in samples.values() if kind == "motion" and step <= limit]
+    if motion != list(range(1, limit + 1)):
+        raise ValueError("Incomplete motion cycles")
+    repeats = [n for step, kind, n in samples.values() if kind == "cached" and step <= limit]
+    seen = {}
+    stops = set()
+    for seq, ms in zip(result["stamps"], result["presents"], strict=True):
+        step, kind, _ = samples[seq]
+        if step <= limit and step % 24 == 0:
+            stops.add(step)
+        if step <= limit and kind == "motion":
+            seen[step] = ms
+    gaps = sorted(b - a for (i, a), (j, b) in pairwise(seen.items())
+                  if (i - 1) // 24 == (j - 1) // 24)
+    return dict(moved=len(seen), source=limit, cached=len(repeats), cachedBytes=sum(repeats),
+                motionP99=round(gaps[math.ceil(.99 * len(gaps)) - 1], 2) if gaps else None,
+                stops=len(stops))
 
 
 def summarize(log):
@@ -39,6 +74,7 @@ def summarize(log):
                missing=result["path"]["Frames"]["MissingFrames"], bps=result["settings"]["Bitrate"])
     row.update((k, round(v, 3) if isinstance(v, float) else v)
                for k, v in result.items() if k not in ("path", "presents", "stamps", "settings"))
+    row.update(refinement(lines, result))
     return row
 
 

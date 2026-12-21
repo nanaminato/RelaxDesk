@@ -92,7 +92,7 @@ internal static partial class DeviceRelayChecks
                 if (await Task.WhenAny(connecting, approvalTask) == connecting) await connecting;
                 var approval = await approvalTask;
                 await SendAsync("APPROVE " + approval.GetProperty("sessionId").GetString());
-                _ = _process.StandardOutput.BaseStream.CopyToAsync(Stream.Null, _ct);
+                _ = video is null ? _process.StandardOutput.BaseStream.CopyToAsync(Stream.Null, _ct) : DrainFixture();
                 await connecting;
                 var expected = mode switch
                 {

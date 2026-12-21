@@ -486,9 +486,16 @@ internal static partial class VideoHostSession
         long videoSettingsApplyStarted = 0;
         double videoSettingsEncoderInitMs = 0;
         int pendingStaticSettleFrames = 0;
-        bool limitRefinement = !hybridTextRefinement &&
-            Environment.GetEnvironmentVariable("RELAXDESK_STATIC_REFINEMENT_BUDGET") == "1";
+        var refinementTest = backend == "test-clipboard-files"
+            ? Environment.GetEnvironmentVariable("RD_VIDEO_SETTLE") : null;
+        bool scripted = refinementTest is "6" or "2";
+        bool recoveryGuard = scripted && Environment.GetEnvironmentVariable("RD_VIDEO_RECOVERY_GUARD") == "1";
+        int motionSamples = 0;
+        long motionStart = -1;
+        bool limitRefinement = !hybridTextRefinement && (scripted ? refinementTest == "2" :
+            Environment.GetEnvironmentVariable("RELAXDESK_STATIC_REFINEMENT_BUDGET") == "1");
         int firstSettleBytes = 0;
+        long lastRecoveryMs = -1000;
         CapturedFrame? staticFrame = null;
         byte[]? readbackBuffer = null;
         DxgiCaptureBackend? colorSource = null;
@@ -813,6 +820,8 @@ internal static partial class VideoHostSession
                     bool forceRequested = requestedKeyFrame();
                     forceNextKeyFrame |= forceRequested;
                     long currentDrops = queue.Dropped;
+                    if (recoveryGuard && sequence > 0 && (forceRequested || currentDrops != previousDrops))
+                        lastRecoveryMs = clock.ElapsedMilliseconds;
                     if (currentDrops != previousDrops && MediaProtocol.IsStandardVideo(codec)) queueKeyFramePending = true;
                     previousDrops = currentDrops;
                     bool forceForQueueDrop = queueKeyFramePending && clock.ElapsedMilliseconds >= nextQueueKeyFrame;
@@ -834,22 +843,29 @@ internal static partial class VideoHostSession
                     }
 
                     watchdog?.Enter("capture-frame");
+                    // N90 fixture: 24 distinct updates every two seconds. Repeats and
+                    // recovery keys must not advance the source or change its pixels.
+                    if (scripted && motionStart < 0) motionStart = clock.ElapsedMilliseconds;
+                    bool paused = scripted && clock.ElapsedMilliseconds - motionStart < motionSamples / 24 * 2000L;
                     var frame = serviceSecure
                         ? new CapturedFrame(serviceFrame!.Width, serviceFrame.Height, serviceFrame.Pixels,
                             new(Stopwatch.GetTimestamp(), 1, [], [], serviceFrame.PointerX - displaySelection!.Bounds.X,
                                 serviceFrame.PointerY - displaySelection.Bounds.Y, false,
                                 pointerSync && serviceDesktop!.SupportsSeparatePointer ? 0u : CaptureMetadata.HostManagedPointer, 0, 0, 0, 0, 0, []))
                         : synthetic
-                            ? backend is ("test-video-settings-static" or "test-desktop-pause" or "test-pointer-sync") && sequence > 0
+                            ? paused || backend is ("test-video-settings-static" or "test-desktop-pause" or "test-pointer-sync") && sequence > 0
                                 ? (refresh ? staticFrame : null)
-                                : new CapturedFrame(testWidth, testHeight, CodecVerification.Pattern(testWidth, testHeight, (int)(sequence % 200)),
+                                : new CapturedFrame(testWidth, testHeight, CodecVerification.Pattern(testWidth, testHeight,
+                                    scripted ? motionSamples++ % 200 : (int)(sequence % 200)),
                                     backend == "test-pointer-sync" ? SyntheticPointerMetadata(1)
-                                        : new(Stopwatch.GetTimestamp(), 1, [], [], 0, 0, false, 0, 0, 0, 0, 0, 0, []))
+                                        : new(Stopwatch.GetTimestamp(), scripted ? (uint)motionSamples : 1u, [], [], 0, 0, false, 0, 0, 0, 0, 0, 0, []))
                             : CaptureFrameRefresh.Read(capture!, refresh, captureWaitMilliseconds);
                     watchdog?.Enter("capture-metadata");
                     idlePolls = frame is null && !refresh ? Math.Min(24, idlePolls + 1) : 0;
-                    if (frame is null && !synthetic && !serviceSecure && !refresh && pendingStaticSettleFrames > 0 &&
-                        MediaProtocol.IsStandardVideo(codec) && encoder is not null && capture?.CachedFrame() is { } settleFrame)
+                    if (scripted && !paused) staticFrame = frame;
+                    if (frame is null && (!synthetic || scripted) && !serviceSecure && !refresh && pendingStaticSettleFrames > 0 &&
+                        MediaProtocol.IsStandardVideo(codec) && encoder is not null &&
+                        (scripted ? staticFrame : capture?.CachedFrame()) is { } settleFrame)
                     {
                         frame = settleFrame;
                         pendingStaticSettleFrames--;
@@ -898,7 +914,7 @@ internal static partial class VideoHostSession
                             capture is DxgiCaptureBackend ? "dxgi" : "gdi"));
                     }
                     watchdog?.Enter("classify-damage");
-                    bool hasDesktopChange = !synthetic && !serviceSecure && !isStaticSettle && capture is not null;
+                    bool hasDesktopChange = scripted ? !paused : !synthetic && !serviceSecure && !isStaticSettle && capture is not null;
                     if (capture is DxgiCaptureBackend && !isStaticSettle)
                     {
                         var changeKind = dxgiCounters.RecordFrame(frame, watchdog);
@@ -1227,13 +1243,14 @@ internal static partial class VideoHostSession
                         if (encoded.KeyFrame) pendingStaticSettleFrames = 0;
                         else if (hasDesktopChange && MediaProtocol.IsStandardVideo(codec)) pendingStaticSettleFrames = 6;
                     }
-                    else if (limitRefinement && capture is DxgiCaptureBackend && !encoded.KeyFrame &&
+                    else if (limitRefinement && (scripted || capture is DxgiCaptureBackend) && !encoded.KeyFrame &&
                         encoded.Timestamp == timestamp && configuredBitrate == desiredBitrate)
                     {
                         if (pendingStaticSettleFrames == 5) firstSettleBytes = encoded.Data.Length;
                         if (pendingStaticSettleFrames == 4 &&
                             StaticRefinementBudget.CanStop(codec, encoder?.Hardware == true, encodedWidth, encodedHeight,
-                                activeVideo.FramesPerSecond, configuredBitrate, firstSettleBytes, encoded.Data.Length))
+                                activeVideo.FramesPerSecond, configuredBitrate, firstSettleBytes, encoded.Data.Length,
+                                clock.ElapsedMilliseconds - lastRecoveryMs))
                             pendingStaticSettleFrames = 0;
                     }
 
@@ -1288,6 +1305,8 @@ internal static partial class VideoHostSession
                     long enqueuedAt = Stopwatch.GetTimestamp();
                     if (MediaProtocol.IsHighChromaVideo(packet.Codec)) chromaPacer?.Prepared(enqueuedAt - captureStarted);
                     queue.Write(new(packet, enqueuedAt, deltaSource, pauseRevision));
+                    if (scripted)
+                        Console.WriteLine($"lab_sample {sequence} {motionSamples} {(isStaticSettle ? "cached" : paused ? "refresh" : "motion")} {packet.Data.Length}");
                     watchdog?.Enter("post-publish");
                     if (recovery.FramePublished())
                         HostSessionLog.Write($"pipeline_recovery state=Recovered attempt={recovery.Attempts} completed_frames={sequence} keyframe={encoded.KeyFrame}");
