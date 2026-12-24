@@ -165,8 +165,8 @@ public static class Wire
 
     public static async Task Write(Stream stream, Packet packet, CancellationToken ct = default)
     {
-        bool sensitive = packet.Kind is FullControlProtocol.PasswordRequest or TotpExchange.Response;
-        using var framed = new PooledFramedBufferWriter();
+        bool sensitive = packet.Kind is FullControlProtocol.PasswordRequest or TotpExchange.Response or "signin-profile";
+        using var framed = new PooledFramedBufferWriter(packet.Kind == "signin-profile" ? 32768 : 512);
         try
         {
             bool compact = packet.Kind is "ping-v2" or "pong-v2" && packet.Input is null ||

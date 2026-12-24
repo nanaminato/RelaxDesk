@@ -85,6 +85,10 @@ switch (args)
         try{await ServiceSetupSmoke.Run(serviceSetupApplication,serviceSetupOutput);}catch(Exception error){Console.Error.WriteLine(error);Environment.ExitCode=1;}return;
     case [var brokerApplication,"--broker-contracts"]:
         try{await SessionBrokerSmoke.Run(brokerApplication);}catch(Exception error){Console.Error.WriteLine(error);Environment.ExitCode=1;}return;
+    case ["--signin-contracts"]:
+        try { await SignInContracts.Run(); }
+        catch (Exception error) { Console.Error.WriteLine(error); Environment.ExitCode = 1; }
+        return;
     case ["--session-contracts"]:
         await WindowsSessionContracts.Run();return;
     case [var pausedHost,"--desktop-pause"]:

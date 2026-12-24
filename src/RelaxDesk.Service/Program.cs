@@ -8,6 +8,31 @@ using RelaxDesk.Session.Rdp;
 
 switch (args)
 {
+    case ["--signin-listener", var link, var parent] when Guid.TryParseExact(link, "N", out var channel) &&
+        int.TryParse(parent, out int brokerPid):
+        try { await SignInListener.Run(channel, brokerPid); }
+        catch (Exception) { Environment.ExitCode = 1; }
+        return;
+    case ["--enable-signin", var enrollment, var account] when Guid.TryParseExact(enrollment, "N", out var grant):
+        try
+        {
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+            using var connection = await LocalAgentPipe.ConnectAdmin(grant, deadline.Token);
+            await RelaxDesk.Core.Protocol.Wire.Write(connection, new("enrollment-ready"), deadline.Token);
+            var message = await RelaxDesk.Core.Protocol.Wire.Read(connection, deadline.Token, 32768);
+            if (message.Kind != "signin-enrollment" || message.Data is null ||
+                System.Text.Json.JsonSerializer.Deserialize<BootAccess>(message.Text!) is not { Valid: true } boot)
+                throw new InvalidDataException();
+            account = LocalAgentPipe.CanonicalUser(account);
+            if (!SetupResultDialog.ConfirmSignIn(boot, account)) { Environment.ExitCode = 1223; return; }
+            MachineServiceSetup.EnableBoot(account, boot, message.Data);
+        }
+        catch (Exception error)
+        {
+            Console.Error.WriteLine($"signin_setup_failed type={error.GetType().Name}");
+            Environment.ExitCode = 1;
+        }
+        return;
     case ["--version"]:
         Console.WriteLine(BuildIdentity.Display);return;
     case ["--dump-sessions"]:

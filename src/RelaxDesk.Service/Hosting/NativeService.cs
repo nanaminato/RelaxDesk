@@ -82,7 +82,21 @@ internal static class NativeService
                 broker = new(approvedUser, LocalAgentPipe.Name, text => Log(text),
                     (pipe, fingerprint) => MicrophoneDeviceTrust.IsTrusted(pipe, approvedUser, fingerprint));
                 if(Volatile.Read(ref stopRequested)!=0)broker.RequestStop();
-                broker.Run(CancellationToken.None,()=>State(4)).GetAwaiter().GetResult();
+                using var stop = new CancellationTokenSource();
+                Task signIn = Task.CompletedTask;
+                try
+                {
+                    broker.Run(stop.Token, () =>
+                    {
+                        State(4);
+                        signIn = Task.Run(() => SignInBroker.Watch(approvedUser, message => Log(message), stop.Token));
+                    }).GetAwaiter().GetResult();
+                }
+                finally
+                {
+                    stop.Cancel();
+                    try { signIn.GetAwaiter().GetResult(); } catch (OperationCanceledException) { }
+                }
             }
             catch(Exception error){exit=1064;Log($"broker_failed error_type={error.GetType().Name} hresult=0x{error.HResult:X8}",true);}
             finally{try{State(1,exit);}catch(Exception error){Log($"broker_status_failed error_type={error.GetType().Name}",true);}}

@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using RelaxDesk.Windows.Display;
 using RelaxDesk.Windows.Interop;
+using RelaxDesk.Windows.Input;
 using RelaxDesk.Windows.Session;
 
 namespace RelaxDesk.Windows.Capture;
@@ -79,10 +80,20 @@ public sealed class DxgiCaptureBackend : ICaptureBackend
     }
 
     private readonly Context _context;
-    public DxgiCaptureBackend(string? device=null, bool reusePointerShape=false)
+    private readonly ServiceDesktopWorker.SecureCaptureScope? _secure;
+    private void EnsureAccess()
     {
-        WindowsDesktopSwitch.SyncThreadToInputDesktop();
-        WindowsSessionAccess.EnsureAllowed();
+        if (_secure is null) WindowsSessionAccess.EnsureAllowed();
+        else _secure.Ensure();
+    }
+
+    public DxgiCaptureBackend(string? device=null, bool reusePointerShape=false) : this(device, reusePointerShape, null) { }
+
+    internal DxgiCaptureBackend(string? device, bool reusePointerShape, ServiceDesktopWorker.SecureCaptureScope? secure)
+    {
+        _secure = secure;
+        if (_secure is null) WindowsDesktopSwitch.SyncThreadToInputDesktop();
+        EnsureAccess();
         _context = new(device);
         _reusePointerShape = reusePointerShape;
     }
@@ -115,14 +126,14 @@ public sealed class DxgiCaptureBackend : ICaptureBackend
     }
     public CapturedFrame? Capture(int timeoutMilliseconds = 100)
     {
-        WindowsDesktopSwitch.SyncThreadToInputDesktop();
-        WindowsSessionAccess.EnsureAllowed();
+        if (_secure is null) WindowsDesktopSwitch.SyncThreadToInputDesktop();
+        EnsureAccess();
         int hr = NativeMethods.rd_capture_next(_context.Value, checked((uint)timeoutMilliseconds), out var info);
         try{NativeMethods.Check(hr);}catch{_cached=null;_cachedReadback=null;throw;}
         if (hr == 1) return null;
         _cached=null;
         _cachedReadback = null;
-        WindowsSessionAccess.EnsureAllowed();
+        EnsureAccess();
         // The Host treats these buffers as read-only until it serializes them.
         byte[] shape = Blob(2, _pointerShape);
         if (_reusePointerShape) _pointerShape = shape;
@@ -139,7 +150,7 @@ public sealed class DxgiCaptureBackend : ICaptureBackend
     }
     // rd_capture_next retains its owned texture on WAIT_TIMEOUT; access/device errors
     // invalidate this cache. No borrowed duplication resource escapes the native call.
-    public CapturedFrame? CachedFrame(){WindowsSessionAccess.EnsureAllowed();_=_context.Value;return _cached is { CopyPixels: > 0 } ? _cached with { CopyPixels = 0 } : _cached;}
+    public CapturedFrame? CachedFrame(){EnsureAccess();_=_context.Value;return _cached is { CopyPixels: > 0 } ? _cached with { CopyPixels = 0 } : _cached;}
     public byte[] ReadPixels(CapturedFrame frame)
     {
         byte[] pixels = new byte[checked(frame.Width * frame.Height * 4)];
@@ -151,7 +162,9 @@ public sealed class DxgiCaptureBackend : ICaptureBackend
     {
         if (destination.Length != checked(frame.Width * frame.Height * 4))
             throw new ArgumentException("Unexpected capture buffer length", nameof(destination));
+        _secure?.Ensure();
         NativeMethods.Check(NativeMethods.rd_capture_pixels(_context.Value, destination, (uint)destination.Length));
+        _secure?.Ensure();
     }
 
     internal bool ReadPixelsForReuse(CapturedFrame frame, byte[] destination)

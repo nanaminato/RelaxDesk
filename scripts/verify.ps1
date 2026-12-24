@@ -95,6 +95,8 @@ try {
     if($LASTEXITCODE){throw 'Windows contracts failed'}
     Run-App $smokeDll --history-store-contracts (Join-Path $root 'build/history-store-verification')
     if($LASTEXITCODE){throw 'History store contracts failed'}
+    Run-App $smokeDll --signin-contracts
+    if ($LASTEXITCODE) { throw 'Sign-in TLS and admission contracts failed' }
     Run-App $smokeDll --session-contracts
     if ($LASTEXITCODE) { throw 'Windows session contracts failed' }
     Run-App $smokeDll $hostDll --desktop-pause

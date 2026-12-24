@@ -65,16 +65,22 @@ public sealed class Desktop : IDisposable
         WindowsDesktopSwitch.SyncThreadToInputDesktop();
         WindowsSessionAccess.EnsureAllowed();
     }
-    public byte[] Capture(bool includePointer = false)
+    public byte[] Capture(bool includePointer = false) => CaptureCore(includePointer, null);
+
+    internal byte[] CaptureSecure(bool includePointer, ServiceDesktopWorker.SecureCaptureScope scope) =>
+        CaptureCore(includePointer, scope);
+
+    private byte[] CaptureCore(bool includePointer, ServiceDesktopWorker.SecureCaptureScope? scope)
     {
         nint previousDpi=SetThreadDpiAwarenessContext(-4);
         if(previousDpi==0)throw new IOException("Per-monitor capture DPI context unavailable");
-        try{return CapturePhysical(includePointer);}finally{SetThreadDpiAwarenessContext(previousDpi);}
+        try{return CapturePhysical(includePointer, scope);}finally{SetThreadDpiAwarenessContext(previousDpi);}
     }
 
-    private byte[] CapturePhysical(bool includePointer)
+    private byte[] CapturePhysical(bool includePointer, ServiceDesktopWorker.SecureCaptureScope? scope)
     {
-        EnsureInteractiveDesktop();
+        if (scope is null) EnsureInteractiveDesktop();
+        else scope.Ensure();
         _selection?.EnsureCurrent();
         // GDI display DCs are thread-affine. Keep their complete lifetime in this synchronous call.
         nint screen = 0, memory = 0, bitmap = 0, previous = 0;
@@ -99,6 +105,7 @@ public sealed class Desktop : IDisposable
             if (SelectObject(memory, previous) != bitmap) throw new IOException("Capture bitmap deselection failed");
             previous = 0;
             if (GetDIBits(screen, bitmap, 0, (uint)Height, pixels, ref info, 0) != Height) throw new IOException($"GetDIBits failed: Win32 {Marshal.GetLastWin32Error()}");
+            scope?.Ensure();
             return pixels;
         }
         finally

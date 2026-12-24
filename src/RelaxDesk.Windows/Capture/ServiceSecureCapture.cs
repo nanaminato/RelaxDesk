@@ -4,13 +4,15 @@ using RelaxDesk.Core.Display;
 using RelaxDesk.Core.Protocol;
 using RelaxDesk.Windows.Display;
 using RelaxDesk.Windows.Media;
+using RelaxDesk.Windows.Input;
 using RelaxDesk.Windows.Session;
 
 namespace RelaxDesk.Windows.Capture;
 
-// Called only on the SYSTEM desktop capture thread after unlocked UAC authorization.
+// Called only on the SYSTEM worker capture thread for its authorized Winlogon scope.
 // DXGI preserves composed consent UI; GDI is an explicit compatibility fallback.
-internal sealed class ServiceSecureCapture(WindowsDisplaySelection selection, Action<string>? diagnostic) : IDisposable
+internal sealed class ServiceSecureCapture(WindowsDisplaySelection selection, Action<string>? diagnostic,
+    ServiceDesktopWorker.SecureCaptureScope scope) : IDisposable
 {
     private readonly Dictionary<string, DxgiCaptureBackend> _captures = [];
     private readonly DisplayInfo[] _displays = selection.Topology
@@ -52,7 +54,7 @@ internal sealed class ServiceSecureCapture(WindowsDisplaySelection selection, Ac
                 var display = _displays[0];
                 if (display.Rotation != 0) throw new NotSupportedException("Rotated secure desktop requires GDI compatibility");
                 if (!_captures.TryGetValue(display.Id, out var capture))
-                    _captures.Add(display.Id, capture = new(display.Id));
+                    _captures.Add(display.Id, capture = new(display.Id, false, scope));
 
                 var next = capture.Capture(timeoutMs);
                 if (next is null)
@@ -83,7 +85,7 @@ internal sealed class ServiceSecureCapture(WindowsDisplaySelection selection, Ac
                     var display = _displays[i];
                     if (display.Rotation != 0) throw new NotSupportedException("Rotated secure desktop requires GDI compatibility");
                     if (!_captures.TryGetValue(display.Id, out var capture))
-                        _captures.Add(display.Id, capture = new(display.Id));
+                        _captures.Add(display.Id, capture = new(display.Id, false, scope));
 
                     var next = capture.Capture(i == 0 ? timeoutMs : 0);
                     if (next is not null) anyUpdated = true;
@@ -123,6 +125,8 @@ internal sealed class ServiceSecureCapture(WindowsDisplaySelection selection, Ac
             pixels = _outputBuffer;
             return true;
         }
+        catch (InputDesktopChangedException) { throw; }
+        catch (WindowsSessionUnavailableException) { throw; }
         catch (SecureFramePendingException)
         {
             if (!_reported) { _reported = true; diagnostic?.Invoke("secure_capture_backend=dxgi-waiting-for-first-frame"); }
@@ -145,7 +149,7 @@ internal sealed class ServiceSecureCapture(WindowsDisplaySelection selection, Ac
     private byte[] Gdi(bool includePointer)
     {
         _gdiDesktop ??= new Desktop(selection);
-        return _gdiDesktop.Capture(includePointer);
+        return _gdiDesktop.CaptureSecure(includePointer, scope);
     }
 
     public void Dispose()

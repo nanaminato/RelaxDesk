@@ -9,7 +9,7 @@ using RelaxDesk.Session.Deployment;
 
 namespace RelaxDesk.Session.Broker;
 
-public static class LocalAgentPipe
+public static partial class LocalAgentPipe
 {
     public const string Name="RelaxDesk.SessionBroker.v1",ServiceName="RelaxDeskBroker";
     private const string AdminPrefix = "RelaxDesk.AdminInput.";
@@ -188,7 +188,7 @@ public static class LocalAgentPipe
         finally { Marshal.FreeHGlobal(data); }
     }
 
-    public static void AuthenticateAdminWorker(NamedPipeServerStream pipe, int? expectedPid, string? expectedImage = null, string? elevatedOwner = null, bool systemWorker = false)
+    public static void AuthenticateAdminWorker(NamedPipeServerStream pipe, int? expectedPid, string? expectedImage = null, string? elevatedOwner = null, bool systemWorker = false, uint? signInSession = null)
     {
         Check(GetNamedPipeClientProcessId(pipe.SafePipeHandle, out uint pid));
         Check(GetNamedPipeClientSessionId(pipe.SafePipeHandle, out uint session));
@@ -200,7 +200,9 @@ public static class LocalAgentPipe
             // The broker, not the ordinary coordinator, verifies the protected image.
             if (expectedPid is null or <= 0 || expectedImage is null || pid != (uint)expectedPid || session == 0 ||
                 !ProcessIdToSessionId((uint)Environment.ProcessId, out uint ownSession) ||
-                session != ownSession || !SessionActive(session))
+                (signInSession is { } console
+                    ? ownSession != 0 || session != console || session != InteractiveSessionLauncher.ActiveConsoleSessionId()
+                    : session != ownSession || !SessionActive(session)))
                 throw new SecurityException("Service input pipe PID/session does not match the authenticated broker launch");
             pipe.RunAsClient(() =>
             {

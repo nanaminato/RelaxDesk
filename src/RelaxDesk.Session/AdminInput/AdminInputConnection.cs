@@ -46,7 +46,7 @@ public sealed class AdminInputConnection : IAsyncDisposable
     }
 
     public static async Task<AdminInputConnection> Accept(NamedPipeServerStream server, Guid grant,
-        int? workerPid, CancellationToken cancellation, string? workerImage = null, string? elevatedOwner = null, bool systemWorker = false)
+        int? workerPid, CancellationToken cancellation, string? workerImage = null, string? elevatedOwner = null, bool systemWorker = false, uint? signInSession = null)
     {
         try
         {
@@ -55,7 +55,7 @@ public sealed class AdminInputConnection : IAsyncDisposable
             deadline.CancelAfter(TimeSpan.FromSeconds(elevatedOwner is null ? 15 : 45));
             await server.WaitForConnectionAsync(deadline.Token);
             var ready = await Wire.Read(server, deadline.Token, 2048);
-            LocalAgentPipe.AuthenticateAdminWorker(server, workerPid, workerImage, elevatedOwner, systemWorker);
+            LocalAgentPipe.AuthenticateAdminWorker(server, workerPid, workerImage, elevatedOwner, systemWorker, signInSession);
             if (elevatedOwner is not null && ready == new Packet("admin-input-consent-denied", Origin: grant.ToString("N")))
                 throw new AdminInputConsentDeniedException();
             if (ready != new Packet(AdminInputChannel.Ready, Origin: grant.ToString("N")))

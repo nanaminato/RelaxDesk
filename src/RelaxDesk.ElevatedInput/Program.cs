@@ -7,7 +7,10 @@ using RelaxDesk.Session.Deployment;
 using RelaxDesk.Windows.Display;
 using RelaxDesk.Windows.Input;
 
-bool lockedConsole = args is ["--locked-console-input", ..];
+long login = 0;
+bool signIn = args is ["--signin-input", var instance, ..] && long.TryParse(instance, out login);
+if (signIn) args = args[1..];
+bool lockedConsole = signIn || args is ["--locked-console-input", ..];
 bool serviceInput = lockedConsole || args is ["--service-input", ..];
 if (serviceInput) args = args[1..];
 string? fingerprint = args is ["--local-consent", var device, ..] ? device : null;
@@ -25,7 +28,12 @@ try
         return 3;
     using var startup = new CancellationTokenSource(TimeSpan.FromSeconds(10));
     using var pipe = await LocalAgentPipe.ConnectAdmin(request.Grant, startup.Token);
-    LocalAgentPipe.AuthenticateAdminCoordinator(pipe, request.CoordinatorPid, request.Owner);
+    void Authenticate(System.IO.Pipes.NamedPipeClientStream channel)
+    {
+        if (signIn) LocalAgentPipe.RequireSignInCoordinator(channel, request.CoordinatorPid);
+        else LocalAgentPipe.AuthenticateAdminCoordinator(channel, request.CoordinatorPid, request.Owner);
+    }
+    Authenticate(pipe);
     if (fingerprint is not null && !LocalConnectionConsent.Confirm(fingerprint, pipe.SafePipeHandle))
     {
         using var rejected = new CancellationTokenSource(TimeSpan.FromSeconds(1));
@@ -37,14 +45,17 @@ try
     if (serviceInput)
     {
         using var desktop = await LocalAgentPipe.ConnectDesktop(request.Grant, startup.Token);
-        LocalAgentPipe.AuthenticateAdminCoordinator(desktop, request.CoordinatorPid, request.Owner);
+        Authenticate(desktop);
         uint? lockedConsoleSession = lockedConsole ? InteractiveSessionLauncher.ActiveConsoleSessionId() : null;
         if (lockedConsole && !ServiceDeploymentTrust.IsLockedConsoleAccessEnabled(request.Owner))
             return 3;
         bool reportPrimary = lockedConsole && request.Display == ServiceDesktopProtocol.ConsolePrimary;
+        if (signIn && (!reportPrimary || !ServiceDeploymentTrust.SignInEnabled(request.Owner))) return 3;
+        var scope = new SignInScope(lockedConsoleSession ?? 0, login);
         await ServiceDesktopWorker.Run(pipe, desktop, request.Grant,
             () => reportPrimary ? new WindowsDisplaySelection(WindowsDisplays.Enumerate(false), null) : new WindowsDisplaySelection(request.Display),
-            CancellationToken.None, ServiceWorkerDiagnostics.Message, lockedConsoleSession, reportPrimary);
+            CancellationToken.None, ServiceWorkerDiagnostics.Message, lockedConsoleSession, reportPrimary,
+            signIn ? () => SignInScope.Read(request.Owner) == scope : null);
     }
     else await ElevatedInputWorker.Run(pipe, request.Grant, () => new WindowsDisplaySelection(request.Display), CancellationToken.None);
     return 0;

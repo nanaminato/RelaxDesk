@@ -10,6 +10,14 @@ internal static class SetupResultDialog
 {
     [DllImport("user32.dll",EntryPoint="MessageBoxW",CharSet=CharSet.Unicode)]
     private static extern int MessageBox(nint owner,string text,string title,uint flags);
+    internal static bool ConfirmSignIn(BootAccess access, string account)
+    {
+        string message = Strings.Format("Host.Boot.Confirm", access.Address, access.Port, access.Device)
+            + $"\n\nWindows SID  {account}\nTLS SHA-256  {access.Pin}";
+        const uint yesNoWarningDefaultNo = 0x00000134;
+        return MessageBox(0, message, Strings.Get("Host.Boot.Title"), yesNoWarningDefaultNo) == 6;
+    }
+
     internal static void Show(ServiceSetupResult result,bool preview)
     {
         string message=preview?Strings.Get("Ui.SetupResultDialog.Text152"):result.PendingDelete?Strings.Get("Ui.SetupResultDialog.Text318"):result.Operation=="install"?

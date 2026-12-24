@@ -11,7 +11,7 @@ namespace RelaxDesk.Session.Broker;
 /// caller's active interactive session on winsta0\default. The broker must
 /// derive the executable, arguments and session from verified local identity.
 /// </summary>
-public static class InteractiveSessionLauncher
+public static partial class InteractiveSessionLauncher
 {
     private const uint TokenDuplicate = 0x0002;
     private const uint TokenQuery = 0x0008;

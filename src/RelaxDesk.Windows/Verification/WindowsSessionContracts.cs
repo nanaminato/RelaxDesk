@@ -64,6 +64,29 @@ public static class WindowsSessionContracts
         ServiceDesktopWorker.EnsureCaptureAllowed(systemSecure with { Locked = false }); Check(true);
         var consent = systemSecure with { Locked = false };
         var lockedConsole = systemSecure with { Locked = true, ConsoleSessionId = 1 };
+        var signIn = lockedConsole with { Locked = null, ConnectionState = 1 };
+        var signInCapture = new ServiceDesktopWorker.SecureCaptureScope(
+            snapshot => ServiceDesktopWorker.SignInDesktop(snapshot, 1, () => true), ServiceInputDesktop.LockedConsole);
+        signInCapture.Ensure(signIn, () => false);
+        Check(true);
+        foreach (var changed in new[] { signIn with { InputDesktop = "Default" }, signIn with { ThreadDesktop = "Default" } })
+        {
+            try { signInCapture.Ensure(changed, () => true); throw new IOException("Lost secure binding"); }
+            catch (InputDesktopChangedException) { Check(true); }
+        }
+        var uac = new ServiceDesktopWorker.SecureCaptureScope(snapshot => ServiceDesktopWorker.AuthorizedDesktop(snapshot, null),
+            ServiceInputDesktop.UacConsent);
+        try { uac.Ensure(consent, () => false); throw new IOException("Wrong consent foreground"); }
+        catch (InputDesktopChangedException) { Check(true); }
+        Check(ServiceDesktopWorker.SignInDesktop(signIn, 1, () => true) == ServiceInputDesktop.LockedConsole);
+        foreach (var candidate in new[] { signIn with { InputDesktop = "Default" }, signIn with { ConsoleSessionId = 2 },
+            signIn with { AllowSecureDesktop = false }, signIn with { ConnectionState = 4 }, signIn with { ThreadDesktop = "other" } })
+        {
+            try { ServiceDesktopWorker.SignInDesktop(candidate, 1, () => true); throw new IOException("Unexpected sign-in access"); }
+            catch (WindowsSessionUnavailableException) { Check(true); }
+        }
+        try { ServiceDesktopWorker.SignInDesktop(signIn, 1, () => false); throw new IOException("Revoked sign-in accepted"); }
+        catch (WindowsSessionUnavailableException) { Check(true); }
         Check(ServiceDesktopWorker.AuthorizedDesktop(lockedConsole, 1) == ServiceInputDesktop.LockedConsole);
         Check(ServiceDesktopWorker.AuthorizedDesktop(lockedConsole with { ThreadDesktop = "Default" }, 1) == ServiceInputDesktop.LockedConsole);
         Check(ServiceDesktopWorker.AuthorizedDesktop(consent, null) == ServiceInputDesktop.UacConsent);

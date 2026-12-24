@@ -39,14 +39,14 @@ public sealed class ServiceDesktopConnection : IDisposable
     { _pipe = pipe; _binding = grant.ToString("N"); _failed = failed; }
 
     internal static async Task<ServiceDesktopConnection> Accept(NamedPipeServerStream pipe, Guid grant,
-        int workerPid, string image, string display, Action failed, CancellationToken cancellation, bool lockedConsole = false)
+        int workerPid, string image, string display, Action failed, CancellationToken cancellation, bool lockedConsole = false, uint? signInSession = null)
     {
         try
         {
             await pipe.WaitForConnectionAsync(cancellation);
             bool reportPrimary = lockedConsole && display == ServiceDesktopProtocol.ConsolePrimary;
             var ready = await Wire.Read(pipe, cancellation, reportPrimary ? 64 * 1024 : 2048);
-            LocalAgentPipe.AuthenticateAdminWorker(pipe, workerPid, image, systemWorker: true);
+            LocalAgentPipe.AuthenticateAdminWorker(pipe, workerPid, image, systemWorker: true, signInSession: signInSession);
             if (reportPrimary)
             {
                 if (ready.DisplayState is not { } topology ||

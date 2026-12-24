@@ -136,7 +136,10 @@ public static class WindowsSessionTable
         finally { CloseHandle(token); }
     }
 
-    private static bool? ReadLocked(uint session)
+    internal static bool EmptyConsole(uint session) => ReadInt(session, ConnectState) is 0 or 1 &&
+        ReadString(session, UserName) == "" && session == ActiveConsoleSessionId;
+
+    internal static bool? ReadLocked(uint session)
     {
         nint memory = 0;
         try

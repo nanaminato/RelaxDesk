@@ -16,7 +16,7 @@ namespace RelaxDesk.Session.Deployment;
 internal sealed record ServiceFileEntry(string Path,string Sha256,long Bytes);
 internal sealed record ServiceRelease(string Id,string Version,ServiceFileEntry[] Files);
 internal sealed record ServiceInstallState(int Format,string Owner,string Current,ServiceRelease[] Releases,bool Ready,bool PendingDelete=false,
-    bool LockedConsoleEnabled=false, string? LockedConsoleDevice=null, string? LockedConsoleTlsPin=null);
+    bool LockedConsoleEnabled=false, string? LockedConsoleDevice=null, string? LockedConsoleTlsPin=null, BootAccess? Boot=null);
 
 internal sealed class ServiceFilePolicy
 {
@@ -189,6 +189,9 @@ internal sealed class ServiceFilePolicy
             state.LockedConsoleDevice is not null && (!state.LockedConsoleEnabled ||
                 !ValidFingerprint(state.LockedConsoleDevice) || !ValidFingerprint(state.LockedConsoleTlsPin)))
             throw new InvalidDataException("Invalid locked console device or TLS pin");
+        if (state.Boot is { } boot && (!boot.Valid || !state.LockedConsoleEnabled ||
+            boot.Device != state.LockedConsoleDevice || boot.Pin != state.LockedConsoleTlsPin))
+            throw new InvalidDataException("Invalid boot authorization");
         foreach(var release in state.Releases)
         {
             _=ReleasePath(release.Id);if(release.Files is not {Length:>0 and <=10000}||string.IsNullOrWhiteSpace(release.Version)||release.Version.Length>128)throw new InvalidDataException("Invalid release state");
@@ -218,6 +221,36 @@ internal sealed class ServiceFilePolicy
         }
         finally{if(File.Exists(temporary)){Check(temporary);File.Delete(temporary);}}
     }
+    private string BootFile(Guid id) => Member(Root, $"signin-{id:N}.bin");
+
+    internal void WriteBootSecret(Guid id, byte[] envelope)
+    {
+        if (envelope.Length is <= 0 or > 16384) throw new InvalidDataException();
+        using var file = CreatePrivateFile(BootFile(id));
+        file.Write(envelope);
+        file.Flush(true);
+    }
+
+    internal byte[] ReadBootSecret(Guid id)
+    {
+        var path = BootFile(id);
+        Check(path);
+        var security = new FileInfo(path).GetAccessControl(AccessControlSections.Access);
+        foreach (FileSystemAccessRule ace in security.GetAccessRules(true, true, typeof(SecurityIdentifier)))
+            if (ace.AccessControlType == AccessControlType.Allow && !_trusted.Contains(ace.IdentityReference.Value))
+                throw new SecurityException("Sign-in credentials must be private");
+        return File.ReadAllBytes(path);
+    }
+
+    internal void RemoveBootSecret(BootAccess? access)
+    {
+        if (access is null) return;
+        var path = BootFile(access.Id);
+        if (!File.Exists(path)) return;
+        Check(path);
+        File.Delete(path);
+    }
+
     internal bool RemoveRelease(ServiceRelease release)
     {
         string directory=ReleasePath(release.Id);if(!Directory.Exists(directory))return true;Check(directory);
@@ -258,6 +291,10 @@ public static class ServiceDeploymentTrust
 
     public static string ResolveElevatedInput(string owner) =>
         ResolveElevatedInput(new ServiceFilePolicy(ServiceFilePolicy.MachineRoot), owner);
+
+    public static bool SignInEnabled(string owner) =>
+        new ServiceFilePolicy(ServiceFilePolicy.MachineRoot).ReadState() is
+            { Ready: true, PendingDelete: false, Boot: not null } state && state.Owner == owner;
 
     public static bool IsLockedConsoleAccessEnabled(string owner) =>
         IsLockedConsoleAccessEnabled(new ServiceFilePolicy(ServiceFilePolicy.MachineRoot), owner);

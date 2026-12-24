@@ -27,6 +27,34 @@ public static class ServiceDesktopWorker
         return ServiceInputDesktop.UacConsent;
     }
 
+    internal static ServiceInputDesktop SignInDesktop(WindowsSessionSnapshot snapshot, uint? session, Func<bool> authorized)
+    {
+        if (session is > 0 and < uint.MaxValue && snapshot.SessionId == session && snapshot.ConsoleSessionId == session &&
+            snapshot.ConnectionState is 0 or 1 && snapshot.VisibleWindowStation == true && snapshot.AllowSecureDesktop &&
+            snapshot.ThreadDesktop is "Default" or "Winlogon" && snapshot.InputDesktop == "Winlogon" && authorized())
+            return ServiceInputDesktop.LockedConsole;
+        throw new WindowsSessionUnavailableException("sign-in-desktop-ended");
+    }
+
+    // The ordinary capture guard rightly rejects a locked desktop. Issue this
+    // narrower guard only from an authenticated worker, tied to its capture thread.
+    internal sealed class SecureCaptureScope(Func<WindowsSessionSnapshot, ServiceInputDesktop> authorize,
+        ServiceInputDesktop expected)
+    {
+        private readonly int _thread = Environment.CurrentManagedThreadId;
+
+        internal void Ensure() => Ensure(WindowsSessionAccess.Read(), WindowsUacDesktop.ConsentIsForeground);
+
+        internal void Ensure(WindowsSessionSnapshot snapshot, Func<bool> consent)
+        {
+            if (_thread != Environment.CurrentManagedThreadId || !snapshot.AllowSecureDesktop ||
+                snapshot.ThreadDesktop != "Winlogon" || snapshot.InputDesktop != "Winlogon" ||
+                expected is not (ServiceInputDesktop.LockedConsole or ServiceInputDesktop.UacConsent) ||
+                authorize(snapshot) != expected || expected == ServiceInputDesktop.UacConsent && !consent())
+                throw new InputDesktopChangedException();
+        }
+    }
+
     internal static void EnsureCaptureAllowed(WindowsSessionSnapshot snapshot)
         => _ = AuthorizedDesktop(snapshot, null);
 
@@ -43,11 +71,11 @@ public static class ServiceDesktopWorker
     // A locked-console scope must come from broker authorization, never a Viewer message.
     public static async Task Run(Stream inputChannel, Stream desktopChannel, Guid grant,
         Func<WindowsDisplaySelection> display, CancellationToken cancellation, Action<string>? diagnostic=null,
-        uint? lockedConsoleSession = null, bool reportConsolePrimary = false)
+        uint? lockedConsoleSession = null, bool reportConsolePrimary = false, Func<bool>? signInAuthorized = null)
     {
         WindowsInputPrivilege.EnsureSystemInputProcess();
         var original = WindowsSessionAccess.Read();
-        _ = AuthorizedDesktop(original, lockedConsoleSession);
+        _ = EnsureSnapshotAllowed(original);
         if (lockedConsoleSession is not null &&
             (original.SessionId != lockedConsoleSession || original.ConsoleSessionId != lockedConsoleSession))
             throw new WindowsSessionUnavailableException("physical-console-session-changed");
@@ -136,7 +164,8 @@ public static class ServiceDesktopWorker
         {
             if (snapshot.SessionChangeFrom(original) is { } change)
                 throw new WindowsSessionUnavailableException(change);
-            return AuthorizedDesktop(snapshot, lockedConsoleSession);
+            return signInAuthorized is null ? AuthorizedDesktop(snapshot, lockedConsoleSession)
+                : SignInDesktop(snapshot, lockedConsoleSession, signInAuthorized);
         }
         void BeginTransition(bool isCaptureThread)
         {
@@ -211,7 +240,9 @@ public static class ServiceDesktopWorker
                 lock (stateSync) accepted = state.Accept(epoch);
                 if (!accepted) { InputGate("stale-epoch"); return; } // Never replay an event from the old visible desktop.
                 WindowsDesktopSwitch.ExpectedInputDesktop = snapshot.InputDesktop;
-                WindowsDesktopSwitch.ExpectedInputAuthorization = desktop == ServiceInputDesktop.UacConsent ? EnsureUacForeground : null;
+                WindowsDesktopSwitch.ExpectedInputAuthorization = signInAuthorized is not null
+                    ? () => EnsureSnapshotAllowed(WindowsSessionAccess.Read())
+                    : desktop == ServiceInputDesktop.UacConsent ? EnsureUacForeground : null;
                 try { InputGate(input!.TryInject(command) ? "accepted" : $"temporarily-blocked win32={input.LastRejectedWin32Error}"); }
                 catch (IOException error) when (IsTransition(error)) { BeginTransition(isCaptureThread: false); }
                 finally { WindowsDesktopSwitch.ExpectedInputDesktop = null; WindowsDesktopSwitch.ExpectedInputAuthorization = null; }
@@ -243,7 +274,7 @@ public static class ServiceDesktopWorker
                 }
                 if (secureCapture is null)
                 {
-                    secureCapture = new ServiceSecureCapture(activeSelection, diagnostic);
+                    secureCapture = new ServiceSecureCapture(activeSelection, diagnostic, new(EnsureSnapshotAllowed, desktop));
                     captureEpoch = epoch;
                 }
                 byte[]? pixels = null;
