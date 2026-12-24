@@ -72,18 +72,20 @@ public sealed partial class SessionClient : IDisposable
     private long _preparedRecoveryControl;
 
     public bool RequestKeyFrameRepair { get; init; }
+    public int RequestPredictionParityBudgetPercent { get; init; }
+    public int PredictionParityBudgetPercent { get; private set; }
     internal bool RequestPredictionRepair { get; init; }
     internal bool RequestStripedRepair { get; init; }
-    internal bool StripedRepair { get; private set; }
+    public bool StripedRepair { get; private set; }
     internal Action<long, bool>? PredictionRepaired { get; init; }
-    internal bool PredictionRepair { get; private set; }
+    public bool PredictionRepair { get; private set; }
     public Func<bool>? VideoBootstrapStalled { get; init; }
     public bool KeyFrameRepair { get; private set; }
     public long RepairedFragments => _datagramVideo?.RepairedFragments ?? 0;
     public Action? LargeVideoFrameLost { get; init; }
     public Action<string>? VideoReceiveDiagnostic { get; init; }
-    internal Func<MediaFrame, int>? ReorderBudget { get; init; }
-    internal bool AdaptiveReorder { get; init; }
+    public Func<MediaFrame, int>? ReorderBudget { get; init; }
+    public bool AdaptiveReorder { get; init; }
     internal Func<int, Func<CancellationToken, ValueTask<ReadOnlyMemory<byte>>>,
         Func<CancellationToken, ValueTask<ReadOnlyMemory<byte>>>>? TestVideoReceive { get; init; }
     internal DatagramVideoChannel? MeasurementChannel => _datagramVideo;

@@ -133,8 +133,16 @@ internal static partial class VideoHostSession
                 CommonClock: _mediaClock || _audioTicket is not null,
                 Video: _video,
                 VideoChanged: state => WriteControlAsync(state).GetAwaiter().GetResult(),
-                BitrateTarget: ceiling => (Volatile.Read(ref _activeRecovered)?.Adaptation ??
-                    (Volatile.Read(ref _fallbackRequested) == 0 ? _adaptation : null))?.TargetWithCause(ceiling) ?? (ceiling, false),
+                BitrateTarget: ceiling =>
+                {
+                    var recovered = Volatile.Read(ref _activeRecovered);
+                    bool udpActive = recovered is not null || _quicBudget != 0 && Volatile.Read(ref _fallbackRequested) == 0;
+                    var (target, queueOnly) = (recovered?.Adaptation ??
+                        (Volatile.Read(ref _fallbackRequested) == 0 ? _adaptation : null))?.TargetWithCause(ceiling) ?? (ceiling, false);
+                    if (udpActive && _reservePredictionBitrate && _predictionBudget is 3 or 6)
+                        target = Math.Max(VideoSettingsProtocol.MinimumBitrate, (int)((long)target * (100 - _predictionBudget) / 100));
+                    return (target, queueOnly);
+                },
                 DesktopPause: _desktopPause,
                 CompressPointer: hello.PointerBrotli == true,
                 ServiceDesktop: elevated?.Desktop,
@@ -329,7 +337,9 @@ internal static partial class VideoHostSession
                             }
                             Volatile.Write(ref _recoveryVideo, new RecoveredPath(candidate, new DatagramVideoChannel(budget,
                                 candidate.SendVideoWithStallLimitAsync, candidate.ReceiveAsync, _displayVersion != 0, _video is not null,
-                                recoveryDiagnostic: message => HostSessionLog.Write($"{message} attempt={attempt}")) { KeyFrameRepair = _repairKeys }, budget));
+                                recoveryDiagnostic: message => HostSessionLog.Write($"{message} attempt={attempt}"))
+                                { KeyFrameRepair = _repairKeys, PredictionRepair = _predictionBudget > 0,
+                                    PredictionBudgetPercent = _predictionBudget, StripedRepair = _striped }, budget));
                             Interlocked.Exchange(ref _forceKeyFrame, 1);
                             long? activeSince = null;
                             long baselineSequence = 0;

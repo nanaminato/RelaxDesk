@@ -1,6 +1,8 @@
 using System.Buffers.Binary;
 using System.Net;
 using System.Net.Sockets;
+using System.Security.Authentication;
+using RelaxDesk.Core.Connection;
 using RelaxDesk.Core.Media;
 using RelaxDesk.Core.Transport;
 
@@ -606,6 +608,39 @@ internal static class DatagramVideoChecks
         catch (DatagramFrameSizeException error)
         {
             Check(QuicDatagramAttachment.Recoverable(error) && packets.Count == 0);
+        }
+
+        Check(DatagramVideoChannel.StripedBudgetCapability(0) is null);
+        Check(DatagramVideoChannel.StripedBudgetCapability(3) == DatagramVideoChannel.StripeBudget3Capability);
+        Check(DatagramVideoChannel.StripedBudgetCapability(6) == DatagramVideoChannel.StripeBudget6Capability);
+        Check(DatagramVideoChannel.StripedBudgetCapability(5) is null);
+        Check(DatagramVideoChannel.ParseStripedBudgetCapability(DatagramVideoChannel.StripeBudget3Capability) == 3);
+        Check(DatagramVideoChannel.ParseStripedBudgetCapability(DatagramVideoChannel.StripeBudget6Capability) == 6);
+        Check(DatagramVideoChannel.ParseStripedBudgetCapability(DatagramVideoChannel.StripeCapability) == 0);
+        Check(DatagramVideoChannel.ParseStripedBudgetCapability(null) == 0);
+
+        static bool RejectsParity(SessionClient viewer, bool keyRepair, params string[] capabilities)
+        {
+            try { viewer.ValidatePredictionRepair(keyRepair, capabilities); return false; }
+            catch (AuthenticationException) { return true; }
+        }
+        foreach (int percent in new[] { 3, 6 })
+        {
+            using var viewer = new SessionClient { RequestPredictionParityBudgetPercent = percent };
+            string marker = DatagramVideoChannel.StripedBudgetCapability(percent)!;
+            Check(viewer.PredictionRepairOffer == marker);
+            Check(viewer.ValidatePredictionRepair(true, ["h264", marker]) == (true, true, percent));
+            Check(viewer.ValidatePredictionRepair(true, ["h264"]) == (false, false, 0));
+            Check(RejectsParity(viewer, false, marker));
+            Check(RejectsParity(viewer, true, marker, marker));
+            Check(RejectsParity(viewer, true, marker, DatagramVideoChannel.StripeCapability));
+            Check(RejectsParity(viewer, true, DatagramVideoChannel.StripedBudgetCapability(9 - percent)!));
+            foreach (bool hevc in new[] { false, true })
+            {
+                using var chroma = new SessionClient { RequestPredictionParityBudgetPercent = percent,
+                    OfferH264444 = !hevc, OfferHevc444 = hevc };
+                Check(chroma.PredictionRepairOffer is null && RejectsParity(chroma, true, marker));
+            }
         }
 
         if (includeSockets)

@@ -124,6 +124,7 @@ internal static partial class VideoHostSession
         private bool _repairKeys;
         private int _predictionBudget;
         private bool _striped;
+        private bool _reservePredictionBitrate;
         private bool _mediaClock;
         private RelayFrameWindow? _relayWindow;
         private bool _offerAudioDatagrams;
@@ -519,8 +520,7 @@ internal static partial class VideoHostSession
             {
                 bool stripe = Environment.GetEnvironmentVariable("RD_VIDEO_STRIPE") == "1";
                 string requested = stripe ? DatagramVideoChannel.StripeCapability : DatagramVideoChannel.PredictionCapability;
-                if (hello.Capabilities?.Count(static x => x is DatagramVideoChannel.PredictionCapability or
-                    DatagramVideoChannel.StripeCapability) == 1 && hello.Capabilities.Contains(requested))
+                if (hello.Capabilities?.Count(DatagramVideoChannel.IsPredictionCapability) == 1 && hello.Capabilities.Contains(requested))
                 {
                     _predictionBudget = Environment.GetEnvironmentVariable("RD_VIDEO_FEC") switch { "3" => 3, "6" => 6, _ => 0 };
                     if (_predictionBudget > 0)
@@ -528,6 +528,20 @@ internal static partial class VideoHostSession
                         _striped = stripe;
                         approved.Add(requested);
                     }
+                }
+            }
+            else if (_repairKeys && !_lockedConsole && _highChroma is null && _hevc444 is null &&
+                hello.Capabilities?.Count(DatagramVideoChannel.IsPredictionCapability) == 1)
+            {
+                string? requested = hello.Capabilities.FirstOrDefault(static x =>
+                    DatagramVideoChannel.ParseStripedBudgetCapability(x) != 0);
+                int budget = DatagramVideoChannel.ParseStripedBudgetCapability(requested);
+                if (budget > 0)
+                {
+                    _predictionBudget = budget;
+                    _striped = true;
+                    _reservePredictionBitrate = true;
+                    approved.Add(requested!);
                 }
             }
 

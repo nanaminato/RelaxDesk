@@ -17,6 +17,23 @@ public sealed partial class DatagramVideoChannel : IVideoFrameChannel
     public const string RepairCapability = "video-key-xor8-v1";
     public const string PredictionCapability = "video-prediction-xor8-lab-v1";
     public const string StripeCapability = "video-prediction-stripe2-lab-v1";
+    public const string StripeBudget3Capability = "video-prediction-stripe2-3-v1";
+    public const string StripeBudget6Capability = "video-prediction-stripe2-6-v1";
+    public static bool IsPredictionCapability(string capability) => capability is
+        PredictionCapability or StripeCapability or StripeBudget3Capability or StripeBudget6Capability;
+
+    public static string? StripedBudgetCapability(int budgetPercent) => budgetPercent switch
+    {
+        3 => StripeBudget3Capability,
+        6 => StripeBudget6Capability,
+        _ => null
+    };
+    public static int ParseStripedBudgetCapability(string? capability) => capability switch
+    {
+        StripeBudget3Capability => 3,
+        StripeBudget6Capability => 6,
+        _ => 0
+    };
     private const uint StripeData = 0x33464452; // RDF3
     private const uint StripeParity = 0x33584452; // RDX3
     public bool StripedRepair { get; init; }
@@ -225,7 +242,7 @@ public sealed partial class DatagramVideoChannel : IVideoFrameChannel
         // then affect different groups without changing the receiver format.
         const int lanes = 8;
         int fragments = (int)((length + _fragmentBytes - 1) / _fragmentBytes);
-        // Test sessions reserve 3 or 6% from their encoder target. Charge exact parity bytes
+        // Negotiated sessions reserve 3 or 6% from their encoder target. Charge exact parity bytes
         // against actual payload. Bound carry to one full group plus one packet.
         bool protectPrediction = false;
         if (PredictionRepair && PredictionBudgetPercent is 3 or 6 && KeyFrameRepair && MediaProtocol.IsStandardVideo(frame.Codec))

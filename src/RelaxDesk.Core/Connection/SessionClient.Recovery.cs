@@ -146,7 +146,8 @@ public sealed partial class SessionClient
                 recoveryDiagnostic: diagnostic is null ? VideoReceiveDiagnostic : Report)
             {
                 LargeFrameLost = OnLargeFrameLost, KeyFrameRepair = KeyFrameRepair, ReorderBudget = ReorderBudget,
-                AdaptiveReorder = AdaptiveReorder
+                AdaptiveReorder = AdaptiveReorder, StripedRepair = StripedRepair,
+                PredictionRepair = PredictionRepair, PredictionRepaired = PredictionRepaired
             };
             var recovered = new RecoveredVideoPath(candidate, recoveryIce, audioRoot);
             if (Video is not AutoFallbackVideoChannel automatic ||

@@ -52,6 +52,8 @@ public sealed partial class SessionClient
         DatagramVideoChannel.RepairCapability,
         DatagramVideoChannel.PredictionCapability,
         DatagramVideoChannel.StripeCapability,
+        DatagramVideoChannel.StripeBudget3Capability,
+        DatagramVideoChannel.StripeBudget6Capability,
         VideoPauseProtocol.Capability,
         WallpaperThumbnailProtocol.Capability
     ];
@@ -273,8 +275,7 @@ public sealed partial class SessionClient
         bool requestRepair = RequestKeyFrameRepair && userName is not null && !DeflateOnly &&
             (requestedNetwork is not null || requestDirectAfterTcpReconnect || requestIceAfterTcpReconnect);
         if (requestRepair) offered.Add(DatagramVideoChannel.RepairCapability);
-        if (requestRepair && RequestPredictionRepair)
-            offered.Add(RequestStripedRepair ? DatagramVideoChannel.StripeCapability : DatagramVideoChannel.PredictionCapability);
+        if (requestRepair && PredictionRepairOffer is { } parity) offered.Add(parity);
         if (RequestVideoPause) offered.Add(VideoPauseProtocol.Capability);
         if (RequestWallpaperThumbnail) offered.Add(WallpaperThumbnailProtocol.Capability);
         if (RequestEncoderStatus) offered.Add(VideoEncoderStatusProtocol.CaptureSizeCapability);
@@ -413,6 +414,8 @@ public sealed partial class SessionClient
             throw new RequiredConnectionPathUnavailableException(PathPreference);
         if (Network is not (NetworkMode.Auto or NetworkMode.Tcp or NetworkMode.Udp))
             throw new ArgumentOutOfRangeException(nameof(Network));
+        if (RequestPredictionParityBudgetPercent is not (0 or 3 or 6))
+            throw new ArgumentOutOfRangeException(nameof(RequestPredictionParityBudgetPercent));
         if (Network == NetworkMode.Udp && ConnectQuic is null)
             throw new UdpMediaUnavailableException(UdpMediaFailure.LocalUnavailable);
     }
@@ -618,6 +621,25 @@ public sealed partial class SessionClient
         return (ice, repairs == 1);
     }
 
+    internal string? PredictionRepairOffer => RequestPredictionRepair
+        ? RequestStripedRepair ? DatagramVideoChannel.StripeCapability : DatagramVideoChannel.PredictionCapability
+        : OfferH264444 || OfferHevc444 ? null : DatagramVideoChannel.StripedBudgetCapability(RequestPredictionParityBudgetPercent);
+
+    internal (bool Enabled, bool Striped, int Budget) ValidatePredictionRepair(bool keyRepair, string[] capabilities)
+    {
+        string? granted = null;
+        foreach (string capability in capabilities)
+        {
+            if (!DatagramVideoChannel.IsPredictionCapability(capability)) continue;
+            if (!keyRepair || granted is not null || capability != PredictionRepairOffer)
+                throw new AuthenticationException("Invalid prediction parity negotiation");
+            granted = capability;
+        }
+        if (granted is null) return default;
+        return (true, granted != DatagramVideoChannel.PredictionCapability,
+            DatagramVideoChannel.ParseStripedBudgetCapability(granted));
+    }
+
     private NegotiatedApproval ValidateApproval(
         Packet approval, string? userName, ECDsa? deviceKey, bool deviceChallenged, bool lockedConsole,
         string[] requestedFeatures, bool requestRepair, bool requestIceRefresh, bool requestIceRecovery,
@@ -704,13 +726,8 @@ public sealed partial class SessionClient
         (_supportsIceRecovery, KeyFrameRepair) = ValidateVideoRecovery(approval,
             requestIceRecovery || requestIceAfterTcpReconnect, requestRepair,
             Count(QuicRecoveryProtocol.IceCapability), Count(DatagramVideoChannel.RepairCapability));
-        int prediction = Count(DatagramVideoChannel.PredictionCapability);
-        int striped = Count(DatagramVideoChannel.StripeCapability);
-        if (prediction + striped > 1 || prediction + striped == 1 &&
-            (!KeyFrameRepair || !RequestPredictionRepair || RequestStripedRepair != (striped == 1)))
-            throw new AuthenticationException("Invalid prediction parity negotiation");
-        PredictionRepair = prediction + striped == 1;
-        StripedRepair = striped == 1;
+        (PredictionRepair, StripedRepair, PredictionParityBudgetPercent) =
+            ValidatePredictionRepair(KeyFrameRepair, approval.Capabilities);
 
         if (audioFormatMarkers.Count > 1 || audioFormatMarkers.Count == 1 &&
             (audioFormatMarkers[0] != opusOffer || approval.AudioTicket is null ||
