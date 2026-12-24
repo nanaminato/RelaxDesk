@@ -26,7 +26,7 @@ public sealed partial class RemoteSessionActivity
         var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         RunOnUiThread(() =>
         {
-            if (!ReferenceEquals(source, session) || !foreground || IsFinishing || IsDestroyed ||
+            if (source.SignInGrant.HasValue || source.SupportsSecureAttention || !ReferenceEquals(source, session) || !foreground || IsFinishing || IsDestroyed ||
                 activeSurface is not { IsValid: true } || videoSurface.Width <= 0 || videoSurface.Height <= 0)
             {
                 done.TrySetResult();
@@ -73,7 +73,7 @@ public sealed partial class RemoteSessionActivity
         var mode = DeviceThumbnailStore.GetMode(this);
         if (targetId == Guid.Empty || mode == ThumbnailSourceMode.Off) return;
         if (!manual && mode != ThumbnailSourceMode.Automatic) return;
-        if (!ReferenceEquals(source, session) || !source.HasPresentedFrame || IsDestroyed ||
+        if (source.SignInGrant.HasValue || source.SupportsSecureAttention || !ReferenceEquals(source, session) || !source.HasPresentedFrame || IsDestroyed ||
             activeSurface is not { IsValid: true } || videoSurface.Width <= 0 || videoSurface.Height <= 0)
             return;
 

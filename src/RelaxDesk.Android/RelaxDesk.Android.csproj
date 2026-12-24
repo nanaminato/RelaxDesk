@@ -5,7 +5,7 @@
     <SupportedOSPlatformVersion>29</SupportedOSPlatformVersion>
     <ApplicationId>com.relaxdesk.viewer.probe</ApplicationId>
     <ApplicationTitle>RelaxDesk</ApplicationTitle>
-    <ApplicationVersion>21</ApplicationVersion>
+    <ApplicationVersion>22</ApplicationVersion>
     <ApplicationDisplayVersion>0.5</ApplicationDisplayVersion>
     <RelaxDeskRequireOpus Condition="'$(RelaxDeskRequireOpus)' == '' and '$(RelaxDeskRequireIce)' == 'true' and '$(RuntimeIdentifier)' == 'android-arm64'">true</RelaxDeskRequireOpus>
     <RelaxDeskIncludeLocalNativeLibs Condition="'$(RelaxDeskIncludeLocalNativeLibs)' == ''">true</RelaxDeskIncludeLocalNativeLibs>

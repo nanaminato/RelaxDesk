@@ -105,7 +105,7 @@ internal sealed partial class RemoteDesktopSession : IDisposable
     public VideoProfile VideoProfile { get; init; } = new();
     public bool RequestWallpaperThumbnail { get; init; }
     public string? KnownWallpaperSha256 { get; init; }
-    public bool OriginalPicture => PictureMode == AndroidPictureMode.RgbLossless;
+    public bool OriginalPicture => SignInGrant.HasValue || PictureMode == AndroidPictureMode.RgbLossless;
     long mediaBytes;
     readonly Stopwatch qualityClock = Stopwatch.StartNew();
 

@@ -372,9 +372,9 @@ internal sealed partial class RemoteDesktopSession
                 throw new InvalidDataException("Unnegotiated HEVC frame");
             if (frame.Codec == MediaCodec.Av1 && !av1Negotiated)
                 throw new InvalidDataException("Unnegotiated AV1 frame");
-            if (PictureMode == AndroidPictureMode.Av1 && frame.Codec != MediaCodec.Av1 ||
+            if (!OriginalPicture && (PictureMode == AndroidPictureMode.Av1 && frame.Codec != MediaCodec.Av1 ||
                 PictureMode == AndroidPictureMode.Hevc && frame.Codec != MediaCodec.Hevc ||
-                PictureMode == AndroidPictureMode.H264 && frame.Codec != MediaCodec.H264)
+                PictureMode == AndroidPictureMode.H264 && frame.Codec != MediaCodec.H264))
                 throw new NotSupportedException(AndroidStrings.Get("video_codec_unavailable"));
             Interlocked.Add(ref mediaBytes, frame.Data.Length);
             bandwidth.Delivered(0, frame.Data.Length);

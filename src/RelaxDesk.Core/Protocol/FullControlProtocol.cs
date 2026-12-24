@@ -6,6 +6,7 @@ namespace RelaxDesk.Core.Protocol;
 
 public static class FullControlProtocol
 {
+    public const string SignInDeflate = "signin-deflate-v1";
     public const string PasswordRequest = "password-login-v6";
     public const string UpdateRequired = "admission-update-required-v6";
     public const string PasswordRejected = "password-rejected-v5";
@@ -22,6 +23,8 @@ public static class FullControlProtocol
 
     public static void RequireCurrent(Packet packet, bool lockedConsole = false)
     {
+        if (packet.EndAfterSignIn && (packet.Kind != Approved || !lockedConsole || packet.SignInGrant is null))
+            throw new InvalidDataException("Invalid sign-in termination");
         if (packet.SignInGrant is { } grant && (grant == Guid.Empty ||
             packet.Kind != Approved && (packet.Kind != PasswordRequest || !packet.ReconnectOnly || packet.RdpTakeover)))
             throw new InvalidDataException("Invalid sign-in grant binding");

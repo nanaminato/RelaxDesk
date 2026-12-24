@@ -104,8 +104,10 @@ public sealed partial class SessionClient
         ValidateConnectConfiguration();
         string expected = fingerprint.Replace(" ", "").Replace(":", "").ToUpperInvariant();
         if (ResumeSignInGrant is { } resume && (resume == Guid.Empty || !reconnectOnly ||
-            userName is null || expected.Length == 0 || RequiredDirectEndpoint is null))
-            throw new AuthenticationException("Sign-in handoff requires pinned direct password reconnect");
+            userName is null || expected.Length == 0 || RequiredDirectEndpoint is null &&
+            !(PathPreference == ConnectionPathPreference.RelayOnly && Transport is DeviceRelayTransport route &&
+              route.Target.MatchesFingerprint(expected))))
+            throw new AuthenticationException("Sign-in handoff requires a pinned password reconnect");
         bool confirmFirstContact = userName is not null && expected.Length == 0;
         if ((!approvalOnly || expected.Length != 0) && (expected.Length != 64 || !expected.All(Uri.IsHexDigit)))
             throw new AuthenticationException("Trusted SHA256 fingerprint required");
@@ -266,6 +268,7 @@ public sealed partial class SessionClient
             if (OfferHybridTextRefinement && !OfferHevc444 && !OfferH264444)
                 offered.Add(MediaProtocol.HybridTextRefinement);
         }
+        if (H264Only && AllowSignInDeflate) offered.Add(FullControlProtocol.SignInDeflate);
         bool has444 = !DeflateOnly && !H264Only && OfferH264444;
         bool requestChromaSixThreads = userName is not null && OfferH264444SixThreads && has444;
         if (requestChromaSixThreads) offered.Add(MediaProtocol.H264444SixThreads);
@@ -683,9 +686,13 @@ public sealed partial class SessionClient
         }
         else if (approval.SignInGrant is { } grant)
         {
-            if (!lockedConsole || approval.LockedConsoleSas || DirectControlEndpoint is null)
+            if (DirectControlEndpoint is null && ActiveTransport is DeviceRelayTransport relay &&
+                relay.Target.MatchesFingerprint(VerifiedFingerprint))
+                SignInRelay = relay.Target;
+            if (!lockedConsole || approval.LockedConsoleSas || DirectControlEndpoint is null && SignInRelay is null)
                 throw new AuthenticationException("Unexpected sign-in approval");
             SignInGrant = grant;
+            EndAfterSignIn = approval.EndAfterSignIn;
         }
         SupportsLockedConsoleSas = approval.LockedConsoleSas;
 
@@ -830,7 +837,8 @@ public sealed partial class SessionClient
         if (DeflateOnly && (acceptedCodecs is not ["deflate"] || approval.VideoScaling is not null ||
             approval.VideoSettings?.MaximumHeight is not null))
             throw new InvalidDataException("Host did not accept original-size RGB lossless video");
-        if (H264Only && acceptedCodecs.Where(static codec => codec is not (MediaProtocol.Hevc or MediaProtocol.Av1)).ToArray() is not ["h264"])
+        if (H264Only && !(AllowSignInDeflate && SignInGrant.HasValue && acceptedCodecs is ["deflate"]) &&
+            acceptedCodecs.Where(static codec => codec is not (MediaProtocol.Hevc or MediaProtocol.Av1)).ToArray() is not ["h264"])
             throw new InvalidDataException("Host did not accept the H.264-only codec offer");
 
         if (approval.DeviceCredential is { } issued)

@@ -242,6 +242,10 @@ internal sealed class RemoteSessionManager
         bool recoveringDesktop = false;
         bool recoveringNetwork = false;
         bool preferRelayTcp = false;
+        Guid? signIn = null;
+        ConnectionEndpoint? signInPeer = null;
+        DeviceRelayTarget? signInRoute = null;
+        int pendingAdmissions = 0;
         while (true)
         {
             bool recovering = retry > 0;
@@ -267,6 +271,8 @@ internal sealed class RemoteSessionManager
                 () => { if (lifetime.Current(generation)) observedSession.NotifyNetworkChanged(); });
             try
             {
+                activeSession.ResumeSignInGrant = signIn;
+                var attemptRoute = signIn.HasValue ? signInRoute : route;
                 await activeSession.RunAsync(ip, port, approvedPin ?? pinToUse, username, password,
                     AndroidDeviceKey.OpenProbeKey,
                     (pin, token) => recovering || route is not null && !route.MatchesFingerprint(pin)
@@ -283,14 +289,16 @@ internal sealed class RemoteSessionManager
                             ConnectionStore.SaveOrUpdate(context, verifiedRelay with { Fingerprint = pin });
                     }, attempt.Token,
                     recovering ? null : ct => View?.ConfirmSessionTakeoverAsync(ct) ?? Task.FromResult(false),
-                    recovering ? null : ct => View?.ConfirmRdpTakeoverAsync(ct) ?? Task.FromResult(false), reconnectOnly: recovering, relayTarget: route,
+                    recovering ? null : ct => View?.ConfirmRdpTakeoverAsync(ct) ?? Task.FromResult(false), reconnectOnly: recovering, relayTarget: attemptRoute,
                     preferTcp: preferRelayTcp, videoTransport: videoTransport, stunHost: relayStunHost, requestTotp: ct => View?.RequestTotpAsync(ct) ?? Task.FromResult<TotpAnswer?>(null),
-                    additionalDirectEndpoints: preferRelayTcp && pathPreference != ConnectionPathPreference.DirectOnly ? null : additional,
+                    additionalDirectEndpoints: signIn.HasValue || preferRelayTcp && pathPreference != ConnectionPathPreference.DirectOnly ? null : additional,
                     directPathCache: network is not null && (!preferRelayTcp || pathPreference == ConnectionPathPreference.DirectOnly) && HasLanPermission()
                         ? AndroidDefaultNetworkWatch.DirectPaths : null,
-                    deviceProfileId: saved?.Id ?? Guid.Empty, pathPreference: pathPreference,
-                    requiredDirectEndpoint: saved?.RequiredDirectEndpoint,
-                    directoryAliases: route == saved?.Relay ? saved?.AdditionalDirectoryAliases : null,
+                    deviceProfileId: saved?.Id ?? Guid.Empty,
+                    pathPreference: !signIn.HasValue ? pathPreference : signInRoute is null
+                        ? ConnectionPathPreference.SpecifiedDirect : ConnectionPathPreference.RelayOnly,
+                    requiredDirectEndpoint: signIn.HasValue ? signInPeer : saved?.RequiredDirectEndpoint,
+                    directoryAliases: !signIn.HasValue && route == saved?.Relay ? saved?.AdditionalDirectoryAliases : null,
                     allowLocalCandidates: HasLanPermission()).ConfigureAwait(false);
                 return activeSession;
             }
@@ -298,7 +306,12 @@ internal sealed class RemoteSessionManager
             {
                 if (activeSession.Connected)
                 {
+                    if (activeSession.EndAfterSignIn) return activeSession;
                     approvedPin = verified ?? approvedPin;
+                    signIn = activeSession.SignInGrant;
+                    signInPeer = activeSession.SignInEndpoint;
+                    signInRoute = activeSession.SignInRelay;
+                    if (signIn.HasValue && !ConnectionRecovery.IsTransient(error)) throw;
                     if (visible.Elapsed >= TimeSpan.FromSeconds(10))
                     {
                         retry = 0;
@@ -312,10 +325,14 @@ internal sealed class RemoteSessionManager
                 recoveringNetwork = transportRecovery.RecoveringNetwork;
                 preferRelayTcp |= videoTransport == NetworkMode.Auto && transportRecovery.ForceTcp;
                 bool retryDesktop = ConnectionRecovery.CanRetryDesktop(error, recoveringDesktop);
-                if (approvedPin is null || !(retryDesktop || transportRecovery.Retry)) throw;
+                if (approvedPin is null || !(signIn.HasValue ? ConnectionRecovery.CanRetrySignIn(error)
+                    : retryDesktop || transportRecovery.Retry)) throw;
                 if (!outage.IsRunning) outage.Start();
                 recoveringDesktop |= retryDesktop;
-                var delay = ConnectionRecovery.Delay(++retry, outage.Elapsed, Random.Shared.NextDouble());
+                retry++;
+                if (signIn.HasValue && error is HostAdmissionException) pendingAdmissions++;
+                var delay = signIn.HasValue ? ConnectionRecovery.SignInDelay(retry, outage.Elapsed, pendingAdmissions)
+                    : ConnectionRecovery.Delay(retry, outage.Elapsed, Random.Shared.NextDouble());
                 if (delay is null) throw new TimeoutException(AndroidStrings.Get("err_reconnect_exhausted"), error);
                 if (DiagnosticLogPreference.Enabled)
                     global::Android.Util.Log.Info("RelaxDesk", $"reconnect_wait attempt={retry} desktop={recoveringDesktop} cause={error.GetType().Name} delay_ms={(int)delay.Value.TotalMilliseconds}");

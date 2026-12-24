@@ -174,6 +174,7 @@
   "err_rdp_took_over": "Windows リモート デスクトップがこのセッションを引き継ぎました。",
   "reset_server_trust": "証明書の信頼をリセット",
   "reset_server_trust_confirm": "次回接続時に、ホストの証明書を再確認します。",
+  "status_signin": "Windows デスクトップを待機中…",
   "status_reconnecting": "再接続中…",
   "err_reconnect_exhausted": "再接続の上限に達しました。手動で接続してください。",
   "err_rdp_takeover_failed": "Windows リモート デスクトップのセッションを引き継げませんでした。",

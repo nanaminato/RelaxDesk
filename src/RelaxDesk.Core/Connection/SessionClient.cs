@@ -208,6 +208,9 @@ public sealed partial class SessionClient : IDisposable
     // the Viewer again and confirm that the same enrollment is still valid.
     public Guid? ResumeSignInGrant { get; init; }
     public Guid? SignInGrant { get; private set; }
+    public bool EndAfterSignIn { get; private set; }
+    public DeviceRelayTarget? SignInRelay { get; private set; }
+    public bool AllowSignInDeflate { get; init; }
     public bool SupportsLockedConsoleSas { get; private set; }
     public int RequestedInputVersion { get; init; } = InputProtocol.Version;
     public int InputVersion { get; private set; }

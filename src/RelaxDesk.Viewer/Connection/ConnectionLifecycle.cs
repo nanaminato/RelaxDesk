@@ -26,10 +26,10 @@ public sealed partial class ViewerWindow
         public override string ToString() => "ConnectionTarget [credentials redacted]";
     }
 
-    private sealed record SignInHandoff(Guid Grant, ConnectionEndpoint Endpoint);
+    private sealed record SignInHandoff(Guid Grant, ConnectionEndpoint? Endpoint, DeviceRelayTarget? Relay);
 
     private sealed record AttemptResult(Exception? Error, bool Established, string Pin, string[] Features, bool FullScreen, bool Stable,
-        bool RequiresTcpRecovery, bool RouteChanged = false, SignInHandoff? Handoff = null);
+        bool RequiresTcpRecovery, bool RouteChanged = false, SignInHandoff? Handoff = null, bool EndAfterSignIn = false);
 
     private void StopConnection()
     {
@@ -151,16 +151,17 @@ public sealed partial class ViewerWindow
                 if (lifetime.IsCancellationRequested) { SetConnectionPhase(ConnectionPhase.Disconnected); break; }
                 if (recoveryBudget.IsCancellationRequested)
                 { SetConnectionPhase(ConnectionPhase.Failed); LocalizedText.Bind(status,"Text","Ui.ConnectionLifecycle.Text433"); break; }
-                if (result.Error is null) { SetConnectionPhase(ConnectionPhase.Disconnected); break; }
+                if (result.Error is null || result.EndAfterSignIn) { SetConnectionPhase(ConnectionPhase.Disconnected); break; }
                 if (result is { Established: true, Handoff: { } handoff } && target.UserName is not null &&
                     ConnectionRecovery.IsTransient(result.Error))
                 {
-                    // Freeze the actual LAN peer for the entire handoff. The old
+                    // Freeze the authenticated route for the entire handoff. The old
                     // worker may disappear before sending any terminal packet.
                     target = target with
                     {
-                        ResumeSignInGrant = handoff.Grant, Relay = null, AdditionalDirectEndpoints = null,
-                        RequiredDirectEndpoint = handoff.Endpoint, PathPreference = ConnectionPathPreference.SpecifiedDirect
+                        ResumeSignInGrant = handoff.Grant, Relay = handoff.Relay, AdditionalDirectEndpoints = null,
+                        DirectoryAliases = null, RequiredDirectEndpoint = handoff.Endpoint,
+                        PathPreference = handoff.Relay is null ? ConnectionPathPreference.SpecifiedDirect : ConnectionPathPreference.RelayOnly
                     };
                     ViewerSessionLog.Record("signin-desktop-wait");
                 }

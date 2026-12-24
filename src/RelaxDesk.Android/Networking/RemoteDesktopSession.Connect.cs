@@ -33,6 +33,12 @@ internal sealed partial class RemoteDesktopSession
         }
     }
 
+    internal Guid? SignInGrant { get; private set; }
+    internal bool EndAfterSignIn { get; private set; }
+    internal ConnectionEndpoint? SignInEndpoint { get; private set; }
+    internal DeviceRelayTarget? SignInRelay { get; private set; }
+    internal Guid? ResumeSignInGrant { get; set; }
+
     public async Task RunAsync(
         string host,
         int port,
@@ -67,7 +73,7 @@ internal sealed partial class RemoteDesktopSession
         string diagnosticId = Guid.NewGuid().ToString("N");
         if (DiagnosticLogPreference.Enabled)
             global::Android.Util.Log.Info("RelaxDesk", $"connect_start correlation_id={diagnosticId} reconnect={reconnectOnly}");
-        StatusChanged?.Invoke(AndroidStrings.Get("status_connecting_tls"));
+        StatusChanged?.Invoke(AndroidStrings.Get(ResumeSignInGrant.HasValue ? "status_signin" : "status_connecting_tls"));
 
         bool guestOnly = relayTarget is not null && pathPreference == ConnectionPathPreference.Automatic &&
             await DeviceDirectoryClient.RequiresDirect(relayTarget.Directory, AndroidDeviceKey.OpenViewer, ct);
@@ -103,6 +109,10 @@ internal sealed partial class RemoteDesktopSession
             reconnectOnly, confirmTakeover, confirmRdpTakeover, diagnosticId, () => connectStep, ct).ConfigureAwait(false);
 
         long connectedAt = Stopwatch.GetTimestamp();
+        SignInGrant = client.SignInGrant;
+        EndAfterSignIn = client.EndAfterSignIn;
+        SignInEndpoint = client.DirectControlEndpoint;
+        SignInRelay = client.SignInRelay;
         SupportsSecureAttention = client.SupportsLockedConsoleSas;
         SupportsVideoScaling = client.SupportsVideoScaling;
         Volatile.Write(ref supportsVideoPause, client.SupportsVideoPause ? 1 : 0);
@@ -181,8 +191,8 @@ internal sealed partial class RemoteDesktopSession
 
         bool hevcNegotiated = client.Capabilities.Contains(MediaProtocol.Hevc);
         bool av1Negotiated = client.Capabilities.Contains(MediaProtocol.Av1);
-        if (PictureMode == AndroidPictureMode.Av1 && !av1Negotiated ||
-            PictureMode == AndroidPictureMode.Hevc && !hevcNegotiated)
+        if (!OriginalPicture && (PictureMode == AndroidPictureMode.Av1 && !av1Negotiated ||
+            PictureMode == AndroidPictureMode.Hevc && !hevcNegotiated))
             throw new NotSupportedException(AndroidStrings.Get("video_codec_unavailable"));
         using var lossless = OriginalPicture ? new LosslessSurfacePresenter() : null;
         if (!OriginalPicture)
@@ -295,6 +305,8 @@ internal sealed partial class RemoteDesktopSession
         return new SessionClient
         {
             ClientPlatform = "Android",
+            AllowSignInDeflate = true,
+            ResumeSignInGrant = ResumeSignInGrant,
             Transport = relay,
             PathPreference = pathPreference,
             RequiredDirectEndpoint = requiredDirectEndpoint,
