@@ -43,6 +43,8 @@ public sealed record ViewerPreferences
     public bool AutomaticVideoQuality { get; init; }
     public AutomaticQualityPreference AutomaticQualityPreference { get; init; }
     public bool AutomaticResolutionReduction { get; init; } = true;
+    public bool AdaptiveVideoReorder { get; init; }
+    public int PredictionParityBudgetPercent { get; init; }
     public SystemAudioQuality AudioQuality { get; init; }
     public VideoCodecPreference CodecPreference { get; init; }
     public bool RgbLossless { get; init; }
@@ -59,6 +61,7 @@ public sealed record ViewerPreferences
     public void Validate()
     {
         if (!Enum.IsDefined(CodecPreference) || !Enum.IsDefined(ChromaBackend) || !Enum.IsDefined(AutoCodecPriority) || Format != 2 || Network is < 0 or > 2 || FileRate is < 0 or > 7 ||
+            PredictionParityBudgetPercent is not (0 or 3 or 6) ||
             ClipboardFileLimit is < ClipboardFiles.DefaultMaximumEntries or > ClipboardFiles.MaximumEntries || !Enum.IsDefined(AudioQuality) ||
             !Enum.IsDefined(AutomaticQualityPreference) || !Enum.IsDefined(WindowsShortcuts) || !Enum.IsDefined(ScalingFilter) || !Enum.IsDefined(DecodeMode) || !new VideoProfile(EncoderPreference, VideoGopSeconds, VideoRateControl, VideoQualityQp, AutoCodecPriority).IsValid || !Enum.IsDefined(ExperiencePreset) || !new ViewportOptions(Zoom).Valid)
             throw new InvalidDataException("Invalid Viewer preferences");

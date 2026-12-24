@@ -487,6 +487,8 @@ public sealed partial class ViewerWindow
         advanced.Children.Add(Pair(Field(videoRateControl, "Viewer.VideoRateControl"), Field(videoQualityQp, "Viewer.VideoQualityQp"), new GridLength(1, GridUnitType.Star)));
         advanced.Children.Add(Field(videoGopSeconds, "Viewer.VideoGop"));
         advanced.Children.Add(Pair(Field(networkMode, "Viewer.MediaTransport"), Field(fileRateLimit, "Viewer.FileRateLimit"), new GridLength(1, GridUnitType.Star)));
+        Move(adaptiveVideoReorder, advanced);
+        advanced.Children.Add(Field(predictionParityBudget, "Viewer.PredictionParityBudget"));
         Move(resetPin, advanced);
         displayTab.Content = display;
         advancedTab.Content = advanced;

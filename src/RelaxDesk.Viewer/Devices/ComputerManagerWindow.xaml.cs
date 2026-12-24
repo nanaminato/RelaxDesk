@@ -448,6 +448,8 @@ public sealed partial class ComputerManagerWindow : Window
             AutomaticQualityPreference = before.AutomaticQualityPreference != after.AutomaticQualityPreference ? after.AutomaticQualityPreference : saved.AutomaticQualityPreference,
             AutomaticResolutionReduction = before.AutomaticResolutionReduction != after.AutomaticResolutionReduction ? after.AutomaticResolutionReduction : saved.AutomaticResolutionReduction,
             AutomaticVideoQuality = before.AutomaticVideoQuality != after.AutomaticVideoQuality ? after.AutomaticVideoQuality : saved.AutomaticVideoQuality,
+            AdaptiveVideoReorder = before.AdaptiveVideoReorder != after.AdaptiveVideoReorder ? after.AdaptiveVideoReorder : saved.AdaptiveVideoReorder,
+            PredictionParityBudgetPercent = before.PredictionParityBudgetPercent != after.PredictionParityBudgetPercent ? after.PredictionParityBudgetPercent : saved.PredictionParityBudgetPercent,
             ClipboardFileLimit = before.ClipboardFileLimit != after.ClipboardFileLimit ? after.ClipboardFileLimit : saved.ClipboardFileLimit,
             Zoom = before.Zoom != after.Zoom ? after.Zoom : saved.Zoom
         });

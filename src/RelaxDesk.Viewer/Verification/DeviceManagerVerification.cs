@@ -338,6 +338,11 @@ public sealed partial class ComputerManagerWindow
                 Check(window._presence.State(device) == ComputerReachability.Offline, "stopped Host becomes unreachable");
                 var edited = Editor(second, editor =>
                 {
+                    var reorder = (CheckBox)editor.FindName("adaptiveVideoReorder");
+                    var parity = (ComboBox)editor.FindName("predictionParityBudget");
+                    Check(reorder.IsChecked == false && Equals(parity.SelectedValue, 0), "UDP options default to off");
+                    reorder.IsChecked = true;
+                    parity.SelectedValue = 6;
                     ((TextBox)editor.FindName("port")).Text = "2";
                     ((PasswordBox)editor.FindName("token")).Password = password;
                     ((ComboBox)editor.FindName("videoFrameRate")).SelectedValue = 120;
@@ -349,6 +354,11 @@ public sealed partial class ComputerManagerWindow
                 credentialIds.Add(second.CredentialId!.Value);
                 Check(second.Endpoint?.Port == 2 && second.Preferences.FramesPerSecond == 120 &&
                     second.Preferences.VideoMaximumHeight == 720, "edit saves changed settings and preserves unrelated options");
+                Check(second.Preferences is { AdaptiveVideoReorder: true, PredictionParityBudgetPercent: 6 },
+                    "per-device UDP preferences survive reloading");
+                Check(MergeSessionPreferences(second.Preferences, device.Preferences, device.Preferences with
+                    { PredictionParityBudgetPercent = 3 }) is { AdaptiveVideoReorder: true, PredictionParityBudgetPercent: 3 },
+                    "session merge applies only changed UDP preferences");
                 var pendingDevice = second with { Id = Guid.NewGuid(), Name = "Prompt", Endpoint = new("127.0.0.1", 3) };
                 await window.Write(() => window._library.Save(pendingDevice, "", false));
                 var pendingConnection = window.Connect(pendingDevice.Id);
@@ -359,12 +369,13 @@ public sealed partial class ComputerManagerWindow
                     "cancel during credential prompt clears the pending session");
                 var failedPromptConnection = window.Connect(pendingDevice.Id);
                 await Until(() => window._prompts.ContainsKey(pendingDevice.Id));
-                var prompt = (StackPanel)window._prompts[pendingDevice.Id].Content;
-                var rememberPrompt = prompt.Children.OfType<CheckBox>().Single();
+                var prompt = window._prompts[pendingDevice.Id];
+                prompt.UpdateLayout();
+                var rememberPrompt = Children<CheckBox>(prompt).Single();
                 Check(rememberPrompt.IsChecked != true, "connection prompt requires explicit consent to remember");
                 rememberPrompt.IsChecked = true;
-                prompt.Children.OfType<PasswordBox>().Single().Password = password;
-                prompt.Children.OfType<StackPanel>().Single().Children.OfType<Button>().Single(button => button.IsDefault)
+                Children<PasswordBox>(prompt).Single().Password = password;
+                Children<Button>(prompt).Single(button => button.IsDefault)
                     .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 await failedPromptConnection;
                 Check(window._sessions.Phase(pendingDevice.Id) == ConnectionPhase.Failed &&

@@ -59,6 +59,7 @@ public sealed partial class ViewerWindow
         autoCodecPriority.SelectionChanged += (_, _) => { UpdatePictureModeFieldVisibility(); SavePreferences(); };
         chromaBackend.SelectionChanged += (_, _) => SavePreferences();
         networkMode.SelectionChanged += (_, _) => SavePreferences();
+        predictionParityBudget.SelectionChanged += (_, _) => SavePreferences();
         fileRateLimit.SelectionChanged += (_, _) => SavePreferences();
         clipboardFileLimit.SelectionChanged += (_, _) => SavePreferences();
         videoFrameRate.SelectionChanged += (_, _) => SavePreferences();
@@ -75,7 +76,7 @@ public sealed partial class ViewerWindow
         else SavePreferences();
     }
 
-    private CheckBox[] PreferenceChecks()=>[startFullScreen,gpuRendering,rememberConnections,autoConnectionQuality,automaticResolutionReduction,verticalSync];
+    private CheckBox[] PreferenceChecks()=>[startFullScreen,gpuRendering,rememberConnections,autoConnectionQuality,automaticResolutionReduction,verticalSync,adaptiveVideoReorder];
 
     private void ApplyPreferences(bool applyViewport = true)
     {
@@ -83,10 +84,12 @@ public sealed partial class ViewerWindow
         _loadingPreferences = true;
         try
         {
-            bool[] values=[_preferences.FullScreen,_preferences.Gpu,_preferences.RememberConnections,_preferences.AutomaticVideoQuality,_preferences.AutomaticResolutionReduction,_preferences.VerticalSync];
+            bool[] values=[_preferences.FullScreen,_preferences.Gpu,_preferences.RememberConnections,_preferences.AutomaticVideoQuality,_preferences.AutomaticResolutionReduction,_preferences.VerticalSync,_preferences.AdaptiveVideoReorder];
             var controls = PreferenceChecks();
             for (int i = 0; i < controls.Length; i++) controls[i].IsChecked = values[i];
-            networkMode.SelectedIndex = _preferences.Network; fileRateLimit.SelectedIndex = _preferences.FileRate;
+            networkMode.SelectedIndex = _preferences.Network;
+            predictionParityBudget.SelectedValue = _preferences.PredictionParityBudgetPercent;
+            fileRateLimit.SelectedIndex = _preferences.FileRate;
             if (!clipboardFileLimit.Items.OfType<ComboBoxItem>().Any(item => Equals(item.Tag, _preferences.ClipboardFileLimit)))
                 clipboardFileLimit.Items.Add(new ComboBoxItem { Content = _preferences.ClipboardFileLimit.ToString(), Tag = _preferences.ClipboardFileLimit });
             clipboardFileLimit.SelectedValue = _preferences.ClipboardFileLimit;
@@ -138,6 +141,9 @@ public sealed partial class ViewerWindow
         clipboardFileLimit.Items.Add(LocalizedText.Bind(new ComboBoxItem { Tag = 128 }, "Content", "Viewer.ClipboardFileLimitDefault"));
         foreach (int limit in new[] { 256, 512, 1024 })
             clipboardFileLimit.Items.Add(new ComboBoxItem { Content = limit.ToString(), Tag = limit });
+        predictionParityBudget.Items.Add(LocalizedText.Bind(new ComboBoxItem { Tag = 0 }, "Content", "Viewer.PredictionParityOff"));
+        predictionParityBudget.Items.Add(LocalizedText.Bind(new ComboBoxItem { Tag = 3 }, "Content", "Viewer.PredictionParity3"));
+        predictionParityBudget.Items.Add(LocalizedText.Bind(new ComboBoxItem { Tag = 6 }, "Content", "Viewer.PredictionParity6"));
     }
 
     private void ApplyVideoPreferenceValues()
@@ -207,6 +213,8 @@ public sealed partial class ViewerWindow
             AutomaticQualityPreference = automaticQualityPreference.SelectedIndex >= 0 ? (AutomaticQualityPreference)automaticQualityPreference.SelectedIndex : _preferences.AutomaticQualityPreference,
             AutomaticResolutionReduction = automaticResolutionReduction.IsChecked == true,
             AutomaticVideoQuality = autoConnectionQuality.IsChecked == true,
+            AdaptiveVideoReorder = adaptiveVideoReorder.IsChecked == true,
+            PredictionParityBudgetPercent = predictionParityBudget.SelectedValue is int parityBudget ? parityBudget : _preferences.PredictionParityBudgetPercent,
             MicrophoneDeviceId = _microphoneDeviceId, MicrophoneGain = _microphoneGain, MicrophoneMuted = _microphoneMuted
         };
         _preferences = VideoExperiencePresets.WithMatchingPreset(_preferences);

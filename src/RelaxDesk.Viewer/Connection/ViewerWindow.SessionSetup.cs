@@ -347,10 +347,13 @@ public sealed partial class ViewerWindow
             });
 
             var reorderOption = Environment.GetEnvironmentVariable("RELAXDESK_VIDEO_REORDER_MS");
-            int gapWindow = reorderOption switch
-            {
-                "2" => 2, "5" => 5, "10" or "auto" => 10, _ => 0
-            };
+            bool adaptiveReorder = reorderOption is null ? _connectionPreferences.AdaptiveVideoReorder : reorderOption == "auto";
+            int gapWindow = reorderOption is null
+                ? (adaptiveReorder ? 10 : 0)
+                : reorderOption switch
+                {
+                    "2" => 2, "5" => 5, "10" or "auto" => 10, _ => 0
+                };
             int ReorderBudget(MediaFrame frame)
             {
                 if (_keyRecovery.Pending || Volatile.Read(ref _videoPaused) ||
@@ -366,10 +369,12 @@ public sealed partial class ViewerWindow
             var client = new SessionClient
             {
                 ReorderBudget = gapWindow == 0 ? null : ReorderBudget,
-                AdaptiveReorder = reorderOption == "auto",
+                AdaptiveReorder = adaptiveReorder,
                 VideoReceiveDiagnostic = DiagnosticLogSetting.Viewer.Detailed
                     ? message => ViewerSessionLog.Record(message, correlationId: _diagnosticId) : null,
                 RequestKeyFrameRepair = !target.RgbLossless && (canOfferUdp || target.RecoverUdpAfterTcpReconnect),
+                RequestPredictionParityBudgetPercent = window._smoke is null && !target.RgbLossless && !target.H264444 && !target.Hevc444
+                    ? _connectionPreferences.PredictionParityBudgetPercent : 0,
                 VideoBootstrapStalled = protectVideo ? BootstrapStalled : null,
                 ProtectControlOnVideoFallback = target.Network == NetworkMode.Auto && relay is null,
                 LargeVideoFrameLost = protectVideo && requestVideoScaling ? LargeFrameLost : null,
@@ -540,7 +545,7 @@ public sealed partial class ViewerWindow
             window._lockedConsoleInput = _connection.SupportsLockedConsoleSas;
             if (window._lockedConsoleInput || _connection.SignInGrant.HasValue) window._reconnectCover?.ClearFrame();
             window.StartDisplaySession(_connection);
-            ViewerSessionLog.Record($"video_transport={_connection.Video.TransportName} key_repair={_connection.KeyFrameRepair}",
+            ViewerSessionLog.Record($"video_transport={_connection.Video.TransportName} key_repair={_connection.KeyFrameRepair} striped_parity={_connection.PredictionParityBudgetPercent} adaptive_reorder={_connection.AdaptiveReorder}",
                 correlationId: _diagnosticId);
             window.BeginVideoSettings(_connection, _connectionPreferences with { RgbLossless = target.RgbLossless, H264444 = target.H264444 },
                 initialAutomaticHeight);

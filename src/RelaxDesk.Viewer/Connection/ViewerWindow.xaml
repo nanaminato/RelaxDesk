@@ -329,6 +329,17 @@
                                             <ComboBoxItem Content="UDP" />
                                         </ComboBox>
                                     </Grid>
+                                    <CheckBox x:Name="adaptiveVideoReorder" Content="{ui:Loc Viewer.AdaptiveVideoReorder}"
+                                              ToolTip="{ui:Loc Viewer.AdaptiveVideoReorderTip}" Margin="0,0,0,12" />
+                                    <Grid Style="{StaticResource FieldRow}">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" MinWidth="88" SharedSizeGroup="ConnectionLabel" />
+                                            <ColumnDefinition />
+                                        </Grid.ColumnDefinitions>
+                                        <Label Style="{StaticResource FieldLabel}" Content="{ui:Loc Viewer.PredictionParityBudget}" Target="{Binding ElementName=predictionParityBudget}" />
+                                        <ComboBox x:Name="predictionParityBudget" Grid.Column="1" SelectedValuePath="Tag"
+                                                  ToolTip="{ui:Loc Viewer.PredictionParityBudgetTip}" />
+                                    </Grid>
                                     <Grid Style="{StaticResource FieldRow}">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="Auto" MinWidth="88" SharedSizeGroup="ConnectionLabel" />
