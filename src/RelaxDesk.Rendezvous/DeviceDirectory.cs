@@ -51,7 +51,10 @@ internal sealed class DeviceDirectory(DeviceRegistry registry, TimeProvider time
 
         var request = pending.Request;
         using var key = DeviceIdentity.Import(request.PublicKey);
-        if (!DeviceDirectoryProtocol.Verify(key, new(ServerId, proof.Nonce), request, proof.Signature)) return null;
+        bool valid = proof.Delegation is { } grant
+            ? grant.Verify(ServerId, key, request, proof)
+            : DeviceDirectoryProtocol.Verify(key, new(ServerId, proof.Nonce), request, proof.Signature);
+        if (!valid) return null;
 
         lock (_sync)
         {
@@ -61,7 +64,7 @@ internal sealed class DeviceDirectory(DeviceRegistry registry, TimeProvider time
             var entry = request.Operation == DeviceDirectoryOperation.Register
                 ? registry.Register(request.PublicKey, request.HostFingerprint!)
                 : registry.FindActive(request.PublicKey);
-            if (entry is null) return null;
+            if (entry is null || proof.Delegation is { } delegation && entry.HostFingerprint != delegation.Pin) return null;
 
             switch (request.Operation)
             {
@@ -75,7 +78,7 @@ internal sealed class DeviceDirectory(DeviceRegistry registry, TimeProvider time
                     break;
                 default:
                 {
-                    if (request.Operation == DeviceDirectoryOperation.Heartbeat && FindLive(entry.DeviceId, now) is null)
+                    if (request.Operation == DeviceDirectoryOperation.Heartbeat && proof.Delegation is null && FindLive(entry.DeviceId, now) is null)
                         return null;
                     _leases[entry.DeviceId] = new(entry, now);
                     break;

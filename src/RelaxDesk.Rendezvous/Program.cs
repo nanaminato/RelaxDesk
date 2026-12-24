@@ -86,7 +86,7 @@ namespace RelaxDesk.Rendezvous
             RelayEndpoints.Map(app);
             GuestSignalBroker.Map(app);
             app.MapGet("/healthz", () => Results.Ok(new { status = "ok" }));
-            app.MapGet("/v1/directory", (DeviceDirectory directory) => new DeviceDirectoryServer(directory.ServerId));
+            app.MapGet("/v1/directory", (DeviceDirectory directory) => new DeviceDirectoryServer(directory.ServerId, SignInRelay: true));
             app.MapPost(ViewerAccess.RoutePath, (HttpContext context, DeviceDirectory directory,
                 AccessPolicies policies, ViewerAccessStore access) =>
             {

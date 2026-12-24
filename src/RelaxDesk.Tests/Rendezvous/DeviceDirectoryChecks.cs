@@ -23,11 +23,11 @@ internal static class DeviceDirectoryChecks
 {
     private const string Route = "/v1/directory";
 
-    public static async Task Run(string? hostPath = null, IceRelayFixture? ice = null, TimeSpan? soakDuration = null)
+    public static async Task Run(string? hostPath = null, IceRelayFixture? ice = null, TimeSpan? soakDuration = null, string? signInTest = null)
     {
         CheckRelayCapacity();
         var folder = Directory.CreateTempSubdirectory("relaxdesk-directory-");
-        try { await RunChecks(folder.FullName, hostPath, ice, soakDuration); }
+        try { await RunChecks(folder.FullName, hostPath, ice, soakDuration, signInTest); }
         finally { folder.Delete(recursive: true); }
     }
 
@@ -68,7 +68,7 @@ internal static class DeviceDirectoryChecks
         Console.WriteLine("PASS configurable Relay Host and session capacity with cleanup");
     }
 
-    private static async Task RunChecks(string folder, string? hostPath, IceRelayFixture? ice, TimeSpan? soakDuration)
+    private static async Task RunChecks(string folder, string? hostPath, IceRelayFixture? ice, TimeSpan? soakDuration, string? signInTest)
     {
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(80) + (soakDuration ?? TimeSpan.Zero));
 #if WINDOWS
@@ -141,7 +141,7 @@ internal static class DeviceDirectoryChecks
 #if WINDOWS
         if (DeviceRelayChecks.NetLabPath is null)
 #endif
-            await AdminChecks.Run(folder, certPath, certPassword, TrustedHandler, ct);
+            if (signInTest is null) await AdminChecks.Run(folder, certPath, certPassword, TrustedHandler, ct);
 
         string hostPublicKey = DeviceIdentity.Export(hostKey);
         string fingerprint = new('A', 64);
@@ -156,6 +156,20 @@ internal static class DeviceDirectoryChecks
             using var wire = new HttpClient(TrustedHandler()) { BaseAddress = https };
             serverId = (await wire.GetFromJsonAsync<DeviceDirectoryServer>(Route, ct))!.ServerId;
             Check(serverId != Guid.Empty, "Persistent server namespace");
+            if (signInTest is not null)
+            {
+                try
+                {
+                    var start = new ProcessStartInfo("dotnet") { UseShellExecute = false, CreateNoWindow = true };
+                    foreach (string arg in new[] { Path.GetFullPath(signInTest), "--signin-relay", https.AbsoluteUri,
+                        serverId.ToString(), cert.GetCertHashString(HashAlgorithmName.SHA256) }) start.ArgumentList.Add(arg);
+                    using var probe = Process.Start(start) ?? throw new IOException("Could not start sign-in probe");
+                    await probe.WaitForExitAsync(ct);
+                    Check(probe.ExitCode == 0, "Sign-in over HTTPS/WSS relay");
+                }
+                finally { await server.StopAsync(ct); }
+                return;
+            }
 #if WINDOWS
             if (DeviceRelayChecks.NetLabPath is not null)
             {
@@ -169,6 +183,7 @@ internal static class DeviceDirectoryChecks
             }
 #endif
             using var directory = new DeviceDirectoryClient(https, serverId, TrustedHandler());
+            Check(await directory.SupportsSignInRelay(ct), "Relay advertises delegated login capability");
             using var wrongNamespace = new DeviceDirectoryClient(https, Guid.NewGuid(), TrustedHandler());
 
             using (var denied = await wire.GetAsync(new Uri(server.Urls.Single(url => url.StartsWith("http://", StringComparison.Ordinal)) + Route), ct))
@@ -234,6 +249,14 @@ internal static class DeviceDirectoryChecks
             Check(await Prove(fresh, hostKey, register) == HttpStatusCode.OK, "Owner can register");
             Check(await Prove(fresh, hostKey, register) == HttpStatusCode.Unauthorized, "Successful proof cannot be replayed");
             hostId = (await directory.Register(hostKey, fingerprint, ct))!.DeviceId;
+            using var agentKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+            var delegation = DirectoryDelegation.Issue(serverId, hostKey, agentKey, fingerprint);
+            using var bootDirectory = new DeviceDirectoryClient(https, serverId, TrustedHandler()) { SignInDelegation = delegation };
+            Check((await bootDirectory.Heartbeat(agentKey, ct))?.DeviceId == hostId &&
+                (await bootDirectory.AuthorizeRelayHost(agentKey, ct))?.RelayToken is not null, "Boot agent uses original device ID");
+            using var forgedDirectory = new DeviceDirectoryClient(https, serverId, TrustedHandler())
+                { SignInDelegation = delegation with { Pin = new string('0', 64) } };
+            Check(await forgedDirectory.Heartbeat(agentKey, ct) is null, "Invalid relay delegation rejected");
             using (var capabilities = await wire.GetFromJsonAsync<JsonDocument>("/v1/guest-p2p", ct))
                 Check(!capabilities!.RootElement.GetProperty("enabled").GetBoolean(), "Guest mode is opt-in");
             var policy = server.Services.GetRequiredService<AccessPolicies>();

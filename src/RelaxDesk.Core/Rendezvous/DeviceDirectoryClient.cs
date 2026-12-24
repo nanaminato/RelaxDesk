@@ -113,11 +113,19 @@ public sealed class DeviceDirectoryClient : IDisposable
 
     private readonly Uri _server;
     private readonly Guid _expectedServerId;
+    public DirectoryDelegation? SignInDelegation { get; init; }
     private readonly HttpClient _http;
 
     public DeviceDirectoryClient(DeviceDirectorySettings settings) :
         this(settings.Origin, settings.ServerId, DeviceDirectoryTls.Handler(settings))
     { }
+
+    public async Task<bool> SupportsSignInRelay(CancellationToken token)
+    {
+        var info = await Send<DeviceDirectoryServer>("v1/directory", null, null, token);
+        VerifyServer(info!.ServerId);
+        return info.SignInRelay;
+    }
 
     public static async Task<DeviceDirectorySettings?> Discover(Uri origin, bool useProxy,
         Func<Uri, DirectoryCertificate, CancellationToken, Task<bool>> confirm, CancellationToken cancellation)
@@ -215,10 +223,19 @@ public sealed class DeviceDirectoryClient : IDisposable
 
     private async Task<DeviceDirectoryRegistration?> Prove(ECDsa key, DeviceDirectoryChallengeRequest request, CancellationToken cancellation)
     {
+        if (SignInDelegation is { } grant)
+        {
+            if (grant.Agent != request.PublicKey || request.Operation == DeviceDirectoryOperation.Revoke ||
+                request.Operation == DeviceDirectoryOperation.Register && request.HostFingerprint != grant.Pin)
+                throw new AuthenticationException("Invalid sign-in relay operation");
+            if (request.Operation == DeviceDirectoryOperation.Register)
+                request = new(DeviceDirectoryOperation.Heartbeat, grant.Owner);
+            else request = request with { PublicKey = grant.Owner };
+        }
         if (!DeviceDirectoryProtocol.IsChallengeRequest(request)) throw new ArgumentException("Invalid directory proof input");
         var challenge = await Send<DeviceDirectoryChallenge>("v1/directory/challenge", request, null, cancellation);
         VerifyServer(challenge!.ServerId);
-        var proof = new DeviceDirectoryProof(challenge.Nonce, DeviceDirectoryProtocol.Sign(key, challenge, request));
+        var proof = new DeviceDirectoryProof(challenge.Nonce, DeviceDirectoryProtocol.Sign(key, challenge, request), SignInDelegation);
         var registration = await Send<DeviceDirectoryRegistration>("v1/directory/proof", proof, HttpStatusCode.Unauthorized, cancellation);
         if (registration is not null && !DeviceDirectoryProtocol.IsDeviceId(registration.DeviceId))
             throw new InvalidDataException("Invalid directory registration response");
