@@ -95,6 +95,8 @@ internal static class DesktopAppearance
         Add("ControlTextDisabled", palette.Muted);
         Add("SubtleDivider", palette.Border);
         Add("DangerSurface", dark ? "#462526" : "#FDE7E9");
+        Add("DangerSurfaceHover", dark ? "#533031" : "#FAD2D6");
+        Add("DangerSurfacePressed", dark ? "#633537" : "#F9C9CE");
         Add("DangerBorder", dark ? "#805456" : "#F4C7CC");
         Add("DangerText", dark ? "#FFB4AC" : "#A4262C");
         Add("SuccessText", dark ? "#96DD92" : "#296B38");

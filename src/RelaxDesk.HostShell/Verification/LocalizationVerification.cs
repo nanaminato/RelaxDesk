@@ -1,9 +1,12 @@
 using System.IO;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using RelaxDesk.Core.Localization;
+using RelaxDesk.Core.Presentation;
+using RelaxDesk.SharedUI;
 using RelaxDesk.Windows.Audio;
 
 namespace RelaxDesk.HostShell.Connection;
@@ -56,11 +59,75 @@ internal sealed partial class HostWindow
                     var encoder=new PngBitmapEncoder();encoder.Frames.Add(BitmapFrame.Create(bitmap));
                     using var file=File.Create(Path.Combine(output,$"settings-{code}.png"));encoder.Save(file);
                 }
+                window.VerifyServiceDialogs(app, output);
                 Console.WriteLine($"PASS {checks} Host localization checks: live navigation/service/device controls in five languages; no sharing or service installation");
             }
             catch(Exception error){Console.Error.WriteLine(error);Environment.ExitCode=1;}
             finally{manager.SetLanguage(original,persist:false);window.Close();}
         };
         app.Run(window);
+    }
+
+    private void VerifyServiceDialogs(Application app, string output)
+    {
+        static double Luminance(Brush brush)
+        {
+            static double Linear(double value) => value <= .04045 ? value / 12.92 : Math.Pow((value + .055) / 1.055, 2.4);
+            var c = ((SolidColorBrush)brush).Color;
+            return .2126 * Linear(c.R / 255d) + .7152 * Linear(c.G / 255d) + .0722 * Linear(c.B / 255d);
+        }
+
+        double minimum = double.MaxValue;
+        void Contrast(Button button, Brush background)
+        {
+            double a = Luminance(button.Foreground), b = Luminance(background);
+            double ratio = (Math.Max(a, b) + .05) / (Math.Min(a, b) + .05);
+            if (ratio < 4.5) throw new IOException($"Low button contrast for {button.Content}: {ratio:F2}");
+            minimum = Math.Min(minimum, ratio);
+        }
+
+        // Render the real confirmation offline. Never invoke the service backend or request elevation.
+        foreach (var theme in Enum.GetValues<AppearanceTheme>())
+        {
+            DesktopAppearance.Apply(app, theme);
+            foreach (var language in new[] { "en", "ja", "fr", "es", "zh-CN" })
+            foreach (bool remove in new[] { false, true })
+            {
+                LocalizationManager.Current.SetLanguage(language, persist: false);
+                var dialog = CreateServiceConfirmation(remove, true, "S-1-5-21-1000-2000-3000-1001", Core.BuildIdentity.Version);
+                try
+                {
+                    var root = (Grid)dialog.Content;
+                    root.Measure(new Size(dialog.Width - 16, double.PositiveInfinity));
+                    root.Arrange(new Rect(0, 0, dialog.Width - 16, root.DesiredSize.Height));
+                    root.UpdateLayout();
+                    var actions = (StackPanel)((Border)root.Children[2]).Child;
+                    var confirm = (Button)actions.Children[0];
+                    var cancel = (Button)actions.Children[1];
+                    if (confirm.Content is not string { Length: > 0 } caption ||
+                        caption != Strings.Get(remove ? "Service.ConfirmUninstall" : "Service.ConfirmInstall") ||
+                        !cancel.IsCancel || !cancel.IsDefault || confirm.IsDefault ||
+                        actions.DesiredSize.Width > root.ActualWidth - 48)
+                        throw new IOException($"Service actions invalid or clipped for {language}");
+
+                    foreach (var button in new[] { confirm, cancel })
+                    {
+                        var chrome = (Border)button.Template.FindName("Chrome", button);
+                        Contrast(button, chrome.Background);
+                        string prefix = button == cancel ? "Control" : remove ? "DangerSurface" : "ControlAccent";
+                        Contrast(button, (Brush)button.FindResource(prefix + "Hover"));
+                        Contrast(button, (Brush)button.FindResource(prefix + "Pressed"));
+                    }
+                    var bitmap = new RenderTargetBitmap((int)root.ActualWidth, (int)Math.Ceiling(root.ActualHeight), 96, 96, PixelFormats.Pbgra32);
+                    bitmap.Render(root);
+                    var encoder = new PngBitmapEncoder();
+                    encoder.Frames.Add(BitmapFrame.Create(bitmap));
+                    using var file = File.Create(Path.Combine(output, $"service-{(remove ? "remove" : "install")}-{theme}-{language}.png"));
+                    encoder.Save(file);
+                }
+                finally { dialog.Close(); }
+            }
+        }
+        Console.WriteLine($"PASS service dialog buttons in four themes and five languages, minimum contrast {minimum:F2}:1");
     }
 }

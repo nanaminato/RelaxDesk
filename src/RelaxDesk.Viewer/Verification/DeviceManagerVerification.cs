@@ -44,10 +44,11 @@ public sealed partial class ComputerManagerWindow
             while (!condition()) await Task.Delay(20, timeout.Token);
         }
 
-        void Snapshot(string name)
+        void Snapshot(string name, Window? source = null)
         {
-            window.UpdateLayout();
-            var content = (FrameworkElement)window.Content;
+            source ??= window;
+            source.UpdateLayout();
+            var content = (FrameworkElement)source.Content;
             var bitmap = new RenderTargetBitmap((int)content.ActualWidth, (int)content.ActualHeight, 96, 96, PixelFormats.Pbgra32);
             bitmap.Render(content);
             var encoder = new PngBitmapEncoder();
@@ -370,13 +371,17 @@ public sealed partial class ComputerManagerWindow
                 var failedPromptConnection = window.Connect(pendingDevice.Id);
                 await Until(() => window._prompts.ContainsKey(pendingDevice.Id));
                 var prompt = window._prompts[pendingDevice.Id];
-                prompt.UpdateLayout();
+                Snapshot("credential.png", prompt);
+                var connectButton = Children<Button>(prompt).Single(button => button.IsDefault);
+                Check(connectButton.Style == prompt.FindResource("PrimaryButton") &&
+                    Equals(connectButton.Content, Strings.Get("Viewer.Connect")) &&
+                    connectButton.Foreground is SolidColorBrush foreground && foreground.Color == Colors.White,
+                    "credential prompt has a readable primary connect action");
                 var rememberPrompt = Children<CheckBox>(prompt).Single();
                 Check(rememberPrompt.IsChecked != true, "connection prompt requires explicit consent to remember");
                 rememberPrompt.IsChecked = true;
                 Children<PasswordBox>(prompt).Single().Password = password;
-                Children<Button>(prompt).Single(button => button.IsDefault)
-                    .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                connectButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 await failedPromptConnection;
                 Check(window._sessions.Phase(pendingDevice.Id) == ConnectionPhase.Failed &&
                     fixtureStore.Load()!.Entries.Single(entry => entry.Id == pendingDevice.Id).CredentialId is null,

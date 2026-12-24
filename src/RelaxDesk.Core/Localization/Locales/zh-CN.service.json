@@ -9,6 +9,8 @@
     "Ui.ServiceSetupUi.Text011": "\n当前用户无法读取管理员输入代理部署。请通过下方按钮更新或修复。",
     "Ui.ServiceSetupUi.Text014": "\n管理员输入代理部署已验证。每次会话仍需本机授权。",
     "Ui.ServiceSetupUi.Text015": "\n管理员输入代理部署需要修复。请通过下方按钮更新或修复。",
+    "Service.ConfirmInstall": "安装或更新",
+    "Service.ConfirmUninstall": "卸载服务",
     "Ui.ServiceSetupUi.Text045": "RelaxDesk 服务维护",
     "Ui.SetupResultDialog.Text046": "RelaxDesk 服务维护失败",
     "Ui.SetupResultDialog.Text047": "RelaxDesk 服务维护结果",

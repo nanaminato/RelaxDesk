@@ -321,8 +321,9 @@ public sealed partial class ViewerWindow
         if (device?.VerifiedHostFingerprint is { } verified &&
             ApprovedDirectPathCache.Desktop.Find(device.Id, verified) is { } discovered)
         {
-            var observed = new TextBlock { Foreground = Brushes.SlateGray, TextWrapping = TextWrapping.Wrap,
+            var observed = new TextBlock { TextWrapping = TextWrapping.Wrap,
                 Margin = new Thickness(0, 0, 0, 10) };
+            observed.SetResourceReference(TextBlock.ForegroundProperty, "ControlTextSecondary");
             LocalizedText.Bind(observed, "Text", "Devices.RecentDirectAddress", discovered.ToString());
             advancedRoutes.Children.Add(observed);
         }

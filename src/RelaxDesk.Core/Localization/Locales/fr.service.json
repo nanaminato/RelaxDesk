@@ -9,6 +9,8 @@
     "Ui.ServiceSetupUi.Text011": "\nImpossible d’inspecter l’agent de saisie administrateur avec ce compte. Mettez-le à jour ou réparez-le ci-dessous.",
     "Ui.ServiceSetupUi.Text014": "\nAgent de saisie administrateur vérifié. Chaque session exige toujours une approbation locale.",
     "Ui.ServiceSetupUi.Text015": "\nL’agent de saisie administrateur doit être réparé. Utilisez les boutons ci-dessous.",
+    "Service.ConfirmInstall": "Installer ou mettre à jour",
+    "Service.ConfirmUninstall": "Désinstaller le service",
     "Ui.ServiceSetupUi.Text045": "Maintenance du service RelaxDesk",
     "Ui.SetupResultDialog.Text046": "Échec de maintenance du service RelaxDesk",
     "Ui.SetupResultDialog.Text047": "Résultats de maintenance du service RelaxDesk",

@@ -9,6 +9,8 @@
     "Ui.ServiceSetupUi.Text011": "\nEste usuario no puede inspeccionar el agente de entrada de administrador. Actualícelo o repárelo abajo.",
     "Ui.ServiceSetupUi.Text014": "\nAgente de entrada de administrador verificado. Cada sesión sigue requiriendo aprobación local.",
     "Ui.ServiceSetupUi.Text015": "\nEl agente de entrada de administrador necesita reparación. Use los botones de abajo.",
+    "Service.ConfirmInstall": "Instalar o actualizar",
+    "Service.ConfirmUninstall": "Desinstalar servicio",
     "Ui.ServiceSetupUi.Text045": "Mantenimiento del servicio RelaxDesk",
     "Ui.SetupResultDialog.Text046": "Error de mantenimiento del servicio RelaxDesk",
     "Ui.SetupResultDialog.Text047": "Resultados de mantenimiento del servicio RelaxDesk",

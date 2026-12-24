@@ -108,6 +108,7 @@ internal static class FluentDialog
         {
             Content = text,
             MinWidth = 96,
+            HorizontalContentAlignment = HorizontalAlignment.Center,
             Height = 32,
             Padding = new Thickness(16, 0, 16, 0),
             IsDefault = isDefault,
@@ -118,36 +119,9 @@ internal static class FluentDialog
             Cursor = System.Windows.Input.Cursors.Hand
         };
 
-        if (primary && !destructive)
-        {
-            button.FontWeight = FontWeights.SemiBold;
-            button.Style = BuildFluentButtonStyle(
-                backgroundKey: "ControlAccent",
-                hoverKey: "ControlAccentHover",
-                pressedKey: "ControlAccentPressed",
-                borderKey: "ControlAccent",
-                foregroundKey: "ControlAccentText");
-        }
-        else if (destructive)
-        {
-            button.FontWeight = FontWeights.SemiBold;
-            button.Style = BuildFluentButtonStyle(
-                backgroundKey: "DangerSurface",
-                hoverKey: "DangerBorder",
-                pressedKey: "DangerBorder",
-                borderKey: "DangerBorder",
-                foregroundKey: "DangerText");
-        }
-        else
-        {
-            button.Style = BuildFluentButtonStyle(
-                backgroundKey: "ControlSurface",
-                hoverKey: "ControlHover",
-                pressedKey: "ControlPressed",
-                borderKey: "ControlBorder",
-                foregroundKey: "ControlText");
-        }
-
+        // Use the same foreground and interaction states as the main windows.
+        button.SetResourceReference(FrameworkElement.StyleProperty,
+            destructive ? "DangerButton" : primary ? "PrimaryButton" : "ModernButton");
         return button;
     }
 
@@ -176,6 +150,20 @@ internal static class FluentDialog
         CancellationToken cancellation = default)
     {
         cancellation.ThrowIfCancellationRequested();
+        var dialog = CreateConfirmation(owner, message, title, confirmText, cancelText, tone, defaultConfirm, destructive);
+        using var registration = cancellation.CanBeCanceled
+            ? cancellation.Register(() => _ = dialog.Dispatcher.BeginInvoke(() => { if (dialog.IsVisible) dialog.Close(); }))
+            : default;
+
+        bool result = dialog.ShowDialog() == true;
+        cancellation.ThrowIfCancellationRequested();
+        return result;
+    }
+
+    internal static Window CreateConfirmation(Window? owner, string message, string title,
+        string? confirmText = null, string? cancelText = null, FluentDialogTone tone = FluentDialogTone.Question,
+        bool defaultConfirm = false, bool destructive = false)
+    {
         var text = new TextBlock
         {
             Text = message,
@@ -202,13 +190,7 @@ internal static class FluentDialog
         actions.Children.Add(confirm);
         actions.Children.Add(cancel);
 
-        using var registration = cancellation.CanBeCanceled
-            ? cancellation.Register(() => _ = dialog.Dispatcher.BeginInvoke(() => { if (dialog.IsVisible) dialog.Close(); }))
-            : default;
-
-        bool result = dialog.ShowDialog() == true;
-        cancellation.ThrowIfCancellationRequested();
-        return result;
+        return dialog;
     }
 
     private static UIElement BuildBodyLayout(UIElement body, FluentDialogTone? headerTone, string? headerTitle)
@@ -255,9 +237,9 @@ internal static class FluentDialog
         {
             FluentDialogTone.Warning => ("\uE7BA", "WarningText", "ControlHover"),
             FluentDialogTone.Error => ("\uEA39", "DangerText", "DangerSurface"),
-            FluentDialogTone.Security => ("\uE72E", "ControlAccent", "ControlSelection"),
-            FluentDialogTone.Question => ("\uE897", "ControlAccent", "ControlSelection"),
-            _ => ("\uE946", "ControlAccent", "ControlSelection")
+            FluentDialogTone.Security => ("\uE72E", "ControlAccentText", "ControlSelection"),
+            FluentDialogTone.Question => ("\uE897", "ControlAccentText", "ControlSelection"),
+            _ => ("\uE946", "ControlAccentText", "ControlSelection")
         };
 
         var icon = new TextBlock
@@ -280,44 +262,5 @@ internal static class FluentDialog
         };
         badge.SetResourceReference(Border.BackgroundProperty, bgKey);
         return badge;
-    }
-
-    private static Style BuildFluentButtonStyle(string backgroundKey, string hoverKey, string pressedKey,
-        string borderKey, string foregroundKey)
-    {
-        var style = new Style(typeof(Button));
-        style.Setters.Add(new Setter(Control.BackgroundProperty, new DynamicResourceExtension(backgroundKey)));
-        style.Setters.Add(new Setter(Control.BorderBrushProperty, new DynamicResourceExtension(borderKey)));
-        style.Setters.Add(new Setter(Control.ForegroundProperty, new DynamicResourceExtension(foregroundKey)));
-        style.Setters.Add(new Setter(Control.BorderThicknessProperty, new Thickness(1)));
-
-        var template = new ControlTemplate(typeof(Button));
-        var border = new FrameworkElementFactory(typeof(Border)) { Name = "Chrome" };
-        border.SetValue(Border.CornerRadiusProperty, new CornerRadius(4));
-        border.SetValue(Border.BackgroundProperty, new TemplateBindingExtension(Control.BackgroundProperty));
-        border.SetValue(Border.BorderBrushProperty, new TemplateBindingExtension(Control.BorderBrushProperty));
-        border.SetValue(Border.BorderThicknessProperty, new TemplateBindingExtension(Control.BorderThicknessProperty));
-        border.SetValue(Border.PaddingProperty, new TemplateBindingExtension(Control.PaddingProperty));
-
-        var presenter = new FrameworkElementFactory(typeof(ContentPresenter));
-        presenter.SetValue(FrameworkElement.HorizontalAlignmentProperty, HorizontalAlignment.Center);
-        presenter.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
-        border.AppendChild(presenter);
-        template.VisualTree = border;
-
-        var hover = new Trigger { Property = UIElement.IsMouseOverProperty, Value = true };
-        hover.Setters.Add(new Setter(Border.BackgroundProperty, new DynamicResourceExtension(hoverKey), "Chrome"));
-        template.Triggers.Add(hover);
-
-        var pressed = new Trigger { Property = System.Windows.Controls.Primitives.ButtonBase.IsPressedProperty, Value = true };
-        pressed.Setters.Add(new Setter(Border.BackgroundProperty, new DynamicResourceExtension(pressedKey), "Chrome"));
-        template.Triggers.Add(pressed);
-
-        var disabled = new Trigger { Property = UIElement.IsEnabledProperty, Value = false };
-        disabled.Setters.Add(new Setter(UIElement.OpacityProperty, 0.5, "Chrome"));
-        template.Triggers.Add(disabled);
-
-        style.Setters.Add(new Setter(Control.TemplateProperty, template));
-        return style;
     }
 }

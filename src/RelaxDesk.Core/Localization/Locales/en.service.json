@@ -9,6 +9,8 @@
     "Ui.ServiceSetupUi.Text011": "\nCannot inspect the administrator input agent as this user. Update or repair it below.",
     "Ui.ServiceSetupUi.Text014": "\nAdministrator input agent verified. Each session still requires local approval.",
     "Ui.ServiceSetupUi.Text015": "\nAdministrator input agent needs repair. Update or repair it below.",
+    "Service.ConfirmInstall": "Install or update",
+    "Service.ConfirmUninstall": "Uninstall service",
     "Ui.ServiceSetupUi.Text045": "RelaxDesk Service Maintenance",
     "Ui.SetupResultDialog.Text046": "RelaxDesk Service Maintenance Failed",
     "Ui.SetupResultDialog.Text047": "RelaxDesk Service Maintenance Results",

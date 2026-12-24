@@ -42,7 +42,7 @@
                             <Trigger Property="IsChecked" Value="True">
                                 <Setter TargetName="navBorder" Property="Background" Value="{DynamicResource ControlPressed}" />
                                 <Setter TargetName="navIndicator" Property="Visibility" Value="Visible" />
-                                <Setter TargetName="navIcon" Property="Foreground" Value="{DynamicResource ControlAccent}" />
+                                <Setter TargetName="navIcon" Property="Foreground" Value="{DynamicResource ControlAccentText}" />
                                 <Setter Property="FontWeight" Value="SemiBold" />
                                 <Trigger.EnterActions>
                                     <BeginStoryboard>
@@ -83,7 +83,7 @@
                         </Grid>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter Property="Foreground" Value="{DynamicResource ControlAccent}" />
+                                <Setter Property="Foreground" Value="{DynamicResource ControlAccentText}" />
                                 <Setter TargetName="Underline" Property="Visibility" Value="Visible" />
                             </Trigger>
                             <Trigger Property="IsKeyboardFocused" Value="True">

@@ -305,6 +305,20 @@ internal sealed partial class HostWindow
         }
         finally{_serviceInspecting=false;if(!_serviceSetupClosed){UpdateServiceSetupControls();if(_serviceInspectAgain&&!ServiceSetupBusy){_serviceInspectAgain=false;await InspectServiceInstallation();}}}
     }
+    private Window CreateServiceConfirmation(bool uninstall, bool? automatic, string owner, string version)
+    {
+        string action = uninstall ? Strings.Get("Ui.ServiceSetupUi.Text142") :
+            Strings.Format("Ui.ServiceSetupUi.Text172", Strings.Get(automatic switch
+            {
+                true => "Ui.ServiceSetupUi.Text231",
+                false => "Ui.ServiceSetupUi.Text234",
+                null => "Ui.ServiceSetupUi.Text102"
+            }));
+        return FluentDialog.CreateConfirmation(this, Strings.Format("Ui.ServiceSetupUi.Text056", action, owner, version),
+            Strings.Get("Ui.ServiceSetupUi.Text045"), Strings.Get(uninstall ? "Service.ConfirmUninstall" : "Service.ConfirmInstall"),
+            tone: FluentDialogTone.Warning, destructive: uninstall);
+    }
+
     internal async Task RunServiceSetup(bool uninstall,bool simpleEnable=false)
     {
         if(ServiceSetupBusy||_lockedAccessBusy||Host.Running||RestartPending||_serviceConnecting||_serviceCleaning||_closing||_serviceSetupClosed)return;
@@ -336,8 +350,8 @@ internal sealed partial class HostWindow
             // choices are applied only by the explicit repair/update action.
             var plan=await SetupBackend.Prepare(_application,uninstall,simpleEnable?null:automatic);
             if(simpleEnable)plan=plan with{OnlyIssues=true};
-            string action=uninstall?Strings.Get("Ui.ServiceSetupUi.Text142"):Strings.Format("Ui.ServiceSetupUi.Text172",(automatic is null?Strings.Get("Ui.ServiceSetupUi.Text102"):automatic.Value?Strings.Get("Ui.ServiceSetupUi.Text231"):Strings.Get("Ui.ServiceSetupUi.Text234")));
-            bool accepted=simpleEnable||(SetupConfirmation?.Invoke(plan)??FluentDialog.Confirm(this,Strings.Format("Ui.ServiceSetupUi.Text056",action,plan.Owner,plan.Version), Strings.Get("Ui.ServiceSetupUi.Text045"), tone: FluentDialogTone.Warning, destructive: uninstall));
+            bool accepted = simpleEnable || (SetupConfirmation?.Invoke(plan) ??
+                CreateServiceConfirmation(uninstall, automatic, plan.Owner, plan.Version).ShowDialog() == true);
             if(!accepted){LocalizedText.Bind(ServiceSetupNotice,"Text","Ui.ServiceSetupUi.Text209");return;}
             await DisconnectService();
             step = Strings.Get("Ui.ServiceSetupUi.Text155");

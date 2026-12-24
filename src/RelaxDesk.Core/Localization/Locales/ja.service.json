@@ -9,6 +9,8 @@
     "Ui.ServiceSetupUi.Text011": "\nこのユーザーでは管理者入力エージェントを確認できません。下のボタンから更新・修復してください。",
     "Ui.ServiceSetupUi.Text014": "\n管理者入力エージェントを検証済みです。各セッションでローカル承認が必要です。",
     "Ui.ServiceSetupUi.Text015": "\n管理者入力エージェントの修復が必要です。下のボタンから更新・修復してください。",
+    "Service.ConfirmInstall": "インストールまたは更新",
+    "Service.ConfirmUninstall": "サービスを削除",
     "Ui.ServiceSetupUi.Text045": "RelaxDesk サービス保守",
     "Ui.SetupResultDialog.Text046": "RelaxDesk サービス保守失敗",
     "Ui.SetupResultDialog.Text047": "RelaxDesk サービス保守結果",
