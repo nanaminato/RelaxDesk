@@ -128,7 +128,7 @@
     "Ui.HostWindow.Text304": "通常デスクトップの入力を再開しました。",
     "Ui.HostWindow.Text311": "サービス連携を利用できません",
     "Ui.HostWindow.Text336": "接続は許可しましたが端末承認を保存できませんでした。",
-    "Ui.HostWindow.Text340": "遠隔操作が終了しました。入力コンポーネントを確認して再接続してください。",
+    "Ui.HostWindow.Text340": "遠隔操作が終了しました。入力コンポーネントを確認して対応する Windows Viewer が自動的に再接続します。",
     "Ui.HostWindow.Text345": "共有中",
     "Ui.HostWindow.Text350": "起動中",
     "Ui.HostWindow.Text353": "サービス処理中です。完了まで閉じず、必要ならWindows承認画面でキャンセルしてください。",

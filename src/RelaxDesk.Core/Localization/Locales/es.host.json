@@ -158,7 +158,7 @@
     "Host.Boot.Setup": "Elige el inicio automático e instala o repara el servicio. Actívalo, inicia el uso compartido y elige un dispositivo de confianza.",
     "Host.Boot.Ready": "Activa el servicio, comparte y elige un dispositivo de confianza para acceder al inicio de sesión de Windows por LAN.",
     "Host.Boot.On": "Activo en {0}, puerto {1}. Huella {2}. Revoca el acceso arriba para desactivar el acceso al arrancar y al bloqueo.",
-    "Host.Boot.Confirm": "¿Permitir controlar el inicio de sesión y el bloqueo de Windows por LAN?\n{2}\nDirección {0}, puerto {1}. Se reemplaza el permiso de bloqueo y se guardan cifrados el verificador de contraseña de RelaxDesk y la clave del certificado. Windows valida el inicio de sesión.\nAl iniciar sesión, Host se abrirá y compartirá con las reglas habituales. Vuelve a conectarte. Dejar de compartir no desactiva el acceso al arrancar.",
+    "Host.Boot.Confirm": "¿Permitir controlar el inicio de sesión y el bloqueo de Windows por LAN?\n{2}\nDirección {0}, puerto {1}. Se reemplaza el permiso de bloqueo y se guardan cifrados el verificador de contraseña de RelaxDesk y la clave del certificado. Windows valida el inicio de sesión.\nAl iniciar sesión, Host se abrirá y compartirá con las reglas habituales. La versión correspondiente de Viewer para Windows se vuelve a conectar automáticamente. Dejar de compartir no desactiva el acceso al arrancar.",
     "Host.Boot.RevokeFirst": "Revoca primero el acceso al arrancar y al bloqueo en Sistema y mantenimiento.",
     "Host.Boot.Failed": "No se pudo reanudar. Comprueba el servicio, los dispositivos y las credenciales.",
     "Host.LockedAccess.Title": "Acceso desatendido a la pantalla de bloqueo",

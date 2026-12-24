@@ -322,13 +322,13 @@ public sealed partial class ViewerWindow
                 _metrics.Add("video_submit_latency", Stopwatch.GetElapsedTime(submission.ReceivedAt).TotalMilliseconds);
                 Presented(false, frame.Frame, frame.DecodeMilliseconds, transport: submission.Transport,
                     receivedAt: submission.ReceivedAt, hardwareDecoded: frame.HardwareDecoded);
-                if (!window._lockedConsoleInput && window.ThumbnailFrame is { } thumbnail)
+                if (!window._lockedConsoleInput && !_connection.SignInGrant.HasValue && window.ThumbnailFrame is { } thumbnail)
                 {
                     window.ThumbnailFrame = null;
                     thumbnail(frame);
                 }
                 if (Interlocked.Exchange(ref window._captureManualThumbnailPending, 0) != 0 &&
-                    !window._lockedConsoleInput && window.ManualThumbnailFrame is { } manualThumbnail)
+                    !window._lockedConsoleInput && !_connection.SignInGrant.HasValue && window.ManualThumbnailFrame is { } manualThumbnail)
                 {
                     manualThumbnail(frame);
                 }

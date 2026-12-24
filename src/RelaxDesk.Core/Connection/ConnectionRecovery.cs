@@ -38,6 +38,24 @@ public readonly record struct TransportRecovery(bool Retry, bool ForceTcp, bool 
 public static class ConnectionRecovery
 {
     public const int MaximumRetries = 5;
+    public const int SignInRetries = 26;
+
+    public static bool CanRetrySignIn(Exception error) =>
+        IsTransient(error) || CanRetryDesktop(error, true) ||
+        error is RequiredConnectionPathUnavailableException
+            { Preference: ConnectionPathPreference.SpecifiedDirect, InnerException: { } cause } && IsTransient(cause);
+
+    // A new user profile and the visible Host may take longer than normal
+    // transport recovery. Keep the same wall-clock deadline, including TLS.
+    public static TimeSpan? SignInDelay(int retry, TimeSpan elapsed, int pendingAdmissions = 0)
+    {
+        if (retry is < 1 or > SignInRetries || elapsed < TimeSpan.Zero || elapsed >= RecoveryWindow) return null;
+        // Refused TCP connections cost no authentication attempts. Once a
+        // listener replies, respect the Host's six logins per device per minute.
+        int minimum = pendingAdmissions switch { <= 1 => 0, 2 => 6, 3 => 12, 4 => 16, _ => 20 };
+        var delay = TimeSpan.FromSeconds(Math.Max(minimum, Math.Min(5, retry)));
+        return elapsed + delay < RecoveryWindow ? delay : null;
+    }
     // A different socket may close while the Host is still writing its
     // authenticated terminal notice (1 s budget, including standby handoff).
     public static async Task AwaitTerminalNotice(Task control, SessionFailure? failure, CancellationToken cancellation)

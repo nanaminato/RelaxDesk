@@ -23,7 +23,7 @@ internal sealed class ReconnectCover : Window
     internal Button CancelButton { get; }
     internal bool HasFrame => _still.Source is not null;
 
-    internal ReconnectCover(Window viewer, FrameworkElement viewport, BitmapSource? frame, Action cancel)
+    internal ReconnectCover(Window viewer, FrameworkElement viewport, BitmapSource? frame, Action cancel, bool signingIn)
     {
         _viewer = viewer;
         _viewport = viewport;
@@ -41,7 +41,7 @@ internal sealed class ReconnectCover : Window
         _still = new Image { Source = frame, Stretch = Stretch.Uniform, Opacity = .52 };
         var label = new TextBlock { TextWrapping = TextWrapping.Wrap, FontSize = 16, FontWeight = FontWeights.SemiBold };
         label.SetResourceReference(TextBlock.ForegroundProperty, "ControlText");
-        LocalizedText.Bind(label, "Text", "Viewer.Reconnecting");
+        LocalizedText.Bind(label, "Text", signingIn ? "Viewer.WaitingForDesktop" : "Viewer.Reconnecting");
         CancelButton = new Button { HorizontalAlignment = HorizontalAlignment.Center, Padding = new Thickness(16, 5, 16, 5) };
         LocalizedText.Bind(CancelButton, "Content", "Viewer.CancelConnection");
         CancelButton.Click += (_, _) => _cancel();

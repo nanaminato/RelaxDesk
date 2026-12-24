@@ -25,6 +25,7 @@
     "Viewer.ShowOptions": "Mostrar opciones ▾",
     "Viewer.HideOptions": "Ocultar opciones ▴",
     "Viewer.Connect": "_Conectar",
+    "Viewer.WaitingForDesktop": "Esperando el escritorio de Windows (hasta 2 minutos)…",
     "Viewer.Reconnecting": "Conexión interrumpida. Reconectando…",
     "Viewer.CancelConnection": "Cancelar conexión",
     "Viewer.Disconnect": "Desconectar",

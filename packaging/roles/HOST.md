@@ -15,3 +15,5 @@ This package contains only the Host, window and service maintenance components, 
 
 The software is not code-signed. Real Windows Home dual-PC testing, service deployment, input, audio and graphics behavior still require validation on the target machines.
 If you encounter a problem, record both versions, the action and the time, and check %LOCALAPPDATA%\RelaxDesk\logs. Review logs for privacy before sharing; never send passwords, private keys or private screen/input/clipboard content.
+
+For optional LAN access at startup, update both apps and repair the automatic Host service. After signing in to the enrolled Windows account, keep the Viewer window open. It will try to reconnect to the desktop for up to two minutes. You can cancel at any time.

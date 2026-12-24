@@ -33,7 +33,7 @@ public sealed partial class ViewerWindow
         }
     }
 
-    private void BeginReconnectView(BitmapSource? frame)
+    private void BeginReconnectView(BitmapSource? frame, bool signingIn = false)
     {
         if (_reconnectCover is not null || !_desktopView || !IsVisible || _smoke is not null) return;
         ReleaseHeldInputs();
@@ -42,7 +42,7 @@ public sealed partial class ViewerWindow
         if (_sessionToolbar is not null) _sessionToolbar.IsEnabled = false;
         foreach (var view in _displayWindows.Where(v => !v.Closing))
             _reconnectDisplays[view.Region.DisplayId] = (view.Window.RestoreBounds, view.Window.WindowState);
-        _reconnectCover = new ReconnectCover(this, videoPanel, frame, StopConnection);
+        _reconnectCover = new ReconnectCover(this, videoPanel, frame, StopConnection, signingIn);
         _reconnectCover.Show();
     }
 

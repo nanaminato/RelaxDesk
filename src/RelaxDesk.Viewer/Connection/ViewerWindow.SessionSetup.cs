@@ -295,7 +295,9 @@ public sealed partial class ViewerWindow
 
             return new(_attemptError, _established, _connection.VerifiedFingerprint, _retryFeatures, _restoreFullScreen,
                 _established && _receivedFrames > 0 && Stopwatch.GetElapsedTime(_connectedAt) >= TimeSpan.FromSeconds(30),
-                _connection.RequiresTcpRecovery, _networkProbe.ChangePending);
+                _connection.RequiresTcpRecovery, _networkProbe.ChangePending,
+                _connection.SignInGrant is { } grant && _connection.DirectControlEndpoint is { } peer
+                    ? new SignInHandoff(grant, peer) : null);
         }
 
         private SessionClient BuildSessionClient(DeviceRelayTransport? relay, VideoSettings? initialVideo,
@@ -398,6 +400,7 @@ public sealed partial class ViewerWindow
                 Transport = (ISessionTransport?)guest ?? window._smoke?.BitmapProbeTransport ?? relay,
                 PathPreference = guest is null ? target.PathPreference : ConnectionPathPreference.Automatic,
                 RequiredDirectEndpoint = target.RequiredDirectEndpoint,
+                ResumeSignInGrant = target.ResumeSignInGrant,
                 AdditionalDirectEndpoints = guest is null ? target.AdditionalDirectEndpoints : [],
                 DeviceProfileId = target.DeviceProfileId,
                 DirectPathCache = guest is null ? ApprovedDirectPathCache.Desktop : null,
@@ -535,7 +538,7 @@ public sealed partial class ViewerWindow
                 foreach (string feature in SessionCapabilities.All) permissionGate.RevokeFeature(feature);
             }
             window._lockedConsoleInput = _connection.SupportsLockedConsoleSas;
-            if (window._lockedConsoleInput) window._reconnectCover?.ClearFrame();
+            if (window._lockedConsoleInput || _connection.SignInGrant.HasValue) window._reconnectCover?.ClearFrame();
             window.StartDisplaySession(_connection);
             ViewerSessionLog.Record($"video_transport={_connection.Video.TransportName} key_repair={_connection.KeyFrameRepair}",
                 correlationId: _diagnosticId);
@@ -626,7 +629,7 @@ public sealed partial class ViewerWindow
             LocalizedText.Bind(window.status, "Text", "Viewer.StatusAuthorized");
             window.ShowConnectedView(true);
             window._sessionToolbar?.SetScreenRefresh(RequestManualRefresh);
-            window._sessionToolbar?.SetCaptureThumbnail(window.ManualThumbnailFrame is null
+            window._sessionToolbar?.SetCaptureThumbnail(_connection.SignInGrant.HasValue || window.ManualThumbnailFrame is null
                 ? null
                 : () =>
                 {
@@ -798,9 +801,9 @@ public sealed partial class ViewerWindow
             if (window._connectionRun is not null && _established && !lifetime.IsCancellationRequested && window.PipelineAllowsReconnect &&
                 _attemptError is not null && ConnectionRecovery.IsTransient(_attemptError))
             {
-                var still = window._lockedConsoleInput ? null : _reconnectFrame ??
+                var still = window._lockedConsoleInput || _connection.SignInGrant.HasValue ? null : _reconnectFrame ??
                     (window.image.Visibility == Visibility.Visible ? window.image.Source as BitmapSource : null);
-                window.BeginReconnectView(still);
+                window.BeginReconnectView(still, signingIn: _connection.SignInGrant.HasValue);
             }
             else if (_attemptError is RemoteSessionEndedException or AuthenticationException &&
                 _attemptError is not HostAdmissionException { Reason: "admission-busy-v5" })

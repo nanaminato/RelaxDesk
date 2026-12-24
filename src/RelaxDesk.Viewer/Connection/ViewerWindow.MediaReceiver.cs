@@ -429,7 +429,7 @@ public sealed partial class ViewerWindow
                 try { _connection.CloseVideo(); } catch (Exception error) { Failed("media", "media-close", error); }
                 if (pendingRead is not null) { try { pendingRead.GetAwaiter().GetResult(); } catch (Exception) { } }
                 if (ioNotification is not null) { try { ioNotification.GetAwaiter().GetResult(); } catch (Exception) { } }
-                if (window._smoke is null && !lifetime.IsCancellationRequested && !window._lockedConsoleInput &&
+                if (window._smoke is null && !lifetime.IsCancellationRequested && !window._lockedConsoleInput && !_connection.SignInGrant.HasValue &&
                     retainedSubmitted && retained is not null && renderer is not null &&
                     _pipelineFailures.First is { } failure && ConnectionRecovery.IsTransient(failure.Error))
                     _reconnectFrame = SnapshotVideo(renderer, retained.Surface, _hwnd);

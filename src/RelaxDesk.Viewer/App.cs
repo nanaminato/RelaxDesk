@@ -241,6 +241,9 @@ public sealed class App : Application
                         case ["--reconnect-gpu-contracts"]:
                             ViewerWindow.VerifyReconnectGpu(app);
                             break;
+                        case ["--signin-handoff-contracts"]:
+                            ViewerWindow.VerifySignInHandoff(app);
+                            break;
                         case ["--reconnect-view-contracts"]:
                             ViewerWindow.VerifyReconnectView(app);
                             break;

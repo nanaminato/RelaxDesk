@@ -39,6 +39,22 @@ internal static class RecoveryChecks
             Check(ConnectionRecovery.Delay(attempt, TimeSpan.Zero, 0) == TimeSpan.FromSeconds(seconds * .8));
             Check(ConnectionRecovery.Delay(attempt, TimeSpan.Zero, 1) == TimeSpan.FromSeconds(seconds * 1.2));
         }
+        var pending = new RequiredConnectionPathUnavailableException(ConnectionPathPreference.SpecifiedDirect,
+            new SocketException((int)SocketError.ConnectionRefused));
+        Check(ConnectionRecovery.CanRetrySignIn(pending));
+        Check(ConnectionRecovery.CanRetrySignIn(new EndOfStreamException()));
+        Check(ConnectionRecovery.CanRetrySignIn(new HostAdmissionException("admission-desktop-unavailable-v5")));
+        Check(ConnectionRecovery.CanRetrySignIn(new HostAdmissionException("admission-busy-v5")));
+        foreach (Exception error in new Exception[] { new AuthenticationException(), new PasswordLoginRejectedException(),
+            new HostConsentRejectedException(), new RemoteSessionEndedException(SessionEndReason.ReplacedByViewer),
+            new HostAdmissionException("admission-rate-limited-v5"), new OperationCanceledException(), new InvalidDataException(),
+            new RequiredConnectionPathUnavailableException(ConnectionPathPreference.SpecifiedDirect, new AuthenticationException()) })
+            Check(!ConnectionRecovery.CanRetrySignIn(error));
+        Check(ConnectionRecovery.SignInDelay(1, TimeSpan.Zero) == TimeSpan.FromSeconds(1));
+        Check(ConnectionRecovery.SignInDelay(10, TimeSpan.FromSeconds(50)) == TimeSpan.FromSeconds(5));
+        Check(ConnectionRecovery.SignInDelay(6, TimeSpan.FromSeconds(40), 5) == TimeSpan.FromSeconds(20));
+        Check(ConnectionRecovery.SignInDelay(9, TimeSpan.FromSeconds(116)) is null);
+        Check(ConnectionRecovery.SignInDelay(ConnectionRecovery.SignInRetries + 1, TimeSpan.Zero) is null);
         Check(ConnectionRecovery.Delay(0, TimeSpan.Zero, .5) is null);
         Check(ConnectionRecovery.Delay(6, TimeSpan.Zero, .5) is null);
         Check(ConnectionRecovery.Delay(1, ConnectionRecovery.RecoveryWindow, .5) is null);

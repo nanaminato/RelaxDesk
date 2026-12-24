@@ -22,3 +22,5 @@ The session toolbar's "Video settings" offers 15/30/60/120/144 FPS limits and H.
 The file rate limit under "Advanced" adds 50/100/250 MiB/s and "Unlimited". Unlimited removes the application-level waits for uploads and downloads but is still bounded by the network, disk and per-chunk acknowledgement throughput. The file clipboard reuses the same transfer channel. Video bitrate is an encoder target; this unlimited setting applies only to file transfers.
 
 Frame rate and video bitrate can also be set and saved under "Advanced" before connecting. With "Automatically detect connection quality" checked, the program adjusts frame rate and bitrate to the connection, using the selected values as upper bounds; choosing a value manually from the top menu leaves automatic mode and saves the choice.
+
+For optional LAN access at startup, update both apps and repair the automatic Host service. After signing in to the enrolled Windows account, keep the Viewer window open. It will try to reconnect to the desktop for up to two minutes. You can cancel at any time.
