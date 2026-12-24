@@ -8,7 +8,8 @@ namespace RelaxDesk.Session.Deployment;
 
 public sealed record ServiceSetupResult(string Operation,bool Changed,string Root,string Owner,string? Version,uint Startup,bool Running,bool PendingDelete,bool RetainedFiles);
 public sealed record MachineServiceStatus(bool Installed,uint State,uint Startup,bool PendingDelete,
-    AdminWorkerDeployment? WorkerDeployment = null, bool? LockedConsoleEnabled = null, string? LockedConsoleDevice = null, BootAccess? Boot = null);
+    AdminWorkerDeployment? WorkerDeployment = null, bool? LockedConsoleEnabled = null, string? LockedConsoleDevice = null, BootAccess? Boot = null,
+    bool UpgradeRequired = false);
 
 public static class MachineServiceSetup
 {
@@ -24,10 +25,15 @@ public static class MachineServiceSetup
     public static MachineServiceStatus InspectLockedConsoleAccess(string owner, MachineServiceStatus status)
     {
         if (!status.Installed || status.PendingDelete) return status;
-        var state = new ServiceFilePolicy(ServiceFilePolicy.MachineRoot).ReadState();
-        return state is { Ready: true, PendingDelete: false } && state.Owner == LocalAgentPipe.CanonicalUser(owner)
-            ? status with { LockedConsoleEnabled = state.LockedConsoleEnabled, LockedConsoleDevice = state.LockedConsoleDevice, Boot = state.Boot }
-            : status;
+        var files = new ServiceFilePolicy(ServiceFilePolicy.MachineRoot);
+        var state = files.ReadState();
+        if (state is not { Ready: true, PendingDelete: false } || state.Owner != LocalAgentPipe.CanonicalUser(owner)) return status;
+        var installed = state.Releases.Single(r => r.Id == state.Current);
+        var session = installed.Files.SingleOrDefault(f => f.Path == "RelaxDesk.Session.dll");
+        bool upgrade = session is null || !string.Equals(session.Sha256,
+            ServiceFilePolicy.Hash(Path.Combine(AppContext.BaseDirectory, "RelaxDesk.Session.dll")), StringComparison.OrdinalIgnoreCase);
+        return status with { LockedConsoleEnabled = state.LockedConsoleEnabled, LockedConsoleDevice = state.LockedConsoleDevice,
+            Boot = state.Boot, UpgradeRequired = upgrade };
     }
     internal static MachineServiceStatus Inspect(string owner,ServiceRegistration? item)
     {
@@ -46,9 +52,20 @@ public static class MachineServiceSetup
         account.Equals(@"NT AUTHORITY\LocalService", StringComparison.OrdinalIgnoreCase);
     public static Task<ServiceSetupResult> Install(string package,string owner,bool? automatic,bool start,bool whatIf,CancellationToken ct)=>new ServiceSetupTransaction(new(ServiceFilePolicy.MachineRoot),new WindowsServiceRegistrationStore(),()=>WindowsServiceRegistrationStore.Administrator,inputTasks:new AdminInputTask()).Install(package,owner,automatic,start,whatIf,ct);
     public static Task<ServiceSetupResult> Uninstall(string owner,bool whatIf,CancellationToken ct)=>new ServiceSetupTransaction(new(ServiceFilePolicy.MachineRoot),new WindowsServiceRegistrationStore(),()=>WindowsServiceRegistrationStore.Administrator,inputTasks:new AdminInputTask()).Uninstall(owner,whatIf,ct);
-    public static void EnableBoot(string owner, BootAccess boot, byte[] envelope) =>
+    public static bool RequiresBootSetup(string owner)
+    {
+        if (Inspect(owner) is not { Installed: true, State: 4, Startup: 2, PendingDelete: false } ||
+            ServiceDeploymentTrust.InspectElevatedInput(owner) != AdminWorkerDeployment.Verified) return true;
+        var files = new ServiceFilePolicy(ServiceFilePolicy.MachineRoot);
+        var state = files.ReadState();
+        return state is not { Ready: true } || state.Owner != owner ||
+            !ServiceFilePolicy.Hash(Path.Combine(AppContext.BaseDirectory, "RelaxDesk.Session.dll"))
+                .Equals(ServiceFilePolicy.Hash(Path.Combine(files.ReleasePath(state.Current), "RelaxDesk.Session.dll")), StringComparison.Ordinal);
+    }
+
+    public static void EnableBoot(string owner, BootAccess boot, byte[] envelope, Guid? previousId = null) =>
         new ServiceSetupTransaction(new(ServiceFilePolicy.MachineRoot),new WindowsServiceRegistrationStore(),
-            ()=>WindowsServiceRegistrationStore.Administrator).SetLockedConsoleAccess(owner, true, boot.Device, boot.Pin, boot, envelope);
+            ()=>WindowsServiceRegistrationStore.Administrator).SetLockedConsoleAccess(owner, true, boot.Device, boot.Pin, boot, envelope, previousId);
     public static void SetLockedConsoleAccess(string owner, bool enabled, string? device = null, string? tlsPin = null) =>
         new ServiceSetupTransaction(new(ServiceFilePolicy.MachineRoot),new WindowsServiceRegistrationStore(),
             ()=>WindowsServiceRegistrationStore.Administrator).SetLockedConsoleAccess(owner, enabled, device, tlsPin);
@@ -57,7 +74,7 @@ public static class MachineServiceSetup
 internal sealed class ServiceSetupTransaction(ServiceFilePolicy files,IServiceRegistrationStore services,Func<bool> administrator,Action<string>? checkpoint=null,IAdminInputTaskRegistration? inputTasks=null)
 {
     internal void SetLockedConsoleAccess(string owner, bool enabled, string? device = null, string? tlsPin = null,
-        BootAccess? boot = null, byte[]? envelope = null)
+        BootAccess? boot = null, byte[]? envelope = null, Guid? previousId = null)
     {
         DemandAdmin();
         if (enabled ? !ServiceFilePolicy.ValidFingerprint(device) || !ServiceFilePolicy.ValidFingerprint(tlsPin) :
@@ -85,7 +102,8 @@ internal sealed class ServiceSetupTransaction(ServiceFilePolicy files,IServiceRe
             if (boot is not null)
             {
                 if (!enabled || !boot.Valid || boot.Device != device || boot.Pin != tlsPin ||
-                    registration.Startup != 2 || registration.State != 4 || envelope is null || state.Boot is not null)
+                    registration.Startup != 2 || registration.State != 4 || envelope is null || !boot.HasActiveDevice() ||
+                    state.Boot?.Id != previousId || boot.Id == previousId)
                     throw new SecurityException("Automatic running broker and explicit boot enrollment required");
                 if (!files.Fixture && !ServiceFilePolicy.Hash(Path.Combine(AppContext.BaseDirectory, "RelaxDesk.Session.dll"))
                     .Equals(ServiceFilePolicy.Hash(Path.Combine(files.ReleasePath(state.Current), "RelaxDesk.Session.dll")), StringComparison.Ordinal))
@@ -177,9 +195,9 @@ internal sealed class ServiceSetupTransaction(ServiceFilePolicy files,IServiceRe
                 var current=services.Read()??throw new IOException("Service registration missing");ValidateRegistration(current,staged);
                 touched=true;services.Configure(current,Command(files,release.Id,owner),startup);Point("after-configure");
                 var ready=staged with{Current=release.Id,Ready=true,
-                    LockedConsoleEnabled=includesWorker && previous?.LockedConsoleEnabled==true,
-                    LockedConsoleDevice=includesWorker ? previous?.LockedConsoleDevice : null,
-                    LockedConsoleTlsPin=includesWorker ? previous?.LockedConsoleTlsPin : null,
+                    LockedConsoleEnabled=includesWorker && previous?.LockedConsoleEnabled==true && (previous.Boot is null || startup == 2),
+                    LockedConsoleDevice=includesWorker && (previous?.Boot is null || startup == 2) ? previous?.LockedConsoleDevice : null,
+                    LockedConsoleTlsPin=includesWorker && (previous?.Boot is null || startup == 2) ? previous?.LockedConsoleTlsPin : null,
                     Boot=includesWorker && startup == 2 ? previous?.Boot : null};files.WriteState(ready);Point("after-commit");
                 if(start||wasRunning){var configured=services.Read()??throw new IOException("Service registration missing");ValidateRegistration(configured,ready);services.Start(configured,ct).GetAwaiter().GetResult();}
                 // Publish parent inspection only after the service update and an optional start have succeeded.

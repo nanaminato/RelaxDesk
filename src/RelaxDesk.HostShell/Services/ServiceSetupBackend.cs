@@ -29,7 +29,7 @@ internal interface IServiceSetupBackend
     Task<int> Run(ServiceSetupPlan plan);
     Task<MachineServiceStatus> Inspect();
     Task<SessionAgentClient> Connect(CancellationToken ct);
-    Task<int> EnableBoot(string host, string device, string pin, string address, int port) => throw new NotSupportedException();
+    Task<int> ConfigureAccess(string host, BootAccess access, Guid? previousId) => throw new NotSupportedException();
     bool HasLogonStart() => false;
     void RemoveLogonStart() { }
     Task<int> SetLockedConsoleAccess(string host, string? device, string? pin) => throw new NotSupportedException();
@@ -71,11 +71,11 @@ internal sealed class ServiceSetupBackend : IServiceSetupBackend
             key.DeleteValue(RunName, false);
     }
 
-    public async Task<int> EnableBoot(string host, string device, string pin, string address, int port)
+    public async Task<int> ConfigureAccess(string host, BootAccess profile, Guid? previousId)
     {
-        var plan = await Prepare(host, false, null);
-        var (access, envelope) = await Task.Run(() => BootAccess.Create(address, port, device, pin,
-            PasswordLoginSettings.Read() ?? throw new IOException("Login required")));
+        var plan = await Prepare(host, false, true);
+        var (access, envelope) = await Task.Run(() => BootAccess.Create(profile,
+            PasswordLoginSettings.Read() ?? throw new IOException("Login required"), WindowsDeviceKey.OpenDirectoryHost));
         var grant = Guid.NewGuid();
         using var pipe = LocalAgentPipe.CreateAdminServer(grant, _owner);
         var info = new ProcessStartInfo(plan.Helper) { UseShellExecute = true, Verb = "runas",
@@ -91,13 +91,14 @@ internal sealed class ServiceSetupBackend : IServiceSetupBackend
             throw new IOException("Invalid logon command");
         var previous = key.GetValue(RunName);
         if (previous is not null && !HasLogonStart()) throw new IOException("Startup entry conflict");
-        key.SetValue(RunName, LogonCommand);
+        if (profile.Restore) key.SetValue(RunName, LogonCommand);
         bool applied = false;
         try
         {
-            await Wire.Write(pipe, new("signin-enrollment", Text: JsonSerializer.Serialize(access), Data: envelope), deadline.Token);
+            await Wire.Write(pipe, new("signin-enrollment", Text: JsonSerializer.Serialize(access), Data: envelope, Origin: previousId?.ToString("N")), deadline.Token);
             await child.WaitForExitAsync();
             applied = child.ExitCode == 0;
+            if (applied && !profile.Restore) RemoveLogonStart();
             return child.ExitCode;
         }
         finally { if (!applied && previous is null) RemoveLogonStart(); }

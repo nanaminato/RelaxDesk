@@ -129,6 +129,7 @@
                                 <Button x:Name="settingsCatGeneral" Content="{ui:Loc Host.SettingsCategoryGeneral}" Style="{StaticResource SubNavButton}" />
                                 <Button x:Name="settingsCatDisplay" Content="{ui:Loc Host.SettingsCategoryDisplay}" Style="{StaticResource SubNavButton}" />
                                 <Button x:Name="settingsCatSecurity" Content="{ui:Loc Host.SettingsCategorySecurity}" Style="{StaticResource SubNavButton}" />
+                                <Button x:Name="settingsCatAccess" Content="{ui:Loc Ua.Title}" Style="{StaticResource SubNavButton}" />
                                 <Button x:Name="settingsCatSystem" Content="{ui:Loc Host.SettingsCategorySystem}" Style="{StaticResource SubNavButton}" />
                             </StackPanel>
                         </Border>
@@ -146,6 +147,8 @@
             <StackPanel Margin="28,22,28,28" MaxWidth="760">
                 <TextBlock x:Name="PageTitle" TextWrapping="Wrap" Text="{ui:Loc Host.PageTitleSharing}" FontSize="26" FontWeight="SemiBold" Foreground="{DynamicResource ControlText}" Margin="2,0,0,16" />
 
+                <Button x:Name="accessAlert" Visibility="Collapsed" Style="{StaticResource DangerButton}"
+                        Margin="0,0,0,12" HorizontalAlignment="Stretch" />
                 <StackPanel x:Name="SharingContent">
                     <!-- Status Hero Card: state + primary actions -->
                     <Border x:Name="StatusCard" Style="{StaticResource HostCard}">
@@ -236,9 +239,14 @@
                                             Margin="0,4,12,4" IsEnabled="False" />
                                 </WrapPanel>
                             </Expander>
-                            <TextBlock Margin="0,8,0,0" FontSize="13" FontWeight="SemiBold">
-                                <Hyperlink x:Name="loginLink"><Run Text="{ui:Loc Host.ConfigureLogin}" /></Hyperlink>
-                            </TextBlock>
+                            <WrapPanel Margin="0,8,0,0">
+                                <TextBlock FontSize="13" FontWeight="SemiBold" Margin="0,0,18,0">
+                                    <Hyperlink x:Name="loginLink"><Run Text="{ui:Loc Host.ConfigureLogin}" /></Hyperlink>
+                                </TextBlock>
+                                <TextBlock FontSize="13" FontWeight="SemiBold">
+                                    <Hyperlink x:Name="accessLink"><Run Text="{ui:Loc Ua.Title}" /></Hyperlink>
+                                </TextBlock>
+                            </WrapPanel>
 
                             <Border Style="{StaticResource SubPanel}" Margin="0,16,0,0" Padding="14,10">
                                 <TextBlock x:Name="color" Text="{ui:Loc Host.ColorAndEncryption}" Style="{StaticResource Overview}" FontSize="12" Margin="0" />
@@ -597,7 +605,59 @@
                         </Border>
                     </StackPanel>
 
-                    <!-- Group 4: System & Maintenance -->
+                    <StackPanel x:Name="settingsGroupAccess">
+                        <TextBlock Text="{ui:Loc Ua.Title}" Style="{StaticResource SettingsGroupHeading}" />
+                        <Border Style="{StaticResource SettingsGroupCard}" Padding="20,16">
+                            <StackPanel>
+                                <DockPanel LastChildFill="True">
+                                    <Button x:Name="accessDisable" DockPanel.Dock="Right" Style="{StaticResource DangerButton}"
+                                            Content="{ui:Loc Ua.Disable}" VerticalAlignment="Center" Margin="10,0,0,0" />
+                                    <TextBlock x:Name="accessStatus" Style="{StaticResource RowTitle}" TextWrapping="Wrap" />
+                                </DockPanel>
+                                <TextBlock x:Name="accessDetails" Style="{StaticResource RowSubtitle}" TextWrapping="Wrap" Margin="0,5,0,0" />
+                                <WrapPanel Margin="0,10,0,0">
+                                    <Button x:Name="accessCheck" Style="{StaticResource CompactButton}" Content="{ui:Loc Ua.Check}" Margin="0,2,8,2" />
+                                    <Button x:Name="accessResume" Style="{StaticResource CompactButton}" Content="{ui:Loc Host.StartSharing}" Margin="0,2,8,2" />
+                                    <Button x:Name="accessLogin" Style="{StaticResource CompactButton}" Content="{ui:Loc Host.LoginSettings}" Margin="0,2,8,2" />
+                                </WrapPanel>
+                                <TextBlock x:Name="accessProbe" Visibility="Collapsed" Margin="0,6,0,0" TextWrapping="Wrap" Foreground="{DynamicResource ControlTextSecondary}" />
+                            </StackPanel>
+                        </Border>
+                        <Border Style="{StaticResource SettingsGroupCard}" Padding="20,16">
+                            <StackPanel x:Name="accessEditor">
+                                <TextBlock Text="{ui:Loc Ua.Devices}" Style="{StaticResource RowTitle}" />
+                                <TextBlock Text="{ui:Loc Ua.PairHint}" Style="{StaticResource RowSubtitle}" TextWrapping="Wrap" Margin="0,4,0,6" />
+                                <StackPanel x:Name="accessDevices" />
+                                <WrapPanel Margin="0,4,0,0">
+                                    <Button x:Name="accessPair" Content="{ui:Loc Ua.Pair}" Style="{StaticResource CompactButton}" Margin="0,2,8,2" />
+                                    <Button x:Name="accessTrust" Content="{ui:Loc Host.TrustedDevices}" Style="{StaticResource CompactButton}" Margin="0,2,8,2" />
+                                </WrapPanel>
+                                <Border Style="{StaticResource RowDivider}" Margin="0,14" />
+                                <TextBlock Text="{ui:Loc Ua.Options}" Style="{StaticResource RowTitle}" Margin="0,0,0,4" />
+                                <CheckBox x:Name="accessSignIn" Style="{StaticResource ToggleSwitch}" Content="{ui:Loc Ua.SignIn}" IsChecked="True" Margin="0,5" />
+                                <CheckBox x:Name="accessLock" Style="{StaticResource ToggleSwitch}" Content="{ui:Loc Ua.Lock}" IsChecked="True" Margin="0,5" />
+                                <CheckBox x:Name="accessRestore" Style="{StaticResource ToggleSwitch}" Content="{ui:Loc Ua.Restore}" IsChecked="True" Margin="0,5" />
+                                <CheckBox x:Name="accessReconnect" Style="{StaticResource ToggleSwitch}" Content="{ui:Loc Ua.Reconnect}" IsChecked="True" Margin="0,5" />
+                                <CheckBox x:Name="accessRelay" Style="{StaticResource ToggleSwitch}" Content="{ui:Loc Ua.Relay}" Margin="0,5" />
+                                <TextBlock x:Name="accessRoute" Style="{StaticResource RowSubtitle}" TextWrapping="Wrap" />
+                                <Border Style="{StaticResource RowDivider}" Margin="0,14" />
+                                <WrapPanel>
+                                    <Button x:Name="accessApply" Style="{StaticResource PrimaryButton}" Margin="0,2,8,2" />
+                                    <Button x:Name="accessCancel" Style="{StaticResource CompactButton}" Content="{ui:Loc Common.Cancel}" Margin="0,2,0,2" />
+                                </WrapPanel>
+                                <TextBlock x:Name="accessHint" Margin="0,6,0,0" Foreground="{DynamicResource WarningText}" TextWrapping="Wrap" />
+                            </StackPanel>
+                        </Border>
+                        <TextBlock x:Name="accessNotice" Margin="4,0,4,4" Foreground="{DynamicResource WarningText}" TextWrapping="Wrap" />
+                        <Border Style="{StaticResource SettingsGroupCard}" Padding="20,16">
+                            <StackPanel>
+                                <TextBlock Text="{ui:Loc Ua.History}" Style="{StaticResource RowTitle}" />
+                                <TextBlock x:Name="accessHistory" Style="{StaticResource RowSubtitle}" TextWrapping="Wrap" Margin="0,6,0,0" />
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+
+                    <!-- System & Maintenance -->
                     <StackPanel x:Name="settingsGroupSystem">
                         <TextBlock Text="{ui:Loc Host.SettingsCategorySystem}" Style="{StaticResource SettingsGroupHeading}" />
                         <Border x:Name="serviceSection" Style="{StaticResource SettingsGroupCard}">

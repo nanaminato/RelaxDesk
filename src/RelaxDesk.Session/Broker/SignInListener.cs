@@ -14,6 +14,7 @@ using RelaxDesk.Core.Display;
 using RelaxDesk.Core.Input;
 using RelaxDesk.Core.Media;
 using RelaxDesk.Core.Protocol;
+using RelaxDesk.Core.Rendezvous;
 using RelaxDesk.Session.AdminInput;
 using RelaxDesk.Session.Deployment;
 
@@ -38,7 +39,7 @@ public static class SignInListener
         BootCredentials profile;
         try { profile = JsonSerializer.Deserialize<BootCredentials>(bytes) ?? throw new SecurityException(); }
         finally { CryptographicOperations.ZeroMemory(bytes); }
-        if (profile.Id != access.Id || profile.Verifier is not { IsValid: true }) throw new SecurityException();
+        if (!access.SignIn || !access.HasActiveDevice() || profile.Id != access.Id || profile.Verifier is not { IsValid: true }) throw new SecurityException();
         using var cert = Load(profile.Certificate);
         if (!cert.HasPrivateKey || cert.NotAfter <= DateTime.Now || cert.GetCertHashString(HashAlgorithmName.SHA256) != access.Pin ||
             !HostListenAddress.TryParseSelection(access.Address, out var address, out var automatic))
@@ -50,13 +51,20 @@ public static class SignInListener
         using var lifetime = new CancellationTokenSource();
         // If the broker disappears even while idle, close the endpoint and any worker pipes.
         var link = Wire.Read(pipe, lifetime.Token, 2048);
+        var relay = PublishRelay(profile, access, (IPEndPoint)listener.LocalEndpoint, lifetime.Token);
         try
         {
-            var serving = Serve(listener, cert, access, profile.Verifier, StartWorker, lifetime.Token);
+            var serving = Serve(listener, cert, access, profile.Verifier, StartWorker, lifetime.Token,
+                token => Wire.Write(pipe, new("signin-rejected"), token));
             if (await Task.WhenAny(link, serving) == link && !link.IsCompletedSuccessfully) lifetime.Cancel();
             await serving;
         }
-        finally { lifetime.Cancel(); }
+        finally
+        {
+            lifetime.Cancel();
+            try { await relay; }
+            finally { if (profile.RelayKey is not null) CryptographicOperations.ZeroMemory(profile.RelayKey); }
+        }
 
         async Task<(AdminInputConnection, DisplaySessionInfo)> StartWorker(Stream tls, string key, CancellationToken ct)
         {
@@ -102,6 +110,29 @@ public static class SignInListener
         }
     }
 
+    internal static async Task PublishRelay(BootCredentials profile, BootAccess access, IPEndPoint endpoint, CancellationToken ct)
+    {
+        if (access.Relay is not { } target || profile.Delegation is not { } delegation ||
+            delegation.Pin != access.Pin || profile.RelayKey is not { } key) return;
+        ECDsa Open()
+        {
+            var agent = ECDsa.Create();
+            try { agent.ImportPkcs8PrivateKey(key, out _); return agent; }
+            catch { agent.Dispose(); throw; }
+        }
+        var settings = target.Directory;
+        using var client = new DeviceDirectoryClient(settings) { SignInDelegation = delegation };
+        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var presence = DeviceDirectoryPresence.Run(client, Open, access.Pin, state =>
+        {
+            if (state.Online && state.DeviceId != target.DeviceId) lifetime.Cancel();
+        }, lifetime.Token);
+        var relay = DeviceRelayHost.Run(client, settings, endpoint, Open, lifetime.Token);
+        await Task.WhenAny(presence, relay);
+        await lifetime.CancelAsync();
+        await Task.WhenAll(presence, relay);
+    }
+
     internal static X509Certificate2 Load(byte[] pfx)
     {
         try { return X509CertificateLoader.LoadPkcs12(pfx, null, X509KeyStorageFlags.UserKeySet); }
@@ -118,9 +149,11 @@ public static class SignInListener
 
     internal static async Task Serve(TcpListener listener, X509Certificate2 cert, BootAccess access, PasswordVerifier verifier,
         Func<Stream, string, CancellationToken, Task<(AdminInputConnection Worker, DisplaySessionInfo Display)>> start,
-        CancellationToken stop)
+        CancellationToken stop, Func<CancellationToken, Task>? rejected = null)
     {
         var limits = new AdmissionRateLimits();
+        Task Reject(CancellationToken token) => rejected is not null && limits.Take("alerts", "all", 6)
+            ? rejected(token) : Task.CompletedTask;
         var tlsOptions = new SslServerAuthenticationOptions
         {
             ServerCertificate = cert, EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13
@@ -151,7 +184,7 @@ public static class SignInListener
                 {
                     FullControlProtocol.RequireCurrent(hello);
                     valid = hello.Kind == FullControlProtocol.PasswordRequest &&
-                        hello.Capabilities?.Contains("deflate") == true && hello.DeviceKey is { Length: > 0 and <= 160 } &&
+                        (hello.Capabilities?.Contains("deflate") == true || hello.Capabilities?.Contains(FullControlProtocol.SignInDeflate) == true) && hello.DeviceKey is { Length: > 0 and <= 160 } &&
                         VideoSettingsProtocol.ValidInitialRequest(hello.VideoSettings, hello.VideoScaling == true) &&
                         limits.Take("login", key, 12) && limits.Take("total", "all", 40) &&
                         limits.CanVerifyPassword(key) && verifier.Verify(hello.Text, hello.Data);
@@ -160,6 +193,7 @@ public static class SignInListener
                 if (!valid)
                 {
                     limits.PasswordFailed(key);
+                    await Reject(ct);
                     await Wire.Write(control, new(FullControlProtocol.PasswordRejected), ct);
                     continue;
                 }
@@ -169,8 +203,9 @@ public static class SignInListener
                 var response = await Wire.Read(control, ct, 2048);
                 if (response.Data is not { Length: 64 } signature ||
                     response != new Packet(FullControlProtocol.DeviceProof, Data: signature) ||
-                    !DeviceIdentity.Verify(device, nonce, access.Pin, signature) || DeviceIdentity.Fingerprint(device) != access.Device)
+                    !DeviceIdentity.Verify(device, nonce, access.Pin, signature) || !access.SignIn || !access.Allows(DeviceIdentity.Fingerprint(device)))
                 {
+                    await Reject(ct);
                     await Wire.Write(control, new("denied-v2"), ct);
                     continue;
                 }
@@ -191,7 +226,7 @@ public static class SignInListener
             var requested = (hello.VideoSettings ?? VideoSettingsProtocol.Default) with { MaximumHeight = null };
             var (settings, flags) = new VideoPolicy(MaximumFramesPerSecond: 10).Apply(requested);
             string ticket = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
-            await Wire.Write(control, new(FullControlProtocol.Approved, Text: ticket, Capabilities: ["deflate"], Features: [], SignInGrant: access.Id,
+            await Wire.Write(control, new(FullControlProtocol.Approved, Text: ticket, Capabilities: ["deflate"], Features: [], SignInGrant: access.Id, EndAfterSignIn: !access.Reconnect,
                 InputVersion: InputProtocol.Version, DisplayVersion: DisplayProtocol.TopologyVersion, DisplayState: topology,
                 VideoVersion: VideoSettingsProtocol.Version, VideoSettings: settings, VideoLimits: flags), ct);
             while (true)

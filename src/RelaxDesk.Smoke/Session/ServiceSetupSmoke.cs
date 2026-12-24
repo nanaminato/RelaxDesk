@@ -219,6 +219,24 @@ internal static class ServiceSetupSmoke
         Check(!ServiceDeploymentTrust.ApprovedSignInHandoff(files, own, device, device, boot.Id));
         Check(files.ReadState()!.Boot == boot && files.ReadBootSecret(boot.Id).SequenceEqual(envelope));
         Check(!File.ReadAllText(Path.Combine(files.Root, "broker-install.json")).Contains(Convert.ToBase64String(envelope)));
+        string otherDevice = new('C', 64), expired = new('D', 64);
+        var group = boot with { Id = Guid.NewGuid(), Devices = [new(device), new(otherDevice, DateTimeOffset.UtcNow.AddDays(1)),
+            new(expired, DateTimeOffset.UtcNow.AddDays(-1))] };
+        Check(!(group with { Devices = [new(device), new(device)] }).Valid);
+        Check(!(group with { Restore = false }).Valid);
+        RejectPolicy(() => setup.SetLockedConsoleAccess(own, true, device, tlsPin, group, envelope, Guid.NewGuid()));
+        setup.SetLockedConsoleAccess(own, true, device, tlsPin, group, envelope, boot.Id);
+        Check(group.SamePolicy(files.ReadState()!.Boot));
+        Check(ServiceDeploymentTrust.ApprovedSignInHandoff(files, own, otherDevice, tlsPin, group.Id));
+        Check(!ServiceDeploymentTrust.ApprovedSignInHandoff(files, own, expired, tlsPin, group.Id));
+        Check(ServiceDeploymentTrust.ApprovedLockedConsoleDevice(files, own, otherDevice, tlsPin));
+        Check(!ServiceDeploymentTrust.ApprovedLockedConsoleDevice(files, own, expired, tlsPin));
+        Check(!ServiceDeploymentTrust.ApprovedSignInHandoff(files, own, device, tlsPin, boot.Id));
+        var reduced = group with { Id = Guid.NewGuid(), Devices = [new(device)], LockScreen = false };
+        setup.SetLockedConsoleAccess(own, true, device, tlsPin, reduced, envelope, group.Id);
+        Check(!ServiceDeploymentTrust.ApprovedSignInHandoff(files, own, otherDevice, tlsPin, reduced.Id));
+        Check(ServiceDeploymentTrust.ApprovedSignInHandoff(files, own, device, tlsPin, reduced.Id));
+        Check(!ServiceDeploymentTrust.ApprovedLockedConsoleDevice(files, own, device, tlsPin));
         setup.SetLockedConsoleAccess(own, false);
         Check(!ServiceDeploymentTrust.ApprovedSignInHandoff(files, own, device, tlsPin, boot.Id));
         Check(files.ReadState()!.Boot is null && !Directory.EnumerateFiles(files.Root, "signin-*.bin").Any());

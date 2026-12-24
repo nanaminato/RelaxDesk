@@ -3,19 +3,63 @@ using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
 using RelaxDesk.Core.Connection;
+using RelaxDesk.Core.Rendezvous;
+using System.Text.Json.Serialization;
 
 namespace RelaxDesk.Session.Deployment;
 
 // Only public binding data goes into the user-readable installation receipt.
-public sealed record BootAccess(Guid Id, string Address, int Port, string Device, string Pin)
+public sealed record AccessDevice(string Fingerprint, DateTimeOffset? Expires = null)
 {
-    public bool Valid => Id != Guid.Empty && Port is >= 1024 and <= 65535 &&
-        Address is { Length: > 0 and <= 64 } && !Address.Any(char.IsControl) && HostListenAddress.TryParseSelection(Address, out _, out _) &&
-        ServiceFilePolicy.ValidFingerprint(Device) && ServiceFilePolicy.ValidFingerprint(Pin);
+    public bool Active(DateTimeOffset now) => Expires is null || Expires > now;
+}
 
-    public static (BootAccess Access, byte[] Envelope) Create(string address, int port, string device, string pin, PasswordVerifier verifier)
+public sealed record BootAccess(Guid Id, string Address, int Port, string Device, string Pin,
+    AccessDevice[]? Devices = null, bool SignIn = true, bool LockScreen = true,
+    bool Restore = true, bool Reconnect = true, DeviceRelayTarget? Relay = null)
+{
+    public const int Limit = 12;
+    [JsonIgnore] public AccessDevice[] Members => Devices ?? [new(Device)];
+    public bool Includes(string fingerprint) => Members.Any(d => d.Fingerprint == fingerprint);
+    public bool Allows(string fingerprint) => Members.Any(d => d.Fingerprint == fingerprint && d.Active(DateTimeOffset.UtcNow));
+    public bool HasActiveDevice() => Members.Any(d => d.Active(DateTimeOffset.UtcNow));
+    public bool SamePolicy(BootAccess? other) => other is not null &&
+        (this with { Devices = null }) == (other with { Devices = null }) && Members.SequenceEqual(other.Members);
+    [JsonIgnore] public bool Valid => Id != Guid.Empty && Port is >= 1024 and <= 65535 &&
+        Address is { Length: > 0 and <= 64 } && !Address.Any(char.IsControl) && HostListenAddress.TryParseSelection(Address, out _, out _) &&
+        ServiceFilePolicy.ValidFingerprint(Device) && ServiceFilePolicy.ValidFingerprint(Pin) &&
+        Members is { Length: > 0 and <= Limit } && Members.All(d => d is not null && ServiceFilePolicy.ValidFingerprint(d.Fingerprint)) &&
+        Members[0].Fingerprint == Device && Members.DistinctBy(d => d.Fingerprint).Count() == Members.Length &&
+        (SignIn || LockScreen || Restore) && (!Reconnect || SignIn && Restore) &&
+        (Relay is null || SignIn && Relay.Directory is { ServerId: var id, Origin: { IsAbsoluteUri: true } origin } &&
+            id != Guid.Empty && origin.AbsoluteUri.Length <= 320 && DeviceDirectorySettings.ParseOrigin(origin.AbsoluteUri) is not null &&
+            (Relay.Directory.CertificateSha256 is null || DeviceDirectoryProtocol.IsHash(Relay.Directory.CertificateSha256)) &&
+            DeviceDirectoryProtocol.IsDeviceId(Relay.DeviceId) && Relay.HostFingerprint == Pin);
+
+    public static string ReadExistingPin()
     {
-        if (!verifier.IsValid || !DeviceTrustStore.CurrentUser().IsTrusted(device))
+        using var key = CngKey.Open("RelaxDesk.PasswordServer.v1", CngProvider.MicrosoftSoftwareKeyStorageProvider);
+        using var rsa = new RSACng(key);
+        using var store = new X509Store(StoreName.My, StoreLocation.CurrentUser);
+        store.Open(OpenFlags.ReadOnly);
+        foreach (var certificate in store.Certificates)
+        {
+            using (certificate)
+            {
+                if (certificate.Subject != "CN=RelaxDesk Password Server" || certificate.NotAfter <= DateTime.Now.AddDays(1)) continue;
+                using var publicKey = certificate.GetRSAPublicKey();
+                if (publicKey is not null && publicKey.ExportSubjectPublicKeyInfo().AsSpan().SequenceEqual(rsa.ExportSubjectPublicKeyInfo()))
+                    return certificate.GetCertHashString(HashAlgorithmName.SHA256);
+            }
+        }
+        throw new InvalidDataException("Start sharing to provision a certificate");
+    }
+
+    public static (BootAccess Access, byte[] Envelope) Create(BootAccess profile, PasswordVerifier verifier, Func<ECDsa> directoryIdentity)
+    {
+        string pin = profile.Pin;
+        var trust = DeviceTrustStore.CurrentUser();
+        if (!profile.Valid || !verifier.IsValid || !profile.HasActiveDevice() || profile.Members.Any(d => !trust.IsTrusted(d.Fingerprint)))
             throw new InvalidDataException("Trusted device and login required");
         using var store = new X509Store(StoreName.My, StoreLocation.CurrentUser);
         store.Open(OpenFlags.ReadOnly);
@@ -25,24 +69,36 @@ public sealed record BootAccess(Guid Id, string Address, int Port, string Device
         using var key = CngKey.Open("RelaxDesk.PasswordServer.v1", CngProvider.MicrosoftSoftwareKeyStorageProvider);
         using var rsa = new RSACng(key);
         using var paired = publicCertificate.CopyWithPrivateKey(rsa);
-        var id = Guid.NewGuid();
+        DirectoryDelegation? delegation = null;
+        using var agent = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        if (profile.Relay is { } relay)
+        {
+            using var host = directoryIdentity();
+            delegation = DirectoryDelegation.Issue(relay.Directory.ServerId, host, agent, pin);
+        }
         byte[] pfx = paired.Export(X509ContentType.Pfx);
+        byte[]? relayKey = null;
         try
         {
-            var secrets = new BootCredentials(id, verifier, pfx);
+            if (delegation is not null) relayKey = agent.ExportPkcs8PrivateKey();
+            var secrets = new BootCredentials(profile.Id, verifier, pfx, delegation, relayKey);
             byte[] data = JsonSerializer.SerializeToUtf8Bytes(secrets);
             try
             {
-                var profile = new BootAccess(id, address, port, device, pin);
-                return profile.Valid ? (profile, SystemEnvelope.Protect(data)) : throw new InvalidDataException("Invalid startup endpoint");
+                return (profile, SystemEnvelope.Protect(data));
             }
             finally { CryptographicOperations.ZeroMemory(data); }
         }
-        finally { CryptographicOperations.ZeroMemory(pfx); }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(pfx);
+            if (relayKey is not null) CryptographicOperations.ZeroMemory(relayKey);
+        }
     }
 }
 
-internal sealed record BootCredentials(Guid Id, PasswordVerifier Verifier, byte[] Certificate)
+internal sealed record BootCredentials(Guid Id, PasswordVerifier Verifier, byte[] Certificate,
+    DirectoryDelegation? Delegation = null, byte[]? RelayKey = null)
 {
     public override string ToString() => "Boot credentials [redacted]";
 }

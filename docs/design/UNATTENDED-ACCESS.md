@@ -64,29 +64,33 @@ Windows Host 的 `--locked-console-transport-contract` 将设备证明、Broker 
 新版 Viewer 在已建立的密码认证会话收到 Windows 锁屏或原会话断开通知后，会用已验证的 TLS 指纹和原设备凭据发起有界重连。重连重新经过 Host 准入及 Broker 锁屏授权。明确停止共享、被其他 Viewer 取代或 Windows 明确拒绝控制台附加时结束恢复。
 
 1. 安装版本匹配的 Host 和 Viewer。在 Host 的服务设置中更新或修复 Broker，连接服务并开始共享。通过现有 RelaxDesk 用户名、密码和本机批准，将测试 Viewer 登记为受信任设备。
-2. 在 Host 的「设置系统服务」中找到「无人值守锁屏访问」，选择受信任的 Viewer，点击「授权所选设备」并确认 Windows 提权提示。Host 自动使用当前共享的 TLS 证书指纹。
+2. 在 Host 的「设置 → 无人值守」中选择受信任的 Viewer，勾选「允许远程解锁 Windows」，点击「启用无人值守」并确认 Windows 提权提示。Host 自动使用当前共享的 TLS 证书指纹。
 
    可以启用 [TOTP 设备准入](TOTP-DEVICE-ADMISSION.md) 处理首次连接。锁屏和断开 RDP 仍须预先由本机管理员授权该设备及 Host TLS 指纹。Broker 独立验证受保护的机器配置和设备私钥证明。
 
 3. 保持 Windows 账户登录，断开 MSTSC。用已授权 Viewer 重新连接，确认出现 Windows 锁屏，输入由 Windows 验证的解锁凭据。通过**同一条 Viewer 连接**验证普通桌面的画面与键鼠。确认期间无需重新打开 MSTSC，锁屏连接中也没有剪贴板、文件和音频通道。
 4. 保存 [MSTSC 日志](../acceptance/RDP-DISCONNECT-INVESTIGATION.md)。成功时应能关联 `locked_console_device_verified`、`locked_console_session_recovered`、`locked_console_worker_ready` 和 `service_desktop_transition`，并确认原 Host PID 没有改变。如果生产环境拒绝附加，保存 `locked_console_recovery_failed` 的 Win32 错误码以及当前控制台、原 WTS 会话和 Broker 版本。
-5. 验证密码错误和未授权设备不能触发恢复。点击「撤销授权」，再验证旧锁屏租约终止且新连接不能取得锁屏权限。
+5. 验证密码错误和未授权设备不能触发恢复。点击「关闭无人值守」，再验证旧锁屏租约终止且新连接不能取得锁屏权限。
 
-## 开机访问的局域网实现
+## 登录前访问与桌面接续
 
-配置步骤见[开机后远程登录](../guides/SERVICE-SETUP-UI.md#开机后远程登录实验性局域网)。默认关闭。部署收据中的 Boot 记录绑定当前锁屏授权、Viewer 指纹、TLS 指纹、监听选择和随机授权 ID。管理员确认后，单独的受保护文件保存经机器范围 DPAPI-NG 加密的证书和密码校验数据。只有 SYSTEM 和管理员有文件读取权限。撤销、卸载、移除 Worker 或改为手动启动时清理开机凭据。登录启动项为当前用户 Run 下的 RelaxDesk.Host.SignIn，普通共享只在授权与本机启动配置仍匹配时恢复。
+配置步骤见[无人值守](../guides/SERVICE-SETUP-UI.md#无人值守)。默认关闭。部署收据中的 Boot 记录绑定 Windows 账户、最多 12 个 Viewer 指纹和各自的可选到期时间、权限、TLS 指纹、监听及可选中继目标。旧单设备记录兼容读取。每次保存核对旧授权 ID 并生成新 ID，旧会话不可复用授权。锁屏与登录前访问分别检查。管理员确认后，单独的受保护文件保存经机器范围 DPAPI-NG 加密的证书和密码校验数据。只有 SYSTEM 和管理员有文件读取权限。撤销、卸载、移除 Worker 或改为手动启动时清理开机凭据。启用登录后恢复时，登录启动项为当前用户 Run 下的 RelaxDesk.Host.SignIn，普通共享只在授权与本机启动配置仍匹配时恢复。
 
 登录前由 SCM Broker 检查物理控制台。无用户令牌必须同时有明确的空 WTS 用户名。系统已恢复锁定会话时，要求授权 SID 与该次登录实例匹配。Broker 用禁用额外特权的 LocalService 令牌启动独立监听进程，凭据只发给通过本机管道核对过的子进程。监听进程验证密码和设备签名，Broker 再独立发起绑定 TLS 指纹的单次设备挑战。两次验证通过后才在控制台启动受保护的 Worker。服务自身不采集或处理网络媒体。
 
-Worker 只允许本次授权的 Winlogon 输入桌面，采集前后以及输入提交时复查。复用现有锁屏握手、访问门、显示呈现确认与 Worker 代次。控制台改变、身份改变、授权撤销或离开登录桌面时结束访问，普通共享需要全新连接。登录前阶段使用独立 TCP/TLS 视频票据，主屏无损 Deflate，最多 8,294,400 像素。此路径不包含 UDP、设备 ID 或跨账户控制。
+Worker 只允许本次授权的 Winlogon 输入桌面，采集前后以及输入提交时复查。复用现有锁屏握手、访问门、显示呈现确认与 Worker 代次。控制台改变、身份改变、授权撤销或离开登录桌面时结束访问，普通共享需要全新连接。登录前阶段使用独立 TCP/TLS 视频票据，主屏无损 Deflate，最多 8,294,400 像素。限制登录阶段的协议和媒体通道，禁用 UDP 和跨账户控制。Android 即使为普通桌面选择了 H.264，也可单独协商登录画面的 Deflate 解码。
 
-开机监听在通过两次设备证明后，用登录批准包中的可选 `SignInGrant` 标记当前开机授权 ID。该 ID 不是登录凭据。Windows 切换时 Worker 可能直接退出，Viewer 在已建立的登录连接发生传输中断时即可开始等待，无需依赖最后一个控制包。Viewer 不为登录画面生成缩略图或重连截图。它固定原 TCP 地址和 TLS 指纹，在同一窗口内用原 RelaxDesk 登录信息、设备密钥及 `ReconnectOnly` 重新认证。重连携带同一授权 ID，旧监听只报告桌面尚未就绪，不会再次启动登录 Worker。
+设备 ID 中继默认关闭。Host 用用户目录密钥签发绑定目录服务器、代理公钥和 Host TLS 指纹的委托。机器加密文件额外保存此委托和代理私钥。目录检查原设备签名、代理证明、已注册设备和原指纹，只允许登录前进程续报在线状态及接收中继，禁止使用委托注册、撤销或更换 TLS 身份。普通目录私钥留在原账户。目录能力探测使用 `GET /v1/directory` 的 `SignInRelay`。
+
+允许登录后接续时，开机监听在通过两次设备证明后，用登录批准包中的可选 `SignInGrant` 标记当前开机授权 ID。该 ID 不是登录凭据。Windows 切换时 Worker 可能直接退出，Viewer 在已建立的登录连接发生传输中断时即可开始等待，无需依赖最后一个控制包。Viewer 不为登录画面生成缩略图或重连截图。Windows 与 Android Viewer 固定原 TCP 地址或原中继目录和设备 ID，并固定 Host TLS 指纹，在同一窗口内用原 RelaxDesk 登录信息、设备密钥及 `ReconnectOnly` 重新认证。重连携带同一授权 ID，旧监听只报告桌面尚未就绪，不会再次启动登录 Worker。
 
 普通 Host 复核已信任设备、部署收据中的开机授权 ID、账户 SID、设备和证书指纹，要求本机物理控制台已解锁，并在批准时再次检查。Viewer 必须收到匹配 ID 的普通桌面批准，才建立全新的媒体和附件通道。新连接丢弃旧输入队列，显示就绪后再接受输入。等待最多 120 秒，传输失败逐步退避，收到临时准入状态后进一步降低重试频率。用户取消、验证失败、明确拒绝或被其他 Viewer 取代时停止。已登录的锁屏会话仍可沿用原连接解锁。
 
 运行 `dotnet run --project src/RelaxDesk.Viewer -c Release -- --signin-handoff-contracts` 在交互式 Windows 桌面验证真实 Viewer 窗口、回环 TLS、模拟登录断开、桌面延迟就绪、第二次设备证明、桌面呈现与新输入。测试只在回环模拟端收取输入，不操作 Windows 登录界面。
 
 运行 `dotnet run --project src/RelaxDesk.Smoke -c Release -- --signin-contracts` 验证机器加密回读、回环 TLS、密码、设备证明、实际视频解压和输入屏障。该用例模拟控制台、Broker 决策和输入。另用 `--session-contracts` 检查登录作用域和安全桌面采集权限。实机验证还需核对登录前后证书一致、服务停止后监听退出、断开后按键释放、权限撤销和升级清理。
+
+构建 Release 的 Tests 和 Smoke 后，运行 `dotnet src/RelaxDesk.Tests/bin/Release/net11.0/RelaxDesk.Tests.dll --signin-relay src/RelaxDesk.Smoke/bin/Release/net11.0-windows/RelaxDesk.Smoke.dll`，使用回环 HTTPS/WSS 和模拟控制台验证登录前中继。
 
 ## 未测试
 

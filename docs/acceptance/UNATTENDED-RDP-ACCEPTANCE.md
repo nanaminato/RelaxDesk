@@ -29,7 +29,7 @@ MSTSC 关闭
 
 ## Windows Server 验收步骤
 
-前置：Host 和 Viewer 来自同一提交/安装包；服务已安装并运行；Host 使用当前共享证书；Viewer 已通过密码认证并成为受信任设备；Host 设置中“无人值守锁屏访问”已授权该设备（`LockedConsoleEnabled=true`）。记录 `query session`、`Get-NetTCPConnection -LocalPort 48200 -State Listen`、Host PID、`SHA256` TLS 指纹。可用 `scripts/rdp-session-acceptance.ps1 -Mode sessions` 取得会话/控制台快照；该探针的 `AttachRdp` 路径与 HostShell 自动附加是两条独立路径，实机验收以 HostShell 路径为准。
+前置：Host 和 Viewer 来自同一提交/安装包；服务已安装并运行；Host 使用当前共享证书；Viewer 已通过密码认证并成为受信任设备；Host 设置中“无人值守”已为该设备授权“允许远程解锁 Windows”且仍在有效期内。记录 `query session`、`Get-NetTCPConnection -LocalPort 48200 -State Listen`、Host PID、`SHA256` TLS 指纹。可用 `scripts/rdp-session-acceptance.ps1 -Mode sessions` 取得会话/控制台快照；该探针的 `AttachRdp` 路径与 HostShell 自动附加是两条独立路径，实机验收以 HostShell 路径为准。
 
 ### 场景 A：关闭 MSTSC 前 Viewer 已连接
 

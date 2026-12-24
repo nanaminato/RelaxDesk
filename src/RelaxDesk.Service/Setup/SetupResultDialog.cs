@@ -10,12 +10,18 @@ internal static class SetupResultDialog
 {
     [DllImport("user32.dll",EntryPoint="MessageBoxW",CharSet=CharSet.Unicode)]
     private static extern int MessageBox(nint owner,string text,string title,uint flags);
-    internal static bool ConfirmSignIn(BootAccess access, string account)
+    internal static bool ConfirmSignIn(BootAccess access, string account, bool install)
     {
-        string message = Strings.Format("Host.Boot.Confirm", access.Address, access.Port, access.Device)
-            + $"\n\nWindows SID  {account}\nTLS SHA-256  {access.Pin}";
+        var grants = string.Join("\n", access.Members.Select(d =>
+            $"{d.Fingerprint}  {d.Expires?.ToLocalTime().ToString("g") ?? Strings.Get("Ua.Forever")}"));
+        string Option(bool enabled, string key) => (enabled ? "[+] " : "[-] ") + Strings.Get("Ua." + key);
+        string message = string.Join("\n", Strings.Get("Ua.Consent"),
+            install ? Strings.Get("Ua.Install") : "", Option(access.SignIn, "SignIn"),
+            Option(access.LockScreen, "Lock"), Option(access.Restore, "Restore"), Option(access.Reconnect, "Reconnect"),
+            access.Relay is { } target ? $"{target.Directory.Origin}  ID {target.DeviceId}" : Strings.Get("Ua.Lan"),
+            $"{access.Address}  TCP {access.Port}", grants, $"Windows SID  {account}", $"TLS SHA-256  {access.Pin}");
         const uint yesNoWarningDefaultNo = 0x00000134;
-        return MessageBox(0, message, Strings.Get("Host.Boot.Title"), yesNoWarningDefaultNo) == 6;
+        return MessageBox(0, message, Strings.Get("Ua.Title"), yesNoWarningDefaultNo) == 6;
     }
 
     internal static void Show(ServiceSetupResult result,bool preview)

@@ -114,7 +114,7 @@ Host 在输入授权和显示代次校验期间预订管理员输入管道的写
 
 锁屏、UAC 安全桌面和管理员窗口具有单独的访问限制。不能据服务已安装推断远程登录、UAC 控制或重启后自动共享可用；支持范围与待验证项见[路线](ROADMAP.md)及[服务说明](guides/SERVICE-SETUP-UI.md)。
 
-显式开启[开机访问](design/UNATTENDED-ACCESS.md#开机访问的局域网实现)后，登录前的受限 LocalService 进程只处理局域网登录连接。Broker 独立复核授权及设备签名，控制台 Worker 只在经核实的登录桌面采集和输入。登录完成后释放该连接，授权账户中的可见 HostShell 重新建立普通共享。Windows Viewer 在原窗口固定直连地址与证书，携带开机授权 ID 重新认证。普通 Host 复核设备信任、授权账户和已解锁的物理控制台后批准新会话。
+显式开启[开机访问](design/UNATTENDED-ACCESS.md#登录前访问与桌面接续)后，登录前的受限 LocalService 进程处理局域网登录连接及显式启用的设备 ID 中继。Broker 独立复核授权及设备签名，控制台 Worker 只在经核实的登录桌面采集和输入。登录完成后释放该连接，授权账户中的可见 HostShell 重新建立普通共享。启用接续时，Windows 和 Android Viewer 在原窗口固定直连地址或中继目标与证书，携带开机授权 ID 重新认证。普通 Host 复核设备信任、授权账户和已解锁的物理控制台后批准新会话。
 
 采集与呈现的计时口径见[性能基准](BENCHMARKS.md)。
 

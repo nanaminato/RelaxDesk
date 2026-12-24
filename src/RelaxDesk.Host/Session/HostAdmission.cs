@@ -259,6 +259,7 @@ internal sealed class HostAdmission(HostMediaIdentity identity, ShellBridge shel
             if (hello.Data is not null) CryptographicOperations.ZeroMemory(hello.Data);
             _limits.PasswordFailed(ipFailure);
             _limits.PasswordFailed(deviceFailure);
+            ShellBridge.Emit("access-rejected");
             await Status(tls, FullControlProtocol.PasswordRejected, handshake);
             return;
         }
@@ -275,7 +276,14 @@ internal sealed class HostAdmission(HostMediaIdentity identity, ShellBridge shel
         if (Volatile.Read(ref _inputCleanupFailed) != 0)
         { await Status(tls, FullControlProtocol.InputUnavailable, handshake); return; }
         var policy = _totpPolicy.ReadPolicy();
-        bool knownBeforeDecision = await Known(device);
+        var access = CurrentAccess();
+        if (access is not null && access.Includes(device) && !access.Allows(device))
+        {
+            ShellBridge.Emit("access-expired", deviceFingerprint: device);
+            await Status(tls, "denied-v2", handshake);
+            return;
+        }
+        bool knownBeforeDecision = await Known(device) && (access is null || access.Allows(device));
         if (hello.SignInGrant is { } grant)
         {
             if (!knownBeforeDecision || !hello.ReconnectOnly || !MachineAuthorizesHandoff(device, grant))
@@ -414,7 +422,20 @@ internal sealed class HostAdmission(HostMediaIdentity identity, ShellBridge shel
             stop.ThrowIfCancellationRequested();
             using var diagnostic = DiagnosticCorrelation.Begin();
             using var scope = pendingConsent is null ? shell.Begin() : shell.PromoteConsent(pendingConsent);
-            using var lifetime = new HostSessionDeadline(scope.Token, lease.Replacement, maximumSessionDuration, idleSessionDuration);
+            using var policyLease = CancellationTokenSource.CreateLinkedTokenSource(scope.Token);
+            using var monitor = access is not null && knownBeforeDecision
+                ? new Timer(_ =>
+                {
+                    try
+                    {
+                        if (CurrentAccess() is { } live && live.Id == access.Id && live.Allows(device)) return;
+                    }
+                    catch (Exception) { /* Lost access to the receipt invalidates the lease. */ }
+                    if (!policyLease.IsCancellationRequested && !access.Allows(device))
+                        ShellBridge.Emit("access-expired", deviceFingerprint: device);
+                    try { policyLease.Cancel(); } catch (ObjectDisposedException) { }
+                }, null, 1000, 1000) : null;
+            using var lifetime = new HostSessionDeadline(policyLease.Token, lease.Replacement, maximumSessionDuration, idleSessionDuration);
             try
             {
                 var snapshot = WindowsSessionAccess.Read();
@@ -499,7 +520,8 @@ internal sealed class HostAdmission(HostMediaIdentity identity, ShellBridge shel
                 {
                     lifetime.Token.ThrowIfCancellationRequested();
                     if (_totpPolicy.ReadPolicy() != policy || shell.IsDeviceRevoked(device) ||
-                        (knownBeforeDecision && !Known(device).GetAwaiter().GetResult()) ||
+                        (knownBeforeDecision && (!Known(device).GetAwaiter().GetResult() ||
+                            access?.Id != CurrentAccess()?.Id || access is not null && !access.Allows(device))) ||
                         hello.SignInGrant is { } id && (!ConsoleReadyForHandoff() || !MachineAuthorizesHandoff(device, id)))
                         throw new AuthenticationException("Admission changed before session approval.");
                     bool remember = totpAnswer?.RememberDevice == true || pendingConsent?.Remember == true;
@@ -595,6 +617,13 @@ internal sealed class HostAdmission(HostMediaIdentity identity, ShellBridge shel
     private static bool ConsoleReadyForHandoff() =>
         WindowsSessionAccess.Read() is { Denial: null, Locked: false, SessionId: > 0 } desktop &&
         desktop.SessionId == desktop.ConsoleSessionId;
+
+    private static BootAccess? CurrentAccess()
+    {
+        if (Environment.GetEnvironmentVariable("RELAXDESK_SERVICE_INPUT") != "1") return null;
+        using var user = WindowsIdentity.GetCurrent();
+        return ServiceDeploymentTrust.ReadAccess(user.User!.Value);
+    }
 
     private bool MachineAuthorizesHandoff(string device, Guid grant)
     {

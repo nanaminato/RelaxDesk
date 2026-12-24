@@ -73,20 +73,21 @@ public static class SignInBroker
         {
             try
             {
-                if (Current() is { } access && Pending() is { } scope)
+                if (Current() is { SignIn: true } access && access.HasActiveDevice() && Pending() is { } scope &&
+                    (scope.Logon == 0 || access.LockScreen))
                 {
-                    if (Current(true) != access) continue;
+                    if (!access.SamePolicy(Current(true))) continue;
                     if (MachineServiceSetup.Inspect(owner) is not { Installed: true, State: 4, Startup: 2, PendingDelete: false })
                         throw new SecurityException("Sign-in requires automatic service startup");
                     using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(stop);
                     var enrolled = lastWrite;
                     bool StillAllowed() => SignInScope.Read(owner) == scope &&
                         File.GetLastWriteTimeUtc(receipt) == enrolled && files.ReadState() is
-                            { Ready: true, PendingDelete: false } live && live.Owner == owner && live.Boot == access;
+                            { Ready: true, PendingDelete: false } live && live.Owner == owner && access.SamePolicy(live.Boot);
                     var run = Serve(owner, files, access, scope, StillAllowed, log, lifetime.Token);
                     try
                     {
-                        while (!stop.IsCancellationRequested && !run.IsCompleted && Pending() == scope && File.GetLastWriteTimeUtc(receipt) == lastWrite)
+                        while (!stop.IsCancellationRequested && !run.IsCompleted && access.HasActiveDevice() && Pending() == scope && File.GetLastWriteTimeUtc(receipt) == lastWrite)
                             await Task.WhenAny(run, Task.Delay(750, stop));
                     }
                     finally { await lifetime.CancelAsync(); await run; }
@@ -127,6 +128,11 @@ public static class SignInBroker
             if (await Wire.Read(pipe, startup.Token, 2048) != new Packet("signin-listening")) throw new IOException();
             log($"signin_listening console={scope.Console} port={access.Port}");
             var request = await Wire.Read(pipe, ct, 2048);
+            while (request == new Packet("signin-rejected"))
+            {
+                log("signin_rejected");
+                request = await Wire.Read(pipe, ct, 2048);
+            }
             if (request.DeviceKey is not { Length: > 0 and <= 160 } key || request != new Packet("signin-device", DeviceKey: key)
                 || !allowed()) throw new SecurityException();
             var peer = new SessionAgentIdentity(owner, scope.Console, child.Id);
@@ -137,7 +143,7 @@ public static class SignInBroker
             var proof = await Wire.Read(pipe, deadline.Token, 2048);
             if (proof.Data is not { Length: 64 } signature || !Guid.TryParseExact(proof.Origin, "N", out Guid grant) ||
                 proof != new Packet("signin-proof", Data: signature, Origin: proof.Origin) ||
-                !challenge.TryVerify(peer, signature, device => device == access.Device)) throw new SecurityException();
+                !challenge.TryVerify(peer, signature, access.Allows)) throw new SecurityException();
             string image = ServiceDeploymentTrust.ResolveElevatedInput(owner);
             var launch = new AdminInputLaunchRequest(grant, child.Id, owner, ServiceDesktopProtocol.ConsolePrimary);
             if (!allowed() || child.HasExited) return;
@@ -146,8 +152,12 @@ public static class SignInBroker
             worker = Process.GetProcessById(checked((int)pid));
             _ = worker.Handle;
             await Wire.Write(pipe, new("signin-worker", pid, Revision: scope.Console, Text: image), deadline.Token);
-            log($"signin_authorized console={scope.Console} worker={pid}");
-            await Task.WhenAny(worker.WaitForExitAsync(ct), child.WaitForExitAsync(ct));
+            using var publicKey = RelaxDesk.Core.Connection.DeviceIdentity.Import(key);
+            string fingerprint = RelaxDesk.Core.Connection.DeviceIdentity.Fingerprint(publicKey);
+            log($"signin_authorized device={fingerprint[^8..]} console={scope.Console} worker={pid}");
+            var finished = Task.WhenAny(worker.WaitForExitAsync(ct), child.WaitForExitAsync(ct));
+            while (!ct.IsCancellationRequested && !finished.IsCompleted && access.Allows(fingerprint))
+                await Task.WhenAny(finished, Task.Delay(500, ct));
         }
         finally
         {

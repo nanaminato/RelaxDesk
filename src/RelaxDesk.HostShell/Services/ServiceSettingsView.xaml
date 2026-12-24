@@ -23,9 +23,9 @@
 
         <Border Height="1" Background="{DynamicResource CardBorder}" Margin="0,12,0,12" />
 
-        <!-- Unattended Locked Console Access -->
+        <Button x:Name="OpenAccess" Style="{StaticResource CompactButton}" Content="{ui:Loc Ua.Title}" HorizontalAlignment="Left" />
+        <Expander x:Name="LegacyAccess" Header="{ui:Loc Host.LockedAccess.Title}" Margin="0,10,0,0" Foreground="{DynamicResource ControlText}">
         <StackPanel>
-            <TextBlock Text="{ui:Loc Host.LockedAccess.Title}" FontSize="13.5" FontWeight="SemiBold" Foreground="{DynamicResource ControlText}" />
             <TextBlock x:Name="LockedAccessStatus" TextWrapping="Wrap" FontSize="12.5" Foreground="{DynamicResource ControlTextSecondary}" Margin="0,3,0,8" />
             <ComboBox x:Name="LockedAccessDevice" DisplayMemberPath="Label" SelectedValuePath="Fingerprint"
                       AutomationProperties.Name="{ui:Loc Host.TrustedDevices}" />
@@ -33,13 +33,10 @@
                 <Button x:Name="EnableLockedAccess" Content="{ui:Loc Host.LockedAccess.Enable}" Style="{StaticResource CompactButton}" Margin="0,2,8,2" />
                 <Button x:Name="DisableLockedAccess" Content="{ui:Loc Host.LockedAccess.Disable}" Style="{StaticResource CompactButton}" Margin="0,2,0,2" />
             </WrapPanel>
-            <TextBlock Text="{ui:Loc Host.Boot.Title}" FontSize="13.5" FontWeight="SemiBold" Foreground="{DynamicResource ControlText}" Margin="0,12,0,0" />
-            <TextBlock x:Name="BootStatus" TextWrapping="Wrap" FontSize="12.5" Foreground="{DynamicResource ControlTextSecondary}" Margin="0,3,0,6" />
-            <Button x:Name="EnableBoot" Content="{ui:Loc Host.Boot.Enable}" Style="{StaticResource CompactButton}" HorizontalAlignment="Left" Padding="12,6" />
         </StackPanel>
 
+        </Expander>
         <Border Height="1" Background="{DynamicResource CardBorder}" Margin="0,14,0,12" />
-
         <!-- Service Installation & Startup Policy -->
         <StackPanel>
             <TextBlock Text="{ui:Loc Host.ServiceMaintenanceSection}" FontSize="13.5" FontWeight="SemiBold" Foreground="{DynamicResource ControlText}" Margin="0,0,0,8" />

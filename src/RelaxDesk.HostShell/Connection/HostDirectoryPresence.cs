@@ -103,6 +103,7 @@ internal sealed partial class HostWindow
     {
         if (_publishedDeviceId != id || _sharingFingerprint is null) _connectionQrWindow?.Close();
         _publishedDeviceId = id;
+        UpdateAccessOptions();
         connectionQrButton.IsEnabled = _sharingFingerprint is not null && Host.ListeningEndpoint is not null;
         copyDirectoryId.Visibility = id is null ? Visibility.Collapsed : Visibility.Visible;
         LocalizedText.Bind(directoryStatus, "Text", key, id);

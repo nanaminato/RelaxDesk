@@ -85,6 +85,9 @@ switch (args)
         try{await ServiceSetupSmoke.Run(serviceSetupApplication,serviceSetupOutput);}catch(Exception error){Console.Error.WriteLine(error);Environment.ExitCode=1;}return;
     case [var brokerApplication,"--broker-contracts"]:
         try{await SessionBrokerSmoke.Run(brokerApplication);}catch(Exception error){Console.Error.WriteLine(error);Environment.ExitCode=1;}return;
+    case ["--signin-relay", var relayUrl, var relayServer, var relayCert] when new Uri(relayUrl).IsLoopback:
+        await SignInContracts.Run(new(new Uri(relayUrl), Guid.Parse(relayServer), relayCert) { UseSystemProxy = false });
+        return;
     case ["--signin-contracts"]:
         try { await SignInContracts.Run(); }
         catch (Exception error) { Console.Error.WriteLine(error); Environment.ExitCode = 1; }

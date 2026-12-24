@@ -108,6 +108,8 @@ switch (args)
         Console.WriteLine($"PASS {await UnifiedSessionChecks.Run()} TLS session profile checks"); return;
     case ["--loopback-relay"]:
         await LoopbackRelayChecks.Run(); return;
+    case ["--signin-relay", var smokePath]:
+        await DeviceDirectoryChecks.Run(signInTest: smokePath); return;
     case ["--device-directory"]:
         await DeviceDirectoryChecks.Run(); return;
     case ["--relay-soak", var soakSeconds]:

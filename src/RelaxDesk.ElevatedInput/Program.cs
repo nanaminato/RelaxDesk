@@ -47,10 +47,10 @@ try
         using var desktop = await LocalAgentPipe.ConnectDesktop(request.Grant, startup.Token);
         Authenticate(desktop);
         uint? lockedConsoleSession = lockedConsole ? InteractiveSessionLauncher.ActiveConsoleSessionId() : null;
-        if (lockedConsole && !ServiceDeploymentTrust.IsLockedConsoleAccessEnabled(request.Owner))
+        if (lockedConsole && !signIn && !ServiceDeploymentTrust.IsLockedConsoleAccessEnabled(request.Owner))
             return 3;
         bool reportPrimary = lockedConsole && request.Display == ServiceDesktopProtocol.ConsolePrimary;
-        if (signIn && (!reportPrimary || !ServiceDeploymentTrust.SignInEnabled(request.Owner))) return 3;
+        if (signIn && (!reportPrimary || !ServiceDeploymentTrust.SignInEnabled(request.Owner, login != 0))) return 3;
         var scope = new SignInScope(lockedConsoleSession ?? 0, login);
         await ServiceDesktopWorker.Run(pipe, desktop, request.Grant,
             () => reportPrimary ? new WindowsDisplaySelection(WindowsDisplays.Enumerate(false), null) : new WindowsDisplaySelection(request.Display),

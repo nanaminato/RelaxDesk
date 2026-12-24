@@ -29,8 +29,6 @@ internal sealed partial class HostWindow
     internal Button InstallServiceButton=>InstallService;
     internal Button EnableServiceButton=>EnableService;
     internal Button UninstallServiceButton=>UninstallService;
-    internal bool CanEnableBoot => serviceSettings.EnableBoot.IsEnabled;
-    internal string BootStatus => serviceSettings.BootStatus.Text;
     internal ComboBox ServiceStartupChoice=>ServiceStartup;
     private bool _serviceInspecting,_serviceSetupClosed,_serviceInspectAgain,_lockedAccessBusy;
     private int _serviceSetupGeneration;
@@ -44,7 +42,6 @@ internal sealed partial class HostWindow
         serviceSettings.RemoveMicrophone.Click += async (_, _) => await RunMicrophoneMaintenance(uninstall: true);
         RefreshService.Click+=async(_,_)=>await InspectServiceInstallation();
         serviceSettings.LockedAccessDevice.SelectionChanged += (_, _) => UpdateLockedAccessControls();
-        serviceSettings.EnableBoot.Click += async (_, _) => await ChangeLockedAccess(true, boot: true);
         serviceSettings.EnableLockedAccess.Click += async (_, _) => await ChangeLockedAccess(true);
         serviceSettings.DisableLockedAccess.Click += async (_, _) => await ChangeLockedAccess(false);
         Loaded+=async(_,_)=>await InspectServiceInstallation();
@@ -90,19 +87,15 @@ internal sealed partial class HostWindow
     {
         var device = serviceSettings.LockedAccessDevice.SelectedValue as string;
         bool available = !_lockedAccessBusy && !ServiceSetupBusy && !_serviceStatusUnavailable && !_closing;
+        RefreshUnattended(available);
         bool canAuthorize = available &&
             _serviceSnapshot is { Installed: true, PendingDelete: false, WorkerDeployment: AdminWorkerDeployment.Verified } &&
             DeviceTrustStore.IsFingerprint(LoginFingerprint.Text);
         serviceSettings.LockedAccessDevice.IsEnabled = available && _trusted.Length > 0;
         bool selected = canAuthorize && !_savingLogin && !_trustBusy && device is not null && MemoryExtensions.Contains(_trusted, device);
-        bool automatic = _serviceSnapshot is { Startup: 2, State: 4, WorkerDeployment: AdminWorkerDeployment.Verified };
         bool enrolled = _serviceSnapshot?.Boot is not null;
+        serviceSettings.LegacyAccess.Visibility = enrolled ? Visibility.Collapsed : Visibility.Visible;
         serviceSettings.EnableLockedAccess.IsEnabled = selected && !enrolled;
-        serviceSettings.EnableBoot.IsEnabled = selected && !enrolled && automatic && Host.Running && ServiceReady &&
-            Host.ListeningEndpoint is not null && int.TryParse(port.Text, out var listenerPort) && listenerPort is >= 1024 and <= 65535;
-        if (_serviceSnapshot?.Boot is { } boot)
-            LocalizedText.Bind(serviceSettings.BootStatus, "Text", "Host.Boot.On", boot.Address, boot.Port, boot.Device);
-        else LocalizedText.Bind(serviceSettings.BootStatus, "Text", automatic ? "Host.Boot.Ready" : "Host.Boot.Setup");
         serviceSettings.DisableLockedAccess.IsEnabled = available && _serviceSnapshot is { LockedConsoleEnabled: true };
         LocalizedText.Bind<TextBlock>(serviceSettings.LockedAccessStatus, "Text",
             _lockedAccessBusy ? "Host.LockedAccess.Applying" :
@@ -113,7 +106,7 @@ internal sealed partial class HostWindow
     private async Task<bool> CanChangeBootTrust(string? device, TextBlock notice)
     {
         if (_lockedAccessBusy || ServiceSetupBusy || _serviceSnapshot?.Boot is { } boot &&
-            (device is null || device == boot.Device))
+            (device is null || boot.Includes(device)))
         {
             LocalizedText.Bind(notice, "Text", "Host.Boot.RevokeFirst");
             return false;
@@ -122,7 +115,7 @@ internal sealed partial class HostWindow
         {
             var status = await SetupBackend.Inspect();
             if (!_lockedAccessBusy && !ServiceSetupBusy &&
-                (status.Boot is null || device is not null && device != status.Boot.Device)) return true;
+                (status.Boot is null || device is not null && !status.Boot.Includes(device))) return true;
         }
         catch (Exception) when (_serviceSnapshot?.Boot == null && !SetupBackend.HasLogonStart()) { return true; }
         catch (Exception) { }
@@ -134,12 +127,13 @@ internal sealed partial class HostWindow
     {
         try
         {
-            if (!serviceMode && !SetupBackend.HasLogonStart()) return;
             var status = await SetupBackend.Inspect();
+            if (!serviceMode && status.Boot is null && !SetupBackend.HasLogonStart()) return;
             if (!IsLoaded || _closing || Host.Running || ServiceSetupBusy) return;
-            if (status.Boot is not { } access || !SetupBackend.HasLogonStart())
+            if (status.Boot is not { Restore: true } access || !access.HasActiveDevice() || !SetupBackend.HasLogonStart())
             {
-                if (serviceMode) await ConnectService(SetupBackend.Connect);
+                if (status.Boot is not null) ServiceRequired = true;
+                if (serviceMode || status.Boot is not null) await ConnectService(SetupBackend.Connect);
                 return;
             }
             ServiceRequired = true;
@@ -170,7 +164,7 @@ internal sealed partial class HostWindow
                 if ((await SetupBackend.Inspect()).Boot?.Id != access.Id || !SetupBackend.HasLogonStart() ||
                     !ServiceReady || !ServiceRequired || !IsLoaded || _closing || Host.Running || RestartPending ||
                     Host.Generation != generation || _lockedAccessBusy || ServiceSetupBusy) return;
-                if (!_deviceTrust.IsTrusted(access.Device)) break;
+                if (!access.Members.Any(d => d.Active(DateTimeOffset.UtcNow) && _deviceTrust.IsTrusted(d.Fingerprint))) break;
                 await StartSharing(access.Address, access.Port, atLogon: true);
                 return;
             }
@@ -183,22 +177,18 @@ internal sealed partial class HostWindow
         }
     }
 
-    internal async Task ChangeLockedAccess(bool enable, bool boot = false)
+    internal async Task ChangeLockedAccess(bool enable)
     {
-        if (!(boot ? serviceSettings.EnableBoot : enable ? serviceSettings.EnableLockedAccess : serviceSettings.DisableLockedAccess).IsEnabled) return;
+        if (!(enable ? serviceSettings.EnableLockedAccess : serviceSettings.DisableLockedAccess).IsEnabled) return;
         string? device = enable ? serviceSettings.LockedAccessDevice.SelectedValue as string : null;
         string? pin = enable ? LoginFingerprint.Text : null;
         if (enable && (device is null || !DeviceTrustStore.IsFingerprint(pin))) return;
-        int endpointPort = 0;
-        string address = ip.Text.Trim();
-        if (boot && !int.TryParse(port.Text, out endpointPort)) return;
         _lockedAccessBusy = true;
         ++_serviceSetupGeneration;
         UpdateServiceSetupControls();
         try
         {
-            int code = boot ? await SetupBackend.EnableBoot(_application, device!, pin!, address, endpointPort)
-                : await SetupBackend.SetLockedConsoleAccess(_application, device, pin);
+            int code = await SetupBackend.SetLockedConsoleAccess(_application, device, pin);
             if (code == 1223) throw new Win32Exception(1223);
             if (code == 0 && !enable && _serviceSnapshot?.Boot is not null) SetupBackend.RemoveLogonStart();
             if (code == 0 && !enable) SessionRdpAttach.Revoke();
@@ -218,20 +208,6 @@ internal sealed partial class HostWindow
             await InspectServiceInstallation();
         }
     }
-    internal async Task VerifyBootSettings(Action<bool> check, Func<Task> verify)
-    {
-        var previous = _trusted;
-        string pin = LoginFingerprint.Text;
-        try
-        {
-            LoginFingerprint.Text = new string('B', 64);
-            SetTrusted([new string('A', 64)]);
-            check(CanEnableBoot);
-            await verify();
-        }
-        finally { LoginFingerprint.Text = pin; SetTrusted(previous); }
-    }
-
     internal async Task VerifyLockedAccessSettings(string device, string pin, Action<bool> check, Action<string?, string?> checkApplied)
     {
         var previousTrust = _trusted;
@@ -241,10 +217,10 @@ internal sealed partial class HostWindow
             SetTrusted([device]);
             LoginFingerprint.Text = "";
             UpdateLockedAccessControls();
-            check(!serviceSettings.EnableLockedAccess.IsEnabled && !CanEnableBoot);
+            check(!serviceSettings.EnableLockedAccess.IsEnabled);
             LoginFingerprint.Text = pin;
             UpdateLockedAccessControls();
-            check(serviceSettings.EnableLockedAccess.IsEnabled && !serviceSettings.DisableLockedAccess.IsEnabled && !CanEnableBoot);
+            check(serviceSettings.EnableLockedAccess.IsEnabled && !serviceSettings.DisableLockedAccess.IsEnabled);
             await ChangeLockedAccess(true);
             checkApplied(device, pin);
             check(serviceSettings.DisableLockedAccess.IsEnabled);
@@ -280,6 +256,9 @@ internal sealed partial class HostWindow
             if(generation!=_serviceSetupGeneration){_serviceInspectAgain=true;return;}
             _serviceSnapshot = status;
             _serviceStatusUnavailable = false;
+            if (status.Boot is not null && !Host.Running) ServiceRequired = true;
+            UseService.IsEnabled = status.Boot is null && !Host.Running && !_serviceConnecting && !_serviceCleaning &&
+                !_closing && !ServiceSetupBusy && _virtualDisplayGuard is null && !_openingVirtualDisplay;
             UpdateLockedAccessDevices();
             if (status.WorkerDeployment is { } workerDeployment)
             {

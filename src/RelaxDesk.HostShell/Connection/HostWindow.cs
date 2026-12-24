@@ -89,6 +89,8 @@ internal sealed partial class HostWindow:Window
         ConfigureSessionLimits(sessionLimitsStore ?? HostSessionLimitsStore.CurrentUser());
         ConfigureLoginSettings();
         ConfigureSettingsWindow(openLogin, "Host.LoginSettings", _loginSettings);
+        ConfigureUnattended();
+        ConfigureAccessHistory(hostApplication is null);
         ConfigureServiceSettings();
         ConfigureDeviceTrust();
         ConfigureAuthenticator();
@@ -107,6 +109,11 @@ internal sealed partial class HostWindow:Window
         settingsCatGeneral.Click += (_, _) => SelectSettingsCategory(SettingsCategory.General);
         settingsCatDisplay.Click += (_, _) => SelectSettingsCategory(SettingsCategory.Display);
         settingsCatSecurity.Click += (_, _) => SelectSettingsCategory(SettingsCategory.Security);
+        settingsCatAccess.Click += async (_, _) =>
+        {
+            SelectSettingsCategory(SettingsCategory.Access);
+            await InspectServiceInstallation();
+        };
         settingsCatSystem.Click += (_, _) => SelectSettingsCategory(SettingsCategory.System);
         loginLink.Click += (_, _) => ShowPage(true, loginSection);
         serviceLink.Click += (_, _) => ShowPage(true, serviceSection);
@@ -164,6 +171,7 @@ internal sealed partial class HostWindow:Window
         {
             Dispatcher.BeginInvoke(() =>
             {
+                UpdateLockedAccessControls();
                 LocalizedText.Bind(PageTitle,"Text",_showingSettings ? "Host.PageTitleSettings" : "Host.PageTitleSharing");
                 if (!string.Equals(languageSelector.SelectedValue as string, manager.CurrentLanguageCode, StringComparison.OrdinalIgnoreCase))
                     languageSelector.SelectedValue = manager.CurrentLanguageCode;
@@ -171,7 +179,7 @@ internal sealed partial class HostWindow:Window
         };
     }
 
-    private enum SettingsCategory { All, General, Display, Security, System }
+    private enum SettingsCategory { All, General, Display, Security, Access, System }
 
     private void SelectSettingsCategory(SettingsCategory category)
     {
@@ -180,6 +188,8 @@ internal sealed partial class HostWindow:Window
         settingsCatGeneral.Style = (Style)FindResource(category == SettingsCategory.General ? "SubNavButtonActive" : "SubNavButton");
         settingsCatDisplay.Style = (Style)FindResource(category == SettingsCategory.Display ? "SubNavButtonActive" : "SubNavButton");
         settingsCatSecurity.Style = (Style)FindResource(category == SettingsCategory.Security ? "SubNavButtonActive" : "SubNavButton");
+        settingsCatAccess.Style = (Style)FindResource(category == SettingsCategory.Access ? "SubNavButtonActive" : "SubNavButton");
+        settingsGroupAccess.Visibility = category is SettingsCategory.All or SettingsCategory.Access ? Visibility.Visible : Visibility.Collapsed;
         settingsCatSystem.Style = (Style)FindResource(category == SettingsCategory.System ? "SubNavButtonActive" : "SubNavButton");
         settingsGroupGeneral.Visibility = category is SettingsCategory.All or SettingsCategory.General ? Visibility.Visible : Visibility.Collapsed;
         settingsGroupDisplay.Visibility = category is SettingsCategory.All or SettingsCategory.Display ? Visibility.Visible : Visibility.Collapsed;
@@ -430,6 +440,7 @@ internal sealed partial class HostWindow:Window
     {
         if(change.Generation!=0&&change.Generation!=Host.Generation)return;
         string kind=change.Kind;string? value=change.Address;
+        ObserveAccess(change);
         UpdateSendTo(change);
         if ((kind is "admin-starting" or "admin-ready" or "admin-deployment-unavailable" or "admin-start-failed" or "admin-worker-lost" or
                 "ordinary-input-blocked" or "ordinary-input-restored") &&
@@ -467,7 +478,9 @@ internal sealed partial class HostWindow:Window
                 LocalizedText.Bind(state,"Text","Ui.HostWindow.Text402");
                 LocalizedText.Bind(detail,"Text","Ui.HostWindow.Text456");
                 break;
-            case "approval-request":_desktopNotice=null;_displayedSessionId=change.SessionId;_fullControlRequest = change.FullControl;_passwordLoginRequest=change.PasswordLogin; _activeInput = _nativeApproval = false;
+            case "approval-request":
+                _connectionQrWindow?.Close();
+                _desktopNotice=null;_displayedSessionId=change.SessionId;_fullControlRequest = change.FullControl;_passwordLoginRequest=change.PasswordLogin; _activeInput = _nativeApproval = false;
                 LocalizedText.Bind(Peer, "Text", "Host.Device.Request", FormatClientPlatform(change.ClientPlatform), FormatClientAddress(change.Address));
                 Peer.ToolTip = change.DeviceFingerprint;
                 LocalizedText.Bind(ConsentAccess,"Text","Session.AllAccess");
@@ -478,7 +491,10 @@ internal sealed partial class HostWindow:Window
                     _ = Decide(false);
                     break;
                 }
-                if (_passwordLoginRequest && _activeDeviceFingerprint is { } approvedDevice && KnownDevice(approvedDevice))
+                // Production Host checks the trusted list and machine grants before asking.
+                // Only the synthetic password fixture delegates the trust decision to the UI.
+                if (_loginVerifierForTests is not null && _passwordLoginRequest &&
+                    _activeDeviceFingerprint is { } approvedDevice && KnownDevice(approvedDevice))
                 {
                     CloseRequest();
                     _ = Decide(true);

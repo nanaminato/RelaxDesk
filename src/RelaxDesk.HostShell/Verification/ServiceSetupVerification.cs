@@ -31,12 +31,12 @@ internal static class ServiceSetupVerification
         internal bool AtLogon;
         public bool HasLogonStart() => AtLogon;
         public void RemoveLogonStart() => AtLogon = false;
-        public Task<int> EnableBoot(string host, string device, string pin, string address, int port)
+        public Task<int> ConfigureAccess(string host, BootAccess access, Guid? previousId)
         {
+            if (!access.Valid || previousId != Current.Boot?.Id) throw new InvalidOperationException();
             if (Code != 0) return Task.FromResult(Code);
-            Current = Current with { Boot = new(Guid.NewGuid(), address, port, device, pin),
-                LockedConsoleDevice = device, LockedConsoleEnabled = true };
-            AtLogon = true;
+            Current = Current with { Boot = access, LockedConsoleDevice = access.Device, LockedConsoleEnabled = true };
+            AtLogon = access.Restore;
             return Task.FromResult(0);
         }
         internal (string? Device, string? Pin) LockedAccess;
@@ -103,12 +103,13 @@ internal static class ServiceSetupVerification
             await window.VerifyBootSettings(check, async () =>
             {
                 backend.Code = 1223;
-                await window.ChangeLockedAccess(true, true);
-                check(!backend.AtLogon && window.CanEnableBoot);
+                await window.ApplyAccessForVerification();
+                check(!backend.AtLogon && window.Host.Running);
                 backend.Code = 0;
-                await window.ChangeLockedAccess(true, true);
-                check(backend.AtLogon && !window.CanEnableBoot && backend.Current.Boot?.Port == port &&
-                    window.BootStatus.Contains(port.ToString()));
+                await window.ApplyAccessForVerification();
+                check(backend.AtLogon && backend.Current.Boot?.Port == port && window.Host.Running);
+                await until(() => window.Status == "等待连接");
+                await window.VerifyAccessEditor(output, check);
                 await window.StopSharing();
                 await window.Host.Finished;
                 await window.DisconnectService();

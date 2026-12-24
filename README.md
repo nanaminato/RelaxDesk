@@ -41,6 +41,10 @@
 
 关闭 Viewer 的会话窗口即可断开。在 Host 点「断开本次连接」可继续等待下一次连接，点「停止共享」会关闭监听。可随时[撤销设备信任](docs/guides/SESSION-ADMISSION.md)。
 
+## 无人值守
+
+在 Host 的 **设置 → 无人值守** 中选择已信任的 Windows 或 Android 设备，设置有效期、锁屏解锁和开机登录权限。启用登录后恢复与接续后，登录同一 Windows 账户即可在原 Viewer 等待桌面。登录前中继需要更新 Rendezvous 并单独启用。详见[配置、升级和撤销](docs/guides/SERVICE-SETUP-UI.md#无人值守)。
+
 ## 常用操作
 
 | 我想做什么 | 从哪里开始 |

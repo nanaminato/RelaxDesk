@@ -8,6 +8,8 @@ using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
 using RelaxDesk.Core.Connection;
 using RelaxDesk.Core.Display;
+using RelaxDesk.Core.Rendezvous;
+using RelaxDesk.Core.Transport;
 using RelaxDesk.Core.Input;
 using RelaxDesk.Core.Protocol;
 using RelaxDesk.Session.AdminInput;
@@ -18,7 +20,7 @@ namespace RelaxDesk.Smoke.Session;
 
 internal static class SignInContracts
 {
-    internal static async Task Run()
+    internal static async Task Run(DeviceDirectorySettings? directory = null)
     {
         static void Check(bool ok)
         {
@@ -45,8 +47,18 @@ internal static class SignInContracts
         var verifier = PasswordVerifier.Create(user, password);
         var access = new BootAccess(Guid.NewGuid(), "127.0.0.1", port, DeviceIdentity.Fingerprint(viewerKey),
             original.GetCertHashString(HashAlgorithmName.SHA256));
+        using var host = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        using var agent = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        if (directory is not null)
+        {
+            using var registry = new DeviceDirectoryClient(directory);
+            var registration = await registry.Register(host, access.Pin, ct) ?? throw new IOException("Test directory registration");
+            access = access with { Relay = new(directory, registration.DeviceId, access.Pin) };
+        }
         var sealedProfile = SystemEnvelope.Protect(JsonSerializer.SerializeToUtf8Bytes(
-            new BootCredentials(access.Id, verifier, original.Export(X509ContentType.Pfx))));
+            new BootCredentials(access.Id, verifier, original.Export(X509ContentType.Pfx),
+                directory is null ? null : DirectoryDelegation.Issue(directory.ServerId, host, agent, access.Pin),
+                directory is null ? null : agent.ExportPkcs8PrivateKey())));
         var opened = JsonSerializer.Deserialize<BootCredentials>(SystemEnvelope.Open(sealedProfile))!;
         using var certificate = SignInListener.Load(opened.Certificate);
         Check(opened.Id == access.Id && certificate.HasPrivateKey && opened.Certificate.All(b => b == 0) &&
@@ -60,6 +72,7 @@ internal static class SignInContracts
         int starts = 0;
         var inputPeer = Input();
         var desktopPeer = Desktop();
+        var publishing = SignInListener.PublishRelay(opened, access, (IPEndPoint)listener.LocalEndpoint, ct);
         var server = SignInListener.Serve(listener, certificate, access, opened.Verifier, Start, ct);
         try
         {
@@ -85,10 +98,33 @@ internal static class SignInContracts
                 catch (HostConsentRejectedException) when (enrollment != access.Id) { }
             }
             Check(starts == 0);
-            using var viewer = Client(viewerKey);
+            using var transport = access.Relay is { } target ? new DeviceRelayTransport(target) : null;
+            if (transport is not null)
+            {
+                for (int i = 0; ; i++)
+                {
+                    await Task.Delay(250, ct);
+                    try
+                    {
+                        using var path = new DeviceRelayTransport(access.Relay!);
+                        using var pending = new SessionClient
+                        {
+                            OpenDeviceKey = () => ECDsa.Create(viewerKey.ExportParameters(true)),
+                            ResumeSignInGrant = access.Id, Transport = path, PathPreference = ConnectionPathPreference.RelayOnly
+                        };
+                        await pending.ConnectWithPassword(access.Address, port, access.Pin, user, password,
+                            (_, _) => throw new InvalidOperationException(), ct, reconnectOnly: true);
+                        throw new InvalidOperationException("Relay resumed into old sign-in process");
+                    }
+                    catch (HostAdmissionException e) when (e.Reason == "admission-desktop-unavailable-v5") { break; }
+                    catch (IOException) when (i < 20) { }
+                }
+            }
+            using var viewer = Client(viewerKey, transport);
             long begin = Stopwatch.GetTimestamp();
             await Connect(viewer, password);
-            Check(viewer.SignInGrant == access.Id && viewer.DirectControlEndpoint == new ConnectionEndpoint(access.Address, port));
+            Check(viewer.SignInGrant == access.Id && viewer.SignInRelay == access.Relay &&
+                (directory is null ? viewer.DirectControlEndpoint == new ConnectionEndpoint(access.Address, port) : viewer.DirectControlEndpoint is null));
             Check(starts == 1 && viewer.Features.Length == 0 && viewer.Data is null && viewer.AudioData is null &&
                 viewer.ClipboardData is null && viewer.DisplayState?.Selected == display.Selected);
             Task Move(int x, long sequence, long generation) => Wire.Write(viewer.Control,
@@ -103,18 +139,20 @@ internal static class SignInContracts
             await Move(2, 3, 2);
             await Move(3, 4, 1);
             Check(await received.Task.WaitAsync(ct) == (3, 7L));
-            Console.WriteLine($"PASS sign-in LAN scope, wrong password and device rejection, TLS and device proof, restricted streams, frame and gated input. Synthetic 64x48 first frame {elapsed.TotalMilliseconds:F0} ms; simulated broker, WTS and desktop.");
+            Console.WriteLine($"PASS sign-in via {(directory is null ? "LAN" : "delegated Relay")}, wrong password and device rejection, TLS and device proof, restricted streams, frame and gated input. Synthetic 64x48 first frame {elapsed.TotalMilliseconds:F0} ms; simulated broker, WTS and desktop.");
         }
         catch when (server.IsFaulted) { await server; throw; }
         finally
         {
             await timeout.CancelAsync();
-            foreach (var task in new[] { server, inputPeer, desktopPeer })
+            foreach (var task in new[] { server, inputPeer, desktopPeer, publishing })
                 try { await task; } catch (Exception e) when (e is IOException or OperationCanceledException or ObjectDisposedException) { }
         }
 
-        SessionClient Client(ECDsa key) => new()
+        SessionClient Client(ECDsa key, DeviceRelayTransport? relay = null) => new()
         {
+            Transport = relay, PathPreference = relay is null ? ConnectionPathPreference.Automatic : ConnectionPathPreference.RelayOnly,
+            H264Only = true, AllowSignInDeflate = true, ClientPlatform = "Android",
             OpenDeviceKey = () => ECDsa.Create(key.ExportParameters(true)),
             RequestedInitialVideoSettings = new(60, 8_000_000, 1)
         };

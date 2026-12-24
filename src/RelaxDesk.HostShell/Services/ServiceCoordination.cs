@@ -62,17 +62,17 @@ internal sealed partial class HostWindow
 
     private void UpdateServiceControls()
     {
-        UseService.IsEnabled=!Host.Running&&!_serviceConnecting&&!_serviceCleaning&&!_closing&&!ServiceSetupBusy&&_virtualDisplayGuard is null&&!_openingVirtualDisplay;
-        ConnectServiceButton.IsEnabled=ServiceRequired&&!Host.Running&&!_serviceConnecting&&!_serviceCleaning&&!ServiceReady&&!_closing&&!ServiceSetupBusy;
+        UseService.IsEnabled=!_lockedAccessBusy && _serviceSnapshot?.Boot is null && !Host.Running&&!_serviceConnecting&&!_serviceCleaning&&!_closing&&!ServiceSetupBusy&&_virtualDisplayGuard is null&&!_openingVirtualDisplay;
+        ConnectServiceButton.IsEnabled=!_lockedAccessBusy && ServiceRequired&&!Host.Running&&!_serviceConnecting&&!_serviceCleaning&&!ServiceReady&&!_closing&&!ServiceSetupBusy;
         bool sharing = Host.Running || RestartPending;
         UpdateStopSharingShortcut();
         UpdateLocalInputPause();
         LocalizedText.Bind<Button>(start,"Content",()=>sharing ? Strings.Get("Host.StopSharing") : Strings.Get("Host.StartSharing"));
         start.Style = (Style)FindResource(sharing ? "DangerButton" : "PrimaryButton");
-        start.IsEnabled = !_closing && !_stoppingSharing && (sharing ||
+        start.IsEnabled = !_lockedAccessBusy && !_closing && !_stoppingSharing && (sharing ||
             !_openingVirtualDisplay && !_savingLogin && !_checkingInputDeployment && !_serviceConnecting && !_serviceCleaning && !ServiceSetupBusy && (!ServiceRequired || ServiceReady));
         UpdateVirtualDisplaySharing();
-        SaveLogin.IsEnabled=!Host.Running&&!_savingLogin&&!RestartPending&&!_closing;
+        SaveLogin.IsEnabled=!_lockedAccessBusy && !Host.Running&&!_savingLogin&&!RestartPending&&!_closing;
         UpdateServiceSetupControls();
         UpdateRecoveryControls();
     }

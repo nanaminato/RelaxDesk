@@ -24,8 +24,15 @@ switch (args)
                 System.Text.Json.JsonSerializer.Deserialize<BootAccess>(message.Text!) is not { Valid: true } boot)
                 throw new InvalidDataException();
             account = LocalAgentPipe.CanonicalUser(account);
-            if (!SetupResultDialog.ConfirmSignIn(boot, account)) { Environment.ExitCode = 1223; return; }
-            MachineServiceSetup.EnableBoot(account, boot, message.Data);
+            Guid? previousId = message.Origin is null ? null : Guid.ParseExact(message.Origin, "N");
+            bool install = MachineServiceSetup.RequiresBootSetup(account);
+            if (!SetupResultDialog.ConfirmSignIn(boot, account, install)) { Environment.ExitCode = 1223; return; }
+            if (install)
+            {
+                string package = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, ".."));
+                await MachineServiceSetup.Install(package, account, true, true, false, CancellationToken.None);
+            }
+            MachineServiceSetup.EnableBoot(account, boot, message.Data, previousId);
         }
         catch (Exception error)
         {

@@ -292,25 +292,29 @@ public static class ServiceDeploymentTrust
     public static string ResolveElevatedInput(string owner) =>
         ResolveElevatedInput(new ServiceFilePolicy(ServiceFilePolicy.MachineRoot), owner);
 
-    public static bool SignInEnabled(string owner) =>
+    public static BootAccess? ReadAccess(string owner) =>
         new ServiceFilePolicy(ServiceFilePolicy.MachineRoot).ReadState() is
-            { Ready: true, PendingDelete: false, Boot: not null } state && state.Owner == owner;
+            { Ready: true, PendingDelete: false } state && state.Owner == owner ? state.Boot : null;
+
+    public static bool SignInEnabled(string owner, bool existingLogon) =>
+        ReadAccess(owner) is { SignIn: true } access && (!existingLogon || access.LockScreen) && access.HasActiveDevice();
 
     public static bool IsLockedConsoleAccessEnabled(string owner) =>
         IsLockedConsoleAccessEnabled(new ServiceFilePolicy(ServiceFilePolicy.MachineRoot), owner);
 
     internal static bool IsLockedConsoleAccessEnabled(ServiceFilePolicy files, string owner) =>
         files.ReadState() is { Ready: true, PendingDelete: false, LockedConsoleEnabled: true } state &&
-        state.Owner == LocalAgentPipe.CanonicalUser(owner);
+        state.Owner == LocalAgentPipe.CanonicalUser(owner) && (state.Boot is null || state.Boot.LockScreen && state.Boot.HasActiveDevice());
 
     internal static bool ApprovedLockedConsoleDevice(ServiceFilePolicy files, string owner, string fingerprint, string tlsPin) =>
         files.ReadState() is { Ready: true, PendingDelete: false, LockedConsoleEnabled: true } state &&
-        state.Owner == owner && state.LockedConsoleDevice == fingerprint && state.LockedConsoleTlsPin == tlsPin;
+        state.Owner == owner && state.LockedConsoleTlsPin == tlsPin &&
+        (state.Boot is { } access ? access.LockScreen && access.Allows(fingerprint) : state.LockedConsoleDevice == fingerprint);
 
     internal static bool ApprovedSignInHandoff(ServiceFilePolicy files, string owner, string device, string pin, Guid grant) =>
         files.ReadState() is { Ready: true, PendingDelete: false, LockedConsoleEnabled: true, Boot: { Valid: true } boot } state &&
-        state.Owner == owner && boot.Id == grant && boot.Device == device && boot.Pin == pin &&
-        state.LockedConsoleDevice == device && state.LockedConsoleTlsPin == pin;
+        state.Owner == owner && boot.Id == grant && boot.Reconnect && boot.Allows(device) && boot.Pin == pin &&
+        state.LockedConsoleTlsPin == pin;
 
     public static bool ApprovedSignInHandoff(string owner, string device, string pin, Guid grant) =>
         ApprovedSignInHandoff(new ServiceFilePolicy(ServiceFilePolicy.MachineRoot), owner, device, pin, grant);
