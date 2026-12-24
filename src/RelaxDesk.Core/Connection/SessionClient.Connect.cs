@@ -101,6 +101,9 @@ public sealed partial class SessionClient
         var requestedFeatures = SessionCapabilities.RequireAll(RequestedFeatures);
         ValidateConnectConfiguration();
         string expected = fingerprint.Replace(" ", "").Replace(":", "").ToUpperInvariant();
+        if (ResumeSignInGrant is { } resume && (resume == Guid.Empty || !reconnectOnly ||
+            userName is null || expected.Length == 0 || RequiredDirectEndpoint is null))
+            throw new AuthenticationException("Sign-in handoff requires pinned direct password reconnect");
         bool confirmFirstContact = userName is not null && expected.Length == 0;
         if ((!approvalOnly || expected.Length != 0) && (expected.Length != 64 || !expected.All(Uri.IsHexDigit)))
             throw new AuthenticationException("Trusted SHA256 fingerprint required");
@@ -338,6 +341,7 @@ public sealed partial class SessionClient
                 Data: secret,
                 Text: userName ?? (approvalOnly ? Convert.ToHexString(RandomNumberGenerator.GetBytes(16)) : token),
                 ReconnectOnly: reconnectOnly,
+                SignInGrant: ResumeSignInGrant,
                 Capabilities: offered.ToArray(),
                 PointerBrotli: RequestPointerCompression ? true : null,
                 PointerSync: RequestPointerSync ? true : null,
@@ -650,6 +654,17 @@ public sealed partial class SessionClient
         FullControlProtocol.RequireCurrent(approval, lockedConsole);
         if (approval.LockedConsoleSas && !lockedConsole)
             throw new AuthenticationException("Unsolicited locked console secure attention");
+        if (ResumeSignInGrant is { } requestedGrant)
+        {
+            if (lockedConsole || !deviceChallenged || approval.SignInGrant != requestedGrant)
+                throw new AuthenticationException("Host did not confirm the sign-in handoff");
+        }
+        else if (approval.SignInGrant is { } grant)
+        {
+            if (!lockedConsole || approval.LockedConsoleSas || DirectControlEndpoint is null)
+                throw new AuthenticationException("Unexpected sign-in approval");
+            SignInGrant = grant;
+        }
         SupportsLockedConsoleSas = approval.LockedConsoleSas;
 
         var counts = new Dictionary<string, int>(approval.Capabilities.Length, StringComparer.Ordinal);

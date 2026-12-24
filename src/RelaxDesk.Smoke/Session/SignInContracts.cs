@@ -1,5 +1,5 @@
 using System.Diagnostics;
-using System.IO.Compression;
+using RelaxDesk.Windows.Media;
 using System.Net;
 using System.Net.Sockets;
 using System.Security.Cryptography;
@@ -66,20 +66,38 @@ internal static class SignInContracts
             Check((await HostStatusProtocol.Probe(new(access.Address, port), access.Pin, ct)).Reachable);
             await Reject(viewerKey, password + "x");
             await Reject(otherKey, password);
+            foreach (var enrollment in new[] { access.Id, Guid.NewGuid() })
+            {
+                using var retry = new SessionClient
+                {
+                    OpenDeviceKey = () => ECDsa.Create(viewerKey.ExportParameters(true)),
+                    ResumeSignInGrant = enrollment,
+                    PathPreference = ConnectionPathPreference.SpecifiedDirect,
+                    RequiredDirectEndpoint = new(access.Address, port)
+                };
+                try
+                {
+                    await retry.ConnectWithPassword(access.Address, port, access.Pin, user, password,
+                        (_, _) => throw new InvalidOperationException(), ct, reconnectOnly: true);
+                    throw new InvalidDataException("Desktop retry reentered sign-in");
+                }
+                catch (HostAdmissionException e) when (enrollment == access.Id && e.Reason == "admission-desktop-unavailable-v5") { }
+                catch (HostConsentRejectedException) when (enrollment != access.Id) { }
+            }
             Check(starts == 0);
             using var viewer = Client(viewerKey);
             long begin = Stopwatch.GetTimestamp();
             await Connect(viewer, password);
+            Check(viewer.SignInGrant == access.Id && viewer.DirectControlEndpoint == new ConnectionEndpoint(access.Address, port));
             Check(starts == 1 && viewer.Features.Length == 0 && viewer.Data is null && viewer.AudioData is null &&
                 viewer.ClipboardData is null && viewer.DisplayState?.Selected == display.Selected);
             Task Move(int x, long sequence, long generation) => Wire.Write(viewer.Control,
                 InputProtocol.Encode(new("move", X: x), sequence, generation), ct);
             await Move(1, 1, 1);
             var frame = await viewer.Video.Read(ct);
-            using var data = new DeflateStream(new MemoryStream(frame.Data), CompressionMode.Decompress);
-            var pixels = new byte[64 * 48 * 4];
-            data.ReadExactly(pixels);
-            Check(frame.KeyFrame && frame.DisplayGeneration == 1 && pixels.All(b => b == 123));
+            using var decoder = new MediaDecoder(() => throw new InvalidDataException(), preferHardware: false);
+            using var decoded = decoder.DecodePooled(frame);
+            Check(frame.KeyFrame && frame.DisplayGeneration == 1 && decoded is not null && decoded.Pixels.All(b => b == 123));
             var elapsed = Stopwatch.GetElapsedTime(begin);
             await Wire.Write(viewer.Control, new("display-ready-v2", 2, DisplayGeneration: 1), ct);
             await Move(2, 3, 2);

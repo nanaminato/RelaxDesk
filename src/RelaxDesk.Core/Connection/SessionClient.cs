@@ -202,6 +202,10 @@ public sealed partial class SessionClient : IDisposable
     public bool SupportsWallpaperThumbnail { get; private set; }
     public string[] RequestedFeatures { get; init; } = SessionCapabilities.All;
     public string[] Features { get; private set; } = [];
+    // Public enrollment ID, never a credential. The normal Host must authenticate
+    // the Viewer again and confirm that the same enrollment is still valid.
+    public Guid? ResumeSignInGrant { get; init; }
+    public Guid? SignInGrant { get; private set; }
     public bool SupportsLockedConsoleSas { get; private set; }
     public int RequestedInputVersion { get; init; } = InputProtocol.Version;
     public int InputVersion { get; private set; }

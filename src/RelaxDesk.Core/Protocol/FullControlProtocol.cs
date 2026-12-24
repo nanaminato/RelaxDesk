@@ -22,6 +22,9 @@ public static class FullControlProtocol
 
     public static void RequireCurrent(Packet packet, bool lockedConsole = false)
     {
+        if (packet.SignInGrant is { } grant && (grant == Guid.Empty ||
+            packet.Kind != Approved && (packet.Kind != PasswordRequest || !packet.ReconnectOnly || packet.RdpTakeover)))
+            throw new InvalidDataException("Invalid sign-in grant binding");
         if (lockedConsole)
         {
             if (SessionCapabilities.Validate(packet.Features).Length != 0)

@@ -11,6 +11,14 @@ public sealed record MediaFrame(MediaCodec Codec, long Sequence, long Timestamp1
 
 public static class MediaProtocol
 {
+    // Capture metadata v1 without dirty rectangles, moves or pointer shape.
+    public static byte[] EmptyCaptureMetadata()
+    {
+        var header = new byte[64];
+        BinaryPrimitives.WriteInt32LittleEndian(header, 1);
+        return header;
+    }
+
     public const int HeaderSize = 72, PayloadLimit = 32 * 1024 * 1024, MetadataLimit = 1024 * 1024;
     public const string Hevc = "hevc";
     public const string Av1 = "av1";

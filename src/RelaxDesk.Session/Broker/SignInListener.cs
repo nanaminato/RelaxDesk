@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using System.IO.Compression;
 using System.IO.Pipes;
 using System.Net;
 using System.Net.Security;
@@ -175,6 +174,13 @@ public static class SignInListener
                     await Wire.Write(control, new("denied-v2"), ct);
                     continue;
                 }
+                // During a WTS transition the old listener can still be reachable.
+                // A desktop reconnect must never start another sign-in worker.
+                if (hello.SignInGrant is { } grant)
+                {
+                    await Wire.Write(control, new(grant == access.Id ? "admission-desktop-unavailable-v5" : "denied-v2"), ct);
+                    continue;
+                }
             }
             catch (Exception) when (!stop.IsCancellationRequested) { continue; }
 
@@ -185,7 +191,7 @@ public static class SignInListener
             var requested = (hello.VideoSettings ?? VideoSettingsProtocol.Default) with { MaximumHeight = null };
             var (settings, flags) = new VideoPolicy(MaximumFramesPerSecond: 10).Apply(requested);
             string ticket = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
-            await Wire.Write(control, new(FullControlProtocol.Approved, Text: ticket, Capabilities: ["deflate"], Features: [],
+            await Wire.Write(control, new(FullControlProtocol.Approved, Text: ticket, Capabilities: ["deflate"], Features: [], SignInGrant: access.Id,
                 InputVersion: InputProtocol.Version, DisplayVersion: DisplayProtocol.TopologyVersion, DisplayState: topology,
                 VideoVersion: VideoSettingsProtocol.Version, VideoSettings: settings, VideoLimits: flags), ct);
             while (true)
@@ -250,15 +256,14 @@ public static class SignInListener
                 if (frame.Kind != ServiceDesktopKind.Secure || frame.Width != bounds.Width || frame.Height != bounds.Height ||
                     sequence != 0 && frame.Epoch != Interlocked.Read(ref sentEpoch))
                     throw new IOException("Sign-in desktop changed");
-                using var data = new MemoryStream();
-                using (var deflate = new DeflateStream(data, CompressionLevel.Fastest, true)) deflate.Write(frame.Pixels);
+                var (data, _) = DeflateBgra.Encode(frame.Pixels);
                 long encoded = Stopwatch.GetTimestamp();
                 using var write = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 write.CancelAfter(TimeSpan.FromSeconds(8));
                 await MediaProtocol.Write(media, new(MediaCodec.DeflateBgra, ++sequence,
                     (long)(begin * (10_000_000d / Stopwatch.Frequency)), frame.Width, frame.Height, true, false,
                     Stopwatch.GetElapsedTime(begin, capture).Ticks / 10, Stopwatch.GetElapsedTime(capture, encoded).Ticks / 10,
-                    [], data.ToArray(), 1, 1), write.Token);
+                    MediaProtocol.EmptyCaptureMetadata(), data, 1, 1), write.Token);
                 Interlocked.Exchange(ref sentEpoch, frame.Epoch);
             }
         }

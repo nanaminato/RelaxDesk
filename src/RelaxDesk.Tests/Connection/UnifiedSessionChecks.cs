@@ -24,11 +24,11 @@ internal static class UnifiedSessionChecks
         var profile=new Packet(FullControlProtocol.Request,Features:SessionCapabilities.All,
             InputVersion:InputProtocol.Version,DisplayVersion:DisplayProtocol.TopologyVersion,VideoVersion:VideoSettingsProtocol.Version);
         FullControlProtocol.RequireCurrent(profile);count++;
-        foreach(var bad in new[]{profile with{Features=[]},profile with{Features=SessionCapabilities.All[..^1]},profile with{InputVersion=0},profile with{DisplayVersion=0},profile with{VideoVersion=0},profile with{VideoVersion=VideoSettingsProtocol.Version-1}})
+        foreach(var bad in new[]{profile with{SignInGrant=Guid.NewGuid()},profile with{Kind=FullControlProtocol.PasswordRequest,ReconnectOnly=true,SignInGrant=Guid.Empty},profile with{Features=[]},profile with{Features=SessionCapabilities.All[..^1]},profile with{InputVersion=0},profile with{DisplayVersion=0},profile with{VideoVersion=0},profile with{VideoVersion=VideoSettingsProtocol.Version-1}})
         {try{FullControlProtocol.RequireCurrent(bad);throw new Exception("Old/partial profile accepted");}catch(InvalidDataException){count++;}}
         Check(!FullControlProtocol.IsRequest("full-control-request-v3"));
         foreach(string mode in audioRecoveryOnly ? new[]{"audio-recovery","audio-recovery-wrong-cert"} :
-                clipboardRecoveryOnly?new[]{"clipboard-recovery","clipboard-recovery-wrong-cert","clipboard-legacy"}:new[]{"all","alternate-transport","partial","old","input","display","video","video-over-cap","video-missing-reason","missing-file","missing-clipboard","missing-audio","reused-audio","bad-media-cert","bad-file-cert","bad-clipboard-cert","bad-audio-cert","bad-audio-ack","denied"})
+                clipboardRecoveryOnly?new[]{"clipboard-recovery","clipboard-recovery-wrong-cert","clipboard-legacy"}:new[]{"all","unsolicited-signin","alternate-transport","partial","old","input","display","video","video-over-cap","video-missing-reason","missing-file","missing-clipboard","missing-audio","reused-audio","bad-media-cert","bad-file-cert","bad-clipboard-cert","bad-audio-cert","bad-audio-ack","denied"})
         {
             bool alternate = mode == "alternate-transport" || clipboardRecoveryOnly || audioRecoveryOnly;
             var transport = new RecordingTransport();
@@ -49,6 +49,7 @@ internal static class UnifiedSessionChecks
                 ClipboardPull:alternate ? new string('E', 64) : null);
             response=mode switch
             {
+                "unsolicited-signin"=>response with{SignInGrant=Guid.NewGuid()},
                 "partial"=>response with{Features=[SessionCapabilities.ClipboardText]},
                 "old"=>response with{Kind="full-control-approved-v3"},
                 "input"=>response with{InputVersion=0},"display"=>response with{DisplayVersion=0},

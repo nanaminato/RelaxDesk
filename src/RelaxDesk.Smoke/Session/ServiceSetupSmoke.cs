@@ -212,9 +212,15 @@ internal static class ServiceSetupSmoke
         RejectPolicy(() => setup.SetLockedConsoleAccess(own, true, device, tlsPin, boot, envelope));
         services.Current = services.Current! with { Startup = 2 };
         setup.SetLockedConsoleAccess(own, true, device, tlsPin, boot, envelope);
+        Check(ServiceDeploymentTrust.ApprovedSignInHandoff(files, own, device, tlsPin, boot.Id));
+        Check(!ServiceDeploymentTrust.ApprovedSignInHandoff(files, parentReader.Value, device, tlsPin, boot.Id));
+        Check(!ServiceDeploymentTrust.ApprovedSignInHandoff(files, own, device, tlsPin, Guid.NewGuid()));
+        Check(!ServiceDeploymentTrust.ApprovedSignInHandoff(files, own, tlsPin, tlsPin, boot.Id));
+        Check(!ServiceDeploymentTrust.ApprovedSignInHandoff(files, own, device, device, boot.Id));
         Check(files.ReadState()!.Boot == boot && files.ReadBootSecret(boot.Id).SequenceEqual(envelope));
         Check(!File.ReadAllText(Path.Combine(files.Root, "broker-install.json")).Contains(Convert.ToBase64String(envelope)));
         setup.SetLockedConsoleAccess(own, false);
+        Check(!ServiceDeploymentTrust.ApprovedSignInHandoff(files, own, device, tlsPin, boot.Id));
         Check(files.ReadState()!.Boot is null && !Directory.EnumerateFiles(files.Root, "signin-*.bin").Any());
         Check(!ServiceDeploymentTrust.IsLockedConsoleAccessEnabled(files, own));
         Check(!ServiceDeploymentTrust.ApprovedLockedConsoleDevice(files, own, device, tlsPin));

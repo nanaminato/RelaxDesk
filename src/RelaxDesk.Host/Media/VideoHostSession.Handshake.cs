@@ -570,6 +570,7 @@ internal static partial class VideoHostSession
             await Wire.Write(control, new Packet(
                 FullControlProtocol.Approved,
                 Text: _ticket.Value,
+                SignInGrant: hello.SignInGrant,
                 Capabilities: approved.ToArray(),
                 Features: _features.Length == 0 ? null : _features,
                 DataTicket: _dataTicket?.Value,

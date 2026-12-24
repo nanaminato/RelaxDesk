@@ -276,6 +276,13 @@ internal sealed class HostAdmission(HostMediaIdentity identity, ShellBridge shel
         { await Status(tls, FullControlProtocol.InputUnavailable, handshake); return; }
         var policy = _totpPolicy.ReadPolicy();
         bool knownBeforeDecision = await Known(device);
+        if (hello.SignInGrant is { } grant)
+        {
+            if (!knownBeforeDecision || !hello.ReconnectOnly || !MachineAuthorizesHandoff(device, grant))
+            { await Status(tls, "denied-v2", handshake); return; }
+            if (!ConsoleReadyForHandoff())
+            { await Status(tls, "admission-desktop-unavailable-v5", handshake); return; }
+        }
         bool requiresTotp = !knownBeforeDecision && policy.Policy == DeviceAdmissionPolicy.TotpForNewDevices;
         HostSessionLog.Write($"admission_step=policy-evaluated known_device={knownBeforeDecision} totp_required={requiresTotp}");
         TotpAnswer? totpAnswer = null;
@@ -468,7 +475,7 @@ internal sealed class HostAdmission(HostMediaIdentity identity, ShellBridge shel
                         }
                     }
                 }
-                if (!replacing && serviceInputEnabled && IsMachineRecoveryCandidate(snapshot) &&
+                if (hello.SignInGrant is null && !replacing && serviceInputEnabled && IsMachineRecoveryCandidate(snapshot) &&
                     (totpAnswer is not null || await Known(device)) && MachineAuthorizesLockedDevice(device) &&
                     _totpPolicy.ReadPolicy() == policy && scope.BindTrustedDevice(device))
                 {
@@ -492,7 +499,8 @@ internal sealed class HostAdmission(HostMediaIdentity identity, ShellBridge shel
                 {
                     lifetime.Token.ThrowIfCancellationRequested();
                     if (_totpPolicy.ReadPolicy() != policy || shell.IsDeviceRevoked(device) ||
-                        (knownBeforeDecision && !Known(device).GetAwaiter().GetResult()))
+                        (knownBeforeDecision && !Known(device).GetAwaiter().GetResult()) ||
+                        hello.SignInGrant is { } id && (!ConsoleReadyForHandoff() || !MachineAuthorizesHandoff(device, id)))
                         throw new AuthenticationException("Admission changed before session approval.");
                     bool remember = totpAnswer?.RememberDevice == true || pendingConsent?.Remember == true;
                     string? credential = null;
@@ -582,6 +590,18 @@ internal sealed class HostAdmission(HostMediaIdentity identity, ShellBridge shel
         ShellBridge.Emit("desktop-unavailable", desktopReason: reason);
         await Status(tls, "admission-desktop-unavailable-v5", ct);
         return false;
+    }
+
+    private static bool ConsoleReadyForHandoff() =>
+        WindowsSessionAccess.Read() is { Denial: null, Locked: false, SessionId: > 0 } desktop &&
+        desktop.SessionId == desktop.ConsoleSessionId;
+
+    private bool MachineAuthorizesHandoff(string device, Guid grant)
+    {
+        if (Environment.GetEnvironmentVariable("RELAXDESK_SERVICE_INPUT") != "1") return false;
+        using var user = WindowsIdentity.GetCurrent();
+        return user.User is { } sid && ServiceDeploymentTrust.ApprovedSignInHandoff(
+            sid.Value, device, identity.Certificate.GetCertHashString(HashAlgorithmName.SHA256), grant);
     }
 
     private bool MachineAuthorizesLockedDevice(string device)

@@ -307,6 +307,14 @@ public static class ServiceDeploymentTrust
         files.ReadState() is { Ready: true, PendingDelete: false, LockedConsoleEnabled: true } state &&
         state.Owner == owner && state.LockedConsoleDevice == fingerprint && state.LockedConsoleTlsPin == tlsPin;
 
+    internal static bool ApprovedSignInHandoff(ServiceFilePolicy files, string owner, string device, string pin, Guid grant) =>
+        files.ReadState() is { Ready: true, PendingDelete: false, LockedConsoleEnabled: true, Boot: { Valid: true } boot } state &&
+        state.Owner == owner && boot.Id == grant && boot.Device == device && boot.Pin == pin &&
+        state.LockedConsoleDevice == device && state.LockedConsoleTlsPin == pin;
+
+    public static bool ApprovedSignInHandoff(string owner, string device, string pin, Guid grant) =>
+        ApprovedSignInHandoff(new ServiceFilePolicy(ServiceFilePolicy.MachineRoot), owner, device, pin, grant);
+
     public static bool ApprovedLockedConsoleDevice(string owner, string fingerprint, string tlsPin) =>
         ApprovedLockedConsoleDevice(new ServiceFilePolicy(ServiceFilePolicy.MachineRoot), owner, fingerprint, tlsPin);
 
