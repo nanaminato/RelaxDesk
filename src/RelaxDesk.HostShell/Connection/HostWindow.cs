@@ -330,7 +330,7 @@ internal sealed partial class HostWindow:Window
                                                                                                                    string address => Strings.Format("Ui.HostWindow.Text052",address.Contains(':') ? $"[{address}]" : address,Host.ListeningEndpoint!.Port),
                                                                                                                    null => ""
                                                                                                                }));
-    internal async Task StartSharing(string? address=null,int? number=null,string backend="auto",bool recovering=false)
+    internal async Task StartSharing(string? address=null,int? number=null,string backend="auto",bool recovering=false, bool atLogon=false)
     {
         if(ServiceSetupBusy || _savingLogin || _checkingInputDeployment || Host.Running ||
             _openingVirtualDisplay && _virtualSharingDisplay is null)return;
@@ -352,7 +352,7 @@ internal sealed partial class HostWindow:Window
                 _restartBackend = backend;
                 _sharingRequested = true;
                 SessionRdpAttach.Allow();
-                Host.RecordLifecycle("sharing_intent enabled=true source=user");
+                Host.RecordLifecycle($"sharing_intent enabled=true source={(atLogon ? "logon" : "user")}");
             }
             if (_openingVirtualDisplay && (_virtualSharingDisplay is null || _virtualDisplayGuard is not { HasExited: false }))
                 throw new IOException(Strings.Get("Host.VirtualDisplayTimeout"));

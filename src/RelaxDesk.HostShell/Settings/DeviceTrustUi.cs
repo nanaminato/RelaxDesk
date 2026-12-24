@@ -40,7 +40,7 @@ internal sealed partial class HostWindow
             }
             if (!FluentDialog.Confirm(this, Strings.Get("Admission.ClearTrustedDevices"), Strings.Get("Admission.Authentication"),
                 tone: FluentDialogTone.Warning, destructive: true)) return;
-            try { SetTrusted(await _deviceTrust.Clear()); }
+            try { if (await CanChangeBootTrust(null, TrustNotice)) SetTrusted(await _deviceTrust.Clear()); }
             catch (Exception error) when (IsTrustStorageError(error))
             { TrustNotice.Text = Strings.Get("Admission.TotpSaveFailed"); }
         };
@@ -161,6 +161,7 @@ internal sealed partial class HostWindow
     private async Task RevokeDevice(string fingerprint)
     {
         if (_trustBusy) return;
+        if (!await CanChangeBootTrust(fingerprint, TrustNotice)) return;
         _revokedDuringRun.Add(fingerprint);
         _trustBusy = true;
         ForgetDevice.IsEnabled = false;

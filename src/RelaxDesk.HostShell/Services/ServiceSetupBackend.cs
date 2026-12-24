@@ -1,5 +1,9 @@
 using System.Diagnostics;
 using System.IO;
+using System.Text.Json;
+using RelaxDesk.Core.Protocol;
+using RelaxDesk.Windows.Connection;
+using Microsoft.Win32;
 using System.Security.Principal;
 using RelaxDesk.Session.Broker;
 using RelaxDesk.Session.Deployment;
@@ -25,6 +29,9 @@ internal interface IServiceSetupBackend
     Task<int> Run(ServiceSetupPlan plan);
     Task<MachineServiceStatus> Inspect();
     Task<SessionAgentClient> Connect(CancellationToken ct);
+    Task<int> EnableBoot(string host, string device, string pin, string address, int port) => throw new NotSupportedException();
+    bool HasLogonStart() => false;
+    void RemoveLogonStart() { }
     Task<int> SetLockedConsoleAccess(string host, string? device, string? pin) => throw new NotSupportedException();
 }
 
@@ -47,6 +54,55 @@ internal sealed class ServiceSetupBackend : IServiceSetupBackend
         // UAC can be cancelled by the operator before it starts.
         await child.WaitForExitAsync();return child.ExitCode;
     }
+    private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
+    private const string RunName = "RelaxDesk.Host.SignIn";
+    private static string LogonCommand => $"\"{Path.Combine(AppContext.BaseDirectory, "RelaxDesk.HostShell.exe")}\" --logon --service-agent";
+
+    public bool HasLogonStart()
+    {
+        using var key = Registry.CurrentUser.OpenSubKey(RunKey);
+        return key?.GetValue(RunName) is string command && command.Equals(LogonCommand, StringComparison.OrdinalIgnoreCase);
+    }
+
+    public void RemoveLogonStart()
+    {
+        using var key = Registry.CurrentUser.OpenSubKey(RunKey, true);
+        if (key?.GetValue(RunName) is string command && command.Equals(LogonCommand, StringComparison.OrdinalIgnoreCase))
+            key.DeleteValue(RunName, false);
+    }
+
+    public async Task<int> EnableBoot(string host, string device, string pin, string address, int port)
+    {
+        var plan = await Prepare(host, false, null);
+        var (access, envelope) = await Task.Run(() => BootAccess.Create(address, port, device, pin,
+            PasswordLoginSettings.Read() ?? throw new IOException("Login required")));
+        var grant = Guid.NewGuid();
+        using var pipe = LocalAgentPipe.CreateAdminServer(grant, _owner);
+        var info = new ProcessStartInfo(plan.Helper) { UseShellExecute = true, Verb = "runas",
+            WorkingDirectory = plan.Package, WindowStyle = ProcessWindowStyle.Hidden };
+        foreach (var argument in new[] { "--enable-signin", grant.ToString("N"), _owner }) info.ArgumentList.Add(argument);
+        using var child = await OnSta(() => Process.Start(info) ?? throw new IOException("Service setup failed"));
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        await pipe.WaitForConnectionAsync(deadline.Token);
+        if (await Wire.Read(pipe, deadline.Token, 2048) != new Packet("enrollment-ready")) throw new IOException();
+        LocalAgentPipe.AuthenticateAdminWorker(pipe, child.Id, plan.Helper);
+        using var key = Registry.CurrentUser.CreateSubKey(RunKey);
+        if (LogonCommand.Length > 260 || !File.Exists(Path.Combine(AppContext.BaseDirectory, "RelaxDesk.HostShell.exe")))
+            throw new IOException("Invalid logon command");
+        var previous = key.GetValue(RunName);
+        if (previous is not null && !HasLogonStart()) throw new IOException("Startup entry conflict");
+        key.SetValue(RunName, LogonCommand);
+        bool applied = false;
+        try
+        {
+            await Wire.Write(pipe, new("signin-enrollment", Text: JsonSerializer.Serialize(access), Data: envelope), deadline.Token);
+            await child.WaitForExitAsync();
+            applied = child.ExitCode == 0;
+            return child.ExitCode;
+        }
+        finally { if (!applied && previous is null) RemoveLogonStart(); }
+    }
+
     public async Task<int> SetLockedConsoleAccess(string host, string? device, string? pin)
     {
         var plan = await Prepare(host, false, null);

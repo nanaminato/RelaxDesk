@@ -114,6 +114,8 @@ Host 在输入授权和显示代次校验期间预订管理员输入管道的写
 
 锁屏、UAC 安全桌面和管理员窗口具有单独的访问限制。不能据服务已安装推断远程登录、UAC 控制或重启后自动共享可用；支持范围与待验证项见[路线](ROADMAP.md)及[服务说明](guides/SERVICE-SETUP-UI.md)。
 
+显式开启[开机访问](design/UNATTENDED-ACCESS.md#开机访问的局域网实现)后，登录前的受限 LocalService 进程只处理局域网登录连接。Broker 独立复核授权及设备签名，控制台 Worker 只在经核实的登录桌面采集和输入。登录完成后释放该连接，授权账户中的可见 HostShell 重新建立普通共享。
+
 采集与呈现的计时口径见[性能基准](BENCHMARKS.md)。
 
 Windows Server 管理员账户（包括本机内置 Administrator、域 Administrator 及其他高权限交互式管理员令牌）可以直接安装并从当前交互会话发起共享。界面为网络 Host 创建同一登录会话的中等完整性受限令牌，将令牌所有者与默认 DACL 调整为当前用户并保留登录 SID，管理员组在子进程中为仅拒绝，Host 启动时仍执行自己的权限检查。现有系统服务继续负责经授权的高权限输入，详见[系统服务设置](guides/SERVICE-SETUP-UI.md)。

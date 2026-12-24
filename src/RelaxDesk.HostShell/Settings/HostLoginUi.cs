@@ -43,6 +43,7 @@ internal sealed partial class HostWindow
             try
             {
                 var verifier = await Task.Run(() => PasswordVerifier.Create(userName, secret));
+                if (!await CanChangeBootTrust(null, LoginNotice)) return;
                 SetTrusted(await _deviceTrust.Clear());
                 PasswordLoginSettings.Save(verifier);
                 LocalizedText.Bind<TextBlock>(loginOverview,"Text","Ui.HostLoginUi.Text383",verifier.UserName);

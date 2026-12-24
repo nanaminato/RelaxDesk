@@ -28,6 +28,17 @@ internal static class ServiceSetupVerification
         internal MachineServiceStatus Current=new(false,0,0,false);
         internal Func<CancellationToken,Task<SessionAgentClient>>? Connector;
         internal int Connections;
+        internal bool AtLogon;
+        public bool HasLogonStart() => AtLogon;
+        public void RemoveLogonStart() => AtLogon = false;
+        public Task<int> EnableBoot(string host, string device, string pin, string address, int port)
+        {
+            if (Code != 0) return Task.FromResult(Code);
+            Current = Current with { Boot = new(Guid.NewGuid(), address, port, device, pin),
+                LockedConsoleDevice = device, LockedConsoleEnabled = true };
+            AtLogon = true;
+            return Task.FromResult(0);
+        }
         internal (string? Device, string? Pin) LockedAccess;
         public Task<ServiceSetupPlan> Prepare(string host,bool uninstall,bool? automatic)
         {
@@ -41,7 +52,7 @@ internal static class ServiceSetupVerification
         public Task<int> SetLockedConsoleAccess(string host, string? device, string? pin)
         {
             LockedAccess = (device, pin);
-            Current = Current with { LockedConsoleEnabled = device is not null, LockedConsoleDevice = device };
+            Current = Current with { LockedConsoleEnabled = device is not null, LockedConsoleDevice = device, Boot = null };
             return Task.FromResult(0);
         }
     }
@@ -81,6 +92,33 @@ internal static class ServiceSetupVerification
             await window.EnableSystemService();check(!window.ServiceReady&&window.ServiceRequired&&!window.Host.Running&&window.SetupNotice.Contains("连接失败")&&backend.Runs==runs);
             backend.Connector=ct=>SessionAgentClient.ConnectTest(name,Environment.ProcessId,ct);await window.EnableSystemService();
             check(window.ServiceReady&&backend.Runs==runs&&!window.Host.Running);
+            backend.Current = new(true, 4, 2, false, AdminWorkerDeployment.Verified);
+            await window.InspectServiceInstallation();
+            using var local = new TcpListener(IPAddress.Loopback, 0);
+            local.Start();
+            int port = ((IPEndPoint)local.LocalEndpoint).Port;
+            local.Stop();
+            await window.StartSharing("127.0.0.1", port, "test-hardware");
+            await until(() => window.Status == "等待连接");
+            await window.VerifyBootSettings(check, async () =>
+            {
+                backend.Code = 1223;
+                await window.ChangeLockedAccess(true, true);
+                check(!backend.AtLogon && window.CanEnableBoot);
+                backend.Code = 0;
+                await window.ChangeLockedAccess(true, true);
+                check(backend.AtLogon && !window.CanEnableBoot && backend.Current.Boot?.Port == port &&
+                    window.BootStatus.Contains(port.ToString()));
+                await window.StopSharing();
+                await window.Host.Finished;
+                await window.DisconnectService();
+                window.ServiceRequired = false;
+                await until(() => Volatile.Read(ref released) >= 3);
+                await window.RestoreService(false, false);
+                check(window.ServiceReady && window.ServiceRequired && !window.Host.Running);
+                await window.ChangeLockedAccess(false);
+                check(!backend.AtLogon && backend.Current.Boot is null);
+            });
             Directory.CreateDirectory(output);
             window.ShowPage(false);
             foreach(var size in new[]{(1040d,780d),(840d,650d)})

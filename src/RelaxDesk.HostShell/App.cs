@@ -117,7 +117,8 @@ public sealed class App:Application
                 try
                 {
                     var window=new HostWindow(){ShowActivated=!logon};
-                    if(serviceMode){window.ServiceRequired=true;window.Loaded+=async(_,_)=>await window.ConnectService();}
+                    if (serviceMode) window.ServiceRequired = true;
+                    window.Loaded += async (_, _) => await window.RestoreService(logon, serviceMode);
                     app.Run(window);
                 }
                 finally{instance.ReleaseMutex();}

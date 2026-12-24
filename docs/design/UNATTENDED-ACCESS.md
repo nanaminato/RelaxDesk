@@ -72,6 +72,16 @@ Windows Host 的 `--locked-console-transport-contract` 将设备证明、Broker 
 4. 保存 [MSTSC 日志](../acceptance/RDP-DISCONNECT-INVESTIGATION.md)。成功时应能关联 `locked_console_device_verified`、`locked_console_session_recovered`、`locked_console_worker_ready` 和 `service_desktop_transition`，并确认原 Host PID 没有改变。如果生产环境拒绝附加，保存 `locked_console_recovery_failed` 的 Win32 错误码以及当前控制台、原 WTS 会话和 Broker 版本。
 5. 验证密码错误和未授权设备不能触发恢复。点击「撤销授权」，再验证旧锁屏租约终止且新连接不能取得锁屏权限。
 
+## 开机访问的局域网实现
+
+配置步骤见[开机后远程登录](../guides/SERVICE-SETUP-UI.md#开机后远程登录实验性局域网)。默认关闭。部署收据中的 Boot 记录绑定当前锁屏授权、Viewer 指纹、TLS 指纹、监听选择和随机授权 ID。管理员确认后，单独的受保护文件保存经机器范围 DPAPI-NG 加密的证书和密码校验数据。只有 SYSTEM 和管理员有文件读取权限。撤销、卸载、移除 Worker 或改为手动启动时清理开机凭据。登录启动项为当前用户 Run 下的 RelaxDesk.Host.SignIn，普通共享只在授权与本机启动配置仍匹配时恢复。
+
+登录前由 SCM Broker 检查物理控制台。无用户令牌必须同时有明确的空 WTS 用户名。系统已恢复锁定会话时，要求授权 SID 与该次登录实例匹配。Broker 用禁用额外特权的 LocalService 令牌启动独立监听进程，凭据只发给通过本机管道核对过的子进程。监听进程验证密码和设备签名，Broker 再独立发起绑定 TLS 指纹的单次设备挑战。两次验证通过后才在控制台启动受保护的 Worker。服务自身不采集或处理网络媒体。
+
+Worker 只允许本次授权的 Winlogon 输入桌面，采集前后以及输入提交时复查。复用现有锁屏握手、访问门、显示呈现确认与 Worker 代次。控制台改变、身份改变、授权撤销或离开登录桌面时结束访问，普通共享需要全新连接。登录前阶段使用独立 TCP/TLS 视频票据，主屏无损 Deflate，最多 8,294,400 像素。此路径不包含 UDP、设备 ID 或跨账户控制。
+
+运行 `dotnet run --project src/RelaxDesk.Smoke -c Release -- --signin-contracts` 验证机器加密回读、回环 TLS、密码、设备证明、实际视频解压和输入屏障。该用例模拟控制台、Broker 决策和输入。另用 `--session-contracts` 检查登录作用域和安全桌面采集权限。实机验证还需核对登录前后证书一致、服务停止后监听退出、断开后按键释放、权限撤销和升级清理。
+
 ## 未测试
 
 自动附加和锁屏恢复按[无人值守验收](../acceptance/UNATTENDED-RDP-ACCEPTANCE.md)复测。注销、开机无人登录、Windows Home 物理桌面、无显示输出均需独立验证。
