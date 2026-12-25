@@ -108,7 +108,8 @@ public sealed partial class RemoteSessionActivity
     void ApplyExternalInputPreferences()
     {
         if (inputRouter is null) return;
-        inputRouter.KeyboardMode = ExternalInputPreferences.ReadKeyboardInputMode(this);
+        inputRouter.SupportsHostTextInjectionPolicy = session?.SupportsTextInjectionPolicy == true;
+        inputRouter.KeyboardMode = ExternalInputPreferences.ReadKeyboardInputMode(this, deviceId);
         inputRouter.ScrollMode = ExternalInputPreferences.ReadScrollMode(this);
         inputRouter.EdgeAutoPanEnabled = ExternalInputPreferences.ReadEdgeAutoPan(this);
         UpdateImeInputType();

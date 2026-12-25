@@ -280,6 +280,14 @@ internal sealed partial class RemoteDesktopSession
                     continue;
                 }
 
+                if (packet.Kind == TextInjectionProtocol.StatusKind && client.SupportsTextInjectionPolicy)
+                {
+                    if (!TextInjectionProtocol.ValidStatusPacket(packet))
+                        throw new InvalidDataException("Invalid text injection status");
+                    TextInjectionStatusReceived?.Invoke(packet.Text!);
+                    continue;
+                }
+
                 if (VideoSettingsProtocol.IsState(packet.Kind))
                 {
                     if (videoSettings!.Receive(packet)) RequestKeyFrame();

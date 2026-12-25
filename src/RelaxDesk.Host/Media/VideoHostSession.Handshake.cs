@@ -134,6 +134,9 @@ internal static partial class VideoHostSession
         private bool _recoverQuicControl;
         private bool _supportsVideoPause;
         private bool _supportsWallpaperThumbnail;
+        private bool _supportsTextInjectionPolicy;
+        private long _lastTextStatusTick;
+        private string? _lastTextStatusReported;
         private bool _videoScaling;
 
         // Disposables owned across session lifetime (disposed in reverse order in DisposeAsync)
@@ -580,6 +583,10 @@ internal static partial class VideoHostSession
             if (_supportsVideoPause) approved.Add(VideoPauseProtocol.Capability);
             _supportsWallpaperThumbnail = hello.Capabilities?.Contains(WallpaperThumbnailProtocol.Capability) == true;
             if (_supportsWallpaperThumbnail) approved.Add(WallpaperThumbnailProtocol.Capability);
+            _supportsTextInjectionPolicy = !_lockedConsole && hello.InputVersion == InputProtocol.Version &&
+                (elevated is null || elevated.SupportsTextInjectionPolicy) &&
+                hello.Capabilities?.Contains(TextInjectionProtocol.Capability) == true;
+            if (_supportsTextInjectionPolicy) approved.Add(TextInjectionProtocol.Capability);
 
             await Wire.Write(control, new Packet(
                 FullControlProtocol.Approved,

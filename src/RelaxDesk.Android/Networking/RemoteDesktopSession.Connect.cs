@@ -114,6 +114,7 @@ internal sealed partial class RemoteDesktopSession
         SignInEndpoint = client.DirectControlEndpoint;
         SignInRelay = client.SignInRelay;
         SupportsSecureAttention = client.SupportsLockedConsoleSas;
+        SupportsTextInjectionPolicy = client.SupportsTextInjectionPolicy;
         SupportsVideoScaling = client.SupportsVideoScaling;
         Volatile.Write(ref supportsVideoPause, client.SupportsVideoPause ? 1 : 0);
         if (client.SupportsVideoPause && Volatile.Read(ref videoPaused) != 0)
@@ -364,6 +365,7 @@ internal sealed partial class RemoteDesktopSession
             RequestVideoScaling = !OriginalPicture,
             RequestVideoPause = true,
             RequestWallpaperThumbnail = RequestWallpaperThumbnail,
+            RequestTextInjectionPolicy = true,
             RequestedInitialVideoSettings = offeredPreferences.StartupSettings(allowScaling: !OriginalPicture, originalPicture: OriginalPicture),
             RequestPointerCompression = true,
             RequestFileResume = true,

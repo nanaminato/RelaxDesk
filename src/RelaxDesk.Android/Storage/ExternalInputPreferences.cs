@@ -16,6 +16,34 @@ internal static class ExternalInputPreferences
     const string KeyHintMouseShown = "hint_external_mouse_shown";
     const string KeyHintKeyboardShown = "hint_external_keyboard_shown";
 
+    public static KeyboardInputMode ReadKeyboardInputMode(Context context, Guid deviceId)
+    {
+        if (deviceId == Guid.Empty) return ReadKeyboardInputMode(context);
+        using var prefs = context.GetSharedPreferences(PrefsName, FileCreationMode.Private);
+        string deviceKey = KeyKeyboardInputMode + "_" + deviceId.ToString("N");
+        if (prefs is not null && prefs.Contains(deviceKey))
+        {
+            int raw = prefs.GetInt(deviceKey, (int)KeyboardInputMode.Auto);
+            return raw is >= (int)KeyboardInputMode.Auto and <= (int)KeyboardInputMode.TextInput
+                ? (KeyboardInputMode)raw
+                : KeyboardInputMode.Auto;
+        }
+        return ReadKeyboardInputMode(context);
+    }
+
+    public static void WriteKeyboardInputMode(Context context, Guid deviceId, KeyboardInputMode mode)
+    {
+        if (deviceId == Guid.Empty)
+        {
+            WriteKeyboardInputMode(context, mode);
+            return;
+        }
+        using var prefs = context.GetSharedPreferences(PrefsName, FileCreationMode.Private);
+        using var editor = prefs?.Edit();
+        editor?.PutInt(KeyKeyboardInputMode + "_" + deviceId.ToString("N"), (int)mode);
+        editor?.Apply();
+    }
+
     public static KeyboardInputMode ReadKeyboardInputMode(Context context)
     {
         using var prefs = context.GetSharedPreferences(PrefsName, FileCreationMode.Private);

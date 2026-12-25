@@ -105,6 +105,58 @@ static class InputChecks
         Check(!PointerPosition.TryNormalize(double.NaN,0,800,600,1920,1080,true,out _,out _));
         Check(!PointerPosition.TryNormalize(0,0,0,600,1920,1080,false,out _,out _));
         Check(!PointerPosition.TryNormalize(0,0,800,600,0,1080,false,out _,out _));
+
+        // Text injection policy v1 protocol contracts
+        foreach (string mode in new[] { TextInjectionProtocol.ModeAuto, TextInjectionProtocol.ModeScancodePreferred, TextInjectionProtocol.ModeUnicode })
+        {
+            var textInput = new RemoteInput("text", Text: "hello VM", TextMode: mode);
+            Check(InputProtocol.Valid(textInput));
+            var encoded = InputProtocol.Encode(textInput, 10);
+            Check(InputProtocol.ValidPacket(encoded, allowTextMode: true));
+            Check(!InputProtocol.ValidPacket(encoded, allowTextMode: false));
+            using var ms = new MemoryStream();
+            await Wire.Write(ms, encoded);
+            ms.Position = 0;
+            Check(await Wire.Read(ms) == encoded);
+            Check(!encoded.ToString().Contains("hello VM") && !textInput.ToString().Contains("hello VM"));
+
+            var legacyGate = new AccessGate();
+            legacyGate.Approve(inputVersion: 2, allowTextMode: false);
+            Check(!legacyGate.Accept(encoded));
+            Check(legacyGate.Accept(InputProtocol.Encode(new RemoteInput("text", Text: "legacy"), 11)));
+
+            var policyGate = new AccessGate();
+            policyGate.Approve(inputVersion: 2, allowTextMode: true);
+            Check(policyGate.Accept(encoded));
+            Check(!policyGate.Accept(encoded)); // replay rejected
+        }
+        foreach (var badTextMode in new RemoteInput[]
+        {
+            new("text", Text: "ok", TextMode: "invalid"),
+            new("text", Text: "ok", TextMode: ""),
+            new("key", VirtualKey: 65, TextMode: TextInjectionProtocol.ModeAuto),
+            new("move", X: 1, TextMode: TextInjectionProtocol.ModeAuto),
+            new("button", Button: 1, TextMode: TextInjectionProtocol.ModeScancodePreferred),
+            new("wheel", WheelY: 120, TextMode: TextInjectionProtocol.ModeUnicode),
+            new("release", TextMode: TextInjectionProtocol.ModeAuto),
+            new("sas", TextMode: TextInjectionProtocol.ModeAuto)
+        })
+        {
+            Check(!InputProtocol.Valid(badTextMode));
+        }
+        foreach (string status in new[] { TextInjectionProtocol.StatusScancode, TextInjectionProtocol.StatusUnicodeFallback, TextInjectionProtocol.StatusUnavailable })
+        {
+            var statusPacket = TextInjectionProtocol.StatusPacket(7, status);
+            Check(TextInjectionProtocol.ValidStatusPacket(statusPacket));
+            using var ms = new MemoryStream();
+            await Wire.Write(ms, statusPacket);
+            ms.Position = 0;
+            Check(await Wire.Read(ms) == statusPacket);
+        }
+        Check(!TextInjectionProtocol.ValidStatusPacket(new Packet(TextInjectionProtocol.StatusKind, 0, Text: TextInjectionProtocol.StatusScancode)));
+        Check(!TextInjectionProtocol.ValidStatusPacket(new Packet(TextInjectionProtocol.StatusKind, 1, Text: "unknown")));
+        Check(!TextInjectionProtocol.ValidStatusPacket(new Packet(TextInjectionProtocol.StatusKind, 1, Text: TextInjectionProtocol.StatusScancode, Width: 1)));
+
         Console.WriteLine($"PASS {count} extended input protocol/state/letterbox contracts; no Windows input");return count;
     }
 }

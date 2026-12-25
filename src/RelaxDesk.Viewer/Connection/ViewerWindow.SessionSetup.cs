@@ -418,6 +418,7 @@ public sealed partial class ViewerWindow
                 RequestedFeatures = target.Features,
                 RequestPointerCompression = true,
                 RequestPointerSync = window._requestPointerSyncForVerification,
+                RequestTextInjectionPolicy = true,
                 RequestVideoScaling = requestVideoScaling,
                 RequestClipboardRecovery = true,
                 RequestAudioRecovery = true,
@@ -642,6 +643,7 @@ public sealed partial class ViewerWindow
                     Interlocked.Exchange(ref window._captureManualThumbnailPending, 1);
                     RequestManualRefresh();
                 });
+            window._supportsTextInjectionPolicy = _connection.SupportsTextInjectionPolicy;
             if (_connection.SupportsWallpaperThumbnail && window.ThumbnailMode == ThumbnailSourceMode.Wallpaper)
                 window._outgoing.TryWrite(WallpaperThumbnailProtocol.Request(Interlocked.Increment(ref window._sequence), window.KnownWallpaperSha256));
             if (target.FullScreen && !window._fullScreen) window.ToggleFullScreen();

@@ -74,7 +74,9 @@ public sealed partial class RemoteSessionActivity
         Section("session_menu_group_tools");
         Row(Resource.Drawable.ic_fluent_copy_24, "session_clipboard_files", null, () => ShowShareMenu(), chevron: true);
         Row(Resource.Drawable.ic_fluent_keyboard_24, "keyboard_input_mode_title",
-            AndroidStrings.Get(KeyboardInputModeLabelKey(ExternalInputPreferences.ReadKeyboardInputMode(this))),
+            AndroidStrings.Get(KeyboardInputModeLabelKey(
+                ExternalInputPreferences.ReadKeyboardInputMode(this, deviceId),
+                session?.SupportsTextInjectionPolicy == true)),
             ShowKeyboardInputModeDialog, chevron: true);
         if (deviceId != Guid.Empty && DeviceThumbnailStore.IsEnabled(this))
         {
@@ -91,9 +93,11 @@ public sealed partial class RemoteSessionActivity
         FluentUi.ShowBottomSheet(this, sheet, sheetCard);
     }
 
-    static string KeyboardInputModeLabelKey(RelaxDesk.Mobile.Media.Input.KeyboardInputMode mode) => mode switch
+    static string KeyboardInputModeLabelKey(RelaxDesk.Mobile.Media.Input.KeyboardInputMode mode, bool hostSupportsPolicy) => mode switch
     {
-        RelaxDesk.Mobile.Media.Input.KeyboardInputMode.ScancodePreferred => "keyboard_input_mode_scancode",
+        RelaxDesk.Mobile.Media.Input.KeyboardInputMode.ScancodePreferred => hostSupportsPolicy
+            ? "keyboard_input_mode_scancode"
+            : "keyboard_input_mode_scancode_legacy",
         RelaxDesk.Mobile.Media.Input.KeyboardInputMode.TextInput => "keyboard_input_mode_text",
         _ => "keyboard_input_mode_auto"
     };
@@ -106,16 +110,50 @@ public sealed partial class RemoteSessionActivity
             RelaxDesk.Mobile.Media.Input.KeyboardInputMode.ScancodePreferred,
             RelaxDesk.Mobile.Media.Input.KeyboardInputMode.TextInput
         ];
-        var current = ExternalInputPreferences.ReadKeyboardInputMode(this);
-        AndroidTheme.CreateDialogBuilder(this)
+        bool hostSupportsPolicy = session?.SupportsTextInjectionPolicy == true;
+        var current = ExternalInputPreferences.ReadKeyboardInputMode(this, deviceId);
+        var builder = AndroidTheme.CreateDialogBuilder(this)
             .SetTitle(AndroidStrings.Get("keyboard_input_mode_title"))!
-            .SetSingleChoiceItems(modes.Select(m => AndroidStrings.Get(KeyboardInputModeLabelKey(m))).ToArray(),
+            .SetSingleChoiceItems(modes.Select(m => AndroidStrings.Get(KeyboardInputModeLabelKey(m, hostSupportsPolicy))).ToArray(),
                 Math.Max(0, Array.IndexOf(modes, current)), (sender, e) =>
                 {
-                    ExternalInputPreferences.WriteKeyboardInputMode(this, modes[e.Which]);
+                    ExternalInputPreferences.WriteKeyboardInputMode(this, deviceId, modes[e.Which]);
                     ApplyExternalInputPreferences();
                     (sender as Dialog)?.Dismiss();
                 })!
+            .SetNegativeButton(AndroidStrings.Get("cancel"), (_, _) => { })!;
+        if (session?.Transfers?.CanCopy == true)
+        {
+            builder.SetNeutralButton(AndroidStrings.Get("send_text_to_remote_clipboard"), (_, _) => ShowSendTextToClipboardDialog());
+        }
+        builder.Show();
+    }
+
+    void ShowSendTextToClipboardDialog()
+    {
+        if (session?.Transfers is not { CanCopy: true } target || IsFinishing || IsDestroyed) return;
+        var input = new EditText(this)
+        {
+            Hint = AndroidStrings.Get("send_text_to_remote_clipboard_hint")
+        };
+        input.SetMinLines(2);
+        input.SetMaxLines(6);
+        int pad = Dp(16);
+        var container = new FrameLayout(this);
+        container.SetPadding(pad, Dp(8), pad, 0);
+        container.AddView(input, new FrameLayout.LayoutParams(-1, -2));
+
+        AndroidTheme.CreateDialogBuilder(this)
+            .SetTitle(AndroidStrings.Get("send_text_to_remote_clipboard"))!
+            .SetMessage(AndroidStrings.Get("send_text_to_remote_clipboard_notice"))!
+            .SetView(container)!
+            .SetPositiveButton(AndroidStrings.Get("send_text_to_remote_clipboard_action"), (_, _) =>
+            {
+                string? value = input.Text;
+                if (string.IsNullOrEmpty(value)) return;
+                bool queued = session?.Transfers == target && target.Send(value);
+                ShareMessage(queued ? "queued" : "unavailable");
+            })!
             .SetNegativeButton(AndroidStrings.Get("cancel"), (_, _) => { })!
             .Show();
     }

@@ -24,16 +24,18 @@ public sealed class AdminInputConnection : IAsyncDisposable
     private string? _selectedDisplay;
     private int _closing;
 
-    private AdminInputConnection(NamedPipeServerStream pipe, Guid grant)
+    private AdminInputConnection(NamedPipeServerStream pipe, Guid grant, bool supportsTextInjectionPolicy)
     {
         _pipe = pipe;
         _binding = grant.ToString("N");
+        SupportsTextInjectionPolicy = supportsTextInjectionPolicy;
         _heartbeat = RunHeartbeat();
     }
 
     public Task Completion => _heartbeat;
     public ServiceDesktopConnection? Desktop { get; internal set; }
     public bool LockedConsole { get; internal set; }
+    public bool SupportsTextInjectionPolicy { get; }
     internal void FailDesktop() => Close();
 
     public bool RequestSecureAttention(long desktopEpoch)
@@ -56,12 +58,15 @@ public sealed class AdminInputConnection : IAsyncDisposable
             await server.WaitForConnectionAsync(deadline.Token);
             var ready = await Wire.Read(server, deadline.Token, 2048);
             LocalAgentPipe.AuthenticateAdminWorker(server, workerPid, workerImage, elevatedOwner, systemWorker, signInSession);
-            if (elevatedOwner is not null && ready == new Packet("admin-input-consent-denied", Origin: grant.ToString("N")))
+            string binding = grant.ToString("N");
+            if (elevatedOwner is not null && ready == new Packet("admin-input-consent-denied", Origin: binding))
                 throw new AdminInputConsentDeniedException();
-            if (ready != new Packet(AdminInputChannel.Ready, Origin: grant.ToString("N")))
+            bool supportsTextPolicy = ready.Capabilities is [TextInjectionProtocol.Capability];
+            if ((ready.Capabilities is not null && !supportsTextPolicy) ||
+                ready with { Capabilities = null } != new Packet(AdminInputChannel.Ready, Origin: binding))
                 throw new SecurityException("Administrator worker readiness rejected");
             deadline.Token.ThrowIfCancellationRequested();
-            return new(server, grant);
+            return new(server, grant, supportsTextPolicy);
         }
         catch
         {

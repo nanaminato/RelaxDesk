@@ -34,9 +34,17 @@ public sealed class KeyboardInputEngine
     private char _lastDedupChar;
 
     public KeyboardInputMode Mode { get; set; } = KeyboardInputMode.Auto;
+    public bool SupportsHostTextInjectionPolicy { get; set; }
     public InputOwnershipTracker Ownership => _ownership;
     public ModifierStateManager Modifiers => _modifiers;
     public bool IsImeComposing => _composingText.Length > 0;
+
+    public string? CurrentTextMode() => !SupportsHostTextInjectionPolicy ? null : Mode switch
+    {
+        KeyboardInputMode.ScancodePreferred => TextInjectionProtocol.ModeScancodePreferred,
+        KeyboardInputMode.TextInput => TextInjectionProtocol.ModeUnicode,
+        _ => TextInjectionProtocol.ModeAuto
+    };
 
     public KeyboardInputEngine(InputOwnershipTracker? ownership = null)
     {
@@ -108,6 +116,17 @@ public sealed class KeyboardInputEngine
 
         if (_modifiers.HasAnyUiModifierActive)
             return HandleUiModifiedText(value, clearComposing: false);
+
+        if (SupportsHostTextInjectionPolicy)
+        {
+            string route = Mode switch
+            {
+                KeyboardInputMode.ScancodePreferred => "ime_host_scancode",
+                KeyboardInputMode.TextInput => "ime_host_unicode",
+                _ => "ime_host_auto"
+            };
+            return new KeyboardDispatchResult(BuildUnicodeChunks(value, CurrentTextMode()), Consumed: true, RouteKind: route);
+        }
 
         if (Mode == KeyboardInputMode.ScancodePreferred &&
             value.Length == 1 &&
@@ -257,6 +276,23 @@ public sealed class KeyboardInputEngine
                               (metaState & (AndroidInputConstants.MetaCtrlOn | AndroidInputConstants.MetaMetaOn)) != 0 ||
                               ((metaState & AndroidInputConstants.MetaAltLeftOn) != 0 && (metaState & AndroidInputConstants.MetaAltRightOn) == 0);
 
+        if (SupportsHostTextInjectionPolicy &&
+            Mode == KeyboardInputMode.ScancodePreferred &&
+            isPrintable &&
+            !shortcutActive &&
+            !_modifiers.HasAnyUiModifierActive &&
+            unicodeChar is > 0 and <= 0xFFFF)
+        {
+            char ch = (char)unicodeChar;
+            if (!char.IsControl(ch))
+            {
+                if (!isDown) return new KeyboardDispatchResult([], Consumed: true, RouteKind: "ime_key_up");
+                if (!canSend) return new KeyboardDispatchResult([], Consumed: true, RouteKind: "gated");
+                RecordDedup(keycode, ch, timestampMs);
+                return new KeyboardDispatchResult(BuildUnicodeChunks(ch.ToString(), CurrentTextMode()), Consumed: true, RouteKind: "ime_key_host_text");
+            }
+        }
+
         if (!isPrintable || shortcutActive || _modifiers.HasAnyUiModifierActive || Mode == KeyboardInputMode.ScancodePreferred)
         {
             if (AndroidKeyTable.TryMap(scanCode, keycode, out var mapping))
@@ -294,7 +330,7 @@ public sealed class KeyboardInputEngine
                 if (!isDown) return new KeyboardDispatchResult([], Consumed: true, RouteKind: "ime_key_up");
                 if (!canSend) return new KeyboardDispatchResult([], Consumed: true, RouteKind: "gated");
                 RecordDedup(keycode, ch, timestampMs);
-                return new KeyboardDispatchResult(BuildUnicodeChunks(ch.ToString()), Consumed: true, RouteKind: "ime_key_unicode");
+                return new KeyboardDispatchResult(BuildUnicodeChunks(ch.ToString(), CurrentTextMode()), Consumed: true, RouteKind: "ime_key_unicode");
             }
         }
 
@@ -410,7 +446,7 @@ public sealed class KeyboardInputEngine
         // Multi-char or non-ASCII text: release OneShot UI modifiers first, then emit Unicode text.
         List<RemoteInput> outputsFallback = [];
         bool changed = AppendOneShotReleases(outputsFallback);
-        outputsFallback.AddRange(BuildUnicodeChunks(text));
+        outputsFallback.AddRange(BuildUnicodeChunks(text, CurrentTextMode()));
         return new KeyboardDispatchResult(outputsFallback.ToArray(), Consumed: true, ClearImeComposing: clearComposing,
             ModifiersChanged: changed, RouteKind: "ime_unicode_after_mod");
     }
@@ -434,7 +470,7 @@ public sealed class KeyboardInputEngine
         return true;
     }
 
-    public static RemoteInput[] BuildUnicodeChunks(string text)
+    public static RemoteInput[] BuildUnicodeChunks(string text, string? textMode = null)
     {
         if (string.IsNullOrEmpty(text)) return [];
         List<RemoteInput> chunks = [];
@@ -447,7 +483,7 @@ public sealed class KeyboardInputEngine
             if (length <= 0) break;
             string chunk = text.Substring(offset, length);
             if (InputProtocol.TextValid(chunk))
-                chunks.Add(new RemoteInput("text", Text: chunk));
+                chunks.Add(new RemoteInput("text", Text: chunk, TextMode: textMode));
             offset += length;
         }
         return chunks.ToArray();

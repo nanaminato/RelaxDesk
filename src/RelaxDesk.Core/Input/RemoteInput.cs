@@ -1,10 +1,12 @@
 using System.Text;
+using System.Text.Json.Serialization;
 using RelaxDesk.Core.Protocol;
 
 namespace RelaxDesk.Core.Input;
 
 public sealed record RemoteInput(string Kind, int VirtualKey = 0, int ScanCode = 0, bool Extended = false, bool Up = false,
-    int RepeatCount = 1, bool Repeat = false, int X = 0, int Y = 0, int Button = 0, int WheelX = 0, int WheelY = 0, string? Text = null, int Display = 0)
+    int RepeatCount = 1, bool Repeat = false, int X = 0, int Y = 0, int Button = 0, int WheelX = 0, int WheelY = 0, string? Text = null, int Display = 0,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? TextMode = null)
 {
     public override string ToString() => $"RemoteInput kind={Kind} (key/text/position redacted)";
 }
@@ -35,30 +37,32 @@ public static class InputProtocol
                 && input.ScanCode is >= 0 and <= 255
                 && input.RepeatCount is >= 1 and <= MaximumRepeat
                 && (!input.Up || !input.Repeat && input.RepeatCount == 1)
-                && input.X == 0 && input.Y == 0 && input.Button == 0 && input.WheelX == 0 && input.WheelY == 0 && input.Text is null,
+                && input.X == 0 && input.Y == 0 && input.Button == 0 && input.WheelX == 0 && input.WheelY == 0 && input.Text is null && input.TextMode is null,
             "move" => input.X is >= 0 and <= 65535 && input.Y is >= 0 and <= 65535
                 && input.VirtualKey == 0 && input.ScanCode == 0 && !input.Extended && !input.Up && input.RepeatCount == 1 && !input.Repeat
-                && input.Button == 0 && input.WheelX == 0 && input.WheelY == 0 && input.Text is null,
+                && input.Button == 0 && input.WheelX == 0 && input.WheelY == 0 && input.Text is null && input.TextMode is null,
             "button" => input.Button is >= 1 and <= 5
                 && input.VirtualKey == 0 && input.ScanCode == 0 && !input.Extended && input.RepeatCount == 1 && !input.Repeat
-                && input.X == 0 && input.Y == 0 && input.WheelX == 0 && input.WheelY == 0 && input.Text is null,
+                && input.X == 0 && input.Y == 0 && input.WheelX == 0 && input.WheelY == 0 && input.Text is null && input.TextMode is null,
             "wheel" => (input.WheelX != 0 || input.WheelY != 0)
                 && input.WheelX is >= -32768 and <= 32767 && input.WheelY is >= -32768 and <= 32767
                 && input.VirtualKey == 0 && input.ScanCode == 0 && !input.Extended && !input.Up && input.RepeatCount == 1 && !input.Repeat
-                && input.X == 0 && input.Y == 0 && input.Button == 0 && input.Text is null,
+                && input.X == 0 && input.Y == 0 && input.Button == 0 && input.Text is null && input.TextMode is null,
             "text" => TextValid(input.Text)
+                && (input.TextMode is null || TextInjectionProtocol.IsValidMode(input.TextMode))
                 && input.VirtualKey == 0 && input.ScanCode == 0 && !input.Extended && !input.Up && input.RepeatCount == 1 && !input.Repeat
                 && input.X == 0 && input.Y == 0 && input.Button == 0 && input.WheelX == 0 && input.WheelY == 0,
             "release" or "sas" => input.VirtualKey == 0 && input.ScanCode == 0 && !input.Extended && !input.Up && input.RepeatCount == 1 && !input.Repeat
-                && input.X == 0 && input.Y == 0 && input.Button == 0 && input.WheelX == 0 && input.WheelY == 0 && input.Text is null,
+                && input.X == 0 && input.Y == 0 && input.Button == 0 && input.WheelX == 0 && input.WheelY == 0 && input.Text is null && input.TextMode is null,
             _ => false
         };
     }
 
-    public static bool ValidPacket(Packet packet, bool displayVersion = false) =>
+    public static bool ValidPacket(Packet packet, bool displayVersion = false, bool allowTextMode = true) =>
         packet.Kind == "input-v2"
         && packet.Sequence > 0
         && Valid(packet.Input)
+        && (allowTextMode || packet.Input!.TextMode is null)
         && (displayVersion ? packet.DisplayGeneration is >= 1 and <= 1_000_000 : packet.DisplayGeneration == 0)
         && (packet.DisplayId is null || displayVersion && packet.DisplayId is { Length: > 0 and <= 32 } id && id != "all" && packet.Input!.Kind is not ("sas" or "release"))
         && packet.HasOnlyInputV2Fields();

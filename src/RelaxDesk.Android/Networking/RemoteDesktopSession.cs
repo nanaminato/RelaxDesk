@@ -88,6 +88,7 @@ internal sealed partial class RemoteDesktopSession : IDisposable
     public event Action? FirstFramePresented;
     public event Action? InputsReleased;
     public event Action<byte[], string>? WallpaperThumbnailReceived;
+    public event Action<string>? TextInjectionStatusReceived;
     public Func<Task>? CaptureBeforeRetry { get; set; }
     public volatile bool InputSuspended;
     int presented;
@@ -96,6 +97,7 @@ internal sealed partial class RemoteDesktopSession : IDisposable
     public bool NetworkChangePending => networkProbe.ChangePending;
     public void NotifyNetworkChanged() => networkProbe.Notify();
     public bool SupportsSecureAttention { get; private set; }
+    public bool SupportsTextInjectionPolicy { get; private set; }
     readonly object videoSettingsLock = new();
     AndroidVideoSettings? videoSettings;
     AndroidVideoPreferences videoPreferences = new();

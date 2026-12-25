@@ -84,20 +84,22 @@ internal static class WindowsInputPlan
                     return [Mouse(0x800, unchecked((uint)input.WheelY)), Mouse(0x1000, unchecked((uint)input.WheelX))];
                 return input.WheelY != 0 ? [Mouse(0x800, unchecked((uint)input.WheelY))] : [Mouse(0x1000, unchecked((uint)input.WheelX))];
             case "text":
-            {
-                string text = input.Text!;
-                var chars = new NativeInput[text.Length * 2];
-                for (int i = 0; i < text.Length; i++)
-                {
-                    ushort unit = text[i];
-                    chars[i * 2] = Key(0, unit, 4);
-                    chars[i * 2 + 1] = Key(0, unit, 6);
-                }
-                return chars;
-            }
+                return BuildUnicodeText(input.Text!);
             case "release": return [];
             default: throw new InvalidDataException("Unsupported input plan");
         }
+    }
+
+    public static NativeInput[] BuildUnicodeText(string text)
+    {
+        var chars = new NativeInput[text.Length * 2];
+        for (int i = 0; i < text.Length; i++)
+        {
+            ushort unit = text[i];
+            chars[i * 2] = Key(0, unit, 4);
+            chars[i * 2 + 1] = Key(0, unit, 6);
+        }
+        return chars;
     }
 
     public static RemoteInput Legacy(int code, bool up, int x, int y) => code switch
@@ -150,13 +152,19 @@ public sealed class WindowsInputSession : IDisposable
     private readonly Action _ensure;
     private readonly Func<InputGeometry> _geometry;
     private readonly Func<InputGeometry>? _moveGeometry;
+    private readonly IForegroundContextProvider? _foreground;
+    private readonly IKeyboardLayoutMapper? _layoutMapper;
+    private readonly TextTargetClassifier _classifier;
+    private readonly TextInjectionOptions _textOptions;
     private readonly bool _production;
+    private readonly bool _useNativeSingle;
     private bool _disposed;
     private bool _releaseBeforeNextInput;
 
     private sealed class InputRejectedException(string message) : IOException(message);
     public int HeldCount => _held.Count;
     public int LastRejectedWin32Error { get; private set; }
+    public TextInjectionOutcome? LastTextInjectionOutcome { get; private set; }
 
     private static uint SendNativeInput(NativeInput[] batch)
     {
@@ -202,12 +210,19 @@ public sealed class WindowsInputSession : IDisposable
         };
     }
 
-    internal WindowsInputSession(Func<NativeInput[], uint> send, Action ensure, Func<InputGeometry> geometry, bool production = false)
+    internal WindowsInputSession(Func<NativeInput[], uint> send, Action ensure, Func<InputGeometry> geometry, bool production = false,
+        IForegroundContextProvider? foreground = null, IKeyboardLayoutMapper? layoutMapper = null,
+        TextTargetClassifier? classifier = null, TextInjectionOptions? textOptions = null)
     {
         _send = send;
         _ensure = ensure;
         _geometry = geometry;
         _production = production;
+        _useNativeSingle = production && _send == SendNativeInput;
+        _foreground = foreground ?? (production ? Win32ForegroundContextProvider.Instance : null);
+        _layoutMapper = layoutMapper ?? (production ? Win32KeyboardLayoutMapper.Instance : null);
+        _classifier = classifier ?? TextTargetClassifier.Default;
+        _textOptions = textOptions ?? TextInjectionOptions.Default;
     }
 
     private void Record(NativeInput input)
@@ -310,11 +325,16 @@ public sealed class WindowsInputSession : IDisposable
             ObjectDisposedException.ThrowIf(_disposed, this);
             var resolve = input.Kind == "move" ? _moveGeometry ?? _geometry : _geometry;
             var geometry = resolve();
-            if (_production && WindowsInputPlan.TryBuildSingle(input, geometry, out var single))
+            if (_useNativeSingle && WindowsInputPlan.TryBuildSingle(input, geometry, out var single))
             {
                 _ensure();
                 FlushDeferred();
                 ApplySingle(ref single);
+                return;
+            }
+            if (input.Kind == "text" && input.TextMode is not null && _foreground is not null && _layoutMapper is not null)
+            {
+                InjectPlannedText(input);
                 return;
             }
             var batch = WindowsInputPlan.Build(input, geometry);
@@ -322,6 +342,74 @@ public sealed class WindowsInputSession : IDisposable
             FlushDeferred();
             if (input.Kind == "release") ReleaseAll(); else Apply(batch);
         }
+    }
+
+    private void InjectPlannedText(RemoteInput input)
+    {
+        var before = _foreground!.Capture();
+        var plan = TextInjectionPlanner.Plan(
+            input.Text!,
+            input.TextMode,
+            before,
+            hasConflictingRemoteHeldKeys: _held.Count > 0,
+            _layoutMapper!,
+            _classifier,
+            _textOptions);
+
+        if (plan.Route != TextInjectionRoute.Scancode)
+        {
+            LastTextInjectionOutcome = new TextInjectionOutcome(plan.Route, plan.ReasonCode, plan.TargetCategory);
+            _ensure();
+            FlushDeferred();
+            Apply(plan.Events);
+            return;
+        }
+
+        int offset = 0;
+        for (int b = 0; b < plan.BatchBoundaries.Length; b++)
+        {
+            int end = plan.BatchBoundaries[b];
+            if (end <= offset) continue;
+
+            _ensure();
+            FlushDeferred();
+            var current = _foreground.Capture();
+            if (!before.SameTarget(current))
+            {
+                bool partial = offset > 0;
+                LastTextInjectionOutcome = new TextInjectionOutcome(
+                    TextInjectionRoute.Unavailable,
+                    partial ? "focus_changed_partial" : "focus_changed",
+                    plan.TargetCategory,
+                    PartialOrAborted: partial);
+                if (partial && _held.Count > 0)
+                {
+                    try { ReleaseAll(); }
+                    catch (InputRejectedException) { _releaseBeforeNextInput = true; }
+                }
+                return;
+            }
+
+            var slice = plan.BatchBoundaries.Length == 1 && offset == 0 && end == plan.Events.Length
+                ? plan.Events
+                : plan.Events[offset..end];
+            try
+            {
+                Apply(slice);
+            }
+            catch (InputRejectedException)
+            {
+                LastTextInjectionOutcome = new TextInjectionOutcome(
+                    TextInjectionRoute.Unavailable,
+                    "send_rejected",
+                    plan.TargetCategory,
+                    PartialOrAborted: true);
+                throw;
+            }
+            offset = end;
+        }
+
+        LastTextInjectionOutcome = new TextInjectionOutcome(TextInjectionRoute.Scancode, plan.ReasonCode, plan.TargetCategory);
     }
 
     public void ReleaseAll()

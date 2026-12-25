@@ -46,7 +46,7 @@ internal static partial class VideoHostSession
             _clipboardTraffic = clipboardData is null ? null : new TrafficAccountingStream(clipboardData, sharedCounters: _clipboardCounters);
             _audioTraffic = audioData is null ? null : new TrafficAccountingStream(audioData, sharedCounters: _audioCounters);
 
-            _gate.Approve(_features, hello.InputVersion, _displayVersion, hello.VideoVersion, videoScaling: _videoScaling);
+            _gate.Approve(_features, hello.InputVersion, _displayVersion, hello.VideoVersion, videoScaling: _videoScaling, allowTextMode: _supportsTextInjectionPolicy);
             _controlWrite = new SemaphoreSlim(1);
             _audioLifetime = CancellationTokenSource.CreateLinkedTokenSource(_session!.Token);
             var audioWorker = _audioTicket is null ? Task.CompletedTask : Task.Run(RunAudioWorkerAsync);

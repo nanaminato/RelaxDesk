@@ -154,6 +154,28 @@ public sealed partial class RemoteSessionActivity
             if (ReferenceEquals(session, prepared) && !IsFinishing)
                 inputRouter?.OnSessionInputsReleased();
         });
+        prepared.Established += OnEstablished;
+        void OnEstablished() => RunOnUiThread(() =>
+        {
+            if (ReferenceEquals(session, prepared) && !IsFinishing && inputRouter is not null)
+                inputRouter.SupportsHostTextInjectionPolicy = prepared.SupportsTextInjectionPolicy;
+        });
+        string? lastTextInjectionStatus = null;
+        prepared.TextInjectionStatusReceived += OnTextInjectionStatus;
+        void OnTextInjectionStatus(string status) => RunOnUiThread(() =>
+        {
+            if (!ReferenceEquals(session, prepared) || IsFinishing || IsDestroyed) return;
+            if (status == lastTextInjectionStatus) return;
+            lastTextInjectionStatus = status;
+            string? key = status switch
+            {
+                RelaxDesk.Core.Input.TextInjectionProtocol.StatusUnicodeFallback => "text_injection_status_unicode_fallback",
+                RelaxDesk.Core.Input.TextInjectionProtocol.StatusUnavailable => "text_injection_status_unavailable",
+                _ => null
+            };
+            if (key is not null)
+                Toast.MakeText(this, AndroidStrings.Get(key), ToastLength.Short)?.Show();
+        });
         prepared.FirstFramePresented += OnFirstFramePresented;
         void OnFirstFramePresented() => RunOnUiThread(() =>
         {
@@ -209,6 +231,8 @@ public sealed partial class RemoteSessionActivity
         unsubscribe = () =>
         {
             prepared.InputsReleased -= OnInputsReleased;
+            prepared.Established -= OnEstablished;
+            prepared.TextInjectionStatusReceived -= OnTextInjectionStatus;
             prepared.FirstFramePresented -= OnFirstFramePresented;
             prepared.VideoSizeChanged -= OnVideoSizeChanged;
             prepared.StatusChanged -= OnStatusChanged;
@@ -216,6 +240,8 @@ public sealed partial class RemoteSessionActivity
             prepared.PointerStyleChanged -= OnPointerStyleChanged;
             prepared.CaptureBeforeRetry = null;
         };
+        if (prepared.Connected && inputRouter is not null)
+            inputRouter.SupportsHostTextInjectionPolicy = prepared.SupportsTextInjectionPolicy;
         if (prepared.VideoSize is { Width: > 0 } size) OnVideoSizeChanged(size.Width, size.Height);
         if (prepared.HasPresentedFrame) OnFirstFramePresented();
         else if (retrying) statusText.Text = AndroidStrings.Get("status_reconnecting");

@@ -25,7 +25,8 @@ public static class ElevatedInputWorker
                 using (var readyDeadline = CancellationTokenSource.CreateLinkedTokenSource(lifetime))
                 {
                     readyDeadline.CancelAfter(TimeSpan.FromSeconds(2));
-                    await Wire.Write(channel, new(AdminInputChannel.Ready, Origin: grant.ToString("N")), readyDeadline.Token);
+                    await Wire.Write(channel, new(AdminInputChannel.Ready, Origin: grant.ToString("N"),
+                        Capabilities: [TextInjectionProtocol.Capability]), readyDeadline.Token);
                 }
                 await AdminInputChannel.Run(channel, grant,
                     command => inputThread.Invoke(() => input!.Inject(command)),

@@ -338,7 +338,8 @@ public static class ServiceDesktopWorker
             using (var ready = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token))
             {
                 ready.CancelAfter(TimeSpan.FromSeconds(2));
-                await Wire.Write(inputChannel, new(AdminInputChannel.Ready, Origin: grant.ToString("N")), ready.Token);
+                await Wire.Write(inputChannel, new(AdminInputChannel.Ready, Origin: grant.ToString("N"),
+                    Capabilities: [TextInjectionProtocol.Capability]), ready.Token);
                 var currentSelection = Volatile.Read(ref selection);
                 var desktopReady = reportConsolePrimary
                     ? new Packet(ServiceDesktopProtocol.ConsoleTopologyReady, Origin: grant.ToString("N"),

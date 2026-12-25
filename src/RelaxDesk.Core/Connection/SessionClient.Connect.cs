@@ -55,7 +55,8 @@ public sealed partial class SessionClient
         DatagramVideoChannel.StripeBudget3Capability,
         DatagramVideoChannel.StripeBudget6Capability,
         VideoPauseProtocol.Capability,
-        WallpaperThumbnailProtocol.Capability
+        WallpaperThumbnailProtocol.Capability,
+        TextInjectionProtocol.Capability
     ];
 
     public Task Connect(string host, int port, string fingerprint, string token, CancellationToken ct) =>
@@ -281,6 +282,7 @@ public sealed partial class SessionClient
         if (requestRepair && PredictionRepairOffer is { } parity) offered.Add(parity);
         if (RequestVideoPause) offered.Add(VideoPauseProtocol.Capability);
         if (RequestWallpaperThumbnail) offered.Add(WallpaperThumbnailProtocol.Capability);
+        if (RequestTextInjectionPolicy) offered.Add(TextInjectionProtocol.Capability);
         if (RequestEncoderStatus) offered.Add(VideoEncoderStatusProtocol.CaptureSizeCapability);
         bool requestRebind = RequestTcpVideoRebind && userName is not null && ActiveTransport is DirectTcpSessionTransport &&
             !requestDirectAfterTcpReconnect && Network != NetworkMode.Udp;
@@ -724,6 +726,11 @@ public sealed partial class SessionClient
         if (wallpaperMarkers > 1 || wallpaperMarkers == 1 && !RequestWallpaperThumbnail)
             throw new AuthenticationException("Invalid wallpaper thumbnail negotiation");
         SupportsWallpaperThumbnail = wallpaperMarkers == 1;
+
+        int textInjectionMarkers = Count(TextInjectionProtocol.Capability);
+        if (textInjectionMarkers > 1 || textInjectionMarkers == 1 && (!RequestTextInjectionPolicy || lockedConsole))
+            throw new AuthenticationException("Invalid text injection policy negotiation");
+        SupportsTextInjectionPolicy = textInjectionMarkers == 1;
 
         int refreshMarkers = Count(IceVideoProtocol.RefreshCapability);
         bool iceRefresh = refreshMarkers == 1;

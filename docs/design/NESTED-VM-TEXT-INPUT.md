@@ -2,7 +2,7 @@
 
 | 项目 | 内容 |
 | --- | --- |
-| 状态 | 提案（仅设计，未实施、未实机验证） |
+| 状态 | 已实现（核心协议、Windows 规划器/分类器、Host/Worker、Android 与 Windows Viewer 及自动化契约已完成；真机/实体虚拟机验收矩阵待执行） |
 | 基线 | main / e633ee443827f77b6e29713c62a1e9d0593cffaa（2026-12-24） |
 | 范围 | Android / Windows Viewer → Windows Host → VM 或嵌套远程桌面 |
 | 关联 | [键盘与输入法](../guides/INPUT.md)、[Android 外接输入](ANDROID-EXTERNAL-INPUT-DESIGN.md)、[服务输入验收](../acceptance/SERVICE-INPUT-VALIDATION.md)、[剪贴板验收](../acceptance/CLIPBOARD-WINDOWS-ACCEPTANCE.md) |

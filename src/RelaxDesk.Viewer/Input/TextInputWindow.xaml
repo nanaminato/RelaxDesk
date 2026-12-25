@@ -4,7 +4,7 @@
         xmlns:core="clr-namespace:RelaxDesk.Core;assembly=RelaxDesk.Core"
         xmlns:ui="clr-namespace:RelaxDesk.SharedUI"
         xmlns:input="clr-namespace:RelaxDesk.Core.Input;assembly=RelaxDesk.Core"
-        Title="{ui:Loc Ui.TextInputWindow.Text144}" Width="480" Height="360" MinWidth="360" MinHeight="320"
+        Title="{ui:Loc Ui.TextInputWindow.Text144}" Width="500" Height="380" MinWidth="380" MinHeight="340"
         ShowInTaskbar="False" WindowStartupLocation="CenterOwner"
         Background="{DynamicResource AppBackground}" Foreground="{DynamicResource ControlText}"
         FontFamily="Segoe UI Variable Text, Segoe UI, Microsoft YaHei UI" FontSize="13.5"
@@ -12,15 +12,29 @@
     <Grid Margin="20">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
             <RowDefinition />
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
-        <TextBlock x:Name="hint" TextWrapping="Wrap" Margin="0,0,0,12" Foreground="{DynamicResource ControlTextSecondary}"
+        <TextBlock x:Name="hint" TextWrapping="Wrap" Margin="0,0,0,10" Foreground="{DynamicResource ControlTextSecondary}"
                    Text="{ui:Loc Ui.TextInputWindow.Text095}" />
-        <TextBox x:Name="Editor" Grid.Row="1" AcceptsReturn="True" AcceptsTab="True" TextWrapping="Wrap"
+        <DockPanel x:Name="ModePanel" Grid.Row="1" Margin="0,0,0,10" LastChildFill="True">
+            <TextBlock VerticalAlignment="Center" Margin="0,0,10,0" Foreground="{DynamicResource ControlTextSecondary}"
+                       Text="{ui:Loc Ui.TextInputWindow.ModeLabel}" />
+            <ComboBox x:Name="ModeSelector" MinWidth="200">
+                <ComboBoxItem Tag="auto" Content="{ui:Loc Ui.TextInputWindow.ModeAuto}" />
+                <ComboBoxItem Tag="scancode-preferred" Content="{ui:Loc Ui.TextInputWindow.ModeScancode}" />
+                <ComboBoxItem Tag="unicode" Content="{ui:Loc Ui.TextInputWindow.ModeUnicode}" />
+            </ComboBox>
+        </DockPanel>
+        <TextBox x:Name="Editor" Grid.Row="2" AcceptsReturn="True" AcceptsTab="True" TextWrapping="Wrap"
                  VerticalContentAlignment="Top" MinHeight="90" MaxLength="{x:Static input:InputProtocol.MaximumTextUnits}"
                  VerticalScrollBarVisibility="Auto" />
-        <Button x:Name="Submit" Grid.Row="2" Content="{ui:Loc Ui.TextInputWindow.Text143}" IsEnabled="False"
-                Style="{StaticResource PrimaryButton}" HorizontalAlignment="Right" MinWidth="104" Margin="0,12,0,0" />
+        <StackPanel Grid.Row="3" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,12,0,0">
+            <Button x:Name="SendClipboard" Content="{ui:Loc Ui.TextInputWindow.SendClipboard}" IsEnabled="False"
+                    Margin="0,0,8,0" MinWidth="120" />
+            <Button x:Name="Submit" Content="{ui:Loc Ui.TextInputWindow.Text143}" IsEnabled="False"
+                    Style="{StaticResource PrimaryButton}" MinWidth="104" />
+        </StackPanel>
     </Grid>
 </Window>

@@ -212,7 +212,8 @@ public static class Wire
             packet = JsonSerializer.Deserialize(body.AsSpan(0, length), PacketJsonContext.Default.Packet);
             if (packet is null || string.IsNullOrWhiteSpace(packet.Kind)) throw new InvalidDataException("Missing packet type");
             if (packet.Kind is TotpExchange.Challenge or TotpExchange.Response or TotpExchange.Cancelled or
-                TotpExchange.Accepted or TotpExchange.Rejected)
+                TotpExchange.Accepted or TotpExchange.Rejected or TextInjectionProtocol.StatusKind ||
+                packet.Kind == "input-v2" && packet.Input?.TextMode is not null)
                 packet = JsonSerializer.Deserialize(body.AsSpan(0, length), StrictAdmission.Packet)!;
             return packet;
         }
@@ -239,8 +240,9 @@ public sealed class AccessGate
     private int _displayVersion;
     private int _videoVersion;
     private bool _videoScaling;
+    private bool _allowTextMode;
 
-    public void Approve(IEnumerable<string>? grantedFeatures = null, int inputVersion = 0, int displayVersion = 0, int videoVersion = 0, bool allowInput = true, bool videoScaling = false)
+    public void Approve(IEnumerable<string>? grantedFeatures = null, int inputVersion = 0, int displayVersion = 0, int videoVersion = 0, bool allowInput = true, bool videoScaling = false, bool allowTextMode = false)
     {
         if (inputVersion is not (0 or InputProtocol.Version)) throw new InvalidDataException("Unsupported input version");
         if (!DisplayProtocol.Supported(displayVersion) || displayVersion != 0 && inputVersion != InputProtocol.Version) throw new InvalidDataException("Unsupported display version");
@@ -256,13 +258,14 @@ public sealed class AccessGate
             _displayVersion = displayVersion;
             _videoVersion = videoVersion;
             _videoScaling = videoScaling;
+            _allowTextMode = allowTextMode && inputVersion == InputProtocol.Version;
             _sequence = 0;
             _features.Clear();
             foreach (string feature in grants) { _features.Add(feature); }
         }
     }
 
-    public void Revoke() { lock (_sync) { _approved = false; _inputAllowed = false; _inputVersion = 0; _features.Clear(); } }
+    public void Revoke() { lock (_sync) { _approved = false; _inputAllowed = false; _inputVersion = 0; _allowTextMode = false; _features.Clear(); } }
     public void RevokeFeature(string feature) { lock (_sync) _features.Remove(feature); }
     public bool Allows(string feature) { lock (_sync) return _approved && _features.Contains(feature); }
     public void RevokeInput() { lock (_sync) _inputRevoked = true; }
@@ -277,7 +280,7 @@ public sealed class AccessGate
             if (!PointerProtocol.Empty(p) || p.ClipboardPull is not null || p.ClipboardRecovery is not null || p.ClipboardImagePull is not null || !_inputAllowed || _inputRevoked && !discardRevoked || p.PointerBrotli is not null || p.Network is not null || p.QuicPort != 0 || p.QuicTicket is not null || p.QuicSend is not null || p.DeviceKey is not null || p.QueryVideoQueue is not null || p.VideoQueue is not null || p.AudioSendQueue is not null || !VideoSettingsProtocol.Empty(p)) return false;
             if (p.Kind == "input-v2")
             {
-                if (!_approved || _inputVersion != InputProtocol.Version || p.Sequence <= _sequence || !InputProtocol.ValidPacket(p, _displayVersion != 0)) return false;
+                if (!_approved || _inputVersion != InputProtocol.Version || p.Sequence <= _sequence || !InputProtocol.ValidPacket(p, _displayVersion != 0, _allowTextMode)) return false;
                 _sequence = p.Sequence;
                 return true;
             }

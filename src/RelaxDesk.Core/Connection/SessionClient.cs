@@ -160,6 +160,8 @@ public sealed partial class SessionClient : IDisposable
     public bool RequestPointerCompression { get; init; }
     public bool RequestPointerSync { get; init; }
     public bool SupportsPointerSync { get; private set; }
+    public bool RequestTextInjectionPolicy { get; init; }
+    public bool SupportsTextInjectionPolicy { get; private set; }
     public bool RequestQuicRecovery { get; init; }
     public bool RequestQuicFile { get; init; }
     public bool RequestQuicAttachments { get; init; }

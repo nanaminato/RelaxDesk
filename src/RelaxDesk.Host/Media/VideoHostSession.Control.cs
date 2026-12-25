@@ -11,6 +11,7 @@ using RelaxDesk.Core.Protocol;
 using RelaxDesk.Core.Transport;
 using RelaxDesk.Host.Diagnostics;
 using RelaxDesk.Host.Session;
+using RelaxDesk.Windows.Diagnostics;
 using RelaxDesk.Windows.Display;
 using RelaxDesk.Windows.Input;
 
@@ -186,6 +187,7 @@ internal static partial class VideoHostSession
                 throw new AuthenticationException("Input disabled in synthetic video test");
             Task<bool>? forwarding = null;
             string? nextElevatedDisplay = null;
+            string? textStatusToReport = null;
             if (!_gate.TryExecuteInput(packet, () =>
                 {
                     _session!.Token.ThrowIfCancellationRequested();
@@ -249,6 +251,8 @@ internal static partial class VideoHostSession
                         bool accepted = packet.Input is { } rich
                             ? _inputDesktop!.TryInjectOrdinary(rich)
                             : _inputDesktop!.TryInjectOrdinaryLegacy(packet.Code, packet.Up, packet.X, packet.Y);
+                        if (_supportsTextInjectionPolicy && packet.Input is { Kind: "text", TextMode: not null } textInput)
+                            textStatusToReport = EvaluateTextInjectionStatus(textInput, _inputDesktop!.LastTextInjectionOutcome);
                         if (accepted)
                         {
                             _recordInputActivity?.Invoke();
@@ -304,6 +308,45 @@ internal static partial class VideoHostSession
                     throw;
                 }
             }
+
+            if (textStatusToReport is not null)
+                NotifyTextInjectionStatusAsync(packet.Sequence, textStatusToReport);
+        }
+
+        private string? EvaluateTextInjectionStatus(RemoteInput input, TextInjectionOutcome? outcome)
+        {
+            if (outcome is not { } result) return null;
+            if (DiagnosticLogSetting.Host.Enabled)
+                HostSessionLog.Write($"text_injection route={result.Route} reason={result.ReasonCode} target={result.TargetCategory} partial={result.PartialOrAborted}");
+
+            string? status = result.Route switch
+            {
+                TextInjectionRoute.Unavailable => TextInjectionProtocol.StatusUnavailable,
+                TextInjectionRoute.Unicode when input.TextMode == TextInjectionProtocol.ModeScancodePreferred ||
+                                                result.TargetCategory == TextTargetCategory.VerifiedVmConsole
+                    => TextInjectionProtocol.StatusUnicodeFallback,
+                TextInjectionRoute.Scancode when _lastTextStatusReported is not null &&
+                                                 _lastTextStatusReported != TextInjectionProtocol.StatusScancode
+                    => TextInjectionProtocol.StatusScancode,
+                _ => null
+            };
+            if (status is null) return null;
+
+            long now = Environment.TickCount64;
+            if (status == _lastTextStatusReported && now - _lastTextStatusTick < 500)
+                return null;
+            _lastTextStatusReported = status;
+            _lastTextStatusTick = now;
+            return status;
+        }
+
+        private void NotifyTextInjectionStatusAsync(long sequence, string status)
+        {
+            _ = Task.Run(async () =>
+            {
+                try { await WriteControlAsync(TextInjectionProtocol.StatusPacket(sequence, status)); }
+                catch (Exception) { }
+            });
         }
 
         private async Task HandleMicrophoneControlAsync(Packet packet)

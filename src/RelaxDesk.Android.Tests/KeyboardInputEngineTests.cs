@@ -310,6 +310,54 @@ internal static class KeyboardInputEngineTests
                 "Surrogate pairs are never split across Unicode chunks");
         }
 
+        // 15. Negotiated Host text-injection-policy-v1 vs legacy Host compatibility matrix
+        {
+            var modern = new KeyboardInputEngine { SupportsHostTextInjectionPolicy = true };
+
+            modern.Mode = KeyboardInputMode.Auto;
+            var autoRes = modern.HandleImeCommitText("Hello123", timestampMs: 1000, canSend: true);
+            AssertAllValid(autoRes.Outputs, "modern_auto");
+            Check(autoRes.Outputs is [{ Kind: "text", Text: "Hello123", TextMode: TextInjectionProtocol.ModeAuto }],
+                "Modern Host Auto mode emits text with TextMode=auto");
+
+            modern.Mode = KeyboardInputMode.ScancodePreferred;
+            var scanSingle = modern.HandleImeCommitText("a", timestampMs: 1100, canSend: true);
+            AssertAllValid(scanSingle.Outputs, "modern_scancode_single");
+            Check(scanSingle.Outputs is [{ Kind: "text", Text: "a", TextMode: TextInjectionProtocol.ModeScancodePreferred }],
+                "Modern Host ScancodePreferred emits text with TextMode=scancode-preferred instead of fixed US key");
+
+            var scanMulti = modern.HandleImeCommitText("hello VM", timestampMs: 1200, canSend: true);
+            AssertAllValid(scanMulti.Outputs, "modern_scancode_multi");
+            Check(scanMulti.Outputs is [{ Kind: "text", Text: "hello VM", TextMode: TextInjectionProtocol.ModeScancodePreferred }],
+                "Modern Host ScancodePreferred supports multi-char commits");
+
+            // IME SendKeyEvent for printable char in ScancodePreferred routes through unified policy + dedup
+            var imeKey = modern.HandleImeKeyEvent(29 /* A */, 0, 'a', 0, isDown: true, timestampMs: 1300, canSend: true);
+            AssertAllValid(imeKey.Outputs, "modern_ime_key");
+            Check(imeKey.Outputs is [{ Kind: "text", Text: "a", TextMode: TextInjectionProtocol.ModeScancodePreferred }],
+                "Modern Host ScancodePreferred routes IME SendKeyEvent printable char via TextMode");
+            var dupCommit = modern.HandleImeCommitText("a", timestampMs: 1320, canSend: true);
+            Check(dupCommit.Outputs.Length == 0 && dupCommit.RouteKind == "ime_dedup",
+                "Duplicate CommitText after modern IME SendKeyEvent is suppressed");
+
+            // Special keys and shortcuts still emit key events on modern Host
+            var enterKey = modern.HandleImeKeyEvent(AndroidInputConstants.KeycodeEnter, 0, '\n', 0, isDown: true, timestampMs: 1500, canSend: true);
+            Check(enterKey.Outputs.Length == 2 && enterKey.Outputs.All(o => o.Kind == "key"),
+                "Enter remains a physical key event on modern Host");
+
+            modern.Mode = KeyboardInputMode.TextInput;
+            var unicodeRes = modern.HandleImeCommitText("中文", timestampMs: 1600, canSend: true);
+            AssertAllValid(unicodeRes.Outputs, "modern_unicode");
+            Check(unicodeRes.Outputs is [{ Kind: "text", Text: "中文", TextMode: TextInjectionProtocol.ModeUnicode }],
+                "Modern Host TextInput mode emits text with TextMode=unicode");
+
+            // Legacy Host (SupportsHostTextInjectionPolicy == false) never emits TextMode
+            var legacy = new KeyboardInputEngine { SupportsHostTextInjectionPolicy = false, Mode = KeyboardInputMode.Auto };
+            var legacyAuto = legacy.HandleImeCommitText("hello", timestampMs: 1700, canSend: true);
+            Check(legacyAuto.Outputs is [{ Kind: "text", Text: "hello", TextMode: null }],
+                "Legacy Host Auto mode omits TextMode");
+        }
+
         return checks;
     }
 }

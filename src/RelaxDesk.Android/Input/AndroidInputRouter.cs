@@ -49,8 +49,14 @@ internal sealed class AndroidInputRouter
         {
             if (keyboardEngine.Mode == value) return;
             ReleaseAll("input_mode_changed");
+            onClearImeComposing();
             keyboardEngine.Mode = value;
         }
+    }
+    public bool SupportsHostTextInjectionPolicy
+    {
+        get => keyboardEngine.SupportsHostTextInjectionPolicy;
+        set => keyboardEngine.SupportsHostTextInjectionPolicy = value;
     }
     public bool EdgeAutoPanEnabled { get; set; } = true;
     public ScrollEmissionMode ScrollMode
@@ -448,7 +454,7 @@ internal sealed class AndroidInputRouter
             if (ev.Action == KeyEventActions.Down && CanSend)
             {
                 string ch = ((char)ev.UnicodeChar).ToString();
-                var chunks = KeyboardInputEngine.BuildUnicodeChunks(ch);
+                var chunks = KeyboardInputEngine.BuildUnicodeChunks(ch, keyboardEngine.CurrentTextMode());
                 var session = getSession();
                 foreach (var item in chunks)
                     session?.SendInput(item);
