@@ -44,6 +44,7 @@
   - [身份验证器与首次设备无人值守授权](design/TOTP-DEVICE-ADMISSION.md) — TOTP 动态码与设备信任
   - [无人值守与云服务器实现及验收](design/UNATTENDED-ACCESS.md) — 无人值守运行模式与云主机场景
   - [独立会话与 RDP 回环](design/INDEPENDENT-SESSIONS.md) — 已有 RDP 会话的附加与隔离
+  - [嵌套虚拟机与远程桌面的文本输入兼容性](design/NESTED-VM-TEXT-INPUT.md) — Host 布局感知的扫描码、自动/手动策略与显式剪贴板补充（设计提案）
 
 ## 验收
 
