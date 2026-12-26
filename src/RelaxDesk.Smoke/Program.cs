@@ -283,6 +283,14 @@ switch (args)
         try{WindowsTextClipboard.VerifyDelayedImageClipboard(args[0].EndsWith("-if-empty", StringComparison.Ordinal));}catch(Exception error){Console.Error.WriteLine(error);Environment.ExitCode=1;}return;
     case ["--clipboard-image-contracts"]:
         try{ClipboardImageContracts.Run();}catch(Exception error){Console.Error.WriteLine(error);Environment.ExitCode=1;}return;
+    case ["--hdr-local"]:
+        try { HdrMain10Verification.RunLocal(); }
+        catch (Exception error) { Console.Error.WriteLine(error); Environment.ExitCode = 1; }
+        return;
+    case ["--hdr-main10"] or ["--hdr-main10", _]:
+        try { HdrMain10Verification.Run(args.Length == 2 ? args[1] : null); }
+        catch (Exception error) { Console.Error.WriteLine(error); Environment.ExitCode = 1; }
+        return;
     case ["--input-contracts"]:
         InputContracts.Run();return;
     case ["--durable-upload", var uploadDirectory, var mode] when mode is "small" or "large":

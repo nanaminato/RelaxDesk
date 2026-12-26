@@ -14,7 +14,7 @@ void gpu::create(IDXGIAdapter* adapter) {
     if(SUCCEEDED(commands.As(&multithread)))multithread->SetMultithreadProtected(TRUE);
 }
 void capture_context::initialize() {
-    hdr_session.reset();duplication.Reset();texture.Reset();staging.Reset();converter.reset();color_output.Reset();graphics={};
+    hdr_session.reset();linear_hdr.Reset();retain_hdr=false;duplication.Reset();texture.Reset();staging.Reset();converter.reset();color_output.Reset();graphics={};
     dirty.clear();moves.clear();pointer.clear();shape={};pointer_position={};
     duplication_desc={};format_negotiated=false;last_desktop_time=0;previous_protected_mask=false;last_copy_pixels=0;
     source_format=DXGI_FORMAT_UNKNOWN;color={};color_checked=0;
@@ -97,6 +97,16 @@ bool capture_context::accept_surface(const DXGI_OUTDUPL_FRAME_INFO& info,IDXGIRe
         }
     }
     else {if(!converter)converter=std::make_unique<desktop_converter>();converter->convert(graphics,source.Get(),texture.Get(),color);}
+    if (retain_hdr && hdr_session && color.hdr && desc.Format == DXGI_FORMAT_R16G16B16A16_FLOAT) {
+        if (!linear_hdr) {
+            auto copy = desc;
+            copy.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+            copy.MiscFlags = copy.CPUAccessFlags = 0;
+            copy.Usage = D3D11_USAGE_DEFAULT;
+            if (FAILED(graphics.device->CreateTexture2D(&copy, nullptr, &linear_hdr))) retain_hdr = false;
+        }
+        if (linear_hdr) graphics.commands->CopyResource(linear_hdr.Get(), source.Get());
+    } else linear_hdr.Reset();
     source_format=desc.Format;last_desktop_time=info.LastPresentTime.QuadPart;previous_protected_mask=info.ProtectedContentMaskedOut!=FALSE;return true;
 }
 void capture_context::acquire(uint32_t timeout,rd_frame& result) {
@@ -131,6 +141,14 @@ void capture_context::acquire(uint32_t timeout,rd_frame& result) {
     if(FAILED(hr)){duplication.Reset();check(hr,"ReleaseFrame");}
     if(!has_desktop)throw failure{S_FALSE};
 }
+RD int32_t rd_capture_retain_hdr(void* context, int enable) {
+    if (!context) return E_INVALIDARG;
+    auto& c = *static_cast<capture_context*>(context);
+    c.retain_hdr = enable && c.hdr_session && c.color.hdr;
+    if (!c.retain_hdr) c.linear_hdr.Reset();
+    return c.retain_hdr ? S_OK : S_FALSE;
+}
+
 RD int32_t rd_capture_create(void** context){if(!context)return E_POINTER;*context=nullptr;return guarded([&]{auto c=std::make_unique<capture_context>();c->initialize();*context=c.release();});}
 RD int32_t rd_capture_create_display(const wchar_t* name,void** context){if(!context)return E_POINTER;*context=nullptr;if(!name||wcsnlen_s(name,33)==0||wcsnlen_s(name,33)>31)return E_INVALIDARG;return guarded([&]{auto c=std::make_unique<capture_context>();c->selected_device=name;c->initialize();*context=c.release();});}
 RD int32_t rd_capture_set_frame_rate(void* context,uint32_t frames_per_second){

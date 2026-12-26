@@ -45,11 +45,17 @@ internal static class NativeMethods
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern void rd_encoder_destroy(nint encoder);
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern nint rd_encoder_name(nint encoder);
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern int rd_encoder_timing(nint encoder, out EncodeTiming timing);
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern int rd_capture_retain_hdr(nint capture, int enable);
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern int rd_hevc_hdr_encoder_create(nint capture, uint width, uint height, uint fps, uint bitrate, uint gopSeconds, uint rateControl, uint qualityQp, out nint encoder);
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern int rd_hevc_encoder_create(nint capture, uint width, uint height, uint fps, uint bitrate, uint gopSeconds, uint rateControl, uint qualityQp, out nint encoder);
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern int rd_av1_encoder_create(nint capture, uint width, uint height, uint fps, uint bitrate, uint gopSeconds, uint rateControl, uint qualityQp, out nint encoder);
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern int rd_encoder_prepare(nint capture, uint width, uint height, uint fps, uint bitrate, uint gop, uint rate, uint qp, int codec, out nint pending);
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern int rd_encoder_take(nint pending, nint capture, out nint encoder);
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern void rd_encoder_cancel_prepare(nint pending);
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern int rd_renderer_hdr_ramp(nint renderer, [Out] float[] nits, uint count);
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern int rd_hdr_main10_probe(int encode, out nint bytes, out uint length);
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern int rd_window_hdr(nint hwnd);
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern int rd_hevc_hdr_decoder_create(uint width, uint height, out nint decoder);
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern int rd_hevc_decoder_create(uint width, uint height, out nint decoder);
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern int rd_av1_decoder_create(uint width, uint height, int hardware, out nint decoder);
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern int rd_decoder_create(uint width, uint height, int hardware, out nint decoder);

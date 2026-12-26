@@ -58,6 +58,16 @@ public sealed class D3D11Renderer : IDisposable
     public bool OutputBlocked { get; private set; }
     public string Diagnostics() {NativeMethods.Check(NativeMethods.rd_renderer_diagnostics(_context.Value,out var json));return Marshal.PtrToStringUTF8(json)??"{}";}
     public D3D11Renderer(GpuVideoFrame frame, nint hwnd) => _context = new(frame, hwnd);
+    internal float[] ReadHdrRampForTest(GpuVideoFrame frame)
+    {
+        int result = NativeMethods.rd_renderer_draw(_context.Value, frame.NativeFrame, HiddenPointerMetadata, (uint)HiddenPointerMetadata.Length);
+        NativeMethods.Check(result);
+        if (result != 0) throw new IOException("HDR output blocked before ramp test");
+        var levels = new float[5];
+        NativeMethods.Check(NativeMethods.rd_renderer_hdr_ramp(_context.Value, levels, (uint)levels.Length));
+        return levels;
+    }
+
     public void SetOptions(bool verticalSync, VideoScalingFilter scalingFilter) =>
         NativeMethods.Check(NativeMethods.rd_renderer_set_options(_context.Value, verticalSync ? 1 : 0, (int)scalingFilter));
 

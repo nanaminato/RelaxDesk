@@ -4,7 +4,7 @@ Texture2D<float2> texUV   : register(t1);
 
 cbuffer CodecColorParams : register(b0) {
     int2 srcSize;
-    int2 pad0;
+    int2 hdrSize; // zero for the existing SDR shaders
 };
 
 float4 vs(uint id : SV_VertexID) : SV_Position {
@@ -12,8 +12,30 @@ float4 vs(uint id : SV_VertexID) : SV_Position {
     return float4(p, 0.0, 1.0);
 }
 
+// scRGB is linear RGB709, 1.0 = 80 nits. Convert before clipping wide gamut
+// values. P010 stores the 10-bit limited-range codes in the high ten bits.
+float3 hdr_pixel(int2 p) {
+    float2 xy = clamp((float2(p) + 0.5) * float2(srcSize) / max(float2(hdrSize), 1.0) - 0.5,
+                      0.0, float2(srcSize - 1));
+    int2 a = int2(xy), b = min(a + 1, srcSize - 1);
+    float2 f = frac(xy);
+    float3 rgb = lerp(
+        lerp(srcBgra.Load(int3(a,0)).rgb, srcBgra.Load(int3(b.x,a.y,0)).rgb, f.x),
+        lerp(srcBgra.Load(int3(a.x,b.y,0)).rgb, srcBgra.Load(int3(b,0)).rgb, f.x), f.y);
+    float3 wide = mul(float3x3(0.627404,0.329283,0.043313,
+                              0.069097,0.919540,0.011363,
+                              0.016391,0.088013,0.895596), rgb);
+    float3 m = pow(saturate(wide * (80.0 / 10000.0)), 2610.0 / 16384.0);
+    return pow((3424.0 / 4096.0 + (2413.0 / 128.0) * m) /
+               (1.0 + (2392.0 / 128.0) * m), 2523.0 / 32.0);
+}
+
+float hdr_y(float3 rgb) { return dot(rgb, float3(0.2627, 0.6780, 0.0593)); }
+
 float ps_encode_y(float4 pos : SV_Position) : SV_Target {
     int2 p = clamp(int2(pos.xy), int2(0, 0), srcSize - 1);
+    if (hdrSize.x > 0)
+        return round(64.0 + 876.0 * hdr_y(hdr_pixel(p))) * (64.0 / 65535.0);
     float3 rgb = srcBgra.Load(int3(p, 0)).rgb;
     float y0 = dot(rgb, float3(0.2126, 0.7152, 0.0722));
     return (16.0 + 219.0 * y0) / 255.0;
@@ -21,6 +43,12 @@ float ps_encode_y(float4 pos : SV_Position) : SV_Target {
 
 float2 ps_encode_uv(float4 pos : SV_Position) : SV_Target {
     int2 baseP = int2(pos.xy) * 2;
+    if (hdrSize.x > 0) {
+        float3 rgb = (hdr_pixel(baseP) + hdr_pixel(baseP + int2(1,0)) +
+                      hdr_pixel(baseP + int2(0,1)) + hdr_pixel(baseP + int2(1,1))) * 0.25;
+        float2 cbcr = (rgb.br - hdr_y(rgb)) / float2(1.8814, 1.4746);
+        return round(512.0 + 896.0 * cbcr) * (64.0 / 65535.0);
+    }
     float2 uSum = 0.0;
     float wSum = 0.0;
     [unroll]

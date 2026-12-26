@@ -100,6 +100,15 @@ public sealed class DxgiCaptureBackend : ICaptureBackend
     internal nint NativeContext => _context.Value;
     public string Name => "dxgi";
     public string ColorStatus { get { NativeMethods.Check(NativeMethods.rd_capture_color_status(_context.Value, out var json)); return System.Runtime.InteropServices.Marshal.PtrToStringUTF8(json) ?? "{}"; } }
+    private bool _retainHdr;
+    public bool RetainHdr(bool requested)
+    {
+        if (requested == _retainHdr || !UsesWindowsGraphicsCapture) return _retainHdr;
+        try { _retainHdr = NativeMethods.rd_capture_retain_hdr(_context.Value, requested ? 1 : 0) == 0; }
+        catch (EntryPointNotFoundException) { _retainHdr = false; }
+        return _retainHdr;
+    }
+
     public bool UsesWindowsGraphicsCapture => _usesWindowsGraphicsCapture ??=
         ColorStatus.Contains("\"capture_api\":\"Windows.Graphics.Capture\"", StringComparison.Ordinal);
 

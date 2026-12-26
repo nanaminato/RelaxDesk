@@ -67,6 +67,9 @@ struct capture_context {
     runtime lifetime; gpu graphics;
     ComPtr<IDXGIOutputDuplication> duplication;
     std::shared_ptr<hdr_capture> hdr_session;
+    // WGC owns its pool. Keep one private linear frame only for opted-in sessions.
+    bool retain_hdr = false;
+    ComPtr<ID3D11Texture2D> linear_hdr;
     ComPtr<ID3D11Texture2D> texture, staging;
     std::vector<RECT> dirty; std::vector<DXGI_OUTDUPL_MOVE_RECT> moves; std::vector<uint8_t> pointer;
     DXGI_OUTDUPL_POINTER_SHAPE_INFO shape{};

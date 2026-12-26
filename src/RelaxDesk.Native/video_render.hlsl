@@ -54,6 +54,33 @@ float3 sample_nv12_bilateral(int2 sp) {
     return saturate(rgb);
 }
 
+// P010 limited range BT.2020 non-constant luminance -> linear scRGB.
+// Keep negative wide-gamut components and values above SDR reference white.
+float3 sample_hdr(int2 p) {
+    p = clamp(p, sourceRect.xy, sourceRect.zw - 1);
+    float y = (texY.Load(int3(p,0)) * (65535.0 / 64.0) - 64.0) / 876.0;
+    float2 c = (texUV.Load(int3(p >> 1,0)) * (65535.0 / 64.0) - 512.0) / 896.0;
+    float3 pq = float3(y + 1.4746 * c.y, y - 0.164553 * c.x - 0.571353 * c.y, y + 1.8814 * c.x);
+    float3 m = pow(saturate(pq), 32.0 / 2523.0);
+    float3 wide = pow(max(m - 3424.0/4096.0, 0.0) / (2413.0/128.0 - (2392.0/128.0)*m),
+                      16384.0/2610.0) * (10000.0 / 80.0);
+    return mul(float3x3(1.660491,-0.587641,-0.072850,
+                       -0.124550,1.132900,-0.008349,
+                       -0.018151,-0.100579,1.118730), wide);
+}
+
+float4 ps_hdr(float4 pos : SV_Position) : SV_Target {
+    int2 dp = int2(pos.xy);
+    if (any(dp < destRect.xy) || any(dp >= destRect.zw)) return float4(0,0,0,1);
+    float2 p = viewMap.xy + (float2(dp - destRect.xy) + 0.5) * viewMap.zw - 0.5;
+    if (exactOneToOne != 0 || scalingFilter == 2)
+        return float4(sample_hdr(int2(floor(p + 0.5))), 1);
+    int2 a = int2(floor(p));
+    float2 f = frac(p);
+    return float4(lerp(lerp(sample_hdr(a), sample_hdr(a + int2(1,0)), f.x),
+                       lerp(sample_hdr(a + int2(0,1)), sample_hdr(a + 1), f.x), f.y), 1);
+}
+
 float catmull_rom(float x) {
     x = abs(x);
     if (x <= 1.0) return 1.5 * x * x * x - 2.5 * x * x + 1.0;

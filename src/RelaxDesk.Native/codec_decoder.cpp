@@ -11,7 +11,7 @@ struct decoder_context {
     runtime lifetime;
     UINT width, height, coded_width = 0, coded_height = 0;
     LONG stride = 0;
-    bool hevc, av1, hardware, hlsl_decode = false, hlsl_checked = false;
+    bool hevc, av1, hdr, hardware, hlsl_decode = false, hlsl_checked = false;
     ComPtr<IMFTransform> transform;
     gpu graphics;
     ComPtr<IMFDXGIDeviceManager> manager;
@@ -35,7 +35,7 @@ struct decoder_context {
     bool discontinuity = false;
 
     decoder_context(UINT w, UINT h, bool gpu_decode, int codec_kind = 0)
-        : width(w), height(h), hevc(codec_kind == 1), av1(codec_kind == 2), hardware(gpu_decode) {
+        : width(w), height(h), hevc(codec_kind == 1 || codec_kind == 3), av1(codec_kind == 2), hdr(codec_kind == 3), hardware(gpu_decode) {
         if (hevc || av1) {
             MFT_REGISTER_TYPE_INFO input{MFMediaType_Video, av1 ? MFVideoFormat_AV1 : MFVideoFormat_HEVC};
             IMFActivate** activations = nullptr;
@@ -79,7 +79,10 @@ struct decoder_context {
             check(graphics.device.As(&device), "HEVC video device");
             // D3D11_DECODER_PROFILE_HEVC_VLD_MAIN is declared in d3d11.h.
             constexpr GUID main_profile{0x5b11d51b, 0x2f4c, 0x4452, {0xbc, 0xc3, 0x09, 0xf2, 0xa1, 0x16, 0x0c, 0xc0}};
-            D3D11_VIDEO_DECODER_DESC desc{main_profile, w, h, DXGI_FORMAT_NV12};
+            // D3D11_DECODER_PROFILE_HEVC_VLD_MAIN10 (not exported by all SDK GUID libraries).
+            constexpr GUID main10{0x107af0e0, 0xef1a, 0x4d19, {0xab,0xa8,0x67,0xa1,0x63,0x07,0x3d,0x13}};
+            D3D11_VIDEO_DECODER_DESC desc{hdr ? main10 : main_profile,
+                w, h, hdr ? DXGI_FORMAT_P010 : DXGI_FORMAT_NV12};
             UINT configs = 0;
             check(device->GetVideoDecoderConfigCount(&desc, &configs), "HEVC DXVA configuration");
             if (!configs) check(MF_E_UNSUPPORTED_D3D_TYPE, "HEVC DXVA unavailable at this size");
@@ -94,7 +97,7 @@ struct decoder_context {
             if (!configs) check(MF_E_UNSUPPORTED_D3D_TYPE, "AV1 DXVA unavailable at this size");
         }
         auto input = video_type(av1 ? MFVideoFormat_AV1 : (hevc ? MFVideoFormat_HEVC : MFVideoFormat_H264), w, h, 30);
-        if (hevc) check(input->SetUINT32(MF_MT_MPEG2_PROFILE, eAVEncH265VProfile_Main_420_8), "HEVC decoder profile");
+        if (hevc) check(input->SetUINT32(MF_MT_MPEG2_PROFILE, hdr ? eAVEncH265VProfile_Main_420_10 : eAVEncH265VProfile_Main_420_8), "HEVC decoder profile");
         check(transform->SetInputType(0, input.Get(), 0), "decoder input type");
         select_output();
         rd_codec::start_transform(transform.Get());
@@ -269,7 +272,7 @@ struct decoder_context {
             check(transform->GetOutputAvailableType(0, i, &type), "decoder output enumeration");
             GUID subtype;
             check(type->GetGUID(MF_MT_SUBTYPE, &subtype), "decoder subtype");
-            if (subtype != MFVideoFormat_NV12) continue;
+            if (subtype != (hdr ? MFVideoFormat_P010 : MFVideoFormat_NV12)) continue;
             UINT w = 0, h = 0;
             check(MFGetAttributeSize(type.Get(), MF_MT_FRAME_SIZE, &w, &h), "decoder dimensions");
             // H264 macroblock padding (e.g. 1080 displayed in a 1088-line NV12 surface) is not a resolution change.
@@ -338,6 +341,7 @@ struct decoder_context {
     }
 
     HRESULT decode(const uint8_t* data, UINT bytes, int64_t time, uint8_t* bgra, UINT capacity) {
+        if (hdr) check(MF_E_INVALIDMEDIATYPE, "HDR requires GPU presentation");
         if (capacity != static_cast<uint64_t>(width) * height * 4) check(E_INVALIDARG, "decoder capacity");
         auto total_start = ticks();
         auto output = decode_sample(data, bytes, time);
@@ -390,6 +394,10 @@ struct decoder_context {
         ComPtr<IMFDXGIBuffer> surface;
         check(buffer.As(&surface), "GPU output must be DXGI surface");
         check(surface->GetResource(IID_PPV_ARGS(&result->texture)), "GPU frame texture");
+        D3D11_TEXTURE2D_DESC desc{};
+        result->texture->GetDesc(&desc);
+        if (desc.Format != (hdr ? DXGI_FORMAT_P010 : DXGI_FORMAT_NV12))
+            check(MF_E_INVALIDMEDIATYPE, "unexpected decoded surface format");
         check(surface->GetSubresourceIndex(&result->subresource), "GPU frame subresource");
         timing.total_ms = elapsed_ms(total_start);
         *frame = result.release();
@@ -403,6 +411,12 @@ RD int32_t rd_decoder_create(uint32_t w, uint32_t h, int hardware, void** decode
     if (!decoder || !w || !h || (w & 1) || (h & 1) || static_cast<uint64_t>(w) * h > 33177600) return E_INVALIDARG;
     *decoder = nullptr;
     return guarded([&] { *decoder = new decoder_context(w, h, hardware != 0); });
+}
+
+RD int32_t rd_hevc_hdr_decoder_create(uint32_t w, uint32_t h, void** decoder) {
+    if (!decoder || w < 48 || h < 48 || (w & 1) || (h & 1) || w > 4096 || h > 2304) return E_INVALIDARG;
+    *decoder = nullptr;
+    return guarded([&] { *decoder = new decoder_context(w, h, true, 3); });
 }
 
 RD int32_t rd_hevc_decoder_create(uint32_t w, uint32_t h, void** decoder) {

@@ -7,6 +7,7 @@
 #include <mutex>
 #include <sstream>
 #include <dwmapi.h>
+#include <DirectXPackedVector.h>
 #include "present_state.h"
 #include "viewport.h"
 
@@ -15,6 +16,7 @@ namespace {
 #include "cursor_ps.h"
 #include "video_vs.h"
 #include "video_ps.h"
+#include "video_hdr_ps.h"
 struct window_dpi_scope {
     DPI_AWARENESS_CONTEXT previous;
     explicit window_dpi_scope(HWND hwnd):previous(SetThreadDpiAwarenessContext(GetWindowDpiAwarenessContext(hwnd))){}
@@ -36,6 +38,8 @@ struct renderer_context {
     UINT swap_chain_flags=DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT;
     resource_counter tracked{4};
     runtime lifetime;
+    bool hdr=false;
+    DXGI_FORMAT output_format() const { return hdr ? DXGI_FORMAT_R16G16B16A16_FLOAT : DXGI_FORMAT_B8G8R8A8_UNORM; }
     HWND hwnd=nullptr;
     gpu graphics;
     ComPtr<IDXGISwapChain1> swap;
@@ -84,7 +88,11 @@ struct renderer_context {
         if(SUCCEEDED(factory.As(&feature_factory))&&
             SUCCEEDED(feature_factory->CheckFeatureSupport(DXGI_FEATURE_PRESENT_ALLOW_TEARING,&tearing,sizeof(tearing)))&&tearing)
             swap_chain_flags|=DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING;
-        DXGI_SWAP_CHAIN_DESC1 desc{};desc.Width=desc.Height=1;desc.Format=DXGI_FORMAT_B8G8R8A8_UNORM;desc.SampleDesc.Count=1;desc.BufferUsage=DXGI_USAGE_RENDER_TARGET_OUTPUT;desc.BufferCount=2;desc.SwapEffect=DXGI_SWAP_EFFECT_FLIP_DISCARD;desc.Scaling=DXGI_SCALING_STRETCH;desc.AlphaMode=DXGI_ALPHA_MODE_IGNORE;
+        D3D11_TEXTURE2D_DESC input{};
+        frame.texture->GetDesc(&input);
+        hdr = input.Format == DXGI_FORMAT_P010;
+        if (hdr && rd_window_hdr(hwnd) != S_OK) check(DXGI_ERROR_UNSUPPORTED, "HDR output unavailable");
+        DXGI_SWAP_CHAIN_DESC1 desc{};desc.Width=desc.Height=1;desc.Format=output_format();desc.SampleDesc.Count=1;desc.BufferUsage=DXGI_USAGE_RENDER_TARGET_OUTPUT;desc.BufferCount=2;desc.SwapEffect=DXGI_SWAP_EFFECT_FLIP_DISCARD;desc.Scaling=DXGI_SCALING_STRETCH;desc.AlphaMode=DXGI_ALPHA_MODE_IGNORE;
         desc.Flags=swap_chain_flags;
         check(factory->CreateSwapChainForHwnd(graphics.device.Get(),hwnd,&desc,nullptr,nullptr,&swap),"CreateSwapChainForHwnd");
         // Several output windows can present the same decoder texture in one frame.
@@ -94,10 +102,17 @@ struct renderer_context {
         check(latency->SetMaximumFrameLatency(1),"set swapchain frame latency");
         frame_ready.reset(latency->GetFrameLatencyWaitableObject());
         if(!frame_ready)check(E_FAIL,"get swapchain frame latency handle");
-        // This media protocol carries SDR BT.709, never PQ/HDR. Let Windows map
-        // SDR to an HDR display; do not label 8-bit SDR values as HDR luminance.
         ComPtr<IDXGISwapChain3> color_swap;
-        if(SUCCEEDED(swap.As(&color_swap)))check(color_swap->SetColorSpace1(DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709),"SDR swapchain color space");
+        if (hdr) {
+            check(swap.As(&color_swap), "HDR swapchain");
+            constexpr auto space = DXGI_COLOR_SPACE_RGB_FULL_G10_NONE_P709;
+            UINT support = 0;
+            check(color_swap->CheckColorSpaceSupport(space, &support), "scRGB support");
+            if (!(support & DXGI_SWAP_CHAIN_COLOR_SPACE_SUPPORT_FLAG_PRESENT))
+                check(DXGI_ERROR_UNSUPPORTED, "scRGB present unavailable");
+            check(color_swap->SetColorSpace1(space), "scRGB swapchain");
+        } else if(SUCCEEDED(swap.As(&color_swap)))
+            check(color_swap->SetColorSpace1(DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709),"SDR swapchain color space");
         check(factory->MakeWindowAssociation(hwnd,DXGI_MWA_NO_ALT_ENTER),"swapchain window association");
     }
     ~renderer_context(){
@@ -125,7 +140,7 @@ struct renderer_context {
         if(w>8192||h>8192)check(E_INVALIDARG,"render dimensions exceed cap");
         if(w!=width||h!=height){
             graphics.commands->ClearState();output_view.Reset();render_target.Reset();backbuffer.Reset();
-            check(swap->ResizeBuffers(2,w,h,DXGI_FORMAT_B8G8R8A8_UNORM,swap_chain_flags),"swapchain ResizeBuffers");width=w;height=h;++timing.resizes;
+            check(swap->ResizeBuffers(2,w,h,output_format(),swap_chain_flags),"swapchain ResizeBuffers");width=w;height=h;++timing.resizes;
         }
         if(!backbuffer){check(swap->GetBuffer(0,IID_PPV_ARGS(&backbuffer)),"swapchain backbuffer");check(graphics.device->CreateRenderTargetView(backbuffer.Get(),nullptr,&render_target),"swapchain RTV");}
         return true;
@@ -151,19 +166,20 @@ struct renderer_context {
             hlsl_video_checked=true;
             shaders();
             if(SUCCEEDED(graphics.device->CreateVertexShader(video_vs_bytecode,sizeof(video_vs_bytecode),nullptr,&video_vs))&&
-               SUCCEEDED(graphics.device->CreatePixelShader(video_ps_bytecode,sizeof(video_ps_bytecode),nullptr,&video_ps))){
+               SUCCEEDED(graphics.device->CreatePixelShader(hdr ? video_hdr_ps_bytecode : video_ps_bytecode,
+                   hdr ? sizeof(video_hdr_ps_bytecode) : sizeof(video_ps_bytecode),nullptr,&video_ps))){
                 D3D11_BUFFER_DESC bd{};bd.ByteWidth=sizeof(video_constants_data);bd.Usage=D3D11_USAGE_DEFAULT;bd.BindFlags=D3D11_BIND_CONSTANT_BUFFER;
                 hlsl_video_ready=SUCCEEDED(graphics.device->CreateBuffer(&bd,nullptr,&video_constants));
             }
         }
-        if(!hlsl_video_ready||tex_desc.Format!=DXGI_FORMAT_NV12)return false;
+        if(!hlsl_video_ready||tex_desc.Format!=(hdr ? DXGI_FORMAT_P010 : DXGI_FORMAT_NV12))return false;
         if(!nv12_srv_copy||copy_width!=tex_desc.Width||copy_height!=tex_desc.Height){
             nv12_copy_y.Reset();nv12_copy_uv.Reset();nv12_srv_copy.Reset();
-            D3D11_TEXTURE2D_DESC nd{};nd.Width=tex_desc.Width;nd.Height=tex_desc.Height;nd.MipLevels=nd.ArraySize=1;nd.Format=DXGI_FORMAT_NV12;nd.SampleDesc.Count=1;nd.BindFlags=D3D11_BIND_SHADER_RESOURCE;
+            D3D11_TEXTURE2D_DESC nd{};nd.Width=tex_desc.Width;nd.Height=tex_desc.Height;nd.MipLevels=nd.ArraySize=1;nd.Format=tex_desc.Format;nd.SampleDesc.Count=1;nd.BindFlags=D3D11_BIND_SHADER_RESOURCE;
             if(FAILED(graphics.device->CreateTexture2D(&nd,nullptr,&nv12_srv_copy)))return false;
             D3D11_SHADER_RESOURCE_VIEW_DESC sy{},suv{};
-            sy.Format=DXGI_FORMAT_R8_UNORM;sy.ViewDimension=D3D11_SRV_DIMENSION_TEXTURE2D;sy.Texture2D.MipLevels=1;
-            suv.Format=DXGI_FORMAT_R8G8_UNORM;suv.ViewDimension=D3D11_SRV_DIMENSION_TEXTURE2D;suv.Texture2D.MipLevels=1;
+            sy.Format=hdr ? DXGI_FORMAT_R16_UNORM : DXGI_FORMAT_R8_UNORM;sy.ViewDimension=D3D11_SRV_DIMENSION_TEXTURE2D;sy.Texture2D.MipLevels=1;
+            suv.Format=hdr ? DXGI_FORMAT_R16G16_UNORM : DXGI_FORMAT_R8G8_UNORM;suv.ViewDimension=D3D11_SRV_DIMENSION_TEXTURE2D;suv.Texture2D.MipLevels=1;
             if(FAILED(graphics.device->CreateShaderResourceView(nv12_srv_copy.Get(),&sy,&nv12_copy_y))||
                FAILED(graphics.device->CreateShaderResourceView(nv12_srv_copy.Get(),&suv,&nv12_copy_uv))){
                 nv12_copy_y.Reset();nv12_copy_uv.Reset();nv12_srv_copy.Reset();return false;
@@ -201,7 +217,7 @@ struct renderer_context {
         }
         UINT bw=static_cast<UINT>(right-left),bh=static_cast<UINT>(bottom-top);
         if(!cursor_background||bw!=background_width||bh!=background_height){background_view.Reset();cursor_background.Reset();background_width=bw;background_height=bh;
-            D3D11_TEXTURE2D_DESC desc{};desc.Width=bw;desc.Height=bh;desc.MipLevels=desc.ArraySize=1;desc.Format=DXGI_FORMAT_B8G8R8A8_UNORM;desc.SampleDesc.Count=1;desc.BindFlags=D3D11_BIND_SHADER_RESOURCE;check(graphics.device->CreateTexture2D(&desc,nullptr,&cursor_background),"pointer background texture");check(graphics.device->CreateShaderResourceView(cursor_background.Get(),nullptr,&background_view),"pointer background SRV");}
+            D3D11_TEXTURE2D_DESC desc{};desc.Width=bw;desc.Height=bh;desc.MipLevels=desc.ArraySize=1;desc.Format=output_format();desc.SampleDesc.Count=1;desc.BindFlags=D3D11_BIND_SHADER_RESOURCE;check(graphics.device->CreateTexture2D(&desc,nullptr,&cursor_background),"pointer background texture");check(graphics.device->CreateShaderResourceView(cursor_background.Get(),nullptr,&background_view),"pointer background SRV");}
         graphics.commands->OMSetRenderTargets(0,nullptr,nullptr);D3D11_BOX box{static_cast<UINT>(left),static_cast<UINT>(top),0,static_cast<UINT>(right),static_cast<UINT>(bottom),1};graphics.commands->CopySubresourceRegion(cursor_background.Get(),0,0,0,0,backbuffer.Get(),0,&box);
         struct parameters{float rect[4];int clip[4];UINT details[4];} values{{x,y,sw,sh},{left,top,right,bottom},{type,w,h,0}};
         graphics.commands->UpdateSubresource(constants.Get(),0,nullptr,&values,0,0);
@@ -209,6 +225,22 @@ struct renderer_context {
         graphics.commands->IASetInputLayout(nullptr);graphics.commands->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);graphics.commands->VSSetShader(vertex.Get(),nullptr,0);graphics.commands->PSSetShader(pixel.Get(),nullptr,0);ID3D11Buffer* buffer=constants.Get();graphics.commands->PSSetConstantBuffers(0,1,&buffer);
         ID3D11ShaderResourceView* views[]={shape_view.Get(),background_view.Get()};graphics.commands->PSSetShaderResources(0,2,views);D3D11_VIEWPORT viewport{static_cast<float>(left),static_cast<float>(top),static_cast<float>(bw),static_cast<float>(bh),0,1};graphics.commands->RSSetState(rasterizer.Get());graphics.commands->RSSetViewports(1,&viewport);graphics.commands->Draw(3,0);
         ID3D11ShaderResourceView* empty[]={nullptr,nullptr};graphics.commands->PSSetShaderResources(0,2,empty);graphics.commands->OMSetRenderTargets(0,nullptr,nullptr);
+    }
+    // Snapshots and test pixels have a BGRA8 contract even when presenting scRGB.
+    ComPtr<ID3D11Texture2D> snapshot_source() {
+        if (!hdr) return backbuffer;
+        D3D11_TEXTURE2D_DESC d{};
+        backbuffer->GetDesc(&d);
+        d.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+        d.BindFlags = D3D11_BIND_RENDER_TARGET;
+        d.MiscFlags = 0;
+        ComPtr<ID3D11Texture2D> sdr;
+        check(graphics.device->CreateTexture2D(&d, nullptr, &sdr), "SDR snapshot target");
+        desktop_converter converter;
+        desktop_color color{};
+        color.hdr = true;
+        converter.convert(graphics,backbuffer.Get(),sdr.Get(),color);
+        return sdr;
     }
     bool draw(gpu_frame& frame,const uint8_t* metadata,UINT bytes){
         auto start=ticks();drawn=false;timing.draw_ms=timing.present_ms=0;if(!resize())return false;
@@ -234,7 +266,8 @@ struct renderer_context {
         if(ensure_video_shaders(tex_desc)){
             ID3D11ShaderResourceView* y_srv_ptr=nullptr;
             ID3D11ShaderResourceView* uv_srv_ptr=nullptr;
-            if((tex_desc.BindFlags&D3D11_BIND_SHADER_RESOURCE)&&frame.subresource<tex_desc.ArraySize){
+            // The HDR shader declares Texture2D. Array slices use the bounded single-texture copy.
+            if((!hdr || tex_desc.ArraySize == 1) && (tex_desc.BindFlags&D3D11_BIND_SHADER_RESOURCE)&&frame.subresource<tex_desc.ArraySize){
                 if(cached_video_tex!=frame.texture.Get()||cached_video_srvs.size()!=tex_desc.ArraySize){
                     cached_video_srvs.clear();
                     cached_video_srvs.resize(tex_desc.ArraySize);
@@ -243,7 +276,7 @@ struct renderer_context {
                 auto& cached=cached_video_srvs[frame.subresource];
                 if(!cached.y||!cached.uv){
                     D3D11_SHADER_RESOURCE_VIEW_DESC sy_desc{},suv_desc{};
-                    sy_desc.Format=DXGI_FORMAT_R8_UNORM;suv_desc.Format=DXGI_FORMAT_R8G8_UNORM;
+                    sy_desc.Format=hdr ? DXGI_FORMAT_R16_UNORM : DXGI_FORMAT_R8_UNORM;suv_desc.Format=hdr ? DXGI_FORMAT_R16G16_UNORM : DXGI_FORMAT_R8G8_UNORM;
                     if(tex_desc.ArraySize>1){
                         sy_desc.ViewDimension=suv_desc.ViewDimension=D3D11_SRV_DIMENSION_TEXTURE2DARRAY;
                         sy_desc.Texture2DArray.MipLevels=suv_desc.Texture2DArray.MipLevels=1;
@@ -295,6 +328,7 @@ struct renderer_context {
             graphics.commands->PSSetShaderResources(0,2,empty);
             graphics.commands->OMSetRenderTargets(0,nullptr,nullptr);
         }else{
+            if (hdr) check(DXGI_ERROR_UNSUPPORTED, "P010 shader path unavailable");
             setup_processor(frame);
             D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC in{};in.ViewDimension=D3D11_VPIV_DIMENSION_TEXTURE2D;in.Texture2D.ArraySlice=frame.subresource;
             ComPtr<ID3D11VideoProcessorInputView> input;check(video->CreateVideoProcessorInputView(frame.texture.Get(),enumerator.Get(),&in,&input),"renderer NV12 input view");
@@ -330,6 +364,28 @@ RD int32_t rd_window_create(void* parent,void** child){if(!parent||!child)return
     static std::once_flag once;std::call_once(once,[]{WNDCLASSW type{};type.lpfnWndProc=child_proc;type.hInstance=GetModuleHandleW(nullptr);type.lpszClassName=L"RelaxDeskD3D11Surface";check(RegisterClassW(&type)?S_OK:HRESULT_FROM_WIN32(GetLastError()),"register render window");});
     HWND hwnd=CreateWindowExW(0,L"RelaxDeskD3D11Surface",L"",WS_CHILD|WS_VISIBLE|WS_CLIPSIBLINGS|WS_CLIPCHILDREN,0,0,1,1,static_cast<HWND>(parent),nullptr,GetModuleHandleW(nullptr),nullptr);check(hwnd?S_OK:HRESULT_FROM_WIN32(GetLastError()),"create render child HWND");++live_resources[5];*child=hwnd;});}
 RD int32_t rd_window_destroy(void* child){if(!child)return E_INVALIDARG;return guarded([&]{check(DestroyWindow(static_cast<HWND>(child))?S_OK:HRESULT_FROM_WIN32(GetLastError()),"destroy render child HWND");--live_resources[5];});}
+// Query a fresh factory so a monitor move or Windows HDR toggle invalidates the offer.
+RD int32_t rd_window_hdr(void* window) {
+    auto hwnd = static_cast<HWND>(window);
+    if (!IsWindow(hwnd)) return S_FALSE;
+    auto monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONULL);
+    ComPtr<IDXGIFactory1> factory;
+    if (!monitor || FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&factory)))) return S_FALSE;
+    for (UINT a = 0;; ++a) {
+        ComPtr<IDXGIAdapter1> adapter;
+        if (FAILED(factory->EnumAdapters1(a, &adapter))) break;
+        for (UINT i = 0;; ++i) {
+            ComPtr<IDXGIOutput> output;
+            if (FAILED(adapter->EnumOutputs(i, &output))) break;
+            ComPtr<IDXGIOutput6> advanced;
+            DXGI_OUTPUT_DESC1 desc{};
+            if (SUCCEEDED(output.As(&advanced)) && SUCCEEDED(advanced->GetDesc1(&desc)) && desc.Monitor == monitor)
+                return desc.ColorSpace == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020 ? S_OK : S_FALSE;
+        }
+    }
+    return S_FALSE;
+}
+
 RD int32_t rd_renderer_create(void* frame,void* hwnd,void** renderer){if(!frame||!hwnd||!renderer)return E_INVALIDARG;*renderer=nullptr;return guarded([&]{*renderer=new renderer_context(*static_cast<gpu_frame*>(frame),static_cast<HWND>(hwnd));});}
 RD int32_t rd_viewport_calculate(int32_t width,int32_t height,int32_t video_width,int32_t video_height,int32_t zoom,double pan_x,double pan_y,rd_viewport* layout){if(!layout)return E_POINTER;return guarded([&]{*layout=viewport_layout(width,height,video_width,video_height,zoom,pan_x,pan_y);});}
 RD int32_t rd_renderer_set_options(void* renderer,int32_t vertical_sync,int32_t scaling_filter){
@@ -357,12 +413,40 @@ RD int32_t rd_renderer_diagnostics(void* renderer,const char** json){if(!rendere
         for(UINT o=0;o<64;++o){ComPtr<IDXGIOutput> output;if(candidate->EnumOutputs(o,&output)==DXGI_ERROR_NOT_FOUND)break;DXGI_OUTPUT_DESC od{};output->GetDesc(&od);if(od.Monitor==target){found=true;match=d.AdapterLuid.HighPart==desc.AdapterLuid.HighPart&&d.AdapterLuid.LowPart==desc.AdapterLuid.LowPart;break;}}}
     DXGI_SWAP_CHAIN_DESC1 chain{};check(r.swap->GetDesc1(&chain),"render diagnostic swap desc");
     auto rect=[](RECT v){std::ostringstream s;s<<'['<<v.left<<','<<v.top<<','<<v.right<<','<<v.bottom<<']';return s.str();};std::ostringstream s;
-    s<<"{\"device_luid_high\":"<<desc.AdapterLuid.HighPart<<",\"device_luid_low\":"<<desc.AdapterLuid.LowPart<<",\"window_output_found\":"<<found<<",\"device_window_adapter_match\":"<<match<<",\"window_rect\":"<<rect(window)<<",\"child_rect\":"<<rect(child)<<",\"monitor_rect\":"<<rect(monitor)<<",\"visible\":"<<IsWindowVisible(root)<<",\"iconic\":"<<IsIconic(root)<<",\"cloaked\":"<<cloaked<<",\"dpi\":"<<GetDpiForWindow(root)<<",\"dwm_enabled\":"<<composition<<",\"last_present_hr\":"<<static_cast<uint32_t>(r.last_present)<<",\"last_test_hr\":"<<static_cast<uint32_t>(r.last_test)<<",\"test_calls\":"<<r.test_calls<<",\"occlusion_idle\":"<<r.visibility.idle<<",\"hwnd_thread\":"<<r.window_thread<<",\"render_thread\":"<<GetCurrentThreadId()<<",\"swap_effect\":"<<chain.SwapEffect<<",\"swap_width\":"<<chain.Width<<",\"swap_height\":"<<chain.Height<<",\"buffer_count\":"<<chain.BufferCount<<",\"factory_current\":"<<factory->IsCurrent()<<",\"device_removed_hr\":"<<static_cast<uint32_t>(r.graphics.device->GetDeviceRemovedReason())<<",\"sync_interval\":"<<r.sync_interval<<",\"scaling_filter\":"<<r.scaling_filter<<",\"hlsl_video_active\":"<<(r.hlsl_video_ready?"true":"false")
+    s<<"{\"hdr_scrgb\":"<<(r.hdr?"true":"false")<<",\"device_luid_high\":"<<desc.AdapterLuid.HighPart<<",\"device_luid_low\":"<<desc.AdapterLuid.LowPart<<",\"window_output_found\":"<<found<<",\"device_window_adapter_match\":"<<match<<",\"window_rect\":"<<rect(window)<<",\"child_rect\":"<<rect(child)<<",\"monitor_rect\":"<<rect(monitor)<<",\"visible\":"<<IsWindowVisible(root)<<",\"iconic\":"<<IsIconic(root)<<",\"cloaked\":"<<cloaked<<",\"dpi\":"<<GetDpiForWindow(root)<<",\"dwm_enabled\":"<<composition<<",\"last_present_hr\":"<<static_cast<uint32_t>(r.last_present)<<",\"last_test_hr\":"<<static_cast<uint32_t>(r.last_test)<<",\"test_calls\":"<<r.test_calls<<",\"occlusion_idle\":"<<r.visibility.idle<<",\"hwnd_thread\":"<<r.window_thread<<",\"render_thread\":"<<GetCurrentThreadId()<<",\"swap_effect\":"<<chain.SwapEffect<<",\"swap_width\":"<<chain.Width<<",\"swap_height\":"<<chain.Height<<",\"buffer_count\":"<<chain.BufferCount<<",\"factory_current\":"<<factory->IsCurrent()<<",\"device_removed_hr\":"<<static_cast<uint32_t>(r.graphics.device->GetDeviceRemovedReason())<<",\"sync_interval\":"<<r.sync_interval<<",\"scaling_filter\":"<<r.scaling_filter<<",\"hlsl_video_active\":"<<(r.hlsl_video_ready?"true":"false")
         <<",\"swap_allow_tearing\":"<<((chain.Flags&DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING)?"true":"false")
         <<",\"last_present_flags\":"<<r.last_present_flags<<'}';text=s.str();*json=text.c_str();});}
+// Explicit synthetic test only: measure linear luminance before Windows composition.
+RD int32_t rd_renderer_hdr_ramp(void* renderer, float* nits, uint32_t count) {
+    if (!renderer || !nits || count != 5) return E_INVALIDARG;
+    return guarded([&] {
+        auto& r = *static_cast<renderer_context*>(renderer);
+        r.lifetime.verify();
+        if (!r.hdr || !r.drawn || r.width < 10 || !r.height) check(E_INVALIDARG,"HDR ramp requires scRGB draw");
+        D3D11_TEXTURE2D_DESC desc{};
+        desc.Width = r.width;
+        desc.Height = desc.MipLevels = desc.ArraySize = desc.SampleDesc.Count = 1;
+        desc.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
+        desc.Usage = D3D11_USAGE_STAGING;
+        desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+        ComPtr<ID3D11Texture2D> row;
+        check(r.graphics.device->CreateTexture2D(&desc,nullptr,&row), "HDR ramp row");
+        D3D11_BOX box{0,r.height/2,0,r.width,r.height/2+1,1};
+        r.graphics.commands->CopySubresourceRegion(row.Get(),0,0,0,0,r.backbuffer.Get(),0,&box);
+        D3D11_MAPPED_SUBRESOURCE map{};
+        check(r.graphics.commands->Map(row.Get(),0,D3D11_MAP_READ,0,&map), "HDR ramp map");
+        auto* values = static_cast<const uint16_t*>(map.pData);
+        for (UINT i = 0; i < count; ++i) {
+            UINT x = (2*i+1)*r.width/10;
+            nits[i] = 80.f * DirectX::PackedVector::XMConvertHalfToFloat(values[x*4+1]);
+        }
+        r.graphics.commands->Unmap(row.Get(),0);
+    });
+}
+
 RD int32_t rd_renderer_probe_pixel(void* renderer,uint32_t x,uint32_t y,uint32_t* bgra){if(!renderer||!bgra)return E_INVALIDARG;return guarded([&]{auto& r=*static_cast<renderer_context*>(renderer);r.lifetime.verify();if(!r.drawn||x>=r.width||y>=r.height)check(E_INVALIDARG,"probe requires a drawn, unpresented frame");
     D3D11_TEXTURE2D_DESC desc{};desc.Width=desc.Height=desc.MipLevels=desc.ArraySize=1;desc.Format=DXGI_FORMAT_B8G8R8A8_UNORM;desc.SampleDesc.Count=1;desc.Usage=D3D11_USAGE_STAGING;desc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
-    ComPtr<ID3D11Texture2D> pixel;check(r.graphics.device->CreateTexture2D(&desc,nullptr,&pixel),"explicit test pixel probe");D3D11_BOX box{x,y,0,x+1,y+1,1};r.graphics.commands->CopySubresourceRegion(pixel.Get(),0,0,0,0,r.backbuffer.Get(),0,&box);D3D11_MAPPED_SUBRESOURCE mapped{};check(r.graphics.commands->Map(pixel.Get(),0,D3D11_MAP_READ,0,&mapped),"test pixel Map");memcpy(bgra,mapped.pData,4);r.graphics.commands->Unmap(pixel.Get(),0);});}
+    ComPtr<ID3D11Texture2D> pixel;check(r.graphics.device->CreateTexture2D(&desc,nullptr,&pixel),"explicit test pixel probe");D3D11_BOX box{x,y,0,x+1,y+1,1};r.graphics.commands->CopySubresourceRegion(pixel.Get(),0,0,0,0,r.snapshot_source().Get(),0,&box);D3D11_MAPPED_SUBRESOURCE mapped{};check(r.graphics.commands->Map(pixel.Get(),0,D3D11_MAP_READ,0,&mapped),"test pixel Map");memcpy(bgra,mapped.pData,4);r.graphics.commands->Unmap(pixel.Get(),0);});}
 RD int32_t rd_renderer_read_frame(void* renderer,uint8_t* bgra,uint32_t capacity){
     if(!renderer||!bgra)return E_INVALIDARG;
     return guarded([&]{
@@ -371,7 +455,7 @@ RD int32_t rd_renderer_read_frame(void* renderer,uint8_t* bgra,uint32_t capacity
         if(capacity!=static_cast<uint64_t>(r.width)*r.height*4)check(E_INVALIDARG,"read_frame capacity mismatch");
         D3D11_TEXTURE2D_DESC desc{};desc.Width=r.width;desc.Height=r.height;desc.MipLevels=desc.ArraySize=1;desc.Format=DXGI_FORMAT_B8G8R8A8_UNORM;desc.SampleDesc.Count=1;desc.Usage=D3D11_USAGE_STAGING;desc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
         ComPtr<ID3D11Texture2D> stage;check(r.graphics.device->CreateTexture2D(&desc,nullptr,&stage),"explicit test backbuffer staging");
-        r.graphics.commands->CopyResource(stage.Get(),r.backbuffer.Get());
+        r.graphics.commands->CopyResource(stage.Get(),r.snapshot_source().Get());
         D3D11_MAPPED_SUBRESOURCE mapped{};check(r.graphics.commands->Map(stage.Get(),0,D3D11_MAP_READ,0,&mapped),"test backbuffer Map");
         for(UINT y=0;y<r.height;++y)memcpy(bgra+static_cast<size_t>(y)*r.width*4,static_cast<const uint8_t*>(mapped.pData)+static_cast<size_t>(y)*mapped.RowPitch,r.width*4);
         r.graphics.commands->Unmap(stage.Get(),0);

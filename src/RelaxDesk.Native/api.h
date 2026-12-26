@@ -31,8 +31,10 @@ RD int32_t rd_codec_slice_probe(int hardware,uint32_t macroblock_rows,const char
 RD int32_t rd_codec_settings_fallback_probe(int gop);
 RD int32_t rd_capture_diagnostics(const char** json);
 RD int32_t rd_capture_self_test(const char** report);
+RD int32_t rd_hdr_main10_probe(int encode, const uint8_t** bytes, uint32_t* size);
 RD int32_t rd_hdr_shoulder_probe(const char** report);
 RD int32_t rd_capture_color_status(void* context,const char** json);
+RD int32_t rd_capture_retain_hdr(void* context, int enable);
 RD int32_t rd_capture_create(void** context);
 struct rd_display { wchar_t name[32]; int32_t x,y,width,height,rotation,dpi_x,dpi_y,primary,hdr; };
 RD int32_t rd_display_list(rd_display* displays,uint32_t capacity,uint32_t* count,int32_t include_hdr);
@@ -51,6 +53,8 @@ RD int32_t rd_encoder_prepare(void* capture, uint32_t width, uint32_t height, ui
     uint32_t gop, uint32_t rate, uint32_t qp, int codec, void** pending);
 RD int32_t rd_encoder_take(void* pending, void* capture, void** encoder);
 RD void rd_encoder_cancel_prepare(void* pending);
+RD int32_t rd_hevc_hdr_encoder_create(void* capture, uint32_t width, uint32_t height, uint32_t fps, uint32_t bitrate,
+    uint32_t gop_seconds, uint32_t rate_control, uint32_t quality_qp, void** encoder);
 RD int32_t rd_hevc_encoder_create(void* capture, uint32_t width, uint32_t height, uint32_t fps, uint32_t bitrate,
     uint32_t gop_seconds, uint32_t rate_control, uint32_t quality_qp, void** encoder);
 RD int32_t rd_av1_encoder_create(void* capture, uint32_t width, uint32_t height, uint32_t fps, uint32_t bitrate,
@@ -69,6 +73,8 @@ RD int32_t rd_encoder_bgra(void* encoder, const uint8_t* data, uint32_t bytes, i
 RD void rd_encoder_destroy(void* encoder);
 RD const char* rd_encoder_name(void* encoder);
 RD int32_t rd_encoder_timing(void* encoder, rd_encode_timing* timing);
+RD int32_t rd_window_hdr(void* hwnd);
+RD int32_t rd_hevc_hdr_decoder_create(uint32_t width, uint32_t height, void** decoder);
 RD int32_t rd_hevc_decoder_create(uint32_t width, uint32_t height, void** decoder);
 RD int32_t rd_av1_decoder_create(uint32_t width, uint32_t height, int hardware, void** decoder);
 RD int32_t rd_decoder_create(uint32_t width, uint32_t height, int hardware, void** decoder);
@@ -90,6 +96,7 @@ RD int32_t rd_renderer_set_view(void* renderer,int32_t zoom,double pan_x,double 
 RD int32_t rd_renderer_set_source(void* renderer,int32_t x,int32_t y,int32_t width,int32_t height);
 RD int32_t rd_renderer_present(void* renderer, rd_render_timing* timing);
 RD int32_t rd_renderer_diagnostics(void* renderer, const char** json);
+RD int32_t rd_renderer_hdr_ramp(void* renderer, float* nits, uint32_t count);
 RD int32_t rd_renderer_probe_pixel(void* renderer, uint32_t x, uint32_t y, uint32_t* bgra);
 RD void rd_renderer_destroy(void* renderer);
 RD void rd_get_live_resources(rd_live_resources* resources);

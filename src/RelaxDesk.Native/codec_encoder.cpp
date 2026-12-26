@@ -81,19 +81,20 @@ void encoder_context::init_hlsl_color() {
     auto* dev = capture->graphics.device.Get();
     D3D11_TEXTURE2D_DESC probe{};
     probe.Width = width; probe.Height = height; probe.MipLevels = probe.ArraySize = 1;
-    probe.Format = DXGI_FORMAT_NV12; probe.SampleDesc.Count = 1; probe.BindFlags = D3D11_BIND_RENDER_TARGET;
+    probe.Format = hdr ? DXGI_FORMAT_P010 : DXGI_FORMAT_NV12; probe.SampleDesc.Count = 1; probe.BindFlags = D3D11_BIND_RENDER_TARGET;
     ComPtr<ID3D11Texture2D> test_nv12;
     if (FAILED(dev->CreateTexture2D(&probe, nullptr, &test_nv12))) return;
     D3D11_RENDER_TARGET_VIEW_DESC ry{}, ruv{};
-    ry.Format = DXGI_FORMAT_R8_UNORM; ry.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2D;
-    ruv.Format = DXGI_FORMAT_R8G8_UNORM; ruv.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2D;
+    ry.Format = hdr ? DXGI_FORMAT_R16_UNORM : DXGI_FORMAT_R8_UNORM; ry.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2D;
+    ruv.Format = hdr ? DXGI_FORMAT_R16G16_UNORM : DXGI_FORMAT_R8G8_UNORM; ruv.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2D;
     ComPtr<ID3D11RenderTargetView> ty, tuv;
     if (FAILED(dev->CreateRenderTargetView(test_nv12.Get(), &ry, &ty)) ||
         FAILED(dev->CreateRenderTargetView(test_nv12.Get(), &ruv, &tuv))) return;
     if (FAILED(dev->CreateVertexShader(codec_vs_bytecode, sizeof(codec_vs_bytecode), nullptr, &color_vs))) return;
     if (FAILED(dev->CreatePixelShader(codec_encode_y_bytecode, sizeof(codec_encode_y_bytecode), nullptr, &encode_y_ps))) return;
     if (FAILED(dev->CreatePixelShader(codec_encode_uv_bytecode, sizeof(codec_encode_uv_bytecode), nullptr, &encode_uv_ps))) return;
-    int cb_data[4] = {static_cast<int>(width), static_cast<int>(height), 0, 0};
+    int cb_data[4] = {static_cast<int>(input_width), static_cast<int>(input_height),
+        hdr ? static_cast<int>(width) : 0, hdr ? static_cast<int>(height) : 0};
     D3D11_BUFFER_DESC bd{};
     bd.ByteWidth = 16; bd.Usage = D3D11_USAGE_IMMUTABLE; bd.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
     D3D11_SUBRESOURCE_DATA init{cb_data, 0, 0};
@@ -113,7 +114,7 @@ void encoder_context::initialize(capture_context* c, bool hw, UINT bitrate, sett
             synthetic->graphics.create();
             capture = synthetic.get();
         }
-        MFT_REGISTER_TYPE_INFO input{MFMediaType_Video, MFVideoFormat_NV12};
+        MFT_REGISTER_TYPE_INFO input{MFMediaType_Video, hdr ? MFVideoFormat_P010 : MFVideoFormat_NV12};
         const GUID out_subtype = av1 ? MFVideoFormat_AV1 : (hevc ? MFVideoFormat_HEVC : MFVideoFormat_H264);
         MFT_REGISTER_TYPE_INFO output{MFMediaType_Video, out_subtype};
         IMFActivate** activations = nullptr;
@@ -205,7 +206,8 @@ void encoder_context::configure(UINT bitrate, settings_probe probe) {
         desc.Usage = D3D11_VIDEO_USAGE_PLAYBACK_NORMAL;
         check(video->CreateVideoProcessorEnumerator(&desc, &enumerator), "video processor enumerator");
         check(video->CreateVideoProcessor(enumerator.Get(), 0, &processor), "video processor BGRA to NV12");
-        if (input_width == width && input_height == height) init_hlsl_color();
+        if (hdr || (input_width == width && input_height == height)) init_hlsl_color();
+        if (hdr && !hlsl_color) check(MF_E_UNSUPPORTED_D3D_TYPE, "P010 render targets unavailable");
         D3D11_QUERY_DESC query{D3D11_QUERY_TIMESTAMP_DISJOINT, 0};
         check(capture->graphics.device->CreateQuery(&query, &disjoint), "encode disjoint query");
         query.Query = D3D11_QUERY_TIMESTAMP;
@@ -257,11 +259,18 @@ void encoder_context::configure(UINT bitrate, settings_probe probe) {
     if (FAILED(gop_status) && requested_gop != default_gop)
         gop_status = codec_property(transform.Get(), CODECAPI_AVEncMPVGOPSize, default_gop);
     auto output = video_type(av1 ? MFVideoFormat_AV1 : (hevc ? MFVideoFormat_HEVC : MFVideoFormat_H264), width, height, fps);
+    auto set_hdr = [](IMFMediaType* type) {
+        check(type->SetUINT32(MF_MT_VIDEO_PRIMARIES, MFVideoPrimaries_BT2020), "BT.2020 primaries");
+        check(type->SetUINT32(MF_MT_TRANSFER_FUNCTION, MFVideoTransFunc_2084), "PQ");
+        check(type->SetUINT32(MF_MT_YUV_MATRIX, MFVideoTransferMatrix_BT2020_10), "BT.2020 matrix");
+        check(type->SetUINT32(MF_MT_VIDEO_NOMINAL_RANGE, MFNominalRange_16_235), "limited range");
+    };
+    if (hdr) set_hdr(output.Get());
     check(output->SetUINT32(MF_MT_AVG_BITRATE, bitrate), "bitrate");
     if (av1) {
         check(transform->SetOutputType(0, output.Get(), 0), "encoder output AV1");
     } else if (hevc) {
-        check(output->SetUINT32(MF_MT_MPEG2_PROFILE, eAVEncH265VProfile_Main_420_8), "HEVC Main profile");
+        check(output->SetUINT32(MF_MT_MPEG2_PROFILE, hdr ? eAVEncH265VProfile_Main_420_10 : eAVEncH265VProfile_Main_420_8), "HEVC Main profile");
         check(transform->SetOutputType(0, output.Get(), 0), "encoder output HEVC");
     } else {
         // Prefer High Profile for sharp strokes, falling back to Main if rejected.
@@ -271,11 +280,12 @@ void encoder_context::configure(UINT bitrate, settings_probe probe) {
             check(transform->SetOutputType(0, output.Get(), 0), "encoder output H264");
         }
     }
-    auto input = video_type(MFVideoFormat_NV12, width, height, fps);
+    auto input = video_type(hdr ? MFVideoFormat_P010 : MFVideoFormat_NV12, width, height, fps);
     check(input->SetUINT32(MF_MT_VIDEO_PRIMARIES, MFVideoPrimaries_BT709), "primaries");
     check(input->SetUINT32(MF_MT_YUV_MATRIX, MFVideoTransferMatrix_BT709), "matrix");
     check(input->SetUINT32(MF_MT_VIDEO_NOMINAL_RANGE, MFNominalRange_16_235), "range");
-    check(transform->SetInputType(0, input.Get(), 0), "encoder input NV12");
+    if (hdr) set_hdr(input.Get());
+    check(transform->SetInputType(0, input.Get(), 0), "encoder input YUV");
     if (probe == settings_probe::changed_gop) {
         check(codec_property(transform.Get(), CODECAPI_AVEncMPVGOPSize, requested_gop + 1), "inject changed GOP");
         if (codec_read_uint(transform.Get(), CODECAPI_AVEncMPVGOPSize) != requested_gop + 1)
@@ -421,16 +431,16 @@ ComPtr<IMFSample> encoder_context::prepare_input(nv12_input& slot) {
     if (!slot.texture) {
         D3D11_TEXTURE2D_DESC desc{};
         desc.Width = width; desc.Height = height; desc.MipLevels = desc.ArraySize = 1;
-        desc.Format = DXGI_FORMAT_NV12; desc.SampleDesc.Count = 1; desc.BindFlags = D3D11_BIND_RENDER_TARGET;
+        desc.Format = hdr ? DXGI_FORMAT_P010 : DXGI_FORMAT_NV12; desc.SampleDesc.Count = 1; desc.BindFlags = D3D11_BIND_RENDER_TARGET;
         check(device->CreateTexture2D(&desc, nullptr, &slot.texture), "NV12 input texture");
         ++input_surfaces_created;
     }
     if (hlsl_color && !slot.uv) {
         D3D11_RENDER_TARGET_VIEW_DESC view{};
         view.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2D;
-        view.Format = DXGI_FORMAT_R8_UNORM;
+        view.Format = hdr ? DXGI_FORMAT_R16_UNORM : DXGI_FORMAT_R8_UNORM;
         check(device->CreateRenderTargetView(slot.texture.Get(), &view, slot.y.ReleaseAndGetAddressOf()), "NV12 Y RTV");
-        view.Format = DXGI_FORMAT_R8G8_UNORM;
+        view.Format = hdr ? DXGI_FORMAT_R16G16_UNORM : DXGI_FORMAT_R8G8_UNORM;
         check(device->CreateRenderTargetView(slot.texture.Get(), &view, &slot.uv), "NV12 UV RTV");
     } else if (!hlsl_color && !slot.output) {
         D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC view{};
@@ -481,7 +491,9 @@ ComPtr<IMFSample> encoder_context::gpu_sample() {
     if (hlsl_color) {
         auto* dev = capture->graphics.device.Get();
         auto* ctx = capture->graphics.commands.Get();
-        ID3D11Texture2D* src_tex = capture->texture.Get();
+        ID3D11Texture2D* src_tex = hdr ? capture->linear_hdr.Get() : capture->texture.Get();
+        if (!src_tex) check(MF_E_INVALIDMEDIATYPE, "missing linear HDR frame");
+        src_tex->GetDesc(&source);
         if (!(source.BindFlags & D3D11_BIND_SHADER_RESOURCE)) {
             if (!readable_bgra) {
                 D3D11_TEXTURE2D_DESC rd = source;
@@ -592,11 +604,14 @@ static int32_t create_video_encoder(int codec_kind, void* capture, uint32_t widt
     if (!encoder || !width || !height || (width & 1) || (height & 1) || width > 7680 || height > 4320 ||
         fps < 1 || fps > 144 || bitrate < 100000 || bitrate > 100000000 || gop_seconds > 60 ||
         rate_control > 3 || quality_qp > 51 || (quality_qp != 0 && rate_control != 3) ||
-        codec_kind < 0 || codec_kind > 2) return E_INVALIDARG;
+        codec_kind < 0 || codec_kind > 3 || (codec_kind == 3 && (!capture || !hardware || prepare))) return E_INVALIDARG;
     *encoder = nullptr;
     return guarded([&] {
         auto instance = std::make_unique<encoder_context>(width, height, fps, gop_seconds, rate_control, quality_qp);
-        instance->hevc = (codec_kind == 1);
+        instance->hdr = codec_kind == 3;
+        if (instance->hdr && !static_cast<capture_context*>(capture)->linear_hdr)
+            check(MF_E_INVALIDMEDIATYPE, "HDR requires FP16 capture");
+        instance->hevc = codec_kind == 1 || instance->hdr;
         instance->av1 = (codec_kind == 2);
         if (prepare) {
             auto& source = *static_cast<capture_context*>(capture);
@@ -681,6 +696,11 @@ RD int32_t rd_encoder_rate_control(void* encoder, uint32_t* mode, uint32_t* mean
 RD int32_t rd_encoder_create_tuned(void* capture, uint32_t width, uint32_t height, uint32_t fps, uint32_t bitrate,
     int hardware, uint32_t gop_seconds, uint32_t rate_control, uint32_t quality_qp, void** encoder) {
     return create_video_encoder(0, capture, width, height, fps, bitrate, hardware, gop_seconds, rate_control, quality_qp, encoder);
+}
+
+RD int32_t rd_hevc_hdr_encoder_create(void* capture, uint32_t width, uint32_t height, uint32_t fps, uint32_t bitrate,
+    uint32_t gop_seconds, uint32_t rate_control, uint32_t quality_qp, void** encoder) {
+    return create_video_encoder(3, capture, width, height, fps, bitrate, 1, gop_seconds, rate_control, quality_qp, encoder);
 }
 
 RD int32_t rd_hevc_encoder_create(void* capture, uint32_t width, uint32_t height, uint32_t fps, uint32_t bitrate,

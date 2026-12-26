@@ -66,6 +66,7 @@ public sealed class MediaDecoder : IDisposable
     private long _rgbReferenceSequence;
     private int _width, _height;
     private MediaCodec _codec;
+    private bool _hdr;
     private bool _disableHardware;
     public KeyFrameRecovery Recovery { get; init; } = new();
     private bool? _previousHardwareEncoder;
@@ -110,7 +111,7 @@ public sealed class MediaDecoder : IDisposable
         if (!_continuity.Accept(frame, allowSequenceGap: _losslessRgbDelta && frame.Codec == MediaCodec.DeflateBgraDelta))
             return WaitForKeyFrame();
         var baseCodec = VideoEncoderStatusProtocol.BaseCodec(frame.Codec);
-        bool sourceChanged = frame.Width != _width || frame.Height != _height || baseCodec != _codec ||
+        bool sourceChanged = frame.Width != _width || frame.Height != _height || baseCodec != _codec || frame.HevcHdr != _hdr ||
             frame.DisplayGeneration != _displayGeneration ||
             (_previousHardwareEncoder is not null && _previousHardwareEncoder != frame.HardwareEncoded);
         if (sourceChanged || frame.VideoGeneration != _videoGeneration)
@@ -124,6 +125,7 @@ public sealed class MediaDecoder : IDisposable
             _width = frame.Width;
             _height = frame.Height;
             _codec = baseCodec;
+            _hdr = frame.HevcHdr;
             _displayGeneration = frame.DisplayGeneration;
             _videoGeneration = frame.VideoGeneration;
             if (_codec != MediaCodec.DeflateBgra) _rgbReference = null;
@@ -168,7 +170,7 @@ public sealed class MediaDecoder : IDisposable
         }
         if (surface is null)
         {
-            _decoder ??= new(_width, _height, true, hevc: _codec == MediaCodec.Hevc, av1: _codec == MediaCodec.Av1);
+            _decoder ??= new(_width, _height, true, hevc: _codec == MediaCodec.Hevc, av1: _codec == MediaCodec.Av1, hdr: _hdr);
             surface = _decoder.DecodeGpu(frame.Data, frame.Timestamp100Ns);
         }
         return surface is null ? null : new(frame, surface, metadata, Stopwatch.GetElapsedTime(started).TotalMilliseconds, _decoder!.Timing);
@@ -183,6 +185,7 @@ public sealed class MediaDecoder : IDisposable
 
     private DecodedMedia? Decode(MediaFrame frame, bool pooled)
     {
+        if (frame.HevcHdr) throw new NotSupportedException("HDR requires GPU rendering");
         if (!Prepare(frame, out bool flushDecoder)) return null;
         long started = Stopwatch.GetTimestamp();
         var metadata = CaptureMetadataCodec.Decode(frame.Metadata);

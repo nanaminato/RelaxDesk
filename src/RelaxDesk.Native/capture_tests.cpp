@@ -1,4 +1,4 @@
-#include "internal.h"
+#include "codec_internal.h"
 #include "capture_frame.h"
 #include "desktop_formats.h"
 #include <sstream>
@@ -107,6 +107,73 @@ RD int32_t rd_capture_self_test(const char** report){if(!report)return E_POINTER
     }
     text="PASS "+std::to_string(tests)+" capture/color/release WARP contracts; scRGB/SDR white/transfer and ambiguous RGB10 rejection validated on GPU textures; no physical HDR desktop validation";*report=text.c_str();
 });}
+
+// No physical capture: exercise the same FP16 -> P010 shader on a linear luminance staircase.
+// The optional second step also runs the real hardware MFT and returns its Annex B bootstrap.
+RD int32_t rd_hdr_main10_probe(int encode, const uint8_t** bytes, uint32_t* size) {
+    if (!bytes || !size) return E_POINTER;
+    *bytes = nullptr; *size = 0;
+    static thread_local std::vector<uint8_t> packet;
+    return guarded([&] {
+        constexpr UINT w = 1280, h = 720;
+        capture_context c;
+        c.graphics.create();
+        using namespace DirectX::PackedVector;
+        std::vector<XMHALF4> ramp(w * h);
+        constexpr float nits[] = {0, 80, 203, 1000, 4000};
+        for (UINT y = 0; y < h; ++y) for (UINT x = 0; x < w; ++x) {
+            float value = nits[x / 256] / 80.f;
+            ramp[y*w+x] = XMHALF4(value, value, value, 1.f);
+        }
+        D3D11_TEXTURE2D_DESC desc{};
+        desc.Width = w; desc.Height = h; desc.MipLevels = desc.ArraySize = desc.SampleDesc.Count = 1;
+        desc.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
+        desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+        D3D11_SUBRESOURCE_DATA init{ramp.data(), w * sizeof(XMHALF4), 0};
+        check(c.graphics.device->CreateTexture2D(&desc, &init, &c.linear_hdr), "HDR ramp");
+        desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+        check(c.graphics.device->CreateTexture2D(&desc, nullptr, &c.texture), "SDR companion");
+        rd_codec::encoder_context e(w,h,30,0,0,0);
+        e.hevc = e.hdr = true;
+        if (encode) {
+            e.initialize(&c, true, 8000000);
+            const uint8_t* data = nullptr;
+            int key = 0;
+            int64_t pts = 0;
+            check(rd_encoder_frame(&e, 0, 1, &data, size, &key, &pts), "Main10 encode");
+            if (!key || !*size || !data) check(E_FAIL, "missing Main10 keyframe");
+            packet.assign(data, data + *size);
+            *bytes = packet.data();
+            return;
+        }
+        e.capture = &c;
+        e.input_width = w; e.input_height = h;
+        e.init_hlsl_color();
+        if (!e.hlsl_color) check(DXGI_ERROR_UNSUPPORTED, "P010 shader unavailable");
+        auto sample = e.gpu_sample();
+        auto& surface = e.input_surfaces[0].texture;
+        surface->GetDesc(&desc);
+        if (desc.Format != DXGI_FORMAT_P010) check(E_FAIL, "expected P010");
+        desc.BindFlags = 0; desc.Usage = D3D11_USAGE_STAGING; desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+        ComPtr<ID3D11Texture2D> readback;
+        check(c.graphics.device->CreateTexture2D(&desc, nullptr, &readback), "P010 staging");
+        auto* ctx = c.graphics.commands.Get();
+        ctx->CopyResource(readback.Get(), surface.Get());
+        D3D11_MAPPED_SUBRESOURCE map{};
+        check(ctx->Map(readback.Get(),0,D3D11_MAP_READ,0,&map), "P010 readback");
+        auto* y = static_cast<const uint16_t*>(map.pData);
+        auto* uv = y + h * map.RowPitch / 2;
+        constexpr int expected[] = {64, 490, 573, 723, 855};
+        bool ok = true;
+        for (int i=0; i<5; ++i) {
+            int x = 256*i+128;
+            ok &= (y[x] & 63) == 0 && std::abs((y[x] >> 6) - expected[i]) <= 2 &&
+                uv[x] == (512 << 6) && uv[x+1] == (512 << 6);
+        }
+        ctx->Unmap(readback.Get(),0);
+        if (!ok) check(E_FAIL,"incorrect PQ levels or neutral chroma");
+    });
+}
 
 RD int32_t rd_hdr_shoulder_probe(const char** report){
     if(!report)return E_POINTER;
