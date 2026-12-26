@@ -368,22 +368,8 @@ RD int32_t rd_window_destroy(void* child){if(!child)return E_INVALIDARG;return g
 RD int32_t rd_window_hdr(void* window) {
     auto hwnd = static_cast<HWND>(window);
     if (!IsWindow(hwnd)) return S_FALSE;
-    auto monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONULL);
-    ComPtr<IDXGIFactory1> factory;
-    if (!monitor || FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&factory)))) return S_FALSE;
-    for (UINT a = 0;; ++a) {
-        ComPtr<IDXGIAdapter1> adapter;
-        if (FAILED(factory->EnumAdapters1(a, &adapter))) break;
-        for (UINT i = 0;; ++i) {
-            ComPtr<IDXGIOutput> output;
-            if (FAILED(adapter->EnumOutputs(i, &output))) break;
-            ComPtr<IDXGIOutput6> advanced;
-            DXGI_OUTPUT_DESC1 desc{};
-            if (SUCCEEDED(output.As(&advanced)) && SUCCEEDED(advanced->GetDesc1(&desc)) && desc.Monitor == monitor)
-                return desc.ColorSpace == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020 ? S_OK : S_FALSE;
-        }
-    }
-    return S_FALSE;
+    return monitor_color_space(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONULL)) ==
+        DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020 ? S_OK : S_FALSE;
 }
 
 RD int32_t rd_renderer_create(void* frame,void* hwnd,void** renderer){if(!frame||!hwnd||!renderer)return E_INVALIDARG;*renderer=nullptr;return guarded([&]{*renderer=new renderer_context(*static_cast<gpu_frame*>(frame),static_cast<HWND>(hwnd));});}

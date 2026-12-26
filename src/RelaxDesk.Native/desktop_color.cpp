@@ -81,9 +81,33 @@ void desktop_converter::convert(gpu& graphics,ID3D11Texture2D* source,ID3D11Text
     graphics.commands->OMSetRenderTargets(0, nullptr, nullptr);
 }
 
-void capture_context::refresh_color(){
+// A cached DXGI output can keep reporting the old color space after a
+// Windows HDR toggle. Enumerate from a fresh factory for both endpoints.
+DXGI_COLOR_SPACE_TYPE monitor_color_space(HMONITOR monitor) {
+    ComPtr<IDXGIFactory1> factory;
+    if (!monitor || FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&factory)))) return DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
+    for (UINT a = 0;; ++a) {
+        ComPtr<IDXGIAdapter1> adapter;
+        if (FAILED(factory->EnumAdapters1(a, &adapter))) break;
+        for (UINT i = 0;; ++i) {
+            ComPtr<IDXGIOutput> output;
+            if (FAILED(adapter->EnumOutputs(i, &output))) break;
+            ComPtr<IDXGIOutput6> advanced;
+            DXGI_OUTPUT_DESC1 desc{};
+            if (SUCCEEDED(output.As(&advanced)) && SUCCEEDED(advanced->GetDesc1(&desc)) && desc.Monitor == monitor)
+                return desc.ColorSpace;
+        }
+    }
+    return DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
+}
+
+void capture_context::refresh_color(DXGI_COLOR_SPACE_TYPE space){
+    bool hdr = space == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020;
+    if (color_checked && color.hdr != hdr)
+        check(DXGI_ERROR_ACCESS_LOST,"display HDR mode changed; recreate capture and encoder");
     color_checked=GetTickCount64();color={};
-    if(color_output){DXGI_OUTPUT_DESC1 d{};if(SUCCEEDED(color_output->GetDesc1(&d))){color.output_space=d.ColorSpace;color.hdr=d.ColorSpace==DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020;}}
+    color.output_space = space;
+    color.hdr = hdr;
     UINT32 count=0,modes=0;if(GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS,&count,&modes)!=ERROR_SUCCESS)return;
     std::vector<DISPLAYCONFIG_PATH_INFO> paths(count);std::vector<DISPLAYCONFIG_MODE_INFO> mode(modes);
     if(QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS,&count,paths.data(),&modes,mode.data(),nullptr)!=ERROR_SUCCESS)return;

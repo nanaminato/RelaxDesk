@@ -43,6 +43,7 @@ struct gpu {
     ComPtr<ID3D11Device> device; ComPtr<ID3D11DeviceContext> commands;
     void create(IDXGIAdapter* adapter=nullptr);
 };
+DXGI_COLOR_SPACE_TYPE monitor_color_space(HMONITOR monitor);
 struct desktop_color {
     bool hdr=false,white_known=false;
     DXGI_COLOR_SPACE_TYPE output_space=DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
@@ -81,12 +82,11 @@ struct capture_context {
     bool previous_protected_mask=false;
     uint64_t last_copy_pixels=0;
     desktop_color color;
-    ComPtr<IDXGIOutput6> color_output;
     std::unique_ptr<desktop_converter> converter;
     DXGI_FORMAT source_format=DXGI_FORMAT_UNKNOWN;
     ULONGLONG color_checked=0;
     uint32_t preferred_frame_rate=0;
-    void refresh_color();
+    void refresh_color(DXGI_COLOR_SPACE_TYPE space);
     void start_hdr_capture();
     void set_frame_rate(uint32_t frames_per_second);
     std::optional<int64_t> wgc_update_interval() const;

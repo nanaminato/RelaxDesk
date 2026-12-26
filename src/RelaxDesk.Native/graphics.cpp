@@ -14,7 +14,7 @@ void gpu::create(IDXGIAdapter* adapter) {
     if(SUCCEEDED(commands.As(&multithread)))multithread->SetMultithreadProtected(TRUE);
 }
 void capture_context::initialize() {
-    hdr_session.reset();linear_hdr.Reset();retain_hdr=false;duplication.Reset();texture.Reset();staging.Reset();converter.reset();color_output.Reset();graphics={};
+    hdr_session.reset();linear_hdr.Reset();retain_hdr=false;duplication.Reset();texture.Reset();staging.Reset();converter.reset();graphics={};
     dirty.clear();moves.clear();pointer.clear();shape={};pointer_position={};
     duplication_desc={};format_negotiated=false;last_desktop_time=0;previous_protected_mask=false;last_copy_pixels=0;
     source_format=DXGI_FORMAT_UNKNOWN;color={};color_checked=0;
@@ -26,7 +26,11 @@ void capture_context::initialize() {
             if(!desc.AttachedToDesktop)continue;
             if(selected_device.empty()?(desc.DesktopCoordinates.left!=0||desc.DesktopCoordinates.top!=0):selected_device!=desc.DeviceName)continue;
             if(desc.Rotation!=DXGI_MODE_ROTATION_IDENTITY)check(DXGI_ERROR_UNSUPPORTED,"rotated output unsupported");
-            output=desc;candidate.As(&color_output);refresh_color();
+            output=desc;
+            ComPtr<IDXGIOutput6> advanced;
+            DXGI_OUTPUT_DESC1 current{};
+            refresh_color(SUCCEEDED(candidate.As(&advanced)) && SUCCEEDED(advanced->GetDesc1(&current))
+                ? current.ColorSpace : DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709);
             graphics.create(adapter.Get());
             if(color.hdr){start_hdr_capture();return;}
             ComPtr<IDXGIOutput5> output5;
@@ -63,7 +67,6 @@ bool capture_context::accept_surface(const DXGI_OUTDUPL_FRAME_INFO& info,IDXGIRe
     if(desc.MipLevels!=1||desc.ArraySize!=1||desc.SampleDesc.Count!=1)check(DXGI_ERROR_UNSUPPORTED,detail("unsupported capture texture layout").c_str());
     if(!texture){auto owned=desc;owned.Format=DXGI_FORMAT_B8G8R8A8_UNORM;owned.BindFlags=D3D11_BIND_SHADER_RESOURCE|D3D11_BIND_RENDER_TARGET;owned.MiscFlags=0;owned.Usage=D3D11_USAGE_DEFAULT;owned.CPUAccessFlags=0;check(graphics.device->CreateTexture2D(&owned,nullptr,&texture),"create owned desktop texture");}
     D3D11_TEXTURE2D_DESC owned{};texture->GetDesc(&owned);if(owned.Width!=desc.Width||owned.Height!=desc.Height)check(DXGI_ERROR_ACCESS_LOST,detail("resolution changed; recreate capture and encoder").c_str());
-    if(color_output&&(source_format!=desc.Format||GetTickCount64()-color_checked>=1000))refresh_color();
     if(desc.Format==DXGI_FORMAT_B8G8R8A8_UNORM){
         const uint64_t full_pixels=static_cast<uint64_t>(desc.Width)*desc.Height;
         const size_t regions=dirty.size()+moves.size();
@@ -111,10 +114,10 @@ bool capture_context::accept_surface(const DXGI_OUTDUPL_FRAME_INFO& info,IDXGIRe
 }
 void capture_context::acquire(uint32_t timeout,rd_frame& result) {
     lifetime.verify();if(!duplication&&!hdr_session)initialize();
-    if(color_output&&GetTickCount64()-color_checked>=1000){
-        bool was_hdr=color.hdr;refresh_color();
-        if(was_hdr!=color.hdr)check(DXGI_ERROR_ACCESS_LOST,"display HDR mode changed; recreate capture and encoder");
-    }
+    // Check before acquisition, including idle polls. A second refresh inside
+    // accept_surface could consume a transition without rebuilding the encoder.
+    if (GetTickCount64() - color_checked >= 1000)
+        refresh_color(monitor_color_space(output.Monitor));
     if(hdr_session){acquire_hdr(timeout,result);return;}
     DXGI_OUTDUPL_FRAME_INFO info{};ComPtr<IDXGIResource> resource;
     HRESULT hr=duplication->AcquireNextFrame(timeout,&info,&resource);

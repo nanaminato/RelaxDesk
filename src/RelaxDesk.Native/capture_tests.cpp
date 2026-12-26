@@ -9,6 +9,17 @@
 RD int32_t rd_capture_self_test(const char** report){if(!report)return E_POINTER;static thread_local std::string text;return guarded([&]{
     int tests=0;
     auto require=[&](bool ok,const char* name){check(ok?S_OK:E_FAIL,name);++tests;};
+    for (bool hdr : {false, true}) {
+        capture_context c;
+        auto pq = DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020;
+        auto sdr = DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
+        c.refresh_color(hdr ? pq : sdr);
+        c.refresh_color(hdr ? pq : sdr);
+        bool lost = false;
+        try { c.refresh_color(hdr ? sdr : pq); }
+        catch (const failure& e) { lost = e.hr == DXGI_ERROR_ACCESS_LOST; }
+        require(lost && c.color.hdr == hdr, "HDR change invalidates capture before publishing the new mode");
+    }
     bool offers_fp16=false,offers_bgra8=false,offers_rgb10=false;
     for(auto format:desktop_formats){offers_fp16|=format==DXGI_FORMAT_R16G16B16A16_FLOAT;offers_bgra8|=format==DXGI_FORMAT_B8G8R8A8_UNORM;offers_rgb10|=format==DXGI_FORMAT_R10G10B10A2_UNORM;}
     require(offers_fp16&&offers_bgra8&&!offers_rgb10,"duplication requests scRGB and compatibility BGRA, never ambiguous RGB10");
