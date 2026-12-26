@@ -36,6 +36,8 @@ Windows Viewer 的「连接信息 → 导出诊断包」把当前会话的数值
 
 Windows 使用 Desktop Duplication / Windows Graphics Capture 与硬件 H.264；另有明确的兼容回退。视频使用有界队列，并携带帧、显示与视频设置代次。硬件支持、HDR、驱动和桌面状态影响实际可用路径。
 
+标准 HEVC 视频可单独协商 [Main10 4:2:0 HDR](design/HEVC-MAIN10-HDR.md)。Host 从 HDR 桌面的线性 FP16 画面生成 P010 PQ，Windows 与 Android Viewer 按帧识别 HDR。任一端缺少能力时沿用 SDR，运行中拒绝 HDR 也可保留普通 HEVC。
+
 Host 为协商到 60 FPS 及以上的 Windows Graphics Capture 会话设置最小更新间隔。支持 `MinUpdateInterval` 的系统使用原间隔与半个目标帧周期中的较短者，为显示刷新周期取整留出余量。切回较低档位时恢复该会话的原间隔。实际发送节奏仍受协商设置、编码负载和传输背压约束。采集诊断的 `wgc_min_update_interval_100ns` 记录系统回读值。[WGC 最小更新间隔](https://learn.microsoft.com/en-us/uwp/api/windows.graphics.capture.graphicscapturesession.minupdateinterval?view=winrt-26100)
 
 媒体设置协议版本为 5。Host 和 Viewer 必须使用同一版本，版本不匹配时提示更新两端。Host 以请求序号确认设置变更，并返回实际生效值、策略标志和新代次。Windows 和 Android Viewer 校验生效值符合请求上限和对应的策略标志后才接收新代次。首帧呈现且冷却结束后可请求下一次变更。若关键帧先于控制确认到达，Viewer 在确认后请求补发。

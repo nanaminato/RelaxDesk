@@ -351,6 +351,8 @@ internal sealed partial class RemoteDesktopSession
             RecoverIceAfterTcpReconnect = preferTcp && datagrams,
             RecoverDirectQuicAfterTcpReconnect = recoverDirectQuic && datagrams,
             H264Only = !OriginalPicture,
+            OfferHevcHdr = !OriginalPicture && PictureMode is AndroidPictureMode.Auto or AndroidPictureMode.Hevc &&
+                LiveVideoDecoder.CanDecodeHdr(HdrDisplay),
             OfferHevc = !OriginalPicture && VideoProfile.Encoder != VideoEncoderPreference.SoftwareOnly &&
                 PictureMode is AndroidPictureMode.Auto or AndroidPictureMode.Hevc && LiveVideoDecoder.CanDecodeHevc(),
             OfferAv1 = !OriginalPicture && VideoProfile.Encoder != VideoEncoderPreference.SoftwareOnly &&
@@ -481,7 +483,12 @@ internal sealed partial class RemoteDesktopSession
                     activeCts.Cancel();
                 if (DiagnosticLogPreference.Enabled)
                     global::Android.Util.Log.Info("RelaxDesk", $"av1_decode_failed fallback={(hevcNegotiated ? "hevc" : "h264")} correlation_id={diagnosticId}");
-            }, onPresented);
+            }, () =>
+            {
+                videoQueue?.RequestRecovery();
+                if (!controlQueue.TryWrite(new Packet("keyframe-v2", Sequence: Interlocked.Increment(ref sequence), HevcHdr: true)))
+                    activeCts.Cancel();
+            }, HdrDisplay, onPresented);
             decoder.SetSurface(currentSurface);
         }
     }

@@ -9,7 +9,7 @@ public sealed class AvcFrameGate(bool allowHevc = false, bool allowAv1 = false)
 {
     long sequence, display;
     int video, width, height;
-    bool needsKey = true;
+    bool needsKey = true, hdr;
     MediaCodec codec;
 
     public FrameAction Accept(MediaFrame frame)
@@ -22,13 +22,14 @@ public sealed class AvcFrameGate(bool allowHevc = false, bool allowAv1 = false)
             throw new InvalidDataException("Stale media frame");
         needsKey |= sequence == 0 || frame.Sequence != sequence + 1 ||
             display != frame.DisplayGeneration || video != frame.VideoGeneration ||
-            width != frame.Width || height != frame.Height || codec != frame.Codec;
+            width != frame.Width || height != frame.Height || codec != frame.Codec || hdr != frame.HevcHdr;
         sequence = frame.Sequence;
         display = frame.DisplayGeneration;
         video = frame.VideoGeneration;
         width = frame.Width;
         height = frame.Height;
         codec = frame.Codec;
+        hdr = frame.HevcHdr;
         if (!needsKey) return FrameAction.Decode;
         if (!frame.KeyFrame || !HasBootstrap(frame)) return FrameAction.Drop;
         needsKey = false;

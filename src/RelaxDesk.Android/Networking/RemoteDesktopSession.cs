@@ -31,6 +31,7 @@ internal sealed partial class RemoteDesktopSession : IDisposable
     readonly NetworkChangeProbe networkProbe = new();
     readonly object inputLock = new();
     readonly object surfaceLock = new();
+    public Func<global::Android.Views.Display?> HdrDisplay { get; init; } = () => null;
     Surface? currentSurface;
 
     BoundedAvcQueue? videoQueue;

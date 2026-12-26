@@ -130,6 +130,7 @@ internal sealed class RemoteSessionManager
         var targetDeviceId = deviceId;
         var prepared = new RemoteDesktopSession
         {
+            HdrDisplay = () => view?.Window?.DecorView?.Display,
             PictureMode = pictureMode,
             AudioQuality = AudioQualityPreference.Read(context),
             VideoProfile = videoProfile,

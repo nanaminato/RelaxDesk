@@ -378,6 +378,8 @@ internal sealed partial class RemoteDesktopSession
             rxCount++;
             if (rxCount <= 3 && DiagnosticLogPreference.Enabled)
                 global::Android.Util.Log.Info("RelaxDesk", $"Rx frame #{rxCount}: seq={frame.Sequence} codec={frame.Codec} {frame.Width}x{frame.Height} key={frame.KeyFrame} bytes={frame.Data.Length} dGen={frame.DisplayGeneration} vGen={frame.VideoGeneration}");
+            if (frame.HevcHdr && !client.HevcHdrNegotiated)
+                throw new InvalidDataException("Unnegotiated HEVC HDR frame");
             if (frame.Codec == MediaCodec.Hevc && !hevcNegotiated)
                 throw new InvalidDataException("Unnegotiated HEVC frame");
             if (frame.Codec == MediaCodec.Av1 && !av1Negotiated)

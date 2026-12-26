@@ -124,6 +124,11 @@ Check(hevcGate.Accept(Hevc(1, true)) == FrameAction.Reconfigure, "Negotiated HEV
 Check(hevcGate.Accept(Hevc(2)) == FrameAction.Decode, "Continuous HEVC decode");
 Check(hevcGate.Accept(Frame(3)) == FrameAction.Drop, "Fallback waits for an H.264 keyframe");
 Check(hevcGate.Accept(Frame(4, true)) == FrameAction.Reconfigure, "Fallback reconfigures as H.264");
+var hdrGate = new AvcFrameGate(allowHevc: true);
+Check(hdrGate.Accept(Hevc(1, true) with { HevcHdr = true }) == FrameAction.Reconfigure, "HDR bootstrap");
+Check(hdrGate.Accept(Hevc(2)) == FrameAction.Drop, "SDR transition requires fresh parameter sets");
+Check(hdrGate.Accept(Hevc(3, true)) == FrameAction.Reconfigure, "SDR keyframe rebuilds the Main10 decoder");
+Check(hdrGate.Accept(Hevc(4) with { HevcHdr = true }) == FrameAction.Drop, "Reject HDR delta after SDR");
 var hevcQueue = new BoundedAvcQueue(allowHevc: true);
 Check(hevcQueue.TryEnqueue(Hevc(1, true), out _), "Queue negotiates HEVC");
 Check(hevcQueue.TryDequeue(out var firstHevc), "HEVC is queued for decoding");

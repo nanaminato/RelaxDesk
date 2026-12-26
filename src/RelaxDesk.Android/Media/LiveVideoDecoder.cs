@@ -26,6 +26,10 @@ internal sealed class LiveVideoDecoder : IDisposable
     Surface? activeSurface;
     PlatformCodec? decoder;
     string activeCodecName = "-";
+    readonly Action onHdrRejected;
+    readonly Func<Display?> display;
+    bool configuredHdr, hdrRejected;
+    long displayChecked;
     MediaCodec configuredCodec;
     long hevcPendingSince;
     int configuredWidth;
@@ -39,13 +43,15 @@ internal sealed class LiveVideoDecoder : IDisposable
     bool disposed;
 
     public LiveVideoDecoder(AndroidPipelineTelemetry telemetry, AndroidPipelineDiagnostics diagnostics,
-        Action onRecoveryNeeded, Action onHevcRejected, Action onAv1Rejected, Action<MediaFrame> onPresented)
+        Action onRecoveryNeeded, Action onHevcRejected, Action onAv1Rejected, Action onHdrRejected, Func<Display?> display, Action<MediaFrame> onPresented)
     {
         this.telemetry = telemetry;
         this.diagnostics = diagnostics;
         this.onRecoveryNeeded = onRecoveryNeeded;
         this.onHevcRejected = onHevcRejected;
         this.onAv1Rejected = onAv1Rejected;
+        this.onHdrRejected = onHdrRejected;
+        this.display = display;
         this.onPresented = onPresented;
     }
 
@@ -75,7 +81,31 @@ internal sealed class LiveVideoDecoder : IDisposable
         }
     }
 
-    static MediaCodecInfo? FindDecoder(string mime, int width, int height)
+    static bool HdrOutput(Func<Display?> current)
+    {
+        try
+        {
+            var screen = current();
+            if (screen is not { IsValid: true, IsHdr: true }) return false;
+            return OperatingSystem.IsAndroidVersionAtLeast(34)
+                ? screen.GetMode()?.GetSupportedHdrTypes()?.Contains((int)HdrType.Hdr10) == true
+                : screen.GetHdrCapabilities()?.GetSupportedHdrTypes()?.Contains(HdrType.Hdr10) == true;
+        }
+        catch (Java.Lang.RuntimeException) { return false; }
+    }
+
+    public static bool CanDecodeHdr(Func<Display?> display)
+    {
+        if (!HdrOutput(display)) return false;
+        try
+        {
+            using var codec = FindDecoder(HevcMime, 640, 360, hdr: true);
+            return codec is not null;
+        }
+        catch (Java.Lang.RuntimeException) { return false; }
+    }
+
+    static MediaCodecInfo? FindDecoder(string mime, int width, int height, bool hdr = false)
     {
         using var list = new MediaCodecList(MediaCodecListKind.RegularCodecs);
         foreach (var info in list.GetCodecInfos() ?? [])
@@ -83,7 +113,11 @@ internal sealed class LiveVideoDecoder : IDisposable
             if (info.IsEncoder || !info.IsHardwareAccelerated ||
                 info.GetSupportedTypes()?.Contains(mime, StringComparer.OrdinalIgnoreCase) != true)
                 continue;
-            if (info.GetCapabilitiesForType(mime)?.VideoCapabilities?.IsSizeSupported(width, height) == true)
+            var capabilities = info.GetCapabilitiesForType(mime);
+            if (hdr && capabilities?.ProfileLevels?.Any(p => p.Profile is
+                MediaCodecProfileType.Hevcprofilemain10hdr10 or MediaCodecProfileType.Hevcprofilemain10hdr10plus) != true)
+                continue;
+            if (capabilities?.VideoCapabilities?.IsSizeSupported(width, height) == true)
                 return info;
         }
         return null;
@@ -91,12 +125,12 @@ internal sealed class LiveVideoDecoder : IDisposable
 
     public string ActiveCodecName => activeCodecName;
 
-    static string FormatCodecLabel(MediaCodec codec, bool? hardwareEncoded)
+    static string FormatCodecLabel(MediaCodec codec, bool? hardwareEncoded, bool hdr)
     {
         string name = codec switch
         {
             MediaCodec.Av1 => "AV1",
-            MediaCodec.Hevc => "H.265",
+            MediaCodec.Hevc => hdr ? "H.265 Main10 HDR" : "H.265",
             MediaCodec.H264 => "H.264",
             MediaCodec.H264444 => "H.264 4:4:4",
             _ => codec.ToString()
@@ -128,7 +162,13 @@ internal sealed class LiveVideoDecoder : IDisposable
 
             try
             {
-                bool needsConfigure = decoder is null ||
+                if (frame.HevcHdr && hdrRejected) return;
+                if (frame.HevcHdr && frame.KeyFrame && !HevcHdrFormat.IsMain10Pq(frame.Data))
+                {
+                    RejectHdr();
+                    return;
+                }
+                bool needsConfigure = decoder is null || configuredHdr != frame.HevcHdr ||
                                       configuredDisplayGeneration != frame.DisplayGeneration ||
                                       configuredWidth != frame.Width ||
                                       configuredHeight != frame.Height || configuredCodec != frame.Codec;
@@ -149,7 +189,7 @@ internal sealed class LiveVideoDecoder : IDisposable
                     needsConfigure |= changed;
                     // The IDR includes the new parameter sets in-band. Only use
                     // seamless playback within the decoder's configured bounds.
-                    if (needsConfigure && generationChanged && decoder is not null && frame.KeyFrame &&
+                    if (needsConfigure && generationChanged && decoder is not null && !frame.HevcHdr && !configuredHdr && frame.KeyFrame &&
                         configuredDisplayGeneration == frame.DisplayGeneration && configuredCodec == frame.Codec &&
                         frame.Width <= adaptiveWidth && frame.Height <= adaptiveHeight)
                     {
@@ -180,7 +220,7 @@ internal sealed class LiveVideoDecoder : IDisposable
                 if (!SubmitInputLocked(decoder, frame, ct))
                 {
                     // Decoder input remained stalled; reset and request a fresh IDR.
-                    RecoverLocked(frame.Codec);
+                    RecoverLocked(frame.Codec, frame.HevcHdr);
                     return;
                 }
                 telemetry.RecordSubmitted(queued.EnqueuedTimestamp);
@@ -196,12 +236,12 @@ internal sealed class LiveVideoDecoder : IDisposable
 #else
                 _ = ex;
 #endif
-                RecoverLocked(frame.Codec);
+                RecoverLocked(frame.Codec, frame.HevcHdr);
             }
             catch (Exception error) when (frame.Codec is MediaCodec.Hevc or MediaCodec.Av1 &&
                 error is NotSupportedException or InvalidDataException or Java.Lang.IllegalArgumentException or Java.Lang.IllegalStateException or Java.IO.IOException)
             {
-                RecoverLocked(frame.Codec);
+                RecoverLocked(frame.Codec, frame.HevcHdr);
             }
         }
     }
@@ -220,8 +260,17 @@ internal sealed class LiveVideoDecoder : IDisposable
         }
     }
 
-    void RecoverLocked(MediaCodec codec)
+    void RejectHdr()
     {
+        if (hdrRejected) return;
+        hdrRejected = true;
+        ReleaseDecoderLocked();
+        onHdrRejected();
+    }
+
+    void RecoverLocked(MediaCodec codec, bool hdr = false)
+    {
+        if (hdr || configuredHdr) { RejectHdr(); return; }
         diagnostics.Recovery();
         bool retrySameCodec = adaptiveTrial;
         disableAdaptive |= retrySameCodec;
@@ -242,13 +291,21 @@ internal sealed class LiveVideoDecoder : IDisposable
             MediaCodec.Hevc => HevcMime,
             _ => AvcMime
         };
-        using var candidate = FindDecoder(mime, width, height)
+        if (frame.HevcHdr && !HdrOutput(display)) throw new NotSupportedException("HDR display unavailable");
+        using var candidate = FindDecoder(mime, width, height, frame.HevcHdr)
             ?? throw new NotSupportedException($"No hardware {frame.Codec} decoder supports {width}x{height}");
 
         using var format = MediaFormat.CreateVideoFormat(mime, width, height);
+        if (frame.HevcHdr)
+        {
+            format.SetInteger(MediaFormat.KeyProfile, (int)MediaCodecProfileType.Hevcprofilemain10hdr10);
+            format.SetInteger("color-standard", 6); // BT.2020
+            format.SetInteger("color-transfer", 6); // ST 2084
+            format.SetInteger("color-range", 2); // limited
+        }
         format.SetInteger(MediaFormat.KeyMaxInputSize, Math.Max(2 * 1024 * 1024, width * height));
         format.SetInteger(MediaFormat.KeyPriority, 0); // Realtime priority
-        if (!disableAdaptive && candidate.GetCapabilitiesForType(mime)?.IsFeatureSupported("adaptive-playback") == true)
+        if (!frame.HevcHdr && !disableAdaptive && candidate.GetCapabilitiesForType(mime)?.IsFeatureSupported("adaptive-playback") == true)
         {
             format.SetInteger("max-width", width);
             format.SetInteger("max-height", height);
@@ -280,6 +337,7 @@ internal sealed class LiveVideoDecoder : IDisposable
             decoder = codec;
             activeCodecName = candidate.Name ?? mime;
             configuredCodec = frame.Codec;
+            configuredHdr = frame.HevcHdr;
             configuredWidth = width;
             configuredHeight = height;
             if (DiagnosticLogPreference.Enabled)
@@ -311,6 +369,7 @@ internal sealed class LiveVideoDecoder : IDisposable
             {
                 diagnostics.InputWait();
                 DrainOutputLocked(codec);
+                if (decoder is null) return false;
                 continue;
             }
 
@@ -337,7 +396,20 @@ internal sealed class LiveVideoDecoder : IDisposable
         for (int i = 0; i < 4; i++)
         {
             int index = codec.DequeueOutputBuffer(bufferInfo, 0);
-            if (index == (int)MediaCodecInfoState.OutputFormatChanged) continue;
+            if (index == (int)MediaCodecInfoState.OutputFormatChanged)
+            {
+                if (configuredHdr)
+                {
+                    using var output = codec.OutputFormat;
+                    if (output.GetInteger("color-standard", 0) != 6 || output.GetInteger("color-transfer", 0) != 6 ||
+                        output.GetInteger("color-range", 0) != 2)
+                    {
+                        RejectHdr();
+                        return;
+                    }
+                }
+                continue;
+            }
             if (index < 0) break;
 
             bool render = bufferInfo.Size > 0;
@@ -357,7 +429,7 @@ internal sealed class LiveVideoDecoder : IDisposable
                 bool known = submittedAt.Remove(bufferInfo.PresentationTimeUs, out var submitted);
                 double ms = known ? Stopwatch.GetElapsedTime(submitted.Timestamp, surfaceSubmitted).TotalMilliseconds : 0;
                 string codecLabel = FormatCodecLabel(known ? submitted.Frame.Codec : configuredCodec,
-                    known ? submitted.Frame.HardwareEncoded : null);
+                    known ? submitted.Frame.HardwareEncoded : null, configuredHdr);
                 telemetry.RecordDecodedAndPresented(ms, codecLabel);
                 diagnostics.Output(Stopwatch.GetElapsedTime(outputReady, surfaceSubmitted).TotalMilliseconds);
                 if (known) diagnostics.Add("submit_to_output", ms);
@@ -374,6 +446,11 @@ internal sealed class LiveVideoDecoder : IDisposable
             if (disposed || decoder is null) return;
             try
             {
+                if (configuredHdr && Stopwatch.GetElapsedTime(displayChecked).TotalSeconds >= 1)
+                {
+                    displayChecked = Stopwatch.GetTimestamp();
+                    if (!HdrOutput(display)) { RejectHdr(); return; }
+                }
                 DrainOutputLocked(decoder);
                 if (hevcPendingSince != 0 && Stopwatch.GetElapsedTime(hevcPendingSince) >= TimeSpan.FromSeconds(2))
                     RecoverLocked(configuredCodec);
@@ -393,6 +470,7 @@ internal sealed class LiveVideoDecoder : IDisposable
     {
         var codec = decoder;
         decoder = null;
+        configuredHdr = false;
         configuredCodec = default;
         hevcPendingSince = 0;
         configuredWidth = 0;
