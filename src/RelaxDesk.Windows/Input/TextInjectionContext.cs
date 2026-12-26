@@ -21,7 +21,10 @@ public readonly record struct ForegroundWindowSnapshot(
     bool HasLocalActiveModifier)
 {
     public bool SameTarget(ForegroundWindowSnapshot other) =>
-        Hwnd == other.Hwnd
+        Hwnd != 0 && RootHwnd != 0 && ThreadId != 0 && ProcessId != 0
+        && KeyboardLayout != 0 && DesktopEpoch > 0 && !string.IsNullOrEmpty(InputDesktop)
+        && Hwnd == other.Hwnd
+        && OwnerHwnd == other.OwnerHwnd
         && RootHwnd == other.RootHwnd
         && ThreadId == other.ThreadId
         && ProcessId == other.ProcessId
@@ -135,6 +138,9 @@ internal sealed class Win32ForegroundContextProvider : IForegroundContextProvide
     [DllImport("user32.dll")]
     private static extern nint GetKeyboardLayout(uint idThread);
 
+    [DllImport("kernel32.dll")]
+    private static extern uint GetCurrentThreadId();
+
     [DllImport("user32.dll")]
     private static extern short GetKeyState(int nVirtKey);
 
@@ -154,51 +160,36 @@ internal sealed class Win32ForegroundContextProvider : IForegroundContextProvide
 
     public ForegroundWindowSnapshot Capture()
     {
-        string inputDesktop = WindowsDesktopSwitch.ExpectedInputDesktop ?? WindowsSessionAccess.Read().InputDesktop ?? "";
-        bool isSecureDesktop = !string.Equals(inputDesktop, "Default", StringComparison.OrdinalIgnoreCase);
-        if (isSecureDesktop)
-        {
-            return new ForegroundWindowSnapshot(
-                Hwnd: 0, RootHwnd: 0, OwnerHwnd: 0, ThreadId: 0, ProcessId: 0,
-                ProcessName: "", WindowClass: "", RootWindowClass: "", KeyboardLayout: 0,
-                InputDesktop: inputDesktop, DesktopEpoch: 0, IsSecureDesktop: true,
-                CapsLockOn: false, CapsLockReliable: false, HasLocalActiveModifier: false);
-        }
-
+        long epoch = InputDesktopEpoch.Current;
+        string? inputDesktop = WindowsDesktopSwitch.ReadActiveDesktop();
+        if (epoch <= 0 || string.IsNullOrEmpty(inputDesktop) ||
+            WindowsDesktopSwitch.ExpectedInputDesktop is { } expected && expected != inputDesktop)
+            return default;
+        bool secure = !string.Equals(inputDesktop, "Default", StringComparison.OrdinalIgnoreCase);
         nint foreground = GetForegroundWindow();
-        if (foreground == 0)
-        {
-            return new ForegroundWindowSnapshot(
-                Hwnd: 0, RootHwnd: 0, OwnerHwnd: 0, ThreadId: 0, ProcessId: 0,
-                ProcessName: "", WindowClass: "", RootWindowClass: "", KeyboardLayout: 0,
-                InputDesktop: inputDesktop, DesktopEpoch: 0, IsSecureDesktop: false,
-                CapsLockOn: false, CapsLockReliable: false, HasLocalActiveModifier: HasAnyLocalModifierDown());
-        }
-
-        uint fgTid = GetWindowThreadProcessId(foreground, out uint pid);
-        nint root = GetAncestor(foreground, GaRoot);
-        if (root == 0) root = foreground;
+        if (foreground == 0) return default;
+        uint fgTid = GetWindowThreadProcessId(foreground, out _);
+        var gui = new GuiThreadInfo { Size = (uint)Marshal.SizeOf<GuiThreadInfo>() };
+        if (fgTid == 0 || !GetGUIThreadInfo(fgTid, ref gui) || gui.HwndFocus == 0) return default;
+        nint targetHwnd = gui.HwndFocus;
+        nint root = GetAncestor(targetHwnd, GaRoot);
+        if (root == 0 || root != GetAncestor(foreground, GaRoot)) return default;
         nint owner = GetWindow(root, GwOwner);
-
-        nint targetHwnd = foreground;
-        uint targetTid = fgTid;
-        if (fgTid != 0)
-        {
-            var gui = new GuiThreadInfo { Size = (uint)Marshal.SizeOf<GuiThreadInfo>() };
-            if (GetGUIThreadInfo(fgTid, ref gui) && gui.HwndFocus != 0)
-            {
-                targetHwnd = gui.HwndFocus;
-                uint focusTid = GetWindowThreadProcessId(targetHwnd, out uint focusPid);
-                if (focusTid != 0) targetTid = focusTid;
-                if (focusPid != 0) pid = focusPid;
-            }
-        }
+        uint targetTid = GetWindowThreadProcessId(targetHwnd, out uint pid);
+        if (targetTid == 0 || pid == 0) return default;
 
         string windowClass = ReadWindowClass(targetHwnd);
         string rootClass = targetHwnd == root ? windowClass : ReadWindowClass(root);
         string processName = pid != 0 ? ReadProcessBasename(pid) : "";
         nint hkl = targetTid != 0 ? GetKeyboardLayout(targetTid) : 0;
-        bool capsLockOn = (GetKeyState(0x14) & 0x0001) != 0;
+        // GetKeyState reflects the calling message queue, not another thread's
+        // foreground queue (and never the Guest). Verify both states otherwise.
+        bool reliable = targetTid == GetCurrentThreadId();
+        bool capsLockOn = reliable && (GetKeyState(0x14) & 1) != 0;
+        bool modifier = HasAnyLocalModifierDown(GetAsyncKeyState);
+        if (!GetGUIThreadInfo(fgTid, ref gui) || gui.HwndFocus != targetHwnd ||
+            foreground != GetForegroundWindow() || inputDesktop != WindowsDesktopSwitch.ReadActiveDesktop()
+            || epoch != InputDesktopEpoch.Current) return default;
 
         return new ForegroundWindowSnapshot(
             Hwnd: targetHwnd,
@@ -211,18 +202,18 @@ internal sealed class Win32ForegroundContextProvider : IForegroundContextProvide
             RootWindowClass: rootClass,
             KeyboardLayout: hkl,
             InputDesktop: inputDesktop,
-            DesktopEpoch: 0,
-            IsSecureDesktop: false,
+            DesktopEpoch: epoch,
+            IsSecureDesktop: secure,
             CapsLockOn: capsLockOn,
-            CapsLockReliable: true,
-            HasLocalActiveModifier: HasAnyLocalModifierDown());
+            CapsLockReliable: reliable,
+            HasLocalActiveModifier: modifier);
     }
 
-    private static bool HasAnyLocalModifierDown()
+    internal static bool HasAnyLocalModifierDown(Func<int, short> readState)
     {
         for (int i = 0; i < LocalModifierVirtualKeys.Length; i++)
         {
-            if ((GetAsyncKeyState(LocalModifierVirtualKeys[i]) & 0x8000) != 0)
+            if ((readState(LocalModifierVirtualKeys[i]) & 0x8000) != 0)
                 return true;
         }
         return false;

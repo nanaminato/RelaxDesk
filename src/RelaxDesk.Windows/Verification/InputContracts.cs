@@ -227,12 +227,32 @@ public static class InputContracts
         var classifier = TextTargetClassifier.Default;
         var defaultOpts = new TextInjectionOptions(AutoClassificationEnabled: true, AllowNestedRdpAuto: true, MaxBatchEvents: 128);
 
+        string? Result(TextInjectionOutcome? outcome, bool modern = true) =>
+            TextInjectionOutcome.Status(outcome, TextInjectionProtocol.ModeAuto, modern);
+        Check(Result(null) == TextInjectionProtocol.StatusUnknown && Result(null, false) == null,
+            "elevated/service forwarding has no OS receipt");
+        var unavailable = new TextInjectionOutcome(TextInjectionRoute.Unavailable, "send_rejected", TextTargetCategory.Unknown);
+        Check(Result(unavailable) == TextInjectionProtocol.StatusRejected, "zero native events");
+        Check(Result(unavailable with { PartialOrAborted = true }) == TextInjectionProtocol.StatusPartial,
+            "partial native submission");
+        Check(Result(unavailable, false) == TextInjectionProtocol.StatusUnavailable, "legacy viewer status");
+        Check(Result(unavailable with { Route = TextInjectionRoute.Scancode }) == TextInjectionProtocol.StatusScancode,
+            "scan recovery");
+        Check(Result(unavailable with { Route = TextInjectionRoute.Unicode }) == TextInjectionProtocol.StatusUnicode,
+            "ordinary Unicode submission");
+
         // 1. Classifier rules: verified consoles vs ordinary windows, dialogs, owned popups, secure desktop
         Check(classifier.Classify(MakeSnapshot("vmware.exe", "MKSEmbedded")).Category == TextTargetCategory.VerifiedVmConsole, "VMware console");
         Check(classifier.Classify(MakeSnapshot("vmplayer.exe", "MKSEmbedded")).Category == TextTargetCategory.VerifiedVmConsole, "VMware Player console");
         Check(classifier.Classify(MakeSnapshot("vmware.exe", "#32770")).Category == TextTargetCategory.Ordinary, "VMware dialog not classified");
         Check(classifier.Classify(MakeSnapshot("vmware.exe", "MKSEmbedded", owner: 99)).Category == TextTargetCategory.Ordinary, "Owned popup not classified");
-        Check(classifier.Classify(MakeSnapshot("VirtualBoxVM.exe", "Qt6QWindowIcon")).Category == TextTargetCategory.VerifiedVmConsole, "VirtualBox console");
+        foreach (string focus in new[] { "Qt6QWindowIcon", "QWidget", "QToolBar", "Edit", "#32770" })
+        {
+            var qt = MakeSnapshot("VirtualBoxVM.exe", focus, "Qt6QWindowIcon");
+            Check(classifier.Classify(qt).Category != TextTargetCategory.VerifiedVmConsole, "unverified Qt child");
+            Check(TextInjectionPlanner.Plan("1", TextInjectionProtocol.ModeScancodePreferred, qt, false,
+                mapper, classifier, defaultOpts).Route == TextInjectionRoute.Scancode, "manual VirtualBox scan");
+        }
         Check(classifier.Classify(MakeSnapshot("vmconnect.exe", "IHWindowClass")).Category == TextTargetCategory.VerifiedVmConsole, "Hyper-V VMConnect");
         Check(classifier.Classify(MakeSnapshot("mstsc.exe", "IHWindowClass")).Category == TextTargetCategory.VerifiedVmConsole, "Nested mstsc");
         Check(classifier.Classify(MakeSnapshot("mstsc.exe", "IHWindowClass"), allowNestedRdp: false).Category == TextTargetCategory.Ordinary, "Nested mstsc opt-out");
@@ -286,6 +306,11 @@ public static class InputContracts
         var planUnreliableDigit = TextInjectionPlanner.Plan("1!", TextInjectionProtocol.ModeAuto, vmCapsUnreliable, false, mapper, classifier, defaultOpts);
         Check(planUnreliableDigit.Route == TextInjectionRoute.Scancode, "Unreliable CapsLock still maps invariant digits/symbols on en-US");
 
+        Check(TextInjectionPlanner.Plan("1", TextInjectionProtocol.ModeAuto, vmFr with { CapsLockReliable = false },
+            false, mapper, classifier, defaultOpts).Route == TextInjectionRoute.Unicode, "unstable AZERTY number row");
+        Check(TextInjectionPlanner.Plan("1", TextInjectionProtocol.ModeAuto, vmCapsOn,
+            false, mapper, classifier, defaultOpts).Route == TextInjectionRoute.Scancode, "stable en-US digit with CapsLock");
+
         // 6. Unmappable/mixed text & control chars fall back cleanly as whole-message Unicode (no mixing)
         var planMixed = TextInjectionPlanner.Plan("ab中文", TextInjectionProtocol.ModeScancodePreferred, vmUs, false, mapper, classifier, defaultOpts);
         Check(planMixed.Route == TextInjectionRoute.Unicode && planMixed.Events.All(e => e.Value.Keyboard.Flags is 4 or 6), "Mixed ASCII+CJK falls back wholly to Unicode");
@@ -337,6 +362,50 @@ public static class InputContracts
             Check(focusMidSession.LastTextInjectionOutcome is { Route: TextInjectionRoute.Unavailable, ReasonCode: "focus_changed_partial", PartialOrAborted: true }, "Reports focus_changed_partial");
         }
 
+        var failures = new List<string>();
+        void CheckGuard(string label, string? mode, string text, ForegroundWindowSnapshot[] targets, int expected)
+        {
+            sentBatches.Clear();
+            using var guarded = new WindowsInputSession(
+                batch => { sentBatches.Add(batch); return (uint)batch.Length; }, () => { }, () => geometry,
+                foreground: new SequenceForegroundProvider(targets), layoutMapper: mapper, textOptions: smallBatchOpts);
+            guarded.Inject(new("text", Text: text, TextMode: mode));
+            if (sentBatches.Count != expected || guarded.HeldCount != 0 ||
+                guarded.LastTextInjectionOutcome is not { Route: TextInjectionRoute.Unavailable } outcome ||
+                outcome.PartialOrAborted != (expected > 0)) failures.Add(label);
+            count++;
+        }
+        CheckGuard("legacy Unicode", null, "test", [vmUs, otherWindow], 0);
+        foreach (var mode in new[] { TextInjectionProtocol.ModeAuto, TextInjectionProtocol.ModeUnicode })
+            CheckGuard(mode, mode, new string('a', 1000) + "😀", [vmUs, otherWindow], 0);
+        foreach (var missing in new[] { vmUs with { Hwnd = 0 }, vmUs with { RootHwnd = 0 },
+            vmUs with { ThreadId = 0 }, vmUs with { ProcessId = 0 }, vmUs with { KeyboardLayout = 0 },
+            vmUs with { DesktopEpoch = 0 }, vmUs with { InputDesktop = "" } })
+            CheckGuard("unverified", TextInjectionProtocol.ModeUnicode, "a", [missing], 0);
+        foreach (int key in new[] { 0xA2, 0xA0, 0xA5, 0x5B, 0x5C })
+        {
+            bool down = Win32ForegroundContextProvider.HasAnyLocalModifierDown(
+                vk => vk == key ? short.MinValue : (short)0);
+            CheckGuard($"modifier {key}", TextInjectionProtocol.ModeAuto, "abab",
+                [vmUs, vmUs, vmUs with { HasLocalActiveModifier = down }], 1);
+        }
+        long initialEpoch = InputDesktopEpoch.Current;
+        if (initialEpoch > 0)
+        {
+            InputDesktopEpoch.Switched();
+            InputDesktopEpoch.Switched();
+            long returned = InputDesktopEpoch.Current;
+            Check(returned >= initialEpoch + 2, "desktop callback advances production epoch");
+            var originalDesktop = vmUs with { DesktopEpoch = initialEpoch };
+            CheckGuard("desktop round trip", TextInjectionProtocol.ModeAuto, "abab",
+                [originalDesktop, originalDesktop, vmUs with { DesktopEpoch = returned }], 1);
+        }
+        else Console.WriteLine("SKIP WinEvent callback check (no desktop hook). Text injection fails closed.");
+        foreach (var changed in new[] { vmUs with { HasLocalActiveModifier = true }, vmUs with { CapsLockOn = true },
+            vmCapsUnreliable, vmUs with { DesktopEpoch = 3 }, vmDe, vmUs with { RootHwnd = 5 } })
+            CheckGuard("batch guard", TextInjectionProtocol.ModeAuto, "abab", [vmUs, vmUs, changed], 1);
+        if (failures.Count > 0) throw new IOException("Text guard failures: " + string.Join(", ", failures));
+
         // 10. Partial SendInput failure during synthetic Shift cleans up only synthetic held keys
         sentBatches.Clear();
         var partialResults = new Queue<uint>([2, 2]); // accepts LShift down + A down, then releases both
@@ -351,6 +420,44 @@ public static class InputContracts
             Check(partialSession.LastTextInjectionOutcome is { Route: TextInjectionRoute.Unavailable, ReasonCode: "send_rejected", PartialOrAborted: true }, "Reports send_rejected");
         }
 
+        sentBatches.Clear();
+        var blockedReleases = new Queue<uint>([2, 1, 0, 1, 2]);
+        using (var guarded = new WindowsInputSession(
+            batch => { sentBatches.Add(batch); return blockedReleases.Dequeue(); },
+            () => { }, () => geometry, foreground: new SequenceForegroundProvider(vmUs), layoutMapper: mapper))
+        {
+            Check(!guarded.TryInjectOrdinary(new("text", Text: "A", TextMode: TextInjectionProtocol.ModeAuto))
+                && guarded.HeldCount == 1, "partial cleanup leaves only synthetic Shift");
+            Check(!guarded.TryInjectOrdinary(new("text", Text: "b", TextMode: TextInjectionProtocol.ModeAuto))
+                && guarded.LastTextInjectionOutcome is { PartialOrAborted: false, ReasonCode: "cleanup_pending" },
+                "blocked release prevents new input");
+            Check(guarded.TryInjectOrdinary(new("text", Text: "a", TextMode: TextInjectionProtocol.ModeAuto))
+                && guarded.HeldCount == 0 && sentBatches.Count == 5 &&
+                sentBatches[2] is [{ Value.Keyboard: { Scan: 0x2A, Flags: 10 } }] &&
+                sentBatches[3] is [{ Value.Keyboard: { Scan: 0x2A, Flags: 10 } }] &&
+                sentBatches[4][0].Value.Keyboard.Scan == 0x1E, "retry only the outstanding release without replay");
+        }
+
+        foreach (uint accepted in new uint[] { 0, 1, 2 })
+        {
+            sentBatches.Clear();
+            var results = new Queue<uint>([1, accepted, 0, 1]);
+            using var guarded = new WindowsInputSession(
+                batch => { sentBatches.Add(batch); return results.TryDequeue(out uint n) ? n : (uint)batch.Length; },
+                () => { }, () => geometry, foreground: new SequenceForegroundProvider(vmUs), layoutMapper: mapper);
+            guarded.Inject(new("key", VirtualKey: 0xA2, ScanCode: 0x1D));
+            Check(!guarded.TryInjectOrdinary(new("text", Text: "ab", TextMode: TextInjectionProtocol.ModeUnicode))
+                && guarded.LastTextInjectionOutcome?.PartialOrAborted == (accepted > 0), "Unicode short write");
+            if (accepted == 1)
+            {
+                Check(guarded.HeldCount == 2, "deferred Unicode release");
+                guarded.Inject(new("key", VirtualKey: 66));
+                Check(sentBatches[3] is [{ Value.Keyboard.Flags: 6 }] && guarded.HeldCount == 2, "cleanup before next key");
+            }
+            Check(sentBatches.Skip(2).All(batch => batch.All(key => key.Value.Keyboard.Scan != 0x1D)),
+                "never release existing Ctrl");
+            results.Clear();
+        }
         return count;
     }
 }

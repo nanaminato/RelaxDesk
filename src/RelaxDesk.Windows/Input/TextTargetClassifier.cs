@@ -60,9 +60,9 @@ public sealed class TextTargetClassifier
 
         if (string.Equals(snapshot.ProcessName, "VirtualBoxVM.exe", StringComparison.OrdinalIgnoreCase))
         {
-            if (IsVirtualBoxConsoleClass(snapshot.WindowClass) || IsVirtualBoxConsoleClass(snapshot.RootWindowClass))
-                return new(TextTargetCategory.VerifiedVmConsole, "virtualbox_console");
-            return new(TextTargetCategory.Ordinary, "virtualbox_non_console");
+            // Qt focus/root classes are shared with toolbars and settings. No
+            // measured focus + ancestor pair yet. Manual scan mode remains available.
+            return new(TextTargetCategory.Unknown, "virtualbox_unverified");
         }
 
         if (string.Equals(snapshot.ProcessName, "vmconnect.exe", StringComparison.OrdinalIgnoreCase))
@@ -82,7 +82,4 @@ public sealed class TextTargetClassifier
         return new(TextTargetCategory.Ordinary, "ordinary_window");
     }
 
-    private static bool IsVirtualBoxConsoleClass(string windowClass) =>
-        (windowClass.StartsWith("Qt", StringComparison.Ordinal) && windowClass.EndsWith("QWindowIcon", StringComparison.Ordinal))
-        || string.Equals(windowClass, "QWidget", StringComparison.Ordinal);
 }

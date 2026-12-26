@@ -240,9 +240,12 @@ public static class ServiceDesktopWorker
                 lock (stateSync) accepted = state.Accept(epoch);
                 if (!accepted) { InputGate("stale-epoch"); return; } // Never replay an event from the old visible desktop.
                 WindowsDesktopSwitch.ExpectedInputDesktop = snapshot.InputDesktop;
-                WindowsDesktopSwitch.ExpectedInputAuthorization = signInAuthorized is not null
-                    ? () => EnsureSnapshotAllowed(WindowsSessionAccess.Read())
-                    : desktop == ServiceInputDesktop.UacConsent ? EnsureUacForeground : null;
+                WindowsDesktopSwitch.ExpectedInputAuthorization = () =>
+                {
+                    lock (stateSync) if (!state.Accept(epoch)) throw new InputDesktopChangedException();
+                    if (signInAuthorized is not null) EnsureSnapshotAllowed(WindowsSessionAccess.Read());
+                    else if (desktop == ServiceInputDesktop.UacConsent) EnsureUacForeground();
+                };
                 try { InputGate(input!.TryInject(command) ? "accepted" : $"temporarily-blocked win32={input.LastRejectedWin32Error}"); }
                 catch (IOException error) when (IsTransition(error)) { BeginTransition(isCaptureThread: false); }
                 finally { WindowsDesktopSwitch.ExpectedInputDesktop = null; WindowsDesktopSwitch.ExpectedInputAuthorization = null; }

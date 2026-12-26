@@ -70,6 +70,28 @@ internal static class ServiceDesktopChecks
                 injectBound:(input,revision)=>{if(desktopState.Accept(revision))applied++;else stale++;});
             Check(stale==1&&applied==1&&releases==1);
         }
+        foreach (bool service in new[] { false, true })
+        {
+            using var commands = new MemoryStream();
+            var text = new RemoteInput("text", Text: "fixture", TextMode: TextInjectionProtocol.ModeAuto);
+            await Wire.Write(commands, new("admin-input", 1, Input: text, Origin: origin, Revision: service ? 2 : 0));
+            await Wire.Write(commands, new("admin-input-end", 2, Origin: origin));
+            commands.Position = 0;
+            int size = (int)commands.Length;
+            int calls = 0;
+            void Submit(RemoteInput value, long revision)
+            {
+                Check(value == text && (service ? desktopState.Accept(revision) : revision == 0));
+                calls++;
+            }
+            await AdminInputChannel.Run(commands, grant, value => Submit(value, 0), () => { },
+                CancellationToken.None, injectBound: service ? Submit : null);
+            commands.Position = size;
+            // Both worker protocols acknowledge the end only. Never treat it as a text receipt.
+            Check(calls == 1 && await Wire.Read(commands) == new Packet("admin-input-ended", 2, Origin: origin)
+                && commands.Position == commands.Length);
+        }
+
         // The existing Viewer presentation barrier also protects same-size UAC transitions.
         var display = new DisplayInfo("test",new(0,0,2,2),0,96,96,true,false,new string('A',64));
         var initial = new DisplaySessionInfo([display],["test"],"test",1);

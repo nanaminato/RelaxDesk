@@ -106,6 +106,17 @@ static class InputChecks
         Check(!PointerPosition.TryNormalize(0,0,0,600,1920,1080,false,out _,out _));
         Check(!PointerPosition.TryNormalize(0,0,800,600,0,1080,false,out _,out _));
 
+        var hello = new Packet(FullControlProtocol.PasswordRequest, InputVersion: InputProtocol.Version,
+            Capabilities: [TextInjectionProtocol.Capability, TextInjectionProtocol.ResultCapability]);
+        Check(TextInjectionProtocol.Negotiate(hello, false, true) == (true, true));
+        Check(TextInjectionProtocol.Negotiate(hello, false, false) == (false, false)); // old Worker
+        Check(TextInjectionProtocol.Negotiate(hello, true, true) == (false, false)); // locked console
+        Check(TextInjectionProtocol.Negotiate(hello with { Capabilities = null }, false, true) == (false, false));
+        Check(TextInjectionProtocol.Negotiate(hello with { Capabilities = [TextInjectionProtocol.Capability] },
+            false, true) == (true, false));
+        Check(TextInjectionProtocol.Negotiate(hello with { Capabilities = [TextInjectionProtocol.ResultCapability] },
+            false, true) == (false, false));
+
         // Text injection policy v1 protocol contracts
         foreach (string mode in new[] { TextInjectionProtocol.ModeAuto, TextInjectionProtocol.ModeScancodePreferred, TextInjectionProtocol.ModeUnicode })
         {
@@ -143,6 +154,18 @@ static class InputChecks
         })
         {
             Check(!InputProtocol.Valid(badTextMode));
+        }
+        foreach (string result in new[] { TextInjectionProtocol.StatusUnknown, TextInjectionProtocol.StatusPartial,
+            TextInjectionProtocol.StatusRejected, TextInjectionProtocol.StatusUnicode })
+        {
+            var packet = TextInjectionProtocol.StatusPacket(9, result, detailed: true);
+            Check(!TextInjectionProtocol.ValidStatusPacket(packet));
+            Check(TextInjectionProtocol.ValidStatusPacket(packet, detailed: true));
+            Check(!TextInjectionProtocol.ValidStatusPacket(packet with { Origin = "extra" }, detailed: true));
+            using var stream = new MemoryStream();
+            await Wire.Write(stream, packet);
+            stream.Position = 0;
+            Check(await Wire.Read(stream) == packet);
         }
         foreach (string status in new[] { TextInjectionProtocol.StatusScancode, TextInjectionProtocol.StatusUnicodeFallback, TextInjectionProtocol.StatusUnavailable })
         {

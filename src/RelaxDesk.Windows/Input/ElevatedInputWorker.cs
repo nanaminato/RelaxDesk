@@ -29,7 +29,11 @@ public static class ElevatedInputWorker
                         Capabilities: [TextInjectionProtocol.Capability]), readyDeadline.Token);
                 }
                 await AdminInputChannel.Run(channel, grant,
-                    command => inputThread.Invoke(() => input!.Inject(command)),
+                    command => inputThread.Invoke(() =>
+                    {
+                        if (command.Kind == "text") input!.TryInjectOrdinary(command);
+                        else input!.Inject(command);
+                    }),
                     () => inputThread.Invoke(() => input!.ReleaseAll()), lifetime,
                     device => inputThread.Invoke(() =>
                     {

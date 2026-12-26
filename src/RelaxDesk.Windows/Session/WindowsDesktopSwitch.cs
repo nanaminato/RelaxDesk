@@ -50,6 +50,13 @@ public static class WindowsDesktopSwitch
     public static bool IsLocalSystemProcess => LocalSystem.Value;
     [ThreadStatic] internal static string? ExpectedInputDesktop;
     [ThreadStatic] internal static Action? ExpectedInputAuthorization;
+    internal static string? ReadActiveDesktop()
+    {
+        nint desktop = OpenInputDesktop(0, false, DesktopReadObjects);
+        try { return ReadDesktopName(desktop); }
+        finally { if (desktop != 0) CloseDesktop(desktop); }
+    }
+
     internal static void EnsureExpectedInputDesktop()
     {
         ExpectedInputAuthorization?.Invoke();

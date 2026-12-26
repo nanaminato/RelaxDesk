@@ -161,7 +161,11 @@ public sealed class WindowsInputSession : IDisposable
     private bool _disposed;
     private bool _releaseBeforeNextInput;
 
-    private sealed class InputRejectedException(string message) : IOException(message);
+    private sealed class InputRejectedException(string message, uint accepted = 0) : IOException(message)
+    {
+        public uint Accepted { get; } = accepted;
+    }
+    private readonly HashSet<long> _textReleases = [];
     public int HeldCount => _held.Count;
     public int LastRejectedWin32Error { get; private set; }
     public TextInjectionOutcome? LastTextInjectionOutcome { get; private set; }
@@ -229,7 +233,7 @@ public sealed class WindowsInputSession : IDisposable
     {
         long id = WindowsInputPlan.Identity(input);
         if (id == 0) return;
-        if (WindowsInputPlan.IsUp(input)) _held.Remove(id);
+        if (WindowsInputPlan.IsUp(input)) { _held.Remove(id); _textReleases.Remove(id); }
         else _held[id] = input;
     }
 
@@ -256,7 +260,7 @@ public sealed class WindowsInputSession : IDisposable
         if (accepted != batch.Length)
         {
             LastRejectedWin32Error = _production ? Marshal.GetLastWin32Error() : 0;
-            throw new InputRejectedException("Input unavailable or partial (UIPI/desktop restriction)");
+            throw new InputRejectedException("Input unavailable or partial (UIPI/desktop restriction)", accepted);
         }
         LastRejectedWin32Error = 0;
     }
@@ -297,7 +301,12 @@ public sealed class WindowsInputSession : IDisposable
                     // A blocked key-up must not suppress pointer motion forever. Let the
                     // user move away from a higher-integrity foreground target, but do not
                     // send another key/button down until outstanding releases succeed.
-                    if (input.Kind != "move") return false;
+                    if (input.Kind != "move")
+                    {
+                        if (input.Kind == "text")
+                            LastTextInjectionOutcome = new(TextInjectionRoute.Unavailable, "cleanup_pending", TextTargetCategory.Unknown);
+                        return false;
+                    }
                     try { Inject(input); return true; }
                     catch (InputRejectedException) { return false; }
                 }
@@ -306,10 +315,12 @@ public sealed class WindowsInputSession : IDisposable
             try
             {
                 Inject(input);
-                return true;
+                return input.Kind != "text" || LastTextInjectionOutcome?.Route != TextInjectionRoute.Unavailable;
             }
             catch (InputRejectedException)
             {
+                if (_textReleases.Count != 0 || input.Kind == "text" && LastTextInjectionOutcome is not null)
+                    return false; // Planned text owns its cleanup, never release pre-existing keys.
                 // Never replay a partially accepted command. Only retry releases.
                 try { ReleaseAll(); }
                 catch (InputRejectedException) { _releaseBeforeNextInput = true; }
@@ -323,6 +334,17 @@ public sealed class WindowsInputSession : IDisposable
         lock (_inputSync)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
+            if (input.Kind == "text") LastTextInjectionOutcome = null;
+            if (_textReleases.Count != 0 && input.Kind is not ("release" or "move"))
+            {
+                try { ReleaseTextKeys(); }
+                catch (IOException)
+                {
+                    if (input.Kind == "text")
+                        LastTextInjectionOutcome = new(TextInjectionRoute.Unavailable, "cleanup_pending", TextTargetCategory.Unknown);
+                    throw;
+                }
+            }
             var resolve = input.Kind == "move" ? _moveGeometry ?? _geometry : _geometry;
             var geometry = resolve();
             if (_useNativeSingle && WindowsInputPlan.TryBuildSingle(input, geometry, out var single))
@@ -332,7 +354,7 @@ public sealed class WindowsInputSession : IDisposable
                 ApplySingle(ref single);
                 return;
             }
-            if (input.Kind == "text" && input.TextMode is not null && _foreground is not null && _layoutMapper is not null)
+            if (input.Kind == "text" && _foreground is not null && _layoutMapper is not null)
             {
                 InjectPlannedText(input);
                 return;
@@ -356,60 +378,64 @@ public sealed class WindowsInputSession : IDisposable
             _classifier,
             _textOptions);
 
-        if (plan.Route != TextInjectionRoute.Scancode)
-        {
-            LastTextInjectionOutcome = new TextInjectionOutcome(plan.Route, plan.ReasonCode, plan.TargetCategory);
-            _ensure();
-            FlushDeferred();
-            Apply(plan.Events);
-            return;
-        }
-
         int offset = 0;
-        for (int b = 0; b < plan.BatchBoundaries.Length; b++)
+        foreach (int end in plan.BatchBoundaries)
         {
-            int end = plan.BatchBoundaries[b];
-            if (end <= offset) continue;
-
-            _ensure();
-            FlushDeferred();
-            var current = _foreground.Capture();
-            if (!before.SameTarget(current))
-            {
-                bool partial = offset > 0;
-                LastTextInjectionOutcome = new TextInjectionOutcome(
-                    TextInjectionRoute.Unavailable,
-                    partial ? "focus_changed_partial" : "focus_changed",
-                    plan.TargetCategory,
-                    PartialOrAborted: partial);
-                if (partial && _held.Count > 0)
-                {
-                    try { ReleaseAll(); }
-                    catch (InputRejectedException) { _releaseBeforeNextInput = true; }
-                }
-                return;
-            }
-
-            var slice = plan.BatchBoundaries.Length == 1 && offset == 0 && end == plan.Events.Length
-                ? plan.Events
-                : plan.Events[offset..end];
+            var slice = offset == 0 && end == plan.Events.Length ? plan.Events : plan.Events[offset..end];
             try
             {
+                string? rejection = CheckTextTarget(before, plan.Route);
+                if (rejection is not null)
+                {
+                    LastTextInjectionOutcome = new(TextInjectionRoute.Unavailable,
+                        offset == 0 ? rejection : rejection + "_partial", plan.TargetCategory, offset > 0);
+                    return;
+                }
                 Apply(slice);
+                offset = end;
             }
-            catch (InputRejectedException)
+            catch (IOException error)
             {
-                LastTextInjectionOutcome = new TextInjectionOutcome(
-                    TextInjectionRoute.Unavailable,
-                    "send_rejected",
-                    plan.TargetCategory,
-                    PartialOrAborted: true);
+                uint accepted = error is InputRejectedException failure ? failure.Accepted : 0;
+                LastTextInjectionOutcome = new(TextInjectionRoute.Unavailable, "send_rejected",
+                    plan.TargetCategory, offset > 0 || accepted > 0);
+                // Only an accepted prefix can leave synthetic keys down. A scan plan
+                // starts without held keys and Unicode has a separate identity space.
+                for (int i = 0; i < accepted; i++)
+                {
+                    long id = WindowsInputPlan.Identity(slice[i]);
+                    if (_held.ContainsKey(id)) _textReleases.Add(id);
+                }
+                if (_textReleases.Count != 0)
+                {
+                    try { ReleaseTextKeys(); }
+                    catch (IOException) { /* retry outstanding releases before the next input */ }
+                }
                 throw;
             }
-            offset = end;
         }
+        LastTextInjectionOutcome = new(plan.Route, plan.ReasonCode, plan.TargetCategory);
+    }
 
-        LastTextInjectionOutcome = new TextInjectionOutcome(TextInjectionRoute.Scancode, plan.ReasonCode, plan.TargetCategory);
+    private string? CheckTextTarget(ForegroundWindowSnapshot before, TextInjectionRoute route)
+    {
+        _ensure();
+        FlushDeferred();
+        var current = _foreground!.Capture();
+        if (!before.SameTarget(current)) return "focus_changed";
+        if (route == TextInjectionRoute.Scancode &&
+            (_held.Count != 0 || current.HasLocalActiveModifier ||
+             before.CapsLockReliable != current.CapsLockReliable ||
+             before.CapsLockReliable && before.CapsLockOn != current.CapsLockOn))
+            return "keyboard_changed";
+        return null;
+    }
+
+    private void ReleaseTextKeys()
+    {
+        _ensure();
+        Apply(_held.Where(pair => _textReleases.Contains(pair.Key)).Reverse()
+            .Select(pair => WindowsInputPlan.Release(pair.Value)).ToArray());
     }
 
     public void ReleaseAll()

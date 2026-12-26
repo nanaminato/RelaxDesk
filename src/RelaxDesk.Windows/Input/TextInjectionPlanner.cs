@@ -31,7 +31,25 @@ public readonly record struct TextInjectionOutcome(
     TextInjectionRoute Route,
     string ReasonCode,
     TextTargetCategory TargetCategory,
-    bool PartialOrAborted = false);
+    bool PartialOrAborted = false)
+{
+    public static string? Status(TextInjectionOutcome? result, string mode, bool detailed)
+    {
+        // A completed admin pipe write only confirms forwarding. Neither
+        // elevated nor service workers report the result of SendInput.
+        if (result is not { } value) return detailed ? TextInjectionProtocol.StatusUnknown : null;
+        return value.Route switch
+        {
+            TextInjectionRoute.Unavailable when !detailed => TextInjectionProtocol.StatusUnavailable,
+            TextInjectionRoute.Unavailable => value.PartialOrAborted
+                ? TextInjectionProtocol.StatusPartial : TextInjectionProtocol.StatusRejected,
+            TextInjectionRoute.Scancode => TextInjectionProtocol.StatusScancode,
+            TextInjectionRoute.Unicode when mode == TextInjectionProtocol.ModeScancodePreferred ||
+                value.TargetCategory == TextTargetCategory.VerifiedVmConsole => TextInjectionProtocol.StatusUnicodeFallback,
+            _ => detailed ? TextInjectionProtocol.StatusUnicode : null
+        };
+    }
+}
 
 internal static class TextInjectionPlanner
 {
