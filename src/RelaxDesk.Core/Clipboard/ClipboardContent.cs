@@ -11,7 +11,13 @@ public sealed record ClipboardContent(string? Text=null,byte[]? Png=null,string?
 }
 public enum ClipboardImageOperation { None, Request, Response }
 
-public sealed record ClipboardContentUpdate(string Origin,long Revision,ClipboardContent Content, ClipboardImageOperation ImageOperation = ClipboardImageOperation.None)
+public enum ClipboardWriteRole { Disabled, Viewer, Host }
+public enum ClipboardWriteResult { Unknown, Written, Rejected }
+public enum ClipboardTextOperation { None, Write, Written, Rejected }
+
+public sealed record ClipboardContentUpdate(string Origin,long Revision,ClipboardContent Content,
+    ClipboardImageOperation ImageOperation = ClipboardImageOperation.None,
+    ClipboardTextOperation TextOperation = ClipboardTextOperation.None)
 {
     public override string ToString()=>$"ClipboardContentUpdate revision={Revision} (all content redacted)";
 }

@@ -35,6 +35,18 @@ public sealed class ClipboardContentSynchronizer:IAsyncDisposable
     private readonly Task _worker;
     private readonly Action<string> _diagnostic;
     private ClipboardContentUpdate? _pending;
+    private sealed record TextWrite(ClipboardContentUpdate Request, CancellationToken Token,
+        TaskCompletionSource<bool> Completion);
+    private TextWrite? _write;
+
+    internal async Task<bool> WriteOnce(ClipboardContentUpdate request, CancellationToken token)
+    {
+        var write = new TextWrite(request, token, new(TaskCreationOptions.RunContinuationsAsynchronously));
+        if (!_gate.Allows(SessionCapabilities.ClipboardText) ||
+            Interlocked.CompareExchange(ref _write, write, null) != null) return false;
+        try { return await write.Completion.Task.WaitAsync(token); }
+        finally { Interlocked.CompareExchange(ref _write, null, write); }
+    }
     private long _receivedRevision;
     private string _receivedOrigin="";
     private int _disposed;
@@ -61,7 +73,7 @@ public sealed class ClipboardContentSynchronizer:IAsyncDisposable
     public bool Receive(ClipboardContentUpdate update)
     {
         if(Volatile.Read(ref _disposed)!=0||_stop.IsCancellationRequested)return false;
-        if(!ClipboardContentRules.Valid(update))throw new InvalidDataException("Invalid rich clipboard update");
+        if(update.TextOperation != ClipboardTextOperation.None || !ClipboardContentRules.Valid(update))throw new InvalidDataException("Invalid rich clipboard update");
         if(!ClipboardFormats.Granted(_gate).Allows(update.Content))return false;
         var owned=update with{Content=update.Content.Own()};
         return ReceivePrepared(owned);
@@ -143,6 +155,31 @@ public sealed class ClipboardContentSynchronizer:IAsyncDisposable
                         }
                     }
 
+                    // Explicit writes are one-shot, never coalesced into the normal
+                    // sync queue. Only the STA owning the clipboard can confirm them.
+                    if (Interlocked.Exchange(ref _write, null) is { } write)
+                    {
+                        bool success = false;
+                        var request = write.Request;
+                        long writtenVersion = version;
+                        _gate.TryExecuteFeature(SessionCapabilities.ClipboardText, () =>
+                        {
+                            if (!_stop.IsCancellationRequested && !write.Token.IsCancellationRequested &&
+                                Input.InputProtocol.TextValid(request.Content.Text))
+                                success = clipboard.TryWrite(request.Content, version, out writtenVersion,
+                                    $"explicit:{request.Origin}:{request.Revision}");
+                        });
+                        if (success)
+                        {
+                            retry = null;
+                            discardOutgoing?.Invoke();
+                            state.ObserveEcho(request.Content);
+                            version = writtenVersion;
+                            textFromBaseline = false;
+                        }
+                        write.Completion.TrySetResult(success);
+                    }
+
                     if(retry is not null)
                     {
                         if(!formats.Allows(retry.Content)||!state.ShouldApply(retry))retry=null;
@@ -160,6 +197,7 @@ public sealed class ClipboardContentSynchronizer:IAsyncDisposable
                     }
 
                 }
+                else Interlocked.Exchange(ref _write, null)?.Completion.TrySetResult(false);
                 if(_stop.Token.WaitHandle.WaitOne(interval))break;
             }
         }

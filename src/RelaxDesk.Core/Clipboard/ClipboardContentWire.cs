@@ -2,6 +2,7 @@ using System.Buffers.Binary;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using RelaxDesk.Core.Protocol;
+using RelaxDesk.Core.Input;
 
 namespace RelaxDesk.Core.Clipboard;
 
@@ -9,6 +10,10 @@ namespace RelaxDesk.Core.Clipboard;
 // the input control queue. Each header is bounded before any payload allocation.
 public static class ClipboardContentWire
 {
+    public const string TextWriteCapability = "clipboard-text-write-v1";
+    private const string Written = "clipboard-text-written-v1";
+    private const string Rejected = "clipboard-text-rejected-v1";
+
     private sealed record Header(string Kind,long Sequence,string Origin,long Revision,int TextBytes,int PngBytes,int HtmlBytes,bool Clear,[property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]int? FilesBytes=null,
         [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]Guid? ImageOffer=null);
 
@@ -40,6 +45,19 @@ public static class ClipboardContentWire
         };
         if (update.ImageOperation != ClipboardImageOperation.None && !ValidImageOperation(update))
             throw new InvalidDataException("Invalid clipboard image transfer");
+        if (update.TextOperation != ClipboardTextOperation.None)
+        {
+            if (update.ImageOperation != ClipboardImageOperation.None || update.Origin == Guid.Empty.ToString("N"))
+                throw new InvalidDataException("Invalid clipboard request");
+            kind = update.TextOperation switch
+            {
+                ClipboardTextOperation.Write when InputProtocol.TextValid(update.Content.Text)
+                    && update.Content == new ClipboardContent(Text: update.Content.Text) => TextWriteCapability,
+                ClipboardTextOperation.Written when update.Content.Clear => Written,
+                ClipboardTextOperation.Rejected when update.Content.Clear => Rejected,
+                _ => throw new InvalidDataException("Invalid clipboard text operation")
+            };
+        }
         var metadata=new Header(kind,sequence,update.Origin,update.Revision,text?.Length??-1,update.Content.Png?.Length??-1,html?.Length??-1,update.Content.Clear,files?.Length,update.Content.ImageOffer);
         byte[] header=JsonSerializer.SerializeToUtf8Bytes(metadata,Json),length=new byte[4];BinaryPrimitives.WriteInt32LittleEndian(length,header.Length);
         using var idle=CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -72,7 +90,7 @@ public static class ClipboardContentWire
     }
 
     internal static async Task<(long Sequence,ClipboardContentUpdate Update)?> ReadFrame(
-        Stream stream,bool heartbeat,CancellationToken ct,TimeSpan? transferTimeout=null,bool delayedImages=false, Func<Guid,bool>? acceptsImageResponse=null)
+        Stream stream,bool heartbeat,CancellationToken ct,TimeSpan? transferTimeout=null,bool delayedImages=false, Func<Guid,bool>? acceptsImageResponse=null, ClipboardWriteRole textWrites=ClipboardWriteRole.Disabled)
     {
         var budget=IdleBudget(transferTimeout);
         using var idle=CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -102,7 +120,7 @@ public static class ClipboardContentWire
         {
             await ReadPart(length.AsMemory(1));
             if(heartbeat&&BinaryPrimitives.ReadInt32LittleEndian(length)==0)return null;
-            return await ReadBody(length,ReadPart,delayedImages,acceptsImageResponse);
+            return await ReadBody(length,ReadPart,delayedImages,acceptsImageResponse,textWrites);
         }
         catch(OperationCanceledException)when(!ct.IsCancellationRequested){throw new IOException("Clipboard content read stalled");}
     }
@@ -112,7 +130,7 @@ public static class ClipboardContentWire
         update.Content.Files is null && update.Content.ImageOffer is null &&
         (update.ImageOperation != ClipboardImageOperation.Request || update.Content.Clear);
 
-    private static async Task<(long Sequence,ClipboardContentUpdate Update)> ReadBody(byte[] length,Func<Memory<byte>,Task> read,bool delayedImages, Func<Guid,bool>? acceptsImageResponse)
+    private static async Task<(long Sequence,ClipboardContentUpdate Update)> ReadBody(byte[] length,Func<Memory<byte>,Task> read,bool delayedImages, Func<Guid,bool>? acceptsImageResponse, ClipboardWriteRole textWrites)
     {
         int size=BinaryPrimitives.ReadInt32LittleEndian(length);
         if(size is <2 or >MaximumHeaderBytes)throw new InvalidDataException("Invalid clipboard header length");
@@ -128,8 +146,23 @@ public static class ClipboardContentWire
                 throw new InvalidDataException("Ambiguous clipboard header");
         }
         var header=JsonSerializer.Deserialize<Header>(bytes,Json);
+        var textOperation = header?.Kind switch
+        {
+            TextWriteCapability when textWrites == ClipboardWriteRole.Host => ClipboardTextOperation.Write,
+            Written when textWrites == ClipboardWriteRole.Viewer => ClipboardTextOperation.Written,
+            Rejected when textWrites == ClipboardWriteRole.Viewer => ClipboardTextOperation.Rejected,
+            _ => ClipboardTextOperation.None
+        };
+        if (textOperation != ClipboardTextOperation.None &&
+            (header!.Origin == Guid.Empty.ToString("N") || header.FilesBytes != null || header.ImageOffer != null ||
+             header.PngBytes != -1 || header.HtmlBytes != -1 ||
+             (textOperation == ClipboardTextOperation.Write
+                ? header.TextBytes is < 1 or > 4 * InputProtocol.MaximumTextUnits
+                : header.TextBytes != -1)))
+            throw new InvalidDataException("Invalid clipboard text header");
         var operation = header?.Kind switch
         {
+            _ when textOperation != ClipboardTextOperation.None => ClipboardImageOperation.None,
             "clipboard-content-v2" => ClipboardImageOperation.None,
             "clipboard-image-request-v1" when delayedImages => ClipboardImageOperation.Request,
             "clipboard-image-response-v1" when delayedImages => ClipboardImageOperation.Response,
@@ -160,7 +193,9 @@ public static class ClipboardContentWire
         byte[]? text=await Part(header.TextBytes),png=await Part(header.PngBytes),html=await Part(header.HtmlBytes),files=await Part(header.FilesBytes??-1);
         try
         {
-            var update=new ClipboardContentUpdate(header.Origin,header.Revision,new(text is null?null:ClipboardContentRules.Utf8.GetString(text),png,html is null?null:ClipboardContentRules.Utf8.GetString(html),header.Clear,files is null?null:new ClipboardFiles(JsonSerializer.Deserialize<string[]>(files,Json)??[]),header.ImageOffer),operation);
+            var update=new ClipboardContentUpdate(header.Origin,header.Revision,new(text is null?null:ClipboardContentRules.Utf8.GetString(text),png,html is null?null:ClipboardContentRules.Utf8.GetString(html),header.Clear,files is null?null:new ClipboardFiles(JsonSerializer.Deserialize<string[]>(files,Json)??[]),header.ImageOffer),operation,textOperation);
+            if (textOperation == ClipboardTextOperation.Write && !InputProtocol.TextValid(update.Content.Text))
+                throw new InvalidDataException("Invalid clipboard text payload");
             if(!ClipboardContentRules.Valid(update))throw new InvalidDataException("Invalid clipboard content payload");return(header.Sequence,update);
         }
         catch(System.Text.DecoderFallbackException){throw new InvalidDataException("Invalid clipboard content encoding");}
@@ -175,7 +210,7 @@ public sealed class ClipboardContentReceiver(AccessGate gate,Func<ClipboardConte
     private long _sequence;
     public bool TryAccept(long candidate,ClipboardContentUpdate update)
     {
-        if(candidate<=0||!ClipboardContentRules.Valid(update))return false;
+        if(candidate<=0||!ClipboardContentRules.Valid(update)||update.TextOperation != ClipboardTextOperation.None)return false;
         var formats=ClipboardFormats.Granted(gate);if(!formats.Allows(update.Content))return false;
         var owned=update with{Content=update.Content.Own()};
         lock(_sync)

@@ -49,6 +49,9 @@ internal static class UnifiedSessionChecks
                 ClipboardPull:alternate ? new string('E', 64) : null);
             response=mode switch
             {
+                "clipboard-recovery" => response with { Capabilities = ["deflate", TextInjectionProtocol.Capability,
+                    TextInjectionProtocol.ResultCapability, ClipboardContentWire.TextWriteCapability] },
+                "clipboard-recovery-wrong-cert" => response with { Capabilities = ["deflate", TextInjectionProtocol.Capability] },
                 "unsolicited-signin"=>response with{SignInGrant=Guid.NewGuid()},
                 "partial"=>response with{Features=[SessionCapabilities.ClipboardText]},
                 "old"=>response with{Kind="full-control-approved-v3"},
@@ -74,6 +77,8 @@ internal static class UnifiedSessionChecks
                     throw new IOException("Wrong approval mode");
                 if (!hello.Capabilities!.SequenceEqual(audioRecoveryOnly
                     ? ["h264", "deflate", AudioRecoveryProtocol.Capability, MediaLatency.Capability]
+                    : clipboardRecoveryOnly ? ["h264", "deflate", TextInjectionProtocol.Capability,
+                        TextInjectionProtocol.ResultCapability, ClipboardContentWire.TextWriteCapability, MediaLatency.Capability]
                     : ["h264", "deflate", MediaLatency.Capability]))
                     throw new InvalidOperationException("Unexpected codec or recovery capability offer");
                 if(alternate && (hello.Network is not null || hello.QuicRecovery is not null || hello.ClipboardPull != "v1"))
@@ -150,6 +155,8 @@ internal static class UnifiedSessionChecks
                       Transport = transport,
                       RequestClipboardPull = true,
                       RequestClipboardRecovery = clipboardRecoveryOnly,
+                      RequestTextInjectionPolicy = clipboardRecoveryOnly,
+                      RequestClipboardTextWrite = clipboardRecoveryOnly,
                       RequestAudioRecovery = audioRecoveryOnly,
                       OpenDeviceKey = audioRecoveryOnly ? () => ECDsa.Create(ECCurve.NamedCurves.nistP256) : null,
                       RequestQuicRecovery = true,
@@ -204,6 +211,9 @@ internal static class UnifiedSessionChecks
                     }
                     if(clipboardRecoveryOnly)
                     {
+                        Check(client.SupportsTextInjectionPolicy == (mode != "clipboard-legacy"));
+                        Check(client.SupportsTextInjectionResults == (mode == "clipboard-recovery"));
+                        Check(client.SupportsClipboardTextWrite == (mode == "clipboard-recovery"));
                         Check(client.SupportsClipboardRecovery==(response.ClipboardRecovery==true));
                         if(client.SupportsClipboardRecovery)
                         {

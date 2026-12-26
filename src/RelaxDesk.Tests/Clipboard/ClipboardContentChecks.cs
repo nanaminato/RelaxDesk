@@ -99,6 +99,115 @@ static class ClipboardContentChecks
         catch{viewer.Dispose();throw;}
     }
 
+    private static async Task CheckTextReceipts(Action<bool> check)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(12));
+        var ct = timeout.Token;
+        var (first, second) = await ConnectPair(ct);
+        using var host = first;
+        using var viewer = second;
+        var a = new MemoryClipboard(new(Text: "original"));
+        var b = new MemoryClipboard(new(Text: "baseline"));
+        var hostGate = new AccessGate();
+        var viewerGate = new AccessGate();
+        hostGate.Approve(SessionCapabilities.All);
+        viewerGate.Approve(SessionCapabilities.All);
+        await using var receiving = new ClipboardContentSession(host.GetStream(), () => a, hostGate, ct,
+            pollMilliseconds: 10, textWrites: ClipboardWriteRole.Host);
+        await using var sending = new ClipboardContentSession(viewer.GetStream(), () => b, viewerGate, ct,
+            pollMilliseconds: 10, textWrites: ClipboardWriteRole.Viewer);
+        await Until(() => a.Reads > 0 && b.Reads > 0 && sending.CanWriteText);
+        using var release = new ManualResetEventSlim();
+        a.BeforeRead = () => release.Wait(ct);
+        await Until(() => a.BeforeRead == null);
+        var pending = sending.WriteTextAsync("editor");
+        await Task.Delay(60, ct);
+        check(!pending.IsCompleted && a.Writes == 0);
+        b.Copy(new(Text: "new local copy"));
+        release.Set();
+        check(await pending == ClipboardWriteResult.Written);
+        await Until(() => a.Text == "new local copy");
+        check(b.Text == "new local copy" && b.Writes == 0);
+        a.Busy = true;
+        int attempts = a.WriteAttempts;
+        check(await sending.WriteTextAsync("busy") == ClipboardWriteResult.Rejected);
+        await Task.Delay(80, ct);
+        check(a.WriteAttempts == attempts + 1);
+        a.Busy = false;
+        release.Reset();
+        a.BeforeRead = () => release.Wait(ct);
+        await Until(() => a.BeforeRead == null);
+        var revoked = sending.WriteTextAsync("revoked");
+        hostGate.RevokeFeature(SessionCapabilities.ClipboardText);
+        release.Set();
+        check(await revoked == ClipboardWriteResult.Rejected && a.WriteAttempts == attempts + 1);
+        viewerGate.RevokeFeature(SessionCapabilities.ClipboardText);
+        check(await sending.WriteTextAsync("denied") == ClipboardWriteResult.Rejected);
+    }
+
+    private static async Task CheckLateTextReceipts(Action<bool> check)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        var ct = timeout.Token;
+        var (first, second) = await ConnectPair(ct);
+        var (third, fourth) = await ConnectPair(ct);
+        using var peer = first;
+        using var viewer = second;
+        using var replacement = third;
+        using var rebound = fourth;
+        var gate = new AccessGate();
+        gate.Approve(SessionCapabilities.All);
+        var memory = new MemoryClipboard(new(Text: "unchanged"));
+        await using var session = new ClipboardContentSession(viewer.GetStream(), () => memory, gate, ct,
+            pollMilliseconds: 10, reattach: _ => Task.FromResult<Stream?>(rebound.GetStream()),
+            textWrites: ClipboardWriteRole.Viewer);
+        async Task<ClipboardContentUpdate> ReadRequest(Stream stream)
+        {
+            while (true)
+            {
+                var frame = await ClipboardContentWire.ReadFrame(stream, true, ct, textWrites: ClipboardWriteRole.Host);
+                if (frame != null) return frame.Value.Update;
+            }
+        }
+        Task Ack(Stream stream, ClipboardContentUpdate request, long sequence) =>
+            ClipboardContentWire.Write(stream, new(request.Origin, request.Revision, new(Clear: true),
+                TextOperation: ClipboardTextOperation.Written), sequence, ct);
+        await Until(() => session.CanWriteText);
+        check(await session.WriteTextAsync(new string('a', 1025)) == ClipboardWriteResult.Rejected);
+        var lost = session.WriteTextAsync("first");
+        var stale = await ReadRequest(peer.GetStream());
+        check(stale.TextOperation == ClipboardTextOperation.Write);
+        peer.Client.Shutdown(SocketShutdown.Both);
+        check(await lost == ClipboardWriteResult.Unknown);
+        await Until(() => session.CanWriteText && !session.FileFallbackActive && rebound.GetStream().CanRead);
+        var stream = replacement.GetStream();
+        var delayed = session.WriteTextAsync("second");
+        var request = await ReadRequest(stream);
+        check(request.Content.Text == "second" && request.Revision > stale.Revision && request.Origin != stale.Origin);
+        await Ack(stream, stale, 1);
+        await Ack(stream, request with { Origin = stale.Origin }, 2);
+        await Ack(stream, request with { Revision = stale.Revision }, 3);
+        check(await delayed == ClipboardWriteResult.Unknown); // real deadline, no retry
+        var final = session.WriteTextAsync("third");
+        var current = await ReadRequest(stream);
+        check(current.Content.Text == "third");
+        await Ack(stream, request, 4);
+        await Task.Delay(60, ct);
+        check(!final.IsCompleted);
+        await Ack(stream, current, 5);
+        await Ack(stream, current, 6);
+        check(await final == ClipboardWriteResult.Written && memory.Writes == 0 && memory.Text == "unchanged");
+
+        using var wire = new MemoryStream();
+        await ClipboardContentWire.Write(wire, current, 1, ct);
+        foreach (var role in new[] { ClipboardWriteRole.Disabled, ClipboardWriteRole.Viewer })
+        {
+            wire.Position = 0;
+            try { await ClipboardContentWire.ReadFrame(wire, false, ct, textWrites: role); check(false); }
+            catch (InvalidDataException) { check(true); }
+        }
+    }
+
     private static async Task CheckDelayedImages(Action<bool> check)
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
@@ -226,7 +335,7 @@ static class ClipboardContentChecks
         await Until(()=>host.Writes==2);
         host.TryRead(new(true,true,true,true),out var after);
         if(after.Content?.Html!="<b>recovered HTML</b>"||after.Content.Png?.SequenceEqual(recoveredImage)!=true)
-            throw new IOException($"Unexpected recovered fixture clipboard text={after.Content?.Text} html={after.Content?.Html} imageBytes={after.Content?.Png?.Length}");
+            throw new IOException("Unexpected recovered fixture clipboard formats");
         check(true);
         check(hostCreates==1&&viewerCreates==1&&attempts==2&&!left.FileFallbackActive&&!right.FileFallbackActive);
         check(ClipboardFormats.Granted(hostGate).Files&&ClipboardFormats.Granted(viewerGate).Image);
@@ -410,6 +519,8 @@ static class ClipboardContentChecks
         }
         await CheckRecovery(Check);
         await CheckRecoveryStopsAfterAuthenticationFailure(Check);
+        await CheckTextReceipts(Check);
+        await CheckLateTextReceipts(Check);
         await CheckDelayedImages(Check);
         var ticket=new SessionTicket(DateTimeOffset.UtcNow+TimeSpan.FromSeconds(1));
         var offer=new Packet(ClipboardRecoveryProtocol.OfferKind,1,Text:ticket.Value);

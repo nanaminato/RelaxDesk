@@ -56,7 +56,7 @@ public sealed partial class SessionClient
         DatagramVideoChannel.StripeBudget6Capability,
         VideoPauseProtocol.Capability,
         WallpaperThumbnailProtocol.Capability,
-        TextInjectionProtocol.Capability
+        TextInjectionProtocol.Capability, TextInjectionProtocol.ResultCapability, ClipboardContentWire.TextWriteCapability
     ];
 
     public Task Connect(string host, int port, string fingerprint, string token, CancellationToken ct) =>
@@ -282,7 +282,13 @@ public sealed partial class SessionClient
         if (requestRepair && PredictionRepairOffer is { } parity) offered.Add(parity);
         if (RequestVideoPause) offered.Add(VideoPauseProtocol.Capability);
         if (RequestWallpaperThumbnail) offered.Add(WallpaperThumbnailProtocol.Capability);
-        if (RequestTextInjectionPolicy) offered.Add(TextInjectionProtocol.Capability);
+        if (RequestTextInjectionPolicy)
+        {
+            offered.Add(TextInjectionProtocol.Capability);
+            offered.Add(TextInjectionProtocol.ResultCapability);
+        }
+        if (RequestClipboardTextWrite && requestedFeatures.Contains(SessionCapabilities.ClipboardText))
+            offered.Add(ClipboardContentWire.TextWriteCapability);
         if (RequestEncoderStatus) offered.Add(VideoEncoderStatusProtocol.CaptureSizeCapability);
         bool requestRebind = RequestTcpVideoRebind && userName is not null && ActiveTransport is DirectTcpSessionTransport &&
             !requestDirectAfterTcpReconnect && Network != NetworkMode.Udp;
@@ -731,6 +737,15 @@ public sealed partial class SessionClient
         if (textInjectionMarkers > 1 || textInjectionMarkers == 1 && (!RequestTextInjectionPolicy || lockedConsole))
             throw new AuthenticationException("Invalid text injection policy negotiation");
         SupportsTextInjectionPolicy = textInjectionMarkers == 1;
+        int results = Count(TextInjectionProtocol.ResultCapability);
+        if (results > 1 || results == 1 && !SupportsTextInjectionPolicy)
+            throw new AuthenticationException("Unexpected text injection results");
+        SupportsTextInjectionResults = results == 1;
+        int writes = Count(ClipboardContentWire.TextWriteCapability);
+        if (writes > 1 || writes == 1 && (!RequestClipboardTextWrite || lockedConsole ||
+            approval.Features?.Contains(SessionCapabilities.ClipboardText) != true))
+            throw new AuthenticationException("Unexpected clipboard write permission");
+        SupportsClipboardTextWrite = writes == 1;
 
         int refreshMarkers = Count(IceVideoProtocol.RefreshCapability);
         bool iceRefresh = refreshMarkers == 1;

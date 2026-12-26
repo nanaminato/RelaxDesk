@@ -22,6 +22,14 @@ public sealed class ClipboardContentSession : IAsyncDisposable
 
     private readonly TaskCompletionSource<bool> _fileFallback = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly bool _delayedImages;
+    private readonly ClipboardWriteRole _textWrites;
+    private Func<string, Task<ClipboardWriteResult>>? _writeText;
+    private long _nextTextWrite, _lastTextWrite;
+    public bool CanWriteText => Volatile.Read(ref _writeText) != null && _gate.Allows(SessionCapabilities.ClipboardText);
+
+    public Task<ClipboardWriteResult> WriteTextAsync(string text) =>
+        Input.InputProtocol.TextValid(text) && _gate.Allows(SessionCapabilities.ClipboardText) &&
+        Volatile.Read(ref _writeText) is { } write ? write(text) : Task.FromResult(ClipboardWriteResult.Rejected);
     private readonly object _imageLock = new();
     private (Guid Id, long Version, byte[] Bytes)? _offeredImage;
     private Func<long, bool>? _sourceIsCurrent;
@@ -33,7 +41,8 @@ public sealed class ClipboardContentSession : IAsyncDisposable
 
     public ClipboardContentSession(Stream stream, Func<IContentClipboard> create, AccessGate gate, CancellationToken ct,
         Action<string>? diagnostic = null, int pollMilliseconds = 250, bool receiveFiles = true,
-        Func<CancellationToken, Task<Stream?>>? reattach = null, bool delayedImages = false)
+        Func<CancellationToken, Task<Stream?>>? reattach = null, bool delayedImages = false,
+        ClipboardWriteRole textWrites = ClipboardWriteRole.Disabled)
     {
         if (pollMilliseconds is < 10 or > 1000) throw new ArgumentOutOfRangeException(nameof(pollMilliseconds));
         _gate = gate;
@@ -44,6 +53,7 @@ public sealed class ClipboardContentSession : IAsyncDisposable
         _receiveFiles = receiveFiles;
         _reattach = reattach;
         _delayedImages = delayedImages;
+        _textWrites = textWrites;
         Completion = Task.Run(() => Run(stream, create, pollMilliseconds));
     }
 
@@ -202,6 +212,48 @@ public sealed class ClipboardContentSession : IAsyncDisposable
         (Guid Id, TaskCompletionSource<byte[]?> Answer)? pendingImage = null;
         var requestLock = new object();
 
+        (string Id, long Number, TaskCompletionSource<ClipboardWriteResult> Answer)? pendingText = null;
+
+        async Task<ClipboardWriteResult> WriteText(string text)
+        {
+            string id = Guid.NewGuid().ToString("N");
+            long number = Interlocked.Increment(ref _nextTextWrite);
+            var answer = new TaskCompletionSource<ClipboardWriteResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+            lock (requestLock)
+            {
+                if (pendingText != null || ct.IsCancellationRequested) return ClipboardWriteResult.Rejected;
+                pendingText = (id, number, answer);
+            }
+            try
+            {
+                using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                deadline.CancelAfter(TimeSpan.FromSeconds(8));
+                await writer.WaitAsync(deadline.Token);
+                try
+                {
+                    if (!_gate.Allows(SessionCapabilities.ClipboardText)) return ClipboardWriteResult.Rejected;
+                    deadline.Token.ThrowIfCancellationRequested();
+                    // A timeout during a frame must close this transport. Never
+                    // resume an incomplete frame or enqueue it for reattachment.
+                    try
+                    {
+                        await ClipboardContentWire.Write(stream, new(id, number, new(Text: text),
+                            TextOperation: ClipboardTextOperation.Write), ++outgoingSequence, deadline.Token);
+                    }
+                    catch
+                    {
+                        await transport.CancelAsync();
+                        throw;
+                    }
+                }
+                finally { writer.Release(); }
+                return await answer.Task.WaitAsync(deadline.Token);
+            }
+            catch (Exception error) when (error is IOException or OperationCanceledException or ObjectDisposedException or SocketException)
+            { return ClipboardWriteResult.Unknown; }
+            finally { lock (requestLock) pendingText = null; }
+        }
+
         async Task Send(ClipboardContentUpdate? update, CancellationToken wait = default)
         {
             await writer.WaitAsync(wait.CanBeCanceled ? wait : ct);
@@ -272,6 +324,7 @@ public sealed class ClipboardContentSession : IAsyncDisposable
                 return pendingImage is { } request && request.Id == id && _gate.Allows(SessionCapabilities.ClipboardImage);
         }
 
+        if (_textWrites == ClipboardWriteRole.Viewer) Volatile.Write(ref _writeText, WriteText);
         if (_delayedImages) Volatile.Write(ref _pullImage, RequestImage);
         var read = Task.Run(async () =>
         {
@@ -280,12 +333,29 @@ public sealed class ClipboardContentSession : IAsyncDisposable
             int servedAttempts = 0;
             while (!ct.IsCancellationRequested)
             {
-                var frame = await ClipboardContentWire.ReadFrame(stream, heartbeat, ct, delayedImages: _delayedImages, acceptsImageResponse: AcceptsImageResponse);
+                var frame = await ClipboardContentWire.ReadFrame(stream, heartbeat, ct, delayedImages: _delayedImages, acceptsImageResponse: AcceptsImageResponse, textWrites: _textWrites);
                 ct.ThrowIfCancellationRequested();
                 if (frame is null) continue;
                 var (candidate, update) = frame.Value;
                 if (candidate <= sequence) throw new InvalidDataException("Replayed clipboard frame");
                 sequence = candidate;
+                if (update.TextOperation == ClipboardTextOperation.Write)
+                {
+                    if (update.Revision <= _lastTextWrite) throw new InvalidDataException("Replayed clipboard write");
+                    _lastTextWrite = update.Revision;
+                    bool written = await worker.WriteOnce(update, ct);
+                    await Send(new(update.Origin, update.Revision, new(Clear: true), TextOperation:
+                        written ? ClipboardTextOperation.Written : ClipboardTextOperation.Rejected));
+                    continue;
+                }
+                if (update.TextOperation != ClipboardTextOperation.None)
+                {
+                    lock (requestLock)
+                        if (pendingText is { } request && request.Id == update.Origin && request.Number == update.Revision)
+                            request.Answer.TrySetResult(update.TextOperation == ClipboardTextOperation.Written
+                                ? ClipboardWriteResult.Written : ClipboardWriteResult.Rejected);
+                    continue;
+                }
                 if (update.ImageOperation != ClipboardImageOperation.None)
                 {
                     var id = Guid.ParseExact(update.Origin, "N");
@@ -336,6 +406,7 @@ public sealed class ClipboardContentSession : IAsyncDisposable
         try { await await Task.WhenAny(read, write, worker.Completion); }
         finally
         {
+            Volatile.Write(ref _writeText, null);
             Volatile.Write(ref _pullImage, null);
             transport.Cancel();
             try
