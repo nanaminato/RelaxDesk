@@ -7,7 +7,8 @@ namespace RelaxDesk.Core.Media;
 public enum MediaCodec : ushort { DeflateBgra = 1, H264 = 2, H264444 = 3, DeflateBgraTiles = 4, DeflateBgraDelta = 5, Hevc = 6, Av1 = 7, Hevc444 = 8 }
 
 public sealed record MediaFrame(MediaCodec Codec, long Sequence, long Timestamp100Ns, int Width, int Height,
-    bool KeyFrame, bool HardwareEncoded, long CaptureMicroseconds, long EncodeMicroseconds, byte[] Metadata, byte[] Data, long DisplayGeneration = 0, int VideoGeneration = 0);
+    bool KeyFrame, bool HardwareEncoded, long CaptureMicroseconds, long EncodeMicroseconds, byte[] Metadata, byte[] Data, long DisplayGeneration = 0, int VideoGeneration = 0,
+    bool HevcHdr = false);
 
 public static class MediaProtocol
 {
@@ -42,11 +43,12 @@ public static class MediaProtocol
         long DisplayGeneration,
         int VideoGeneration,
         int MetadataLength,
-        int PayloadLength)
+        int PayloadLength,
+        bool HevcHdr)
     {
         public MediaFrame CreateFrame(byte[] metadata, byte[] data) =>
             new(Codec, Sequence, Timestamp100Ns, Width, Height, KeyFrame, HardwareEncoded,
-                CaptureMicroseconds, EncodeMicroseconds, metadata, data, DisplayGeneration, VideoGeneration);
+                CaptureMicroseconds, EncodeMicroseconds, metadata, data, DisplayGeneration, VideoGeneration, HevcHdr);
     }
 
     public static bool CanStartPath(MediaFrame frame) => frame.Codec switch
@@ -62,9 +64,9 @@ public static class MediaProtocol
 
     private static void ValidateFields(MediaCodec codec, long sequence, long timestamp100Ns, int width, int height,
         bool keyFrame, bool hardwareEncoded, long captureMicroseconds, long encodeMicroseconds,
-        int metadataLength, int payloadLength, long displayGeneration, int videoGeneration)
+        int metadataLength, int payloadLength, long displayGeneration, int videoGeneration, bool hevcHdr)
     {
-        if (codec is not (MediaCodec.DeflateBgra or MediaCodec.H264 or MediaCodec.H264444 or MediaCodec.DeflateBgraTiles or MediaCodec.DeflateBgraDelta or MediaCodec.Hevc or MediaCodec.Av1 or MediaCodec.Hevc444) ||
+        if (hevcHdr && codec != MediaCodec.Hevc || codec is not (MediaCodec.DeflateBgra or MediaCodec.H264 or MediaCodec.H264444 or MediaCodec.DeflateBgraTiles or MediaCodec.DeflateBgraDelta or MediaCodec.Hevc or MediaCodec.Av1 or MediaCodec.Hevc444) ||
             (codec is MediaCodec.Hevc or MediaCodec.Av1 && (!hardwareEncoded || ((width | height) & 1) != 0)) ||
             (codec == MediaCodec.Hevc444 && ((width | height) & 1) != 0) ||
             (codec == MediaCodec.DeflateBgraDelta && (keyFrame || hardwareEncoded)) ||
@@ -79,7 +81,7 @@ public static class MediaProtocol
     private static void Validate(MediaFrame frame) =>
         ValidateFields(frame.Codec, frame.Sequence, frame.Timestamp100Ns, frame.Width, frame.Height,
             frame.KeyFrame, frame.HardwareEncoded, frame.CaptureMicroseconds, frame.EncodeMicroseconds,
-            frame.Metadata.Length, frame.Data.Length, frame.DisplayGeneration, frame.VideoGeneration);
+            frame.Metadata.Length, frame.Data.Length, frame.DisplayGeneration, frame.VideoGeneration, frame.HevcHdr);
 
     public static async Task Write(Stream stream, MediaFrame frame, CancellationToken ct = default)
     {
@@ -112,7 +114,7 @@ public static class MediaProtocol
         BinaryPrimitives.WriteUInt32LittleEndian(header, Magic);
         BinaryPrimitives.WriteUInt16LittleEndian(header.Slice(4), 2);
         BinaryPrimitives.WriteUInt16LittleEndian(header.Slice(6), (ushort)frame.Codec);
-        BinaryPrimitives.WriteUInt32LittleEndian(header.Slice(8), (frame.KeyFrame ? 1u : 0) | (frame.HardwareEncoded ? 2u : 0));
+        BinaryPrimitives.WriteUInt32LittleEndian(header.Slice(8), (frame.KeyFrame ? 1u : 0) | (frame.HardwareEncoded ? 2u : 0) | (frame.HevcHdr ? 4u : 0));
         BinaryPrimitives.WriteInt32LittleEndian(header.Slice(12), frame.Width);
         BinaryPrimitives.WriteInt32LittleEndian(header.Slice(16), frame.Height);
         BinaryPrimitives.WriteInt32LittleEndian(header.Slice(20), frame.Metadata.Length);
@@ -180,7 +182,7 @@ public static class MediaProtocol
         uint flags = BinaryPrimitives.ReadUInt32LittleEndian(header[8..]);
         int metadata = BinaryPrimitives.ReadInt32LittleEndian(header[20..]);
         int payload = BinaryPrimitives.ReadInt32LittleEndian(header[24..]);
-        if ((flags & ~3u) != 0 || metadata < 0 || metadata > MetadataLimit || payload <= 0 || payload > PayloadLimit)
+        if ((flags & ~7u) != 0 || metadata < 0 || metadata > MetadataLimit || payload <= 0 || payload > PayloadLimit)
             throw new InvalidDataException("Binary media size/flags rejected");
         var codec = (MediaCodec)BinaryPrimitives.ReadUInt16LittleEndian(header[6..]);
         long sequence = BinaryPrimitives.ReadInt64LittleEndian(header[32..]);
@@ -192,8 +194,8 @@ public static class MediaProtocol
         long captureUs = BinaryPrimitives.ReadInt64LittleEndian(header[48..]);
         long encodeUs = BinaryPrimitives.ReadInt64LittleEndian(header[56..]);
         // Reject invalid dimensions/codec before allocating payload.
-        ValidateFields(codec, sequence, timestamp, width, height, keyFrame, hardwareEncoded, captureUs, encodeUs, metadata, payload, display, video);
-        return new ParsedHeader(codec, sequence, timestamp, width, height, keyFrame, hardwareEncoded, captureUs, encodeUs, display, video, metadata, payload);
+        ValidateFields(codec, sequence, timestamp, width, height, keyFrame, hardwareEncoded, captureUs, encodeUs, metadata, payload, display, video, (flags & 4) != 0);
+        return new ParsedHeader(codec, sequence, timestamp, width, height, keyFrame, hardwareEncoded, captureUs, encodeUs, display, video, metadata, payload, (flags & 4) != 0);
     }
 }
 

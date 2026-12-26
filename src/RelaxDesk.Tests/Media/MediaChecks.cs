@@ -61,6 +61,46 @@ internal static class MediaChecks
         byte[] hevcBytes = hevcWire.ToArray();
         hevcWire.Position = 0;
         Check((await MediaProtocol.Read(hevcWire)) is { Codec: MediaCodec.Hevc, HardwareEncoded: true, KeyFrame: true });
+        Check(hevcBytes[8] == 3); // Old peers still receive the original RDM2 flags.
+        using var hdrWire = new MemoryStream();
+        await MediaProtocol.Write(hdrWire, frame with { Codec = MediaCodec.Hevc, HevcHdr = true });
+        var hdrBytes = hdrWire.ToArray();
+        Check(hdrBytes[8] == 7);
+        hdrWire.Position = 0;
+        Check((await MediaProtocol.Read(hdrWire)) is { Codec: MediaCodec.Hevc, HevcHdr: true });
+        Check(MediaProtocol.ReadDatagramFrame(hdrBytes, frame.Sequence, false, false).HevcHdr);
+        hdrBytes[6] = (byte)MediaCodec.H264;
+        await Reject(hdrBytes);
+        hdrBytes[6] = (byte)MediaCodec.Av1;
+        await Reject(hdrBytes);
+        hdrBytes[6] = (byte)MediaCodec.Hevc;
+        hdrBytes[8] = 5;
+        await Reject(hdrBytes);
+        // SPS from a generated 160x96 x265 Main10 white frame, followed by an IDR header.
+        var hdrSps = Convert.FromHexString("00000142010102200000030090000003000003001EA0142061365959A4932BC05A848804820000030002000003000210000001280180");
+        Check(HevcHdrFormat.IsMain10Pq(hdrSps));
+        Check(!HevcHdrFormat.IsMain10Pq(hdrSps.AsSpan(0, 24)));
+        var badSps = (byte[])hdrSps.Clone();
+        badSps[6] = 1; // Main, not Main10
+        Check(!HevcHdrFormat.IsMain10Pq(badSps));
+        badSps = (byte[])hdrSps.Clone();
+        badSps[34] ^= 1; // transfer characteristics
+        Check(!HevcHdrFormat.IsMain10Pq(badSps));
+        Check(!HevcHdrFormat.TryPreparePqKeyFrame(badSps, out _));
+        Check(HevcHdrFormat.TryPreparePqKeyFrame(hdrSps, out var intact) && ReferenceEquals(intact, hdrSps));
+        var noColour = Convert.FromHexString("0000000142010102200000030090000003000003005DA00280802D1368F9246D93FF6028010000030001000003001E61ADEF7E000F424001E84C8000000001280180");
+        Check(!HevcHdrFormat.IsMain10Pq(noColour));
+        Check(HevcHdrFormat.TryPreparePqKeyFrame(noColour, out var tagged) && HevcHdrFormat.IsMain10Pq(tagged));
+        Check(tagged.AsSpan(^7).SequenceEqual(noColour.AsSpan(^7)));
+        using var legacyOffer = new MemoryStream();
+        await Wire.Write(legacyOffer, new Packet("hello", Hevc: true), default);
+        Check(!System.Text.Encoding.UTF8.GetString(legacyOffer.ToArray()).Contains("HevcHdr", StringComparison.OrdinalIgnoreCase));
+        legacyOffer.Position = 0;
+        Check(!(await Wire.Read(legacyOffer, default)).HevcHdr);
+        using var hdrOffer = new MemoryStream();
+        await Wire.Write(hdrOffer, new Packet("hello", Hevc: true, HevcHdr: true), default);
+        hdrOffer.Position = 0;
+        Check((await Wire.Read(hdrOffer, default)) is { Hevc: true, HevcHdr: true });
         hevcBytes[8] &= 1; // Clear the hardware flag.
         await Reject(hevcBytes);
         using var av1Wire = new MemoryStream();

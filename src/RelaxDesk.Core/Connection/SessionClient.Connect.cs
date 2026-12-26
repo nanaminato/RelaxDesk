@@ -382,6 +382,7 @@ public sealed partial class SessionClient
                 RdpTakeover: confirmRdpTakeover is not null && !reconnectOnly,
                 ClientPlatform: ClientPlatform,
                 Hevc: requestHevc,
+                HevcHdr: requestHevc && OfferHevcHdr && !OfferHybridTextRefinement,
                 Av1: requestAv1), ct);
         }
         finally { if (secret is not null) CryptographicOperations.ZeroMemory(secret); }
@@ -851,6 +852,9 @@ public sealed partial class SessionClient
             throw new AuthenticationException("Invalid QUIC control recovery negotiation");
 
         string[] acceptedCodecs = acceptedCodecList.ToArray();
+        if (approval.HevcHdr && (!OfferHevcHdr || OfferHybridTextRefinement || !requestHevc || !acceptedCodecs.Contains(MediaProtocol.Hevc)))
+            throw new AuthenticationException("Unrequested HEVC HDR format");
+        HevcHdrNegotiated = approval.HevcHdr;
         if (acceptedCodecs.Contains(MediaProtocol.Hevc) && (!requestHevc || !acceptedCodecs.Contains("h264")))
             throw new InvalidDataException("Invalid HEVC negotiation");
         if (acceptedCodecs.Contains(MediaProtocol.Av1) && (!requestAv1 || !acceptedCodecs.Contains("h264")))

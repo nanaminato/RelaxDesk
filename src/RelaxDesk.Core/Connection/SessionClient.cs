@@ -193,6 +193,8 @@ public sealed partial class SessionClient : IDisposable
     public bool OfferLosslessRgbTiles { get; init; }
     public bool SupportsLosslessRgbDelta { get; private set; }
     public bool SupportsLosslessRgbTiles { get; private set; }
+    public bool OfferHevcHdr { get; init; }
+    public bool HevcHdrNegotiated { get; private set; }
     public bool OfferHevc { get; init; }
     public bool OfferAv1 { get; init; }
     public bool OfferH264444 { get; init; }
