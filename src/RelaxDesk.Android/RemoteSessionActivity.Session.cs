@@ -160,21 +160,27 @@ public sealed partial class RemoteSessionActivity
             if (ReferenceEquals(session, prepared) && !IsFinishing && inputRouter is not null)
                 inputRouter.SupportsHostTextInjectionPolicy = prepared.SupportsTextInjectionPolicy;
         });
-        string? lastTextInjectionStatus = null;
+        var notices = new TextInjectionNotices(prepared.LastTextSequence);
+        Toast? textToast = null;
+        bool bound = true;
         prepared.TextInjectionStatusReceived += OnTextInjectionStatus;
-        void OnTextInjectionStatus(string status) => RunOnUiThread(() =>
+        void OnTextInjectionStatus(long sequence, string status, CancellationToken token) => RunOnUiThread(() =>
         {
-            if (!ReferenceEquals(session, prepared) || IsFinishing || IsDestroyed) return;
-            if (status == lastTextInjectionStatus) return;
-            lastTextInjectionStatus = status;
+            if (!bound || token.IsCancellationRequested || !ReferenceEquals(session, prepared) ||
+                !foreground || IsFinishing || IsDestroyed || !notices.Accept(sequence, prepared.LastTextSequence, status, System.Environment.TickCount64))
+                return;
             string? key = status switch
             {
-                RelaxDesk.Core.Input.TextInjectionProtocol.StatusUnicodeFallback => "text_injection_status_unicode_fallback",
-                RelaxDesk.Core.Input.TextInjectionProtocol.StatusUnavailable => "text_injection_status_unavailable",
+                TextInjectionProtocol.StatusUnicodeFallback => "text_injection_status_unicode_fallback",
+                TextInjectionProtocol.StatusUnavailable => "text_injection_status_unavailable",
+                TextInjectionProtocol.StatusPartial => "text_injection_status_partial",
+                TextInjectionProtocol.StatusRejected => "text_injection_status_rejected",
+                TextInjectionProtocol.StatusUnknown => "text_injection_status_unknown",
                 _ => null
             };
-            if (key is not null)
-                Toast.MakeText(this, AndroidStrings.Get(key), ToastLength.Short)?.Show();
+            textToast?.Cancel();
+            textToast = key == null ? null : Toast.MakeText(this, AndroidStrings.Get(key), ToastLength.Short);
+            textToast?.Show();
         });
         prepared.FirstFramePresented += OnFirstFramePresented;
         void OnFirstFramePresented() => RunOnUiThread(() =>
@@ -232,6 +238,8 @@ public sealed partial class RemoteSessionActivity
         {
             prepared.InputsReleased -= OnInputsReleased;
             prepared.Established -= OnEstablished;
+            bound = false;
+            textToast?.Cancel();
             prepared.TextInjectionStatusReceived -= OnTextInjectionStatus;
             prepared.FirstFramePresented -= OnFirstFramePresented;
             prepared.VideoSizeChanged -= OnVideoSizeChanged;
@@ -250,6 +258,7 @@ public sealed partial class RemoteSessionActivity
     Action? unsubscribe;
     internal void UnbindSession()
     {
+        clipboardDialog++;
         inputRouter?.ReleaseAll("session_detached");
         ResetTouchInput();
         unsubscribe?.Invoke();

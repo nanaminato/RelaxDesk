@@ -418,6 +418,7 @@ public sealed partial class ViewerWindow
                 RequestedFeatures = target.Features,
                 RequestPointerCompression = true,
                 RequestPointerSync = window._requestPointerSyncForVerification,
+                RequestClipboardTextWrite = true,
                 RequestTextInjectionPolicy = true,
                 RequestVideoScaling = requestVideoScaling,
                 RequestClipboardRecovery = true,

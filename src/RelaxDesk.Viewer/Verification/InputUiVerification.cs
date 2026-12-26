@@ -6,6 +6,8 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using RelaxDesk.Core.Input;
+using RelaxDesk.Core.Clipboard;
+using RelaxDesk.SharedUI;
 using RelaxDesk.Core.Protocol;
 using RelaxDesk.Viewer.Input;
 using RelaxDesk.Windows.Connection;
@@ -121,6 +123,7 @@ public sealed partial class ViewerWindow
                 window._inputVersion=2;
                 var texts=new List<string>();dialog=new TextInputWindow(window,text=>{texts.Add(text);return true;});dialog.Show();
                 Check(!dialog.Submit.IsEnabled);
+                Check(dialog.SendClipboard.Visibility == Visibility.Collapsed, "No write action without negotiated receipts");
                 dialog.Editor.Text="draft";Check(dialog.Submit.IsEnabled&&texts.Count==0);
                 var composition=new TextComposition(InputManager.Current,dialog.Editor,"candidate");
                 dialog.Editor.RaiseEvent(new TextCompositionEventArgs(Keyboard.PrimaryDevice,composition){RoutedEvent=TextCompositionManager.PreviewTextInputStartEvent});
@@ -134,6 +137,60 @@ public sealed partial class ViewerWindow
                 dialog.Submit.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Check(texts.Count==1&&texts[0]=="中文 日本語 😀\r\n"&&dialog.Editor.Text.Length==0);
                 dialog.Submit.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Check(texts.Count==1);
                 dialog.Editor.Text="unsent";dialog.Close();Check(dialog.Editor.Text.Length==0&&texts.Count==1);dialog=null;
+                foreach (var result in new[] { ClipboardWriteResult.Written, ClipboardWriteResult.Rejected, ClipboardWriteResult.Unknown })
+                {
+                    var reply = new TaskCompletionSource<ClipboardWriteResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+                    int requests = 0;
+                    dialog = new TextInputWindow(window, (_, _) => true, sendClipboard: value =>
+                    {
+                        Check(value == "snapshot" && ++requests == 1);
+                        return reply.Task;
+                    });
+                    dialog.Show();
+                    dialog.Editor.Text = "snapshot";
+                    dialog.SendClipboard.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    dialog.Editor.Text = "new draft";
+                    Check(!dialog.SendClipboard.IsEnabled &&
+                        LocalizedText.KeyOf(dialog.ClipboardHint, TextBlock.TextProperty) == "Ui.TextInputWindow.ClipboardSending");
+                    reply.SetResult(result);
+                    await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                    Check(dialog.SendClipboard.IsEnabled && dialog.Editor.Text == "new draft" && requests == 1);
+                    Check(LocalizedText.KeyOf(dialog.ClipboardHint, TextBlock.TextProperty) == "Ui.TextInputWindow." +
+                        (result == ClipboardWriteResult.Written ? "ClipboardSent" :
+                         result == ClipboardWriteResult.Rejected ? "ClipboardRejected" : "ClipboardUnknown"));
+                    dialog.Close();
+                }
+                window._supportsTextInjectionPolicy = true;
+                window.OpenTextInput();
+                dialog = window._textInput!;
+                string? Hint() => LocalizedText.KeyOf(dialog.hint, TextBlock.TextProperty);
+                long SubmitText()
+                {
+                    dialog.Editor.Text = "sample";
+                    dialog.Submit.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    return window._sequence;
+                }
+                long first = SubmitText();
+                window.ShowTextStatus(lifetime, first, TextInjectionProtocol.StatusUnicodeFallback);
+                Check(Hint() == "Ui.TextInputWindow.StatusUnicodeFallback");
+                long second = SubmitText();
+                window.ShowTextStatus(lifetime, first, TextInjectionProtocol.StatusRejected);
+                using (var old = new CancellationTokenSource())
+                    window.ShowTextStatus(old, second, TextInjectionProtocol.StatusRejected);
+                Check(Hint() == "Ui.TextInputWindow.StatusUnknown");
+                window.ShowTextStatus(lifetime, second, TextInjectionProtocol.StatusScancode);
+                window.ShowTextStatus(lifetime, second, TextInjectionProtocol.StatusPartial);
+                Check(Hint() == "Ui.TextInputWindow.StatusScancode");
+                long closedSequence = SubmitText();
+                dialog.Close();
+                window.OpenTextInput();
+                dialog = window._textInput!;
+                string initialHint = dialog.hint.Text;
+                window.ShowTextStatus(lifetime, closedSequence, TextInjectionProtocol.StatusRejected);
+                Check(initialHint.Length > 0 && dialog.hint.Text == initialHint);
+                dialog.Close();
+                dialog = null;
+                while (window._outgoing.TryRead(out _)) { }
                 window.OpenTextInput();Check(window._textInput is not null);window._textInput!.Editor.Text="do not replay";
                 window.ResetInputState();Check(window._textInput is null&&!window._inputAuthorized);
                 Check(KeyboardFocusVerification.RejectsBackgroundPointer(window));

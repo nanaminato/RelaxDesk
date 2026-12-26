@@ -358,6 +358,19 @@ internal static class KeyboardInputEngineTests
                 "Legacy Host Auto mode omits TextMode");
         }
 
+        var notices = new RelaxDesk.Mobile.Media.TextInjectionNotices(7);
+        bool Notice(long sequence, string status) => notices.Accept(sequence, 18, status, 1000 + sequence);
+        Check(!Notice(7, TextInjectionProtocol.StatusPartial), "Previous activity binding ignored");
+        Check(Notice(8, TextInjectionProtocol.StatusUnicodeFallback), "First fallback");
+        Check(!Notice(9, TextInjectionProtocol.StatusUnicodeFallback), "Throttle duplicate fallback");
+        Check(Notice(10, TextInjectionProtocol.StatusScancode), "Scancode clears warning");
+        Check(Notice(11, TextInjectionProtocol.StatusUnicodeFallback), "Fallback after recovery");
+        Check(!Notice(10, TextInjectionProtocol.StatusScancode), "Out-of-order recovery ignored");
+        Check(Notice(12, TextInjectionProtocol.StatusPartial) && Notice(13, TextInjectionProtocol.StatusPartial),
+            "Independent failures are never throttled");
+        Check(!Notice(13, TextInjectionProtocol.StatusPartial) && !Notice(19, TextInjectionProtocol.StatusRejected),
+            "Duplicate or unsent sequence ignored");
+
         return checks;
     }
 }

@@ -3,13 +3,16 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using RelaxDesk.Core.Input;
+using RelaxDesk.Core.Clipboard;
 
 namespace RelaxDesk.Viewer.Input;
 
 internal sealed partial class TextInputWindow : Window
 {
     private readonly Func<string, string, bool> _send;
-    private readonly Func<string, bool>? _sendClipboard;
+    private readonly Func<string, Task<ClipboardWriteResult>>? _sendClipboard;
+    private long _expectedSequence;
+    private bool _writing;
     private bool _composing, _closed;
     internal bool Composing => _composing;
 
@@ -22,7 +25,7 @@ internal sealed partial class TextInputWindow : Window
         bool supportsPolicy = false,
         string initialMode = TextInjectionProtocol.ModeAuto,
         Action<string>? onModeChanged = null,
-        Func<string, bool>? sendClipboard = null)
+        Func<string, Task<ClipboardWriteResult>>? sendClipboard = null)
     {
         _send = send;
         _sendClipboard = sendClipboard;
@@ -44,36 +47,54 @@ internal sealed partial class TextInputWindow : Window
             string committed = Editor.Text;
             Editor.Clear();
             Refresh();
+            _expectedSequence = 0;
             if (!_send(committed, SelectedMode()))
                 LocalizedText.Bind(hint, "Text", "Ui.TextInputWindow.Text090");
             Editor.Focus();
         };
-        SendClipboard.Click += (_, _) =>
+        SendClipboard.Click += async (_, _) =>
         {
-            if (_closed || _composing || _sendClipboard is null || !InputProtocol.TextValid(Editor.Text)) return;
+            if (_closed || _composing || _writing || _sendClipboard is null || !InputProtocol.TextValid(Editor.Text)) return;
             string committed = Editor.Text;
-            if (_sendClipboard(committed))
-                LocalizedText.Bind(hint, "Text", "Ui.TextInputWindow.ClipboardSent");
-            else
-                LocalizedText.Bind(hint, "Text", "Ui.TextInputWindow.Text090");
-            Editor.Focus();
+            _writing = true;
+            Refresh();
+            LocalizedText.Bind(ClipboardHint, "Text", "Ui.TextInputWindow.ClipboardSending");
+            var result = await _sendClipboard(committed);
+            if (_closed) return;
+            _writing = false;
+            Refresh();
+            LocalizedText.Bind(ClipboardHint, "Text", result switch
+            {
+                ClipboardWriteResult.Written => "Ui.TextInputWindow.ClipboardSent",
+                ClipboardWriteResult.Rejected => "Ui.TextInputWindow.ClipboardRejected",
+                _ => "Ui.TextInputWindow.ClipboardUnknown"
+            });
         };
         PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape && !_composing) { Close(); e.Handled = true; } };
         Loaded += (_, _) => Editor.Focus();
         Closed += (_, _) => { _closed = true; Editor.Clear(); };
     }
 
-    internal void ShowInjectionStatus(string status)
+    internal void ExpectStatus(long sequence)
     {
-        if (_closed) return;
-        string? key = status switch
+        _expectedSequence = sequence;
+        LocalizedText.Bind(hint, "Text", "Ui.TextInputWindow.StatusUnknown");
+    }
+
+    internal void ShowInjectionStatus(long sequence, string status)
+    {
+        if (_closed || sequence <= 0 || sequence != _expectedSequence) return;
+        _expectedSequence = 0;
+        LocalizedText.Bind(hint, "Text", status switch
         {
             TextInjectionProtocol.StatusUnicodeFallback => "Ui.TextInputWindow.StatusUnicodeFallback",
             TextInjectionProtocol.StatusUnavailable => "Ui.TextInputWindow.StatusUnavailable",
-            _ => null
-        };
-        if (key is not null)
-            LocalizedText.Bind(hint, "Text", key);
+            TextInjectionProtocol.StatusPartial => "Ui.TextInputWindow.StatusPartial",
+            TextInjectionProtocol.StatusRejected => "Ui.TextInputWindow.StatusRejected",
+            TextInjectionProtocol.StatusScancode => "Ui.TextInputWindow.StatusScancode",
+            TextInjectionProtocol.StatusUnicode => "Ui.TextInputWindow.StatusUnicode",
+            _ => "Ui.TextInputWindow.StatusUnknown"
+        });
     }
 
     private string SelectedMode() =>
@@ -96,6 +117,6 @@ internal sealed partial class TextInputWindow : Window
     {
         bool valid = !_closed && !_composing && InputProtocol.TextValid(Editor.Text);
         Submit.IsEnabled = valid;
-        SendClipboard.IsEnabled = valid && _sendClipboard is not null;
+        SendClipboard.IsEnabled = valid && !_writing && _sendClipboard is not null;
     }
 }

@@ -365,6 +365,7 @@ internal sealed partial class RemoteDesktopSession
             RequestVideoScaling = !OriginalPicture,
             RequestVideoPause = true,
             RequestWallpaperThumbnail = RequestWallpaperThumbnail,
+            RequestClipboardTextWrite = true,
             RequestTextInjectionPolicy = true,
             RequestedInitialVideoSettings = offeredPreferences.StartupSettings(allowScaling: !OriginalPicture, originalPicture: OriginalPicture),
             RequestPointerCompression = true,

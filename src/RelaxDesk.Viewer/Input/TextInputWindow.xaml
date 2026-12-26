@@ -30,11 +30,14 @@
         <TextBox x:Name="Editor" Grid.Row="2" AcceptsReturn="True" AcceptsTab="True" TextWrapping="Wrap"
                  VerticalContentAlignment="Top" MinHeight="90" MaxLength="{x:Static input:InputProtocol.MaximumTextUnits}"
                  VerticalScrollBarVisibility="Auto" />
-        <StackPanel Grid.Row="3" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,12,0,0">
-            <Button x:Name="SendClipboard" Content="{ui:Loc Ui.TextInputWindow.SendClipboard}" IsEnabled="False"
-                    Margin="0,0,8,0" MinWidth="120" />
-            <Button x:Name="Submit" Content="{ui:Loc Ui.TextInputWindow.Text143}" IsEnabled="False"
-                    Style="{StaticResource PrimaryButton}" MinWidth="104" />
+        <StackPanel Grid.Row="3">
+            <TextBlock x:Name="ClipboardHint" TextWrapping="Wrap" Foreground="{DynamicResource ControlTextSecondary}" />
+            <WrapPanel HorizontalAlignment="Right" Margin="0,12,0,0">
+                <Button x:Name="SendClipboard" Content="{ui:Loc Ui.TextInputWindow.SendClipboard}" IsEnabled="False"
+                        Margin="0,0,8,0" MinWidth="120" />
+                <Button x:Name="Submit" Content="{ui:Loc Ui.TextInputWindow.Text143}" IsEnabled="False"
+                        Style="{StaticResource PrimaryButton}" MinWidth="104" />
+            </WrapPanel>
         </StackPanel>
     </Grid>
 </Window>

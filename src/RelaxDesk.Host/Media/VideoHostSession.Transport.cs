@@ -71,7 +71,8 @@ internal static partial class VideoHostSession
                 _clipboardTraffic ?? throw new InvalidDataException("Current clipboard channel missing"),
                 CreateRichClipboard, _gate, _clipboardLifetime.Token, HostSessionLog.Write,
                 pollMilliseconds: _remoteFiles is null ? 250 : 20, receiveFiles: _remoteFiles is not null,
-                reattach: _clipboardRecovery ? ReattachClipboardAsync : null, delayedImages: _delayedClipboardImages);
+                reattach: _clipboardRecovery ? ReattachClipboardAsync : null, delayedImages: _delayedClipboardImages,
+                textWrites: _clipboardTextWrite ? ClipboardWriteRole.Host : ClipboardWriteRole.Disabled);
             var clipboardSender = Task.Run(async () =>
             {
                 if (_richClipboard is not null) await _richClipboard.Completion;

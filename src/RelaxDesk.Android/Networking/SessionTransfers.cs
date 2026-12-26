@@ -124,6 +124,9 @@ internal sealed class SessionTransfers : IAsyncDisposable
             : throw new TransferRejectedException("access-denied");
 
     public bool CanCopy => !Token.IsCancellationRequested && gate.Allows(SessionCapabilities.ClipboardText) && clipboard?.Completion.IsCompleted == false;
+    public bool CanWriteText => CanCopy && clipboard?.CanWriteText == true;
+    public Task<ClipboardWriteResult> WriteTextAsync(string value) => CanWriteText
+        ? clipboard!.WriteTextAsync(value) : Task.FromResult(ClipboardWriteResult.Rejected);
     public string? Received => CanCopy ? text.Received : null;
     public bool Send(string? value) => CanCopy && text.Send(value);
 
@@ -136,7 +139,8 @@ internal sealed class SessionTransfers : IAsyncDisposable
         gate.Approve(client.Features);
         if (client.Data is { } data) Attach(data);
         if (client.ClipboardData is { } stream)
-            clipboard = new(stream, () => text, gate, token, receiveFiles: gate.Allows(SessionCapabilities.ClipboardFiles));
+            clipboard = new(stream, () => text, gate, token, receiveFiles: gate.Allows(SessionCapabilities.ClipboardFiles),
+                textWrites: client.SupportsClipboardTextWrite ? ClipboardWriteRole.Viewer : ClipboardWriteRole.Disabled);
     }
 
     void Attach(Stream stream)

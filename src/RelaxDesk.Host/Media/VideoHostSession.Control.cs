@@ -187,7 +187,9 @@ internal static partial class VideoHostSession
                 throw new AuthenticationException("Input disabled in synthetic video test");
             Task<bool>? forwarding = null;
             string? nextElevatedDisplay = null;
-            string? textStatusToReport = null;
+            string? mode = _supportsTextInjectionPolicy && packet.Input?.Kind == "text" ? packet.Input.TextMode : null;
+            TextInjectionOutcome? outcome = new TextInjectionOutcome(TextInjectionRoute.Unavailable,
+                "input_not_admitted", TextTargetCategory.Unknown);
             if (!_gate.TryExecuteInput(packet, () =>
                 {
                     _session!.Token.ThrowIfCancellationRequested();
@@ -204,7 +206,9 @@ internal static partial class VideoHostSession
                                 _inputTarget = target.Selection;
                                 try
                                 {
-                                    if (_inputDesktop!.TryInjectOrdinary(packet.Input!))
+                                    bool injected = _inputDesktop!.TryInjectOrdinary(packet.Input!);
+                                    if (mode != null) outcome = _inputDesktop.LastTextInjectionOutcome;
+                                    if (injected)
                                     {
                                         _recordInputActivity?.Invoke();
                                         if (_synthetic) HostSessionLog.Write($"test_independent_display_input display={targetId}");
@@ -225,6 +229,7 @@ internal static partial class VideoHostSession
                         }
                         if (_synthetic && elevated is null)
                         {
+                            outcome = null;
                             if (packet.Input is { } fixtureInput) _inputDesktop!.Inject(fixtureInput);
                             else _inputDesktop!.InjectLegacy(packet.Code, packet.Up, packet.X, packet.Y);
                             _recordInputActivity?.Invoke();
@@ -251,8 +256,7 @@ internal static partial class VideoHostSession
                         bool accepted = packet.Input is { } rich
                             ? _inputDesktop!.TryInjectOrdinary(rich)
                             : _inputDesktop!.TryInjectOrdinaryLegacy(packet.Code, packet.Up, packet.X, packet.Y);
-                        if (_supportsTextInjectionPolicy && packet.Input is { Kind: "text", TextMode: not null } textInput)
-                            textStatusToReport = EvaluateTextInjectionStatus(textInput, _inputDesktop!.LastTextInjectionOutcome);
+                        if (mode != null) outcome = _inputDesktop!.LastTextInjectionOutcome;
                         if (accepted)
                         {
                             _recordInputActivity?.Invoke();
@@ -293,6 +297,7 @@ internal static partial class VideoHostSession
                 {
                     if (await forwarding)
                     {
+                        outcome = null;
                         _recordInputActivity?.Invoke();
                         _elevatedDisplay = nextElevatedDisplay ?? _elevatedDisplay;
                         if (!_elevatedInputForwarded)
@@ -309,44 +314,13 @@ internal static partial class VideoHostSession
                 }
             }
 
-            if (textStatusToReport is not null)
-                NotifyTextInjectionStatusAsync(packet.Sequence, textStatusToReport);
-        }
-
-        private string? EvaluateTextInjectionStatus(RemoteInput input, TextInjectionOutcome? outcome)
-        {
-            if (outcome is not { } result) return null;
-            if (DiagnosticLogSetting.Host.Enabled)
+            if (mode == null) return;
+            if (DiagnosticLogSetting.Host.Enabled && outcome is { } result)
                 HostSessionLog.Write($"text_injection route={result.Route} reason={result.ReasonCode} target={result.TargetCategory} partial={result.PartialOrAborted}");
-
-            string? status = result.Route switch
-            {
-                TextInjectionRoute.Unavailable => TextInjectionProtocol.StatusUnavailable,
-                TextInjectionRoute.Unicode when input.TextMode == TextInjectionProtocol.ModeScancodePreferred ||
-                                                result.TargetCategory == TextTargetCategory.VerifiedVmConsole
-                    => TextInjectionProtocol.StatusUnicodeFallback,
-                TextInjectionRoute.Scancode when _lastTextStatusReported is not null &&
-                                                 _lastTextStatusReported != TextInjectionProtocol.StatusScancode
-                    => TextInjectionProtocol.StatusScancode,
-                _ => null
-            };
-            if (status is null) return null;
-
-            long now = Environment.TickCount64;
-            if (status == _lastTextStatusReported && now - _lastTextStatusTick < 500)
-                return null;
-            _lastTextStatusReported = status;
-            _lastTextStatusTick = now;
-            return status;
-        }
-
-        private void NotifyTextInjectionStatusAsync(long sequence, string status)
-        {
-            _ = Task.Run(async () =>
-            {
-                try { await WriteControlAsync(TextInjectionProtocol.StatusPacket(sequence, status)); }
-                catch (Exception) { }
-            });
+            // Serialize with the control loop after releasing admission/display locks.
+            // Each input has its own result, even when two failures are identical.
+            if (TextInjectionOutcome.Status(outcome, mode, _textResults) is { } status)
+                await WriteControlAsync(TextInjectionProtocol.StatusPacket(packet.Sequence, status, _textResults));
         }
 
         private async Task HandleMicrophoneControlAsync(Packet packet)

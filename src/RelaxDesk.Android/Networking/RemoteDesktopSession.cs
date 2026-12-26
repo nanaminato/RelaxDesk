@@ -88,7 +88,9 @@ internal sealed partial class RemoteDesktopSession : IDisposable
     public event Action? FirstFramePresented;
     public event Action? InputsReleased;
     public event Action<byte[], string>? WallpaperThumbnailReceived;
-    public event Action<string>? TextInjectionStatusReceived;
+    public event Action<long, string, CancellationToken>? TextInjectionStatusReceived;
+    private long _lastTextSequence;
+    public long LastTextSequence => Volatile.Read(ref _lastTextSequence);
     public Func<Task>? CaptureBeforeRetry { get; set; }
     public volatile bool InputSuspended;
     int presented;

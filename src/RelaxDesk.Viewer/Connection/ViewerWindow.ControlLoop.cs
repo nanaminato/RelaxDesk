@@ -601,10 +601,10 @@ public sealed partial class ViewerWindow
                     return true;
 
                 case TextInjectionProtocol.StatusKind when _connection.SupportsTextInjectionPolicy:
-                    if (!TextInjectionProtocol.ValidStatusPacket(packet))
+                    if (!TextInjectionProtocol.ValidStatusPacket(packet, _connection.SupportsTextInjectionResults))
                         throw new InvalidDataException("Invalid text injection status");
                     string textStatus = packet.Text!;
-                    _ = window.Dispatcher.BeginInvoke(() => window._textInput?.ShowInjectionStatus(textStatus));
+                    _ = window.Dispatcher.BeginInvoke(() => window.ShowTextStatus(_cancellation, packet.Sequence, textStatus));
                     return true;
 
                 case "component-unavailable-v5" when packet.Features is [var feature] && _connection.Features.Contains(feature):

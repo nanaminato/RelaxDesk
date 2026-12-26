@@ -28,6 +28,8 @@ internal sealed partial class RemoteDesktopSession
                 Volatile.Read(ref videoPaused) != 0 || controlQueue.Depth != 0)) continue;
             var ordered = packet.Kind is QuicRecoveryProtocol.IceDescriptionKind or QuicRecoveryProtocol.ResultKind or QuicRecoveryProtocol.ControlReadyKind
                 ? packet : packet with { Sequence = ++writtenSequence };
+            if (ordered.Input is { Kind: "text", TextMode: not null })
+                Volatile.Write(ref _lastTextSequence, ordered.Sequence);
             // The Host binds the replacement ticket to the actual wire sequence.
             if (ordered.Kind == "keyframe-v2" && ordered.Text == TcpVideoRebindProtocol.Capability &&
                 !client.BeginVideoRebind(ordered.Sequence))
@@ -282,9 +284,9 @@ internal sealed partial class RemoteDesktopSession
 
                 if (packet.Kind == TextInjectionProtocol.StatusKind && client.SupportsTextInjectionPolicy)
                 {
-                    if (!TextInjectionProtocol.ValidStatusPacket(packet))
+                    if (!TextInjectionProtocol.ValidStatusPacket(packet, client.SupportsTextInjectionResults))
                         throw new InvalidDataException("Invalid text injection status");
-                    TextInjectionStatusReceived?.Invoke(packet.Text!);
+                    TextInjectionStatusReceived?.Invoke(packet.Sequence, packet.Text!, ct);
                     continue;
                 }
 

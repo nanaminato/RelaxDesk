@@ -135,8 +135,7 @@ internal static partial class VideoHostSession
         private bool _supportsVideoPause;
         private bool _supportsWallpaperThumbnail;
         private bool _supportsTextInjectionPolicy;
-        private long _lastTextStatusTick;
-        private string? _lastTextStatusReported;
+        private bool _textResults, _clipboardTextWrite;
         private bool _videoScaling;
 
         // Disposables owned across session lifetime (disposed in reverse order in DisposeAsync)
@@ -583,10 +582,13 @@ internal static partial class VideoHostSession
             if (_supportsVideoPause) approved.Add(VideoPauseProtocol.Capability);
             _supportsWallpaperThumbnail = hello.Capabilities?.Contains(WallpaperThumbnailProtocol.Capability) == true;
             if (_supportsWallpaperThumbnail) approved.Add(WallpaperThumbnailProtocol.Capability);
-            _supportsTextInjectionPolicy = !_lockedConsole && hello.InputVersion == InputProtocol.Version &&
-                (elevated is null || elevated.SupportsTextInjectionPolicy) &&
-                hello.Capabilities?.Contains(TextInjectionProtocol.Capability) == true;
+            (_supportsTextInjectionPolicy, _textResults) = TextInjectionProtocol.Negotiate(
+                hello, _lockedConsole, elevated?.SupportsTextInjectionPolicy ?? true);
             if (_supportsTextInjectionPolicy) approved.Add(TextInjectionProtocol.Capability);
+            if (_textResults) approved.Add(TextInjectionProtocol.ResultCapability);
+            _clipboardTextWrite = !_lockedConsole && _clipboardTicket != null && _features.Contains(SessionCapabilities.ClipboardText)
+                && hello.Capabilities?.Count(c => c == ClipboardContentWire.TextWriteCapability) == 1;
+            if (_clipboardTextWrite) approved.Add(ClipboardContentWire.TextWriteCapability);
 
             await Wire.Write(control, new Packet(
                 FullControlProtocol.Approved,

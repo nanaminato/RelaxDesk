@@ -89,7 +89,14 @@ public sealed partial class RemoteSessionActivity
             if (GetSystemService(ClipboardService) is not ClipboardManager clipboard || !target.CanCopy)
             { ShareMessage("unavailable"); return; }
             var clip = clipboard.PrimaryClip;
-            ShareMessage(clip is { ItemCount: > 0 } && target.Send(clip.GetItemAt(0)?.Text) ? "queued" : "unavailable");
+            string? value = clip is { ItemCount: > 0 } ? clip.GetItemAt(0)?.Text : null;
+            long dialog = ++clipboardDialog;
+            if (target.CanWriteText && RelaxDesk.Core.Input.InputProtocol.TextValid(value))
+                _ = SendClipboardSnapshot(target, value!, dialog);
+            else
+                // Preserve the original unrestricted rich-text transfer on legacy
+                // peers and for payloads outside the bounded editor protocol.
+                ShareMessage(target.Send(value) ? "clipboard_queued" : "unavailable");
         });
 
         ActionRow(Resource.Drawable.ic_fluent_swap_horiz_24, "share_receive", target.CanCopy && target.Received is { Length: > 0 }, () =>

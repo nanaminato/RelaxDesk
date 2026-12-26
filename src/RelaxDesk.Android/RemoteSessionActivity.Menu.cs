@@ -1,4 +1,5 @@
 using Android.App;
+using RelaxDesk.Core.Clipboard;
 using Android.Graphics;
 using Android.Views;
 using Android.Widget;
@@ -122,16 +123,33 @@ public sealed partial class RemoteSessionActivity
                     (sender as Dialog)?.Dismiss();
                 })!
             .SetNegativeButton(AndroidStrings.Get("cancel"), (_, _) => { })!;
-        if (session?.Transfers?.CanCopy == true)
+        if (session?.Transfers?.CanWriteText == true)
         {
             builder.SetNeutralButton(AndroidStrings.Get("send_text_to_remote_clipboard"), (_, _) => ShowSendTextToClipboardDialog());
         }
         builder.Show();
     }
 
+    long clipboardDialog;
+
+    async Task SendClipboardSnapshot(SessionTransfers target, string value, long dialog)
+    {
+        if (session?.Transfers != target || clipboardDialog != dialog || !foreground) return;
+        ShareMessage("clipboard_sending");
+        var result = await target.WriteTextAsync(value);
+        if (session?.Transfers != target || clipboardDialog != dialog || !foreground || IsFinishing || IsDestroyed) return;
+        ShareMessage(result switch
+        {
+            ClipboardWriteResult.Written => "clipboard_written",
+            ClipboardWriteResult.Rejected => "clipboard_rejected",
+            _ => "clipboard_unknown"
+        });
+    }
+
     void ShowSendTextToClipboardDialog()
     {
-        if (session?.Transfers is not { CanCopy: true } target || IsFinishing || IsDestroyed) return;
+        if (session?.Transfers is not { CanWriteText: true } target || IsFinishing || IsDestroyed) return;
+        long dialog = ++clipboardDialog;
         var input = new EditText(this)
         {
             Hint = AndroidStrings.Get("send_text_to_remote_clipboard_hint")
@@ -147,12 +165,11 @@ public sealed partial class RemoteSessionActivity
             .SetTitle(AndroidStrings.Get("send_text_to_remote_clipboard"))!
             .SetMessage(AndroidStrings.Get("send_text_to_remote_clipboard_notice"))!
             .SetView(container)!
-            .SetPositiveButton(AndroidStrings.Get("send_text_to_remote_clipboard_action"), (_, _) =>
+            .SetPositiveButton(AndroidStrings.Get("send_text_to_remote_clipboard_action"), async (_, _) =>
             {
                 string? value = input.Text;
                 if (string.IsNullOrEmpty(value)) return;
-                bool queued = session?.Transfers == target && target.Send(value);
-                ShareMessage(queued ? "queued" : "unavailable");
+                await SendClipboardSnapshot(target, value, dialog);
             })!
             .SetNegativeButton(AndroidStrings.Get("cancel"), (_, _) => { })!
             .Show();

@@ -95,12 +95,12 @@ public sealed partial class ViewerWindow
 
     private void SendPointerMove(int x, int y) => Send(0, false, x, y, discardOnBacklog: true);
 
-    private void SendRich(RemoteInput input, bool discardOnBacklog, bool heldRelease = false)
+    private long SendRich(RemoteInput input, bool discardOnBacklog, bool heldRelease = false)
     {
-        if(_smoke is not null||!_inputAuthorized||_inputVersion!=InputProtocol.Version||_session is null||_session.IsCancellationRequested)return;
-        if(_displaySession is not null&&!_displaySession.Ready)return;
-        if(!_viewportInputReady)return;
-        if(!InputProtocol.Valid(input)){_session.Cancel();return;}
+        if(_smoke is not null||!_inputAuthorized||_inputVersion!=InputProtocol.Version||_session is null||_session.IsCancellationRequested)return 0;
+        if(_displaySession is not null&&!_displaySession.Ready)return 0;
+        if(!_viewportInputReady)return 0;
+        if(!InputProtocol.Valid(input)){_session.Cancel();return 0;}
         string? displayId = null;
         if (input.Kind is not ("release" or "sas") && Enumerable.FirstOrDefault<DisplayWindow>(_displayWindows, view =>
             view.IndependentOnly && view.Window.IsActive) is { } independent)
@@ -108,15 +108,17 @@ public sealed partial class ViewerWindow
             // Key/button releases from our held state still apply to the Host
             // desktop after an independent stream retires its display binding.
             if (DisplayWindowInputReady(independent)) displayId = independent.Region.DisplayId;
-            else if (!heldRelease) return;
+            else if (!heldRelease) return 0;
         }
-        if(!_outgoing.TryWrite(InputProtocol.Encode(input,++_sequence,_displaySession?.Generation??0,displayId)))
+        long sequence = Interlocked.Increment(ref _sequence);
+        if(!_outgoing.TryWrite(InputProtocol.Encode(input,sequence,_displaySession?.Generation??0,displayId)))
         {
             if (discardOnBacklog) Interlocked.Increment(ref _droppedPointerMoves);
             else _session.Cancel();
-            return;
+            return 0;
         }
         _richHeld.Update(input);
+        return sequence;
     }
 
     private void SendRawKey(int key,nint flags,bool up)
@@ -191,5 +193,5 @@ public sealed partial class ViewerWindow
     }
 
     private void ResetInputState()
-    {_inputAuthorized=false;_inputVersion=0;_lockedConsoleInput=false;_sessionToolbar?.SetSecureAttention(null);_richHeld.ReleaseAll();_heldInputs.ReleaseAll();CloseTextInput();}
+    {_supportsTextInjectionPolicy=false;_inputAuthorized=false;_inputVersion=0;_lockedConsoleInput=false;_sessionToolbar?.SetSecureAttention(null);_richHeld.ReleaseAll();_heldInputs.ReleaseAll();CloseTextInput();}
 }
