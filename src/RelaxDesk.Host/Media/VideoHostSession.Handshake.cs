@@ -221,6 +221,8 @@ internal static partial class VideoHostSession
         private int _forceKeyFrame = 1;
         private long _lastVideoWritten;
         private TcpTlsVideoChannel? _replacement;
+        private bool _hevcHdr;
+        private int _disableHdr;
         private int _disableHevc;
         private int _disableAv1;
         private int _forceIndependentRgb;
@@ -472,6 +474,8 @@ internal static partial class VideoHostSession
                 !_videoPolicy.ForceSoftwareEncoder && hello.VideoProfile?.Encoder != VideoEncoderPreference.SoftwareOnly)
                 capabilityList.Add(MediaProtocol.Av1);
 
+            _hevcHdr = hello.HevcHdr && capabilityList.Contains(MediaProtocol.Hevc) &&
+                _hevc444 is null && !capabilityList.Contains(MediaProtocol.HybridTextRefinement);
             _capabilities = capabilityList.ToArray();
             _videoScaling = _highChroma is null && capabilityList.Contains("h264") && hello.VideoScaling == true && configuredVideo && _pointerSync && !_lockedConsole;
             if (_videoPolicy.MaximumHeight is not null && !_videoScaling ||
@@ -595,6 +599,7 @@ internal static partial class VideoHostSession
                 Text: _ticket.Value,
                 SignInGrant: hello.SignInGrant,
                 Capabilities: approved.ToArray(),
+                HevcHdr: _hevcHdr,
                 Features: _features.Length == 0 ? null : _features,
                 DataTicket: _dataTicket?.Value,
                 FileResume: _resumeFiles,

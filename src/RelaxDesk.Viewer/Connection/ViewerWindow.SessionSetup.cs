@@ -72,7 +72,7 @@ public sealed partial class ViewerWindow
         private bool _localRelayFixture;
         private ViewerPreferences _connectionPreferences = null!;
         private VideoCodecPreference _codecPreference;
-        private bool _offerHevc;
+        private bool _offerHevc, _offerHdr;
         private bool _offerAv1;
         private readonly KeyFrameRecovery _keyRecovery = new();
         private long _lastPresentation;
@@ -202,6 +202,9 @@ public sealed partial class ViewerWindow
             _offerHevc = allowHardwareCodecs &&
                 _codecPreference is VideoCodecPreference.Auto or VideoCodecPreference.Hevc &&
                 await Task.Run(H264Decoder.CanDecodeHevc, cancellation.Token);
+            _offerHdr = _offerHevc && _connectionPreferences.Gpu && !target.HybridTextRefinement &&
+                H264Decoder.HasHdrOutput(new System.Windows.Interop.WindowInteropHelper(window).Handle) &&
+                await Task.Run(H264Decoder.CanDecodeHdr, cancellation.Token);
             _offerAv1 = allowHardwareCodecs &&
                 codecPriority is not (AutoCodecPriority.HevcH264 or AutoCodecPriority.H264Hevc) &&
                 _codecPreference is VideoCodecPreference.Auto or VideoCodecPreference.Av1 &&
@@ -381,6 +384,7 @@ public sealed partial class ViewerWindow
                 LargeVideoFrameLost = protectVideo && requestVideoScaling ? LargeFrameLost : null,
                 RequestTcpVideoRebind = true,
                 OfferHevc = _offerHevc,
+                OfferHevcHdr = _offerHdr,
                 OfferAv1 = _offerAv1,
                 AdaptRelayVideo = requestVideoScaling,
                 AllowRelayResolutionReduction = requestVideoScaling && window._preferences.AutomaticVideoQuality && window._preferences.AutomaticResolutionReduction,

@@ -55,6 +55,7 @@ internal static partial class VideoHostSession
         ChromaCapturePacer? ChromaPacer = null,
         bool ReportCaptureSize = false,
         Func<long>? ReadPauseRevision = null,
+        Func<bool>? AllowHdr = null,
         Func<bool>? DisableHevc = null,
         Func<bool>? DisableAv1 = null,
         Action<long, long>? ReportProgress = null,
@@ -271,6 +272,7 @@ internal static partial class VideoHostSession
         bool requireBitrateTarget,
         Func<bool>? disableHevc,
         Func<bool>? disableAv1,
+        ref bool hdrCandidate,
         ref bool tryHevc,
         ref bool tryAv1,
         ref MediaCodec codec,
@@ -285,6 +287,21 @@ internal static partial class VideoHostSession
         codec = MediaCodec.H264;
         if (tryHardware)
         {
+            if (hdrCandidate && tryHevc && !serviceSecure && capture is DxgiCaptureBackend dxgi && disableHevc?.Invoke() != true)
+            {
+                try
+                {
+                    encoder = new(dxgi, encodedWidth, encodedHeight, hardware: true,
+                        fps: fps, bitrate: desiredBitrate, gopSeconds: gopSeconds, rateControl: activeRateControl,
+                        qualityQp: qp, hevc: true, hdr: true);
+                    codec = MediaCodec.Hevc;
+                }
+                catch (Exception error) when (error is ExternalException or EntryPointNotFoundException)
+                {
+                    hdrCandidate = false;
+                    HostSessionLog.Write($"hdr_unavailable fallback=sdr hresult={error.HResult:X8}");
+                }
+            }
             ReadOnlySpan<MediaCodec> order = codecPriority switch
             {
                 AutoCodecPriority.HevcAv1H264 or AutoCodecPriority.HighChromaFirst => [MediaCodec.Hevc, MediaCodec.Av1, MediaCodec.H264],
@@ -457,6 +474,7 @@ internal static partial class VideoHostSession
         MediaCodec codec = backend is not ("test-deflate" or "test-oversized-udp" or "test-microphone") && capabilities.Contains("h264")
             ? MediaCodec.H264 : MediaCodec.DeflateBgra;
         MediaCodec preferredCodec = codec;
+        bool hdrFailed = false;
         bool tryHevc = codec == MediaCodec.H264 && capabilities.Contains(MediaProtocol.Hevc);
         bool tryAv1 = codec == MediaCodec.H264 && capabilities.Contains(MediaProtocol.Av1);
         bool losslessTiles = capabilities.Contains(LosslessRgbTiles.Capability);
@@ -681,7 +699,7 @@ internal static partial class VideoHostSession
                              VideoSettingsProtocol.EncodedSize(encoderSourceWidth, encoderSourceHeight, activeVideo.MaximumHeight));
                         H264Encoder? next = null;
                         bool waiting = false;
-                        if (rebuildEncoder && encoder is { Hardware: true } && capture is DxgiCaptureBackend source &&
+                        if (rebuildEncoder && encoder is { Hardware: true, HevcHdr: false } && capture is DxgiCaptureBackend source &&
                             !serviceSecure && !forceSoftware && !qualitySwitchPending && highChroma is null &&
                             MediaProtocol.IsStandardVideo(codec) &&
                             (codec != MediaCodec.Hevc || disableHevc?.Invoke() != true) &&
@@ -802,6 +820,9 @@ internal static partial class VideoHostSession
                     watchdog?.Enter("capture-init");
                     capture ??= synthetic || serviceSecure ? null : CreateCapture(backend, displaySelection);
                     watchdog?.Enter("frame-rate-hint");
+                    bool hdrCandidate = capture is DxgiCaptureBackend hdrSource &&
+                        hdrSource.RetainHdr(!hdrFailed && tryHevc && !forceSoftware && !serviceSecure &&
+                            disableHevc?.Invoke() != true && options.AllowHdr?.Invoke() == true);
                     if (capture is DxgiCaptureBackend captureWithRate) captureWithRate.SetFrameRateHint(activeVideo.FramesPerSecond);
                     stage = "capture-frame";
                     watchdog?.Enter(stage);
@@ -819,7 +840,9 @@ internal static partial class VideoHostSession
 
                     watchdog?.Enter("refresh-check");
                     bool forceRequested = requestedKeyFrame();
-                    forceNextKeyFrame |= forceRequested;
+                    // A rejection can arrive between sampling AllowHdr and consuming its
+                    // keyframe request. Refresh the cached SDR image even on an idle desktop.
+                    forceNextKeyFrame |= forceRequested || (encoder?.HevcHdr == true && !hdrCandidate);
                     long currentDrops = queue.Dropped;
                     if (recoveryGuard && sequence > 0 && (forceRequested || currentDrops != previousDrops))
                         lastRecoveryMs = clock.ElapsedMilliseconds;
@@ -948,6 +971,12 @@ internal static partial class VideoHostSession
                         softwareEncodeRate.Reset();
                         force = true;
                     }
+                    if (encoder?.HevcHdr == true && !hdrCandidate)
+                    {
+                        encoder.Dispose(); encoder = null;
+                        force = true;
+                        HostSessionLog.Write("hdr_disabled fallback=sdr");
+                    }
                     if (codec == MediaCodec.Av1 && (serviceSecure || disableAv1?.Invoke() == true))
                     {
                         tryAv1 = false;
@@ -982,11 +1011,13 @@ internal static partial class VideoHostSession
                         softwareEncodeRate.Reset();
                         long encoderInitStarted = Stopwatch.GetTimestamp();
                         int effectiveGop = gopSeconds != 0 ? gopSeconds : (options.ReliableVideo() ? 30 : 0);
+                        bool attemptedHdr = hdrCandidate;
                         encoder = CreateStandardEncoder(capture, backend, capabilities, encodedWidth, encodedHeight,
                             activeVideo.FramesPerSecond, desiredBitrate, effectiveGop, activeRateControl, qualityQp,
                             encoderPreference, codecPriority, policyRequiresSoftware, forceSoftware, synthetic, serviceSecure,
                             simulateQualityFallbackFailure, qualitySwitchPending, requireBitrateTarget, disableHevc, disableAv1,
-                            ref tryHevc, ref tryAv1, ref codec, ref encoderFallback);
+                            ref hdrCandidate, ref tryHevc, ref tryAv1, ref codec, ref encoderFallback);
+                        if (attemptedHdr && !hdrCandidate) hdrFailed = true;
                         encoderSourceWidth = frame.Width;
                         encoderSourceHeight = frame.Height;
                         if (videoSettingsApplyStarted != 0)
@@ -1027,7 +1058,7 @@ internal static partial class VideoHostSession
                                 int effectiveRebuildGop = gopSeconds != 0 ? gopSeconds : (options.ReliableVideo() ? 30 : 0);
                                 replacement = new(capture as DxgiCaptureBackend, encodedWidth, encodedHeight,
                                     encoder.Hardware, activeVideo.FramesPerSecond, desiredBitrate, effectiveRebuildGop, activeRateControl,
-                                    activeRateControl == VideoRateControlPreference.ConstantQuality ? qualityQp : 0, hevc: codec == MediaCodec.Hevc, av1: codec == MediaCodec.Av1);
+                                    activeRateControl == VideoRateControlPreference.ConstantQuality ? qualityQp : 0, hevc: codec == MediaCodec.Hevc, av1: codec == MediaCodec.Av1, hdr: encoder.HevcHdr);
                             }
                             finally
                             {
@@ -1139,6 +1170,13 @@ internal static partial class VideoHostSession
                     {
                         if (needKeyFrameAfterRefine) { force = true; needKeyFrameAfterRefine = false; }
                         encoded = encoder.EncodeGpu(timestamp, force);
+                        if (encoder.HevcHdr && encoded is { KeyFrame: true })
+                        {
+                            if (!HevcHdrFormat.TryPreparePqKeyFrame(encoded.Data, out var hdrData))
+                                throw new ExternalException("HEVC SPS does not confirm Main10 4:2:0 BT.2020 PQ");
+                            HostSessionLog.Write($"hdr_keyframe format=hevc-main10-pq color_description_added={!ReferenceEquals(hdrData, encoded.Data)}");
+                            if (!ReferenceEquals(hdrData, encoded.Data)) encoded = encoded with { Data = hdrData };
+                        }
                     }
                     else
                     {
@@ -1296,7 +1334,7 @@ internal static partial class VideoHostSession
                         wireCodec, ++sequence, encoded.Timestamp, encodedWidth, encodedHeight,
                         encoded.KeyFrame, wireHardware,
                         (long)(captureMs * 1000), (long)(encodeMs * 1000), wireMetadata, encoded.Data,
-                        frameGeneration, video is null ? 0 : activeVideo.Generation);
+                        frameGeneration, video is null ? 0 : activeVideo.Generation, HevcHdr: wireCodec == MediaCodec.Hevc && encoder?.HevcHdr == true);
                     reportProgress?.Invoke(captureCount, sequence);
                     statusReporter?.ReportIfChanged(packet, isHybridRefine ? MediaCodec.DeflateBgra : codec, encoder, highChromaEncoder, hevc444Encoder, activeVideo, effectiveFps,
                         configuredBitrate, encoderFallback, qualityBudgetExceeded, softwarePacingLimited, bitratePacingLimited,
@@ -1350,7 +1388,12 @@ internal static partial class VideoHostSession
                 }
                 catch (ExternalException error) when (stage == "encode-submit" && codec is MediaCodec.Hevc or MediaCodec.Av1 && !ct.IsCancellationRequested)
                 {
-                    if (codec == MediaCodec.Av1)
+                    if (encoder?.HevcHdr == true)
+                    {
+                        hdrFailed = true;
+                        HostSessionLog.Write($"hdr_encode_failed fallback=sdr reason={error.Message}");
+                    }
+                    else if (codec == MediaCodec.Av1)
                     {
                         HostSessionLog.Write($"av1_encode_failed fallback={(tryHevc ? "hevc" : "h264")} reason={error.Message}");
                         tryAv1 = false;

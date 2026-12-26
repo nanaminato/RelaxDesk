@@ -136,6 +136,13 @@ internal static class ToolbarVerification
                         throw new Exception("Session mode/status must lead the compact toolbar and remain readable in its tooltip");
                     var media = new MediaFrame(MediaCodec.H264, 1, 1, 64, 64, true, true, 0, 0, [], []);
                     if (testBar.MediaPathText != "等待首帧") throw new Exception("New session retained an old media path");
+                    var hevc = media with { Codec = MediaCodec.Hevc, HardwareEncoded = true };
+                    testBar.SetMediaPath(hevc with { HevcHdr = true }, true);
+                    if (!testBar.MediaPathText.Contains("Main10 HDR", StringComparison.Ordinal))
+                        throw new Exception("Toolbar did not report a presented HDR frame");
+                    testBar.SetMediaPath(hevc, true);
+                    if (testBar.MediaPathText.Contains("HDR", StringComparison.Ordinal))
+                        throw new Exception("Toolbar retained HDR after SDR fallback");
                     testBar.SetMediaPath(media, true);
                     if (testBar.MediaPathText != "H.264 4:2:0 · 硬件编码 · GPU 显示") throw new Exception("Hardware path label missing");
                     var hardware = new VideoEncoderStatus(MediaCodec.H264, true,

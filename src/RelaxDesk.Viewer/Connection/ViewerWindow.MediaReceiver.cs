@@ -28,6 +28,8 @@ public sealed partial class ViewerWindow
             bool hevcRejected = false, av1Rejected = false;
             long hevcPendingSince = 0, av1PendingSince = 0;
 
+            bool hdrActive = false, hdrRejected = false;
+            long hdrChecked = 0;
             void RejectHevc(string reason)
             {
                 if (_codecPreference == VideoCodecPreference.Hevc)
@@ -157,13 +159,35 @@ public sealed partial class ViewerWindow
                 }
             }
 
-            void RecoverGpu(Exception error)
+            void ResetGpuOutput()
             {
-                if (window._smoke is null) ViewerSessionLog.Record("gpu-recovery stage=" + stage, error);
                 gpuOutputs.Reset();
                 sharedGpuMetrics?.Flush();
                 retained?.Dispose(); retained = null;
                 renderer?.Dispose(); renderer = null;
+            }
+
+            void RejectHdr(string reason)
+            {
+                if (hdrRejected) return;
+                hdrRejected = true;
+                hdrActive = false;
+                hevcPendingSince = 0;
+                // Do not repaint an incompatible swapchain while waiting for the SDR IDR.
+                ResetGpuOutput();
+                Diagnostic($"HEVC HDR fallback to SDR: {reason}");
+                _ = window.Dispatcher.BeginInvoke(() =>
+                {
+                    if (!ReferenceEquals(window._session, _cancellation) || _cancellation.IsCancellationRequested) return;
+                    if (!window._outgoing.Writer.TryWrite(new Packet("keyframe-v2", ++window._sequence, HevcHdr: true)))
+                        _cancellation.Cancel();
+                });
+            }
+
+            void RecoverGpu(Exception error)
+            {
+                if (window._smoke is null) ViewerSessionLog.Record("gpu-recovery stage=" + stage, error);
+                ResetGpuOutput();
                 decoder.Dispose();
                 bool lost = error.HResult is unchecked((int)0x887A0005) or unchecked((int)0x887A0007) or unchecked((int)0x887A0026);
                 if (lost && retries++ < 2)
@@ -221,14 +245,22 @@ public sealed partial class ViewerWindow
                         }
                     }
                     if (!hevcRejected && hevcPendingSince != 0 && Stopwatch.GetElapsedTime(hevcPendingSince).TotalSeconds >= 2)
-                        RejectHevc("no decoded frames");
+                    {
+                        if (hdrActive) RejectHdr("no Main10 output");
+                        else RejectHevc("no decoded frames");
+                    }
+                    if (hdrActive && Stopwatch.GetElapsedTime(hdrChecked).TotalSeconds >= 1)
+                    {
+                        hdrChecked = Stopwatch.GetTimestamp();
+                        if (!H264Decoder.HasHdrOutput(_hwnd)) RejectHdr("display no longer supports HDR");
+                    }
                     if (!av1Rejected && av1PendingSince != 0 && Stopwatch.GetElapsedTime(av1PendingSince).TotalSeconds >= 2)
                         RejectAv1("no decoded frames");
                     bool pollOutput = renderer?.OutputBlocked == true || gpuOutputs.HasBlockedOutput ||
                         (!hevcRejected && hevcPendingSince != 0) || (!av1Rejected && av1PendingSince != 0);
                     // A recovered pair can finish in one refresh interval. Retry the latest
                     // busy surface once, while the in-flight media read still has priority.
-                    int signal = WaitHandle.WaitAny(wake, retryBusyPresent ? 12 : pollOutput ? 100 : Timeout.Infinite);
+                    int signal = WaitHandle.WaitAny(wake, retryBusyPresent ? 12 : pollOutput ? 100 : hdrActive ? 1000 : Timeout.Infinite);
                     retryBusyPresent = false;
                     if (signal == 2) break;
                     if (signal is 1 or WaitHandle.WaitTimeout)
@@ -251,7 +283,11 @@ public sealed partial class ViewerWindow
                             }
                             CollectRenderState();
                         }
-                        catch (ExternalException e) { RecoverGpu(e); }
+                        catch (ExternalException e)
+                        {
+                            if (hdrActive) RejectHdr(e.Message);
+                            else RecoverGpu(e);
+                        }
                     }
                     if (!pendingRead.IsCompleted) continue;
 
@@ -286,7 +322,7 @@ public sealed partial class ViewerWindow
                         MediaCodec.Hevc444 => capHevc444,
                         _ => capDeflate
                     };
-                    if (!codecNegotiated ||
+                    if (frame.HevcHdr && !_connection.HevcHdrNegotiated || !codecNegotiated ||
                         (frame.Codec == MediaCodec.DeflateBgraTiles && !_connection.SupportsLosslessRgbTiles) ||
                         (frame.Codec == MediaCodec.DeflateBgraDelta && !_connection.SupportsLosslessRgbDelta))
                         throw new InvalidDataException("Unnegotiated codec");
@@ -298,6 +334,13 @@ public sealed partial class ViewerWindow
                         throw new IOException("QUIC control readiness could not be queued");
                     if (frame.Codec == MediaCodec.Hevc && hevcRejected || frame.Codec == MediaCodec.Av1 && av1Rejected) continue;
                     if (window._smoke?.SimulateGap == true && !simulatedGap && _receivedFrames == 15) { simulatedGap = true; continue; }
+                    if (frame.HevcHdr && hdrRejected) continue;
+                    hdrActive = frame.HevcHdr;
+                    if (hdrActive && (!gpu || frame.KeyFrame && !HevcHdrFormat.IsMain10Pq(frame.Data)))
+                    {
+                        RejectHdr("no HDR output or invalid HEVC parameter sets");
+                        continue;
+                    }
                     if (_bitmapProbe?.SkipRgbReference(frame) == true) continue;
                     if (_bitmapProbe?.SkipChromaReference(frame, receivedAt) == true) continue;
 
@@ -381,7 +424,8 @@ public sealed partial class ViewerWindow
                         }
                         catch (Exception e) when (e is ExternalException or NotSupportedException)
                         {
-                            if (frame.Codec == MediaCodec.Av1 && stage == "gpu-decode") RejectAv1(e.Message);
+                            if (frame.HevcHdr) RejectHdr(e.Message);
+                            else if (frame.Codec == MediaCodec.Av1 && stage == "gpu-decode") RejectAv1(e.Message);
                             else if (frame.Codec == MediaCodec.Hevc && stage == "gpu-decode") RejectHevc(e.Message);
                             else RecoverGpu(e);
                             continue;

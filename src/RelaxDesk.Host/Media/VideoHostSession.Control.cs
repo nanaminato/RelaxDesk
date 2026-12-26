@@ -404,6 +404,7 @@ internal static partial class VideoHostSession
                 Volatile.Write(ref _replacement, new TcpTlsVideoChannel(incoming.Stream, _displayVersion != 0, _video is not null));
                 HostSessionLog.Write("video_rebind attached");
             }
+            if (packet.HevcHdr && _hevcHdr) Interlocked.Exchange(ref _disableHdr, 1);
             if (packet.Hevc && _capabilities.Contains(MediaProtocol.Hevc))
                 Interlocked.Exchange(ref _disableHevc, 1);
             if (packet.Av1 && _capabilities.Contains(MediaProtocol.Av1))
