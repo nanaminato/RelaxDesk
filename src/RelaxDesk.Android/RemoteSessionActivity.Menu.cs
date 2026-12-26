@@ -75,9 +75,9 @@ public sealed partial class RemoteSessionActivity
         Section("session_menu_group_tools");
         Row(Resource.Drawable.ic_fluent_copy_24, "session_clipboard_files", null, () => ShowShareMenu(), chevron: true);
         Row(Resource.Drawable.ic_fluent_keyboard_24, "keyboard_input_mode_title",
-            AndroidStrings.Get(KeyboardInputModeLabelKey(
+            KeyboardInputModeDialog.Label(
                 ExternalInputPreferences.ReadKeyboardInputMode(this, deviceId),
-                session?.SupportsTextInjectionPolicy == true)),
+                session?.SupportsTextInjectionPolicy == true),
             ShowKeyboardInputModeDialog, chevron: true);
         if (deviceId != Guid.Empty && DeviceThumbnailStore.IsEnabled(this))
         {
@@ -94,35 +94,14 @@ public sealed partial class RemoteSessionActivity
         FluentUi.ShowBottomSheet(this, sheet, sheetCard);
     }
 
-    static string KeyboardInputModeLabelKey(RelaxDesk.Mobile.Media.Input.KeyboardInputMode mode, bool hostSupportsPolicy) => mode switch
-    {
-        RelaxDesk.Mobile.Media.Input.KeyboardInputMode.ScancodePreferred => hostSupportsPolicy
-            ? "keyboard_input_mode_scancode"
-            : "keyboard_input_mode_scancode_legacy",
-        RelaxDesk.Mobile.Media.Input.KeyboardInputMode.TextInput => "keyboard_input_mode_text",
-        _ => "keyboard_input_mode_auto"
-    };
-
     void ShowKeyboardInputModeDialog()
     {
-        RelaxDesk.Mobile.Media.Input.KeyboardInputMode[] modes =
-        [
-            RelaxDesk.Mobile.Media.Input.KeyboardInputMode.Auto,
-            RelaxDesk.Mobile.Media.Input.KeyboardInputMode.ScancodePreferred,
-            RelaxDesk.Mobile.Media.Input.KeyboardInputMode.TextInput
-        ];
-        bool hostSupportsPolicy = session?.SupportsTextInjectionPolicy == true;
         var current = ExternalInputPreferences.ReadKeyboardInputMode(this, deviceId);
-        var builder = AndroidTheme.CreateDialogBuilder(this)
-            .SetTitle(AndroidStrings.Get("keyboard_input_mode_title"))!
-            .SetSingleChoiceItems(modes.Select(m => AndroidStrings.Get(KeyboardInputModeLabelKey(m, hostSupportsPolicy))).ToArray(),
-                Math.Max(0, Array.IndexOf(modes, current)), (sender, e) =>
-                {
-                    ExternalInputPreferences.WriteKeyboardInputMode(this, deviceId, modes[e.Which]);
-                    ApplyExternalInputPreferences();
-                    (sender as Dialog)?.Dismiss();
-                })!
-            .SetNegativeButton(AndroidStrings.Get("cancel"), (_, _) => { })!;
+        var builder = KeyboardInputModeDialog.Create(this, current, mode =>
+        {
+            ExternalInputPreferences.WriteKeyboardInputMode(this, deviceId, mode);
+            ApplyExternalInputPreferences();
+        }, session?.SupportsTextInjectionPolicy == true);
         if (session?.Transfers?.CanWriteText == true)
         {
             builder.SetNeutralButton(AndroidStrings.Get("send_text_to_remote_clipboard"), (_, _) => ShowSendTextToClipboardDialog());
