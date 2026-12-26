@@ -198,7 +198,10 @@ internal sealed class HostProcess
     {
         var child=_process;string? id=expectedSessionId??SessionId;
         if(child is null||!Pending||id is null||id!=SessionId)return Task.CompletedTask;
-        Pending=false;return Send(child,(allow?(remember?"APPROVE_REMEMBER":newDevice?"APPROVE_NEW":"APPROVE"):"DENY")+" "+id);
+        Pending = false;
+        string decision = !allow ? "DENY" : remember ? "APPROVE_REMEMBER" : newDevice ? "APPROVE_NEW" : "APPROVE";
+        RecordLifecycle($"admission_step=approval-decision command={decision}");
+        return Send(child, decision + " " + id);
     }
     public Task DecideUploadConflict(string sessionId, string requestId, string action)
     {

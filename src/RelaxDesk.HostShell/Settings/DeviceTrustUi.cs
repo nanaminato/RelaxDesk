@@ -14,7 +14,6 @@ namespace RelaxDesk.HostShell.Connection;
 internal sealed partial class HostWindow
 {
     private readonly DeviceTrustStore _deviceTrust;
-    private CheckBox RememberDevice => _consent.RememberDevice;
     private readonly HostTrustedDevices _trustedDeviceSettings = new();
     private ListBox TrustedDevices => _trustedDeviceSettings.Devices;
     private Button ForgetDevice => _trustedDeviceSettings.Forget;
@@ -51,21 +50,28 @@ internal sealed partial class HostWindow
         };
         RememberConnectedDevice.Click += async (_, _) =>
         {
-            if (RememberConnectedDevice.IsEnabled && _activeDeviceFingerprint is { } fingerprint)
-            {
-                RememberConnectedDevice.IsEnabled = false;
+            if (_activeInput && !Host.Pending && CanTrustDevice() && _activeDeviceFingerprint is { } fingerprint)
                 await SaveDeviceTrust(fingerprint);
-                UpdateConnectedDeviceTrust();
-            }
         };
         Loaded += async (_, _) => await LoadDeviceTrust();
     }
 
-    private void UpdateConnectedDeviceTrust() => RememberConnectedDevice.IsEnabled = _nativeApproval && _activeInput && _trustLoaded &&
-                                                                                     !_trustBusy && _displayedSessionId is not null && _activeDeviceFingerprint is { } fingerprint && !_trusted.Contains(fingerprint);
+    private bool CanTrustDevice() =>
+        _trustLoaded && !_trustBusy && _displayedSessionId is { } id && Host.SessionId == id &&
+        _activeDeviceFingerprint is { } fingerprint && DeviceTrustStore.IsFingerprint(fingerprint) &&
+        !_trusted.Contains(fingerprint) && !_revokedDuringRun.Contains(fingerprint);
+
+    private void UpdateConnectedDeviceTrust()
+    {
+        bool available = CanTrustDevice();
+        AllowAndRemember.IsEnabled = available && Host.Pending && !_activeInput && Allow.IsEnabled;
+        RememberConnectedDevice.IsEnabled = available && !Host.Pending && _activeInput;
+    }
 
     private async Task LoadDeviceTrust(HostEvent? approved = null)
     {
+        _trustLoaded = false;
+        UpdateConnectedDeviceTrust();
         try
         {
             var entries = approved?.DeviceFingerprint is { } fingerprint && !_revokedDuringRun.Contains(fingerprint)
@@ -73,9 +79,10 @@ internal sealed partial class HostWindow
                 : await _deviceTrust.LoadDevices();
             _trustedDetails = entries.ToDictionary(entry => entry.Fingerprint, StringComparer.Ordinal);
             SetTrusted(entries.Select(entry => entry.Fingerprint).ToArray());
+            _trustLoaded = true;
         }
         catch (Exception error) when (IsTrustStorageError(error)) { deviceOverview.Text = TrustNotice.Text = Strings.Get("Ui.DeviceTrustUi.Text291"); }
-        finally { _trustLoaded = true; }
+        finally { UpdateConnectedDeviceTrust(); }
     }
 
     private void SetTrusted(string[] entries)
@@ -131,21 +138,18 @@ internal sealed partial class HostWindow
         _activeDeviceFingerprint = (requestEvent.FullControl || requestEvent.PasswordLogin) && DeviceTrustStore.IsFingerprint(requestEvent.DeviceFingerprint)
             ? requestEvent.DeviceFingerprint : null;
         SetConnectionDevice(requestEvent);
-        RememberDevice.IsChecked = false;
         bool known = _activeDeviceFingerprint is { } fingerprint && KnownDevice(fingerprint);
-        RememberDevice.Visibility = _activeDeviceFingerprint is not null && !known ? Visibility.Visible : Visibility.Collapsed;
+        AllowAndRemember.Visibility = _activeDeviceFingerprint is not null && !known ? Visibility.Visible : Visibility.Collapsed;
         if (known && !requestEvent.PasswordLogin) Peer.Text += Environment.NewLine + Strings.Get("Ui.DeviceTrustUi.Text195");
     }
 
     private bool KnownDevice(string fingerprint) => _trustLoaded && !_trustBusy &&
                                                     !_revokedDuringRun.Contains(fingerprint) && _trusted.Contains(fingerprint);
 
-    private string? CaptureDeviceTrust(bool accepted) =>
-        accepted && _trustLoaded && !_trustBusy && RememberDevice.IsChecked == true ? _activeDeviceFingerprint : null;
-
     private async Task SaveDeviceTrust(string fingerprint)
     {
         _trustBusy = true;
+        UpdateConnectedDeviceTrust();
         ForgetDevice.IsEnabled = false;
         try
         {
@@ -155,7 +159,7 @@ internal sealed partial class HostWindow
             LocalizedText.Bind(TrustNotice,"Text","Ui.DeviceTrustUi.Text193");
         }
         catch (Exception error) when (IsTrustStorageError(error)) { LocalizedText.Bind(TrustNotice,"Text","Ui.DeviceTrustUi.Text341"); }
-        finally { _trustBusy = false; ForgetDevice.IsEnabled = TrustedDevices.SelectedItem is ListBoxItem; }
+        finally { _trustBusy = false; ForgetDevice.IsEnabled = TrustedDevices.SelectedItem is ListBoxItem; UpdateConnectedDeviceTrust(); }
     }
 
     private async Task RevokeDevice(string fingerprint)
@@ -164,13 +168,14 @@ internal sealed partial class HostWindow
         if (!await CanChangeBootTrust(fingerprint, TrustNotice)) return;
         _revokedDuringRun.Add(fingerprint);
         _trustBusy = true;
+        UpdateConnectedDeviceTrust();
         ForgetDevice.IsEnabled = false;
         try
         {
             await Host.RevokeDevice(fingerprint);
             if (fingerprint == _activeDeviceFingerprint && _displayedSessionId is { } active)
             {
-                RememberDevice.IsChecked = false;
+                _activeDeviceFingerprint = null;
                 Allow.IsEnabled = Deny.IsEnabled = false;
                 await Host.Disconnect(active);
             }
@@ -180,7 +185,7 @@ internal sealed partial class HostWindow
             LocalizedText.Bind(TrustNotice,"Text","Ui.DeviceTrustUi.Text219");
         }
         catch (Exception error) when (IsTrustStorageError(error)) { LocalizedText.Bind(TrustNotice,"Text","Ui.DeviceTrustUi.Text339"); }
-        finally { _trustBusy = false; ForgetDevice.IsEnabled = TrustedDevices.SelectedItem is ListBoxItem; }
+        finally { _trustBusy = false; ForgetDevice.IsEnabled = TrustedDevices.SelectedItem is ListBoxItem; UpdateConnectedDeviceTrust(); }
     }
 
     private static bool IsTrustStorageError(Exception error) =>

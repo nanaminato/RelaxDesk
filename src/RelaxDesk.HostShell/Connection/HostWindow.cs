@@ -27,12 +27,13 @@ internal sealed partial class HostWindow:Window
     internal Button SharingAction => start;
     private readonly HostConsentView _consent = new();
     private Button Allow => _consent.Allow;
+    private Button AllowAndRemember => _consent.AllowAndRemember;
     private Button Deny => _consent.Deny;
     private TextBlock Peer => _consent.Peer;
     private TextBlock ConsentAccess => _consent.Access;
     private HostPanelWindow? _requestWindow;
     private bool _fullControlRequest;
-    private bool _nativeApproval, _stoppingSharing, _sharingRequested;
+    private bool _stoppingSharing, _sharingRequested;
     private bool _activeInput;
     private readonly TextBox _logs;
     private readonly string _application;
@@ -130,7 +131,9 @@ internal sealed partial class HostWindow:Window
             if (Host.Running || RestartPending) await StopSharing();
             else await StartSharing();
         };
-        Allow.Click+=async(_,_)=>await Decide(true);Deny.Click+=async(_,_)=>await Decide(false);
+        AllowAndRemember.Click += async (_, _) => await Decide(true, remember: true);
+        Allow.Click += async (_, _) => await Decide(true);
+        Deny.Click += async (_, _) => await Decide(false);
         Host.Changed+=change=>Dispatcher.BeginInvoke(()=>Changed(change));Host.Diagnostic+=line=>Dispatcher.BeginInvoke(()=>{_logs.Text=string.Join(Environment.NewLine,Host.Snapshot());if(!Host.Running)return;if(line.StartsWith("producer_error")||line.StartsWith("Session ended:")||line.StartsWith("clipboard_")||line.StartsWith("file_transfer_disabled"))detail.Text=line;if(line.StartsWith("audio_disabled")){LocalizedText.Bind(detail,"Text","Ui.AudioSession.Text164");}});
         Closing+=async(_,e)=>{if(ServiceSetupBusy||_lockedAccessBusy){e.Cancel=true;LocalizedText.Bind<TextBlock>(ServiceSetupNotice,"Text","Ui.HostWindow.Text353");return;}CancelRecovery();if(!Host.Running&&_serviceAgent is null&&_serviceAttempt is null&&_serviceWatch is null&&_virtualDisplayGuard is null)return;e.Cancel=true;if(_closing)return;_closing=true;await DisconnectService();await StopSharing();Close();};
     }
@@ -406,17 +409,20 @@ internal sealed partial class HostWindow:Window
         catch (Exception error) when (error is IOException or System.Security.SecurityException or System.Runtime.InteropServices.COMException or InvalidDataException)
         { return AdminWorkerDeployment.RepairRequired; }
     }
-    internal async Task Decide(bool accepted)
+    internal async Task Decide(bool accepted, bool remember = false)
     {
         string? id = _displayedSessionId;
-        if (id is null) return;
+        if (id is null || !Host.Pending || Host.SessionId != id) return;
         if (accepted && ServiceRequired && !ServiceReady) accepted = false;
-        Allow.IsEnabled = Deny.IsEnabled = false;
-        bool newDevice = accepted && _passwordLoginRequest && _activeDeviceFingerprint is { } device && !KnownDevice(device);
-        await Host.Decide(accepted,id,newDevice,remember: _passwordLoginRequest && CaptureDeviceTrust(accepted) is not null);
+        if (accepted && remember && !CanTrustDevice()) return;
+        AllowAndRemember.IsEnabled = Allow.IsEnabled = Deny.IsEnabled = false;
+        bool passwordLogin = _passwordLoginRequest;
+        string? toRemember = accepted && remember ? _activeDeviceFingerprint : null;
+        bool newDevice = accepted && passwordLogin && _activeDeviceFingerprint is { } device && !KnownDevice(device);
+        await Host.Decide(accepted, id, newDevice, remember: passwordLogin && toRemember is not null);
         if (_displayedSessionId != id) return;
         CloseRequest();
-        if (!_passwordLoginRequest && CaptureDeviceTrust(accepted) is { } remember) await SaveDeviceTrust(remember);
+        if (!passwordLogin && toRemember is not null) await SaveDeviceTrust(toRemember);
     }
     internal async Task StopSharing()
     {
@@ -470,7 +476,8 @@ internal sealed partial class HostWindow:Window
             case "native-approval-request":
                 _desktopNotice = null;
                 _displayedSessionId = change.SessionId;
-                _nativeApproval = _fullControlRequest = true;
+                _fullControlRequest = true;
+                _passwordLoginRequest = false;
                 _activeInput = false;
                 LocalizedText.Bind(Peer,"Text","Ui.HostWindow.Text458",value);
                 ApplyDeviceTrust(change);
@@ -480,7 +487,7 @@ internal sealed partial class HostWindow:Window
                 break;
             case "approval-request":
                 _connectionQrWindow?.Close();
-                _desktopNotice=null;_displayedSessionId=change.SessionId;_fullControlRequest = change.FullControl;_passwordLoginRequest=change.PasswordLogin; _activeInput = _nativeApproval = false;
+                _desktopNotice=null;_displayedSessionId=change.SessionId;_fullControlRequest = change.FullControl;_passwordLoginRequest=change.PasswordLogin; _activeInput = false;
                 LocalizedText.Bind(Peer, "Text", "Host.Device.Request", FormatClientPlatform(change.ClientPlatform), FormatClientAddress(change.Address));
                 Peer.ToolTip = change.DeviceFingerprint;
                 LocalizedText.Bind(ConsentAccess,"Text","Session.AllAccess");
@@ -554,7 +561,8 @@ internal sealed partial class HostWindow:Window
                 if (_displayedSessionId != change.SessionId)
                 {
                     _displayedSessionId = change.SessionId;
-                    _fullControlRequest = _nativeApproval = false;
+                    _activeDeviceFingerprint = null;
+                    _fullControlRequest = _passwordLoginRequest = false;
                 }
                 _activeInput = true;
                 _activeDeviceFingerprint = change.DeviceFingerprint ?? _activeDeviceFingerprint;
@@ -605,13 +613,13 @@ internal sealed partial class HostWindow:Window
                     LocalizedText.Bind(detail,"Text","Host.DllInitializationFailed");
                 break;
         }
+        UpdateConnectedDeviceTrust();
         if (_virtualDisplayGuard is not null && (kind is "ended" or "stopped" ||
             kind == "session-ended" && _displayedSessionId is null))
         {
             _ = StopSharing();
             return;
         }
-        UpdateConnectedDeviceTrust();
         UpdateServiceControls();
         RecoverWorker(change);
     }

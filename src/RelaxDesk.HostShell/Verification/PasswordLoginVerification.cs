@@ -3,6 +3,7 @@ using System.Net;
 using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Windows;
+using System.Windows.Controls;
 using RelaxDesk.Core.Connection;
 using RelaxDesk.Core.Localization;
 using RelaxDesk.Core.Protocol;
@@ -36,6 +37,12 @@ internal sealed partial class HostWindow
             static void Check(bool valid, string message)
             {
                 if (!valid) throw new IOException(message);
+            }
+            void CheckDecision(string expected)
+            {
+                const string prefix = "admission_step=approval-decision command=";
+                string? decision = window.Host.LifecycleSnapshot().LastOrDefault(line => line.StartsWith(prefix, StringComparison.Ordinal));
+                Check(decision == prefix + expected, $"Unexpected Host approval decision, expected {expected}");
             }
             string pin = "";
             int confirmations = 0;
@@ -87,11 +94,18 @@ internal sealed partial class HostWindow
                     Check(window.RequestVisible && !login.IsCompleted, "First valid device did not wait for approval");
                     Check(window.Peer.Text == Strings.Format("Host.Device.Request", "Windows", Strings.Get("Host.Device.LocalSource")),
                         "Approval did not show the client platform and local source");
-                    await window.Decide(true);
+                    Check(window.AllowAndRemember.IsVisible && window.AllowAndRemember.IsEnabled &&
+                        window.Allow.IsEnabled && window.Deny.IsEnabled && !window.RememberConnectedDevice.IsEnabled,
+                        "First approval must offer three decisions and disable in-session trust");
+                    window.Allow.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                     await login;
+                    CheckDecision("APPROVE_NEW");
                     Check(SessionCapabilities.All.All(first.Features.Contains), "Approval did not grant every capability");
                     Check((await store.Load()).Length == 0, "Single-connection approval must not remember the device");
-                    await window.SaveDeviceTrust(DeviceIdentity.Fingerprint(known));
+                    await WaitFor(() => window.RememberConnectedDevice.IsEnabled);
+                    window.RememberConnectedDevice.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    await WaitFor(() => !window._trustBusy);
+                    Check(!window.RememberConnectedDevice.IsEnabled, "Already trusted device can be saved twice");
                     var remembered = (await store.LoadDevices()).Single();
                     Check(remembered is { Address: "127.0.0.1", Platform: "Windows" } &&
                         window.TrustedDeviceLabel(remembered.Fingerprint).Contains("Windows", StringComparison.Ordinal),
@@ -99,6 +113,7 @@ internal sealed partial class HostWindow
                     pin = first.VerifiedFingerprint;
                 }
                 await Listening();
+                Check(!window.RememberConnectedDevice.IsEnabled, "Disconnected device can still be trusted");
                 Check(confirmations == 2 && (await store.Load()).SequenceEqual([DeviceIdentity.Fingerprint(known)]),
                     "Approved device identity was not persisted or certificate was not confirmed");
                 using (var retry = Client(known)) await Connect(retry, secret, reconnect: true);
@@ -117,10 +132,21 @@ internal sealed partial class HostWindow
                     Task login = Connect(again, secret);
                     await WaitFor(() => window.RequestVisible || login.IsCompleted);
                     Check(window.RequestVisible && !login.IsCompleted, "Revoked device regained trust without approval");
-                    await window.Decide(false);
+                    window.Deny.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                     await Expect<HostConsentRejectedException>(login);
+                    CheckDecision("DENY");
                 }
-                Console.WriteLine("PASS password TLS, legacy rejection, first approval, unattended return, pinned reconnect, device mismatch, and revocation");
+                await Listening();
+                using (var remember = Client(known))
+                {
+                    Task login = Connect(remember, secret);
+                    await WaitFor(() => window.RequestVisible || login.IsCompleted);
+                    Check(window.RequestVisible && window.AllowAndRemember.IsEnabled, "Remember option unavailable after revocation");
+                    window.AllowAndRemember.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    await login;
+                    CheckDecision("APPROVE_REMEMBER");
+                }
+                Console.WriteLine("PASS password TLS, legacy rejection, three consent actions, in-session trust, unattended return, pinned reconnect, device mismatch, and revocation");
             }
             catch (Exception error) { Console.Error.WriteLine(error); Environment.ExitCode = 1; }
             finally { await window.StopSharing(); window.Close(); }
