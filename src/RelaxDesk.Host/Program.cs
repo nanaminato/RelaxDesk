@@ -135,8 +135,8 @@ switch (args)
         Environment.ExitCode = await RdpSessionClient.RunAsync(relayPort, placement, clientLog, width > 0 ? width : null, height > 0 ? height : null, maxSeconds, useRdpFile, credentialFile);
         return;
     }
-    case ["--locked-console-transport-contract"]:
-        try { await LockedConsoleTransportContract.Run(); }
+    case ["--locked-console-transport-contract"] or ["--locked-console-transport-contract", "--quic"]:
+        try { await LockedConsoleTransportContract.Run(args.Length == 2); }
         catch (Exception error) { Console.Error.WriteLine(error); Environment.ExitCode = 1; }
         return;
     case ["--diagnose-session"]:

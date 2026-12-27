@@ -16,6 +16,7 @@ using RelaxDesk.Host.Session;
 using RelaxDesk.Session.AdminInput;
 using RelaxDesk.Session.Broker;
 using RelaxDesk.Windows.Display;
+using RelaxDesk.Windows.Transport;
 
 namespace RelaxDesk.Host.Verification;
 
@@ -23,7 +24,7 @@ namespace RelaxDesk.Host.Verification;
 // revisions without submitting input to Windows or using installed service state.
 internal static class LockedConsoleTransportContract
 {
-    internal static async Task Run()
+    internal static async Task Run(bool quic)
     {
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
         var ct = deadline.Token;
@@ -49,14 +50,18 @@ internal static class LockedConsoleTransportContract
         using var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
         Task server = Serve();
-        using var viewer = new SessionClient { Network = NetworkMode.Tcp,
+        using var viewer = new SessionClient { Network = quic ? NetworkMode.Auto : NetworkMode.Tcp,
+            ConnectQuic = quic ? WindowsQuicDatagrams.Connect : null,
+            RequestQuicAttachments = quic, RequestQuicControl = quic, RequestQuicFile = quic,
             OpenDeviceKey = () => ECDsa.Create(device.ExportParameters(true)) };
+        bool completed = false;
         try
         {
             await viewer.ConnectWithPassword("127.0.0.1", ((IPEndPoint)listener.LocalEndpoint).Port,
                 pin, user, password, (_,_) => Task.FromResult(false), ct);
             Require(viewer.Features.Length == 0 && viewer.Data is null && viewer.ClipboardData is null &&
                 viewer.AudioData is null, "Unexpected side channel on locked connection");
+            Require(viewer.Video.TransportName == (quic ? "UDP" : "TCP/TLS"), "Unexpected locked video transport");
             var topology = new DisplayViewerSession(viewer.DisplayState!, true);
             long sequence = 0;
             Task Move(long generation) => Wire.Write(viewer.Control, InputProtocol.Encode(new("move"), ++sequence, generation), ct);
@@ -88,11 +93,13 @@ internal static class LockedConsoleTransportContract
             await Move(2);
             await ordinaryInput.Task.WaitAsync(ct);
             Require(received.SequenceEqual([1L, 2L]), "Unconfirmed or stale input reached the worker");
+            completed = true;
             Console.WriteLine("PASS production Host TLS media and real worker pipes: same-account recovery, decoded lock and unlock frames, and authorized input on both epochs; simulated WTS, desktop and input");
         }
         finally
         {
             viewer.Dispose();
+            if (!completed) await deadline.CancelAsync();
             try { await server.WaitAsync(TimeSpan.FromSeconds(5)); }
             catch (Exception error) when (error is IOException or OperationCanceledException or ObjectDisposedException) { }
             finally

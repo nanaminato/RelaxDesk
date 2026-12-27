@@ -664,7 +664,9 @@ internal static partial class VideoHostSession
                     await binding;
                 }
                 if (_quicBudget == 0) { _datagrams!.Dispose(); _iceVideo?.Dispose(); }
-                if (_quicBudget != 0 && (hello.QuicFile == true && _dataTicket is not null || hello.QuicAttachments == true || hello.QuicControl == true))
+                // A locked session can use QUIC video only. The Viewer keeps control on TLS.
+                if (!_lockedConsole && _quicBudget != 0 &&
+                    (hello.QuicFile == true && _dataTicket is not null || hello.QuicAttachments == true || hello.QuicControl == true))
                 {
                     try
                     {

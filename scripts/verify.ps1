@@ -59,6 +59,8 @@ try {
     Run-App $tests
     if ($LASTEXITCODE) { throw 'Core/TLS checks failed' }
     if ($Quic) {
+        Run-App $hostDll --locked-console-transport-contract --quic
+        if ($LASTEXITCODE) { throw 'Locked console QUIC transport checks failed' }
         Run-App $smokeDll $hostDll --quic-production
         if ($LASTEXITCODE) { throw "Production QUIC transport checks failed" }
         Run-App $smokeDll $hostDll --quic-delayed-bitrate-pacing
