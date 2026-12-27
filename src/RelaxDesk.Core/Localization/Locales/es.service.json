@@ -22,7 +22,7 @@
     "Ua.Expired": "Sin permisos activos. Revisa los dispositivos y la vigencia.",
     "Ua.Details": "{0} dispositivos autorizados   ·   TCP {1}   ·   {2}",
     "Ua.Devices": "Dispositivos y vigencia",
-    "Ua.PairHint": "Elige hasta 12 dispositivos. Desmarca para revocar. Pasa el cursor para ver la huella.",
+    "Ua.PairHint": "Elige hasta 12 dispositivos para acceso desatendido. Al desmarcarlos o caducar el acceso, se mantiene la confianza en el escritorio desbloqueado. Pasa el cursor para ver la huella.",
     "Ua.Pair": "Vincular por QR",
     "Ua.Options": "Permisos",
     "Ua.SignIn": "Permitir inicio remoto al arrancar",

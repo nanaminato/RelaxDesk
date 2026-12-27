@@ -72,6 +72,8 @@ try {
     }
     Run-App $smokeDll $hostDll --session-access
     if ($LASTEXITCODE) { throw "Session access checks failed" }
+    Run-App $hostDll --desktop-trust-contract
+    if ($LASTEXITCODE) { throw 'Desktop trust and unattended access were not independent' }
     Run-App $hostDll --locked-console-transport-contract
     if ($LASTEXITCODE) { throw 'Locked console Host transport contract failed' }
     $adminDiagnosticOutput = Run-App $hostDll --admin-input-diagnose

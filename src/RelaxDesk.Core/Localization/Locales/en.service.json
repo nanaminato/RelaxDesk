@@ -22,7 +22,7 @@
     "Ua.Expired": "No active grants. Check devices and expiry.",
     "Ua.Details": "{0} authorized devices   ·   TCP {1}   ·   {2}",
     "Ua.Devices": "Devices and expiration",
-    "Ua.PairHint": "Select up to 12 devices. Uncheck to revoke individual access. Hover to see the fingerprint.",
+    "Ua.PairHint": "Select up to 12 devices for unattended access. Unchecking a device or letting access expire keeps trust for the unlocked desktop. Hover to see its fingerprint.",
     "Ua.Pair": "Pair with QR code",
     "Ua.Options": "Permissions",
     "Ua.SignIn": "Allow sign-in after startup",

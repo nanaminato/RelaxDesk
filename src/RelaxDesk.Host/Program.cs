@@ -93,6 +93,8 @@ switch (args)
         await HostStatusFixture.Run(candidateFixtureDevice); return;
     case ["--candidate-query-check"]:
         await HostStatusFixture.CheckCandidateQuery(); return;
+    case ["--desktop-trust-contract"]:
+        await DesktopTrustContract.Run(); return;
     case ["--direct-control-ticket-contract"]:
         await DirectControlTicketContract.Run(); return;
     case ["--tcp-mapping-contract"]:

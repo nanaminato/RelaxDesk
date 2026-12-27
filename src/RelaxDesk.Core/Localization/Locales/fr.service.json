@@ -22,7 +22,7 @@
     "Ua.Expired": "Aucun droit actif. Vérifiez les appareils et la validité.",
     "Ua.Details": "{0} appareils autorisés   ·   TCP {1}   ·   {2}",
     "Ua.Devices": "Appareils et validité",
-    "Ua.PairHint": "Cochez jusqu’à 12 appareils. Décochez pour révoquer. Survolez pour voir l’empreinte.",
+    "Ua.PairHint": "Sélectionnez jusqu’à 12 appareils pour l’accès sans surveillance. Le retrait ou l’expiration conserve la confiance pour le bureau déverrouillé. Survolez pour voir l’empreinte.",
     "Ua.Pair": "Associer par QR",
     "Ua.Options": "Autorisations",
     "Ua.SignIn": "Connexion à distance au démarrage",

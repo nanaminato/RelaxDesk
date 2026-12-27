@@ -231,6 +231,9 @@ internal static class ServiceSetupSmoke
         Check(!ServiceDeploymentTrust.ApprovedSignInHandoff(files, own, expired, tlsPin, group.Id));
         Check(ServiceDeploymentTrust.ApprovedLockedConsoleDevice(files, own, otherDevice, tlsPin));
         Check(!ServiceDeploymentTrust.ApprovedLockedConsoleDevice(files, own, expired, tlsPin));
+        string desktopOnly = new('E', 64);
+        Check(!ServiceDeploymentTrust.ApprovedLockedConsoleDevice(files, own, desktopOnly, tlsPin));
+        Check(!ServiceDeploymentTrust.ApprovedSignInHandoff(files, own, desktopOnly, tlsPin, group.Id));
         Check(!ServiceDeploymentTrust.ApprovedSignInHandoff(files, own, device, tlsPin, boot.Id));
         var reduced = group with { Id = Guid.NewGuid(), Devices = [new(device)], LockScreen = false };
         setup.SetLockedConsoleAccess(own, true, device, tlsPin, reduced, envelope, group.Id);
