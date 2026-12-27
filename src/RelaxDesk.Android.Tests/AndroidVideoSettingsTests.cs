@@ -312,6 +312,16 @@ internal static class AndroidVideoSettingsTests
         sent.Clear();
         var relayClock = new Clock();
         var relayPreferences = new AndroidVideoPreferences(30, 4_000_000, MaximumHeight: 1440);
+        // The Viewer offers a height cap before it learns the console is locked.
+        // Five seconds later only the negotiated bitrate and cadence may change.
+        var lockedClock = new Clock();
+        settings = new(new(15, 1_500_000, 1), relayPreferences, Send, lockedClock,
+            allowScaling: false, negotiatedPreferences: relayPreferences, relayBootstrap: true);
+        settings.Presented(Frame(1));
+        lockedClock.Seconds = 5;
+        settings.Pump(5);
+        Check(sent.Single().VideoSettings == new VideoSettings(15, 4_000_000, 1));
+        sent.Clear();
         settings = new(new(15, 1_500_000, 1, 1440), relayPreferences, Send, relayClock,
             allowScaling: true, negotiatedPreferences: relayPreferences, relayBootstrap: true);
         settings.Presented(Frame(1));

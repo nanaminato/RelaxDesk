@@ -110,8 +110,9 @@ public sealed class AndroidVideoSettings(VideoSettings initial, AndroidVideoPref
             if (probing && !restore && !recovery.Active) return;
             if (relay is { StartupPending: true } && !restore)
             {
+                // A locked Host can decline scaling after the initial relay offer.
                 var ceiling = model.ApplyKnownHostLimits(new(desired.FramesPerSecond, desired.Bitrate,
-                    model.Current.Generation, desired.MaximumHeight));
+                    model.Current.Generation, allowScaling ? desired.MaximumHeight : null));
                 if (relay.RestoreQuality(model.Current, ceiling) is { } quality) Request(quality);
                 return;
             }

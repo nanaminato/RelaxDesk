@@ -251,7 +251,7 @@ public sealed partial class ViewerWindow
         if (_relayBudget is not { StartupPending: true } budget || _restoreVideoPreferences ||
             _videoSettingsSession is not { Ready: true } model || !MediaProtocol.IsStandardVideo(_settingsCodec)) return;
         var ceiling = model.ApplyKnownHostLimits(new(_preferences.FramesPerSecond, _preferences.Bitrate,
-            model.Current.Generation, _preferences.VideoMaximumHeight));
+            model.Current.Generation, _allowVideoScaling ? _preferences.VideoMaximumHeight : null));
         if (budget.RestoreQuality(model.Current, ceiling) is { } target)
             RequestVideoSettings(target.FramesPerSecond, target.Bitrate, target.MaximumHeight, automaticAdjustment: true);
     }

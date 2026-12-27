@@ -29,14 +29,14 @@ public sealed partial class ViewerWindow
                 var store = new ViewerPreferencesStore(Path.Combine(fixtureDirectory, "viewer.json"));
                 window._preferencesStore = store;
                 Check(store.Load() is { ExperiencePreset: VideoExperiencePreset.Office, AutomaticVideoQuality: true });
-                foreach (var codec in new[] { VideoCodecPreference.Hevc, VideoCodecPreference.H264 })
+                foreach (var (index, codec) in new[] { (1, VideoCodecPreference.Av1), (2, VideoCodecPreference.Hevc), (3, VideoCodecPreference.H264) })
                 {
-                    window.pictureMode.SelectedIndex = (int)codec;
+                    window.pictureMode.SelectedIndex = index;
                     await window._preferencesOperation;
                     Check(store.Load().CodecPreference == codec);
                 }
                 window.experiencePreset.SelectedValue = VideoExperiencePreset.TextClarity;
-                Check(window._preferences.CodecPreference == VideoCodecPreference.Auto && window.pictureMode.SelectedIndex == 4);
+                Check(window._preferences.CodecPreference == VideoCodecPreference.Auto && window.pictureMode.SelectedIndex == 5);
                 Check(window._preferences is { H264444: true, Bitrate: 16_000_000, Zoom: 100 });
                 window.experiencePreset.SelectedValue = VideoExperiencePreset.Motion;
                 Check(window._preferences is { H264444: false, FramesPerSecond: 60, Bitrate: 30_000_000,
@@ -252,6 +252,18 @@ public sealed partial class ViewerWindow
                 Check(window._outgoing.Depth == 0 && window._preferences.Bitrate == 30_000_000);
                 window.ChangeVideoResolution(720);
                 Check(!window._qualityRecovery.Active);
+                Check(window._outgoing.TryRead(out command) && command?.VideoSettings?.MaximumHeight == 720);
+                window.EndVideoSettings();
+                // A locked console declines resolution changes even when the relay offer had a cap.
+                window._settingsCodec = MediaCodec.H264;
+                window._preferences = window._preferences with { VideoMaximumHeight = 1440, Bitrate = 4_000_000 };
+                window._videoSettingsSession = new(new(15, 1_500_000, 1), clock, allowScaling: false);
+                window._videoSettingsSession.Presented(Frame(1));
+                window._relayBudget = new(clock);
+                for (int i = 0; i < 5; i++) clock.Advance();
+                window.RestoreRelayQuality();
+                Check(window._outgoing.TryRead(out command) && command?.VideoSettings is
+                    { Bitrate: 4_000_000, MaximumHeight: null });
                 window.EndVideoSettings();
                 Console.WriteLine($"PASS {checks} automatic quality WPF/state checks: Advanced controls/save, bounded auto request, ACK/keyframe/pending barrier, unchanged saved caps, toolbar manual override, old Host and teardown; synthetic metrics, no bandwidth claim");
             }
