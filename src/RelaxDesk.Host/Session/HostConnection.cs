@@ -199,7 +199,7 @@ internal static class HostConnection
             {
                 HostSessionLog.Write($"service_input_start_failed type={error.GetType().Name} hresult=0x{error.HResult:X8}");
                 using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(2));
-                await Wire.Write(tls, new(FullControlProtocol.InputUnavailable), deadline.Token);
+                await AdmissionFeedback.FromRequest(tls, hello).Reject(FullControlProtocol.InputUnavailable, deadline.Token);
                 throw;
             }
         }

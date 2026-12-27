@@ -213,7 +213,8 @@ public static class Wire
             packet = JsonSerializer.Deserialize(body.AsSpan(0, length), PacketJsonContext.Default.Packet);
             if (packet is null || string.IsNullOrWhiteSpace(packet.Kind)) throw new InvalidDataException("Missing packet type");
             if (packet.Kind is TotpExchange.Challenge or TotpExchange.Response or TotpExchange.Cancelled or
-                TotpExchange.Accepted or TotpExchange.Rejected or TextInjectionProtocol.StatusKind ||
+                TotpExchange.Accepted or TotpExchange.Rejected or TextInjectionProtocol.StatusKind or
+                AdmissionFeedback.Capability or AdmissionFeedback.Receipt ||
                 packet.Kind == "input-v2" && packet.Input?.TextMode is not null)
                 packet = JsonSerializer.Deserialize(body.AsSpan(0, length), StrictAdmission.Packet)!;
             return packet;

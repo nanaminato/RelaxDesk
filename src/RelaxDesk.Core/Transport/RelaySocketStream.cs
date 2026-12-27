@@ -3,6 +3,14 @@ using RelaxDesk.Core.Rendezvous;
 
 namespace RelaxDesk.Core.Transport;
 
+public enum RelayFailure { Closed, Unavailable, ConnectionFailed, Timeout }
+
+public sealed class RelayTransportException(RelayFailure failure, Exception? cause = null)
+    : IOException($"Relay transport failure: {failure}", cause)
+{
+    public RelayFailure Failure { get; } = failure;
+}
+
 // Converts binary WebSocket messages to an ordered stream, independent of message boundaries.
 internal sealed class RelaySocketStream(WebSocket socket, Func<CancellationToken, Task>? beforeWrite = null) : Stream
 {
@@ -25,7 +33,7 @@ internal sealed class RelaySocketStream(WebSocket socket, Func<CancellationToken
                 if (result.Count > 0) return result.Count;
             }
         }
-        catch (WebSocketException error) { throw new IOException("Relay stream closed", error); }
+        catch (WebSocketException error) { throw new RelayTransportException(RelayFailure.Closed, error); }
     }
 
     public override async ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
@@ -40,7 +48,7 @@ internal sealed class RelaySocketStream(WebSocket socket, Func<CancellationToken
                 buffer = buffer[count..];
             }
         }
-        catch (WebSocketException error) { throw new IOException("Relay stream closed", error); }
+        catch (WebSocketException error) { throw new RelayTransportException(RelayFailure.Closed, error); }
     }
 
     public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>

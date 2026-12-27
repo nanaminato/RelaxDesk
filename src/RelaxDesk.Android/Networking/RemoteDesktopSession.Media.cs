@@ -387,7 +387,7 @@ internal sealed partial class RemoteDesktopSession
             if (!OriginalPicture && (PictureMode == AndroidPictureMode.Av1 && frame.Codec != MediaCodec.Av1 ||
                 PictureMode == AndroidPictureMode.Hevc && frame.Codec != MediaCodec.Hevc ||
                 PictureMode == AndroidPictureMode.H264 && frame.Codec != MediaCodec.H264))
-                throw new NotSupportedException(AndroidStrings.Get("video_codec_unavailable"));
+                throw new VideoCodecUnavailableException();
             Interlocked.Add(ref mediaBytes, frame.Data.Length);
             bandwidth.Delivered(0, frame.Data.Length);
             long losslessStarted = 0;

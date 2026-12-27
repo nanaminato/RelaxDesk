@@ -79,6 +79,11 @@ internal static class SignInContracts
             Check((await HostStatusProtocol.Probe(new(access.Address, port), access.Pin, ct)).Reachable);
             await Reject(viewerKey, password + "x");
             await Reject(otherKey, password);
+            using (var unlisted = Client(otherKey, feedback: true))
+            {
+                try { await Connect(unlisted, password); throw new InvalidDataException("Unlisted device reached sign-in"); }
+                catch (HostAdmissionException e) when (e.Reason == AdmissionFeedback.SignInDenied) { }
+            }
             foreach (var enrollment in new[] { access.Id, Guid.NewGuid() })
             {
                 using var retry = new SessionClient
@@ -149,8 +154,9 @@ internal static class SignInContracts
                 try { await task; } catch (Exception e) when (e is IOException or OperationCanceledException or ObjectDisposedException) { }
         }
 
-        SessionClient Client(ECDsa key, DeviceRelayTransport? relay = null) => new()
+        SessionClient Client(ECDsa key, DeviceRelayTransport? relay = null, bool feedback = false) => new()
         {
+            RequestAdmissionFeedback = feedback,
             Transport = relay, PathPreference = relay is null ? ConnectionPathPreference.Automatic : ConnectionPathPreference.RelayOnly,
             H264Only = true, AllowSignInDeflate = true, ClientPlatform = "Android",
             OpenDeviceKey = () => ECDsa.Create(key.ExportParameters(true)),

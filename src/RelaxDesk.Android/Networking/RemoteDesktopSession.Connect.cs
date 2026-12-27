@@ -13,9 +13,6 @@ using RelaxDesk.Mobile.Media;
 
 namespace RelaxDesk.Mobile;
 
-internal sealed class GuestSignalingException(Exception cause)
-    : Exception("Guest P2P signaling failed", cause);
-
 internal sealed partial class RemoteDesktopSession
 {
     private static async Task<GuestDirectTransport> ConnectGuest(DeviceRelayTarget target, string? stunHost, CancellationToken ct)
@@ -194,7 +191,7 @@ internal sealed partial class RemoteDesktopSession
         bool av1Negotiated = client.Capabilities.Contains(MediaProtocol.Av1);
         if (!OriginalPicture && (PictureMode == AndroidPictureMode.Av1 && !av1Negotiated ||
             PictureMode == AndroidPictureMode.Hevc && !hevcNegotiated))
-            throw new NotSupportedException(AndroidStrings.Get("video_codec_unavailable"));
+            throw new VideoCodecUnavailableException();
         using var lossless = OriginalPicture ? new LosslessSurfacePresenter() : null;
         if (!OriginalPicture)
             InitializeHardwareDecoder(hevcNegotiated, av1Negotiated, diagnosticId, activeCts, Presented);
@@ -307,6 +304,7 @@ internal sealed partial class RemoteDesktopSession
         {
             ClientPlatform = "Android",
             AllowSignInDeflate = true,
+            RequestAdmissionFeedback = true,
             ResumeSignInGrant = ResumeSignInGrant,
             Transport = relay,
             PathPreference = pathPreference,
@@ -399,16 +397,7 @@ internal sealed partial class RemoteDesktopSession
             onStep(step);
             if (DiagnosticLogPreference.Enabled)
                 global::Android.Util.Log.Info("RelaxDesk", "connect_step=" + step);
-            StatusChanged?.Invoke(step switch
-            {
-                "control-tcp" => AndroidStrings.Get("status_step_tcp"),
-                "control-tls" => AndroidStrings.Get("status_step_tls"),
-                "certificate-confirmation" => AndroidStrings.Get("status_step_cert"),
-                "device-key" or "device-challenge" or "device-proof" => AndroidStrings.Get("status_step_device"),
-                "password-request" => AndroidStrings.Get("status_step_password"),
-                "host-approval" => AndroidStrings.Get("status_step_approval"),
-                _ => AndroidStrings.Get("status_step_channels")
-            });
+            StatusChanged?.Invoke(AndroidStrings.Get(SessionMessages.Step(step)));
         };
     }
 
@@ -442,9 +431,7 @@ internal sealed partial class RemoteDesktopSession
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
             string step = getConnectStep();
-            var error = new TimeoutException(step == "host-approval"
-                ? AndroidStrings.Get("err_timeout_approval")
-                : AndroidStrings.Format("err_timeout_step", step));
+            var error = new ConnectStepTimeoutException(step);
             ReportFirstFrameFailure(diagnosticId, reconnectOnly, step, error);
             throw error;
         }

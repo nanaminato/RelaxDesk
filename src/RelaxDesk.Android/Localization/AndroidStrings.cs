@@ -75,6 +75,9 @@ internal static class AndroidStrings
         return key;
     }
 
+    public static string Render(SessionMessage message) => message.ArgumentId is { } argument
+        ? Format(message.Id, Get(argument)) : Get(message.Id);
+
     public static string Format(string key, params object[] args)
     {
         string template = Get(key);

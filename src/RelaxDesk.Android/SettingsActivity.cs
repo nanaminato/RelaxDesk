@@ -607,7 +607,8 @@ public sealed partial class SettingsActivity : Activity
                     }
                     catch (Exception ex)
                     {
-                        Toast.MakeText(this, AndroidStrings.Format("diag_keystore_fail", ex.GetType().Name), ToastLength.Long)?.Show();
+                        Toast.MakeText(this, AndroidStrings.Format("diag_keystore_fail",
+                            AndroidStrings.Get(ex is UnauthorizedAccessException ? "err_access_denied" : "err_keystore")), ToastLength.Long)?.Show();
                     }
                 }
                 else if (e.Which == 2)

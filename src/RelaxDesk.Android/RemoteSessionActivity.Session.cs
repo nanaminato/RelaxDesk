@@ -314,39 +314,13 @@ public sealed partial class RemoteSessionActivity
         owner.Connect(ip, port, username, password, route, saved, directEntry, pinToUse, pathPreference, additional);
     }
 
-    internal static (string Message, bool CredentialsRejected, bool Replaced) MapSessionError(Exception error, bool cancelled) => error switch
+    internal static (string Message, bool CredentialsRejected, bool Replaced) MapSessionError(Exception error, bool cancelled)
     {
-        System.OperationCanceledException when cancelled => (AndroidStrings.Get("disconnected"), false, false),
-        GuestSignalingException => (AndroidStrings.Get("Devices.GuestSignalingFailed"), false, false),
-        RequiredConnectionPathUnavailableException => (AndroidStrings.Get("Devices.RequiredPathUnavailable"), false, false),
-        HostConsentRejectedException => (AndroidStrings.Get("err_host_rejected"), false, false),
-        PasswordLoginRejectedException => (AndroidStrings.Get("err_invalid_credentials"), true, false),
-        HostAdmissionException ex => (ex.Reason switch
-        {
-            "admission-pending-v5" => AndroidStrings.Get("err_admission_pending"),
-            "admission-busy-v5" => AndroidStrings.Get("err_admission_busy"),
-            "admission-rate-limited-v5" => AndroidStrings.Get("err_admission_rate_limited"),
-            "takeover-cancel-v5" => AndroidStrings.Get("err_takeover_cancelled"),
-            TotpExchange.Cancelled => RelaxDesk.Core.Localization.Strings.Get("Admission.Cancelled"),
-            TotpExchange.Rejected => RelaxDesk.Core.Localization.Strings.Get("Admission.TotpRejected"),
-            FullControlProtocol.UpdateRequired => RelaxDesk.Core.Localization.Strings.Get("Admission.UpdateRequired"),
-            VideoSettingsProtocol.PolicyUnavailableKind => RelaxDesk.Core.Localization.Strings.Get("Admission.VideoPolicyUnavailable"),
-            "admission-rdp-taken-over-v1" => AndroidStrings.Get("err_rdp_took_over"),
-            "admission-rdp-takeover-failed-v1" => AndroidStrings.Get("err_rdp_takeover_failed"),
-            _ => AndroidStrings.Get("err_session_state_changed")
-        }, false, false),
-        RemoteSessionEndedException ex => (AndroidStrings.Get(ex.Reason switch
-        {
-            SessionEndReason.ReplacedByViewer => "err_session_replaced",
-            SessionEndReason.ExternalRdpTookOver => "err_rdp_took_over",
-            SessionEndReason.MaximumDuration => "err_session_maximum_duration",
-            SessionEndReason.InputIdleTimeout => "err_session_input_idle_timeout",
-            _ => "err_session_ended"
-        }), false, ex.Reason == SessionEndReason.ReplacedByViewer),
-        UdpMediaUnavailableException => (AndroidStrings.Get("video_transport_unavailable"), false, false),
-        AuthenticationException => (AndroidStrings.Get("err_tls_auth_failed"), false, false),
-        _ => ($"{error.GetType().Name}: {error.Message}", false, false)
-    };
+        var message = SessionMessages.Resolve(error, cancelled);
+        if (DiagnosticLogPreference.Enabled)
+            global::Android.Util.Log.Info("RelaxDesk", $"session_error message_id={message.Id}");
+        return (AndroidStrings.Render(message), message.CredentialsRejected, message.Replaced);
+    }
 
     internal void FinishSessionOnUi(
         RemoteDesktopSession activeSession,

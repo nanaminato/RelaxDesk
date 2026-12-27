@@ -248,19 +248,17 @@ public sealed class RemoteProbeActivity : Activity, ISurfaceHolderCallback
             }
             catch (System.OperationCanceledException) when (run.IsCancellationRequested) { result = AndroidStrings.Get("disconnected"); }
             catch (System.OperationCanceledException) { result = AndroidStrings.Get("probe_timeout"); }
-            catch (HostConsentRejectedException) { result = AndroidStrings.Get("err_host_rejected"); }
-            catch (PasswordLoginRejectedException) { result = AndroidStrings.Get("err_invalid_credentials"); }
-            catch (AuthenticationException) { result = AndroidStrings.Get("probe_auth_failed"); }
             catch (UnauthorizedAccessException) { result = AndroidStrings.Get("probe_lan_unavailable"); }
-            catch (global::Android.Media.MediaCodec.CodecException e)
+            catch (Exception e) when (e is global::Android.Media.MediaCodec.CodecException)
             {
 #if DEBUG
                 // Codec diagnostics only; never log credentials or frame content.
-                global::Android.Util.Log.Error("RelaxDeskCodec", $"{e.DiagnosticInfo} (code {e.ErrorCode}): {e}");
+                var codec = (global::Android.Media.MediaCodec.CodecException)e;
+                global::Android.Util.Log.Error("RelaxDeskCodec", $"{codec.DiagnosticInfo} (code {codec.ErrorCode}): {codec}");
 #endif
-                result = AndroidStrings.Format("probe_failed", e.GetType().Name);
+                result = AndroidStrings.Format("probe_failed", AndroidStrings.Get("video_codec_unavailable"));
             }
-            catch (Exception e) { result = AndroidStrings.Format("probe_failed", e.GetType().Name); }
+            catch (Exception e) { result = AndroidStrings.Format("probe_failed", AndroidStrings.Render(SessionMessages.Resolve(e))); }
             finally { credential = ""; }
             RunOnUiThread(() =>
             {

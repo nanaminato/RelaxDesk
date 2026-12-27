@@ -254,7 +254,7 @@ internal sealed class RemoteSessionManager
             if (recovering)
             {
                 var remaining = ConnectionRecovery.RecoveryWindow - outage.Elapsed;
-                if (remaining <= TimeSpan.Zero) throw new TimeoutException(AndroidStrings.Get("err_reconnect_exhausted"));
+                if (remaining <= TimeSpan.Zero) throw new ReconnectExhaustedException();
                 attempt.CancelAfter(remaining);
             }
             var visible = new System.Diagnostics.Stopwatch();
@@ -334,7 +334,7 @@ internal sealed class RemoteSessionManager
                 if (signIn.HasValue && error is HostAdmissionException) pendingAdmissions++;
                 var delay = signIn.HasValue ? ConnectionRecovery.SignInDelay(retry, outage.Elapsed, pendingAdmissions)
                     : ConnectionRecovery.Delay(retry, outage.Elapsed, Random.Shared.NextDouble());
-                if (delay is null) throw new TimeoutException(AndroidStrings.Get("err_reconnect_exhausted"), error);
+                if (delay is null) throw new ReconnectExhaustedException(error);
                 if (DiagnosticLogPreference.Enabled)
                     global::Android.Util.Log.Info("RelaxDesk", $"reconnect_wait attempt={retry} desktop={recoveringDesktop} cause={error.GetType().Name} delay_ms={(int)delay.Value.TotalMilliseconds}");
                 activeSession = await ReplaceAsync(activeSession, sessionToken).ConfigureAwait(false);

@@ -54,6 +54,7 @@ internal static class FirstFrameSession
         using var client = new SessionClient
         {
             Network = NetworkMode.Tcp,
+            RequestAdmissionFeedback = true,
             H264Only = true,
             RequestFileResume = false,
             OpenDeviceKey = openKey

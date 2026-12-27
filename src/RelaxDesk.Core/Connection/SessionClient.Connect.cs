@@ -270,6 +270,7 @@ public sealed partial class SessionClient
                 offered.Add(MediaProtocol.HybridTextRefinement);
         }
         if (H264Only && AllowSignInDeflate) offered.Add(FullControlProtocol.SignInDeflate);
+        if (userName is not null && RequestAdmissionFeedback) offered.Add(AdmissionFeedback.Capability);
         bool has444 = !DeflateOnly && !H264Only && OfferH264444;
         bool requestChromaSixThreads = userName is not null && OfferH264444SixThreads && has444;
         if (requestChromaSixThreads) offered.Add(MediaProtocol.H264444SixThreads);
@@ -528,7 +529,8 @@ public sealed partial class SessionClient
     {
         PhaseChanged?.Invoke(ConnectionPhase.AwaitingApproval);
         ConnectionStepChanged?.Invoke("device-challenge");
-        var approval = await Wire.Read(Control, ct);
+        var feedback = new AdmissionFeedback(Control, userName is not null && RequestAdmissionFeedback);
+        var approval = await feedback.Read(ct);
         if (approval == new Packet(FullControlProtocol.PasswordRejected)) throw new PasswordLoginRejectedException();
 
         bool deviceChallenged = approval.Kind == FullControlProtocol.DeviceChallenge;
@@ -545,7 +547,7 @@ public sealed partial class SessionClient
             ConnectionStepChanged?.Invoke("device-proof");
             await Wire.Write(Control, new(FullControlProtocol.DeviceProof, Data: signature), proofDeadline.Token);
             ConnectionStepChanged?.Invoke("host-approval");
-            approval = await Wire.Read(Control, ct);
+            approval = await feedback.Read(ct);
         }
 
         if (approval.Kind == TotpExchange.Challenge)
@@ -561,10 +563,10 @@ public sealed partial class SessionClient
             await Wire.Write(Control, answer is null ? new(TotpExchange.Cancelled) :
                 TotpExchange.CreateResponse(nonce, answer), answerDeadline.Token);
             if (answer is null) throw new HostAdmissionException(TotpExchange.Cancelled);
-            var result = await Wire.Read(Control, answerDeadline.Token, TotpExchange.MaximumPacketBytes);
+            var result = await feedback.Read(answerDeadline.Token, TotpExchange.MaximumPacketBytes);
             if (result != new Packet(TotpExchange.Accepted)) throw new HostAdmissionException(TotpExchange.Rejected);
             ConnectionStepChanged?.Invoke("totp-accepted");
-            approval = await Wire.Read(Control, ct);
+            approval = await feedback.Read(ct);
         }
 
         bool lockedConsole = approval.Kind == FullControlProtocol.LockedConsoleChallenge;
@@ -597,7 +599,7 @@ public sealed partial class SessionClient
                 throw new HostAdmissionException("takeover-cancel-v5");
             }
             await Wire.Write(Control, new("takeover-confirm-v5", Text: offer), decision.Token);
-            approval = await Wire.Read(Control, ct);
+            approval = await feedback.Read(ct);
         }
 
         if (rdpTakeover && approval.Kind == FullControlProtocol.LockedConsoleChallenge)
@@ -615,7 +617,7 @@ public sealed partial class SessionClient
         proofDeadline.CancelAfter(TimeSpan.FromSeconds(5));
         var proof = DeviceIdentity.SignLockedConsole(deviceKey, challenge, VerifiedFingerprint);
         await Wire.Write(Control, new(FullControlProtocol.LockedConsoleProof, Data: proof), proofDeadline.Token);
-        return await Wire.Read(Control, ct);
+        return await new AdmissionFeedback(Control, RequestAdmissionFeedback).Read(ct);
     }
 
     internal static (bool Ice, bool Repair) ValidateVideoRecovery(Packet approval,

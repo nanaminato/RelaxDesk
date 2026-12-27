@@ -194,7 +194,7 @@ public static class SignInListener
                 {
                     limits.PasswordFailed(key);
                     await Reject(ct);
-                    await Wire.Write(control, new(FullControlProtocol.PasswordRejected), ct);
+                    await AdmissionFeedback.FromRequest(control, hello).Reject(FullControlProtocol.PasswordRejected, ct);
                     continue;
                 }
                 using var device = DeviceIdentity.Import(hello.DeviceKey!);
@@ -203,17 +203,24 @@ public static class SignInListener
                 var response = await Wire.Read(control, ct, 2048);
                 if (response.Data is not { Length: 64 } signature ||
                     response != new Packet(FullControlProtocol.DeviceProof, Data: signature) ||
-                    !DeviceIdentity.Verify(device, nonce, access.Pin, signature) || !access.SignIn || !access.Allows(DeviceIdentity.Fingerprint(device)))
+                    !DeviceIdentity.Verify(device, nonce, access.Pin, signature))
                 {
                     await Reject(ct);
-                    await Wire.Write(control, new("denied-v2"), ct);
+                    await AdmissionFeedback.FromRequest(control, hello).Reject("denied-v2", ct);
+                    continue;
+                }
+                if (!access.SignIn || !access.Allows(DeviceIdentity.Fingerprint(device)))
+                {
+                    await Reject(ct);
+                    await AdmissionFeedback.FromRequest(control, hello).Reject(AdmissionFeedback.SignInDenied, ct);
                     continue;
                 }
                 // During a WTS transition the old listener can still be reachable.
                 // A desktop reconnect must never start another sign-in worker.
                 if (hello.SignInGrant is { } grant)
                 {
-                    await Wire.Write(control, new(grant == access.Id ? "admission-desktop-unavailable-v5" : "denied-v2"), ct);
+                    await AdmissionFeedback.FromRequest(control, hello).Reject(
+                        grant == access.Id ? AdmissionFeedback.DesktopUnavailable : "denied-v2", ct);
                     continue;
                 }
             }

@@ -37,6 +37,7 @@ await BackgroundContracts.Run();
 ConnectionQrChecks.Run();
 SavedHostDocumentChecks.Run();
 RelayServerDocumentChecks.Run();
+await SessionMessageChecks.Run();
 NetworkChangeProbeChecks.Run();
 await ManualClipboardChecks.Run();
 Console.WriteLine($"PASS {AndroidVideoRecoveryChecks.Run()} Android video recovery checks");

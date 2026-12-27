@@ -95,7 +95,7 @@ public sealed class DeviceRelayTransport : ISessionTransport, IDisposable
             }
         }
         cancellation.ThrowIfCancellationRequested();
-        throw lastFailure ?? new IOException("No directory alias was reachable");
+        throw lastFailure ?? new RelayTransportException(RelayFailure.Unavailable);
     }
 
     private async ValueTask<SessionStream> OpenSingle(SessionStreamKind kind, CancellationToken cancellation)
@@ -116,7 +116,7 @@ public sealed class DeviceRelayTransport : ISessionTransport, IDisposable
                 using var response = await ViewerAccess.Post(_http, origin, request.ServerId, DeviceRelayProtocol.SessionPath,
                     request, request.DeviceId, request.ViewerKey, OpenViewerKey is null ? null : () => OpenViewerKey(_target.Directory),
                     deadline.Token).ConfigureAwait(false);
-                if (response.StatusCode == HttpStatusCode.NotFound) throw new IOException("Device relay is unavailable");
+                if (response.StatusCode == HttpStatusCode.NotFound) throw new RelayTransportException(RelayFailure.Unavailable);
                 response.EnsureSuccessStatusCode();
                 await response.Content.LoadIntoBufferAsync(4096, deadline.Token).ConfigureAwait(false);
                 reservation = await response.Content.ReadFromJsonAsync<DeviceRelaySession>(deadline.Token).ConfigureAwait(false);
@@ -139,9 +139,9 @@ public sealed class DeviceRelayTransport : ISessionTransport, IDisposable
         catch (HttpRequestException error) when (DeviceDirectoryClient.IsAuthenticationFailure(error))
         { throw new AuthenticationException("Device relay authentication failed", error); }
         catch (Exception error) when (error is HttpRequestException or WebSocketException)
-        { throw new IOException("Device relay connection failed", error); }
+        { throw new RelayTransportException(RelayFailure.ConnectionFailed, error); }
         catch (OperationCanceledException error) when (!cancellation.IsCancellationRequested)
-        { throw new IOException("Device relay connection timed out", error); }
+        { throw new RelayTransportException(RelayFailure.Timeout, error); }
         finally
         {
             if (!opened && reservation is { CanCancel: true } && DeviceDirectoryProtocol.IsHash(reservation.Token))
