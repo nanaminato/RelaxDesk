@@ -25,7 +25,7 @@ internal static class WindowsUacDesktop
     [DllImport("kernel32.dll", EntryPoint="QueryFullProcessImageNameW", CharSet=CharSet.Unicode, SetLastError=true)]
     private static extern unsafe bool QueryFullProcessImageName(SafeProcessHandle process, uint flags, char* path, ref uint size);
 
-    public static unsafe bool ConsentIsForeground()
+    public static bool ConsentIsForeground()
     {
         nint foreground = GetForegroundWindow();
         if (foreground == 0)
@@ -46,22 +46,30 @@ internal static class WindowsUacDesktop
             return _cachedResult;
         }
 
-        using var process = OpenProcess(0x1000, false, processId);
-        if (process.IsInvalid)
-        {
-            _cachedHwnd = 0;
-            return false;
-        }
-        const int stackCapacity = 1024;
-        char* buffer = stackalloc char[stackCapacity];
-        uint size = stackCapacity;
-        bool isConsent = QueryFullProcessImageName(process, 0, buffer, ref size) &&
-            new ReadOnlySpan<char>(buffer, (int)size).Equals(ConsentPath, StringComparison.OrdinalIgnoreCase);
-
+        bool isConsent = MatchesImage(processId, ConsentPath);
         _cachedHwnd = foreground;
         _cachedPid = processId;
         _cachedResult = isConsent;
         _cachedAt = now;
         return isConsent;
+    }
+
+    internal static bool IsForegroundImage(string path)
+    {
+        nint foreground = GetForegroundWindow();
+        return foreground != 0 && GetWindowThreadProcessId(foreground, out uint pid) != 0 &&
+            pid != 0 && MatchesImage(pid, path) && foreground == GetForegroundWindow();
+    }
+
+    private static unsafe bool MatchesImage(uint processId, string path)
+    {
+        using var process = OpenProcess(0x1000, false, processId);
+        if (process.IsInvalid)
+            return false;
+        const int stackCapacity = 1024;
+        char* buffer = stackalloc char[stackCapacity];
+        uint size = stackCapacity;
+        return QueryFullProcessImageName(process, 0, buffer, ref size) &&
+            new ReadOnlySpan<char>(buffer, (int)size).Equals(path, StringComparison.OrdinalIgnoreCase);
     }
 }

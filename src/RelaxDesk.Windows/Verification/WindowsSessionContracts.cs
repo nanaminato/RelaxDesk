@@ -64,6 +64,16 @@ public static class WindowsSessionContracts
         ServiceDesktopWorker.EnsureCaptureAllowed(systemSecure with { Locked = false }); Check(true);
         var consent = systemSecure with { Locked = false };
         var lockedConsole = systemSecure with { Locked = true, ConsoleSessionId = 1 };
+        var curtain = active with { Locked = true, ConsoleSessionId = 1 };
+        Check(WindowsLockScreen.CanDismiss(curtain, curtain, () => true, _ => 0));
+        Check(!WindowsLockScreen.CanDismiss(curtain, curtain, () => false, _ => 0));
+        foreach (int key in new[] { 0x10, 0x11, 0x12, 0x20, 0x5B })
+            Check(!WindowsLockScreen.CanDismiss(curtain, curtain, () => true, k => k == key ? short.MinValue : (short)0));
+        foreach (var denied in new[] { lockedConsole, curtain with { Locked = false }, curtain with { Locked = null },
+            curtain with { SessionId = 2, ConsoleSessionId = 2 }, curtain with { ConsoleSessionId = 2 },
+            curtain with { ConnectionState = 4 }, curtain with { AllowSecureDesktop = true },
+            curtain with { InputDesktop = null }, curtain with { ThreadDesktop = "Other" } })
+            Check(!WindowsLockScreen.CanDismiss(curtain, denied, () => throw new IOException("Unexpected foreground check"), _ => 0));
         var signIn = lockedConsole with { Locked = null, ConnectionState = 1 };
         var signInCapture = new ServiceDesktopWorker.SecureCaptureScope(
             snapshot => ServiceDesktopWorker.SignInDesktop(snapshot, 1, () => true), ServiceInputDesktop.LockedConsole);

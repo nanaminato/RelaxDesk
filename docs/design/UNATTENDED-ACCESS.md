@@ -45,6 +45,8 @@ Windows 返回会话子系统忙（7024）时，Broker 在同一有界请求中�
 
 锁屏 Worker 租约必须承接同一条完成挑战的本机管道。Broker 在启动和每次心跳时重查机器授权与控制台会话，并从受保护的部署中启动 Worker。Worker 只认该活动控制台的锁屏范围。Host 用原 TLS 连接承接 Worker 的画面和输入。锁屏会话不授予剪贴板、文件和音频功能。解锁后同一连接可继续传送普通桌面，功能范围维持到连接结束。Windows 是否要求安全注意序列仍按目标机器的现有策略执行。
 
+Windows 11 Home 锁屏后可能先在 Default 桌面显示系统锁屏壁纸。Broker 验证设备证明并确认原控制台后，普通权限 Host 复核该控制台仍锁定、前台程序为 Windows 系统目录下的 LockApp.exe，且没有按住修饰键或空格，才提交一次固定的空格按下和释放，请求显示登录框。此时不传送 Default 画面或远程输入。Worker 仍须独立核实 Winlogon 桌面。诊断日志中的 `locked_console_curtain` 只表示请求结果。锁屏连接协商 QUIC 时仅用它发送视频，控制保留在 TLS 上。
+
 锁屏连接呈现画面后，Viewer 工具栏可显式请求 `Ctrl+Alt+Del`。请求经过当前输入代次和锁屏 Broker 租约，Broker 确认同账户控制台仍锁定才调用 Windows 的 `SendSAS`。Windows 根据现有系统策略决定是否处理，该 API 不返回实际送达状态。 [Microsoft SendSAS 文档](https://learn.microsoft.com/en-us/windows/win32/api/sas/nf-sas-sendsas)
 
 锁屏 Worker 的首帧探测允许锁屏画面或桌面切换状态。Host 丢弃探测帧，等待 Viewer 确认实际呈现的显示代次后才接受输入。解锁过渡会清除旧输入代次。Broker 等到旧 Worker 确认退出才释放该会话的 Worker 槽位，退出无法确认时会记录并保留槽位。

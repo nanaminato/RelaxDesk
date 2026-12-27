@@ -695,6 +695,9 @@ internal sealed class HostAdmission(HostMediaIdentity identity, ShellBridge shel
             var worker = await AdminInputLauncher.StartLockedConsole(Guid.NewGuid(),
                 async token =>
                 {
+                    // The broker invokes display selection only after validating
+                    // the device proof and recovering the original console.
+                    WindowsLockScreen.RequestSignIn(token, HostSessionLog.Write);
                     try
                     {
                         selection = await WindowsDisplaySelection.WaitForConsoleOutput(display, TimeSpan.FromSeconds(3), token, _lockedDisplayIdentity);
