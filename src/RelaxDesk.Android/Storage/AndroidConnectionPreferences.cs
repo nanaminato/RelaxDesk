@@ -27,6 +27,7 @@ internal static class AndroidConnectionPreferences
     const string KeyAutomatic = "automatic";
     const string KeyMaximumHeight = "maximum_height";
     const string KeyAllowResolutionReduction = "allow_resolution_reduction";
+    const string KeyForceSdr = "force_sdr";
     const string KeyEncoderPreference = "encoder_preference";
     const string KeyCodecPriority = "codec_priority";
     const string KeyGopSeconds = "gop_seconds";
@@ -45,6 +46,21 @@ internal static class AndroidConnectionPreferences
         AutoCodecPriority.HevcH264,
         AutoCodecPriority.H264Hevc
     ];
+
+    // Independent of the bitrate and codec presets.
+    public static bool ReadForceSdr(Context context)
+    {
+        using var prefs = context.GetSharedPreferences(PrefsName, FileCreationMode.Private);
+        return prefs?.GetBoolean(KeyForceSdr, false) ?? false;
+    }
+
+    public static void WriteForceSdr(Context context, bool enabled)
+    {
+        using var prefs = context.GetSharedPreferences(PrefsName, FileCreationMode.Private);
+        using var editor = prefs?.Edit();
+        editor?.PutBoolean(KeyForceSdr, enabled);
+        editor?.Apply();
+    }
 
     public static AndroidVideoPreferences ReadVideoPreferences(Context context)
     {

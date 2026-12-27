@@ -18,6 +18,10 @@ internal static class AndroidVideoSettingsTests
         Check(RelaxDesk.Mobile.ControlHeartbeat.Cadence(false, true).TotalSeconds == 1);
         Check(RelaxDesk.Mobile.ControlHeartbeat.Cadence(true, true).TotalSeconds == 3);
         Check(RelaxDesk.Mobile.ControlHeartbeat.Cadence(false, false).TotalSeconds == 5);
+        Check(AndroidVideoPreferences.ShouldOfferHdr(true, false, () => true));
+        Check(!AndroidVideoPreferences.ShouldOfferHdr(true, false, () => false));
+        Check(!AndroidVideoPreferences.ShouldOfferHdr(false, false, () => throw new Exception("No HEVC offer")));
+        Check(!AndroidVideoPreferences.ShouldOfferHdr(true, true, () => throw new Exception("Forced SDR must skip HDR probing")));
         var clock = new Clock();
         List<Packet> sent = [];
         AndroidVideoSettings settings = null!;

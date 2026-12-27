@@ -32,6 +32,8 @@ internal sealed partial class RemoteDesktopSession : IDisposable
     readonly object inputLock = new();
     readonly object surfaceLock = new();
     public Func<global::Android.Views.Display?> HdrDisplay { get; init; } = () => null;
+    public bool ForceSdr { get; init; }
+    volatile bool presentedHdr;
     Surface? currentSurface;
 
     BoundedAvcQueue? videoQueue;
@@ -122,6 +124,7 @@ internal sealed partial class RemoteDesktopSession : IDisposable
             string text = OriginalPicture ? AndroidStrings.Get("video_original_picture") : settings is null ? "…" :
                 $"{settings.Current.FramesPerSecond} FPS · {settings.Current.Bitrate / 1_000_000d:0.##} Mbps" +
                 (settings.Pending ? " …" : "");
+            if (!OriginalPicture && HasPresentedFrame) text += presentedHdr ? " · HDR" : " · SDR";
             if (settings?.LargeFrameProtection == true && settings.Current.MaximumHeight is int height)
                 text += $" · ≤{height}p";
             if (settings?.LimitDescription is { } limits) text += $" · {limits}";
@@ -207,6 +210,13 @@ internal sealed partial class RemoteDesktopSession : IDisposable
             controlQueue.TryWrite(InputProtocol.Encode(item, seq, gen));
         }
         InputsReleased?.Invoke();
+    }
+
+    public void RequestSdrMapping()
+    {
+        if (videoQueue?.TryRejectHdr() != true) return;
+        if (!controlQueue.TryWrite(new Packet("keyframe-v2", Sequence: Interlocked.Increment(ref sequence), HevcHdr: true)))
+            sessionCts?.Cancel();
     }
 
     public void RequestKeyFrame()

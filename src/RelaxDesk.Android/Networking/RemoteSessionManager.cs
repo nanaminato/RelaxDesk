@@ -131,6 +131,7 @@ internal sealed class RemoteSessionManager
         var prepared = new RemoteDesktopSession
         {
             HdrDisplay = () => view?.Window?.DecorView?.Display,
+            ForceSdr = AndroidConnectionPreferences.ReadForceSdr(context),
             PictureMode = pictureMode,
             AudioQuality = AudioQualityPreference.Read(context),
             VideoProfile = videoProfile,

@@ -464,6 +464,17 @@ public sealed partial class RemoteSessionActivity
             BottomMargin = Dp(6)
         });
 
+        Switch? forceSdr = null;
+        if (pictureMode is AndroidPictureMode.Auto or AndroidPictureMode.Hevc)
+        {
+            forceSdr = FluentUi.Toggle(this, p, AndroidStrings.Get("video_force_sdr"),
+                AndroidConnectionPreferences.ReadForceSdr(this));
+            layout.AddView(forceSdr);
+            var hint = FluentUi.Text(this, AndroidStrings.Get("video_force_sdr_hint"), 12.5f, p.SecondaryText);
+            hint.SetPadding(Dp(4), 0, Dp(4), Dp(6));
+            layout.AddView(hint);
+        }
+
         layout.AddView(FluentUi.SectionLabel(this, p, AndroidStrings.Get("video_fps")));
         var fps = FluentUi.StyledSpinner(this, p, VideoFrameRates.Select(value => $"{value} FPS").ToArray());
         fps.SetSelection(Math.Max(0, Array.IndexOf(VideoFrameRates, videoPreferences.FramesPerSecond)));
@@ -537,10 +548,19 @@ public sealed partial class RemoteSessionActivity
             {
                 int? maximumHeight = resolution is null ? videoPreferences.MaximumHeight : VideoMaximumHeights[resolution.SelectedItemPosition];
                 bool allowResolutionReduction = autoResolution?.Checked ?? videoPreferences.AllowResolutionReduction;
-                videoPreferences = new(VideoFrameRates[fps.SelectedItemPosition], VideoBitrates[bitrate.SelectedItemPosition],
+                if (forceSdr is not null)
+                {
+                    AndroidConnectionPreferences.WriteForceSdr(this, forceSdr.Checked);
+                    if (forceSdr.Checked) session?.RequestSdrMapping();
+                }
+                var updated = new AndroidVideoPreferences(VideoFrameRates[fps.SelectedItemPosition], VideoBitrates[bitrate.SelectedItemPosition],
                     automatic.Checked, maximumHeight, allowResolutionReduction);
-                AndroidConnectionPreferences.WriteVideoPreferences(this, videoPreferences);
-                session?.ConfigureVideo(videoPreferences);
+                if (updated != videoPreferences)
+                {
+                    videoPreferences = updated;
+                    AndroidConnectionPreferences.WriteVideoPreferences(this, videoPreferences);
+                    session?.ConfigureVideo(videoPreferences);
+                }
                 sheet.Dismiss();
             }));
 

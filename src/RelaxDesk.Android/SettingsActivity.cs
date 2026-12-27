@@ -160,6 +160,10 @@ public sealed partial class SettingsActivity : Activity
         AddOption(Resource.Drawable.ic_fluent_check_circle_24, "settings_experience_preset",
             AndroidStrings.Get(PresetKey(currentPreset)), ShowExperiencePresetDialog);
         AddOption(Resource.Drawable.ic_fluent_image_24, "video_picture_mode", currentPicture, ShowPictureModeDialog);
+        if (pictureMode is AndroidPictureMode.Auto or AndroidPictureMode.Hevc)
+            AddOption(Resource.Drawable.ic_fluent_desktop_24, "video_hdr_display",
+                AndroidStrings.Get(AndroidConnectionPreferences.ReadForceSdr(this) ? "video_force_sdr" : "video_hdr_auto"),
+                ShowHdrDialog);
         if (pictureMode == AndroidPictureMode.Auto)
         {
             AddOption(Resource.Drawable.ic_fluent_refresh_24, "video_auto_codec_priority",
@@ -513,6 +517,21 @@ public sealed partial class SettingsActivity : Activity
         AndroidPictureMode.RgbLossless => "video_original_picture",
         _ => "video_standard_picture"
     };
+
+    void ShowHdrDialog()
+    {
+        string[] choices = [AndroidStrings.Get("video_hdr_auto"), AndroidStrings.Get("video_force_sdr")];
+        AndroidTheme.CreateDialogBuilder(this)
+            .SetTitle(AndroidStrings.Get("video_hdr_display"))!
+            .SetSingleChoiceItems(choices, AndroidConnectionPreferences.ReadForceSdr(this) ? 1 : 0, (sender, e) =>
+            {
+                AndroidConnectionPreferences.WriteForceSdr(this, e.Which == 1);
+                (sender as Dialog)?.Dismiss();
+                ShowSettings();
+            })!
+            .SetNegativeButton(AndroidStrings.Get("cancel"), (_, _) => { })!
+            .Show();
+    }
 
     void ShowPictureModeDialog()
     {

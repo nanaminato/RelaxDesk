@@ -130,7 +130,22 @@ Check(hdrGate.Accept(Hevc(1, true) with { HevcHdr = true }) == FrameAction.Recon
 Check(hdrGate.Accept(Hevc(2)) == FrameAction.Drop, "SDR transition requires fresh parameter sets");
 Check(hdrGate.Accept(Hevc(3, true)) == FrameAction.Reconfigure, "SDR keyframe rebuilds the Main10 decoder");
 Check(hdrGate.Accept(Hevc(4) with { HevcHdr = true }) == FrameAction.Drop, "Reject HDR delta after SDR");
+var hdrQueue = new BoundedAvcQueue(allowHevc: true, allowHdr: true,
+    onKeyFrameNeeded: () => throw new Exception("HDR withdrawal already requests its own keyframe"));
+Check(hdrQueue.TryEnqueue(Hevc(1, true) with { HevcHdr = true }, out _), "Queue negotiated HDR");
+Check(hdrQueue.TryDequeue(out var hdrWork), "HDR ready for decode");
+Check(hdrQueue.TryEnqueue(Hevc(2) with { HevcHdr = true }, out _), "Pending HDR delta");
+Check(hdrQueue.TryRejectHdr() && !hdrQueue.TryRejectHdr(), "Only one HDR withdrawal per session");
+Check(!hdrQueue.IsCurrent(hdrWork) && hdrQueue.Depth == 0 && hdrQueue.WaitingForBootstrap,
+    "Switching to SDR invalidates old HDR work");
+Check(!hdrQueue.TryEnqueue(Hevc(3, true) with { HevcHdr = true }, out _), "In-flight HDR keyframe ignored");
+Check(hdrQueue.TryEnqueue(Hevc(4, true), out _), "SDR keyframe accepted after withdrawal");
+Check(hdrQueue.TryDequeue(out var sdrWork) &&
+      sdrWork.Action == FrameAction.Reconfigure && !sdrWork.Frame.HevcHdr, "SDR HEVC remains available");
+Check(!hdrQueue.TryRejectHdr() && hdrQueue.IsCurrent(sdrWork), "Late fallback cannot discard the SDR bootstrap");
 var hevcQueue = new BoundedAvcQueue(allowHevc: true);
+Check(!hevcQueue.TryRejectHdr() && !hevcQueue.TryEnqueue(Hevc(1, true) with { HevcHdr = true }, out _),
+    "Forced SDR and legacy sessions never withdraw or accept HDR");
 Check(hevcQueue.TryEnqueue(Hevc(1, true), out _), "Queue negotiates HEVC");
 Check(hevcQueue.TryDequeue(out var firstHevc), "HEVC is queued for decoding");
 hevcQueue.RejectHevc();

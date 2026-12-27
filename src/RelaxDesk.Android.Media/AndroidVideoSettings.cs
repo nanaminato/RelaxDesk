@@ -6,6 +6,9 @@ namespace RelaxDesk.Mobile.Media;
 public sealed record AndroidVideoPreferences(int FramesPerSecond = 30, int Bitrate = 8_000_000, bool Automatic = false,
     int? MaximumHeight = null, bool AllowResolutionReduction = false)
 {
+    public static bool ShouldOfferHdr(bool offerHevc, bool forceSdr, Func<bool> canDecodeHdr) =>
+        offerHevc && !forceSdr && canDecodeHdr();
+
     public AndroidVideoPreferences Validate()
     {
         VideoSettingsProtocol.Validate(new(FramesPerSecond, Bitrate, 1, MaximumHeight));

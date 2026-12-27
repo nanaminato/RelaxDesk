@@ -36,7 +36,7 @@ public sealed class BoundedAvcQueue
     readonly Action? onKeyFrameNeeded;
     readonly Action<VideoDropReason>? onFrameDropped;
 
-    bool completed, hevcRejected, av1Rejected;
+    bool completed, hevcRejected, av1Rejected, hdrAllowed;
     bool awaitingKeyFrame = true;
     readonly KeyFrameRecovery recovery;
     public bool BootstrapStalled(TimeSpan sincePresentation)
@@ -59,12 +59,14 @@ public sealed class BoundedAvcQueue
         int capacity = 2,
         Action? onKeyFrameNeeded = null,
         Action<VideoDropReason>? onFrameDropped = null,
-        TimeSpan? maximumResidence = null, TimeProvider? clock = null, bool allowHevc = false, bool allowAv1 = false)
+        TimeSpan? maximumResidence = null, TimeProvider? clock = null, bool allowHevc = false, bool allowAv1 = false,
+        bool allowHdr = false)
     {
         if (capacity < 1 || capacity > 8)
             throw new ArgumentOutOfRangeException(nameof(capacity), "Low-latency video queue capacity must be between 1 and 8.");
         this.capacity = capacity;
         frameGate = new(allowHevc, allowAv1);
+        hdrAllowed = allowHevc && allowHdr;
         this.clock = clock ?? TimeProvider.System;
         recovery = new(this.clock);
         this.maximumResidence = maximumResidence ?? TimeSpan.FromMilliseconds(50);
@@ -95,11 +97,17 @@ public sealed class BoundedAvcQueue
 
     public void RejectAv1() => Reset(rejectHevc: false, rejectAv1: true);
 
-    void Reset(bool rejectHevc, bool rejectAv1)
+    // The decoder and the user can withdraw HDR concurrently. Close admission
+    // and invalidate queued HDR work under the same lock as TryEnqueue.
+    public bool TryRejectHdr() => Reset(rejectHevc: false, rejectAv1: false, rejectHdr: true);
+
+    bool Reset(bool rejectHevc, bool rejectAv1, bool rejectHdr = false)
     {
         bool notify = false;
         lock (gateLock)
         {
+            if (rejectHdr && (completed || !hdrAllowed)) return false;
+            if (rejectHdr || rejectHevc) hdrAllowed = false;
             hevcRejected |= rejectHevc;
             av1Rejected |= rejectAv1;
             Interlocked.Increment(ref recoveryGeneration);
@@ -115,7 +123,8 @@ public sealed class BoundedAvcQueue
                 notify = true;
             }
         }
-        if (notify && !rejectHevc && !rejectAv1) RequestBootstrap();
+        if (notify && !rejectHevc && !rejectAv1 && !rejectHdr) RequestBootstrap();
+        return true;
     }
 
     // Lost bootstrap frames can leave valid deltas arriving indefinitely.
@@ -141,7 +150,8 @@ public sealed class BoundedAvcQueue
 
         lock (gateLock)
         {
-            if (completed || (hevcRejected && frame.Codec == MediaCodec.Hevc) || (av1Rejected && frame.Codec == MediaCodec.Av1))
+            if (completed || (frame.HevcHdr && !hdrAllowed) ||
+                (hevcRejected && frame.Codec == MediaCodec.Hevc) || (av1Rejected && frame.Codec == MediaCodec.Av1))
             {
                 dropReason = VideoDropReason.StaleGeneration;
                 return false;
