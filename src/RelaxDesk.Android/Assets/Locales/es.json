@@ -407,7 +407,7 @@
   "text_injection_status_unavailable": "Entrada no disponible. Compruebe si se envió parte del texto.",
   "text_injection_status_partial": "Es posible que solo se enviara una parte. Revise la ventana de destino.",
   "text_injection_status_rejected": "Entrada rechazada. No se envió nada.",
-  "text_injection_status_unknown": "Resultado desconocido. Revise la ventana de destino.",
+  "text_injection_status_unknown": "No se confirmó la última entrada de texto. Es posible que el texto ya aparezca en la ventana de destino.",
   "send_text_to_remote_clipboard": "Enviar texto al portapapeles remoto",
   "send_text_to_remote_clipboard_hint": "Escriba el texto para enviar al portapapeles remoto",
   "send_text_to_remote_clipboard_notice": "Se reemplazará el portapapeles de Windows remoto. La máquina virtual requiere el portapapeles compartido. Máximo de 1024 unidades UTF-16.",

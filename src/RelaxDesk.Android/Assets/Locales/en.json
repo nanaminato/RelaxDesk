@@ -408,7 +408,7 @@
   "text_injection_status_unavailable": "Input unavailable. Check for partial input before trying again.",
   "text_injection_status_partial": "Input may be incomplete. Check the target window first.",
   "text_injection_status_rejected": "Input rejected. Nothing was sent.",
-  "text_injection_status_unknown": "Input result unknown. Check the target window.",
+  "text_injection_status_unknown": "No confirmation for the last text input. The text may already be in the target window.",
   "send_text_to_remote_clipboard": "Send text to remote clipboard",
   "send_text_to_remote_clipboard_hint": "Enter text to place on the remote clipboard",
   "send_text_to_remote_clipboard_notice": "This replaces the remote Windows clipboard. Pasting inside a VM requires clipboard sharing. Limit of 1024 UTF-16 units.",

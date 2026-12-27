@@ -19,6 +19,8 @@ namespace RelaxDesk.Mobile;
 
 public sealed partial class RemoteSessionActivity
 {
+    TextInjectionNotices? textNotices;
+
     bool HasLanPermission() =>
         (int)Build.VERSION.SdkInt < 37 || CheckSelfPermission(LanPermission) == Permission.Granted;
 
@@ -160,7 +162,7 @@ public sealed partial class RemoteSessionActivity
             if (ReferenceEquals(session, prepared) && !IsFinishing && inputRouter is not null)
                 inputRouter.SupportsHostTextInjectionPolicy = prepared.SupportsTextInjectionPolicy;
         });
-        var notices = new TextInjectionNotices(prepared.LastTextSequence);
+        var notices = textNotices = new TextInjectionNotices(prepared.LastTextSequence);
         Toast? textToast = null;
         bool bound = true;
         prepared.TextInjectionStatusReceived += OnTextInjectionStatus;
@@ -175,7 +177,6 @@ public sealed partial class RemoteSessionActivity
                 TextInjectionProtocol.StatusUnavailable => "text_injection_status_unavailable",
                 TextInjectionProtocol.StatusPartial => "text_injection_status_partial",
                 TextInjectionProtocol.StatusRejected => "text_injection_status_rejected",
-                TextInjectionProtocol.StatusUnknown => "text_injection_status_unknown",
                 _ => null
             };
             textToast?.Cancel();
@@ -239,6 +240,7 @@ public sealed partial class RemoteSessionActivity
             prepared.InputsReleased -= OnInputsReleased;
             prepared.Established -= OnEstablished;
             bound = false;
+            textNotices = null;
             textToast?.Cancel();
             prepared.TextInjectionStatusReceived -= OnTextInjectionStatus;
             prepared.FirstFramePresented -= OnFirstFramePresented;

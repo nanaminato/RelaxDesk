@@ -79,6 +79,12 @@ public sealed partial class RemoteSessionActivity
                 ExternalInputPreferences.ReadKeyboardInputMode(this, deviceId),
                 session?.SupportsTextInjectionPolicy == true),
             ShowKeyboardInputModeDialog, chevron: true);
+        if (textNotices?.ResultUnknown == true)
+        {
+            var note = FluentUi.Text(this, AndroidStrings.Get("text_injection_status_unknown"), 12.5f, palette.SecondaryText);
+            note.SetPadding(Dp(54), 0, Dp(8), Dp(6));
+            body.AddView(note);
+        }
         if (deviceId != Guid.Empty && DeviceThumbnailStore.IsEnabled(this))
         {
             Row(Resource.Drawable.ic_fluent_camera_24, "session_capture_thumbnail", null,

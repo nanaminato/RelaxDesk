@@ -407,7 +407,7 @@
   "text_injection_status_unavailable": "入力できません。一部入力された可能性があります。",
   "text_injection_status_partial": "一部だけ入力された可能性があります。対象のウィンドウを確認してください。",
   "text_injection_status_rejected": "入力が拒否されました。何も送信していません。",
-  "text_injection_status_unknown": "入力結果は不明です。対象のウィンドウを確認してください。",
+  "text_injection_status_unknown": "直前のテキスト入力の結果を確認できません。すでに入力されている可能性があります。",
   "send_text_to_remote_clipboard": "リモートクリップボードに送信",
   "send_text_to_remote_clipboard_hint": "リモートクリップボードに書き込む文字を入力",
   "send_text_to_remote_clipboard_notice": "リモート Windows のクリップボードを上書きします。仮想マシンでは共有設定が必要です。上限は UTF-16 で 1024 単位です。",

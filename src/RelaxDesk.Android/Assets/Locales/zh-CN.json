@@ -407,7 +407,7 @@
   "text_injection_status_unavailable": "输入不可用，可能已部分发送。请先检查目标窗口。",
   "text_injection_status_partial": "可能已部分输入，请先核对目标窗口。",
   "text_injection_status_rejected": "输入被拒绝，未发送。",
-  "text_injection_status_unknown": "输入结果未知，请检查目标窗口。",
+  "text_injection_status_unknown": "上次文本输入未收到执行回执，文字可能已输入。",
   "send_text_to_remote_clipboard": "发送文字到远程剪贴板",
   "send_text_to_remote_clipboard_hint": "输入要写入宿主机剪贴板的文字",
   "send_text_to_remote_clipboard_notice": "将覆盖远端 Windows 剪贴板。虚拟机需启用剪贴板共享。最多 1024 个 UTF-16 单元。",

@@ -370,6 +370,19 @@ internal static class KeyboardInputEngineTests
             "Independent failures are never throttled");
         Check(!Notice(13, TextInjectionProtocol.StatusPartial) && !Notice(19, TextInjectionProtocol.StatusRejected),
             "Duplicate or unsent sequence ignored");
+        Check(!Notice(14, TextInjectionProtocol.StatusUnknown) && notices.ResultUnknown,
+            "Unconfirmed worker input is passive even on first receipt");
+        Check(!notices.Accept(15, 18, TextInjectionProtocol.StatusUnknown, 15000) && notices.ResultUnknown,
+            "Typing after the old cooldown cannot cause an unknown toast");
+        Check(!Notice(14, TextInjectionProtocol.StatusUnicode) && notices.ResultUnknown,
+            "Passive receipts still advance the sequence");
+        Check(Notice(16, TextInjectionProtocol.StatusRejected) && !notices.ResultUnknown &&
+            Notice(17, TextInjectionProtocol.StatusRejected), "Explicit rejections are never hidden");
+        Check(!Notice(18, TextInjectionProtocol.StatusUnknown) && notices.ResultUnknown &&
+            notices.Accept(19, 19, TextInjectionProtocol.StatusUnicode, 16000) && !notices.ResultUnknown,
+            "Confirmed submission clears the passive note");
+        Check(!new RelaxDesk.Mobile.Media.TextInjectionNotices(19).ResultUnknown,
+            "An old binding cannot leak its result");
 
         return checks;
     }

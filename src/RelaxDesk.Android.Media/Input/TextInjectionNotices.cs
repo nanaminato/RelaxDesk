@@ -10,12 +10,20 @@ public sealed class TextInjectionNotices(long initialSequence)
     private string? _last;
     private long _shownAt;
 
+    public bool ResultUnknown => _last == TextInjectionProtocol.StatusUnknown;
+
     public bool Accept(long sequence, long sent, string status, long now)
     {
         if (sequence <= _sequence || sequence > sent) return false;
         _sequence = sequence;
-        if (status == _last && now - _shownAt < 500 &&
-            status is TextInjectionProtocol.StatusUnicodeFallback or TextInjectionProtocol.StatusUnknown)
+        // A worker may only acknowledge forwarding. Keep that information in
+        // the input menu without interrupting typing or cancelling a failure.
+        if (status == TextInjectionProtocol.StatusUnknown)
+        {
+            _last = status;
+            return false;
+        }
+        if (status == _last && now - _shownAt < 500 && status == TextInjectionProtocol.StatusUnicodeFallback)
             return false;
         _last = status;
         _shownAt = now;

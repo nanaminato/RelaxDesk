@@ -407,7 +407,7 @@
   "text_injection_status_unavailable": "Saisie indisponible. Vérifiez si une partie du texte a été envoyée.",
   "text_injection_status_partial": "Saisie potentiellement partielle. Vérifiez la fenêtre cible.",
   "text_injection_status_rejected": "Saisie refusée. Aucun envoi.",
-  "text_injection_status_unknown": "Résultat de la saisie inconnu. Vérifiez la fenêtre cible.",
+  "text_injection_status_unknown": "La dernière saisie n’a pas été confirmée. Le texte peut déjà apparaître dans la fenêtre cible.",
   "send_text_to_remote_clipboard": "Envoyer au presse-papiers distant",
   "send_text_to_remote_clipboard_hint": "Saisissez le texte à placer dans le presse-papiers distant",
   "send_text_to_remote_clipboard_notice": "Le presse-papiers Windows distant sera remplacé. Activez le partage du presse-papiers pour la machine virtuelle. Limite de 1024 unités UTF-16.",
