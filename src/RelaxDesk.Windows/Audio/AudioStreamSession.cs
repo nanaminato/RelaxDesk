@@ -102,14 +102,16 @@ public sealed class AudioStreamSession:IAsyncDisposable
     public void SetOpusBitrate(int bitrate)
     {
         if (!_sending || !_useOpus) throw new InvalidOperationException("Opus capture is not active");
-        if (bitrate is < 64000 or > 256000) throw new ArgumentOutOfRangeException(nameof(bitrate));
+        if (bitrate is < SystemAudioFormat.MinimumOpusBitrate or > SystemAudioFormat.MaximumOpusBitrate)
+            throw new ArgumentOutOfRangeException(nameof(bitrate));
         Volatile.Write(ref _targetBitrate, bitrate);
     }
 
     public void SetOpusLossPercent(int percent)
     {
         if (_datagrams is null || !_sending || !_useOpus) throw new InvalidOperationException("Opus datagram capture is not active");
-        if (percent is < 0 or > 20) throw new ArgumentOutOfRangeException(nameof(percent));
+        if (percent is < 0 or > SystemAudioFormat.MaximumOpusLossPercent)
+            throw new ArgumentOutOfRangeException(nameof(percent));
         Volatile.Write(ref _opusLossPercent, percent);
     }
 

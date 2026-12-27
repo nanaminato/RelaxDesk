@@ -16,12 +16,16 @@ public static class SystemAudioFormat
     public const int FrameSamples = 960;
     public const int PcmBytes = FrameSamples * AudioProtocol.FrameBytes;
     public const int MaximumOpusBytes = 1275;
+    // Runtime encoder targets can fall below the lowest fixed quality offer.
+    public const int MinimumOpusBitrate = 32_000;
+    public const int MaximumOpusBitrate = 256_000;
+    public const int MaximumOpusLossPercent = 30;
 
     public static int InitialBitrate(SystemAudioQuality quality) => quality switch
     {
         SystemAudioQuality.DataSaver => 64_000,
         SystemAudioQuality.Automatic or SystemAudioQuality.Standard => 128_000,
-        SystemAudioQuality.High => 256_000,
+        SystemAudioQuality.High => MaximumOpusBitrate,
         SystemAudioQuality.Lossless => 0,
         _ => throw new ArgumentOutOfRangeException(nameof(quality))
     };

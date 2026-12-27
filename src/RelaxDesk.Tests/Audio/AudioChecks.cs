@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using RelaxDesk.Core.Audio;
+using RelaxDesk.Core.Transport;
 
 namespace RelaxDesk.Tests.Audio;
 
@@ -109,6 +110,20 @@ internal static class AudioChecks
         Check(SystemAudioFormat.ParseBitrate(SystemAudioFormat.Offer(SystemAudioQuality.DataSaver)) == 64_000);
         Check(SystemAudioFormat.ParseBitrate(SystemAudioFormat.Offer(SystemAudioQuality.High)) == 256_000);
         Check(SystemAudioFormat.Offer(SystemAudioQuality.Lossless) is null);
+        // Lower runtime targets do not introduce new handshake formats.
+        Check(SystemAudioFormat.ParseBitrate("audio-opus-stereo-20ms-v1-32") == 0);
+        Check(SystemAudioFormat.ParseBitrate("audio-opus-stereo-20ms-v1-48") == 0);
+        for (int loss = 0; loss <= 100; loss++)
+        {
+            var controller = new QuicBitrateController();
+            controller.Observe(new QuicSendStatistics(100, 0));
+            controller.Observe(new QuicSendStatistics(200, (ulong)loss));
+            int expected = loss >= 10 ? 32_000 : loss >= 5 ? 48_000 : loss >= 2 ? 64_000 : 128_000;
+            Check(controller.AudioBitrate == expected &&
+                expected is >= SystemAudioFormat.MinimumOpusBitrate and <= SystemAudioFormat.MaximumOpusBitrate);
+            Check(controller.AudioLossPercent is >= 0 and <= SystemAudioFormat.MaximumOpusLossPercent);
+            if (loss >= 30) Check(controller.AudioLossPercent == 30);
+        }
         return assertions;
     }
 }

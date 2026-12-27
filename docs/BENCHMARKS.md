@@ -156,6 +156,8 @@ dotnet run --project src/RelaxDesk.Tests -c Release -- --audio-core-contracts
 & $smoke --system-audio-codec-benchmark
 ```
 
+使用包含 `opus.dll` 的 Smoke 运行 `--audio-stream-contracts`，确认输出包含 `PASS automatic Opus datagram bitrate, loss and recovery`。测试使用合成采集端和真实 Opus 编码器，覆盖自动音质 128、64、48、32 kbps、最高 30% 丢包补偿参数及恢复。32 和 48 kbps 仅用于运行时自适应，固定音质协商保持不变。缺少原生库时此项会报告跳过。
+
 ### 未测试的完整场景
 
 - 在 Windows Home 双机和 Android 真机分别运行 PCM、Opus 可靠流和 Datagram，覆盖 LAN、P2P、Relay 和移动网络。用同一路径和 workload 对照基础版本，重复执行延时、抖动、乱序和突发丢包，验证 FEC 实际产出、播放间隙及恢复耗时。弱网注入步骤见[弱网测试](../docs/benchmarks/WEAK-NETWORK-TESTING.md)。

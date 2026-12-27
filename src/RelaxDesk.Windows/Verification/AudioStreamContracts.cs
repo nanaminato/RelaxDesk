@@ -3,12 +3,21 @@ using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
 using RelaxDesk.Core.Audio;
+using RelaxDesk.Core.Transport;
 using RelaxDesk.Windows.Audio;
 
 namespace RelaxDesk.Windows.Verification;
 
 public static class AudioStreamContracts
 {
+    private sealed class AudioCarrier : IQuicDatagrams
+    {
+        public Task<int> WaitForBudget(CancellationToken cancellation) => Task.FromResult(1200);
+        public ValueTask SendAsync(ReadOnlyMemory<byte> data, CancellationToken cancellation) => ValueTask.CompletedTask;
+        public ValueTask<ReadOnlyMemory<byte>> ReceiveAsync(CancellationToken cancellation) => throw new NotSupportedException();
+        public void Dispose() { }
+    }
+
     private sealed class FirstWriteGate : MemoryStream
     {
         public int Writes { get; private set; }
@@ -173,6 +182,56 @@ public static class AudioStreamContracts
                 line.EndsWith("writes_ge_20ms=1 writes_ge_50ms=1")),
                 "The blocked write did not appear in the corresponding write-duration window");
         }
+        if (SystemAudioOpus.IsPackaged)
+        {
+            await WithPair(async (writer, _) =>
+            {
+                var capture = new Endpoint();
+                using var carrier = new AudioCarrier();
+                var path = new OpusAudioDatagrams(carrier, 1200, "audio-adaptation");
+                await using var sender = new AudioStreamSession(writer, true, () => capture, timeout.Token,
+                    opusBitrate: SystemAudioFormat.ParseBitrate(SystemAudioFormat.AutomaticOffer), datagrams: path);
+                var controller = new QuicBitrateController();
+                ulong sent = 100, lost = 0;
+                controller.Observe(new QuicSendStatistics(sent, lost));
+                long sequence = 0;
+                async Task Window(ulong losses, int expectedBitrate, int expectedLoss)
+                {
+                    sent += 100;
+                    lost += losses;
+                    controller.Observe(new QuicSendStatistics(sent, lost));
+                    Check(controller.AudioBitrate == expectedBitrate && controller.AudioLossPercent == expectedLoss,
+                        $"Unexpected Opus adaptation for {losses}% loss");
+                    sender.SetOpusBitrate(controller.AudioBitrate);
+                    sender.SetOpusLossPercent(controller.AudioLossPercent);
+                    capture.Capture.Enqueue(new(++sequence, sequence * 200_000, false,
+                        Enumerable.Repeat((byte)42, SystemAudioFormat.PcmBytes).ToArray()));
+                    await Until(() => sender.Packets == sequence || sender.Completion.IsCompleted);
+                    Check(sender.Packets == sequence && sender.Failure is null, "Opus transport failed during adaptation");
+                }
+                await Window(0, 128_000, 0);
+                await Window(2, 64_000, 2);
+                await Window(8, 48_000, 8);
+                await Window(10, 32_000, 10);
+                await Window(40, 32_000, 30);
+                await Window(0, 64_000, 26);
+                for (int i = 0; i < 4; i++) await Window(0, 64_000, 0);
+                await Window(0, 128_000, 0);
+                void Reject(Action action)
+                {
+                    try { action(); }
+                    catch (ArgumentOutOfRangeException) { checks++; return; }
+                    throw new IOException("Out-of-policy Opus setting accepted");
+                }
+                sender.SetOpusBitrate(256_000);
+                Reject(() => sender.SetOpusBitrate(31_999));
+                Reject(() => sender.SetOpusBitrate(256_001));
+                Reject(() => sender.SetOpusLossPercent(-1));
+                Reject(() => sender.SetOpusLossPercent(31));
+                Console.WriteLine($"PASS automatic Opus datagram bitrate, loss and recovery ({sequence} encoded packets)");
+            });
+        }
+        else Console.WriteLine("SKIP automatic Opus datagram adaptation (opus.dll unavailable)");
         Console.WriteLine($"PASS {checks} audio stream contracts including four-stage accounting and blocked-write queue eviction; synthetic endpoints, no physical sound claim");
     }
 }

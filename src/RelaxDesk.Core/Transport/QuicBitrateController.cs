@@ -1,3 +1,5 @@
+using RelaxDesk.Core.Audio;
+
 namespace RelaxDesk.Core.Transport;
 
 // Samples are consecutive windows of cumulative MsQuic sender counters.
@@ -148,13 +150,14 @@ public sealed class QuicBitrateController
     {
         int scale = Volatile.Read(ref _scale);
         if (lossRatio >= 0.01)
-            AudioLossPercent = Math.Max(AudioLossPercent, Math.Clamp((int)Math.Ceiling(lossRatio * 100), 2, 30));
+            AudioLossPercent = Math.Max(AudioLossPercent,
+                Math.Clamp((int)Math.Ceiling(lossRatio * 100), 2, SystemAudioFormat.MaximumOpusLossPercent));
         else if (_healthyWindows >= 2)
             AudioLossPercent = 0;
         else
             AudioLossPercent = Math.Max(0, AudioLossPercent - 4);
 
-        AudioBitrate = scale <= 250 || lossRatio >= 0.10 ? 32_000
+        AudioBitrate = scale <= 250 || lossRatio >= 0.10 ? SystemAudioFormat.MinimumOpusBitrate
             : scale <= 500 || lossRatio >= 0.05 ? 48_000
             : scale <= 750 || lossRatio >= 0.02 ? 64_000
             : 128_000;
