@@ -20,7 +20,7 @@ using RelaxDesk.Tests.Transport;
 switch (args)
 {
 #if WINDOWS
-    case ["--relay-header-fixture", var native]:
+    case ["--relay-header-fixture" or "--relay-ipv6-fixture", var native]:
         System.Runtime.InteropServices.NativeLibrary.SetDllImportResolver(
             typeof(RelaxDesk.Windows.Transport.WindowsQuicDatagrams).Assembly,
             (name, _, _) => name == "RelaxDesk.Native.dll" ? System.Runtime.InteropServices.NativeLibrary.Load(Path.GetFullPath(native)) : 0);
@@ -28,7 +28,11 @@ switch (args)
         {
             var server = RelaxDesk.Windows.Transport.WindowsQuicDatagrams.ListenRelay(cert);
             return (server, server.Port);
-        });
+        }, args[0] == "--relay-ipv6-fixture" ? cert =>
+        {
+            var server = RelaxDesk.Windows.Transport.WindowsQuicDatagrams.Listen(System.Net.IPAddress.Loopback, cert);
+            return (server, server.Port);
+        } : null);
         return;
     case ["--relay-nat-host" or "--relay-nat-viewer" or "--relay-nat-both" or "--relay-nat-blocked", var natHost]:
         DeviceRelayChecks.NatMode = args[0]["--relay-nat-".Length..];

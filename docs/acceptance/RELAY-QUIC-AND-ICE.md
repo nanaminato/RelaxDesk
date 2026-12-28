@@ -1,6 +1,6 @@
 # IPv6 路径和 QUIC 视频中转验收
 
-截至 2026-12-28，Windows 本机回环和 Android 模拟器有实验数据。**公网、真机与弱网发布门槛仍待验证。服务端默认关闭 UDP。** 没有发布镜像或修改现有部署。
+截至 2026-12-28，Windows 回环、Android 模拟器和 ARM64 平板均有实验数据。实机已验证 IPv6 直连视频。**跨网、完整桌面会话与弱网发布门槛仍待验证。服务端默认关闭 UDP。** 没有发布镜像或修改现有部署。
 
 ## 构建和复跑
 
@@ -45,6 +45,17 @@ adb devices -l
 ./scripts/test-android-relay-headers.ps1 -Transport $emulatorTransport -Native build/quic-relay-native/Release/RelaxDesk.Native.dll -Apk src/RelaxDesk.Android/bin/Release/net11.0-android37.0/android-x64/com.relaxdesk.test.relayheaders-Signed.apk
 ```
 
+### ARM64 平板复跑
+
+使用已授权、解锁且保持唤醒的测试平板。Windows 与平板都要有可互通的全局 IPv6 地址。按上文准备原生库和 Opus，从 `adb devices -l` 选择目标设备的 transport ID 赋给 `$tabletTransport`。脚本默认加载 `build/ice-libjuice-windows/juice.dll`，可用 `RELAXDESK_ICE_LIBRARY` 指定同版补丁库。关闭其他使用 TCP 49381 的测试。测试临时占用前台，检查独立应用 ID，拒绝覆盖已安装的测试包或已有的 USB 映射。结束时移除本次映射并卸载测试包。
+
+```powershell
+dotnet build src/RelaxDesk.Android -c Release -r android-arm64 -p:RelayProbe=true -p:RelaxDeskRequireIce=true -p:SkipProbeAssetCheck=true "-p:RelaxDeskMobileNativeDir=$pwd/build/family-android"
+./scripts/test-android-relay-headers.ps1 -Usb -DirectIPv6 -Rounds 30 -Transport $tabletTransport -Native build/quic-relay-native/Release/RelaxDesk.Native.dll -Apk src/RelaxDesk.Android/bin/Release/net11.0-android37.0/android-arm64/com.relaxdesk.test.relayheaders-Signed.apk
+```
+
+省略 `-DirectIPv6 -Rounds 30` 可仅运行 USB 测试。独立 APK 仅用于验收，常规 Viewer 构建不传 `RelayProbe`。
+
 ## 自动结果
 
 整套脚本以 `-ReuseNative` 运行成功。最后补充的 Host Control 断连、账户限额、转发基准和 Relay 外层地址族断言分别复跑了 `--relay-udp`、`--relay-host-quic-auto` 和 `--relay-host-quic`。移动原生探针在 P2/P3 运行，P4 重新构建 ARM64 并复跑 Android.Tests。
@@ -53,6 +64,24 @@ adb devices -l
 - ICE 初版比较器的排序与检查顺序脱节。改用每个 agent 的本地优先级。完整双栈软偏好 8/8 选中首选族，首选黑洞 8/8 选中另一族，约 2.1 秒。回环 IPv6 候选互发、证书固定的 QUIC 视频、后台 ICE 切网和绑定失败、WSS 回退、控制和附件回归通过。没有使用候选排序推断公网表现。
 - Android.Tests 通过，其中视频恢复 61 项。ARM64 APK 构建通过。x86_64 模拟器和 Windows 测试服务以固定证书验证 WSS 头及去头、HTTPS 双端登记、真实移动 QUIC 握手、双向 64 轮数据报和补丁库加载。未在 ARM64 真机跑完整桌面会话。
 - Compose 离线解析验证基础配置仅有 TCP，附加 [UDP 覆盖文件](../../packaging/relay/compose.udp.yaml) 后增加一个 UDP 端口。Docker Desktop Linux 引擎离线，未实跑 Linux 容器。
+
+### ARM64 实机直连与中转
+
+2026-12-28 在 Android API 36 平板与 Windows x64 上测试。独立 APK 的 SHA-256 为 `39F3AD0022C92484CD5B737D47AAF0A445F8AC5E39AA22A248489576BD3CB89E`。测试结束后复查独立包和 49381 映射已移除，原 Viewer 包仍在。早期 USB 调试有一次在登记后超时，之后将探针工作移出 UI 线程，保持设备解锁复测通过，无法单独归因于休眠或线程调度。
+
+**IPv6 直连**使用 USB 上固定证书的 WSS 交换信令。每轮重建 ICE 和 QUIC，双端使用 IPv6Only，关闭 STUN 服务器，只交换 2000::/3 范围内的 host 候选。两端要求实际提名的远端为 IPv6。媒体走设备间的网络接口。Windows 用 DatagramVideoChannel 发送 16 帧 160×90 的变化图案，平板用 DeflateBgra 解码并通过 QUIC 回传像素 SHA-256，Windows 逐帧比对后才确认成功。
+
+30/30 轮在 10 秒内得到首帧，480/480 帧一致。平板报告 30 次 v6 prflx，应用数据报预算 1187、1196、1200 字节分别出现 20、3、7 次。从平板发起每轮信令至首帧解码，按最近秩取 P50 为 311 ms、P95 为 727 ms。按执行顺序的毫秒值如下。
+
+```text
+959 693 235 248 235 277 692 237 272 691
+681 699 718 274 254 275 237 691 691 700
+278 681 717 306 724 298 727 311 312 260
+```
+
+计时不含桌面登录、人工审批、显示提交或输入。未做外层抓包、跨运营商验证或旧版交替对照。四种偏好的 Android 本地回环收发检查另计，不作为双栈竞争证据。
+
+**中转**使用同一独立 APK 验证 WSS 头、去头回退、HTTPS 登记、原生 QUIC 附着、64 次 1199 字节双向回显和 16 帧像素校验。ADB reverse 仅传 TCP，平板到 Windows 的外层数据报通过[测试专用 WebSocket 适配器](../../src/RelaxDesk.Tests/Rendezvous/UsbDatagramHop.cs)逐包传输，两端各自使用本地 UDP。该结果不证明公网 UDP 中转可达，也不能用来估计无线链路丢包或时延。
 
 ### 视频切换
 

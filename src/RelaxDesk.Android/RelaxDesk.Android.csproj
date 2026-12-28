@@ -18,6 +18,10 @@
     <ApplicationId>com.relaxdesk.test.relayheaders</ApplicationId>
     <DefineConstants>$(DefineConstants);RELAY_HEADER_TEST</DefineConstants>
   </PropertyGroup>
+  <ItemGroup Condition="'$(RelayProbe)' == 'true'">
+    <Compile Include="../RelaxDesk.Tests/Rendezvous/TabletMediaProbe.cs" Link="TabletMediaProbe.cs" />
+    <Compile Include="../RelaxDesk.Tests/Rendezvous/UsbDatagramHop.cs" Link="UsbDatagramHop.cs" />
+  </ItemGroup>
   <PropertyGroup Condition="'$(VideoLab)' == 'true' and '$(Configuration)' == 'Debug'">
     <ApplicationId>com.relaxdesk.viewer.videolab</ApplicationId>
     <ApplicationTitle>RelaxDesk Video Lab</ApplicationTitle>

@@ -18,7 +18,8 @@ namespace RelaxDesk.Tests.Rendezvous;
 
 internal static class RelayHeaderFixture
 {
-    internal static async Task Run(Func<X509Certificate2, (IQuicDatagrams Quic, int Port)>? native = null)
+    internal static async Task Run(Func<X509Certificate2, (IQuicDatagrams Quic, int Port)>? native = null,
+        Func<X509Certificate2, (IQuicDatagrams Quic, int Port)>? direct = null)
     {
         using var key = RSA.Create(2048);
         var request = new CertificateRequest("CN=localhost", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
@@ -35,10 +36,12 @@ internal static class RelayHeaderFixture
         builder.Logging.ClearProviders();
         builder.WebHost.ConfigureKestrel(options => options.Listen(IPAddress.Loopback, 49381, listen => listen.UseHttps(cert)));
         RelayBroker.MediaControl? owner = null;
+        int relayPort = 0;
         if (native is not null)
         {
             using var reserve = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
             int port = ((IPEndPoint)reserve.Client.LocalEndPoint!).Port;
+            relayPort = port;
             var limits = RelayLimits.Read(new ConfigurationBuilder().Build()) with
             {
                 Udp = new RelayUdpOptions([IPAddress.Loopback], port, port, 12000, 32L << 20, 48000, 256L << 20, 320000)
@@ -51,7 +54,53 @@ internal static class RelayHeaderFixture
             builder.Services.AddHostedService<RelayUdpService>();
         }
         await using var app = builder.Build();
-        if (native is not null) RelayUdpService.Map(app);
+        if (native is not null)
+        {
+            RelayUdpService.Map(app);
+            app.MapGet("/usb", async (HttpContext context) =>
+            {
+                if (!context.WebSockets.IsWebSocketRequest) { context.Response.StatusCode = 400; return; }
+                using var link = await context.WebSockets.AcceptWebSocketAsync();
+                using var stop = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted);
+                stop.CancelAfter(TimeSpan.FromSeconds(25));
+                var port = new byte[2];
+                System.Buffers.Binary.BinaryPrimitives.WriteUInt16BigEndian(port, checked((ushort)relayPort));
+                await link.SendAsync(port, WebSocketMessageType.Binary, true, stop.Token);
+                try { await UsbDatagramHop.Run(link, relayPort, false, stop.Token); }
+                catch (Exception e) when (e is OperationCanceledException or WebSocketException) { }
+            });
+        }
+        if (direct is not null)
+        {
+            int attempted = 0;
+            app.MapGet("/ipv6", async (HttpContext context) =>
+            {
+                if (!context.WebSockets.IsWebSocketRequest || Interlocked.Increment(ref attempted) > 30)
+                { context.Response.StatusCode = 400; return; }
+                using var socket = await context.WebSockets.AcceptWebSocketAsync();
+                using var stream = new RelaySocketStream(socket);
+                using var deadline = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted);
+                deadline.CancelAfter(TimeSpan.FromSeconds(15));
+                var ct = deadline.Token;
+                var (quic, port) = direct(cert);
+                using var endpoint = quic;
+                using var ice = new LibjuiceIceVideoPath(AddressFamilyPreference.IPv6Only,
+                    new IPEndPoint(IPAddress.Loopback, port), null, 3478);
+                var ticket = new SessionTicket(DateTimeOffset.UtcNow.AddSeconds(20));
+                byte[] data = [.. Convert.FromHexString(ticket.Value), .. cert.RawData];
+                byte[] header = new byte[4];
+                System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(header, data.Length);
+                await stream.WriteAsync(header, ct);
+                await stream.WriteAsync(data, ct);
+                await TabletMediaProbe.Nominate(stream, ice, Console.Error.WriteLine, ct);
+                using var bind = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                bind.CancelAfter(QuicDatagramAttachment.ProbeLimit + TimeSpan.FromSeconds(1));
+                int budget = await QuicDatagramAttachment.Accept(quic, ticket, bind.Token);
+                await TabletMediaProbe.Exchange(quic, budget, true, ct);
+                Console.Error.WriteLine($"PASS Windows direct IPv6 confirmed frames={TabletMediaProbe.Frames} budget={budget}");
+                await stream.WriteAsync(new byte[] { 42 }, ct);
+            });
+        }
         app.UseWebSockets();
         int completed = 0;
         var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -83,11 +132,12 @@ internal static class RelayHeaderFixture
                     await quic.SendAsync(bytes, ct);
                     if (!(await quic.ReceiveAsync(ct)).Span.SequenceEqual(bytes)) throw new IOException("QUIC echo mismatch");
                 }
+                await TabletMediaProbe.Exchange(quic, budget, true, ct);
             }
             await socket.SendAsync(new byte[] { 42 }, WebSocketMessageType.Binary, true, context.RequestAborted);
             if (Interlocked.Increment(ref completed) == 2) done.TrySetResult();
         }
-        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(45));
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(direct is null ? 45 : 150));
         await app.StartAsync(deadline.Token);
         Console.WriteLine(cert.GetCertHashString(HashAlgorithmName.SHA256));
         await done.Task.WaitAsync(deadline.Token);
