@@ -1,0 +1,62 @@
+# Relay ID 会话的 IPv6 直连、ICE 打洞与路径诊断
+
+状态为待实现。本文补充 [自适应连接设计](ADAPTIVE-CONNECTIVITY.md)，面向 Windows Host、Windows Viewer 和 Android Viewer。目标是在双端 IPv6 可达时减少视频中转，同时保持 IPv4 成功率、首帧速度和弱网连续性。当前没有跨运营商成功率基线。
+
+## 1. 先确认现有边界
+
+| 代码入口（相对 src） | 已有行为 | 本次工作 |
+| --- | --- | --- |
+| RelaxDesk.Core/Transport/DirectTcpCandidates.cs | 枚举、过滤、验证 TCP 候选 | 检查截断前双栈覆盖，记录获选端点族 |
+| RelaxDesk.Core/Transport/IceVideoProtocol.cs | 按地址族和 host/srflx 分组轮取，支持 ice-refresh-v2，已有 ice_gather 和 ice_nomination | 保持 24 条和小于 4096 ASCII 字节的限制，区分本地、远端、实际候选对 |
+| RelaxDesk.Core/Transport/LibjuiceIceVideoPath.cs | libjuice 收集和检查，QUIC 通过本地 UDP 桥转发 | 获取原生选中对，核查双栈构建和真机表现 |
+| RelaxDesk.Core/Connection/SessionClient.Attachments.cs | 收到候选后启动 TCP 探测，与 ICE 交换重叠，QUIC 建立后取消 TCP 探测 | 补齐 Viewer 诊断回调，跟踪初始绑定、回退与恢复 |
+
+Relay ID 是发现入口。控制、视频、文件可能走不同路径。以实际承载视频的传输为主要指标。全球 IPv6 可减少 NAT 障碍，仍受路由、状态防火墙和 UDP 策略影响。IPv6 host 对可直接完成连通性检查，不能要求必须出现 IPv6 srflx。仅有 ULA 也不能推断公网可达。
+
+## 2. 第一批提交，先建立可验证的路径证据
+
+1. 对照仓库锁定的 libjuice 头文件、Windows DLL 和 Android 各发布 ABI 的导出表，核对 juice_get_selected_candidates / juice_get_selected_addresses 是否存在及其签名、缓冲区和返回值。按实际版本封装可选读取接口。原生库缺失沿用当前回退；仅缺少查询符号、解析失败或读取超时时返回 unknown，不影响连接。持有有效 agent 引用，在销毁前读取，避免回调与 Dispose 竞态。
+2. 提名成功后读取本地和远端候选类型、地址族。只取得地址时类型留空。规范化 IPv4-mapped IPv6，族不一致时保留两端信息并将展示族置为 unknown。不得从 STUN 服务器、SDP 顺序、Relay 地址、TCP 探测结果或本机 QUIC 回环地址推断 ICE 地址族。保留 IPv4 回环桥。候选对变化时重新读取，无法确认时清除旧值。
+3. Core 维护不可变路径快照，包含会话内 generation、attempt、通道、传输、地址族、证据来源、状态和原因。按 generation 丢弃过期回调。提名仅记录选中对；QUIC 身份校验和媒体绑定成功且发送端切换后记录激活，Viewer 收到该路径首个有效视频帧后确认生效。TCP 取实际验证通过并接管视频的连接。重连、回退、恢复、断开均更新快照，备用路径不得覆盖活动路径。
+4. 将 Host 和 Viewer 初始及后台恢复日志接到同一事件模型。保留现有字段，下列为新增事件示例，数值仅作格式示意。
+
+```text
+ice_candidates gen=2 attempt=1 side=remote phase=initial v4_host=1 v6_host=2 v4_srflx=1 v6_srflx=0
+ice_selected gen=2 attempt=1 local_family=v6 remote_family=v6 local_type=host remote_type=host
+video_path gen=2 attempt=1 state=active transport=ice_quic family=v6 bind_ms=82
+video_path gen=2 attempt=1 state=confirmed transport=ice_quic family=v6 first_frame_ms=430
+video_path gen=2 attempt=2 state=fallback transport=relay family=unknown reason=quic_bind_timeout
+```
+
+记录 initial/refresh、收集耗时、候选过滤前后数量、提名耗时和实际可得的 RTT、丢包率及采样窗口。不可得时省略。首帧从用户发起连接计时，另记审批等待。原因至少覆盖原生库不可用、无可用候选、无共同地址族、提名超时、身份拒绝、绑定失败、网络变化、用户取消和竞争取消。没有证据时只报阶段失败。禁止写入原始 IP、SDP、凭据、设备 ID、邀请码及含端点的原生错误原文。仅记录状态变化和限频摘要。
+
+## 3. 第二批提交，优化双栈机会
+
+- 默认自动模式下保留 LAN、VPN、历史地址和 Relay 信令并发。Host 沿用 auto 双栈和显式绑定约束。TCP 最多八条候选，检查多网卡场景，在限额前去重并交错保留可用 IPv4 和 IPv6，保留映射配额。排除 link-local、带 scope、组播等已有禁止地址。保留可路由内网和 VPN 地址。公网 IPv6 同等条件下优先尝试，沿用并行 TLS 验证和固定指纹。
+- 以各路径已获授权且具备拨号条件为时间零点。IPv6 与 IPv4 UDP 默认同时交给同一 ICE agent，复用原 socket。先检查原生候选优先级和实际检查顺序。SDP 重排不能保证提名顺序。若当前库无可控接口，保留原生调度并报告限制。仅在有原生支持且可对照测试时试验 IPv4 延后 0–100 ms，无 IPv6 或明确失败立即放行 IPv4。禁止串行等待 IPv6 超时。
+- 保持初始收集 650 ms、可选补收 350 ms、总收集 1 s、提名 3 s 的现有预算。验证 IPv4-only STUN 下 IPv6 host 仍保留，分别测试双栈 STUN、无 STUN 和备用节点。检查原生缓冲区截断是否早于托管层分组。兼容旧端单轮交换。
+- Relay 信令立即可用。500–1000 ms 仅作为已认证且协议允许并发媒体时的中转首帧实验窗口。当前控制流有序交换期间禁止插入额外读写或提前取消可用连接。若需新协议，另立能力协商设计，本次沿用现有回退。保留仅直连、强制中转和用户拒绝语义，身份失败不得降级绕过。
+- 首个安全可用路径优先。仅在质量相近时偏好 IPv6。复用已有恢复机制，按同一窗口的 RTT、丢包和卡顿验证改善后再切换，保留旧路径至新路径确认，失败回滚。缺少可比指标时不为地址族主动迁移。取消落败任务并释放 socket，避免重复审批、重复输入和频繁切换。
+
+## 4. 第三批提交，Android 和双端展示
+
+Android 检查发布 APK 中各目标 ABI 的 libjuice 加载、移动网络 IPv6 网卡枚举及 UDP 收发。复用现有网络监听，默认网络或地址集实质变化后合并短时重复通知，递增 generation，取消旧探测，以新 agent 重新收集。保留仍工作的媒体，按已有重连机制处理断网。Activity 重建不得重复注册监听，结束会话释放监听。验证 Wi-Fi、蜂窝、VPN、锁屏恢复和临时 IPv6 地址轮换。
+
+Windows 与 Android 共用快照及本地化资源，主标签展示视频，详情分别展示控制、视频和文件。示例为「直连 · LAN」「直连 · IPv6」「P2P · IPv4」「P2P · IPv6」「Relay · 中转」。LAN 与地址族分字段保存，LAN 需有网络范围证据。未知族仅显示「P2P」或「直连」。控制中转且视频走 IPv6 时显示「视频 P2P · IPv6，控制 Relay」。恢复中保留当前有效路径并标记探测状态，不展示候选为已连接。
+
+## 5. 测试和合入条件
+
+扩展 RelaxDesk.Tests 的 IceCandidateChecks、WindowsIceRelayChecks、LoopbackRelayChecks、HostListenChecks 及 RelaxDesk.Android.Tests。用假 agent、可控时钟和事件序列覆盖双栈限额、映射地址、旧端、查询符号缺失、提名后绑定失败、迟到回调、混合路径、重复切网和日志脱敏。测试使用生产过滤逻辑，回环例外仅限测试。运行现有 --host-listen、--loopback-relay 及新增检查，在实现 PR 中列出完整命令、平台与结果。
+
+| 实机条件 | 验收证据 |
+| --- | --- |
+| 双端公网 IPv6，测试网络隔离 IPv4 媒体及直连 TCP，保留信令 | 原生 v6/v6 选中对、绑定、首帧和持续输入均成功，抓包核实外层 UDP 为 IPv6 |
+| IPv4 CGNAT 加双栈，STUN 仅 IPv4 | IPv6 host 参与检查，不能因 v6_srflx=0 被排除 |
+| IPv4-only、单端 IPv6、IPv6 黑洞 | IPv4 及时参与，不能额外等待一轮提名，失败按策略回退 |
+| UDP 被阻、TCP 可达，随后两者均不可达 | 分别验证 TCP 和 Relay，禁止误报 P2P |
+| IPv6 延迟或丢包更高，已存在稳定 IPv4 | 不因 IPv6 可见强制切换 |
+| Android Wi-Fi 与蜂窝往返切换，旧回调迟到 | 路径重新确认，无陈旧标签、重复会话或持续资源增长 |
+
+同设备、同网络、相同版本配置下交替运行 main 基线和改版，每个关键场景每版建议至少 30 次，分别统计 Windows 和 Android。以批准且未被用户取消的自动连接为分母，失败计入；记录 10 秒内有效首帧率、10 秒时各视频路径占比及未连接数、60 秒内中转升级率（以初始中转为分母）、首帧 P50/P95 和卡顿时长。单列具备双端 IPv6 候选的子集，报告分子与分母。
+
+建议发布门槛为可控 IPv6 正向用例有完整证据、身份与路径误报为零、IPv4 成功率无可复现下降、同条件首帧 P95 增幅不超过 10%。样本不足或网络波动时扩大复测，不能据此宣称普遍提升。未完成真机验证时明确标记，调度实验默认关闭，诊断可独立合入。交付脱敏日志、对照表和回退开关说明。
