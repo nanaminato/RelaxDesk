@@ -16,7 +16,11 @@ foreach ($variant in 'baseline','patched') {
     }
     $agent = "$source/src/agent.c"
     $hook = 'extern void trace_check(juice_agent_t *, int); trace_check(agent, entry->record.addr.ss_family);'
-    [IO.File]::WriteAllText($agent, [IO.File]::ReadAllText($agent).Replace('msg.priority =', "$hook msg.priority ="))
+    $receive = 'extern void trace_inbound(juice_agent_t *, const addr_record_t *); trace_inbound(agent, src);'
+    $code = [IO.File]::ReadAllText($agent)
+    $incoming = 'if (msg->msg_method == STUN_METHOD_BINDING && msg->has_integrity) {'
+    if (!$code.Contains($incoming) -or !$code.Contains('msg.priority =')) { throw 'Expected ICE instrumentation sites missing.' }
+    [IO.File]::WriteAllText($agent, $code.Replace('msg.priority =', "$hook msg.priority =").Replace($incoming, "$incoming $receive"))
     Copy-Item "$root/third_party/libjuice/experiment.c" $source
     Add-Content "$source/CMakeLists.txt" @"
 
