@@ -241,7 +241,8 @@ internal sealed class HostAdmission(HostMediaIdentity identity, ShellBridge shel
 
         if (hello.VideoVersion != VideoSettingsProtocol.Version)
         { await feedback.Reject(FullControlProtocol.UpdateRequired, handshake); return; }
-        if (!AddressPreference.TryParse(hello.AddressFamilyPreference, out _))
+        if (!AddressPreference.TryParse(hello.AddressFamilyPreference, out var preference) ||
+            !AttachmentRouter.AllowsInbound(preference, socket))
         { await feedback.Reject(FullControlProtocol.InvalidAddressPolicy, handshake); return; }
 
         var features = HostConnection.ValidateRequest(hello);

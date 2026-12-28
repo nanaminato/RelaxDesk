@@ -17,10 +17,16 @@ internal static class PinnedControlCandidates
 
     internal static async Task<Path?> Probe(IEnumerable<ConnectionEndpoint> endpoints, string fingerprint,
         CancellationToken cancellation, Func<ConnectionEndpoint, bool>? isEligible = null,
-        Func<ConnectionEndpoint, CancellationToken>? expires = null, AddressFamilyPreference preference = AddressFamilyPreference.PreferIPv6)
+        Func<ConnectionEndpoint, CancellationToken>? expires = null, AddressFamilyPreference preference = AddressFamilyPreference.PreferIPv6,
+        bool directOnly = false)
     {
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
         stop.CancelAfter(TimeSpan.FromMilliseconds(900));
+        var transport = new DirectTcpSessionTransport(preference);
+        // At most one cached hint, the primary endpoint and 15 manually configured alternatives.
+        // DNS names with no permitted answers must not spend a dial slot.
+        var sources = endpoints.Distinct().Take(DirectEndpointList.MaximumAdditional + 2).ToArray();
+        int filtered = 0, eligible = 0;
         Path? winner = null;
         var rejectedEndpoints = new ConcurrentDictionary<ConnectionEndpoint, byte>();
         bool retained = false;
@@ -28,7 +34,7 @@ internal static class PinnedControlCandidates
         {
             try
             {
-                await Parallel.ForEachAsync(endpoints.Where(e => !IPAddress.TryParse(e.Address, out var ip) || preference.Allows(ip)).Distinct().Take(16),
+                await Parallel.ForEachAsync(sources,
                     new ParallelOptions { MaxDegreeOfParallelism = 4, CancellationToken = stop.Token },
                     async (endpoint, token) =>
                     {
@@ -42,8 +48,14 @@ internal static class PinnedControlCandidates
                         {
                             IPAddress[] addresses = IPAddress.TryParse(endpoint.Address, out var literal) ? [literal] :
                                 await Dns.GetHostAddressesAsync(endpoint.Address, token);
-                            addresses = preference.Order(addresses);
                             if (addresses.Length == 0) return;
+                            addresses = preference.Order(addresses);
+                            if (addresses.Length == 0)
+                            {
+                                Interlocked.Increment(ref filtered);
+                                return;
+                            }
+                            if (Interlocked.Increment(ref eligible) > DirectEndpointList.MaximumAdditional + 1) return;
                             var families = addresses.GroupBy(address => address.AddressFamily).Select(group => group.ToArray()).ToArray();
                             path = addresses.Length > 1
                                 ? await DirectTcpSessionTransport.RaceFamilies(families, DialPinned, token)
@@ -66,7 +78,7 @@ internal static class PinnedControlCandidates
                                 SslStream? tls = null;
                                 try
                                 {
-                                    var candidate = await DirectTcpSessionTransport.Instance.OpenAsync(address.ToString(), endpoint.Port,
+                                    var candidate = await transport.OpenAsync(address.ToString(), endpoint.Port,
                                         SessionStreamKind.Control, dialToken);
                                     tls = new SslStream(candidate.Stream, false, (_, certificate, _, _) =>
                                     {
@@ -94,6 +106,8 @@ internal static class PinnedControlCandidates
             cancellation.ThrowIfCancellationRequested();
             if (winner is null && rejectedEndpoints.Keys.Any(endpoint => isEligible?.Invoke(endpoint) != false))
                 throw new AuthenticationException("A direct endpoint presented an unexpected Host certificate.");
+            if (directOnly && filtered > 0 && filtered == sources.Length)
+                throw new DirectAddressFamilyUnavailableException();
             retained = true;
             return winner;
         }

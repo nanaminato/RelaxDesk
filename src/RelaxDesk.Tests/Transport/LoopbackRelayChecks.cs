@@ -31,6 +31,12 @@ static class LoopbackRelayChecks
         }
     }
 
+    private sealed class ReportedPeerTransport(Stream stream, IPAddress? peer) : ISessionTransport
+    {
+        public ValueTask<SessionStream> OpenAsync(string host, int port, SessionStreamKind kind, CancellationToken cancellation) =>
+            ValueTask.FromResult(new SessionStream(stream, peer));
+    }
+
     private sealed class UnexpectedTransport : ISessionTransport
     {
         public ValueTask<SessionStream> OpenAsync(string host, int port, SessionStreamKind kind, CancellationToken cancellation) =>
@@ -188,6 +194,49 @@ static class LoopbackRelayChecks
         alternate.Start();
         int alternatePort = ((IPEndPoint)alternate.LocalEndpoint).Port;
         using var requiredDeadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        foreach (string host in new[] { "127.0.0.1", "::ffff:127.0.0.1" })
+        {
+            using var restricted = new SessionClient
+            {
+                Transport = DirectTcpSessionTransport.Instance,
+                AddressPreference = AddressFamilyPreference.IPv6Only
+            };
+            bool familyRejected = false;
+            try { await restricted.ConnectByPinnedApproval(host, alternatePort, new string('A', 64), requiredDeadline.Token); }
+            catch (DirectAddressFamilyUnavailableException error) { familyRejected = !ConnectionRecovery.IsTransient(error); }
+            Check(familyRejected && !alternate.Pending(), "Forbidden direct socket opened before literal filtering");
+        }
+
+        foreach (var family in new[] { AddressFamilyPreference.IPv4Only, AddressFamilyPreference.IPv6Only })
+        {
+            string forbiddenHost = family == AddressFamilyPreference.IPv4Only ? "::1" : "::ffff:127.0.0.1";
+            using var restricted = new SessionClient
+            {
+                Transport = new UnexpectedTransport(),
+                PathPreference = ConnectionPathPreference.DirectOnly,
+                AddressPreference = family,
+                AdditionalDirectEndpoints = [new(forbiddenHost, alternatePort)]
+            };
+            bool familyRejected = false;
+            try { await restricted.ConnectByPinnedApproval("device", 1, new string('A', 64), requiredDeadline.Token); }
+            catch (DirectAddressFamilyUnavailableException) { familyRejected = true; }
+            Check(familyRejected && !alternate.Pending(), "Direct-only did not report the blocked address family");
+        }
+
+        foreach (var peer in new IPAddress?[] { null, IPAddress.Loopback.MapToIPv6() })
+        {
+            using var raw = new MemoryStream();
+            using var restricted = new SessionClient
+            {
+                Transport = new ReportedPeerTransport(raw, peer),
+                AddressPreference = AddressFamilyPreference.IPv6Only
+            };
+            bool familyRejected = false;
+            try { await restricted.ConnectByPinnedApproval("::1", 1, new string('A', 64), requiredDeadline.Token); }
+            catch (DirectAddressFamilyUnavailableException) { familyRejected = true; }
+            Check(familyRejected && !raw.CanRead && raw.ToArray().Length == 0, "Unverified direct peer reached TLS or leaked its stream");
+        }
+
         using var inactive = new TcpListener(IPAddress.Loopback, 0);
         inactive.Start();
         int inactivePort = ((IPEndPoint)inactive.LocalEndpoint).Port;
@@ -238,6 +287,21 @@ static class LoopbackRelayChecks
         var resolved = await DirectTcpSessionTransport.Instance.OpenAsync("localhost", echoPort, SessionStreamKind.Control, echoStop.Token);
         using (resolved.Stream)
             Check(resolved.DirectPeerAddress?.Equals(IPAddress.Loopback) == true, "Direct transport lost the selected peer address");
+
+        foreach (var address in new[] { IPAddress.Loopback, IPAddress.IPv6Loopback })
+        {
+            if (address.AddressFamily == AddressFamily.InterNetworkV6 && !Socket.OSSupportsIPv6) continue;
+            if (!(await Dns.GetHostAddressesAsync("localhost", echoStop.Token)).Contains(address)) continue;
+            using var local = new TcpListener(address, 0);
+            local.Start();
+            int port = ((IPEndPoint)local.LocalEndpoint).Port;
+            var policy = address.Equals(IPAddress.Loopback) ? AddressFamilyPreference.IPv4Only : AddressFamilyPreference.IPv6Only;
+            var connection = await new DirectTcpSessionTransport(policy).OpenAsync("localhost", port,
+                SessionStreamKind.ClipboardRecovery, echoStop.Token);
+            using (connection.Stream)
+            using (var peer = await local.AcceptTcpClientAsync(echoStop.Token))
+                Check(address.Equals(connection.DirectPeerAddress), "Recovery lost strict DNS family");
+        }
 
         using (var correct = new TcpListener(IPAddress.Loopback, 0))
         using (var impostor = new TcpListener(IPAddress.Loopback, 0))
@@ -319,7 +383,9 @@ static class LoopbackRelayChecks
             await wrong;
 
             right = Serve(correct, certificate, 42);
-            var controlPath = await PinnedControlCandidates.Probe([validControl], pin, directDeadline.Token);
+            var forbidden = Enumerable.Range(1, 16).Select(port => new ConnectionEndpoint("::1", port));
+            var controlPath = await PinnedControlCandidates.Probe(forbidden.Append(validControl), pin, directDeadline.Token,
+                preference: AddressFamilyPreference.IPv4Only);
             using (var pinned = controlPath?.Stream)
             {
                 byte[] marker = new byte[1];

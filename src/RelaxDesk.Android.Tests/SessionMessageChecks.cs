@@ -23,6 +23,8 @@ internal static class SessionMessageChecks
         }
 
         Check(new PasswordLoginRejectedException(), "err_invalid_credentials", credentials: true);
+        Check(new HostAdmissionException(FullControlProtocol.InvalidAddressPolicy), "Devices.FamilyInvalid");
+        Check(new DirectAddressFamilyUnavailableException(), "Devices.FamilyUnavailable");
         Check(new HostConsentRejectedException(), "err_host_rejected");
         Check(new AggregateException(new HostAdmissionException(AdmissionFeedback.Locked)), "err_windows_locked");
         Check(new HostAdmissionException(AdmissionFeedback.SignInDenied), "err_signin_denied");

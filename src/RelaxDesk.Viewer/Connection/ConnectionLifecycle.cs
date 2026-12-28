@@ -198,6 +198,7 @@ public sealed partial class ViewerWindow
                         HostConsentRejectedException => Strings.Get("Ui.ConnectionLifecycle.Text028"),
                         PasswordLoginRejectedException => Strings.Get("Ui.ConnectionLifecycle.Text150"),
                         FullControlInputUnavailableException => Strings.Get("Ui.ConnectionLifecycle.Text036"),
+                        DirectAddressFamilyUnavailableException => Strings.Get("Devices.FamilyUnavailable"),
                         RequiredConnectionPathUnavailableException => Strings.Get("Devices.RequiredPathUnavailable"),
                         UdpMediaUnavailableException { Reason: UdpMediaFailure.LocalUnavailable } => Strings.Get("Ui.ConnectionLifecycle.Text333"),
                         UdpMediaUnavailableException { Reason: UdpMediaFailure.HostUnavailable } => Strings.Get("Ui.ConnectionLifecycle.Text034"),

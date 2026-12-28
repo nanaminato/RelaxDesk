@@ -67,6 +67,16 @@ dotnet build src/RelaxDesk.Android -c Release -r android-arm64 -p:RelayProbe=tru
 - Android.Tests 通过，其中视频恢复 61 项。ARM64 APK 构建通过。x86_64 模拟器和 Windows 测试服务以固定证书验证 WSS 头及去头、HTTPS 双端登记、真实移动 QUIC 握手、双向 64 轮数据报和补丁库加载。未在 ARM64 真机跑完整桌面会话。
 - Compose 离线解析验证基础配置仅有 TCP，附加 [UDP 覆盖文件](../../packaging/relay/compose.udp.yaml) 后增加一个 UDP 端口。Docker Desktop Linux 引擎离线，未实跑 Linux 容器。
 
+### 地址族限制回归
+
+修复前，`--candidate-query-check` 复现缺少偏好仍收到挑战，`--loopback-relay` 复现 IPv4 映射地址在进入配额前被丢弃。修复后，两个用例和 `--relay-host` 通过。临时身份测试还验证了未知、撤销及错误签名域的设备无法取得候选。
+
+Viewer 在拨号前筛选解析结果，连接后复查实际远端。Host 在登录和分派附加通道时独立验证，按票据所属会话判断。回环或两端为同一本机地址的 HostShell 桥不受对等地址族限制。Windows 复跑 `--core` 通过 36,135 项，回环检查 87 项，会话准入 92 项。测试包括两种仅用偏好、主机名、IPv4 映射、无匹配时禁止转中转、未确认对端在发送 TLS 数据前关闭，以及错误来源不能占用通道。合成 AAAA 按本机观察到的 IPv6 分类，未经过真实 NAT64 网关。
+
+`--relay-host-quic-auto` 使用空 ICE 描述模拟仅 IPv6 时无候选，Windows 在 IPv4 中转上完成两次 WSS → QUIC → WSS。确认后的偏好始终为仅 IPv6。主动回退 26.5 ms，端口重映射后回退 484.7 ms，每轮并发上传 262144 B 并校验内容。控制与输入保持可用。这是单次回环数据。`--relay-host-ice` 另测了真实 libjuice 双端、迟到 STUN、提名失败与后台恢复。
+
+ARM64 Release 构建与 Android.Tests 通过，覆盖五种语言中的 39 个会话消息 ID，含地址冲突和没有匹配地址。此次未在平板重新安装应用。
+
 ### ARM64 实机直连与中转
 
 2026-12-28 在 Android API 36 平板与 Windows x64 上测试。独立 APK 的 SHA-256 为 `39F3AD0022C92484CD5B737D47AAF0A445F8AC5E39AA22A248489576BD3CB89E`。测试结束后复查独立包和 49381 映射已移除，原 Viewer 包仍在。早期 USB 调试有一次在登记后超时，之后将探针工作移出 UI 线程，保持设备解锁复测通过，无法单独归因于休眠或线程调度。

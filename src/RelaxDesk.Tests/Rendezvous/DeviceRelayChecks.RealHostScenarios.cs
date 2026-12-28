@@ -20,8 +20,9 @@ internal static partial class DeviceRelayChecks
 {
     private sealed partial class RealHostHarness
     {
-        private sealed class EmptyIce : IIceVideoPath
+        private sealed class EmptyIce(AddressFamilyPreference preference) : IIceVideoPath
         {
+            public AddressFamilyPreference Preference => preference;
             public IPEndPoint LocalProxy => throw new IOException("No ICE route");
             public Task<string?> Gather(CancellationToken cancellation) => Task.FromResult<string?>(null);
             public Task<bool> Nominate(string description, CancellationToken cancellation) =>
@@ -77,6 +78,8 @@ internal static partial class DeviceRelayChecks
                 Network = tcpReconnect || SampleMode == "wss" ? NetworkMode.Tcp : NetworkMode.Auto,
                 DirectPathCache = pathCache,
                 DeviceProfileId = profile,
+                // Strict P2P policy must never block the IPv4 Relay when IPv6 ICE yields no candidates.
+                AddressPreference = EmptyIceBeforeRelay ? AddressFamilyPreference.IPv6Only : AddressFamilyPreference.PreferIPv6,
                 ConnectRelayQuic = RelayQuicConnect,
                 PathPreference = RelayQuicConnect is null || EmptyIceBeforeRelay ? ConnectionPathPreference.Automatic : ConnectionPathPreference.RelayOnly,
                 RequestQuicRecovery = RelayQuicConnect is not null || _ice is { BackgroundRecovery: true } or { DisableBackgroundIce: true },
@@ -92,7 +95,7 @@ internal static partial class DeviceRelayChecks
                 RequestClipboardRecovery = true,
                 RequestVideoScaling = _ice is null,
                 RequestPointerSync = _ice is null,
-                OpenIceVideo = EmptyIceBeforeRelay ? _ => new EmptyIce() : _ice is null ? null : _ => _ice.Open(),
+                OpenIceVideo = EmptyIceBeforeRelay ? preference => new EmptyIce(preference) : _ice is null ? null : _ => _ice.Open(),
                 RequestQuicFile = _ice?.RequestFile == true,
                 RequestQuicAttachments = _ice?.RequestFile == true,
                 RequestQuicControl = _ice?.RequestControl == true,
@@ -412,6 +415,8 @@ internal static partial class DeviceRelayChecks
                     viewer.ControlUsesQuic ||
                     viewer.FileUsesQuic || viewer.ClipboardUsesQuic || viewer.AudioUsesQuic || viewer.AudioUsesDatagrams)
                     throw new IOException("Wrong relay path");
+                if (EmptyIceBeforeRelay && viewer.ReadConfirmedPaths()?.Preference != AddressFamilyPreference.IPv6Only)
+                    throw new IOException("Relay upgrade changed the configured IPv6-only policy");
                 await Wire.Write(media!, QuicRecoveryProtocol.Fallback(previous), ct);
                 await Wire.Write(media!, QuicRecoveryProtocol.Fallback(offer.Sequence + 1), ct);
                 if (hints) viewer.NetworkChanged();
@@ -460,6 +465,12 @@ internal static partial class DeviceRelayChecks
                 if (!MediaProtocol.CanStartPath(frame) || frame.Sequence <= last ||
                     viewer.ReadConfirmedPaths() is not { Video: SessionPath.Relay, VideoFamily: null } ||
                     viewer.Control != control || viewer.Media != media) throw new IOException("Invalid WSS fallback");
+                if (EmptyIceBeforeRelay)
+                {
+                    if (viewer.ReadConfirmedPaths()?.Preference != AddressFamilyPreference.IPv6Only)
+                        throw new IOException("WSS fallback changed the configured IPv6-only policy");
+                    Console.WriteLine("PASS IPv6-only empty ICE permits IPv4 QUIC Relay and preserves policy on WSS fallback");
+                }
                 var elapsed = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
                 if (remap) nat!.VerifyCut();
                 if (idle && remap) await viewer.WriteControl(new Packet("ping-v2", 10), ct);

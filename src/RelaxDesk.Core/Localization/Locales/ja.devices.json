@@ -116,6 +116,7 @@
     "Devices.SpecifiedDirect": "接続先を指定",
     "Devices.RequiredEndpoint": "指定アドレス（ホスト:ポート）",
     "Devices.RequiredEndpointInvalid": "ポート付きの接続先を1件入力してください。",
+    "Devices.FamilyUnavailable": "選択したアドレスファミリで直接接続できるアドレスがありません。デバイスのアドレスを確認するか、アドレスファミリの設定を変更してください。",
     "Devices.FamilyInvalid": "アドレスファミリの設定と、指定した IP アドレスが一致するか確認してください。",
     "Devices.AddressPreference": "直接接続と P2P のアドレス設定",
     "Devices.PreferIPv6": "IPv6 優先",

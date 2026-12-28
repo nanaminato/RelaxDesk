@@ -123,7 +123,7 @@ public sealed partial class SessionClient
             bool provisional = provisionalTransport is not null;
             if (!provisional) ConnectionStepChanged?.Invoke(channel + (reliableStream is null ? "-tcp" : "-quic"));
             var connection = reliableStream is null
-                ? await (provisionalTransport ?? ActiveTransport).OpenAsync(host, port, kind, openToken)
+                ? await OpenTransport(provisionalTransport ?? ActiveTransport, host, port, kind, openToken)
                 : new SessionStream(reliableStream);
             var stream = new SslStream(connection.Stream, false, (_, cert, _, _) =>
             {
@@ -177,7 +177,7 @@ public sealed partial class SessionClient
                 !ConnectionHistory.TryEndpoint(host, port, out var primary) || required != primary))
                 throw new RequiredConnectionPathUnavailableException(PathPreference);
             if (IPAddress.TryParse(required.Address, out var literal) && !AddressPreference.Allows(literal))
-                throw new InvalidDataException("Specified address conflicts with the selected address family");
+                throw new DirectAddressFamilyUnavailableException();
             host = required.Address;
             port = required.Port;
             _usingDirectCandidate = true;
@@ -465,6 +465,7 @@ public sealed partial class SessionClient
         var configured = (Transport is null ? additional.Prepend(new(host, port)) : additional).ToArray();
         IEnumerable<ConnectionEndpoint> endpoints = configured;
         if (cached is not null) endpoints = endpoints.Prepend(cached);
+        bool directOnly = PathPreference == ConnectionPathPreference.DirectOnly;
         bool Eligible(ConnectionEndpoint source) => source != cached || configured.Contains(source) || cache!.IsCurrent(observedGeneration);
         var generationEnd = cache?.GenerationEnd(observedGeneration) ?? default;
         CancellationToken Expires(ConnectionEndpoint source) =>
@@ -476,11 +477,11 @@ public sealed partial class SessionClient
             PinnedControlCandidates.Path? path;
             try
             {
-                path = await PinnedControlCandidates.Probe(endpoints, expected, token, Eligible, Expires, AddressPreference);
+                path = await PinnedControlCandidates.Probe(endpoints, expected, token, Eligible, Expires, AddressPreference, directOnly);
                 if (path is not null && !Eligible(path.Source))
                 {
                     path.Dispose();
-                    path = await PinnedControlCandidates.Probe(configured, expected, token, preference: AddressPreference);
+                    path = await PinnedControlCandidates.Probe(configured, expected, token, preference: AddressPreference, directOnly: directOnly);
                 }
                 if (path is null && queryTarget is not null && cache?.IsCurrent(observedGeneration) != false)
                 {
@@ -522,7 +523,7 @@ public sealed partial class SessionClient
         if (chosen is not null && !configured.Contains(chosen.Source) && cache?.IsCurrent(observedGeneration) == false)
         {
             chosen.Dispose();
-            chosen = await PinnedControlCandidates.Probe(configured, expected, ct, preference: AddressPreference);
+            chosen = await PinnedControlCandidates.Probe(configured, expected, ct, preference: AddressPreference, directOnly: directOnly);
         }
         if (chosen is not null)
         {

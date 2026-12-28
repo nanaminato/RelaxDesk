@@ -116,7 +116,8 @@ internal static partial class VideoHostSession
     {
         await using var runner = new SessionRunner(
             listener, controlSocket, control, identity, hello, backend, stop, grantedFeatures,
-            selectedFileRoot, fileResumes, selectedDisplay, elevated, shellSessionId, attachments,
+            selectedFileRoot, fileResumes, selectedDisplay, elevated, shellSessionId,
+            attachments?.ForSession(AddressPreference.Parse(hello.AddressFamilyPreference)),
             lease, admission, testDisplay, lockedDisplay, shellSession, commitAdmission,
             microphoneDriver, splitStack, deviceFingerprint, sessionDeadline, chromaShortGopFixture,
             expectedDisplayIdentity);

@@ -157,7 +157,7 @@ public sealed partial class SessionClient
         if (direct is not null) tls = direct;
         else
         {
-            var connection = await ActiveTransport.OpenAsync(_clipboardHost, _clipboardPort, SessionStreamKind.ClipboardRecovery, deadline.Token);
+            var connection = await OpenTransport(ActiveTransport, _clipboardHost, _clipboardPort, SessionStreamKind.ClipboardRecovery, deadline.Token);
             tls = new SslStream(connection.Stream, false, (_, cert, _, _) =>
                 cert?.GetCertHashString(HashAlgorithmName.SHA256) == VerifiedFingerprint);
         }

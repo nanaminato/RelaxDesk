@@ -120,7 +120,8 @@ public static class DirectTcpCandidates
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
         deadline.CancelAfter(TimeSpan.FromMilliseconds(900));
-        return await RankVerified(endpoints.Where(e => preference.Allows(e.Address))
+        return await RankVerified(endpoints.Select(e => new IPEndPoint(HostListenAddress.Normalize(e.Address), e.Port))
+            .Distinct().Where(e => preference.Allows(e.Address))
             .OrderByDescending(e => e.AddressFamily == preference.PreferredFamily())
             .Where(endpoint => IsAdvertisable(endpoint.Address) ||
             allowLoopbackForTests && IPAddress.IsLoopback(endpoint.Address)).Select(DialPinned).ToList(), deadline, cancellation, preference);
@@ -134,13 +135,14 @@ public static class DirectTcpCandidates
                 long started = Stopwatch.GetTimestamp();
                 await socket.ConnectAsync(endpoint, deadline.Token);
                 TimeSpan connectDuration = Stopwatch.GetElapsedTime(started);
+                var peer = DirectTcpSessionTransport.VerifiedPeer(socket, preference);
                 tls = new SslStream(socket.GetStream(), false, (_, certificate, _, _) =>
                     certificate?.GetCertHashString(HashAlgorithmName.SHA256) == fingerprint);
                 await tls.AuthenticateAsClientAsync(new SslClientAuthenticationOptions
                 {
                     TargetHost = "RelaxDesk", EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13
                 }, deadline.Token);
-                return new(tls, connectDuration, endpoint);
+                return new(tls, connectDuration, peer);
             }
             catch (Exception error) when (error is SocketException or IOException or AuthenticationException or OperationCanceledException)
             {

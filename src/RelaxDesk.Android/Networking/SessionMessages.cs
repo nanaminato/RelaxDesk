@@ -43,6 +43,7 @@ internal static class SessionMessages
             OperationCanceledException when cancelled => new("disconnected"),
             GuestSignalingException => new("Devices.GuestSignalingFailed"),
             RequiredConnectionPathUnavailableException { InnerException: RelayTransportException relay } => Resolve(relay),
+            DirectAddressFamilyUnavailableException => new("Devices.FamilyUnavailable"),
             RequiredConnectionPathUnavailableException => new("Devices.RequiredPathUnavailable"),
             HostConsentRejectedException => new("err_host_rejected"),
             PasswordLoginRejectedException => new("err_invalid_credentials", CredentialsRejected: true),

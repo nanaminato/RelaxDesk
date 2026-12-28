@@ -103,9 +103,18 @@ public sealed partial class SessionClient : IDisposable
     public IReadOnlyList<ConnectionEndpoint>? AdditionalDirectEndpoints { get; init; }
     public ApprovedDirectPathCache? DirectPathCache { get; init; }
     public Guid DeviceProfileId { get; init; }
-    private ISessionTransport ActiveTransport => _usingDirectCandidate
-        ? new DirectTcpSessionTransport(AddressPreference)
-        : Transport ?? new DirectTcpSessionTransport(AddressPreference);
+    private ISessionTransport ActiveTransport => _usingDirectCandidate || Transport is null or DirectTcpSessionTransport
+        ? new DirectTcpSessionTransport(AddressPreference) : Transport;
+
+    private async ValueTask<SessionStream> OpenTransport(ISessionTransport transport, string host, int port,
+        SessionStreamKind kind, CancellationToken cancellation)
+    {
+        var connection = await transport.OpenAsync(host, port, kind, cancellation);
+        if (transport is DeviceRelayTransport || AddressPreference.Allows(connection.DirectPeerAddress))
+            return connection;
+        connection.Stream.Dispose();
+        throw new DirectAddressFamilyUnavailableException();
+    }
 
     public SslStream? AudioData { get; private set; }
     public string? AudioFailure { get; private set; }

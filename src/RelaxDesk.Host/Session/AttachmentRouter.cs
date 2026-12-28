@@ -1,3 +1,4 @@
+using System.Net;
 using System.Net.Security;
 using System.Net.Sockets;
 using System.Security.Authentication;
@@ -25,14 +26,37 @@ internal sealed record IncomingConnection(TcpClient? Socket, SslStream Stream, P
 // enter its attachment slot. A new control connection never consumes a slot.
 internal sealed class AttachmentRouter
 {
-    private readonly object _sync = new();
-    private readonly Dictionary<(string Kind, string Ticket), Slot> _slots = new();
+    // One listener routes tickets for all sessions. Only registrations inherit the session policy.
+    private readonly Lock _sync;
+    private readonly Dictionary<(string Kind, string Ticket), Slot> _slots;
+    private readonly AddressFamilyPreference _preference;
+
+    public AttachmentRouter() => (_sync, _slots) = (new(), new());
+
+    private AttachmentRouter(AttachmentRouter listener, AddressFamilyPreference preference) =>
+        (_sync, _slots, _preference) = (listener._sync, listener._slots, preference);
+
+    internal AttachmentRouter ForSession(AddressFamilyPreference preference) => new(this, preference);
+
+    internal static bool AllowsInbound(AddressFamilyPreference preference, TcpClient socket) =>
+        !preference.Strict() || AllowsPeer(preference, socket.Client.RemoteEndPoint, socket.Client.LocalEndPoint);
+
+    internal static bool AllowsPeer(AddressFamilyPreference preference, EndPoint? remote, EndPoint? local)
+    {
+        if (remote is not IPEndPoint peer) return !preference.Strict();
+        var address = HostListenAddress.Normalize(peer.Address);
+        // HostShell may bridge Relay via loopback or the listener's own interface address.
+        return preference.Allows(address) || IPAddress.IsLoopback(address) ||
+            local is IPEndPoint endpoint && HostListenAddress.Normalize(endpoint.Address).Equals(address);
+    }
 
     internal sealed class Slot(AttachmentRouter owner, string kind, string ticket,
         Packet? expected = null, SessionTicket? oneUse = null) : IDisposable
     {
         internal readonly TaskCompletionSource<IncomingConnection> Connection = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        internal bool TryRoute(IncomingConnection connection) =>
+        internal bool TryRoute(IncomingConnection connection, bool authorizedCarrier) =>
+            (authorizedCarrier || !owner._preference.Strict() ||
+                connection.Socket is { } socket && AllowsInbound(owner._preference, socket)) &&
             (expected is null || connection.First == expected) &&
             (oneUse is null || oneUse.Consume(connection.First.Text, DateTimeOffset.UtcNow)) &&
             Connection.TrySetResult(connection);
@@ -85,7 +109,9 @@ internal sealed class AttachmentRouter
         }
     }
 
-    public bool Route(IncomingConnection connection)
+    public bool Route(IncomingConnection connection) => Route(connection, authorizedCarrier: false);
+
+    private bool Route(IncomingConnection connection, bool authorizedCarrier)
     {
         switch (connection.First.Kind)
         {
@@ -98,7 +124,7 @@ internal sealed class AttachmentRouter
         if (connection.First.Text is not { Length: 64 } ticket) return false;
         lock (_sync)
             return _slots.TryGetValue((connection.First.Kind, ticket), out var slot)
-                && slot.TryRoute(connection);
+                && slot.TryRoute(connection, authorizedCarrier);
     }
 
     internal static bool IsAttachment(Packet packet) =>
@@ -121,7 +147,7 @@ internal sealed class AttachmentRouter
                 EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13
             }, cancellation);
             var binding = await Wire.Read(tls, cancellation, 8192);
-            routed = IsAttachment(binding) && binding.Kind == expectedKind && Route(new(null, tls, binding));
+            routed = IsAttachment(binding) && binding.Kind == expectedKind && Route(new(null, tls, binding), authorizedCarrier: true);
             return routed;
         }
         finally

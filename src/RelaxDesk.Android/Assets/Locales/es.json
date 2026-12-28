@@ -58,6 +58,8 @@
   "Devices.SpecifiedDirect": "Dirección directa específica",
   "Devices.RequiredEndpoint": "Dirección requerida (host:puerto)",
   "Devices.RequiredEndpointInvalid": "Introduce una dirección directa con su puerto.",
+  "Devices.FamilyInvalid": "Comprueba la familia de direcciones elegida y que coincida con la IP especificada.",
+  "Devices.FamilyUnavailable": "No hay direcciones directas de la familia seleccionada. Comprueba la dirección del dispositivo o cambia la familia de direcciones.",
   "Devices.AddressPreference": "Preferencia de dirección directa y P2P",
   "Devices.PreferIPv6": "Preferir IPv6",
   "Devices.PreferIPv4": "Preferir IPv4",

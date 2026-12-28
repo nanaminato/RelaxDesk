@@ -112,6 +112,25 @@ internal static class SessionAdmissionChecks
             using var socket = await listener.AcceptTcpClientAsync();
             using var stream = new SslStream(socket.GetStream(), false);
             var router = new AttachmentRouter();
+            var v4 = new IPEndPoint(IPAddress.Parse("192.0.2.7").MapToIPv6(), 7000);
+            var v6 = new IPEndPoint(IPAddress.Parse("64:ff9b::c000:207"), 7000);
+            var only4 = AddressFamilyPreference.IPv4Only;
+            var only6 = AddressFamilyPreference.IPv6Only;
+            Check(AttachmentRouter.AllowsPeer(only4, v4, null) && !AttachmentRouter.AllowsPeer(only6, v4, null),
+                "mapped inbound peer counts as IPv4");
+            Check(AttachmentRouter.AllowsPeer(only6, v6, null) && !AttachmentRouter.AllowsPeer(only4, v6, null),
+                "classify synthesized IPv6 by the local socket");
+            Check(!AttachmentRouter.AllowsPeer(only6, null, v6) && AttachmentRouter.AllowsPeer(only6, v4,
+                new IPEndPoint(v4.Address.MapToIPv4(), 1234)), "unknown peer rejected, same-machine bridge allowed");
+            var strictTicket = new SessionTicket(now.AddMinutes(1));
+            using (var strict = router.ForSession(only6).Register("media-v2", strictTicket))
+            {
+                var media = new Packet("media-v2", Text: strictTicket.Value);
+                Check(!router.Route(new(null, stream, media)) && !strict.Connection.Task.IsCompleted,
+                    "unverified attachment cannot consume a strict slot");
+                Check(router.Route(new(socket, stream, media)), "local IPv4 Relay may carry an IPv6-only session");
+                strict.Detach();
+            }
             var ticket = new SessionTicket(now.AddMinutes(1));
             using var slot = router.Register("media-v2", ticket);
             Check(!router.Route(new(socket, stream, new(FullControlProtocol.PasswordRequest, Text: ticket.Value))), "login cannot consume media slot");

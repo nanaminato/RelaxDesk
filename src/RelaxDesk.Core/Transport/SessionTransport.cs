@@ -48,19 +48,33 @@ internal sealed class DirectTcpSessionTransport(AddressFamilyPreference preferen
             IPAddress[] addresses = IPAddress.TryParse(host, out var literal) ? [literal] :
                 await Dns.GetHostAddressesAsync(host, deadline.Token).ConfigureAwait(false);
             addresses = preference.Order(addresses);
-            if (addresses.Length == 0) throw new IOException("No direct address matches the selected address family");
+            if (addresses.Length == 0)
+            {
+                if (preference.Strict()) throw new DirectAddressFamilyUnavailableException();
+                throw new SocketException((int)SocketError.HostNotFound);
+            }
             var families = addresses.GroupBy(address => address.AddressFamily).Select(group => group.ToArray()).ToArray();
             var client = addresses.Length == 1
                 ? await Dial(families[0], port, deadline.Token).ConfigureAwait(false)
                 : await RaceFamilies(families, port, deadline.Token).ConfigureAwait(false);
-            var address = ((IPEndPoint)client.Client.RemoteEndPoint!).Address;
-            if (address.IsIPv4MappedToIPv6) address = address.MapToIPv4();
-            return new(client.GetStream(), address);
+            try
+            {
+                var peer = VerifiedPeer(client, preference);
+                return new(client.GetStream(), peer.Address);
+            }
+            catch { client.Dispose(); throw; }
         }
         catch (OperationCanceledException error) when (!cancellation.IsCancellationRequested)
         {
             throw new IOException("Direct TCP connection timed out", error);
         }
+    }
+
+    internal static IPEndPoint VerifiedPeer(TcpClient socket, AddressFamilyPreference preference)
+    {
+        if (socket.Client.RemoteEndPoint is not IPEndPoint peer || !preference.Allows(peer.Address))
+            throw new IOException("Cannot verify the direct TCP peer address family");
+        return new(HostListenAddress.Normalize(peer.Address), peer.Port);
     }
 
     internal static Task<TcpClient> RaceFamilies(IPAddress[][] families, int port, CancellationToken cancellation) =>
