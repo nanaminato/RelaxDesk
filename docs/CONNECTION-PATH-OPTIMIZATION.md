@@ -8,63 +8,64 @@
 
 用假时钟模拟旧 IP 静默丢包，Relay 在第 620 ms 就绪，第 660 ms 可能取消尚未开始的实时查询。该时序解释一种可能性，实际设备需由诊断确认。控制通道建立经 Relay 也不能推断视频正在中转。
 
-## P0.1 先补可观测性
+## P0.1 补齐选路日志
 
-复用 ConnectionStepChanged、现有日志和 correlation_id，在 Core 统一生成事件，桌面 ViewerWindow.SessionSetup.cs 和 Android RemoteDesktopSession.Connect.cs 接入同一语义。每次重连增加 attempt，使用单调时钟记录 elapsed_ms。无需新增 UI 或常驻采样。
+复用 ConnectionStepChanged、correlation_id 和两端已有日志。按连接尝试记录单调耗时、首次或重连、用户偏好与实际模式、查询是否启动及跳过原因、探测来源和结果、Relay 就绪时刻、选路终态与原因。区分竞速取消、超时、指纹拒绝和网络代次失效。无法区分限流与拒绝时记 rate_limited_or_denied。
 
-- 开始时记录路径偏好、有效网络模式、首次或重连、网络代次、是否允许本地候选。明确区分用户强制与内部恢复策略。
-- 记录查询启动、结束、各来源候选数量、过滤或跳过原因、探测结果、Relay 启动和就绪时间。候选用本次尝试内的编号，来源可为 cache、configured、approved。区分超时、拒绝、证书不符、网络代次失效、竞速取消。
-- 每次尝试恰好一条选路终态，包含 selected 或 failed 或 cancelled、reason、query_state、pending_count。Relay 胜出时区分无候选、全部失败、仍有探测、策略限制。竞速取消不能计作超时。认证完成、首帧和后续变更另记 control_path、video_path，未知时保留 unknown。
-- 默认不记录原始地址、账号、密钥、票据、完整指纹或异常中的敏感字段。单次尝试限制逐候选日志，摘要始终保留。
+协商后记录恢复能力和未启用原因。复用 ReadSessionPaths() 观察当前路径、ReadConfirmedPaths() 确认首帧及变更，分开记录控制和视频。未确认时保留未知，不能用控制通道或 UDP 标签推断视频直连。沿用现有恢复事件，不新增路径模型、轮询或 UI。日志不输出地址、身份、指纹、票据或密钥。
 
-## P0.2 并行查询与直连竞速
+## P0.2 在 OpenDirect 内延迟并行查询
 
-1. 在现有 OpenDirect 内立即探测缓存及配置地址。符合现有授权条件时并发发起一次 Fetch。首版从 0 ms 开始，若查询负荷明显增加再测 50–100 ms 延迟，已知地址全部失败时立即触发。无已知地址直接查询。
-2. 查询返回后立刻探测新增地址，无需等待旧批次。先用两个有界任务和共享去重集合实现，按规范化 IP、IPv6 scope 和端口去重，保留来源集合。DNS 展开后同样去重。保持原有候选总量和并发约束，为新地址保留探测机会，不能让静默旧地址占满所有名额。缓存失效时仍保留独立配置来源。
-3. 两批组成一个直连任务交给 ControlPathRace。首个通过预期 Host 指纹校验且代次有效的流可胜出。单批为空或普通网络失败时等待另一批。查询失败不影响已知地址。保持既有证书拒绝语义，不能把认证失败转换成普通不可达或触发静默降级。沿用缓存拒绝清理。提交前再次检查代次。
-4. 首版保留 550/40 ms 参数。所有来源提前耗尽就立即尝试 Relay。Relay 先就绪时不等待完整查询超时，Relay 失败仍允许有效直连完成。只有胜方进入正式会话握手。取消并观察所有败方任务，释放迟到流、查询密钥和取消源，验证清理不会把首帧拖到查询超时。仅在正式批准后按现有规则更新缓存。
-5. 用数据对比 40/100/200 ms 宽限窗口，仅在有有效直连探测进行时考虑延长。禁止全局叠加等待或按候选重置总预算。
+保持 ControlPathRace 的 550/40 ms、每次 Probe 的 900 ms 和 Fetch 的 3 s 上限。Fetch 会另开 Relay 控制连接并完成 TLS 和设备验证，HostAdmission 也有限流。热缓存命中时应避免这笔开销。
 
-## P0.3 自动重连重新评估直连
+1. 立即用 PinnedControlCandidates.Probe 探测缓存和配置地址。符合授权条件且无已知地址时立即 Fetch。有已知地址则在 100 ms 或首批无有效结果时启动一次 Fetch，取较早者。成功或被取消时撤销尚未启动的查询。100 ms 为初始实验值。
+2. 过滤不可发布地址，按规范化字面 IP、IPv6 scope 和端口去重。仅排除确定已尝试或仍在探测的有效重复项，避免把排队、截断或失效的缓存项当成已探测。无法确定时允许重复。无需跨批 DNS 去重、共享队列或新调度器。
+3. 新地址立即交给第二个 Probe。复用各自的地址族竞速、指纹校验和取消逻辑。两批各最多 4 个并行端点任务，合计最多 8 个，底层地址族竞速可能使用更多套接字。两批对外仍是一个直连任务。
+4. 取首个已验证且代次有效的成功流。单批返回空、普通失败或查询被拒不能抢先结束另一批。旧地址指纹不符时保留拒绝并按现有语义清理缓存，另一批可用同一预期指纹验证新地址。无有效胜者时保留认证失败，不能把已知拒绝吞成普通超时或静默降级。外部取消优先。
+5. 选定后取消并观察败方、释放迟到流和查询密钥。保留提交前代次复核和批准后写缓存逻辑。仅胜方进入正式握手。确认取消清理不会等待完整查询期限。沿用 SessionClient.Attachments.cs 批准后下发的 DirectTcpCandidates 与 ICE 探测，不追加查询。
 
-检查 SessionClient.Connect.cs 的 relayOnlyRecovery、queryTarget、requestDirectTcp 和两端重连调用点。拆开“控制连接可探测直连”和“会话协商允许哪些媒体恢复能力”。不要全局删除 reconnectOnly。
+## P0.3 自动 TCP 重连与 QUIC 恢复必须一起修复
 
-| 场景 | 预期行为 |
+在 SessionClient.Connect.cs 收窄 relayOnlyRecovery 和 queryTarget 对自动重连的限制。Automatic 经设备目录重连时允许先竞速可信直连 TCP，继续使用原恢复凭据。实时查询仍要求允许本地候选、已授权设备、有效设备密钥、目录目标与预期指纹匹配等条件。不得全局删除 reconnectOnly 或放开首次媒体协商。保留 RelayOnly、DirectOnly、RequiredDirectEndpoint、访客限制和 ResumeSignInGrant 的路径约束。票据限制换路时保留原路径，不另开登录。
+
+### 修复原始目标与实际路径不一致
+
+Relay ID 入口即使直连胜出，原 relay 对象仍可能存在。此时 ActiveTransport 已切到 DirectTcpSessionTransport，ICE 恢复条件不成立。如果客户端也按 relay is null 禁用直接恢复，两条恢复路径都会落空。
+
+- 桌面 ViewerWindow.SessionSetup.cs 检查 RecoverDirectQuicAfterTcpReconnect、RecoverIceAfterTcpReconnect 和 ConnectQuic。Android RemoteDesktopSession.Connect.cs 同步检查 recoverDirectQuic、datagrams、ConnectQuic 和恢复 ICE 工厂。用原始自动模式、临时 TCP 回退、平台能力和用户授权决定可提供哪些能力，移除仅因存在 relay 对象而关闭直接恢复的条件。复用已有标志，无需新增协议字段。
+- Core 在控制选路完成后复用 requestDirectAfterTcpReconnect 和 requestIceAfterTcpReconnect。按下表选择，保留 RequestQuicRecovery、用户身份、Host 协商与现有控制通道能力约束。核对 DirectControlEndpoint 及实际对端地址，禁止复用败方的 Relay 授权。
+
+| 实际状态 | 应有行为 |
 |---|---|
-| Automatic + DeviceRelayTransport + TCP 自动重连 | 有可信身份和允许的来源时，重新竞速直连 TCP 与 Relay。继续使用 TCP 和原恢复凭据 |
-| Automatic 其他重连 | 同样评估缓存、配置和实时查询，保留原媒体恢复能力条件 |
-| RelayOnly、访客禁用本地候选 | 不新增查询、探测或升级 |
-| DirectOnly 或 RequiredDirectEndpoint | 保持原有地址限制和失败语义，不回落 Relay |
-| 无有效指纹或缺少查询权限 | 沿用身份校验，跳过不具备条件的来源并记录原因 |
+| 自动回退 TCP，直连胜出且对端地址有效 | 满足能力时提供 DirectAfterTcpReconnectCapability，不提供 ICE 重连能力 |
+| 自动回退 TCP，Relay 胜出 | 满足条件时提供 IceAfterTcpReconnectCapability，保留独立的 Relay Recovery 条件 |
+| 用户明确指定 TCP、平台无 QUIC 或 Host 不支持 | 保持 TCP，不强制升级，不循环重连 |
+| 恢复被拒或探测失败 | 保持当前可用通道，由原恢复机制处理后续尝试 |
 
-仅在已授权设备、目录目标指纹匹配且设备密钥可用等原有条件成立时放开重连查询。核对 HostAdmission、HostConnection 和重连票据是否允许换路，先用真实 Host 验证。若票据绑定原路径，保留原恢复路径并记录限制，不绕过验证或改为新登录。禁止重复审批、并行消费恢复票据、循环重连。网络切换取消上一代查询并丢弃迟到结果。验证直连胜出后不会引用失败方 Relay 的媒体授权。
+## P1 复用 Host 恢复机制
 
-## P1.1 局域网优先
+先验证 Host/Media/VideoHostSession.Transport.cs 的 WatchQuicRecoveryAsync 从首帧门槛、能力标志、网络变化到发出 offer 的全过程，再跟踪 SessionClient.Recovery.cs 的 ProbeQuicRecovery、双方提交和首个确认帧。逐项定位未协商、未调度、探测失败或未提交。已有流程通过时只补测试与诊断。
 
-在 PinnedControlCandidates 调度前，根据当前有效接口前缀和可用路由，优先调度可达同网段地址及本网络最近成功地址。先应用用户地址族硬限制，保留 IPv6/IPv4 偏好作为同级排序。勿写死 /24 或用私网地址等同局域网。正确处理 IPv6 scope，接口信息缺失时沿用原顺序。Tailscale、VMware、Docker、跨网段地址均保留机会。首版只调整启动顺序，不延迟已验证的成功连接。网络变化后刷新接口快照。
+保留 Host 对 ICE、Direct QUIC 和 Relay QUIC 的调度、冷却、取消及防重叠逻辑。Relay QUIC 仍是中转，只有确认对端直连才记升级成功。沿用现有通道提交与备用流生命周期，不强制迁移控制、文件或音频。Viewer 不新增定时器、后台 Fetch、网络监听器或迁移状态机。
 
-## P1.2 Relay 会话后台升级
+**暂缓纯 TCP 会话从 Relay TCP 中途切到 Direct TCP。** 保留初始直连 TCP 视频成功时的 DirectControlMigration，不扩展晚绑定或复用旧票据。UDP 不可用时允许继续中转，在下一次正常重连重新选路。
 
-先盘点 Connection/SessionClient.Attachments.cs 的 DirectControlMigration 和现有 QUIC、ICE Recovery。当前 TCP 控制迁移在协商 DirectControl、未用 QUIC 控制且初始直连 TCP 视频成功时才启动。验证纯 Relay 起步后能否晚绑定，不能假设初始握手票据可重用。
-
-- 仅 Automatic 且仍有中转通道时启用。会话建立后独立启动一次授权探测，可复用同代候选快照，不复用已取消的竞速流。距建立 2、5、15 秒有限重试，已有恢复进行时合并或跳过。网络变化防抖后重置预算，断开、切换设备、会话替换时取消。每会话最多一个迁移操作。
-- 复用已有会话绑定与双方确认流程。优先让视频在新路径收到可解码帧后切换，控制通道独立确认后切换，始终只有一个输入发送者。保持音频、剪贴板和文件通道生命周期。逐通道更新路径，仅释放没有其他通道或备用机制依赖的中转资源。
-- 新路径准备失败保留原会话，提交后掉线沿用现有恢复。禁止因一次探测成功反复切换。若现有协商无法支持晚绑定，交付能力缺口与最小协议变更提案，单独评审，禁止通过第二次登录模拟迁移。
+若日志证实同网段地址经常排在首批并发槽之后，再按当前网络近期成功、接口同前缀、其余地址做简单优先排序。尊重地址族限制及偏好，不写死 /24，不屏蔽 VPN 或虚拟网卡，不增加评分系统。
 
 ## Codex 验收与交付
 
-优先扩展 RelaxDesk.Tests 的 Transport/LoopbackRelayChecks、Rendezvous/DeviceRelayChecks 和 RealHostScenarios。使用可控时钟和模拟查询验证竞态，真实 Host 验证身份和通道。分别报告自动化结果、桌面与 Android 实测、未覆盖项。
+扩展 Transport/LoopbackRelayChecks、Rendezvous/DeviceRelayChecks 和 RealHostScenarios。竞速用可控时钟，恢复使用真实 Host。桌面和 Android 都要覆盖 Relay ID 入口，分别记录能力提议、Host 批准、恢复提交和确认路径，不能只断言 TCP 重连成功。
 
-| 场景 | 验收条件 |
+| 用例 | 通过条件 |
 |---|---|
-| 旧 IP 挂起 900 ms，查询 100 ms 返回，新 IP 30 ms 完成验证 | 约 130 ms 选直连，Relay 未启动，旧探测取消 |
-| 缓存立即命中、查询挂起或失败 | 不等待查询完成，无迟到资源泄漏 |
-| 查询与配置返回相同地址、两路同时成功 | 同一端点只探测一次，仅一条流进入握手 |
-| 无候选、全部拒绝、Relay 失败、查询慢 | 分别验证快速回退、认证拒绝、迟到直连成功、Relay 不等满 3 s |
-| 首次 Relay 后 TCP 自动重连，旧地址失效 | 新地址可用时直连，无法直连仍可恢复，无二次审批 |
-| 强制模式、访客、地址族限制、密钥缺失 | 无越权查询或不允许的连接，原因可追踪 |
-| 切网、取消、连续重连 | 旧代不能提交或污染缓存，终态唯一，无遗留任务与套接字 |
-| P1 多网卡、非 /24、IPv6、AP 隔离 | 同网段优先且仍可回退，虚拟网卡未被硬过滤 |
-| P1 迁移成功、超时、中途断网、文件传输中 | 路径记录准确，无重复输入、重复会话或提前关闭共享流 |
+| 缓存 20 ms 命中、无缓存、首批 30 ms 全部失败 | 分别为零查询、立即查询、约 30 ms 查询，每次尝试最多一次 |
+| 旧 IP 挂起 900 ms，查询耗时 100 ms，新地址验证 30 ms | 第 100 ms 查询，约 230 ms 直连，取消旧探测，正式 Relay 未启动 |
+| 查询挂起或被限流、重复地址、两批同时成功 | 已知地址仍能胜出，仅一条流进入正式握手，无迟到流泄漏 |
+| 旧 IP 为另一 Host、新地址正确或全部指纹错误 | 前者只接受可信新地址，后者保留认证失败 |
+| Relay ID 自动 TCP 重连，原 relay 非空，局域网可达，双方支持 QUIC | Direct TCP 胜出，协商直接恢复，收到 Host offer，确认视频切至对端 QUIC，无第二次登录 |
+| 同一入口直连 TCP 不可达，随后 ICE 恢复可用 | 经 Relay TCP 恢复，协商 ICE，确认视频转为 P2P。仅切至 Relay QUIC 不算通过 |
+| 明确 TCP、无 QUIC、Host 拒绝、UDP 持续不可达 | 分别验证禁用或失败后 TCP 可用，无新增重连或纯 TCP 迁移 |
+| 强制路径、登录交接、访客、缺密钥、地址族限制 | 不越权查询或改道，不重复审批或消费票据 |
+| 切网、取消、连续重连、恢复期间传文件 | 旧代不提交，无重复恢复循环、重复输入、共享流误关或缓存污染 |
 
-P0 按诊断、并行发现、重连策略分提交。对照 main 在同一环境重复冷启动、热缓存、旧 IP、仅 Relay 和 TCP 重连各至少 30 次，报告直连成功数、控制与视频各自中转比例、首帧 p50/p95、每次查询数及失败原因。稳定可达局域网若仍走中转，逐例附脱敏时序。仅 Relay 场景若首帧 p95 明显退化，先定位清理或等待开销，再考虑调参。P1 单独报告，不能阻塞 P0。
+按日志、并行查询、重连与 QUIC 恢复分提交。对照 main 测冷启动、热缓存、旧 IP、仅 Relay 和 TCP 重连，报告样本数、查询次数、控制与视频中转比例、首帧 p50/p95、恢复成功数及失败原因。区分自动化、真机和未测项。P1 单独报告。
