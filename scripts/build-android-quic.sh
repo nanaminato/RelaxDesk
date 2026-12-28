@@ -50,7 +50,7 @@ mkdir -p "$patched"
 git -C "$juice" -c core.autocrlf=false archive HEAD | tar -x -C "$patched"
 git -C "$patched" apply --no-index --check "$patch"
 git -C "$patched" apply --no-index "$patch"
-stage="$root/build/android-native/$abi"
+stage="${RELAXDESK_ANDROID_STAGE:-$root/build/android-native}/$abi"
 cmake -S src/RelaxDesk.Mobile.Native -B "$quic_build" "${options[@]}" "-DMSQUIC_SOURCE_DIR=$root_cmake/build/android-msquic" \
     -DQUIC_TLS_LIB=quictls -DQUIC_USE_SYSTEM_LIBCRYPTO=OFF
 if [[ "$host_platform" == windows-x86_64 ]]; then
@@ -69,6 +69,8 @@ fi
 cmake -S "$patched" -B "$juice_build" "${options[@]}" -DNO_TESTS=ON
 cmake --build "$juice_build" --target juice --parallel
 mkdir -p "$stage/notices"
+llvm-nm -D --defined-only "$quic_build/librelaxdesk_quic_client.so" > "$quic_build/exports.txt"
+grep -q ' T rd_mobile_quic_open_relay$' "$quic_build/exports.txt"
 cp "$quic_build/librelaxdesk_quic_client.so" "$stage/"
 llvm-nm -D --defined-only "$juice_build/libjuice.so" > "$juice_build/exports.txt"
 grep -q ' T juice_set_address_preference$' "$juice_build/exports.txt"

@@ -98,6 +98,9 @@ internal static partial class VideoHostSession
         private bool _offerQuic;
         private bool _directRecovery;
         private bool _recoverVideo;
+        private Stream? _relayProxy;
+        private volatile bool _relayRecovery;
+        private readonly Lock _pathLock = new();
         private bool _iceRefresh;
         private SessionTicket? _quicTicket;
         private SessionTicket _ticket = null!;
@@ -232,7 +235,6 @@ internal static partial class VideoHostSession
         private long _lastRecoveryOffer;
         private long _preparedRecoveryControl;
         private long _lastConfirmedRecoveryControl;
-        private int _recoveryAborted;
         private RecoveredPath? _recoveryVideo;
         private readonly TaskCompletionSource _firstFrameSent = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private readonly TaskCompletionSource _firstStandbyFrameSent = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -498,9 +500,21 @@ internal static partial class VideoHostSession
             if (shellSession?.OpenRelayProxy is { } openRelay)
             {
                 shellSession.OpenRelayProxy = null;
-                using var proxy = await openRelay(stop);
+                var proxy = await openRelay(stop);
                 if (proxy is not null && await Core.Rendezvous.RelayProxyProtocol.Check(proxy, stop))
+                {
                     HostSessionLog.Write("relay_media_association result=verified");
+                    if (!_lockedConsole && hello.Network is null or NetworkMode.Auto &&
+                        backend != "test-udp-unavailable" && !_iceAfterTcpReconnect && !_directAfterTcpReconnect &&
+                        hello.Capabilities?.Count(c => c == QuicRecoveryProtocol.RelayCapability) == 1 &&
+                        Environment.GetEnvironmentVariable("RELAXDESK_DISABLE_RELAY_QUIC") != "1")
+                    {
+                        _relayProxy = proxy;
+                        _recoverVideo = _relayRecovery = true;
+                        _offerStandbyKeepAlive = hello.Capabilities.Contains(TcpVideoFallbackProtocol.KeepAliveCapability);
+                    }
+                }
+                if (_relayProxy is null) proxy?.Dispose();
             }
             _microphoneControlScope = !_synthetic && hello.MicrophoneFormat == MicrophoneProtocol.Format
                 ? Guid.NewGuid() : Guid.Empty;
@@ -515,6 +529,7 @@ internal static partial class VideoHostSession
 
             var approved = new List<string>(_capabilities.Length + 14);
             approved.AddRange(_capabilities);
+            if (_relayRecovery) approved.Add(QuicRecoveryProtocol.RelayCapability);
             if (_iceRecovery) approved.Add(QuicRecoveryProtocol.IceCapability);
             else if (_iceRefresh) approved.Add(IceVideoProtocol.RefreshCapability);
 
@@ -559,7 +574,7 @@ internal static partial class VideoHostSession
                 }
             }
 
-            _offerAudioDatagrams = _opusFormat is not null && _audioRecovery && (_offerQuic || _recoverVideo) &&
+            _offerAudioDatagrams = _opusFormat is not null && _audioRecovery && (_offerQuic || _iceRecovery || _directRecovery) &&
                 hello.Capabilities?.Contains(OpusAudioDatagrams.Capability) == true;
             if (_offerAudioDatagrams) approved.Add(OpusAudioDatagrams.Capability);
             if (_opusFormat is not null) approved.Add(_opusFormat);
@@ -716,6 +731,8 @@ internal static partial class VideoHostSession
 
             _standbyMedia = _relayVideoConnection?.Stream ?? media;
             _directTcpStandby = _relayVideoConnection is not null;
+            // The Viewer marks the winning WSS video attachment, independently of Control.
+            _relayRecovery &= _directTcpStandby || _mediaConnection?.First.Code == 1;
             _videoChannel = _quicBudget != 0
                 ? new DatagramVideoChannel(_quicBudget,
                     hello.Network == NetworkMode.Auto ? _datagrams!.SendVideoWithStallLimitAsync : _datagrams!.SendAsync,

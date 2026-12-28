@@ -116,6 +116,7 @@
     "Devices.SpecifiedDirect": "Adresse directe imposée",
     "Devices.RequiredEndpoint": "Adresse requise (hôte:port)",
     "Devices.RequiredEndpointInvalid": "Saisissez une seule adresse directe avec son port.",
+    "Devices.FamilyInvalid": "Vérifiez la famille d’adresses choisie et sa compatibilité avec l’adresse IP indiquée.",
     "Devices.AddressPreference": "Préférence d’adresse directe et P2P",
     "Devices.PreferIPv6": "Préférer IPv6",
     "Devices.PreferIPv4": "Préférer IPv4",

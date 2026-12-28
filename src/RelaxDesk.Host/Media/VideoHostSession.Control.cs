@@ -140,6 +140,16 @@ internal static partial class VideoHostSession
 
                 case QuicRecoveryProtocol.ResultKind:
                 {
+                    if (packet.Code == 2 && packet.Sequence > 0 && packet == QuicRecoveryProtocol.RelayUnavailable(packet.Sequence)
+                        && packet.Sequence <= Interlocked.Read(ref _lastRecoveryOffer))
+                    {
+                        if (Volatile.Read(ref _currentProbe) is { Relay: true } relay && relay.Attempt == packet.Sequence)
+                        {
+                            _relayRecovery = false;
+                            relay.Result.TrySetResult(QuicRecoveryProtocol.Result(packet.Sequence, 0));
+                        }
+                        return true;
+                    }
                     if (!QuicRecoveryProtocol.IsResult(packet, _recoverQuicControl))
                         throw new InvalidDataException("Invalid QUIC recovery result");
                     var probe = Volatile.Read(ref _currentProbe);

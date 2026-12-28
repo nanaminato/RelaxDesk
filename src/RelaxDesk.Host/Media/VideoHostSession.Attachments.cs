@@ -156,7 +156,7 @@ internal static partial class VideoHostSession
                     {
                         await Task.Delay(AudioRecoveryProtocol.UpgradeDelay(upgrades), ct);
                         var recovered = Volatile.Read(ref _activeRecovered);
-                        if (_audioDatagrams is null && recovered is null) continue;
+                        if (recovered?.RelayRate > 0 || _audioDatagrams is null && recovered is null) continue;
                         upgrades++;
                         return await AttachAudioAsync(upgrade: true, ct, recovered);
                     }

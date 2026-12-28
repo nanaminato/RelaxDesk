@@ -9,11 +9,15 @@ internal sealed class AutoFallbackVideoChannel(
     IVideoFrameChannel? initialUdp, IVideoFrameChannel tcp, Stream standby,
     Action closeUdp, Action<string?> reportFallback, bool allowRecovery = false, bool directTcpInitial = false,
     TcpVideoStandbyWriter? standbyWriter = null, Action? udpReadStopped = null,
-    Func<bool>? bootstrapStalled = null) : IVideoFrameChannel
+    Func<bool>? bootstrapStalled = null, bool requireStandby = false,
+    Action<string>? diagnostic = null) : IVideoFrameChannel
 {
     private Task<MediaFrame>? _standbyFrame;
     private IVideoFrameChannel? _udp = initialUdp;
-    private TaskCompletionSource<IVideoFrameChannel> _offered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private sealed record Offer(IVideoFrameChannel Channel, long Sequence, CancellationTokenSource Deadline);
+    private long _activeSequence, _lastStaged;
+    private readonly Lock _stageLock = new();
+    private TaskCompletionSource<Offer> _offered = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private Task<MediaFrame>? _pendingRecovery;
     private CancellationTokenSource? _recoveryDeadline;
     private long _lastTcpSequence;
@@ -34,7 +38,19 @@ internal sealed class AutoFallbackVideoChannel(
     public string TransportName => Volatile.Read(ref _udp)?.TransportName ?? tcp.TransportName;
     public int TransportRevision => Volatile.Read(ref _transportRevision);
 
-    public bool StageRecovery(IVideoFrameChannel candidate) => allowRecovery && Volatile.Read(ref _offered).TrySetResult(candidate);
+    public bool StageRecovery(IVideoFrameChannel candidate, long sequence)
+    {
+        lock (_stageLock)
+        {
+            if (!allowRecovery || sequence <= _lastStaged || Volatile.Read(ref _udp) is not null)
+                return false;
+            _lastStaged = sequence;
+            var deadline = new CancellationTokenSource(QuicRecoveryProtocol.FirstFrameLimit);
+            if (Volatile.Read(ref _offered).TrySetResult(new(candidate, sequence, deadline))) return true;
+            deadline.Dispose();
+            return false;
+        }
+    }
 
     public Task Write(MediaFrame frame, CancellationToken cancellation) =>
         throw new NotSupportedException("Viewer fallback channel only receives media");
@@ -50,7 +66,6 @@ internal sealed class AutoFallbackVideoChannel(
         using var stopUdpRead = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
         var datagram = _udp.Read(stopUdpRead.Token);
         string reason = "udp-host-fallback";
-        bool viewerRequestedFallback = false;
         bool committedFallback = false;
         try
         {
@@ -73,7 +88,7 @@ internal sealed class AutoFallbackVideoChannel(
             {
                 MediaFrame tcpFrame;
                 try { tcpFrame = await pendingStandby; }
-                catch (Exception error) when ((initialDirectTcp || standbyWriter is not null) && !cancellation.IsCancellationRequested &&
+                catch (Exception error) when (!requireStandby && (initialDirectTcp || standbyWriter is not null) && !cancellation.IsCancellationRequested &&
                     error is IOException or ObjectDisposedException or System.Net.Sockets.SocketException)
                 {
                     _standbyUnavailable = true;
@@ -98,8 +113,7 @@ internal sealed class AutoFallbackVideoChannel(
             if (bootstrapTimeout && !pendingStandby.IsCompleted && !datagram.IsCompleted)
             {
                 reason = "udp-bootstrap-timeout";
-                viewerRequestedFallback = true;
-                await RequestFallback(cancellation);
+                await RequestFallback(_activeSequence, cancellation);
             }
             else if (!pendingStandby.IsCompleted)
             {
@@ -119,8 +133,7 @@ internal sealed class AutoFallbackVideoChannel(
                 }
                 if (!pendingStandby.IsCompleted)
                 {
-                    viewerRequestedFallback = true;
-                    await RequestFallback(cancellation);
+                    await RequestFallback(_activeSequence, cancellation);
                 }
             }
 
@@ -138,15 +151,15 @@ internal sealed class AutoFallbackVideoChannel(
                     // a progress deadline and a total frame deadline on the TCP channel.
                     recovered = await pendingStandby.WaitAsync(cancellation);
                 }
-                if (!viewerRequestedFallback && recovered.Sequence <= _lastUdpSequence)
+                if (recovered.Sequence <= _lastUdpSequence || !MediaProtocol.CanStartPath(recovered))
                 {
+                    if (remaining <= TimeSpan.Zero) throw new IOException("No fresh TCP fallback key frame");
                     _standbyFrame = pendingStandby = Observe(tcp.Read(CancellationToken.None));
                     continue;
                 }
                 break;
             }
-            if (!MediaProtocol.CanStartPath(recovered))
-                throw new InvalidDataException("TCP fallback did not begin with a key frame");
+            diagnostic?.Invoke($"media_fallback phase=decodable sequence={_activeSequence} frame={recovered.Sequence} wait_ms={(long)System.Diagnostics.Stopwatch.GetElapsedTime(fallbackStarted).TotalMilliseconds}");
             closeUdp();
             reportFallback(initialDirectTcp ? TcpVideoFallbackProtocol.Reason : reason);
             _standbyFrame = null;
@@ -180,27 +193,39 @@ internal sealed class AutoFallbackVideoChannel(
                 if (await Task.WhenAny(_standbyFrame, offer).WaitAsync(cancellation) == _standbyFrame)
                     break;
             }
-            var candidate = await offer;
-            _recoveryDeadline ??= new CancellationTokenSource(QuicRecoveryProtocol.FirstFrameLimit);
+            var staged = await offer;
+            var candidate = staged.Channel;
+            _recoveryDeadline ??= staged.Deadline;
             _pendingRecovery ??= Observe(candidate.Read(_recoveryDeadline.Token));
             if (await Task.WhenAny(_pendingRecovery, _standbyFrame).WaitAsync(cancellation) == _standbyFrame) break;
             MediaFrame recovered;
-            try { recovered = await _pendingRecovery; }
+            try
+            {
+                recovered = await _pendingRecovery;
+                _recoveryDeadline.Token.ThrowIfCancellationRequested();
+            }
             catch (Exception error) when (!cancellation.IsCancellationRequested && QuicDatagramAttachment.Recoverable(error))
             {
                 (candidate as DatagramVideoChannel)?.ReportRecoveryRead(error is DatagramSilenceException ? "silent" :
                     error is OperationCanceledException ? "timeout" : "interrupted");
                 ResetRecovery();
                 closeUdp();
-                await RequestFallback(cancellation);
+                await RequestFallback(staged.Sequence, cancellation);
+                try { await _standbyFrame.WaitAsync(TimeSpan.FromSeconds(5), cancellation); }
+                catch (TimeoutException) when (tcp is TcpTlsVideoChannel { ReadingLossless: true }) { }
+                catch (TimeoutException timeout) { throw new IOException("Standby video timeout", timeout); }
                 break;
             }
             _pendingRecovery = null;
             if (recovered.Sequence <= _lastTcpSequence || !MediaProtocol.CanStartPath(recovered)) continue;
             (candidate as DatagramVideoChannel)?.ReportRecoveryRead("selected");
-            ResetRecovery();
-            _lastUdpSequence = recovered.Sequence;
-            Volatile.Write(ref _udp, candidate);
+            lock (_stageLock)
+            {
+                ResetRecovery();
+                _lastUdpSequence = recovered.Sequence;
+                _activeSequence = staged.Sequence;
+                Volatile.Write(ref _udp, candidate);
+            }
             Interlocked.Increment(ref _transportRevision);
             reportFallback(null);
             return recovered;
@@ -212,13 +237,16 @@ internal sealed class AutoFallbackVideoChannel(
         return frame;
     }
 
-    private async Task RequestFallback(CancellationToken cancellation)
+    private async Task RequestFallback(long sequence, CancellationToken cancellation)
     {
+        long started = System.Diagnostics.Stopwatch.GetTimestamp();
+        diagnostic?.Invoke($"media_fallback phase=detected sequence={sequence}");
         using var request = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
         request.CancelAfter(TimeSpan.FromSeconds(2));
-        var packet = new Packet("media-fallback-v2");
+        var packet = QuicRecoveryProtocol.Fallback(sequence);
         if (standbyWriter is null) await Wire.Write(standby, packet, request.Token);
         else await standbyWriter.Write(packet, request.Token);
+        diagnostic?.Invoke($"media_fallback phase=request_written sequence={sequence} elapsed_ms={(long)System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds}");
     }
 
     private void ResetRecovery()

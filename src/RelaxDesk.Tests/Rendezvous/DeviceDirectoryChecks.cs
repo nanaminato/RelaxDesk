@@ -119,15 +119,24 @@ internal static class DeviceDirectoryChecks
         string database = Path.Combine(folder, "directory.db");
         var time = new ManualTime();
 
-        WebApplication CreateServer(bool verifyQuota = false, bool soak = false) => DirectoryServer.Create(
+        bool udp = DeviceRelayChecks.RelayQuicConnect is not null;
+        int udpPort = 0;
+        if (udp)
+        {
+            using var reserve = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
+            udpPort = ((IPEndPoint)reserve.Client.LocalEndPoint!).Port;
+        }
+        WebApplication CreateServer(bool verifyQuota = false, bool soak = false, bool relayFixture = false) => DirectoryServer.Create(
         ["--Access:Mode", "Public", "--urls", "https://127.0.0.1:0;http://127.0.0.1:0", "--Directory:Database", database,
             "--Kestrel:Certificates:Default:Path", certPath, "--Kestrel:Certificates:Default:Password", certPassword,
             "--Logging:LogLevel:Default", "Warning", "--Relay:ChannelByteLimit",
             verifyQuota ? "131072" : "17179869184",
+            "--Relay:Udp:Enabled", (udp && relayFixture).ToString(), "--Relay:Udp:Listen", "127.0.0.1",
+            "--Relay:Udp:Port", udpPort.ToString(), "--Relay:Udp:AdvertisedPort", udpPort.ToString(),
             "--Relay:PairTimeoutSeconds", verifyQuota ? "1" : "12",
             "--Relay:IdleSeconds", verifyQuota || ice?.DirectTcpSoak == true || ice?.ControlIdleSoak == true || ice?.BackgroundIdleSoak == true ? "30" : "3600",
             "--Relay:MaxSessions", verifyQuota || soak ? "3" : "128",
-            "--Relay:MaxPendingChannels", verifyQuota ? "1" : "256"], time);
+            "--Relay:MaxPendingChannels", verifyQuota ? "1" : "256"], udp && relayFixture ? TimeProvider.System : time);
 
         SocketsHttpHandler HandlerFor(X509Certificate2 trusted) => new()
         {
@@ -482,9 +491,27 @@ internal static class DeviceDirectoryChecks
         });
         listener.Start();
         bool verifyQuota = hostPath is null && soakDuration is null;
-        await using (var relayServer = CreateServer(verifyQuota, soak: soakDuration.HasValue))
+        await using (var relayServer = CreateServer(verifyQuota, soak: soakDuration.HasValue, relayFixture: true))
         {
-            if (hostPath is not null && ice is null)
+            if (udp)
+                relayServer.Use(async (context, next) =>
+                {
+                    if (context.Request.Path == DeviceRelayProtocol.ViewerPath &&
+                        context.Request.Headers[DeviceRelayProtocol.ChannelHeader] == "Control")
+                        context.Response.OnStarting(() =>
+                        {
+                            var grant = context.Response.Headers[DeviceRelayProtocol.MediaGrantHeader].ToString();
+                            var broker = relayServer.Services.GetRequiredService<RelayBroker>();
+                            DeviceRelayChecks.CutRelayMapping = sequence =>
+                            {
+                                if (broker.MediaCounts.Endpoints != 2 || broker.RevokeMedia(grant, sequence) != 204 ||
+                                    broker.MediaCounts.Endpoints != 0) throw new IOException("Failed to cut UDP mapping");
+                            };
+                            return Task.CompletedTask;
+                        });
+                    await next();
+                });
+            if (hostPath is not null && ice is null && !udp)
                 relayServer.Use(async (context, next) =>
                 {
                     if (context.Request.Headers[DeviceRelayProtocol.ChannelHeader] == "Control")
@@ -496,7 +523,8 @@ internal static class DeviceDirectoryChecks
             var relayOrigin = new Uri(relayServer.Urls.Single(url => url.StartsWith("https://", StringComparison.Ordinal)));
             var elapsed = Stopwatch.StartNew();
             await DeviceRelayChecks.Run(new(relayOrigin, serverId, cert.GetCertHashString(HashAlgorithmName.SHA256)),
-                TrustedHandler, hostPath, folder, ct, ice, verifyQuota, soakDuration);
+                TrustedHandler, hostPath, folder, ct, ice, verifyQuota, soakDuration, relayOnly: udp);
+            DeviceRelayChecks.CutRelayMapping = null;
             await relayServer.StopAsync(ct);
             if (soakDuration.HasValue)
                 Console.WriteLine($"Relay forwarded {forwardedBytes:N0} bytes in {elapsed.Elapsed.TotalSeconds:F1}s ({forwardedBytes / elapsed.Elapsed.TotalSeconds / 1024:F1} KiB/s)");

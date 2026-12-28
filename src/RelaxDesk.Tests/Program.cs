@@ -20,6 +20,20 @@ using RelaxDesk.Tests.Transport;
 switch (args)
 {
 #if WINDOWS
+    case ["--relay-header-fixture", var native]:
+        System.Runtime.InteropServices.NativeLibrary.SetDllImportResolver(
+            typeof(RelaxDesk.Windows.Transport.WindowsQuicDatagrams).Assembly,
+            (name, _, _) => name == "RelaxDesk.Native.dll" ? System.Runtime.InteropServices.NativeLibrary.Load(Path.GetFullPath(native)) : 0);
+        await RelayHeaderFixture.Run(cert =>
+        {
+            var server = RelaxDesk.Windows.Transport.WindowsQuicDatagrams.ListenRelay(cert);
+            return (server, server.Port);
+        });
+        return;
+    case ["--relay-host-quic" or "--relay-host-quic-auto", var relayQuicHost]:
+        DeviceRelayChecks.EmptyIceBeforeRelay = args[0] == "--relay-host-quic-auto";
+        DeviceRelayChecks.RelayQuicConnect = RelaxDesk.Windows.Transport.WindowsQuicDatagrams.ConnectRelay;
+        await DeviceDirectoryChecks.Run(relayQuicHost); return;
     case ["--video-chart-check"]:
     {
         var chart = new byte[1640 * 640 * 4];
@@ -125,6 +139,8 @@ switch (args)
         return;
     case ["--video-settings"]:
         Console.WriteLine($"PASS {await VideoSettingsChecks.Run() + AutomaticVideoQualityChecks.Run()} video settings and automatic quality checks"); return;
+    case ["--quic-media"]:
+        Console.WriteLine($"PASS {await QuicMediaAttachmentChecks.Run()} QUIC media contracts"); return;
     case ["--quic-streams"]:
         await QuicStreamChecks.Run(); return;
     case ["--control-fallback"]:

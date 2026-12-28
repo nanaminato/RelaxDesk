@@ -82,7 +82,6 @@ public static class IceVideoProtocol
         string? filtered = ValidateRemote(remote.Text, path.Preference);
         if (refresh && (incomplete || remote.Width == 1))
         {
-            long refreshStarted = Stopwatch.GetTimestamp();
             string? update = null;
             if (incomplete)
             {
@@ -99,7 +98,6 @@ public static class IceVideoProtocol
             string? filteredUpdate = ValidateRemote(remoteUpdate.Text, path.Preference);
             description = UpdateDescription(description, update);
             filtered = UpdateDescription(filtered, filteredUpdate);
-            diagnostic?.Invoke($"ice_refresh local_update={update is not null} remote_update={filteredUpdate is not null} elapsed_ms={(long)Stopwatch.GetElapsedTime(refreshStarted).TotalMilliseconds}");
         }
         if (diagnostic is not null)
             diagnostic($"ice_gather {DescribeGather(description, timedOut)} initial_ms={initialGatherMs}");
@@ -164,7 +162,7 @@ public static class IceVideoProtocol
         string? description = null;
         bool timedOut = false;
         using var budget = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
-        budget.CancelAfter(TimeSpan.FromMilliseconds(1200));
+        budget.CancelAfter(GatherLimit);
         try
         {
             if (path is not IIceCandidateRefresh refreshable)

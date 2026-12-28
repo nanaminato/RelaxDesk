@@ -5,6 +5,22 @@ namespace RelaxDesk.Core.Transport;
 
 public static class QuicRecoveryProtocol
 {
+    public const string RelayCapability = "relay-quic-video-v1";
+    public const string RelayOfferKind = "quic-relay-recovery-offer-v1";
+    public const string FallbackKind = "media-fallback-v3";
+    public static Packet Fallback(long sequence) => new(FallbackKind, Sequence: sequence);
+    public static bool IsFallback(Packet packet) => packet.Sequence >= 0 && packet == Fallback(packet.Sequence);
+    public static Packet RelayOffer(long sequence, string ticket) =>
+        new(RelayOfferKind, Sequence: sequence, QuicTicket: ticket);
+    public static bool IsRelayOffer(Packet packet, long previous) =>
+        packet.Sequence > 0 && packet.Sequence > previous &&
+        packet.QuicTicket is { Length: 64 } ticket && ticket.All(char.IsAsciiHexDigit) &&
+        packet == RelayOffer(packet.Sequence, ticket);
+    public static readonly TimeSpan RelayIceLimit = TimeSpan.FromSeconds(3);
+    public static TimeSpan RelayInterval(int failures, double jitter) =>
+        TimeSpan.FromSeconds((failures switch { <= 1 => 5, 2 => 15, 3 => 60, 4 => 180, _ => 300 }) *
+            (0.9 + 0.2 * Math.Clamp(jitter, 0, 1)));
+
     public const string OfferKind = "quic-recovery-offer-v2";
     public const string ResultKind = "quic-recovery-result-v2";
     public const string IceCapability = "ice-recovery-v2";
@@ -45,6 +61,7 @@ public static class QuicRecoveryProtocol
         packet.QuicTicket is { Length: 64 } ticket && ticket.All(char.IsAsciiHexDigit) &&
         packet == Offer(packet.Sequence, packet.QuicPort, ticket);
 
+    public static Packet RelayUnavailable(long attempt) => new(ResultKind, Sequence: attempt, Code: 2);
     public static Packet Result(long attempt, int budget, bool controlReady = false) =>
         new(ResultKind, Code: controlReady ? 1 : 0, Sequence: attempt, Width: budget);
 

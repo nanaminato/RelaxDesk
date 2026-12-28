@@ -83,6 +83,7 @@ public sealed partial class ViewerWindow
         {
             long presentedAt = Stopwatch.GetTimestamp();
             Interlocked.Exchange(ref _lastPresentation, presentedAt);
+            _connection.ReportVideoPresentation(frame);
             if (gpu) Interlocked.Increment(ref _gpuFrames); else Interlocked.Increment(ref _cpuFrames);
             switch (gpu)
             {
@@ -404,7 +405,7 @@ public sealed partial class ViewerWindow
                         HandleFileRecoveryOffer(packet, permissionGate);
                         continue;
 
-                    case QuicRecoveryProtocol.OfferKind or QuicRecoveryProtocol.IceOfferKind:
+                    case QuicRecoveryProtocol.OfferKind or QuicRecoveryProtocol.IceOfferKind or QuicRecoveryProtocol.RelayOfferKind:
                         if (!_connection.SupportsQuicRecovery || !_recoveryProbe.IsCompletedSuccessfully)
                             throw new InvalidDataException("Unexpected QUIC recovery offer");
                         _recoveryProbe = Task.Run(() => Observe(async () =>
@@ -453,7 +454,7 @@ public sealed partial class ViewerWindow
                     Console.WriteLine($"gateway_native utc_ms={DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()} revision={_connection.VideoTransportRevision} rx={pathStats.ReceivedPackets} reordered={pathStats.ReorderedPackets} drops={pathStats.ReceiverQueueDrops} host_tx={network?.HostSend?.SentPackets} host_drops={network?.HostSend?.VideoQueueDrops}");
                 var quality = new ConnectionQualitySample(counters.ElapsedSeconds, rtt, Volatile.Read(ref _receivedFrames), counters.ApplicationBytes,
                     _decoded.Dropped + Interlocked.Read(ref _skipped), _connection.VideoTransportRevision, _connection.HostVideoQueue, network?.HostSend,
-                    UsesDatagramVideo: network is not null, Relay: _connection.ReadSessionPaths().Video == SessionPath.Relay);
+                    UsesDatagramVideo: network is not null, Relay: _connection.ReadSessionPaths().Video is SessionPath.Relay or SessionPath.RelayQuic);
                 _ = window.Dispatcher.BeginInvoke(() =>
                 {
                     if (!ReferenceEquals(window._session, _cancellation) || _cancellation.IsCancellationRequested) return;

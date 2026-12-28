@@ -106,6 +106,8 @@ internal static class AndroidVideoRecoveryChecks
         Check(TransportStatus.VideoReason(SessionPath.DirectTcp, tcp, tcp, null) == "video_transport_tcp", "forced TCP");
         Check(TransportStatus.VideoReason(SessionPath.DirectTcp, auto, tcp, "udp-local-unavailable") == "Transport.ReconnectTcp", "temporary TCP");
         Check(TransportStatus.VideoReason(SessionPath.DirectTcp, auto, auto, "udp-persistent-loss") == "Transport.Text516", "UDP loss");
+        Check(TransportStatus.VideoReason(SessionPath.RelayQuic, auto, auto, "udp-interrupted") is null &&
+            SessionPaths.Label(SessionPath.RelayQuic, "Direct", true) == "Relay (QUIC)", "QUIC Relay status");
         Check(TransportStatus.VideoReason(SessionPath.PeerQuic, auto, auto, "udp-interrupted") is null, "clear stale fallback");
         Check(TransportStatus.AudioReason(automatic, false, false, false, 0) == "Transport.NoLocalOpus", "missing Opus");
         Check(TransportStatus.AudioReason(SystemAudioQuality.Lossless, false, false, false, 0) == "Transport.Lossless", "PCM by choice");

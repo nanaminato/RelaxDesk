@@ -321,6 +321,14 @@ extern "C" __declspec(dllexport) HRESULT rd_quic_open_relay(const wchar_t* runti
     return openEndpoint(runtimeDll, certificate, "127.0.0.1", port, server, output, nullptr, true);
 }
 
+extern "C" __declspec(dllexport) HRESULT rd_quic_open_relay_pfx(const wchar_t* runtimeDll, PCCERT_CONTEXT certificate,
+    uint16_t* port, const uint8_t* pfx, uint32_t length, const char* password, Endpoint** output) {
+    if (output) *output = nullptr;
+    if (!pfx || !length || length > 65536 || !password) return E_INVALIDARG;
+    QUIC_CERTIFICATE_PKCS12 credentials{pfx, length, password};
+    return openEndpoint(runtimeDll, certificate, "127.0.0.1", port, 1, output, &credentials, true);
+}
+
 extern "C" __declspec(dllexport) HRESULT rd_quic_open_pfx(const wchar_t* runtimeDll, PCCERT_CONTEXT certificate,
     const char* address, uint16_t* port, const uint8_t* pfx, uint32_t length, const char* password, Endpoint** output) {
     if (output) *output = nullptr;

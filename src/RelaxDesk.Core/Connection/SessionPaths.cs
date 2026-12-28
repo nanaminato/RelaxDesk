@@ -3,7 +3,7 @@ using RelaxDesk.Core.Localization;
 
 namespace RelaxDesk.Core.Connection;
 
-public enum SessionPath { DirectTcp, DirectQuic, PeerTcp, PeerQuic, Relay }
+public enum SessionPath { DirectTcp, DirectQuic, PeerTcp, PeerQuic, Relay, RelayQuic }
 
 public readonly record struct SessionPaths(SessionPath Video, SessionPath Control)
 {
@@ -41,7 +41,7 @@ public readonly record struct SessionPaths(SessionPath Video, SessionPath Contro
     {
         string label = path switch
         {
-            SessionPath.Relay => "Relay",
+            SessionPath.Relay or SessionPath.RelayQuic => "Relay",
             SessionPath.PeerTcp or SessionPath.PeerQuic => "P2P",
             _ => directLabel
         };
@@ -49,7 +49,7 @@ public readonly record struct SessionPaths(SessionPath Video, SessionPath Contro
         return path switch
         {
             SessionPath.Relay => $"{label} (WSS)",
-            SessionPath.DirectQuic or SessionPath.PeerQuic => $"{label} (QUIC)",
+            SessionPath.DirectQuic or SessionPath.PeerQuic or SessionPath.RelayQuic => $"{label} (QUIC)",
             _ => $"{label} (TCP/TLS)"
         };
     }

@@ -75,13 +75,15 @@ internal static partial class VideoHostSession
         }
     }
 
-    private sealed record RecoveredPath(WindowsQuicDatagrams Datagrams, DatagramVideoChannel Video, int Budget)
+    private sealed record RecoveredPath(WindowsQuicDatagrams Datagrams, DatagramVideoChannel Video, int Budget, long Sequence, long RelayRate)
     {
+        public volatile bool Aborted;
         public QuicBitrateController Adaptation { get; } = new();
     }
 
-    private sealed record RecoveryProbe(long Attempt)
+    private sealed record RecoveryProbe(long Attempt, bool Relay)
     {
+        public bool Cancelled;
         public TaskCompletionSource<Packet> Result { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource<string?> IceDescription { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     }

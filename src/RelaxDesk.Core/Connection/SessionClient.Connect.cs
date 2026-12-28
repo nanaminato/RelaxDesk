@@ -33,6 +33,7 @@ public sealed partial class SessionClient
     [
         IceVideoProtocol.RefreshCapability,
         QuicRecoveryProtocol.IceCapability,
+        QuicRecoveryProtocol.RelayCapability,
         OpusAudioDatagrams.Capability,
         AudioRecoveryProtocol.Capability,
         TcpVideoFallbackProtocol.Capability,
@@ -224,6 +225,9 @@ public sealed partial class SessionClient
 
         bool requestIce = initialIce is not null;
         bool requestIceRefresh = userName is not null && initialIce is IIceCandidateRefresh;
+        bool requestRelayRecovery = userName is not null && Network == NetworkMode.Auto && !directOnly &&
+            RequestQuicRecovery && ConnectRelayQuic is not null && ReferenceEquals(Control, relayControl) &&
+            ActiveTransport is DeviceRelayTransport relayRoute && relayGrant?.Origin == relayRoute.Target.Directory.Origin;
         bool requestIceRecovery = userName is not null && requestIce && RequestQuicRecovery;
         bool requestIceAfterTcpReconnect = userName is not null && reconnectOnly && Network == NetworkMode.Tcp &&
             RecoverIceAfterTcpReconnect && RequestQuicRecovery && ConnectQuic is not null &&
@@ -289,7 +293,7 @@ public sealed partial class SessionClient
         if (requestChromaShortGop) offered.Add(MediaProtocol.H264444ShortGop);
         bool requestRgbTiles = userName is not null && OfferLosslessRgbTiles && (DeflateOnly || OfferHybridTextRefinement);
         bool requestRepair = RequestKeyFrameRepair && userName is not null && !DeflateOnly &&
-            (requestedNetwork is not null || requestDirectAfterTcpReconnect || requestIceAfterTcpReconnect);
+            (requestedNetwork is not null || requestDirectAfterTcpReconnect || requestIceAfterTcpReconnect || requestRelayRecovery);
         if (requestRepair) offered.Add(DatagramVideoChannel.RepairCapability);
         if (requestRepair && PredictionRepairOffer is { } parity) offered.Add(parity);
         if (RequestVideoPause) offered.Add(VideoPauseProtocol.Capability);
@@ -307,12 +311,12 @@ public sealed partial class SessionClient
         if (requestRebind) offered.Add(TcpVideoRebindProtocol.Capability);
         if (requestRgbTiles) offered.Add(LosslessRgbTiles.Capability);
         bool requestRgbDelta = requestRgbTiles && requestedNetwork is null && !requestDirectTcp &&
-            !requestIceAfterTcpReconnect && !requestDirectAfterTcpReconnect;
+            !requestIceAfterTcpReconnect && !requestDirectAfterTcpReconnect && !requestRelayRecovery;
         if (requestRgbDelta) offered.Add(LosslessRgbDelta.Capability);
         if (requestIceRefresh) offered.Add(IceVideoProtocol.RefreshCapability);
         // The consent-only handshake is compatible with Hosts that accept only video codecs in this list.
         bool requestVideoStandbyKeepAlive = userName is not null && (requestDirectTcp || requestedNetwork == NetworkMode.Auto ||
-            requestIceRecovery || requestIceAfterTcpReconnect || requestDirectAfterTcpReconnect);
+            requestIceRecovery || requestIceAfterTcpReconnect || requestDirectAfterTcpReconnect || requestRelayRecovery);
         if (requestDirectTcp) offered.Add(TcpVideoFallbackProtocol.Capability);
         if (requestDirectControl) offered.Add(DirectControlMigration.Capability);
         if (requestVideoStandbyKeepAlive) offered.Add(TcpVideoFallbackProtocol.KeepAliveCapability);
@@ -321,6 +325,7 @@ public sealed partial class SessionClient
             offered.Add(ControlFallbackChannel.Capability);
             offered.Add(ControlFallbackChannel.KeepAliveCapability);
         }
+        if (requestRelayRecovery) offered.Add(QuicRecoveryProtocol.RelayCapability);
         if (requestIceRecovery) offered.Add(QuicRecoveryProtocol.IceCapability);
         if (requestIceAfterTcpReconnect) offered.Add(QuicRecoveryProtocol.IceAfterTcpReconnectCapability);
         if (requestDirectAfterTcpReconnect) offered.Add(QuicRecoveryProtocol.DirectAfterTcpReconnectCapability);
@@ -404,7 +409,7 @@ public sealed partial class SessionClient
             userName, deviceKey, reconnectOnly, confirmTakeover, confirmRdpTakeover, ct);
 
         var flags = ValidateApproval(approval, userName, deviceKey, deviceChallenged, lockedConsole, requestedFeatures,
-            requestRepair, requestIceRefresh, requestIceRecovery, requestIceAfterTcpReconnect, opusOffer,
+            requestRepair, requestIceRefresh, requestRelayRecovery, requestIceRecovery, requestIceAfterTcpReconnect, opusOffer,
             requestAudioRecovery, requestAudioDatagrams, requestFileRecovery, requestQuicControl, requestDirectTcp,
             requestDirectControl, requestVideoStandbyKeepAlive, requestRebind, requestRgbTiles, requestRgbDelta,
             requestChromaSixThreads, requestChromaShortGop, requestRecoveredQuicControl, requestHevc, requestAv1, requestResume,
@@ -638,7 +643,7 @@ public sealed partial class SessionClient
     }
 
     internal static (bool Ice, bool Repair) ValidateVideoRecovery(Packet approval,
-        bool requestIce, bool requestRepair, int recoveryMarkers, int repairs)
+        bool requestIce, bool requestRepair, int recoveryMarkers, int repairs, bool relay = false)
     {
         bool ice = recoveryMarkers == 1;
         if (recoveryMarkers > 1 || ice && (!requestIce || approval.QuicPort != 0 ||
@@ -647,7 +652,7 @@ public sealed partial class SessionClient
 
         // Relay starts on TCP. Its validated ICE recovery marker reserves
         // repair for the subsequent datagram path without an initial port.
-        if (repairs > 1 || repairs == 1 && (!requestRepair || approval.QuicPort == 0 && approval.QuicRecovery != true && !ice))
+        if (repairs > 1 || repairs == 1 && (!requestRepair || approval.QuicPort == 0 && approval.QuicRecovery != true && !ice && !relay))
             throw new AuthenticationException("Invalid key frame repair negotiation");
         return (ice, repairs == 1);
     }
@@ -673,7 +678,7 @@ public sealed partial class SessionClient
 
     private NegotiatedApproval ValidateApproval(
         Packet approval, string? userName, ECDsa? deviceKey, bool deviceChallenged, bool lockedConsole,
-        string[] requestedFeatures, bool requestRepair, bool requestIceRefresh, bool requestIceRecovery,
+        string[] requestedFeatures, bool requestRepair, bool requestIceRefresh, bool requestRelayRecovery, bool requestIceRecovery,
         bool requestIceAfterTcpReconnect, string? opusOffer, bool requestAudioRecovery, bool requestAudioDatagrams,
         bool requestFileRecovery, bool requestQuicControl, bool requestDirectTcp, bool requestDirectControl,
         bool requestVideoStandbyKeepAlive, bool requestRebind, bool requestRgbTiles, bool requestRgbDelta,
@@ -690,7 +695,7 @@ public sealed partial class SessionClient
                 throw new HostAdmissionException(FullControlProtocol.LockedConsoleOccupied);
         }
 
-        if (approval.Kind is FullControlProtocol.UpdateRequired or VideoSettingsProtocol.PolicyUnavailableKind or TotpExchange.Rejected
+        if (approval.Kind is FullControlProtocol.UpdateRequired or FullControlProtocol.InvalidAddressPolicy or VideoSettingsProtocol.PolicyUnavailableKind or TotpExchange.Rejected
             or "admission-busy-v5" or "admission-pending-v5" or "admission-rate-limited-v5" or "admission-stale-v5"
             or "admission-desktop-unavailable-v5" or "admission-rdp-taken-over-v1" or "admission-rdp-takeover-failed-v1")
         {
@@ -772,9 +777,13 @@ public sealed partial class SessionClient
         if (refreshMarkers > 1 || iceRefresh && (!requestIceRefresh || approval.IceVideo != true))
             throw new AuthenticationException("Invalid ICE refresh negotiation");
 
+        int relayMarkers = Count(QuicRecoveryProtocol.RelayCapability);
+        if (relayMarkers > 1 || relayMarkers == 1 && (!requestRelayRecovery || lockedConsole))
+            throw new AuthenticationException("Invalid Relay video negotiation");
+        _supportsRelayRecovery = relayMarkers == 1;
         (_supportsIceRecovery, KeyFrameRepair) = ValidateVideoRecovery(approval,
             requestIceRecovery || requestIceAfterTcpReconnect, requestRepair,
-            Count(QuicRecoveryProtocol.IceCapability), Count(DatagramVideoChannel.RepairCapability));
+            Count(QuicRecoveryProtocol.IceCapability), Count(DatagramVideoChannel.RepairCapability), _supportsRelayRecovery);
         (PredictionRepair, StripedRepair, PredictionParityBudgetPercent) =
             ValidatePredictionRepair(KeyFrameRepair, approval.Capabilities);
 
@@ -836,7 +845,7 @@ public sealed partial class SessionClient
 
         int tcpKeepAliveMarkers = Count(TcpVideoFallbackProtocol.KeepAliveCapability);
         if (tcpKeepAliveMarkers > 1 || tcpKeepAliveMarkers == 1 && (!requestVideoStandbyKeepAlive ||
-            tcpFallbackMarkers != 1 && !_supportsIceRecovery && approval.QuicRecovery != true &&
+            tcpFallbackMarkers != 1 && !_supportsIceRecovery && !_supportsRelayRecovery && approval.QuicRecovery != true &&
             (requestedNetwork != NetworkMode.Auto || approval.QuicPort == 0)))
             throw new AuthenticationException("Invalid TCP video standby keepalive negotiation");
 
@@ -982,7 +991,7 @@ public sealed partial class SessionClient
         if (approval.QuicFile is not null || approval.QuicAttachments is not null || approval.QuicControl is not null ||
             approval.IceVideo is not null && (approval.IceVideo != true || !requestIce || approval.QuicPort == 0))
             throw new AuthenticationException("Invalid ICE video offer");
-        SupportsQuicRecovery = approval.QuicRecovery == true || _supportsIceRecovery;
+        SupportsQuicRecovery = approval.QuicRecovery == true || _supportsIceRecovery || _supportsRelayRecovery;
 
         if (approval.ClipboardRecovery is not null && (approval.ClipboardRecovery != true || !RequestClipboardRecovery || !richClipboard))
             throw new AuthenticationException("Unexpected clipboard recovery capability");

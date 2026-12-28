@@ -257,7 +257,11 @@ public sealed partial class SessionClient
             try
             {
                 if (direct) (candidate, budget) = await ProbeQuicMedia(approval.QuicPort, approval.QuicTicket!, ct);
-                else VideoFallback = "ice-direct-unavailable";
+                else
+                {
+                    VideoFallback = "ice-direct-unavailable";
+                    ReportIce("ice_fallback reason=nomination_unavailable", 0);
+                }
             }
             catch (Exception error) when (!ct.IsCancellationRequested && QuicDatagramAttachment.Recoverable(error))
             {
@@ -272,6 +276,7 @@ public sealed partial class SessionClient
                 ConnectionStepChanged?.Invoke($"media-quic-{step}");
                 if (Network == NetworkMode.Udp) throw new UdpMediaUnavailableException(UdpMediaFailure.AttachmentFailed, error);
                 VideoFallback = "udp-attach-failed";
+                if (requestIce) ReportIce("ice_fallback reason=quic_binding_failed", 0);
             }
 
             try
@@ -315,7 +320,7 @@ public sealed partial class SessionClient
         }
         else if (requestedNetwork == NetworkMode.Udp) throw new UdpMediaUnavailableException(UdpMediaFailure.HostUnavailable);
         else if (Network == NetworkMode.Auto)
-            VideoFallback = requestedNetwork is null ? "udp-local-unavailable" : _supportsIceRecovery ? null : "udp-not-offered";
+            VideoFallback = _supportsRelayRecovery || _supportsIceRecovery ? null : requestedNetwork is null ? "udp-local-unavailable" : "udp-not-offered";
         if (approval.QuicPort == 0 && requestIce) CloseQuic();
         if (_quic is not null) await directTcpStop.CancelAsync();
 
@@ -328,7 +333,9 @@ public sealed partial class SessionClient
             if (standby) directMedia?.Dispose();
             _initialDirectTcpVideo = !standby && directMedia is not null;
             Media = (standby ? null : directMedia) ?? await openStream(SessionStreamKind.Video, "media", false, null, null, null);
-            await Wire.Write(Media, new Packet("media-v2", Text: approval.Text), ct);
+            _relayVideoStream = !_initialDirectTcpVideo && ActiveTransport is DeviceRelayTransport;
+            await Wire.Write(Media, new Packet("media-v2", Text: approval.Text,
+                Code: _supportsRelayRecovery && _relayVideoStream ? 1 : 0), ct);
             if ((await Wire.Read(Media, ct)).Kind != "media-approved-v2") throw new AuthenticationException("Media channel rejected");
             if (UsesDirectTcpVideo) approvedDirectEndpoint = _directVideoEndpoint = path!.Endpoint;
             if (approvedDirectEndpoint is { } verified)
@@ -344,7 +351,7 @@ public sealed partial class SessionClient
                     if (!ControlUsesQuic && !FileUsesQuic && !ClipboardUsesQuic && !_clipboardPullUsesQuic && !AudioUsesQuic && _audioDatagramRoot is null)
                         CloseQuic();
                 }, VideoPathChanged, SupportsQuicRecovery, standbyWriter: standbyWriter,
-                    bootstrapStalled: VideoBootstrapStalled, udpReadStopped: () =>
+                    bootstrapStalled: VideoBootstrapStalled, requireStandby: _supportsRelayRecovery, diagnostic: VideoReceiveDiagnostic, udpReadStopped: () =>
                     {
                         if (_audioDatagramRoot is { } audio &&
                             Interlocked.Exchange(ref _audioDatagramDrainStarted, 1) == 0)
@@ -528,6 +535,7 @@ public sealed partial class SessionClient
                 throw new AuthenticationException("TCP video fallback was not approved");
             DirectVideoStream = directMedia;
             Media = fallbackStream;
+            _relayVideoStream = true;
             var relayVideo = new TcpTlsVideoChannel(Media, DisplayVersion != 0, VideoVersion != 0);
             var directFallbackWriter = keepAlive ? new TcpVideoStandbyWriter(Media) : null;
             Video = new AutoFallbackVideoChannel(tcpVideo, relayVideo, Media, () =>
@@ -535,7 +543,7 @@ public sealed partial class SessionClient
                 if (UsesDirectTcpVideo) directMedia!.Dispose();
                 else CloseRecoveredVideo();
             }, reason => VideoFallback = reason, allowRecovery: SupportsQuicRecovery, directTcpInitial: true,
-                standbyWriter: directFallbackWriter);
+                standbyWriter: directFallbackWriter, requireStandby: _supportsRelayRecovery, diagnostic: VideoReceiveDiagnostic);
             if (directFallbackWriter is not null) StartStandbyKeepAlive(directFallbackWriter);
         }
         await Wire.Write(Control, new(TcpVideoFallbackProtocol.Decision, Width: fallbackStream is null ? 0 : 1), ct);

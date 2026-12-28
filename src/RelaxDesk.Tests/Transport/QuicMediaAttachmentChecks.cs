@@ -82,6 +82,18 @@ internal static class QuicMediaAttachmentChecks
             catch (AuthenticationException) { rejected = true; }
             Check(rejected);
         }
+        var relay = QuicRecoveryProtocol.RelayOffer(7, ticket.Value);
+        Check(QuicRecoveryProtocol.IsRelayOffer(relay, 6));
+        Check(!QuicRecoveryProtocol.IsRelayOffer(relay, 7));
+        Check(!QuicRecoveryProtocol.IsRelayOffer(relay with { QuicPort = 1 }, 6));
+        Check(!QuicRecoveryProtocol.IsRelayOffer(relay with { Text = "candidate" }, 6));
+        Check(!QuicRecoveryProtocol.IsOffer(relay, 6));
+        Check(!QuicRecoveryProtocol.IsFallback(new("media-fallback-v2")));
+        Check(!QuicRecoveryProtocol.IsFallback(QuicRecoveryProtocol.Fallback(-1)));
+        Check(!QuicRecoveryProtocol.IsFallback(QuicRecoveryProtocol.Fallback(5) with { Code = 1 }));
+        foreach (var (index, delay) in new[] { 5, 15, 60, 180, 300, 300 }.Index())
+            Check(QuicRecoveryProtocol.RelayInterval(index + 1, .5) == TimeSpan.FromSeconds(delay));
+        await VerifyLateFrames(timeout.Token);
         Console.WriteLine("PASS QUIC recovery offer/result framing, replay and bound-budget checks");
         if (OperatingSystem.IsWindows() && QuicListener.IsSupported)
         {
@@ -156,7 +168,7 @@ internal static class QuicMediaAttachmentChecks
         if (await pending != replacement || reason != "udp-bootstrap-stalled" || channel.TransportRevision != 1)
             throw new IOException("Undecodable UDP stream did not move to standby");
         control.Position = 0;
-        if (await Wire.Read(control, timeout.Token) != new Packet("media-fallback-v2"))
+        if (await Wire.Read(control, timeout.Token) != QuicRecoveryProtocol.Fallback(0))
             throw new IOException("Missing bootstrap fallback request");
         using var stalledControl = new MemoryStream();
         var reliable = new TaskCompletionSource<MediaFrame>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -179,6 +191,41 @@ internal static class QuicMediaAttachmentChecks
         return 5;
     }
 
+    private static async Task VerifyLateFrames(CancellationToken ct)
+    {
+        using var control = new MemoryStream();
+        var key = new MediaFrame(MediaCodec.H264, 10, 0, 1280, 720, true, false, 0, 0, [], [1]);
+        var standby = new TaskCompletionSource<MediaFrame>(TaskCreationOptions.RunContinuationsAsynchronously);
+        int reads = 0, datagrams = 0;
+        var tcp = new ReadChannel("TCP/TLS", _ => ++reads switch
+        {
+            1 => Task.FromResult(key),
+            2 => standby.Task,
+            3 => Task.FromResult(key with { Sequence = 13, KeyFrame = false }),
+            _ => Task.FromResult(key with { Sequence = 14 })
+        });
+        var udp = new ReadChannel("UDP", _ => ++datagrams switch
+        {
+            1 => Task.FromResult(key with { Sequence = 9 }),
+            2 => Task.FromResult(key with { Sequence = 11, KeyFrame = false }),
+            3 => Task.FromResult(key with { Sequence = 12 }),
+            _ => Task.FromException<MediaFrame>(new IOException("lost"))
+        });
+        var channel = new AutoFallbackVideoChannel(null, tcp, control, () => { }, _ => { }, allowRecovery: true);
+        if ((await channel.Read(ct)).Sequence != 10 || !channel.StageRecovery(udp, 5) ||
+            channel.StageRecovery(udp, 6) || (await channel.Read(ct)).Sequence != 12)
+            throw new IOException("Stale UDP key frame or concurrent offer selected");
+        var pending = channel.Read(ct);
+        while (control.Length == 0) await Task.Delay(1, ct);
+        standby.SetResult(key);
+        if ((await pending).Sequence != 14 || channel.StageRecovery(udp, 5))
+            throw new IOException("Stale or dependent standby frame selected");
+        control.Position = 0;
+        if (await Wire.Read(control, ct) != QuicRecoveryProtocol.Fallback(5))
+            throw new IOException("A failed offer replaced the active fallback sequence");
+        Console.WriteLine("PASS viewer fallback keeps active sequence and skips stale frames in both directions");
+    }
+
     private static async Task VerifyRecoveryDeadline()
     {
         using var control = new MemoryStream();
@@ -197,13 +244,13 @@ internal static class QuicMediaAttachmentChecks
             closed++;
             tcpFrame.SetResult(key);
         }, _ => throw new IOException("A delta frame activated UDP"), allowRecovery: true);
-        if (!channel.StageRecovery(udp)) throw new IOException("QUIC fixture could not stage the candidate");
+        if (!channel.StageRecovery(udp, 7)) throw new IOException("QUIC fixture could not stage the candidate");
         var timer = System.Diagnostics.Stopwatch.StartNew();
         var delivered = await channel.Read(timeout.Token);
         control.Position = 0;
         if (delivered != key || channel.TransportName != "TCP/TLS" || closed != 1 || deltas < 5 ||
             timer.Elapsed < QuicRecoveryProtocol.FirstFrameLimit - TimeSpan.FromMilliseconds(250) ||
-            await Wire.Read(control, timeout.Token) != new Packet("media-fallback-v2"))
+            await Wire.Read(control, timeout.Token) != QuicRecoveryProtocol.Fallback(7))
             throw new IOException("QUIC recovery did not expire while receiving undecodable frames");
         Console.WriteLine($"PASS QUIC recovery first-frame deadline after {deltas} UDP delta frames; TCP key frame and fallback request");
     }

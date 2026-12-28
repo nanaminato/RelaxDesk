@@ -441,6 +441,7 @@ public sealed partial class ViewerWindow
                 RequestQuicControl = canOfferUdp && target.UserName is not null && window._smoke is null,
                 Network = guest is null ? target.Network : NetworkMode.Tcp,
                 OpenDeviceKey = target.FullControl ? window._sessionDeviceKeyForVerification ?? WindowsDeviceKey.Open : null,
+                ConnectRelayQuic = canOfferUdp && guest is null ? WindowsQuicDatagrams.ConnectRelay : null,
                 ConnectQuic = guest is null && (canOfferUdp || target.RecoverUdpAfterTcpReconnect && WindowsQuicDatagrams.ReadTlsProvider() is not null) ? OpenQuic : null,
                 RequestedDisplayVersion = target.DisplayVersion,
                 RequestedVideoVersion = VideoSettingsProtocol.Version
@@ -686,6 +687,7 @@ public sealed partial class ViewerWindow
         {
             if (_cancellation.IsCancellationRequested || Volatile.Read(ref _receivedFrames) == 0) return;
             var action = _networkProbe.Poll();
+            if (action == NetworkProbeAction.Ping) _connection.NetworkChanged();
             if (action == NetworkProbeAction.Reconnect)
             {
                 Failed("control", "control-read", new IOException("Host did not respond after the local network changed"));
@@ -701,7 +703,7 @@ public sealed partial class ViewerWindow
                     if (_connection.Video.TransportName == "UDP" && _keyRecovery.TryRequest(timer: true))
                         RequestKeyFrame();
                     _connection.PollVideoBootstrap();
-                    if (_connection.ReadSessionPaths().Video == SessionPath.Relay) window.RestoreRelayQuality();
+                    if (_connection.ReadSessionPaths().Video is SessionPath.Relay or SessionPath.RelayQuic) window.RestoreRelayQuality();
                     if (window._qualityRecovery.Active) window.PumpQualityRecovery(_metrics.ReadCounters().ElapsedSeconds);
                 }
                 long received = Volatile.Read(ref _receivedFrames);

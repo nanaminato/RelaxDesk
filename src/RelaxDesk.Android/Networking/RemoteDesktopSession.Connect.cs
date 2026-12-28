@@ -159,6 +159,7 @@ internal sealed partial class RemoteDesktopSession
             presentedHdr = frame.HevcHdr;
             long now = Stopwatch.GetTimestamp();
             client.Latency.Presented(frame);
+            client.ReportVideoPresentation(frame);
             long previous = Interlocked.Exchange(ref lastVideoSubmit, now);
             if (DiagnosticLogPreference.Enabled)
             {
@@ -299,6 +300,7 @@ internal sealed partial class RemoteDesktopSession
     {
         var networkMode = AndroidVideoRecovery.SelectNetwork(videoTransport, preferTcp);
         bool recoverDirectQuic = videoTransport == NetworkMode.Auto && reconnectOnly && preferTcp && relay is null;
+        bool relayUdp = relay is not null && networkMode == NetworkMode.Auto && MobileQuicDatagrams.RelayAvailable;
         bool datagrams = videoTransport != NetworkMode.Tcp && allowLocalCandidates && MobileQuicDatagrams.Available && (networkMode != NetworkMode.Tcp || recoverDirectQuic ||
             reconnectOnly && relay is not null && pathPreference == ConnectionPathPreference.Automatic);
 
@@ -339,8 +341,9 @@ internal sealed partial class RemoteDesktopSession
             },
             VideoReceiveDiagnostic = DiagnosticLogPreference.Enabled
                 ? message => global::Android.Util.Log.Info("RelaxDeskQuic", message) : null,
+            ConnectRelayQuic = relayUdp ? MobileQuicDatagrams.ConnectRelay : null,
             ConnectQuic = datagrams ? MobileQuicDatagrams.Connect : null,
-            RequestQuicRecovery = datagrams && videoTransport == NetworkMode.Auto,
+            RequestQuicRecovery = (datagrams || relayUdp) && videoTransport == NetworkMode.Auto,
             RequestQuicFile = datagrams && MobileQuicDatagrams.ReliableStreamsAvailable,
             RequestQuicAttachments = datagrams && MobileQuicDatagrams.ReliableStreamsAvailable,
             RequestQuicControl = datagrams && MobileQuicDatagrams.ReliableStreamsAvailable,

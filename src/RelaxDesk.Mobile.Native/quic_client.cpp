@@ -126,7 +126,7 @@ QUIC_STATUS QUIC_API OnConnection(HQUIC, void* context, QUIC_CONNECTION_EVENT* e
 }
 }
 
-RD_EXPORT int rd_mobile_quic_abi() { return 3; }
+RD_EXPORT int rd_mobile_quic_abi() { return 4; }
 
 RD_EXPORT int rd_mobile_quic_failure_status(Endpoint* endpoint, uint32_t* status) {
     if (!endpoint || !status) return 0;
@@ -159,7 +159,7 @@ RD_EXPORT int rd_mobile_quic_statistics(Endpoint* endpoint, MobilePathStatistics
     return 1;
 }
 
-RD_EXPORT int rd_mobile_quic_open(const char* address, uint16_t port, const uint8_t* der, uint32_t length, Endpoint** output) {
+static int openEndpoint(const char* address, uint16_t port, const uint8_t* der, uint32_t length, Endpoint** output, bool relay) {
     if (!output) return -1;
     *output = nullptr;
     if (!address || !port || !der || length == 0 || length > 16384) return -1;
@@ -171,6 +171,10 @@ RD_EXPORT int rd_mobile_quic_open(const char* address, uint16_t port, const uint
         if (QUIC_FAILED(MsQuicOpen2(&endpoint->api))) return -2;
         if (QUIC_FAILED(endpoint->api->RegistrationOpen(nullptr, &endpoint->registration))) return -3;
         QUIC_SETTINGS settings{};
+        if (relay) {
+            settings.IsSet.MinimumMtu = settings.IsSet.MaximumMtu = 1;
+            settings.MinimumMtu = settings.MaximumMtu = 1260;
+        }
         settings.IsSet.DatagramReceiveEnabled = 1;
         settings.DatagramReceiveEnabled = 1;
         settings.IsSet.IdleTimeoutMs = 1;
@@ -197,6 +201,14 @@ RD_EXPORT int rd_mobile_quic_open(const char* address, uint16_t port, const uint
         *output = endpoint.release();
         return 0;
     } catch (const std::bad_alloc&) { return -1; }
+}
+
+RD_EXPORT int rd_mobile_quic_open(const char* address, uint16_t port, const uint8_t* der, uint32_t length, Endpoint** output) {
+    return openEndpoint(address, port, der, length, output, false);
+}
+
+RD_EXPORT int rd_mobile_quic_open_relay(uint16_t port, const uint8_t* der, uint32_t length, Endpoint** output) {
+    return openEndpoint("127.0.0.1", port, der, length, output, true);
 }
 
 RD_EXPORT int rd_mobile_quic_budget(Endpoint* endpoint) {

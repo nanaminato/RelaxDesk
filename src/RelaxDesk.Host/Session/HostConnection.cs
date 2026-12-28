@@ -48,6 +48,13 @@ internal static class HostConnection
                 await Wire.Write(tls, new(FullControlProtocol.UpdateRequired), auth.Token);
                 return;
             }
+            if ((FullControlProtocol.IsRequest(hello.Kind) || hello.Kind == FullControlProtocol.PasswordRequest) &&
+                hello.AddressFamilyPreference is not ("preferIPv6" or "preferIPv4" or "ipv6Only" or "ipv4Only"))
+            {
+                if (hello.Data is not null) CryptographicOperations.ZeroMemory(hello.Data);
+                await Wire.Write(tls, new(FullControlProtocol.InvalidAddressPolicy), auth.Token);
+                return;
+            }
             if (verifier is not null)
             {
                 bool allowed;

@@ -28,7 +28,7 @@ internal static class RelayUdpChecks
 
     private static RelayUdpKey Key(int id) => RelayUdpKey.From(new(IPAddress.Loopback, 48201), new(IPAddress.Loopback, 20000 + id));
 
-    private static RelayBroker.Tunnel Open(RelayBroker broker, ECDsa key, int id)
+    internal static RelayBroker.Tunnel Open(RelayBroker broker, ECDsa key, int id)
     {
         var host = broker.Join(broker.Authorize($"host{id}")!)!;
         string session = broker.StartSession(host.Id, DeviceIdentity.Export(key), $"account{id}")!;

@@ -56,6 +56,7 @@ internal sealed partial class RemoteDesktopSession
         while (await timer.WaitForNextTickAsync(cancellation).ConfigureAwait(false))
         {
             var action = networkProbe.Poll();
+            if (action == NetworkProbeAction.Ping) client.NetworkChanged();
             if (action == NetworkProbeAction.Reconnect)
                 throw new IOException("Host did not respond after the local network changed");
             if (action == NetworkProbeAction.Ping && !controlQueue.TryWrite(new Packet("ping-v2")))
@@ -213,7 +214,7 @@ internal sealed partial class RemoteDesktopSession
                     continue;
                 }
                 if (recovery.IsCompleted) await recovery.ConfigureAwait(false);
-                if (packet.Kind is QuicRecoveryProtocol.OfferKind or QuicRecoveryProtocol.IceOfferKind)
+                if (packet.Kind is QuicRecoveryProtocol.OfferKind or QuicRecoveryProtocol.IceOfferKind or QuicRecoveryProtocol.RelayOfferKind)
                 {
                     if (!client.SupportsQuicRecovery || !recovery.IsCompleted)
                         throw new InvalidDataException("Unexpected QUIC recovery offer");
@@ -347,7 +348,7 @@ internal sealed partial class RemoteDesktopSession
             settings.Observe(new ConnectionQualitySample(qualityClock.Elapsed.TotalSeconds, rtt,
                 sample.TotalReceived, Interlocked.Read(ref mediaBytes), sample.TotalDropped,
                 client.VideoTransportRevision, client.HostVideoQueue, network?.HostSend, UsesDatagramVideo: network is not null,
-                Relay: client.ReadSessionPaths().Video == SessionPath.Relay));
+                Relay: client.ReadSessionPaths().Video is SessionPath.Relay or SessionPath.RelayQuic));
         }
     }
 

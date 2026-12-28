@@ -43,6 +43,10 @@ public sealed partial class WindowsQuicDatagrams : IQuicDatagrams, IQuicPathStat
     private static extern int OpenRelay([MarshalAs(UnmanagedType.LPWStr)] string runtime,
         nint certificate, ref ushort port, int server, out Handle endpoint);
 
+    [DllImport(Library, EntryPoint = "rd_quic_open_relay_pfx", CallingConvention = CallingConvention.Cdecl)]
+    private static extern int OpenRelayPfx([MarshalAs(UnmanagedType.LPWStr)] string runtime,
+        nint certificate, ref ushort port, byte[] pfx, uint length, byte[] password, out Handle endpoint);
+
     [DllImport(Library, EntryPoint = "rd_quic_open_pfx", CallingConvention = CallingConvention.Cdecl)]
     private static extern int OpenPfx([MarshalAs(UnmanagedType.LPWStr)] string runtime, nint certificate,
         [MarshalAs(UnmanagedType.LPStr)] string address, ref ushort port, byte[] pfx, uint length,
@@ -123,8 +127,9 @@ public sealed partial class WindowsQuicDatagrams : IQuicDatagrams, IQuicPathStat
     {
         ushort assigned = checked((ushort)port);
         string dll = RuntimeDll;
-        int status = relay
-            ? OpenRelay(dll, certificate.Handle, ref assigned, server ? 1 : 0, out _handle)
+        int status = relay && pfx is not null
+            ? OpenRelayPfx(dll, certificate.Handle, ref assigned, pfx, (uint)pfx.Length, password!, out _handle)
+            : relay ? OpenRelay(dll, certificate.Handle, ref assigned, server ? 1 : 0, out _handle)
             : pfx is null
             ? Open(dll, certificate.Handle, address.ToString(), ref assigned, server ? 1 : 0, out _handle)
             : OpenPfx(dll, certificate.Handle, address.ToString(), ref assigned, pfx, (uint)pfx.Length, password!, out _handle);
@@ -143,11 +148,13 @@ public sealed partial class WindowsQuicDatagrams : IQuicDatagrams, IQuicPathStat
         new(address, port, certificate, true);
 
     public static WindowsQuicDatagrams ListenWithPkcs12(IPAddress address, X509Certificate2 certificate, byte[] pfx, byte[] password,
-        int port = 0)
+        int port = 0, bool relay = false)
     {
         if (password.Length is < 2 or > 128 || password[^1] != 0 || password.AsSpan(0, password.Length - 1).Contains((byte)0))
             throw new ArgumentException("Expected a terminated PKCS#12 password", nameof(password));
-        return new(address, port, certificate, true, pfx, password);
+        if (relay && (!address.Equals(IPAddress.Loopback) || port != 0))
+            throw new ArgumentException("Relay listeners require ephemeral IPv4 loopback");
+        return new(address, port, certificate, true, pfx, password, relay);
     }
 
     public static WindowsQuicDatagrams Connect(IPEndPoint remote, X509Certificate2 pinnedCertificate) =>

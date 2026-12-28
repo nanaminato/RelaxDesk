@@ -191,6 +191,7 @@ public sealed partial class ViewerWindow
                         HostAdmissionException { Reason: "takeover-cancel-v5" } => Strings.Get("Admission.Cancelled"),
                         HostAdmissionException { Reason: TotpExchange.Cancelled } => Strings.Get("Admission.Cancelled"),
                         HostAdmissionException { Reason: TotpExchange.Rejected } => Strings.Get("Admission.TotpRejected"),
+                        HostAdmissionException { Reason: FullControlProtocol.InvalidAddressPolicy } => Strings.Get("Devices.FamilyInvalid"),
                         HostAdmissionException { Reason: FullControlProtocol.UpdateRequired } => Strings.Get("Admission.UpdateRequired"),
                         HostAdmissionException { Reason: VideoSettingsProtocol.PolicyUnavailableKind } => Strings.Get("Admission.VideoPolicyUnavailable"),
                         RemoteSessionEndedException { Reason: SessionEndReason.ReplacedByViewer } => Strings.Get("Admission.Replaced"),

@@ -8,7 +8,7 @@ internal static class TransportStatus
 {
     public static string? VideoReason(SessionPath path, NetworkMode preference, NetworkMode active, string? fallback)
     {
-        if (path is SessionPath.DirectQuic or SessionPath.PeerQuic) return null;
+        if (path is SessionPath.DirectQuic or SessionPath.PeerQuic or SessionPath.RelayQuic) return null;
         if (preference == NetworkMode.Tcp) return "video_transport_tcp";
         if (active == NetworkMode.Tcp && fallback is null or "udp-local-unavailable") return "Transport.ReconnectTcp";
         return fallback switch

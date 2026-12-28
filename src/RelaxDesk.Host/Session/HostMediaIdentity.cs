@@ -70,6 +70,10 @@ internal sealed class HostMediaIdentity : IDisposable
     public X509Certificate2 Certificate { get; }
     public byte? MediaDscp { get; }
 
+    public WindowsQuicDatagrams ListenRelay() => _pkcs12 is null
+        ? WindowsQuicDatagrams.ListenRelay(Certificate)
+        : WindowsQuicDatagrams.ListenWithPkcs12(IPAddress.Loopback, Certificate, _pkcs12, _password!, relay: true);
+
     public WindowsQuicDatagrams Listen(IPAddress address)
     {
         const int addressInUse = unchecked((int)0x80072740);

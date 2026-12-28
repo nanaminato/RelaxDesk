@@ -743,7 +743,7 @@ public sealed partial class MainActivity : Activity
         if (preference != ConnectionPathPreference.SpecifiedDirect ||
             DirectEndpointList.TryParseSingle(path.Required.Text ?? "", out required) &&
             (!System.Net.IPAddress.TryParse(required?.Address, out var ip) || path.Family().Allows(ip))) return true;
-        path.Required.Error = AndroidStrings.Get("Devices.RequiredEndpointInvalid");
+        path.Required.Error = AndroidStrings.Get(required is null ? "Devices.RequiredEndpointInvalid" : "Devices.FamilyInvalid");
         return false;
     }
 

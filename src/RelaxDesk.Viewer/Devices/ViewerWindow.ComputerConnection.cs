@@ -164,7 +164,8 @@ public sealed partial class ViewerWindow
                     !DirectEndpointList.TryParseSingle(requiredAddress.Text, out required) ||
                     System.Net.IPAddress.TryParse(required?.Address, out var ip) && !addressPreference.Allows(ip):
                     connectionOptions.SelectedIndex = 0;
-                    LocalizedText.Bind<TextBlock>(status, "Text", "Devices.RequiredEndpointInvalid");
+                    LocalizedText.Bind<TextBlock>(status, "Text",
+                        required is null ? "Devices.RequiredEndpointInvalid" : "Devices.FamilyInvalid");
                     requiredAddress.Focus();
                     return;
                 case ConnectionPathPreference.RelayOnly when _relayTarget is null:

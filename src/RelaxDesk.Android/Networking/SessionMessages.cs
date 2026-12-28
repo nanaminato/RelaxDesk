@@ -92,6 +92,7 @@ internal static class SessionMessages
         "takeover-cancel-v5" => "err_takeover_cancelled",
         TotpExchange.Cancelled => "err_totp_cancelled",
         TotpExchange.Rejected => "err_totp_rejected",
+        FullControlProtocol.InvalidAddressPolicy => "Devices.FamilyInvalid",
         FullControlProtocol.UpdateRequired => "err_update_required",
         VideoSettingsProtocol.PolicyUnavailableKind => "err_video_policy",
         "admission-rdp-taken-over-v1" => "err_rdp_took_over",

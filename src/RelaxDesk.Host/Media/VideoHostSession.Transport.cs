@@ -12,6 +12,7 @@ using RelaxDesk.Core.Display;
 using RelaxDesk.Core.Input;
 using RelaxDesk.Core.Media;
 using RelaxDesk.Core.Protocol;
+using RelaxDesk.Core.Rendezvous;
 using RelaxDesk.Core.Transfers;
 using RelaxDesk.Core.Transport;
 using RelaxDesk.Host.Diagnostics;
@@ -140,6 +141,8 @@ internal static partial class VideoHostSession
                     bool udpActive = recovered is not null || _quicBudget != 0 && Volatile.Read(ref _fallbackRequested) == 0;
                     var (target, queueOnly) = (recovered?.Adaptation ??
                         (Volatile.Read(ref _fallbackRequested) == 0 ? _adaptation : null))?.TargetWithCause(ceiling) ?? (ceiling, false);
+                    if (recovered is { RelayRate: > 0 })
+                        target = (int)Math.Min(target, recovered.RelayRate * 8);
                     if (udpActive && _reservePredictionBitrate && _predictionBudget is 3 or 6)
                         target = Math.Max(VideoSettingsProtocol.MinimumBitrate, (int)((long)target * (100 - _predictionBudget) / 100));
                     return (target, queueOnly);
@@ -206,11 +209,33 @@ internal static partial class VideoHostSession
             _iceVideo?.Dispose();
         }
 
-        private void AbortRecoveredPath(string? cause = null)
+        private void AbortRecoveredPath(RecoveredPath? path, string? cause = null)
         {
-            if (Interlocked.Exchange(ref _recoveryAborted, 1) == 0) Volatile.Write(ref _hostFallbackReason, cause);
-            Volatile.Write(ref _activeRecovered, null);
-            Interlocked.Exchange(ref _forceKeyFrame, 1);
+            lock (_pathLock)
+            {
+                if (path is null || path.Aborted || !ReferenceEquals(_recoveryVideo, path)) return;
+                path.Aborted = true;
+                Volatile.Write(ref _hostFallbackReason, cause);
+                Interlocked.CompareExchange(ref _activeRecovered, null, path);
+                Interlocked.Exchange(ref _forceKeyFrame, 1);
+            }
+        }
+
+        private void HandleFallback(long sequence)
+        {
+            lock (_pathLock)
+            {
+                if (sequence == 0)
+                {
+                    if (_directTcpStandby) RequestTcpFallback(TcpVideoFallbackProtocol.Reason);
+                    else if (_quicBudget != 0) RequestTcpFallback(_adaptation?.UnderLoss == true ? "udp-persistent-loss" : null);
+                    return;
+                }
+                if (_recoveryVideo is { } path && path.Sequence == sequence)
+                    AbortRecoveredPath(path, path.Adaptation.UnderLoss ? "udp-recovered-persistent-loss" : null);
+                else if (_currentProbe is { } pending && pending.Attempt == sequence)
+                    pending.Cancelled = true;
+            }
         }
 
         private void RequestTcpFallback(string? reason = null)
@@ -255,12 +280,14 @@ internal static partial class VideoHostSession
                 await Task.Delay(Timeout.Infinite, _session!.Token);
                 return;
             }
-            if (_iceRecovery || _directAfterTcpReconnect) await _firstFrameSent.Task.WaitAsync(_session!.Token);
-            if (_directTcpStandby) await _firstStandbyFrameSent.Task.WaitAsync(_session!.Token);
+            if (_iceRecovery || _directAfterTcpReconnect || _relayRecovery) await _firstFrameSent.Task.WaitAsync(_session!.Token);
+            if (_directTcpStandby || _relayRecovery) await _firstStandbyFrameSent.Task.WaitAsync(_session!.Token);
             while (_quicBudget != 0 && Volatile.Read(ref _fallbackRequested) == 0)
                 await Task.Delay(TimeSpan.FromMilliseconds(100), _session!.Token);
 
             long stableAttempt = 0;
+            long nextRelay = 0, nextIce = 0;
+            int relayFailures = 0;
             Task<Packet>? cancelledOffer = null;
             for (long attempt = 1; ; attempt++)
             {
@@ -268,47 +295,97 @@ internal static partial class VideoHostSession
                 {
                     // A legacy Viewer can still be finishing this offer. Do
                     // not overlap its nomination with the next offer.
-                    try { await cancelledOffer.WaitAsync(TimeSpan.FromSeconds(50), _session!.Token); }
+                    try { await cancelledOffer.WaitAsync(TimeSpan.FromSeconds(_relayRecovery ? 7 : 50), _session!.Token); }
                     catch (TimeoutException) { }
                     Volatile.Write(ref _currentProbe, null);
                     cancelledOffer = null;
                 }
                 // An initial attachment failure has not switched away from
                 // a live UDP path. Retry it sooner, then use the normal cooldown.
-                var interval = _iceRecovery && attempt == 1 ? TimeSpan.Zero :
+                bool relay = _relayRecovery && (!_iceRecovery || nextRelay < nextIce);
+                if (!_relayRecovery && !_iceRecovery && !_directRecovery)
+                {
+                    await Task.Delay(Timeout.Infinite, _session!.Token);
+                    return;
+                }
+                var interval = _relayRecovery
+                    ? TimeSpan.FromMilliseconds(Math.Max(0, (relay ? nextRelay : nextIce) - Environment.TickCount64))
+                    : _iceRecovery && attempt == 1 ? TimeSpan.Zero :
                     _quicBudget == 0 && attempt == 1 ? TimeSpan.FromSeconds(5) :
                     _recoverQuicControl && _directAfterTcpReconnect ? QuicRecoveryProtocol.DirectControlRetryInterval(attempt, Volatile.Read(ref _lastConfirmedRecoveryControl)) :
                     _iceRecovery ? QuicRecoveryProtocol.MinimumRetryInterval :
                     QuicRecoveryProtocol.VideoRetryInterval(attempt, stableAttempt);
-                await Task.Delay(interval, _session!.Token);
-                using var network = _iceRecovery ? new IceAttemptNetworkWatch(_session.Token) : null;
-                var attemptToken = network?.Token ?? _session.Token;
-                using var candidate = OpenDatagrams();
+                if (_relayRecovery && interval > TimeSpan.Zero)
+                {
+                    using var change = new IceAttemptNetworkWatch(_session!.Token);
+                    try { await Task.Delay(interval, change.Token); }
+                    catch (OperationCanceledException) when (!_session.IsCancellationRequested)
+                    {
+                        await Task.Delay(500, _session.Token);
+                        nextRelay = nextIce = 0;
+                        relay = !_iceRecovery;
+                        relayFailures = 0;
+                    }
+                }
+                else await Task.Delay(interval, _session!.Token);
+                if (_relayRecovery && !relay) nextIce = Environment.TickCount64 + 15000;
+                using var network = _iceRecovery && !relay ? new IceAttemptNetworkWatch(_session.Token) : null;
+                using var round = relay ? CancellationTokenSource.CreateLinkedTokenSource(_session.Token) : null;
+                var attemptToken = round?.Token ?? network?.Token ?? _session.Token;
+                using var candidate = relay ? OpenRelayListener() : OpenDatagrams();
                 if (candidate is null) continue;
-                using var recoveryIce = _iceRecovery
+                using var recoveryIce = _iceRecovery && !relay
                     ? LibjuiceIceVideoPath.TryOpen(AddressPreference.Parse(hello.AddressFamilyPreference), new IPEndPoint(IPAddress.Loopback, candidate.Port), diagnostic: HostSessionLog.Write, stunAttempt: attempt - 1,
                         outboundProbe: DiagnosticLogSetting.Host.Detailed
                             ? message => HostSessionLog.WriteSample($"{message} attempt={attempt}") : null)
                     : null;
+                long relayRate = 0;
+                RecoveryProbe? current = null;
                 try
                 {
                     string? description = recoveryIce is null ? null :
                         await IceVideoProtocol.GatherRecoveryDescription(recoveryIce, attemptToken,
                             message => HostSessionLog.Write($"{message} attempt={attempt}"));
-                    if (_iceRecovery && description is null) continue;
+                    if (!relay && _iceRecovery && description is null) continue;
                     attemptToken.ThrowIfCancellationRequested();
-                    var recoveryTicket = new SessionTicket(DateTimeOffset.UtcNow.AddSeconds(_iceRecovery ? 50 : 10));
-                    var current = new RecoveryProbe(attempt);
+                    var recoveryTicket = new SessionTicket(DateTimeOffset.UtcNow.AddSeconds(relay ? 20 : _iceRecovery ? 50 : 10));
+                    current = new RecoveryProbe(attempt, relay);
                     Volatile.Write(ref _currentProbe, current);
                     Interlocked.Exchange(ref _lastRecoveryOffer, attempt);
-                    var recoveryOffer = description is null
+                    var recoveryOffer = relay ? QuicRecoveryProtocol.RelayOffer(attempt, recoveryTicket.Value) :
+                        description is null
                         ? QuicRecoveryProtocol.Offer(attempt, candidate.Port, recoveryTicket.Value)
                         : QuicRecoveryProtocol.IceOffer(attempt, candidate.Port, recoveryTicket.Value, description);
+                    round?.CancelAfter(TimeSpan.FromSeconds(16));
                     await WriteControlAsync(recoveryOffer);
+                    if (relay)
+                    {
+                        using var registration = CancellationTokenSource.CreateLinkedTokenSource(attemptToken);
+                        registration.CancelAfter(RelayUdpProtocol.RegistrationLimit + TimeSpan.FromSeconds(1));
+                        try
+                        {
+                            relayRate = await RelayProxyProtocol.Register(_relayProxy!, attempt, candidate.Port, registration.Token);
+                            if (relayRate < 0) _relayRecovery = false;
+                            if (relayRate <= 0) continue;
+                        }
+                        catch (Exception e) when (e is IOException or OperationCanceledException or ObjectDisposedException)
+                        {
+                            _relayRecovery = false;
+                            _relayProxy!.Dispose();
+                            continue;
+                        }
+                    }
                     if (_synthetic && attempt == 1 && Environment.GetEnvironmentVariable("RELAXDESK_TEST_ICE_NETWORK_CHANGE") == "1")
                         network?.Cancel();
                     if (recoveryIce is not null && !await CompleteIceNominationAsync(recoveryIce, current, attemptToken))
+                    {
+                        if (_relayRecovery && !current.Result.Task.IsCompleted)
+                        {
+                            try { await current.Result.Task.WaitAsync(TimeSpan.FromSeconds(4), attemptToken); }
+                            catch (TimeoutException) { throw new IOException("Missing ICE recovery result"); }
+                        }
                         continue;
+                    }
 
                     using var probe = CancellationTokenSource.CreateLinkedTokenSource(attemptToken);
                     probe.CancelAfter(QuicDatagramAttachment.ProbeLimit + TimeSpan.FromSeconds(1));
@@ -319,39 +396,47 @@ internal static partial class VideoHostSession
                         ApplyMediaDscp(candidate);
                     }
                     catch (Exception error) when (!attemptToken.IsCancellationRequested && QuicDatagramAttachment.Recoverable(error)) { }
-                    using var recoveredControl = bound != 0 && _quicRecoveryControl is { CanStage: true }
+                    using var recoveredControl = !relay && bound != 0 && _quicRecoveryControl is { CanStage: true }
                         ? await PrepareRecoveredControlAsync(candidate, recoveryOffer, attemptToken) : null;
                     try
                     {
                         var result = await current.Result.Task.WaitAsync(TimeSpan.FromSeconds(2), attemptToken);
-                        int budget = QuicRecoveryProtocol.ReadResult(result, attempt, bound, _recoverQuicControl);
+                        int budget = QuicRecoveryProtocol.ReadResult(result, attempt, bound, !relay && _recoverQuicControl);
                         HostSessionLog.Write($"udp_recovery_probe budget={budget}");
                         if (budget != 0)
                         {
                             network?.Dispose();
                             attemptToken.ThrowIfCancellationRequested();
-                            Volatile.Write(ref _recoveryAborted, 0);
-                            Volatile.Write(ref _hostFallbackReason, null);
+
                             if (result.Code == 1 && recoveredControl is not null)
                             {
                                 _quicRecoveryControl!.Stage(new TrafficAccountingStream(recoveredControl, sharedCounters: _controlCounters));
                                 Volatile.Write(ref _preparedRecoveryControl, attempt);
                             }
-                            Volatile.Write(ref _recoveryVideo, new RecoveredPath(candidate, new DatagramVideoChannel(budget,
+                            var path = new RecoveredPath(candidate, new DatagramVideoChannel(budget,
                                 candidate.SendVideoWithStallLimitAsync, candidate.ReceiveAsync, _displayVersion != 0, _video is not null,
                                 recoveryDiagnostic: message => HostSessionLog.Write($"{message} attempt={attempt}"))
                                 { KeyFrameRepair = _repairKeys, PredictionRepair = _predictionBudget > 0,
-                                    PredictionBudgetPercent = _predictionBudget, StripedRepair = _striped }, budget));
+                                    PredictionBudgetPercent = _predictionBudget, StripedRepair = _striped }, budget, attempt, relayRate);
+                            lock (_pathLock)
+                            {
+                                if (current.Cancelled || current != _currentProbe) continue;
+                                Volatile.Write(ref _hostFallbackReason, null);
+                                Volatile.Write(ref _recoveryVideo, path);
+                            }
                             Interlocked.Exchange(ref _forceKeyFrame, 1);
                             long? activeSince = null;
                             long baselineSequence = 0;
-                            while (Volatile.Read(ref _recoveryVideo) is not null)
+                            while (ReferenceEquals(Volatile.Read(ref _recoveryVideo), path))
                             {
                                 await Task.Delay(TimeSpan.FromMilliseconds(200), _session.Token);
-                                if (stableAttempt == attempt || Volatile.Read(ref _activeRecovered)?.Datagrams != candidate)
+                                if (relay && activeSince is null && round!.IsCancellationRequested)
+                                    AbortRecoveredPath(path, "relay-first-frame-timeout");
+                                if (stableAttempt == attempt || !ReferenceEquals(Volatile.Read(ref _activeRecovered), path))
                                     continue;
                                 if (activeSince is null)
                                 {
+                                    round?.CancelAfter(Timeout.Infinite);
                                     activeSince = Environment.TickCount64;
                                     baselineSequence = Interlocked.Read(ref _lastVideoWritten);
                                 }
@@ -367,21 +452,46 @@ internal static partial class VideoHostSession
                 }
                 catch (OperationCanceledException) when (!_session.IsCancellationRequested && attemptToken.IsCancellationRequested)
                 {
+                    if (relay) continue;
                     cancelledOffer = Volatile.Read(ref _currentProbe)?.Result.Task;
                     HostSessionLog.Write("ice_recovery_probe result=network-changed");
                 }
                 finally
                 {
                     Interlocked.CompareExchange(ref _preparedRecoveryControl, 0, attempt);
-                    if (cancelledOffer is null) Volatile.Write(ref _currentProbe, null);
+                    if (cancelledOffer is null && current is not null)
+                        Interlocked.CompareExchange(ref _currentProbe, null, current);
+                    if (relay)
+                    {
+                        if (relayRate > 0)
+                        {
+                            using var release = new CancellationTokenSource(TimeSpan.FromSeconds(1));
+                            try { await RelayProxyProtocol.Release(_relayProxy!, attempt, release.Token); }
+                            catch (Exception e) when (e is IOException or ObjectDisposedException or OperationCanceledException)
+                            { _relayRecovery = false; _relayProxy!.Dispose(); }
+                        }
+                        relayFailures = stableAttempt == attempt ? 0 : relayFailures + 1;
+                        nextRelay = Environment.TickCount64 + (long)QuicRecoveryProtocol.RelayInterval(relayFailures, Random.Shared.NextDouble()).TotalMilliseconds;
+                    }
                 }
+            }
+        }
+
+        private WindowsQuicDatagrams? OpenRelayListener()
+        {
+            try { return identity.ListenRelay(); }
+            catch (Exception error) when (QuicDatagramAttachment.Recoverable(error))
+            {
+                _relayRecovery = false;
+                HostSessionLog.Write($"relay_quic result=unavailable type={error.GetType().Name}");
+                return null;
             }
         }
 
         private async Task<bool> CompleteIceNominationAsync(LibjuiceIceVideoPath recoveryIce, RecoveryProbe current, CancellationToken attemptToken)
         {
             using var nomination = CancellationTokenSource.CreateLinkedTokenSource(attemptToken);
-            nomination.CancelAfter(QuicRecoveryProtocol.IceNominationLimit + TimeSpan.FromSeconds(2));
+            nomination.CancelAfter((_relayRecovery ? QuicRecoveryProtocol.RelayIceLimit : QuicRecoveryProtocol.IceNominationLimit) + TimeSpan.FromSeconds(2));
             try
             {
                 string? remote = await current.IceDescription.Task.WaitAsync(nomination.Token);
@@ -474,7 +584,7 @@ internal static partial class VideoHostSession
                 {
                     if (recovered is null) RequestTcpFallback("udp-host-send-interrupted");
                     else if (ReferenceEquals(recovered, Volatile.Read(ref _activeRecovered)))
-                        AbortRecoveredPath("udp-host-send-interrupted");
+                        AbortRecoveredPath(recovered, "udp-host-send-interrupted");
                     HostSessionLog.Write($"udp_return_silent rx={snapshot?.ReceivedPackets} tx={snapshot?.Send?.SentPackets} rtt_us={snapshot?.RttMicroseconds}");
                     continue;
                 }
@@ -514,7 +624,7 @@ internal static partial class VideoHostSession
                         if (recovered.Adaptation.PreferReliableMedia && ReferenceEquals(recovered, Volatile.Read(ref _activeRecovered)))
                         {
                             HostSessionLog.Write("media_transport=TCP/TLS fallback=udp-recovered-persistent-loss");
-                            AbortRecoveredPath("udp-recovered-persistent-loss");
+                            AbortRecoveredPath(recovered, "udp-recovered-persistent-loss");
                         }
                     }
                 }
@@ -550,7 +660,7 @@ internal static partial class VideoHostSession
             {
                 Packet request;
                 try { request = await Wire.Read(_standbyMedia!, _session!.Token, 2048); }
-                catch (Exception error) when ((_directTcpStandby || _quicBudget != 0 || Volatile.Read(ref _activeRecovered) is not null) &&
+                catch (Exception error) when (!_relayRecovery && (_directTcpStandby || _quicBudget != 0 || Volatile.Read(ref _activeRecovered) is not null) &&
                     !_session!.IsCancellationRequested && error is IOException or SocketException)
                 {
                     // An active video path can outlive its optional standby.
@@ -558,21 +668,9 @@ internal static partial class VideoHostSession
                 }
                 if (_offerStandbyKeepAlive && request == new Packet(TcpVideoFallbackProtocol.KeepAlive))
                     continue;
-                if (request != new Packet("media-fallback-v2"))
+                if (!QuicRecoveryProtocol.IsFallback(request))
                     throw new InvalidDataException("Invalid TCP media fallback request");
-                if (Volatile.Read(ref _currentProbe) is not null)
-                {
-                    if (Volatile.Read(ref _activeRecovered)?.Adaptation.UnderLoss == true)
-                    {
-                        HostSessionLog.Write("media_transport=TCP/TLS fallback=udp-recovered-persistent-loss");
-                        AbortRecoveredPath("udp-recovered-persistent-loss");
-                    }
-                    else AbortRecoveredPath();
-                }
-                else if (_directTcpStandby) RequestTcpFallback(TcpVideoFallbackProtocol.Reason);
-                else if (_quicBudget == 0) continue;
-                else if (_adaptation?.UnderLoss == true) RequestTcpFallback("udp-persistent-loss");
-                else RequestTcpFallback();
+                HandleFallback(request.Sequence);
             }
             await Task.Delay(Timeout.Infinite, _session!.Token);
         }
@@ -635,6 +733,7 @@ internal static partial class VideoHostSession
         {
             bool usingStandby = _quicBudget == 0 && _standbyVideo is not null && !_directTcpStandby;
             bool usingRecoveredUdp = false;
+            long? resumedSequence = null;
             bool oversized = backend == "test-oversized-udp";
             Task<QueuedFrame>? pending = null;
             QueuedFrame? rgbReference = null;
@@ -650,7 +749,8 @@ internal static partial class VideoHostSession
                 while (true)
                 {
                     pending ??= _queue.Read(_session!.Token).AsTask();
-                    var udp = usingRecoveredUdp && Volatile.Read(ref _recoveryAborted) == 0 ? Volatile.Read(ref _recoveryVideo)?.Video :
+                    var heartbeatPath = Volatile.Read(ref _recoveryVideo);
+                    var udp = usingRecoveredUdp && heartbeatPath is { Aborted: false } ? heartbeatPath.Video :
                         !usingStandby && Volatile.Read(ref _fallbackRequested) == 0 ? _videoChannel as DatagramVideoChannel : null;
                     if (udp is not null && !pending.IsCompleted)
                     {
@@ -663,7 +763,7 @@ internal static partial class VideoHostSession
                             catch (Exception error) when (_standbyVideo is not null && !_session.IsCancellationRequested &&
                                 QuicDatagramAttachment.Recoverable(error))
                             {
-                                if (usingRecoveredUdp) AbortRecoveredPath("udp-host-send-interrupted");
+                                if (usingRecoveredUdp) AbortRecoveredPath(heartbeatPath, "udp-host-send-interrupted");
                                 else RequestTcpFallback("udp-host-send-interrupted");
                             }
                             continue;
@@ -704,14 +804,15 @@ internal static partial class VideoHostSession
 
                     bool independentlyDecodable = MediaProtocol.CanStartPath(frame);
                     var candidate = Volatile.Read(ref _recoveryVideo);
-                    if (candidate is not null && Volatile.Read(ref _recoveryAborted) != 0)
+                    if (candidate is { Aborted: true })
                     {
                         if (usingRecoveredUdp && !independentlyDecodable) { Interlocked.Exchange(ref _forceKeyFrame, 1); continue; }
+                        if (usingRecoveredUdp) resumedSequence = candidate.Sequence;
                         usingRecoveredUdp = false;
-                        Volatile.Write(ref _activeRecovered, null);
-                        Volatile.Write(ref _recoveryVideo, null);
+                        Interlocked.CompareExchange(ref _activeRecovered, null, candidate);
+                        Interlocked.CompareExchange(ref _recoveryVideo, null, candidate);
                     }
-                    else if (usingStandby && candidate is not null && Volatile.Read(ref _recoveryAborted) == 0 && independentlyDecodable)
+                    else if (usingStandby && candidate is { Aborted: false } && independentlyDecodable)
                         usingRecoveredUdp = true;
                     if (Volatile.Read(ref _fallbackRequested) != 0 && !usingStandby)
                     {
@@ -790,8 +891,12 @@ internal static partial class VideoHostSession
                             await _bandwidth.Send(SendPriority.Media, frameBytes, () => output.Write(frame, deadline.Token), deadline.Token);
                         if (_chromaShortGop) lastChromaSequence = frame.Codec == MediaCodec.H264444 ? frame.Sequence : 0;
                         sendPacer?.RecordSend(frameBytes, timer.ElapsedTicks);
-                        if (usingRecoveredUdp && Volatile.Read(ref _recoveryAborted) == 0)
-                            Volatile.Write(ref _activeRecovered, candidate);
+                        if (usingRecoveredUdp)
+                        {
+                            lock (_pathLock)
+                                if (candidate is { Aborted: false } && ReferenceEquals(_recoveryVideo, candidate))
+                                    Volatile.Write(ref _activeRecovered, candidate);
+                        }
                     }
                     catch (TimeoutException error) when (losslessTcp && !_session!.IsCancellationRequested)
                     {
@@ -801,7 +906,7 @@ internal static partial class VideoHostSession
                     catch (Exception error) when (usingRecoveredUdp && !_session!.IsCancellationRequested && QuicDatagramAttachment.Recoverable(error))
                     {
                         HostSessionLog.WriteSample($"video_send_failed frame={frame.Sequence} video={frame.VideoGeneration} path=recovered_udp type={error.GetType().Name}");
-                        AbortRecoveredPath(error is DatagramFrameSizeException ? "udp-frame-too-large" : "udp-host-send-interrupted");
+                        AbortRecoveredPath(candidate, error is DatagramFrameSizeException ? "udp-frame-too-large" : "udp-host-send-interrupted");
                         continue;
                     }
                     catch (Exception error) when (!usingStandby && _standbyVideo is not null && !_session!.IsCancellationRequested &&
@@ -841,7 +946,15 @@ internal static partial class VideoHostSession
                     if (_firstFrameSent.TrySetResult() && expectedDisplayIdentity is not null &&
                         shellSessionId is { } virtualDisplaySession)
                         ShellBridge.Emit("virtual-display-frame-sent", sessionId: virtualDisplaySession);
-                    if (usingStandby && !usingRecoveredUdp) _firstStandbyFrameSent.TrySetResult();
+                    if (usingStandby && !usingRecoveredUdp)
+                    {
+                        _firstStandbyFrameSent.TrySetResult();
+                        if (resumedSequence is { } sequence)
+                        {
+                            HostSessionLog.Write($"media_fallback phase=standby_sent sequence={sequence} frame={frame.Sequence}");
+                            resumedSequence = null;
+                        }
+                    }
                 }
             }
             finally { Console.WriteLine("media " + metrics.Report(_queue.Dropped + stale, _queue.Depth)); }
@@ -1071,6 +1184,7 @@ internal static partial class VideoHostSession
         {
             _inputDesktop?.Dispose();
             _initialUdpLifetime?.Dispose();
+            _relayProxy?.Dispose();
             _replacementOwner?.Dispose();
             if (_richClipboard is not null) await _richClipboard.DisposeAsync();
             _clipboardLifetime?.Dispose();

@@ -34,8 +34,9 @@ public sealed class MobileQuicDatagrams : IQuicDatagrams, IQuicReliableStreams, 
         catch (Exception error) when (error is DllNotFoundException or EntryPointNotFoundException or BadImageFormatException)
         { return 0; }
     });
-    public static bool Available => Supported.Value is 1 or 2 or 3;
-    public static bool ReliableStreamsAvailable => Supported.Value == 3;
+    public static bool Available => Supported.Value is 1 or 2 or 3 or 4;
+    public static bool ReliableStreamsAvailable => Supported.Value is 3 or 4;
+    public static bool RelayAvailable => Supported.Value == 4;
 
     private sealed class Handle : SafeHandleZeroOrMinusOneIsInvalid
     {
@@ -45,6 +46,8 @@ public sealed class MobileQuicDatagrams : IQuicDatagrams, IQuicReliableStreams, 
 
     [DllImport(Library, EntryPoint = "rd_mobile_quic_abi", CallingConvention = CallingConvention.Cdecl)]
     private static extern int Abi();
+    [DllImport(Library, EntryPoint = "rd_mobile_quic_open_relay", CallingConvention = CallingConvention.Cdecl)]
+    private static extern int OpenRelay(ushort port, byte[] certificate, uint size, out Handle handle);
     [DllImport(Library, EntryPoint = "rd_mobile_quic_open", CallingConvention = CallingConvention.Cdecl)]
     private static extern int Open([MarshalAs(UnmanagedType.LPUTF8Str)] string address, ushort port, byte[] certificate, uint size, out Handle handle);
     [DllImport(Library, EntryPoint = "rd_mobile_quic_budget", CallingConvention = CallingConvention.Cdecl)]
@@ -91,16 +94,20 @@ public sealed class MobileQuicDatagrams : IQuicDatagrams, IQuicReliableStreams, 
     private readonly byte[] _receive = new byte[QuicMediaAttachment.MaxDatagramBytes];
     private readonly byte[] _send = new byte[QuicMediaAttachment.MaxDatagramBytes];
 
-    private MobileQuicDatagrams(IPEndPoint endpoint, X509Certificate2 certificate)
+    private MobileQuicDatagrams(IPEndPoint endpoint, X509Certificate2 certificate, bool relay = false)
     {
         byte[] der = certificate.RawData;
-        int status = Open(endpoint.Address.ToString(), checked((ushort)endpoint.Port), der, (uint)der.Length, out _handle);
+        int status = relay ? OpenRelay(checked((ushort)endpoint.Port), der, (uint)der.Length, out _handle)
+            : Open(endpoint.Address.ToString(), checked((ushort)endpoint.Port), der, (uint)der.Length, out _handle);
         if (status != 0)
         {
             _handle.Dispose();
             throw new MobileQuicOpenException(status);
         }
     }
+
+    public static MobileQuicDatagrams ConnectRelay(int port, X509Certificate2 certificate) =>
+        new(new IPEndPoint(IPAddress.Loopback, port), certificate, true);
 
     public static MobileQuicDatagrams Connect(IPEndPoint endpoint, X509Certificate2 certificate) => new(endpoint, certificate);
 
@@ -232,7 +239,7 @@ public sealed class MobileQuicDatagrams : IQuicDatagrams, IQuicReliableStreams, 
     public void Dispose()
     {
         if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
-        try { if (Supported.Value is 2 or 3) Stop(_handle); }
+        try { if (Supported.Value is 2 or 3 or 4) Stop(_handle); }
         finally { _handle.Dispose(); }
     }
 }

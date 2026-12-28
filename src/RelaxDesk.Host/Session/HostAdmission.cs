@@ -238,9 +238,10 @@ internal sealed class HostAdmission(HostMediaIdentity identity, ShellBridge shel
         if (hello.DeviceKey is not { Length: > 0 and <= 512 } key || hello.DeviceCredential is { Length: > 800 })
         { await feedback.Reject(FullControlProtocol.PasswordRejected, handshake); return; }
 
-        if (hello.VideoVersion != VideoSettingsProtocol.Version ||
-            hello.AddressFamilyPreference is not ("preferIPv6" or "preferIPv4" or "ipv6Only" or "ipv4Only"))
+        if (hello.VideoVersion != VideoSettingsProtocol.Version)
         { await feedback.Reject(FullControlProtocol.UpdateRequired, handshake); return; }
+        if (hello.AddressFamilyPreference is not ("preferIPv6" or "preferIPv4" or "ipv6Only" or "ipv4Only"))
+        { await feedback.Reject(FullControlProtocol.InvalidAddressPolicy, handshake); return; }
 
         var features = HostConnection.ValidateRequest(hello);
         HostSessionLog.Write("admission_step=device-challenge");

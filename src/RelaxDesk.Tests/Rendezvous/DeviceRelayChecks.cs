@@ -35,6 +35,9 @@ internal sealed record IceRelayFixture(Func<IIceVideoPath?> Open, Func<IPEndPoin
 
 internal static partial class DeviceRelayChecks
 {
+    internal static Action<long>? CutRelayMapping { get; set; }
+    internal static bool EmptyIceBeforeRelay { get; set; }
+    internal static Func<int, X509Certificate2, IQuicDatagrams>? RelayQuicConnect { get; set; }
     private sealed class CandidateClock : TimeProvider
     {
         private long _timestamp;

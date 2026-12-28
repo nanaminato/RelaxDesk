@@ -86,7 +86,7 @@ internal static class MobileQuicLoopback
             var receivingStandby = fallback.Read(ct);
             await server.StandardInput.WriteLineAsync((silentLoss ? "BLACKHOLE" : "CUT").AsMemory(), ct);
             await server.StandardInput.FlushAsync(ct);
-            if (await Wire.Read(sender, ct) != new Packet("media-fallback-v2"))
+            if (await Wire.Read(sender, ct) != QuicRecoveryProtocol.Fallback(0))
                 throw new IOException("Lost mobile QUIC path did not request TCP fallback");
             await new TcpTlsVideoChannel(sender, true, true).Write(resumeFrame, ct);
             var recovered = await receivingStandby;

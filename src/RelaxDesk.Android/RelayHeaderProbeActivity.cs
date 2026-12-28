@@ -2,6 +2,7 @@
 using Android.App;
 using Android.OS;
 using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using RelaxDesk.Core.Rendezvous;
 using RelaxDesk.Core.Transport;
 
@@ -20,7 +21,7 @@ public sealed class RelayHeaderProbeActivity : Activity
             var pin = Intent?.GetStringExtra("pin");
             if (!DeviceDirectoryProtocol.IsHash(pin)) return;
             var origin = new Uri("https://10.0.2.2:49381");
-            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(12));
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(22));
             var sockets = DeviceDirectoryTls.Handler(false, pin, null);
             var verify = sockets.SslOptions.RemoteCertificateValidationCallback!;
             sockets.SslOptions.RemoteCertificateValidationCallback = (sender, cert, chain, errors) =>
@@ -37,8 +38,25 @@ public sealed class RelayHeaderProbeActivity : Activity
                     Convert.ToHexString(RandomNumberGenerator.GetBytes(32)), deadline.Token,
                     SessionStreamKind.Control, handler, classifyAuthenticationFailure: true);
                 var grant = DeviceRelayProtocol.ReadMediaGrant(socket, origin, handler);
-                var data = new byte[1];
+                var data = new byte[4096];
                 var reply = await socket.ReceiveAsync(data.AsMemory(), deadline.Token);
+                if (reply.Count > 33 && data[0] == 43 && grant is not null && reply.EndOfMessage)
+                {
+                    using var cert = X509CertificateLoader.LoadCertificate(data.AsSpan(33, reply.Count - 33));
+                    if (cert.GetCertHashString(HashAlgorithmName.SHA256) != pin) throw new IOException("Invalid test pin");
+                    await using var proxy = await grant.Register(1, 0, deadline.Token);
+                    global::Android.Util.Log.Info(tag, "PASS registration");
+                    using var quic = MobileQuicDatagrams.ConnectRelay(proxy.Port, cert);
+                    int budget = await QuicDatagramAttachment.Connect(quic, Convert.ToHexString(data.AsSpan(1, 32)), deadline.Token);
+                    for (int i = 0; i < 64; ++i)
+                    {
+                        var bytes = await quic.ReceiveAsync(deadline.Token);
+                        if (bytes.Length != budget) throw new IOException("QUIC echo size");
+                        await quic.SendAsync(bytes, deadline.Token);
+                    }
+                    reply = await socket.ReceiveAsync(data.AsMemory(), deadline.Token);
+                    global::Android.Util.Log.Info(tag, $"PASS mobile QUIC budget={budget} exchanges=64");
+                }
                 if ((grant is not null) != (path == "/present") || reply.Count != 1 || data[0] != 42)
                     throw new IOException("Upgrade response contract");
             }

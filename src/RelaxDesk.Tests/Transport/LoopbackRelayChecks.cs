@@ -11,6 +11,26 @@ namespace RelaxDesk.Tests.Transport;
 
 static class LoopbackRelayChecks
 {
+    private sealed class RankingClock : TimeProvider
+    {
+        private Action? _expire;
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            if (dueTime != TimeSpan.FromMilliseconds(40) || period != Timeout.InfiniteTimeSpan)
+                throw new IOException("Unexpected ranking timer");
+            _expire = () => callback(state);
+            return new Alarm();
+        }
+
+        internal void Expire() => (_expire ?? throw new IOException("Ranking window never opened"))();
+        private sealed class Alarm : ITimer
+        {
+            public bool Change(TimeSpan dueTime, TimeSpan period) => throw new NotSupportedException();
+            public void Dispose() { }
+            public ValueTask DisposeAsync() => default;
+        }
+    }
+
     private sealed class UnexpectedTransport : ISessionTransport
     {
         public ValueTask<SessionStream> OpenAsync(string host, int port, SessionStreamKind kind, CancellationToken cancellation) =>
@@ -309,6 +329,9 @@ static class LoopbackRelayChecks
             {
                 Check(chosenControl?.Source == validControl && staleChecks == 2,
                     "The stale verified cache hint prevented the configured endpoint from winning");
+                byte[] marker = new byte[1];
+                await chosenControl!.Stream.ReadExactlyAsync(marker, directDeadline.Token);
+                Check(marker[0] == 42, "Configured TLS endpoint did not deliver its marker");
             }
             await Task.WhenAll(stale, configuredServer);
 
@@ -366,6 +389,21 @@ static class LoopbackRelayChecks
                 deadline, default, preference);
             using var retained = chosen?.Stream;
             Check(chosen == (preference.Strict() || delta <= 10 ? preferred : other), "TCP family tolerance");
+        }
+
+        using (var window = new CancellationTokenSource())
+        using (var late = new MemoryStream())
+        {
+            var clock = new RankingClock();
+            var first = new DirectTcpCandidates.VerifiedPath(new SslStream(new MemoryStream()),
+                TimeSpan.FromMilliseconds(10), new(IPAddress.Loopback, 2000));
+            var arrival = new TaskCompletionSource<DirectTcpCandidates.VerifiedPath?>();
+            var choice = DirectTcpCandidates.RankVerified([Task.FromResult<DirectTcpCandidates.VerifiedPath?>(first),
+                arrival.Task], window, default, AddressFamilyPreference.PreferIPv6, clock);
+            clock.Expire();
+            arrival.SetResult(new(new SslStream(late), TimeSpan.FromMilliseconds(1), new(IPAddress.IPv6Loopback, 2001)));
+            using var selected = (await choice)?.Stream;
+            Check(ReferenceEquals(selected, first.Stream) && !late.CanRead, "Out-of-window TLS winner or leaked late connection");
         }
 
         using (var rankDeadline = new CancellationTokenSource(TimeSpan.FromSeconds(1)))

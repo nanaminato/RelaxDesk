@@ -8,6 +8,7 @@ public static class FullControlProtocol
 {
     public const string SignInDeflate = "signin-deflate-v1";
     public const string PasswordRequest = "password-login-v6";
+    public const string InvalidAddressPolicy = "admission-address-policy-invalid-v6";
     public const string UpdateRequired = "admission-update-required-v6";
     public const string PasswordRejected = "password-rejected-v5";
     public const string Request = "full-control-request-v5";

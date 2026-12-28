@@ -5,19 +5,24 @@ using System.Security.Cryptography.X509Certificates;
 using RelaxDesk.Core.Audio;
 using RelaxDesk.Core.Media;
 using RelaxDesk.Core.Protocol;
+using RelaxDesk.Core.Rendezvous;
 using RelaxDesk.Core.Transport;
 
 namespace RelaxDesk.Core.Connection;
 
 public sealed partial class SessionClient
 {
-    private sealed record RecoveredVideoPath(IQuicDatagrams Datagrams, IIceVideoPath? Ice, OpusAudioDatagrams? AudioRoot, long Attempt, long Started) : IDisposable
+    private sealed record RecoveredVideoPath(IQuicDatagrams Datagrams, IIceVideoPath? Ice, OpusAudioDatagrams? AudioRoot, long Attempt, long Started, RelayUdpProxy? Relay) : IDisposable
     {
         public void Dispose()
         {
             AudioRoot?.Retire();
             try { Datagrams.Dispose(); }
-            finally { Ice?.Dispose(); }
+            finally
+            {
+                Ice?.Dispose();
+                if (Relay is not null) _ = Relay.DisposeAsync().AsTask();
+            }
         }
     }
 
@@ -55,10 +60,13 @@ public sealed partial class SessionClient
         Interlocked.Exchange(ref _iceVideo, null)?.Dispose();
     }
 
-    private void CloseRecoveredVideo()
+    private void CloseRecoveredVideo(RecoveredVideoPath? expected = null)
     {
-        Interlocked.Exchange(ref _preparedRecoveryControl, 0);
-        Interlocked.Exchange(ref _recoveredVideoPath, null)?.Dispose();
+        expected ??= Volatile.Read(ref _recoveredVideoPath);
+        if (expected is null || !ReferenceEquals(
+            Interlocked.CompareExchange(ref _recoveredVideoPath, null, expected), expected)) return;
+        Interlocked.CompareExchange(ref _preparedRecoveryControl, 0, expected.Attempt);
+        expected.Dispose();
     }
 
     private void StartStandbyKeepAlive(TcpVideoStandbyWriter writer)
@@ -74,13 +82,13 @@ public sealed partial class SessionClient
     }
 
     private async Task<(IQuicDatagrams Channel, int Budget)> ProbeQuicMedia(int port, string ticket, CancellationToken cancellation,
-        IPEndPoint? recoveryEndpoint = null)
+        IPEndPoint? recoveryEndpoint = null, bool relay = false)
     {
         using var probe = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
         probe.CancelAfter(QuicDatagramAttachment.ProbeLimit);
         using var pinned = new X509Certificate2((_standbyControl ?? Control).RemoteCertificate!);
         var endpoint = recoveryEndpoint ?? _iceVideo?.LocalProxy ?? new IPEndPoint(_directPeerAddress!, port);
-        var candidate = ConnectQuic!(endpoint, pinned);
+        var candidate = relay ? ConnectRelayQuic!(endpoint.Port, pinned) : ConnectQuic!(endpoint, pinned);
         try
         {
             int budget = await QuicDatagramAttachment.Connect(candidate, ticket, probe.Token);
@@ -104,43 +112,83 @@ public sealed partial class SessionClient
     public async Task<Packet> ProbeQuicRecovery(Packet offer, CancellationToken cancellation, Action<Packet>? sendDescription = null)
     {
         using var recoveryLifetime = LinkLifetime(cancellation);
-        cancellation = recoveryLifetime.Token;
+        var session = recoveryLifetime.Token;
+        using var network = CancellationTokenSource.CreateLinkedTokenSource(session);
+        cancellation = network.Token;
         long started = System.Diagnostics.Stopwatch.GetTimestamp();
         long previous = Interlocked.Read(ref _lastQuicRecoveryAttempt);
-        bool valid = _supportsIceRecovery ? sendDescription is not null && QuicRecoveryProtocol.IsIceOffer(offer, previous) :
-            QuicRecoveryProtocol.IsOffer(offer, previous);
+        bool relay = offer.Kind == QuicRecoveryProtocol.RelayOfferKind;
+        bool valid = relay ? _supportsRelayRecovery && _mediaGrant is not null && _relayVideoStream && !UsesDirectTcpVideo &&
+            QuicRecoveryProtocol.IsRelayOffer(offer, previous) :
+            _supportsIceRecovery ? sendDescription is not null && QuicRecoveryProtocol.IsIceOffer(offer, previous) :
+            _directPeerAddress is not null && QuicRecoveryProtocol.IsOffer(offer, previous);
         if (!SupportsQuicRecovery || Video.TransportName != "TCP/TLS" || !valid ||
             Interlocked.CompareExchange(ref _lastQuicRecoveryAttempt, offer.Sequence, previous) != previous)
             throw new AuthenticationException("Unexpected QUIC recovery offer");
         IIceVideoPath? recoveryIce = null;
-        var diagnostic = _supportsIceRecovery ? IceRecoveryDiagnostic : null;
+        RelayUdpProxy? proxy = null;
+        var diagnostic = _supportsIceRecovery && !relay ? IceRecoveryDiagnostic : null;
         string stage = "agent";
-        void Report(string message) => ReportIce(message, offer.Sequence);
+        bool descriptionSent = false;
+        long generation;
+        lock (_probeSync)
+        {
+            generation = _networkGeneration;
+            if (_supportsIceRecovery || relay) _networkProbe = network;
+        }
+        void Report(string message)
+        {
+            if (generation == Interlocked.Read(ref _networkGeneration) &&
+                offer.Sequence == Interlocked.Read(ref _lastQuicRecoveryAttempt)) ReportIce(message, offer.Sequence);
+        }
         try
         {
-            if (_supportsIceRecovery)
+            if (relay)
+            {
+                stage = "register";
+                proxy = await _mediaGrant!.Register(offer.Sequence, 0, cancellation).ConfigureAwait(false);
+            }
+            else if (_supportsIceRecovery)
             {
                 recoveryIce = OpenRecoveryIceVideo is { } openRecovery ? openRecovery(AddressPreference, offer.Sequence - 1) : OpenIceVideo?.Invoke(AddressPreference);
                 stage = "gather";
                 string? description = recoveryIce is null ? null :
                     await IceVideoProtocol.GatherRecoveryDescription(recoveryIce, cancellation, diagnostic is null ? null : Report);
-                if (recoveryIce is null) Report("ice_recovery_agent result=unavailable");
+
                 stage = "description";
                 sendDescription!(QuicRecoveryProtocol.IceDescription(offer.Sequence, description));
+                descriptionSent = true;
                 using var nomination = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
-                nomination.CancelAfter(QuicRecoveryProtocol.IceNominationLimit);
+                nomination.CancelAfter(_supportsRelayRecovery ? QuicRecoveryProtocol.RelayIceLimit : QuicRecoveryProtocol.IceNominationLimit);
                 if (description is null)
+                {
+                    Report("ice_fallback reason=no_candidates");
                     return QuicRecoveryProtocol.Result(offer.Sequence, 0);
+                }
                 stage = "nomination";
                 var remote = IceVideoProtocol.ValidateRemote(offer.Text, AddressPreference);
                 bool nominated = remote is not null && await recoveryIce!.Nominate(remote, nomination.Token);
                 if (nominated) Report("ice_selected " + (recoveryIce!.SelectedRemote?.Diagnostic ?? "remote_family=unknown remote_type=unknown"));
                 Report(nominated ? "ice_nomination result=nominated" : "ice_nomination result=failed");
-                if (!nominated) return QuicRecoveryProtocol.Result(offer.Sequence, 0);
+                if (!nominated)
+                {
+                    Report("ice_fallback reason=nomination_failed");
+                    return QuicRecoveryProtocol.Result(offer.Sequence, 0);
+                }
             }
             stage = "quic";
-            var (candidate, budget) = await ProbeQuicMedia(offer.QuicPort, offer.QuicTicket!, cancellation, recoveryIce?.LocalProxy);
-            var audioRoot = _negotiatedAudioDatagrams && OpusAudioDatagrams.CanCarry(budget, SystemAudioOpusBitrate)
+            var (candidate, budget) = await ProbeQuicMedia(offer.QuicPort, offer.QuicTicket!, cancellation,
+                proxy is not null ? new IPEndPoint(IPAddress.Loopback, proxy.Port) : recoveryIce?.LocalProxy, relay);
+            lock (_probeSync)
+            {
+                if (ReferenceEquals(_networkProbe, network)) _networkProbe = null;
+                if (cancellation.IsCancellationRequested)
+                {
+                    candidate.Dispose();
+                    cancellation.ThrowIfCancellationRequested();
+                }
+            }
+            var audioRoot = !relay && _negotiatedAudioDatagrams && OpusAudioDatagrams.CanCarry(budget, SystemAudioOpusBitrate)
                 ? new OpusAudioDatagrams(candidate, budget, offer.QuicTicket!) : null;
             var receiveVideo = audioRoot is not null ? audioRoot.ReceiveVideo :
                 (Func<CancellationToken, ValueTask<ReadOnlyMemory<byte>>>)candidate.ReceiveAsync;
@@ -152,7 +200,7 @@ public sealed partial class SessionClient
                 AdaptiveReorder = AdaptiveReorder, StripedRepair = StripedRepair,
                 PredictionRepair = PredictionRepair, PredictionRepaired = PredictionRepaired
             };
-            var recovered = new RecoveredVideoPath(candidate, recoveryIce, audioRoot, offer.Sequence, started);
+            var recovered = new RecoveredVideoPath(candidate, recoveryIce, audioRoot, offer.Sequence, started, proxy);
             if (Video is not AutoFallbackVideoChannel automatic ||
                 Interlocked.CompareExchange(ref _recoveredVideoPath, recovered, null) is not null)
             {
@@ -160,22 +208,24 @@ public sealed partial class SessionClient
                 throw new InvalidOperationException("No TCP media channel available for QUIC recovery");
             }
             recoveryIce = null;
+            proxy = null;
             _datagramVideo = channel;
             Volatile.Write(ref _hostSend, null);
             if (Volatile.Read(ref _videoClosed) != 0)
             {
-                CloseRecoveredVideo();
+                CloseRecoveredVideo(recovered);
                 cancellation.ThrowIfCancellationRequested();
                 throw new IOException("Video closed during QUIC recovery");
             }
-            if (!automatic.StageRecovery(channel))
+            if (!automatic.StageRecovery(channel, offer.Sequence))
             {
-                CloseRecoveredVideo();
+                CloseRecoveredVideo(recovered);
                 throw new InvalidOperationException("UDP recovery candidate already staged");
             }
-            Report("ice_recovery_quic result=staged");
+            if (relay) VideoReceiveDiagnostic?.Invoke("relay_quic result=staged");
+
             bool controlReady = false;
-            if (_quicRecoveryControl is { CanStage: true } migration && candidate is IQuicReliableStreams streams)
+            if (!relay && _quicRecoveryControl is { CanStage: true } migration && candidate is IQuicReliableStreams streams)
             {
                 using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
                 deadline.CancelAfter(TimeSpan.FromSeconds(2));
@@ -199,11 +249,33 @@ public sealed partial class SessionClient
             }
             return QuicRecoveryProtocol.Result(offer.Sequence, budget, controlReady);
         }
-        catch (Exception error) when (!cancellation.IsCancellationRequested && QuicDatagramAttachment.Recoverable(error))
+        catch (OperationCanceledException) when (!session.IsCancellationRequested && network.IsCancellationRequested)
         {
-            Report($"ice_recovery_{stage} result={(error is OperationCanceledException ? "timeout" : "failed")}");
+            if (!relay && _supportsIceRecovery && !descriptionSent)
+                sendDescription!(QuicRecoveryProtocol.IceDescription(offer.Sequence, null));
             return QuicRecoveryProtocol.Result(offer.Sequence, 0);
         }
-        finally { recoveryIce?.Dispose(); }
+        catch (Exception error) when (!session.IsCancellationRequested && QuicDatagramAttachment.Recoverable(error))
+        {
+            if (relay)
+            {
+                if (error is AuthenticationException or DllNotFoundException or EntryPointNotFoundException)
+                    return QuicRecoveryProtocol.RelayUnavailable(offer.Sequence);
+                VideoReceiveDiagnostic?.Invoke($"relay_quic stage={stage} result=failed");
+            }
+            else if (_supportsIceRecovery)
+            {
+                if (!descriptionSent) sendDescription!(QuicRecoveryProtocol.IceDescription(offer.Sequence, null));
+                Report($"ice_fallback reason={stage}_{(error is OperationCanceledException ? "timeout" : "failed")}");
+            }
+            return QuicRecoveryProtocol.Result(offer.Sequence, 0);
+        }
+        finally
+        {
+            lock (_probeSync)
+                if (ReferenceEquals(_networkProbe, network)) _networkProbe = null;
+            recoveryIce?.Dispose();
+            if (proxy is not null) await proxy.DisposeAsync();
+        }
     }
 }

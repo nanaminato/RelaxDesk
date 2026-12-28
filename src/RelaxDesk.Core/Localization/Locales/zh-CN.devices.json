@@ -116,6 +116,7 @@
     "Devices.SpecifiedDirect": "指定直连地址",
     "Devices.RequiredEndpoint": "指定地址（主机:端口）",
     "Devices.RequiredEndpointInvalid": "请输入一个带端口的直连地址。",
+    "Devices.FamilyInvalid": "请检查地址族偏好，并确保指定的 IP 地址与它一致。",
     "Devices.AddressPreference": "直连与 P2P 地址偏好",
     "Devices.PreferIPv6": "IPv6 优先",
     "Devices.PreferIPv4": "IPv4 优先",

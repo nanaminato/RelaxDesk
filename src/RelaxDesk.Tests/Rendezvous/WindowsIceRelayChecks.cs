@@ -291,8 +291,8 @@ internal static class WindowsIceRelayChecks
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
         var token = deadline.Token;
         using var stun = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
-        using var local = new ObservedPath(new(null, "127.0.0.1", (ushort)((IPEndPoint)stun.Client.LocalEndPoint!).Port, "127.0.0.1"));
-        using var remote = new ObservedPath(new(null, null, 3478, "127.0.0.1"));
+        using var local = new ObservedPath(new(AddressFamilyPreference.PreferIPv6, null, "127.0.0.1", (ushort)((IPEndPoint)stun.Client.LocalEndPoint!).Port, "127.0.0.1"));
+        using var remote = new ObservedPath(new(AddressFamilyPreference.PreferIPv6, null, null, 3478, "127.0.0.1"));
         using var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start(1);
         using var client = new TcpClient(AddressFamily.InterNetwork);

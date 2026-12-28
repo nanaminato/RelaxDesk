@@ -71,6 +71,8 @@ public sealed partial class SessionClient : IDisposable
     private long _lastLargeLoss;
     private bool _clipboardPullUsesQuic;
     private bool _supportsIceRecovery;
+    private bool _supportsRelayRecovery;
+    private bool _relayVideoStream;
     private long _lastQuicRecoveryAttempt;
     private long _preparedRecoveryControl;
 
@@ -119,6 +121,7 @@ public sealed partial class SessionClient : IDisposable
     public VideoQueueStatistics? HostVideoQueue => Volatile.Read(ref _hostVideoQueue);
 
     public NetworkMode Network { get; init; } = NetworkMode.Auto;
+    public Func<int, X509Certificate2, IQuicDatagrams>? ConnectRelayQuic { get; init; }
     public Func<IPEndPoint, X509Certificate2, IQuicDatagrams>? ConnectQuic { get; init; }
     public Func<AddressFamilyPreference, IIceVideoPath?>? OpenIceVideo { get; init; }
     public Func<AddressFamilyPreference, long, IIceVideoPath?>? OpenRecoveryIceVideo { get; init; }
@@ -309,11 +312,36 @@ public sealed partial class SessionClient : IDisposable
     private IPEndPoint? _directVideoEndpoint;
     private sealed record ConfirmedPath(int Revision, SessionPath Video, AddressFamily? Family);
     private ConfirmedPath? _confirmed;
+    private sealed record Presentation(int Revision, long FirstFrame, long At);
+    private Presentation? _pendingPresentation;
+
+    public void ReportVideoPresentation(MediaFrame frame)
+    {
+        if (Volatile.Read(ref _pendingPresentation) is not { } pending || frame.Sequence < pending.FirstFrame ||
+            pending.Revision != VideoTransportRevision || Volatile.Read(ref _videoClosed) != 0 ||
+            !ReferenceEquals(Interlocked.CompareExchange(ref _pendingPresentation, null, pending), pending)) return;
+        VideoReceiveDiagnostic?.Invoke($"media_switch phase=presented revision={pending.Revision} frame={frame.Sequence} after_decodable_ms={(long)Stopwatch.GetElapsedTime(pending.At).TotalMilliseconds}");
+    }
+
+    private long _networkGeneration;
+    private readonly Lock _probeSync = new();
+    private CancellationTokenSource? _networkProbe;
+
+    // Called once per coalesced network event. An already committed media path
+    // remains in service until the normal progress/heartbeat checks fail.
+    public void NetworkChanged()
+    {
+        lock (_probeSync)
+        {
+            Interlocked.Increment(ref _networkGeneration);
+            _networkProbe?.Cancel();
+        }
+    }
 
     private void ReportIce(string message, long attempt)
     {
         if (Volatile.Read(ref _videoClosed) == 0)
-            IceRecoveryDiagnostic?.Invoke($"{message} attempt={attempt} gen={VideoTransportRevision}");
+            IceRecoveryDiagnostic?.Invoke($"{message} attempt={attempt} gen={Interlocked.Read(ref _networkGeneration)}");
     }
 
     // Called on the single media reader after frame and codec validation.
@@ -334,9 +362,11 @@ public sealed partial class SessionClient : IDisposable
         };
         if (revision != VideoTransportRevision) return;
         Volatile.Write(ref _confirmed, new ConfirmedPath(revision, video, family));
+        if (VideoReceiveDiagnostic is not null && revision > 0)
+            Volatile.Write(ref _pendingPresentation, new Presentation(revision, frame.Sequence, Stopwatch.GetTimestamp()));
         var transport = video switch
         {
-            SessionPath.PeerQuic => "ice_quic", SessionPath.Relay => "relay_wss",
+            SessionPath.PeerQuic => "ice_quic", SessionPath.Relay => "relay_wss", SessionPath.RelayQuic => "relay_quic",
             SessionPath.DirectQuic => "direct_quic", _ => "direct_tcp"
         };
         string label = family switch { AddressFamily.InterNetwork => "v4", AddressFamily.InterNetworkV6 => "v6", _ => "unknown" };
@@ -365,6 +395,8 @@ public sealed partial class SessionClient : IDisposable
     {
         var paths = SessionPaths.FromTransport(ActiveTransport is DeviceRelayTransport,
             Video.TransportName, UsesIceVideo, UsesDirectTcpVideo, ControlUsesQuic);
+        if (Video.TransportName == "UDP" && Volatile.Read(ref _recoveredVideoPath)?.Relay is not null)
+            paths = paths with { Video = SessionPath.RelayQuic };
         return UsesMigratedDirectControl ? paths with { Control = SessionPath.PeerTcp } : paths;
     }
 

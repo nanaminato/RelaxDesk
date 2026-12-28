@@ -14,7 +14,9 @@ internal sealed partial class RelayMediaGrant
         using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(Origin, path));
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", Credential);
         request.Content = JsonContent.Create(payload);
-        var response = await http.SendAsync(request, ct).ConfigureAwait(false);
+        var response = http is HttpClient client
+            ? await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false)
+            : await http.SendAsync(request, ct).ConfigureAwait(false);
         if (response.IsSuccessStatusCode) return response;
         response.Dispose();
         if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden or HttpStatusCode.NotFound)
