@@ -1,5 +1,7 @@
 # QUIC 视频中转与 WSS 回退
 
+> [实现与验收记录](../acceptance/RELAY-QUIC-AND-ICE.md)列出了已运行的测试、部署边界与待验证项。下文保留原设计和目标。
+
 PR #31 · 基线 main ecab0e37 · Codex 实施规格。仅设计，以下性能数字是待验证目标。目标平台为 Windows Host、Windows / Android Viewer、Linux Rendezvous。
 
 ## 交付范围

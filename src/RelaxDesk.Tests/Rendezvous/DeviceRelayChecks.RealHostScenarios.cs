@@ -365,7 +365,8 @@ internal static partial class DeviceRelayChecks
                 while (viewer.Video.TransportName != "UDP");
                 viewer.ConfirmVideoPath(frame);
                 if (!MediaProtocol.CanStartPath(frame) || frame.Sequence <= last || viewer.UsesIceVideo ||
-                    viewer.ReadConfirmedPaths()?.Video != SessionPath.RelayQuic || viewer.ControlUsesQuic ||
+                    viewer.ReadConfirmedPaths() is not { Video: SessionPath.RelayQuic, VideoFamily: System.Net.Sockets.AddressFamily.InterNetwork } ||
+                    viewer.ControlUsesQuic ||
                     viewer.FileUsesQuic || viewer.ClipboardUsesQuic || viewer.AudioUsesQuic || viewer.AudioUsesDatagrams)
                     throw new IOException("Wrong relay path");
                 await Wire.Write(media!, QuicRecoveryProtocol.Fallback(previous), ct);
@@ -386,7 +387,8 @@ internal static partial class DeviceRelayChecks
                 do { frame = await viewer.Video.Read(ct); }
                 while (viewer.Video.TransportName == "UDP");
                 viewer.ConfirmVideoPath(frame);
-                if (!MediaProtocol.CanStartPath(frame) || frame.Sequence <= last || viewer.ReadConfirmedPaths()?.Video != SessionPath.Relay ||
+                if (!MediaProtocol.CanStartPath(frame) || frame.Sequence <= last ||
+                    viewer.ReadConfirmedPaths() is not { Video: SessionPath.Relay, VideoFamily: null } ||
                     viewer.Control != control || viewer.Media != media) throw new IOException("Invalid WSS fallback");
                 var elapsed = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
                 await upload;

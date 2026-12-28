@@ -88,6 +88,13 @@ internal static class RelayEndpoints
             await tunnel.Done.Task.WaitAsync(context.RequestAborted);
         }
         catch (Exception error) when (IsDisconnect(error)) { tunnel.HostSocket.TrySetCanceled(); }
+        finally
+        {
+            // Host abort can precede cancellation of the Viewer pump. Retire both
+            // UDP registrations immediately, even if the other direction is blocked.
+            if (kind == SessionStreamKind.Control && tunnel.Group.Media is { } owner)
+                relay.FinishTunnel(owner.Session, tunnel);
+        }
     }
 
     private static async Task Viewer(HttpContext context, RelayBroker relay, RelayLimits limits)

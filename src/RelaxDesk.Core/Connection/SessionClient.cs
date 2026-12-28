@@ -354,6 +354,7 @@ public sealed partial class SessionClient : IDisposable
         var recovery = Video.TransportName == "UDP" ? Volatile.Read(ref _recoveredVideoPath) : null;
         var family = video switch
         {
+            SessionPath.RelayQuic => recovery?.Relay?.RelayFamily,
             SessionPath.PeerQuic => (recovery is null ? _iceVideo : recovery.Ice)?.SelectedRemote?.Family,
             SessionPath.PeerTcp => _directVideoEndpoint?.AddressFamily,
             SessionPath.DirectTcp => _tcpVideoFamily,

@@ -1,0 +1,110 @@
+# IPv6 路径和 QUIC 视频中转验收
+
+截至 2026-12-28，Windows 本机回环和 Android 模拟器有实验数据。**公网、真机与弱网发布门槛仍待验证。服务端默认关闭 UDP。** 没有发布镜像或修改现有部署。
+
+## 构建和复跑
+
+基线 adc51b19。先做 [ICE 双端对照](ICE-FAMILY-EXPERIMENT.md)（7adac108、39504117），然后做 [P0.1 会话关联](QUIC-RELAY-ASSOCIATION.md)（c5a75e5e）和 [P0.2 原始转发](QUIC-RELAY-DATAGRAMS.md)（62073a23）。P1 为 b0c75153，P2/P3 为 4a4eb1f1，P4 包含回复丢失重试、Host 断连回收、外层族确认和本记录。P0.1 的管道存活检查在后续阶段扩展为按序号登记和释放本代代理，Grant 始终留在原进程。
+
+| 组件 | 本次版本 |
+| --- | --- |
+| Windows x64 | Intel Core Ultra 7 265K，.NET SDK 11.0.100，MSVC 19.51，Schannel，Windows MsQuic |
+| Host、HostShell、WPF Viewer、Rendezvous、Android Viewer | 同一源码树 Release，Hello 版本 6，必填 `addressFamilyPreference`，回退 v3。旧端需一起升级 |
+| libjuice | v1.7.6，9924b454794e00237192c799b7d07d9c7b00af2e，补丁 SHA-256 239e4ef61535388f4cf1ac9446804c5f56c467f9a3c0376757ab85a4caaea095 |
+| Android | net11.0-android37.0，NDK 30.0.16248370，MsQuic v2.5.13（30622042eb5f81371a07c545f2240ef0ed309172）及锁定 QuicTLS 子模块，arm64-v8a 和 x86_64 |
+
+在仓库根目录运行。Windows 脚本在 build 下隔离 Host 和测试副本。若已按上述 P0 文档编好同版原生库，可加 `-ReuseNative`。同一个 bin 目录中的测试进程退出后再重建。
+
+```powershell
+./scripts/test-ice-preference.ps1
+./scripts/test-relay-quic.ps1
+$tests = 'src/RelaxDesk.Tests/bin/Release/net11.0-windows/RelaxDesk.Tests.dll'
+dotnet $tests --core
+$env:DOTNET_TieredCompilation = '0'
+1..3 | ForEach-Object { dotnet $tests --relay-udp }
+Remove-Item Env:DOTNET_TieredCompilation
+```
+
+Android 按[移动端指南](../guides/ANDROID-VIEWER.md)准备 SDK、NDK 和 Opus，在 Bash 设置 ANDROID_NDK_HOME、CMake、Ninja、Perl、make 和 NDK llvm-nm。Windows Git Bash 环境还用到匹配的 MSYS2 Perl 核心模块。构建脚本核验导出并写入 ABI、补丁及工具链摘要。
+
+```bash
+export RELAXDESK_ANDROID_STAGE="$PWD/build/relay-android"
+./scripts/build-android-quic.sh arm64-v8a
+./scripts/build-android-quic.sh x86_64
+```
+
+将原有 ARM64 Opus 及通知保留在 build/family-android/arm64-v8a。以下测试跳过合成探针素材检查，使用独立的 x64 测试应用。指定空闲模拟器的 adb transport ID，脚本检查模拟器和包名并在测试后卸载测试应用。
+
+```powershell
+New-Item -ItemType Directory -Force build/family-android,build/relay-test-native
+Copy-Item build/relay-android/arm64-v8a build/family-android -Recurse -Force
+Copy-Item build/relay-android/x86_64 build/relay-test-native -Recurse -Force
+dotnet build src/RelaxDesk.Android -c Release -r android-arm64 -p:RelaxDeskRequireIce=true -p:SkipProbeAssetCheck=true "-p:RelaxDeskMobileNativeDir=$pwd/build/family-android"
+dotnet build src/RelaxDesk.Android -c Release -r android-x64 -p:RelayProbe=true -p:RelaxDeskRequireIce=true -p:SkipProbeAssetCheck=true "-p:RelaxDeskMobileNativeDir=$pwd/build/relay-test-native"
+adb devices -l
+./scripts/test-android-relay-headers.ps1 -Transport $emulatorTransport -Native build/quic-relay-native/Release/RelaxDesk.Native.dll -Apk src/RelaxDesk.Android/bin/Release/net11.0-android37.0/android-x64/com.relaxdesk.test.relayheaders-Signed.apk
+```
+
+## 自动结果
+
+整套脚本以 `-ReuseNative` 运行成功。最后补充的 Host Control 断连、账户限额、转发基准和 Relay 外层地址族断言分别复跑了 `--relay-udp`、`--relay-host-quic-auto` 和 `--relay-host-quic`。移动原生探针在 P2/P3 运行，P4 重新构建 ARM64 并复跑 Android.Tests。
+
+- 核心 36,102 项，另跑 TLS 会话 47 项、画质设置 341 项、回环与连接文件 77 项、QUIC 媒体 47 项。覆盖非法策略、错误版本、截止时间、密钥固定、过期代次、双向旧帧、持续依赖帧与慢速无损帧。Host 监听、候选限额、并发四策略、控制回退和 QUIC 流单独运行。
+- ICE 初版比较器的排序与检查顺序脱节。改用每个 agent 的本地优先级。完整双栈软偏好 8/8 选中首选族，首选黑洞 8/8 选中另一族，约 2.1 秒。回环 IPv6 候选互发、证书固定的 QUIC 视频、后台 ICE 切网和绑定失败、WSS 回退、控制和附件回归通过。没有使用候选排序推断公网表现。
+- Android.Tests 通过，其中视频恢复 61 项。ARM64 APK 构建通过。x86_64 模拟器和 Windows 测试服务以固定证书验证 WSS 头及去头、HTTPS 双端登记、真实移动 QUIC 握手、双向 64 轮数据报和补丁库加载。未在 ARM64 真机跑完整桌面会话。
+- Compose 离线解析验证基础配置仅有 TCP，附加 [UDP 覆盖文件](../../packaging/relay/compose.udp.yaml) 后增加一个 UDP 端口。Docker Desktop Linux 引擎离线，未实跑 Linux 容器。
+
+### 视频切换
+
+Windows 合成桌面子进程、真实 WSS/HTTPS 和 Windows MsQuic，外层 IPv4 回环。每个单元取最近一次专项运行的单个样本。计时从测试注入到 Viewer 收到可作为解码起点且序号更新的 WSS 帧，不包含显示提交。测试在切换时上传 262144 字节并逐字节核对，保持相同控制及备用视频流，验证键鼠与其他附件未随中转视频迁移。
+
+| 路由 | v3 主动回退 | 撤销活动映射，保留 WSS | QUIC 应用预算 |
+| --- | --- | --- | --- |
+| Auto，先处理空 ICE 描述 | 序号 2，18.3 ms | 序号 3，475.8 ms | 1199 B |
+| RelayOnly | 序号 1，15.2 ms | 序号 2，480.5 ms | 1199 B |
+
+脱敏摘录来自不同测试。其中 ICE 提名成功后注入 QUIC 绑定失败，备用 TCP 和业务通道保持可用。
+
+```text
+ice_gather result=ready host=5 srflx=0 ipv4=3 ipv6=2 elapsed_ms=6 attempt=1 gen=0
+ice_selected remote_family=v6 remote_type=host attempt=1 gen=0
+ice_nomination result=nominated attempt=1 gen=0
+ice_fallback reason=quic_failed attempt=1 gen=0
+PASS an unsuccessful background ICE attempt leaves TCP video and business channels active
+PASS empty ICE answered before Relay registration
+PASS WSS -> Relay QUIC -> WSS sequence=3 budget=1199 mapping_cut=True fallback_ms=475.8 upload=262144
+PASS Relay control and input preserved through video-only recovery
+PASS lost ticket and confirmation replies, one active pair
+PASS Host Control abort retires active pair before proxy disposal
+PASS mobile QUIC budget=1199 exchanges=64
+PASS WSS headers and stripped fallback
+PASS patched ICE runtime
+```
+
+### 端点冲突和资源
+
+同一来源 IP、不同端口，1/32/128 组各随机替换约半数连接 10 轮。全部撤销后，Grant、Ticket、端点和账户计数均为 0。模拟时钟推进 3 小时后仍可用存活 Control 领票。重复挑战、单侧取消、确认丢失、超额、共享账户与全局包限、撤销、地址规范化与 IPv6 scope 检查通过。
+
+用真实 Broker、虚拟时钟和测试侧冷却判断，在 A 发送时启动撤销，确认原发送只交给原目标。释放后分别在第 0、1、6、31 秒让 B 申请同一来源键，等待冷却结束才重新完成双方注册。旧清理不会删除 B。每次 B 接管之后注入一份代表 A 的 100 B 数据，测试回调检查实际目标和额度。
+
+| 模拟保护期 | 需要等待 | 最大额外等待 | 接管后迟到包走 B | 计费 |
+| --- | --- | --- | --- | --- |
+| 0 s | 0/4 | 0 s | 4/4，400 B | B |
+| 5 s | 2/4 | 5 s | 4/4，400 B | B |
+| 30 s | 3/4 | 30 s | 4/4，400 B | B |
+
+这是对接管后最坏情况的构造，不能估计公网迟到概率、QUIC 拒收数、业务误收率或 WSS 恢复 P95。没有在产品增加冷却开关。转发层要求逐包身份或严格代次隔离时不得启用。
+
+单线程 Broker 测试复用端点和 1232 B 数组，预热 65536 次，每轮 1048576 次查表、限额和目标检查，关闭分层编译。模型时钟每对 8 包推进一秒。下表取三个进程各列中位数。进程 CPU 计时分辨率有限，工作集包含测试框架。没有 socket I/O、加密和跨机负载，数据仅用于复查热路径。
+
+| 配对数 | 调用/秒 | 耗时 ms | 进程 CPU ms | 线程分配 B | 工作集 B |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1 | 18,992,605 | 55.2 | 46.9 | 0 | 50,864,128 |
+| 32 | 15,766,804 | 66.5 | 62.5 | 0 | 55,209,984 |
+| 128 | 15,705,027 | 66.8 | 62.5 | 0 | 67,698,688 |
+
+## 待验证的发布条件
+
+1. 按[IPv6 矩阵](../design/IPV6-ICE-DIAGNOSTICS.md#5-测试和合入条件)在 Windows 和 Android 分开交替跑基线与改版，每条件每版至少 30 次。用独立 IPv4 信令和可控公网 IPv6 对等链路，在两端抓取外层族，分别核对提名、证书绑定、首帧与输入。隔离 STUN，检查仅用策略的禁用族零对等流量。补齐 NAT64、CGNAT、ULA、prflx、补收、双方同时成功再提名、Wi-Fi/蜂窝切换与 VPN。报告 10 秒首帧分子/分母、路径、60 秒升级、首帧 P50/P95 及冻结，分列双端可用 IPv6 的子集。
+2. 在隔离 Linux 网关固定并重写公网端口，按[中转专项矩阵](../design/QUIC-MEDIA-RELAY.md#p4--必交测试与部署)重做并发与延迟，分列误转发字节、QUIC 拒收、业务误收、额度、WSS 停留及恢复 P95。分别注入单向丢失、双向中断和空闲恢复，在注册、附着、首帧、活动期切网。验证真实反代、Android ARM64、交互式 Windows Home 物理桌面和进程生命周期。检查套接字、缓冲区、后台任务、每核吞吐和长期残留。未验证安全桌面、跨用户或 UAC。
+3. 校时后在两段分别注入 0/1/3/5% 丢包、突发、40/150 ms RTT 和抖动，同录屏、同编码画质及带宽，强制 WSS 与 QUIC 中转各至少三轮。记录首帧、超过 250 ms 的冻结总时长、帧龄 P95/P99、输入、有效帧率、画质、字节、各阶段回退及重连。冻结中位数下降 20% 和无损首帧、输入 P95 劣化不超过 5% 均未验证。

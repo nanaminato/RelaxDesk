@@ -1,5 +1,7 @@
 # Relay ID 会话的 IPv6 直连、ICE 打洞与路径诊断
 
+> [实现与验收记录](../acceptance/RELAY-QUIC-AND-ICE.md)列出了已运行的测试、部署边界与待验证项。下文保留原设计和目标。
+
 状态为待实现。本文补充 [自适应连接设计](ADAPTIVE-CONNECTIVITY.md)，面向 Windows Host、Windows Viewer 和 Android Viewer。目标是在双端 IPv6 可达时减少视频中转，同时保持 IPv4 成功率、首帧速度和弱网连续性。当前没有跨运营商成功率基线。
 
 **破坏性升级。** Host、Windows Viewer 和 Android Viewer 同步升级，统一使用新版会话协议与指定补丁库。删除地址策略的可选能力探测、双协议分支、历史配置迁移和跨版本互通测试。Relay 保持现有转发协议，无需解析地址策略。保留 IPv4、双栈和纯 IPv4 Relay。协议或安装包错误必须明确失败，只有路径不可用时才按用户设置回退。

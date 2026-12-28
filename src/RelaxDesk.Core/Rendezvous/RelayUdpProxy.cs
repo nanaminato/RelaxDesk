@@ -11,6 +11,18 @@ internal sealed partial class RelayMediaGrant
 {
     private async Task<HttpResponseMessage> Post<T>(string path, T payload, CancellationToken ct)
     {
+        // Both operations are idempotent for the same ticket/exchange and sequence.
+        // Reuse the existing deadline. Never retry an HTTP rejection or mint a new pair.
+        try { return await SendOnce(path, payload, ct).ConfigureAwait(false); }
+        catch (HttpRequestException e) when (!ct.IsCancellationRequested && path != RelayUdpProtocol.RevokePath &&
+            e.HttpRequestError is HttpRequestError.ConnectionError or HttpRequestError.ResponseEnded)
+        {
+            return await SendOnce(path, payload, ct).ConfigureAwait(false);
+        }
+    }
+
+    private async Task<HttpResponseMessage> SendOnce<T>(string path, T payload, CancellationToken ct)
+    {
         using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(Origin, path));
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", Credential);
         request.Content = JsonContent.Create(payload);
@@ -121,6 +133,7 @@ internal sealed class RelayUdpProxy : IAsyncDisposable
     private readonly Task _worker;
     private IPEndPoint? _peer;
     internal int Port => ((IPEndPoint)_inner.LocalEndPoint!).Port;
+    internal AddressFamily RelayFamily => _outer.AddressFamily;
     internal long BytesPerSecond { get; }
     internal Task Completion => _worker;
 

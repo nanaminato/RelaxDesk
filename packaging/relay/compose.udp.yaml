@@ -1,0 +1,10 @@
+# Optional lab overlay. Use together with compose.yaml on a single Relay instance.
+services:
+  relay:
+    ports:
+      - "${RELAY_UDP_BIND:-127.0.0.1}:${RELAY_UDP_PORT:-48201}:48201/udp"
+    environment:
+      Relay__Udp__Enabled: "true"
+      Relay__Udp__Listen: "${RELAY_UDP_LISTEN:-0.0.0.0}"
+      Relay__Udp__Port: "48201"
+      Relay__Udp__AdvertisedPort: "${RELAY_UDP_ADVERTISED_PORT:-48201}"

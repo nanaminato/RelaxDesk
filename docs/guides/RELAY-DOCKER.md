@@ -105,6 +105,27 @@ curl -fsS --resolve "$domain:$port:127.0.0.1" "https://$domain:$port/v1/director
 
 在另一台设备访问同一个 `/healthz`，确认域名、端口和证书均正确。随后用实际会话验证 WSS。
 
+### 可选实验 · QUIC 视频中转
+
+基础 Compose 只发布 TCP。实验需从包含本次改动的源码构建镜像，配套更新 Host、Viewer 和原生库。下方历史验收表不覆盖 UDP。仅在隔离测试网络使用，先读[端口复用实验和待验项](../acceptance/RELAY-QUIC-AND-ICE.md)。
+
+将 [compose.udp.yaml](../../packaging/relay/compose.udp.yaml) 也复制到部署目录。按上文准备证书、私有配置和卷，确认没有正在使用的会话。切换配置会重建容器并中断现有会话。
+
+```bash
+docker compose -f compose.yaml -f compose.udp.yaml config --quiet
+docker compose -f compose.yaml -f compose.udp.yaml up -d
+docker compose -f compose.yaml -f compose.udp.yaml port --protocol udp relay 48201
+```
+
+- 示例把容器的 `48201/udp` 映射至宿主机回环。跨机测试将 `RELAY_UDP_BIND` 改为指定网卡地址，IPv6 用方括号包裹。只对测试来源放行防火墙及安全组的 UDP 端口。保留原 HTTPS/WSS TCP 端口。
+- `RELAY_UDP_LISTEN` 是容器内逗号分隔的 IP 列表。默认 `0.0.0.0` 在启动时展开为各 IPv4 单播地址。启用 IPv6 需有可路由的容器网络并按需加上 `::`。地址变更后重启。宿主机端口为 `RELAY_UDP_PORT`，对客户端公布网关外侧的 `RELAY_UDP_ADVERTISED_PORT`，两者默认均为 48201。
+- 直接启动服务时，显式设置 `Relay__Udp__Enabled=true`、`Relay__Udp__Listen`、`Relay__Udp__Port`、`Relay__Udp__AdvertisedPort`。默认禁用。开关仅在启动时读取。
+- UDP 使用胜出 WSS 地址的主机名，每轮固定一个解析地址。每个公布的地址都要让 UDP、WSS 和 HTTPS 到达同一持有会话的 Relay 进程。普通 HTTP 反代无法转发该 UDP 端口。多实例随机分配、代理改变回包源地址或只有部分 A/AAAA 记录可达均可能使升级失败。
+- 反代保留 Control 升级响应的 `X-RelaxDesk-Media-Grant`，对同源 `/v1/relay/media/{ticket,confirm,revoke}` POST 透传 `Authorization: Bearer`，不重定向、不缓存。禁记凭据、报文、原始端点和配对标识。去掉升级响应头应保留 WSS 视频。
+- 核对连接详情中的控制和视频路径。视频应先经 WSS，再按策略升级。QUIC 中转不属于 P2P。用 `RelaxDesk.Relay.Udp` 的 `relaxdesk.relay.udp.events`、`forwarded_bytes` 和 `bindings` 检查结果、转发字节和活动对数。WSS 和 UDP 视频共享额度，另有限制每秒包数、账户与全局用量的配置，见 [RelayUdpService](../../src/RelaxDesk.Rendezvous/RelayUdpService.cs)。
+
+端点登记只能证明注册时可达，无法逐包认证来源。伪造或复用已登记的公网端点可能消耗出口和会话额度，迟到密文可能误转发。撤销丢失时，已生效的对可持续至下一次更高代次注册或 Control 销毁。要求转发前认证或严格隔离公网端点代次时请保留默认配置。退出实验用 `docker compose -f compose.yaml up -d` 重建并撤回 UDP 放行，检查只剩 TCP 映射。
+
 ## 4. 授权并连接
 
 1. 在 Host 的「设置 → 服务器设置」选择「使用自建服务器」，填写 HTTPS 地址并保存。核对服务器 UUID，开始共享后记下九位设备 ID。

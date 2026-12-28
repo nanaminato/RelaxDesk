@@ -1,3 +1,4 @@
+# WSS only by default. Add compose.udp.yaml explicitly for QUIC video trials.
 name: relaxdesk-relay
 services:
   relay:

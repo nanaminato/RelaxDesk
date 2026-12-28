@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
 using System.Security.Cryptography;
@@ -28,10 +29,10 @@ internal static class RelayUdpChecks
 
     private static RelayUdpKey Key(int id) => RelayUdpKey.From(new(IPAddress.Loopback, 48201), new(IPAddress.Loopback, 20000 + id));
 
-    internal static RelayBroker.Tunnel Open(RelayBroker broker, ECDsa key, int id)
+    internal static RelayBroker.Tunnel Open(RelayBroker broker, ECDsa key, int id, string? account = null)
     {
         var host = broker.Join(broker.Authorize($"host{id}")!)!;
-        string session = broker.StartSession(host.Id, DeviceIdentity.Export(key), $"account{id}")!;
+        string session = broker.StartSession(host.Id, DeviceIdentity.Export(key), account ?? $"account{id}")!;
         const SessionStreamKind control = SessionStreamKind.Control;
         var tunnel = broker.StartTunnel(session, control, 1, DeviceRelayProtocol.SignViewer(key, session, control, 1), out _)!;
         Require(broker.ClaimTunnel(tunnel.Ticket, control) == tunnel);
@@ -142,6 +143,7 @@ internal static class RelayUdpChecks
                 for (int i = 0; i < size; i++)
                     Require(broker.Route(Key(2 * i), new byte[1232], (to, _) => to == Key(2 * i + 1)));
             }
+            MeasureRouting(broker, clock, size);
             for (int i = 0; i < size; ++i) broker.Revoke($"host{i}");
             Require(broker.MediaCounts == (0, 0, 0, 0));
             Console.WriteLine($"PASS same-address broker groups={size} churn=10 residual=0");
@@ -156,7 +158,130 @@ internal static class RelayUdpChecks
         Require(RelayUdpKey.From(Key(0).Listener, new(IPAddress.Parse("fe80::1%2"), 20000)) !=
             RelayUdpKey.From(Key(0).Listener, new(IPAddress.Parse("fe80::1%3"), 20000)));
         Console.WriteLine("PASS exhausted quota retires Control and both paths, mapped IPv4 normalized, IPv6 scopes distinct");
+        var shared = new RelayBroker(clock, limits with { Udp = options with { AccountPackets = 5, TotalPackets = 8 } });
+        await Pair(shared, Open(shared, key, 0, "shared").Group.Media!, 0, 1);
+        await Pair(shared, Open(shared, key, 1, "shared").Group.Media!, 1, 1);
+        await Pair(shared, Open(shared, key, 2).Group.Media!, 2, 1);
+        bool Transfer(int i) => shared.Route(Key(i), new byte[21], static (_, _) => true);
+        Require(Transfer(0) && !Transfer(2) && Transfer(4) && !Transfer(5));
+        clock.Advance(1);
+        Require(Transfer(2) && Transfer(5));
+        shared.RevokeViewer("shared");
+        Require(!Transfer(0) && !Transfer(2) && Transfer(4));
+        shared.Revoke("host2");
+        Require(shared.MediaCounts == (0, 0, 0, 0));
+        Console.WriteLine("PASS shared account and global packet limits, independent Viewer revocation");
+        await CheckReuse(limits, key);
         await Wire(key);
+    }
+
+    // Isolate a single broker thread. Reuse endpoint objects and omit actual
+    // socket I/O. Tick the model clock every 8 packets per pair to avoid throttling.
+    private static void MeasureRouting(RelayBroker broker, Clock clock, int size)
+    {
+        var keys = Enumerable.Range(0, 2 * size).Select(Key).ToArray();
+        var packet = new byte[1232];
+        int source = 0;
+        RelayBroker.SendPacket sink = (target, data) => target == keys[source ^ 1] && data.Length == packet.Length;
+        void RouteBatch(int count)
+        {
+            for (int i = 0; i < count; i++)
+            {
+                if (i % (size * 8) == 0) clock.Advance(1);
+                source = i % keys.Length;
+                Require(broker.Route(keys[source], packet, sink));
+            }
+        }
+        RouteBatch(65536);
+        using var process = Process.GetCurrentProcess();
+        var cpu = process.TotalProcessorTime;
+        long allocated = GC.GetAllocatedBytesForCurrentThread();
+        const int count = 1048576;
+        long start = Stopwatch.GetTimestamp();
+        RouteBatch(count);
+        double seconds = Stopwatch.GetElapsedTime(start).TotalSeconds;
+        allocated = GC.GetAllocatedBytesForCurrentThread() - allocated;
+        var cpuMs = (process.TotalProcessorTime - cpu).TotalMilliseconds;
+        Console.WriteLine($"BROKER_ONLY pairs={size} pps={count / seconds:F0} elapsed_ms={seconds * 1000:F1} process_cpu_ms={cpuMs:F1} thread_alloc_B={allocated} working_set_B={process.WorkingSet64}");
+    }
+
+    // One released endpoint, no background traffic. Cooldown is an experimental
+    // admission gate only. Exercise the real broker on both sides of that gate.
+    private static async Task CheckReuse(RelayLimits limits, ECDsa key)
+    {
+        foreach (int hold in new[] { 0, 5, 30 })
+        {
+            int conflicts = 0, forwarded = 0, longest = 0;
+            foreach (int delay in new[] { 0, 1, 6, 31 })
+            {
+                var clock = new Clock();
+                var broker = new RelayBroker(clock, limits);
+                var a = Open(broker, key, 0).Group.Media!;
+                var b = Open(broker, key, 1).Group.Media!;
+                await Pair(broker, a, 0, 1);
+                byte[] late = RandomNumberGenerator.GetBytes(100);
+                var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                using var release = new ManualResetEventSlim();
+                var sending = Task.Run(() => broker.Route(Key(0), late, (target, _) =>
+                {
+                    entered.SetResult();
+                    return release.Wait(TimeSpan.FromSeconds(5)) && target == Key(1);
+                }));
+                await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                var cleanup = Task.Run(() =>
+                {
+                    started.SetResult();
+                    return broker.RevokeMedia(a.Host.Grant, 1);
+                });
+                await started.Task;
+                Require(!cleanup.IsCompleted);
+                release.Set();
+                Require(await sending && await cleanup == 204);
+                clock.Advance(delay);
+                Require(!broker.Route(Key(0), late, (_, _) => true));
+                if (delay < hold)
+                {
+                    conflicts++;
+                    longest = Math.Max(longest, hold - delay);
+                    clock.Advance(hold - delay);
+                }
+                var host = Prepare(broker, b.Host.Grant, 1, Key(0));
+                var viewer = Prepare(broker, b.Viewer.Grant, 1, Key(3));
+                var first = broker.Confirm(b.Host.Grant, host, default);
+                Require(await broker.Confirm(b.Viewer.Grant, viewer, default) == 204 && await first == 204);
+                Require(broker.RevokeMedia(a.Viewer.Grant, 1) == 204);
+                long previous = a.Bytes;
+                Require(broker.Route(Key(0), late, (target, bytes) => target == Key(3) && bytes.SequenceEqual(late)));
+                Require(a.Bytes == previous && b.Bytes == late.Length);
+                forwarded += late.Length;
+                broker.Revoke("host0");
+                broker.Revoke("host1");
+                Require(broker.MediaCounts == (0, 0, 0, 0));
+            }
+            Require(conflicts == (hold == 0 ? 0 : hold == 5 ? 2 : 3) && longest == hold);
+            Console.WriteLine($"PASS modeled hold_s={hold} conflicts={conflicts}/4 max_wait_s={longest} late_after_rebind_bytes={forwarded} billed=new");
+        }
+    }
+
+    private sealed class LoseReply(HttpMessageHandler inner) : DelegatingHandler(inner)
+    {
+        internal int Tickets, Confirms;
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            var response = await base.SendAsync(request, ct);
+            if (response.IsSuccessStatusCode && request.RequestUri!.AbsolutePath switch
+            {
+                RelayUdpProtocol.TicketPath => ++Tickets == 1,
+                RelayUdpProtocol.ConfirmPath => ++Confirms == 1,
+                _ => false
+            })
+            {
+                response.Dispose();
+                throw new HttpRequestException(HttpRequestError.ResponseEnded, "Injected lost Relay reply");
+            }
+            return response;
+        }
     }
 
     private static async Task Wire(ECDsa viewer)
@@ -195,7 +320,9 @@ internal static class RelayUdpChecks
             using var hostSocket = await DeviceRelayProtocol.Open(origin, DeviceRelayProtocol.HostStreamPath, offer.Ticket, ct, control, http);
             using var viewerSocket = await opening;
             var h = DeviceRelayProtocol.ReadMediaGrant(hostSocket, origin, http)!;
-            var v = DeviceRelayProtocol.ReadMediaGrant(viewerSocket, origin, http)!;
+            var loss = new LoseReply(DeviceDirectoryTls.Handler(false, cert.GetCertHashString(HashAlgorithmName.SHA256), null));
+            using var unreliable = new HttpMessageInvoker(loss);
+            var v = DeviceRelayProtocol.ReadMediaGrant(viewerSocket, origin, unreliable)!;
             Require(h.Credential != v.Credential);
             using var listener = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
             using var client = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
@@ -203,6 +330,8 @@ internal static class RelayUdpChecks
             await using (proxies[0])
             await using (proxies[1])
             {
+                Require(loss.Tickets == 2 && loss.Confirms == 2 && broker.MediaCounts == (2, 0, 2, 1));
+                Console.WriteLine("PASS lost ticket and confirmation replies, one active pair");
                 byte[] bytes = RandomNumberGenerator.GetBytes(1232);
                 await client.SendAsync(bytes, new IPEndPoint(IPAddress.Loopback, proxies[1].Port), ct);
                 var incoming = await listener.ReceiveAsync(ct);
@@ -211,10 +340,19 @@ internal static class RelayUdpChecks
                 Require((await client.ReceiveAsync(ct)).Buffer.SequenceEqual(bytes));
             }
             Require(broker.MediaCounts == (2, 0, 0, 1));
+            var active = await Task.WhenAll(h.Register(2, ((IPEndPoint)listener.Client.LocalEndPoint!).Port, ct),
+                v.Register(2, 0, ct));
+            await using (active[0])
+            await using (active[1])
+            {
+                Require(broker.MediaCounts == (2, 0, 2, 1));
+                hostSocket.Abort();
+                while (broker.MediaCounts != (0, 0, 0, 0)) await Task.Delay(10, ct);
+                Require(broker.Issue(v.Credential, new(3, 0)).Code == 401);
+                Console.WriteLine("PASS Host Control abort retires active pair before proxy disposal");
+            }
             broker.Leave(host);
-            Require(broker.MediaCounts == (0, 0, 0, 0));
             viewerSocket.Abort();
-            hostSocket.Abort();
             await app.StopAsync(ct);
             Console.WriteLine("PASS real WSS role grants, same-origin HTTPS, UDP registration, two proxies, bidirectional 1232 bytes");
         }
