@@ -7,6 +7,7 @@ from pathlib import Path
 import shlex
 import subprocess
 import sys
+import time
 import zlib
 import uuid
 
@@ -34,6 +35,10 @@ def run(root, target, user, peer, port, rate, delay, loss, *child):
         raise ValueError("Expected 5–1200 seconds and a trace for long tests")
     extra = seconds + 10 if seconds > 16 else 0
     stage_seconds = 36 if not extra else extra + 26
+    relay = len(child) == 5 and child[2] in ("--relay-lab-wss", "--relay-lab-quic")
+    jitter = int(os.getenv("RD_RELAY_LAB_JITTER") or 0) if relay else 0
+    if not 0 <= jitter <= min(30, int(delay)):
+        raise ValueError("Invalid gateway jitter")
     event = os.getenv("RD_VIDEO_EVENT") or "off"
     if event != "off" and (not capture or event not in ("burst", "late", "mixed") or os.getenv("RD_LAB_VIDEO") != "motion"):
         raise ValueError("UDP events require an instrumented video run")
@@ -46,11 +51,13 @@ def run(root, target, user, peer, port, rate, delay, loss, *child):
     command = shlex.join(["sudo", "-S", "-p", "", "--", "systemd-run", "--quiet", "--pipe", "--collect", "--wait",
                           "-p", f"RuntimeMaxSec={stage_seconds + 19}", "-p", "TimeoutStopSec=2", "-p", "KillMode=control-group",
                           "-p", "ProtectHome=yes", "-p", "PrivateTmp=yes", "-p", "NoNewPrivileges=yes",
-                          "/usr/bin/python3", "-I", "-c", loader, target, peer, port, rate, delay, loss, "1" if capture else "0", lan, tablet, event, str(stage_seconds)])
+                          "/usr/bin/python3", "-I", "-c", loader, target, peer, port, rate, delay, loss, "1" if capture else "0", lan, tablet, event, str(stage_seconds), str(jitter)])
     with paramiko.SSHClient() as client:
         client.load_host_keys(str(Path.home() / ".ssh/known_hosts"))
         password = sys.stdin.readline().rstrip("\r\n")
         client.connect(target, username=user, password=password, allow_agent=False, look_for_keys=False, timeout=6)
+        if relay and time.time() + stage_seconds + 30 >= int(os.environ["RD_RELAY_LAB_END"]):
+            raise TimeoutError("Insufficient time for a bounded Relay worker")
         control, out, errors = client.exec_command(command, timeout=stage_seconds + 9)
         control.write(password+"\n")
         control.flush()
@@ -61,7 +68,7 @@ def run(root, target, user, peer, port, rate, delay, loss, *child):
         token = out.readline().strip()
         if len(bytes.fromhex(token)) != 24:
             raise failure()
-        print(f"netem Mbps={rate} delay_ms={delay} loss_percent={loss} queue=96", flush=True)
+        print(f"netem Mbps={rate} delay_ms={delay} loss_percent={loss} queue=96 jitter_ms={jitter}", flush=True)
         try:
             env = dict(os.environ, RD_LAB_ENDPOINT=f"{target}:{port}", RD_LAB_TOKEN=token,
                        RD_LAB_RATE=rate, RD_LAB_DELAY=delay, RD_LAB_LOSS=loss)

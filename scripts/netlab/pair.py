@@ -139,11 +139,11 @@ async def paired(profile, scenario, hop):
                 print(json.dumps(dict(hop.advance(True), flows=totals, tcp=len(channels), udp=len(pairs), **extra)), flush=True)
 
 
-gateway, peer, port, rate, delay, loss, trace, lan, tablet, event, duration = sys.argv[1:]
+gateway, peer, port, rate, delay, loss, trace, lan, tablet, event, duration, jitter = sys.argv[1:]
 stage_seconds = int(duration)
 if not 36 <= stage_seconds <= 1236:
     raise ValueError("Bad stage duration")
-stage = dict(durationMs=stage_seconds * 1000, rateMbps=int(rate), delayMs=int(delay), lossPercent=int(loss), queuePackets=96)
+stage = dict(durationMs=stage_seconds * 1000, rateMbps=int(rate), delayMs=int(delay), jitterMs=int(jitter), lossPercent=int(loss), queuePackets=96)
 plan = dict(protocol="all", stages=[stage] + [dict(stage, durationMs=2000)] * 2)
 options = {"high_capacity": True} if int(rate) == 500 else {}
 if trace == "1":

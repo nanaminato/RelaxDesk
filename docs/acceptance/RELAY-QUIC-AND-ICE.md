@@ -219,6 +219,31 @@ $staging = Get-ChildItem build -Directory -Filter 'relay-run-*' |
 
 网络绑定修复 b4caed15 后，`./scripts/test-relay-quic.ps1 -ReuseNative -IncludeNat` 以 0 退出。增加缓冲后，单独运行上述比较脚本和 `--relay-udp`、`--relay-udp-load`、`--relay-nat-both`、`--relay-nat-idle` 均通过。128 对连接两轮结束时仍无登记残留，活动和静止双侧重映射分别用时 507.9 和 2814.5 ms。重新构建常规 ARM64 APK 并复跑 Android.Tests，未在本次修复后重新安装平板测试包。
 
+### Linux 隔离网关短测
+
+2026-12-28，在 Windows b76aac55 基础上加入 NetLab 测量工具。Windows 上运行合成 Host、测试 Viewer 和真实 Rendezvous。每次仅将 Host → Relay 或 Viewer → Relay 一侧的双向 HTTPS、WSS 和 UDP 经 Tailscale 送到 Linux 私有网络命名空间中的已连接套接字对。另一侧为 Windows 回环。TLS 仍由端点校验，只在测试 HTTP 处理器中将票据响应的 UDP 端口指向本机配对代理。该测试没有将 Rendezvous 部署到 Linux。每次均使用新实例、独立批准和相同的 1640×640 Deflate 图案序列，逐帧解码校验像素。测至序号至少 180，丢失帧没有补计为已解码。控制往返探针异步运行，最多一个在途，不阻塞视频读取。输入 P95 为合成移动事件后发送 ping 至收到 pong 的时间，不含真实显示。
+
+配置为 100 Mbit/s，每个方向增加 20 ms，独立随机丢包 1%，无额外抖动，队列 96。40 ms 是附加 RTT，实际还包含外层网络与代理。TCP 由 Linux 内核执行重传，分段和合并会影响 netem 看到的包大小。UDP 在网关保持报文边界。每侧 3 轮，首轮 WSS 在前、次轮 QUIC 在前、末轮 WSS 在前。180 秒内启动并回收 12 次隔离任务，12 次均返回 `packetCleanup=true`。
+
+[脱敏逐轮 CSV](RELAY-MEDIA-NETLAB.csv) 保留失败项。WSS 6/6 完成，均解码 180 帧。QUIC 4/6 完成，Viewer 侧第 1 轮和 Host 侧第 3 轮均记录 `udp_recovery_probe budget=0`，没有可验证的中转升级，未确定失败阶段。测试与汇总脚本都返回失败。下表仅统计两侧各 2 个配对完整的轮次，各列分别取中位数。冻结为超过 250 ms 的相邻解码间隔总和，单位 ms。首帧为审批命令到第一帧解码，升级组同样从 WSS 启动。
+
+| 受影响链路 | 模式 | 有效 FPS | 首帧 ms | 冻结 ms | 帧龄 P95/P99 ms | 控制往返 P95 ms |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Host | WSS | 29.93 | 993 | 0 | 78 / 103 | 66 |
+| Host | QUIC | 4.46 | 993 | 14868 | 1598 / 1926 | 56 |
+| Viewer | WSS | 29.91 | 1023 | 0 | 84 / 122 | 70 |
+| Viewer | QUIC | 5.47 | 1136 | 12057 | 1583 / 1854 | 59 |
+
+QUIC 完成组解码 91–105 帧，丢弃 60–66 个不完整帧，原生接收队列丢包计数均为 0，未发生回退。此条件下无损合成视频明显退化。样本量不足，不能推断 H.264 或真实公网表现。保持默认关闭。
+
+复跑需要准备 [NetLab 网关](NETLAB-QOS.md) 并取得本次隔离测试授权。使用同一批构建的 `$staging`，每组硬性时间上限用 `-LimitSeconds` 指定。传入网关私网中的测试机地址，报告目录由脚本打印。汇总只导出白名单数值，遇到失败、未配对或不足三轮时仍保存明细并以非零退出。
+
+```powershell
+./scripts/netlab/relay.ps1 -Tests "$($staging.FullName)/Tests/RelaxDesk.Tests.dll" -HostDll "$($staging.FullName)/Host/RelaxDesk.Host.dll" -Peer (tailscale ip -4) -LimitSeconds 285 -Rate 100 -Delay 20 -Loss 1 -Jitter 0 -Rounds 3
+python scripts/netlab/relay_report.py "$folder/samples.jsonl" "$folder/report.csv"
+python -m unittest discover -s scripts/netlab
+```
+
 ## 待验证的发布条件
 
 1. 按[IPv6 矩阵](../design/IPV6-ICE-DIAGNOSTICS.md#5-测试和合入条件)在 Windows 和 Android 分开交替跑基线与改版，每条件每版至少 30 次。用独立 IPv4 信令和可控公网 IPv6 对等链路，在两端抓取外层族，分别核对提名、证书绑定、首帧与输入。隔离 STUN，检查仅用策略的禁用族零对等流量。将[本地 prflx 和双族竞争试验](ICE-FAMILY-EXPERIMENT.md)扩展至真实网络。补齐 NAT64、CGNAT、ULA、补收、Wi-Fi/蜂窝切换与 VPN。报告 10 秒首帧分子/分母、路径、60 秒升级、首帧 P50/P95 及冻结，分列双端可用 IPv6 的子集。

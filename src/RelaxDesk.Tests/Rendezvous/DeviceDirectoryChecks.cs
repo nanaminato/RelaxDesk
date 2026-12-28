@@ -149,7 +149,7 @@ internal static class DeviceDirectoryChecks
         };
         SocketsHttpHandler TrustedHandler() => HandlerFor(cert);
 #if WINDOWS
-        if (DeviceRelayChecks.NetLabPath is null)
+        if (DeviceRelayChecks.NetLabPath is null && DeviceRelayChecks.LabSide is null)
 #endif
             if (signInTest is null) await AdminChecks.Run(folder, certPath, certPassword, TrustedHandler, ct);
 
@@ -159,7 +159,7 @@ internal static class DeviceDirectoryChecks
         Guid serverId;
         string hostId, otherId;
         string previousRelayGrant;
-        await using (var server = CreateServer())
+        await using (var server = CreateServer(relayFixture: DeviceRelayChecks.LabSide is not null))
         {
             await server.StartAsync(ct);
             var https = new Uri(server.Urls.Single(url => url.StartsWith("https://", StringComparison.Ordinal)));
@@ -181,6 +181,16 @@ internal static class DeviceDirectoryChecks
                 return;
             }
 #if WINDOWS
+            if (DeviceRelayChecks.LabSide is not null)
+            {
+                try
+                {
+                    await DeviceRelayChecks.RunRelayLab(hostPath!, folder, new(https, serverId, cert.GetCertHashString(HashAlgorithmName.SHA256)),
+                        TrustedHandler, wire, ct);
+                }
+                finally { await server.StopAsync(ct); }
+                return;
+            }
             if (DeviceRelayChecks.NetLabPath is not null)
             {
                 try

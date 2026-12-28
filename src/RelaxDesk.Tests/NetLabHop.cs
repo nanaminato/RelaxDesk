@@ -34,14 +34,15 @@ internal static class NetLabHop
         catch { left.Dispose(); throw; }
     }
 
-    public static async ValueTask<Stream> ViaGateway(IPEndPoint endpoint, CancellationToken ct)
+    public static async ValueTask<Stream> ViaGateway(IPEndPoint endpoint, CancellationToken ct, CancellationToken opening = default)
     {
         if (!IPAddress.IsLoopback(endpoint.Address)) throw new ArgumentException("Expected local fixture");
-        var (left, right) = await Pair(ct);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, opening);
+        var (left, right) = await Pair(linked.Token);
         var backend = new TcpClient { NoDelay = true };
         try
         {
-            await backend.ConnectAsync(endpoint, ct);
+            await backend.ConnectAsync(endpoint, linked.Token);
             _ = Bridge(right, backend, ct);
             return left.GetStream();
         }
@@ -90,16 +91,22 @@ internal static class NetLabHop
 
     public sealed class Udp : IDisposable
     {
-        readonly UdpClient front = new(new IPEndPoint(IPAddress.Loopback, 0));
+        readonly UdpClient front;
         readonly UdpClient back = new(new IPEndPoint(IPAddress.Loopback, 0));
         readonly UdpClient left = new();
         readonly UdpClient right = new();
+        private long sent, received;
+        public long Sent => Interlocked.Read(ref sent);
+        public long Received => Interlocked.Read(ref received);
         public IPEndPoint Endpoint => (IPEndPoint)front.Client.LocalEndPoint!;
-        public Udp(IPEndPoint host)
+        public Udp(IPEndPoint host, int localPort = 0)
         {
             try
             {
+                front = new(new IPEndPoint(IPAddress.Loopback, localPort));
                 int channel = Interlocked.Increment(ref next);
+                foreach (var socket in new[] { left, right, front, back })
+                    socket.Client.ReceiveBufferSize = 256 * 1024;
                 Register(left, Header(channel, 0));
                 Register(right, Header(channel, 1));
                 back.Connect(host);
@@ -120,7 +127,7 @@ internal static class NetLabHop
             if (socket.Receive(ref source) is not [(byte)'K']) throw new IOException("Gateway refused UDP");
         }
 
-        static async Task Pump(UdpClient source, UdpClient target, bool learn = false)
+        async Task Pump(UdpClient source, UdpClient target, bool learn = false)
         {
             try
             {
@@ -133,6 +140,8 @@ internal static class NetLabHop
                         learn = false;
                     }
                     await target.SendAsync(datagram.Buffer);
+                    if (source == right) Interlocked.Add(ref sent, datagram.Buffer.Length);
+                    if (source == left) Interlocked.Add(ref received, datagram.Buffer.Length);
                 }
             }
             catch (ObjectDisposedException) { }
@@ -141,7 +150,7 @@ internal static class NetLabHop
 
         public void Dispose()
         {
-            front.Dispose();
+            front?.Dispose();
             back.Dispose();
             left.Dispose();
             right.Dispose();

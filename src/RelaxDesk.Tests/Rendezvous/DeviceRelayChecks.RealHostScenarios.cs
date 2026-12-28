@@ -62,7 +62,8 @@ internal static partial class DeviceRelayChecks
             var idleHost = _ice?.MeasureControlTraffic == true ? ReadHostResources() : null;
 
             using var unavailableStandbySockets = _ice?.StandbyUnavailable == true ? new HttpMessageInvoker(new RejectVideoUpgrade(_handler())) : null;
-            using var transport = new DeviceRelayTransport(_route, _handler(), unavailableStandbySockets ?? _sockets,
+            using var transport = new DeviceRelayTransport(_route, _lab?.Handler("viewer") ?? _handler(),
+                _lab is null ? unavailableStandbySockets ?? _sockets : null,
                 measureVideo: _ice is null || _ice.BackgroundRecovery, measureControl: _ice?.MeasureControlTraffic == true,
                 delayControlWriteForTests: _delayViewerWrite);
             var candidateClock = new CandidateClock();

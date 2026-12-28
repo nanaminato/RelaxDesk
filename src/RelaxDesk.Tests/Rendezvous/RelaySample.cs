@@ -95,31 +95,45 @@ internal sealed class RelaySample : IDisposable
             probe = viewer.ProbeQuicRecovery(packet, token);
         }
         if (offer is not null) StartProbe(offer);
-        int nextInput = 1;
+        async Task Ping(long display)
+        {
+            long sent = Stopwatch.GetTimestamp();
+            await viewer.WriteControl(InputProtocol.Encode(new("move"), ++sequence, display), token);
+            await viewer.WriteControl(new("ping-v2", ++sequence), token);
+            while (true)
+            {
+                var answer = await viewer.ReadControl(token);
+                if (answer.Kind == "pong-v2" && answer.Sequence == sequence) break;
+                if (answer.Kind == QuicRecoveryProtocol.RelayOfferKind) StartProbe(answer);
+            }
+            _input.Add(Stopwatch.GetElapsedTime(sent).TotalMilliseconds);
+        }
+
+        // A delayed control response must not pause the video reader. One outstanding
+        // request at a time keeps a congested connection from queuing input probes.
+        Task? ping = null;
+        long nextInput = 1;
         while (frame.Sequence < 180)
         {
-            if (frame.Sequence >= nextInput)
+            if (ping?.IsCompleted == true)
             {
-                long sent = Stopwatch.GetTimestamp();
-                await viewer.WriteControl(InputProtocol.Encode(new("move"), ++sequence, frame.DisplayGeneration), token);
-                await viewer.WriteControl(new("ping-v2", ++sequence), token);
-                while (true)
-                {
-                    var answer = await viewer.ReadControl(token);
-                    if (answer.Kind == "pong-v2" && answer.Sequence == sequence) break;
-                    if (answer.Kind == QuicRecoveryProtocol.RelayOfferKind) StartProbe(answer);
-                }
-                _input.Add(Stopwatch.GetElapsedTime(sent).TotalMilliseconds);
-                nextInput += 6;
+                await ping;
+                ping = null;
             }
-            if (probe?.IsCompleted == true)
+            if (ping is null && probe?.IsCompleted == true)
             {
                 await viewer.WriteControl(await probe, token);
                 probe = null;
             }
+            if (ping is null && frame.Sequence >= nextInput)
+            {
+                ping = Ping(frame.DisplayGeneration);
+                nextInput = frame.Sequence + 6;
+            }
             frame = await viewer.Video.Read(token);
             Observe(viewer, frame, approved);
         }
+        if (ping is not null) await ping;
         if (probe is not null || _input.Count == 0 ||
             (_mode == "quic" ? _quicFrames == 0 || _udp == 0 : _quicFrames != 0 || _udp != 0))
             throw new IOException("Incomplete comparison or wrong UDP traffic");
