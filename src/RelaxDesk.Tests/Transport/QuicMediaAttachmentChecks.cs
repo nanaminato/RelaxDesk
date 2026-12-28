@@ -101,6 +101,8 @@ internal static class QuicMediaAttachmentChecks
             count++;
         }
         await VerifyCandidateCancellation();
+        await VerifyRouteCancellation(false);
+        await VerifyRouteCancellation(true);
         await VerifyRecoveryDeadline();
         count++;
         await VerifySlowRgbFallback();
@@ -255,6 +257,37 @@ internal static class QuicMediaAttachmentChecks
             channel.TransportRevision != 0 || await Wire.Read(control, deadline.Token) != QuicRecoveryProtocol.Fallback(9))
             throw new IOException($"Candidate failure resumed on stale or dependent standby frame {fallback.Sequence}");
         Console.WriteLine("PASS failed first UDP read skips stale and dependent WSS frames without publishing a new path");
+    }
+
+    private static async Task VerifyRouteCancellation(bool active)
+    {
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+        using var route = new CancellationTokenSource();
+        using var wire = new MemoryStream();
+        var first = new MediaFrame(MediaCodec.H264, 20, 0, 1280, 720, true, false, 0, 0, [], [1]);
+        var standby = new TaskCompletionSource<MediaFrame>(TaskCreationOptions.RunContinuationsAsynchronously);
+        int tcpReads = 0, udpReads = 0, closed = 0;
+        var tcp = new ReadChannel("TCP/TLS", _ => ++tcpReads == 1 ? Task.FromResult(first) : standby.Task);
+        var udp = new ReadChannel("UDP", async token =>
+        {
+            if (active && ++udpReads == 1) return first with { Sequence = 21 };
+            await Task.Delay(Timeout.Infinite, token);
+            throw new IOException("Unexpected completion");
+        });
+        var channel = new AutoFallbackVideoChannel(null, tcp, wire, () => ++closed, _ => { }, allowRecovery: true);
+        await channel.Read(stop.Token);
+        if (!channel.StageRecovery(udp, 6, route.Token)) throw new IOException("Could not stage Relay route");
+        if (active && (await channel.Read(stop.Token)).Sequence != 21) throw new IOException("Missing UDP start");
+        var resumed = channel.Read(stop.Token);
+        route.Cancel();
+        while (wire.Length == 0) await Task.Delay(1, stop.Token);
+        standby.TrySetResult(first with { Sequence = 22 });
+        if ((await resumed).Sequence != 22 || closed != 1 || channel.TransportName != "TCP/TLS" ||
+            channel.TransportRevision != (active ? 2 : 0)) throw new IOException("Unexpected route loss outcome");
+        wire.Position = 0;
+        if (await Wire.Read(wire, stop.Token) != QuicRecoveryProtocol.Fallback(6) || wire.Position != wire.Length)
+            throw new IOException("Wrong fallback generation after route loss");
+        Console.WriteLine($"PASS lost route during {(active ? "active video" : "first frame")} recovers WSS once");
     }
 
     private static async Task VerifyRecoveryDeadline()

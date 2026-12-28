@@ -383,7 +383,11 @@ internal static partial class DeviceRelayChecks
                     continue;
                 }
                 if (blocked) nat!.Unblock();
-                var result = await viewer.ProbeQuicRecovery(offer, ct);
+                var registering = viewer.ProbeQuicRecovery(offer, ct);
+                bool hints = nat?.Mode == "both" && round == 0;
+                if (hints) await nat!.WhileRegistering(viewer.NetworkChanged, ct);
+                var result = await registering;
+                if (hints) viewer.NetworkChanged();
                 await viewer.WriteControl(result, ct);
                 if (result.Width == 0) throw new IOException("QUIC Relay did not attach");
                 MediaFrame frame;
@@ -397,6 +401,7 @@ internal static partial class DeviceRelayChecks
                     throw new IOException("Wrong relay path");
                 await Wire.Write(media!, QuicRecoveryProtocol.Fallback(previous), ct);
                 await Wire.Write(media!, QuicRecoveryProtocol.Fallback(offer.Sequence + 1), ct);
+                if (hints) viewer.NetworkChanged();
                 if (idle && round == 0)
                     frame = await VerifyQuietRelay(viewer, frame, ct);
                 for (int i = 0; !idle && i < 5; i++)
@@ -405,6 +410,7 @@ internal static partial class DeviceRelayChecks
                     if (viewer.Video.TransportName != "UDP") throw new IOException("Stale fallback changed the current route");
                 }
                 Task<MediaFrame>? quietRead = null;
+                if (hints) Console.WriteLine("PASS unchanged route survives duplicate registration, staged and active network hints");
                 if (idle && round == 0)
                 {
                     quietRead = viewer.Video.Read(ct);

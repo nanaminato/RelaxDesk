@@ -7,8 +7,57 @@ using System.Text.Json;
 
 namespace RelaxDesk.Core.Rendezvous;
 
+// A route belongs to one offer, including all ticket exchanges on that offer.
+// A delayed notification about it cannot cancel the next registration.
+internal sealed class RelayRoute : IDisposable
+{
+    private sealed record Binding(IPAddress Source, IPEndPoint Target);
+    private readonly CancellationTokenSource _lost = new();
+    private Binding? _binding;
+    internal CancellationToken Lost { get; }
+    internal RelayRoute() => Lost = _lost.Token;
+    internal void Bind(IPAddress source, IPEndPoint target) =>
+        Volatile.Write(ref _binding, new Binding(source, target));
+
+    internal void Recheck(Func<IPAddress, IPEndPoint, bool>? usable = null)
+    {
+        if (Volatile.Read(ref _binding) is not { } binding || _lost.IsCancellationRequested ||
+            (usable ?? HasRoute)(binding.Source, binding.Target)) return;
+        try { _lost.Cancel(); }
+        catch (ObjectDisposedException) { } // The old proxy has already retired.
+    }
+
+    internal static bool HasRoute(IPAddress source, IPEndPoint target)
+    {
+        // No packet is sent. Check the original source, not the new default route.
+        try
+        {
+            using var probe = new Socket(target.AddressFamily, SocketType.Dgram, ProtocolType.Udp);
+            probe.Bind(new IPEndPoint(source, 0));
+            probe.Connect(target);
+            return true;
+        }
+        catch (SocketException error)
+        {
+            return error.SocketErrorCode is not (SocketError.AddressNotAvailable or SocketError.NetworkDown or
+                SocketError.NetworkUnreachable or SocketError.HostUnreachable or SocketError.HostDown);
+        }
+    }
+
+    public void Dispose() => _lost.Dispose();
+}
+
 internal sealed partial class RelayMediaGrant
 {
+    private RelayRoute? _route;
+    internal void RecheckRoute(Func<IPAddress, IPEndPoint, bool>? usable = null) =>
+        Volatile.Read(ref _route)?.Recheck(usable);
+    internal void Retire(RelayRoute route)
+    {
+        Interlocked.CompareExchange(ref _route, null, route);
+        route.Dispose();
+    }
+
     private async Task<HttpResponseMessage> Post<T>(string path, T payload, CancellationToken ct)
     {
         // Both operations are idempotent for the same ticket/exchange and sequence.
@@ -50,7 +99,9 @@ internal sealed partial class RelayMediaGrant
 
     internal async Task<RelayUdpProxy> Register(long sequence, int listenerPort, CancellationToken cancellation)
     {
-        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+        var route = new RelayRoute();
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation, route.Lost);
+        Volatile.Write(ref _route, route);
         deadline.CancelAfter(RelayUdpProtocol.RegistrationLimit);
         var ct = deadline.Token;
         try
@@ -77,12 +128,13 @@ internal sealed partial class RelayMediaGrant
                     if (address.AddressFamily == AddressFamily.InterNetwork) socket.DontFragment = true;
                     socket.Connect(target);
                     source ??= ((IPEndPoint)socket.LocalEndPoint!).Address;
+                    route.Bind(source, target);
                     var challenge = await Challenge(socket, ticket.Ticket, ct).ConfigureAwait(false);
                     if (challenge is null) continue;
                     var confirm = new RelayUdpConfirm(sequence, ticket.Ticket, challenge);
                     using var result = await Post(RelayUdpProtocol.ConfirmPath, confirm, ct).ConfigureAwait(false);
                     ct.ThrowIfCancellationRequested();
-                    var proxy = new RelayUdpProxy(this, sequence, listenerPort, socket, ticket.BytesPerSecond);
+                    var proxy = new RelayUdpProxy(this, sequence, listenerPort, socket, ticket.BytesPerSecond, route);
                     socket = null;
                     return proxy;
                 }
@@ -92,6 +144,7 @@ internal sealed partial class RelayMediaGrant
         }
         catch (Exception error)
         {
+            Retire(route);
             await Revoke(sequence).ConfigureAwait(false);
             if (error is HttpRequestException or JsonException) throw new IOException("Relay registration failed", error);
             throw;
@@ -127,7 +180,8 @@ internal sealed class RelayUdpProxy : IAsyncDisposable
 {
     private readonly Socket _outer;
     private readonly Socket _inner = new(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
-    private readonly CancellationTokenSource _stop = new();
+    private readonly CancellationTokenSource _stop;
+    internal RelayRoute Route { get; }
     private readonly RelayMediaGrant _grant;
     private readonly long _sequence;
     private readonly Task _worker;
@@ -137,8 +191,10 @@ internal sealed class RelayUdpProxy : IAsyncDisposable
     internal long BytesPerSecond { get; }
     internal Task Completion => _worker;
 
-    internal RelayUdpProxy(RelayMediaGrant grant, long sequence, int listenerPort, Socket socket, long bytesPerSecond)
+    internal RelayUdpProxy(RelayMediaGrant grant, long sequence, int listenerPort, Socket socket, long bytesPerSecond, RelayRoute route)
     {
+        Route = route;
+        _stop = CancellationTokenSource.CreateLinkedTokenSource(route.Lost);
         _grant = grant;
         _sequence = sequence;
         _outer = socket;
@@ -192,6 +248,7 @@ internal sealed class RelayUdpProxy : IAsyncDisposable
         finally
         {
             _stop.Dispose();
+            _grant.Retire(Route);
             await _grant.Revoke(_sequence).ConfigureAwait(false);
         }
     }

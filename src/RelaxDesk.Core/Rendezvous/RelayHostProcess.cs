@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using System.Security.Authentication;
 using System.Net.Sockets;
+using System.Net.NetworkInformation;
 
 namespace RelaxDesk.Core.Rendezvous;
 
@@ -85,6 +86,8 @@ internal static class RelayProxyProtocol
         await pipe.WriteAsync(new byte[] { 1 }, cancellation);
         RelayUdpProxy? active = null;
         long highWater = 0;
+        void Recheck(object? sender, EventArgs change) => grant.RecheckRoute();
+        NetworkChange.NetworkAddressChanged += Recheck;
         try
         {
             while (await pipe.ReadAsync(request.AsMemory(0, 1), cancellation) == 1)
@@ -118,6 +121,10 @@ internal static class RelayProxyProtocol
                 await pipe.WriteAsync(request.AsMemory(0, 8), cancellation);
             }
         }
-        finally { if (active is not null) await active.DisposeAsync(); }
+        finally
+        {
+            NetworkChange.NetworkAddressChanged -= Recheck;
+            if (active is not null) await active.DisposeAsync();
+        }
     }
 }

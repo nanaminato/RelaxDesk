@@ -327,10 +327,11 @@ public sealed partial class SessionClient : IDisposable
     private readonly Lock _probeSync = new();
     private CancellationTokenSource? _networkProbe;
 
-    // Called once per coalesced network event. An already committed media path
-    // remains in service until the normal progress/heartbeat checks fail.
+    // A hint invalidates pending ICE gathering. For a Relay socket first check
+    // whether its actual source is still usable, including after attachment.
     public void NetworkChanged()
     {
+        _mediaGrant?.RecheckRoute();
         lock (_probeSync)
         {
             Interlocked.Increment(ref _networkGeneration);

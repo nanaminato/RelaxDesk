@@ -31,6 +31,8 @@ internal sealed class RelayNat : IAsyncDisposable
     private int _cutRegistrations;
     private int _cutReplies;
     private int _blocked;
+    private readonly TaskCompletionSource _bothChallenged = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly TaskCompletionSource _resume = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private IPEndPoint? _allowed;
     private bool _blockOne;
     internal string Mode { get; }
@@ -103,12 +105,26 @@ internal sealed class RelayNat : IAsyncDisposable
             lock (_gate)
             {
                 if (socket != entry.Original) throw new IOException("Relay silently accepted an unregistered source");
-                if (packet.Buffer.Length == RelayUdpProtocol.RegistrationBytes) entry.Challenges++;
+                if (packet.Buffer.Length == RelayUdpProtocol.RegistrationBytes)
+                {
+                    entry.Challenges++;
+                    if (_entries.Values.Count(e => e.Challenges != 0) >= 2) _bothChallenged.TrySetResult();
+                }
                 else entry.Replies++;
             }
+            if (Mode == "both" && packet.Buffer.Length == RelayUdpProtocol.RegistrationBytes)
+                await _resume.Task.WaitAsync(ct);
             try { await _front.SendAsync(packet.Buffer, entry.Client, ct); }
             catch (SocketException error) when (error.SocketErrorCode == SocketError.ConnectionReset) { }
         }
+    }
+
+    internal async Task WhileRegistering(Action notify, CancellationToken ct)
+    {
+        await _bothChallenged.Task.WaitAsync(TimeSpan.FromSeconds(4), ct);
+        notify();
+        notify();
+        _resume.TrySetResult();
     }
 
     internal void Unblock()

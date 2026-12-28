@@ -134,7 +134,7 @@ public sealed partial class SessionClient
         lock (_probeSync)
         {
             generation = _networkGeneration;
-            if (_supportsIceRecovery || relay) _networkProbe = network;
+            if (_supportsIceRecovery && !relay) _networkProbe = network;
         }
         void Report(string message)
         {
@@ -177,6 +177,7 @@ public sealed partial class SessionClient
                 }
             }
             stage = "quic";
+            using var binding = proxy?.Route.Lost.Register(static state => ((CancellationTokenSource)state!).Cancel(), network);
             var (candidate, budget) = await ProbeQuicMedia(offer.QuicPort, offer.QuicTicket!, cancellation,
                 proxy is not null ? new IPEndPoint(IPAddress.Loopback, proxy.Port) : recoveryIce?.LocalProxy, relay);
             lock (_probeSync)
@@ -217,7 +218,7 @@ public sealed partial class SessionClient
                 cancellation.ThrowIfCancellationRequested();
                 throw new IOException("Video closed during QUIC recovery");
             }
-            if (!automatic.StageRecovery(channel, offer.Sequence))
+            if (!automatic.StageRecovery(channel, offer.Sequence, recovered.Relay?.Route.Lost ?? default))
             {
                 CloseRecoveredVideo(recovered);
                 throw new InvalidOperationException("UDP recovery candidate already staged");

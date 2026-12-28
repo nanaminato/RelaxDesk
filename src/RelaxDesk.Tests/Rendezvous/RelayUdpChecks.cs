@@ -267,9 +267,12 @@ internal static class RelayUdpChecks
     private sealed class LoseReply(HttpMessageHandler inner) : DelegatingHandler(inner)
     {
         internal int Tickets, Confirms;
+        internal Action? AfterConfirm;
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
             var response = await base.SendAsync(request, ct);
+            if (response.IsSuccessStatusCode && request.RequestUri!.AbsolutePath == RelayUdpProtocol.ConfirmPath)
+                AfterConfirm?.Invoke();
             if (response.IsSuccessStatusCode && request.RequestUri!.AbsolutePath switch
             {
                 RelayUdpProtocol.TicketPath => ++Tickets == 1,
@@ -347,15 +350,45 @@ internal static class RelayUdpChecks
                 Require((await client.ReceiveAsync(ct)).Buffer.SequenceEqual(bytes));
             }
             Require(broker.MediaCounts == (2, 0, 0, 1));
-            var active = await Task.WhenAll(h.Register(2, ((IPEndPoint)listener.Client.LocalEndPoint!).Port, ct),
-                v.Register(2, 0, ct));
+            // Invalidate the source after the server has committed the pair but
+            // before Register sees its successful HTTPS response.
+            int invalidated = 0;
+            loss.AfterConfirm = () => v.RecheckRoute((source, target) =>
+            {
+                Require(source.Equals(IPAddress.Loopback) && target.Port == port);
+                ++invalidated;
+                return false;
+            });
+            var hostProxy = h.Register(2, ((IPEndPoint)listener.Client.LocalEndPoint!).Port, ct);
+            try
+            {
+                await using var unexpected = await v.Register(2, 0, ct);
+                throw new IOException("Late confirmation published a proxy for a lost route");
+            }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested && invalidated == 1) { }
+            finally
+            {
+                loss.AfterConfirm = null;
+                await (await hostProxy).DisposeAsync();
+            }
+            Require(broker.MediaCounts == (2, 0, 0, 1));
+            Console.WriteLine("PASS invalidated source rejects late HTTPS confirmation and retires both bindings");
+            var active = await Task.WhenAll(h.Register(3, ((IPEndPoint)listener.Client.LocalEndPoint!).Port, ct),
+                v.Register(3, 0, ct));
             await using (active[0])
             await using (active[1])
             {
                 Require(broker.MediaCounts == (2, 0, 2, 1));
+                proxies[1].Route.Recheck((_, _) => false);
+                v.RecheckRoute();
+                Require(!active[1].Route.Lost.IsCancellationRequested && !active[1].Completion.IsCompleted);
+                v.RecheckRoute((_, _) => false);
+                await active[1].Completion.WaitAsync(TimeSpan.FromSeconds(2), ct);
+                Require(active[1].Route.Lost.IsCancellationRequested && !active[0].Completion.IsCompleted);
+                Console.WriteLine("PASS late route callback isolated and active lost route stops only its own proxy");
                 hostSocket.Abort();
                 while (broker.MediaCounts != (0, 0, 0, 0)) await Task.Delay(10, ct);
-                Require(broker.Issue(v.Credential, new(3, 0)).Code == 401);
+                Require(broker.Issue(v.Credential, new(4, 0)).Code == 401);
                 Console.WriteLine("PASS Host Control abort retires active pair before proxy disposal");
             }
             broker.Leave(host);
