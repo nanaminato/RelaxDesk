@@ -30,6 +30,10 @@ switch (args)
             return (server, server.Port);
         });
         return;
+    case ["--relay-nat-host" or "--relay-nat-viewer" or "--relay-nat-both" or "--relay-nat-blocked", var natHost]:
+        DeviceRelayChecks.NatMode = args[0]["--relay-nat-".Length..];
+        DeviceRelayChecks.RelayQuicConnect = RelaxDesk.Windows.Transport.WindowsQuicDatagrams.ConnectRelay;
+        await DeviceDirectoryChecks.Run(natHost); return;
     case ["--relay-host-quic" or "--relay-host-quic-auto", var relayQuicHost]:
         DeviceRelayChecks.EmptyIceBeforeRelay = args[0] == "--relay-host-quic-auto";
         DeviceRelayChecks.RelayQuicConnect = RelaxDesk.Windows.Transport.WindowsQuicDatagrams.ConnectRelay;

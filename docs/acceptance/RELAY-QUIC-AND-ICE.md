@@ -17,7 +17,7 @@
 
 ```powershell
 ./scripts/test-ice-preference.ps1
-./scripts/test-relay-quic.ps1
+./scripts/test-relay-quic.ps1 -IncludeNat
 $tests = 'src/RelaxDesk.Tests/bin/Release/net11.0-windows/RelaxDesk.Tests.dll'
 dotnet $tests --core
 $env:DOTNET_TieredCompilation = '0'
@@ -81,6 +81,20 @@ PASS WSS headers and stripped fallback
 PASS patched ICE runtime
 ```
 
+### 回环 UDP 端口转换和单侧注册失败
+
+在 ae1e8f66 修复后运行 `./scripts/test-relay-quic.ps1 -ReuseNative -IncludeNat`，完整脚本退出码为 0。修复前，候选首帧读取失败会让 Viewer 在第 50 帧之后返回第 49 帧。新增回归要求丢掉第 49 帧和依赖帧 51，等待第 52 帧关键帧，回退消息对应失败候选且没有切换到未成功的路径。
+
+[RelayNat](../../src/RelaxDesk.Tests/Rendezvous/RelayNat.cs) 通过真实 UDP socket 分离客户端和 Relay 看到的源端口。测试保持应用端点、WSS、网络事件及服务端映射不变，在首轮 QUIC 正常出帧后更换出站端口，原端口继续接收回包。单向试验只改变一个方向。Relay 未向新的未注册来源回复。每次都先收到新的 WSS 起始帧，再用新序号、两次新挑战和新端点恢复 QUIC。每轮同时上传并校验 256 KiB 文件，切换后在原 Control 上验证应答。关闭后 Broker 返回零登记。
+
+| 命令开关 | Host / Viewer 新源包数 | 旧端口收到的包 | 触发至可解码 WSS 帧 |
+| --- | ---: | ---: | ---: |
+| `--relay-nat-host` | 58 / 0 | 2 | 511.6 ms |
+| `--relay-nat-viewer` | 0 / 23 | 56 | 502.4 ms |
+| `--relay-nat-both` | 55 / 2 | 0 | 515.0 ms |
+
+`--relay-nat-blocked` 在首次尝试只允许首个来源的登记，丢弃另一侧共 10 份注册数据报。失败返回用时 4322.2 ms，期间 WSS 收到 130 帧。下一次 offer 放行后以序号 2 升级成功。每个开关都接收同版 Host DLL 路径。数据各为一次脚本实测，不能代表公网 NAT、静止桌面或单向弱网分位数。
+
 ### 端点冲突和资源
 
 同一来源 IP、不同端口，1/32/128 组各随机替换约半数连接 10 轮。全部撤销后，Grant、Ticket、端点和账户计数均为 0。模拟时钟推进 3 小时后仍可用存活 Control 领票。重复挑战、单侧取消、确认丢失、超额、共享账户与全局包限、撤销、地址规范化与 IPv6 scope 检查通过。
@@ -105,6 +119,6 @@ PASS patched ICE runtime
 
 ## 待验证的发布条件
 
-1. 按[IPv6 矩阵](../design/IPV6-ICE-DIAGNOSTICS.md#5-测试和合入条件)在 Windows 和 Android 分开交替跑基线与改版，每条件每版至少 30 次。用独立 IPv4 信令和可控公网 IPv6 对等链路，在两端抓取外层族，分别核对提名、证书绑定、首帧与输入。隔离 STUN，检查仅用策略的禁用族零对等流量。补齐 NAT64、CGNAT、ULA、prflx、补收、双方同时成功再提名、Wi-Fi/蜂窝切换与 VPN。报告 10 秒首帧分子/分母、路径、60 秒升级、首帧 P50/P95 及冻结，分列双端可用 IPv6 的子集。
+1. 按[IPv6 矩阵](../design/IPV6-ICE-DIAGNOSTICS.md#5-测试和合入条件)在 Windows 和 Android 分开交替跑基线与改版，每条件每版至少 30 次。用独立 IPv4 信令和可控公网 IPv6 对等链路，在两端抓取外层族，分别核对提名、证书绑定、首帧与输入。隔离 STUN，检查仅用策略的禁用族零对等流量。将[本地 prflx 和双族竞争试验](ICE-FAMILY-EXPERIMENT.md)扩展至真实网络。补齐 NAT64、CGNAT、ULA、补收、Wi-Fi/蜂窝切换与 VPN。报告 10 秒首帧分子/分母、路径、60 秒升级、首帧 P50/P95 及冻结，分列双端可用 IPv6 的子集。
 2. 在隔离 Linux 网关固定并重写公网端口，按[中转专项矩阵](../design/QUIC-MEDIA-RELAY.md#p4--必交测试与部署)重做并发与延迟，分列误转发字节、QUIC 拒收、业务误收、额度、WSS 停留及恢复 P95。分别注入单向丢失、双向中断和空闲恢复，在注册、附着、首帧、活动期切网。验证真实反代、Android ARM64、交互式 Windows Home 物理桌面和进程生命周期。检查套接字、缓冲区、后台任务、每核吞吐和长期残留。未验证安全桌面、跨用户或 UAC。
 3. 校时后在两段分别注入 0/1/3/5% 丢包、突发、40/150 ms RTT 和抖动，同录屏、同编码画质及带宽，强制 WSS 与 QUIC 中转各至少三轮。记录首帧、超过 250 ms 的冻结总时长、帧龄 P95/P99、输入、有效帧率、画质、字节、各阶段回退及重连。冻结中位数下降 20% 和无损首帧、输入 P95 劣化不超过 5% 均未验证。

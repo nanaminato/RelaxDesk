@@ -325,14 +325,16 @@ internal static partial class DeviceRelayChecks
         private async Task VerifyRelayVideo(SessionClient viewer, FileTransferClient files, MediaFrame first, Packet? offer)
         {
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(_ct);
-            deadline.CancelAfter(TimeSpan.FromSeconds(28));
+            var nat = Nat;
+            bool blocked = nat?.Mode == "blocked";
+            deadline.CancelAfter(TimeSpan.FromSeconds(nat is null ? 28 : 48));
             var ct = deadline.Token;
             if (!viewer.SupportsQuicRecovery) throw new IOException("Relay recovery not negotiated");
             var control = viewer.Control;
             var media = viewer.Media;
             long previous = 0;
             long last = first.Sequence;
-            for (int round = 0; round < 2; round++)
+            for (int round = blocked ? -1 : 0; round < (blocked ? 1 : 2); round++)
             {
                 while (offer is null || offer.Kind != QuicRecoveryProtocol.RelayOfferKind)
                 {
@@ -357,6 +359,29 @@ internal static partial class DeviceRelayChecks
                     offer = await read;
                 }
                 if (EmptyIceBeforeRelay && previous == 0 || !QuicRecoveryProtocol.IsRelayOffer(offer, previous)) throw new IOException("Bad relay offer");
+                if (round < 0)
+                {
+                    long began = Stopwatch.GetTimestamp();
+                    var probe = viewer.ProbeQuicRecovery(offer, ct);
+                    int frames = 0;
+                    do
+                    {
+                        var current = await viewer.Video.Read(ct);
+                        if (current.Sequence <= last || viewer.Video.TransportName != "TCP/TLS")
+                            throw new IOException("Standby video regressed during blocked registration");
+                        last = current.Sequence;
+                        frames++;
+                    } while (!probe.IsCompleted);
+                    var failure = await probe;
+                    if (failure != QuicRecoveryProtocol.Result(offer.Sequence, 0) || frames < 2)
+                        throw new IOException("Expected bounded registration failure with continuous WSS video");
+                    await viewer.WriteControl(failure, ct);
+                    Console.WriteLine($"PASS blocked registration WSS_frames={frames} elapsed_ms={Stopwatch.GetElapsedTime(began).TotalMilliseconds:F1}");
+                    previous = offer.Sequence;
+                    offer = null;
+                    continue;
+                }
+                if (blocked) nat!.Unblock();
                 var result = await viewer.ProbeQuicRecovery(offer, ct);
                 await viewer.WriteControl(result, ct);
                 if (result.Width == 0) throw new IOException("QUIC Relay did not attach");
@@ -382,7 +407,14 @@ internal static partial class DeviceRelayChecks
                 var upload = files.Upload(file, source, false, ct);
                 var start = Stopwatch.GetTimestamp();
                 last = frame.Sequence;
-                if (round == 1) (CutRelayMapping ?? throw new IOException("Missing UDP fault fixture"))(offer.Sequence);
+                bool remap = nat is not null && round == 0 && !blocked;
+                if (remap) nat!.Remap();
+                else if (round == 1 && nat is not null)
+                {
+                    nat.VerifyNewPair();
+                    await Wire.Write(media!, QuicRecoveryProtocol.Fallback(offer.Sequence), ct);
+                }
+                else if (round == 1) (CutRelayMapping ?? throw new IOException("Missing UDP fault fixture"))(offer.Sequence);
                 else await Wire.Write(media!, QuicRecoveryProtocol.Fallback(offer.Sequence), ct);
                 do { frame = await viewer.Video.Read(ct); }
                 while (viewer.Video.TransportName == "UDP");
@@ -391,10 +423,12 @@ internal static partial class DeviceRelayChecks
                     viewer.ReadConfirmedPaths() is not { Video: SessionPath.Relay, VideoFamily: null } ||
                     viewer.Control != control || viewer.Media != media) throw new IOException("Invalid WSS fallback");
                 var elapsed = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+                if (remap) nat!.VerifyCut();
                 await upload;
                 if (!(await File.ReadAllBytesAsync(Path.Combine(_root, file), ct)).SequenceEqual(payload))
                     throw new IOException("File changed during relay fallback");
-                Console.WriteLine($"PASS WSS -> Relay QUIC -> WSS sequence={offer.Sequence} budget={result.Width} mapping_cut={round == 1} fallback_ms={elapsed:F1} upload={payload.Length}");
+                string fault = remap ? $"nat={nat!.Mode}" : $"mapping_cut={round == 1 && nat is null}";
+                Console.WriteLine($"PASS WSS -> Relay QUIC -> WSS sequence={offer.Sequence} budget={result.Width} {fault} fallback_ms={elapsed:F1} upload={payload.Length}");
                 previous = offer.Sequence;
                 offer = null;
                 last = frame.Sequence;

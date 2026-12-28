@@ -1,5 +1,5 @@
 # Windows x64, .NET 11, MSVC and CMake. Uses only loopback and a synthetic desktop.
-param([switch]$ReuseNative)
+param([switch]$ReuseNative, [switch]$IncludeNat)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 function Invoke-RelayCheck([string[]]$Arguments) {
@@ -40,6 +40,11 @@ try {
     foreach ($test in 'relay-host-quic-auto','relay-host-quic','relay-host-ice','relay-background-ice',
         'relay-background-ice-network-change','relay-background-ice-quic-failure','relay-host') {
         Invoke-RelayCheck @($tests, "--$test", $hostDll)
+    }
+    if ($IncludeNat) {
+        foreach ($fault in 'host','viewer','both','blocked') {
+            Invoke-RelayCheck @($tests, "--relay-nat-$fault", $hostDll)
+        }
     }
 }
 finally {

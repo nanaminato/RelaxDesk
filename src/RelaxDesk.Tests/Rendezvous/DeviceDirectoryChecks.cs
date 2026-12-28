@@ -126,13 +126,14 @@ internal static class DeviceDirectoryChecks
             using var reserve = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
             udpPort = ((IPEndPoint)reserve.Client.LocalEndPoint!).Port;
         }
+        await using var nat = DeviceRelayChecks.NatMode is { } mode ? new RelayNat(udpPort, mode) : null;
         WebApplication CreateServer(bool verifyQuota = false, bool soak = false, bool relayFixture = false) => DirectoryServer.Create(
         ["--Access:Mode", "Public", "--urls", "https://127.0.0.1:0;http://127.0.0.1:0", "--Directory:Database", database,
             "--Kestrel:Certificates:Default:Path", certPath, "--Kestrel:Certificates:Default:Password", certPassword,
             "--Logging:LogLevel:Default", "Warning", "--Relay:ChannelByteLimit",
             verifyQuota ? "131072" : "17179869184",
             "--Relay:Udp:Enabled", (udp && relayFixture).ToString(), "--Relay:Udp:Listen", "127.0.0.1",
-            "--Relay:Udp:Port", udpPort.ToString(), "--Relay:Udp:AdvertisedPort", udpPort.ToString(),
+            "--Relay:Udp:Port", udpPort.ToString(), "--Relay:Udp:AdvertisedPort", (nat?.Port ?? udpPort).ToString(),
             "--Relay:PairTimeoutSeconds", verifyQuota ? "1" : "12",
             "--Relay:IdleSeconds", verifyQuota || ice?.DirectTcpSoak == true || ice?.ControlIdleSoak == true || ice?.BackgroundIdleSoak == true ? "30" : "3600",
             "--Relay:MaxSessions", verifyQuota || soak ? "3" : "128",
@@ -522,9 +523,19 @@ internal static class DeviceDirectoryChecks
             await relayServer.StartAsync(ct);
             var relayOrigin = new Uri(relayServer.Urls.Single(url => url.StartsWith("https://", StringComparison.Ordinal)));
             var elapsed = Stopwatch.StartNew();
+            DeviceRelayChecks.Nat = nat;
             await DeviceRelayChecks.Run(new(relayOrigin, serverId, cert.GetCertHashString(HashAlgorithmName.SHA256)),
                 TrustedHandler, hostPath, folder, ct, ice, verifyQuota, soakDuration, relayOnly: udp);
+            DeviceRelayChecks.Nat = null;
             DeviceRelayChecks.CutRelayMapping = null;
+            if (nat is not null)
+            {
+                var broker = relayServer.Services.GetRequiredService<RelayBroker>();
+                using var drain = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                drain.CancelAfter(TimeSpan.FromSeconds(3));
+                while (broker.MediaCounts != (0, 0, 0, 0)) await Task.Delay(10, drain.Token);
+                Console.WriteLine("PASS NAT teardown grants=0 tickets=0 endpoints=0 accounts=0");
+            }
             await relayServer.StopAsync(ct);
             if (soakDuration.HasValue)
                 Console.WriteLine($"Relay forwarded {forwardedBytes:N0} bytes in {elapsed.Elapsed.TotalSeconds:F1}s ({forwardedBytes / elapsed.Elapsed.TotalSeconds / 1024:F1} KiB/s)");
