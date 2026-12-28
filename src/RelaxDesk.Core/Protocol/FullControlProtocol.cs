@@ -23,6 +23,10 @@ public static class FullControlProtocol
 
     public static void RequireCurrent(Packet packet, bool lockedConsole = false)
     {
+        if (IsRequest(packet.Kind) || packet.Kind == PasswordRequest)
+            _ = Connection.AddressPreference.Parse(packet.AddressFamilyPreference);
+        else if (packet.AddressFamilyPreference is not null)
+            throw new InvalidDataException("Unexpected address preference");
         if (packet.EndAfterSignIn && (packet.Kind != Approved || !lockedConsole || packet.SignInGrant is null))
             throw new InvalidDataException("Invalid sign-in termination");
         if (packet.SignInGrant is { } grant && (grant == Guid.Empty ||

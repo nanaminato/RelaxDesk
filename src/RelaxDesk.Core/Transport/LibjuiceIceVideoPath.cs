@@ -1,3 +1,4 @@
+using RelaxDesk.Core.Connection;
 using System.Buffers;
 using System.Net;
 using System.Net.Sockets;
@@ -53,6 +54,9 @@ public sealed class LibjuiceIceVideoPath : IIceVideoPath, IIceCandidateRefresh
         protected override bool ReleaseHandle() { Destroy(handle); return true; }
     }
 
+    [DllImport(Library, EntryPoint = "juice_set_log_level", CallingConvention = CallingConvention.Cdecl)]
+    private static extern void SetLogLevel(int level);
+
     [DllImport(Library, EntryPoint = "juice_create", CallingConvention = CallingConvention.Cdecl)]
     private static extern Agent Create(ref Config config);
     [DllImport(Library, EntryPoint = "juice_destroy", CallingConvention = CallingConvention.Cdecl)]
@@ -67,6 +71,17 @@ public sealed class LibjuiceIceVideoPath : IIceVideoPath, IIceCandidateRefresh
     private static extern int State(Agent agent);
     [DllImport(Library, EntryPoint = "juice_send", CallingConvention = CallingConvention.Cdecl)]
     private static extern int Send(Agent agent, byte[] data, nuint size);
+
+    private enum NativePreference { PreferIPv4 = 1, PreferIPv6 = 2, IPv4Only = 3, IPv6Only = 4 }
+
+    [DllImport(Library, EntryPoint = "juice_set_address_preference", CallingConvention = CallingConvention.Cdecl)]
+    private static extern int SetPreference(Agent agent, NativePreference preference);
+
+    [DllImport(Library, EntryPoint = "juice_get_selected_candidates", CallingConvention = CallingConvention.Cdecl)]
+    private static extern int Selected(Agent agent, nint local, nuint localSize, [Out] byte[] remote, nuint remoteSize);
+
+    public AddressFamilyPreference Preference { get; }
+    public IceRemoteCandidate? SelectedRemote { get; private set; }
 
     private readonly Socket _proxy = new(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
     private readonly Agent _agent;
@@ -88,35 +103,28 @@ public sealed class LibjuiceIceVideoPath : IIceVideoPath, IIceCandidateRefresh
     public static async Task VerifyRuntime()
     {
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(3));
-        using var agent = new LibjuiceIceVideoPath(null, null, 3478, IPAddress.Loopback.ToString());
+        using var agent = new LibjuiceIceVideoPath(AddressFamilyPreference.PreferIPv6, null, null, 3478, IPAddress.Loopback.ToString());
         if (IceVideoProtocol.FilterLocalDescription(await agent.Gather(deadline.Token).ConfigureAwait(false)) is null)
             throw new IOException("libjuice could not gather a loopback candidate.");
     }
 
-    public static LibjuiceIceVideoPath? TryOpen(IPEndPoint? localPeer = null, string? stunOverride = null,
+    public static LibjuiceIceVideoPath TryOpen(AddressFamilyPreference preference, IPEndPoint? localPeer = null, string? stunOverride = null,
         Action<string>? diagnostic = null, long stunAttempt = 0, Action<string>? inboundProbe = null,
         Action<string>? outboundProbe = null)
     {
-        if (!Available)
-        {
-            diagnostic?.Invoke("ice_agent result=native-unavailable");
-            return null;
-        }
+        RequireRuntime();
         string? stun = SelectStunHost(stunOverride ?? Environment.GetEnvironmentVariable("RELAXDESK_STUN_HOST"),
             Environment.GetEnvironmentVariable("RELAXDESK_STUN_FALLBACK_HOSTS"), stunAttempt);
         ushort port = ushort.TryParse(Environment.GetEnvironmentVariable("RELAXDESK_STUN_PORT"), out ushort configured) && configured > 0
             ? configured : (ushort)3478;
-        try
-        {
-            var path = new LibjuiceIceVideoPath(localPeer, stun, port, inboundProbe: inboundProbe, outboundProbe: outboundProbe);
-            diagnostic?.Invoke($"ice_agent result=ready stun_configured={!string.IsNullOrWhiteSpace(stun)}");
-            return path;
-        }
-        catch (Exception error) when (error is IOException or SocketException or DllNotFoundException or EntryPointNotFoundException or BadImageFormatException)
-        {
-            diagnostic?.Invoke($"ice_agent result=open-failed type={error.GetType().Name}");
-            return null;
-        }
+        return new(preference, localPeer, stun, port, inboundProbe: inboundProbe, outboundProbe: outboundProbe);
+    }
+
+    public static void RequireRuntime()
+    {
+        if (!Available || !NativeLibrary.TryGetExport(LibraryHandle.Value, "juice_set_address_preference", out _) ||
+            !NativeLibrary.TryGetExport(LibraryHandle.Value, "juice_get_selected_candidates", out _))
+            throw new InvalidOperationException("Install the matching RelaxDesk libjuice library.");
     }
 
     internal static string? SelectStunHost(string? primary, string? fallbacks, long attempt)
@@ -132,9 +140,10 @@ public sealed class LibjuiceIceVideoPath : IIceVideoPath, IIceCandidateRefresh
         return hosts.Length == 0 ? null : hosts[Math.Max(0, attempt) % hosts.Length];
     }
 
-    public LibjuiceIceVideoPath(IPEndPoint? localPeer, string? stunHost, ushort stunPort, string? bindAddress = null,
+    internal LibjuiceIceVideoPath(AddressFamilyPreference preference, IPEndPoint? localPeer, string? stunHost, ushort stunPort, string? bindAddress = null,
         Action<string>? inboundProbe = null, Action<string>? outboundProbe = null)
     {
+        Preference = preference;
         _localPeer = localPeer;
         _inboundProbe = inboundProbe;
         _outboundProbe = outboundProbe;
@@ -158,12 +167,21 @@ public sealed class LibjuiceIceVideoPath : IIceVideoPath, IIceCandidateRefresh
                 OnReceive = Marshal.GetFunctionPointerForDelegate(_receive),
                 OnGathered = Marshal.GetFunctionPointerForDelegate(_gathered)
             };
+            SetLogLevel(6); // JUICE_LOG_LEVEL_NONE. Native logs can contain endpoints or SDP.
             _agent = Create(ref config);
-            if (_agent.IsInvalid) { _agent.Dispose(); throw new IOException("ICE agent could not start"); }
+            if (_agent.IsInvalid || SetPreference(_agent, preference switch
+            {
+                AddressFamilyPreference.PreferIPv4 => NativePreference.PreferIPv4,
+                AddressFamilyPreference.PreferIPv6 => NativePreference.PreferIPv6,
+                AddressFamilyPreference.IPv4Only => NativePreference.IPv4Only,
+                AddressFamilyPreference.IPv6Only => NativePreference.IPv6Only,
+                _ => throw new ArgumentOutOfRangeException(nameof(preference))
+            }) != 0) throw new InvalidOperationException("ICE initialization failed. Check the libjuice installation.");
             _uploader = ForwardLocal();
         }
         catch
         {
+            _agent?.Dispose();
             _proxy.Dispose();
             throw;
         }
@@ -211,8 +229,13 @@ public sealed class LibjuiceIceVideoPath : IIceVideoPath, IIceCandidateRefresh
         cancellation.ThrowIfCancellationRequested();
         if (SetRemote(_agent, description) != 0) return false;
         // Each path owns one agent and one nomination. Confirm the pair is still live.
-        return await _nomination.Task.WaitAsync(cancellation).ConfigureAwait(false)
-            && Volatile.Read(ref _disposed) == 0 && State(_agent) == 4;
+        if (!await _nomination.Task.WaitAsync(cancellation).ConfigureAwait(false) ||
+            Volatile.Read(ref _disposed) != 0 || State(_agent) != 4) return false;
+        byte[] buffer = new byte[256];
+        if (Selected(_agent, 0, 0, buffer, (nuint)buffer.Length) == 0 &&
+            Array.IndexOf(buffer, (byte)0) is > 0 and < 255 and var length)
+            SelectedRemote = IceVideoProtocol.ParseSelected(Encoding.ASCII.GetString(buffer, 0, length));
+        return !Preference.Strict() || SelectedRemote?.Family == Preference.PreferredFamily();
     }
 
     private async Task ForwardLocal()

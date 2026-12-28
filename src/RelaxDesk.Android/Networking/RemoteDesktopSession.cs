@@ -60,9 +60,7 @@ internal sealed partial class RemoteDesktopSession : IDisposable
     {
         var paths = client.ReadSessionPaths();
         bandwidth.SetPath(videoPaused == 0, sharedMedium: true, client.FilePath == SessionPath.Relay);
-        string status = paths.Describe(
-            (video, control) => AndroidStrings.Format("Viewer.SessionPaths", video, control),
-            AndroidStrings.Get("Viewer.PathDirect"), includeTransport: true);
+        string status = client.ReadConfirmedPaths()?.Details(key => AndroidStrings.Get(key)) ?? "";
         if (TransportStatus.VideoReason(paths.Video, preferredTransport, client.Network, client.VideoFallback) is { } reason)
             status += "\n" + AndroidStrings.Get(reason);
         Volatile.Write(ref sessionPathStatus, status);

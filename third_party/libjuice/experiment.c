@@ -38,6 +38,9 @@ static int run(int pref, int flip, int reverse, int blocked, int trickle) {
         conn_lock(a);
         a->mode = i == flip ? AGENT_MODE_CONTROLLING : AGENT_MODE_CONTROLLED;
         CHECK(a->local.candidates_count);
+        if (pref >= 3)
+            for (int j = 0; j < a->local.candidates_count; ++j)
+                CHECK(a->local.candidates[j].resolved.addr.ss_family == (pref == 3 ? AF_INET : AF_INET6));
         int port = addr_get_port((struct sockaddr *)&a->local.candidates[0].resolved.addr);
         char lines[2][256];
         for (int j = 0; j < 2; ++j) {
@@ -56,6 +59,11 @@ static int run(int pref, int flip, int reverse, int blocked, int trickle) {
     timestamp_t start = current_timestamp();
     for (int i = 0; i < 2; ++i)
         CHECK(!juice_set_remote_description(agents[i], descriptions[1-i]));
+    if (pref >= 3) {
+        const char *mapped = "a=candidate:3 1 UDP 1234 ::ffff:127.0.0.1 9 typ host";
+        const char *v6 = "a=candidate:3 1 UDP 1234 ::1 9 typ host";
+        CHECK(juice_add_remote_candidate(agents[0], pref == 3 ? v6 : mapped) == JUICE_ERR_IGNORED);
+    }
     if (trickle)
         for (int i = 0; i < 2; ++i) CHECK(!juice_add_remote_candidate(agents[i], extra[1-i]));
     while (current_timestamp() - start < 3000 &&
@@ -78,6 +86,11 @@ static int run(int pref, int flip, int reverse, int blocked, int trickle) {
                    p->state == ICE_CANDIDATE_PAIR_STATE_SUCCEEDED ? "+" : "-");
         }
         printf("/%s/%d", traces[i].checks, selected[i]);
+        if (pref >= 3) {
+            CHECK(!strchr(traces[i].checks, pref == 3 ? '6' : '4'));
+            for (int j = 0; j < a->candidate_pairs_count; ++j)
+                CHECK(a->ordered_pairs[j]->remote->resolved.addr.ss_family == (pref == 3 ? AF_INET : AF_INET6));
+        }
         conn_unlock(a);
         if (selected[i]) CHECK(!juice_send(a, "rd-media", 8));
     }
@@ -95,6 +108,8 @@ int main(void) {
         for (int reverse = 0; reverse < 2; ++reverse) {
             failures += run(0, role, reverse, 0, 0) != 6;
 #ifdef PATCHED
+            failures += run(3, role, reverse, 0, 0) != 4;
+            failures += run(4, role, reverse, 0, 0) != 6;
             for (int p = 1; p <= 2; ++p) {
                 int family = p == 1 ? 4 : 6;
                 failures += run(p, role, reverse, 0, 0) != family;

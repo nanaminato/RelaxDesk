@@ -608,7 +608,7 @@ public sealed partial class MainActivity : Activity
                 var saved = ConnectionStore.FindDirect(this, ip, port);
                 var entry = new SavedHostEntry(displayName, ip, port, saved?.Fingerprint ?? "", user, DateTime.UtcNow.Ticks)
                 { AdditionalEndpoints = additional.Length == 0 ? null : additional,
-                    PathPreference = preference, RequiredDirectEndpoint = required };
+                    AddressPreference = path.Family(), PathPreference = preference, RequiredDirectEndpoint = required };
                 try { ConnectionStore.SaveOrUpdate(this, entry, existing); }
                 catch (IOException)
                 {
@@ -654,7 +654,7 @@ public sealed partial class MainActivity : Activity
         catch (Java.Lang.SecurityException) { return null; }
     }
 
-    (Func<ConnectionPathPreference> Preference, EditText Required) AddPathPreferenceField(Context context,
+    (Func<ConnectionPathPreference> Preference, EditText Required, Func<AddressFamilyPreference> Family) AddPathPreferenceField(Context context,
         LinearLayout parent, ThemePalette palette, SavedHostEntry? entry, bool withRelay)
     {
         var choices = new List<(ConnectionPathPreference Mode, string Label)>
@@ -684,10 +684,35 @@ public sealed partial class MainActivity : Activity
             entry?.RequiredDirectEndpoint?.ToString() ?? "");
         var requiredLabel = parent.GetChildAt(parent.ChildCount - 2)!;
         required.SetFilters([new InputFilterLengthFilter(264)]);
+        var families = Enum.GetValues<AddressFamilyPreference>();
+        int familyIndex = Array.IndexOf(families, entry?.AddressPreference ?? AddressFamilyPreference.PreferIPv6);
+        string[] familyLabels = families.Select(item => AndroidStrings.Get("Devices." + item)).ToArray();
+        parent.AddView(FluentUi.Text(context, AndroidStrings.Get("Devices.AddressPreference"), 12.5f, palette.SecondaryText));
+        var family = FluentUi.Text(context, familyLabels[familyIndex], 15, palette.PrimaryText);
+        family.SetPadding(Dp(12), Dp(12), Dp(12), Dp(12));
+        family.SetMinimumHeight(Dp(48));
+        family.Focusable = true;
+        family.Background = AndroidTheme.MakeInteractive(palette.ButtonNeutralBg, Dp(8), palette.RippleColor, palette.CardStroke, Dp(1));
+        parent.AddView(family);
+        var help = FluentUi.Text(context, "", 12.5f, palette.SecondaryText);
+        parent.AddView(help);
+        family.Click += (_, _) => AndroidTheme.CreateDialogBuilder(this)
+            .SetTitle(AndroidStrings.Get("Devices.AddressPreference"))!
+            .SetSingleChoiceItems(familyLabels, familyIndex, (sender, e) =>
+            {
+                familyIndex = e.Which;
+                family.Text = familyLabels[familyIndex];
+                (sender as Dialog)?.Dismiss();
+            })!
+            .SetNegativeButton(AndroidStrings.Get("cancel"), (_, _) => { })!
+            .Show();
         ConnectionPathPreference Selected() => choices[selectedIndex].Mode;
         void UpdateVisibility()
         {
             valueView.Text = AndroidStrings.Get(choices[selectedIndex].Label);
+            family.Enabled = Selected() != ConnectionPathPreference.RelayOnly;
+            family.Alpha = family.Enabled ? 1f : .5f;
+            help.Text = AndroidStrings.Get(family.Enabled ? "Devices.AddressHelp" : "Devices.AddressRelay");
             bool specified = Selected() == ConnectionPathPreference.SpecifiedDirect;
             required.Visibility = specified ? ViewStates.Visible : ViewStates.Gone;
             requiredLabel.Visibility = specified ? ViewStates.Visible : ViewStates.Gone;
@@ -707,16 +732,17 @@ public sealed partial class MainActivity : Activity
                 .SetNegativeButton(AndroidStrings.Get("cancel"), (_, _) => { })!
                 .Show();
         };
-        return (Selected, required);
+        return (Selected, required, () => families[familyIndex]);
     }
 
-    static bool TryReadPath((Func<ConnectionPathPreference> Preference, EditText Required) path,
+    static bool TryReadPath((Func<ConnectionPathPreference> Preference, EditText Required, Func<AddressFamilyPreference> Family) path,
         out ConnectionPathPreference preference, out ConnectionEndpoint? required)
     {
         preference = path.Preference();
         required = null;
         if (preference != ConnectionPathPreference.SpecifiedDirect ||
-            DirectEndpointList.TryParseSingle(path.Required.Text ?? "", out required)) return true;
+            DirectEndpointList.TryParseSingle(path.Required.Text ?? "", out required) &&
+            (!System.Net.IPAddress.TryParse(required?.Address, out var ip) || path.Family().Allows(ip))) return true;
         path.Required.Error = AndroidStrings.Get("Devices.RequiredEndpointInvalid");
         return false;
     }

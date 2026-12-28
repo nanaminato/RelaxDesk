@@ -36,3 +36,6 @@ CMakeLists.txt text eol=lf
 *.so binary
 *.lib binary
 *.zip binary
+
+# Unified diff context contains a literal space before upstream tabs.
+third_party/libjuice/patches/*.patch text eol=lf -whitespace

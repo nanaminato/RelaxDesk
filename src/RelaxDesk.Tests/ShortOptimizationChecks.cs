@@ -1,3 +1,4 @@
+using RelaxDesk.Core.Connection;
 using System.Net;
 using RelaxDesk.Core.Media;
 using RelaxDesk.Core.Protocol;
@@ -85,8 +86,8 @@ internal static class ShortOptimizationChecks
         if (report && LibjuiceIceVideoPath.Available)
         {
             using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-            using var a = new LibjuiceIceVideoPath(null, null, 3478, "127.0.0.1");
-            using var b = new LibjuiceIceVideoPath(null, null, 3478, "127.0.0.1");
+            using var a = new LibjuiceIceVideoPath(AddressFamilyPreference.PreferIPv6, null, null, 3478, "127.0.0.1");
+            using var b = new LibjuiceIceVideoPath(AddressFamilyPreference.PreferIPv6, null, null, 3478, "127.0.0.1");
             var descriptions = await Task.WhenAll(a.Gather(stop.Token), b.Gather(stop.Token));
             var result = await Task.WhenAll(a.Nominate(descriptions[1]!, stop.Token), b.Nominate(descriptions[0]!, stop.Token));
             Check(result.All(value => value));

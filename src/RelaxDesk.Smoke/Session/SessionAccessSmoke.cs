@@ -90,7 +90,7 @@ internal static class SessionAccessSmoke
             byte[] password = PasswordVerifier.EncodePassword(secret);
             try
             {
-                await Wire.Write(tls, new(FullControlProtocol.PasswordRequest, Text: userName, Data: password,
+                await Wire.Write(tls, new(FullControlProtocol.PasswordRequest, AddressFamilyPreference: "preferIPv6", Text: userName, Data: password,
                     Capabilities: ["deflate"], Features: SessionCapabilities.All, InputVersion: InputProtocol.Version,
                     DisplayVersion: DisplayProtocol.TopologyVersion, VideoVersion: VideoSettingsProtocol.Version), timeout.Token);
             }
@@ -126,7 +126,7 @@ internal static class SessionAccessSmoke
             await Reject(new Packet("unknown-connection-request"), false);
             await WaitForListening();
             using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
-            await Reject(new Packet(FullControlProtocol.Request, Text: new string('0', 32), Capabilities: ["deflate"],
+            await Reject(new Packet(FullControlProtocol.Request, AddressFamilyPreference: "preferIPv6", Text: new string('0', 32), Capabilities: ["deflate"],
                 Features: SessionCapabilities.All, InputVersion: InputProtocol.Version, DisplayVersion: DisplayProtocol.TopologyVersion,
                 VideoVersion: VideoSettingsProtocol.Version, DeviceKey: Convert.ToBase64String(key.ExportSubjectPublicKeyInfo())), true);
             await WaitForListening();

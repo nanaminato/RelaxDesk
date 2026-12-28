@@ -395,7 +395,7 @@ try
     for (int attempt = 0; ; attempt++) { try { await client.ConnectAsync(IPAddress.Loopback, port, timeout.Token); break; } catch (SocketException) when (attempt < 20) { await Task.Delay(50, timeout.Token); } }
     using var tls = new SslStream(client.GetStream(), false, (_, cert, _, _) => cert?.GetCertHashString(HashAlgorithmName.SHA256) == fingerprint);
     await tls.AuthenticateAsClientAsync(new SslClientAuthenticationOptions { TargetHost = "RelaxDesk" }, timeout.Token);
-    await Wire.Write(tls, new Packet(FullControlProtocol.PinnedRequest, Text: "wrong-token", Capabilities: ["deflate"],
+    await Wire.Write(tls, new Packet(FullControlProtocol.PinnedRequest, AddressFamilyPreference: "preferIPv6", Text: "wrong-token", Capabilities: ["deflate"],
         Features: SessionCapabilities.All, InputVersion: InputProtocol.Version, DisplayVersion: DisplayProtocol.TopologyVersion,
         VideoVersion: VideoSettingsProtocol.Version), timeout.Token);
     try { await Wire.Read(tls, timeout.Token); throw new IOException("Wrong token accepted"); }

@@ -59,7 +59,7 @@ internal sealed partial class RemoteDesktopSession
         ConnectionEndpoint? requiredDirectEndpoint = null,
         IReadOnlyList<DeviceRelayTarget>? directoryAliases = null,
         bool allowLocalCandidates = true,
-        NetworkMode videoTransport = NetworkMode.Auto)
+        NetworkMode videoTransport = NetworkMode.Auto, AddressFamilyPreference addressPreference = default)
     {
         host = host.Trim();
         if (string.IsNullOrWhiteSpace(host) || port is < 1 or > 65535)
@@ -93,7 +93,7 @@ internal sealed partial class RemoteDesktopSession
 
         long lastVideoSubmit = 0;
         using var client = CreateSessionClient(
-            (ISessionTransport?)guest ?? relay, relayTarget, pathPreference, requiredDirectEndpoint, additionalDirectEndpoints,
+            (ISessionTransport?)guest ?? relay, relayTarget, guestOnly ? AddressFamilyPreference.PreferIPv6 : addressPreference, pathPreference, requiredDirectEndpoint, additionalDirectEndpoints,
             directPathCache, deviceProfileId, preferTcp, reconnectOnly, allowLocalCandidates,
             videoTransport, stunHost, diagnosticId, offeredPreferences, openKey, requestTotp,
             () => Interlocked.Read(ref lastVideoSubmit));
@@ -280,6 +280,7 @@ internal sealed partial class RemoteDesktopSession
     SessionClient CreateSessionClient(
         ISessionTransport? relay,
         DeviceRelayTarget? relayTarget,
+        AddressFamilyPreference addressPreference,
         ConnectionPathPreference pathPreference,
         ConnectionEndpoint? requiredDirectEndpoint,
         IReadOnlyList<ConnectionEndpoint>? additionalDirectEndpoints,
@@ -299,7 +300,7 @@ internal sealed partial class RemoteDesktopSession
         var networkMode = AndroidVideoRecovery.SelectNetwork(videoTransport, preferTcp);
         bool recoverDirectQuic = videoTransport == NetworkMode.Auto && reconnectOnly && preferTcp && relay is null;
         bool datagrams = videoTransport != NetworkMode.Tcp && allowLocalCandidates && MobileQuicDatagrams.Available && (networkMode != NetworkMode.Tcp || recoverDirectQuic ||
-            reconnectOnly && relay is not null && pathPreference == ConnectionPathPreference.Automatic && LibjuiceIceVideoPath.Available);
+            reconnectOnly && relay is not null && pathPreference == ConnectionPathPreference.Automatic);
 
         bool offerHevc = !OriginalPicture && VideoProfile.Encoder != VideoEncoderPreference.SoftwareOnly &&
             PictureMode is AndroidPictureMode.Auto or AndroidPictureMode.Hevc && LiveVideoDecoder.CanDecodeHevc();
@@ -310,6 +311,7 @@ internal sealed partial class RemoteDesktopSession
             RequestAdmissionFeedback = true,
             ResumeSignInGrant = ResumeSignInGrant,
             Transport = relay,
+            AddressPreference = addressPreference,
             PathPreference = pathPreference,
             RequiredDirectEndpoint = requiredDirectEndpoint,
             AdditionalDirectEndpoints = additionalDirectEndpoints,
@@ -346,8 +348,8 @@ internal sealed partial class RemoteDesktopSession
             ProtectControlOnVideoFallback = videoTransport == NetworkMode.Auto && relayTarget is null,
             RequestDirectControlMigration = allowLocalCandidates,
             ControlFallbackCommitted = ReleaseAllInputs,
-            OpenIceVideo = datagrams && relay is not null ? () => LibjuiceIceVideoPath.TryOpen(stunOverride: stunHost) : null,
-            OpenRecoveryIceVideo = datagrams && relay is not null ? attempt => LibjuiceIceVideoPath.TryOpen(stunOverride: stunHost, stunAttempt: attempt,
+            OpenIceVideo = datagrams && relay is not null ? preference => LibjuiceIceVideoPath.TryOpen(preference, stunOverride: stunHost) : null,
+            OpenRecoveryIceVideo = datagrams && relay is not null ? (preference, attempt) => LibjuiceIceVideoPath.TryOpen(preference, stunOverride: stunHost, stunAttempt: attempt,
                 inboundProbe: DiagnosticLogPreference.Enabled ? message => global::Android.Util.Log.Info("RelaxDesk", $"{message} attempt={attempt + 1} correlation_id={diagnosticId}") : null) : null,
             RecoverIceAfterTcpReconnect = preferTcp && datagrams,
             RecoverDirectQuicAfterTcpReconnect = recoverDirectQuic && datagrams,

@@ -24,7 +24,8 @@ public sealed record ComputerConnectionFile(
     int Version, string Name, ConnectionEndpoint? Endpoint, ConnectionFileDirectory? Directory,
     string UserName, string? HostFingerprint, ViewerPreferences Preferences,
     ConnectionEndpoint[]? AdditionalEndpoints, ConnectionFileDirectory[]? AdditionalDirectories,
-    ConnectionPathPreference PathPreference, ConnectionEndpoint? RequiredDirectEndpoint)
+    ConnectionPathPreference PathPreference, ConnectionEndpoint? RequiredDirectEndpoint,
+    [property: JsonPropertyName("addressFamilyPreference")] AddressFamilyPreference AddressPreference = default)
 {
     public const int CurrentVersion = 1;
     public const int MaximumBytes = 32 * 1024;
@@ -46,7 +47,7 @@ public sealed record ComputerConnectionFile(
             device.UserName, device.VerifiedHostFingerprint ?? device.Relay?.HostFingerprint ?? localPin,
             device.Preferences with { LoginNames = [], MicrophoneDeviceId = null },
             device.AdditionalEndpoints, device.AdditionalDirectoryAliases?.Select(ConnectionFileDirectory.From).ToArray(),
-            device.PathPreference, device.RequiredDirectEndpoint);
+            device.PathPreference, device.RequiredDirectEndpoint, device.AddressPreference);
     }
 
     public byte[] Encode()
@@ -104,6 +105,7 @@ public sealed record ComputerConnectionFile(
                 Route(item ?? throw new InvalidDataException("Invalid connection file directory"))).ToArray(),
             VerifiedHostFingerprint = fingerprint,
             PathPreference = PathPreference,
+            AddressPreference = AddressPreference,
             RequiredDirectEndpoint = RequiredDirectEndpoint
         };
         device.Validate(SavedComputerStore.CurrentFormat);

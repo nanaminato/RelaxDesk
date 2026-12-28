@@ -12,6 +12,8 @@ internal sealed record SavedHostEntry(string Name, string Host, int Port, string
     public DeviceRelayTarget[]? AdditionalDirectoryAliases { get; init; }
     public string? StunHost { get; init; }
     public ConnectionEndpoint[]? AdditionalEndpoints { get; init; }
+    [System.Text.Json.Serialization.JsonPropertyName("addressFamilyPreference")]
+    public AddressFamilyPreference AddressPreference { get; init; }
     public ConnectionPathPreference PathPreference { get; init; }
     public ConnectionEndpoint? RequiredDirectEndpoint { get; init; }
 }

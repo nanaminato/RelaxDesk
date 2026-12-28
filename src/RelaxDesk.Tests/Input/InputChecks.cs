@@ -106,7 +106,7 @@ static class InputChecks
         Check(!PointerPosition.TryNormalize(0,0,0,600,1920,1080,false,out _,out _));
         Check(!PointerPosition.TryNormalize(0,0,800,600,0,1080,false,out _,out _));
 
-        var hello = new Packet(FullControlProtocol.PasswordRequest, InputVersion: InputProtocol.Version,
+        var hello = new Packet(FullControlProtocol.PasswordRequest, AddressFamilyPreference: "preferIPv6", InputVersion: InputProtocol.Version,
             Capabilities: [TextInjectionProtocol.Capability, TextInjectionProtocol.ResultCapability]);
         Check(TextInjectionProtocol.Negotiate(hello, false, true) == (true, true));
         Check(TextInjectionProtocol.Negotiate(hello, false, false) == (false, false)); // old Worker

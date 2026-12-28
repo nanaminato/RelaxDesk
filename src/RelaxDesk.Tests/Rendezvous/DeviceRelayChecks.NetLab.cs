@@ -75,7 +75,7 @@ internal static partial class DeviceRelayChecks
                     RequestStripedRepair = video?.Striped == true,
                     PredictionRepaired = video is null ? null : video.Repaired,
                     TestVideoReceive = video is { Delay: > 0 } ? video.Impair : null,
-                    OpenIceVideo = mode == "P2P" ? () => LibjuiceIceVideoPath.TryOpen() : null,
+                    OpenIceVideo = mode == "P2P" ? preference => LibjuiceIceVideoPath.TryOpen(preference) : null,
                     ConnectQuic = (endpoint, certificate) =>
                     {
                         udp = new NetLabHop.Udp(endpoint);

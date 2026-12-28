@@ -357,6 +357,7 @@ internal sealed partial class RemoteDesktopSession
         int lastW = 0, lastH = 0;
         UpdateSessionPaths(client);
         int revision = client.VideoTransportRevision;
+        int lastConfirmedRevision = -1;
         long rxCount = 0;
         while (!ct.IsCancellationRequested)
         {
@@ -388,6 +389,12 @@ internal sealed partial class RemoteDesktopSession
                 PictureMode == AndroidPictureMode.Hevc && frame.Codec != MediaCodec.Hevc ||
                 PictureMode == AndroidPictureMode.H264 && frame.Codec != MediaCodec.H264))
                 throw new VideoCodecUnavailableException();
+            client.ConfirmVideoPath(frame);
+            if (rxCount == 1 || revision != lastConfirmedRevision)
+            {
+                UpdateSessionPaths(client);
+                lastConfirmedRevision = revision;
+            }
             Interlocked.Add(ref mediaBytes, frame.Data.Length);
             bandwidth.Delivered(0, frame.Data.Length);
             long losslessStarted = 0;

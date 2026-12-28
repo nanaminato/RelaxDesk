@@ -22,7 +22,7 @@ public sealed class GuestDirectTransport : ISessionTransport, IDisposable
     public static async Task<GuestDirectTransport> Connect(DeviceRelayTarget target, CancellationToken ct,
         Func<IPEndPoint, X509Certificate2, IQuicDatagrams> connect, string? stunHost = null)
     {
-        var ice = LibjuiceIceVideoPath.TryOpen(stunOverride: stunHost) ?? throw new IOException("Guest ICE unavailable");
+        var ice = LibjuiceIceVideoPath.TryOpen(AddressFamilyPreference.PreferIPv6, stunOverride: stunHost) ?? throw new IOException("Guest ICE unavailable");
         var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         try
         {

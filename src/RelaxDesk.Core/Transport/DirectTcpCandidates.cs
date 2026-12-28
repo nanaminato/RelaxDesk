@@ -17,12 +17,12 @@ public static class DirectTcpCandidates
 
     public static Task Send(Stream control, IPEndPoint listener, bool dualMode, CancellationToken cancellation,
         string? mappedEndpoints = null, IReadOnlyList<IPEndPoint>? discoveredEndpoints = null,
-        Action<string>? diagnostic = null)
+        Action<string>? diagnostic = null, AddressFamilyPreference preference = default)
     {
         listener = new(HostListenAddress.Normalize(listener.Address), listener.Port);
         bool wildcard = listener.Address.Equals(IPAddress.Any) || listener.Address.Equals(IPAddress.IPv6Any);
         var (generation, snapshot) = wildcard ? LocalCandidateAddresses.Shared.Value.Read() : (0L, new[] { listener.Address });
-        var addresses = snapshot.Where(address => Usable(address) &&
+        var addresses = preference.Order(snapshot).Where(address => Usable(address) &&
             (!wildcard || !IPAddress.IsLoopback(address)) &&
             (dualMode || address.AddressFamily == listener.AddressFamily)).ToArray();
 
@@ -31,10 +31,13 @@ public static class DirectTcpCandidates
         var families = addresses.GroupBy(address => address.AddressFamily)
             .Select(family => Interleave(family.GroupBy(Classify))).ToArray();
         var local = Interleave(families).Select(address => new IPEndPoint(address, listener.Port));
-        var mapped = ParseMappedEndpoints(mappedEndpoints).Concat(discoveredEndpoints ?? [])
+        var mappedByFamily = ParseMappedEndpoints(mappedEndpoints).Concat(discoveredEndpoints ?? [])
             .Select(endpoint => new IPEndPoint(HostListenAddress.Normalize(endpoint.Address), endpoint.Port))
             .Where(endpoint => endpoint.Port != 0 && Usable(endpoint.Address) && !IPAddress.IsLoopback(endpoint.Address))
-            .Distinct().Take(Maximum / 2).ToArray();
+            .Where(endpoint => preference.Allows(endpoint.Address)).Distinct()
+            .GroupBy(endpoint => endpoint.AddressFamily)
+            .OrderByDescending(group => group.Key == preference.PreferredFamily());
+        var mapped = Interleave(mappedByFamily).Take(Maximum / 2).ToArray();
         var endpoints = mapped.Concat(local).Distinct().Take(Maximum).ToArray();
         diagnostic?.Invoke($"direct_tcp_offer generation={generation} ipv4={endpoints.Count(e => e.AddressFamily == AddressFamily.InterNetwork)} ipv6={endpoints.Count(e => e.AddressFamily == AddressFamily.InterNetworkV6)} mapped={mapped.Length}");
         return Wire.Write(control, new(Offer, Text: string.Join('\n', endpoints)), cancellation);
@@ -64,13 +67,11 @@ public static class DirectTcpCandidates
     private static IEnumerable<IPEndPoint> ParseMappedEndpoints(string? value)
     {
         if (value is not { Length: > 0 and <= 640 }) yield break;
-        int accepted = 0;
         var seen = new HashSet<IPEndPoint>();
         foreach (string field in value.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
         {
             if (!TryEndpoint(field, out var endpoint) || IPAddress.IsLoopback(endpoint.Address) || !seen.Add(endpoint)) continue;
             yield return endpoint;
-            if (++accepted == Maximum / 2) yield break;
         }
     }
 
@@ -111,12 +112,14 @@ public static class DirectTcpCandidates
     internal sealed record VerifiedPath(SslStream Stream, TimeSpan TcpConnectDuration, IPEndPoint? Endpoint = null);
 
     internal static async Task<VerifiedPath?> Probe(IPEndPoint[] endpoints, string fingerprint, CancellationToken cancellation,
-        bool allowLoopbackForTests = false)
+        bool allowLoopbackForTests = false, AddressFamilyPreference preference = default)
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
         deadline.CancelAfter(TimeSpan.FromMilliseconds(900));
-        return await RankVerified(endpoints.Where(endpoint => IsAdvertisable(endpoint.Address) ||
-            allowLoopbackForTests && IPAddress.IsLoopback(endpoint.Address)).Select(DialPinned).ToList(), deadline, cancellation);
+        return await RankVerified(endpoints.Where(e => preference.Allows(e.Address))
+            .OrderByDescending(e => e.AddressFamily == preference.PreferredFamily())
+            .Where(endpoint => IsAdvertisable(endpoint.Address) ||
+            allowLoopbackForTests && IPAddress.IsLoopback(endpoint.Address)).Select(DialPinned).ToList(), deadline, cancellation, preference);
 
         async Task<VerifiedPath?> DialPinned(IPEndPoint endpoint)
         {
@@ -145,35 +148,46 @@ public static class DirectTcpCandidates
     }
 
     internal static async Task<VerifiedPath?> RankVerified(List<Task<VerifiedPath?>> pending,
-        CancellationTokenSource deadline, CancellationToken cancellation)
+        CancellationTokenSource deadline, CancellationToken cancellation, AddressFamilyPreference preference = default,
+        TimeProvider? clock = null)
     {
+        var verifiedPaths = new List<VerifiedPath>();
         VerifiedPath? best = null;
         Task? rankingDeadline = null;
         bool retained = false;
         try
         {
-            while (pending.Count != 0)
+            while (pending.Count != 0 && rankingDeadline?.IsCompleted != true)
             {
                 var next = Task.WhenAny(pending);
                 if (rankingDeadline is not null && await Task.WhenAny(next, rankingDeadline) != next) break;
                 var completed = await next;
                 pending.Remove(completed);
                 if (await completed is not { } verified) continue;
-                rankingDeadline ??= Task.Delay(RankingWindow, deadline.Token);
-                if (best is null || verified.TcpConnectDuration < best.TcpConnectDuration)
+                if (!preference.Allows(verified.Endpoint?.Address) || rankingDeadline?.IsCompleted == true)
                 {
-                    best?.Stream.Dispose();
-                    best = verified;
+                    verified.Stream.Dispose();
+                    continue;
                 }
-                else verified.Stream.Dispose();
+                rankingDeadline ??= Task.Delay(RankingWindow, clock ?? TimeProvider.System, deadline.Token);
+                verifiedPaths.Add(verified);
             }
             cancellation.ThrowIfCancellationRequested();
+            if (verifiedPaths.Count > 0)
+            {
+                var fastest = verifiedPaths.MinBy(path => path.TcpConnectDuration)!;
+                best = verifiedPaths.Where(path => path.Endpoint is { } peer &&
+                        HostListenAddress.Normalize(peer.Address).AddressFamily == preference.PreferredFamily() &&
+                        path.TcpConnectDuration - fastest.TcpConnectDuration <= TimeSpan.FromMilliseconds(10))
+                    .MinBy(path => path.TcpConnectDuration) ?? fastest;
+            }
             retained = true;
             return best;
         }
         finally
         {
-            if (!retained) best?.Stream.Dispose();
+            foreach (var path in verifiedPaths)
+                if (!retained || !ReferenceEquals(path, best)) path.Stream.Dispose();
             await deadline.CancelAsync();
             foreach (var attempt in pending) (await attempt)?.Stream.Dispose();
         }

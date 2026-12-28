@@ -232,7 +232,7 @@ internal sealed partial class SessionStatisticsWindow:Window
                 string fps = rate is null ? Strings.Get("Ui.SessionStatistics.Text401") : $"{rate.FramesPerSecond:F1}";
                 string traffic = rate is null ? Strings.Get("Ui.SessionStatistics.Text401") : $"{rate.ApplicationMegabitsPerSecond:F3} Mbit/s";
                 string transport = sample.Transport + FallbackDescription(sample.Transport == "TCP/TLS" ? sample.Fallback : null);
-                string mediaSummary = route + "\n" + (sample.AttachmentPaths is { } attachments ? attachments + "\n" : "") +
+                string mediaSummary = (sample.Paths is { Preference: not null } details ? details.Details(key => Strings.Get(key)) : route) + "\n" + (sample.AttachmentPaths is { } attachments ? attachments + "\n" : "") +
                     Strings.Format("Ui.SessionStatistics.Text429",transport,rtt,traffic,fps);
                 if (sample.Audio is { } audio)
                 {

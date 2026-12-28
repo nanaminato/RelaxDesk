@@ -7,7 +7,7 @@ public sealed record VideoSettings(int FramesPerSecond,int Bitrate,int Generatio
     int? MaximumHeight = null);
 public static class VideoSettingsProtocol
 {
-    public const int Version = 5;
+    public const int Version = 6;
     public const string RequestKind = "video-settings-v4";
     public const string StateKind = "video-settings-state-v4";
     public const string FallbackKind = "video-settings-fallback-v4";

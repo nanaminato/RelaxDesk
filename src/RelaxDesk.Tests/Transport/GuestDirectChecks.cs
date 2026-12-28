@@ -28,8 +28,8 @@ internal static class GuestDirectChecks
             CryptographicOperations.ZeroMemory(password);
         }
         using var endpoint = host;
-        using var hostIce = new LibjuiceIceVideoPath(new(IPAddress.Loopback, host.Port), null, 3478, "127.0.0.1");
-        using var viewerIce = new LibjuiceIceVideoPath(null, null, 3478, "127.0.0.1");
+        using var hostIce = new LibjuiceIceVideoPath(AddressFamilyPreference.PreferIPv6, new(IPAddress.Loopback, host.Port), null, 3478, "127.0.0.1");
+        using var viewerIce = new LibjuiceIceVideoPath(AddressFamilyPreference.PreferIPv6, null, null, 3478, "127.0.0.1");
         var descriptions = await Task.WhenAll(hostIce.Gather(ct), viewerIce.Gather(ct));
         var nominated = await Task.WhenAll(hostIce.Nominate(descriptions[1]!, ct), viewerIce.Nominate(descriptions[0]!, ct));
         if (nominated.Any(result => !result)) throw new IOException("Local guest ICE failed");

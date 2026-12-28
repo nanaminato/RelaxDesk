@@ -18,7 +18,7 @@ internal static class WindowsIceRelayChecks
     public static Task RunIdleBackgroundRecovery(string hostPath, bool tcpReconnect)
     {
         LibjuiceIceVideoPath? active = null;
-        return DeviceDirectoryChecks.Run(hostPath, new(() => active = LibjuiceIceVideoPath.TryOpen(),
+        return DeviceDirectoryChecks.Run(hostPath, new(() => active = LibjuiceIceVideoPath.TryOpen(AddressFamilyPreference.PreferIPv6),
             WindowsQuicDatagrams.Connect, true, () => active!.Dispose(), BackgroundRecovery: true,
             TcpReconnect: tcpReconnect, BackgroundIdleSoak: true));
     }
@@ -26,7 +26,7 @@ internal static class WindowsIceRelayChecks
     public static Task RunControlFallback(string hostPath, bool idleSoak = false)
     {
         LibjuiceIceVideoPath? active = null;
-        return DeviceDirectoryChecks.Run(hostPath, new(() => active = LibjuiceIceVideoPath.TryOpen(), WindowsQuicDatagrams.Connect,
+        return DeviceDirectoryChecks.Run(hostPath, new(() => active = LibjuiceIceVideoPath.TryOpen(AddressFamilyPreference.PreferIPv6), WindowsQuicDatagrams.Connect,
             true, CutUdp: idleSoak ? () => active!.Dispose() : null, RequestControl: true, ExpectQuicControl: true,
             SameSessionControlFallback: true, ControlIdleSoak: idleSoak));
     }
@@ -34,7 +34,7 @@ internal static class WindowsIceRelayChecks
     public static Task RunDirectTcpThenIce(string hostPath, bool soak = false)
     {
         LibjuiceIceVideoPath? active = null;
-        return DeviceDirectoryChecks.Run(hostPath, new(() => active = LibjuiceIceVideoPath.TryOpen(),
+        return DeviceDirectoryChecks.Run(hostPath, new(() => active = LibjuiceIceVideoPath.TryOpen(AddressFamilyPreference.PreferIPv6),
             WindowsQuicDatagrams.Connect, true, () => active!.Dispose(), BackgroundRecovery: true,
             StartWithDirectTcp: true, DirectTcpSoak: soak));
     }
@@ -42,11 +42,11 @@ internal static class WindowsIceRelayChecks
     public static Task RunBackgroundNetworkChange(string hostPath)
     {
         LibjuiceIceVideoPath? active = null;
-        return DeviceDirectoryChecks.Run(hostPath, new(() => LibjuiceIceVideoPath.TryOpen(),
+        return DeviceDirectoryChecks.Run(hostPath, new(() => LibjuiceIceVideoPath.TryOpen(AddressFamilyPreference.PreferIPv6),
             WindowsQuicDatagrams.Connect, true, () => active!.Dispose(), BackgroundRecovery: true, InterruptHostProbe: true,
             OpenRecoveryPath: attempt =>
             {
-                var path = LibjuiceIceVideoPath.TryOpen() ?? throw new IOException("ICE agent missing");
+                var path = LibjuiceIceVideoPath.TryOpen(AddressFamilyPreference.PreferIPv6) ?? throw new IOException("ICE agent missing");
                 if (attempt == 0) return new TimeoutPath(path, rejectImmediately: true);
                 return active = path;
             }));
@@ -56,7 +56,7 @@ internal static class WindowsIceRelayChecks
     {
         if (!LibjuiceIceVideoPath.Available) throw new IOException("Set RELAXDESK_ICE_LIBRARY to the built juice.dll");
         LibjuiceIceVideoPath? active = null;
-        await DeviceDirectoryChecks.Run(hostPath, new(() => active = LibjuiceIceVideoPath.TryOpen(), WindowsQuicDatagrams.Connect,
+        await DeviceDirectoryChecks.Run(hostPath, new(() => active = LibjuiceIceVideoPath.TryOpen(AddressFamilyPreference.PreferIPv6), WindowsQuicDatagrams.Connect,
             true, () => active!.Dispose(), DisableBackgroundIce: true));
         Console.WriteLine("PASS background ICE rollback retains startup ICE, pinned QUIC video, and the approved Relay session");
     }
@@ -68,7 +68,7 @@ internal static class WindowsIceRelayChecks
         var hops = new List<DelayedDatagramHop>();
         try
         {
-            await DeviceDirectoryChecks.Run(hostPath, new(() => active = LibjuiceIceVideoPath.TryOpen(),
+            await DeviceDirectoryChecks.Run(hostPath, new(() => active = LibjuiceIceVideoPath.TryOpen(AddressFamilyPreference.PreferIPv6),
                 (endpoint, certificate) =>
                 {
                     var hop = new DelayedDatagramHop(endpoint);
@@ -144,11 +144,11 @@ internal static class WindowsIceRelayChecks
         if (!LibjuiceIceVideoPath.Available) throw new IOException("Set RELAXDESK_ICE_LIBRARY to the built juice.dll");
         await CheckStunRotation();
         LibjuiceIceVideoPath? active = null;
-        await DeviceDirectoryChecks.Run(hostPath, new(() => active = LibjuiceIceVideoPath.TryOpen(), WindowsQuicDatagrams.Connect,
+        await DeviceDirectoryChecks.Run(hostPath, new(() => active = LibjuiceIceVideoPath.TryOpen(AddressFamilyPreference.PreferIPv6), WindowsQuicDatagrams.Connect,
             true, () => active!.Dispose(), BackgroundRecovery: true));
-        await DeviceDirectoryChecks.Run(hostPath, new(() => active = LibjuiceIceVideoPath.TryOpen(), WindowsQuicDatagrams.Connect,
+        await DeviceDirectoryChecks.Run(hostPath, new(() => active = LibjuiceIceVideoPath.TryOpen(AddressFamilyPreference.PreferIPv6), WindowsQuicDatagrams.Connect,
             true, () => active!.Dispose(), BackgroundRecovery: true, TcpReconnect: true));
-        await DeviceDirectoryChecks.Run(hostPath, new(() => new TimeoutPath(LibjuiceIceVideoPath.TryOpen() ??
+        await DeviceDirectoryChecks.Run(hostPath, new(() => new TimeoutPath(LibjuiceIceVideoPath.TryOpen(AddressFamilyPreference.PreferIPv6) ??
             throw new IOException("ICE agent missing"), rejectImmediately: true), WindowsQuicDatagrams.Connect,
             false, BackgroundRecovery: true));
     }
@@ -161,14 +161,14 @@ internal static class WindowsIceRelayChecks
         await CheckLateStun();
         await CheckIpv6();
         LibjuiceIceVideoPath? active = null;
-        await DeviceDirectoryChecks.Run(hostPath, new(() => active = LibjuiceIceVideoPath.TryOpen(), WindowsQuicDatagrams.Connect,
+        await DeviceDirectoryChecks.Run(hostPath, new(() => active = LibjuiceIceVideoPath.TryOpen(AddressFamilyPreference.PreferIPv6), WindowsQuicDatagrams.Connect,
             true, () => active!.Dispose(), RequestFile: true, ExpectQuicFile: true));
-        await DeviceDirectoryChecks.Run(hostPath, new(() => LibjuiceIceVideoPath.TryOpen(),
+        await DeviceDirectoryChecks.Run(hostPath, new(() => LibjuiceIceVideoPath.TryOpen(AddressFamilyPreference.PreferIPv6),
             (endpoint, certificate) => new FileUnavailable(WindowsQuicDatagrams.Connect(endpoint, certificate)),
             true, RequestFile: true, RequestControl: true));
-        await DeviceDirectoryChecks.Run(hostPath, new(() => active = LibjuiceIceVideoPath.TryOpen(), WindowsQuicDatagrams.Connect,
+        await DeviceDirectoryChecks.Run(hostPath, new(() => active = LibjuiceIceVideoPath.TryOpen(AddressFamilyPreference.PreferIPv6), WindowsQuicDatagrams.Connect,
             true, () => active!.Dispose(), RequestFile: true, ExpectQuicFile: true, RequestControl: true, ExpectQuicControl: true));
-        await DeviceDirectoryChecks.Run(hostPath, new(() => new TimeoutPath(LibjuiceIceVideoPath.TryOpen() ??
+        await DeviceDirectoryChecks.Run(hostPath, new(() => new TimeoutPath(LibjuiceIceVideoPath.TryOpen(AddressFamilyPreference.PreferIPv6) ??
             throw new IOException("ICE agent missing")), WindowsQuicDatagrams.Connect, false));
         await RunBackgroundRecovery(hostPath);
     }
@@ -179,8 +179,8 @@ internal static class WindowsIceRelayChecks
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
         using var sender = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
         using var receiver = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
-        using var first = new LibjuiceIceVideoPath((IPEndPoint)sender.Client.LocalEndPoint!, null, 3478, "::1");
-        using var second = new LibjuiceIceVideoPath((IPEndPoint)receiver.Client.LocalEndPoint!, null, 3478, "::1");
+        using var first = new LibjuiceIceVideoPath(AddressFamilyPreference.PreferIPv6, (IPEndPoint)sender.Client.LocalEndPoint!, null, 3478, "::1");
+        using var second = new LibjuiceIceVideoPath(AddressFamilyPreference.PreferIPv6, (IPEndPoint)receiver.Client.LocalEndPoint!, null, 3478, "::1");
         var descriptions = await Task.WhenAll(first.Gather(deadline.Token), second.Gather(deadline.Token));
         string Filter(string? description)
         {
@@ -202,7 +202,7 @@ internal static class WindowsIceRelayChecks
     static async Task CheckHostCandidates()
     {
         using var localDeadline = new CancellationTokenSource(TimeSpan.FromMilliseconds(500));
-        using var local = new LibjuiceIceVideoPath(null, null, 3478, "127.0.0.1");
+        using var local = new LibjuiceIceVideoPath(AddressFamilyPreference.PreferIPv6, null, null, 3478, "127.0.0.1");
         string? localDescription = IceVideoProtocol.FilterDescription(await local.Gather(localDeadline.Token));
         if (localDescription is null || !localDescription.Contains(" typ host", StringComparison.Ordinal))
             throw new IOException("ICE returned no host candidates after native gathering completed");
@@ -210,7 +210,7 @@ internal static class WindowsIceRelayChecks
         using var silence = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
         ushort port = (ushort)((IPEndPoint)silence.Client.LocalEndPoint!).Port;
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-        using var pending = new LibjuiceIceVideoPath(null, "127.0.0.1", port, "127.0.0.1");
+        using var pending = new LibjuiceIceVideoPath(AddressFamilyPreference.PreferIPv6, null, "127.0.0.1", port, "127.0.0.1");
         var description = pending.Gather(deadline.Token);
         await silence.ReceiveAsync(deadline.Token);
         string? partial = IceVideoProtocol.FilterDescription(await description);
@@ -235,7 +235,7 @@ internal static class WindowsIceRelayChecks
             Environment.SetEnvironmentVariable(portVariable, port.ToString(System.Globalization.CultureInfo.InvariantCulture));
             for (int index = 0; index < 2; index++)
             {
-                using var agent = LibjuiceIceVideoPath.TryOpen(stunOverride: "127.0.0.1", stunAttempt: index) ??
+                using var agent = LibjuiceIceVideoPath.TryOpen(AddressFamilyPreference.PreferIPv6, stunOverride: "127.0.0.1", stunAttempt: index) ??
                     throw new IOException("ICE agent missing");
                 var gather = agent.Gather(deadline.Token);
                 var server = index == 0 ? primary : backup;
@@ -259,7 +259,7 @@ internal static class WindowsIceRelayChecks
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
         using var server = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
         ushort port = (ushort)((IPEndPoint)server.Client.LocalEndPoint!).Port;
-        using var agent = new LibjuiceIceVideoPath(null, "127.0.0.1", port, "127.0.0.1");
+        using var agent = new LibjuiceIceVideoPath(AddressFamilyPreference.PreferIPv6, null, "127.0.0.1", port, "127.0.0.1");
         var description = agent.Gather(deadline.Token);
         var request = await server.ReceiveAsync(deadline.Token);
         await ReplyToStun(server, request, deadline.Token);

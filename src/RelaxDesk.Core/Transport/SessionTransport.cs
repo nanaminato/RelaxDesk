@@ -1,3 +1,4 @@
+using RelaxDesk.Core.Connection;
 using System.Net;
 using System.Net.Sockets;
 
@@ -29,7 +30,7 @@ public interface ISessionTransport
     ValueTask<SessionStream> OpenAsync(string host, int port, SessionStreamKind kind, CancellationToken cancellation);
 }
 
-internal sealed class DirectTcpSessionTransport : ISessionTransport
+internal sealed class DirectTcpSessionTransport(AddressFamilyPreference preference = AddressFamilyPreference.PreferIPv6) : ISessionTransport
 {
     internal static readonly DirectTcpSessionTransport Instance = new();
     private static readonly TimeSpan ConnectTimeout = TimeSpan.FromSeconds(8);
@@ -43,7 +44,8 @@ internal sealed class DirectTcpSessionTransport : ISessionTransport
         {
             IPAddress[] addresses = IPAddress.TryParse(host, out var literal) ? [literal] :
                 await Dns.GetHostAddressesAsync(host, deadline.Token).ConfigureAwait(false);
-            if (addresses.Length == 0) throw new SocketException((int)SocketError.HostNotFound);
+            addresses = preference.Order(addresses);
+            if (addresses.Length == 0) throw new IOException("No direct address matches the selected address family");
             var families = addresses.GroupBy(address => address.AddressFamily).Select(group => group.ToArray()).ToArray();
             var client = addresses.Length == 1
                 ? await Dial(families[0], port, deadline.Token).ConfigureAwait(false)

@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Net;
 using System.Net.Security;
+using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using RelaxDesk.Core.Audio;
@@ -92,14 +93,15 @@ public sealed partial class SessionClient : IDisposable
     public string? DiagnosticSessionId { get; private set; }
 
     public ISessionTransport? Transport { get; init; }
+    public AddressFamilyPreference AddressPreference { get; init; }
     public ConnectionPathPreference PathPreference { get; init; }
     public ConnectionEndpoint? RequiredDirectEndpoint { get; init; }
     public IReadOnlyList<ConnectionEndpoint>? AdditionalDirectEndpoints { get; init; }
     public ApprovedDirectPathCache? DirectPathCache { get; init; }
     public Guid DeviceProfileId { get; init; }
     private ISessionTransport ActiveTransport => _usingDirectCandidate
-        ? DirectTcpSessionTransport.Instance
-        : Transport ?? DirectTcpSessionTransport.Instance;
+        ? new DirectTcpSessionTransport(AddressPreference)
+        : Transport ?? new DirectTcpSessionTransport(AddressPreference);
 
     public SslStream? AudioData { get; private set; }
     public string? AudioFailure { get; private set; }
@@ -116,8 +118,8 @@ public sealed partial class SessionClient : IDisposable
 
     public NetworkMode Network { get; init; } = NetworkMode.Auto;
     public Func<IPEndPoint, X509Certificate2, IQuicDatagrams>? ConnectQuic { get; init; }
-    public Func<IIceVideoPath?>? OpenIceVideo { get; init; }
-    public Func<long, IIceVideoPath?>? OpenRecoveryIceVideo { get; init; }
+    public Func<AddressFamilyPreference, IIceVideoPath?>? OpenIceVideo { get; init; }
+    public Func<AddressFamilyPreference, long, IIceVideoPath?>? OpenRecoveryIceVideo { get; init; }
     public bool RecoverIceAfterTcpReconnect { get; init; }
     public bool RecoverDirectQuicAfterTcpReconnect { get; init; }
     public bool UsesIceVideo => Video?.TransportName == "UDP" &&
@@ -301,6 +303,62 @@ public sealed partial class SessionClient : IDisposable
         return new((active as IQuicPathStatistics)?.ReadPathStatistics(), frames.ReadStatistics(), Volatile.Read(ref _hostSend));
     }
 
+    private readonly long _openedAt = Stopwatch.GetTimestamp();
+    private IPEndPoint? _directVideoEndpoint;
+    private sealed record ConfirmedPath(int Revision, SessionPath Video, AddressFamily? Family);
+    private ConfirmedPath? _confirmed;
+
+    private void ReportIce(string message, long attempt)
+    {
+        if (Volatile.Read(ref _videoClosed) == 0)
+            IceRecoveryDiagnostic?.Invoke($"{message} attempt={attempt} gen={VideoTransportRevision}");
+    }
+
+    // Called on the single media reader after frame and codec validation.
+    public void ConfirmVideoPath(MediaFrame frame)
+    {
+        int revision = VideoTransportRevision;
+        if (Volatile.Read(ref _confirmed)?.Revision == revision ||
+            Volatile.Read(ref _videoClosed) != 0 || !MediaProtocol.CanStartPath(frame)) return;
+        var video = ReadSessionPaths().Video;
+        var recovery = Video.TransportName == "UDP" ? Volatile.Read(ref _recoveredVideoPath) : null;
+        var family = video switch
+        {
+            SessionPath.PeerQuic => (recovery is null ? _iceVideo : recovery.Ice)?.SelectedRemote?.Family,
+            SessionPath.PeerTcp => _directVideoEndpoint?.AddressFamily,
+            SessionPath.DirectTcp => _tcpVideoFamily,
+            SessionPath.DirectQuic => _directPeerAddress?.AddressFamily,
+            _ => null
+        };
+        if (revision != VideoTransportRevision) return;
+        Volatile.Write(ref _confirmed, new ConfirmedPath(revision, video, family));
+        var transport = video switch
+        {
+            SessionPath.PeerQuic => "ice_quic", SessionPath.Relay => "relay_wss",
+            SessionPath.DirectQuic => "direct_quic", _ => "direct_tcp"
+        };
+        string label = family switch { AddressFamily.InterNetwork => "v4", AddressFamily.InterNetworkV6 => "v6", _ => "unknown" };
+        long elapsed = (long)Stopwatch.GetElapsedTime(recovery?.Started ?? _openedAt).TotalMilliseconds;
+        ReportIce($"video_path state=confirmed transport={transport} family={label} first_frame_ms={elapsed}", recovery?.Attempt ?? 0);
+    }
+
+    private AddressFamily? _tcpVideoFamily;
+
+    public SessionPaths? ReadConfirmedPaths()
+    {
+        if (Volatile.Read(ref _confirmed) is not { } confirmed || Volatile.Read(ref _videoClosed) != 0) return null;
+        var paths = ReadSessionPaths();
+        var control = paths.Control switch
+        {
+            SessionPath.DirectTcp or SessionPath.DirectQuic => _directPeerAddress?.AddressFamily,
+            SessionPath.PeerTcp => _directVideoEndpoint?.AddressFamily,
+            SessionPath.PeerQuic when confirmed.Video == SessionPath.PeerQuic => confirmed.Family,
+            _ => null
+        };
+        return paths with { Video = confirmed.Video, VideoFamily = confirmed.Family,
+            ControlFamily = control, Preference = AddressPreference };
+    }
+
     public SessionPaths ReadSessionPaths()
     {
         var paths = SessionPaths.FromTransport(ActiveTransport is DeviceRelayTransport,
@@ -323,6 +381,7 @@ public sealed partial class SessionClient : IDisposable
     public void CloseVideo()
     {
         Volatile.Write(ref _videoClosed, 1);
+        Volatile.Write(ref _confirmed, null);
         CancellationTokenSource? keepAlive;
         lock (_ownedStreams)
         {

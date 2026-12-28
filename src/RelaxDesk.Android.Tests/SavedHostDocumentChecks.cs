@@ -37,6 +37,14 @@ internal static class SavedHostDocumentChecks
         migrated.Entries[1] = migrated.Entries[1] with { AdditionalEndpoints = addresses, PathPreference = ConnectionPathPreference.RelayOnly };
         string json = migrated.Write();
         var roundTrip = SavedHostDocument.Read(json);
+        Check(roundTrip.Entries[1].AddressPreference == AddressFamilyPreference.PreferIPv6, "Default address family");
+        foreach (var family in Enum.GetValues<AddressFamilyPreference>())
+        {
+            var copy = roundTrip with { Entries = [roundTrip.Entries[1] with { AddressPreference = family }] };
+            string saved = copy.Write();
+            Check(saved.Contains($"\"addressFamilyPreference\":\"{family.WireName()}\"") &&
+                SavedHostDocument.Read(saved).Entries.Single().AddressPreference == family, "Address preference persistence");
+        }
         Check(roundTrip.Format == SavedHostDocument.CurrentFormat && roundTrip.Write() == json &&
             roundTrip.Entries[1].AdditionalEndpoints!.SequenceEqual(addresses) &&
             roundTrip.Entries[1].PathPreference == ConnectionPathPreference.RelayOnly &&

@@ -1,3 +1,5 @@
+using RelaxDesk.Core.Connection;
+using System.Net.Sockets;
 using System.Diagnostics;
 using System.Net;
 using System.Text;
@@ -5,8 +7,15 @@ using RelaxDesk.Core.Protocol;
 
 namespace RelaxDesk.Core.Transport;
 
+public sealed record IceRemoteCandidate(AddressFamily Family, string Type)
+{
+    public string Diagnostic => $"remote_family={(Family == AddressFamily.InterNetworkV6 ? "v6" : "v4")} remote_type={Type}";
+}
+
 public interface IIceVideoPath : IDisposable
 {
+    AddressFamilyPreference Preference => AddressFamilyPreference.PreferIPv6;
+    IceRemoteCandidate? SelectedRemote => null;
     IPEndPoint LocalProxy { get; }
     Task<string?> Gather(CancellationToken cancellation);
     Task<bool> Nominate(string description, CancellationToken cancellation);
@@ -63,14 +72,14 @@ public static class IceVideoProtocol
             }
         }
         long initialGatherMs = (long)Stopwatch.GetElapsedTime(started).TotalMilliseconds;
-        description = FilterLocalDescription(description);
+        description = FilterLocalDescription(description, path.Preference);
         await Wire.Write(authenticatedControl, new(refresh ? InitialKind : DescriptionKind,
             Text: description, Width: incomplete ? 1 : 0), cancellation);
         var remote = await Wire.Read(authenticatedControl, cancellation, 8 * 1024);
         if (remote != new Packet(refresh ? InitialKind : DescriptionKind, Text: remote.Text, Width: remote.Width) ||
             remote.Width is not (0 or 1) || !refresh && remote.Width != 0)
             throw new InvalidDataException("Invalid ICE video description packet");
-        string? filtered = FilterDescription(remote.Text);
+        string? filtered = ValidateRemote(remote.Text, path.Preference);
         if (refresh && (incomplete || remote.Width == 1))
         {
             long refreshStarted = Stopwatch.GetTimestamp();
@@ -79,7 +88,7 @@ public static class IceVideoProtocol
             {
                 using var budget = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
                 budget.CancelAfter(RefreshLimit);
-                try { update = FilterLocalDescription(await refreshable!.Refresh(budget.Token)); }
+                try { update = FilterLocalDescription(await refreshable!.Refresh(budget.Token), path.Preference); }
                 catch (OperationCanceledException) when (!cancellation.IsCancellationRequested) { }
             }
             await Wire.Write(authenticatedControl, new(RefreshKind, Text: update), cancellation);
@@ -87,9 +96,7 @@ public static class IceVideoProtocol
             if (remoteUpdate != new Packet(RefreshKind, Text: remoteUpdate.Text) ||
                 remote.Width == 0 && remoteUpdate.Text is not null)
                 throw new InvalidDataException("Invalid ICE candidate refresh packet");
-            string? filteredUpdate = FilterDescription(remoteUpdate.Text);
-            if (remoteUpdate.Text is not null && filteredUpdate is null)
-                throw new InvalidDataException("Invalid refreshed ICE description");
+            string? filteredUpdate = ValidateRemote(remoteUpdate.Text, path.Preference);
             description = UpdateDescription(description, update);
             filtered = UpdateDescription(filtered, filteredUpdate);
             diagnostic?.Invoke($"ice_refresh local_update={update is not null} remote_update={filteredUpdate is not null} elapsed_ms={(long)Stopwatch.GetElapsedTime(refreshStarted).TotalMilliseconds}");
@@ -109,6 +116,7 @@ public static class IceVideoProtocol
         {
             bool nominated = await path.Nominate(filtered, nominate.Token);
             diagnostic?.Invoke($"ice_nomination result={(nominated ? "nominated" : "failed")} elapsed_ms={(long)Stopwatch.GetElapsedTime(started).TotalMilliseconds}");
+            if (nominated) diagnostic?.Invoke("ice_selected " + (path.SelectedRemote?.Diagnostic ?? "remote_family=unknown remote_type=unknown"));
             return nominated;
         }
         catch (OperationCanceledException) when (!cancellation.IsCancellationRequested)
@@ -129,7 +137,25 @@ public static class IceVideoProtocol
 
     public static string? FilterDescription(string? value) => FilterDescription(value, DescriptionLimit);
 
-    internal static string? FilterLocalDescription(string? value) => FilterDescription(value, NativeDescriptionBufferSize);
+    internal static string? FilterLocalDescription(string? value, AddressFamilyPreference preference = default) =>
+        FilterDescription(value, NativeDescriptionBufferSize, preference);
+
+    public static string? ValidateRemote(string? value, AddressFamilyPreference preference)
+    {
+        if (value is not null && FilterDescription(value) is null)
+            throw new InvalidDataException("Invalid ICE description");
+        return FilterDescription(value, DescriptionLimit, preference);
+    }
+
+    internal static IceRemoteCandidate? ParseSelected(string line)
+    {
+        var fields = line.TrimEnd().Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        if (fields.Length < 8 || fields[7] is not ("host" or "srflx" or "prflx" or "relay")) return null;
+        string type = fields[7];
+        fields[7] = "host";
+        var candidate = NormalizeCandidate(string.Join(' ', fields));
+        return candidate is null ? null : new(candidate.Address.AddressFamily, type);
+    }
 
     public static async Task<string?> GatherRecoveryDescription(IIceVideoPath path, CancellationToken cancellation,
         Action<string>? diagnostic = null)
@@ -142,18 +168,18 @@ public static class IceVideoProtocol
         try
         {
             if (path is not IIceCandidateRefresh refreshable)
-                description = FilterLocalDescription(await path.Gather(budget.Token));
+                description = FilterLocalDescription(await path.Gather(budget.Token), path.Preference);
             else
             {
                 var snapshot = await refreshable.GatherInitial(budget.Token);
-                var initial = FilterLocalDescription(snapshot.Description);
+                var initial = FilterLocalDescription(snapshot.Description, path.Preference);
                 description = snapshot.Complete ? initial :
-                    UpdateDescription(initial, FilterLocalDescription(await refreshable.Refresh(budget.Token)));
+                    UpdateDescription(initial, FilterLocalDescription(await refreshable.Refresh(budget.Token), path.Preference));
             }
         }
         catch (OperationCanceledException) when (!cancellation.IsCancellationRequested) { timedOut = true; }
         if (diagnostic is not null)
-            diagnostic($"ice_recovery_gather {DescribeGather(description, timedOut)} elapsed_ms={(long)Stopwatch.GetElapsedTime(started).TotalMilliseconds}");
+            diagnostic($"ice_gather {DescribeGather(description, timedOut)} elapsed_ms={(long)Stopwatch.GetElapsedTime(started).TotalMilliseconds}");
         return description;
     }
 
@@ -165,7 +191,7 @@ public static class IceVideoProtocol
         return $"result={(timedOut ? "timeout" : description is null ? "no-usable-description" : "ready")} host={candidates.Length - reflected} srflx={reflected} ipv4={candidates.Length - ipv6} ipv6={ipv6}";
     }
 
-    private static string? FilterDescription(string? value, int inputLimit)
+    private static string? FilterDescription(string? value, int inputLimit, AddressFamilyPreference preference = default)
     {
         if (value is not { Length: > 0 } || value.Length >= inputLimit ||
             value.Any(c => !char.IsAscii(c) || char.IsControl(c) && c is not ('\r' or '\n')))
@@ -174,6 +200,7 @@ public static class IceVideoProtocol
         string? user = Credential("a=ice-ufrag:", 4), password = Credential("a=ice-pwd:", 22);
         if (user is null || password is null) return null;
         var groups = lines.Select(NormalizeCandidate).OfType<Candidate>()
+            .Where(candidate => preference.Allows(candidate.Address))
             .OrderByDescending(candidate => candidate.Priority)
             .DistinctBy(candidate => (candidate.Address, candidate.Port))
             .GroupBy(candidate => (candidate.Address.AddressFamily, candidate.Reflected))

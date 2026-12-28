@@ -239,7 +239,7 @@ static class LoopbackRelayChecks
                 [IPEndPoint.Parse("203.0.113.24:443"), IPEndPoint.Parse("203.0.113.25:9443")]);
             mappedOffer.Position = 0;
             var mapped = await DirectTcpCandidates.Receive(mappedOffer, directDeadline.Token);
-            Check(mapped.SequenceEqual([IPEndPoint.Parse("203.0.113.24:443"), IPEndPoint.Parse("[2001:db8::24]:8443"),
+            Check(mapped.SequenceEqual([IPEndPoint.Parse("[2001:db8::24]:8443"), IPEndPoint.Parse("203.0.113.24:443"),
                     IPEndPoint.Parse("203.0.113.25:9443"), .. configured]),
                 "Mapped TCP endpoints lost external ports, duplicated candidates, or displaced the LAN candidate");
 
@@ -348,6 +348,24 @@ static class LoopbackRelayChecks
                 }
                 catch (Exception error) when (marker == 17 && error is IOException or AuthenticationException) { }
             }
+        }
+
+        foreach (var preference in Enum.GetValues<AddressFamilyPreference>())
+        foreach (int delta in new[] { 1, 10, 11, 70 })
+        foreach (bool reverse in new[] { false, true })
+        {
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(1));
+            bool v6 = preference.PreferredFamily() == AddressFamily.InterNetworkV6;
+            var preferred = new DirectTcpCandidates.VerifiedPath(new SslStream(new MemoryStream()),
+                TimeSpan.FromMilliseconds(10 + delta), new(v6 ? IPAddress.IPv6Loopback : IPAddress.Loopback, 1001));
+            var other = new DirectTcpCandidates.VerifiedPath(new SslStream(new MemoryStream()),
+                TimeSpan.FromMilliseconds(10), new(v6 ? IPAddress.Loopback : IPAddress.IPv6Loopback, 1002));
+            var paths = new[] { preferred, other };
+            if (reverse) Array.Reverse(paths);
+            var chosen = await DirectTcpCandidates.RankVerified(paths.Select(Task.FromResult<DirectTcpCandidates.VerifiedPath?>).ToList(),
+                deadline, default, preference);
+            using var retained = chosen?.Stream;
+            Check(chosen == (preference.Strict() || delta <= 10 ? preferred : other), "TCP family tolerance");
         }
 
         using (var rankDeadline = new CancellationTokenSource(TimeSpan.FromSeconds(1)))

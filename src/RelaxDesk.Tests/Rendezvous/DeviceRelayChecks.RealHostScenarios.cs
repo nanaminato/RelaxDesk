@@ -73,7 +73,7 @@ internal static partial class DeviceRelayChecks
                 RequestControlFallback = _ice?.SameSessionControlFallback == true,
                 RequestDirectControlMigration = _ice is { MoveControlToDirectTcp: true } or { DropDirectControlBinding: true } or { ExpectLegacyControl: true },
                 RecoverIceAfterTcpReconnect = tcpReconnect,
-                OpenRecoveryIceVideo = _ice?.OpenRecoveryPath ?? (tcpReconnect ? _ => _ice!.Open() : null),
+                OpenRecoveryIceVideo = _ice?.OpenRecoveryPath is { } open ? (_, n) => open(n) : tcpReconnect ? (_, _) => _ice!.Open() : null,
                 AdditionalDirectEndpoints = stalledDirect is null ? null : [new("127.0.0.1", ((IPEndPoint)stalledDirect.LocalEndpoint).Port)],
                 RequestDirectTcp = expectDirectTcp || !_relayOnly && _ice is not ({ ExpectUdp: false } or { BackgroundRecovery: true }),
                 AllowLoopbackDirectCandidatesForTests = true,
@@ -81,7 +81,7 @@ internal static partial class DeviceRelayChecks
                 RequestClipboardRecovery = true,
                 RequestVideoScaling = _ice is null,
                 RequestPointerSync = _ice is null,
-                OpenIceVideo = _ice?.Open,
+                OpenIceVideo = _ice is null ? null : _ => _ice.Open(),
                 RequestQuicFile = _ice?.RequestFile == true,
                 RequestQuicAttachments = _ice?.RequestFile == true,
                 RequestQuicControl = _ice?.RequestControl == true,
@@ -438,8 +438,8 @@ internal static partial class DeviceRelayChecks
                 result = await retryProbe;
                 await Wire.Write(viewer.Control, result, _ct);
                 foreach (string message in iceDiagnostics) Console.WriteLine(message);
-                if (!iceDiagnostics.Contains($"ice_recovery_nomination result=failed attempt={state.Upgrade.Sequence}") ||
-                    !iceDiagnostics.Contains($"ice_recovery_quic result=staged attempt={retry.Sequence}"))
+                if (!iceDiagnostics.Any(line => line.StartsWith($"ice_nomination result=failed attempt={state.Upgrade.Sequence} ", StringComparison.Ordinal)) ||
+                    !iceDiagnostics.Any(line => line.StartsWith($"ice_recovery_quic result=staged attempt={retry.Sequence} ", StringComparison.Ordinal)))
                     throw new IOException("Viewer ICE diagnostics did not distinguish the cancelled attempt from the staged retry");
                 Console.WriteLine($"PASS TCP video continued during the ICE retry cooldown: frames={tcpFrames}");
                 Console.WriteLine("PASS interrupted background ICE releases the old attempt and offers a fresh ticket without reconnecting");
@@ -509,8 +509,8 @@ internal static partial class DeviceRelayChecks
             if (ice.FailQuicAfterNomination)
             {
                 foreach (string message in iceDiagnostics) Console.WriteLine(message);
-                if (!iceDiagnostics.Contains($"ice_recovery_nomination result=nominated attempt={state.Upgrade.Sequence}") ||
-                    !iceDiagnostics.Contains($"ice_recovery_quic result=failed attempt={state.Upgrade.Sequence}"))
+                if (!iceDiagnostics.Any(line => line.StartsWith($"ice_nomination result=nominated attempt={state.Upgrade.Sequence} ", StringComparison.Ordinal)) ||
+                    !iceDiagnostics.Any(line => line.StartsWith($"ice_recovery_quic result=failed attempt={state.Upgrade.Sequence} ", StringComparison.Ordinal)))
                     throw new IOException("Viewer ICE diagnostics did not identify the failed QUIC attachment");
             }
             if (viewer.ControlUsesQuic ||
@@ -1053,7 +1053,7 @@ internal static partial class DeviceRelayChecks
                 Transport = newTransport,
                 PathPreference = pathCache is null ? ConnectionPathPreference.Automatic : ConnectionPathPreference.RelayOnly,
                 Network = pathCache is null ? state.ReplacementNetwork : NetworkMode.Auto,
-                OpenIceVideo = pathCache is null ? null : () => throw new InvalidOperationException("Relay-only attempted ICE"),
+                OpenIceVideo = pathCache is null ? null : _ => throw new InvalidOperationException("Relay-only attempted ICE"),
                 ConnectQuic = pathCache is null ? null : (_, _) => throw new InvalidOperationException("Relay-only attempted QUIC"),
                 DirectPathCache = pathCache,
                 DeviceProfileId = profile,

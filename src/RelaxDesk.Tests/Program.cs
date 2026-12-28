@@ -98,6 +98,8 @@ switch (args)
         Console.WriteLine($"PASS {WorkerRestartChecks.Run()} worker restart checks"); return;
     case ["--host-listen"]:
         await HostListenChecks.Run(); return;
+    case ["--ice-native-family"]:
+        await IceCandidateChecks.Native(); return;
     case ["--ice-candidates"]:
         IceCandidateChecks.Run(); return;
     case ["--session-attachment"]:
@@ -284,7 +286,7 @@ if (args is ["--relay-background-ice-delay-loss", var lossyRecoveryHostPath])
 if (args is ["--relay-background-ice-quic-failure", var failedQuicRecoveryHostPath])
 {
     await DeviceDirectoryChecks.Run(failedQuicRecoveryHostPath,
-        new(() => LibjuiceIceVideoPath.TryOpen() ?? throw new IOException("ICE agent missing"),
+        new(() => LibjuiceIceVideoPath.TryOpen(AddressFamilyPreference.PreferIPv6) ?? throw new IOException("ICE agent missing"),
             (_, _) => throw new IOException("Simulated QUIC attachment failure"), false,
             BackgroundRecovery: true, FailQuicAfterNomination: true));
     return;

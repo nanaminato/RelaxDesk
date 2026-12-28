@@ -41,7 +41,15 @@ git -C "$msquic" submodule update --init submodules/quictls
 options=(-G Ninja "-DCMAKE_TOOLCHAIN_FILE=$toolchain" "-DANDROID_ABI=$abi" -DANDROID_PLATFORM=android-29
     -DANDROID_STL=c++_static -DCMAKE_BUILD_TYPE=Release -DCMAKE_SHARED_LINKER_FLAGS=-Wl,-z,max-page-size=16384)
 quic_build="$root/build/android-native-build/$abi/quic"
-juice_build="$root/build/android-native-build/$abi/ice"
+patch="$root/third_party/libjuice/patches/0001-address-family-preference.patch"
+digest="$(sha256sum "$patch" | cut -d' ' -f1)"
+compiler="$(sha256sum "$ANDROID_NDK_ROOT/source.properties" | cut -d' ' -f1)"
+juice_build="$root/build/android-native-build/$abi/ice-$(echo "$digest-$compiler" | sha256sum | cut -c1-24)"
+patched="$juice_build/source"
+mkdir -p "$patched"
+git -C "$juice" -c core.autocrlf=false archive HEAD | tar -x -C "$patched"
+git -C "$patched" apply --no-index --check "$patch"
+git -C "$patched" apply --no-index "$patch"
 stage="$root/build/android-native/$abi"
 cmake -S src/RelaxDesk.Mobile.Native -B "$quic_build" "${options[@]}" "-DMSQUIC_SOURCE_DIR=$root_cmake/build/android-msquic" \
     -DQUIC_TLS_LIB=quictls -DQUIC_USE_SYSTEM_LIBCRYPTO=OFF
@@ -58,11 +66,15 @@ if [[ "$host_platform" == windows-x86_64 ]]; then
 else
     cmake --build "$quic_build" --target relaxdesk_quic_client --parallel
 fi
-cmake -S "$juice" -B "$juice_build" "${options[@]}" -DNO_TESTS=ON
+cmake -S "$patched" -B "$juice_build" "${options[@]}" -DNO_TESTS=ON
 cmake --build "$juice_build" --target juice --parallel
 mkdir -p "$stage/notices"
 cp "$quic_build/librelaxdesk_quic_client.so" "$stage/"
+llvm-nm -D --defined-only "$juice_build/libjuice.so" > "$juice_build/exports.txt"
+grep -q ' T juice_set_address_preference$' "$juice_build/exports.txt"
+grep -q ' T juice_get_selected_candidates$' "$juice_build/exports.txt"
 cp "$juice_build/libjuice.so" "$stage/"
+printf 'revision=%s\npatch=%s\nabi=%s\ntoolchain=%s\n' "$(git -C "$juice" rev-parse HEAD)" "$digest" "$abi" "$compiler" > "$stage/libjuice-build.txt"
 cp "$msquic/LICENSE" "$stage/notices/MsQuic-LICENSE"
 cp "$msquic/THIRD-PARTY-NOTICES" "$stage/notices/MsQuic-THIRD-PARTY-NOTICES"
 cp "$msquic/submodules/quictls/LICENSE.txt" "$stage/notices/QuicTLS-LICENSE"

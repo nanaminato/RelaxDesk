@@ -51,7 +51,9 @@ public record Packet(string Kind, long Sequence = 0, int Width = 0, int Height =
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Av1 = false,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Guid? SignInGrant = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool EndAfterSignIn = false,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool HevcHdr = false)
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool HevcHdr = false,
+    [property: JsonPropertyName("addressFamilyPreference"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    string? AddressFamilyPreference = null)
 {
     public override string ToString() => $"Packet kind={Kind} sequence={Sequence} (payload redacted)";
 
@@ -67,7 +69,7 @@ public record Packet(string Kind, long Sequence = 0, int Width = 0, int Height =
         && ClipboardPull is null && PointerSync is null && SkipUnchanged is null && Pointer is null && !LockedConsoleSas && !RdpTakeover
         && DirectTcp is null && ClientPlatform is null && ClipboardImagePull is null && MicrophoneFormat is null
         && MicrophoneUnavailable is null && VideoLimits == VideoPolicyLimits.None && VideoProfile is null
-        && !RequestEncoderStatus && EncoderStatus is null && !HevcHdr && !Hevc && !Av1 && SignInGrant is null && !EndAfterSignIn;
+        && !RequestEncoderStatus && EncoderStatus is null && !HevcHdr && !Hevc && !Av1 && SignInGrant is null && !EndAfterSignIn && AddressFamilyPreference is null;
 
     internal bool HasOnlyInputV2Fields() => QueryVideoQueue is null && HasCommonOptionalFieldsEmpty();
 
@@ -212,7 +214,8 @@ public static class Wire
             await stream.ReadExactlyAsync(body.AsMemory(0, length), ct);
             packet = JsonSerializer.Deserialize(body.AsSpan(0, length), PacketJsonContext.Default.Packet);
             if (packet is null || string.IsNullOrWhiteSpace(packet.Kind)) throw new InvalidDataException("Missing packet type");
-            if (packet.Kind is TotpExchange.Challenge or TotpExchange.Response or TotpExchange.Cancelled or
+            if (FullControlProtocol.IsRequest(packet.Kind) || packet.Kind == FullControlProtocol.PasswordRequest ||
+                packet.Kind is TotpExchange.Challenge or TotpExchange.Response or TotpExchange.Cancelled or
                 TotpExchange.Accepted or TotpExchange.Rejected or TextInjectionProtocol.StatusKind or
                 AdmissionFeedback.Capability or AdmissionFeedback.Receipt ||
                 packet.Kind == "input-v2" && packet.Input?.TextMode is not null)

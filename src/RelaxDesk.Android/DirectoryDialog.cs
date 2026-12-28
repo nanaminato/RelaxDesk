@@ -594,6 +594,7 @@ public sealed partial class MainActivity
                     Relay = route,
                     StunHost = stun,
                     AdditionalEndpoints = additional.Length == 0 ? null : additional,
+                    AddressPreference = path.Family(),
                     PathPreference = preference,
                     RequiredDirectEndpoint = required
                 };

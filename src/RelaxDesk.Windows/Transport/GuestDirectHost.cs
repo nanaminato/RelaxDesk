@@ -53,7 +53,7 @@ public static class GuestDirectHost
             CryptographicOperations.ZeroMemory(password);
         }
         using (quic)
-        using (var ice = LibjuiceIceVideoPath.TryOpen(new(IPAddress.Loopback, quic.Port))
+        using (var ice = LibjuiceIceVideoPath.TryOpen(AddressFamilyPreference.PreferIPv6, new(IPAddress.Loopback, quic.Port))
             ?? throw new IOException("Host ICE unavailable"))
         {
             var binding = await GuestSignalClient.Listen(target, identity, ice, certificate.RawData, consent, ct)

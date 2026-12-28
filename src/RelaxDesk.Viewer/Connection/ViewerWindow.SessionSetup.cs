@@ -408,6 +408,7 @@ public sealed partial class ViewerWindow
                 OfferH264444SixThreads = H264444Codec.CanUseSixThreads,
                 OfferH264444ShortGop = window._smoke?.BitmapProbeChromaShortGop == true,
                 Transport = (ISessionTransport?)guest ?? window._smoke?.BitmapProbeTransport ?? relay,
+                AddressPreference = guest is null ? target.AddressPreference : AddressFamilyPreference.PreferIPv6,
                 PathPreference = guest is null ? target.PathPreference : ConnectionPathPreference.Automatic,
                 RequiredDirectEndpoint = target.RequiredDirectEndpoint,
                 ResumeSignInGrant = target.ResumeSignInGrant,
@@ -415,10 +416,10 @@ public sealed partial class ViewerWindow
                 DeviceProfileId = target.DeviceProfileId,
                 DirectPathCache = guest is null ? ApprovedDirectPathCache.Desktop : null,
                 RequestTotp = window.RequestTotpCode,
-                OpenIceVideo = relay is null ? null : () => LibjuiceIceVideoPath.TryOpen(),
-                OpenRecoveryIceVideo = relay is null ? null : attempt => LibjuiceIceVideoPath.TryOpen(stunAttempt: attempt),
+                OpenIceVideo = relay is null ? null : preference => LibjuiceIceVideoPath.TryOpen(preference),
+                OpenRecoveryIceVideo = relay is null ? null : (preference, attempt) => LibjuiceIceVideoPath.TryOpen(preference, stunAttempt: attempt),
                 RecoverDirectQuicAfterTcpReconnect = target.RecoverUdpAfterTcpReconnect && relay is null,
-                RecoverIceAfterTcpReconnect = target.RecoverUdpAfterTcpReconnect && LibjuiceIceVideoPath.Available,
+                RecoverIceAfterTcpReconnect = target.RecoverUdpAfterTcpReconnect,
                 RequestedFeatures = target.Features,
                 RequestPointerCompression = true,
                 RequestPointerSync = window._requestPointerSyncForVerification,
@@ -617,7 +618,7 @@ public sealed partial class ViewerWindow
                     window._outgoing.CoalescedMoves - initialCoalescedMoves, _connection.VideoTransportRevision,
                     Interlocked.Read(ref window._droppedPointerMoves) - initialDroppedPointerMoves,
                     Volatile.Read(ref window._viewportVideoWidth), Volatile.Read(ref window._viewportVideoHeight),
-                    _connection.ReadSessionPaths(), AttachmentPaths(), AudioStatistics(), KeyframeRequests: Volatile.Read(ref _keyframeRequests), Latency: _connection.Latency);
+                    _connection.ReadConfirmedPaths(), AttachmentPaths(), AudioStatistics(), KeyframeRequests: Volatile.Read(ref _keyframeRequests), Latency: _connection.Latency);
             }, new(_connection.DirectControlEndpoint?.ToString() ?? window.SessionEndpoint, DateTimeOffset.UtcNow,
                 DiagnosticCorrelation.Current, target.UserName is null ? Strings.Get("Viewer.AuthModeApproval") : Strings.Get("Viewer.AuthModePassword"),
                 _connection.InputVersion, _connection.DisplayVersion, _connection.VideoVersion, [.. _connection.Features]));

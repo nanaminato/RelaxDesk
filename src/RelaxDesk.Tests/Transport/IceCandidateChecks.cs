@@ -74,15 +74,46 @@ static class IceCandidateChecks
                                                             "a=candidate:reserved 1 UDP 30 0.1.2.3 48210 typ host\r\n");
         Check(unique == Credentials + "a=candidate:high 1 UDP 20 10.0.0.2 48210 typ host\r\na=end-of-candidates\r\n",
             "Duplicate endpoints, reserved or interface-scoped routes were accepted");
+        foreach (var preference in Enum.GetValues<AddressFamilyPreference>())
+        {
+            Check(AddressPreference.Parse(preference.WireName()) == preference, "Address preference wire value");
+            var json = System.Text.Json.JsonSerializer.Serialize(preference);
+            Check(json == $"\"{preference.WireName()}\"", "Noncanonical address preference");
+        }
+        Check(IceVideoProtocol.ValidateRemote(unique, AddressFamilyPreference.IPv6Only) is null, "IPv4 leaked through IPv6Only");
+        Check(IceVideoProtocol.FilterLocalDescription(raw, AddressFamilyPreference.IPv6Only) is { } only &&
+              !only.Contains("10.0.0.") && only.Contains("fd00::2"), "Filter before quota");
+        Check(IceVideoProtocol.ParseSelected("a=candidate:x 1 UDP 22 ::ffff:192.0.2.2 33 typ prflx")?.Diagnostic ==
+              "remote_family=v4 remote_type=prflx" && IceVideoProtocol.ParseSelected("broken") is null, "Selected peer evidence");
         string? diagnostic = null;
         using var path = new FixedCandidates(raw);
         var gathered = IceVideoProtocol.GatherRecoveryDescription(path, CancellationToken.None, message => diagnostic = message)
             .GetAwaiter().GetResult();
         Check(gathered == offer && diagnostic is not null && diagnostic.StartsWith(
-                  "ice_recovery_gather result=ready host=22 srflx=2 ipv4=22 ipv6=2 elapsed_ms=", StringComparison.Ordinal) &&
+                  "ice_gather result=ready host=22 srflx=2 ipv4=22 ipv6=2 elapsed_ms=", StringComparison.Ordinal) &&
               int.TryParse(diagnostic[(diagnostic.LastIndexOf('=') + 1)..], out _),
             "Recovery diagnostic must report only counts of filtered candidates and elapsed time");
         Console.WriteLine("PASS ICE candidate quota, native description cap, family and source balance, and recovery diagnostic privacy");
+    }
+
+    public static async Task Native()
+    {
+        LibjuiceIceVideoPath.RequireRuntime();
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(12));
+        var ct = deadline.Token;
+        await Task.WhenAll(Enum.GetValues<AddressFamilyPreference>().Select(async preference =>
+        {
+            var family = preference.PreferredFamily();
+            string bind = family == System.Net.Sockets.AddressFamily.InterNetwork ? "127.0.0.1" : "::1";
+            using var a = new LibjuiceIceVideoPath(preference, null, null, 3478, bind);
+            using var b = new LibjuiceIceVideoPath(preference, null, null, 3478, bind);
+            string offer = IceVideoProtocol.FilterDescription(await a.Gather(ct)) ?? throw new IOException("Empty offer");
+            string answer = IceVideoProtocol.FilterDescription(await b.Gather(ct)) ?? throw new IOException("Empty answer");
+            bool[] nominated = await Task.WhenAll(a.Nominate(answer, ct), b.Nominate(offer, ct));
+            Check(nominated.All(ok => ok) && a.SelectedRemote?.Family == family && b.SelectedRemote?.Family == family,
+                "Missing or incorrect remote family after nomination");
+        }));
+        Console.WriteLine("PASS four concurrent libjuice preferences and remote candidate queries");
     }
 
     private sealed class FixedCandidates(string description) : IIceVideoPath

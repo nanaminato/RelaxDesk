@@ -93,6 +93,10 @@ public sealed partial class ViewerWindow
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             Text = string.Join(Environment.NewLine, device?.AdditionalEndpoints ?? [])
         };
+        var family = new ComboBox { SelectedValuePath = "Tag" };
+        foreach (var option in Enum.GetValues<AddressFamilyPreference>())
+            family.Items.Add(LocalizedText.Bind(new ComboBoxItem { Tag = option }, "Content", "Devices." + option));
+        family.SelectedValue = device?.AddressPreference ?? AddressFamilyPreference.PreferIPv6;
         var path = new ComboBox { SelectedValuePath = "Tag" };
         path.Items.Add(LocalizedText.Bind(new ComboBoxItem { Tag = ConnectionPathPreference.Automatic }, "Content", "Common.Automatic"));
         path.Items.Add(LocalizedText.Bind(new ComboBoxItem { Tag = ConnectionPathPreference.DirectOnly }, "Content", "Devices.DirectOnly"));
@@ -105,7 +109,7 @@ public sealed partial class ViewerWindow
         };
 
         var aliases = (device?.AdditionalDirectoryAliases ?? []).ToList();
-        ConfigureComputerEditor(device, name, additionalAddresses, path, requiredAddress,
+        ConfigureComputerEditor(device, name, additionalAddresses, path, family, requiredAddress,
             directories ?? [], rememberDirectory, manageDirectories, aliases);
 
         connect.Visibility = Visibility.Collapsed;
@@ -152,11 +156,13 @@ public sealed partial class ViewerWindow
                 return;
             }
             var pathPreference = (ConnectionPathPreference)path.SelectedValue;
+            var addressPreference = (AddressFamilyPreference)family.SelectedValue;
             ConnectionEndpoint? required = null;
             switch (pathPreference)
             {
                 case ConnectionPathPreference.SpecifiedDirect when
-                    !DirectEndpointList.TryParseSingle(requiredAddress.Text, out required):
+                    !DirectEndpointList.TryParseSingle(requiredAddress.Text, out required) ||
+                    System.Net.IPAddress.TryParse(required?.Address, out var ip) && !addressPreference.Allows(ip):
                     connectionOptions.SelectedIndex = 0;
                     LocalizedText.Bind<TextBlock>(status, "Text", "Devices.RequiredEndpointInvalid");
                     requiredAddress.Focus();
@@ -177,7 +183,7 @@ public sealed partial class ViewerWindow
                 _preferences with { LoginNames = [] }, null,
                 device?.Favorite ?? false, device?.CreatedAt ?? DateTimeOffset.UtcNow, device?.LastConnectedAt)
                 { AdditionalEndpoints = additional.Length == 0 ? null : additional,
-                    PathPreference = pathPreference, RequiredDirectEndpoint = required };
+                    AddressPreference = addressPreference, PathPreference = pathPreference, RequiredDirectEndpoint = required };
             if (device is not null && device.TrustKey == record.TrustKey &&
                 device.Relay?.HostFingerprint == record.Relay?.HostFingerprint && _pendingTrustReset is null)
                 record = record with
@@ -210,7 +216,7 @@ public sealed partial class ViewerWindow
     }
 
     private void ConfigureComputerEditor(SavedComputer? device, TextBox name, TextBox additionalAddresses,
-        ComboBox path, TextBox requiredAddress,
+        ComboBox path, ComboBox family, TextBox requiredAddress,
         IReadOnlyList<DeviceDirectorySettings> directories, Func<DeviceDirectorySettings, Task>? rememberDirectory,
         Func<Window, IReadOnlyList<DeviceDirectorySettings>>? manageDirectories, List<DeviceRelayTarget> aliases)
     {
@@ -329,6 +335,10 @@ public sealed partial class ViewerWindow
         }
         var pathField = Field(path, "Devices.PathPreference");
         form.Children.Add(pathField);
+        form.Children.Add(Field(family, "Devices.AddressPreference"));
+        var familyHelp = new TextBlock { TextWrapping = TextWrapping.Wrap, FontSize = 12.5, LineHeight = 19 };
+        familyHelp.SetResourceReference(TextBlock.ForegroundProperty, "ControlTextSecondary");
+        form.Children.Add(familyHelp);
         var requiredAddressField = Field(requiredAddress, "Devices.RequiredEndpoint");
         advancedRoutes.Children.Add(requiredAddressField);
         var advancedRoutesPanel = LocalizedText.Bind(new Expander
@@ -342,6 +352,8 @@ public sealed partial class ViewerWindow
             Equals(item.Tag, ConnectionPathPreference.RelayOnly));
         void UpdateRequiredAddress()
         {
+            family.IsEnabled = path.SelectedValue is not ConnectionPathPreference.RelayOnly;
+            LocalizedText.Bind(familyHelp, "Text", family.IsEnabled ? "Devices.AddressHelp" : "Devices.AddressRelay");
             bool specified = path.SelectedValue is ConnectionPathPreference.SpecifiedDirect;
             requiredAddressField.Visibility = specified ? Visibility.Visible : Visibility.Collapsed;
             if (specified) advancedRoutesPanel.IsExpanded = true;
@@ -537,7 +549,7 @@ public sealed partial class ViewerWindow
             credential.Password, RequestedFeatures(), _preferences.FullScreen, Network: network, FullControl: true,
             UserName: credential.UserName, Relay: relay, RgbLossless: _preferences.RgbLossless, H264444: _preferences.H264444,
             AdditionalDirectEndpoints: directEndpoints, DeviceProfileId: device.Id, PathPreference: device.PathPreference,
-            RequiredDirectEndpoint: device.RequiredDirectEndpoint, DirectoryAliases: aliases,
+            AddressPreference: device.AddressPreference, RequiredDirectEndpoint: device.RequiredDirectEndpoint, DirectoryAliases: aliases,
             Hevc444: _preferences.Hevc444, HybridTextRefinement: _preferences.HybridTextRefinement, ChromaBackend: _preferences.ChromaBackend);
 
         Show();

@@ -133,7 +133,7 @@ internal static partial class VideoHostSession
                     if (!_iceRecovery || !QuicRecoveryProtocol.IsIceDescription(packet) ||
                         packet.Sequence > Interlocked.Read(ref _lastRecoveryOffer) ||
                         pendingIce?.Attempt == packet.Sequence &&
-                        !pendingIce.IceDescription.TrySetResult(IceVideoProtocol.FilterDescription(packet.Text)))
+                        !pendingIce.IceDescription.TrySetResult(IceVideoProtocol.ValidateRemote(packet.Text, RelaxDesk.Core.Connection.AddressPreference.Parse(hello.AddressFamilyPreference))))
                         throw new InvalidDataException("Unexpected ICE recovery description");
                     return true;
                 }

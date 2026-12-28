@@ -11,7 +11,7 @@ namespace RelaxDesk.Core.Connection;
 
 public sealed partial class SessionClient
 {
-    private sealed record RecoveredVideoPath(IQuicDatagrams Datagrams, IIceVideoPath? Ice, OpusAudioDatagrams? AudioRoot) : IDisposable
+    private sealed record RecoveredVideoPath(IQuicDatagrams Datagrams, IIceVideoPath? Ice, OpusAudioDatagrams? AudioRoot, long Attempt, long Started) : IDisposable
     {
         public void Dispose()
         {
@@ -105,6 +105,7 @@ public sealed partial class SessionClient
     {
         using var recoveryLifetime = LinkLifetime(cancellation);
         cancellation = recoveryLifetime.Token;
+        long started = System.Diagnostics.Stopwatch.GetTimestamp();
         long previous = Interlocked.Read(ref _lastQuicRecoveryAttempt);
         bool valid = _supportsIceRecovery ? sendDescription is not null && QuicRecoveryProtocol.IsIceOffer(offer, previous) :
             QuicRecoveryProtocol.IsOffer(offer, previous);
@@ -114,12 +115,12 @@ public sealed partial class SessionClient
         IIceVideoPath? recoveryIce = null;
         var diagnostic = _supportsIceRecovery ? IceRecoveryDiagnostic : null;
         string stage = "agent";
-        void Report(string message) => diagnostic?.Invoke($"{message} attempt={offer.Sequence}");
+        void Report(string message) => ReportIce(message, offer.Sequence);
         try
         {
             if (_supportsIceRecovery)
             {
-                recoveryIce = OpenRecoveryIceVideo is { } openRecovery ? openRecovery(offer.Sequence - 1) : OpenIceVideo?.Invoke();
+                recoveryIce = OpenRecoveryIceVideo is { } openRecovery ? openRecovery(AddressPreference, offer.Sequence - 1) : OpenIceVideo?.Invoke(AddressPreference);
                 stage = "gather";
                 string? description = recoveryIce is null ? null :
                     await IceVideoProtocol.GatherRecoveryDescription(recoveryIce, cancellation, diagnostic is null ? null : Report);
@@ -131,8 +132,10 @@ public sealed partial class SessionClient
                 if (description is null)
                     return QuicRecoveryProtocol.Result(offer.Sequence, 0);
                 stage = "nomination";
-                bool nominated = await recoveryIce!.Nominate(IceVideoProtocol.FilterDescription(offer.Text)!, nomination.Token);
-                Report(nominated ? "ice_recovery_nomination result=nominated" : "ice_recovery_nomination result=failed");
+                var remote = IceVideoProtocol.ValidateRemote(offer.Text, AddressPreference);
+                bool nominated = remote is not null && await recoveryIce!.Nominate(remote, nomination.Token);
+                if (nominated) Report("ice_selected " + (recoveryIce!.SelectedRemote?.Diagnostic ?? "remote_family=unknown remote_type=unknown"));
+                Report(nominated ? "ice_nomination result=nominated" : "ice_nomination result=failed");
                 if (!nominated) return QuicRecoveryProtocol.Result(offer.Sequence, 0);
             }
             stage = "quic";
@@ -149,7 +152,7 @@ public sealed partial class SessionClient
                 AdaptiveReorder = AdaptiveReorder, StripedRepair = StripedRepair,
                 PredictionRepair = PredictionRepair, PredictionRepaired = PredictionRepaired
             };
-            var recovered = new RecoveredVideoPath(candidate, recoveryIce, audioRoot);
+            var recovered = new RecoveredVideoPath(candidate, recoveryIce, audioRoot, offer.Sequence, started);
             if (Video is not AutoFallbackVideoChannel automatic ||
                 Interlocked.CompareExchange(ref _recoveredVideoPath, recovered, null) is not null)
             {

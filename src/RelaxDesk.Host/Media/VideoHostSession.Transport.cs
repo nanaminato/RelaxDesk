@@ -286,7 +286,7 @@ internal static partial class VideoHostSession
                 using var candidate = OpenDatagrams();
                 if (candidate is null) continue;
                 using var recoveryIce = _iceRecovery
-                    ? LibjuiceIceVideoPath.TryOpen(new IPEndPoint(IPAddress.Loopback, candidate.Port), diagnostic: HostSessionLog.Write, stunAttempt: attempt - 1,
+                    ? LibjuiceIceVideoPath.TryOpen(AddressPreference.Parse(hello.AddressFamilyPreference), new IPEndPoint(IPAddress.Loopback, candidate.Port), diagnostic: HostSessionLog.Write, stunAttempt: attempt - 1,
                         outboundProbe: DiagnosticLogSetting.Host.Detailed
                             ? message => HostSessionLog.WriteSample($"{message} attempt={attempt}") : null)
                     : null;
@@ -398,9 +398,11 @@ internal static partial class VideoHostSession
                 }
                 if (!await nominated)
                 {
-                    HostSessionLog.Write("ice_recovery_nomination result=failed");
+                    HostSessionLog.Write("ice_nomination result=failed");
                     return false;
                 }
+                HostSessionLog.Write($"ice_selected attempt={current.Attempt} " +
+                    (recoveryIce.SelectedRemote?.Diagnostic ?? "remote_family=unknown remote_type=unknown"));
                 return true;
             }
             catch (OperationCanceledException) when (!attemptToken.IsCancellationRequested)

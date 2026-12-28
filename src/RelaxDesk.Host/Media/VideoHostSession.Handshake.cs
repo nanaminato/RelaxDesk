@@ -387,11 +387,12 @@ internal static partial class VideoHostSession
             _iceRecovery = !_lockedConsole && backend != "test-udp-unavailable" &&
                 Environment.GetEnvironmentVariable("RELAXDESK_DISABLE_BACKGROUND_ICE") != "1" &&
                 (_iceAfterTcpReconnect || hello.IceVideo == true &&
-                    hello.Capabilities?.Contains(QuicRecoveryProtocol.IceCapability) == true) && LibjuiceIceVideoPath.Available;
+                    hello.Capabilities?.Contains(QuicRecoveryProtocol.IceCapability) == true);
+            if (_iceRecovery || hello.IceVideo == true) LibjuiceIceVideoPath.RequireRuntime();
 
             _datagrams = _iceRecovery || _directAfterTcpReconnect ? null : OpenDatagrams();
             _iceVideo = hello.IceVideo == true && _datagrams is not null
-                ? LibjuiceIceVideoPath.TryOpen(new IPEndPoint(IPAddress.Loopback, _datagrams.Port), diagnostic: HostSessionLog.Write) : null;
+                ? LibjuiceIceVideoPath.TryOpen(AddressPreference.Parse(hello.AddressFamilyPreference), new IPEndPoint(IPAddress.Loopback, _datagrams.Port), diagnostic: HostSessionLog.Write) : null;
 
             var chromaBackend = hello.Capabilities?.Contains(MediaProtocol.ChromaFfmpegBackend) == true
                 ? ChromaBackendPreference.FfmpegSubprocess : ChromaBackendPreference.InProcess;
@@ -640,7 +641,7 @@ internal static partial class VideoHostSession
                 bool bothFamilies = splitStack || listening.AddressFamily == AddressFamily.InterNetworkV6 && listener.Server.DualMode;
                 var existing = await ExistingTcpMappings.Discover(listening, bothFamilies, _attach.Token);
                 await DirectTcpCandidates.Send(control, listening, bothFamilies, _attach.Token,
-                    Environment.GetEnvironmentVariable("RELAXDESK_PUBLIC_TCP_ENDPOINTS"), existing, HostSessionLog.Write);
+                    Environment.GetEnvironmentVariable("RELAXDESK_PUBLIC_TCP_ENDPOINTS"), existing, HostSessionLog.Write, AddressPreference.Parse(hello.AddressFamilyPreference));
             }
 
             if (_offerQuic)
@@ -885,11 +886,6 @@ internal static partial class VideoHostSession
                     hello.Network is not (NetworkMode.Auto or NetworkMode.Udp)) return null;
             if (hello.IceVideo is not null && (hello.IceVideo != true || hello.Network != NetworkMode.Auto))
                 return null;
-            if (hello.IceVideo == true && !LibjuiceIceVideoPath.Available)
-            {
-                HostSessionLog.Write("ice_agent result=native-unavailable");
-                return null;
-            }
             try { return identity.Listen(hello.IceVideo == true ? IPAddress.Loopback : HostListenAddress.Normalize(((IPEndPoint)controlSocket.Client.LocalEndPoint!).Address)); }
             catch (Exception error) when (QuicDatagramAttachment.Recoverable(error))
             {

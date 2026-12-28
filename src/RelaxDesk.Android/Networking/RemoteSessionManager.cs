@@ -296,6 +296,7 @@ internal sealed class RemoteSessionManager
                     additionalDirectEndpoints: signIn.HasValue || preferRelayTcp && pathPreference != ConnectionPathPreference.DirectOnly ? null : additional,
                     directPathCache: network is not null && (!preferRelayTcp || pathPreference == ConnectionPathPreference.DirectOnly) && HasLanPermission()
                         ? AndroidDefaultNetworkWatch.DirectPaths : null,
+                    addressPreference: saved?.AddressPreference ?? directEntry.AddressPreference,
                     deviceProfileId: saved?.Id ?? Guid.Empty,
                     pathPreference: !signIn.HasValue ? pathPreference : signInRoute is null
                         ? ConnectionPathPreference.SpecifiedDirect : ConnectionPathPreference.RelayOnly,

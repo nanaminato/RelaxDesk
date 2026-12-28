@@ -14,6 +14,8 @@ public sealed record SavedComputer(Guid Id, string Name, ConnectionEndpoint? End
     public DeviceRelayTarget[]? AdditionalDirectoryAliases { get; init; }
     public string? VerifiedHostFingerprint { get; init; }
     public string? PreferredDisplay { get; init; }
+    [System.Text.Json.Serialization.JsonPropertyName("addressFamilyPreference")]
+    public AddressFamilyPreference AddressPreference { get; init; }
     public ConnectionPathPreference PathPreference { get; init; }
     public ConnectionEndpoint? RequiredDirectEndpoint { get; init; }
 

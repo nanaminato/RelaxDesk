@@ -147,6 +147,8 @@ public sealed partial class SessionClient
                     TargetHost = "RelaxDesk",
                     EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13
                 }, openToken);
+                if (kind == SessionStreamKind.Video && connection.DirectPeerAddress is { } peer)
+                    _tcpVideoFamily = HostListenAddress.Normalize(peer).AddressFamily;
                 return stream;
             }
             catch
@@ -166,6 +168,8 @@ public sealed partial class SessionClient
             if (expected.Length == 0 && (Transport is not null ||
                 !ConnectionHistory.TryEndpoint(host, port, out var primary) || required != primary))
                 throw new RequiredConnectionPathUnavailableException(PathPreference);
+            if (IPAddress.TryParse(required.Address, out var literal) && !AddressPreference.Allows(literal))
+                throw new InvalidDataException("Specified address conflicts with the selected address family");
             host = required.Address;
             port = required.Port;
             _usingDirectCandidate = true;
@@ -199,8 +203,8 @@ public sealed partial class SessionClient
         Control ??= await Open(SessionStreamKind.Control, "control", approvalOnly);
         if (_directPeerAddress is not null) DirectControlEndpoint = new(_directPeerAddress.ToString(), port);
 
-        IIceVideoPath? initialIce = !relayOnly && ConnectQuic is not null && _directPeerAddress is null && Network == NetworkMode.Auto
-            ? OpenIceVideo?.Invoke() : null;
+        IIceVideoPath? initialIce = !relayOnly && !directOnly && ConnectQuic is not null && _directPeerAddress is null && Network == NetworkMode.Auto
+            ? OpenIceVideo?.Invoke(AddressPreference) : null;
         if (initialIce is not null)
         {
             lock (_ownedStreams)
@@ -351,6 +355,7 @@ public sealed partial class SessionClient
             ConnectionStepChanged?.Invoke("password-request");
             await Wire.Write(Control, new Packet(
                 userName is not null ? FullControlProtocol.PasswordRequest : approvalOnly ? FullControlProtocol.Request : FullControlProtocol.PinnedRequest,
+                AddressFamilyPreference: AddressPreference.WireName(),
                 Data: secret,
                 Text: userName ?? (approvalOnly ? Convert.ToHexString(RandomNumberGenerator.GetBytes(16)) : token),
                 ReconnectOnly: reconnectOnly,
@@ -453,11 +458,11 @@ public sealed partial class SessionClient
             PinnedControlCandidates.Path? path;
             try
             {
-                path = await PinnedControlCandidates.Probe(endpoints, expected, token, Eligible, Expires);
+                path = await PinnedControlCandidates.Probe(endpoints, expected, token, Eligible, Expires, AddressPreference);
                 if (path is not null && !Eligible(path.Source))
                 {
                     path.Dispose();
-                    path = await PinnedControlCandidates.Probe(configured, expected, token);
+                    path = await PinnedControlCandidates.Probe(configured, expected, token, preference: AddressPreference);
                 }
                 if (path is null && queryTarget is not null && cache?.IsCurrent(observedGeneration) != false)
                 {
@@ -475,7 +480,7 @@ public sealed partial class SessionClient
                     { discovered = []; }
                     path = await PinnedControlCandidates.Probe(discovered.Where(endpoint => DirectTcpCandidates.IsAdvertisable(endpoint.Address))
                         .Select(endpoint => new ConnectionEndpoint(endpoint.Address.ToString(), endpoint.Port)), expected, token,
-                        _ => cache?.IsCurrent(observedGeneration) != false, _ => generationEnd);
+                        _ => cache?.IsCurrent(observedGeneration) != false, _ => generationEnd, AddressPreference);
                     if (path is not null && cache?.IsCurrent(observedGeneration) == false)
                     {
                         path.Dispose();
@@ -499,7 +504,7 @@ public sealed partial class SessionClient
         if (chosen is not null && !configured.Contains(chosen.Source) && cache?.IsCurrent(observedGeneration) == false)
         {
             chosen.Dispose();
-            chosen = await PinnedControlCandidates.Probe(configured, expected, ct);
+            chosen = await PinnedControlCandidates.Probe(configured, expected, ct, preference: AddressPreference);
         }
         if (chosen is not null)
         {

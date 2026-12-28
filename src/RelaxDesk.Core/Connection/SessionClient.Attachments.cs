@@ -101,7 +101,7 @@ public sealed partial class SessionClient
             throw new IOException("Display video requires a verified direct Host endpoint");
         using var deadline = LinkLifetime(cancellation);
         deadline.CancelAfter(TimeSpan.FromSeconds(5));
-        var path = await PinnedControlCandidates.Probe([endpoint], VerifiedFingerprint, deadline.Token)
+        var path = await PinnedControlCandidates.Probe([endpoint], VerifiedFingerprint, deadline.Token, preference: AddressPreference)
             ?? throw new IOException("Direct display video attachment did not connect");
         try
         {
@@ -127,7 +127,7 @@ public sealed partial class SessionClient
         if (Volatile.Read(ref _verifiedAttachmentEndpoint) is not { } endpoint) return null;
         try
         {
-            return (await PinnedControlCandidates.Probe([endpoint], VerifiedFingerprint, cancellation))?.Stream;
+            return (await PinnedControlCandidates.Probe([endpoint], VerifiedFingerprint, cancellation, preference: AddressPreference))?.Stream;
         }
         catch (AuthenticationException) when (!cancellation.IsCancellationRequested)
         {
@@ -252,10 +252,10 @@ public sealed partial class SessionClient
         {
             int budget = 0;
             IQuicDatagrams? candidate = null;
+            bool direct = !requestIce || approval.IceVideo == true &&
+                await IceVideoProtocol.Exchange(Control, initialIce!, ct, message => ReportIce(message, 0), refresh: flags.IceRefresh);
             try
             {
-                bool direct = !requestIce || approval.IceVideo == true &&
-                    await IceVideoProtocol.Exchange(Control, initialIce!, ct, refresh: flags.IceRefresh);
                 if (direct) (candidate, budget) = await ProbeQuicMedia(approval.QuicPort, approval.QuicTicket!, ct);
                 else VideoFallback = "ice-direct-unavailable";
             }
@@ -330,7 +330,7 @@ public sealed partial class SessionClient
             Media = (standby ? null : directMedia) ?? await openStream(SessionStreamKind.Video, "media", false, null, null, null);
             await Wire.Write(Media, new Packet("media-v2", Text: approval.Text), ct);
             if ((await Wire.Read(Media, ct)).Kind != "media-approved-v2") throw new AuthenticationException("Media channel rejected");
-            if (UsesDirectTcpVideo) approvedDirectEndpoint = path!.Endpoint;
+            if (UsesDirectTcpVideo) approvedDirectEndpoint = _directVideoEndpoint = path!.Endpoint;
             if (approvedDirectEndpoint is { } verified)
                 Volatile.Write(ref _verifiedAttachmentEndpoint, new ConnectionEndpoint(verified.Address.ToString(), verified.Port));
             var tcpVideo = new TcpTlsVideoChannel(Media, DisplayVersion != 0, VideoVersion != 0);
@@ -488,7 +488,7 @@ public sealed partial class SessionClient
     private async Task<DirectTcpCandidates.VerifiedPath?> ProbeDirectTcpAsync(IPEndPoint[] endpoints, string expected, CancellationToken stop)
     {
         DirectTcpCandidates.VerifiedPath? path;
-        try { path = await DirectTcpCandidates.Probe(endpoints, expected, stop, AllowLoopbackDirectCandidatesForTests); }
+        try { path = await DirectTcpCandidates.Probe(endpoints, expected, stop, AllowLoopbackDirectCandidatesForTests, AddressPreference); }
         catch (OperationCanceledException) when (stop.IsCancellationRequested) { return null; }
         if (path is null) return null;
         lock (_ownedStreams)

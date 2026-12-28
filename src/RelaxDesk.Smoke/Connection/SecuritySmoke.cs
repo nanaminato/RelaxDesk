@@ -41,7 +41,7 @@ internal static class SecuritySmoke
                 return;
             }
             using var control = await Open(controlSocket, fingerprint);
-            var request = new Packet(FullControlProtocol.PinnedRequest, Text: token, Capabilities: ["h264"], Features: SessionCapabilities.All, InputVersion:InputProtocol.Version,DisplayVersion:DisplayProtocol.TopologyVersion,VideoVersion:VideoSettingsProtocol.Version);
+            var request = new Packet(FullControlProtocol.PinnedRequest, AddressFamilyPreference: "preferIPv6", Text: token, Capabilities: ["h264"], Features: SessionCapabilities.All, InputVersion:InputProtocol.Version,DisplayVersion:DisplayProtocol.TopologyVersion,VideoVersion:VideoSettingsProtocol.Version);
             if (mode == "--reject-video-version")
             {
                 await Wire.Write(control, request with { VideoVersion = VideoSettingsProtocol.Version - 1 }, timeout.Token);
