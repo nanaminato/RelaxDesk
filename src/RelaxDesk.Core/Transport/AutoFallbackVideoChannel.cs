@@ -137,29 +137,7 @@ internal sealed class AutoFallbackVideoChannel(
                 }
             }
 
-            long fallbackStarted = System.Diagnostics.Stopwatch.GetTimestamp();
-            MediaFrame recovered;
-            while (true)
-            {
-                TimeSpan remaining = TimeSpan.FromSeconds(5) - System.Diagnostics.Stopwatch.GetElapsedTime(fallbackStarted);
-                try { recovered = await pendingStandby.WaitAsync(remaining > TimeSpan.Zero ? remaining : TimeSpan.Zero, cancellation); }
-                catch (TimeoutException error)
-                {
-                    if (!pendingStandby.IsCompleted && tcp is not TcpTlsVideoChannel { ReadingLossless: true })
-                        throw new IOException("TCP fallback did not receive a frame before the deadline", error);
-                    // The validated RGB header arrived. Body reads now enforce both
-                    // a progress deadline and a total frame deadline on the TCP channel.
-                    recovered = await pendingStandby.WaitAsync(cancellation);
-                }
-                if (recovered.Sequence <= _lastUdpSequence || !MediaProtocol.CanStartPath(recovered))
-                {
-                    if (remaining <= TimeSpan.Zero) throw new IOException("No fresh TCP fallback key frame");
-                    _standbyFrame = pendingStandby = Observe(tcp.Read(CancellationToken.None));
-                    continue;
-                }
-                break;
-            }
-            diagnostic?.Invoke($"media_fallback phase=decodable sequence={_activeSequence} frame={recovered.Sequence} wait_ms={(long)System.Diagnostics.Stopwatch.GetElapsedTime(fallbackStarted).TotalMilliseconds}");
+            var recovered = await ReadStandbyStart(_activeSequence, _lastUdpSequence, cancellation);
             closeUdp();
             reportFallback(initialDirectTcp ? TcpVideoFallbackProtocol.Reason : reason);
             _standbyFrame = null;
@@ -211,10 +189,10 @@ internal sealed class AutoFallbackVideoChannel(
                 ResetRecovery();
                 closeUdp();
                 await RequestFallback(staged.Sequence, cancellation);
-                try { await _standbyFrame.WaitAsync(TimeSpan.FromSeconds(5), cancellation); }
-                catch (TimeoutException) when (tcp is TcpTlsVideoChannel { ReadingLossless: true }) { }
-                catch (TimeoutException timeout) { throw new IOException("Standby video timeout", timeout); }
-                break;
+                var resumed = await ReadStandbyStart(staged.Sequence, _lastTcpSequence, cancellation);
+                _standbyFrame = null;
+                _lastTcpSequence = resumed.Sequence;
+                return resumed;
             }
             _pendingRecovery = null;
             if (recovered.Sequence <= _lastTcpSequence || !MediaProtocol.CanStartPath(recovered)) continue;
@@ -235,6 +213,35 @@ internal sealed class AutoFallbackVideoChannel(
         _standbyFrame = null;
         _lastTcpSequence = frame.Sequence;
         return frame;
+    }
+
+    // The Host may have already switched by the time a candidate's first read
+    // fails. Both failure paths need a fresh starting frame on the standby stream.
+    private async Task<MediaFrame> ReadStandbyStart(long sequence, long lastFrame, CancellationToken cancellation)
+    {
+        long started = System.Diagnostics.Stopwatch.GetTimestamp();
+        while (true)
+        {
+            cancellation.ThrowIfCancellationRequested();
+            var remaining = TimeSpan.FromSeconds(5) - System.Diagnostics.Stopwatch.GetElapsedTime(started);
+            if (remaining <= TimeSpan.Zero) throw new IOException("No fresh TCP fallback key frame");
+            var pending = _standbyFrame ??= Observe(tcp.Read(CancellationToken.None));
+            MediaFrame frame;
+            try { frame = await pending.WaitAsync(remaining, cancellation); }
+            catch (TimeoutException error)
+            {
+                if (!pending.IsCompleted && tcp is not TcpTlsVideoChannel { ReadingLossless: true })
+                    throw new IOException("TCP fallback did not receive a frame before the deadline", error);
+                // A validated RGB body has independent progress and total deadlines.
+                frame = await pending.WaitAsync(cancellation);
+            }
+            if (frame.Sequence > lastFrame && MediaProtocol.CanStartPath(frame))
+            {
+                diagnostic?.Invoke($"media_fallback phase=decodable sequence={sequence} frame={frame.Sequence} wait_ms={(long)System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds}");
+                return frame;
+            }
+            _standbyFrame = null;
+        }
     }
 
     private async Task RequestFallback(long sequence, CancellationToken cancellation)

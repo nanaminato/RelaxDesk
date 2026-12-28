@@ -233,8 +233,13 @@ internal static partial class VideoHostSession
                 }
                 if (_recoveryVideo is { } path && path.Sequence == sequence)
                     AbortRecoveredPath(path, path.Adaptation.UnderLoss ? "udp-recovered-persistent-loss" : null);
-                else if (_currentProbe is { } pending && pending.Attempt == sequence)
+                else if (_currentProbe is { Cancelled: false } pending && pending.Attempt == sequence)
+                {
                     pending.Cancelled = true;
+                    // A failed candidate also waits for a fresh start on WSS.
+                    // Never disturb a different active recovered path.
+                    if (_recoveryVideo is null) Interlocked.Exchange(ref _forceKeyFrame, 1);
+                }
             }
         }
 

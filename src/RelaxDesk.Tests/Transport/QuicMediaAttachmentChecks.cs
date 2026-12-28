@@ -100,6 +100,7 @@ internal static class QuicMediaAttachmentChecks
             await VerifyPinnedQuic(timeout.Token);
             count++;
         }
+        await VerifyCandidateCancellation();
         await VerifyRecoveryDeadline();
         count++;
         await VerifySlowRgbFallback();
@@ -224,6 +225,36 @@ internal static class QuicMediaAttachmentChecks
         if (await Wire.Read(control, ct) != QuicRecoveryProtocol.Fallback(5))
             throw new IOException("A failed offer replaced the active fallback sequence");
         Console.WriteLine("PASS viewer fallback keeps active sequence and skips stale frames in both directions");
+    }
+
+    private static async Task VerifyCandidateCancellation()
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+        using var control = new MemoryStream();
+        var key = new MediaFrame(MediaCodec.H264, 50, 0, 1280, 720, true, false, 0, 0, [], [1]);
+        var standby = new TaskCompletionSource<MediaFrame>(TaskCreationOptions.RunContinuationsAsynchronously);
+        int reads = 0, closed = 0;
+        var tcp = new ReadChannel("TCP/TLS", _ => ++reads switch
+        {
+            1 => Task.FromResult(key),
+            2 => standby.Task,
+            3 => Task.FromResult(key with { Sequence = 51, KeyFrame = false }),
+            _ => Task.FromResult(key with { Sequence = 52 })
+        });
+        var udp = new ReadChannel("UDP", _ => Task.FromException<MediaFrame>(new IOException("Candidate lost")));
+        var channel = new AutoFallbackVideoChannel(null, tcp, control, () =>
+        {
+            closed++;
+            standby.SetResult(key with { Sequence = 49 });
+        }, _ => throw new IOException("Candidate was never active"), allowRecovery: true);
+        if ((await channel.Read(deadline.Token)).Sequence != 50 || !channel.StageRecovery(udp, 9))
+            throw new IOException("Could not stage lost candidate");
+        var fallback = await channel.Read(deadline.Token);
+        control.Position = 0;
+        if (fallback.Sequence != 52 || !fallback.KeyFrame || closed != 1 || reads != 4 ||
+            channel.TransportRevision != 0 || await Wire.Read(control, deadline.Token) != QuicRecoveryProtocol.Fallback(9))
+            throw new IOException($"Candidate failure resumed on stale or dependent standby frame {fallback.Sequence}");
+        Console.WriteLine("PASS failed first UDP read skips stale and dependent WSS frames without publishing a new path");
     }
 
     private static async Task VerifyRecoveryDeadline()
