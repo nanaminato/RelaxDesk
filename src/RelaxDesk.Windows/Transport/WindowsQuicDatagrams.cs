@@ -39,6 +39,10 @@ public sealed partial class WindowsQuicDatagrams : IQuicDatagrams, IQuicPathStat
     private static extern int Open([MarshalAs(UnmanagedType.LPWStr)] string runtime,
         nint certificate, [MarshalAs(UnmanagedType.LPStr)] string address, ref ushort port, int server, out Handle endpoint);
 
+    [DllImport(Library, EntryPoint = "rd_quic_open_relay", CallingConvention = CallingConvention.Cdecl)]
+    private static extern int OpenRelay([MarshalAs(UnmanagedType.LPWStr)] string runtime,
+        nint certificate, ref ushort port, int server, out Handle endpoint);
+
     [DllImport(Library, EntryPoint = "rd_quic_open_pfx", CallingConvention = CallingConvention.Cdecl)]
     private static extern int OpenPfx([MarshalAs(UnmanagedType.LPWStr)] string runtime, nint certificate,
         [MarshalAs(UnmanagedType.LPStr)] string address, ref ushort port, byte[] pfx, uint length,
@@ -115,17 +119,25 @@ public sealed partial class WindowsQuicDatagrams : IQuicDatagrams, IQuicPathStat
     }
 
     private WindowsQuicDatagrams(IPAddress address, int port, X509Certificate2 certificate, bool server,
-        byte[]? pfx = null, byte[]? password = null)
+        byte[]? pfx = null, byte[]? password = null, bool relay = false)
     {
         ushort assigned = checked((ushort)port);
         string dll = RuntimeDll;
-        int status = pfx is null
+        int status = relay
+            ? OpenRelay(dll, certificate.Handle, ref assigned, server ? 1 : 0, out _handle)
+            : pfx is null
             ? Open(dll, certificate.Handle, address.ToString(), ref assigned, server ? 1 : 0, out _handle)
             : OpenPfx(dll, certificate.Handle, address.ToString(), ref assigned, pfx, (uint)pfx.Length, password!, out _handle);
         GC.KeepAlive(certificate);
         if (status < 0) { _handle.Dispose(); RequireSuccess(status, "open"); }
         Port = assigned;
     }
+
+    public static WindowsQuicDatagrams ListenRelay(X509Certificate2 certificate) =>
+        new(IPAddress.Loopback, 0, certificate, true, relay: true);
+
+    public static WindowsQuicDatagrams ConnectRelay(int localPort, X509Certificate2 certificate) =>
+        new(IPAddress.Loopback, localPort, certificate, false, relay: true);
 
     public static WindowsQuicDatagrams Listen(IPAddress address, X509Certificate2 certificate, int port = 0) =>
         new(address, port, certificate, true);

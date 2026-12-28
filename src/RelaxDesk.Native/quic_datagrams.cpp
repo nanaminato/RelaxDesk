@@ -202,12 +202,18 @@ HRESULT loadApi(Endpoint& self, const wchar_t* dll) {
 }
 
 HRESULT configure(Endpoint& self, const wchar_t* dll, PCCERT_CONTEXT certificate, QUIC_BUFFER& alpn,
-    QUIC_CERTIFICATE_PKCS12* serverPfx) {
+    QUIC_CERTIFICATE_PKCS12* serverPfx, bool relay) {
     HRESULT result = loadApi(self, dll);
     if (FAILED(result)) return result;
     result = self.api->RegistrationOpen(nullptr, &self.registration);
     if (FAILED(result)) return result;
     QUIC_SETTINGS settings{};
+    if (relay) {
+        // Both inner legs use IPv4 loopback. Limit the outer UDP payload to 1232
+        // even if the outer route uses IPv6 with a 1280-byte MTU.
+        settings.IsSet.MinimumMtu = settings.IsSet.MaximumMtu = TRUE;
+        settings.MinimumMtu = settings.MaximumMtu = 1260;
+    }
     settings.IsSet.DatagramReceiveEnabled = TRUE;
     settings.DatagramReceiveEnabled = TRUE;
     settings.IsSet.IdleTimeoutMs = TRUE;
@@ -267,7 +273,7 @@ extern "C" __declspec(dllexport) HRESULT rd_quic_tls_provider(const wchar_t* run
 }
 
 static HRESULT openEndpoint(const wchar_t* runtimeDll, PCCERT_CONTEXT certificate,
-    const char* address, uint16_t* port, int server, Endpoint** output, QUIC_CERTIFICATE_PKCS12* serverPfx) {
+    const char* address, uint16_t* port, int server, Endpoint** output, QUIC_CERTIFICATE_PKCS12* serverPfx, bool relay = false) {
     if (!runtimeDll || !certificate || !address || !port || !output || (!server && !*port)) return E_INVALIDARG;
     *output = nullptr;
     QUIC_ADDR local{};
@@ -282,7 +288,7 @@ static HRESULT openEndpoint(const wchar_t* runtimeDll, PCCERT_CONTEXT certificat
     if (!self) return E_OUTOFMEMORY;
     self->server = server != 0;
     QUIC_BUFFER alpn{ sizeof(Protocol) - 1, reinterpret_cast<uint8_t*>(const_cast<char*>(Protocol)) };
-    HRESULT result = configure(*self, runtimeDll, certificate, alpn, serverPfx);
+    HRESULT result = configure(*self, runtimeDll, certificate, alpn, serverPfx, relay);
     if (FAILED(result)) return result;
     if (self->server) {
         result = self->api->ListenerOpen(self->registration, onListener, self.get(), &self->listener);
@@ -308,6 +314,11 @@ static HRESULT openEndpoint(const wchar_t* runtimeDll, PCCERT_CONTEXT certificat
 extern "C" __declspec(dllexport) HRESULT rd_quic_open(const wchar_t* runtimeDll, PCCERT_CONTEXT certificate,
     const char* address, uint16_t* port, int server, Endpoint** output) {
     return openEndpoint(runtimeDll, certificate, address, port, server, output, nullptr);
+}
+
+extern "C" __declspec(dllexport) HRESULT rd_quic_open_relay(const wchar_t* runtimeDll, PCCERT_CONTEXT certificate,
+    uint16_t* port, int server, Endpoint** output) {
+    return openEndpoint(runtimeDll, certificate, "127.0.0.1", port, server, output, nullptr, true);
 }
 
 extern "C" __declspec(dllexport) HRESULT rd_quic_open_pfx(const wchar_t* runtimeDll, PCCERT_CONTEXT certificate,

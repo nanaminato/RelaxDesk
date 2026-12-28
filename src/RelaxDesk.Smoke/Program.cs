@@ -337,6 +337,8 @@ switch (args)
         await ProductionQuicSmoke.VerifyRetainedQuicRecovery(retainedQuicHost); return;
     case [var hostWithoutUdp, "--quic-host-unavailable"]:
         await ProductionQuicSmoke.VerifyUnavailableHost(hostWithoutUdp); return;
+    case ["--quic-relay-probe", var relayNative]:
+        await QuicRelaySmoke.Run(relayNative); return;
     case ["--quic-datagram-probe", var quicNative]:
         await QuicDatagramSmoke.Run(quicNative); return;
     case ["--quic-large-frames", var largeFrameNative]:
