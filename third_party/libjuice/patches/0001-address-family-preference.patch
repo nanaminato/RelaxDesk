@@ -1,0 +1,190 @@
+--- a/include/juice/juice.h
++++ b/include/juice/juice.h
+@@ -51,6 +51,17 @@
+ #define JUICE_MAX_SDP_STRING_LEN 4096
+ 
+ typedef struct juice_agent juice_agent_t;
++
++typedef enum juice_address_preference {
++	JUICE_ADDRESS_DEFAULT = 0,
++	JUICE_ADDRESS_PREFER_IPV4 = 1,
++	JUICE_ADDRESS_PREFER_IPV6 = 2,
++	JUICE_ADDRESS_IPV4_ONLY = 3,
++	JUICE_ADDRESS_IPV6_ONLY = 4
++} juice_address_preference_t;
++
++JUICE_EXPORT int juice_set_address_preference(juice_agent_t *agent,
++                                              juice_address_preference_t preference);
+ 
+ typedef enum juice_state {
+ 	JUICE_STATE_DISCONNECTED = 0,
+--- a/src/agent.h
++++ b/src/agent.h
+@@ -129,6 +129,7 @@
+ 
+ struct juice_agent {
+ 	juice_config_t config;
++	juice_address_preference_t preference;
+ 	juice_state_t state;
+ 	agent_mode_t mode;
+ 	juice_ice_tcp_mode_t ice_tcp_mode;
+--- a/src/agent.c
++++ b/src/agent.c
+@@ -37,6 +37,25 @@
+ 
+ #define BUFFER_SIZE 4096
+ #define DEFAULT_MAX_RECORDS_COUNT 8
++
++static int peer_family(const addr_record_t *record) {
++	addr_record_t normalized = *record;
++	addr_unmap_inet6_v4mapped((struct sockaddr *)&normalized.addr, &normalized.len);
++	return normalized.addr.ss_family;
++}
++
++static int priority_family(const juice_agent_t *agent, const addr_record_t *record) {
++	int family = peer_family(record);
++	if (agent->preference == JUICE_ADDRESS_PREFER_IPV4)
++		return family == AF_INET ? AF_INET6 : AF_INET;
++	return family;
++}
++
++static void rank_local(const juice_agent_t *agent, ice_candidate_t *candidate) {
++	candidate->priority = ice_compute_priority(candidate->type,
++	    priority_family(agent, &candidate->resolved), candidate->component,
++	    agent->local.candidates_count, candidate->transport);
++}
+ 
+ static char *alloc_string_copy(const char *orig, bool *alloc_failed) {
+ 	if (!orig)
+@@ -265,6 +284,7 @@
+ 			JLOG_WARN("Local description already has the maximum number of host candidates");
+ 			break;
+ 		}
++		rank_local(agent, &candidate);
+ 		if (ice_add_candidate(&candidate, &agent->local)) {
+ 			JLOG_ERROR("Failed to add candidate to local description");
+ 			continue;
+@@ -1735,7 +1755,7 @@
+ 			// The PRIORITY attribute MUST be included in a Binding request and be set to the value
+ 			// computed by the algorithm in Section 5.1.2 for the local candidate, but with the
+ 			// candidate type preference of peer-reflexive candidates.
+-			int family = entry->record.addr.ss_family;
++			int family = priority_family(agent, &entry->record);
+ 			int index = entry->pair && entry->pair->local
+ 			                ? (int)(entry->pair->local - agent->local.candidates)
+ 			                : 0;
+@@ -2310,6 +2330,7 @@
+ 		JLOG_ERROR("Failed to create relayed candidate");
+ 		return -1;
+ 	}
++	rank_local(agent, &candidate);
+ 	if (ice_add_candidate(&candidate, &agent->local)) {
+ 		JLOG_ERROR("Failed to add candidate to local description");
+ 		return -1;
+@@ -2361,6 +2382,7 @@
+ 		    "Local description has the maximum number of peer reflexive candidates, ignoring");
+ 		return 0;
+ 	}
++	rank_local(agent, &candidate);
+ 	if (ice_add_candidate(&candidate, &agent->local)) {
+ 		JLOG_ERROR("Failed to add candidate to local description");
+ 		return -1;
+@@ -2421,6 +2443,7 @@
+ 		JLOG_ERROR("Failed to create TCP candidate");
+ 		return -1;
+ 	}
++	rank_local(agent, &candidate);
+ 	if (ice_add_candidate(&candidate, &agent->local)) {
+ 		JLOG_ERROR("Failed to add TCP candidate to local description");
+ 		return -1;
+@@ -2433,7 +2456,7 @@
+                              ice_candidate_t *remote) {
+ 	ice_candidate_pair_t pair;
+ 	bool is_controlling = agent->mode == AGENT_MODE_CONTROLLING;
+-	if (ice_create_candidate_pair(local, remote, is_controlling, &pair)) {
++	if (ice_create_candidate_pair(local, remote, is_controlling, priority_family(agent, &remote->resolved), &pair)) {
+ 		JLOG_ERROR("Failed to create candidate pair");
+ 		return -1;
+ 	}
+@@ -2663,7 +2686,7 @@
+ 	bool is_controlling = agent->mode == AGENT_MODE_CONTROLLING;
+ 	for (int i = 0; i < agent->candidate_pairs_count; ++i) {
+ 		ice_candidate_pair_t *pair = agent->candidate_pairs + i;
+-		ice_update_candidate_pair(pair, is_controlling);
++		ice_update_candidate_pair(pair, is_controlling, priority_family(agent, &pair->remote->resolved));
+ 	}
+ 	agent_update_ordered_pairs(agent);
+ 
+--- a/src/juice.c
++++ b/src/juice.c
+@@ -28,6 +28,21 @@
+ JUICE_EXPORT void juice_destroy(juice_agent_t *agent) {
+ 	if (agent)
+ 		agent_destroy(agent);
++}
++
++JUICE_EXPORT int juice_set_address_preference(juice_agent_t *agent,
++                                              juice_address_preference_t preference) {
++	if (!agent || preference < JUICE_ADDRESS_DEFAULT || preference > JUICE_ADDRESS_IPV6_ONLY)
++		return JUICE_ERR_INVALID;
++	conn_lock(agent);
++	int result = JUICE_ERR_FAILED;
++	if (!agent->conn_impl && agent->state == JUICE_STATE_DISCONNECTED &&
++	    !agent->candidate_pairs_count && !*agent->remote.ice_ufrag) {
++		agent->preference = preference;
++		result = JUICE_ERR_SUCCESS;
++	}
++	conn_unlock(agent);
++	return result;
+ }
+ 
+ JUICE_EXPORT int juice_gather_candidates(juice_agent_t *agent) {
+--- a/src/ice.c
++++ b/src/ice.c
+@@ -376,7 +376,7 @@
+ 	                suffix ? suffix : "");
+ }
+ 
+-int ice_create_candidate_pair(ice_candidate_t *local, ice_candidate_t *remote, bool is_controlling,
++int ice_create_candidate_pair(ice_candidate_t *local, ice_candidate_t *remote, bool is_controlling, int local_family,
+                               ice_candidate_pair_t *pair) { // local or remote might be NULL
+ 	if (local && remote && local->resolved.addr.ss_family != remote->resolved.addr.ss_family) {
+ 		JLOG_ERROR("Mismatching candidates address families");
+@@ -387,10 +387,10 @@
+ 	pair->local = local;
+ 	pair->remote = remote;
+ 	pair->state = ICE_CANDIDATE_PAIR_STATE_FROZEN;
+-	return ice_update_candidate_pair(pair, is_controlling);
+-}
+-
+-int ice_update_candidate_pair(ice_candidate_pair_t *pair, bool is_controlling) {
++	return ice_update_candidate_pair(pair, is_controlling, local_family);
++}
++
++int ice_update_candidate_pair(ice_candidate_pair_t *pair, bool is_controlling, int local_family) {
+ 	// Compute pair priority according to RFC 8445, extended to support generic pairs missing local
+ 	// or remote See https://www.rfc-editor.org/rfc/rfc8445.html#section-6.1.2.3
+ 	if (!pair->local && !pair->remote)
+@@ -398,7 +398,7 @@
+ 	uint64_t local_priority =
+ 	    pair->local
+ 	        ? pair->local->priority
+-	        : ice_compute_priority(ICE_CANDIDATE_TYPE_HOST, pair->remote->resolved.addr.ss_family,
++	        : ice_compute_priority(ICE_CANDIDATE_TYPE_HOST, local_family,
+ 	                               pair->remote->component, 0, pair->remote->transport);
+ 	uint64_t remote_priority =
+ 	    pair->remote
+--- a/src/ice.h
++++ b/src/ice.h
+@@ -106,9 +106,9 @@
+                                               ice_candidate_type_t type);
+ int ice_generate_sdp(const ice_description_t *description, char *buffer, size_t size);
+ int ice_generate_candidate_sdp(const ice_candidate_t *candidate, char *buffer, size_t size);
+-int ice_create_candidate_pair(ice_candidate_t *local, ice_candidate_t *remote, bool is_controlling,
++int ice_create_candidate_pair(ice_candidate_t *local, ice_candidate_t *remote, bool is_controlling, int local_family,
+                               ice_candidate_pair_t *pair); // local or remote might be NULL
+-int ice_update_candidate_pair(ice_candidate_pair_t *pair, bool is_controlling);
++int ice_update_candidate_pair(ice_candidate_pair_t *pair, bool is_controlling, int local_family);
+ 
+ int ice_candidates_count(const ice_description_t *description, ice_candidate_type_t type);
+ 
