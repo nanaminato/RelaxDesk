@@ -40,11 +40,18 @@ public static class IceVideoProtocol
     internal const int NativeDescriptionBufferSize = 16 * 1024;
     private const string EndOfCandidates = "a=end-of-candidates\r\n";
     public static readonly TimeSpan GatherLimit = TimeSpan.FromSeconds(1);
-    private static readonly TimeSpan RefreshLimit = TimeSpan.FromMilliseconds(400);
+    private static readonly TimeSpan RefreshLimit = TimeSpan.FromMilliseconds(350);
     public static readonly TimeSpan NominationLimit = TimeSpan.FromSeconds(3);
 
-    public static async Task<bool> Exchange(Stream authenticatedControl, IIceVideoPath path, CancellationToken cancellation,
-        Action<string>? diagnostic = null, bool refresh = false)
+    public static Task<bool> Exchange(Stream authenticatedControl, IIceVideoPath path, CancellationToken cancellation,
+        Action<string>? diagnostic = null, bool refresh = false) =>
+        ExchangeCore(authenticatedControl, path, cancellation, diagnostic, refresh, allowLoopback: false);
+
+    internal static Task<bool> ExchangeLoopbackProbe(Stream authenticatedControl, IIceVideoPath path, CancellationToken cancellation) =>
+        ExchangeCore(authenticatedControl, path, cancellation, null, refresh: true, allowLoopback: true);
+
+    private static async Task<bool> ExchangeCore(Stream authenticatedControl, IIceVideoPath path, CancellationToken cancellation,
+        Action<string>? diagnostic, bool refresh, bool allowLoopback)
     {
         string? description;
         var refreshable = refresh ? path as IIceCandidateRefresh ??
@@ -72,30 +79,39 @@ public static class IceVideoProtocol
             }
         }
         long initialGatherMs = (long)Stopwatch.GetElapsedTime(started).TotalMilliseconds;
-        description = FilterLocalDescription(description, path.Preference);
+        description = FilterDescription(description, NativeDescriptionBufferSize, path.Preference, allowLoopback);
         await Wire.Write(authenticatedControl, new(refresh ? InitialKind : DescriptionKind,
             Text: description, Width: incomplete ? 1 : 0), cancellation);
         var remote = await Wire.Read(authenticatedControl, cancellation, 8 * 1024);
         if (remote != new Packet(refresh ? InitialKind : DescriptionKind, Text: remote.Text, Width: remote.Width) ||
             remote.Width is not (0 or 1) || !refresh && remote.Width != 0)
             throw new InvalidDataException("Invalid ICE video description packet");
-        string? filtered = ValidateRemote(remote.Text, path.Preference);
+        string? filtered = ValidateRemote(remote.Text, path.Preference, allowLoopback);
         if (refresh && (incomplete || remote.Width == 1))
         {
             string? update = null;
             if (incomplete)
             {
                 using var budget = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
-                budget.CancelAfter(RefreshLimit);
-                try { update = FilterLocalDescription(await refreshable!.Refresh(budget.Token), path.Preference); }
-                catch (OperationCanceledException) when (!cancellation.IsCancellationRequested) { }
+                var remaining = GatherLimit - Stopwatch.GetElapsedTime(started);
+                if (remaining > TimeSpan.Zero)
+                {
+                    budget.CancelAfter(remaining < RefreshLimit ? remaining : RefreshLimit);
+                    try
+                    {
+                        update = FilterDescription(await refreshable!.Refresh(budget.Token), NativeDescriptionBufferSize,
+                            path.Preference, allowLoopback);
+                    }
+                    catch (OperationCanceledException) when (!cancellation.IsCancellationRequested) { timedOut = true; }
+                }
+                else timedOut = true;
             }
             await Wire.Write(authenticatedControl, new(RefreshKind, Text: update), cancellation);
             var remoteUpdate = await Wire.Read(authenticatedControl, cancellation, 8 * 1024);
             if (remoteUpdate != new Packet(RefreshKind, Text: remoteUpdate.Text) ||
                 remote.Width == 0 && remoteUpdate.Text is not null)
                 throw new InvalidDataException("Invalid ICE candidate refresh packet");
-            string? filteredUpdate = ValidateRemote(remoteUpdate.Text, path.Preference);
+            string? filteredUpdate = ValidateRemote(remoteUpdate.Text, path.Preference, allowLoopback);
             description = UpdateDescription(description, update);
             filtered = UpdateDescription(filtered, filteredUpdate);
         }
@@ -138,11 +154,18 @@ public static class IceVideoProtocol
     internal static string? FilterLocalDescription(string? value, AddressFamilyPreference preference = default) =>
         FilterDescription(value, NativeDescriptionBufferSize, preference);
 
-    public static string? ValidateRemote(string? value, AddressFamilyPreference preference)
+    internal static string? FilterLoopbackProbe(string? value) =>
+        FilterDescription(value, NativeDescriptionBufferSize, allowLoopback: true);
+
+    public static string? ValidateRemote(string? value, AddressFamilyPreference preference) =>
+        ValidateRemote(value, preference, allowLoopback: false);
+
+    private static string? ValidateRemote(string? value, AddressFamilyPreference preference, bool allowLoopback)
     {
-        if (value is not null && FilterDescription(value) is null)
+        if (value is null) return null;
+        if (FilterDescription(value, DescriptionLimit, allowLoopback: allowLoopback) is null)
             throw new InvalidDataException("Invalid ICE description");
-        return FilterDescription(value, DescriptionLimit, preference);
+        return FilterDescription(value, DescriptionLimit, preference, allowLoopback);
     }
 
     internal static IceRemoteCandidate? ParseSelected(string line)
@@ -170,9 +193,15 @@ public static class IceVideoProtocol
             else
             {
                 var snapshot = await refreshable.GatherInitial(budget.Token);
-                var initial = FilterLocalDescription(snapshot.Description, path.Preference);
-                description = snapshot.Complete ? initial :
-                    UpdateDescription(initial, FilterLocalDescription(await refreshable.Refresh(budget.Token), path.Preference));
+                description = FilterLocalDescription(snapshot.Description, path.Preference);
+                if (!snapshot.Complete)
+                {
+                    // Keep the original host candidates if a late STUN reply misses the deadline.
+                    using var refresh = CancellationTokenSource.CreateLinkedTokenSource(budget.Token);
+                    refresh.CancelAfter(RefreshLimit);
+                    description = UpdateDescription(description,
+                        FilterLocalDescription(await refreshable.Refresh(refresh.Token), path.Preference));
+                }
             }
         }
         catch (OperationCanceledException) when (!cancellation.IsCancellationRequested) { timedOut = true; }
@@ -189,7 +218,8 @@ public static class IceVideoProtocol
         return $"result={(timedOut ? "timeout" : description is null ? "no-usable-description" : "ready")} host={candidates.Length - reflected} srflx={reflected} ipv4={candidates.Length - ipv6} ipv6={ipv6}";
     }
 
-    private static string? FilterDescription(string? value, int inputLimit, AddressFamilyPreference preference = default)
+    private static string? FilterDescription(string? value, int inputLimit, AddressFamilyPreference preference = default,
+        bool allowLoopback = false)
     {
         if (value is not { Length: > 0 } || value.Length >= inputLimit ||
             value.Any(c => !char.IsAscii(c) || char.IsControl(c) && c is not ('\r' or '\n')))
@@ -198,7 +228,7 @@ public static class IceVideoProtocol
         string? user = Credential("a=ice-ufrag:", 4), password = Credential("a=ice-pwd:", 22);
         if (user is null || password is null) return null;
         var groups = lines.Select(NormalizeCandidate).OfType<Candidate>()
-            .Where(candidate => preference.Allows(candidate.Address))
+            .Where(candidate => (allowLoopback || !IPAddress.IsLoopback(candidate.Address)) && preference.Allows(candidate.Address))
             .OrderByDescending(candidate => candidate.Priority)
             .DistinctBy(candidate => (candidate.Address, candidate.Port))
             .GroupBy(candidate => (candidate.Address.AddressFamily, candidate.Reflected))

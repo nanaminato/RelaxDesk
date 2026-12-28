@@ -184,7 +184,7 @@ internal static class WindowsIceRelayChecks
         var descriptions = await Task.WhenAll(first.Gather(deadline.Token), second.Gather(deadline.Token));
         string Filter(string? description)
         {
-            string? filtered = IceVideoProtocol.FilterDescription(description);
+            string? filtered = IceVideoProtocol.FilterLoopbackProbe(description);
             if (filtered is null || !filtered.Contains(" ::1 ", StringComparison.Ordinal))
                 throw new IOException("ICE did not advertise the bound IPv6 candidate");
             return filtered;
@@ -203,7 +203,7 @@ internal static class WindowsIceRelayChecks
     {
         using var localDeadline = new CancellationTokenSource(TimeSpan.FromMilliseconds(500));
         using var local = new LibjuiceIceVideoPath(AddressFamilyPreference.PreferIPv6, null, null, 3478, "127.0.0.1");
-        string? localDescription = IceVideoProtocol.FilterDescription(await local.Gather(localDeadline.Token));
+        string? localDescription = IceVideoProtocol.FilterLoopbackProbe(await local.Gather(localDeadline.Token));
         if (localDescription is null || !localDescription.Contains(" typ host", StringComparison.Ordinal))
             throw new IOException("ICE returned no host candidates after native gathering completed");
 
@@ -213,7 +213,7 @@ internal static class WindowsIceRelayChecks
         using var pending = new LibjuiceIceVideoPath(AddressFamilyPreference.PreferIPv6, null, "127.0.0.1", port, "127.0.0.1");
         var description = pending.Gather(deadline.Token);
         await silence.ReceiveAsync(deadline.Token);
-        string? partial = IceVideoProtocol.FilterDescription(await description);
+        string? partial = IceVideoProtocol.FilterLoopbackProbe(await description);
         if (partial is null || !partial.Contains(" typ host", StringComparison.Ordinal) || partial.Contains(" typ srflx", StringComparison.Ordinal))
             throw new IOException("Unanswered STUN suppressed the available host candidates");
         Console.WriteLine("PASS native ICE completion skips the STUN wait and unanswered STUN retains host candidates");
@@ -299,8 +299,8 @@ internal static class WindowsIceRelayChecks
         await client.ConnectAsync((IPEndPoint)listener.LocalEndpoint, token);
         using var peer = await listener.AcceptTcpClientAsync(token);
         var exchanges = Task.WhenAll(
-            IceVideoProtocol.Exchange(client.GetStream(), local, token, refresh: true),
-            IceVideoProtocol.Exchange(peer.GetStream(), remote, token, refresh: true));
+            IceVideoProtocol.ExchangeLoopbackProbe(client.GetStream(), local, token),
+            IceVideoProtocol.ExchangeLoopbackProbe(peer.GetStream(), remote, token));
         var request = await stun.ReceiveAsync(token);
         var initial = await local.Initial.Task.WaitAsync(token);
         if (initial.Complete || initial.Description?.Contains(" typ srflx", StringComparison.Ordinal) != false)

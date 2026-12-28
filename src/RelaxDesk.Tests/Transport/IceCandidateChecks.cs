@@ -1,3 +1,5 @@
+using System.Net;
+using System.Net.Sockets;
 using System.Security.Authentication;
 using RelaxDesk.Core.Connection;
 using RelaxDesk.Core.Protocol;
@@ -74,6 +76,21 @@ static class IceCandidateChecks
                                                             "a=candidate:reserved 1 UDP 30 0.1.2.3 48210 typ host\r\n");
         Check(unique == Credentials + "a=candidate:high 1 UDP 20 10.0.0.2 48210 typ host\r\na=end-of-candidates\r\n",
             "Duplicate endpoints, reserved or interface-scoped routes were accepted");
+        foreach (var ip in new[] { "127.0.0.1", "127.0.0.2", "::1", "::ffff:127.0.0.1" })
+        {
+            string loopback = Credentials + $"a=candidate:l 1 UDP 10 {ip} 48210 typ host\r\n";
+            Check(IceVideoProtocol.FilterDescription(loopback) is null &&
+                  IceVideoProtocol.FilterLocalDescription(loopback) is null &&
+                  IceVideoProtocol.FilterLoopbackProbe(loopback) is not null, "Loopback leaked outside the probe");
+        }
+        foreach (var ip in new[] { "fd00::1", "64:ff9b::c000:201" })
+        {
+            string description = Credentials + $"a=candidate:f 1 UDP 10 {ip} 48210 typ host\r\n";
+            Check(IceVideoProtocol.ValidateRemote(description, AddressFamilyPreference.IPv4Only) is null &&
+                  IceVideoProtocol.ValidateRemote(description, AddressFamilyPreference.IPv6Only) is not null &&
+                  IceVideoProtocol.ParseSelected($"a=candidate:f 1 UDP 10 {ip} 48210 typ host")?.Diagnostic ==
+                      "remote_family=v6 remote_type=host", "ULA or synthesized IPv6 address misclassified");
+        }
         foreach (var preference in Enum.GetValues<AddressFamilyPreference>())
         {
             Check(AddressPreference.Parse(preference.WireName()) == preference, "Address preference wire value");
@@ -96,6 +113,79 @@ static class IceCandidateChecks
         Console.WriteLine("PASS ICE candidate quota, native description cap, family and source balance, and recovery diagnostic privacy");
     }
 
+    private const string HostDescription = Credentials + "a=candidate:h 1 UDP 10 192.0.2.1 48210 typ host\r\n";
+
+    private sealed class ExchangePath(string? initial, bool complete, string? update = null, bool stall = false)
+        : IIceVideoPath, IIceCandidateRefresh
+    {
+        internal int RefreshCalls, Nominations;
+        public IPEndPoint LocalProxy => throw new NotSupportedException();
+        public Task<string?> Gather(CancellationToken cancellation) => throw new NotSupportedException();
+        public Task<IceCandidateSnapshot> GatherInitial(CancellationToken cancellation) =>
+            Task.FromResult(new IceCandidateSnapshot(initial, complete));
+        public async Task<string?> Refresh(CancellationToken cancellation)
+        {
+            RefreshCalls++;
+            if (stall) await Task.Delay(Timeout.Infinite, cancellation);
+            return update;
+        }
+        public Task<bool> Nominate(string description, CancellationToken cancellation)
+        {
+            Check(description == IceVideoProtocol.FilterDescription(HostDescription), "Unexpected offer at nomination");
+            Nominations++;
+            return Task.FromResult(true);
+        }
+        public void Dispose() { }
+    }
+
+    public static async Task CheckExchange()
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        var ct = timeout.Token;
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start(1);
+        using var client = new TcpClient(AddressFamily.InterNetwork);
+        await client.ConnectAsync((IPEndPoint)listener.LocalEndpoint, ct);
+        using var peer = await listener.AcceptTcpClientAsync(ct);
+        var left = client.GetStream();
+        var right = peer.GetStream();
+        async Task Verify(ExchangePath a, ExchangePath b, bool expected, int refreshA, int refreshB)
+        {
+            using (a)
+            using (b)
+            {
+                var results = await Task.WhenAll(IceVideoProtocol.Exchange(left, a, ct, refresh: true),
+                    IceVideoProtocol.Exchange(right, b, ct, refresh: true));
+                Check(results.All(r => r == expected) && a.Nominations == (expected ? 1 : 0) &&
+                      b.Nominations == a.Nominations && a.RefreshCalls == refreshA && b.RefreshCalls == refreshB,
+                    "Description exchange was asymmetric");
+                var choice = new Packet("quic-media-choice-v2", Width: 0);
+                var selected = new Packet("quic-media-selected-v2", Width: 0);
+                await Wire.Write(left, choice, ct);
+                Check(await Wire.Read(right, ct, 2048) == choice, "Host consumed wrong frame after ICE");
+                await Wire.Write(right, selected, ct);
+                Check(await Wire.Read(left, ct, 2048) == selected, "Viewer consumed wrong frame after ICE");
+            }
+        }
+        await Verify(new(null, true), new(HostDescription, true), false, 0, 0);
+        await Verify(new(HostDescription, false, HostDescription), new(null, true), false, 1, 0);
+        await Verify(new(HostDescription, true), new(null, false, HostDescription), true, 0, 1);
+        await Verify(new(null, false), new(HostDescription, false), false, 1, 1);
+        await Verify(new(HostDescription, false, stall: true), new(HostDescription, true), true, 1, 0);
+        using var late = new ExchangePath(HostDescription, false, stall: true);
+        var gathered = await IceVideoProtocol.GatherRecoveryDescription(late, ct);
+        Check(gathered == IceVideoProtocol.FilterDescription(HostDescription) && late.RefreshCalls == 1,
+            "Slow STUN discarded a usable initial host candidate");
+        using var bad = new ExchangePath(HostDescription, true);
+        var exchange = IceVideoProtocol.Exchange(left, bad, ct, refresh: true);
+        var initial = await Wire.Read(right, ct, 8192);
+        await Wire.Write(right, initial with { Text = "malformed" }, ct);
+        try { await exchange; throw new IOException("Malformed description accepted as empty"); }
+        catch (InvalidDataException) { }
+        Check(bad.Nominations == 0, "Invalid description reached the agent");
+        Console.WriteLine("PASS symmetric empty ICE, one-sided refresh, next media choice, late STUN and malformed SDP");
+    }
+
     public static async Task Native()
     {
         LibjuiceIceVideoPath.RequireRuntime();
@@ -107,8 +197,8 @@ static class IceCandidateChecks
             string bind = family == System.Net.Sockets.AddressFamily.InterNetwork ? "127.0.0.1" : "::1";
             using var a = new LibjuiceIceVideoPath(preference, null, null, 3478, bind);
             using var b = new LibjuiceIceVideoPath(preference, null, null, 3478, bind);
-            string offer = IceVideoProtocol.FilterDescription(await a.Gather(ct)) ?? throw new IOException("Empty offer");
-            string answer = IceVideoProtocol.FilterDescription(await b.Gather(ct)) ?? throw new IOException("Empty answer");
+            string offer = IceVideoProtocol.FilterLoopbackProbe(await a.Gather(ct)) ?? throw new IOException("Empty offer");
+            string answer = IceVideoProtocol.FilterLoopbackProbe(await b.Gather(ct)) ?? throw new IOException("Empty answer");
             bool[] nominated = await Task.WhenAll(a.Nominate(answer, ct), b.Nominate(offer, ct));
             Check(nominated.All(ok => ok) && a.SelectedRemote?.Family == family && b.SelectedRemote?.Family == family,
                 "Missing or incorrect remote family after nomination");

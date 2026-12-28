@@ -104,7 +104,7 @@ public sealed class LibjuiceIceVideoPath : IIceVideoPath, IIceCandidateRefresh
     {
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(3));
         using var agent = new LibjuiceIceVideoPath(AddressFamilyPreference.PreferIPv6, null, null, 3478, IPAddress.Loopback.ToString());
-        if (IceVideoProtocol.FilterLocalDescription(await agent.Gather(deadline.Token).ConfigureAwait(false)) is null)
+        if (IceVideoProtocol.FilterLoopbackProbe(await agent.Gather(deadline.Token).ConfigureAwait(false)) is null)
             throw new IOException("libjuice could not gather a loopback candidate.");
     }
 

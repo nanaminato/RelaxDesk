@@ -125,7 +125,7 @@ switch (args)
     case ["--ice-native-family"]:
         await IceCandidateChecks.Native(); return;
     case ["--ice-candidates"]:
-        IceCandidateChecks.Run(); return;
+        IceCandidateChecks.Run(); await IceCandidateChecks.CheckExchange(); return;
     case ["--session-attachment"]:
         await SessionAttachmentChecks.Run(); return;
     case ["--slow-rgb-fallback"]:
@@ -334,6 +334,7 @@ static TimeSpan RelaySoakDuration(string value)
 }
 await HostListenChecks.Run();
 IceCandidateChecks.Run();
+await IceCandidateChecks.CheckExchange();
 await DeviceDirectoryChecks.Run();
 await QuicStreamChecks.Run();
 await ControlFallbackChecks.Run();
