@@ -361,6 +361,7 @@ internal static partial class VideoHostSession
                         description is null
                         ? QuicRecoveryProtocol.Offer(attempt, candidate.Port, recoveryTicket.Value)
                         : QuicRecoveryProtocol.IceOffer(attempt, candidate.Port, recoveryTicket.Value, description);
+                    var relayProbe = relay ? new QuicDatagramAttachment.RelayProbe(attempt) : null;
                     round?.CancelAfter(TimeSpan.FromSeconds(16));
                     await WriteControlAsync(recoveryOffer);
                     if (relay)
@@ -371,11 +372,16 @@ internal static partial class VideoHostSession
                         {
                             relayRate = await RelayProxyProtocol.Register(_relayProxy!, attempt, candidate.Port, registration.Token);
                             if (relayRate < 0) _relayRecovery = false;
-                            if (relayRate <= 0) continue;
+                            if (relayRate <= 0)
+                            {
+                                HostSessionLog.Write(relayProbe!.Report(relayRate < 0 ? "unavailable" : "failed"));
+                                continue;
+                            }
                         }
                         catch (Exception e) when (e is IOException or OperationCanceledException or ObjectDisposedException)
                         {
                             _relayRecovery = false;
+                            HostSessionLog.Write(relayProbe!.Report(e is OperationCanceledException ? "timeout" : "ipc_failed"));
                             _relayProxy!.Dispose();
                             continue;
                         }
@@ -397,16 +403,27 @@ internal static partial class VideoHostSession
                     int bound = 0;
                     try
                     {
-                        bound = await QuicDatagramAttachment.Accept(candidate, recoveryTicket, probe.Token);
+                        bound = await QuicDatagramAttachment.Accept(candidate, recoveryTicket, probe.Token, relayProbe);
                         ApplyMediaDscp(candidate);
                     }
-                    catch (Exception error) when (!attemptToken.IsCancellationRequested && QuicDatagramAttachment.Recoverable(error)) { }
+                    catch (Exception error) when (!attemptToken.IsCancellationRequested && QuicDatagramAttachment.Recoverable(error))
+                    {
+                        if (relayProbe is not null)
+                            HostSessionLog.Write(relayProbe.Report(error is OperationCanceledException ? "timeout" :
+                                error is AuthenticationException ? "rejected" : "failed"));
+                    }
                     using var recoveredControl = !relay && bound != 0 && _quicRecoveryControl is { CanStage: true }
                         ? await PrepareRecoveredControlAsync(candidate, recoveryOffer, attemptToken) : null;
                     try
                     {
-                        var result = await current.Result.Task.WaitAsync(TimeSpan.FromSeconds(2), attemptToken);
+                        var pending = current.Result.Task.WaitAsync(TimeSpan.FromSeconds(2), attemptToken);
+                        if (relayProbe is not null && bound != 0)
+                            await relayProbe.RepeatConfirmation(pending, probe.Token);
+                        relayProbe?.Enter("result");
+                        var result = await pending;
                         int budget = QuicRecoveryProtocol.ReadResult(result, attempt, bound, !relay && _recoverQuicControl);
+                        if (relayProbe is not null)
+                            HostSessionLog.Write(relayProbe.Report(budget != 0 ? "bound" : "declined"));
                         HostSessionLog.Write($"udp_recovery_probe budget={budget}");
                         if (budget != 0)
                         {
@@ -453,7 +470,7 @@ internal static partial class VideoHostSession
                             }
                         }
                     }
-                    catch (TimeoutException) { HostSessionLog.Write("udp_recovery_probe result=timeout"); }
+                    catch (TimeoutException) { HostSessionLog.Write(relayProbe?.Report("timeout") ?? "udp_recovery_probe result=timeout"); }
                 }
                 catch (OperationCanceledException) when (!_session.IsCancellationRequested && attemptToken.IsCancellationRequested)
                 {

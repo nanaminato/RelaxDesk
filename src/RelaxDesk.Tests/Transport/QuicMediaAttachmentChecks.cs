@@ -383,6 +383,42 @@ internal static class QuicMediaAttachmentChecks
         Check(await QuicDatagramAttachment.Accept(host, ticket, cancellation) == 1100);
         Check(host.Sent!.AsSpan().SequenceEqual(response));
         await Reject(() => QuicDatagramAttachment.Accept(host, ticket, cancellation));
+        // Once consumed, only exact duplicates on the original channel may get an identical
+        // response. A foreign ticket, changed budget, completed result or cancellation ends it.
+        foreach (string fault in new[] { "none", "ticket", "budget", "closed", "cancelled" })
+        {
+            var oneUse = new SessionTicket(DateTimeOffset.UtcNow.AddMinutes(1));
+            await QuicDatagramAttachment.Connect(viewer, oneUse.Value, cancellation);
+            using var endpoint = new DatagramFixture(1100) { Incoming = viewer.Sent! };
+            var probe = new QuicDatagramAttachment.RelayProbe(3);
+            Check(await QuicDatagramAttachment.Accept(endpoint, oneUse, cancellation, probe) == 1100);
+            byte[] duplicate = viewer.Sent!.ToArray();
+            if (fault == "ticket") duplicate[8] ^= 1;
+            if (fault == "budget") duplicate[4] ^= 1;
+            endpoint.Incoming = duplicate;
+            var result = new TaskCompletionSource();
+            if (fault == "closed") result.SetResult();
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+            if (fault == "cancelled") deadline.Cancel();
+            await probe.RepeatConfirmation(result.Task, deadline.Token);
+            Check(endpoint.Sends == (fault == "none" ? 3 : 1) && endpoint.Sent!.AsSpan().SequenceEqual(response));
+            Check(!probe.Report("bound").Contains(oneUse.Value));
+            endpoint.Incoming = viewer.Sent!;
+            await probe.RepeatConfirmation(result.Task, cancellation);
+            Check(endpoint.Sends == (fault == "none" ? 3 : 1));
+            await Reject(() => QuicDatagramAttachment.Accept(endpoint, oneUse, cancellation));
+        }
+
+        var late = new QuicDatagramAttachment.RelayProbe(4) { PendingConfirmations = 1 };
+        byte[] invalid = response.ToArray();
+        invalid[4] ^= 1;
+        viewer.Incoming = invalid;
+        Check((await late.ReceiveVideo(viewer, 1100, cancellation)).Span.SequenceEqual(invalid));
+        Check(late.PendingConfirmations == 1);
+        viewer.Incoming = response;
+        int before = viewer.Reads;
+        Check((await late.ReceiveVideo(viewer, 1100, cancellation)).Span.SequenceEqual(response));
+        Check(viewer.Reads == before + 2 && late.PendingConfirmations == 0);
         Console.WriteLine($"PASS {count} QUIC datagram binding contracts using in-memory datagrams");
         return count;
     }
@@ -393,9 +429,17 @@ internal static class QuicMediaAttachmentChecks
         public byte[]? Sent { get; private set; }
         public ReadOnlyMemory<byte> SendBuffer { get; private set; }
         public Task<int> WaitForBudget(CancellationToken cancellation) => Task.FromResult(capacity);
-        public ValueTask<ReadOnlyMemory<byte>> ReceiveAsync(CancellationToken cancellation) => ValueTask.FromResult(Incoming);
+        public int Sends { get; private set; }
+        public int Reads { get; private set; }
+        public ValueTask<ReadOnlyMemory<byte>> ReceiveAsync(CancellationToken cancellation)
+        {
+            cancellation.ThrowIfCancellationRequested();
+            Reads++;
+            return ValueTask.FromResult(Incoming);
+        }
         public ValueTask SendAsync(ReadOnlyMemory<byte> data, CancellationToken cancellation)
         {
+            Sends++;
             SendBuffer = data;
             Sent = data.ToArray();
             return ValueTask.CompletedTask;

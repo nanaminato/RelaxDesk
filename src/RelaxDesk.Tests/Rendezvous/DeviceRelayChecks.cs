@@ -35,6 +35,7 @@ internal sealed record IceRelayFixture(Func<IIceVideoPath?> Open, Func<IPEndPoin
 
 internal static partial class DeviceRelayChecks
 {
+    internal static (int Requests, int Confirmations)[]? AttachmentLoss { get; set; }
     internal static string? NatMode { get; set; }
     internal static RelayNat? Nat { get; set; }
     internal static Action<long>? CutRelayMapping { get; set; }

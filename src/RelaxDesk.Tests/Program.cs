@@ -47,7 +47,13 @@ switch (args)
         DeviceRelayChecks.SampleMode = args[0]["--relay-sample-".Length..];
         DeviceRelayChecks.RelayQuicConnect = RelaxDesk.Windows.Transport.WindowsQuicDatagrams.ConnectRelay;
         await DeviceDirectoryChecks.Run(sampleHost); return;
-    case ["--relay-host-quic" or "--relay-host-quic-auto", var relayQuicHost]:
+    case ["--relay-host-quic" or "--relay-host-quic-auto" or "--relay-host-quic-loss" or "--relay-host-quic-timeout", var relayQuicHost]:
+        DeviceRelayChecks.AttachmentLoss = args[0] switch
+        {
+            "--relay-host-quic-loss" => [(1, 0), (0, 1)],
+            "--relay-host-quic-timeout" => [(0, 3), (1, 1)],
+            _ => null
+        };
         DeviceRelayChecks.EmptyIceBeforeRelay = args[0] == "--relay-host-quic-auto";
         DeviceRelayChecks.RelayQuicConnect = RelaxDesk.Windows.Transport.WindowsQuicDatagrams.ConnectRelay;
         await DeviceDirectoryChecks.Run(relayQuicHost); return;

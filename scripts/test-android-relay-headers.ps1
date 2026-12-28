@@ -1,10 +1,11 @@
-param([Parameter(Mandatory)][int]$Transport, [Parameter(Mandatory)][string]$Apk, [string]$Native, [switch]$Usb, [switch]$DirectIPv6,
+param([Parameter(Mandatory)][int]$Transport, [Parameter(Mandatory)][string]$Apk, [string]$Native, [switch]$Usb, [switch]$DirectIPv6, [switch]$AttachmentLoss,
     [ValidateRange(1,30)][int]$Rounds = 1)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 $package = 'com.relaxdesk.test.relayheaders'
 if ($Rounds -gt 1 -and !$DirectIPv6) { throw 'Repeated trials require -DirectIPv6.' }
 if ($DirectIPv6 -and !$Usb) { throw 'Direct IPv6 test requires the USB control fixture.' }
+if ($AttachmentLoss -and !$Native) { throw 'Attachment loss requires a native Windows fixture.' }
 if ($Usb -and !$Native) { throw 'USB test requires a native Windows fixture.' }
 if (!$Usb -and (adb -t $Transport shell getprop ro.kernel.qemu).Trim() -ne '1') { throw 'Expected an emulator.' }
 $installed = adb -t $Transport shell pm list packages --user current $package
@@ -51,6 +52,7 @@ try {
         if ($pin -cnotmatch '^[A-F0-9]{64}$') { throw 'Missing fixture certificate.' }
         $since = (adb -t $Transport shell date +%s).Trim() + '.000'
         $extra = if ($Usb) { @('--ez','usb','true') } else { @() }
+        if ($AttachmentLoss) { $extra += @('--ez','loss','true') }
         if ($DirectIPv6) { $extra += @('--ez','ipv6','true','--ei','rounds',$Rounds) }
         adb -t $Transport shell am start -W -n "$package/.Probe" --es pin $pin @extra | Out-Null
         if ($LASTEXITCODE) { throw 'Could not launch the test activity.' }
@@ -71,6 +73,7 @@ try {
             }
         }
         if (($DirectIPv6 -and $successes.Count -ne $Rounds) -or
+            ($AttachmentLoss -and !($lines -match 'PASS media attachment budget=\d+ retries=2')) -or
             ($Native -and !($lines -match 'PASS Relay decoded=16')) -or
             ($Usb -and !($lines -match 'PASS four native ICE')) -or ($Native -and !($lines -match 'PASS mobile QUIC')) -or !($lines -match 'PASS WSS') -or !($lines -match 'PASS patched') -or
             !$fixture.WaitForExit(5000) -or $fixture.ExitCode) { throw 'Android header test failed.' }

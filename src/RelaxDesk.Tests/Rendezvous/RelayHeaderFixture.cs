@@ -4,6 +4,7 @@ using System.Net.Sockets;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using RelaxDesk.Core.Connection;
+using RelaxDesk.Core.Protocol;
 using RelaxDesk.Core.Transport;
 using RelaxDesk.Rendezvous;
 using System.Security.Cryptography;
@@ -113,6 +114,7 @@ internal static class RelayHeaderFixture
                 context.Response.Headers[DeviceRelayProtocol.MediaGrantHeader] = owner?.Viewer.Grant ?? Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
             else if (context.Request.Path != "/stripped") { context.Response.StatusCode = 404; return; }
             using var socket = await context.WebSockets.AcceptWebSocketAsync();
+            using var control = new RelaySocketStream(socket);
             if (native is not null && context.Request.Path == "/present")
             {
                 using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(18));
@@ -125,7 +127,16 @@ internal static class RelayHeaderFixture
                 using var http = new HttpMessageInvoker(DeviceDirectoryTls.Handler(false, cert.GetCertHashString(HashAlgorithmName.SHA256), null));
                 var grant = new RelayMediaGrant(new Uri("https://127.0.0.1:49381"), owner!.Host.Grant, http);
                 await using var proxy = await grant.Register(1, port, ct);
-                int budget = await QuicDatagramAttachment.Accept(quic, ticket, ct);
+                using var attach = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                attach.CancelAfter(QuicDatagramAttachment.ProbeLimit + TimeSpan.FromSeconds(1));
+                var probe = new QuicDatagramAttachment.RelayProbe(1);
+                int budget = await QuicDatagramAttachment.Accept(quic, ticket, attach.Token, probe);
+                using var resultDeadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                resultDeadline.CancelAfter(TimeSpan.FromSeconds(2));
+                var result = Wire.Read(control, resultDeadline.Token, 2048);
+                await probe.RepeatConfirmation(result, attach.Token);
+                if (QuicRecoveryProtocol.ReadResult(await result, 1, budget, false) != budget)
+                    throw new IOException("Mobile attachment result mismatch");
                 for (int i = 0; i < 64; ++i)
                 {
                     byte[] bytes = RandomNumberGenerator.GetBytes(budget);

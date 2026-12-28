@@ -244,6 +244,27 @@ python scripts/netlab/relay_report.py "$folder/samples.jsonl" "$folder/report.cs
 python -m unittest discover -s scripts/netlab
 ```
 
+### QUIC 附着丢包和失败定位
+
+上面两次升级失败的旧日志只记录了 `budget=0`，无法确定发生在注册、QUIC 握手还是媒体票据附着。以下是独立故障注入，未重跑网关。新版 Viewer 的 `relay_quic` 事件分开记录 DNS、领票、挑战、HTTPS 确认、本地打开、握手、请求、确认和媒体暂存。Host 记录代理登记、握手、请求、确认和 Control 结果。耗时从本端处理该轮 offer 开始累计，含注册。`staged` 只表示候选已暂存，实际视频路径仍以有效首帧后的 `video_path` 为准。
+
+仅 Relay 在同一条固定证书的 QUIC 连接内等待 250、500 ms 后可各补发一次原附着请求。共享 Viewer 3 秒和 Host 4 秒的附着截止时间。Host 只消费一次票据，在原 Control 结果的 2 秒等待内只为完全一致的请求补发原确认，最多两份。Host 不增加 Control 读取器。Viewer 按实际重试次数限制迟到确认的过滤，要求长度、魔数及预算完全一致。没有改变 Relay 转发格式、视频数据报或 Direct、ICE 的重试策略。
+
+在 Windows 原生 QUIC 和合成 Host 上使用 `--relay-host-quic-loss`、`--relay-host-quic-timeout`、`--relay-nat-blocked` 与正常的 `--relay-host-quic`。前两项在应用与 QUIC 之间丢指定附着报文。下表为单次测试，时间单位为 ms。
+
+| 注入 | Viewer 阶段与结果 | 补发次数 | 累计耗时 | 观测 |
+| --- | --- | ---: | ---: | --- |
+| 无，两个序号 | media / staged | 0、0 | 60、37 | 两次均出新关键帧 |
+| 首次请求丢失 | media / staged | 1 | 351 | 1199 B |
+| 首次确认丢失 | media / staged | 1 | 295 | 1199 B |
+| 三次确认全部丢失 | confirmation / timeout | 2 | 3017 | WSS 连续交付 92 帧 |
+| 上一行后新序号，首次请求和首次确认都丢失 | media / staged | 2 | 807 | 1199 B |
+| 一侧登记被阻 | challenge / failed | 0 | 4257 | WSS 交付 128 帧，新序号正常升级 |
+
+每次成功升级后验证切回 WSS、256 KiB 文件内容与原 Control。另跑 `--quic-media` 99 项，含同一票据复用、变更预算、错误票据、取消、结果已到和有限次迟到确认。核心 36,135 项、`--relay-udp`、初始与后台 ICE、Android.Tests 和常规 ARM64 APK 构建通过。
+
+ARM64 实机按上方独立包构建方法复跑，脚本使用 `-Usb -AttachmentLoss`，省略 `-DirectIPv6 -Rounds 30`。故障注入与 Windows 共用同一测试类，丢首个请求和首个确认。移动端用真实 MsQuic，在两次补发后通过绑定，经原 WSS 返回本代 result，完成 64 轮 1199 B 回包、16 帧像素校验及响应头缺失回退。四种原生 ICE 偏好均完成回环双向收发。测试后复查独立包和临时 USB 映射均已移除。本例经 USB 适配器，不能据此估算蜂窝或公网丢包率。
+
 ### 持续重组失败后的回退
 
 上面的 Linux 测量暴露了帧重组持续失败、仍间歇交付完整帧的情形。此时心跳和少量成功帧可持续到达，单看 UDP 包丢失率或静默超时不足以识别退化。在 c27a27ed 的回环代理中单独复现：放行最初 300 个至少 1000 B 的数据报，随后每 100 个这样的大报文丢 1 个，TCP 不整形。修复前 Viewer 侧测试在 25 秒采样期限内未完成，Host 侧仅解码 74 帧，107 个重组丢弃，4.96 FPS，累计冻结 10743 ms，未切回 WSS。

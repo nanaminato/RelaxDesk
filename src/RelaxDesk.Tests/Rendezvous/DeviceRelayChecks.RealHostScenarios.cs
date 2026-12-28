@@ -73,6 +73,9 @@ internal static partial class DeviceRelayChecks
             stalledDirect?.Start();
             bool tcpReconnect = _ice?.TcpReconnect == true;
             bool expectDirectTcp = !_relayOnly && (_ice is null || _ice.StartWithDirectTcp);
+            RelayAttachmentLoss? loss = null;
+            string relayDiagnostic = "";
+            int probeNumber = 0;
             using var viewer = new SessionClient
             {
                 Transport = transport,
@@ -81,7 +84,17 @@ internal static partial class DeviceRelayChecks
                 DeviceProfileId = profile,
                 // Strict P2P policy must never block the IPv4 Relay when IPv6 ICE yields no candidates.
                 AddressPreference = EmptyIceBeforeRelay ? AddressFamilyPreference.IPv6Only : AddressFamilyPreference.PreferIPv6,
-                ConnectRelayQuic = RelayQuicConnect,
+                ConnectRelayQuic = AttachmentLoss is null ? RelayQuicConnect : (port, pin) =>
+                {
+                    var (requests, confirmations) = AttachmentLoss[probeNumber++];
+                    return loss = new RelayAttachmentLoss(RelayQuicConnect!(port, pin), requests, confirmations);
+                },
+                VideoReceiveDiagnostic = RelayQuicConnect is null ? null : message =>
+                {
+                    if (!message.StartsWith("relay_quic ", StringComparison.Ordinal)) return;
+                    relayDiagnostic = message;
+                    Console.WriteLine(message);
+                },
                 PathPreference = RelayQuicConnect is null || EmptyIceBeforeRelay ? ConnectionPathPreference.Automatic : ConnectionPathPreference.RelayOnly,
                 RequestQuicRecovery = RelayQuicConnect is not null || _ice is { BackgroundRecovery: true } or { DisableBackgroundIce: true },
                 RequestFileRecovery = _ice?.SameSessionFileRecovery == true,
@@ -209,7 +222,7 @@ internal static partial class DeviceRelayChecks
                     if (sample is not null) await sample.Measure(viewer, frame, state.Upgrade, state.ApprovedAt, _ct);
                     else
 #endif
-                        await VerifyRelayVideo(viewer, files, frame, state.Upgrade);
+                        await VerifyRelayVideo(viewer, files, frame, state.Upgrade, () => loss?.Verify(relayDiagnostic));
                 }
                 catch
                 {
@@ -218,7 +231,7 @@ internal static partial class DeviceRelayChecks
                     {
                         while (await _process.StandardOutput.ReadLineAsync(timeout.Token) is { } line)
                             if (line.StartsWith("session_end ") || line.StartsWith("udp_") || line.StartsWith("relay_quic "))
-                                Console.WriteLine(line);
+                                Console.WriteLine(line.Split(" correlation_id=", 2)[0]);
                     }
                     catch (OperationCanceledException) { }
                     throw;
@@ -339,11 +352,11 @@ internal static partial class DeviceRelayChecks
                 sameSessionFileRecovery, interruptedPayload, interruptedUpload, resume, tcpReconnect);
         }
 
-        private async Task VerifyRelayVideo(SessionClient viewer, FileTransferClient files, MediaFrame first, Packet? offer)
+        private async Task VerifyRelayVideo(SessionClient viewer, FileTransferClient files, MediaFrame first, Packet? offer, Action verifyProbe)
         {
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(_ct);
             var nat = Nat;
-            bool blocked = nat?.Mode == "blocked";
+            bool blocked = nat?.Mode == "blocked" || AttachmentLoss?[0].Confirmations == 3;
             bool idle = nat?.Mode == "idle";
             deadline.CancelAfter(TimeSpan.FromSeconds(idle ? 65 : nat is null ? 28 : 48));
             var ct = deadline.Token;
@@ -396,19 +409,21 @@ internal static partial class DeviceRelayChecks
                         frames++;
                     } while (!probe.IsCompleted);
                     var failure = await probe;
+                    verifyProbe();
                     if (failure != QuicRecoveryProtocol.Result(offer.Sequence, 0) || frames < 2)
                         throw new IOException("Expected bounded registration failure with continuous WSS video");
                     await viewer.WriteControl(failure, ct);
-                    Console.WriteLine($"PASS blocked registration WSS_frames={frames} elapsed_ms={Stopwatch.GetElapsedTime(began).TotalMilliseconds:F1}");
+                    Console.WriteLine($"PASS blocked {(nat is null ? "attachment" : "registration")} WSS_frames={frames} elapsed_ms={Stopwatch.GetElapsedTime(began).TotalMilliseconds:F1}");
                     previous = offer.Sequence;
                     offer = null;
                     continue;
                 }
-                if (blocked) nat!.Unblock();
+                if (blocked) nat?.Unblock();
                 var registering = viewer.ProbeQuicRecovery(offer, ct);
                 bool hints = nat?.Mode == "both" && round == 0;
                 if (hints) await nat!.WhileRegistering(viewer.NetworkChanged, ct);
                 var result = await registering;
+                verifyProbe();
                 if (hints) viewer.NetworkChanged();
                 await viewer.WriteControl(result, ct);
                 if (result.Width == 0) throw new IOException("QUIC Relay did not attach");

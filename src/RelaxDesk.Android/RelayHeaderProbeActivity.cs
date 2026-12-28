@@ -5,6 +5,7 @@ using System.Net;
 using System.Net.Sockets;
 using System.Net.WebSockets;
 using RelaxDesk.Core.Connection;
+using RelaxDesk.Core.Protocol;
 using RelaxDesk.Tests.Rendezvous;
 using Android.OS;
 using System.Security.Cryptography;
@@ -74,7 +75,8 @@ public sealed class RelayHeaderProbeActivity : Activity
             }
             try
             {
-                await Task.Run(() => CheckRelay(origin, pin!, handler, deadline));
+                bool loss = Intent?.GetBooleanExtra("loss", false) == true;
+                await Task.Run(() => CheckRelay(origin, pin!, handler, deadline, loss));
             }
             finally
             {
@@ -157,7 +159,7 @@ public sealed class RelayHeaderProbeActivity : Activity
         global::Android.Util.Log.Info(tag, $"direct_sample n={round} result=ok first_ms={first} frames={TabletMediaProbe.Frames}");
     }
 
-    private static async Task CheckRelay(Uri origin, string pin, HttpMessageInvoker handler, CancellationTokenSource deadline)
+    private static async Task CheckRelay(Uri origin, string pin, HttpMessageInvoker handler, CancellationTokenSource deadline, bool loss)
     {
         const string tag = "RelaxDeskHeaders";
         foreach (var path in new[] { "/present", "/stripped" })
@@ -176,8 +178,17 @@ public sealed class RelayHeaderProbeActivity : Activity
                 global::Android.Util.Log.Info(tag, "PASS registration");
                 using var quic = MobileQuicDatagrams.ConnectRelay(proxy.Port, cert);
                 global::Android.Util.Log.Info(tag, "PASS native QUIC open");
-                int budget = await QuicDatagramAttachment.Connect(quic, Convert.ToHexString(data.AsSpan(1, 32)), deadline.Token);
-                global::Android.Util.Log.Info(tag, $"PASS media attachment budget={budget}");
+                using var attach = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token);
+                attach.CancelAfter(QuicDatagramAttachment.ProbeLimit);
+                var probe = new QuicDatagramAttachment.RelayProbe(1);
+                var fault = loss ? new RelayAttachmentLoss(quic, 1, 1) : null;
+                IQuicDatagrams channel = fault is null ? quic : fault;
+                int budget = await QuicDatagramAttachment.Connect(channel, Convert.ToHexString(data.AsSpan(1, 32)), attach.Token, probe);
+                probe.Enter("media");
+                fault?.Verify(probe.Report("staged"));
+                using var control = new RelaySocketStream(socket);
+                await Wire.Write(control, QuicRecoveryProtocol.Result(1, budget), deadline.Token);
+                global::Android.Util.Log.Info(tag, $"PASS media attachment budget={budget} retries={probe.Retries}");
                 for (int i = 0; i < 64; ++i)
                 {
                     var bytes = await quic.ReceiveAsync(deadline.Token);

@@ -19,6 +19,7 @@
     <DefineConstants>$(DefineConstants);RELAY_HEADER_TEST</DefineConstants>
   </PropertyGroup>
   <ItemGroup Condition="'$(RelayProbe)' == 'true'">
+    <Compile Include="../RelaxDesk.Tests/Rendezvous/RelayAttachmentLoss.cs" Link="RelayAttachmentLoss.cs" />
     <Compile Include="../RelaxDesk.Tests/Rendezvous/TabletMediaProbe.cs" Link="TabletMediaProbe.cs" />
     <Compile Include="../RelaxDesk.Tests/Rendezvous/UsbDatagramHop.cs" Link="UsbDatagramHop.cs" />
   </ItemGroup>

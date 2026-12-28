@@ -83,16 +83,16 @@ public sealed partial class SessionClient
     }
 
     private async Task<(IQuicDatagrams Channel, int Budget)> ProbeQuicMedia(int port, string ticket, CancellationToken cancellation,
-        IPEndPoint? recoveryEndpoint = null, bool relay = false)
+        IPEndPoint? recoveryEndpoint = null, QuicDatagramAttachment.RelayProbe? relayProbe = null)
     {
         using var probe = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
         probe.CancelAfter(QuicDatagramAttachment.ProbeLimit);
         using var pinned = new X509Certificate2((_standbyControl ?? Control).RemoteCertificate!);
         var endpoint = recoveryEndpoint ?? _iceVideo?.LocalProxy ?? new IPEndPoint(_directPeerAddress!, port);
-        var candidate = relay ? ConnectRelayQuic!(endpoint.Port, pinned) : ConnectQuic!(endpoint, pinned);
+        var candidate = relayProbe is not null ? ConnectRelayQuic!(endpoint.Port, pinned) : ConnectQuic!(endpoint, pinned);
         try
         {
-            int budget = await QuicDatagramAttachment.Connect(candidate, ticket, probe.Token);
+            int budget = await QuicDatagramAttachment.Connect(candidate, ticket, probe.Token, relayProbe);
             return (candidate, budget);
         }
         catch
@@ -128,6 +128,7 @@ public sealed partial class SessionClient
             throw new AuthenticationException("Unexpected QUIC recovery offer");
         IIceVideoPath? recoveryIce = null;
         RelayUdpProxy? proxy = null;
+        var relayProbe = relay ? new QuicDatagramAttachment.RelayProbe(offer.Sequence) : null;
         var diagnostic = _supportsIceRecovery && !relay ? IceRecoveryDiagnostic : null;
         long nominationStarted = 0;
         string stage = "agent";
@@ -153,8 +154,8 @@ public sealed partial class SessionClient
         {
             if (relay)
             {
-                stage = "register";
-                proxy = await _mediaGrant!.Register(offer.Sequence, 0, cancellation).ConfigureAwait(false);
+                proxy = await _mediaGrant!.Register(offer.Sequence, 0, cancellation, relayProbe!.Enter).ConfigureAwait(false);
+                relayProbe.Enter("open");
             }
             else if (_supportsIceRecovery)
             {
@@ -188,7 +189,8 @@ public sealed partial class SessionClient
             stage = "quic";
             using var binding = proxy?.Route.Lost.Register(static state => ((CancellationTokenSource)state!).Cancel(), network);
             var (candidate, budget) = await ProbeQuicMedia(offer.QuicPort, offer.QuicTicket!, cancellation,
-                proxy is not null ? new IPEndPoint(IPAddress.Loopback, proxy.Port) : recoveryIce?.LocalProxy, relay);
+                proxy is not null ? new IPEndPoint(IPAddress.Loopback, proxy.Port) : recoveryIce?.LocalProxy, relayProbe);
+            relayProbe?.Enter("media");
             lock (_probeSync)
             {
                 if (ReferenceEquals(_networkProbe, network)) _networkProbe = null;
@@ -202,6 +204,8 @@ public sealed partial class SessionClient
                 ? new OpusAudioDatagrams(candidate, budget, offer.QuicTicket!) : null;
             var receiveVideo = audioRoot is not null ? audioRoot.ReceiveVideo :
                 (Func<CancellationToken, ValueTask<ReadOnlyMemory<byte>>>)candidate.ReceiveAsync;
+            if (relayProbe is { Retries: > 0 })
+                receiveVideo = ct => relayProbe.ReceiveVideo(candidate, budget, ct);
             var channel = new DatagramVideoChannel(budget, candidate.SendAsync, receiveVideo,
                 DisplayVersion != 0, VideoVersion != 0, detectSilence: true, missingTailDetected: () => MissingVideoTailDetected?.Invoke(),
                 recoveryDiagnostic: diagnostic is null ? VideoReceiveDiagnostic : Report)
@@ -233,7 +237,7 @@ public sealed partial class SessionClient
                 CloseRecoveredVideo(recovered);
                 throw new InvalidOperationException("UDP recovery candidate already staged");
             }
-            if (relay) VideoReceiveDiagnostic?.Invoke("relay_quic result=staged");
+            if (relayProbe is not null) VideoReceiveDiagnostic?.Invoke(relayProbe.Report("staged"));
 
             bool controlReady = false;
             if (!relay && _quicRecoveryControl is { CanStage: true } migration && candidate is IQuicReliableStreams streams)
@@ -262,6 +266,7 @@ public sealed partial class SessionClient
         }
         catch (OperationCanceledException) when (!session.IsCancellationRequested && network.IsCancellationRequested)
         {
+            if (relayProbe is not null) VideoReceiveDiagnostic?.Invoke(relayProbe.Report("route_lost"));
             if (!relay && _supportsIceRecovery && !descriptionSent)
                 sendDescription!(QuicRecoveryProtocol.IceDescription(offer.Sequence, null));
             return QuicRecoveryProtocol.Result(offer.Sequence, 0);
@@ -270,9 +275,10 @@ public sealed partial class SessionClient
         {
             if (relay)
             {
-                if (error is AuthenticationException or DllNotFoundException or EntryPointNotFoundException)
-                    return QuicRecoveryProtocol.RelayUnavailable(offer.Sequence);
-                VideoReceiveDiagnostic?.Invoke($"relay_quic stage={stage} result=failed");
+                bool unavailable = error is AuthenticationException or DllNotFoundException or EntryPointNotFoundException;
+                VideoReceiveDiagnostic?.Invoke(relayProbe!.Report(unavailable ? "unavailable" :
+                    error is OperationCanceledException ? "timeout" : "failed"));
+                if (unavailable) return QuicRecoveryProtocol.RelayUnavailable(offer.Sequence);
             }
             else if (_supportsIceRecovery)
             {

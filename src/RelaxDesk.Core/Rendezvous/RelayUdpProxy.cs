@@ -97,7 +97,8 @@ internal sealed partial class RelayMediaGrant
             AuthenticationException or ObjectDisposedException) { }
     }
 
-    internal async Task<RelayUdpProxy> Register(long sequence, int listenerPort, CancellationToken cancellation)
+    internal async Task<RelayUdpProxy> Register(long sequence, int listenerPort, CancellationToken cancellation,
+        Action<string>? stage = null)
     {
         var route = new RelayRoute();
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation, route.Lost);
@@ -106,6 +107,7 @@ internal sealed partial class RelayMediaGrant
         var ct = deadline.Token;
         try
         {
+            stage?.Invoke("dns");
             var addresses = await Dns.GetHostAddressesAsync(Origin.IdnHost, ct).ConfigureAwait(false);
             var address = addresses.FirstOrDefault(ip => ip.AddressFamily is AddressFamily.InterNetwork or AddressFamily.InterNetworkV6)
                 ?? throw new IOException("No Relay UDP address");
@@ -113,6 +115,7 @@ internal sealed partial class RelayMediaGrant
             IPAddress? source = null;
             for (int exchange = 0; exchange < 3; exchange++)
             {
+                stage?.Invoke("ticket");
                 using var response = await Post(RelayUdpProtocol.TicketPath, new RelayUdpRequest(sequence, exchange), ct)
                     .ConfigureAwait(false);
                 await response.Content.LoadIntoBufferAsync(1024, ct).ConfigureAwait(false);
@@ -129,8 +132,10 @@ internal sealed partial class RelayMediaGrant
                     socket.Connect(target);
                     source ??= ((IPEndPoint)socket.LocalEndPoint!).Address;
                     route.Bind(source, target);
+                    stage?.Invoke("challenge");
                     var challenge = await Challenge(socket, ticket.Ticket, ct).ConfigureAwait(false);
                     if (challenge is null) continue;
+                    stage?.Invoke("confirm");
                     var confirm = new RelayUdpConfirm(sequence, ticket.Ticket, challenge);
                     using var result = await Post(RelayUdpProtocol.ConfirmPath, confirm, ct).ConfigureAwait(false);
                     ct.ThrowIfCancellationRequested();

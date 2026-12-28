@@ -38,7 +38,7 @@ try {
         'ice-native-family','unified-session','video-settings','control-fallback','quic-streams') {
         Invoke-RelayCheck @($tests, "--$test")
     }
-    foreach ($test in 'relay-host-quic-auto','relay-host-quic','relay-host-ice','relay-background-ice',
+    foreach ($test in 'relay-host-quic-auto','relay-host-quic','relay-host-quic-loss','relay-host-quic-timeout','relay-host-ice','relay-background-ice',
         'relay-background-ice-network-change','relay-background-ice-quic-failure','relay-host') {
         Invoke-RelayCheck @($tests, "--$test", $hostDll)
     }
