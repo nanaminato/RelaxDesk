@@ -172,7 +172,7 @@ internal static class RelayUdpChecks
         Require(shared.MediaCounts == (0, 0, 0, 0));
         Console.WriteLine("PASS shared account and global packet limits, independent Viewer revocation");
         await CheckReuse(limits, key);
-        await Wire(key);
+        await Wire(load: false);
     }
 
     // Isolate a single broker thread. Reuse endpoint objects and omit actual
@@ -284,9 +284,9 @@ internal static class RelayUdpChecks
         }
     }
 
-    private static async Task Wire(ECDsa viewer)
+    internal static async Task Wire(bool load)
     {
-        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(load ? 120 : 20));
         var ct = deadline.Token;
         var folder = Directory.CreateTempSubdirectory("relaxdesk-udp-");
         try
@@ -311,9 +311,16 @@ internal static class RelayUdpChecks
             await app.StartAsync(ct);
             var broker = app.Services.GetRequiredService<RelayBroker>();
             var origin = new Uri(app.Urls.Single());
+            using var http = new HttpMessageInvoker(DeviceDirectoryTls.Handler(false, cert.GetCertHashString(HashAlgorithmName.SHA256), null));
+            if (load)
+            {
+                try { await RelaySocketLoad.Run(broker, origin, http, ct); }
+                finally { await app.StopAsync(CancellationToken.None); }
+                return;
+            }
+            using var viewer = ECDsa.Create(ECCurve.NamedCurves.nistP256);
             var host = broker.Join(broker.Authorize("loopback")!)!;
             var token = broker.StartSession(host.Id, DeviceIdentity.Export(viewer))!;
-            using var http = new HttpMessageInvoker(DeviceDirectoryTls.Handler(false, cert.GetCertHashString(HashAlgorithmName.SHA256), null));
             const SessionStreamKind control = SessionStreamKind.Control;
             var opening = DeviceRelayProtocol.Open(origin, DeviceRelayProtocol.ViewerPath, token, ct, control, http, viewer, 1);
             var offer = await host.Offers.Reader.ReadAsync(ct);

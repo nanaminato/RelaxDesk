@@ -121,6 +121,7 @@ docker compose -f compose.yaml -f compose.udp.yaml port --protocol udp relay 482
 - `RELAY_UDP_LISTEN` 是容器内逗号分隔的 IP 列表。默认 `0.0.0.0` 在启动时展开为各 IPv4 单播地址。启用 IPv6 需有可路由的容器网络并按需加上 `::`。地址变更后重启。宿主机端口为 `RELAY_UDP_PORT`，对客户端公布网关外侧的 `RELAY_UDP_ADVERTISED_PORT`，两者默认均为 48201。
 - 直接启动服务时，显式设置 `Relay__Udp__Enabled=true`、`Relay__Udp__Listen`、`Relay__Udp__Port`、`Relay__Udp__AdvertisedPort`。默认禁用。开关仅在启动时读取。
 - UDP 使用胜出 WSS 地址的主机名，每轮固定一个解析地址。每个公布的地址都要让 UDP、WSS 和 HTTPS 到达同一持有会话的 Relay 进程。普通 HTTP 反代无法转发该 UDP 端口。多实例随机分配、代理改变回包源地址或只有部分 A/AAAA 记录可达均可能使升级失败。
+- 多个客户端共用出口或反代时需留意 HTTP 429。目录服务按连接来源地址散列分桶，每秒每桶 64 个请求，全局 256 个。WSS 升级、领票、确认和撤销都占用请求额度。集中启动或重连时分批测试，分别观察 Control 建连和视频升级是否成功。
 - 反代保留 Control 升级响应的 `X-RelaxDesk-Media-Grant`，对同源 `/v1/relay/media/{ticket,confirm,revoke}` POST 透传 `Authorization: Bearer`，不重定向、不缓存。禁记凭据、报文、原始端点和配对标识。去掉升级响应头应保留 WSS 视频。
 - 核对连接详情中的控制和视频路径。视频应先经 WSS，再按策略升级。QUIC 中转不属于 P2P。用 `RelaxDesk.Relay.Udp` 的 `relaxdesk.relay.udp.events`、`forwarded_bytes` 和 `bindings` 检查结果、转发字节和活动对数。WSS 和 UDP 视频共享额度，另有限制每秒包数、账户与全局用量的配置，见 [RelayUdpService](../../src/RelaxDesk.Rendezvous/RelayUdpService.cs)。
 

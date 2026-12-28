@@ -124,6 +124,8 @@ switch (args)
         await RelayHeaderFixture.Run(); return;
     case ["--relay-udp"]:
         await RelayUdpChecks.Run(); return;
+    case ["--relay-udp-load"]:
+        await RelayUdpChecks.Wire(load: true); return;
     case ["--relay-association"]:
         await RelayAssociationChecks.Run(); return;
     case ["--ice-native-family"]:

@@ -33,7 +33,7 @@ try {
     }
     $tests = Join-Path $staging 'Tests/RelaxDesk.Tests.dll'
     $hostDll = Join-Path $staging 'Host/RelaxDesk.Host.dll'
-    foreach ($test in 'relay-udp','loopback-relay','quic-media','host-listen','ice-candidates',
+    foreach ($test in 'relay-udp','relay-udp-load','loopback-relay','quic-media','host-listen','ice-candidates',
         'ice-native-family','unified-session','video-settings','control-fallback','quic-streams') {
         Invoke-RelayCheck @($tests, "--$test")
     }
