@@ -124,6 +124,12 @@ PASS patched ICE runtime
 
 `--relay-nat-blocked` 在首次尝试只允许首个来源的登记，丢弃另一侧共 10 份注册数据报。失败返回用时 4322.2 ms，期间 WSS 收到 130 帧。下一次 offer 放行后以序号 2 升级成功。每个开关都接收同版 Host DLL 路径。数据各为一次脚本实测，不能代表公网 NAT、静止桌面或单向弱网分位数。
 
+### 静止桌面
+
+`dotnet $tests --relay-nat-idle build/relay-win-host/RelaxDesk.Host.dll`（也可用整套脚本的 `-IncludeNat`）使用现有 test-video-settings-static 合成桌面。首帧后没有持续视频流，Control 每隔 4.25 秒收发一次 Ping。观测 17030 ms 无视频帧，超过原生 QUIC 空闲超时和中转尝试总预算。请求刷新后 31 ms 收到同一条 QUIC 上更新的关键帧。
+
+再确认 2500 ms 无帧，双侧同时换端口，不通知应用、不主动请求刷新。Host 和 Viewer 分别从新源发送 9 和 7 包，旧端口收到 0 包，2776.8 ms 后从备用 WSS 读到可解码起始帧。第二代两端重新通过挑战并传输 QUIC，主动回退用时 22.4 ms。两轮各核对 256 KiB 文件、原控制连接和帧序，最终四类登记计数为零。以上是一次 Windows 回环实验，时间只到读出可解码帧。
+
 ### 端点冲突和资源
 
 同一来源 IP、不同端口，1/32/128 组各随机替换约半数连接 10 轮。全部撤销后，Grant、Ticket、端点和账户计数均为 0。模拟时钟推进 3 小时后仍可用存活 Control 领票。重复挑战、单侧取消、确认丢失、超额、共享账户与全局包限、撤销、地址规范化与 IPv6 scope 检查通过。

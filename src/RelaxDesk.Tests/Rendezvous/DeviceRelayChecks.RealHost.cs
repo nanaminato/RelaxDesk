@@ -126,7 +126,8 @@ internal static partial class DeviceRelayChecks
                 RedirectStandardOutput = true,
                 RedirectStandardError = true
             };
-            string backend = ice?.SequentialCodec == "software" ? "test-software" :
+            string backend = NatMode == "idle" ? "test-video-settings-static" :
+                ice?.SequentialCodec == "software" ? "test-software" :
                 ice?.WpfDirectControlViewer is null ? "test-clipboard-files" : "test-udp-unavailable";
             if (managedHost) start.ArgumentList.Add(hostApplication);
             foreach (string arg in new[] { "--shell", "--file-root", root, "127.0.0.1", endpoint.Port.ToString(CultureInfo.InvariantCulture), backend })

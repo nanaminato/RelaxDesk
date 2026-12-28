@@ -327,7 +327,8 @@ internal static partial class DeviceRelayChecks
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(_ct);
             var nat = Nat;
             bool blocked = nat?.Mode == "blocked";
-            deadline.CancelAfter(TimeSpan.FromSeconds(nat is null ? 28 : 48));
+            bool idle = nat?.Mode == "idle";
+            deadline.CancelAfter(TimeSpan.FromSeconds(idle ? 65 : nat is null ? 28 : 48));
             var ct = deadline.Token;
             if (!viewer.SupportsQuicRecovery) throw new IOException("Relay recovery not negotiated");
             var control = viewer.Control;
@@ -351,7 +352,7 @@ internal static partial class DeviceRelayChecks
                         Console.WriteLine("PASS empty ICE answered before Relay registration");
                     }
                     var read = viewer.ReadControl(ct);
-                    while (!read.IsCompleted)
+                    while (!idle && !read.IsCompleted)
                     {
                         var wss = await viewer.Video.Read(ct);
                         last = wss.Sequence;
@@ -396,10 +397,20 @@ internal static partial class DeviceRelayChecks
                     throw new IOException("Wrong relay path");
                 await Wire.Write(media!, QuicRecoveryProtocol.Fallback(previous), ct);
                 await Wire.Write(media!, QuicRecoveryProtocol.Fallback(offer.Sequence + 1), ct);
-                for (int i = 0; i < 5; i++)
+                if (idle && round == 0)
+                    frame = await VerifyQuietRelay(viewer, frame, ct);
+                for (int i = 0; !idle && i < 5; i++)
                 {
                     frame = await viewer.Video.Read(ct);
                     if (viewer.Video.TransportName != "UDP") throw new IOException("Stale fallback changed the current route");
+                }
+                Task<MediaFrame>? quietRead = null;
+                if (idle && round == 0)
+                {
+                    quietRead = viewer.Video.Read(ct);
+                    await Task.Delay(2500, ct);
+                    if (quietRead.IsCompleted) throw new IOException("Desktop still updating before idle remap");
+                    await viewer.WriteControl(new Packet("ping-v2", 9), ct);
                 }
                 var payload = RandomNumberGenerator.GetBytes(256 * 1024);
                 using var source = new MemoryStream(payload);
@@ -416,14 +427,23 @@ internal static partial class DeviceRelayChecks
                 }
                 else if (round == 1) (CutRelayMapping ?? throw new IOException("Missing UDP fault fixture"))(offer.Sequence);
                 else await Wire.Write(media!, QuicRecoveryProtocol.Fallback(offer.Sequence), ct);
-                do { frame = await viewer.Video.Read(ct); }
-                while (viewer.Video.TransportName == "UDP");
+                if (quietRead is not null)
+                {
+                    frame = await quietRead.WaitAsync(TimeSpan.FromSeconds(16), ct);
+                    if (viewer.Video.TransportName == "UDP") throw new IOException("Expected fresh standby frame after idle remap");
+                }
+                else
+                {
+                    do { frame = await viewer.Video.Read(ct); }
+                    while (viewer.Video.TransportName == "UDP");
+                }
                 viewer.ConfirmVideoPath(frame);
                 if (!MediaProtocol.CanStartPath(frame) || frame.Sequence <= last ||
                     viewer.ReadConfirmedPaths() is not { Video: SessionPath.Relay, VideoFamily: null } ||
                     viewer.Control != control || viewer.Media != media) throw new IOException("Invalid WSS fallback");
                 var elapsed = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
                 if (remap) nat!.VerifyCut();
+                if (idle && remap) await viewer.WriteControl(new Packet("ping-v2", 10), ct);
                 await upload;
                 if (!(await File.ReadAllBytesAsync(Path.Combine(_root, file), ct)).SequenceEqual(payload))
                     throw new IOException("File changed during relay fallback");
@@ -433,6 +453,35 @@ internal static partial class DeviceRelayChecks
                 offer = null;
                 last = frame.Sequence;
             }
+        }
+
+        private static async Task<MediaFrame> VerifyQuietRelay(SessionClient viewer, MediaFrame first, CancellationToken ct)
+        {
+            // Exceed both the native idle timeout and the complete Relay attempt budget.
+            var timer = Stopwatch.StartNew();
+            var read = viewer.Video.Read(ct);
+            for (int ping = 4; ping <= 7; ping++)
+            {
+                await Task.Delay(4250, ct);
+                await viewer.WriteControl(new Packet("ping-v2", ping), ct);
+                while (true)
+                {
+                    var packet = await viewer.ReadControl(ct);
+                    if (packet.Kind == "pong-v2" && packet.Sequence == ping) break;
+                    if (packet.Kind == QuicRecoveryProtocol.RelayOfferKind) throw new IOException("Unexpected idle re-registration");
+                }
+                if (read.IsCompleted)
+                    throw new IOException($"Unexpected frame while quiet: {(await read).Sequence}, {viewer.Video.TransportName}");
+            }
+            long quiet = timer.ElapsedMilliseconds;
+            await viewer.WriteControl(new Packet("keyframe-v2", 8), ct);
+            var refreshed = await read.WaitAsync(TimeSpan.FromSeconds(4), ct);
+            viewer.ConfirmVideoPath(refreshed);
+            if (viewer.Video.TransportName != "UDP" || viewer.ReadConfirmedPaths()?.Video != SessionPath.RelayQuic ||
+                !MediaProtocol.CanStartPath(refreshed) || refreshed.Sequence <= first.Sequence)
+                throw new IOException("Healthy idle Relay did not resume on the original QUIC connection");
+            Console.WriteLine($"PASS quiet Relay idle_ms={quiet} refresh_ms={timer.ElapsedMilliseconds - quiet} path=RelayQuic");
+            return refreshed;
         }
 
         private async Task VerifyControlTrafficAsync(SessionClient viewer, DeviceRelayTransport transport,

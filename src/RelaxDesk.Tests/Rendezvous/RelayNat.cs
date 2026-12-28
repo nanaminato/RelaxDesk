@@ -130,8 +130,8 @@ internal sealed class RelayNat : IAsyncDisposable
                 throw new IOException("Missing NAT registrations");
             _cutRegistrations = _registrations;
             _cutReplies = _host.Replies + _viewer.Replies;
-            if (Mode is "host" or "both") ChangeSource(_host);
-            if (Mode is "viewer" or "both") ChangeSource(_viewer);
+            if (Mode is "host" or "both" or "idle") ChangeSource(_host);
+            if (Mode is "viewer" or "both" or "idle") ChangeSource(_viewer);
         }
 
         void ChangeSource(Mapping entry)
@@ -150,7 +150,7 @@ internal sealed class RelayNat : IAsyncDisposable
                 _viewer.Translated + _host.Translated == 0 ||
                 (Mode == "host" && _host.Translated == 0) || (Mode == "viewer" && _viewer.Translated == 0))
                 throw new IOException("Expected silent translation before re-registration");
-            Console.WriteLine($"PASS NAT mode={Mode} changed_sources={(Mode == "both" ? 2 : 1)} host_packets={_host.Translated} viewer_packets={_viewer.Translated} old_route_returns={_viewer.Replies + _host.Replies - _cutReplies}");
+            Console.WriteLine($"PASS NAT mode={Mode} changed_sources={(Mode is "both" or "idle" ? 2 : 1)} host_packets={_host.Translated} viewer_packets={_viewer.Translated} old_route_returns={_viewer.Replies + _host.Replies - _cutReplies}");
         }
     }
 

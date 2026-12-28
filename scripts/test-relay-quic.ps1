@@ -42,7 +42,7 @@ try {
         Invoke-RelayCheck @($tests, "--$test", $hostDll)
     }
     if ($IncludeNat) {
-        foreach ($fault in 'host','viewer','both','blocked') {
+        foreach ($fault in 'host','viewer','both','blocked','idle') {
             Invoke-RelayCheck @($tests, "--relay-nat-$fault", $hostDll)
         }
     }
