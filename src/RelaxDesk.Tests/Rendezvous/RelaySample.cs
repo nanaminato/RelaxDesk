@@ -19,7 +19,7 @@ internal sealed class RelaySample : IDisposable
     private readonly string _mode;
     private readonly MeterListener _meter = new();
     private long _udp, _wss, _last, _lastSequence, _payload;
-    private int _quicFrames, _fallbacks;
+    private int _quicFrames, _fallbacks, _lossFallbacks;
     private bool _onQuic;
     private double _firstMs, _upgradeMs, _freezeMs;
     private readonly List<double> _age = [];
@@ -75,7 +75,11 @@ internal sealed class RelaySample : IDisposable
             if (_quicFrames == 0) _upgradeMs = Stopwatch.GetElapsedTime(approved, now).TotalMilliseconds;
             ++_quicFrames;
         }
-        if (!quic && _onQuic) ++_fallbacks;
+        if (!quic && _onQuic)
+        {
+            ++_fallbacks;
+            if (viewer.VideoFallback == "udp-persistent-loss") ++_lossFallbacks;
+        }
         _onQuic = quic;
     }
 
@@ -143,6 +147,7 @@ internal sealed class RelaySample : IDisposable
         {
             mode = _mode, frame.Width, frame.Height, first_ms = _firstMs, upgrade_ms = _upgradeMs,
             decoded = _age.Count, last_sequence = frame.Sequence, quic_frames = _quicFrames, fallbacks = _fallbacks,
+            loss_fallbacks = _lossFallbacks,
             fps = (_age.Count - 1) / seconds, freeze_ms = _freezeMs, age_p95_ms = P(_age, .95), age_p99_ms = P(_age, .99),
             inputs = _input.Count, input_p95_ms = P(_input, .95), payload_bytes = _payload,
             missing = _missing, discarded = statistics?.Frames.DiscardedAssemblies, queue_drops = statistics?.Quic?.ReceiverQueueDrops,

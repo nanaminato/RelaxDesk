@@ -174,6 +174,8 @@ public sealed partial class DatagramVideoChannel : IVideoFrameChannel
     private readonly bool _udpOnly;
     private readonly Action? _missingTailDetected;
     internal Action? LargeFrameLost { get; init; }
+    internal RelayFrameLoss? RelayLoss { get; init; }
+    internal bool PreferReliableMedia { get; private set; }
     private long? _lastMinorLoss;
     private readonly Action<string>? _recoveryDiagnostic;
     private static long _nextPath;
@@ -419,6 +421,8 @@ public sealed partial class DatagramVideoChannel : IVideoFrameChannel
             double sample = Math.Abs(receiveInterval - sourceInterval);
             Volatile.Write(ref _arrivalJitter, double.IsNaN(_arrivalJitter) ? sample : _arrivalJitter + (sample - _arrivalJitter) / 16);
         }
+        if (RelayLoss is not null)
+            PreferReliableMedia = RelayLoss.Observe(_clock, arrival, _discardedAssemblies);
         _lastArrival = arrival;
         _lastMediaTimestamp = frame.Timestamp100Ns;
         _lastDelivered = frame.Sequence;

@@ -15,6 +15,11 @@ namespace RelaxDesk.Tests.Transport;
 
 internal static class QuicMediaAttachmentChecks
 {
+    private sealed class MillisecondClock : TimeProvider
+    {
+        public override long TimestampFrequency => 1000;
+    }
+
     public static async Task<int> Run()
     {
         int count = 0;
@@ -93,6 +98,17 @@ internal static class QuicMediaAttachmentChecks
         Check(!QuicRecoveryProtocol.IsFallback(QuicRecoveryProtocol.Fallback(5) with { Code = 1 }));
         foreach (var (index, delay) in new[] { 5, 15, 60, 180, 300, 300 }.Index())
             Check(QuicRecoveryProtocol.RelayInterval(index + 1, .5) == TimeSpan.FromSeconds(delay));
+        var clock = new MillisecondClock();
+        var loss = new RelayFrameLoss();
+        Check(!loss.Observe(clock, 0, 0));
+        Check(!loss.Observe(clock, 1000, 3)); // one severe interval
+        Check(!loss.Observe(clock, 2000, 5)); // below the absolute threshold
+        Check(!loss.Observe(clock, 3000, 8));
+        Check(!loss.Observe(clock, 20000, 8)); // idle desktop
+        for (int i = 1; i <= 10; i++) Check(!loss.Observe(clock, 20000 + i * 100, 11)); // 3/13
+        for (int i = 1; i <= 6; i++) Check(!loss.Observe(clock, 21000 + i * 1000 / 6, 14)); // 3/9
+        Check(loss.Observe(clock, 23000, 17));
+        Check(!new RelayFrameLoss().Observe(clock, 23000, 17)); // independent generation
         await VerifyLateFrames(timeout.Token);
         Console.WriteLine("PASS QUIC recovery offer/result framing, replay and bound-budget checks");
         if (OperatingSystem.IsWindows() && QuicListener.IsSupported)

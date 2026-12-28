@@ -128,9 +128,11 @@ internal sealed class AutoFallbackVideoChannel(
                     var frame = await datagram;
                     _activeRouteLost.ThrowIfCancellationRequested();
                     _lastUdpSequence = frame.Sequence;
-                    if (initialDirectTcp || MediaProtocol.CanStartPath(frame) || bootstrapStalled?.Invoke() != true)
-                        return frame;
-                    reason = "udp-bootstrap-stalled";
+                    if (_udp is DatagramVideoChannel { PreferReliableMedia: true })
+                        reason = "udp-persistent-loss";
+                    else if (!initialDirectTcp && !MediaProtocol.CanStartPath(frame) && bootstrapStalled?.Invoke() == true)
+                        reason = "udp-bootstrap-stalled";
+                    else return frame;
                 }
                 catch (Exception error) when (!cancellation.IsCancellationRequested && (initialDirectTcp
                     ? error is IOException or ObjectDisposedException or System.Net.Sockets.SocketException

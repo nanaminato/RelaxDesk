@@ -1,6 +1,6 @@
 # IPv6 路径和 QUIC 视频中转验收
 
-截至 2026-12-28，Windows 回环、Android 模拟器和 ARM64 平板均有实验数据。实机已验证 IPv6 直连视频。**跨网、完整桌面会话与弱网发布门槛仍待验证。服务端默认关闭 UDP。** 没有发布镜像或修改现有部署。
+截至 2026-12-28，Windows 回环、Android 模拟器、ARM64 平板和 Linux 隔离网关均有实验数据。实机已验证 IPv6 直连视频。**跨网、完整桌面会话与弱网发布门槛仍待验证。服务端默认关闭 UDP。** 没有发布镜像或修改现有部署。
 
 ## 构建和复跑
 
@@ -242,6 +242,33 @@ QUIC 完成组解码 91–105 帧，丢弃 60–66 个不完整帧，原生接�
 ./scripts/netlab/relay.ps1 -Tests "$($staging.FullName)/Tests/RelaxDesk.Tests.dll" -HostDll "$($staging.FullName)/Host/RelaxDesk.Host.dll" -Peer (tailscale ip -4) -LimitSeconds 285 -Rate 100 -Delay 20 -Loss 1 -Jitter 0 -Rounds 3
 python scripts/netlab/relay_report.py "$folder/samples.jsonl" "$folder/report.csv"
 python -m unittest discover -s scripts/netlab
+```
+
+### 持续重组失败后的回退
+
+上面的 Linux 测量暴露了帧重组持续失败、仍间歇交付完整帧的情形。此时心跳和少量成功帧可持续到达，单看 UDP 包丢失率或静默超时不足以识别退化。在 c27a27ed 的回环代理中单独复现：放行最初 300 个至少 1000 B 的数据报，随后每 100 个这样的大报文丢 1 个，TCP 不整形。修复前 Viewer 侧测试在 25 秒采样期限内未完成，Host 侧仅解码 74 帧，107 个重组丢弃，4.96 FPS，累计冻结 10743 ms，未切回 WSS。
+
+据此给 QUIC 中转接收端增加了[持续重组失败判定](../design/WEAK-NETWORK-RECOVERY.md#设备中转的升级和回退)。阈值为实验值。Direct、ICE 和强制 UDP 不创建此计数器。只依据已收到部分内容且最终缺片的帧计数，不把 Host 主动跳帧或静止桌面视为丢失。复用本代回退请求、备用流和原有退避。没有改变数据包格式或默认开关。
+
+| 本机回环，加入原因断言后 | 交付帧 | 有效 FPS | 冻结 ms | 持续丢失回退次数 |
+| --- | ---: | ---: | ---: | ---: |
+| Host 侧定期丢包 | 161 | 21.00 | 2139 | 1 |
+| Viewer 侧定期丢包 | 162 | 21.03 | 2131 | 1 |
+| Host 侧无丢包 | 180 | 29.68 | 0 | 0 |
+| Viewer 侧无丢包 | 180 | 29.68 | 0 | 0 |
+
+首次修复后跑同样的丢包场景分别交付 164 和 165 帧。上表来自追加原因断言后的复跑。每次在达到序号 180 后停止，切回 WSS 后不再注入 UDP 丢包，故障持续时间和总丢包数会相应缩短。不能按表中差值推算真实弱网收益。未重新使用 Linux 网关。复跑 `--quic-media` 共 70 项，`--relay-nat-idle` 静止 17042 ms 仍保持中转 QUIC，恢复更新 30 ms，结束时计数归零。
+
+本地复跑只需同版测试和 Host 文件。在 Windows 仓库根目录，以前述 `$staging` 运行。丢包检查要求出现持续丢失回退，健康对照禁止回退。
+
+```powershell
+foreach ($leg in 'host','viewer') {
+    $trial = @('dotnet', "$($staging.FullName)/Tests/RelaxDesk.Tests.dll", '--relay-lab-quic', "$($staging.FullName)/Host/RelaxDesk.Host.dll", $leg)
+    python scripts/netlab/relay_loopback.py --drop-every 100 --expect loss-fallback @trial
+    if ($LASTEXITCODE) { throw "Failed loss test $leg" }
+    python scripts/netlab/relay_loopback.py --expect steady @trial
+    if ($LASTEXITCODE) { throw "Failed clean test $leg" }
+}
 ```
 
 ## 待验证的发布条件
