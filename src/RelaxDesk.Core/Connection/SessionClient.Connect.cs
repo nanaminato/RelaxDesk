@@ -442,6 +442,7 @@ public sealed partial class SessionClient
             RequestedVideoVersion != VideoSettingsProtocol.Version)
             throw new InvalidDataException("Unsupported session profile; update both endpoints");
         if (!Enum.IsDefined(Network)) throw new ArgumentOutOfRangeException(nameof(Network));
+        if (!Enum.IsDefined(AddressPreference)) throw new ArgumentOutOfRangeException(nameof(AddressPreference));
         if (!Enum.IsDefined(PathPreference)) throw new ArgumentOutOfRangeException(nameof(PathPreference));
         if (!DirectEndpointList.IsValidSelection(PathPreference, RequiredDirectEndpoint))
             throw new RequiredConnectionPathUnavailableException(PathPreference);
@@ -488,7 +489,7 @@ public sealed partial class SessionClient
                     {
                         using var queryDeadline = CancellationTokenSource.CreateLinkedTokenSource(token, generationEnd);
                         using var queryKey = OpenDeviceKey!();
-                        discovered = await ApprovedCandidateQuery.Fetch(queryTarget, queryKey, queryDeadline.Token,
+                        discovered = await ApprovedCandidateQuery.Fetch(queryTarget, queryKey, AddressPreference, queryDeadline.Token,
                             (Transport as DeviceRelayTransport)?.OpenViewerKey);
                     }
                     catch (Exception error) when (!token.IsCancellationRequested &&

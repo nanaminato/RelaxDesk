@@ -13,6 +13,8 @@
 | libjuice | v1.7.6，9924b454794e00237192c799b7d07d9c7b00af2e，补丁 SHA-256 239e4ef61535388f4cf1ac9446804c5f56c467f9a3c0376757ab85a4caaea095 |
 | Android | net11.0-android37.0，NDK 30.0.16248370，MsQuic v2.5.13（30622042eb5f81371a07c545f2240ef0ed309172）及锁定 QuicTLS 子模块，arm64-v8a 和 x86_64 |
 
+登录前的已批准设备查询 `approved-candidates-request-v2` 也必须在端到端 TLS 内携带当前会话的 `addressFamilyPreference`。缺失或拼写错误时 Host 在发出挑战前拒绝。查询仍验证设备签名和批准状态，Viewer 仍校验证书并复查候选。IPv4 映射地址先归一为 IPv4，再去重、剔除禁止的地址并应用映射候选的 4 个名额。Windows 脚本包含 `--candidate-query-check`、`--loopback-relay` 和经 WSS 查询的 `--relay-host`。
+
 在仓库根目录运行。Windows 脚本在 build 下隔离 Host 和测试副本。若已按上述 P0 文档编好同版原生库，可加 `-ReuseNative`。同一个 bin 目录中的测试进程退出后再重建。
 
 ```powershell

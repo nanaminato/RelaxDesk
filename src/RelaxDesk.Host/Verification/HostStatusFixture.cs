@@ -35,6 +35,10 @@ internal static class HostStatusFixture
         {
             if ((await Query(unknown)).Length != 0) throw new IOException("Unknown device obtained candidates");
             await trust.Save(device);
+            foreach (var invalid in new string?[] { null, "IPv4Only" })
+                await Query(approved, policy: invalid);
+            if ((await Query(approved, policy: "ipv6Only")).Any(e => e.AddressFamily != AddressFamily.InterNetworkV6))
+                throw new IOException("Host offered IPv4 under ipv6Only");
             if ((await Query(approved, useLoginProof: true)).Length != 0)
                 throw new IOException("A desktop login signature authorized candidate discovery");
             if (!(await Query(approved)).Contains(new IPEndPoint(IPAddress.Loopback, port)))
@@ -52,7 +56,7 @@ internal static class HostStatusFixture
             folder.Delete();
         }
 
-        async Task<IPEndPoint[]> Query(ECDsa key, bool useLoginProof = false)
+        async Task<IPEndPoint[]> Query(ECDsa key, bool useLoginProof = false, string? policy = "ipv4Only")
         {
             using var socket = new TcpClient();
             await socket.ConnectAsync(IPAddress.Loopback, port, stop.Token);
@@ -62,13 +66,20 @@ internal static class HostStatusFixture
             {
                 TargetHost = "RelaxDesk", EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13
             }, stop.Token);
-            if (!useLoginProof) return await ApprovedCandidateQuery.Exchange(tls, fingerprint, key, stop.Token);
-            await Wire.Write(tls, new(ApprovedCandidateQuery.RequestKind, DeviceKey: DeviceIdentity.Export(key)), stop.Token);
+            if (!useLoginProof && policy == "ipv4Only") return await ApprovedCandidateQuery.Exchange(tls, fingerprint, key, AddressFamilyPreference.IPv4Only, stop.Token);
+            await Wire.Write(tls, new(ApprovedCandidateQuery.RequestKind, DeviceKey: DeviceIdentity.Export(key), AddressFamilyPreference: policy), stop.Token);
             var challenge = await Wire.Read(tls, stop.Token, 2048);
+            if (policy is null or "IPv4Only")
+            {
+                if (challenge != new Packet(ApprovedCandidateQuery.DeniedKind))
+                    throw new IOException("Missing or invalid query preference was accepted");
+                return [];
+            }
             if (challenge.Kind != ApprovedCandidateQuery.ChallengeKind || challenge.Data is not { Length: 32 } nonce)
                 throw new IOException("Expected a candidate-domain challenge");
-            var loginProof = DeviceIdentity.Sign(key, nonce, fingerprint);
-            await Wire.Write(tls, new(ApprovedCandidateQuery.ProofKind, Data: loginProof), stop.Token);
+            var proof = useLoginProof ? DeviceIdentity.Sign(key, nonce, fingerprint)
+                : DeviceIdentity.SignCandidateQuery(key, nonce, fingerprint);
+            await Wire.Write(tls, new(ApprovedCandidateQuery.ProofKind, Data: proof), stop.Token);
             try { return await DirectTcpCandidates.Receive(tls, stop.Token); }
             catch (EndOfStreamException) { return []; }
         }

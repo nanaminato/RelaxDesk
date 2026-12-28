@@ -212,7 +212,8 @@ internal sealed class HostAdmission(HostMediaIdentity identity, ShellBridge shel
     private async Task SendApprovedCandidates(TcpListener listener, SslStream stream, Packet request, string ip, CancellationToken cancellation)
     {
         if (request.DeviceKey is not { Length: > 0 and <= 512 } key ||
-            request != new Packet(ApprovedCandidateQuery.RequestKind, DeviceKey: key) ||
+            !AddressPreference.TryParse(request.AddressFamilyPreference, out var preference) ||
+            request != new Packet(ApprovedCandidateQuery.RequestKind, DeviceKey: key, AddressFamilyPreference: preference.WireName()) ||
             !_limits.Take("candidate-global", "", 60) || !_limits.Take("candidate-ip", ip, 12))
         {
             await Status(stream, ApprovedCandidateQuery.DeniedKind, cancellation);
@@ -227,7 +228,7 @@ internal sealed class HostAdmission(HostMediaIdentity identity, ShellBridge shel
         var listening = (IPEndPoint)listener.LocalEndpoint;
         bool dualMode = _splitStack || listening.AddressFamily == AddressFamily.InterNetworkV6 && listener.Server.DualMode;
         await DirectTcpCandidates.Send(stream, listening, dualMode, cancellation,
-            Environment.GetEnvironmentVariable("RELAXDESK_PUBLIC_TCP_ENDPOINTS"), diagnostic: HostSessionLog.Write);
+            Environment.GetEnvironmentVariable("RELAXDESK_PUBLIC_TCP_ENDPOINTS"), diagnostic: HostSessionLog.Write, preference: preference);
     }
 
     private async Task Authenticate(TcpListener listener, TcpClient socket, SslStream tls, Packet hello, string ip, CancellationToken handshake, string? association)
@@ -240,7 +241,7 @@ internal sealed class HostAdmission(HostMediaIdentity identity, ShellBridge shel
 
         if (hello.VideoVersion != VideoSettingsProtocol.Version)
         { await feedback.Reject(FullControlProtocol.UpdateRequired, handshake); return; }
-        if (hello.AddressFamilyPreference is not ("preferIPv6" or "preferIPv4" or "ipv6Only" or "ipv4Only"))
+        if (!AddressPreference.TryParse(hello.AddressFamilyPreference, out _))
         { await feedback.Reject(FullControlProtocol.InvalidAddressPolicy, handshake); return; }
 
         var features = HostConnection.ValidateRequest(hello);

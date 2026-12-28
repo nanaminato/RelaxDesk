@@ -93,9 +93,13 @@ public static class DirectTcpCandidates
         return [.. endpoints];
     }
 
-    private static bool TryEndpoint(string field, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out IPEndPoint? endpoint) =>
-        IPEndPoint.TryParse(field, out endpoint) && endpoint.Port != 0 && Usable(endpoint.Address) &&
-        field == endpoint.ToString();
+    private static bool TryEndpoint(string field, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out IPEndPoint? endpoint)
+    {
+        if (!IPEndPoint.TryParse(field, out endpoint) || endpoint.Port == 0 || field != endpoint.ToString())
+            return false;
+        endpoint = new(HostListenAddress.Normalize(endpoint.Address), endpoint.Port);
+        return Usable(endpoint.Address);
+    }
 
     internal static bool Usable(IPAddress address) => address.AddressFamily switch
     {

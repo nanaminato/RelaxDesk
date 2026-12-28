@@ -19,14 +19,20 @@ public static class AddressPreference
         _ => throw new ArgumentOutOfRangeException(nameof(preference))
     };
 
-    public static AddressFamilyPreference Parse(string? value) => value switch
+    public static bool TryParse(string? value, out AddressFamilyPreference preference)
     {
-        "preferIPv6" => AddressFamilyPreference.PreferIPv6,
-        "preferIPv4" => AddressFamilyPreference.PreferIPv4,
-        "ipv6Only" => AddressFamilyPreference.IPv6Only,
-        "ipv4Only" => AddressFamilyPreference.IPv4Only,
-        _ => throw new InvalidDataException("Missing or invalid addressFamilyPreference")
-    };
+        switch (value)
+        {
+            case "preferIPv6": preference = AddressFamilyPreference.PreferIPv6; return true;
+            case "preferIPv4": preference = AddressFamilyPreference.PreferIPv4; return true;
+            case "ipv6Only": preference = AddressFamilyPreference.IPv6Only; return true;
+            case "ipv4Only": preference = AddressFamilyPreference.IPv4Only; return true;
+            default: preference = default; return false;
+        }
+    }
+
+    public static AddressFamilyPreference Parse(string? value) => TryParse(value, out var preference)
+        ? preference : throw new InvalidDataException("Missing or invalid addressFamilyPreference");
 
     public static AddressFamily PreferredFamily(this AddressFamilyPreference preference) => preference switch
     {
@@ -50,8 +56,9 @@ public sealed class AddressPreferenceConverter : JsonConverter<AddressFamilyPref
 {
     public override AddressFamilyPreference Read(ref Utf8JsonReader reader, Type type, JsonSerializerOptions options)
     {
-        try { return AddressPreference.Parse(reader.GetString()); }
-        catch (InvalidDataException error) { throw new JsonException(error.Message, error); }
+        if (reader.TokenType == JsonTokenType.String && AddressPreference.TryParse(reader.GetString(), out var preference))
+            return preference;
+        throw new JsonException("Missing or invalid addressFamilyPreference");
     }
 
     public override void Write(Utf8JsonWriter writer, AddressFamilyPreference value, JsonSerializerOptions options) =>

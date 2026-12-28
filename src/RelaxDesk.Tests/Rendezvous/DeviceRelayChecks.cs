@@ -609,15 +609,18 @@ internal static partial class DeviceRelayChecks
             IPEndPoint[] candidates;
             for (int attempt = 0; ; attempt++)
             {
-                try { candidates = await ApprovedCandidateQuery.Fetch(route, approved, ct); break; }
+                try { candidates = await ApprovedCandidateQuery.Fetch(route, approved, AddressFamilyPreference.IPv4Only, ct); break; }
                 catch (IOException) when (attempt < 5 && !ct.IsCancellationRequested) { await Task.Delay(100, ct); }
             }
-            if (!candidates.Contains(endpoint) || (await ApprovedCandidateQuery.Fetch(route, unknown, ct)).Length != 0)
+            if (!candidates.Contains(endpoint) || (await ApprovedCandidateQuery.Fetch(route, unknown, AddressFamilyPreference.PreferIPv6, ct)).Length != 0)
                 throw new IOException("Relay candidate query ignored Host device authorization");
+            var v6 = await ApprovedCandidateQuery.Fetch(route, approved, AddressFamilyPreference.IPv6Only, ct);
+            if (v6.Any(e => e.AddressFamily != AddressFamily.InterNetworkV6))
+                throw new IOException("IPv4 Relay introduced a forbidden IPv4 direct candidate");
             var substituted = route with { HostFingerprint = new string(fingerprint[0] == 'A' ? 'B' : 'A', 64) };
             try
             {
-                await ApprovedCandidateQuery.Fetch(substituted, approved, ct);
+                await ApprovedCandidateQuery.Fetch(substituted, approved, AddressFamilyPreference.PreferIPv4, ct);
                 throw new IOException("Candidate query accepted a substituted Host pin");
             }
             catch (AuthenticationException) { }

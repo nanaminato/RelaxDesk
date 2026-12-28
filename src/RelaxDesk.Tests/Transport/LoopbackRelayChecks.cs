@@ -263,6 +263,22 @@ static class LoopbackRelayChecks
                     IPEndPoint.Parse("203.0.113.25:9443"), .. configured]),
                 "Mapped TCP endpoints lost external ports, duplicated candidates, or displaced the LAN candidate");
 
+            foreach (var policy in new[] { AddressFamilyPreference.IPv4Only, AddressFamilyPreference.IPv6Only })
+            {
+                using var strictOffer = new MemoryStream();
+                var v4 = Enumerable.Range(1, 6).Select(i => $"[::ffff:203.0.113.{i}]:8443");
+                var v6 = Enumerable.Range(1, 6).Select(i => $"[2001:db8::{i}]:8443");
+                bool onlyV4 = policy == AddressFamilyPreference.IPv4Only;
+                var entries = onlyV4 ? v6.Concat(v4) : v4.Concat(v6);
+                await DirectTcpCandidates.Send(strictOffer, (IPEndPoint)correct.LocalEndpoint, false, directDeadline.Token,
+                    "[::ffff:127.0.0.1]:1234," + string.Join(',', entries), preference: policy);
+                strictOffer.Position = 0;
+                var actual = await DirectTcpCandidates.Receive(strictOffer, directDeadline.Token);
+                var expected = onlyV4 ? Enumerable.Range(1, 4).Select(i => IPEndPoint.Parse($"203.0.113.{i}:8443")).Concat(configured)
+                    : v6.Take(4).Select(IPEndPoint.Parse);
+                Check(actual.SequenceEqual(expected), "Strict offer must normalize and filter before applying its quota");
+            }
+
             string pin = certificate.GetCertHashString(HashAlgorithmName.SHA256);
             Task wrong = Serve(impostor, wrongCertificate, 17);
             using (var rejected = (await DirectTcpCandidates.Probe([(IPEndPoint)impostor.LocalEndpoint], pin, directDeadline.Token, allowLoopbackForTests: true))?.Stream)

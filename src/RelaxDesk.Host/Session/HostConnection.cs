@@ -49,7 +49,7 @@ internal static class HostConnection
                 return;
             }
             if ((FullControlProtocol.IsRequest(hello.Kind) || hello.Kind == FullControlProtocol.PasswordRequest) &&
-                hello.AddressFamilyPreference is not ("preferIPv6" or "preferIPv4" or "ipv6Only" or "ipv4Only"))
+                !AddressPreference.TryParse(hello.AddressFamilyPreference, out _))
             {
                 if (hello.Data is not null) CryptographicOperations.ZeroMemory(hello.Data);
                 await Wire.Write(tls, new(FullControlProtocol.InvalidAddressPolicy), auth.Token);
