@@ -34,23 +34,54 @@ video_path gen=2 attempt=2 state=fallback transport=relay family=unknown reason=
 
 ### 3.1 设备设置与连接详情
 
-Windows 和 Android Viewer 在「编辑设备 → 连接路径」下增加独立的「直连与 P2P 地址偏好」单选项。默认选中「自动（推荐）」。说明文字为「优先尝试所选地址，连接不通或质量较差时可使用另一种地址。此设置不影响 Relay 服务器连接。」
+Windows 和 Android Viewer 在「编辑设备 → 连接路径」下增加独立的「直连与 P2P 地址偏好」单选项。默认选中「自动（推荐）」。说明文字为「优先模式允许使用另一地址族。仅用模式限制直连和 P2P。Relay 信令及中转不受此设置限制。」
 
 | 显示值 | 持久化值 | 直连及 ICE 策略 |
 | --- | --- | --- |
-| 自动（推荐） | auto | 保持现有双栈竞争，优先可用性和质量，无固定地址族偏好 |
+| 自动（推荐） | auto | TCP 保持现有调度，ICE 沿用上游默认（同类型偏好 IPv6） |
 | IPv6 优先 | preferIPv6 | 同等条件下先尝试 IPv6，保留 IPv4 |
 | IPv4 优先 | preferIPv4 | 同等条件下先尝试 IPv4，保留 IPv6 |
+| 仅 IPv6 | ipv6Only | 直连和 P2P 只允许 IPv6，禁止回退 IPv4 直连 |
+| 仅 IPv4 | ipv4Only | 直连和 P2P 只允许 IPv4，禁止回退 IPv6 直连 |
 
 - Viewer 按设备本地保存 addressFamilyPreference。缺失、未知值回到自动。编辑、复制和重启后保留选择。下次新建会话读取，当前会话及其后台恢复沿用连接时的快照。无需修改 Host 设置。
-- 先按已有连接路径限制筛选。仅 Relay 时置灰并说明「仅 Relay 模式不尝试直连」，指定 IP 字面量时置灰并说明地址已固定。切回自动恢复原值。指定主机名只在其解析结果内排序。仅直连不得因此启用 Relay 或额外的 ICE 协商。保留视频 TCP/UDP 选择。
+- 先按已有连接路径限制筛选。仅 Relay 时置灰并说明「仅 Relay 模式不尝试直连」，切回自动恢复原值。指定 IP 与仅用模式冲突时提示并阻止拨号，不悄悄覆盖配置。指定主机名只在其解析结果内过滤与排序。仅直连不得因此启用 Relay 或额外的 ICE 协商。保留视频 TCP/UDP 选择。
 - 连接详情分别显示「设置偏好」「实际视频路径」「控制路径」。例如「IPv6 优先 / P2P · IPv4 / Relay · IPv4」。Relay 连接族仅取实际连接端点。无证据时不附地址族。若可确认，显示「未发现可用 IPv6 候选」「IPv6 探测超时」等原因，否则只展示结果。增加 preference、policy_applied 和实际族诊断字段，区分 TCP 与 ICE。
-- 只有经测试可影响原生检查或提名时才标记 ICE 偏好已生效。当前构建若仅支持 TCP 排序，在设置旁明确显示「偏好仅适用于 TCP 直连，P2P 自动选择」，诊断记录 ice_policy=unsupported。不得用过滤另一族、重写远端优先级或另建竞争 agent 模拟支持。
+- 两种仅用模式在限额和拨号前过滤手工、缓存、LAN、VPN、DNS 和自动候选，覆盖初始、补收、重连、迁移及恢复。IPv4-mapped 先归一为 IPv4。无匹配路径时，允许中转则继续 Relay，否则明确报告地址族不可用。IPv4 Relay 上建立控制并经 IPv6 P2P 发送视频完全合法。此限制针对对等连接，不改变 DNS、STUN 服务器或本机回环桥的地址族。
 
-### 3.2 调度与回退
+### 3.2 维护最小 libjuice 补丁
+
+Windows 和 Android 当前锁定 v1.7.6，提交 `9924b454794e00237192c799b7d07d9c7b00af2e`。[ice.c](https://github.com/paullouisageneau/libjuice/blob/v1.7.6/src/ice.c#L426-L495) 已为同类 IPv6/IPv4 候选分配 8191/4095 的本地偏好基值。[juice.h](https://github.com/paullouisageneau/libjuice/blob/v1.7.6/include/juice/juice.h) 提供选中对查询，缺少动态地址族策略接口。[agent.c](https://github.com/paullouisageneau/libjuice/blob/v1.7.6/src/agent.c#L1080-L1225) 还按候选对成功状态和提名计时决定结果。优先级不能保证最终获选。
+
+1. 在 third_party/libjuice/ 放置 VERSION、README.md 和 patches/0001-address-family-preference.patch。记录上游 URL、版本、完整 SHA、补丁顺序、许可证与升级复测方法。修改 scripts/build-ice.ps1 和 scripts/build-android-quic.sh，保持原有干净检出及 SHA 校验。在独立临时源码副本执行 git apply --check 和 git apply，再从该副本构建。失败终止，缓存键包含补丁摘要、工具链及 ABI。连续构建两次不得污染基线。校验发布包实际包含的 DLL 和各 ABI 的 SO 导出及运行行为。
+2. 在公开头文件和实现增加下列接口。策略保存在每个 agent 的私有状态中，默认值为零，不扩展 juice_config_t 或改变已有 ABI。沿用原生锁和错误码，拒绝非法枚举及收集或建对开始后的变更。
+
+```c
+typedef enum juice_address_preference {
+    JUICE_ADDRESS_DEFAULT = 0,
+    JUICE_ADDRESS_PREFER_IPV4 = 1,
+    JUICE_ADDRESS_PREFER_IPV6 = 2,
+    JUICE_ADDRESS_IPV4_ONLY = 3,
+    JUICE_ADDRESS_IPV6_ONLY = 4
+} juice_address_preference_t;
+
+JUICE_EXPORT int juice_set_address_preference(
+    juice_agent_t *agent, juice_address_preference_t preference);
+```
+
+3. 将策略显式传入 ice_compute_priority 及涉及的内部调用链。默认与 IPv6 优先均保持 IPv6/IPv4 为 8191/4095，IPv4 优先反转为 4095/8191。保留类型、传输、接口序号、组件和 controlling/controlled 规则。覆盖本地 host、srflx、prflx、缺少本地候选时的合成优先级和角色切换后的重算。保持对端声明的优先级。禁止仅重排 SDP 或删掉非首选族实现软偏好。首版自动与 IPv6 优先在 ICE 排序上相同，显式选择还影响 TCP 调度。额外提名等待只做独立实验。
+4. 仅用模式在原生层限制本地发布、远端描述与增量候选、候选对建立、入站 prflx 学习、触发检查和最终提名。禁止向被排除族的对等地址发起检查或发送媒体。保留 STUN 服务报文处理。托管层同步过滤，选中对若与限制冲突则终止该路径。不能靠调低分值实现硬限制。
+
+### 3.3 托管接入和兼容
+
+- 在 LibjuiceIceVideoPath.cs 用 Cdecl、现有 Agent 安全句柄及显式 int 枚举绑定新函数。创建后、收集或设置远端描述前调用并检查返回值。配置按名称映射，禁止依赖 UI 顺序。每次恢复创建的新 agent 重用会话策略。并行会话不得共享全局设置。
+- 在已有认证握手的可选能力中新增拟议 ice-address-policy-v1。Viewer 提供策略，Host 确认有效值，双方在首次收集前应用。检查预创建和预收集时机，必要时延迟收集或重建未投入使用的 agent。沿用有序控制消息，旧端不额外读写。Host 的接口限制和安全策略优先。
+- 未协商、缺少导出或调用失败时，自动沿用旧逻辑。软偏好仍应用于 TCP，ICE 双端恢复默认并显示「P2P 自动选择」，记录 ice_policy=unsupported。硬限制下若无法确认双端执行则跳过 ICE，仅保留符合策略的直连及允许的 Relay。记录请求值、实际值、跳过原因，禁止静默放宽。若功能开关关闭也遵循此规则。
+
+### 3.4 调度与回退
 
 - 默认自动模式下保留 LAN、VPN、历史地址和 Relay 信令并发。Host 沿用 auto 双栈和显式绑定约束。TCP 最多八条候选，检查多网卡场景，在限额前去重并交错保留可用 IPv4 和 IPv6，保留映射配额。排除 link-local、带 scope、组播等已有禁止地址。保留可路由内网和 VPN 地址。同等条件下按设备偏好排序，沿用并行 TLS 验证和固定指纹。
-- 以各路径已获授权且具备拨号条件为时间零点。IPv6 与 IPv4 UDP 默认同时交给同一 ICE agent，复用原 socket。先检查原生候选优先级和实际检查顺序。SDP 重排不能保证提名顺序。若当前库无可控接口，保留原生调度并报告限制。仅在有原生支持且可对照测试时在显式优先模式试验非首选族延后 0–100 ms，首选族缺失或明确失败立即放行另一族。禁止串行等待首选族超时。
+- 以各路径已获授权且具备拨号条件为时间零点。自动与软偏好模式下 IPv6 与 IPv4 UDP 默认同时交给同一 ICE agent，复用原 socket。先检查原生候选优先级和实际检查顺序。SDP 重排不能保证提名顺序。若当前库无可控接口，保留原生调度并报告限制。仅在有原生支持且可对照测试时在显式优先模式试验非首选族延后 0–100 ms，首选族缺失或明确失败立即放行另一族。禁止串行等待首选族超时。
 - 保持初始收集 650 ms、可选补收 350 ms、总收集 1 s、提名 3 s 的现有预算。验证 IPv4-only STUN 下 IPv6 host 仍保留，分别测试双栈 STUN、无 STUN 和备用节点。检查原生缓冲区截断是否早于托管层分组。兼容旧端单轮交换。
 - Relay 信令立即可用。500–1000 ms 仅作为已认证且协议允许并发媒体时的中转首帧实验窗口。当前控制流有序交换期间禁止插入额外读写或提前取消可用连接。若需新协议，另立能力协商设计，本次沿用现有回退。保留仅直连、强制中转和用户拒绝语义，身份失败不得降级绕过。
 - 首个安全可用路径优先。仅在质量相近时采用显式偏好。复用已有恢复机制，按同一窗口的 RTT、丢包和卡顿验证改善后再切换，保留旧路径至新路径确认，失败回滚。缺少可比指标时不为地址族主动迁移。取消落败任务并释放 socket，避免重复审批、重复输入和频繁切换。
@@ -63,7 +94,9 @@ Windows 与 Android 共用快照及本地化资源，主标签展示视频，详
 
 ## 5. 测试和合入条件
 
-两端 Viewer 分别验证三种偏好的保存、旧数据升级、模式置灰与恢复。固定同等条件验证两种优先顺序对称，自动模式无额外等待。分别模拟首选族缺失、黑洞、原生不支持及切网，断言设置不变、实际标签随路径更新。增加 IPv4-only Relay + 双栈双方 + IPv6 优先用例，验证 IPv4 信令保持可用且视频可经 IPv6 承载。
+两端 Viewer 分别验证五种配置的保存、旧数据升级、模式置灰与恢复。固定同等条件验证两种优先顺序对称，自动模式无额外等待。分别模拟首选族缺失、黑洞、原生不支持及切网，断言设置不变、实际标签随路径更新。增加 IPv4-only Relay + 双栈双方 + IPv6 优先用例，验证 IPv4 信令保持可用且视频可经 IPv6 承载。
+
+原生测试覆盖默认排序与未打补丁版本一致、反向优先、同进程相反配置的两个 agent、非法参数、收集后设值、角色互换、合成候选及 prflx。新旧 Host/Viewer 交叉测试缺失导出及能力拒绝。分别在两种仅用模式下注入另一族远端候选、映射地址和入站检查，抓包验证没有被禁止族的对等探测或媒体，单独识别 Relay 与 STUN 流量。仅 IPv6 + IPv4 Relay 下阻断 IPv6，确认回落 IPv4 中转；再禁止中转应明确失败。对仅 IPv4 做镜像测试。
 
 扩展 RelaxDesk.Tests 的 IceCandidateChecks、WindowsIceRelayChecks、LoopbackRelayChecks、HostListenChecks 及 RelaxDesk.Android.Tests。用假 agent、可控时钟和事件序列覆盖双栈限额、映射地址、旧端、查询符号缺失、提名后绑定失败、迟到回调、混合路径、重复切网和日志脱敏。测试使用生产过滤逻辑，回环例外仅限测试。运行现有 --host-listen、--loopback-relay 及新增检查，在实现 PR 中列出完整命令、平台与结果。
 
