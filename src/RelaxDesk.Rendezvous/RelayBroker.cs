@@ -7,7 +7,7 @@ using RelaxDesk.Core.Transport;
 
 namespace RelaxDesk.Rendezvous;
 
-internal sealed class RelayBroker(TimeProvider time, RelayLimits limits)
+internal sealed partial class RelayBroker(TimeProvider time, RelayLimits limits)
 {
     internal sealed class Host(string id)
     {
@@ -21,6 +21,7 @@ internal sealed class RelayBroker(TimeProvider time, RelayLimits limits)
         public long Created { get; } = created;
         public string ViewerKey { get; } = viewerKey;
         public string? ViewerGrant { get; init; }
+        internal MediaControl? Media;
         public long LastSequence;
         public bool ControlOpened;
         public HashSet<SessionStreamKind> Opened { get; } = [];
@@ -139,7 +140,11 @@ internal sealed class RelayBroker(TimeProvider time, RelayLimits limits)
             }
             group.Opened.Add(kind);
             group.LastSequence = sequence;
-            if (kind == SessionStreamKind.Control) group.ControlOpened = true;
+            if (kind == SessionStreamKind.Control)
+            {
+                group.ControlOpened = true;
+                if (limits.Udp is not null) OpenMedia(session, group);
+            }
             _pending.Add(ticket, tunnel);
             return tunnel;
         }
@@ -164,6 +169,7 @@ internal sealed class RelayBroker(TimeProvider time, RelayLimits limits)
             if (!_pending.TryGetValue(ticket, out var tunnel) || tunnel.Kind != kind || tunnel.Group.Lifetime.IsCancellationRequested)
                 return null;
             _pending.Remove(ticket);
+            if (kind == SessionStreamKind.Control && tunnel.Group.Media is { } media) media.Claimed = true;
             return tunnel;
         }
     }
@@ -197,6 +203,7 @@ internal sealed class RelayBroker(TimeProvider time, RelayLimits limits)
     private void RemoveGroup(string token)
     {
         if (!_groups.Remove(token, out var group)) return;
+        if (group.Media is { } media) CloseMedia(media);
         foreach (var (ticket, tunnel) in _pending)
             if (ReferenceEquals(tunnel.Group, group)) _pending.Remove(ticket);
         _ = group.Lifetime.CancelAsync();
@@ -204,6 +211,7 @@ internal sealed class RelayBroker(TimeProvider time, RelayLimits limits)
 
     private void Sweep()
     {
+        if (limits.Udp is not null) SweepMedia();
         foreach (var (token, grant) in _grants)
             if (time.GetElapsedTime(grant.Created) >= TimeSpan.FromSeconds(30)) _grants.Remove(token);
         foreach (var (token, group) in _groups)

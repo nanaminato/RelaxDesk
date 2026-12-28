@@ -2,7 +2,7 @@ using System.Net.Sockets;
 
 namespace RelaxDesk.Core.Rendezvous;
 
-internal sealed class RelayMediaGrant(Uri origin, string credential)
+internal sealed partial class RelayMediaGrant(Uri origin, string credential, HttpMessageInvoker http)
 {
     internal Uri Origin { get; } = origin;
     internal string Credential { get; } = credential;

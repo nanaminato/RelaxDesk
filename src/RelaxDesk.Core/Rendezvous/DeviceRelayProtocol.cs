@@ -30,12 +30,12 @@ public static class DeviceRelayProtocol
     public const string ProofHeader = "X-RelaxDesk-Relay-Proof";
     public const string MediaGrantHeader = "X-RelaxDesk-Media-Grant";
 
-    internal static RelayMediaGrant? ReadMediaGrant(ClientWebSocket socket, Uri origin)
+    internal static RelayMediaGrant? ReadMediaGrant(ClientWebSocket socket, Uri origin, HttpMessageInvoker http)
     {
         if (origin.Scheme != Uri.UriSchemeHttps || socket.HttpStatusCode != HttpStatusCode.SwitchingProtocols ||
             socket.HttpResponseHeaders is not { } headers || !headers.TryGetValue(MediaGrantHeader, out var values) ||
             values.Take(2).ToArray() is not [var value] || !DeviceDirectoryProtocol.IsHash(value)) return null;
-        return new RelayMediaGrant(origin, value);
+        return new RelayMediaGrant(origin, value, http);
     }
 
     public const int BufferSize = 16 * 1024;

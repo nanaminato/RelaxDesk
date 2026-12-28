@@ -101,7 +101,7 @@ public static class DeviceRelayHost
             using var relay = new RelaySocketStream(outer, offer.Kind == SessionStreamKind.Control ? delayControlWriteForTests : null);
             var local = tcp.GetStream();
             await using var owner = offer.Kind == SessionStreamKind.Control && process is not null &&
-                DeviceRelayProtocol.ReadMediaGrant(outer, origin) is { } grant
+                DeviceRelayProtocol.ReadMediaGrant(outer, origin, sockets!) is { } grant
                 ? await process.Attach(tcp, grant, lifetime.Token, opening.Token) : null;
             Task toHost = relay.CopyToAsync(local, DeviceRelayProtocol.BufferSize, lifetime.Token);
             Task toRemote = local.CopyToAsync(relay, DeviceRelayProtocol.BufferSize, lifetime.Token);

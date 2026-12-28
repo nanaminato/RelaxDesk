@@ -45,7 +45,9 @@ namespace RelaxDesk.Rendezvous
                 options.Limits.RequestHeadersTimeout = TimeSpan.FromSeconds(10);
             });
             string databasePath = Path.GetFullPath(builder.Configuration["Directory:Database"] ?? "rendezvous.db");
-            builder.Services.AddSingleton(RelayLimits.Read(builder.Configuration));
+            var limits = RelayLimits.Read(builder.Configuration);
+            builder.Services.AddSingleton(limits);
+            if (limits.Udp is not null) builder.Services.AddHostedService<RelayUdpService>();
             builder.Services.AddSingleton<GuestSignalBroker>();
             builder.Services.AddSingleton<AccessPolicies>();
             builder.Services.AddSingleton(new ViewerAccessStore(databasePath, time ?? TimeProvider.System));
@@ -84,6 +86,7 @@ namespace RelaxDesk.Rendezvous
             app.UseRateLimiter();
             AdminEndpoints.Map(app);
             RelayEndpoints.Map(app);
+            if (limits.Udp is not null) RelayUdpService.Map(app);
             GuestSignalBroker.Map(app);
             app.MapGet("/healthz", () => Results.Ok(new { status = "ok" }));
             app.MapGet("/v1/directory", (DeviceDirectory directory) => new DeviceDirectoryServer(directory.ServerId, SignInRelay: true));

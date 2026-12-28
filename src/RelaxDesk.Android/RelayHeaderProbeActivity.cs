@@ -36,7 +36,7 @@ public sealed class RelayHeaderProbeActivity : Activity
                 using var socket = await DeviceRelayProtocol.Open(origin, path,
                     Convert.ToHexString(RandomNumberGenerator.GetBytes(32)), deadline.Token,
                     SessionStreamKind.Control, handler, classifyAuthenticationFailure: true);
-                var grant = DeviceRelayProtocol.ReadMediaGrant(socket, origin);
+                var grant = DeviceRelayProtocol.ReadMediaGrant(socket, origin, handler);
                 var data = new byte[1];
                 var reply = await socket.ReceiveAsync(data.AsMemory(), deadline.Token);
                 if ((grant is not null) != (path == "/present") || reply.Count != 1 || data[0] != 42)

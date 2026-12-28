@@ -137,7 +137,7 @@ public sealed class DeviceRelayTransport : ISessionTransport, IDisposable
             return new(counters is null ? stream : new TrafficAccountingStream(stream, sharedCounters: counters))
             {
                 MediaGrant = kind == SessionStreamKind.Control
-                    ? DeviceRelayProtocol.ReadMediaGrant(socket, _target.Directory.Origin) : null
+                    ? DeviceRelayProtocol.ReadMediaGrant(socket, _target.Directory.Origin, _http) : null
             };
         }
         catch (HttpRequestException error) when (DeviceDirectoryClient.IsAuthenticationFailure(error))

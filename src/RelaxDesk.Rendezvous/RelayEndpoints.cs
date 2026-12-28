@@ -81,6 +81,8 @@ internal static class RelayEndpoints
 
         try
         {
+            if (kind == SessionStreamKind.Control && tunnel.Group.Media is { } media)
+                context.Response.Headers[DeviceRelayProtocol.MediaGrantHeader] = media.Host.Grant;
             using var socket = await context.WebSockets.AcceptWebSocketAsync();
             tunnel.HostSocket.TrySetResult(socket);
             await tunnel.Done.Task.WaitAsync(context.RequestAborted);
@@ -108,11 +110,13 @@ internal static class RelayEndpoints
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted, tunnel.Group.Lifetime.Token);
         try
         {
+            if (kind == SessionStreamKind.Control && tunnel.Group.Media is { } media)
+                context.Response.Headers[DeviceRelayProtocol.MediaGrantHeader] = media.Viewer.Grant;
             using var client = await context.WebSockets.AcceptWebSocketAsync();
             var host = await tunnel.HostSocket.Task.WaitAsync(limits.PairTimeout, lifetime.Token);
             RecordEvent("paired");
             ActiveTunnels.Add(1);
-            try { await Copy(client, host, kind, limits, lifetime.Token); }
+            try { await Copy(client, host, tunnel, relay, limits, lifetime.Token); }
             finally { ActiveTunnels.Add(-1); }
         }
         catch (TimeoutException) { RecordEvent("pair_timeout"); }
@@ -120,8 +124,10 @@ internal static class RelayEndpoints
         finally { relay.FinishTunnel(token, tunnel); }
     }
 
-    private static async Task Copy(WebSocket viewer, WebSocket host, SessionStreamKind kind, RelayLimits limits, CancellationToken cancellation)
+    private static async Task Copy(WebSocket viewer, WebSocket host, RelayBroker.Tunnel tunnel, RelayBroker relay,
+        RelayLimits limits, CancellationToken cancellation)
     {
+        var kind = tunnel.Kind;
         long bytes = 0;
         long lastIdleReset = Stopwatch.GetTimestamp();
         double idleResetFloorSeconds = Math.Min(limits.Idle.TotalSeconds * 0.25, 1.0);
@@ -163,7 +169,13 @@ internal static class RelayEndpoints
                     if (result.MessageType == WebSocketMessageType.Close) return;
                     if (result.MessageType != WebSocketMessageType.Binary) throw new IOException("Invalid relay frame");
                     if (result.Count == 0) continue;
-                    long total = Interlocked.Add(ref bytes, result.Count);
+                    if (kind == SessionStreamKind.Video && limits.Udp is not null)
+                    {
+                        while (!relay.TrySpendVideo(tunnel.Group, result.Count, udp: false))
+                            await Task.Delay(10, lifetime.Token);
+                    }
+                    long total = kind == SessionStreamKind.Video && limits.Udp is not null
+                        ? 0 : Interlocked.Add(ref bytes, result.Count);
                     if (total > limits.ChannelByteLimit)
                     {
                         if (total - result.Count <= limits.ChannelByteLimit) RecordEvent("quota");

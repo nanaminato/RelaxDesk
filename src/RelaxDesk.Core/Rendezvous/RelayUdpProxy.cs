@@ -1,0 +1,183 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Net.Sockets;
+using System.Security.Authentication;
+using System.Text.Json;
+
+namespace RelaxDesk.Core.Rendezvous;
+
+internal sealed partial class RelayMediaGrant
+{
+    private async Task<HttpResponseMessage> Post<T>(string path, T payload, CancellationToken ct)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(Origin, path));
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", Credential);
+        request.Content = JsonContent.Create(payload);
+        var response = await http.SendAsync(request, ct).ConfigureAwait(false);
+        if (response.IsSuccessStatusCode) return response;
+        response.Dispose();
+        if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden or HttpStatusCode.NotFound)
+            throw new AuthenticationException("Relay media authorization unavailable");
+        throw new IOException("Relay media registration unsuccessful");
+    }
+
+    internal async Task Revoke(long sequence)
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromMilliseconds(750));
+        try
+        {
+            using var response = await Post(RelayUdpProtocol.RevokePath, new RelayUdpCancel(sequence), deadline.Token)
+                .ConfigureAwait(false);
+        }
+        catch (Exception e) when (e is IOException or OperationCanceledException or HttpRequestException or
+            AuthenticationException or ObjectDisposedException) { }
+    }
+
+    internal async Task<RelayUdpProxy> Register(long sequence, int listenerPort, CancellationToken cancellation)
+    {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+        deadline.CancelAfter(RelayUdpProtocol.RegistrationLimit);
+        var ct = deadline.Token;
+        try
+        {
+            var addresses = await Dns.GetHostAddressesAsync(Origin.IdnHost, ct).ConfigureAwait(false);
+            var address = addresses.FirstOrDefault(ip => ip.AddressFamily is AddressFamily.InterNetwork or AddressFamily.InterNetworkV6)
+                ?? throw new IOException("No Relay UDP address");
+            IPEndPoint? target = null;
+            IPAddress? source = null;
+            for (int exchange = 0; exchange < 3; exchange++)
+            {
+                using var response = await Post(RelayUdpProtocol.TicketPath, new RelayUdpRequest(sequence, exchange), ct)
+                    .ConfigureAwait(false);
+                await response.Content.LoadIntoBufferAsync(1024, ct).ConfigureAwait(false);
+                var ticket = await response.Content.ReadFromJsonAsync<RelayUdpTicket>(ct).ConfigureAwait(false);
+                if (ticket is not { Port: > 0 and <= 65535, BytesPerSecond: >= 65536 and <= 67108864 } ||
+                    !RelayUdpProtocol.ValidId(ticket.Ticket) || target is not null && target.Port != ticket.Port)
+                    throw new IOException("Invalid Relay UDP ticket");
+                target ??= new(address, ticket.Port);
+                Socket? socket = new(address.AddressFamily, SocketType.Dgram, ProtocolType.Udp);
+                try
+                {
+                    if (source is not null) socket.Bind(new IPEndPoint(source, 0));
+                    if (address.AddressFamily == AddressFamily.InterNetwork) socket.DontFragment = true;
+                    socket.Connect(target);
+                    source ??= ((IPEndPoint)socket.LocalEndPoint!).Address;
+                    var challenge = await Challenge(socket, ticket.Ticket, ct).ConfigureAwait(false);
+                    if (challenge is null) continue;
+                    var confirm = new RelayUdpConfirm(sequence, ticket.Ticket, challenge);
+                    using var result = await Post(RelayUdpProtocol.ConfirmPath, confirm, ct).ConfigureAwait(false);
+                    ct.ThrowIfCancellationRequested();
+                    var proxy = new RelayUdpProxy(this, sequence, listenerPort, socket, ticket.BytesPerSecond);
+                    socket = null;
+                    return proxy;
+                }
+                finally { socket?.Dispose(); }
+            }
+            throw new IOException("Relay UDP challenge timed out");
+        }
+        catch (Exception error)
+        {
+            await Revoke(sequence).ConfigureAwait(false);
+            if (error is HttpRequestException or JsonException) throw new IOException("Relay registration failed", error);
+            throw;
+        }
+    }
+
+    private static async Task<string?> Challenge(Socket socket, string ticket, CancellationToken ct)
+    {
+        byte[] request = new byte[RelayUdpProtocol.RegistrationBytes], reply = new byte[RelayUdpProtocol.MaximumData + 1];
+        request[0] = RelayUdpProtocol.Register;
+        Convert.FromHexString(ticket, request.AsSpan(1), out _, out _);
+        foreach (int delay in new[] { 200, 400, 800 })
+        {
+            await socket.SendAsync(request, SocketFlags.None, ct).ConfigureAwait(false);
+            using var retry = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            retry.CancelAfter(delay);
+            try
+            {
+                while (true)
+                {
+                    int n = await socket.ReceiveAsync(reply, SocketFlags.None, retry.Token).ConfigureAwait(false);
+                    if (n == request.Length && reply[0] == RelayUdpProtocol.Challenge)
+                        return Convert.ToHexString(reply.AsSpan(1, 16));
+                }
+            }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }
+        }
+        return null;
+    }
+}
+
+internal sealed class RelayUdpProxy : IAsyncDisposable
+{
+    private readonly Socket _outer;
+    private readonly Socket _inner = new(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
+    private readonly CancellationTokenSource _stop = new();
+    private readonly RelayMediaGrant _grant;
+    private readonly long _sequence;
+    private readonly Task _worker;
+    private IPEndPoint? _peer;
+    internal int Port => ((IPEndPoint)_inner.LocalEndPoint!).Port;
+    internal long BytesPerSecond { get; }
+    internal Task Completion => _worker;
+
+    internal RelayUdpProxy(RelayMediaGrant grant, long sequence, int listenerPort, Socket socket, long bytesPerSecond)
+    {
+        _grant = grant;
+        _sequence = sequence;
+        _outer = socket;
+        BytesPerSecond = bytesPerSecond;
+        if (listenerPort != 0) _peer = new(IPAddress.Loopback, listenerPort);
+        try { _inner.Bind(new IPEndPoint(IPAddress.Loopback, 0)); }
+        catch { _inner.Dispose(); _stop.Dispose(); throw; }
+        _worker = Run();
+    }
+
+    private async Task Run()
+    {
+        Task up = Pump(true), down = Pump(false);
+        await Task.WhenAny(up, down).ConfigureAwait(false);
+        await _stop.CancelAsync().ConfigureAwait(false);
+        try { await Task.WhenAll(up, down).ConfigureAwait(false); }
+        catch (Exception error) when (error is SocketException or OperationCanceledException or ObjectDisposedException) { }
+    }
+
+    private async Task Pump(bool outbound)
+    {
+        var ct = _stop.Token;
+        var buffer = new byte[RelayUdpProtocol.MaximumData + 1];
+        EndPoint any = new IPEndPoint(IPAddress.Loopback, 0);
+        while (!ct.IsCancellationRequested)
+        {
+            if (outbound)
+            {
+                var packet = await _inner.ReceiveFromAsync(buffer, SocketFlags.None, any, ct).ConfigureAwait(false);
+                if (packet.ReceivedBytes is < RelayUdpProtocol.MinimumData or > RelayUdpProtocol.MaximumData ||
+                    packet.RemoteEndPoint is not IPEndPoint src || !src.Address.Equals(IPAddress.Loopback)) continue;
+                var peer = Interlocked.CompareExchange(ref _peer, src, null);
+                if (peer is not null && !peer.Equals(src)) continue;
+                await _outer.SendAsync(buffer.AsMemory(0, packet.ReceivedBytes), SocketFlags.None, ct).ConfigureAwait(false);
+            }
+            else
+            {
+                int n = await _outer.ReceiveAsync(buffer, SocketFlags.None, ct).ConfigureAwait(false);
+                if (n is >= RelayUdpProtocol.MinimumData and <= RelayUdpProtocol.MaximumData && Volatile.Read(ref _peer) is { } peer)
+                    await _inner.SendToAsync(buffer.AsMemory(0, n), SocketFlags.None, peer, ct).ConfigureAwait(false);
+            }
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await _stop.CancelAsync().ConfigureAwait(false);
+        _inner.Dispose();
+        _outer.Dispose();
+        try { await _worker.ConfigureAwait(false); }
+        finally
+        {
+            _stop.Dispose();
+            await _grant.Revoke(_sequence).ConfigureAwait(false);
+        }
+    }
+}

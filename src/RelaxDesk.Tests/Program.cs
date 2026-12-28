@@ -100,6 +100,8 @@ switch (args)
         await HostListenChecks.Run(); return;
     case ["--relay-header-fixture"]:
         await RelayHeaderFixture.Run(); return;
+    case ["--relay-udp"]:
+        await RelayUdpChecks.Run(); return;
     case ["--relay-association"]:
         await RelayAssociationChecks.Run(); return;
     case ["--ice-native-family"]:
