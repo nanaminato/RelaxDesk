@@ -1,60 +1,82 @@
 # QUIC 视频中转与 WSS 回退
 
-基线 main ecab0e37。交付给 Codex 的实现规格。本文只做设计。第一期以 Windows Host、Windows / Android Viewer 和 Linux Rendezvous 为目标。
+PR #31 · 基线 main ecab0e37 · Codex 实施规格。仅设计，以下性能数字是待验证目标。目标平台为 Windows Host、Windows / Android Viewer、Linux Rendezvous。
 
-## 决策与边界
+## 交付范围
 
-让现有端到端 QUIC 经一个可选的 UDP 转发端口穿过 Relay。两端各自出站，Relay 只转发已配对的加密 UDP 载荷。QUIC 握手、Host 证书固定、媒体票据、拥塞控制仍在两端。避免两段 QUIC 终止、嵌套可靠流和新增服务端 QUIC 运行时。代价是需要 UDP 部署、地址验证、限速和额外包头。仅开放 HTTPS 的部署继续完整工作。
+首先验证单 UDP 端口、按已验证来源端点转发原始 QUIC 数据报。数据阶段每包增加 **0 字节**。复用端到端证书固定、媒体票据、QUIC 拥塞控制、分片纠错和视频恢复。当验证不通过时保留 WSS 并报告失败证据，不自动改用自定义封装。
 
-优先保留已成功的局域网、直连和 ICE。首期只升级已建立的 DeviceRelay 视频，控制、键鼠、文件、剪贴板、麦克风继续原通道。音频先保持可靠路径，确保两端不会因视频升级隐式启用 Opus 数据报或可靠流迁移。后续按实测单独评估音频和可丢弃的指针移动。GuestDirect、libjuice 候选排序和既有直连恢复均不改。无需为旧版本增加协议翻译。
+第一期仅升级已认证 DeviceRelay 会话中的视频。控制、键鼠、文件、剪贴板、麦克风、音频保持原路径。禁止因中转候选触发 QUIC 可靠流或 Opus 迁移。GuestDirect、libjuice 排序和健康直连不变。服务端默认关闭，启动时读取开关和 UDP 端口，暂不实现热关闭、跨实例路由或独立视频通道重建。
 
-| 条件 | 行为 |
+| 策略 | 行为 |
 | --- | --- |
-| Auto 网络 + 自动路由 | 已选中 WSS 中转且直接媒体未成功时才尝试，直连成功不申请额度 |
-| Auto + RelayOnly | 允许 QUIC 中转，禁止 ICE 和对端地址探测 |
-| Tcp、DirectOnly、未启用、任一端不支持 | 不启动新探测，遵循原路由约束 |
-| 显式 Udp | 保留现有强制模式语义，首期不扩展，不能静默改成 TCP |
+| Auto 网络、自动路由 | 优先直连和 ICE。只有视频实际走 WSS 时才允许探测中转 |
+| Auto + RelayOnly | 允许 UDP 中转，禁止 ICE 和对端地址探测 |
+| Tcp / DirectOnly / 任一端未启用 | 不启动 UDP 中转，遵循原约束 |
+| 显式 Udp | 首期维持现有强制模式语义，不静默降级 |
 
-RelayOnly 的路径限制与 NetworkMode 分开判断。当前 SessionClient.Connect.cs 对 initialIce 的限制保留。不能把 Relay 地址写入 DirectPeerAddress，也不能靠 QuicPort 非零推断为直连。
+不得从 Control 走 Relay 推断视频也走 Relay。只使用别名竞速胜出的 origin。Relay 地址不得写入 DirectPeerAddress。区分路径策略、网络模式与实际媒体路径。
 
-## 建立顺序
+## P0 · 先交付可独立运行的验证程序
 
-1. 沿用 HTTPS 会话申请、Viewer 准入和 RelayBroker 配对。以 DeviceRelayTransport 最终选中的 origin 和 Control 隧道为准，别名竞速失败者不得创建 UDP 状态。先让 WSS 视频出首帧，备用视频流保持打开。新探测完全异步，不延长登录或首帧截止时间。
-2. 服务端开启功能后，在已验证的 Control 两侧 WebSocket 升级响应中分别附加私有授权信息（建议单个受限长度的 base64url 字段）。包含版本、随机 128 位配对 ID、角色、各自独立的 256 位随机密钥、UDP 端口、有效期。仅走外层 TLS，禁止放入 URL、日志或端到端业务包。先验证 Windows 和 Android 能读取升级响应头，代理剥离字段则跳过。Host 的 DeviceRelayHost.Attach 将授权按本地 TCP 连接的完整端点对登记，Host 接受端在确认是对应 Control 后一次领取，连接关闭或超时移除。禁止以设备 ID、最近会话或 IP 单独索引。先用并发测试验证此映射，若无法可靠绑定则停止启用该路径。
-3. 两端通过已认证的会话控制协议声明 relay-quic-video-v1 能力，只有各自具备授权和本机 QUIC 支持才声明。Host 在已有恢复调度器中发起一次新类型 offer，带配对 ID、递增代次、全新媒体票据。Viewer 校验同一配对、策略和代次后应答。每代用新 QUIC 端点。消息按现有 Wire 帧约束编码，未知类型不得进入普通 ICE 恢复分支。
-4. 两端向各自已验证 Relay 域名的配置端口注册，支持 IPv4 与 IPv6 混合。Host 将收到的载荷送入仅绑定环回的本代 QUIC 监听端点，Viewer 通过本地 UDP 代理调用 ProbeQuicMedia。参考 LibjuiceIceVideoPath.LocalProxy 的收发方式，独立实现转发器，不创建 ICE agent。环回只接受预期源端点，外网套接字只接收目标 Relay。不得使用对端传来的任意目标地址。
-5. 双侧注册完成后，执行现有证书验证、QuicDatagramAttachment 和有效载荷预算检查。Viewer 发 ready，Host 在控制流上确认同代切换并发送关键帧。Viewer 收到可解码的新关键帧才提交，回复 active。提交前保持 WSS 可用，短暂重叠时按代次与帧序去重。超时、拒绝或取消均丢弃候选，Host 继续或恢复 WSS 关键帧。禁止两个读取器同时消费 Control。
+在 RelaxDesk.Smoke 使用真实原生 QUIC、真实 Relay 和双端环回代理，先验证以下条件，再接生产恢复调度。记录各平台的包长、端点、并发隔离和失败原因，测试日志脱敏。
 
-## UDP 转发协议草案
+1. **原样转发**。每个候选每侧独占一个出站 UDP socket，注册与媒体共用该 socket，目标始终是相同 Relay IP 和端口。Relay 以本地监听端点及规范化远端 IP、端口查表，保留 IPv6 scope，统一 IPv4 映射地址。转发前后逐包比较 UDP 载荷、长度和边界，包含合并的 QUIC 包。不得解析 CID、改写内容、增加 DATA 头或自行分片。
+2. **映射唯一**。同 NAT 多设备、同设备并发会话、同一 Host 多 Viewer、双栈和 IPv4 ↔ IPv6 混合均需测试。相同映射键被占用时拒绝新绑定，重新分配 socket。不能覆盖旧会话。地址变化必须新代重新验证。验证旧包迟到、端口快速复用以及释放与发送并发，禁止排队数据跨绑定发送。若无法保证端点隔离，停止启用并评估独立端口或轻量封装。
+3. **实际 MTU**。IPv6 MTU 1280 在无扩展头时可容纳 1232 B UDP 载荷。抓取公网侧实际包长，验证双向 1200 B Initial、握手和持续大帧传输。环回路径 MTU 可能高估公网能力，先验证原生端能否对中转路径限定安全包长。应用预算继续由 WaitForBudget 返回，不再扣 48 B。测试小包能通但大包黑洞、IPv4 分片和两段 MTU 不对称。不能稳定无分片传输时保留 WSS。首期不实现独立填充探测协议。
+4. **授权归属**。验证 DeviceRelayHost.Attach 与 Viewer 的 DeviceRelayTransport 能把同一 Control 隧道的授权交给正确会话。并发、取消、跨进程或关联失败时禁用本次升级，不能猜测归属。
+5. **风险门槛**。已绑定来源不等于逐包认证。伪造已知来源可能消耗转发出口和会话额度，QUIC 只能在接收端拒绝无效业务数据。验证限速、撤销、来源复用及资源耗尽时的隔离，给出可接受的部署边界。若要求转发前逐包证明发送者身份，零包头方案不满足该要求，保持关闭并单独评审。
 
-由 Core 共享编解码，网络字节序。固定头为版本 1 B、类型 1 B、角色 1 B、保留 1 B、配对 ID 16 B、代次 4 B、包序号 8 B，末尾附 16 B 截断 HMAC-SHA256，覆盖方向标记、头和载荷。方向标记区分客户端上行与服务端下行，固定时间校验。每侧只持本侧密钥，Relay 验证后按接收侧密钥重新认证，内部 QUIC 字节不变。每方向独立递增序号和 256 包滑动防重放窗口，认证通过后更新。代次不能回退，序号不回绕。
+## P1 · 最小 UDP 转发服务
 
-- REGISTER 携带 16 B 随机数，CHALLENGE 返回等长随机挑战，PROVE 回显。挑战绑定角色、代次、源 IP 和端口，3 秒失效。验证前不得放大响应，未知 ID、错误认证或越限静默丢弃。只为已授权 Control 保存固定大小状态。重复注册幂等，双方已验证后回 READY，可重试查询。DATA 仅在同代双侧 READY 后双向转发，目标仅来自已验证的另一侧。PING/PONG 仅保活，不作为视频健康证据。
-- 一个 DATA 对应一个完整 QUIC UDP 包。首个验证点是原生 QUIC 能否限制实际发出的 UDP 载荷。按 IPv6 最小 MTU 1280 扣除 40 + 8 + 48 只剩 1184 B，无法保证 1200 B Initial。**必须先做双向带填充的路径探测**，至少验证外层 UDP 载荷 1248 B，IPv6 对应 MTU 1296。探测回复不大于请求。按两段较小值扣除 48 B 设置原生最大 UDP 包，再用 WaitForBudget 得到应用预算，禁止重复扣减。若原生无法限制环回 MTU、实际超限、发生黑洞或无法验证无分片，退回 WSS。禁止自行拆分 QUIC 包。
-- 每个 Control 最多一对活动绑定和一个短期候选。配对授权只在该 Control 生命周期内有效，关闭、撤销、取消、到期即清理。到期前退回 WSS。地址变化不自动改绑，重新申请新代并验证。空闲 10 秒保活，30 秒无认证流量回收绑定。RelayBroker 按会话、账户和全局统计 UDP 与 WSS 总开销，复用现有准入与额度，防止换通道绕过限制。超额按现有策略终止或拒绝，禁止借回退绕开封禁。转发队列按字节和时间双限，拥塞时丢弃过期包，不重传、不无限排队。压测每包认证 CPU 和内存成本。
+### 授权与生命周期
 
-## 恢复与并发
+- 在 RelayBroker 已验证的 Control 配对下按需创建短期授权，双方独立、一次性，绑定会话、角色和尝试。沿用现有 HTTPS/WSS 鉴权与撤销。初始方案可在 Control 升级响应中分别下发仅能申请本侧注册凭据的短期句柄，通过同源 HTTPS 按次兑换。先实测两平台能否读取响应头。字段被代理去除、过期或授权不匹配时继续 WSS。凭据不进 URL、日志、对端消息或指标。禁止借 UDP 注册选择转发目标。
+- 优先让 DeviceRelayHost 的 Control 隧道拥有本地代理与凭据，媒体层只取得本会话的代理句柄。验证代理如何关联实际监听端点。若确需跨本地 TCP 边界传递引用，先验证显式一次性关联，再考虑受限端点表。禁止按设备 ID、IP 或最近连接匹配。不要为此引入全局凭据缓存。
+- 两端通过已认证控制流协商 relay-quic-video-v1。由 Host 分配恢复序号，双方使用同一序号申请各自凭据，Relay 根据已绑定的 Control 分组配对。只允许每侧一个待验证候选，限制申请频率、有效期和总量。授权续领不得重新登录或复用已消费凭据。
 
-单一调度器持有媒体切换权。WSS 活动 → 候选探测 → 等待关键帧 → QUIC 中转活动 → WSS 恢复。会话取消优先于所有结果，迟到回调按代次丢弃。直接路径恢复优先，禁止与中转探测并发抢占。首期健康中转期间不周期性切回 P2P，网络变化或故障后重选。
+### 注册与数据分离
 
-建议初值为注册和 MTU 探测共 2 秒，QUIC 附着沿用 ProbeLimit，提交另限 2 秒。失败退避 5、15、60 秒并加入抖动，每个网络最多连续失败三次，切网重置。凭据或证书错误停止本轮升级并记录原因，不能放宽验证。仅保留已认证的原会话。
+只在注册阶段做凭据验证及地址可达性证明。优先验证以下最小格式，先写边界测试。
 
-复用 AutoFallbackVideoChannel 的反馈与序号保护，结合 Host 发送进度识别单向黑洞。静止桌面无新帧不能判故障。有持续发送而无接收进展时沿用现有媒体超时，任一端可发同代 fallback，幂等恢复 WSS 并请求关键帧，确认旧 QUIC 已失效。沿用现有 5 秒备用帧截止时间，仍失败则交由会话重连。Control 断开不允许 UDP 独立续命。Android 切网时销毁旧 socket、代理、定时器与读任务。
+1. 同源 HTTPS 向本侧返回随机注册 ID 和独立临时密钥。UDP REGISTER 携带 16 B 不可预测 ID，Relay 向源端点发等长随机挑战，客户端用标准库计算绑定 ID、挑战及角色的 HMAC，PROVE 携带截断至 16 B 的验证值。各加 1 B 类型，共 17 B。Relay 按待验证源端点查挑战，恒定时间验证，挑战短期有效且一次消费。未验证请求不占用活动映射，不扩大响应，不允许抢占既有绑定。重复及丢失时限次重试，防止无效注册覆盖合法挑战。
+2. 先验证当前 QUIC 实现的有效数据报最小长度与注册格式互斥。仅将精确长度且类型合法的注册包交给对应状态处理。未知端点只接受注册，待验证端点禁止转发，已绑定端点丢弃迟到的注册包。覆盖随机载荷、短包、重传和乱序。无法证明互斥时改用严格阶段隔离，禁止仅凭魔数识别。双方完成状态通过同一授权 HTTPS 请求的短期查询取得，不增加每包控制字段。
+3. 双端地址均验证成功后原子发布双向映射，只能转发到同组、同代、另一侧的已验证端点。热路径仅查表、检查生命周期与额度、原样发送。移除 48 B 包头、逐包 HMAC、滑动窗口、独立 DATA 封装及应用层重传。保留 QUIC 端到端校验和现有附着票据。
+4. Control 关闭、RelayBroker.RemoveGroup、撤销、取消、候选淘汰或租约到期都要释放双向映射、挑战和代理。先使映射失效，再取消并等待工作任务退出。异步发送持有原绑定引用，不按旧键重新解析新目标。未知端点、越限或撤销后的包静默丢弃。不能只靠未认证 UDP 流量延长授权。
+5. 限制单会话、账户、全局带宽和包速率，UDP/WSS 共享既有额度，不重复计费。区分丢弃过载与授权撤销，后者不可通过 WSS 绕过。避免无界排队。先复用 QUIC 活动与现有保活，实测静止桌面下的 NAT 生命周期，必要时才加低频保活。WSS 保活不能刷新 UDP 映射。
 
-## 实施顺序与验收门槛
+## P2 · 扩展已有 QUIC 恢复
 
-1. **可行性验证**。先在 Windows / Android 实测升级头、Host 并发映射、环回 MTU 上限、双向 1200 B Initial 和端到端证书验证。检查原生实际包长，不以应用 datagram 长度代替。失败时保持功能关闭，记录阻塞点。比较现有代理实现，避免复制完整 ICE 状态机。
-2. **服务端**。修改 Rendezvous/RelayEndpoints.cs、RelayBroker.cs，新增独立 UDP 服务与协议测试。默认关闭，显式配置绑定与公告端口，例如 48201/udp。更新 docs/guides/RELAY-DOCKER.md 和 Compose，映射 UDP、开放防火墙，HTTPS 代理保留升级响应头。UDP 必须到达持有 Control 的同一实例，普通 HTTP 反代不负责 UDP。关闭时拒绝新授权、通知现有会话回退、释放监听，WSS 不重启。
-3. **两端**。Core/Transport/DeviceRelayTransport.cs、Core/Rendezvous/DeviceRelayHost.cs 传递会话级授权。Core/Connection/SessionClient.{Connect,Attachments,Recovery}.cs、Host/Media/VideoHostSession.{Handshake,Attachments,Transport}.cs 扩展恢复与互斥。检查原有 ICE 和直连标志，禁止触发 PrepareRecoveredControlAsync 或文件、音频迁移。复用 RelayVideoBudget 的中转限制与 QuicBitrateController 的拥塞反馈，采用较小上限。Windows 和 Android 共用策略。
-4. **可观测性**。分别显示控制路径与视频路径，例如“控制 WSS · 视频 QUIC 中转”，不得记作 P2P。统计尝试、成功、回退原因、探测耗时、包长上限、丢弃、活动绑定、吞吐和队列年龄。指标标签使用有限枚举，不记录密钥、票据或配对 ID。
+- Host 在 VideoHostSession.Handshake.cs / Transport.cs 扩展 _recoverVideo 和 WatchQuicRecoveryAsync。Viewer 在 SessionClient.Connect.cs、Attachments.cs、Recovery.cs 扩展 SupportsQuicRecovery、备用流创建及候选选择。即使初始没有 QUIC、RelayOnly 禁用了 ICE，也应能创建 AutoFallbackVideoChannel 和备用写入器。不要伪造 ICE 标志。
+- 在 QuicRecoveryProtocol 中沿用 offer、result、Sequence 和票据校验，显式区分 Direct、ICE 和 Relay。Relay 不携带对端公网地址。Viewer 通过本地代理调用 ProbeQuicMedia，Host 代理只连接本代环回 QUIC 监听端点。参考 LibjuiceIceVideoPath.LocalProxy，复用 QuicDatagramAttachment、StageRecovery 和 MediaProtocol.CanStartPath。按候选类型跳过 PrepareRecoveredControlAsync、可靠流迁移和音频数据报创建。不要增加 ready / active 视频握手或第二个 Control 读取器。
+- WSS 先出首帧。ICE 优先，约 500–1000 ms 无结果后可并行做轻量 Relay 注册准备。现有 ICE nomination 最长可达 40 秒，必须验证不会独占调度器或阻塞控制消息。若无法并行，给首轮 ICE 快速窗口，取消并收完旧任务后再用新序号尝试 Relay。不得在同一个挂起的 offer 上再发第二份 offer。只有一个候选进入正式附着，直连胜出即释放未用授权。健康中转期间首期不周期性抢切，故障或切网后重选。
+- 探测时继续 WSS 视频，附着成功后 Host 在帧边界强制关键帧并切换发送路径。Viewer 仅接受比最后展示帧更新且可作为起点的帧。允许在途残帧，不持续双发。中转带宽上限与 QuicBitrateController 取较低值，重叠时共享总预算。保留备用流及 TcpVideoStandbyWriter。
+- 仅对 Relay 暂时失败采用 5、15、60、180、300 秒加抖动的退避，之后低频重试。网络变化重置等待，稳定成功重置失败计数，序号不可重置。明确禁用、不支持或鉴权拒绝时停止，等待配置或授权变化。原 Direct / ICE 重试策略不变。
 
-| 测试 | 必须证明 |
+## P3 · 回退代次隔离
+
+当前 AutoFallbackVideoChannel.RequestFallback 在备用视频流发送 media-fallback-v2，Host 按完整 Packet 比较。两端必须同步修改，保留原写入串行化机制。不要把回退消息搬到另一个流。
+
+- 建议统一使用 media-fallback-v3，Sequence 为初始 UDP 的 0 或本次恢复 offer 的正序号。作用域为当前会话。Direct、ICE、Relay 共用单调序号，网络切换不复位。同步更新桌面、Android、Host 与测试，不额外设计旧版协商。
+- StageRecovery 同时保存候选、序号和取消源。候选首帧失败时在 ResetRecovery 前捕获候选序号，活动路径失败时取活动序号。禁止回调执行时读取最新序号代替出错序号。Host 在同一同步边界检查并更新状态，匹配待切换候选则撤销该候选，匹配活动代次则回 WSS 并强制关键帧，重复或过期请求无副作用，未来未发出的序号不得改变状态。
+- 将 AbortRecoveredPath、CloseRecoveredVideo、迟到的 result、定时器、发送异常和 finally 清理绑定到具体对象与代次。先比较并摘除对应引用再释放资源。旧任务不得清空新候选、重置新路径标志或覆盖诊断。若 Host 已切换而 Viewer 尚未收到关键帧，同代回退仍须生效。
+- 修正 Viewer 主动回退时可能跳过旧帧检查的分支。双向切换都检查帧序与起始帧，迟到旧帧不能倒退画面，等待新帧不得反复重置总截止时间。结合 Host 发送进度判断单向黑洞，静止桌面无新帧不等于故障。
+- 备用 WSS 有效时直接恢复关键帧，保持输入与文件会话。备用视频流失效、请求写失败或恢复超时则走现有会话重连，不能假设 RelayBroker 允许同一 Video 重复打开。Control 断开立即撤销 UDP。Android 切网销毁旧代理和任务。
+- 分别记录故障检测、回退请求写入、Host 恢复发送、首个可解码帧和实际展示。现有请求写入上限 2 秒，常规备用帧等待 5 秒，已验证 RGB 无损帧体另有进度及总期限。不能把 5 秒写成端到端保证。正常网络触发至可解码目标 1 秒内，弱网目标 3 秒内，另报超时和重连比例。
+
+## P4 · 必交测试与部署
+
+| 范围 | 验收 |
 | --- | --- |
-| 策略矩阵 | 直连和 ICE 成功不产生中转 UDP，RelayOnly 无对端探测，Tcp 无 UDP，代理去头及单端禁用仍能出首帧 |
-| NAT 与 MTU | 双端不同 NAT、IPv4/IPv6 混合、单侧封 UDP、仅小包可达、黑洞、切网均有可预测结果，无分片依赖 |
-| 隔离 | 同一设备并发、交叉票据、伪造地址、重放、乱序、过期代次、取消竞态、额度耗尽均不串流、不泄漏 |
-| 故障注入 | 探测中取消、提交确认丢失、活动中单向断流、静止桌面、WSS 备用失效。正常回退不重登、不重复输入、不破坏文件传输 |
-| 资源 | 1、32、128 会话及反复重连，结束后绑定、代理、租用缓冲区和工作任务归零，关闭功能后仅有 WSS |
-| 性能 | 相同录屏、编码器和带宽，强制 WSS 对照 QUIC 中转。两段分别注入 0/1/3/5% 丢包、突发丢包、40/150 ms RTT 和抖动，至少各跑三轮 |
+| 协议与隔离 | 注册乱序、重放、伪造、过期、同源冲突、跨会话配对、端口复用、代理去头、额度撤销。数据阶段逐包零增量 |
+| 路由 | 直连已成功及 Tcp 无 Relay UDP，RelayOnly 不探测对端，单侧封 UDP 仍出 WSS 首帧，ICE 慢时不等完整 40 秒 |
+| 竞态 | N 回退迟到至 N+1，候选首帧超时、重复回退、旧 finally、未来序号、Host 先切换、切网和取消。新路径不被关闭、不倒帧 |
+| 故障 | 单向黑洞、静止桌面、备用视频断开、Control 断开、无损大帧、连续多次切换。正常回退不重登、不重复输入、不打断文件 |
+| 资源 | 1、32、128 会话与反复重连，结束后映射、挑战、代理、租用缓冲区和任务归零。记录每核吞吐、CPU 与内存 |
+| 性能 | 同录屏、编码器、画质和带宽，强制 WSS 对照 QUIC Relay。两段分别注入 0/1/3/5% 丢包、突发丢包、40/150 ms RTT 与抖动，每组至少三轮 |
 
-在 RelaxDesk.Tests 增加协议、策略和虚拟时钟测试，在 RelaxDesk.Smoke 增加真实 Relay + 两端测试，复跑现有 WSS、ICE、QUIC 恢复和 Android 回环测试。报告首帧、回退耗时、帧龄 p95/p99、超过 250 ms 的冻结总时长、输入延迟、有效帧率、画质、总字节与 Relay CPU。跨机帧龄需校时或用同机采集。建议启用门槛为代表性弱网下冻结总时长中位数下降至少 20%，同画质无损网络首帧与输入 p95 回退不超过 5%，正常 WSS 备用下从触发回退到可解码帧不超过 5 秒。未达到时保持默认关闭并交付实测数据。以上均为待验证目标。
+扩展 RelaxDesk.Tests 的 QuicMediaAttachmentChecks、DeviceRelayChecks.RealHostScenarios、Android.Tests 的 MobileQuicLoopback 和真实 Relay Smoke。用虚拟时钟验证退避和竞态，复跑现有 WSS、ICE、Direct QUIC 与音频回归。报告首帧、冻结总时长（超过 250 ms）、帧龄 p95/p99、输入延迟、有效帧率、画质、总字节和回退分段数据。跨机帧龄需校时。建议弱网冻结时长中位数下降至少 20%，无损网络首帧与输入 p95 劣化不超过 5%。实测未达标保持关闭。
+
+更新 RELAY-DOCKER.md、Compose 和 WEAK-NETWORK-RECOVERY.md。示例 48201/udp，显式配置监听与公告端口，防火墙放行，UDP 与 WSS 到达同一持有会话的实例。控制与视频路径分别显示，QUIC 中转不得标为 P2P。记录低基数失败原因、尝试、回退、字节与绑定数，不记录凭据、原始端点或配对 ID。
+
+按 P0 → P1 → P2/P3 → P4 提交。P2 与 P3 一起通过后才允许开启端到端试用。交付时附验证命令、真实测试环境、实测数据及未覆盖项。
