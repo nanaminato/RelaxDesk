@@ -455,6 +455,9 @@ internal static partial class DeviceRelayChecks
 
         if (hostPath is not null)
         {
+            // Let the shared loopback HTTP rate window from the replay/denial
+            // checks above expire before starting a timed sample.
+            if (SampleMode is not null) await Task.Delay(1100, ct);
             if (ice is null && !relayOnly) await VerifyApprovedCandidateQuery(hostPath, settings, sockets, directory, ct);
             await VerifyRealHost(hostPath, folder, settings, handler, sockets, wire, directory, ct, ice, relayOnly);
         }

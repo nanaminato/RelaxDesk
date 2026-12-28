@@ -200,7 +200,17 @@ internal sealed class RelayUdpProxy : IAsyncDisposable
         _outer = socket;
         BytesPerSecond = bytesPerSecond;
         if (listenerPort != 0) _peer = new(IPAddress.Loopback, listenerPort);
-        try { _inner.Bind(new IPEndPoint(IPAddress.Loopback, 0)); }
+        try
+        {
+            _inner.Bind(new IPEndPoint(IPAddress.Loopback, 0));
+            // A single lossless frame can arrive in a burst exceeding the
+            // Windows default 64 KiB queue. Only enlarge the video direction.
+            if (OperatingSystem.IsWindows())
+            {
+                var input = listenerPort == 0 ? _outer : _inner;
+                if (input.ReceiveBufferSize < 256 * 1024) input.ReceiveBufferSize = 256 * 1024;
+            }
+        }
         catch { _inner.Dispose(); _stop.Dispose(); throw; }
         _worker = Run();
     }

@@ -20,6 +20,7 @@ namespace RelaxDesk.Tests.Rendezvous;
 
 internal static partial class DeviceRelayChecks
 {
+    internal static string? SampleMode { get; set; }
     private const int RelayControlDelayMs = 180;
 
     private static async Task VerifyRealHost(string hostPath, string folder, DeviceDirectorySettings settings,
@@ -126,7 +127,8 @@ internal static partial class DeviceRelayChecks
                 RedirectStandardOutput = true,
                 RedirectStandardError = true
             };
-            string backend = NatMode == "idle" ? "test-video-settings-static" :
+            string backend = SampleMode is not null ? "test-deflate" :
+                NatMode == "idle" ? "test-video-settings-static" :
                 ice?.SequentialCodec == "software" ? "test-software" :
                 ice?.WpfDirectControlViewer is null ? "test-clipboard-files" : "test-udp-unavailable";
             if (managedHost) start.ArgumentList.Add(hostApplication);

@@ -172,6 +172,37 @@ PASS patched ICE runtime
 | 32 | 1024 | 24.2 / 24.3 | 250.0 / 93.8 | 126,377,984 / 130,670,592 |
 | 128 | 4096 | 121.9 / 120.8 | 1000.0 / 906.2 | 165,142,528 / 179,671,040 |
 
+### Windows 回环视频对照
+
+可用 `./scripts/test-relay-quic.ps1 -ReuseNative -IncludeNat -CompareMedia`。脚本在独立进程交替运行 `--relay-sample-wss` 和 `--relay-sample-quic` 各三次。若只复测此项，使用同一轮构建的测试和 Host 目录，各自保留同版原生 DLL。
+
+```powershell
+$staging = Get-ChildItem build -Directory -Filter 'relay-run-*' |
+    Sort-Object LastWriteTime -Descending | Select-Object -First 1
+./scripts/compare-relay-media.ps1 -Tests "$($staging.FullName)/Tests/RelaxDesk.Tests.dll" -HostDll "$($staging.FullName)/Host/RelaxDesk.Host.dll"
+```
+
+结果在 `build/relay-comparison-日期-进程号/samples.jsonl`，原始进程输出仅留本地。两组启用同一台 Rendezvous 的 UDP 配置、相同中转限额并指定 RelayOnly。WSS 组要求 Tcp 且服务端 UDP 转发字节为零。QUIC 组要求 Auto、WSS 起播后实际切换、解码并确认 QUIC 帧。均保持 WSS Control。首次连接使用相同的测试认证和审批流程。
+
+[测量代码](../../src/RelaxDesk.Tests/Rendezvous/RelaySample.cs)对合成的移动矩形逐帧解码，再按序号重建图案核对全部像素。首帧从发送批准指令至解码完成，帧龄从合成帧元数据的 QPC 取样到解码完成。Host 和 Viewer 共享同机单调时钟。冻结累计超过 250 ms 的完整相邻解码间隔。每隔 6 帧发送合成指针输入和 Ping，控制往返取发送输入到同序 Ping 的 Pong，不包含物理输入执行、合成画面反馈或显示提交。分位数取最近秩。WSS 和 UDP 转发字节取服务端两种转发计数器在连接至采样结束期间的增量，包含其他 WSS 通道和 QUIC 握手，不含外层网络头。
+
+2026-12-28，Windows x64 同机回环，1640×640，DeflateBgra，目标 30 fps，每轮 180 个源帧、30 组输入与 Ping。每组交替三轮，除合计解码数外，各列取三次运行指标的中位数。见[逐次记录与缺帧序号](RELAY-MEDIA-LOOPBACK.csv)。首帧和升级均从批准起算。
+
+| 运行组 | 视频 | 解码帧合计 | 首帧 ms | 升级 ms | 有效 fps | 帧龄 P95 / P99 ms | 控制往返 P95 ms |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| original | WSS | 540/540 | 204.26 | — | 29.78 | 3.20 / 12.04 | 1.98 |
+| original | WSS → QUIC | 517/540 | 206.81 | 341.97 | 26.62 | 245.81 / 291.55 | 5.48 |
+| repeat | WSS | 540/540 | 162.98 | — | 29.78 | 2.92 / 10.45 | 1.66 |
+| repeat | WSS → QUIC | 540/540 | 166.26 | 307.02 | 29.72 | 17.62 / 18.72 | 2.10 |
+
+单帧压缩负载平均约 74 kB。原 Windows UDP 默认接收队列为 64 KiB，QUIC 三轮分别丢弃 6、9、8 个未完成重组的帧。仅将 Windows 客户端代理接收视频的一侧（Host 内侧、Viewer 外侧）缓冲下限提高至 256 KiB，每个代理上限增量为本机默认值下的 192 KiB。没有改变 UDP 包长、转发头、服务端额度、反向队列、系统配置或 Android 代码路径。
+
+第一次调整后试跑（trial）前两组均完整解码，第三次 WSS 在批准后打开视频流超时，未进入采样，第三次 QUIC 未启动。未证实超时原因。为避免前置拒绝与重放用例占用同一 HTTP 限流窗口，复跑前在测试中等待 1100 ms，位于计时区间外。脚本现在保留失败行，继续余下样本，最终仍返回失败。两次实验存在准备时间差，不能把全部改善归因于队列。
+
+复跑三轮中转组分别有 4 帧 WSS 和 176 帧 QUIC，每轮均核对全部像素，未发生回退、重组丢弃或原生接收队列丢包。WSS 转发字节中位数为 13,790,090，升级组 WSS 和 UDP 分别为 758,075 和 13,615,156。两种模式均没有超过 250 ms 的冻结，无法计算冻结改善率。升级组的控制往返 P95 中位数比同期 WSS 高约 27%，按这个代理指标也未达到 5% 门槛。小样本合成视频没有覆盖真实编码器、屏幕展示、两段独立弱网或公网 MTU。**继续默认关闭。**
+
+网络绑定修复 b4caed15 后，`./scripts/test-relay-quic.ps1 -ReuseNative -IncludeNat` 以 0 退出。增加缓冲后，单独运行上述比较脚本和 `--relay-udp`、`--relay-udp-load`、`--relay-nat-both`、`--relay-nat-idle` 均通过。128 对连接两轮结束时仍无登记残留，活动和静止双侧重映射分别用时 507.9 和 2814.5 ms。重新构建常规 ARM64 APK 并复跑 Android.Tests，未在本次修复后重新安装平板测试包。
+
 ## 待验证的发布条件
 
 1. 按[IPv6 矩阵](../design/IPV6-ICE-DIAGNOSTICS.md#5-测试和合入条件)在 Windows 和 Android 分开交替跑基线与改版，每条件每版至少 30 次。用独立 IPv4 信令和可控公网 IPv6 对等链路，在两端抓取外层族，分别核对提名、证书绑定、首帧与输入。隔离 STUN，检查仅用策略的禁用族零对等流量。将[本地 prflx 和双族竞争试验](ICE-FAMILY-EXPERIMENT.md)扩展至真实网络。补齐 NAT64、CGNAT、ULA、补收、Wi-Fi/蜂窝切换与 VPN。报告 10 秒首帧分子/分母、路径、60 秒升级、首帧 P50/P95 及冻结，分列双端可用 IPv6 的子集。

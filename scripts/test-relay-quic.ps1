@@ -1,5 +1,5 @@
 # Windows x64, .NET 11, MSVC and CMake. Uses only loopback and a synthetic desktop.
-param([switch]$ReuseNative, [switch]$IncludeNat)
+param([switch]$ReuseNative, [switch]$IncludeNat, [switch]$CompareMedia)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 function Invoke-RelayCheck([string[]]$Arguments) {
@@ -45,6 +45,9 @@ try {
         foreach ($fault in 'host','viewer','both','blocked','idle') {
             Invoke-RelayCheck @($tests, "--relay-nat-$fault", $hostDll)
         }
+    }
+    if ($CompareMedia) {
+        & ./scripts/compare-relay-media.ps1 -Tests $tests -HostDll $hostDll
     }
 }
 finally {

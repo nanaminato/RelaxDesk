@@ -74,7 +74,7 @@ internal static partial class DeviceRelayChecks
             using var viewer = new SessionClient
             {
                 Transport = transport,
-                Network = tcpReconnect ? NetworkMode.Tcp : NetworkMode.Auto,
+                Network = tcpReconnect || SampleMode == "wss" ? NetworkMode.Tcp : NetworkMode.Auto,
                 DirectPathCache = pathCache,
                 DeviceProfileId = profile,
                 ConnectRelayQuic = RelayQuicConnect,
@@ -114,6 +114,9 @@ internal static partial class DeviceRelayChecks
             };
 
             var state = new PrimarySessionState();
+#if WINDOWS
+            using var sample = SampleMode is null ? null : new RelaySample(SampleMode);
+#endif
             var connecting = viewer.ConnectWithPassword(_route.DeviceId, 48200, stalledDirect is null && !tcpReconnect ? "" : _fingerprint, _user, _password, (presented, _) =>
             {
                 pinConfirmed = _route.MatchesFingerprint(presented) && presented == _fingerprint;
@@ -150,6 +153,9 @@ internal static partial class DeviceRelayChecks
                 throw new IOException($"Host stopped before presenting the first migration fixture frame: {_hostSessionEnd}", error);
             }
             state.FirstFrameAt = Stopwatch.GetTimestamp();
+#if WINDOWS
+            sample?.Observe(viewer, frame, state.ApprovedAt);
+#endif
 
             bool initialUdp = _ice is { ExpectUdp: true, BackgroundRecovery: false };
             if (frame.Data.Length == 0 || viewer.Video.TransportName != (initialUdp ? "UDP" : "TCP/TLS") || viewer.UsesDirectTcpVideo != expectDirectTcp ||
@@ -193,7 +199,14 @@ internal static partial class DeviceRelayChecks
             }
             if (RelayQuicConnect is not null)
             {
-                try { await VerifyRelayVideo(viewer, files, frame, state.Upgrade); }
+                try
+                {
+#if WINDOWS
+                    if (sample is not null) await sample.Measure(viewer, frame, state.Upgrade, state.ApprovedAt, _ct);
+                    else
+#endif
+                        await VerifyRelayVideo(viewer, files, frame, state.Upgrade);
+                }
                 catch
                 {
                     using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(1));
@@ -206,8 +219,8 @@ internal static partial class DeviceRelayChecks
                     catch (OperationCanceledException) { }
                     throw;
                 }
-                await viewer.WriteControl(new Packet("ping-v2", 15), _ct);
-                while (await viewer.ReadControl(_ct) is not { Kind: "pong-v2", Sequence: 15 }) { }
+                await viewer.WriteControl(new Packet("ping-v2", 1000), _ct);
+                while (await viewer.ReadControl(_ct) is not { Kind: "pong-v2", Sequence: 1000 }) { }
                 viewer.Dispose();
                 await EventAsync("session-ended");
                 if (!_inputReachedHost) throw new IOException("Missing Relay input");

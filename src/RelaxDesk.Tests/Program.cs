@@ -38,6 +38,10 @@ switch (args)
         DeviceRelayChecks.NatMode = args[0]["--relay-nat-".Length..];
         DeviceRelayChecks.RelayQuicConnect = RelaxDesk.Windows.Transport.WindowsQuicDatagrams.ConnectRelay;
         await DeviceDirectoryChecks.Run(natHost); return;
+    case ["--relay-sample-wss" or "--relay-sample-quic", var sampleHost]:
+        DeviceRelayChecks.SampleMode = args[0]["--relay-sample-".Length..];
+        DeviceRelayChecks.RelayQuicConnect = RelaxDesk.Windows.Transport.WindowsQuicDatagrams.ConnectRelay;
+        await DeviceDirectoryChecks.Run(sampleHost); return;
     case ["--relay-host-quic" or "--relay-host-quic-auto", var relayQuicHost]:
         DeviceRelayChecks.EmptyIceBeforeRelay = args[0] == "--relay-host-quic-auto";
         DeviceRelayChecks.RelayQuicConnect = RelaxDesk.Windows.Transport.WindowsQuicDatagrams.ConnectRelay;
