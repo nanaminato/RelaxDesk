@@ -347,6 +347,11 @@ internal static partial class DeviceRelayChecks
             deadline.CancelAfter(TimeSpan.FromSeconds(idle ? 65 : nat is null ? 28 : 48));
             var ct = deadline.Token;
             if (!viewer.SupportsQuicRecovery) throw new IOException("Relay recovery not negotiated");
+            string? confirmedPath = null;
+            viewer.IceRecoveryDiagnostic += message =>
+            {
+                if (message.StartsWith("video_path state=confirmed ", StringComparison.Ordinal)) confirmedPath = message;
+            };
             var control = viewer.Control;
             var media = viewer.Media;
             long previous = 0;
@@ -415,6 +420,9 @@ internal static partial class DeviceRelayChecks
                     viewer.ControlUsesQuic ||
                     viewer.FileUsesQuic || viewer.ClipboardUsesQuic || viewer.AudioUsesQuic || viewer.AudioUsesDatagrams)
                     throw new IOException("Wrong relay path");
+                if (confirmedPath?.Contains($" attempt={offer.Sequence} ", StringComparison.Ordinal) != true)
+                    throw new IOException("Relay upgrade diagnostic lost its attempt");
+                confirmedPath = null;
                 if (EmptyIceBeforeRelay && viewer.ReadConfirmedPaths()?.Preference != AddressFamilyPreference.IPv6Only)
                     throw new IOException("Relay upgrade changed the configured IPv6-only policy");
                 await Wire.Write(media!, QuicRecoveryProtocol.Fallback(previous), ct);
@@ -472,6 +480,11 @@ internal static partial class DeviceRelayChecks
                     Console.WriteLine("PASS IPv6-only empty ICE permits IPv4 QUIC Relay and preserves policy on WSS fallback");
                 }
                 var elapsed = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+                if (confirmedPath?.Contains($" attempt={offer.Sequence} ", StringComparison.Ordinal) != true ||
+                    !confirmedPath.Contains(" transport=relay_wss ", StringComparison.Ordinal) ||
+                    !long.TryParse(confirmedPath.Split("first_frame_ms=").Last().Split(' ')[0], out var wait) ||
+                    wait < 0 || wait > elapsed + 1)
+                    throw new IOException("WSS first-frame diagnostic used another attempt or the session start");
                 if (remap) nat!.VerifyCut();
                 if (idle && remap) await viewer.WriteControl(new Packet("ping-v2", 10), ct);
                 await upload;
@@ -570,6 +583,10 @@ internal static partial class DeviceRelayChecks
             await StopAndVerifyProcessAsync();
         }
 
+        private static bool NominationRecorded(string line, string result, long attempt) =>
+            line.StartsWith($"ice_nomination result={result} elapsed_ms=", StringComparison.Ordinal) &&
+            line.Contains($" attempt={attempt} ", StringComparison.Ordinal);
+
         private async Task VerifyBackgroundIceRecoveryAsync(SessionClient viewer, DeviceRelayTransport transport,
             MediaFrame frame, PrimarySessionState state, List<string> iceDiagnostics)
         {
@@ -664,8 +681,8 @@ internal static partial class DeviceRelayChecks
                 result = await retryProbe;
                 await Wire.Write(viewer.Control, result, _ct);
                 foreach (string message in iceDiagnostics) Console.WriteLine(message);
-                if (!iceDiagnostics.Any(line => line.StartsWith($"ice_nomination result=failed attempt={state.Upgrade.Sequence} ", StringComparison.Ordinal)) ||
-                    !iceDiagnostics.Any(line => line.StartsWith($"ice_nomination result=nominated attempt={retry.Sequence} ", StringComparison.Ordinal)))
+                if (!iceDiagnostics.Any(line => NominationRecorded(line, "failed", state.Upgrade.Sequence)) ||
+                    !iceDiagnostics.Any(line => NominationRecorded(line, "nominated", retry.Sequence)))
                     throw new IOException("Viewer ICE diagnostics did not distinguish the cancelled attempt from the staged retry");
                 Console.WriteLine($"PASS TCP video continued during the ICE retry cooldown: frames={tcpFrames}");
                 Console.WriteLine("PASS interrupted background ICE releases the old attempt and offers a fresh ticket without reconnecting");
@@ -735,7 +752,7 @@ internal static partial class DeviceRelayChecks
             if (ice.FailQuicAfterNomination)
             {
                 foreach (string message in iceDiagnostics) Console.WriteLine(message);
-                if (!iceDiagnostics.Any(line => line.StartsWith($"ice_nomination result=nominated attempt={state.Upgrade.Sequence} ", StringComparison.Ordinal)) ||
+                if (!iceDiagnostics.Any(line => NominationRecorded(line, "nominated", state.Upgrade.Sequence)) ||
                     !iceDiagnostics.Any(line => line.StartsWith($"ice_fallback reason=quic_failed attempt={state.Upgrade.Sequence} ", StringComparison.Ordinal)))
                     throw new IOException("Viewer ICE diagnostics did not identify the failed QUIC attachment");
             }

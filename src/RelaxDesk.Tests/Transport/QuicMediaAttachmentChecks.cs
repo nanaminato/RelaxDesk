@@ -278,6 +278,7 @@ internal static class QuicMediaAttachmentChecks
         await channel.Read(stop.Token);
         if (!channel.StageRecovery(udp, 6, route.Token)) throw new IOException("Could not stage Relay route");
         if (active && (await channel.Read(stop.Token)).Sequence != 21) throw new IOException("Missing UDP start");
+        long beforeCut = System.Diagnostics.Stopwatch.GetTimestamp();
         var resumed = channel.Read(stop.Token);
         route.Cancel();
         while (wire.Length == 0) await Task.Delay(1, stop.Token);
@@ -287,6 +288,8 @@ internal static class QuicMediaAttachmentChecks
         wire.Position = 0;
         if (await Wire.Read(wire, stop.Token) != QuicRecoveryProtocol.Fallback(6) || wire.Position != wire.Length)
             throw new IOException("Wrong fallback generation after route loss");
+        if (active ? channel.LastFallback is not (6, var started) || started < beforeCut : channel.LastFallback is not null)
+            throw new IOException("Fallback timing must belong to the active generation only");
         Console.WriteLine($"PASS lost route during {(active ? "active video" : "first frame")} recovers WSS once");
     }
 

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net;
 using System.Net.Security;
 using System.Security.Authentication;
@@ -115,7 +116,7 @@ public sealed partial class SessionClient
         var session = recoveryLifetime.Token;
         using var network = CancellationTokenSource.CreateLinkedTokenSource(session);
         cancellation = network.Token;
-        long started = System.Diagnostics.Stopwatch.GetTimestamp();
+        long started = Stopwatch.GetTimestamp();
         long previous = Interlocked.Read(ref _lastQuicRecoveryAttempt);
         bool relay = offer.Kind == QuicRecoveryProtocol.RelayOfferKind;
         bool valid = relay ? _supportsRelayRecovery && _mediaGrant is not null && _relayVideoStream && !UsesDirectTcpVideo &&
@@ -128,6 +129,7 @@ public sealed partial class SessionClient
         IIceVideoPath? recoveryIce = null;
         RelayUdpProxy? proxy = null;
         var diagnostic = _supportsIceRecovery && !relay ? IceRecoveryDiagnostic : null;
+        long nominationStarted = 0;
         string stage = "agent";
         bool descriptionSent = false;
         long generation;
@@ -140,6 +142,12 @@ public sealed partial class SessionClient
         {
             if (generation == Interlocked.Read(ref _networkGeneration) &&
                 offer.Sequence == Interlocked.Read(ref _lastQuicRecoveryAttempt)) ReportIce(message, offer.Sequence);
+        }
+        void ReportNomination(string result)
+        {
+            long elapsed = (long)Stopwatch.GetElapsedTime(nominationStarted).TotalMilliseconds;
+            nominationStarted = 0;
+            Report($"ice_nomination result={result} elapsed_ms={elapsed}");
         }
         try
         {
@@ -167,9 +175,10 @@ public sealed partial class SessionClient
                 }
                 stage = "nomination";
                 var remote = IceVideoProtocol.ValidateRemote(offer.Text, AddressPreference);
+                nominationStarted = Stopwatch.GetTimestamp();
                 bool nominated = remote is not null && await recoveryIce!.Nominate(remote, nomination.Token);
+                ReportNomination(nominated ? "nominated" : "failed");
                 if (nominated) Report("ice_selected " + (recoveryIce!.SelectedRemote?.Diagnostic ?? "remote_family=unknown remote_type=unknown"));
-                Report(nominated ? "ice_nomination result=nominated" : "ice_nomination result=failed");
                 if (!nominated)
                 {
                     Report("ice_fallback reason=nomination_failed");
@@ -267,6 +276,8 @@ public sealed partial class SessionClient
             else if (_supportsIceRecovery)
             {
                 if (!descriptionSent) sendDescription!(QuicRecoveryProtocol.IceDescription(offer.Sequence, null));
+                if (nominationStarted != 0)
+                    ReportNomination(error is OperationCanceledException ? "timeout" : "failed");
                 Report($"ice_fallback reason={stage}_{(error is OperationCanceledException ? "timeout" : "failed")}");
             }
             return QuicRecoveryProtocol.Result(offer.Sequence, 0);

@@ -381,8 +381,10 @@ public sealed partial class SessionClient : IDisposable
             SessionPath.DirectQuic => "direct_quic", _ => "direct_tcp"
         };
         string label = family switch { AddressFamily.InterNetwork => "v4", AddressFamily.InterNetworkV6 => "v6", _ => "unknown" };
-        long elapsed = (long)Stopwatch.GetElapsedTime(recovery?.Started ?? _openedAt).TotalMilliseconds;
-        ReportIce($"video_path state=confirmed transport={transport} family={label} first_frame_ms={elapsed}", recovery?.Attempt ?? 0);
+        var fallback = Video is AutoFallbackVideoChannel { TransportName: "TCP/TLS" } channel ? channel.LastFallback : null;
+        long elapsed = (long)Stopwatch.GetElapsedTime(recovery?.Started ?? fallback?.Started ?? _openedAt).TotalMilliseconds;
+        ReportIce($"video_path state=confirmed transport={transport} family={label} first_frame_ms={elapsed}",
+            recovery?.Attempt ?? fallback?.Attempt ?? 0);
     }
 
     private AddressFamily? _tcpVideoFamily;

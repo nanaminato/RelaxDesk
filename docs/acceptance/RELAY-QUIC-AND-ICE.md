@@ -97,11 +97,15 @@ ARM64 Release 构建与 Android.Tests 通过，覆盖五种语言中的 39 个�
 
 ### 视频切换
 
+`ice_nomination` 在初次连接和后台恢复时都记录本次提名的 `elapsed_ms`。恢复后的 `video_path` 沿用对应的 `attempt`。回退时的 `first_frame_ms` 从 Viewer 发起本次回退请求计至确认新的可解码帧。Host 主动切回时，Viewer 只能从观察到备用流恢复开始计时，数值可能为 0。未成为活动路径的候选失败时不发布新路径。这个本端计时不包含检测黑洞前的等待，不能替代下表的故障注入计时。
+
+复跑 `--quic-media` 47 项通过。`--relay-background-ice-network-change` 注入 Host 侧切网后，第 1 次提名失败，第 2 次提名耗时 252 ms，选中远端 IPv6 host。TCP 视频在冷却期间持续可用。`--relay-background-ice-quic-failure` 中提名耗时 69 ms，随后故意令 QUIC 附着失败，原 TCP 视频和业务通道保持可用。两次均为测试注入。
+
 Windows 合成桌面子进程、真实 WSS/HTTPS 和 Windows MsQuic，外层 IPv4 回环。每个单元取最近一次专项运行的单个样本。计时从测试注入到 Viewer 收到可作为解码起点且序号更新的 WSS 帧，不包含显示提交。测试在切换时上传 262144 字节并逐字节核对，保持相同控制及备用视频流，验证键鼠与其他附件未随中转视频迁移。
 
 | 路由 | v3 主动回退 | 撤销活动映射，保留 WSS | QUIC 应用预算 |
 | --- | --- | --- | --- |
-| Auto，先处理空 ICE 描述 | 序号 2，18.3 ms | 序号 3，475.8 ms | 1199 B |
+| Auto，先处理空 ICE 描述 | 序号 2，21.0 ms | 序号 3，479.0 ms | 1199 B |
 | RelayOnly | 序号 1，15.2 ms | 序号 2，480.5 ms | 1199 B |
 
 脱敏摘录来自不同测试。其中 ICE 提名成功后注入 QUIC 绑定失败，备用 TCP 和业务通道保持可用。

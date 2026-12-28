@@ -39,6 +39,9 @@ internal sealed class AutoFallbackVideoChannel(
     public string TransportName => Volatile.Read(ref _udp)?.TransportName ?? tcp.TransportName;
     public int TransportRevision => Volatile.Read(ref _transportRevision);
 
+    // Read by the same media reader that commits the change after a fresh standby key frame.
+    internal (long Attempt, long Started)? LastFallback { get; private set; }
+
     public bool StageRecovery(IVideoFrameChannel candidate, long sequence, CancellationToken routeLost = default)
     {
         lock (_stageLock)
@@ -69,6 +72,7 @@ internal sealed class AutoFallbackVideoChannel(
         var datagram = _udp.Read(stopUdpRead.Token);
         string reason = "udp-host-fallback";
         bool committedFallback = false;
+        long fallbackStarted = 0;
         try
         {
             bool bootstrapTimeout = false;
@@ -115,7 +119,7 @@ internal sealed class AutoFallbackVideoChannel(
             if (bootstrapTimeout && !pendingStandby.IsCompleted && !datagram.IsCompleted)
             {
                 reason = "udp-bootstrap-timeout";
-                await RequestFallback(_activeSequence, cancellation);
+                fallbackStarted = await RequestFallback(_activeSequence, cancellation);
             }
             else if (!pendingStandby.IsCompleted)
             {
@@ -136,15 +140,18 @@ internal sealed class AutoFallbackVideoChannel(
                 }
                 if (!pendingStandby.IsCompleted)
                 {
-                    await RequestFallback(_activeSequence, cancellation);
+                    fallbackStarted = await RequestFallback(_activeSequence, cancellation);
                 }
             }
 
+            // Host-initiated fallback has no local request. Time from observing the standby frame.
+            if (fallbackStarted == 0) fallbackStarted = System.Diagnostics.Stopwatch.GetTimestamp();
             var recovered = await ReadStandbyStart(_activeSequence, _lastUdpSequence, cancellation);
             closeUdp();
             reportFallback(initialDirectTcp ? TcpVideoFallbackProtocol.Reason : reason);
             _standbyFrame = null;
             _lastTcpSequence = recovered.Sequence;
+            LastFallback = (_activeSequence, fallbackStarted);
             Volatile.Write(ref _udp, null);
             committedFallback = true;
             Interlocked.Increment(ref _transportRevision);
@@ -248,7 +255,7 @@ internal sealed class AutoFallbackVideoChannel(
         }
     }
 
-    private async Task RequestFallback(long sequence, CancellationToken cancellation)
+    private async Task<long> RequestFallback(long sequence, CancellationToken cancellation)
     {
         long started = System.Diagnostics.Stopwatch.GetTimestamp();
         diagnostic?.Invoke($"media_fallback phase=detected sequence={sequence}");
@@ -258,6 +265,7 @@ internal sealed class AutoFallbackVideoChannel(
         if (standbyWriter is null) await Wire.Write(standby, packet, request.Token);
         else await standbyWriter.Write(packet, request.Token);
         diagnostic?.Invoke($"media_fallback phase=request_written sequence={sequence} elapsed_ms={(long)System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds}");
+        return started;
     }
 
     private void ResetRecovery()
