@@ -16,7 +16,7 @@ public static class DeviceRelayHost
 
     internal static async Task Run(DeviceDirectoryClient directory, DeviceDirectorySettings settings, IPEndPoint listener,
         Func<ECDsa> openKey, CancellationToken cancellation, HttpMessageInvoker? sockets,
-        Func<CancellationToken, Task>? delayControlWriteForTests = null)
+        Func<CancellationToken, Task>? delayControlWriteForTests = null, RelayHostProcess? process = null)
     {
         using var configuredSockets = sockets is null
             ? new HttpMessageInvoker(DeviceDirectoryTls.Handler(settings)) : null;
@@ -38,7 +38,7 @@ public static class DeviceRelayHost
                     {
                         using var signal = await DeviceRelayProtocol.Open(settings.Origin, DeviceRelayProtocol.HostSignalPath,
                             token, openDeadline.Token, invoker: sockets).ConfigureAwait(false);
-                        await Serve(signal, settings.Origin, target, cancellation, sockets, delayControlWriteForTests).ConfigureAwait(false);
+                        await Serve(signal, settings.Origin, target, cancellation, sockets, delayControlWriteForTests, process).ConfigureAwait(false);
                     }
                 }
                 catch (Exception error) when (!cancellation.IsCancellationRequested &&
@@ -52,7 +52,7 @@ public static class DeviceRelayHost
     }
 
     private static async Task Serve(WebSocket signal, Uri origin, IPEndPoint target, CancellationToken cancellation, HttpMessageInvoker? sockets,
-        Func<CancellationToken, Task>? delayControlWriteForTests)
+        Func<CancellationToken, Task>? delayControlWriteForTests, RelayHostProcess? process)
     {
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
         var workers = new List<Task>();
@@ -76,7 +76,7 @@ public static class DeviceRelayHost
                     throw new InvalidDataException("Invalid relay offer");
                 workers.RemoveAll(task => task.IsCompletedSuccessfully);
                 if (workers.Count < 32)
-                    workers.Add(Attach(origin, target, offer, lifetime.Token, sockets, delayControlWriteForTests));
+                    workers.Add(Attach(origin, target, offer, lifetime.Token, sockets, delayControlWriteForTests, process));
             }
         }
         finally
@@ -87,7 +87,7 @@ public static class DeviceRelayHost
     }
 
     private static async Task Attach(Uri origin, IPEndPoint target, DeviceRelayOffer offer, CancellationToken cancellation, HttpMessageInvoker? sockets,
-        Func<CancellationToken, Task>? delayControlWriteForTests)
+        Func<CancellationToken, Task>? delayControlWriteForTests, RelayHostProcess? process)
     {
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
         try
@@ -100,6 +100,9 @@ public static class DeviceRelayHost
                 offer.Ticket, opening.Token, offer.Kind, sockets).ConfigureAwait(false);
             using var relay = new RelaySocketStream(outer, offer.Kind == SessionStreamKind.Control ? delayControlWriteForTests : null);
             var local = tcp.GetStream();
+            await using var owner = offer.Kind == SessionStreamKind.Control && process is not null &&
+                DeviceRelayProtocol.ReadMediaGrant(outer, origin) is { } grant
+                ? await process.Attach(tcp, grant, lifetime.Token, opening.Token) : null;
             Task toHost = relay.CopyToAsync(local, DeviceRelayProtocol.BufferSize, lifetime.Token);
             Task toRemote = local.CopyToAsync(relay, DeviceRelayProtocol.BufferSize, lifetime.Token);
             await Task.WhenAny(toHost, toRemote).ConfigureAwait(false);

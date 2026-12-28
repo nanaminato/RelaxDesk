@@ -151,6 +151,7 @@ internal sealed class HostAdmission(HostMediaIdentity identity, ShellBridge shel
         SslStream? stream = null;
         try
         {
+            string? association = await Core.Rendezvous.RelayControlClaims.ReadPrefix(socket, handshake.Token);
             stream = new SslStream(socket.GetStream(), false);
             socket.NoDelay = true;
             await stream.AuthenticateAsServerAsync(new SslServerAuthenticationOptions
@@ -188,7 +189,7 @@ internal sealed class HostAdmission(HostMediaIdentity identity, ShellBridge shel
                 handshake.CancelAfter(TimeSpan.FromSeconds(8));
                 stage = "password-admission";
                 HostSessionLog.Write("admission_step=password-request-received");
-                await Authenticate(listener, socket, stream, hello, key, handshake.Token);
+                await Authenticate(listener, socket, stream, hello, key, handshake.Token, association);
             }
             finally
             {
@@ -229,7 +230,7 @@ internal sealed class HostAdmission(HostMediaIdentity identity, ShellBridge shel
             Environment.GetEnvironmentVariable("RELAXDESK_PUBLIC_TCP_ENDPOINTS"), diagnostic: HostSessionLog.Write);
     }
 
-    private async Task Authenticate(TcpListener listener, TcpClient socket, SslStream tls, Packet hello, string ip, CancellationToken handshake)
+    private async Task Authenticate(TcpListener listener, TcpClient socket, SslStream tls, Packet hello, string ip, CancellationToken handshake, string? association)
     {
         var feedback = AdmissionFeedback.FromRequest(tls, hello);
         if (!_limits.Take("auth-global", "", 120) || !_limits.Take("auth-ip", ip, 20))
@@ -539,6 +540,7 @@ internal sealed class HostAdmission(HostMediaIdentity identity, ShellBridge shel
                     }
                     ShellBridge.Emit(lockedWorker is null ? "approved" : "locked-console-approved", sourceAddress, clientPlatform: platform,
                         sessionId: scope.Id, deviceFingerprint: device);
+                    if (lockedWorker is null) scope.BindRelay(association, socket);
                     lifetime.Start();
                     return credential;
                 }

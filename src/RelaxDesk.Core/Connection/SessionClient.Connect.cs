@@ -113,6 +113,8 @@ public sealed partial class SessionClient
         if ((!approvalOnly || expected.Length != 0) && (expected.Length != 64 || !expected.All(Uri.IsHexDigit)))
             throw new AuthenticationException("Trusted SHA256 fingerprint required");
 
+        SslStream? relayControl = null;
+        RelayMediaGrant? relayGrant = null;
         async Task<SslStream> Open(SessionStreamKind kind, string channel, bool firstContact = false,
             CancellationToken? deadline = null, Stream? reliableStream = null, ISessionTransport? provisionalTransport = null)
         {
@@ -147,6 +149,11 @@ public sealed partial class SessionClient
                     TargetHost = "RelaxDesk",
                     EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13
                 }, openToken);
+                if (kind == SessionStreamKind.Control && connection.MediaGrant is { } grant)
+                {
+                    relayControl = stream;
+                    relayGrant = grant;
+                }
                 if (kind == SessionStreamKind.Video && connection.DirectPeerAddress is { } peer)
                     _tcpVideoFamily = HostListenAddress.Normalize(peer).AddressFamily;
                 return stream;
@@ -404,6 +411,11 @@ public sealed partial class SessionClient
             requestedNetwork, requestQuicRecovery, requestDirectAfterTcpReconnect, requestIce,
             out bool richClipboard, out bool sound);
 
+        if (!lockedConsole && ReferenceEquals(Control, relayControl) && ActiveTransport is DeviceRelayTransport relay &&
+            relayGrant?.Origin == relay.Target.Directory.Origin)
+            _mediaGrant = relayGrant;
+        relayControl = null;
+        relayGrant = null;
         _clipboardHost = host;
         _clipboardPort = port;
 

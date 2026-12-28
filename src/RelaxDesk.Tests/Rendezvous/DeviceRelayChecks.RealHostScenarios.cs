@@ -1068,7 +1068,7 @@ internal static partial class DeviceRelayChecks
                     throw new IOException("Recovery changed device identity or allowed fresh approval");
                 await SendAsync("APPROVE " + request.GetProperty("sessionId").GetString());
                 await reconnect;
-                if (newTransport.Target != _route)
+                if (newTransport.Target != _route || _ice is null && recovered.RelayMediaOrigin != _route.Directory.Origin)
                     throw new IOException("Unavailable primary directory did not select the identity-bound alias");
                 if (recovered.DirectControlEndpoint is not null || recovered.UsesDirectTcpVideo ||
                     recovered.Video.TransportName != "TCP/TLS" || (await recovered.Video.Read(_ct)).Data.Length == 0)

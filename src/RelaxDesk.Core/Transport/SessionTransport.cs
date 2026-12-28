@@ -23,7 +23,10 @@ public enum SessionStreamKind
 /// <param name="DirectPeerAddress">
 /// The Host address eligible for UDP probing. Leave null when the stream is relayed.
 /// </param>
-public sealed record SessionStream(Stream Stream, IPAddress? DirectPeerAddress = null);
+public sealed record SessionStream(Stream Stream, IPAddress? DirectPeerAddress = null)
+{
+    internal Rendezvous.RelayMediaGrant? MediaGrant { get; init; }
+}
 
 public interface ISessionTransport
 {

@@ -14,6 +14,10 @@
     <EmbedAssembliesIntoApk>true</EmbedAssembliesIntoApk>
     <AndroidIncludeDebugSymbols>false</AndroidIncludeDebugSymbols>
   </PropertyGroup>
+  <PropertyGroup Condition="'$(RelayProbe)' == 'true'">
+    <ApplicationId>com.relaxdesk.test.relayheaders</ApplicationId>
+    <DefineConstants>$(DefineConstants);RELAY_HEADER_TEST</DefineConstants>
+  </PropertyGroup>
   <PropertyGroup Condition="'$(VideoLab)' == 'true' and '$(Configuration)' == 'Debug'">
     <ApplicationId>com.relaxdesk.viewer.videolab</ApplicationId>
     <ApplicationTitle>RelaxDesk Video Lab</ApplicationTitle>

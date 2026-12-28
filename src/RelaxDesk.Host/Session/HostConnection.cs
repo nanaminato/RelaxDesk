@@ -33,10 +33,12 @@ internal static class HostConnection
             !System.Net.IPAddress.IsLoopback(endpoint.Address))
             throw new InvalidOperationException("The fixture handshake requires a loopback test backend.");
         Packet hello;
+        string? association;
         using var tls = new SslStream(client.GetStream(), false);
         using (var auth = CancellationTokenSource.CreateLinkedTokenSource(stop))
         {
             auth.CancelAfter(TimeSpan.FromSeconds(30));
+            association = await Core.Rendezvous.RelayControlClaims.ReadPrefix(client, auth.Token);
             await tls.AuthenticateAsServerAsync(new SslServerAuthenticationOptions { ServerCertificate = cert, EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13 }, auth.Token);
             hello = await Wire.Read(tls, auth.Token, 16 * 1024);
             if (hello.VideoVersion != VideoSettingsProtocol.Version &&
@@ -108,7 +110,7 @@ internal static class HostConnection
         TimeSpan? fixtureMaximum = fixtureDeadline == "maximum" ? TimeSpan.FromSeconds(6) : null;
         using var lifetime = new HostSessionDeadline(stop, CancellationToken.None, fixtureMaximum, fixtureIdle);
         await RunApproved(listener, client, tls, identity, hello, backend, selectedFileRoot, shell, lifetime.Token, fileResumes, selectedDisplay,
-            deviceFingerprint: deviceFingerprint, commitAdmission: () => { lifetime.Start(); return null; },
+            deviceFingerprint: deviceFingerprint, commitAdmission: () => { shell?.BindRelay(association, client); lifetime.Start(); return null; },
             sessionDeadline: lifetime);
     }
 

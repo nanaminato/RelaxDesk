@@ -180,6 +180,9 @@ internal sealed class HostProcess
         }
     }
 
+    internal Core.Rendezvous.RelayHostProcess? RelayProcess() => _process is { } child
+        ? new(child.Id, command => Send(child, command)) : null;
+
     private async Task Send(Process child,string command)
     {
         await _commands.WaitAsync();

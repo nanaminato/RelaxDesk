@@ -484,6 +484,14 @@ internal static class DeviceDirectoryChecks
         bool verifyQuota = hostPath is null && soakDuration is null;
         await using (var relayServer = CreateServer(verifyQuota, soak: soakDuration.HasValue))
         {
+            if (hostPath is not null && ice is null)
+                relayServer.Use(async (context, next) =>
+                {
+                    if (context.Request.Headers[DeviceRelayProtocol.ChannelHeader] == "Control")
+                        context.Response.Headers[DeviceRelayProtocol.MediaGrantHeader] =
+                            Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+                    await next();
+                });
             await relayServer.StartAsync(ct);
             var relayOrigin = new Uri(relayServer.Urls.Single(url => url.StartsWith("https://", StringComparison.Ordinal)));
             var elapsed = Stopwatch.StartNew();

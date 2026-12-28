@@ -495,6 +495,13 @@ internal static partial class VideoHostSession
                 HostSessionLog.Write($"cursor_stage=negotiated session_id={_diagnosticSessionId} path={(_pointerSync ? "control_sync" : "legacy_video_metadata")}");
 
             string? credential = commitAdmission?.Invoke();
+            if (shellSession?.OpenRelayProxy is { } openRelay)
+            {
+                shellSession.OpenRelayProxy = null;
+                using var proxy = await openRelay(stop);
+                if (proxy is not null && await Core.Rendezvous.RelayProxyProtocol.Check(proxy, stop))
+                    HostSessionLog.Write("relay_media_association result=verified");
+            }
             _microphoneControlScope = !_synthetic && hello.MicrophoneFormat == MicrophoneProtocol.Format
                 ? Guid.NewGuid() : Guid.Empty;
             _microphoneDriverAvailable = HostMicrophoneDriver.ReaderIsolationVerified &&

@@ -28,6 +28,16 @@ public static class DeviceRelayProtocol
     public const string ChannelHeader = "X-RelaxDesk-Relay-Channel";
     public const string SequenceHeader = "X-RelaxDesk-Relay-Sequence";
     public const string ProofHeader = "X-RelaxDesk-Relay-Proof";
+    public const string MediaGrantHeader = "X-RelaxDesk-Media-Grant";
+
+    internal static RelayMediaGrant? ReadMediaGrant(ClientWebSocket socket, Uri origin)
+    {
+        if (origin.Scheme != Uri.UriSchemeHttps || socket.HttpStatusCode != HttpStatusCode.SwitchingProtocols ||
+            socket.HttpResponseHeaders is not { } headers || !headers.TryGetValue(MediaGrantHeader, out var values) ||
+            values.Take(2).ToArray() is not [var value] || !DeviceDirectoryProtocol.IsHash(value)) return null;
+        return new RelayMediaGrant(origin, value);
+    }
+
     public const int BufferSize = 16 * 1024;
 
     internal static async Task<ClientWebSocket> Open(Uri origin, string path, string token, CancellationToken cancellation,
@@ -38,7 +48,7 @@ public static class DeviceRelayProtocol
             throw new InvalidDataException("Invalid relay endpoint or ticket");
         var uri = new UriBuilder(new Uri(origin, path)) { Scheme = "wss" }.Uri;
         var socket = new ClientWebSocket();
-        socket.Options.CollectHttpResponseDetails = classifyAuthenticationFailure;
+        socket.Options.CollectHttpResponseDetails = classifyAuthenticationFailure || kind == SessionStreamKind.Control;
         socket.Options.KeepAliveInterval = TimeSpan.FromSeconds(20);
         socket.Options.KeepAliveTimeout = TimeSpan.FromSeconds(10);
         socket.Options.SetRequestHeader(TokenHeader, token);

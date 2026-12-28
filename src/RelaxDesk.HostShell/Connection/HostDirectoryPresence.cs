@@ -78,7 +78,8 @@ internal sealed partial class HostWindow
                     ShowDirectoryState(state.Online ? "Directory.Online" : "Directory.Unavailable",
                         state.Online ? state.DeviceId : null);
                 }, cancellation.Token);
-                Task relay = DeviceRelayHost.Run(client, settings, endpoint, WindowsDeviceKey.OpenDirectoryHost, cancellation.Token);
+                Task relay = DeviceRelayHost.Run(client, settings, endpoint, WindowsDeviceKey.OpenDirectoryHost, cancellation.Token,
+                    sockets: null, process: Host.RelayProcess());
                 await Task.WhenAny(presence, relay);
                 await cancellation.CancelAsync();
                 try { await Task.WhenAll(presence, relay); }

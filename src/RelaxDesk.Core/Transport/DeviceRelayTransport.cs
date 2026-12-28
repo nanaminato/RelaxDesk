@@ -134,7 +134,11 @@ public sealed class DeviceRelayTransport : ISessionTransport, IDisposable
                 SessionStreamKind.Control => _controlTraffic,
                 _ => null
             };
-            return new(counters is null ? stream : new TrafficAccountingStream(stream, sharedCounters: counters));
+            return new(counters is null ? stream : new TrafficAccountingStream(stream, sharedCounters: counters))
+            {
+                MediaGrant = kind == SessionStreamKind.Control
+                    ? DeviceRelayProtocol.ReadMediaGrant(socket, _target.Directory.Origin) : null
+            };
         }
         catch (HttpRequestException error) when (DeviceDirectoryClient.IsAuthenticationFailure(error))
         { throw new AuthenticationException("Device relay authentication failed", error); }

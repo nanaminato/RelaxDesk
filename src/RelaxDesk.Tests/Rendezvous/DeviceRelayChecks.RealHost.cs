@@ -28,10 +28,16 @@ internal static partial class DeviceRelayChecks
     {
         await using var harness = await RealHostHarness.StartAsync(hostPath, folder, settings, handler, sockets, wire, directory, ct, ice, relayOnly);
         await harness.RunAsync();
+        if (ice is null)
+        {
+            if (!harness.AssociationVerified) throw new IOException("Missing post-approval Control association");
+            Console.WriteLine("PASS WSS Control response, authenticated Host child and media proxy association");
+        }
     }
 
     private sealed partial class RealHostHarness : IAsyncDisposable
     {
+        internal bool AssociationVerified { get; private set; }
         private readonly string _folder;
         private readonly string _root;
         private readonly string _backend;
@@ -178,7 +184,8 @@ internal static partial class DeviceRelayChecks
         private async Task StartBridgeAsync()
         {
             _bridgeStop = CancellationTokenSource.CreateLinkedTokenSource(_ct);
-            _bridge = DeviceRelayHost.Run(_directory, _settings, _endpoint, () => ECDsa.Create(_hostPrivateKey), _bridgeStop.Token, _sockets, _delayHostWrite);
+            _bridge = DeviceRelayHost.Run(_directory, _settings, _endpoint, () => ECDsa.Create(_hostPrivateKey), _bridgeStop.Token, _sockets, _delayHostWrite,
+                _ice is null ? new RelayHostProcess(_process.Id, SendAsync) : null);
             for (int attempt = 0; ; attempt++)
             {
                 using var probe = await _wire.PostAsJsonAsync(DeviceRelayProtocol.SessionPath,
@@ -201,6 +208,11 @@ internal static partial class DeviceRelayChecks
         {
             while (await _process.StandardOutput.ReadLineAsync(_ct) is { } line)
             {
+                if (line.StartsWith("relay_media_association result=verified", StringComparison.Ordinal))
+                {
+                    if (rejectApproval && !AssociationVerified) throw new IOException("Rejected connection received relay capability");
+                    AssociationVerified = true;
+                }
                 if (line.Contains("test_display_input generation=", StringComparison.Ordinal)) _inputReachedHost = true;
                 if (line.Contains("test_input_cleanup before=2 after=0", StringComparison.Ordinal)) _heldInputsReleased = true;
                 if (line.Contains("test_control_handoff_release before=2 after=0", StringComparison.Ordinal)) _handoffReleased = true;

@@ -31,6 +31,8 @@ public sealed partial class SessionClient : IDisposable
     private int _microphoneActive;
     private Func<CancellationToken, Task<SslStream>>? _openMicrophone;
     private IPAddress? _directPeerAddress;
+    private RelayMediaGrant? _mediaGrant;
+    internal Uri? RelayMediaOrigin => _mediaGrant?.Origin;
     private IIceVideoPath? _iceVideo;
     private bool _usingDirectCandidate;
     private Func<CancellationToken, Task<SslStream>>? _openReplacement;
@@ -454,6 +456,7 @@ public sealed partial class SessionClient : IDisposable
         {
             if (_disposed) return;
             _disposed = true;
+            _mediaGrant = null;
             streams = _ownedStreams.ToArray();
             _ownedStreams.Clear();
         }

@@ -12,6 +12,7 @@ namespace RelaxDesk.Host.Session;
 // session so delayed UI commands cannot affect a new connection.
 internal sealed class ShellBridge : IDisposable
 {
+    internal readonly Core.Rendezvous.RelayControlClaims RelayClaims = new();
     private readonly CancellationTokenSource _stop;
     private readonly object _sync = new();
     private Session? _current;
@@ -81,6 +82,11 @@ internal sealed class ShellBridge : IDisposable
                 }
                 if (line.Length > 160) continue;
                 string[] parts = line.Split(' ');
+                if (parts[0] == "RELAY_BIND")
+                {
+                    RelayClaims.Register(parts);
+                    continue;
+                }
                 if (parts.Length == 3 && parts[0] == "FILE_UPLOAD_CANCEL")
                 {
                     lock (_sync)
@@ -166,6 +172,12 @@ internal sealed class ShellBridge : IDisposable
         internal bool Requested;
         internal bool Remember;
         internal string? Device;
+        internal Func<CancellationToken, Task<System.IO.Pipes.NamedPipeClientStream?>>? OpenRelayProxy;
+        internal void BindRelay(string? association, System.Net.Sockets.TcpClient client)
+        {
+            if (association is not null)
+                OpenRelayProxy = ct => _owner.RelayClaims.ClaimApproved(association, client, ct);
+        }
         private readonly Dictionary<string, TaskCompletionSource<UploadConflictResolution>> _uploadConflicts = new(StringComparer.Ordinal);
         private readonly Dictionary<string, ClipboardPasteProgress> _activeUploads = new(StringComparer.Ordinal);
         private bool _disposed;

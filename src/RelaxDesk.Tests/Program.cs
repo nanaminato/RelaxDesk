@@ -98,6 +98,10 @@ switch (args)
         Console.WriteLine($"PASS {WorkerRestartChecks.Run()} worker restart checks"); return;
     case ["--host-listen"]:
         await HostListenChecks.Run(); return;
+    case ["--relay-header-fixture"]:
+        await RelayHeaderFixture.Run(); return;
+    case ["--relay-association"]:
+        await RelayAssociationChecks.Run(); return;
     case ["--ice-native-family"]:
         await IceCandidateChecks.Native(); return;
     case ["--ice-candidates"]:
