@@ -31,7 +31,7 @@ public sealed class QuicBitrateController
     private bool _windowDelayed;
     private int _pressureWindows;
     private long _waitMs, _sequence, _sampleMs;
-    private int _queueScale = FullScale, _blockedWindows, _clearWindows;
+    private int _queueScale = FullScale, _blockedWindows, _heavyWindows, _clearWindows;
 
     // Native send credit can limit throughput
     // without a single lost packet. Keep this cap separate from loss control.
@@ -42,15 +42,19 @@ public sealed class QuicBitrateController
         (_sampleMs, _waitMs, _sequence) = (nowMs, waitMs, sequence);
         if (first || elapsed is < 750 or > 2000 || blocked < 0 || frames < 5)
         {
-            _blockedWindows = _clearWindows = 0;
+            _blockedWindows = _heavyWindows = _clearWindows = 0;
             return;
         }
         _blockedWindows = blocked >= elapsed / 8 ? _blockedWindows + 1 : 0;
+        _heavyWindows = blocked >= elapsed / 4 ? _heavyWindows + 1 : 0;
         _clearWindows = blocked <= elapsed / 50 ? _clearWindows + 1 : 0;
         if (_blockedWindows >= 2)
         {
-            Volatile.Write(ref _queueScale, Math.Max(560, _queueScale * 3 / 4));
-            _blockedWindows = 0;
+            // Sustained capture stalls can exhaust the normal 56% cap.
+            // A milder backlog must never raise a previously reduced target.
+            int floor = _heavyWindows >= 2 ? 250 : 560;
+            Volatile.Write(ref _queueScale, Math.Min(_queueScale, Math.Max(floor, _queueScale * 3 / 4)));
+            _blockedWindows = _heavyWindows = 0;
         }
         else if (_clearWindows >= 8)
         {
@@ -68,7 +72,13 @@ public sealed class QuicBitrateController
         int scale = Volatile.Read(ref _scale);
         bool unconstrained = scale == FullScale;
         // A queue correction must not lower the frame-rate cap on thin links.
-        if (ceiling >= 5_000_000) scale = Math.Min(scale, Volatile.Read(ref _queueScale));
+        if (ceiling >= 5_000_000)
+        {
+            // Preserve the previous thin-link minimum (56% of 5 Mbit/s).
+            int queueScale = Math.Max(Volatile.Read(ref _queueScale),
+                (int)((2_800_000L * FullScale + ceiling - 1) / ceiling));
+            scale = Math.Min(scale, queueScale);
+        }
         long scaled = (long)ceiling * scale / FullScale;
         return ((int)Math.Clamp(scaled, Math.Min(PolicyFloor, ceiling), ceiling), unconstrained && scale < FullScale);
     }
@@ -105,8 +115,11 @@ public sealed class QuicBitrateController
         const int FullLimit = 248;
         const int MinLimit = 32;
         if (ceiling <= 0) return FullLimit;
-        int target = Target(ceiling);
-        bool pressure = UnderLoss || _windowDelayed || _pressureWindows > 0 || target < ceiling;
+        var (target, queueOnly) = TargetWithCause(ceiling);
+        // Producer wait can itself result from too little ACK credit. Cutting
+        // both the encoder and the window on that same signal feeds the stall.
+        bool pressure = UnderLoss || _windowDelayed || _pressureWindows > 0 || (!queueOnly && target < ceiling);
+        if (queueOnly && !pressure) target = ceiling;
         if (_minimumRtt == uint.MaxValue && !pressure) return InitialSendLimit;
         uint baseline = _minimumRtt == uint.MaxValue ? rttMicroseconds : _minimumRtt;
         double windowSeconds = Math.Min(baseline, 500_000u) / 1_000_000d + (pressure ? 0.008 : 0.025);

@@ -192,6 +192,22 @@ internal static class VideoStallChecks
         for (int i = 1; i <= 8; i++) queueRate.ObserveProducerWait(11000 + i * 1000, 400, 60 + 30 * i);
         Check(queueRate.Target(30_000_000) == 24_000_000, "recover slowly on active clear windows");
 
+        var heavy = new QuicBitrateController();
+        heavy.Observe(new QuicSendStatistics(100, 0), 10_000);
+        int cleanLimit = heavy.RecommendedVideoSendLimit(20_000_000, 10_000);
+        for (int i = 0; i <= 10; i++)
+            heavy.ObserveProducerWait(1000 + i * 1000, 400 * i, 20 + 15 * i);
+        Check(heavy.TargetWithCause(20_000_000) == (5_000_000, true) &&
+              heavy.Target(5_000_000) == 2_800_000 && heavy.Target(4_000_000) == 4_000_000 &&
+              heavy.RecommendedVideoSendLimit(20_000_000, 10_000) == cleanLimit,
+              "heavy producer stalls reduce bitrate without reducing their own send credit");
+        heavy.ObserveProducerWait(12000, 4200, 185);
+        heavy.ObserveProducerWait(13000, 4400, 200);
+        Check(heavy.Target(20_000_000) == 5_000_000, "moderate pressure cannot raise a reduced target");
+        heavy.Observe(new QuicSendStatistics(200, 0), 100_000);
+        Check(heavy.RecommendedVideoSendLimit(20_000_000, 100_000) < cleanLimit,
+              "real RTT pressure still limits credit during a producer stall");
+
         var stopped = new VideoStallRecovery();
         stopped.Poll(0, true, 1, 1, 0, 1);
         stopped.Poll(250, true, 8, 8, 0, 2);
