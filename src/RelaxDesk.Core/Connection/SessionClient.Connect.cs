@@ -197,16 +197,20 @@ public sealed partial class SessionClient
         var additional = AdditionalDirectEndpoints ?? [];
         bool relayOnly = PathPreference == ConnectionPathPreference.RelayOnly;
         bool directOnly = PathPreference == ConnectionPathPreference.DirectOnly;
-        bool relayOnlyRecovery = !directOnly && reconnectOnly && Transport is DeviceRelayTransport && Network == NetworkMode.Tcp;
-        var queryTarget = RequestDirectTcp && PathPreference == ConnectionPathPreference.Automatic && !reconnectOnly && userName is not null &&
-            DeviceProfileId != Guid.Empty && OpenDeviceKey is not null && Transport is DeviceRelayTransport directory &&
-            directory.Target.MatchesFingerprint(expected) ? directory.Target : null;
+        var directory = (Transport as DeviceRelayTransport)?.Target;
+        bool directoryReconnect = reconnectOnly && Network == NetworkMode.Tcp && directory is not null;
+        bool automaticDirectory = PathPreference == ConnectionPathPreference.Automatic &&
+            RequiredDirectEndpoint is null && ResumeSignInGrant is null && RequestDirectTcp && userName is not null &&
+            OpenDeviceKey is not null && directory?.MatchesFingerprint(expected) == true;
+        bool relayOnlyRecovery = directoryReconnect && !directOnly && !automaticDirectory;
+        var queryTarget = automaticDirectory && (!reconnectOnly || directoryReconnect) && DeviceProfileId != Guid.Empty
+            ? directory : null;
 
-        if (queryTarget is null || RequiredDirectEndpoint is not null)
+        if (queryTarget is null)
         {
             string reason = RequiredDirectEndpoint is not null || relayOnly || directOnly ? "forced_path" :
                 Transport is not DeviceRelayTransport ? "no_directory" : !RequestDirectTcp ? "local_disabled" :
-                reconnectOnly ? "reconnect" : userName is null || DeviceProfileId == Guid.Empty || OpenDeviceKey is null
+                reconnectOnly && !directoryReconnect ? "reconnect" : userName is null || DeviceProfileId == Guid.Empty || OpenDeviceKey is null
                     ? "no_device" : "pin_unavailable";
             RouteStep($"query state=skipped reason={reason}");
         }
@@ -222,7 +226,16 @@ public sealed partial class SessionClient
         Control ??= await Open(SessionStreamKind.Control, "control", approvalOnly);
         if (_directPeerAddress is not null) DirectControlEndpoint = new(_directPeerAddress.ToString(), port);
 
-        RouteStep($"selected control_path={(ActiveTransport is DeviceRelayTransport ? "Relay" : ActiveTransport is GuestDirectTransport ? "guest" : "DirectTcp")} reason={(RequiredDirectEndpoint is not null || relayOnly || directOnly ? "forced" : _usingDirectCandidate ? "verified" : Transport is DeviceRelayTransport ? "relay_ready" : "primary")} video_path=unknown");
+        string controlPath = ActiveTransport switch
+        {
+            DeviceRelayTransport => "Relay",
+            GuestDirectTransport => "guest",
+            DirectTcpSessionTransport => "DirectTcp",
+            _ => "unknown"
+        };
+        string selectionReason = RequiredDirectEndpoint is not null || relayOnly || directOnly ? "forced" :
+            _usingDirectCandidate ? "verified" : Transport is DeviceRelayTransport ? "relay_ready" : "primary";
+        RouteStep($"selected control_path={controlPath} reason={selectionReason} video_path=unknown");
 
         IIceVideoPath? initialIce = !relayOnly && !directOnly && ConnectQuic is not null && _directPeerAddress is null && Network == NetworkMode.Auto
             ? OpenIceVideo?.Invoke(AddressPreference) : null;
@@ -242,13 +255,13 @@ public sealed partial class SessionClient
             RequestQuicRecovery && ConnectRelayQuic is not null && ReferenceEquals(Control, relayControl) &&
             ActiveTransport is DeviceRelayTransport relayRoute && relayGrant?.Origin == relayRoute.Target.Directory.Origin;
         bool requestIceRecovery = userName is not null && requestIce && RequestQuicRecovery;
-        bool requestIceAfterTcpReconnect = userName is not null && reconnectOnly && Network == NetworkMode.Tcp &&
-            RecoverIceAfterTcpReconnect && RequestQuicRecovery && ConnectQuic is not null &&
+        bool recoverAfterTcp = userName is not null && reconnectOnly && Network == NetworkMode.Tcp &&
+            ResumeSignInGrant is null && RequestQuicRecovery && ConnectQuic is not null;
+        bool requestIceAfterTcpReconnect = recoverAfterTcp && RecoverIceAfterTcpReconnect &&
             OpenRecoveryIceVideo is not null && PathPreference == ConnectionPathPreference.Automatic &&
-            ActiveTransport is DeviceRelayTransport;
-        bool requestDirectAfterTcpReconnect = userName is not null && reconnectOnly && Network == NetworkMode.Tcp &&
-            RecoverDirectQuicAfterTcpReconnect && RequestQuicRecovery && ConnectQuic is not null &&
-            _directPeerAddress is not null && ActiveTransport is DirectTcpSessionTransport;
+            ActiveTransport is DeviceRelayTransport && DirectControlEndpoint is null;
+        bool requestDirectAfterTcpReconnect = recoverAfterTcp && RecoverDirectQuicAfterTcpReconnect &&
+            ActiveTransport is DirectTcpSessionTransport && DirectControlEndpoint is not null && _directPeerAddress is not null;
         bool requestDirectTcp = !relayOnly && RequestDirectTcp && ActiveTransport is DeviceRelayTransport && Network == NetworkMode.Auto && !reconnectOnly;
         bool requestDirectControl = RequestDirectControlMigration && requestDirectTcp && userName is not null;
         var requestedNetwork = ConnectQuic is not null && (_directPeerAddress is not null || requestIce) && Network != NetworkMode.Tcp
@@ -264,11 +277,11 @@ public sealed partial class SessionClient
                 ActiveTransport is DirectTcpSessionTransport);
         bool requestQuicAttachments = RequestQuicAttachments && requestedNetwork is not null;
 
-        string recoveryReason = userName is null ? "no_login" : !RequestQuicRecovery ? "disabled" :
+        string recoveryReason = userName is null ? "no_login" : ResumeSignInGrant is not null ? "handoff" :
+            !RequestQuicRecovery ? "disabled" :
             ConnectQuic is null && !requestRelayRecovery ? "unavailable" :
             requestDirectAfterTcpReconnect || requestIceAfterTcpReconnect || requestQuicRecovery || requestIceRecovery || requestRelayRecovery
                 ? "eligible" : Network == NetworkMode.Tcp ? "tcp_policy" : "path_policy";
-        RouteStep($"recovery_offer reason={recoveryReason} direct={requestDirectAfterTcpReconnect || requestQuicRecovery} ice={requestIceAfterTcpReconnect || requestIceRecovery} relay={requestRelayRecovery} control={requestRecoveredQuicControl} initial_network={requestedNetwork?.ToString() ?? "none"} initial_ice={requestIce}");
 
         ConnectionStepChanged?.Invoke("certificate-confirmation");
         if (confirmFirstContact && !await confirmServer!(expected, ct))
@@ -383,6 +396,9 @@ public sealed partial class SessionClient
             initialOffer = RelayBootstrap
                 ? RelayVideoBudget.Initial(RequestedInitialVideoSettings!, AllowRelayResolutionReduction)
                 : RequestedInitialVideoSettings;
+            RouteStep($"recovery_offer reason={recoveryReason} direct={requestDirectAfterTcpReconnect || requestQuicRecovery} " +
+                $"ice={requestIceAfterTcpReconnect || requestIceRecovery} relay={requestRelayRecovery} control={requestRecoveredQuicControl} " +
+                $"initial_network={requestedNetwork?.ToString() ?? "none"} initial_ice={requestIce}");
             ConnectionStepChanged?.Invoke("password-request");
             await Wire.Write(Control, new Packet(
                 userName is not null ? FullControlProtocol.PasswordRequest : approvalOnly ? FullControlProtocol.Request : FullControlProtocol.PinnedRequest,
@@ -435,7 +451,10 @@ public sealed partial class SessionClient
             requestedNetwork, requestQuicRecovery, requestDirectAfterTcpReconnect, requestIce,
             out bool richClipboard, out bool sound);
 
-        RouteStep($"recovery_approval direct={approval.QuicRecovery == true} ice={_supportsIceRecovery} relay={_supportsRelayRecovery} control={flags.RecoveredControl} reason={(SupportsQuicRecovery ? "approved" : lockedConsole ? "locked" : recoveryReason == "eligible" ? "host_declined" : recoveryReason)}");
+        string approvalReason = SupportsQuicRecovery ? "approved" : lockedConsole ? "locked" :
+            recoveryReason == "eligible" ? "host_declined" : recoveryReason;
+        RouteStep($"recovery_approval direct={approval.QuicRecovery == true} ice={_supportsIceRecovery} " +
+            $"relay={_supportsRelayRecovery} control={flags.RecoveredControl} reason={approvalReason}");
         if (!lockedConsole && ReferenceEquals(Control, relayControl) && ActiveTransport is DeviceRelayTransport relay &&
             relayGrant?.Origin == relay.Target.Directory.Origin)
             _mediaGrant = relayGrant;
@@ -554,10 +573,12 @@ public sealed partial class SessionClient
                 AuthenticationException or OperationCanceledException or CryptographicException)
             {
                 string reason = token.IsCancellationRequested ? CancelReason() : !Current() ? "generation_expired" :
-                    error is OperationCanceledException ? "timeout" : error is AuthenticationException ? "rejected" : "failed";
+                    error is OperationCanceledException or RelayTransportException { Failure: RelayFailure.Timeout } ? "timeout" :
+                    error is AuthenticationException ? "rejected" : "failed";
                 RouteStep($"query state={reason}");
                 return null;
             }
+            token.ThrowIfCancellationRequested();
             if (!Current() || discovered.Length == 0) return null;
             return await Probe(discovered.Where(endpoint => DirectTcpCandidates.IsAdvertisable(endpoint.Address) ||
                     AllowLoopbackDirectCandidatesForTests && IPAddress.IsLoopback(endpoint.Address))
@@ -568,6 +589,8 @@ public sealed partial class SessionClient
         {
             bool known = cached is not null || configured.Length != 0;
             RouteStep($"candidates cached={cached is not null} configured={configured.Length}");
+            long cancelledAt = 0;
+            using var cancellationTime = token.Register(() => Interlocked.Exchange(ref cancelledAt, Stopwatch.GetTimestamp()));
             try
             {
                 return await DirectCandidateRace.Open(known ? t => Probe(endpoints, false, t) : null,
@@ -579,6 +602,9 @@ public sealed partial class SessionClient
                 // finish so a rejected hint cannot invalidate its trusted replacement.
                 if (rejectedKnown && cached is not null)
                     observedGeneration = cache!.ForgetRejected(DeviceProfileId, expected, cached, observedGeneration);
+                long start = Interlocked.Read(ref cancelledAt);
+                if (start != 0)
+                    RouteStep($"direct state={CancelReason()} cleanup_ms={(long)Stopwatch.GetElapsedTime(start).TotalMilliseconds}");
                 if (!Current()) RouteStep("candidates state=generation_expired");
                 if (queryTarget is not null && !queried)
                     RouteStep($"query state=skipped reason={(token.IsCancellationRequested ? CancelReason() : !Current() ? "generation_expired" : "known_success")}");

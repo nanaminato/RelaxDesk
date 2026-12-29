@@ -100,9 +100,9 @@ public sealed partial class ViewerWindow
 
             if (_connectedAt != 0 && Interlocked.Exchange(ref _firstFrameLogged, 1) == 0)
             {
-                var paths = _connection.ReadSessionPaths();
+                var paths = _connection.ReadConfirmedPaths();
                 ViewerSessionLog.Record(FormattableString.Invariant(
-                    $"first-frame after_connect_ms={Stopwatch.GetElapsedTime(_connectedAt).TotalMilliseconds:F0} attempt_ms={Stopwatch.GetElapsedTime(_attemptStarted).TotalMilliseconds:F0} reconnect={previousPin is not null} width={frame.Width} height={frame.Height} transport={transport ?? _connection.Video.TransportName} video_path={paths.Video} control_path={paths.Control}"),
+                    $"first-frame after_connect_ms={Stopwatch.GetElapsedTime(_connectedAt).TotalMilliseconds:F0} attempt_ms={Stopwatch.GetElapsedTime(_attemptStarted).TotalMilliseconds:F0} reconnect={previousPin is not null} width={frame.Width} height={frame.Height} transport={transport ?? _connection.Video.TransportName} video_path={paths?.Video.ToString() ?? "unknown"} control_path={_connection.ReadSessionPaths().Control}"),
                     correlationId: _diagnosticId);
             }
             _metrics.Frame(0);

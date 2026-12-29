@@ -78,13 +78,12 @@ internal static class DirectCandidateRace
             }
 
             session.ThrowIfCancellationRequested();
-            if (winner is null || !eligible(winner))
+            if (winner is null || !eligible(winner) || race.IsCancellationRequested)
             {
                 rejection?.Throw();
                 race.ThrowIfCancellationRequested();
                 return null;
             }
-            race.ThrowIfCancellationRequested();
             var result = winner;
             winner = null;
             return result;

@@ -307,9 +307,15 @@ public sealed partial class ViewerWindow
         private SessionClient BuildSessionClient(DeviceRelayTransport? relay, VideoSettings? initialVideo,
             VideoProfile? requestedVideoProfile, bool requestVideoScaling, GuestDirectTransport? guest)
         {
-            bool canOfferUdp = target.Network != NetworkMode.Tcp &&
-                (window._smoke is null || window._smoke.RequireUdp || window._smoke.GatewayAuto || _autoRecoveryTest) &&
+            bool temporaryTcp = target.RecoverUdpAfterTcpReconnect && target.Network == NetworkMode.Tcp &&
+                previousPin is not null && target.UserName is not null && target.ResumeSignInGrant is null;
+            bool recoveryAllowed = window._smoke is null || window._smoke.GatewayAuto || _autoRecoveryTest;
+            bool available = guest is null && (target.Network != NetworkMode.Tcp || temporaryTcp) &&
                 WindowsQuicDatagrams.ReadTlsProvider() is not null;
+            bool canStartQuic = available && target.Network != NetworkMode.Tcp &&
+                (recoveryAllowed || window._smoke?.RequireUdp == true);
+            bool canRecoverQuic = available && temporaryTcp && recoveryAllowed;
+            ViewerSessionLog.Record($"route_policy preferred={(target.RecoverUdpAfterTcpReconnect ? NetworkMode.Auto : target.Network)} network={target.Network} start={canStartQuic} recover={canRecoverQuic}", correlationId: _diagnosticId);
             bool protectVideo = target.Network == NetworkMode.Auto && !target.RgbLossless;
 
             IQuicDatagrams OpenQuic(IPEndPoint endpoint, X509Certificate2 certificate)
@@ -376,7 +382,7 @@ public sealed partial class ViewerWindow
                 AdaptiveReorder = adaptiveReorder,
                 VideoReceiveDiagnostic = DiagnosticLogSetting.Viewer.Detailed
                     ? message => ViewerSessionLog.Record(message, correlationId: _diagnosticId) : null,
-                RequestKeyFrameRepair = !target.RgbLossless && (canOfferUdp || target.RecoverUdpAfterTcpReconnect),
+                RequestKeyFrameRepair = !target.RgbLossless && (canStartQuic || canRecoverQuic),
                 RequestPredictionParityBudgetPercent = window._smoke is null && !target.RgbLossless && !target.H264444 && !target.Hevc444
                     ? _connectionPreferences.PredictionParityBudgetPercent : 0,
                 VideoBootstrapStalled = protectVideo ? BootstrapStalled : null,
@@ -418,8 +424,8 @@ public sealed partial class ViewerWindow
                 RequestTotp = window.RequestTotpCode,
                 OpenIceVideo = relay is null ? null : preference => LibjuiceIceVideoPath.TryOpen(preference),
                 OpenRecoveryIceVideo = relay is null ? null : (preference, attempt) => LibjuiceIceVideoPath.TryOpen(preference, stunAttempt: attempt),
-                RecoverDirectQuicAfterTcpReconnect = target.RecoverUdpAfterTcpReconnect && relay is null,
-                RecoverIceAfterTcpReconnect = target.RecoverUdpAfterTcpReconnect,
+                RecoverDirectQuicAfterTcpReconnect = canRecoverQuic,
+                RecoverIceAfterTcpReconnect = canRecoverQuic && relay is not null && LibjuiceIceVideoPath.Available,
                 RequestedFeatures = target.Features,
                 RequestPointerCompression = true,
                 RequestPointerSync = window._requestPointerSyncForVerification,
@@ -435,14 +441,14 @@ public sealed partial class ViewerWindow
                 ControlFallbackCommitted = OnControlFallback,
                 RequestClipboardImagePull = window._fileClipboardVerificationFactory is null,
                 RequestClipboardPull = window._fileClipboardVerificationFactory is null,
-                RequestQuicRecovery = window._smoke is null || window._smoke.GatewayAuto || _autoRecoveryTest,
-                RequestQuicFile = canOfferUdp,
-                RequestQuicAttachments = canOfferUdp,
-                RequestQuicControl = canOfferUdp && target.UserName is not null && window._smoke is null,
+                RequestQuicRecovery = recoveryAllowed,
+                RequestQuicFile = canStartQuic,
+                RequestQuicAttachments = canStartQuic,
+                RequestQuicControl = (canStartQuic || canRecoverQuic) && target.UserName is not null && window._smoke is null,
                 Network = guest is null ? target.Network : NetworkMode.Tcp,
                 OpenDeviceKey = target.FullControl ? window._sessionDeviceKeyForVerification ?? WindowsDeviceKey.Open : null,
-                ConnectRelayQuic = canOfferUdp && guest is null ? WindowsQuicDatagrams.ConnectRelay : null,
-                ConnectQuic = guest is null && (canOfferUdp || target.RecoverUdpAfterTcpReconnect && WindowsQuicDatagrams.ReadTlsProvider() is not null) ? OpenQuic : null,
+                ConnectRelayQuic = canStartQuic && guest is null ? WindowsQuicDatagrams.ConnectRelay : null,
+                ConnectQuic = canStartQuic || canRecoverQuic ? OpenQuic : null,
                 RequestedDisplayVersion = target.DisplayVersion,
                 RequestedVideoVersion = VideoSettingsProtocol.Version
             };

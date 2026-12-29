@@ -275,6 +275,7 @@ internal sealed class RemoteSessionManager
             {
                 activeSession.ResumeSignInGrant = signIn;
                 var attemptRoute = signIn.HasValue ? signInRoute : route;
+                bool allowLocal = HasLanPermission();
                 await activeSession.RunAsync(ip, port, approvedPin ?? pinToUse, username, password,
                     AndroidDeviceKey.OpenProbeKey,
                     (pin, token) => recovering || route is not null && !route.MatchesFingerprint(pin)
@@ -293,8 +294,8 @@ internal sealed class RemoteSessionManager
                     recovering ? null : ct => View?.ConfirmSessionTakeoverAsync(ct) ?? Task.FromResult(false),
                     recovering ? null : ct => View?.ConfirmRdpTakeoverAsync(ct) ?? Task.FromResult(false), reconnectOnly: recovering, relayTarget: attemptRoute,
                     preferTcp: preferRelayTcp, videoTransport: videoTransport, stunHost: relayStunHost, requestTotp: ct => View?.RequestTotpAsync(ct) ?? Task.FromResult<TotpAnswer?>(null),
-                    additionalDirectEndpoints: signIn.HasValue || preferRelayTcp && pathPreference != ConnectionPathPreference.DirectOnly ? null : additional,
-                    directPathCache: network is not null && (!preferRelayTcp || pathPreference == ConnectionPathPreference.DirectOnly) && HasLanPermission()
+                    additionalDirectEndpoints: signIn.HasValue || !allowLocal ? null : additional,
+                    directPathCache: network is not null && allowLocal && !signIn.HasValue
                         ? AndroidDefaultNetworkWatch.DirectPaths : null,
                     addressPreference: saved?.AddressPreference ?? directEntry.AddressPreference,
                     deviceProfileId: saved?.Id ?? Guid.Empty,
@@ -302,7 +303,7 @@ internal sealed class RemoteSessionManager
                         ? ConnectionPathPreference.SpecifiedDirect : ConnectionPathPreference.RelayOnly,
                     requiredDirectEndpoint: signIn.HasValue ? signInPeer : saved?.RequiredDirectEndpoint,
                     directoryAliases: !signIn.HasValue && route == saved?.Relay ? saved?.AdditionalDirectoryAliases : null,
-                    allowLocalCandidates: HasLanPermission()).ConfigureAwait(false);
+                    allowLocalCandidates: allowLocal).ConfigureAwait(false);
                 return activeSession;
             }
             catch (Exception error) when (!sessionToken.IsCancellationRequested)

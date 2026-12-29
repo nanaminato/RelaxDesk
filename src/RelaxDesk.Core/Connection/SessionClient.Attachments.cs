@@ -471,7 +471,12 @@ public sealed partial class SessionClient
                 false, deadline, await streams.OpenReliableStream(deadline, QuicAttachment.ControlPriority), null);
             _quicRecoveryControl = new(new TrafficAccountingStream(_standbyControl ?? Control, leaveOpen: true, sharedCounters: ControlTrafficCounters),
                 null, host: false, _lifetime.Token, pathChanged: ControlFallbackCommitted, preserveInputOnPromotion: true,
-                promotionCommitted: () => IceRecoveryDiagnostic?.Invoke("quic_control_recovery result=committed"),
+                promotionCommitted: () =>
+                {
+                    IceRecoveryDiagnostic?.Invoke("quic_control_recovery result=committed");
+                    if (ReadConfirmedPaths() is { } confirmed)
+                        RouteStep($"confirmed video_path={confirmed.Video} control_path={confirmed.Control} reason=control_committed");
+                },
                 initialChannel: _controlFallback);
         }
         if (flags.DirectControl && !ControlUsesQuic)

@@ -98,7 +98,9 @@ public sealed class LibjuiceIceVideoPath : IIceVideoPath, IIceCandidateRefresh
     private int _disposed;
 
     public IPEndPoint LocalProxy { get; }
-    public static bool Available => LibraryHandle.Value != 0;
+    public static bool Available => LibraryHandle.Value != 0 &&
+        NativeLibrary.TryGetExport(LibraryHandle.Value, "juice_set_address_preference", out _) &&
+        NativeLibrary.TryGetExport(LibraryHandle.Value, "juice_get_selected_candidates", out _);
 
     public static async Task VerifyRuntime()
     {
@@ -122,8 +124,7 @@ public sealed class LibjuiceIceVideoPath : IIceVideoPath, IIceCandidateRefresh
 
     public static void RequireRuntime()
     {
-        if (!Available || !NativeLibrary.TryGetExport(LibraryHandle.Value, "juice_set_address_preference", out _) ||
-            !NativeLibrary.TryGetExport(LibraryHandle.Value, "juice_get_selected_candidates", out _))
+        if (!Available)
             throw new InvalidOperationException("Install the matching RelaxDesk libjuice library.");
     }
 

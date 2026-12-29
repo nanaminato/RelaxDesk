@@ -43,7 +43,8 @@ public static class ApprovedCandidateQuery
         await Wire.Write(pinnedHost, new(RequestKind, DeviceKey: DeviceIdentity.Export(deviceKey),
             AddressFamilyPreference: preference.WireName()), cancellation);
         var challenge = await Wire.Read(pinnedHost, cancellation, 2048);
-        if (challenge == new Packet(DeniedKind) || challenge == new Packet(FullControlProtocol.UpdateRequired))
+        if (challenge == new Packet(FullControlProtocol.UpdateRequired)) return [];
+        if (challenge == new Packet(DeniedKind))
         {
             denied?.Invoke();
             return [];

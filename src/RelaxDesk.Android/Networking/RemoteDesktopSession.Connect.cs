@@ -299,10 +299,15 @@ internal sealed partial class RemoteDesktopSession
         Func<long> readLastVideoSubmit)
     {
         var networkMode = AndroidVideoRecovery.SelectNetwork(videoTransport, preferTcp);
-        bool recoverDirectQuic = videoTransport == NetworkMode.Auto && reconnectOnly && preferTcp && relay is null;
-        bool relayUdp = relay is not null && networkMode == NetworkMode.Auto && MobileQuicDatagrams.RelayAvailable;
-        bool datagrams = videoTransport != NetworkMode.Tcp && allowLocalCandidates && MobileQuicDatagrams.Available && (networkMode != NetworkMode.Tcp || recoverDirectQuic ||
-            reconnectOnly && relay is not null && pathPreference == ConnectionPathPreference.Automatic);
+        bool relayUdp = relay is DeviceRelayTransport && networkMode == NetworkMode.Auto && MobileQuicDatagrams.RelayAvailable;
+        bool available = allowLocalCandidates && videoTransport != NetworkMode.Tcp &&
+            relay is not GuestDirectTransport && MobileQuicDatagrams.Available;
+        bool canStartQuic = available && networkMode != NetworkMode.Tcp;
+        bool canRecoverQuic = available && videoTransport == NetworkMode.Auto && networkMode == NetworkMode.Tcp &&
+            reconnectOnly && ResumeSignInGrant is null;
+        bool datagrams = canStartQuic || canRecoverQuic;
+        if (DiagnosticLogPreference.Enabled)
+            global::Android.Util.Log.Info("RelaxDesk", $"route_policy preferred={videoTransport} network={networkMode} start={canStartQuic} recover={canRecoverQuic} correlation_id={diagnosticId}");
 
         bool offerHevc = !OriginalPicture && VideoProfile.Encoder != VideoEncoderPreference.SoftwareOnly &&
             PictureMode is AndroidPictureMode.Auto or AndroidPictureMode.Hevc && LiveVideoDecoder.CanDecodeHevc();
@@ -344,18 +349,18 @@ internal sealed partial class RemoteDesktopSession
             ConnectRelayQuic = relayUdp ? MobileQuicDatagrams.ConnectRelay : null,
             ConnectQuic = datagrams ? MobileQuicDatagrams.Connect : null,
             RequestQuicRecovery = (datagrams || relayUdp) && videoTransport == NetworkMode.Auto,
-            RequestQuicFile = datagrams && MobileQuicDatagrams.ReliableStreamsAvailable,
-            RequestQuicAttachments = datagrams && MobileQuicDatagrams.ReliableStreamsAvailable,
+            RequestQuicFile = canStartQuic && MobileQuicDatagrams.ReliableStreamsAvailable,
+            RequestQuicAttachments = canStartQuic && MobileQuicDatagrams.ReliableStreamsAvailable,
             RequestQuicControl = datagrams && MobileQuicDatagrams.ReliableStreamsAvailable,
             RequestControlFallback = true,
             ProtectControlOnVideoFallback = videoTransport == NetworkMode.Auto && relayTarget is null,
             RequestDirectControlMigration = allowLocalCandidates,
             ControlFallbackCommitted = ReleaseAllInputs,
-            OpenIceVideo = datagrams && relay is not null ? preference => LibjuiceIceVideoPath.TryOpen(preference, stunOverride: stunHost) : null,
+            OpenIceVideo = canStartQuic && relay is not null ? preference => LibjuiceIceVideoPath.TryOpen(preference, stunOverride: stunHost) : null,
             OpenRecoveryIceVideo = datagrams && relay is not null ? (preference, attempt) => LibjuiceIceVideoPath.TryOpen(preference, stunOverride: stunHost, stunAttempt: attempt,
                 inboundProbe: DiagnosticLogPreference.Enabled ? message => global::Android.Util.Log.Info("RelaxDesk", $"{message} attempt={attempt + 1} correlation_id={diagnosticId}") : null) : null,
-            RecoverIceAfterTcpReconnect = preferTcp && datagrams,
-            RecoverDirectQuicAfterTcpReconnect = recoverDirectQuic && datagrams,
+            RecoverIceAfterTcpReconnect = canRecoverQuic && relay is DeviceRelayTransport && LibjuiceIceVideoPath.Available,
+            RecoverDirectQuicAfterTcpReconnect = canRecoverQuic,
             H264Only = !OriginalPicture,
             OfferHevcHdr = AndroidVideoPreferences.ShouldOfferHdr(offerHevc, ForceSdr, () => LiveVideoDecoder.CanDecodeHdr(HdrDisplay)),
             OfferHevc = offerHevc,

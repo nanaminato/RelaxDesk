@@ -388,7 +388,7 @@ internal static partial class VideoHostSession
                 hello.Capabilities?.Contains(QuicRecoveryProtocol.DirectAfterTcpReconnectCapability) == true;
             _iceRecovery = !_lockedConsole && backend != "test-udp-unavailable" &&
                 Environment.GetEnvironmentVariable("RELAXDESK_DISABLE_BACKGROUND_ICE") != "1" &&
-                (_iceAfterTcpReconnect || hello.IceVideo == true &&
+                (_iceAfterTcpReconnect && LibjuiceIceVideoPath.Available || hello.IceVideo == true &&
                     hello.Capabilities?.Contains(QuicRecoveryProtocol.IceCapability) == true);
             if (_iceRecovery || hello.IceVideo == true) LibjuiceIceVideoPath.RequireRuntime();
 
