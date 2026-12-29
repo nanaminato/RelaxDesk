@@ -146,7 +146,7 @@ public sealed partial class ViewerWindow
                 if (panel.Owner != window || !panel.IsVisible ||
                     IsWindowEnabled(new System.Windows.Interop.WindowInteropHelper(window).Handle))
                     throw new IOException("Connection information did not open as an owned modal dialog");
-                foreach (string label in new[] { "采样时间（UTC）", "活动 ID", "本地系统", "可用带宽：未测量", "地址：127.0.0.1:", "共享物理桌面", "控制 直连 (TCP/TLS)" })
+                foreach (string label in new[] { "采样时间（UTC）", "活动 ID", "本地系统", "可用带宽：未测量", "地址：127.0.0.1:", "共享物理桌面", "控制路径 · 直连 (TCP/TLS) · IPv4" })
                     if (!panel.DisplayText.Contains(label)) throw new IOException($"Connection details missing: {label}");
                 if (!udp && !oversized &&
                     (!panel.DisplayText.Contains("文件 直连 (TCP/TLS)") ||
