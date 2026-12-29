@@ -160,7 +160,7 @@ dotnet run --project src/RelaxDesk.Tests -c Release -- --audio-core-contracts
 
 ### 未测试的完整场景
 
-- 在 Windows Home 双机和 Android 真机分别运行 PCM、Opus 可靠流和 Datagram，覆盖 LAN、P2P、Relay 和移动网络。用同一路径和 workload 对照基础版本，重复执行延时、抖动、乱序和突发丢包，验证 FEC 实际产出、播放间隙及恢复耗时。弱网注入步骤见[弱网测试](../docs/benchmarks/WEAK-NETWORK-TESTING.md)。
+- 在 Windows Home 双机和 Android 真机分别运行 PCM、Opus 可靠流和 Datagram，覆盖 LAN、P2P、Relay 和移动网络。用同一路径和 workload 对照基础版本，重复执行延时、抖动、乱序和突发丢包，验证 FEC 实际产出、播放间隙及恢复耗时。弱网注入步骤见[弱网测试](benchmarks/WEAK-NETWORK-TESTING.md)。
 - 分别在高码率视频和大文件并发下跑 10 分钟，在不同端点和设备切换下跑 60 分钟。记录缓冲、迟到、PLC/FEC、设备/传输恢复、吞吐、CPU 和内存。
 - 用同步视听脉冲、相机及音频回采测量延迟与音画偏差。WASAPI padding、AudioTrack 写入和源/提交时钟估算可用于定位各阶段。
 - 依正式发布参数重建相同架构的有/无 Opus 包，测最终包体差值。

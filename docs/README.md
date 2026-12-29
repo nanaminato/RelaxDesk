@@ -16,7 +16,7 @@
   - [Windows 安装、升级与卸载](guides/EXE-INSTALLERS.md) — 标准 RelaxPack EXE 安装包与便携包
   - [系统服务设置](guides/SERVICE-SETUP-UI.md) — HostShell 一键启用、修复与卸载系统服务
   - [Docker 部署中转服务器](guides/RELAY-DOCKER.md) — AMD64 / ARM64 镜像、版本固定、离线导入、Compose、授权与备份
-  - [公网与异地访问](guides/REMOTE-ACCESS.zh-CN.md) — 虚拟组网、设备 ID 和 frp 配置
+  - [公网与异地访问](guides/REMOTE-ACCESS.md) — 虚拟组网、设备 ID 和 frp 配置
 - **客户端与功能使用**
   - [Windows 连接端使用](guides/VIEWER-UI.md) — 连接管理、显示缩放、编码协商与统计面板
   - [Android 连接端](guides/ANDROID-VIEWER.md) — 构建、显示模式、触控、重连与排障
@@ -30,21 +30,28 @@
 
 ## 功能与架构设计（`design/`）
 
-- **网络、互联与弱网**
-  - [自适应连接架构](design/ADAPTIVE-CONNECTIVITY.md) — 多路径直连、目录候选与切换架构
+- **网络、互联与弱网**（建议先读总体架构，再按需查阅各增量专题）
+  - [自适应连接架构](design/ADAPTIVE-CONNECTIVITY.md) — 多路径直连、目录候选与切换总体架构
   - [设备 ID、异地连接与 P2P/Relay 设计](design/P2P-RELAY-DESIGN.md) — 跨网段互联与低端设备性能主线
   - [访客 P2P 信令与首次直连](design/GUEST-P2P-SIGNALING.md) — 独立 WSS 信令与 QUIC 直连实现
+  - [IPv6 直连、ICE 打洞与路径诊断](design/IPV6-ICE-DIAGNOSTICS.md) — Relay ID 会话的双栈偏好、候选筛选与路径诊断
+  - [QUIC 视频中转与 WSS 回退](design/QUIC-MEDIA-RELAY.md) — 单端口 UDP 原样中转、配对与 WSS 回退设计
+  - [连接路径优化实施设计](design/CONNECTION-PATH-OPTIMIZATION.md) — 并行直连发现、自动 TCP 重连与 QUIC 恢复（实施设计）
   - [自建 Relay 的 Viewer 准入与管理后台](design/RELAY-VIEWER-ACCESS.md) — 邀请码签发、管理后台构建与部署
   - [弱网快速恢复机制](design/WEAK-NETWORK-RECOVERY.md) — 停帧检测、QUIC 回退与快速恢复
 - **画质、音频与优化**
   - [桌面文字画质与像素保真设计](design/TEXT-QUALITY-DESIGN.md) — 清晰度根因调查与像素保真方案
+  - [HEVC Main10 4:2:0 HDR](design/HEVC-MAIN10-HDR.md) — HDR 协商、P010 PQ 色彩管线与 SDR 回退
   - [内置麦克风重定向](design/MICROPHONE-REDIRECTION.md) — 麦克风采集、传输与端到端设计
   - [连接、缓冲与 GPU 缩放](design/SHORT-OPTIMIZATIONS.md) — 连接错峰、缓冲池化与 D3D11 缩放复用
 - **无人值守、会话与移动端**
   - [身份验证器与首次设备无人值守授权](design/TOTP-DEVICE-ADMISSION.md) — TOTP 动态码与设备信任
   - [无人值守与云服务器实现及验收](design/UNATTENDED-ACCESS.md) — 无人值守运行模式与云主机场景
   - [独立会话与 RDP 回环](design/INDEPENDENT-SESSIONS.md) — 已有 RDP 会话的附加与隔离
-  - [嵌套虚拟机与远程桌面的文本输入兼容性](design/NESTED-VM-TEXT-INPUT.md) — Host 布局感知的扫描码、自动/手动策略与显式剪贴板补充（设计提案）
+  - [嵌套虚拟机与远程桌面的文本输入兼容性](design/NESTED-VM-TEXT-INPUT.md) — Host 布局感知的扫描码、自动/手动策略与显式剪贴板补充（静态审查与修复任务见[修复记录](design/NESTED-VM-TEXT-INPUT-REVIEW.md)）
+  - [Android 显示与触控](design/ANDROID-DISPLAY-INPUT.md) — 显示模式、缩放平移、触控板手势与快捷键盘
+  - [Android 外接键鼠与触控板设计](design/ANDROID-EXTERNAL-INPUT-DESIGN.md) — 硬件键盘、鼠标与触控板事件映射
+  - [Android 后台会话与上传调度](design/ANDROID-BACKGROUND-UPLOAD-QOS.md) — 后台会话、可恢复上传与传输调度
 
 ## 验收
 
@@ -52,11 +59,11 @@
 
 | 场景 | 验收清单 |
 | --- | --- |
-| 首次连接、桌面与输入 | [端到端验收](acceptance/PHYSICAL-ACCEPTANCE.md) · [光标和 DPI](acceptance/CURSOR-SYNC-VALIDATION.md) · [Windows 剪贴板](acceptance/CLIPBOARD-WINDOWS-ACCEPTANCE.md) |
+| 首次连接、桌面与输入 | [端到端验收](acceptance/PHYSICAL-ACCEPTANCE.md) · [光标和 DPI](acceptance/CURSOR-SYNC-VALIDATION.md) · [Windows 剪贴板](acceptance/CLIPBOARD-WINDOWS-ACCEPTANCE.md) · [嵌套虚拟机文本输入](acceptance/NESTED-VM-TEXT-INPUT.md) |
 | Windows 权限与恢复 | [服务输入](acceptance/SERVICE-INPUT-VALIDATION.md) · [UAC 安全桌面](acceptance/UAC-DESKTOP-VALIDATION.md) · [MSTSC 断开恢复](acceptance/UNATTENDED-RDP-ACCEPTANCE.md) · [故障定位](acceptance/RDP-DISCONNECT-INVESTIGATION.md) |
 | Android 文件传输 | [右键发送](acceptance/ANDROID-SEND-TO.md) · [复制下载](acceptance/ANDROID-CLIPBOARD-DOWNLOAD.md) · [目录浏览](acceptance/ANDROID-TRANSFER-BROWSER.md) · [后台上传](acceptance/ANDROID-BACKGROUND-UPLOAD.md) |
-| Android 音频与输入 | [系统音频](acceptance/ANDROID-AUDIO-ACCEPTANCE.md) · [显示与触控](design/ANDROID-DISPLAY-INPUT.md) · [外接键鼠](design/ANDROID-EXTERNAL-INPUT-DESIGN.md) |
-| 网络与调度 | [弱网传输](acceptance/NETLAB-QOS.md) · [自动画质与控制延迟](acceptance/NETLAB-ADAPTIVE.md) · [后台会话设计](design/ANDROID-BACKGROUND-UPLOAD-QOS.md) |
+| Android 音频与输入 | [系统音频](acceptance/ANDROID-AUDIO-ACCEPTANCE.md) · [显示与触控验收](design/ANDROID-DISPLAY-INPUT.md#验收) |
+| 网络、中转与调度 | [弱网传输](acceptance/NETLAB-QOS.md) · [自动画质与控制延迟](acceptance/NETLAB-ADAPTIVE.md) · [IPv6 与 QUIC 视频中转](acceptance/RELAY-QUIC-AND-ICE.md) · [ICE 双端排序实验](acceptance/ICE-FAMILY-EXPERIMENT.md) · [视频中转关联实验](acceptance/QUIC-RELAY-ASSOCIATION.md) · [原始 UDP 实验](acceptance/QUIC-RELAY-DATAGRAMS.md) |
 
 ## 性能与配置
 
@@ -64,5 +71,8 @@
 - [性能测试索引](../benchmarks/README.md) — 按场景选择复测方法
 - [合成基准采集工具](benchmarks/BENCHMARK-COLLECTION.md) — 可复现的采集与探针命令
 - [低带宽与弱网性能测试指南](benchmarks/WEAK-NETWORK-TESTING.md) — 弱网拓扑与 MSTSC 办公室对照步骤
+- [视频分片重放](benchmarks/VIDEO-IMPAIRMENT.md) — 确定性乱序、随机/连续丢包与断流重放
+- [RelaxNetLab 实机视频实验](benchmarks/VIDEO-NETLAB.md) — 私有弱网网关实机视频采集与对比
+- [视频长测与分组对照](benchmarks/VIDEO-SOAK.md) — 长时弱网视频对照、自适应乱序与预测帧双校验
 - [MSTSC 功能对照](benchmarks/MSTSC-COMPARISON.md) — 与 MSTSC 能力对照及配置项评估
 - [配置项盘点交互报告](reports/config-inventory.html) — 全仓配置项与默认策略交互式清单（数据文件：[config-inventory.data.js](reports/config-inventory.data.js)）

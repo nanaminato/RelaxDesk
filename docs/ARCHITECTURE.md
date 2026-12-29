@@ -54,6 +54,22 @@ Host 以 64 KiB 写入原画 TCP 帧，沿用 RDM2 帧格式。每次写入推�
 
 Windows Viewer 支持 GPU 解码与 D3D11 显示；Android 用 MediaCodec 向 Surface 提交。Windows 位图路径按当前分辨率复用 BGRA 解码缓冲，显示中的帧由渲染器持有，未呈现的帧在丢弃时归还。硬件 H.264 编码器缓存四张 NV12 输入表面及其输出视图，收到 Media Foundation 跟踪样本的释放通知后才复用表面。四张表面都在使用时，为该帧创建临时表面。API 提交时间不等于屏幕扫描完成。输入只对当前已授权且显示状态匹配的会话有效，断开时清理按键和鼠标状态。Windows 的权限和桌面边界仍适用。
 
+### Android 原画无损分块
+
+Android 原画与 Host 在密码认证的 TCP 或 QUIC 视频会话中协商 `rgb-tiles-v1`。Host 将普通桌面 BGRA 划为 64×64 块。每个重复块只有在大小和全部字节一致时才引用同一帧的前序块。块复用覆盖至少四分之一像素字节时先编码分块候选。如果该候选已小于逐行 Deflate 的理论下界，直接发送分块结果。其他候选继续比较，逐行输出达到候选大小时提前停止。其余帧沿用逐行 Deflate。Viewer 可独立解码任意完整帧，因此仍可使用最新帧队列，无需在丢帧或切换显示器后恢复跨帧参考。旧版本继续使用逐行 Deflate。
+
+分块大小及像素块复用思路参考 [RFB 的 ZRLE 与 CopyRect](https://www.rfc-editor.org/rfc/rfc6143.html)，线上格式由 RelaxDesk 自行定义。
+
+`rgb-delta-v1` 允许 Android 原画在同一有序 TCP/TLS 视频流上额外协商帧间复用。Host 从当前帧采样少量纹理行寻找整数平移，逐块核对全部 BGRA 字节，引用上一张完整写入的视频帧。只有差分小于独立帧才发送，连续发送至多 30 张差分后发送独立帧。差分绑定参考序号、显示代次和画质代次。Host 在队列出队后选择参考，因此被队列丢弃的采集帧不会成为基准。Android 在视频流中顺序更新参考，即使 Surface 暂不可用。参考失配时等待下一张独立帧。小数像素重采样、渐变和其他颜色变化可以使整块无法复用。
+
+### HEVC 协商与回退
+
+Windows Viewer 成功打开 HEVC D3D11 解码器后，在连接请求中设置可选的 `hevc` 字段。Host 接受时在批准能力列表中同时保留 `h264` 并加入 `hevc`。视频流使用独立的媒体编码 ID，并携带 Annex B HEVC 访问单元。随机访问帧携带 VPS、SPS 和 PPS。Host 在实际采集分辨率初始化硬件编码器。Viewer 在实际分辨率初始化解码器，无法使用时通过已认证控制通道发送带 `hevc` 字段的 `keyframe-v2`，令 Host 在本会话停用 HEVC 并刷新为 H.264 关键帧。普通关键帧请求不会停用 HEVC。Android 在选出支持 HEVC 的硬件 MediaCodec 后使用相同协商，在收到包含 VPS/SPS/PPS 的关键帧后配置 Surface 解码。编解码切换会丢弃旧参考链。Android 解码失败时在原控制连接请求 H.264，并忽略仍在途的 HEVC 帧。
+
+在具备兼容设备的 Windows 上运行 `RelaxDesk.Host.exe --codec-test hevc`，记录 720p 合成画面的编解码耗时及样本画质。双机验收时用标准画面模式确认工具栏显示 H.265，再用旧版对端、仅软件解码或缺少 HEVC 能力的设备复测 H.264。切换显示器或传输分辨率时核对首帧和输入。比较协商结果及切换前后的首帧时间。
+
+### 光标与快捷键路由
+
 双方协商动态光标同步（`PointerSync`）后，Host 复用 DXGI Desktop Duplication 的 `PointerShapeBufferSize` 与 `GetFramePointerShape` 提取光标位图、类型、热点及可见性，仅在光标样式或可见性状态变化时通过控制 TLS 通道发送 `pointer-state-v1`，不在每帧视频元数据重复携带光标位图，也不因纯坐标移动触发多余的视频编码。Windows Viewer 在 GPU（`NativeVideoHost`）和兼容位图（`CpuBitmapRenderer`）两种模式下均通过本机系统 `HCURSOR`（`RemoteSystemCursor`）即时跟随本地鼠标位置，不等待远端回包且不使用远端历史坐标覆盖本地位置；同时按本地与受控显示器的 DPI 比例缩放光标与热点，处理单色（AND/XOR）、掩码彩色与 ARGB 透明光标。遇到 UAC、桌面切换、显示器切换、GDI/WGC 兼容采集、旧版对端或光标异常时自动切换受控态或回退为默认箭头，避免黑框、乱码和双鼠标。实机验证步骤见[远程光标样式同步说明](acceptance/CURSOR-SYNC-VALIDATION.md)。
 
 HDR 使用无光标叠加的 WGC 帧时，Host 从同一交互桌面的 Win32 系统光标读取独立位图，复用 `pointer-state-v1` 的形状与可见性更新。WGC 等待新帧超时时也可以采样光标。若 WGC 只能输出已叠加光标的画面，Viewer 隐藏自己的远程光标，避免重复显示。
@@ -121,18 +137,3 @@ Host 在输入授权和显示代次校验期间预订管理员输入管道的写
 采集与呈现的计时口径见[性能基准](BENCHMARKS.md)。
 
 Windows Server 管理员账户（包括本机内置 Administrator、域 Administrator 及其他高权限交互式管理员令牌）可以直接安装并从当前交互会话发起共享。界面为网络 Host 创建同一登录会话的中等完整性受限令牌，将令牌所有者与默认 DACL 调整为当前用户并保留登录 SID，管理员组在子进程中为仅拒绝，Host 启动时仍执行自己的权限检查。现有系统服务继续负责经授权的高权限输入，详见[系统服务设置](guides/SERVICE-SETUP-UI.md)。
-
-### Android 原画无损分块
-
-Android 原画与 Host 在密码认证的 TCP 或 QUIC 视频会话中协商 `rgb-tiles-v1`。Host 将普通桌面 BGRA 划为 64×64 块。每个重复块只有在大小和全部字节一致时才引用同一帧的前序块。块复用覆盖至少四分之一像素字节时先编码分块候选。如果该候选已小于逐行 Deflate 的理论下界，直接发送分块结果。其他候选继续比较，逐行输出达到候选大小时提前停止。其余帧沿用逐行 Deflate。Viewer 可独立解码任意完整帧，因此仍可使用最新帧队列，无需在丢帧或切换显示器后恢复跨帧参考。旧版本继续使用逐行 Deflate。
-
-分块大小及像素块复用思路参考 [RFB 的 ZRLE 与 CopyRect](https://www.rfc-editor.org/rfc/rfc6143.html)，线上格式由 RelaxDesk 自行定义。
-
-`rgb-delta-v1` 允许 Android 原画在同一有序 TCP/TLS 视频流上额外协商帧间复用。Host 从当前帧采样少量纹理行寻找整数平移，逐块核对全部 BGRA 字节，引用上一张完整写入的视频帧。只有差分小于独立帧才发送，连续发送至多 30 张差分后发送独立帧。差分绑定参考序号、显示代次和画质代次。Host 在队列出队后选择参考，因此被队列丢弃的采集帧不会成为基准。Android 在视频流中顺序更新参考，即使 Surface 暂不可用。参考失配时等待下一张独立帧。小数像素重采样、渐变和其他颜色变化可以使整块无法复用。
-
-
-### HEVC 协商与回退
-
-Windows Viewer 成功打开 HEVC D3D11 解码器后，在连接请求中设置可选的 `hevc` 字段。Host 接受时在批准能力列表中同时保留 `h264` 并加入 `hevc`。视频流使用独立的媒体编码 ID，并携带 Annex B HEVC 访问单元。随机访问帧携带 VPS、SPS 和 PPS。Host 在实际采集分辨率初始化硬件编码器。Viewer 在实际分辨率初始化解码器，无法使用时通过已认证控制通道发送带 `hevc` 字段的 `keyframe-v2`，令 Host 在本会话停用 HEVC 并刷新为 H.264 关键帧。普通关键帧请求不会停用 HEVC。Android 在选出支持 HEVC 的硬件 MediaCodec 后使用相同协商，在收到包含 VPS/SPS/PPS 的关键帧后配置 Surface 解码。编解码切换会丢弃旧参考链。Android 解码失败时在原控制连接请求 H.264，并忽略仍在途的 HEVC 帧。
-
-在具备兼容设备的 Windows 上运行 `RelaxDesk.Host.exe --codec-test hevc`，记录 720p 合成画面的编解码耗时及样本画质。双机验收时用标准画面模式确认工具栏显示 H.265，再用旧版对端、仅软件解码或缺少 HEVC 能力的设备复测 H.264。切换显示器或传输分辨率时核对首帧和输入。比较协商结果及切换前后的首帧时间。

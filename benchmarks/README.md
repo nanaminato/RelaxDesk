@@ -7,7 +7,9 @@
 | 桌面、输入和实际显示 | [端到端验收](../docs/acceptance/PHYSICAL-ACCEPTANCE.md) |
 | 编解码、传输、声音和资源 | [性能基准](../docs/BENCHMARKS.md) · [采集命令](../docs/benchmarks/BENCHMARK-COLLECTION.md) |
 | 同条件办公对照 | [MSTSC 功能对照](../docs/benchmarks/MSTSC-COMPARISON.md) · [弱网测试](../docs/benchmarks/WEAK-NETWORK-TESTING.md) |
+| 视频丢包、网关实验与长测 | [视频分片重放](../docs/benchmarks/VIDEO-IMPAIRMENT.md) · [实机视频实验](../docs/benchmarks/VIDEO-NETLAB.md) · [视频长测与分组对照](../docs/benchmarks/VIDEO-SOAK.md) |
 | 文件传输与自动画质 | [网关测试](../docs/acceptance/NETLAB-QOS.md) · [控制延迟](../docs/acceptance/NETLAB-ADAPTIVE.md) |
+| 中转服务器并发与长稳 | [中转服务器原生并发测试](../docs/BENCHMARKS.md#中转服务器原生并发测试) |
 
 ## 未测试
 

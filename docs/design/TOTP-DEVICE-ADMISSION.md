@@ -1,4 +1,4 @@
-# 身份验证器与首次设备无人值守授权（设计提案）
+# 身份验证器与首次设备无人值守授权
 
 状态：已接入 Core、Windows Host / Viewer、Android Viewer 和 Broker。发布验收见下文。
 审查基线：fd0e02e54e787faadfd25ab049e2f8fd3540ef8c。
