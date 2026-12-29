@@ -8,7 +8,10 @@ using RelaxDesk.Windows.Transport;
 
 internal static class WindowsNativeQuicStreams
 {
-    public static async Task Run()
+    // A wedged native callback can also block cancellation and stream disposal.
+    public static Task Run() => Task.Run(RunLoopback).WaitAsync(TimeSpan.FromSeconds(30));
+
+    private static async Task RunLoopback()
     {
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
         var ct = deadline.Token;
@@ -50,6 +53,7 @@ internal static class WindowsNativeQuicStreams
             await filePeer.ReadExactlyAsync(received, ct);
             await upload;
             if (!payload.AsSpan().SequenceEqual(received)) throw new IOException("Native reliable stream changed the file payload");
+            await CheckDuplexControl(control, controlPeer, host, viewer, ct);
             using (var cancelRead = CancellationTokenSource.CreateLinkedTokenSource(ct))
             {
                 var waiting = controlPeer.ReadAsync(marker, cancelRead.Token).AsTask();
@@ -91,6 +95,41 @@ internal static class WindowsNativeQuicStreams
             CryptographicOperations.ZeroMemory(pfx);
             CryptographicOperations.ZeroMemory(password);
         }
+    }
+
+    private static async Task CheckDuplexControl(Stream control, Stream peer, WindowsQuicDatagrams host,
+        WindowsQuicDatagrams viewer, CancellationToken ct)
+    {
+        const int messages = 2048;
+        async Task Send(Stream output, byte tag)
+        {
+            byte[] message = new byte[128];
+            message[0] = tag;
+            for (int i = 0; i < messages; i++)
+            {
+                BitConverter.TryWriteBytes(message.AsSpan(1), i);
+                await output.WriteAsync(message, ct);
+                if (output == peer && i == messages / 2)
+                    await host.SendVideoWithStallLimitAsync(new byte[] { 93 }, ct);
+            }
+        }
+
+        async Task Receive(Stream input, byte tag)
+        {
+            byte[] message = new byte[128];
+            for (int i = 0; i < messages; i++)
+            {
+                await input.ReadExactlyAsync(message, ct);
+                if (message[0] != tag || BitConverter.ToInt32(message, 1) != i)
+                    throw new IOException("Out-of-order or corrupt duplex QUIC control message");
+            }
+        }
+
+        var video = viewer.ReceiveAsync(ct).AsTask();
+        await Task.WhenAll(Receive(control, 2), Receive(peer, 1), Send(control, 1), Send(peer, 2), video);
+        if (!(await video).Span.SequenceEqual(new byte[] { 93 }))
+            throw new IOException("Video datagram lost during bidirectional control traffic");
+        Console.WriteLine($"PASS native QUIC duplex control delivered {messages} messages each way alongside video");
     }
 }
 #endif

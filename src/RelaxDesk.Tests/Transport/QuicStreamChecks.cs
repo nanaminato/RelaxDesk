@@ -16,6 +16,7 @@ internal static class QuicStreamChecks
 {
     public static async Task Run()
     {
+        await NativeQuicWaitChecks.Run();
         var route = new DefaultNetworkChange(null);
         if (route.Observe(41, true) || route.Observe(41, true) ||
             route.Observe(42, false) || !route.Observe(43, true) || route.Observe(43, true) ||

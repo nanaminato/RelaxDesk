@@ -18,56 +18,46 @@ public sealed class NativeQuicStream<THandle> : Stream where THandle : SafeHandl
 
     private sealed class DirectionWaiter : IValueTaskSource
     {
-        private readonly Lock _sync;
         private ManualResetValueTaskSourceCore<bool> _core = new() { RunContinuationsAsynchronously = true };
         private GCHandle _handle;
         private bool _armed;
-        private bool _completed;
+        private int _pending;
 
-        public DirectionWaiter(Lock sync)
-        {
-            _sync = sync;
-            _handle = GCHandle.Alloc(this);
-        }
+        public DirectionWaiter() => _handle = GCHandle.Alloc(this);
 
         public nint Context => GCHandle.ToIntPtr(_handle);
         public bool IsArmed => _armed;
 
         public short BeginArm()
         {
+            // Both native unregistration and cancellation registration disposal
+            // join the previous callbacks before this waiter can be reused.
             _core.Reset();
             _armed = true;
-            _completed = false;
+            Volatile.Write(ref _pending, 1);
             return _core.Version;
         }
 
         public void Disarm() => _armed = false;
 
+        // Native readiness runs under ReliableStream::gate. Taking _sync here
+        // would deadlock with the opposite direction registering under _sync.
+        // Only one of readiness, cancellation and disposal may complete the wait.
+        private bool TryComplete() => Interlocked.Exchange(ref _pending, 0) == 1;
+
         public void Signal()
         {
-            lock (_sync)
-            {
-                if (!_armed || _completed) return;
-                _completed = true;
-                _core.SetResult(true);
-            }
+            if (TryComplete()) _core.SetResult(true);
         }
 
         public void Cancel(CancellationToken token)
         {
-            lock (_sync)
-            {
-                if (!_armed || _completed) return;
-                _completed = true;
-                _core.SetException(new OperationCanceledException(token));
-            }
+            if (TryComplete()) _core.SetException(new OperationCanceledException(token));
         }
 
         public void FailDisposed(string objectName)
         {
-            if (!_armed || _completed) return;
-            _completed = true;
-            _core.SetException(new ObjectDisposedException(objectName));
+            if (TryComplete()) _core.SetException(new ObjectDisposedException(objectName));
         }
 
         public void FreeHandle()
@@ -98,7 +88,7 @@ public sealed class NativeQuicStream<THandle> : Stream where THandle : SafeHandl
         _write = write;
         _armWait = armWait;
         _zeroBuffers = zeroBuffers;
-        _waiters = [new DirectionWaiter(_sync), new DirectionWaiter(_sync)];
+        _waiters = [new DirectionWaiter(), new DirectionWaiter()];
     }
 
     private async ValueTask WaitReady(int direction, CancellationToken cancellation)
