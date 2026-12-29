@@ -383,6 +383,8 @@ public sealed partial class SessionClient : IDisposable
         string label = family switch { AddressFamily.InterNetwork => "v4", AddressFamily.InterNetworkV6 => "v6", _ => "unknown" };
         var fallback = Video is AutoFallbackVideoChannel { TransportName: "TCP/TLS" } channel ? channel.LastFallback : null;
         long elapsed = (long)Stopwatch.GetElapsedTime(recovery?.Started ?? fallback?.Started ?? _openedAt).TotalMilliseconds;
+        if (ReadConfirmedPaths() is { } confirmed)
+            RouteStep($"confirmed video_path={confirmed.Video} control_path={confirmed.Control} revision={revision}");
         ReportIce($"video_path state=confirmed transport={transport} family={label} first_frame_ms={elapsed}",
             recovery?.Attempt ?? fallback?.Attempt ?? 0);
     }

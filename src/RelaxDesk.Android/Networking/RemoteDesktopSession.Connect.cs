@@ -181,9 +181,9 @@ internal sealed partial class RemoteDesktopSession
                 if (DiagnosticLogPreference.Enabled)
                 {
                     uint quicRtt = client.ReadVideoNetworkStatistics()?.Quic?.RttMicroseconds ?? 0;
-                    var paths = client.ReadSessionPaths();
+                    var paths = client.ReadConfirmedPaths();
                     global::Android.Util.Log.Info("RelaxDesk", FormattableString.Invariant(
-                        $"first_frame_presented transport={client.Video.TransportName} quic_rtt_us={quicRtt} correlation_id={diagnosticId} after_connect_ms={Stopwatch.GetElapsedTime(connectedAt).TotalMilliseconds:F0} attempt_ms={Stopwatch.GetElapsedTime(attemptStarted).TotalMilliseconds:F0} reconnect={reconnectOnly} video_path={paths.Video} control_path={paths.Control}"));
+                        $"first_frame_presented transport={client.Video.TransportName} quic_rtt_us={quicRtt} correlation_id={diagnosticId} after_connect_ms={Stopwatch.GetElapsedTime(connectedAt).TotalMilliseconds:F0} attempt_ms={Stopwatch.GetElapsedTime(attemptStarted).TotalMilliseconds:F0} reconnect={reconnectOnly} video_path={paths?.Video.ToString() ?? "unknown"} control_path={client.ReadSessionPaths().Control}"));
                 }
                 FirstFramePresented?.Invoke();
             }
@@ -400,9 +400,10 @@ internal sealed partial class RemoteDesktopSession
         };
         client.ConnectionStepChanged += step =>
         {
-            onStep(step);
             if (DiagnosticLogPreference.Enabled)
-                global::Android.Util.Log.Info("RelaxDesk", "connect_step=" + step);
+                global::Android.Util.Log.Info("RelaxDesk", $"connect_step={step} correlation_id={diagnosticId}");
+            if (step.StartsWith("route ", StringComparison.Ordinal)) return;
+            onStep(step);
             StatusChanged?.Invoke(AndroidStrings.Get(SessionMessages.Step(step)));
         };
     }
@@ -494,15 +495,17 @@ internal sealed partial class RemoteDesktopSession
         CancellationToken cancellationToken) => Task.Run(async () =>
     {
         int ticks = 0;
-        SessionPaths? loggedPaths = null;
+        SessionPaths? loggedPaths = null, confirmedPaths = null;
         while (true)
         {
             var paths = UpdateSessionPaths(client);
-            if (DiagnosticLogPreference.Enabled && paths != loggedPaths)
+            var confirmed = client.ReadConfirmedPaths();
+            if (DiagnosticLogPreference.Enabled && (paths != loggedPaths || confirmed != confirmedPaths))
             {
+                confirmedPaths = confirmed;
                 loggedPaths = paths;
                 global::Android.Util.Log.Info("RelaxDesk", FormattableString.Invariant(
-                    $"adaptive_path correlation_id={diagnosticId} after_connect_ms={Stopwatch.GetElapsedTime(connectedAt).TotalMilliseconds:F0} video_path={paths.Video} control_path={paths.Control}"));
+                    $"adaptive_path correlation_id={diagnosticId} after_connect_ms={Stopwatch.GetElapsedTime(connectedAt).TotalMilliseconds:F0} video_path={confirmed?.Video.ToString() ?? "unknown"} control_path={paths.Control} current_video={paths.Video}"));
             }
             await Task.Delay(TimeSpan.FromSeconds(1), cancellationToken).ConfigureAwait(false);
             if (!OriginalPicture) videoSettings!.Pump(qualityClock.Elapsed.TotalSeconds);

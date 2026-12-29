@@ -18,7 +18,7 @@ internal static class PinnedControlCandidates
     internal static async Task<Path?> Probe(IEnumerable<ConnectionEndpoint> endpoints, string fingerprint,
         CancellationToken cancellation, Func<ConnectionEndpoint, bool>? isEligible = null,
         Func<ConnectionEndpoint, CancellationToken>? expires = null, AddressFamilyPreference preference = AddressFamilyPreference.PreferIPv6,
-        bool directOnly = false)
+        bool directOnly = false, Action<string>? report = null)
     {
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
         stop.CancelAfter(TimeSpan.FromMilliseconds(900));
@@ -108,6 +108,8 @@ internal static class PinnedControlCandidates
                 throw new AuthenticationException("A direct endpoint presented an unexpected Host certificate.");
             if (directOnly && filtered > 0 && filtered == sources.Length)
                 throw new DirectAddressFamilyUnavailableException();
+            report?.Invoke(winner is not null ? "verified" : stop.IsCancellationRequested ? "timeout" :
+                sources.Length > 0 && sources.All(source => isEligible?.Invoke(source) == false) ? "generation_expired" : "empty");
             retained = true;
             return winner;
         }

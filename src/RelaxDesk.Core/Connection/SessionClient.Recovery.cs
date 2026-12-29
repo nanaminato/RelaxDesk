@@ -126,6 +126,7 @@ public sealed partial class SessionClient
         if (!SupportsQuicRecovery || Video.TransportName != "TCP/TLS" || !valid ||
             Interlocked.CompareExchange(ref _lastQuicRecoveryAttempt, offer.Sequence, previous) != previous)
             throw new AuthenticationException("Unexpected QUIC recovery offer");
+        RouteStep($"recovery_offer_received path={(relay ? "relay" : _supportsIceRecovery ? "ice" : "direct")} attempt={offer.Sequence}");
         IIceVideoPath? recoveryIce = null;
         RelayUdpProxy? proxy = null;
         var relayProbe = relay ? new QuicDatagramAttachment.RelayProbe(offer.Sequence) : null;
@@ -262,6 +263,7 @@ public sealed partial class SessionClient
                 }
                 finally { control?.Dispose(); }
             }
+            RouteStep($"recovery_staged control={controlReady} attempt={offer.Sequence}");
             return QuicRecoveryProtocol.Result(offer.Sequence, budget, controlReady);
         }
         catch (OperationCanceledException) when (!session.IsCancellationRequested && network.IsCancellationRequested)

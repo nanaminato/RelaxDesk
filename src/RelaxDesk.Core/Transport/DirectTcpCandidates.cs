@@ -75,10 +75,14 @@ public static class DirectTcpCandidates
         }
     }
 
-    public static async Task<IPEndPoint[]> Receive(Stream control, CancellationToken cancellation, string? deniedKind = null)
+    public static async Task<IPEndPoint[]> Receive(Stream control, CancellationToken cancellation, string? deniedKind = null, Action? denied = null)
     {
         var offer = await Wire.Read(control, cancellation, 2048);
-        if (deniedKind is not null && offer == new Packet(deniedKind)) return [];
+        if (deniedKind is not null && offer == new Packet(deniedKind))
+        {
+            denied?.Invoke();
+            return [];
+        }
         if (offer.Text is not { Length: <= 640 } text || offer != new Packet(Offer, Text: text))
             throw new InvalidDataException("Invalid direct TCP candidate offer");
         if (text.Length == 0) return [];

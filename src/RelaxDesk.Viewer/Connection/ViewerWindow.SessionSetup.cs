@@ -446,7 +446,7 @@ public sealed partial class ViewerWindow
                 RequestedDisplayVersion = target.DisplayVersion,
                 RequestedVideoVersion = VideoSettingsProtocol.Version
             };
-            client.ConnectionStepChanged += step => ViewerSessionLog.Record($"connection_step={step}");
+            client.ConnectionStepChanged += step => ViewerSessionLog.Record($"connection_step={step}", correlationId: _diagnosticId);
             client.IceRecoveryDiagnostic += message => ViewerSessionLog.Record(message, correlationId: _diagnosticId);
             client.PhaseChanged += phase =>
             {
@@ -624,16 +624,18 @@ public sealed partial class ViewerWindow
                 DiagnosticCorrelation.Current, target.UserName is null ? Strings.Get("Viewer.AuthModeApproval") : Strings.Get("Viewer.AuthModePassword"),
                 _connection.InputVersion, _connection.DisplayVersion, _connection.VideoVersion, [.. _connection.Features]));
 
-            SessionPaths? observedPaths = null;
+            SessionPaths? observedPaths = null, confirmedPaths = null;
             window._toolbarStatisticsSource = () =>
             {
                 string transport = _connection.Video.TransportName;
                 var paths = _connection.ReadSessionPaths();
-                if (paths != observedPaths)
+                var confirmed = _connection.ReadConfirmedPaths();
+                if (paths != observedPaths || confirmed != confirmedPaths)
                 {
+                    confirmedPaths = confirmed;
                     observedPaths = paths;
                     ViewerSessionLog.Record(FormattableString.Invariant(
-                        $"adaptive_path requested={target.Network} fallback={_connection.VideoFallback ?? "none"} after_connect_ms={Stopwatch.GetElapsedTime(_connectedAt).TotalMilliseconds:F0} video_path={paths.Video} control_path={paths.Control}"),
+                        $"adaptive_path requested={target.Network} fallback={_connection.VideoFallback ?? "none"} after_connect_ms={Stopwatch.GetElapsedTime(_connectedAt).TotalMilliseconds:F0} video_path={confirmed?.Video.ToString() ?? "unknown"} control_path={paths.Control} current_video={paths.Video}"),
                         correlationId: _diagnosticId);
                 }
                 return new(_metrics.ReadCounters(), transport, _connection.VideoTransportRevision,

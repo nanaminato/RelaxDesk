@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net;
 using System.Net.Security;
 using System.Net.Sockets;
@@ -169,6 +170,8 @@ public sealed partial class SessionClient
 
         if (Interlocked.Exchange(ref _connectionStarted, 1) != 0)
             throw new InvalidOperationException("A session client can open only one control connection");
+        _routeStarted = Stopwatch.GetTimestamp();
+        RouteStep($"start reconnect={reconnectOnly} preference={PathPreference} network={Network} family={AddressPreference}");
         PhaseChanged?.Invoke(ConnectionPhase.Connecting);
 
         if (RequiredDirectEndpoint is { } required)
@@ -199,6 +202,14 @@ public sealed partial class SessionClient
             DeviceProfileId != Guid.Empty && OpenDeviceKey is not null && Transport is DeviceRelayTransport directory &&
             directory.Target.MatchesFingerprint(expected) ? directory.Target : null;
 
+        if (queryTarget is null || RequiredDirectEndpoint is not null)
+        {
+            string reason = RequiredDirectEndpoint is not null || relayOnly || directOnly ? "forced_path" :
+                Transport is not DeviceRelayTransport ? "no_directory" : !RequestDirectTcp ? "local_disabled" :
+                reconnectOnly ? "reconnect" : userName is null || DeviceProfileId == Guid.Empty || OpenDeviceKey is null
+                    ? "no_device" : "pin_unavailable";
+            RouteStep($"query state=skipped reason={reason}");
+        }
         if (RequiredDirectEndpoint is null && !relayOnly && !relayOnlyRecovery && expected.Length != 0 &&
             (additional.Count > 0 || cached is not null || queryTarget is not null))
         {
@@ -210,6 +221,8 @@ public sealed partial class SessionClient
             throw new RequiredConnectionPathUnavailableException(PathPreference);
         Control ??= await Open(SessionStreamKind.Control, "control", approvalOnly);
         if (_directPeerAddress is not null) DirectControlEndpoint = new(_directPeerAddress.ToString(), port);
+
+        RouteStep($"selected control_path={(ActiveTransport is DeviceRelayTransport ? "Relay" : ActiveTransport is GuestDirectTransport ? "guest" : "DirectTcp")} reason={(RequiredDirectEndpoint is not null || relayOnly || directOnly ? "forced" : _usingDirectCandidate ? "verified" : Transport is DeviceRelayTransport ? "relay_ready" : "primary")} video_path=unknown");
 
         IIceVideoPath? initialIce = !relayOnly && !directOnly && ConnectQuic is not null && _directPeerAddress is null && Network == NetworkMode.Auto
             ? OpenIceVideo?.Invoke(AddressPreference) : null;
@@ -250,6 +263,12 @@ public sealed partial class SessionClient
             (requestDirectAfterTcpReconnect || requestQuicRecovery && requestQuicControl && userName is not null &&
                 ActiveTransport is DirectTcpSessionTransport);
         bool requestQuicAttachments = RequestQuicAttachments && requestedNetwork is not null;
+
+        string recoveryReason = userName is null ? "no_login" : !RequestQuicRecovery ? "disabled" :
+            ConnectQuic is null && !requestRelayRecovery ? "unavailable" :
+            requestDirectAfterTcpReconnect || requestIceAfterTcpReconnect || requestQuicRecovery || requestIceRecovery || requestRelayRecovery
+                ? "eligible" : Network == NetworkMode.Tcp ? "tcp_policy" : "path_policy";
+        RouteStep($"recovery_offer reason={recoveryReason} direct={requestDirectAfterTcpReconnect || requestQuicRecovery} ice={requestIceAfterTcpReconnect || requestIceRecovery} relay={requestRelayRecovery} control={requestRecoveredQuicControl} initial_network={requestedNetwork?.ToString() ?? "none"} initial_ice={requestIce}");
 
         ConnectionStepChanged?.Invoke("certificate-confirmation");
         if (confirmFirstContact && !await confirmServer!(expected, ct))
@@ -416,6 +435,7 @@ public sealed partial class SessionClient
             requestedNetwork, requestQuicRecovery, requestDirectAfterTcpReconnect, requestIce,
             out bool richClipboard, out bool sound);
 
+        RouteStep($"recovery_approval direct={approval.QuicRecovery == true} ice={_supportsIceRecovery} relay={_supportsRelayRecovery} control={flags.RecoveredControl} reason={(SupportsQuicRecovery ? "approved" : lockedConsole ? "locked" : recoveryReason == "eligible" ? "host_declined" : recoveryReason)}");
         if (!lockedConsole && ReferenceEquals(Control, relayControl) && ActiveTransport is DeviceRelayTransport relay &&
             relayGrant?.Origin == relay.Target.Directory.Origin)
             _mediaGrant = relayGrant;
@@ -435,6 +455,12 @@ public sealed partial class SessionClient
             cache?.Remember(DeviceProfileId, expected, approvedDirectEndpoint, observedGeneration);
         PhaseChanged?.Invoke(ConnectionPhase.Connected);
     }
+
+    private long _routeStarted;
+
+    // Only emit bounded labels and counters. Connection steps also feed Android status text.
+    private void RouteStep(string detail) =>
+        ConnectionStepChanged?.Invoke($"route {detail} elapsed_ms={(long)Stopwatch.GetElapsedTime(_routeStarted).TotalMilliseconds}");
 
     private void ValidateConnectConfiguration()
     {
@@ -472,12 +498,24 @@ public sealed partial class SessionClient
             source == cached && !configured.Contains(source) ? generationEnd : default;
         ConnectionStepChanged?.Invoke("control-direct-candidates");
 
+        async Task<SslStream> OpenRelay(CancellationToken token)
+        {
+            RouteStep("relay state=started");
+            var stream = await openStream(SessionStreamKind.Control, "control", false, token, null, Transport);
+            RouteStep("relay state=ready");
+            return stream;
+        }
+
         async Task<PinnedControlCandidates.Path?> OpenDirect(CancellationToken token)
         {
             PinnedControlCandidates.Path? path;
             try
             {
-                path = await PinnedControlCandidates.Probe(endpoints, expected, token, Eligible, Expires, AddressPreference, directOnly);
+                RouteStep($"probe source=known cached={cached is not null} configured={configured.Length} state=started");
+                path = await PinnedControlCandidates.Probe(endpoints, expected, token, Eligible, Expires, AddressPreference, directOnly,
+                    result => RouteStep($"probe source=known state={result}"));
+                if (path is not null && queryTarget is not null && Eligible(path.Source))
+                    RouteStep("query state=skipped reason=known_success");
                 if (path is not null && !Eligible(path.Source))
                 {
                     path.Dispose();
@@ -488,18 +526,25 @@ public sealed partial class SessionClient
                     IPEndPoint[] discovered;
                     try
                     {
+                        RouteStep("query state=started");
                         using var queryDeadline = CancellationTokenSource.CreateLinkedTokenSource(token, generationEnd);
                         using var queryKey = OpenDeviceKey!();
                         discovered = await ApprovedCandidateQuery.Fetch(queryTarget, queryKey, AddressPreference, queryDeadline.Token,
-                            (Transport as DeviceRelayTransport)?.OpenViewerKey);
+                            (Transport as DeviceRelayTransport)?.OpenViewerKey,
+                            () => RouteStep("query state=rate_limited_or_denied"));
+                        RouteStep($"query state=finished count={discovered.Length}");
                     }
                     catch (Exception error) when (!token.IsCancellationRequested &&
                         error is IOException or InvalidDataException or SocketException or AuthenticationException or
                             OperationCanceledException or CryptographicException)
-                    { discovered = []; }
+                    {
+                        RouteStep($"query state={(generationEnd.IsCancellationRequested ? "generation_expired" : error is OperationCanceledException ? "timeout" : error is AuthenticationException ? "rejected" : "failed")}");
+                        discovered = [];
+                    }
                     path = await PinnedControlCandidates.Probe(discovered.Where(endpoint => DirectTcpCandidates.IsAdvertisable(endpoint.Address))
                         .Select(endpoint => new ConnectionEndpoint(endpoint.Address.ToString(), endpoint.Port)), expected, token,
-                        _ => cache?.IsCurrent(observedGeneration) != false, _ => generationEnd, AddressPreference);
+                        _ => cache?.IsCurrent(observedGeneration) != false, _ => generationEnd, AddressPreference,
+                        report: result => RouteStep($"probe source=live state={result}"));
                     if (path is not null && cache?.IsCurrent(observedGeneration) == false)
                     {
                         path.Dispose();
@@ -507,21 +552,28 @@ public sealed partial class SessionClient
                     }
                 }
             }
+            catch (OperationCanceledException)
+            {
+                RouteStep($"direct state={(ct.IsCancellationRequested ? "cancelled" : "race_cancelled")}");
+                throw;
+            }
             catch (AuthenticationException)
             {
+                RouteStep("direct state=fingerprint_rejected");
                 if (cached is not null) cache!.ForgetRejected(DeviceProfileId, expected, cached, observedGeneration);
                 throw;
             }
             return path;
         }
 
-        var selection = PathPreference == ConnectionPathPreference.Automatic && Transport is DeviceRelayTransport relay
-            ? await ControlPathRace.Open(OpenDirect, token => openStream(SessionStreamKind.Control, "control", false, token, null, relay), ct)
+        var selection = PathPreference == ConnectionPathPreference.Automatic && Transport is DeviceRelayTransport
+            ? await ControlPathRace.Open(OpenDirect, OpenRelay, ct)
             : new ControlPathRace.Selection(await OpenDirect(ct), null);
         var chosen = selection.Direct;
         // The network may have changed while the race was closing its losing connection.
         if (chosen is not null && !configured.Contains(chosen.Source) && cache?.IsCurrent(observedGeneration) == false)
         {
+            RouteStep("direct state=generation_expired");
             chosen.Dispose();
             chosen = await PinnedControlCandidates.Probe(configured, expected, ct, preference: AddressPreference, directOnly: directOnly);
         }
