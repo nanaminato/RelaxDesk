@@ -588,7 +588,7 @@ internal static partial class VideoHostSession
             long previousWritten = 0, unchangedSince = 0;
             int lastAppliedSendLimit = 248;
             bool quietReported = false;
-            using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(_standbyVideo is null ? 1000 : 20));
+            using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(_standbyVideo is null ? 1000 : 100));
             while (await timer.WaitForNextTickAsync(_session!.Token))
             {
                 var recovered = Volatile.Read(ref _activeRecovered);
@@ -763,9 +763,11 @@ internal static partial class VideoHostSession
             long lastChromaSequence = 0;
             long sentPauseRevision = 0;
             var metrics = new PipelineMetrics();
-            var pacing = Stopwatch.StartNew();
+            long pacingStart = Stopwatch.GetTimestamp();
             double last = 0;
             long stale = 0;
+            CancellationTokenSource? deadlineCts = null;
+            CancellationToken deadlineParent = default;
             try
             {
                 while (true)
@@ -886,13 +888,22 @@ internal static partial class VideoHostSession
                         };
                     }
 
-                    using var deadline = CancellationTokenSource.CreateLinkedTokenSource(
-                        _quicBudget != 0 && !usingStandby && !usingRecoveredUdp ? _initialUdpLifetime!.Token : _session!.Token);
                     int frameBytes = MediaProtocol.HeaderSize + frame.Metadata.Length + frame.Data.Length;
-                    if (!losslessTcp) deadline.CancelAfter(RelayVideoBudget.WriteLimit(frameBytes,
-                        output is TcpTlsVideoChannel && frame.KeyFrame, firstFrame: !_firstFrameSent.Task.IsCompleted));
+                    if (!losslessTcp)
+                    {
+                        var parent = _quicBudget != 0 && !usingStandby && !usingRecoveredUdp ? _initialUdpLifetime!.Token : _session!.Token;
+                        if (deadlineCts is null || deadlineParent != parent ||
+                            (deadlineCts.IsCancellationRequested && !deadlineCts.TryReset()))
+                        {
+                            deadlineCts?.Dispose();
+                            deadlineCts = CancellationTokenSource.CreateLinkedTokenSource(parent);
+                            deadlineParent = parent;
+                        }
+                        deadlineCts.CancelAfter(RelayVideoBudget.WriteLimit(frameBytes,
+                            output is TcpTlsVideoChannel && frame.KeyFrame, firstFrame: !_firstFrameSent.Task.IsCompleted));
+                    }
                     var sendPacer = frame.Codec == MediaCodec.H264444 && output is TcpTlsVideoChannel ? _chromaPacer : null;
-                    var timer = Stopwatch.StartNew();
+                    long sendStart = Stopwatch.GetTimestamp();
                     sendPacer?.BeginSend(frameBytes);
                     try
                     {
@@ -906,13 +917,14 @@ internal static partial class VideoHostSession
                                     TimeSpan.FromSeconds(20), _session!.Token), _session!.Token);
                             rgbReference = queued.Rgb is not null && ReferenceEquals(output, _videoChannel) ? queued : null;
                             rgbDeltaCount = delta ? rgbDeltaCount + 1 : 0;
-                            if (delta || timer.ElapsedMilliseconds >= 250)
-                                HostSessionLog.WriteSample($"rgb_video_send sequence={frame.Sequence} bytes={frame.Data.Length} elapsed_ms={timer.ElapsedMilliseconds} codec={frame.Codec}");
+                            long losslessElapsedMs = (long)Stopwatch.GetElapsedTime(sendStart).TotalMilliseconds;
+                            if (delta || losslessElapsedMs >= 250)
+                                HostSessionLog.WriteSample($"rgb_video_send sequence={frame.Sequence} bytes={frame.Data.Length} elapsed_ms={losslessElapsedMs} codec={frame.Codec}");
                         }
                         else
-                            await _bandwidth.Send(SendPriority.Media, frameBytes, () => output.Write(frame, deadline.Token), deadline.Token);
+                            await _bandwidth.Send(SendPriority.Media, frameBytes, () => output.Write(frame, deadlineCts!.Token), deadlineCts!.Token);
                         if (_chromaShortGop) lastChromaSequence = frame.Codec == MediaCodec.H264444 ? frame.Sequence : 0;
-                        sendPacer?.RecordSend(frameBytes, timer.ElapsedTicks);
+                        sendPacer?.RecordSend(frameBytes, Stopwatch.GetTimestamp() - sendStart);
                         if (usingRecoveredUdp)
                         {
                             lock (_pathLock)
@@ -922,7 +934,7 @@ internal static partial class VideoHostSession
                     }
                     catch (TimeoutException error) when (losslessTcp && !_session!.IsCancellationRequested)
                     {
-                        HostSessionLog.Write($"rgb_video_send_timeout sequence={frame.Sequence} bytes={frame.Data.Length} elapsed_ms={timer.ElapsedMilliseconds} reason={error.Message}");
+                        HostSessionLog.Write($"rgb_video_send_timeout sequence={frame.Sequence} bytes={frame.Data.Length} elapsed_ms={(long)Stopwatch.GetElapsedTime(sendStart).TotalMilliseconds} reason={error.Message}");
                         throw;
                     }
                     catch (Exception error) when (usingRecoveredUdp && !_session!.IsCancellationRequested && QuicDatagramAttachment.Recoverable(error))
@@ -951,16 +963,22 @@ internal static partial class VideoHostSession
                         }
                         RetireInitialVideoPath();
                     }
-                    finally { sendPacer?.EndSend(); }
+                    finally
+                    {
+                        if (!losslessTcp && deadlineCts is { IsCancellationRequested: false })
+                            deadlineCts.CancelAfter(Timeout.Infinite);
+                        sendPacer?.EndSend();
+                    }
 
-                    Interlocked.Exchange(ref _lastSendMs, timer.ElapsedMilliseconds);
+                    var sendElapsed = Stopwatch.GetElapsedTime(sendStart);
+                    Interlocked.Exchange(ref _lastSendMs, (long)sendElapsed.TotalMilliseconds);
                     Interlocked.Exchange(ref _lastVideoWritten, frame.Sequence);
                     sentPauseRevision = pauseRevision;
                     metrics.Add("queue_wait", queueWait);
-                    metrics.Add("send", timer.Elapsed.TotalMilliseconds);
+                    metrics.Add("send", sendElapsed.TotalMilliseconds);
                     metrics.Add("capture", frame.CaptureMicroseconds / 1000d);
                     metrics.Add("encode", frame.EncodeMicroseconds / 1000d);
-                    double now = pacing.Elapsed.TotalMilliseconds;
+                    double now = Stopwatch.GetElapsedTime(pacingStart).TotalMilliseconds;
                     if (last > 0) metrics.Add("frame_interval", now - last);
                     last = now;
                     Interlocked.Add(ref _mediaSentBytes, frameBytes);
@@ -979,7 +997,11 @@ internal static partial class VideoHostSession
                     }
                 }
             }
-            finally { Console.WriteLine("media " + metrics.Report(_queue.Dropped + stale, _queue.Depth)); }
+            finally
+            {
+                deadlineCts?.Dispose();
+                Console.WriteLine("media " + metrics.Report(_queue.Dropped + stale, _queue.Depth));
+            }
         }
 
         private bool ExternalRdpOwnsSession(WindowsSessionSnapshot snapshot) =>

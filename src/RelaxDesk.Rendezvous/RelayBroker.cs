@@ -117,14 +117,29 @@ internal sealed partial class RelayBroker(TimeProvider time, RelayLimits limits)
     public Tunnel? StartTunnel(string session, SessionStreamKind kind, long sequence, string? proof, out bool atCapacity)
     {
         atCapacity = false;
+        Group? snapshot;
+        string viewerKey;
         lock (_sync)
         {
             Sweep();
-            if (!_groups.TryGetValue(session, out var group) || sequence <= group.LastSequence ||
+            if (!_groups.TryGetValue(session, out snapshot) || sequence <= snapshot.LastSequence ||
+                (!snapshot.ControlOpened && kind != SessionStreamKind.Control) || snapshot.Opened.Contains(kind))
+                return null;
+            viewerKey = snapshot.ViewerKey;
+        }
+
+        using (var viewer = DeviceIdentity.Import(viewerKey))
+        {
+            if (!DeviceRelayProtocol.VerifyViewer(viewer, session, kind, sequence, proof)) return null;
+        }
+
+        lock (_sync)
+        {
+            Sweep();
+            if (!_groups.TryGetValue(session, out var group) || !ReferenceEquals(group, snapshot) ||
+                sequence <= group.LastSequence ||
                 (!group.ControlOpened && kind != SessionStreamKind.Control) || group.Opened.Contains(kind))
                 return null;
-            using var viewer = DeviceIdentity.Import(group.ViewerKey);
-            if (!DeviceRelayProtocol.VerifyViewer(viewer, session, kind, sequence, proof)) return null;
             if (_pending.Count >= limits.MaxPendingChannels)
             {
                 atCapacity = true;
@@ -152,11 +167,22 @@ internal sealed partial class RelayBroker(TimeProvider time, RelayLimits limits)
 
     public bool CancelSession(string session, string? proof)
     {
+        Group? snapshot;
+        string viewerKey;
         lock (_sync)
         {
-            if (!_groups.TryGetValue(session, out var group)) return false;
-            using var viewer = DeviceIdentity.Import(group.ViewerKey);
+            if (!_groups.TryGetValue(session, out snapshot)) return false;
+            viewerKey = snapshot.ViewerKey;
+        }
+
+        using (var viewer = DeviceIdentity.Import(viewerKey))
+        {
             if (!DeviceRelayProtocol.VerifyCancellation(viewer, session, proof)) return false;
+        }
+
+        lock (_sync)
+        {
+            if (!_groups.TryGetValue(session, out var group) || !ReferenceEquals(group, snapshot)) return false;
             RemoveGroup(session);
             return true;
         }

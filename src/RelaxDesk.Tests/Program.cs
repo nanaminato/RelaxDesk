@@ -400,7 +400,7 @@ using (var wire = new CountingWireStream())
     Check(wire.Writes == 2);
     string largeText = new('x', 8192);
     await Wire.Write(wire, new("fixture", Text: largeText));
-    Check(wire.Writes == 4);
+    Check(wire.Writes == 3);
     wire.Position = 0;
     Check((await Wire.Read(wire)).Input == new RemoteInput("move", X: 20, Y: 30));
     Check(await Wire.Read(wire) == new Packet("ping-v2", 2));

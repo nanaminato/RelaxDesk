@@ -1,4 +1,6 @@
 using System.Diagnostics;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 
 namespace RelaxDesk.Core.Media;
 
@@ -29,12 +31,40 @@ public sealed record PipelineRate(double FramesPerSecond, double ApplicationMega
 public sealed class PipelineMetrics
 {
     public const int StageLimit = 32, SampleLimit = 4096;
-    private readonly Dictionary<string, Queue<(long At, double Milliseconds)>> _stages = [];
+
+    private sealed class StageBucket
+    {
+        private (long At, double Milliseconds)[] _ring = new (long, double)[64];
+        private int _count;
+        private int _next;
+
+        public void Add(long at, double milliseconds)
+        {
+            if (_count < _ring.Length)
+            {
+                _ring[_count++] = (at, milliseconds);
+                return;
+            }
+            if (_ring.Length < SampleLimit)
+            {
+                int nextSize = Math.Min(_ring.Length * 2, SampleLimit);
+                Array.Resize(ref _ring, nextSize);
+                _ring[_count++] = (at, milliseconds);
+                return;
+            }
+            _ring[_next] = (at, milliseconds);
+            _next = (_next + 1) & (SampleLimit - 1);
+        }
+
+        public (long At, double Milliseconds)[] Copy() => _ring.AsSpan(0, _count).ToArray();
+    }
+
+    private readonly Dictionary<string, StageBucket> _stages = new(StageLimit, StringComparer.Ordinal);
     private readonly TimeProvider _clock;
     private readonly long _started;
     private readonly TimeSpan? _cpuStart;
     private long _bytes, _frames, _invalid;
-    private readonly object _sync = new();
+    private readonly Lock _sync = new();
 
     public PipelineMetrics(TimeProvider? clock = null)
     {
@@ -62,20 +92,27 @@ public sealed class PipelineMetrics
             Interlocked.Increment(ref _invalid);
             return;
         }
+        long now = _clock.GetTimestamp();
         lock (_sync)
         {
-            if (!_stages.TryGetValue(stage, out var values))
+            ref var slot = ref CollectionsMarshal.GetValueRefOrNullRef(_stages, stage);
+            StageBucket bucket;
+            if (Unsafe.IsNullRef(ref slot))
             {
                 if (!IsValidStageName(stage) || _stages.Count == StageLimit)
                 {
                     Interlocked.Increment(ref _invalid);
                     return;
                 }
-                _stages[stage] = values = new();
+                bucket = new StageBucket();
+                _stages.Add(stage, bucket);
+            }
+            else
+            {
+                bucket = slot;
             }
             // Bounded diagnostics; report whole-session totals plus at most the latest 4096 timings.
-            if (values.Count == SampleLimit) values.Dequeue();
-            values.Enqueue((_clock.GetTimestamp(), milliseconds));
+            bucket.Add(now, milliseconds);
         }
     }
 
@@ -99,7 +136,7 @@ public sealed class PipelineMetrics
     {
         double elapsed = Math.Max(_clock.GetElapsedTime(_started).TotalSeconds, .001);
         KeyValuePair<string, (long At, double Milliseconds)[]>[] samples;
-        lock (_sync) samples = _stages.Select(pair => new KeyValuePair<string, (long At, double Milliseconds)[]>(pair.Key, pair.Value.ToArray())).ToArray();
+        lock (_sync) samples = _stages.Select(pair => new KeyValuePair<string, (long At, double Milliseconds)[]>(pair.Key, pair.Value.Copy())).ToArray();
         long now = _clock.GetTimestamp();
         var timings = samples.Select(pair =>
         {

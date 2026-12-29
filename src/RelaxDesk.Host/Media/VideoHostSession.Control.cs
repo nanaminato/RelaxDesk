@@ -44,6 +44,13 @@ internal static partial class VideoHostSession
             else _inputDesktop?.ReleaseAll();
         }
 
+        private Task ReleaseDisplayInputAsync()
+        {
+            if (elevated is not null) return elevated.Release(_session!.Token);
+            _inputDesktop?.ReleaseAll();
+            return Task.CompletedTask;
+        }
+
         private void ReleaseControlInput()
         {
             int held = _synthetic ? _inputDesktop?.HeldCount ?? 0 : 0;
@@ -89,8 +96,12 @@ internal static partial class VideoHostSession
                         _video!.Request(packet);
                         break;
                     case "display-select-v2":
-                        _displays!.Request(packet.DisplayId!, packet.DisplayGeneration, ReleaseDisplayInput);
+                    {
+                        bool needRelease = false;
+                        _displays!.Request(packet.DisplayId!, packet.DisplayGeneration, () => needRelease = true);
+                        if (needRelease) await ReleaseDisplayInputAsync();
                         break;
+                    }
                     case "display-configured-v2":
                         _displays!.Switch.ConfirmConfiguration(packet.DisplayGeneration);
                         break;
@@ -196,6 +207,7 @@ internal static partial class VideoHostSession
             if (_synthetic && _displays is null && elevated is null)
                 throw new AuthenticationException("Input disabled in synthetic video test");
             Task<bool>? forwarding = null;
+            bool needRelease = false;
             string? nextElevatedDisplay = null;
             string? mode = _supportsTextInjectionPolicy && packet.Input?.Kind == "text" ? packet.Input.TextMode : null;
             TextInjectionOutcome? outcome = new TextInjectionOutcome(TextInjectionRoute.Unavailable,
@@ -293,13 +305,15 @@ internal static partial class VideoHostSession
                     }
                     catch (DisplayTopologyChangedException changed) when (_displays?.TopologyEnabled == true)
                     {
-                        _displays.Observe(changed.Displays, ReleaseDisplayInput);
+                        _displays.Observe(changed.Displays, () => needRelease = true);
                     }
                     catch (DisplayMetadataUnavailableException) when (_displays?.TopologyEnabled == true)
                     {
-                        _displays.MetadataUnavailable(ReleaseDisplayInput);
+                        _displays.MetadataUnavailable(() => needRelease = true);
                     }
                 })) throw new AuthenticationException("Input authorization revoked");
+
+            if (needRelease) await ReleaseDisplayInputAsync();
 
             if (forwarding is not null)
             {

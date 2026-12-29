@@ -152,7 +152,9 @@ internal sealed class PooledFramedBufferWriter : IBufferWriter<byte>, IDisposabl
 public static class Wire
 {
     public const int Limit = 32 * 1024 * 1024;
-    private const int CombinedWriteLimit = 4096;
+
+    private static bool IsSensitive(string kind) =>
+        kind is FullControlProtocol.PasswordRequest or TotpExchange.Response or "signin-profile";
 
     // Keep admission and capability payloads unchanged. Omit default values
     // only for frequent established-session messages. A zero RepeatCount is
@@ -170,7 +172,7 @@ public static class Wire
 
     public static async Task Write(Stream stream, Packet packet, CancellationToken ct = default)
     {
-        bool sensitive = packet.Kind is FullControlProtocol.PasswordRequest or TotpExchange.Response or "signin-profile";
+        bool sensitive = IsSensitive(packet.Kind);
         using var framed = new PooledFramedBufferWriter(packet.Kind == "signin-profile" ? 32768 : 512);
         try
         {
@@ -179,15 +181,7 @@ public static class Wire
             using (var writer = new Utf8JsonWriter(framed))
                 JsonSerializer.Serialize(writer, packet, compact ? CompactControl.Packet : PacketJsonContext.Default.Packet);
             if (framed.BodyLength > Limit) throw new InvalidDataException("Packet too large");
-            if (framed.BodyLength <= CombinedWriteLimit)
-            {
-                await stream.WriteAsync(framed.WrittenFramedMemory(), ct);
-            }
-            else
-            {
-                await stream.WriteAsync(framed.HeaderMemory(), ct);
-                await stream.WriteAsync(framed.BodyMemory(), ct);
-            }
+            await stream.WriteAsync(framed.WrittenFramedMemory(), ct);
         }
         finally
         {
@@ -208,12 +202,13 @@ public static class Wire
         finally { ArrayPool<byte>.Shared.Return(header); }
         if (length < 2 || length > maximumLength) throw new InvalidDataException("Invalid packet length");
         byte[] body = ArrayPool<byte>.Shared.Rent(length);
-        Packet? packet = null;
+        bool zero = true;
         try
         {
             await stream.ReadExactlyAsync(body.AsMemory(0, length), ct);
-            packet = JsonSerializer.Deserialize(body.AsSpan(0, length), PacketJsonContext.Default.Packet);
+            var packet = JsonSerializer.Deserialize(body.AsSpan(0, length), PacketJsonContext.Default.Packet);
             if (packet is null || string.IsNullOrWhiteSpace(packet.Kind)) throw new InvalidDataException("Missing packet type");
+            zero = IsSensitive(packet.Kind);
             if (FullControlProtocol.IsRequest(packet.Kind) || packet.Kind == FullControlProtocol.PasswordRequest ||
                 packet.Kind is TotpExchange.Challenge or TotpExchange.Response or TotpExchange.Cancelled or
                 TotpExchange.Accepted or TotpExchange.Rejected or TextInjectionProtocol.StatusKind or
@@ -224,7 +219,7 @@ public static class Wire
         }
         finally
         {
-            System.Security.Cryptography.CryptographicOperations.ZeroMemory(body.AsSpan(0, length));
+            if (zero) System.Security.Cryptography.CryptographicOperations.ZeroMemory(body.AsSpan(0, length));
             ArrayPool<byte>.Shared.Return(body);
         }
     }

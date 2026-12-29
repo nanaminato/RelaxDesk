@@ -83,13 +83,15 @@ public static class MediaProtocol
             frame.KeyFrame, frame.HardwareEncoded, frame.CaptureMicroseconds, frame.EncodeMicroseconds,
             frame.Metadata.Length, frame.Data.Length, frame.DisplayGeneration, frame.VideoGeneration, frame.HevcHdr);
 
+    private const int CoalescedWriteLimit = 256 * 1024;
+
     public static async Task Write(Stream stream, MediaFrame frame, CancellationToken ct = default)
     {
         Validate(frame);
-        // Bound copying on large frames. Payload ownership stays with the caller.
+        // Coalesce header, metadata, and payload into one pooled write for typical frames.
         int prefix = HeaderSize + frame.Metadata.Length;
         int total = prefix + frame.Data.Length;
-        int packed = total <= 4096 ? total : prefix <= 4096 ? prefix : HeaderSize;
+        int packed = total <= CoalescedWriteLimit ? total : prefix <= CoalescedWriteLimit ? prefix : HeaderSize;
         var buffer = ArrayPool<byte>.Shared.Rent(packed);
         try
         {

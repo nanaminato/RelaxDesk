@@ -26,6 +26,9 @@ internal sealed class AutoFallbackVideoChannel(
     private int _transportRevision;
     private bool _standbyUnavailable;
     private TaskCompletionSource _bootstrapWake = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private CancellationTokenSource? _udpReadStop;
+    private CancellationToken _udpReadStopCancellation;
+    private CancellationToken _udpReadStopRouteLost;
 
     // Reuse the viewer's existing foreground probe tick. A stalled decoder
     // can wait indefinitely for a complete delta to trigger the read-side test.
@@ -68,8 +71,26 @@ internal sealed class AutoFallbackVideoChannel(
         // This read spans multiple UDP frames and ends when the session closes the TCP stream.
         _standbyFrame ??= Observe(tcp.Read(CancellationToken.None));
         var pendingStandby = _standbyFrame;
-        using var stopUdpRead = CancellationTokenSource.CreateLinkedTokenSource(cancellation, _activeRouteLost);
+        if (_udpReadStop is null || _udpReadStop.IsCancellationRequested ||
+            _udpReadStopCancellation != cancellation || _udpReadStopRouteLost != _activeRouteLost)
+        {
+            _udpReadStop?.Dispose();
+            _udpReadStop = CancellationTokenSource.CreateLinkedTokenSource(cancellation, _activeRouteLost);
+            _udpReadStopCancellation = cancellation;
+            _udpReadStopRouteLost = _activeRouteLost;
+        }
+        var stopUdpRead = _udpReadStop;
         var datagram = _udp.Read(stopUdpRead.Token);
+        if (!pendingStandby.IsCompleted && datagram.IsCompletedSuccessfully && !_activeRouteLost.IsCancellationRequested)
+        {
+            var fastFrame = datagram.Result;
+            if (_udp is not DatagramVideoChannel { PreferReliableMedia: true } &&
+                (initialDirectTcp || MediaProtocol.CanStartPath(fastFrame) || bootstrapStalled?.Invoke() != true))
+            {
+                _lastUdpSequence = fastFrame.Sequence;
+                return fastFrame;
+            }
+        }
         string reason = "udp-host-fallback";
         bool committedFallback = false;
         long fallbackStarted = 0;
@@ -166,6 +187,11 @@ internal sealed class AutoFallbackVideoChannel(
                 stopUdpRead.Cancel();
                 try { await datagram; }
                 catch (Exception error) when (QuicDatagramAttachment.Recoverable(error) || error is ObjectDisposedException) { }
+            }
+            if (committedFallback || stopUdpRead.IsCancellationRequested)
+            {
+                if (ReferenceEquals(_udpReadStop, stopUdpRead)) _udpReadStop = null;
+                stopUdpRead.Dispose();
             }
             if (committedFallback) udpReadStopped?.Invoke();
         }

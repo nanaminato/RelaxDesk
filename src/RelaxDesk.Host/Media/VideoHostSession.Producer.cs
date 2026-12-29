@@ -218,29 +218,60 @@ internal static partial class VideoHostSession
             int? reportedGop = codec == MediaCodec.H264444 ? highChromaEncoder?.GopFrames
                 : codec == MediaCodec.Hevc444 ? hevc444Encoder?.GopFrames
                 : standard ? _reportedGopFrames : null;
+            var baseCodec = VideoEncoderStatusProtocol.BaseCodec(packet.Codec);
+            var fallback = MediaProtocol.IsHighChromaVideo(codec) ? EncoderFallbackReason.None : encoderFallback;
+            var policy = standard ? encoderPolicy : encoderPolicy & EncoderPolicyApplied.StandardChroma;
+            bool gopAdjusted = standard && gopSeconds != 0 && _reportedGopFrames != activeVideo.FramesPerSecond * gopSeconds;
+            bool rateControlAdjusted = standard && requestedRateControl != VideoRateControlPreference.Auto && rateMode != _requestedRateMode;
+            int? qualityQp = standard ? _reportedQualityQp : null;
+            bool budgetExceeded = standard && qualityBudgetExceeded;
+            bool softwarePacing = standard && !packet.HardwareEncoded && softwarePacingLimited;
+            int capWidth = reportCaptureSize ? captureWidth : 0;
+            int capHeight = reportCaptureSize ? captureHeight : 0;
+
+            if (_lastStatus is { } last &&
+                last.Codec == baseCodec &&
+                last.Hardware == packet.HardwareEncoded &&
+                last.Width == packet.Width &&
+                last.Height == packet.Height &&
+                last.VideoGeneration == packet.VideoGeneration &&
+                last.FrameRateLimit == effectiveFps &&
+                last.TargetBitrate == reportedBitrate &&
+                last.RateMode == rateMode &&
+                last.GopFrames == reportedGop &&
+                last.Fallback == fallback &&
+                last.Policy == policy &&
+                last.GopAdjusted == gopAdjusted &&
+                last.RateControlAdjusted == rateControlAdjusted &&
+                last.QualityQp == qualityQp &&
+                last.QualityBudgetExceeded == budgetExceeded &&
+                last.SoftwarePacingLimited == softwarePacing &&
+                last.BitratePacingLimited == bitratePacingLimited &&
+                last.CaptureWidth == capWidth &&
+                last.CaptureHeight == capHeight &&
+                string.Equals(last.Name, encoderName, StringComparison.Ordinal))
+                return;
+
             var status = new VideoEncoderStatus(
-                VideoEncoderStatusProtocol.BaseCodec(packet.Codec),
+                baseCodec,
                 packet.HardwareEncoded,
                 encoderName,
                 packet.Width, packet.Height, packet.VideoGeneration, effectiveFps,
                 reportedBitrate,
                 rateMode,
                 reportedGop,
-                MediaProtocol.IsHighChromaVideo(codec) ? EncoderFallbackReason.None : encoderFallback,
-                standard ? encoderPolicy : encoderPolicy & EncoderPolicyApplied.StandardChroma,
-                GopAdjusted: standard && gopSeconds != 0 && _reportedGopFrames != activeVideo.FramesPerSecond * gopSeconds,
-                RateControlAdjusted: standard && requestedRateControl != VideoRateControlPreference.Auto && rateMode != _requestedRateMode,
-                QualityQp: standard ? _reportedQualityQp : null,
-                QualityBudgetExceeded: standard && qualityBudgetExceeded,
-                SoftwarePacingLimited: standard && !packet.HardwareEncoded && softwarePacingLimited,
+                fallback,
+                policy,
+                GopAdjusted: gopAdjusted,
+                RateControlAdjusted: rateControlAdjusted,
+                QualityQp: qualityQp,
+                QualityBudgetExceeded: budgetExceeded,
+                SoftwarePacingLimited: softwarePacing,
                 BitratePacingLimited: bitratePacingLimited,
-                CaptureWidth: reportCaptureSize ? captureWidth : 0,
-                CaptureHeight: reportCaptureSize ? captureHeight : 0);
-            if (status != _lastStatus)
-            {
-                _lastStatus = status;
-                reportEncoder(new(VideoEncoderStatusProtocol.Kind, packet.Sequence, EncoderStatus: status));
-            }
+                CaptureWidth: capWidth,
+                CaptureHeight: capHeight);
+            _lastStatus = status;
+            reportEncoder(new(VideoEncoderStatusProtocol.Kind, packet.Sequence, EncoderStatus: status));
         }
     }
 

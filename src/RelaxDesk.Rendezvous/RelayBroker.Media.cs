@@ -210,23 +210,32 @@ internal sealed partial class RelayBroker
 
     internal delegate bool SendPacket(RelayUdpKey destination, ReadOnlySpan<byte> packet);
 
-    // Synchronous, nonblocking SendTo on the original bound socket. No queued work can
-    // resume after revocation, or resolve a reused key to a different destination.
+    // Resolve destination and enforce budgets under _sync, then invoke the
+    // nonblocking SendTo outside the lock so socket syscalls do not stall other threads.
     internal bool Route(RelayUdpKey key, Span<byte> packet, SendPacket send)
     {
         if ((packet.Length is < RelayUdpProtocol.MinimumData or > RelayUdpProtocol.MaximumData) &&
             packet.Length != RelayUdpProtocol.RegistrationBytes) return false;
+        RelayUdpKey destination;
         lock (_sync)
         {
-            if (packet.Length == RelayUdpProtocol.RegistrationBytes) return Challenge(key, packet) && send(key, packet);
-            if (!_endpoints.TryGetValue(key, out var item) || !item.Pair.Active ||
-                item.Owner.Current != item.Pair) return false;
-            var owner = item.Owner;
-            var peer = owner.Host.Reservation == item ? owner.Viewer.Reservation : owner.Host.Reservation;
-            if (peer?.Source is not { } destination || peer.Pair != item.Pair ||
-                !Spend(owner, packet.Length, udp: true)) return false;
-            return send(destination, packet);
+            if (packet.Length == RelayUdpProtocol.RegistrationBytes)
+            {
+                if (!Challenge(key, packet)) return false;
+                destination = key;
+            }
+            else
+            {
+                if (!_endpoints.TryGetValue(key, out var item) || !item.Pair.Active ||
+                    item.Owner.Current != item.Pair) return false;
+                var owner = item.Owner;
+                var peer = owner.Host.Reservation == item ? owner.Viewer.Reservation : owner.Host.Reservation;
+                if (peer?.Source is not { } target || peer.Pair != item.Pair ||
+                    !Spend(owner, packet.Length, udp: true, out _)) return false;
+                destination = target;
+            }
         }
+        return send(destination, packet);
     }
 
     internal (int Grants, int Tickets, int Endpoints, int Accounts) MediaCounts
@@ -250,6 +259,12 @@ internal sealed partial class RelayBroker
             return _bytes + bytes <= maxBytes && _packets < maxPackets;
         }
 
+        internal TimeSpan RemainingWindow(TimeProvider clock, long now)
+        {
+            var remaining = TimeSpan.FromSeconds(1) - clock.GetElapsedTime(_start, now);
+            return remaining > TimeSpan.Zero ? remaining : TimeSpan.Zero;
+        }
+
         internal void Add(int bytes) { _bytes += bytes; _packets++; }
     }
 
@@ -260,14 +275,22 @@ internal sealed partial class RelayBroker
         return true;
     }
 
-    internal bool TrySpendVideo(Group group, int count, bool udp)
+    internal bool TrySpendVideo(Group group, int count, bool udp) => TrySpendVideo(group, count, udp, out _);
+
+    internal bool TrySpendVideo(Group group, int count, bool udp, out TimeSpan retryAfter)
     {
         lock (_sync)
-            return group.Media is { Claimed: true } owner && Spend(owner, count, udp);
+        {
+            if (group.Media is { Claimed: true } owner)
+                return Spend(owner, count, udp, out retryAfter);
+            retryAfter = TimeSpan.Zero;
+            return false;
+        }
     }
 
-    private bool Spend(MediaControl owner, int count, bool udp)
+    private bool Spend(MediaControl owner, int count, bool udp, out TimeSpan retryAfter)
     {
+        retryAfter = TimeSpan.Zero;
         if (owner.Bytes + count > limits.ChannelByteLimit)
         {
             RemoveGroup(owner.Session);
@@ -275,10 +298,26 @@ internal sealed partial class RelayBroker
         }
         long now = time.GetTimestamp();
         var options = limits.Udp!;
-        if (!owner.Video.Fits(time, now, count, limits.BytesPerSecond, options.PacketsPerSecond) ||
-            !owner.Account.Fits(time, now, count, options.AccountBytes, options.AccountPackets) ||
-            !_total.Fits(time, now, count, options.TotalBytes, options.TotalPackets))
+        bool videoFits = owner.Video.Fits(time, now, count, limits.BytesPerSecond, options.PacketsPerSecond);
+        bool accountFits = owner.Account.Fits(time, now, count, options.AccountBytes, options.AccountPackets);
+        bool totalFits = _total.Fits(time, now, count, options.TotalBytes, options.TotalPackets);
+        if (!videoFits || !accountFits || !totalFits)
         {
+            if (!videoFits)
+            {
+                var wait = owner.Video.RemainingWindow(time, now);
+                if (wait > retryAfter) retryAfter = wait;
+            }
+            if (!accountFits)
+            {
+                var wait = owner.Account.RemainingWindow(time, now);
+                if (wait > retryAfter) retryAfter = wait;
+            }
+            if (!totalFits)
+            {
+                var wait = _total.RemainingWindow(time, now);
+                if (wait > retryAfter) retryAfter = wait;
+            }
             if (udp) RelayUdpService.Event("overload");
             return false;
         }

@@ -12,7 +12,7 @@ if (args is ["--init-admin" or "--reset-admin" or "--issue-viewer-invite" or "--
     if (revoke) options = options[1..];
     var config = WebApplication.CreateBuilder(options).Configuration;
     var database = Path.GetFullPath(config["Directory:Database"] ?? "rendezvous.db");
-    var store = new ViewerAccessStore(database, TimeProvider.System);
+    using var store = new ViewerAccessStore(database, TimeProvider.System);
     if (args[0] is "--init-admin" or "--reset-admin")
         Console.WriteLine(store.Bootstrap(args[0] == "--reset-admin"));
     else if (grant is not null)
@@ -50,7 +50,7 @@ namespace RelaxDesk.Rendezvous
             if (limits.Udp is not null) builder.Services.AddHostedService<RelayUdpService>();
             builder.Services.AddSingleton<GuestSignalBroker>();
             builder.Services.AddSingleton<AccessPolicies>();
-            builder.Services.AddSingleton(new ViewerAccessStore(databasePath, time ?? TimeProvider.System));
+            builder.Services.AddSingleton(_ => new ViewerAccessStore(databasePath, time ?? TimeProvider.System));
             builder.Services.AddHostedService<ViewerRevocationMonitor>();
             builder.Services.AddSingleton(_ => new DeviceRegistry(databasePath));
             builder.Services.AddSingleton(services => new RelayBroker(time ?? TimeProvider.System, services.GetRequiredService<RelayLimits>()));

@@ -67,7 +67,7 @@ internal static class ShortOptimizationChecks
         await waiting.WaitAsync(TimeSpan.FromSeconds(1));
         Check(queue.Depth == 0 && queue.Dropped == 0);
 
-        foreach (var (metadata, payload, writes) in new[] { (0, 1, 1), (24, 4000, 1), (24, 4001, 2), (5000, 32, 3), (0, 65536, 2) })
+        foreach (var (metadata, payload, writes) in new[] { (0, 1, 1), (24, 4000, 1), (24, 4001, 1), (5000, 32, 1), (0, 65536, 1), (24, 300_000, 2) })
         {
             var frame = new MediaFrame(MediaCodec.H264, 1, 0, 640, 480, true, true, 0, 0,
                 new byte[metadata], new byte[payload]);

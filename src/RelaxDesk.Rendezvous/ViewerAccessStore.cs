@@ -5,18 +5,27 @@ using RelaxDesk.Core.Rendezvous;
 
 namespace RelaxDesk.Rendezvous;
 
-internal sealed partial class ViewerAccessStore(string database, TimeProvider clock)
+internal sealed partial class ViewerAccessStore(string database, TimeProvider clock) : IDisposable
 {
     private readonly Lock _sync = new();
     private readonly Dictionary<string, long> _challenges = new(StringComparer.Ordinal);
+    private readonly string _connectionString = new SqliteConnectionStringBuilder
+        { DataSource = database, Mode = SqliteOpenMode.ReadWrite, DefaultTimeout = 5, Pooling = true }.ToString();
+    private int _walInitialized;
 
     private SqliteConnection Open()
     {
-        var connection = new SqliteConnection(new SqliteConnectionStringBuilder
-            { DataSource = database, Mode = SqliteOpenMode.ReadWrite, DefaultTimeout = 3, Pooling = false }.ToString());
+        var connection = new SqliteConnection(_connectionString);
         connection.Open();
+        using var pragma = connection.CreateCommand();
+        pragma.CommandText = Interlocked.Exchange(ref _walInitialized, 1) == 0
+            ? "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA busy_timeout=5000;"
+            : "PRAGMA synchronous=NORMAL; PRAGMA busy_timeout=5000;";
+        pragma.ExecuteNonQuery();
         return connection;
     }
+
+    public void Dispose() => SqliteConnection.ClearAllPools();
 
     public string Issue()
     {
@@ -79,15 +88,32 @@ internal sealed partial class ViewerAccessStore(string database, TimeProvider cl
 
     public IEnumerable<string> Inactive(IEnumerable<string> ids)
     {
+        var list = ids as IReadOnlyList<string> ?? ids.ToArray();
+        if (list.Count == 0) return [];
+        var active = new HashSet<string>(StringComparer.Ordinal);
         using var db = Open();
-        using var command = db.CreateCommand();
-        command.CommandText = "SELECT 1 FROM viewer_grants WHERE grant_id=$id AND revoked=0";
-        var parameter = command.Parameters.Add("$id", SqliteType.Text);
-        foreach (string id in ids)
+        const int chunkSize = 500;
+        for (int offset = 0; offset < list.Count; offset += chunkSize)
         {
-            parameter.Value = id;
-            if (command.ExecuteScalar() is null) yield return id;
+            int count = Math.Min(chunkSize, list.Count - offset);
+            using var command = db.CreateCommand();
+            var names = new string[count];
+            for (int i = 0; i < count; i++)
+            {
+                string param = $"$p{i}";
+                names[i] = param;
+                command.Parameters.AddWithValue(param, list[offset + i]);
+            }
+            command.CommandText = $"SELECT grant_id FROM viewer_grants WHERE revoked = 0 AND grant_id IN ({string.Join(',', names)})";
+            using var reader = command.ExecuteReader();
+            while (reader.Read()) active.Add(reader.GetString(0));
         }
+        var inactive = new List<string>();
+        for (int i = 0; i < list.Count; i++)
+        {
+            if (!active.Contains(list[i])) inactive.Add(list[i]);
+        }
+        return inactive;
     }
 
     private string? FindGrant(string identity)

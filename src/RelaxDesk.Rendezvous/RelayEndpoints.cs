@@ -178,8 +178,13 @@ internal static class RelayEndpoints
                     if (result.Count == 0) continue;
                     if (kind == SessionStreamKind.Video && limits.Udp is not null)
                     {
-                        while (!relay.TrySpendVideo(tunnel.Group, result.Count, udp: false))
-                            await Task.Delay(10, lifetime.Token);
+                        while (!relay.TrySpendVideo(tunnel.Group, result.Count, udp: false, out var retryAfter))
+                        {
+                            var delay = retryAfter <= TimeSpan.Zero
+                                ? TimeSpan.FromMilliseconds(5)
+                                : TimeSpan.FromMilliseconds(Math.Clamp(retryAfter.TotalMilliseconds, 5, 50));
+                            await Task.Delay(delay, lifetime.Token);
+                        }
                     }
                     long total = kind == SessionStreamKind.Video && limits.Udp is not null
                         ? 0 : Interlocked.Add(ref bytes, result.Count);

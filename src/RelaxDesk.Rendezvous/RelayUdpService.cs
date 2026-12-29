@@ -87,6 +87,9 @@ internal sealed class RelayUdpService(RelayBroker broker, RelayLimits limits) : 
                 var socket = new Socket(address.AddressFamily, SocketType.Dgram, ProtocolType.Udp);
                 _listeners.Add(local, socket);
                 socket.Blocking = false;
+                const int socketBufferBytes = 4 * 1024 * 1024;
+                try { socket.ReceiveBufferSize = socketBufferBytes; } catch (SocketException) { }
+                try { socket.SendBufferSize = socketBufferBytes; } catch (SocketException) { }
                 if (address.AddressFamily == AddressFamily.InterNetwork) socket.DontFragment = true;
                 else socket.DualMode = false;
                 socket.Bind(local);
@@ -123,14 +126,25 @@ internal sealed class RelayUdpService(RelayBroker broker, RelayLimits limits) : 
     private async Task Receive(IPEndPoint local, Socket socket, CancellationToken ct)
     {
         byte[] buffer = new byte[RelayUdpProtocol.MaximumData + 1];
+        var remoteAddress = new SocketAddress(socket.AddressFamily);
+        byte[] lastAddress = new byte[remoteAddress.Size];
+        int lastAddressSize = 0;
+        RelayUdpKey lastKey = default;
         RelayBroker.SendPacket send = Send;
         while (!ct.IsCancellationRequested)
         {
             try
             {
-                var packet = await socket.ReceiveFromAsync(buffer, SocketFlags.None, local, ct);
-                var key = RelayUdpKey.From(local, (IPEndPoint)packet.RemoteEndPoint);
-                if (!broker.Route(key, buffer.AsSpan(0, packet.ReceivedBytes), send)) Event("drop");
+                int received = await socket.ReceiveFromAsync(buffer.AsMemory(), SocketFlags.None, remoteAddress, ct);
+                var addrSpan = remoteAddress.Buffer.Span[..remoteAddress.Size];
+                if (lastAddressSize != remoteAddress.Size || !addrSpan.SequenceEqual(lastAddress.AsSpan(0, lastAddressSize)))
+                {
+                    if (lastAddress.Length < remoteAddress.Size) lastAddress = new byte[remoteAddress.Size];
+                    addrSpan.CopyTo(lastAddress);
+                    lastAddressSize = remoteAddress.Size;
+                    lastKey = RelayUdpKey.From(local, (IPEndPoint)local.Create(remoteAddress));
+                }
+                if (!broker.Route(lastKey, buffer.AsSpan(0, received), send)) Event("drop");
             }
             catch (SocketException error) when (error.SocketErrorCode is SocketError.MessageSize or
                 SocketError.ConnectionReset or SocketError.ConnectionRefused or SocketError.HostUnreachable or
