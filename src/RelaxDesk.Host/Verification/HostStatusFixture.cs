@@ -66,7 +66,21 @@ internal static class HostStatusFixture
             {
                 TargetHost = "RelaxDesk", EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13
             }, stop.Token);
-            if (!useLoginProof && policy == "ipv4Only") return await ApprovedCandidateQuery.Exchange(tls, fingerprint, key, AddressFamilyPreference.IPv4Only, stop.Token);
+            if (!useLoginProof && policy == "ipv4Only")
+            {
+                var candidates = await ApprovedCandidateQuery.Exchange(tls, fingerprint, key, AddressFamilyPreference.IPv4Only, stop.Token);
+                if (candidates.Length != 0)
+                {
+                    // Simulate a slow forwarder. Leave the client open to verify
+                    // both the reply drain and the bounded release of its ingress slot.
+                    using var limit = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
+                    limit.CancelAfter(TimeSpan.FromSeconds(2));
+                    var elapsed = System.Diagnostics.Stopwatch.StartNew();
+                    if (await tls.ReadAsync(new byte[1], limit.Token) != 0 || elapsed.ElapsedMilliseconds < 30)
+                        throw new IOException("Candidate response closed prematurely or sent extra data");
+                }
+                return candidates;
+            }
             await Wire.Write(tls, new(ApprovedCandidateQuery.RequestKind, DeviceKey: DeviceIdentity.Export(key), AddressFamilyPreference: policy), stop.Token);
             var challenge = await Wire.Read(tls, stop.Token, 2048);
             if (policy is null or "IPv4Only")

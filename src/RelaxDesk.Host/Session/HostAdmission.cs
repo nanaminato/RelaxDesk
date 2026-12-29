@@ -175,6 +175,13 @@ internal sealed class HostAdmission(HostMediaIdentity identity, ShellBridge shel
                     stage = "approved-candidate-query";
                     handshake.CancelAfter(TimeSpan.FromSeconds(5));
                     await SendApprovedCandidates(listener, stream, hello, key, handshake.Token);
+                    // Closing the local socket immediately can abort the relay pump
+                    // before it forwards the last TLS record. The query client closes
+                    // after reading its reply. Never process a second request here.
+                    using var drain = CancellationTokenSource.CreateLinkedTokenSource(handshake.Token);
+                    drain.CancelAfter(TimeSpan.FromMilliseconds(500));
+                    try { _ = await stream.ReadAsync(new byte[1], drain.Token); }
+                    catch (OperationCanceledException) when (drain.IsCancellationRequested) { }
                     return;
                 }
 
