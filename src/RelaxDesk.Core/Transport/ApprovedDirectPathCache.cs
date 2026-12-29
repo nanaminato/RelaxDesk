@@ -111,7 +111,8 @@ public sealed class ApprovedDirectPathCache
             if (_generation != observedGeneration || !_entries.TryGetValue(profile, out var entry) ||
                 entry.Fingerprint != fingerprint || entry.Endpoint != endpoint) return observedGeneration;
             _entries.Remove(profile);
-            return ++_generation;
+            AdvanceGeneration();
+            return _generation;
         }
     }
 
