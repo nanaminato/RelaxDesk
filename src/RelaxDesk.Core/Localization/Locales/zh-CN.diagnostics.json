@@ -58,6 +58,19 @@
     "Ui.SessionStatistics.Text516": "（持续 UDP 丢包后回退）",
     "Ui.SessionStatistics.Text517": "（本机 UDP 不可用）",
     "Ui.SessionStatistics.Text519": "（视频帧超出 UDP 上限后回退）",
-    "Ui.SessionStatistics.DirectTcpFallback": "（直连 TCP 视频中断，已切换到 Relay）"
+    "Ui.SessionStatistics.DirectTcpFallback": "（直连 TCP 视频中断，已切换到 Relay）",
+    "NetworkDiag.Title": "网络诊断",
+    "NetworkDiag.Timeline": "选路与探测时间线",
+    "NetworkDiag.ToneOptimal": "连接健康 · 直连 / P2P 低延迟",
+    "NetworkDiag.ToneGood": "连接正常 · 稳定传输中",
+    "NetworkDiag.ToneDegraded": "已降级或高抖动 · 建议检查网络与 UDP 路径",
+    "NetworkDiag.ToneUnknown": "等待首帧确认路径",
+    "NetworkDiag.Unconfirmed": "未确认",
+    "NetworkDiag.Enabled": "已启用",
+    "NetworkDiag.Disabled": "未启用",
+    "NetworkDiag.NoEvents": "暂无探测事件",
+    "NetworkDiag.RouteSummary": "控制路径：{0}\n已确认视频：{1} · 当前视频：{2}\n直连探测：{3} 批 · 目录查询：{4} 次 · 选路原因：{5}",
+    "NetworkDiag.FallbackLine": "回退状态：{0}",
+    "NetworkDiag.RecoverySummary": "恢复能力：直连 QUIC {0} · ICE P2P {1} · Relay QUIC {2} · 控制恢复 {3}（恢复尝试 {4} 次）"
   }
 }

@@ -58,6 +58,19 @@
     "Ui.SessionStatistics.Text516": "(repli après pertes UDP persistantes)",
     "Ui.SessionStatistics.Text517": "(UDP local indisponible)",
     "Ui.SessionStatistics.Text519": "(repli après dépassement de la limite UDP)",
-    "Ui.SessionStatistics.DirectTcpFallback": " (vidéo TCP directe interrompue, bascule sur Relay)"
+    "Ui.SessionStatistics.DirectTcpFallback": " (vidéo TCP directe interrompue, bascule sur Relay)",
+    "NetworkDiag.Title": "Diagnostic réseau",
+    "NetworkDiag.Timeline": "Chronologie de routage et sondes",
+    "NetworkDiag.ToneOptimal": "Optimal · Direct / P2P faible latence",
+    "NetworkDiag.ToneGood": "Normal · Transport stable",
+    "NetworkDiag.ToneDegraded": "Dégradé ou gigue élevée · Vérifiez le réseau et UDP",
+    "NetworkDiag.ToneUnknown": "En attente de la première image pour confirmer le trajet",
+    "NetworkDiag.Unconfirmed": "Non confirmé",
+    "NetworkDiag.Enabled": "Activé",
+    "NetworkDiag.Disabled": "Désactivé",
+    "NetworkDiag.NoEvents": "Aucun événement de sonde enregistré",
+    "NetworkDiag.RouteSummary": "Trajet de contrôle : {0}\nVidéo confirmée : {1} · Vidéo actuelle : {2}\nSondes directes : {3} · Requêtes d’annuaire : {4} · Sélection : {5}",
+    "NetworkDiag.FallbackLine": "État de repli : {0}",
+    "NetworkDiag.RecoverySummary": "Récupération : QUIC direct {0} · ICE P2P {1} · Relay QUIC {2} · Contrôle {3} ({4} tentatives)"
   }
 }

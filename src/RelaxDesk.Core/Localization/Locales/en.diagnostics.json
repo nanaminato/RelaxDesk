@@ -58,6 +58,19 @@
     "Ui.SessionStatistics.Text516": "(fallback after sustained UDP loss)",
     "Ui.SessionStatistics.Text517": "(local UDP unavailable)",
     "Ui.SessionStatistics.Text519": "(fallback after frame exceeded UDP limit)",
-    "Ui.SessionStatistics.DirectTcpFallback": " (Relay fallback after direct TCP video was interrupted)"
+    "Ui.SessionStatistics.DirectTcpFallback": " (Relay fallback after direct TCP video was interrupted)",
+    "NetworkDiag.Title": "Network diagnostics",
+    "NetworkDiag.Timeline": "Route & probe timeline",
+    "NetworkDiag.ToneOptimal": "Healthy · Direct / P2P low latency",
+    "NetworkDiag.ToneGood": "Normal · Stable transport",
+    "NetworkDiag.ToneDegraded": "Degraded or elevated jitter · Check network and UDP path",
+    "NetworkDiag.ToneUnknown": "Waiting for first frame to confirm path",
+    "NetworkDiag.Unconfirmed": "Unconfirmed",
+    "NetworkDiag.Enabled": "Enabled",
+    "NetworkDiag.Disabled": "Disabled",
+    "NetworkDiag.NoEvents": "No probe events recorded yet",
+    "NetworkDiag.RouteSummary": "Control path: {0}\nConfirmed video: {1} · Current video: {2}\nDirect probes: {3} · Directory queries: {4} · Selection: {5}",
+    "NetworkDiag.FallbackLine": "Fallback status: {0}",
+    "NetworkDiag.RecoverySummary": "Recovery: Direct QUIC {0} · ICE P2P {1} · Relay QUIC {2} · Control {3} ({4} attempts)"
   }
 }

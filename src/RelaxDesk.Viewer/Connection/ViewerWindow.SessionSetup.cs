@@ -11,6 +11,7 @@ using System.Windows.Threading;
 using RelaxDesk.Core.Audio;
 using RelaxDesk.Core.Clipboard;
 using RelaxDesk.Core.Connection;
+using RelaxDesk.Core.Diagnostics;
 using RelaxDesk.Core.Display;
 using RelaxDesk.Core.Input;
 using RelaxDesk.Core.Localization;
@@ -106,6 +107,7 @@ public sealed partial class ViewerWindow
         private DispatcherTimer? _heartbeat;
         private DispatcherTimer? _routeHeartbeat;
         private readonly NetworkChangeProbe _networkProbe = new();
+        private readonly NetworkDiagnosticRecorder _networkDiagnostics = new();
         private readonly VideoStallRecovery _stall = new();
         private long _lastVideoReceived;
         private long _inputPackets;
@@ -452,8 +454,16 @@ public sealed partial class ViewerWindow
                 RequestedDisplayVersion = target.DisplayVersion,
                 RequestedVideoVersion = VideoSettingsProtocol.Version
             };
-            client.ConnectionStepChanged += step => ViewerSessionLog.Record($"connection_step={step}", correlationId: _diagnosticId);
-            client.IceRecoveryDiagnostic += message => ViewerSessionLog.Record(message, correlationId: _diagnosticId);
+            client.ConnectionStepChanged += step =>
+            {
+                _networkDiagnostics.RecordConnectionStep(step);
+                ViewerSessionLog.Record($"connection_step={step}", correlationId: _diagnosticId);
+            };
+            client.IceRecoveryDiagnostic += message =>
+            {
+                _networkDiagnostics.RecordIceDiagnostic(message);
+                ViewerSessionLog.Record(message, correlationId: _diagnosticId);
+            };
             client.PhaseChanged += phase =>
             {
                 _attemptStage = phase switch
@@ -625,7 +635,8 @@ public sealed partial class ViewerWindow
                     window._outgoing.CoalescedMoves - initialCoalescedMoves, _connection.VideoTransportRevision,
                     Interlocked.Read(ref window._droppedPointerMoves) - initialDroppedPointerMoves,
                     Volatile.Read(ref window._viewportVideoWidth), Volatile.Read(ref window._viewportVideoHeight),
-                    _connection.ReadConfirmedPaths(), AttachmentPaths(), AudioStatistics(), KeyframeRequests: Volatile.Read(ref _keyframeRequests), Latency: _connection.Latency);
+                    _connection.ReadConfirmedPaths(), AttachmentPaths(), AudioStatistics(), KeyframeRequests: Volatile.Read(ref _keyframeRequests), Latency: _connection.Latency,
+                    NetworkDiagnostics: _networkDiagnostics.Snapshot(_connection.ReadSessionPaths(), _connection.ReadConfirmedPaths(), _connection.VideoFallback));
             }, new(_connection.DirectControlEndpoint?.ToString() ?? window.SessionEndpoint, DateTimeOffset.UtcNow,
                 DiagnosticCorrelation.Current, target.UserName is null ? Strings.Get("Viewer.AuthModeApproval") : Strings.Get("Viewer.AuthModePassword"),
                 _connection.InputVersion, _connection.DisplayVersion, _connection.VideoVersion, [.. _connection.Features]));

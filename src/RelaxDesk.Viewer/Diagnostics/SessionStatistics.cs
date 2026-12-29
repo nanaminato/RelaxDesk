@@ -8,6 +8,7 @@ using Microsoft.Win32;
 using RelaxDesk.Core;
 using RelaxDesk.Core.Audio;
 using RelaxDesk.Core.Connection;
+using RelaxDesk.Core.Diagnostics;
 using RelaxDesk.Core.Localization;
 using RelaxDesk.Core.Media;
 using RelaxDesk.Core.Transport;
@@ -16,7 +17,7 @@ using RelaxDesk.Windows.Media;
 
 namespace RelaxDesk.Viewer.Diagnostics;
 
-internal sealed record ViewerStatistics(PipelineSnapshot Pipeline,long Received,long GpuFrames,long CpuFrames,long ReadbackBytes,int RendererGenerations,string Transport = "TCP/TLS", string? Fallback = null, VideoNetworkStatistics? Network = null, VideoQueueStatistics? HostQueue = null, int ControlDepth = 0, long CoalescedMoves = 0, int TransportRevision = 0, long DroppedPointerMoves = 0, int VideoWidth = 0, int VideoHeight = 0, SessionPaths? Paths = null, string? AttachmentPaths = null, ViewerAudioStatistics? Audio = null, int KeyframeRequests = 0, MediaLatency? Latency = null);
+internal sealed record ViewerStatistics(PipelineSnapshot Pipeline,long Received,long GpuFrames,long CpuFrames,long ReadbackBytes,int RendererGenerations,string Transport = "TCP/TLS", string? Fallback = null, VideoNetworkStatistics? Network = null, VideoQueueStatistics? HostQueue = null, int ControlDepth = 0, long CoalescedMoves = 0, int TransportRevision = 0, long DroppedPointerMoves = 0, int VideoWidth = 0, int VideoHeight = 0, SessionPaths? Paths = null, string? AttachmentPaths = null, ViewerAudioStatistics? Audio = null, int KeyframeRequests = 0, MediaLatency? Latency = null, NetworkDiagnosticSnapshot? NetworkDiagnostics = null);
 internal sealed record ViewerAudioStatistics(AudioStreamSession Stream, string Codec, string Transport, long PayloadBytes,
     long Packets, long Plc, long Fec, long Late, double BufferedMs, int DeviceRecoveries, int TransportRecoveries,
     OpusAudioDatagrams.Statistics? Datagrams, AudioSendQueueStatistics? SendQueue);
@@ -28,6 +29,63 @@ internal sealed record ViewerConnectionDetails(string Endpoint, DateTimeOffset C
 
 internal sealed partial class SessionStatisticsWindow:Window
 {
+    private void UpdateNetworkDiagnostics(NetworkDiagnosticSnapshot? diagnostics, double controlRttMs, VideoNetworkStatistics? network, string? fallbackReason)
+    {
+        if (diagnostics is null)
+        {
+            NetworkDiagnostics.Visibility = Visibility.Collapsed;
+            return;
+        }
+        NetworkDiagnostics.Visibility = Visibility.Visible;
+
+        var tone = diagnostics.EvaluateTone(controlRttMs, network);
+        var (dotKey, haloKey, toneKey) = tone switch
+        {
+            NetworkHealthTone.Optimal => ("StatusSuccessDot", "StatusSuccessHalo", "NetworkDiag.ToneOptimal"),
+            NetworkHealthTone.Good => ("StatusInfoDot", "StatusInfoHalo", "NetworkDiag.ToneGood"),
+            NetworkHealthTone.Degraded => ("StatusWarningDot", "StatusWarningHalo", "NetworkDiag.ToneDegraded"),
+            _ => ("StatusNeutralDot", "StatusNeutralHalo", "NetworkDiag.ToneUnknown")
+        };
+        NetworkHealthDot.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, dotKey);
+        NetworkHealthHalo.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, haloKey);
+        NetworkHealthLabel.Text = Strings.Get(toneKey);
+
+        string directLabel = Strings.Get("Viewer.PathDirect");
+        string unconfirmed = Strings.Get("NetworkDiag.Unconfirmed");
+        string confirmedVideo = diagnostics.ConfirmedPaths is { } confirmed
+            ? SessionPaths.Label(confirmed.Video, directLabel, includeTransport: true)
+            : unconfirmed;
+        string currentVideo = diagnostics.CurrentPaths is { } current
+            ? SessionPaths.Label(current.Video, directLabel, includeTransport: true)
+            : unconfirmed;
+        string controlPath = (diagnostics.ConfirmedPaths ?? diagnostics.CurrentPaths) is { } active
+            ? SessionPaths.Label(active.Control, directLabel, includeTransport: true)
+            : unconfirmed;
+        string selection = string.IsNullOrEmpty(diagnostics.ControlSelectionReason)
+            ? Strings.Get("Ui.SessionStatistics.Text328")
+            : diagnostics.ControlSelectionReason;
+        string fallback = FallbackDescription(fallbackReason ?? diagnostics.FallbackReason);
+
+        string summary = Strings.Format("NetworkDiag.RouteSummary",
+            controlPath, confirmedVideo, currentVideo,
+            diagnostics.ProbeCount, diagnostics.QueryCount, selection);
+        if (!string.IsNullOrEmpty(fallback))
+            summary += "\n" + Strings.Format("NetworkDiag.FallbackLine", fallback.Trim());
+        NetworkRouteSummary.Text = summary;
+
+        string on = Strings.Get("NetworkDiag.Enabled");
+        string off = Strings.Get("NetworkDiag.Disabled");
+        NetworkCapabilitiesSummary.Text = Strings.Format("NetworkDiag.RecoverySummary",
+            diagnostics.DirectRecoveryApproved ? on : off,
+            diagnostics.IceRecoveryApproved ? on : off,
+            diagnostics.RelayRecoveryApproved ? on : off,
+            diagnostics.ControlRecoveryApproved ? on : off,
+            diagnostics.RecoveryAttempts);
+
+        string timeline = diagnostics.FormatTimeline();
+        NetworkTimelineText.Text = timeline.Length == 0 ? Strings.Get("NetworkDiag.NoEvents") : timeline;
+    }
+
     private void UpdateLatency(MediaLatency? latency)
     {
         LatencyTable.Visibility = latency is null ? Visibility.Collapsed : Visibility.Visible;
@@ -276,6 +334,7 @@ internal sealed partial class SessionStatisticsWindow:Window
                 string Mean(string stage) => pipeline.Stages.FirstOrDefault(value => value.Name == stage)
                     ?.RecentMeanMilliseconds is double ms ? $"{ms:F1} ms" : Strings.Get("Ui.SessionStatistics.Text328");
                 UpdateLatency(sample.Latency);
+                UpdateNetworkDiagnostics(sample.NetworkDiagnostics, currentRtt, sample.Network, sample.Transport == "TCP/TLS" ? sample.Fallback : null);
                 LatencySummary.Text = Strings.Format("Viewer.ConnectionAverageLatencies",
                     Mean("video_submit_latency"), Mean("control_rtt"), Mean("audio_output_queue"));
                 ReportText.Text = header;
@@ -290,10 +349,13 @@ internal sealed partial class SessionStatisticsWindow:Window
                     "\n\n" + FormatMetrics();
                 PerformanceDetails.Visibility = Visibility.Visible;
                 PerformanceText.Text = performance;
-                DiagnosticReport = header + performance;
+                string networkTrace = sample.NetworkDiagnostics is { } diag && diag.Events.Count > 0
+                    ? "\n\n" + Strings.Get("NetworkDiag.Title") + "\n" + diag.FormatTimeline()
+                    : "";
+                DiagnosticReport = header + performance + networkTrace;
                 // Build from the metrics, not by removing localized lines from the full report.
                 // No endpoint, login, activity ID, local system description or timestamps.
-                _shareReportText = mediaSummary + videoDetails + performance;
+                _shareReportText = mediaSummary + videoDetails + performance + networkTrace;
                 ShareReportButton.IsEnabled = true;
                 _bundleSample = new(pipeline, sample.Received, sample.GpuFrames, sample.CpuFrames,
                     sample.ReadbackBytes, sample.VideoWidth, sample.VideoHeight, sample.Paths, sample.HostQueue,
@@ -303,6 +365,6 @@ internal sealed partial class SessionStatisticsWindow:Window
             }
         }
         catch(OperationCanceledException){}
-        catch(Exception e){DiagnosticReport="";PerformanceDetails.Visibility=Visibility.Collapsed;UpdateLatency(null);LatencySummary.Text="";_shareReportText=null;_bundleSample=null;ShareReportButton.IsEnabled=ExportBundleButton.IsEnabled=false;LocalizedText.Bind(Summary,"Text","Ui.SessionStatistics.Text423");LocalizedText.Bind(ReportText,"Text","Ui.SessionStatistics.Text424");_=Task.Run(()=>ViewerSessionLog.Record("statistics-unavailable",e));}
+        catch(Exception e){DiagnosticReport="";PerformanceDetails.Visibility=Visibility.Collapsed;NetworkDiagnostics.Visibility=Visibility.Collapsed;UpdateLatency(null);LatencySummary.Text="";_shareReportText=null;_bundleSample=null;ShareReportButton.IsEnabled=ExportBundleButton.IsEnabled=false;LocalizedText.Bind(Summary,"Text","Ui.SessionStatistics.Text423");LocalizedText.Bind(ReportText,"Text","Ui.SessionStatistics.Text424");_=Task.Run(()=>ViewerSessionLog.Record("statistics-unavailable",e));}
     }
 }

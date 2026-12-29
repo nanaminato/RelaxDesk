@@ -58,6 +58,19 @@
     "Ui.SessionStatistics.Text516": "（継続的UDP損失によりフォールバック）",
     "Ui.SessionStatistics.Text517": "（ローカルUDP利用不可）",
     "Ui.SessionStatistics.Text519": "（フレームがUDP上限を超えたためフォールバック）",
-    "Ui.SessionStatistics.DirectTcpFallback": "（直接TCP映像が中断したためRelayに切り替え）"
+    "Ui.SessionStatistics.DirectTcpFallback": "（直接TCP映像が中断したためRelayに切り替え）",
+    "NetworkDiag.Title": "ネットワーク診断",
+    "NetworkDiag.Timeline": "経路選択・プローブ履歴",
+    "NetworkDiag.ToneOptimal": "良好 · 直接 / P2P 低遅延",
+    "NetworkDiag.ToneGood": "正常 · 安定転送中",
+    "NetworkDiag.ToneDegraded": "低下またはジッター増加 · ネットワークとUDP経路を確認",
+    "NetworkDiag.ToneUnknown": "初回フレームによる経路確定を待機中",
+    "NetworkDiag.Unconfirmed": "未確定",
+    "NetworkDiag.Enabled": "有効",
+    "NetworkDiag.Disabled": "無効",
+    "NetworkDiag.NoEvents": "プローブイベントはまだありません",
+    "NetworkDiag.RouteSummary": "制御経路：{0}\n確定映像：{1} · 現在映像：{2}\n直接プローブ：{3} 回 · ディレクトリ照会：{4} 回 · 選択理由：{5}",
+    "NetworkDiag.FallbackLine": "フォールバック状態：{0}",
+    "NetworkDiag.RecoverySummary": "回復機能：直接QUIC {0} · ICE P2P {1} · Relay QUIC {2} · 制御回復 {3}（試行 {4} 回）"
   }
 }
