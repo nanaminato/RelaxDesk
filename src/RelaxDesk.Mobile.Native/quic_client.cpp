@@ -291,7 +291,9 @@ RD_EXPORT int rd_mobile_quic_stream_wait(rd::ReliableStream* stream, int writabl
 }
 
 RD_EXPORT int rd_mobile_quic_stream_set_priority(rd::ReliableStream* stream, uint16_t priority) {
-    return QUIC_SUCCEEDED(stream->api->SetParam(stream->handle, QUIC_PARAM_STREAM_PRIORITY, sizeof(priority), &priority)) ? 0 : -1;
+    if (QUIC_FAILED(stream->api->SetParam(stream->handle, QUIC_PARAM_STREAM_PRIORITY, sizeof(priority), &priority))) return -1;
+    if (priority == UINT16_MAX) stream->SetSendWindow(4); // QuicAttachment.ControlPriority
+    return 0;
 }
 
 RD_EXPORT void rd_mobile_quic_stream_close(rd::ReliableStream* stream) { delete stream; }

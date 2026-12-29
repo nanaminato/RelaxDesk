@@ -733,6 +733,7 @@ internal static partial class VideoHostSession
             _directTcpStandby = _relayVideoConnection is not null;
             // The Viewer marks the winning WSS video attachment, independently of Control.
             _relayRecovery &= _directTcpStandby || _mediaConnection?.First.Code == 1;
+            if (_quicBudget != 0) _datagrams!.SetVideoSendLimit(QuicBitrateController.InitialSendLimit);
             _videoChannel = _quicBudget != 0
                 ? new DatagramVideoChannel(_quicBudget,
                     hello.Network == NetworkMode.Auto ? _datagrams!.SendVideoWithStallLimitAsync : _datagrams!.SendAsync,

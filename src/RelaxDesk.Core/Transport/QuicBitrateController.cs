@@ -29,10 +29,11 @@ public sealed class QuicBitrateController
     public int AudioLossPercent { get; private set; }
     private uint _minimumRtt = uint.MaxValue;
     private bool _windowDelayed;
+    private int _pressureWindows;
     private long _waitMs, _sequence, _sampleMs;
     private int _queueScale = FullScale, _blockedWindows, _clearWindows;
 
-    // Feed only recovered paths. Native send credit can limit throughput
+    // Native send credit can limit throughput
     // without a single lost packet. Keep this cap separate from loss control.
     public void ObserveProducerWait(long nowMs, long waitMs, long sequence)
     {
@@ -82,21 +83,34 @@ public sealed class QuicBitrateController
     public bool PreferReliableMedia => _severeWindows >= 6;
     public bool UnderLoss => _badWindows > 0 || _severeWindows > 0;
 
-    // Keep clean LAN paths at the full 248-datagram ceiling; tighten the native
-    // MsQuic video send queue under loss, RTT inflation or low-bandwidth targets
-    // so stale fragments do not queue behind congestion control.
+    // A single IDR can exceed the entire native send pool. Bound the initial
+    // burst on both the first path and every new recovery connection.
+    public const int InitialSendLimit = 64;
+
+    // Acknowledgements release native send credit. A congested but live path
+    // can take longer than 180 ms for one RTT. Cap jitter and the total wait
+    // independently of the enclosing frame deadline.
+    public static int CreditWaitMilliseconds(QuicPathStatistics? path)
+    {
+        if (path is not { RttMicroseconds: > 0 } sample) return 180;
+        long variation = Math.Min(sample.RttVariationMicroseconds, 50_000u);
+        return (int)Math.Clamp((sample.RttMicroseconds + 4L * variation + 999) / 1000, 180, 450);
+    }
+
+    // Native credit is returned on final disposition, not on socket send.
+    // Budget one baseline RTT plus a small burst, never the inflated RTT:
+    // 248 packets would put ~119 ms of video ahead of input at 20 Mbit/s.
     public int RecommendedVideoSendLimit(int ceiling, uint rttMicroseconds)
     {
         const int FullLimit = 248;
         const int MinLimit = 32;
         if (ceiling <= 0) return FullLimit;
-        int scale = Volatile.Read(ref _scale);
         int target = Target(ceiling);
-        if (!UnderLoss && !_windowDelayed && scale == FullScale && target >= 4_000_000)
-            return FullLimit;
-        double rttSeconds = rttMicroseconds > 0 ? Math.Clamp(rttMicroseconds / 1_000_000d, 0.01, 0.5) : 0.04;
-        double bdpPackets = target * rttSeconds / (8d * 1200d);
-        return Math.Clamp((int)Math.Ceiling(bdpPackets * 2d), MinLimit, FullLimit);
+        bool pressure = UnderLoss || _windowDelayed || _pressureWindows > 0 || target < ceiling;
+        if (_minimumRtt == uint.MaxValue && !pressure) return InitialSendLimit;
+        uint baseline = _minimumRtt == uint.MaxValue ? rttMicroseconds : _minimumRtt;
+        double windowSeconds = Math.Min(baseline, 500_000u) / 1_000_000d + (pressure ? 0.008 : 0.025);
+        return Math.Clamp((int)Math.Ceiling(target * windowSeconds / (8d * 1200d)), MinLimit, FullLimit);
     }
 
     public void Observe(QuicPathStatistics path)
@@ -114,6 +128,7 @@ public sealed class QuicBitrateController
             _badWindows = _healthyWindows = _severeWindows = _samplesInWindow = 0;
             _minimumRtt = uint.MaxValue;
             _windowDelayed = false;
+            _pressureWindows = 0;
             ObserveRtt(rttMicroseconds);
             return;
         }
@@ -125,6 +140,10 @@ public sealed class QuicBitrateController
         _samplesInWindow = 0;
         bool delayed = _windowDelayed;
         _windowDelayed = false;
+        // The sender asks for credit after Observe returns. Retain the signal
+        // through the completed window and require clean samples to reopen.
+        if (delayed) _pressureWindows = 3;
+        else if (sent >= MinimumPackets && _pressureWindows > 0) _pressureWindows--;
         // Too few packets is no evidence of health; never upgrade on silence.
         if (sent < MinimumPackets) { _badWindows = _healthyWindows = _severeWindows = 0; return; }
         ulong lost = sample.EstimatedLostPackets > before.EstimatedLostPackets

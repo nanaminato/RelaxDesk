@@ -25,14 +25,14 @@ struct ReliableStream {
     uint32_t count{}, index{}, offset{};
     uint64_t remaining{}, indicated{};
     bool eof{}, failed{};
-    // Send buffering is disabled on Windows. A completion can therefore cost
-    // an entire RTT. Keep file writes in flight without queueing control input.
+    // With send buffering disabled each completion can cost a full RTT.
+    // Permit a small input burst without giving control a file-sized backlog.
     uint32_t sending{}, sendLimit{1};
     std::vector<std::unique_ptr<StreamSendBuffer>> freeBuffers;
 
-    void EnableFileWindow() {
+    void SetSendWindow(uint32_t slots) {
         std::lock_guard lock(gate);
-        sendLimit = 32; // bounded by 32 * 16 KiB per file stream
+        sendLimit = slots;
         writeWaiter.Signal();
     }
 

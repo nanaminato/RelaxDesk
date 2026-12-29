@@ -160,6 +160,8 @@ internal sealed class AutoFallbackVideoChannel(
                     : QuicDatagramAttachment.Recoverable(error)))
                 {
                     reason = error is DatagramSilenceException ? "udp-datagrams-silent" : "udp-interrupted";
+                    if (!initialDirectTcp)
+                        diagnostic?.Invoke($"quic_receive_failed attempt={_activeSequence} type={error.GetType().Name} route_lost={_activeRouteLost.IsCancellationRequested}");
                 }
                 if (!pendingStandby.IsCompleted)
                 {

@@ -9,6 +9,13 @@ namespace RelaxDesk.Windows.Transport;
 
 public enum QuicTlsProvider { Schannel, OpenSsl }
 
+public sealed class QuicVideoQueueTimeoutException(int blockedMs, uint? rttUs)
+    : IOException("QUIC video send queue stopped making progress")
+{
+    public int BlockedMilliseconds { get; } = blockedMs;
+    public uint? RttMicroseconds { get; } = rttUs;
+}
+
 public sealed partial class WindowsQuicDatagrams : IQuicDatagrams, IQuicPathStatistics, IQuicReliableStreams
 {
     private const string Library = "RelaxDesk.Native.dll";
@@ -204,11 +211,11 @@ public sealed partial class WindowsQuicDatagrams : IQuicDatagrams, IQuicPathStat
 
     // Each producer owns its input buffer. The native API copies it before returning.
     public ValueTask SendAsync(ReadOnlyMemory<byte> data, CancellationToken cancellation) =>
-        SendAsync(data, cancellation, null);
+        SendAsync(data, cancellation, detectStall: false);
 
     public ValueTask SendVideoWithStallLimitAsync(ReadOnlyMemory<byte> data, CancellationToken cancellation) =>
         // A blocked native queue is independent of idle desktop heartbeats.
-        SendAsync(data, cancellation, TimeSpan.FromMilliseconds(180));
+        SendAsync(data, cancellation, detectStall: true);
 
     private async ValueTask WaitReadyAsync(int direction, TimeSpan? timeout, CancellationToken cancellation)
     {
@@ -274,11 +281,12 @@ public sealed partial class WindowsQuicDatagrams : IQuicDatagrams, IQuicPathStat
         }
     }
 
-    private async ValueTask SendAsync(ReadOnlyMemory<byte> data, CancellationToken cancellation, TimeSpan? stallLimit)
+    private async ValueTask SendAsync(ReadOnlyMemory<byte> data, CancellationToken cancellation, bool detectStall)
     {
         if (data.Length is <= 0 or > QuicMediaAttachment.MaxDatagramBytes) throw new ArgumentOutOfRangeException(nameof(data));
         long? blockedAt = null;
-        ulong? initialRx = null;
+        QuicPathStatistics? initial = null;
+        TimeSpan limit = default;
         int liveExtensions = 0;
         while (true)
         {
@@ -286,26 +294,27 @@ public sealed partial class WindowsQuicDatagrams : IQuicDatagrams, IQuicPathStat
             int status = Send(_handle, in MemoryMarshal.GetReference(data.Span), (ushort)data.Length);
             if (status != Retry) { RequireSuccess(status, "send"); return; }
             TimeSpan? waitTimeout = null;
-            if (stallLimit is { } limit)
+            if (detectStall)
             {
                 // Time only a queue stall. Each accepted fragment starts a new budget.
                 if (blockedAt is null)
                 {
                     blockedAt = Stopwatch.GetTimestamp();
-                    initialRx = ReadPathStatistics()?.ReceivedPackets;
+                    initial = ReadPathStatistics();
+                    limit = TimeSpan.FromMilliseconds(QuicBitrateController.CreditWaitMilliseconds(initial));
                 }
                 TimeSpan elapsed = Stopwatch.GetElapsedTime(blockedAt.Value);
                 if (elapsed >= limit)
                 {
                     // Each extension requires fresh return traffic. A blackout gets none.
-                    if (liveExtensions < 2 && initialRx is ulong before &&
-                        ReadPathStatistics() is { } current && current.ReceivedPackets > before)
+                    if (liveExtensions < 2 && initial is { } before &&
+                        ReadPathStatistics() is { } current && current.ReceivedPackets > before.ReceivedPackets)
                     {
-                        initialRx = current.ReceivedPackets;
-                        stallLimit = limit = TimeSpan.FromMilliseconds(++liveExtensions == 1 ? 280 : 350);
+                        initial = current;
+                        limit += TimeSpan.FromMilliseconds(++liveExtensions == 1 ? 100 : 70);
                         elapsed = Stopwatch.GetElapsedTime(blockedAt.Value);
                     }
-                    else throw new IOException("QUIC video send queue stopped making progress");
+                    else throw new QuicVideoQueueTimeoutException((int)elapsed.TotalMilliseconds, initial?.RttMicroseconds);
                 }
                 waitTimeout = limit > elapsed ? limit - elapsed : TimeSpan.FromMilliseconds(1);
             }

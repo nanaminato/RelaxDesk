@@ -17,6 +17,7 @@ internal static class QuicStreamChecks
     public static async Task Run()
     {
         await NativeQuicWaitChecks.Run();
+        CheckVideoCredit();
         var route = new DefaultNetworkChange(null);
         if (route.Observe(41, true) || route.Observe(41, true) ||
             route.Observe(42, false) || !route.Observe(43, true) || route.Observe(43, true) ||
@@ -53,6 +54,31 @@ internal static class QuicStreamChecks
         await CheckRelayRecoveryErrors();
         if (OperatingSystem.IsWindows() && QuicListener.IsSupported)
             await ProbeStreams();
+    }
+
+    private static void CheckVideoCredit()
+    {
+        const int ceiling = 20_000_000;
+        var policy = new QuicBitrateController();
+        policy.Observe(new QuicSendStatistics(100, 0), 10_000);
+        int clean = policy.RecommendedVideoSendLimit(ceiling, 10_000);
+        policy.Observe(new QuicSendStatistics(200, 0), 400_000);
+        int delayed = policy.RecommendedVideoSendLimit(ceiling, 400_000);
+        if (delayed >= clean || delayed < 32 || clean >= 248 || policy.Target(ceiling) != ceiling)
+            throw new IOException("A delayed ACK window increased video backlog or reduced encoder bitrate");
+        for (ulong i = 1; i <= 3; i++)
+        {
+            policy.Observe(new QuicSendStatistics(200 + 100 * i, 0), 10_000);
+            if (policy.RecommendedVideoSendLimit(ceiling, 10_000) != (i < 3 ? delayed : clean))
+                throw new IOException("Video send credit reopened without three clean windows");
+        }
+
+        if (QuicBitrateController.CreditWaitMilliseconds(null) != 180 ||
+            QuicBitrateController.CreditWaitMilliseconds(new(5_000, 1_000, 0, 0, 0)) != 180 ||
+            QuicBitrateController.CreditWaitMilliseconds(new(220_000, 20_000, 0, 0, 0)) != 300 ||
+            QuicBitrateController.CreditWaitMilliseconds(new(uint.MaxValue, uint.MaxValue, 0, 0, 0)) != 450)
+            throw new IOException("Video send credit deadline not bounded for RTT and jitter");
+        Console.WriteLine($"PASS QUIC credit clean={clean} delayed={delayed}, bounded stall detection and recovery");
     }
 
     private sealed class RelayErrorHandler(Func<HttpResponseMessage> response) : HttpMessageHandler

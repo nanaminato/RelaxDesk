@@ -554,7 +554,8 @@ extern "C" __declspec(dllexport) int rd_quic_stream_wait(rd::ReliableStream* str
 
 extern "C" __declspec(dllexport) int rd_quic_stream_set_priority(rd::ReliableStream* stream, uint16_t priority) {
     if (QUIC_FAILED(stream->api->SetParam(stream->handle, QUIC_PARAM_STREAM_PRIORITY, sizeof(priority), &priority))) return -1;
-    if (priority == 0) stream->EnableFileWindow(); // QuicAttachment.FilePriority
+    if (priority == 0) stream->SetSendWindow(32); // QuicAttachment.FilePriority
+    if (priority == UINT16_MAX) stream->SetSendWindow(4); // QuicAttachment.ControlPriority
     return 0;
 }
 

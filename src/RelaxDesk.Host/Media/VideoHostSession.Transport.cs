@@ -435,6 +435,7 @@ internal static partial class VideoHostSession
                                 _quicRecoveryControl!.Stage(new TrafficAccountingStream(recoveredControl, sharedCounters: _controlCounters));
                                 Volatile.Write(ref _preparedRecoveryControl, attempt);
                             }
+                            candidate.SetVideoSendLimit(QuicBitrateController.InitialSendLimit);
                             var path = new RecoveredPath(candidate, new DatagramVideoChannel(budget,
                                 candidate.SendVideoWithStallLimitAsync, candidate.ReceiveAsync, _displayVersion != 0, _video is not null,
                                 recoveryDiagnostic: message => HostSessionLog.Write($"{message} attempt={attempt}"))
@@ -586,7 +587,7 @@ internal static partial class VideoHostSession
             WindowsQuicDatagrams? previous = null;
             long nextQuality = Environment.TickCount64 + 1000;
             long previousWritten = 0, unchangedSince = 0;
-            int lastAppliedSendLimit = 248;
+            int lastAppliedSendLimit = QuicBitrateController.InitialSendLimit;
             bool quietReported = false;
             using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(_standbyVideo is null ? 1000 : 100));
             while (await timer.WaitForNextTickAsync(_session!.Token))
@@ -598,7 +599,7 @@ internal static partial class VideoHostSession
                 {
                     previous = source;
                     watch = new QuicReturnPathWatch(recovered is null ? null : now);
-                    lastAppliedSendLimit = 248;
+                    lastAppliedSendLimit = QuicBitrateController.InitialSendLimit;
                 }
                 var snapshot = source?.ReadPathStatistics();
                 if (_standbyVideo is not null && source is not null &&
@@ -616,7 +617,8 @@ internal static partial class VideoHostSession
                 nextQuality = now + 1000;
                 long waitMs = (long)Stopwatch.GetElapsedTime(0, Interlocked.Read(ref _captureBackpressureTicks)).TotalMilliseconds;
                 long written = Interlocked.Read(ref _lastVideoWritten);
-                recovered?.Adaptation.ObserveProducerWait(now, waitMs, written);
+                if (source is not null)
+                    (recovered?.Adaptation ?? _adaptation)?.ObserveProducerWait(now, waitMs, written);
                 // A static desktop is legal. Emit one progress snapshot, not an error or reconnect.
                 if (written != previousWritten)
                 {
@@ -751,6 +753,18 @@ internal static partial class VideoHostSession
             catch (ChannelClosedException) when (_session!.IsCancellationRequested) { }
         }
 
+        private static void LogDatagramFailure(Exception error, long attempt, long sequence, long start, int bytes)
+        {
+            string cause = error switch
+            {
+                DatagramFrameSizeException => "size",
+                QuicVideoQueueTimeoutException timeout => $"credit_timeout blocked_ms={timeout.BlockedMilliseconds} rtt_us={timeout.RttMicroseconds}",
+                OperationCanceledException => "deadline_or_path_cancelled",
+                _ => error.GetType().Name
+            };
+            HostSessionLog.Write($"quic_send_failed attempt={attempt} frame={sequence} bytes={bytes} elapsed_ms={(long)Stopwatch.GetElapsedTime(start).TotalMilliseconds} cause={cause}");
+        }
+
         private async Task RunMediaSenderAsync()
         {
             bool usingStandby = _quicBudget == 0 && _standbyVideo is not null && !_directTcpStandby;
@@ -783,10 +797,12 @@ internal static partial class VideoHostSession
                         {
                             using var heartbeat = CancellationTokenSource.CreateLinkedTokenSource(_session!.Token);
                             heartbeat.CancelAfter(DatagramVideoChannel.HeartbeatInterval);
+                            long heartbeatStart = Stopwatch.GetTimestamp();
                             try { await udp.SendHeartbeat(heartbeat.Token); }
                             catch (Exception error) when (_standbyVideo is not null && !_session.IsCancellationRequested &&
                                 QuicDatagramAttachment.Recoverable(error))
                             {
+                                LogDatagramFailure(error, heartbeatPath?.Sequence ?? 0, 0, heartbeatStart, 0);
                                 if (usingRecoveredUdp) AbortRecoveredPath(heartbeatPath, "udp-host-send-interrupted");
                                 else RequestTcpFallback("udp-host-send-interrupted");
                             }
@@ -939,14 +955,14 @@ internal static partial class VideoHostSession
                     }
                     catch (Exception error) when (usingRecoveredUdp && !_session!.IsCancellationRequested && QuicDatagramAttachment.Recoverable(error))
                     {
-                        HostSessionLog.WriteSample($"video_send_failed frame={frame.Sequence} video={frame.VideoGeneration} path=recovered_udp type={error.GetType().Name}");
+                        LogDatagramFailure(error, candidate!.Sequence, frame.Sequence, sendStart, frameBytes);
                         AbortRecoveredPath(candidate, error is DatagramFrameSizeException ? "udp-frame-too-large" : "udp-host-send-interrupted");
                         continue;
                     }
                     catch (Exception error) when (!usingStandby && _standbyVideo is not null && !_session!.IsCancellationRequested &&
                         QuicDatagramAttachment.Recoverable(error))
                     {
-                        HostSessionLog.WriteSample($"video_send_failed frame={frame.Sequence} video={frame.VideoGeneration} path=initial_udp type={error.GetType().Name}");
+                        if (!_directTcpStandby) LogDatagramFailure(error, 0, frame.Sequence, sendStart, frameBytes);
                         RequestTcpFallback(_directTcpStandby ? TcpVideoFallbackProtocol.Reason :
                             error is DatagramFrameSizeException ? "udp-frame-too-large" : "udp-host-send-interrupted");
                         if (error is not DatagramFrameSizeException || !independentlyDecodable)

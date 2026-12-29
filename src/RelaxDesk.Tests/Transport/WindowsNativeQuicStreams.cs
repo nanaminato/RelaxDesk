@@ -38,9 +38,9 @@ internal static class WindowsNativeQuicStreams
             using var bounded = CancellationTokenSource.CreateLinkedTokenSource(ct);
             bounded.CancelAfter(TimeSpan.FromSeconds(2));
             var fast = bounded.Token;
-            using var control = await viewer.OpenReliableStream(fast);
+            using var control = await viewer.OpenReliableStream(fast, QuicAttachment.ControlPriority);
             await Wire.Write(control, new("ping-v2", 1), fast);
-            using var controlPeer = await host.AcceptReliableStream(fast);
+            using var controlPeer = await host.AcceptReliableStream(fast, QuicAttachment.ControlPriority);
             if (await Wire.Read(controlPeer, fast) != new Packet("ping-v2", 1)) throw new IOException("Native control crossed channels");
             await Wire.Write(controlPeer, new("pong-v2", 1), fast);
             if (await Wire.Read(control, fast) != new Packet("pong-v2", 1)) throw new IOException("Native control did not respond");

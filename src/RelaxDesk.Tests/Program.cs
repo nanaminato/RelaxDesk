@@ -512,7 +512,7 @@ Check(QuicBitrateController.FramesPerSecond(30, 64_000) == 5);
 Check(QuicBitrateController.FramesPerSecond(5, 64_000) == 5);
 adaptive.Observe(new QuicSendStatistics(100, 0));
 Check(adaptive.AudioBitrate == 128_000 && adaptive.AudioLossPercent == 0 &&
-    adaptive.RecommendedVideoSendLimit(8_000_000, 20_000) == 248);
+    adaptive.RecommendedVideoSendLimit(8_000_000, 20_000) == QuicBitrateController.InitialSendLimit);
 adaptive.Observe(new QuicSendStatistics(200, 8));
 Check(adaptive.Target(8_000_000) == 8_000_000 && adaptive.AudioBitrate == 48_000 && adaptive.AudioLossPercent == 8 &&
     adaptive.RecommendedVideoSendLimit(8_000_000, 20_000) < 248);
