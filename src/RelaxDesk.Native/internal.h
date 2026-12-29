@@ -50,15 +50,26 @@ struct desktop_color {
     float white_nits=80;
 };
 struct desktop_converter {
+    struct direct_entry {
+        ID3D11Texture2D* source=nullptr;
+        UINT width=0,height=0;
+        DXGI_FORMAT format=DXGI_FORMAT_UNKNOWN;
+        ComPtr<ID3D11ShaderResourceView> view;
+    };
     ComPtr<ID3D11Texture2D> readable;
     ComPtr<ID3D11ShaderResourceView> view;
-    ComPtr<ID3D11ShaderResourceView> direct_view;
-    ID3D11Texture2D* direct_source=nullptr;
+    direct_entry direct_cache[4]{};
+    size_t direct_next=0;
     ComPtr<ID3D11RenderTargetView> cached_rtv;
     ID3D11Texture2D* cached_rtv_target=nullptr;
+    ComPtr<ID3D10Multithread> multithread;
+    ID3D11DeviceContext* multithread_ctx=nullptr;
     ComPtr<ID3D11VertexShader> vertex;
     ComPtr<ID3D11PixelShader> pixel;
     ComPtr<ID3D11Buffer> constants;
+    UINT last_kind=0;
+    float last_white=0,last_shoulder=0,last_headroom=0;
+    bool constants_valid=false;
     void convert(gpu& graphics,ID3D11Texture2D* source,ID3D11Texture2D* target,const desktop_color& color,float shoulder=.8f);
 };
 struct hdr_capture;
@@ -66,10 +77,12 @@ struct capture_context {
     std::wstring selected_device;
     resource_counter tracked{0};
     runtime lifetime; gpu graphics;
+    ComPtr<IDXGIFactory1> dxgi_factory;
     ComPtr<IDXGIOutputDuplication> duplication;
     std::shared_ptr<hdr_capture> hdr_session;
     // WGC owns its pool. Keep one private linear frame only for opted-in sessions.
     bool retain_hdr = false;
+    bool sdr_dirty = false;
     ComPtr<ID3D11Texture2D> linear_hdr;
     ComPtr<ID3D11Texture2D> texture, staging;
     std::vector<RECT> dirty; std::vector<DXGI_OUTDUPL_MOVE_RECT> moves; std::vector<uint8_t> pointer;
@@ -86,6 +99,7 @@ struct capture_context {
     DXGI_FORMAT source_format=DXGI_FORMAT_UNKNOWN;
     ULONGLONG color_checked=0;
     uint32_t preferred_frame_rate=0;
+    void ensure_sdr_texture();
     void refresh_color(DXGI_COLOR_SPACE_TYPE space);
     void start_hdr_capture();
     void set_frame_rate(uint32_t frames_per_second);

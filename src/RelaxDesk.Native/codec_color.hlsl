@@ -1,6 +1,15 @@
 Texture2D<float4> srcBgra : register(t0);
+#ifdef USE_TEX_ARRAY
+Texture2DArray<float>  texY    : register(t0);
+Texture2DArray<float2> texUV   : register(t1);
+#define LOAD_Y(p)  texY.Load(int4((p), 0, 0))
+#define LOAD_UV(p) texUV.Load(int4((p), 0, 0))
+#else
 Texture2D<float>  texY    : register(t0);
 Texture2D<float2> texUV   : register(t1);
+#define LOAD_Y(p)  texY.Load(int3((p), 0))
+#define LOAD_UV(p) texUV.Load(int3((p), 0))
+#endif
 
 cbuffer CodecColorParams : register(b0) {
     int2 srcSize;
@@ -82,7 +91,7 @@ float2 ps_encode_uv(float4 pos : SV_Position) : SV_Target {
 
 float4 ps_decode_bgra(float4 pos : SV_Position) : SV_Target {
     int2 sp = clamp(int2(pos.xy), int2(0, 0), srcSize - 1);
-    float curY = texY.Load(int3(sp, 0)) * 255.0;
+    float curY = LOAD_Y(sp) * 255.0;
     float2 uvCoord = (float2(sp) + 0.5) * 0.5 - 0.5;
     int2 c0 = int2(floor(uvCoord));
     float2 f = uvCoord - float2(c0);
@@ -100,14 +109,14 @@ float4 ps_decode_bgra(float4 pos : SV_Position) : SV_Target {
     for (int k = 0; k < 4; ++k) {
         int2 yb = pts[k] * 2;
         float yBlock = 0.25 * (
-            texY.Load(int3(yb, 0)) +
-            texY.Load(int3(yb + int2(1, 0), 0)) +
-            texY.Load(int3(yb + int2(0, 1), 0)) +
-            texY.Load(int3(yb + int2(1, 1), 0))) * 255.0;
+            LOAD_Y(yb) +
+            LOAD_Y(yb + int2(1, 0)) +
+            LOAD_Y(yb + int2(0, 1)) +
+            LOAD_Y(yb + int2(1, 1))) * 255.0;
         float dy = curY - yBlock;
         float rw = 1.0 / (1.0 + (dy * dy) / (14.0 * 14.0));
         float w = sw[k] * rw + 1e-5;
-        uvSum += texUV.Load(int3(pts[k], 0)) * 255.0 * w;
+        uvSum += LOAD_UV(pts[k]) * 255.0 * w;
         wSum += w;
     }
     float2 uv = uvSum / wSum;

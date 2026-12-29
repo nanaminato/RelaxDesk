@@ -30,7 +30,7 @@ find_program(FXC_EXECUTABLE NAMES fxc HINTS ${sdk_bin_dirs} REQUIRED)
 function(compile_shader source entry profile name flags)
     set(header "${CMAKE_CURRENT_BINARY_DIR}/${name}.h")
     add_custom_command(OUTPUT "${header}"
-        COMMAND "${FXC_EXECUTABLE}" /nologo "${flags}" /T "${profile}" /E "${entry}"
+        COMMAND "${FXC_EXECUTABLE}" /nologo "${flags}" ${ARGN} /T "${profile}" /E "${entry}"
                 /Fh "${header}" /Vn "${name}_bytecode" "${CMAKE_CURRENT_SOURCE_DIR}/${source}"
         DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/${source}" "${FXC_EXECUTABLE}"
         VERBATIM)
@@ -41,11 +41,18 @@ foreach(stage IN ITEMS vs ps)
     compile_shader(video_render.hlsl "${stage}" "${stage}_5_0" "video_${stage}" /O3)
     compile_shader(cursor_render.hlsl "${stage}" "${stage}_4_0" "cursor_${stage}" /Ges)
 endforeach()
+compile_shader(cursor_render.hlsl ps_blend ps_4_0 cursor_blend_ps /Ges)
+compile_shader(video_render.hlsl ps ps_5_0 video_ps_arr /O3 /DUSE_TEX_ARRAY=1)
 compile_shader(video_render.hlsl ps_hdr ps_5_0 video_hdr_ps /O3)
+compile_shader(video_render.hlsl ps_hdr ps_5_0 video_hdr_ps_arr /O3 /DUSE_TEX_ARRAY=1)
+compile_shader(video_render.hlsl ps_nv12_to_rgb ps_5_0 video_nv12_rgb_ps /O3)
+compile_shader(video_render.hlsl ps_nv12_to_rgb ps_5_0 video_nv12_rgb_arr_ps /O3 /DUSE_TEX_ARRAY=1)
+compile_shader(video_render.hlsl ps_scale_rgb ps_5_0 video_scale_rgb_ps /O3)
 compile_shader(codec_color.hlsl vs vs_5_0 codec_vs /O3)
 compile_shader(codec_color.hlsl ps_encode_y ps_5_0 codec_encode_y /O3)
 compile_shader(codec_color.hlsl ps_encode_uv ps_5_0 codec_encode_uv /O3)
 compile_shader(codec_color.hlsl ps_decode_bgra ps_5_0 codec_decode_bgra /O3)
+compile_shader(codec_color.hlsl ps_decode_bgra ps_5_0 codec_decode_bgra_arr /O3 /DUSE_TEX_ARRAY=1)
 compile_shader(desktop_color.hlsl vs vs_4_0 desktop_vs /Ges)
 compile_shader(desktop_color.hlsl ps ps_4_0 desktop_ps /Ges)
 

@@ -14,9 +14,15 @@
 namespace {
 #include "cursor_vs.h"
 #include "cursor_ps.h"
+#include "cursor_blend_ps.h"
 #include "video_vs.h"
 #include "video_ps.h"
+#include "video_ps_arr.h"
 #include "video_hdr_ps.h"
+#include "video_hdr_ps_arr.h"
+#include "video_nv12_rgb_ps.h"
+#include "video_nv12_rgb_arr_ps.h"
+#include "video_scale_rgb_ps.h"
 struct window_dpi_scope {
     DPI_AWARENESS_CONTEXT previous;
     explicit window_dpi_scope(HWND hwnd):previous(SetThreadDpiAwarenessContext(GetWindowDpiAwarenessContext(hwnd))){}
@@ -48,18 +54,19 @@ struct renderer_context {
     ComPtr<ID3D11VideoContext> video_commands;
     ComPtr<ID3D11VideoProcessorEnumerator> enumerator;
     ComPtr<ID3D11VideoProcessor> processor;
-    ComPtr<ID3D11Texture2D> backbuffer,shape_texture,cursor_background,nv12_srv_copy;
+    ComPtr<ID3D11Texture2D> backbuffer,shape_texture,cursor_background,nv12_srv_copy,scaled_rgb_tex;
     ComPtr<ID3D11VideoProcessorOutputView> output_view;
-    ComPtr<ID3D11RenderTargetView> render_target;
-    ComPtr<ID3D11ShaderResourceView> shape_view,background_view,nv12_copy_y,nv12_copy_uv;
+    ComPtr<ID3D11RenderTargetView> render_target,scaled_rgb_rtv;
+    ComPtr<ID3D11ShaderResourceView> shape_view,background_view,nv12_copy_y,nv12_copy_uv,scaled_rgb_srv;
     struct nv12_srv_pair { ComPtr<ID3D11ShaderResourceView> y, uv; };
     ID3D11Texture2D* cached_video_tex=nullptr;
     std::vector<nv12_srv_pair> cached_video_srvs;
     ComPtr<ID3D11VertexShader> vertex,video_vs;
-    ComPtr<ID3D11PixelShader> pixel,video_ps;
+    ComPtr<ID3D11PixelShader> pixel,cursor_blend_ps,video_ps,video_ps_arr,video_nv12_rgb_ps,video_nv12_rgb_arr_ps,video_scale_rgb_ps;
+    ComPtr<ID3D11BlendState> cursor_blend_state;
     ComPtr<ID3D11Buffer> constants,video_constants;
     ComPtr<ID3D11RasterizerState> rasterizer;
-    UINT width=0,height=0,source_width=0,source_height=0,copy_width=0,copy_height=0;
+    UINT width=0,height=0,source_width=0,source_height=0,copy_width=0,copy_height=0,scaled_rgb_width=0,scaled_rgb_height=0;
     UINT shape_width=0,shape_height=0,shape_type=0,shape_pitch=0,background_width=0,background_height=0;
     std::vector<uint8_t> shape_bytes;
     rd_render_timing timing{};
@@ -158,6 +165,17 @@ struct renderer_context {
         if(vertex)return;
         check(graphics.device->CreateVertexShader(cursor_vs_bytecode,sizeof(cursor_vs_bytecode),nullptr,&vertex),"cursor VS");
         check(graphics.device->CreatePixelShader(cursor_ps_bytecode,sizeof(cursor_ps_bytecode),nullptr,&pixel),"cursor PS");
+        check(graphics.device->CreatePixelShader(cursor_blend_ps_bytecode,sizeof(cursor_blend_ps_bytecode),nullptr,&cursor_blend_ps),"cursor blend PS");
+        D3D11_BLEND_DESC blend{};
+        blend.RenderTarget[0].BlendEnable=TRUE;
+        blend.RenderTarget[0].SrcBlend=D3D11_BLEND_SRC_ALPHA;
+        blend.RenderTarget[0].DestBlend=D3D11_BLEND_INV_SRC_ALPHA;
+        blend.RenderTarget[0].BlendOp=D3D11_BLEND_OP_ADD;
+        blend.RenderTarget[0].SrcBlendAlpha=D3D11_BLEND_ONE;
+        blend.RenderTarget[0].DestBlendAlpha=D3D11_BLEND_ZERO;
+        blend.RenderTarget[0].BlendOpAlpha=D3D11_BLEND_OP_ADD;
+        blend.RenderTarget[0].RenderTargetWriteMask=D3D11_COLOR_WRITE_ENABLE_ALL;
+        check(graphics.device->CreateBlendState(&blend,&cursor_blend_state),"cursor blend state");
         D3D11_BUFFER_DESC buffer{};buffer.ByteWidth=48;buffer.Usage=D3D11_USAGE_DEFAULT;buffer.BindFlags=D3D11_BIND_CONSTANT_BUFFER;check(graphics.device->CreateBuffer(&buffer,nullptr,&constants),"cursor constants");
         D3D11_RASTERIZER_DESC state{};state.FillMode=D3D11_FILL_SOLID;state.CullMode=D3D11_CULL_NONE;state.DepthClipEnable=TRUE;check(graphics.device->CreateRasterizerState(&state,&rasterizer),"cursor rasterizer");
     }
@@ -167,12 +185,21 @@ struct renderer_context {
             shaders();
             if(SUCCEEDED(graphics.device->CreateVertexShader(video_vs_bytecode,sizeof(video_vs_bytecode),nullptr,&video_vs))&&
                SUCCEEDED(graphics.device->CreatePixelShader(hdr ? video_hdr_ps_bytecode : video_ps_bytecode,
-                   hdr ? sizeof(video_hdr_ps_bytecode) : sizeof(video_ps_bytecode),nullptr,&video_ps))){
+                   hdr ? sizeof(video_hdr_ps_bytecode) : sizeof(video_ps_bytecode),nullptr,&video_ps))&&
+               SUCCEEDED(graphics.device->CreatePixelShader(hdr ? video_hdr_ps_arr_bytecode : video_ps_arr_bytecode,
+                   hdr ? sizeof(video_hdr_ps_arr_bytecode) : sizeof(video_ps_arr_bytecode),nullptr,&video_ps_arr))){
+                if(!hdr){
+                    graphics.device->CreatePixelShader(video_nv12_rgb_ps_bytecode,sizeof(video_nv12_rgb_ps_bytecode),nullptr,&video_nv12_rgb_ps);
+                    graphics.device->CreatePixelShader(video_nv12_rgb_arr_ps_bytecode,sizeof(video_nv12_rgb_arr_ps_bytecode),nullptr,&video_nv12_rgb_arr_ps);
+                    graphics.device->CreatePixelShader(video_scale_rgb_ps_bytecode,sizeof(video_scale_rgb_ps_bytecode),nullptr,&video_scale_rgb_ps);
+                }
                 D3D11_BUFFER_DESC bd{};bd.ByteWidth=sizeof(video_constants_data);bd.Usage=D3D11_USAGE_DEFAULT;bd.BindFlags=D3D11_BIND_CONSTANT_BUFFER;
                 hlsl_video_ready=SUCCEEDED(graphics.device->CreateBuffer(&bd,nullptr,&video_constants));
             }
         }
-        if(!hlsl_video_ready||tex_desc.Format!=(hdr ? DXGI_FORMAT_P010 : DXGI_FORMAT_NV12))return false;
+        return hlsl_video_ready&&tex_desc.Format==(hdr ? DXGI_FORMAT_P010 : DXGI_FORMAT_NV12);
+    }
+    bool ensure_nv12_srv_copy(const D3D11_TEXTURE2D_DESC& tex_desc){
         if(!nv12_srv_copy||copy_width!=tex_desc.Width||copy_height!=tex_desc.Height){
             nv12_copy_y.Reset();nv12_copy_uv.Reset();nv12_srv_copy.Reset();
             D3D11_TEXTURE2D_DESC nd{};nd.Width=tex_desc.Width;nd.Height=tex_desc.Height;nd.MipLevels=nd.ArraySize=1;nd.Format=tex_desc.Format;nd.SampleDesc.Count=1;nd.BindFlags=D3D11_BIND_SHADER_RESOURCE;
@@ -188,12 +215,27 @@ struct renderer_context {
         }
         return true;
     }
-    void pointer(const uint8_t* metadata,UINT bytes,float scale_x,float scale_y,float origin_x,float origin_y,const RECT& clip){
+    bool ensure_scaled_rgb(UINT rw,UINT rh){
+        if(!scaled_rgb_tex||scaled_rgb_width!=rw||scaled_rgb_height!=rh){
+            scaled_rgb_srv.Reset();scaled_rgb_rtv.Reset();scaled_rgb_tex.Reset();
+            D3D11_TEXTURE2D_DESC rd{};rd.Width=rw;rd.Height=rh;rd.MipLevels=rd.ArraySize=1;
+            rd.Format=DXGI_FORMAT_B8G8R8A8_UNORM;rd.SampleDesc.Count=1;
+            rd.BindFlags=D3D11_BIND_RENDER_TARGET|D3D11_BIND_SHADER_RESOURCE;
+            if(FAILED(graphics.device->CreateTexture2D(&rd,nullptr,&scaled_rgb_tex)))return false;
+            if(FAILED(graphics.device->CreateRenderTargetView(scaled_rgb_tex.Get(),nullptr,&scaled_rgb_rtv))||
+               FAILED(graphics.device->CreateShaderResourceView(scaled_rgb_tex.Get(),nullptr,&scaled_rgb_srv))){
+                scaled_rgb_srv.Reset();scaled_rgb_rtv.Reset();scaled_rgb_tex.Reset();return false;
+            }
+            scaled_rgb_width=rw;scaled_rgb_height=rh;
+        }
+        return true;
+    }
+    void pointer(const uint8_t* metadata,UINT bytes,float scale_x,float scale_y,float origin_x,float origin_y,const RECT& clip,bool rtv_bound){
         if(bytes<64||bytes>1024*1024)check(E_INVALIDARG,"renderer metadata size");
         auto field=[&](UINT i){int32_t value;memcpy(&value,metadata+i*4,4);return value;};
         int dirty=field(1),moves=field(2),shape_size=field(3);
         if(field(0)!=1||dirty<0||moves<0||shape_size<0||dirty%16||moves%24||static_cast<uint64_t>(64)+dirty+moves+shape_size!=bytes)check(E_INVALIDARG,"renderer metadata framing");
-        if(!field(6)||!shape_size)return;
+        if(!field(6)||!shape_size){if(rtv_bound)graphics.commands->OMSetRenderTargets(0,nullptr,nullptr);return;}
         UINT type=static_cast<UINT>(field(7)),w=static_cast<UINT>(field(8)),full_height=static_cast<UINT>(field(9)),pitch=static_cast<UINT>(field(10));
         bool mono=type==1;UINT h=mono?full_height/2:full_height;
         if((type!=1&&type!=2&&type!=4)||!w||w>4096||!h||full_height>8192||!pitch||static_cast<uint64_t>(pitch)*full_height>shape_size||(mono?(full_height%2||pitch<(w+7)/8):pitch<w*4))check(E_INVALIDARG,"renderer pointer bounds");
@@ -205,7 +247,7 @@ struct renderer_context {
         // Clamp in floating point before conversion: a hostile peer can send INT_MIN/MAX pointer coordinates.
         int left=static_cast<int>(std::clamp(floor(static_cast<double>(x)),static_cast<double>(clip.left),static_cast<double>(clip.right))),top=static_cast<int>(std::clamp(floor(static_cast<double>(y)),static_cast<double>(clip.top),static_cast<double>(clip.bottom)));
         int right=static_cast<int>(std::clamp(ceil(static_cast<double>(x+sw)),static_cast<double>(clip.left),static_cast<double>(clip.right))),bottom=static_cast<int>(std::clamp(ceil(static_cast<double>(y+sh)),static_cast<double>(clip.top),static_cast<double>(clip.bottom)));
-        if(right<=left||bottom<=top)return;
+        if(right<=left||bottom<=top){if(rtv_bound)graphics.commands->OMSetRenderTargets(0,nullptr,nullptr);return;}
         shaders();
         if(!shape_same){
             shape_view.Reset();shape_texture.Reset();shape_bytes.assign(source,source+shape_size);shape_width=w;shape_height=h;shape_type=type;shape_pitch=pitch;
@@ -216,14 +258,30 @@ struct renderer_context {
             D3D11_SUBRESOURCE_DATA initial{source,mono?w*4:pitch,0};check(graphics.device->CreateTexture2D(&desc,&initial,&shape_texture),"pointer texture");check(graphics.device->CreateShaderResourceView(shape_texture.Get(),nullptr,&shape_view),"pointer SRV");timing.cursor_upload_bytes+=static_cast<uint64_t>(w)*h*4;
         }
         UINT bw=static_cast<UINT>(right-left),bh=static_cast<UINT>(bottom-top);
+        struct parameters{float rect[4];int clip[4];UINT details[4];} values{{x,y,sw,sh},{left,top,right,bottom},{type,w,h,0}};
+        graphics.commands->UpdateSubresource(constants.Get(),0,nullptr,&values,0,0);
+        ID3D11Buffer* buffer=constants.Get();
+        D3D11_VIEWPORT viewport{static_cast<float>(left),static_cast<float>(top),static_cast<float>(bw),static_cast<float>(bh),0,1};
+        if(type==2){
+            if(!rtv_bound){ID3D11RenderTargetView* target=render_target.Get();graphics.commands->OMSetRenderTargets(1,&target,nullptr);}
+            graphics.commands->OMSetBlendState(cursor_blend_state.Get(),nullptr,0xffffffff);
+            graphics.commands->IASetInputLayout(nullptr);graphics.commands->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+            graphics.commands->VSSetShader(vertex.Get(),nullptr,0);graphics.commands->PSSetShader(cursor_blend_ps.Get(),nullptr,0);
+            graphics.commands->PSSetConstantBuffers(0,1,&buffer);
+            ID3D11ShaderResourceView* s_view=shape_view.Get();graphics.commands->PSSetShaderResources(0,1,&s_view);
+            graphics.commands->RSSetState(rasterizer.Get());graphics.commands->RSSetViewports(1,&viewport);
+            graphics.commands->Draw(3,0);
+            ID3D11ShaderResourceView* empty=nullptr;graphics.commands->PSSetShaderResources(0,1,&empty);
+            graphics.commands->OMSetBlendState(nullptr,nullptr,0xffffffff);
+            graphics.commands->OMSetRenderTargets(0,nullptr,nullptr);
+            return;
+        }
         if(!cursor_background||bw!=background_width||bh!=background_height){background_view.Reset();cursor_background.Reset();background_width=bw;background_height=bh;
             D3D11_TEXTURE2D_DESC desc{};desc.Width=bw;desc.Height=bh;desc.MipLevels=desc.ArraySize=1;desc.Format=output_format();desc.SampleDesc.Count=1;desc.BindFlags=D3D11_BIND_SHADER_RESOURCE;check(graphics.device->CreateTexture2D(&desc,nullptr,&cursor_background),"pointer background texture");check(graphics.device->CreateShaderResourceView(cursor_background.Get(),nullptr,&background_view),"pointer background SRV");}
         graphics.commands->OMSetRenderTargets(0,nullptr,nullptr);D3D11_BOX box{static_cast<UINT>(left),static_cast<UINT>(top),0,static_cast<UINT>(right),static_cast<UINT>(bottom),1};graphics.commands->CopySubresourceRegion(cursor_background.Get(),0,0,0,0,backbuffer.Get(),0,&box);
-        struct parameters{float rect[4];int clip[4];UINT details[4];} values{{x,y,sw,sh},{left,top,right,bottom},{type,w,h,0}};
-        graphics.commands->UpdateSubresource(constants.Get(),0,nullptr,&values,0,0);
         ID3D11RenderTargetView* target=render_target.Get();graphics.commands->OMSetRenderTargets(1,&target,nullptr);graphics.commands->OMSetBlendState(nullptr,nullptr,0xffffffff);
-        graphics.commands->IASetInputLayout(nullptr);graphics.commands->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);graphics.commands->VSSetShader(vertex.Get(),nullptr,0);graphics.commands->PSSetShader(pixel.Get(),nullptr,0);ID3D11Buffer* buffer=constants.Get();graphics.commands->PSSetConstantBuffers(0,1,&buffer);
-        ID3D11ShaderResourceView* views[]={shape_view.Get(),background_view.Get()};graphics.commands->PSSetShaderResources(0,2,views);D3D11_VIEWPORT viewport{static_cast<float>(left),static_cast<float>(top),static_cast<float>(bw),static_cast<float>(bh),0,1};graphics.commands->RSSetState(rasterizer.Get());graphics.commands->RSSetViewports(1,&viewport);graphics.commands->Draw(3,0);
+        graphics.commands->IASetInputLayout(nullptr);graphics.commands->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);graphics.commands->VSSetShader(vertex.Get(),nullptr,0);graphics.commands->PSSetShader(pixel.Get(),nullptr,0);graphics.commands->PSSetConstantBuffers(0,1,&buffer);
+        ID3D11ShaderResourceView* views[]={shape_view.Get(),background_view.Get()};graphics.commands->PSSetShaderResources(0,2,views);graphics.commands->RSSetState(rasterizer.Get());graphics.commands->RSSetViewports(1,&viewport);graphics.commands->Draw(3,0);
         ID3D11ShaderResourceView* empty[]={nullptr,nullptr};graphics.commands->PSSetShaderResources(0,2,empty);graphics.commands->OMSetRenderTargets(0,nullptr,nullptr);
     }
     // Snapshots and test pixels have a BGRA8 contract even when presenting scRGB.
@@ -263,11 +321,11 @@ struct renderer_context {
         float ox=view.destination_x-view.source_x*sx,oy=view.destination_y-view.source_y*sy;
         RECT destination{view.destination_x,view.destination_y,view.destination_x+view.destination_width,view.destination_y+view.destination_height};
         D3D11_TEXTURE2D_DESC tex_desc{};frame.texture->GetDesc(&tex_desc);
+        ID3D11ShaderResourceView* y_srv_ptr=nullptr;
+        ID3D11ShaderResourceView* uv_srv_ptr=nullptr;
+        bool use_array=false;
         if(ensure_video_shaders(tex_desc)){
-            ID3D11ShaderResourceView* y_srv_ptr=nullptr;
-            ID3D11ShaderResourceView* uv_srv_ptr=nullptr;
-            // The HDR shader declares Texture2D. Array slices use the bounded single-texture copy.
-            if((!hdr || tex_desc.ArraySize == 1) && (tex_desc.BindFlags&D3D11_BIND_SHADER_RESOURCE)&&frame.subresource<tex_desc.ArraySize){
+            if((tex_desc.BindFlags&D3D11_BIND_SHADER_RESOURCE)&&frame.subresource<tex_desc.ArraySize){
                 if(cached_video_tex!=frame.texture.Get()||cached_video_srvs.size()!=tex_desc.ArraySize){
                     cached_video_srvs.clear();
                     cached_video_srvs.resize(tex_desc.ArraySize);
@@ -293,11 +351,15 @@ struct renderer_context {
                 }
                 y_srv_ptr=cached.y.Get();
                 uv_srv_ptr=cached.uv.Get();
+                use_array=tex_desc.ArraySize>1;
             }
-            if(!y_srv_ptr||!uv_srv_ptr){
+            if((!y_srv_ptr||!uv_srv_ptr)&&ensure_nv12_srv_copy(tex_desc)){
                 graphics.commands->CopySubresourceRegion(nv12_srv_copy.Get(),0,0,0,0,frame.texture.Get(),frame.subresource,nullptr);
-                y_srv_ptr=nv12_copy_y.Get();uv_srv_ptr=nv12_copy_uv.Get();
+                y_srv_ptr=nv12_copy_y.Get();uv_srv_ptr=nv12_copy_uv.Get();use_array=false;
             }
+        }
+        bool rtv_bound=false;
+        if(y_srv_ptr&&uv_srv_ptr){
             int exact=(view.source_width==view.destination_width&&view.source_height==view.destination_height)?1:0;
             video_constants_data cb_values{
                 {static_cast<int>(frame.width),static_cast<int>(frame.height)},
@@ -309,24 +371,53 @@ struct renderer_context {
                 {region.left,region.top,region.right,region.bottom}
             };
             graphics.commands->UpdateSubresource(video_constants.Get(),0,nullptr,&cb_values,0,0);
-            ID3D11RenderTargetView* target_rtv=render_target.Get();
-            graphics.commands->OMSetRenderTargets(1,&target_rtv,nullptr);
             graphics.commands->OMSetBlendState(nullptr,nullptr,0xffffffff);
             graphics.commands->IASetInputLayout(nullptr);
             graphics.commands->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
             graphics.commands->VSSetShader(video_vs.Get(),nullptr,0);
-            graphics.commands->PSSetShader(video_ps.Get(),nullptr,0);
             ID3D11Buffer* cb_buf=video_constants.Get();
             graphics.commands->PSSetConstantBuffers(0,1,&cb_buf);
-            ID3D11ShaderResourceView* srvs[2]={y_srv_ptr,uv_srv_ptr};
-            graphics.commands->PSSetShaderResources(0,2,srvs);
-            D3D11_VIEWPORT vp{0.0f,0.0f,static_cast<float>(width),static_cast<float>(height),0.0f,1.0f};
             graphics.commands->RSSetState(rasterizer.Get());
-            graphics.commands->RSSetViewports(1,&vp);
-            graphics.commands->Draw(3,0);
-            ID3D11ShaderResourceView* empty[2]={nullptr,nullptr};
-            graphics.commands->PSSetShaderResources(0,2,empty);
-            graphics.commands->OMSetRenderTargets(0,nullptr,nullptr);
+            UINT region_w=static_cast<UINT>(region.right-region.left);
+            UINT region_h=static_cast<UINT>(region.bottom-region.top);
+            if(!hdr&&exact==0&&scaling_filter!=2&&video_nv12_rgb_ps&&video_nv12_rgb_arr_ps&&video_scale_rgb_ps&&
+               ensure_scaled_rgb(region_w,region_h)){
+                // Pass 1: bilateral NV12 -> RGB once per source pixel in sourceRect.
+                ID3D11RenderTargetView* rgb_rtv=scaled_rgb_rtv.Get();
+                graphics.commands->OMSetRenderTargets(1,&rgb_rtv,nullptr);
+                graphics.commands->PSSetShader(use_array?video_nv12_rgb_arr_ps.Get():video_nv12_rgb_ps.Get(),nullptr,0);
+                ID3D11ShaderResourceView* srvs[2]={y_srv_ptr,uv_srv_ptr};
+                graphics.commands->PSSetShaderResources(0,2,srvs);
+                D3D11_VIEWPORT vp1{0.0f,0.0f,static_cast<float>(region_w),static_cast<float>(region_h),0.0f,1.0f};
+                graphics.commands->RSSetViewports(1,&vp1);
+                graphics.commands->Draw(3,0);
+                ID3D11ShaderResourceView* empty[2]={nullptr,nullptr};
+                graphics.commands->PSSetShaderResources(0,2,empty);
+                // Pass 2: Catmull-Rom or bilinear filter over intermediate RGB to swapchain backbuffer.
+                ID3D11RenderTargetView* target_rtv=render_target.Get();
+                graphics.commands->OMSetRenderTargets(1,&target_rtv,nullptr);
+                graphics.commands->PSSetShader(video_scale_rgb_ps.Get(),nullptr,0);
+                ID3D11ShaderResourceView* rgb_srv=scaled_rgb_srv.Get();
+                graphics.commands->PSSetShaderResources(2,1,&rgb_srv);
+                D3D11_VIEWPORT vp2{0.0f,0.0f,static_cast<float>(width),static_cast<float>(height),0.0f,1.0f};
+                graphics.commands->RSSetViewports(1,&vp2);
+                graphics.commands->Draw(3,0);
+                ID3D11ShaderResourceView* empty_rgb=nullptr;
+                graphics.commands->PSSetShaderResources(2,1,&empty_rgb);
+                rtv_bound=true;
+            }else{
+                ID3D11RenderTargetView* target_rtv=render_target.Get();
+                graphics.commands->OMSetRenderTargets(1,&target_rtv,nullptr);
+                graphics.commands->PSSetShader(use_array?video_ps_arr.Get():video_ps.Get(),nullptr,0);
+                ID3D11ShaderResourceView* srvs[2]={y_srv_ptr,uv_srv_ptr};
+                graphics.commands->PSSetShaderResources(0,2,srvs);
+                D3D11_VIEWPORT vp{0.0f,0.0f,static_cast<float>(width),static_cast<float>(height),0.0f,1.0f};
+                graphics.commands->RSSetViewports(1,&vp);
+                graphics.commands->Draw(3,0);
+                ID3D11ShaderResourceView* empty[2]={nullptr,nullptr};
+                graphics.commands->PSSetShaderResources(0,2,empty);
+                rtv_bound=true;
+            }
         }else{
             if (hdr) check(DXGI_ERROR_UNSUPPORTED, "P010 shader path unavailable");
             setup_processor(frame);
@@ -338,7 +429,7 @@ struct renderer_context {
             D3D11_VIDEO_PROCESSOR_COLOR_SPACE yuv{};yuv.YCbCr_Matrix=1;yuv.Nominal_Range=1;D3D11_VIDEO_PROCESSOR_COLOR_SPACE rgb{};rgb.YCbCr_Matrix=1;rgb.Nominal_Range=2;video_commands->VideoProcessorSetStreamColorSpace(processor.Get(),0,&yuv);video_commands->VideoProcessorSetOutputColorSpace(processor.Get(),&rgb);
             D3D11_VIDEO_PROCESSOR_STREAM stream{};stream.Enable=TRUE;stream.pInputSurface=input.Get();check(video_commands->VideoProcessorBlt(processor.Get(),output_view.Get(),0,1,&stream),"NV12 direct to swapchain video processor");
         }
-        pointer(metadata,bytes,sx,sy,ox,oy,destination);timing.draw_ms=elapsed_ms(start);drawn=true;return true;
+        pointer(metadata,bytes,sx,sy,ox,oy,destination,rtv_bound);timing.draw_ms=elapsed_ms(start);drawn=true;return true;
     }
     HRESULT present(){
         lifetime.verify();if(!drawn)return S_FALSE;

@@ -21,3 +21,7 @@ float4 ps(float4 position : SV_Position) : SV_Target {
     else rgb=(s.rgb*s.a+b*(255-s.a)+127)/255;
     return float4(float3(rgb)/255,1);
 }
+float4 ps_blend(float4 position : SV_Position) : SV_Target {
+    int2 source = clamp(int2((position.xy-pointerRect.xy)*float2(details.yz)/pointerRect.zw),int2(0,0),int2(details.yz)-1);
+    return shape.Load(int3(source,0));
+}

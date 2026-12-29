@@ -142,7 +142,7 @@ public sealed class DxgiCaptureBackend : ICaptureBackend
         if (hr == 1) return null;
         _cached=null;
         _cachedReadback = null;
-        EnsureAccess();
+        if (_secure is not null) _secure.Ensure();
         // The Host treats these buffers as read-only until it serializes them.
         byte[] shape = Blob(2, _pointerShape);
         if (_reusePointerShape) _pointerShape = shape;

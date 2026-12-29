@@ -64,6 +64,9 @@ public sealed class MediaDecoder : IDisposable
     private readonly bool _chromaShortGop;
     private byte[]? _rgbReference;
     private long _rgbReferenceSequence;
+    private byte[]? _lastSurfacePointerPayload;
+    private byte[]? _lastSurfacePointerShape;
+    private (uint Type, uint Width, uint Height, uint Pitch) _lastSurfacePointerHeader;
     private int _width, _height;
     private MediaCodec _codec;
     private bool _hdr;
@@ -151,7 +154,20 @@ public sealed class MediaDecoder : IDisposable
     {
         if (!Prepare(frame, out bool flushDecoder)) return null;
         if (!MediaProtocol.IsStandardVideo(frame.Codec)) throw new NotSupportedException("GPU rendering requires negotiated H264");
-        var metadata = CaptureMetadataCodec.Decode(frame.Metadata); PointerCompositor.Validate(metadata);
+        var metadata = CaptureMetadataCodec.DecodeSurfaceMetadata(
+            frame.Metadata, _lastSurfacePointerPayload, _lastSurfacePointerShape,
+            out byte[]? updatedPointerPayload, out bool shapeReused);
+        var pointerHeader = (metadata.PointerType, metadata.PointerWidth, metadata.PointerHeight, metadata.PointerPitch);
+        if (!shapeReused || (metadata.PointerShape.Length != 0 && pointerHeader != _lastSurfacePointerHeader))
+        {
+            PointerCompositor.Validate(metadata);
+            _lastSurfacePointerHeader = pointerHeader;
+            if (updatedPointerPayload is not null)
+            {
+                _lastSurfacePointerPayload = updatedPointerPayload;
+                _lastSurfacePointerShape = metadata.PointerShape;
+            }
+        }
         long started = Stopwatch.GetTimestamp();
         GpuVideoFrame? surface = null;
         if (flushDecoder)
@@ -312,6 +328,9 @@ public sealed class MediaDecoder : IDisposable
     public void Dispose()
     {
         _rgbReference = null;
+        _lastSurfacePointerPayload = null;
+        _lastSurfacePointerShape = null;
+        _lastSurfacePointerHeader = default;
         lock (_pixelSync)
         {
             _pixelSize = 0;

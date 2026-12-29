@@ -8,7 +8,7 @@
 namespace rd_codec {
 
 ComPtr<IMFSample> sample_buffer(DWORD capacity);
-ComPtr<IMFSample> transform_output(IMFTransform* transform);
+ComPtr<IMFSample> transform_output(IMFTransform* transform, ComPtr<IMFSample>* reusable_output = nullptr);
 HRESULT codec_property(IMFTransform* transform, const GUID& property, ULONG value, bool boolean = false);
 UINT32 codec_read_uint(IMFTransform* transform, const GUID& property);
 HRESULT codec_set_qp(IMFTransform* transform, UINT32 qp);
@@ -88,6 +88,7 @@ struct encoder_context {
     bool processor_configured = false;
     std::array<nv12_input, 4> input_surfaces;
     uint32_t input_surfaces_created = 0;
+    ComPtr<IMFSample> reusable_output_sample;
 
     encoder_context(UINT w, UINT h, UINT rate, UINT requested_gop_seconds, UINT requested_rate_control, UINT requested_qp);
     ~encoder_context();

@@ -532,7 +532,8 @@ internal static unsafe class AvCodecNative
             try
             {
                 var ch = (AvCodecContextHead*)_ctx;
-                ch->ThreadCount = 1;
+                ch->ThreadCount = Math.Clamp(threads, 1, 16);
+                _api.SetOption(_ctx, "thread_type", "slice");
                 _api.SetOption(_ctx, "flags", "low_delay");
                 if (_api.Open2(_ctx, codec, null) < 0) throw new IOException($"Failed to open decoder {_decoderName}");
                 _frame = _api.FrameAlloc();

@@ -1,7 +1,9 @@
 #include "codec_internal.h"
+#include <algorithm>
 #include <wmcodecdsp.h>
 #include "codec_vs.h"
 #include "codec_decode_bgra.h"
+#include "codec_decode_bgra_arr.h"
 
 namespace {
 
@@ -26,10 +28,15 @@ struct decoder_context {
     struct nv12_srv_pair { ComPtr<ID3D11ShaderResourceView> y, uv; };
     ID3D11Texture2D* cached_nv12_tex = nullptr;
     std::vector<nv12_srv_pair> cached_nv12_srvs;
+    ID3D11Texture2D* cached_vpiv_tex = nullptr;
+    std::vector<ComPtr<ID3D11VideoProcessorInputView>> cached_vpivs;
     ComPtr<ID3D11VertexShader> decode_vs;
-    ComPtr<ID3D11PixelShader> decode_ps;
+    ComPtr<ID3D11PixelShader> decode_ps, decode_ps_arr;
     ComPtr<ID3D11Buffer> decode_cb;
     ComPtr<ID3D11RasterizerState> decode_rs;
+    ComPtr<IMFSample> reusable_input_sample, reusable_output_sample;
+    ComPtr<IMFMediaBuffer> reusable_input_buffer;
+    DWORD reusable_input_capacity = 0;
     std::vector<uint16_t> luma_sums;
     UINT copy_w = 0, copy_h = 0;
     bool discontinuity = false;
@@ -106,12 +113,14 @@ struct decoder_context {
     ~decoder_context() {
         cached_nv12_srvs.clear();
         cached_nv12_tex = nullptr;
+        cached_vpivs.clear();
+        cached_vpiv_tex = nullptr;
         converted_vpov.Reset();
         rd_codec::shutdown_transform(transform.Get());
     }
 
-    void init_hlsl_decode(const D3D11_TEXTURE2D_DESC& source) {
-        if (hlsl_checked && copy_w == source.Width && copy_h == source.Height) return;
+    void init_hlsl_decode() {
+        if (hlsl_checked) return;
         hlsl_checked = true;
         hlsl_decode = false;
         auto* dev = graphics.device.Get();
@@ -128,6 +137,7 @@ struct decoder_context {
         if (!decode_vs) {
             if (FAILED(dev->CreateVertexShader(codec_vs_bytecode, sizeof(codec_vs_bytecode), nullptr, &decode_vs))) return;
             if (FAILED(dev->CreatePixelShader(codec_decode_bgra_bytecode, sizeof(codec_decode_bgra_bytecode), nullptr, &decode_ps))) return;
+            if (FAILED(dev->CreatePixelShader(codec_decode_bgra_arr_bytecode, sizeof(codec_decode_bgra_arr_bytecode), nullptr, &decode_ps_arr))) return;
             int cb_data[4] = {static_cast<int>(width), static_cast<int>(height), 0, 0};
             D3D11_BUFFER_DESC bd{};
             bd.ByteWidth = 16; bd.Usage = D3D11_USAGE_IMMUTABLE; bd.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
@@ -137,19 +147,29 @@ struct decoder_context {
             rs.FillMode = D3D11_FILL_SOLID; rs.CullMode = D3D11_CULL_NONE; rs.DepthClipEnable = TRUE;
             if (FAILED(dev->CreateRasterizerState(&rs, &decode_rs))) return;
         }
-        nv12_copy_y.Reset(); nv12_copy_uv.Reset(); nv12_copy.Reset();
-        D3D11_TEXTURE2D_DESC nd{};
-        nd.Width = source.Width; nd.Height = source.Height; nd.MipLevels = nd.ArraySize = 1;
-        nd.Format = DXGI_FORMAT_NV12; nd.SampleDesc.Count = 1; nd.BindFlags = D3D11_BIND_SHADER_RESOURCE;
-        if (FAILED(dev->CreateTexture2D(&nd, nullptr, &nv12_copy))) return;
-        D3D11_SHADER_RESOURCE_VIEW_DESC sy{}, suv{};
-        sy.Format = DXGI_FORMAT_R8_UNORM; sy.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D; sy.Texture2D.MipLevels = 1;
-        suv.Format = DXGI_FORMAT_R8G8_UNORM; suv.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D; suv.Texture2D.MipLevels = 1;
-        if (FAILED(dev->CreateShaderResourceView(nv12_copy.Get(), &sy, &nv12_copy_y)) ||
-            FAILED(dev->CreateShaderResourceView(nv12_copy.Get(), &suv, &nv12_copy_uv))) return;
-        copy_w = source.Width;
-        copy_h = source.Height;
         hlsl_decode = true;
+    }
+
+    bool ensure_nv12_copy(const D3D11_TEXTURE2D_DESC& source) {
+        if (!nv12_copy || copy_w != source.Width || copy_h != source.Height) {
+            auto* dev = graphics.device.Get();
+            nv12_copy_y.Reset(); nv12_copy_uv.Reset(); nv12_copy.Reset();
+            D3D11_TEXTURE2D_DESC nd{};
+            nd.Width = source.Width; nd.Height = source.Height; nd.MipLevels = nd.ArraySize = 1;
+            nd.Format = DXGI_FORMAT_NV12; nd.SampleDesc.Count = 1; nd.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+            if (FAILED(dev->CreateTexture2D(&nd, nullptr, &nv12_copy))) return false;
+            D3D11_SHADER_RESOURCE_VIEW_DESC sy{}, suv{};
+            sy.Format = DXGI_FORMAT_R8_UNORM; sy.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D; sy.Texture2D.MipLevels = 1;
+            suv.Format = DXGI_FORMAT_R8G8_UNORM; suv.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D; suv.Texture2D.MipLevels = 1;
+            if (FAILED(dev->CreateShaderResourceView(nv12_copy.Get(), &sy, &nv12_copy_y)) ||
+                FAILED(dev->CreateShaderResourceView(nv12_copy.Get(), &suv, &nv12_copy_uv))) {
+                nv12_copy_y.Reset(); nv12_copy_uv.Reset(); nv12_copy.Reset();
+                return false;
+            }
+            copy_w = source.Width;
+            copy_h = source.Height;
+        }
+        return true;
     }
 
     void gpu_pixels(IMFMediaBuffer* buffer, uint8_t* bgra) {
@@ -162,12 +182,13 @@ struct decoder_context {
         check(surface->GetSubresourceIndex(&subresource), "decoder subresource");
         D3D11_TEXTURE2D_DESC source{};
         texture->GetDesc(&source);
-        init_hlsl_decode(source);
+        init_hlsl_decode();
+        ID3D11ShaderResourceView* y_srv_ptr = nullptr;
+        ID3D11ShaderResourceView* uv_srv_ptr = nullptr;
+        bool use_array = false;
         if (hlsl_decode) {
             auto* dev = graphics.device.Get();
             auto* ctx = graphics.commands.Get();
-            ID3D11ShaderResourceView* y_srv_ptr = nullptr;
-            ID3D11ShaderResourceView* uv_srv_ptr = nullptr;
             if ((source.BindFlags & D3D11_BIND_SHADER_RESOURCE) && subresource < source.ArraySize) {
                 if (cached_nv12_tex != texture.Get() || cached_nv12_srvs.size() != source.ArraySize) {
                     cached_nv12_srvs.clear();
@@ -195,17 +216,22 @@ struct decoder_context {
                 }
                 y_srv_ptr = cached.y.Get();
                 uv_srv_ptr = cached.uv.Get();
+                use_array = source.ArraySize > 1;
             }
-            if (!y_srv_ptr || !uv_srv_ptr) {
+            if ((!y_srv_ptr || !uv_srv_ptr) && ensure_nv12_copy(source)) {
                 ctx->CopySubresourceRegion(nv12_copy.Get(), 0, 0, 0, 0, texture.Get(), subresource, nullptr);
                 y_srv_ptr = nv12_copy_y.Get();
                 uv_srv_ptr = nv12_copy_uv.Get();
+                use_array = false;
             }
+        }
+        if (y_srv_ptr && uv_srv_ptr) {
+            auto* ctx = graphics.commands.Get();
             ctx->OMSetBlendState(nullptr, nullptr, 0xffffffff);
             ctx->IASetInputLayout(nullptr);
             ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
             ctx->VSSetShader(decode_vs.Get(), nullptr, 0);
-            ctx->PSSetShader(decode_ps.Get(), nullptr, 0);
+            ctx->PSSetShader(use_array ? decode_ps_arr.Get() : decode_ps.Get(), nullptr, 0);
             ctx->RSSetState(decode_rs.Get());
             ID3D11Buffer* cb = decode_cb.Get();
             ctx->PSSetConstantBuffers(0, 1, &cb);
@@ -234,24 +260,41 @@ struct decoder_context {
                 D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC out{};
                 out.ViewDimension = D3D11_VPOV_DIMENSION_TEXTURE2D;
                 check(video->CreateVideoProcessorOutputView(converted.Get(), enumerator.Get(), &out, &converted_vpov), "decoder processor output");
+                RECT area{0, 0, static_cast<LONG>(width), static_cast<LONG>(height)};
+                video_commands->VideoProcessorSetStreamSourceRect(processor.Get(), 0, TRUE, &area);
+                video_commands->VideoProcessorSetStreamDestRect(processor.Get(), 0, TRUE, &area);
+                video_commands->VideoProcessorSetOutputTargetRect(processor.Get(), TRUE, &area);
+                D3D11_VIDEO_PROCESSOR_COLOR_SPACE yuv{}, rgb{};
+                yuv.YCbCr_Matrix = 1; yuv.Nominal_Range = 1;
+                rgb.YCbCr_Matrix = 1; rgb.Nominal_Range = 2;
+                video_commands->VideoProcessorSetStreamColorSpace(processor.Get(), 0, &yuv);
+                video_commands->VideoProcessorSetOutputColorSpace(processor.Get(), &rgb);
             }
-            D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC in{};
-            in.ViewDimension = D3D11_VPIV_DIMENSION_TEXTURE2D;
-            in.Texture2D.ArraySlice = subresource;
-            ComPtr<ID3D11VideoProcessorInputView> input;
-            check(video->CreateVideoProcessorInputView(texture.Get(), enumerator.Get(), &in, &input), "decoder processor input");
-            RECT area{0, 0, static_cast<LONG>(width), static_cast<LONG>(height)};
-            video_commands->VideoProcessorSetStreamSourceRect(processor.Get(), 0, TRUE, &area);
-            video_commands->VideoProcessorSetStreamDestRect(processor.Get(), 0, TRUE, &area);
-            video_commands->VideoProcessorSetOutputTargetRect(processor.Get(), TRUE, &area);
-            D3D11_VIDEO_PROCESSOR_COLOR_SPACE yuv{}, rgb{};
-            yuv.YCbCr_Matrix = 1; yuv.Nominal_Range = 1;
-            rgb.YCbCr_Matrix = 1; rgb.Nominal_Range = 2;
-            video_commands->VideoProcessorSetStreamColorSpace(processor.Get(), 0, &yuv);
-            video_commands->VideoProcessorSetOutputColorSpace(processor.Get(), &rgb);
+            ComPtr<ID3D11VideoProcessorInputView> transient_input;
+            ID3D11VideoProcessorInputView* input_ptr = nullptr;
+            if (subresource < source.ArraySize) {
+                if (cached_vpiv_tex != texture.Get() || cached_vpivs.size() != source.ArraySize) {
+                    cached_vpivs.clear();
+                    cached_vpivs.resize(source.ArraySize);
+                    cached_vpiv_tex = texture.Get();
+                }
+                if (!cached_vpivs[subresource]) {
+                    D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC in{};
+                    in.ViewDimension = D3D11_VPIV_DIMENSION_TEXTURE2D;
+                    in.Texture2D.ArraySlice = subresource;
+                    check(video->CreateVideoProcessorInputView(texture.Get(), enumerator.Get(), &in, &cached_vpivs[subresource]), "decoder processor input");
+                }
+                input_ptr = cached_vpivs[subresource].Get();
+            } else {
+                D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC in{};
+                in.ViewDimension = D3D11_VPIV_DIMENSION_TEXTURE2D;
+                in.Texture2D.ArraySlice = subresource;
+                check(video->CreateVideoProcessorInputView(texture.Get(), enumerator.Get(), &in, &transient_input), "decoder processor input");
+                input_ptr = transient_input.Get();
+            }
             D3D11_VIDEO_PROCESSOR_STREAM stream{};
             stream.Enable = TRUE;
-            stream.pInputSurface = input.Get();
+            stream.pInputSurface = input_ptr;
             check(video_commands->VideoProcessorBlt(processor.Get(), converted_vpov.Get(), 0, 1, &stream), "GPU NV12 -> BGRA");
         }
         timing.conversion_ms = elapsed_ms(conversion_start);
@@ -301,13 +344,27 @@ struct decoder_context {
         discontinuity = true;
     }
 
-    ComPtr<IMFSample> decode_sample(const uint8_t* data, UINT bytes, int64_t time) {
+    ComPtr<IMFSample> decode_sample(const uint8_t* data, UINT bytes, int64_t time, bool reuse_output = false) {
         lifetime.verify();
         timing = {};
         auto submit_start = ticks();
-        auto input = rd_codec::sample_buffer(bytes);
+        ComPtr<IMFSample> input;
         ComPtr<IMFMediaBuffer> buffer;
-        check(input->GetBufferByIndex(0, &buffer), "input buffer");
+        if (reusable_input_sample && reusable_input_buffer && reusable_input_capacity >= bytes) {
+            reusable_input_sample.Get()->AddRef();
+            if (reusable_input_sample.Get()->Release() == 1) {
+                input = reusable_input_sample;
+                buffer = reusable_input_buffer;
+            }
+        }
+        if (!input) {
+            const DWORD alloc_size = std::max<DWORD>(bytes, reusable_input_capacity);
+            input = rd_codec::sample_buffer(alloc_size);
+            check(input->GetBufferByIndex(0, &buffer), "input buffer");
+            reusable_input_sample = input;
+            reusable_input_buffer = buffer;
+            reusable_input_capacity = alloc_size;
+        }
         BYTE* p;
         check(buffer->Lock(&p, nullptr, nullptr), "input Lock");
         memcpy(p, data, bytes);
@@ -316,6 +373,7 @@ struct decoder_context {
         check(input->SetSampleTime(time), "decode time");
         check(input->SetSampleDuration(333333), "decode duration");
         if (discontinuity) check(input->SetUINT32(MFSampleExtension_Discontinuity, TRUE), "decoder sample discontinuity");
+        else input->DeleteItem(MFSampleExtension_Discontinuity);
         check(transform->ProcessInput(0, input.Get(), 0), "decoder ProcessInput");
         discontinuity = false;
         timing.submit_ms = elapsed_ms(submit_start);
@@ -323,7 +381,7 @@ struct decoder_context {
         ComPtr<IMFSample> output;
         for (int attempt = 0; attempt < 2; ++attempt) {
             try {
-                output = rd_codec::transform_output(transform.Get());
+                output = rd_codec::transform_output(transform.Get(), reuse_output ? &reusable_output_sample : nullptr);
                 break;
             } catch (failure e) {
                 if (e.hr == MF_E_TRANSFORM_STREAM_CHANGE) { select_output(); continue; }
@@ -344,7 +402,7 @@ struct decoder_context {
         if (hdr) check(MF_E_INVALIDMEDIATYPE, "HDR requires GPU presentation");
         if (capacity != static_cast<uint64_t>(width) * height * 4) check(E_INVALIDARG, "decoder capacity");
         auto total_start = ticks();
-        auto output = decode_sample(data, bytes, time);
+        auto output = decode_sample(data, bytes, time, true);
         if (!output) return S_FALSE;
         BYTE* p = nullptr;
         ComPtr<IMFMediaBuffer> pixels;

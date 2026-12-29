@@ -70,6 +70,9 @@ public sealed partial class WindowsQuicDatagrams : IQuicDatagrams, IQuicPathStat
     [DllImport(Library, EntryPoint = "rd_quic_receive", CallingConvention = CallingConvention.Cdecl)]
     private static extern int Receive(Handle endpoint, [Out] byte[] data, ushort capacity, out ushort length, uint milliseconds);
 
+    [DllImport(Library, EntryPoint = "rd_quic_wait", CallingConvention = CallingConvention.Cdecl)]
+    private static extern int WaitDatagram(Handle endpoint, int writable, NativeQuicReadyCallback? callback, nint context);
+
     [DllImport(Library, EntryPoint = "rd_quic_close", CallingConvention = CallingConvention.Cdecl)]
     private static extern void CloseEndpoint(nint endpoint);
 
@@ -95,8 +98,31 @@ public sealed partial class WindowsQuicDatagrams : IQuicDatagrams, IQuicPathStat
         catch (Exception error) when (error is ObjectDisposedException or EntryPointNotFoundException) { return null; }
     }
 
+    private sealed class WaitSlot
+    {
+        public readonly object ArmSync = new();
+        public TaskCompletionSource? Current;
+        public GCHandle Handle;
+
+        public nint EnsureHandle()
+        {
+            if (!Handle.IsAllocated) Handle = GCHandle.Alloc(this);
+            return GCHandle.ToIntPtr(Handle);
+        }
+    }
+
+    private static readonly NativeQuicReadyCallback OnDatagramReady = static context =>
+    {
+        var slot = (WaitSlot)GCHandle.FromIntPtr(context).Target!;
+        Interlocked.Exchange(ref slot.Current, null)?.TrySetResult();
+    };
+
     private readonly Handle _handle;
     private readonly byte[] _input = new byte[QuicMediaAttachment.MaxDatagramBytes];
+    private readonly WaitSlot _recvWait = new();
+    private readonly WaitSlot _sendWait = new();
+    private bool _disposed;
+    private bool _nativeWaitAvailable = true;
     public int Port { get; }
 
     public void SetVideoSendLimit(int limit)
@@ -184,6 +210,70 @@ public sealed partial class WindowsQuicDatagrams : IQuicDatagrams, IQuicPathStat
         // A blocked native queue is independent of idle desktop heartbeats.
         SendAsync(data, cancellation, TimeSpan.FromMilliseconds(180));
 
+    private async ValueTask WaitReadyAsync(int direction, TimeSpan? timeout, CancellationToken cancellation)
+    {
+        if (!_nativeWaitAvailable)
+        {
+            await Task.Delay(2, cancellation).ConfigureAwait(false);
+            return;
+        }
+        WaitSlot slot = direction == 0 ? _recvWait : _sendWait;
+        Task waitTask = Task.CompletedTask;
+        lock (slot.ArmSync)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            var existing = Volatile.Read(ref slot.Current);
+            if (existing is not null)
+            {
+                waitTask = existing.Task;
+            }
+            else
+            {
+                var tcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                Volatile.Write(ref slot.Current, tcs);
+                int result;
+                try
+                {
+                    result = WaitDatagram(_handle, direction, OnDatagramReady, slot.EnsureHandle());
+                }
+                catch (EntryPointNotFoundException)
+                {
+                    Interlocked.CompareExchange(ref slot.Current, null, tcs);
+                    _nativeWaitAvailable = false;
+                    waitTask = Task.Delay(2, cancellation);
+                    result = 0;
+                }
+                if (!_nativeWaitAvailable)
+                {
+                    // waitTask already assigned to Task.Delay fallback
+                }
+                else if (result > 0)
+                {
+                    Interlocked.CompareExchange(ref slot.Current, null, tcs);
+                    return;
+                }
+                else if (result < 0)
+                {
+                    Interlocked.CompareExchange(ref slot.Current, null, tcs);
+                    throw new IOException("QUIC datagram readiness registration failed");
+                }
+                else
+                {
+                    waitTask = tcs.Task;
+                }
+            }
+        }
+        if (timeout is { } limit)
+        {
+            try { await waitTask.WaitAsync(limit, cancellation).ConfigureAwait(false); }
+            catch (TimeoutException) { }
+        }
+        else
+        {
+            await waitTask.WaitAsync(cancellation).ConfigureAwait(false);
+        }
+    }
+
     private async ValueTask SendAsync(ReadOnlyMemory<byte> data, CancellationToken cancellation, TimeSpan? stallLimit)
     {
         if (data.Length is <= 0 or > QuicMediaAttachment.MaxDatagramBytes) throw new ArgumentOutOfRangeException(nameof(data));
@@ -195,6 +285,7 @@ public sealed partial class WindowsQuicDatagrams : IQuicDatagrams, IQuicPathStat
             cancellation.ThrowIfCancellationRequested();
             int status = Send(_handle, in MemoryMarshal.GetReference(data.Span), (ushort)data.Length);
             if (status != Retry) { RequireSuccess(status, "send"); return; }
+            TimeSpan? waitTimeout = null;
             if (stallLimit is { } limit)
             {
                 // Time only a queue stall. Each accepted fragment starts a new budget.
@@ -203,19 +294,22 @@ public sealed partial class WindowsQuicDatagrams : IQuicDatagrams, IQuicPathStat
                     blockedAt = Stopwatch.GetTimestamp();
                     initialRx = ReadPathStatistics()?.ReceivedPackets;
                 }
-                if (Stopwatch.GetElapsedTime(blockedAt.Value) >= limit)
+                TimeSpan elapsed = Stopwatch.GetElapsedTime(blockedAt.Value);
+                if (elapsed >= limit)
                 {
                     // Each extension requires fresh return traffic. A blackout gets none.
                     if (liveExtensions < 2 && initialRx is ulong before &&
                         ReadPathStatistics() is { } current && current.ReceivedPackets > before)
                     {
                         initialRx = current.ReceivedPackets;
-                        stallLimit = TimeSpan.FromMilliseconds(++liveExtensions == 1 ? 280 : 350);
+                        stallLimit = limit = TimeSpan.FromMilliseconds(++liveExtensions == 1 ? 280 : 350);
+                        elapsed = Stopwatch.GetElapsedTime(blockedAt.Value);
                     }
                     else throw new IOException("QUIC video send queue stopped making progress");
                 }
+                waitTimeout = limit > elapsed ? limit - elapsed : TimeSpan.FromMilliseconds(1);
             }
-            await Task.Delay(2, cancellation);
+            await WaitReadyAsync(1, waitTimeout, cancellation).ConfigureAwait(false);
         }
     }
 
@@ -227,7 +321,7 @@ public sealed partial class WindowsQuicDatagrams : IQuicDatagrams, IQuicPathStat
             cancellation.ThrowIfCancellationRequested();
             int status = Receive(_handle, _input, (ushort)_input.Length, out ushort length, 0);
             if (status != Timeout) { RequireSuccess(status, "receive"); return _input.AsMemory(0, length); }
-            await Task.Delay(2, cancellation);
+            await WaitReadyAsync(0, null, cancellation).ConfigureAwait(false);
         }
     }
 
@@ -239,8 +333,25 @@ public sealed partial class WindowsQuicDatagrams : IQuicDatagrams, IQuicPathStat
         };
     }
 
+    private void ReleaseWaitSlot(WaitSlot slot, int direction)
+    {
+        lock (slot.ArmSync)
+        {
+            _disposed = true;
+            if (_nativeWaitAvailable && !_handle.IsClosed)
+            {
+                try { WaitDatagram(_handle, direction, null, 0); }
+                catch (Exception error) when (error is ObjectDisposedException or EntryPointNotFoundException) { }
+            }
+            Interlocked.Exchange(ref slot.Current, null)?.TrySetException(new ObjectDisposedException(nameof(WindowsQuicDatagrams)));
+            if (slot.Handle.IsAllocated) slot.Handle.Free();
+        }
+    }
+
     public void Dispose()
     {
+        ReleaseWaitSlot(_recvWait, 0);
+        ReleaseWaitSlot(_sendWait, 1);
         try { if (!_handle.IsClosed) StopEndpoint(_handle); }
         catch (Exception error) when (error is ObjectDisposedException or EntryPointNotFoundException) { }
         finally { _handle.Dispose(); }

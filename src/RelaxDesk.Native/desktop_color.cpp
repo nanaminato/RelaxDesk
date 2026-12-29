@@ -18,13 +18,25 @@ void desktop_converter::convert(gpu& graphics,ID3D11Texture2D* source,ID3D11Text
     }
     ID3D11ShaderResourceView* active_srv = nullptr;
     if (input.BindFlags & D3D11_BIND_SHADER_RESOURCE) {
-        if (direct_source != source || !direct_view) {
-            direct_view.Reset();
-            direct_source = nullptr;
-            check(graphics.device->CreateShaderResourceView(source, nullptr, &direct_view), "desktop direct shader resource view");
-            direct_source = source;
+        for (auto& entry : direct_cache) {
+            if (entry.source == source && entry.width == input.Width &&
+                entry.height == input.Height && entry.format == input.Format && entry.view) {
+                active_srv = entry.view.Get();
+                break;
+            }
         }
-        active_srv = direct_view.Get();
+        if (!active_srv) {
+            auto& slot = direct_cache[direct_next];
+            direct_next = (direct_next + 1) % std::size(direct_cache);
+            slot.view.Reset();
+            slot.source = nullptr;
+            check(graphics.device->CreateShaderResourceView(source, nullptr, &slot.view), "desktop direct shader resource view");
+            slot.source = source;
+            slot.width = input.Width;
+            slot.height = input.Height;
+            slot.format = input.Format;
+            active_srv = slot.view.Get();
+        }
     } else {
         D3D11_TEXTURE2D_DESC cached{};
         if (readable) readable->GetDesc(&cached);
@@ -46,8 +58,11 @@ void desktop_converter::convert(gpu& graphics,ID3D11Texture2D* source,ID3D11Text
         check(graphics.device->CreateRenderTargetView(target, nullptr, &cached_rtv), "desktop BGRA output view");
         cached_rtv_target = target;
     }
-    ComPtr<ID3D10Multithread> multithread;
-    graphics.commands.As(&multithread);
+    if (multithread_ctx != graphics.commands.Get()) {
+        multithread.Reset();
+        graphics.commands.As(&multithread);
+        multithread_ctx = graphics.commands.Get();
+    }
     struct command_guard {
         ID3D10Multithread* p;
         explicit command_guard(ID3D10Multithread* value) : p(value) { if (p) p->Enter(); }
@@ -59,9 +74,17 @@ void desktop_converter::convert(gpu& graphics,ID3D11Texture2D* source,ID3D11Text
         graphics.commands->CopyResource(readable.Get(), source);
     UINT kind = input.Format == DXGI_FORMAT_R16G16B16A16_FLOAT ? 1 :
         input.Format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB || input.Format == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB || input.Format == DXGI_FORMAT_B8G8R8X8_UNORM_SRGB ? 3 : 0;
+    const float white = std::clamp(color.white_nits, 1.0f, 10000.0f);
     const float headroom = shoulder == .8f ? .2f : 1.f - shoulder;
-    struct settings { UINT kind; float white, shoulder, headroom; } settings{kind, std::clamp(color.white_nits, 1.0f, 10000.0f), shoulder, headroom};
-    graphics.commands->UpdateSubresource(constants.Get(), 0, nullptr, &settings, 0, 0);
+    if (!constants_valid || last_kind != kind || last_white != white || last_shoulder != shoulder || last_headroom != headroom) {
+        struct settings { UINT kind; float white, shoulder, headroom; } settings{kind, white, shoulder, headroom};
+        graphics.commands->UpdateSubresource(constants.Get(), 0, nullptr, &settings, 0, 0);
+        last_kind = kind;
+        last_white = white;
+        last_shoulder = shoulder;
+        last_headroom = headroom;
+        constants_valid = true;
+    }
     auto* rtv = cached_rtv.Get();
     graphics.commands->OMSetRenderTargets(1, &rtv, nullptr);
     graphics.commands->OMSetBlendState(nullptr, nullptr, 0xffffffff);

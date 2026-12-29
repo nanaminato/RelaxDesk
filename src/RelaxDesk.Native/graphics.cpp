@@ -14,13 +14,13 @@ void gpu::create(IDXGIAdapter* adapter) {
     if(SUCCEEDED(commands.As(&multithread)))multithread->SetMultithreadProtected(TRUE);
 }
 void capture_context::initialize() {
-    hdr_session.reset();linear_hdr.Reset();retain_hdr=false;duplication.Reset();texture.Reset();staging.Reset();converter.reset();graphics={};
+    hdr_session.reset();linear_hdr.Reset();retain_hdr=false;sdr_dirty=false;dxgi_factory.Reset();duplication.Reset();texture.Reset();staging.Reset();converter.reset();graphics={};
     dirty.clear();moves.clear();pointer.clear();shape={};pointer_position={};
     duplication_desc={};format_negotiated=false;last_desktop_time=0;previous_protected_mask=false;last_copy_pixels=0;
     source_format=DXGI_FORMAT_UNKNOWN;color={};color_checked=0;
-    ComPtr<IDXGIFactory1> factory;check(CreateDXGIFactory1(IID_PPV_ARGS(&factory)),"CreateDXGIFactory1");
+    check(CreateDXGIFactory1(IID_PPV_ARGS(&dxgi_factory)),"CreateDXGIFactory1");
     // Choose the attached primary physical output and its adapter, never a different logon session.
-    for(UINT a=0;;++a){ComPtr<IDXGIAdapter1> adapter;HRESULT hr=factory->EnumAdapters1(a,&adapter);if(hr==DXGI_ERROR_NOT_FOUND)break;check(hr,"EnumAdapters1");
+    for(UINT a=0;;++a){ComPtr<IDXGIAdapter1> adapter;HRESULT hr=dxgi_factory->EnumAdapters1(a,&adapter);if(hr==DXGI_ERROR_NOT_FOUND)break;check(hr,"EnumAdapters1");
         for(UINT o=0;;++o){ComPtr<IDXGIOutput> candidate;hr=adapter->EnumOutputs(o,&candidate);if(hr==DXGI_ERROR_NOT_FOUND)break;check(hr,"EnumOutputs");
             DXGI_OUTPUT_DESC desc{};check(candidate->GetDesc(&desc),"GetDesc output");
             if(!desc.AttachedToDesktop)continue;
@@ -49,12 +49,28 @@ void capture_context::initialize() {
     }
     check(DXGI_ERROR_NOT_FOUND,"selected DXGI output is not attached");
 }
+void capture_context::ensure_sdr_texture() {
+    if (!sdr_dirty || !linear_hdr) return;
+    D3D11_TEXTURE2D_DESC desc{};
+    linear_hdr->GetDesc(&desc);
+    if (!texture) {
+        auto owned = desc;
+        owned.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+        owned.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
+        owned.MiscFlags = 0; owned.Usage = D3D11_USAGE_DEFAULT; owned.CPUAccessFlags = 0;
+        check(graphics.device->CreateTexture2D(&owned, nullptr, &texture), "create owned desktop texture");
+    }
+    if (!converter) converter = std::make_unique<desktop_converter>();
+    converter->convert(graphics, linear_hdr.Get(), texture.Get(), color);
+    sdr_dirty = false;
+}
 bool capture_context::accept_surface(const DXGI_OUTDUPL_FRAME_INFO& info,IDXGIResource* resource) {
     last_copy_pixels=0;
-    auto action=classify_capture(info,texture!=nullptr);
+    auto action=classify_capture(info,texture!=nullptr||linear_hdr!=nullptr);
     if(action==capture_action::wait)return false;
     if(action==capture_action::cached){
-        D3D11_TEXTURE2D_DESC owned{};texture->GetDesc(&owned);
+        ID3D11Texture2D* ref_tex=texture?texture.Get():linear_hdr.Get();
+        D3D11_TEXTURE2D_DESC owned{};ref_tex->GetDesc(&owned);
         if((duplication_desc.ModeDesc.Width&&owned.Width!=duplication_desc.ModeDesc.Width)||(duplication_desc.ModeDesc.Height&&owned.Height!=duplication_desc.ModeDesc.Height))check(DXGI_ERROR_ACCESS_LOST,"cached desktop mode changed; recreate capture and encoder");
         return true; // Pointer-only notification: never inspect/copy a new image.
     }
@@ -65,6 +81,35 @@ bool capture_context::accept_surface(const DXGI_OUTDUPL_FRAME_INFO& info,IDXGIRe
     bool supported=desc.Format==DXGI_FORMAT_B8G8R8A8_UNORM||desc.Format==DXGI_FORMAT_B8G8R8A8_UNORM_SRGB||desc.Format==DXGI_FORMAT_B8G8R8X8_UNORM||desc.Format==DXGI_FORMAT_B8G8R8X8_UNORM_SRGB||desc.Format==DXGI_FORMAT_R8G8B8A8_UNORM||desc.Format==DXGI_FORMAT_R8G8B8A8_UNORM_SRGB||desc.Format==DXGI_FORMAT_R10G10B10A2_UNORM||desc.Format==DXGI_FORMAT_R16G16B16A16_FLOAT;
     if(!supported)check(DXGI_ERROR_UNSUPPORTED,detail("unsupported capture format (supported: BGRA/RGBA8, RGB10, FP16 scRGB)").c_str());
     if(desc.MipLevels!=1||desc.ArraySize!=1||desc.SampleDesc.Count!=1)check(DXGI_ERROR_UNSUPPORTED,detail("unsupported capture texture layout").c_str());
+    if (retain_hdr && hdr_session && color.hdr && desc.Format == DXGI_FORMAT_R16G16B16A16_FLOAT) {
+        if (linear_hdr) {
+            D3D11_TEXTURE2D_DESC existing{}; linear_hdr->GetDesc(&existing);
+            if (existing.Width != desc.Width || existing.Height != desc.Height)
+                check(DXGI_ERROR_ACCESS_LOST, detail("resolution changed; recreate capture and encoder").c_str());
+        } else {
+            auto copy = desc;
+            copy.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+            copy.MiscFlags = copy.CPUAccessFlags = 0;
+            copy.Usage = D3D11_USAGE_DEFAULT;
+            if (FAILED(graphics.device->CreateTexture2D(&copy, nullptr, &linear_hdr))) retain_hdr = false;
+        }
+        if (linear_hdr) {
+            if (texture) {
+                D3D11_TEXTURE2D_DESC owned{}; texture->GetDesc(&owned);
+                if (owned.Width != desc.Width || owned.Height != desc.Height)
+                    check(DXGI_ERROR_ACCESS_LOST, detail("resolution changed; recreate capture and encoder").c_str());
+            }
+            graphics.commands->CopyResource(linear_hdr.Get(), source.Get());
+            sdr_dirty = true;
+            source_format = desc.Format;
+            last_desktop_time = info.LastPresentTime.QuadPart;
+            previous_protected_mask = info.ProtectedContentMaskedOut != FALSE;
+            return true;
+        }
+    } else {
+        linear_hdr.Reset();
+        sdr_dirty = false;
+    }
     if(!texture){auto owned=desc;owned.Format=DXGI_FORMAT_B8G8R8A8_UNORM;owned.BindFlags=D3D11_BIND_SHADER_RESOURCE|D3D11_BIND_RENDER_TARGET;owned.MiscFlags=0;owned.Usage=D3D11_USAGE_DEFAULT;owned.CPUAccessFlags=0;check(graphics.device->CreateTexture2D(&owned,nullptr,&texture),"create owned desktop texture");}
     D3D11_TEXTURE2D_DESC owned{};texture->GetDesc(&owned);if(owned.Width!=desc.Width||owned.Height!=desc.Height)check(DXGI_ERROR_ACCESS_LOST,detail("resolution changed; recreate capture and encoder").c_str());
     if(desc.Format==DXGI_FORMAT_B8G8R8A8_UNORM){
@@ -100,24 +145,22 @@ bool capture_context::accept_surface(const DXGI_OUTDUPL_FRAME_INFO& info,IDXGIRe
         }
     }
     else {if(!converter)converter=std::make_unique<desktop_converter>();converter->convert(graphics,source.Get(),texture.Get(),color);}
-    if (retain_hdr && hdr_session && color.hdr && desc.Format == DXGI_FORMAT_R16G16B16A16_FLOAT) {
-        if (!linear_hdr) {
-            auto copy = desc;
-            copy.BindFlags = D3D11_BIND_SHADER_RESOURCE;
-            copy.MiscFlags = copy.CPUAccessFlags = 0;
-            copy.Usage = D3D11_USAGE_DEFAULT;
-            if (FAILED(graphics.device->CreateTexture2D(&copy, nullptr, &linear_hdr))) retain_hdr = false;
-        }
-        if (linear_hdr) graphics.commands->CopyResource(linear_hdr.Get(), source.Get());
-    } else linear_hdr.Reset();
     source_format=desc.Format;last_desktop_time=info.LastPresentTime.QuadPart;previous_protected_mask=info.ProtectedContentMaskedOut!=FALSE;return true;
 }
 void capture_context::acquire(uint32_t timeout,rd_frame& result) {
     lifetime.verify();if(!duplication&&!hdr_session)initialize();
-    // Check before acquisition, including idle polls. A second refresh inside
-    // accept_surface could consume a transition without rebuilding the encoder.
-    if (GetTickCount64() - color_checked >= 1000)
-        refresh_color(monitor_color_space(output.Monitor));
+    // Check before acquisition, including idle polls, gated on DXGI factory staleness
+    // so we avoid 1 Hz adapter enumeration + QueryDisplayConfig stalls on the capture thread.
+    const ULONGLONG now = GetTickCount64();
+    if (now - color_checked >= 1000) {
+        if (!dxgi_factory || !dxgi_factory->IsCurrent()) {
+            dxgi_factory.Reset();
+            CreateDXGIFactory1(IID_PPV_ARGS(&dxgi_factory));
+            refresh_color(monitor_color_space(output.Monitor));
+        } else {
+            color_checked = now;
+        }
+    }
     if(hdr_session){acquire_hdr(timeout,result);return;}
     DXGI_OUTDUPL_FRAME_INFO info{};ComPtr<IDXGIResource> resource;
     HRESULT hr=duplication->AcquireNextFrame(timeout,&info,&resource);
@@ -148,7 +191,12 @@ RD int32_t rd_capture_retain_hdr(void* context, int enable) {
     if (!context) return E_INVALIDARG;
     auto& c = *static_cast<capture_context*>(context);
     c.retain_hdr = enable && c.hdr_session && c.color.hdr;
-    if (!c.retain_hdr) c.linear_hdr.Reset();
+    if (!c.retain_hdr) {
+        if (c.sdr_dirty) {
+            guarded([&] { c.ensure_sdr_texture(); });
+        }
+        c.linear_hdr.Reset();
+    }
     return c.retain_hdr ? S_OK : S_FALSE;
 }
 
@@ -164,7 +212,7 @@ RD int32_t rd_capture_blob(void* context,uint32_t kind,const void** data,uint32_
     if(kind==0){*data=c.dirty.data();*bytes=static_cast<uint32_t>(c.dirty.size()*sizeof(RECT));}
     else if(kind==1){*data=c.moves.data();*bytes=static_cast<uint32_t>(c.moves.size()*sizeof(DXGI_OUTDUPL_MOVE_RECT));}
     else if(kind==2){*data=c.pointer.data();*bytes=static_cast<uint32_t>(c.pointer.size());}else check(E_INVALIDARG,"blob kind");});}
-RD int32_t rd_capture_pixels(void* context,uint8_t* data,uint32_t bytes){if(!context||!data)return E_INVALIDARG;return guarded([&]{auto& c=*static_cast<capture_context*>(context);c.lifetime.verify();if(!c.texture)check(E_UNEXPECTED,"capture before readback");
+RD int32_t rd_capture_pixels(void* context,uint8_t* data,uint32_t bytes){if(!context||!data)return E_INVALIDARG;return guarded([&]{auto& c=*static_cast<capture_context*>(context);c.lifetime.verify();c.ensure_sdr_texture();if(!c.texture)check(E_UNEXPECTED,"capture before readback");
     D3D11_TEXTURE2D_DESC desc{};c.texture->GetDesc(&desc);if(bytes!=static_cast<uint64_t>(desc.Width)*desc.Height*4)check(E_INVALIDARG,"readback capacity");
     if(!c.staging){desc.Usage=D3D11_USAGE_STAGING;desc.BindFlags=0;desc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;desc.MiscFlags=0;check(c.graphics.device->CreateTexture2D(&desc,nullptr,&c.staging),"readback texture");}
     c.graphics.commands->CopyResource(c.staging.Get(),c.texture.Get());D3D11_MAPPED_SUBRESOURCE mapped{};check(c.graphics.commands->Map(c.staging.Get(),0,D3D11_MAP_READ,0,&mapped),"readback Map");

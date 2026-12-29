@@ -52,10 +52,38 @@ struct Endpoint {
     size_t freeSendCount{};
     bool acceptsStreams{};
     std::array<std::unique_ptr<rd::ReliableStream>, 8> incomingStreams{};
+    rd::ReliableStream::Waiter recvWaiter{}; // protected by mutex
+    rd::ReliableStream::Waiter sendWaiter{}; // protected by sendPoolMutex
 
     Endpoint() {
         for (size_t i = 0; i < QueueCap; ++i) freeSendSlots[i] = &sendStorage[i];
         freeSendCount = QueueCap;
+    }
+
+    int Wait(bool writable, rd::ReliableStream::ReadyCallback callback, void* context) {
+        if (!writable) {
+            std::lock_guard lock(mutex);
+            if (!callback) { recvWaiter = {}; return 0; }
+            if (queued > 0 || failure != 0) return 1;
+            if (recvWaiter.callback) return -1;
+            recvWaiter = {callback, context};
+            return 0;
+        }
+        std::lock_guard lock(sendPoolMutex);
+        if (!callback) { sendWaiter = {}; return 0; }
+        if (failureAtomic.load(std::memory_order_acquire) != 0) return 1;
+        const bool ready = connectedAtomic.load(std::memory_order_acquire) &&
+            sendBudgetAtomic.load(std::memory_order_acquire) > 0;
+        const unsigned limit = videoSendLimit.load(std::memory_order_relaxed);
+        if (ready && freeSendCount > 0 && sending.load(std::memory_order_acquire) < limit) return 1;
+        if (sendWaiter.callback) return -1;
+        sendWaiter = {callback, context};
+        return 0;
+    }
+
+    void SignalSendWaiter() {
+        std::lock_guard lock(sendPoolMutex);
+        sendWaiter.Signal();
     }
 
     SendBuffer* AcquireSendBuffer() {
@@ -95,13 +123,18 @@ QUIC_STATUS QUIC_API onConnection(HQUIC, void* context, QUIC_CONNECTION_EVENT* e
     if (event->Type == QUIC_CONNECTION_EVENT_DATAGRAM_SEND_STATE_CHANGED) {
         auto& send = event->DATAGRAM_SEND_STATE_CHANGED;
         if (QUIC_DATAGRAM_SEND_STATE_IS_FINAL(send.State)) {
-            self.ReleaseSendBuffer(static_cast<SendBuffer*>(send.ClientContext));
-            --self.sending;
+            auto* packet = static_cast<SendBuffer*>(send.ClientContext);
+            std::lock_guard lock(self.sendPoolMutex);
+            self.freeSendSlots[self.freeSendCount++] = packet;
+            const unsigned inFlight = self.sending.fetch_sub(1, std::memory_order_acq_rel) - 1;
+            if (inFlight < self.videoSendLimit.load(std::memory_order_relaxed) || self.freeSendCount == 1)
+                self.sendWaiter.Signal();
         }
         return QUIC_STATUS_SUCCESS;
     }
 
     bool notify = false;
+    bool signalSend = false;
     {
         std::lock_guard lock(self.mutex);
         switch (event->Type) {
@@ -111,6 +144,8 @@ QUIC_STATUS QUIC_API onConnection(HQUIC, void* context, QUIC_CONNECTION_EVENT* e
                 std::memcmp(cert->Buffer, self.expected->pbCertEncoded, cert->Length) != 0) {
                 self.failure = QUIC_STATUS_BAD_CERTIFICATE;
                 self.failureAtomic.store(self.failure, std::memory_order_release);
+                self.recvWaiter.Signal();
+                signalSend = true;
                 notify = true;
                 break;
             }
@@ -121,11 +156,13 @@ QUIC_STATUS QUIC_API onConnection(HQUIC, void* context, QUIC_CONNECTION_EVENT* e
         case QUIC_CONNECTION_EVENT_CONNECTED:
             self.connected = self.server || self.pinned;
             self.connectedAtomic.store(self.connected, std::memory_order_release);
+            if (self.connected && self.sendBudget > 0) signalSend = true;
             notify = true;
             break;
         case QUIC_CONNECTION_EVENT_DATAGRAM_STATE_CHANGED:
             self.sendBudget = event->DATAGRAM_STATE_CHANGED.SendEnabled ? event->DATAGRAM_STATE_CHANGED.MaxSendLength : 0;
             self.sendBudgetAtomic.store(self.sendBudget, std::memory_order_release);
+            if (self.connected && self.sendBudget > 0) signalSend = true;
             notify = true;
             break;
         case QUIC_CONNECTION_EVENT_DATAGRAM_RECEIVED: {
@@ -140,6 +177,7 @@ QUIC_STATUS QUIC_API onConnection(HQUIC, void* context, QUIC_CONNECTION_EVENT* e
             auto& slot = self.queue[(self.start + self.queued++) % QueueCap];
             slot.length = static_cast<uint16_t>(datagram->Length);
             std::memcpy(slot.bytes.data(), datagram->Buffer, slot.length);
+            self.recvWaiter.Signal();
             notify = true;
             break;
         }
@@ -161,6 +199,8 @@ QUIC_STATUS QUIC_API onConnection(HQUIC, void* context, QUIC_CONNECTION_EVENT* e
                 self.failure = event->SHUTDOWN_INITIATED_BY_TRANSPORT.Status;
                 self.failureAtomic.store(self.failure, std::memory_order_release);
             }
+            self.recvWaiter.Signal();
+            signalSend = true;
             notify = true;
             break;
         case QUIC_CONNECTION_EVENT_SHUTDOWN_INITIATED_BY_PEER:
@@ -169,11 +209,14 @@ QUIC_STATUS QUIC_API onConnection(HQUIC, void* context, QUIC_CONNECTION_EVENT* e
                 self.failure = HRESULT_FROM_WIN32(ERROR_CONNECTION_ABORTED);
                 self.failureAtomic.store(self.failure, std::memory_order_release);
             }
+            self.recvWaiter.Signal();
+            signalSend = true;
             notify = true;
             break;
         default: break;
         }
     }
+    if (signalSend) self.SignalSendWaiter();
     if (notify) self.changed.notify_all();
     if (event->Type == QUIC_CONNECTION_EVENT_PEER_CERTIFICATE_RECEIVED &&
         self.failureAtomic.load(std::memory_order_acquire) == QUIC_STATUS_BAD_CERTIFICATE)
@@ -377,7 +420,15 @@ extern "C" __declspec(dllexport) HRESULT rd_quic_send(Endpoint* self, const uint
 extern "C" __declspec(dllexport) HRESULT rd_quic_video_send_limit(Endpoint* self, unsigned limit) {
     if (limit < 8 || limit > QueueCap - 8) return E_INVALIDARG;
     self->videoSendLimit.store(limit, std::memory_order_relaxed);
+    std::lock_guard lock(self->sendPoolMutex);
+    if (self->freeSendCount > 0 && self->sending.load(std::memory_order_acquire) < limit)
+        self->sendWaiter.Signal();
     return S_OK;
+}
+
+extern "C" __declspec(dllexport) int rd_quic_wait(Endpoint* self, int writable,
+    rd::ReliableStream::ReadyCallback callback, void* context) {
+    return self ? self->Wait(writable != 0, callback, context) : -1;
 }
 
 extern "C" __declspec(dllexport) HRESULT rd_quic_receive(Endpoint* self, uint8_t* data, uint16_t capacity,

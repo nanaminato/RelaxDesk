@@ -34,6 +34,7 @@ void encoder_context::stop_transform() {
     transform.Reset();
     activation.Reset();
     manager.Reset();
+    reusable_output_sample.Reset();
     cached_hevc_header.clear();
     cached_hevc_header_flags = 0;
     manager_bound = streaming = false;
@@ -193,9 +194,14 @@ void encoder_context::configure(UINT bitrate, settings_probe probe) {
         desc.InputFrameFormat = D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE;
         desc.InputWidth = desc.OutputWidth = width;
         desc.InputHeight = desc.OutputHeight = height;
-        if (capture->texture) {
+        ID3D11Texture2D* cap_tex = (hdr && capture->linear_hdr) ? capture->linear_hdr.Get() : capture->texture.Get();
+        if (!cap_tex && capture->linear_hdr) {
+            capture->ensure_sdr_texture();
+            cap_tex = capture->texture.Get();
+        }
+        if (cap_tex) {
             D3D11_TEXTURE2D_DESC texture{};
-            capture->texture->GetDesc(&texture);
+            cap_tex->GetDesc(&texture);
             desc.InputWidth = texture.Width;
             desc.InputHeight = texture.Height;
         }
@@ -380,7 +386,7 @@ HRESULT encoder_context::encode(IMFSample* sample, int64_t time, bool force, con
     ComPtr<IMFSample> output;
     for (int attempt = 0; attempt < 2; ++attempt) {
         try {
-            output = transform_output(transform.Get());
+            output = transform_output(transform.Get(), &reusable_output_sample);
             break;
         } catch (failure e) {
             if (e.hr == MF_E_TRANSFORM_STREAM_CHANGE) {
@@ -465,10 +471,13 @@ ComPtr<IMFSample> encoder_context::prepare_input(nv12_input& slot) {
 }
 
 ComPtr<IMFSample> encoder_context::gpu_sample() {
-    if (!capture || !capture->texture) check(E_UNEXPECTED, "capture before GPU encode");
+    if (!capture) check(E_UNEXPECTED, "capture before GPU encode");
+    if (!hdr) capture->ensure_sdr_texture();
+    ID3D11Texture2D* src_frame = hdr ? capture->linear_hdr.Get() : capture->texture.Get();
+    if (!src_frame) check(hdr ? MF_E_INVALIDMEDIATYPE : E_UNEXPECTED, hdr ? "missing linear HDR frame" : "capture before GPU encode");
     auto setup_start = ticks();
     D3D11_TEXTURE2D_DESC source{};
-    capture->texture->GetDesc(&source);
+    src_frame->GetDesc(&source);
     if (source.Width != input_width || source.Height != input_height)
         check(DXGI_ERROR_ACCESS_LOST, "encoder capture dimensions changed");
     // A driver can retain more samples than the cache. Keep the cache
@@ -491,9 +500,7 @@ ComPtr<IMFSample> encoder_context::gpu_sample() {
     if (hlsl_color) {
         auto* dev = capture->graphics.device.Get();
         auto* ctx = capture->graphics.commands.Get();
-        ID3D11Texture2D* src_tex = hdr ? capture->linear_hdr.Get() : capture->texture.Get();
-        if (!src_tex) check(MF_E_INVALIDMEDIATYPE, "missing linear HDR frame");
-        src_tex->GetDesc(&source);
+        ID3D11Texture2D* src_tex = src_frame;
         if (!(source.BindFlags & D3D11_BIND_SHADER_RESOURCE)) {
             if (!readable_bgra) {
                 D3D11_TEXTURE2D_DESC rd = source;
@@ -616,6 +623,7 @@ static int32_t create_video_encoder(int codec_kind, void* capture, uint32_t widt
         if (prepare) {
             auto& source = *static_cast<capture_context*>(capture);
             source.lifetime.verify();
+            source.ensure_sdr_texture();
             auto pending = std::make_unique<encoder_preparation>();
             pending->device = source.graphics.device;
             pending->instance = std::move(instance);

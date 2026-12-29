@@ -14,12 +14,26 @@ ComPtr<IMFSample> sample_buffer(DWORD capacity) {
     return sample;
 }
 
-ComPtr<IMFSample> transform_output(IMFTransform* transform) {
+ComPtr<IMFSample> transform_output(IMFTransform* transform, ComPtr<IMFSample>* reusable_output) {
     MFT_OUTPUT_STREAM_INFO info{};
     check(transform->GetOutputStreamInfo(0, &info), "GetOutputStreamInfo");
     ComPtr<IMFSample> allocated;
-    if (!(info.dwFlags & MFT_OUTPUT_STREAM_PROVIDES_SAMPLES))
-        allocated = sample_buffer(std::max<DWORD>(info.cbSize, 4u * 1024 * 1024));
+    if (!(info.dwFlags & MFT_OUTPUT_STREAM_PROVIDES_SAMPLES)) {
+        const DWORD needed = std::max<DWORD>(info.cbSize, 4u * 1024 * 1024);
+        if (reusable_output && *reusable_output) {
+            ComPtr<IMFMediaBuffer> buf;
+            DWORD max_len = 0;
+            if (SUCCEEDED((*reusable_output)->GetBufferByIndex(0, &buf)) && buf &&
+                SUCCEEDED(buf->GetMaxLength(&max_len)) && max_len >= needed) {
+                buf->SetCurrentLength(0);
+                allocated = *reusable_output;
+            }
+        }
+        if (!allocated) {
+            allocated = sample_buffer(needed);
+            if (reusable_output) *reusable_output = allocated;
+        }
+    }
     MFT_OUTPUT_DATA_BUFFER output{};
     output.pSample = allocated.Get();
     DWORD status = 0;

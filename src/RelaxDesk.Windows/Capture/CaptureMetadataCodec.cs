@@ -99,6 +99,37 @@ public static class CaptureMetadataCodec
             data[(Header + f[1])..pointerOffset], f[4], f[5], f[6] != 0, (uint)f[7], (uint)f[8], (uint)f[9], (uint)f[10], f[11], f[12], shape);
     }
 
+    internal static CaptureMetadata DecodeSurfaceMetadata(byte[] data, byte[]? cachedPointerPayload, byte[]? cachedPointerShape,
+        out byte[]? updatedPointerPayload, out bool shapeReused)
+    {
+        Span<int> f = stackalloc int[14];
+        ReadFields(data, f);
+        int pointerOffset = Header + f[1] + f[2];
+        var pointer = data.AsSpan(pointerOffset);
+        byte[] shape;
+        if (pointer.IsEmpty)
+        {
+            shape = [];
+            updatedPointerPayload = null;
+            shapeReused = true;
+        }
+        else if (cachedPointerPayload is not null && cachedPointerShape is not null && pointer.SequenceEqual(cachedPointerPayload))
+        {
+            shape = cachedPointerShape;
+            updatedPointerPayload = null;
+            shapeReused = true;
+        }
+        else
+        {
+            shape = f[0] == 2 ? new byte[PointerLength(pointer, pointerOffset)] : pointer.ToArray();
+            if (f[0] == 2) ExpandPointer(pointer, shape);
+            updatedPointerPayload = f[0] == 2 ? pointer.ToArray() : shape;
+            shapeReused = false;
+        }
+        return new(BinaryPrimitives.ReadInt64LittleEndian(data.AsSpan(56)), unchecked((uint)f[13]), [], [],
+            f[4], f[5], f[6] != 0, (uint)f[7], (uint)f[8], (uint)f[9], (uint)f[10], f[11], f[12], shape);
+    }
+
     private static void ReadFields(byte[] data, Span<int> f)
     {
         if (data.Length < Header || data.Length > MediaProtocol.MetadataLimit) throw new InvalidDataException("Invalid capture metadata");
