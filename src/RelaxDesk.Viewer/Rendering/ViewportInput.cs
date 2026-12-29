@@ -99,7 +99,9 @@ public sealed partial class ViewerWindow
     private void ViewportDrawn(ViewportOptions options)
     {
         if(_viewportVideoWidth<=0||_viewportVideoHeight<=0||!ReferenceEquals(CurrentViewport,options))return;
-        _viewportInputReady=true;RefreshDisplayMenu();
+        bool wasReady=_viewportInputReady;
+        _viewportInputReady=true;
+        if(!wasReady)RefreshDisplayMenu();
     }
 
     private void EndViewport()

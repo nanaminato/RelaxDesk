@@ -44,7 +44,13 @@
                                 <Setter TargetName="navIndicator" Property="Visibility" Value="Visible" />
                                 <Setter TargetName="navIcon" Property="Foreground" Value="{DynamicResource ControlAccentText}" />
                                 <Setter Property="FontWeight" Value="SemiBold" />
-                                <Trigger.EnterActions>
+                            </Trigger>
+                            <MultiDataTrigger>
+                                <MultiDataTrigger.Conditions>
+                                    <Condition Binding="{Binding IsChecked, RelativeSource={RelativeSource TemplatedParent}}" Value="True" />
+                                    <Condition Binding="{Binding Source={x:Static SystemParameters.ClientAreaAnimation}}" Value="True" />
+                                </MultiDataTrigger.Conditions>
+                                <MultiDataTrigger.EnterActions>
                                     <BeginStoryboard>
                                         <Storyboard>
                                             <DoubleAnimation Storyboard.TargetName="navIndicatorScale" Storyboard.TargetProperty="ScaleY" From="0.3" To="1" Duration="0:0:0.15">
@@ -52,8 +58,8 @@
                                             </DoubleAnimation>
                                         </Storyboard>
                                     </BeginStoryboard>
-                                </Trigger.EnterActions>
-                            </Trigger>
+                                </MultiDataTrigger.EnterActions>
+                            </MultiDataTrigger>
                             <Trigger Property="IsKeyboardFocused" Value="True">
                                 <Setter TargetName="navBorder" Property="BorderBrush" Value="{DynamicResource ControlText}" />
                             </Trigger>
@@ -116,7 +122,13 @@
                             <Trigger Property="IsMouseOver" Value="True">
                                 <Setter TargetName="cardBorder" Property="BorderBrush" Value="{DynamicResource ControlBorder}" />
                                 <Setter TargetName="cardBorder" Property="Background" Value="{DynamicResource ControlSurface}" />
-                                <Trigger.EnterActions>
+                            </Trigger>
+                            <MultiDataTrigger>
+                                <MultiDataTrigger.Conditions>
+                                    <Condition Binding="{Binding IsMouseOver, RelativeSource={RelativeSource TemplatedParent}}" Value="True" />
+                                    <Condition Binding="{Binding Source={x:Static SystemParameters.ClientAreaAnimation}}" Value="True" />
+                                </MultiDataTrigger.Conditions>
+                                <MultiDataTrigger.EnterActions>
                                     <BeginStoryboard>
                                         <Storyboard>
                                             <DoubleAnimation Storyboard.TargetName="cardLift" Storyboard.TargetProperty="Y" To="-2" Duration="0:0:0.13">
@@ -124,8 +136,8 @@
                                             </DoubleAnimation>
                                         </Storyboard>
                                     </BeginStoryboard>
-                                </Trigger.EnterActions>
-                                <Trigger.ExitActions>
+                                </MultiDataTrigger.EnterActions>
+                                <MultiDataTrigger.ExitActions>
                                     <BeginStoryboard>
                                         <Storyboard>
                                             <DoubleAnimation Storyboard.TargetName="cardLift" Storyboard.TargetProperty="Y" To="0" Duration="0:0:0.14">
@@ -133,22 +145,28 @@
                                             </DoubleAnimation>
                                         </Storyboard>
                                     </BeginStoryboard>
-                                </Trigger.ExitActions>
-                            </Trigger>
+                                </MultiDataTrigger.ExitActions>
+                            </MultiDataTrigger>
                             <Trigger Property="IsKeyboardFocused" Value="True">
                                 <Setter TargetName="cardBorder" Property="BorderBrush" Value="{DynamicResource ControlAccent}" />
                             </Trigger>
                             <Trigger Property="IsPressed" Value="True">
                                 <Setter TargetName="cardBorder" Property="Background" Value="{DynamicResource AppBackground}" />
-                                <Trigger.EnterActions>
+                            </Trigger>
+                            <MultiDataTrigger>
+                                <MultiDataTrigger.Conditions>
+                                    <Condition Binding="{Binding IsPressed, RelativeSource={RelativeSource TemplatedParent}}" Value="True" />
+                                    <Condition Binding="{Binding Source={x:Static SystemParameters.ClientAreaAnimation}}" Value="True" />
+                                </MultiDataTrigger.Conditions>
+                                <MultiDataTrigger.EnterActions>
                                     <BeginStoryboard>
                                         <Storyboard>
                                             <DoubleAnimation Storyboard.TargetName="cardScale" Storyboard.TargetProperty="ScaleX" To="0.985" Duration="0:0:0.07" />
                                             <DoubleAnimation Storyboard.TargetName="cardScale" Storyboard.TargetProperty="ScaleY" To="0.985" Duration="0:0:0.07" />
                                         </Storyboard>
                                     </BeginStoryboard>
-                                </Trigger.EnterActions>
-                                <Trigger.ExitActions>
+                                </MultiDataTrigger.EnterActions>
+                                <MultiDataTrigger.ExitActions>
                                     <BeginStoryboard>
                                         <Storyboard>
                                             <DoubleAnimation Storyboard.TargetName="cardScale" Storyboard.TargetProperty="ScaleX" To="1" Duration="0:0:0.12">
@@ -159,8 +177,8 @@
                                             </DoubleAnimation>
                                         </Storyboard>
                                     </BeginStoryboard>
-                                </Trigger.ExitActions>
-                            </Trigger>
+                                </MultiDataTrigger.ExitActions>
+                            </MultiDataTrigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
                 </Setter.Value>

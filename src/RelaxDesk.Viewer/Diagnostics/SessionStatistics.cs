@@ -99,6 +99,7 @@ internal sealed partial class SessionStatisticsWindow:Window
         Func<VideoPixelSize?> presentationSize)
     {
         InitializeComponent();
+        DesktopAppearance.ApplyWindowChrome(this);
         Owner=owner;_source=source;_connection=connection;_latestRtt=latestRtt;_videoPath=videoPath;_presentationSize=presentationSize;
         EndpointLabel.Text = connection.Endpoint;
         ReportScroll.MaxHeight = Math.Clamp(Math.Min(owner.ActualHeight, SystemParameters.WorkArea.Height) - 390, 120, 420);
@@ -226,7 +227,7 @@ internal sealed partial class SessionStatisticsWindow:Window
                     : currentRtt < 1 ? Strings.Get("Ui.SessionStatistics.Text182") : $"{currentRtt:F1} ms";
                 string route = (sample.Paths ?? SessionPaths.FromTransport(false, sample.Transport, false, false, false))
                     .Describe(includeTransport: true);
-                LocalizedText.Bind(Summary,"Text","Ui.SessionStatistics.Text057",route,rtt);
+                Summary.Text = Strings.Format("Ui.SessionStatistics.Text057", route, rtt);
                 string size = sample.VideoWidth > 0 && sample.VideoHeight > 0 ? $"{sample.VideoWidth} × {sample.VideoHeight}" : Strings.Get("Ui.SessionStatistics.Text407");
                 string features = _connection.Features.Length == 0 ? Strings.Get("Ui.SessionStatistics.Text281") : string.Join("、", _connection.Features);
                 string fps = rate is null ? Strings.Get("Ui.SessionStatistics.Text401") : $"{rate.FramesPerSecond:F1}";
@@ -275,9 +276,9 @@ internal sealed partial class SessionStatisticsWindow:Window
                 string Mean(string stage) => pipeline.Stages.FirstOrDefault(value => value.Name == stage)
                     ?.RecentMeanMilliseconds is double ms ? $"{ms:F1} ms" : Strings.Get("Ui.SessionStatistics.Text328");
                 UpdateLatency(sample.Latency);
-                LocalizedText.Bind(LatencySummary, "Text", () => Strings.Format("Viewer.ConnectionAverageLatencies",
-                    Mean("video_submit_latency"), Mean("control_rtt"), Mean("audio_output_queue")));
-                LocalizedText.Bind(ReportText, "Text", () => header);
+                LatencySummary.Text = Strings.Format("Viewer.ConnectionAverageLatencies",
+                    Mean("video_submit_latency"), Mean("control_rtt"), Mean("audio_output_queue"));
+                ReportText.Text = header;
                 string stages = sample.Latency is not { } measured ? "" :
                     Strings.Get("Latency.Stages") + " · " + Strings.Get("Latency.Mean") + " / P95\n" +
                     string.Join("\n", Enum.GetValues<LatencyStage>().Skip(4).Select(stage =>
@@ -288,7 +289,7 @@ internal sealed partial class SessionStatisticsWindow:Window
                 string performance = stages + Strings.Format("Viewer.PerformanceRecovery", sample.KeyframeRequests, Format("video_submit_latency")) +
                     "\n\n" + FormatMetrics();
                 PerformanceDetails.Visibility = Visibility.Visible;
-                LocalizedText.Bind(PerformanceText, "Text", () => performance);
+                PerformanceText.Text = performance;
                 DiagnosticReport = header + performance;
                 // Build from the metrics, not by removing localized lines from the full report.
                 // No endpoint, login, activity ID, local system description or timestamps.

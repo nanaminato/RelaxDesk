@@ -15,11 +15,9 @@
             <TextBox x:Key="HostLogPanel" IsReadOnly="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto"
                      MinHeight="300" MaxHeight="440" FontFamily="Consolas, Segoe UI, Microsoft YaHei UI" FontSize="12"
                      Background="{DynamicResource LayerSurface}" Foreground="{DynamicResource ControlText}" BorderBrush="{DynamicResource CardBorder}" Padding="14,12" Margin="0" />
-            <DropShadowEffect x:Key="CardShadow" BlurRadius="10" ShadowDepth="1" Direction="270" Color="Black" Opacity="0.035" />
             <Style x:Key="HostCard" TargetType="Border" BasedOn="{StaticResource SurfaceCard}">
                 <Setter Property="Padding" Value="22,18" />
                 <Setter Property="Margin" Value="0,0,0,14" />
-                <Setter Property="Effect" Value="{StaticResource CardShadow}" />
             </Style>
             <Style x:Key="SettingsGroupHeading" TargetType="TextBlock">
                 <Setter Property="FontSize" Value="13" />
@@ -30,7 +28,6 @@
             <Style x:Key="SettingsGroupCard" TargetType="Border" BasedOn="{StaticResource SurfaceCard}">
                 <Setter Property="Padding" Value="0" />
                 <Setter Property="Margin" Value="0,0,0,16" />
-                <Setter Property="Effect" Value="{StaticResource CardShadow}" />
             </Style>
             <Style x:Key="SettingsRow" TargetType="Border">
                 <Setter Property="Padding" Value="20,14" />
@@ -160,8 +157,8 @@
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
                                 <Grid Width="48" Height="48" Margin="0,0,16,0" VerticalAlignment="Top">
-                                    <Ellipse x:Name="StatusHalo" Fill="{DynamicResource CardBorder}" />
-                                    <Ellipse x:Name="StatusDot" Width="16" Height="16" Fill="#94A3B8" />
+                                    <Ellipse x:Name="StatusHalo" Fill="{DynamicResource StatusNeutralHalo}" />
+                                    <Ellipse x:Name="StatusDot" Width="16" Height="16" Fill="{DynamicResource StatusNeutralDot}" />
                                 </Grid>
                                 <StackPanel Grid.Column="1" VerticalAlignment="Center">
                                     <TextBlock x:Name="state" TextWrapping="Wrap" Style="{StaticResource SectionTitle}" FontSize="20" Margin="0" Text="{ui:Loc Host.StateNotSharing}" />

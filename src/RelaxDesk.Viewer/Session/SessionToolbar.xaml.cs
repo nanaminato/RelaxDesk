@@ -234,9 +234,37 @@ internal sealed partial class SessionToolbar : Window, IDisposable
     }
 
     public void SetRemoteInputReady(bool ready) => SetRemoteShortcuts(ready);
+    private bool _hasDisplayState, _lastDisplayReady, _lastHasToggleWindows, _lastDisplayWindowsOpen;
+    private DisplaySessionInfo? _lastDisplayState;
+    private Action<string>? _selectDisplay;
+    private Action? _toggleDisplayWindows;
+
+    private static bool DisplayStatesEqual(DisplaySessionInfo? a, DisplaySessionInfo? b)
+    {
+        if (ReferenceEquals(a, b)) return true;
+        if (a is null || b is null) return false;
+        return a.Generation == b.Generation &&
+               a.Unavailable == b.Unavailable &&
+               string.Equals(a.Selected, b.Selected, StringComparison.Ordinal) &&
+               a.Allowed.AsSpan().SequenceEqual(b.Allowed) &&
+               a.Displays.AsSpan().SequenceEqual(b.Displays);
+    }
+
     public void SetDisplays(DisplaySessionInfo? state,bool ready,Action<string>? select,
         Action? toggleWindows = null, bool windowsOpen = false)
     {
+        _selectDisplay = select;
+        _toggleDisplayWindows = toggleWindows;
+        bool hasToggle = toggleWindows is not null;
+        if (_hasDisplayState && _lastDisplayReady == ready && _lastHasToggleWindows == hasToggle &&
+            _lastDisplayWindowsOpen == windowsOpen && DisplayStatesEqual(_lastDisplayState, state))
+            return;
+        _hasDisplayState = true;
+        _lastDisplayState = state;
+        _lastDisplayReady = ready;
+        _lastHasToggleWindows = hasToggle;
+        _lastDisplayWindowsOpen = windowsOpen;
+
         displays.Items.Clear();displays.IsEnabled=state is not null;LocalizedText.Bind(displays,"Header",()=>state is null?Strings.Get("Ui.SessionToolbar.Text299"):state.Unavailable?(state.Allowed.Length>0?Strings.Get("Ui.SessionToolbar.Text300"):Strings.Get("Ui.SessionToolbar.Text301")):ready?Strings.Get("Ui.SessionToolbar.Text298"):Strings.Get("Ui.SessionToolbar.Text302"));
         displays.ClearValue(ToolTipProperty);
         if(state is null)return;
@@ -249,15 +277,15 @@ internal sealed partial class SessionToolbar : Window, IDisposable
             var item=new MenuItem{Header=label,IsCheckable=true,IsChecked=id==state.Selected,IsEnabled=ready,Tag=id};
             if (id == "all" && mixedLayout)
                 LocalizedText.Bind(item, "ToolTip", "Viewer.MixedDisplayLayout");
-            item.Click+=(_,_)=>{ShortcutMenu.IsOpen=false;select?.Invoke(id);};displays.Items.Add(item);
+            item.Click+=(_,_)=>{ShortcutMenu.IsOpen=false;_selectDisplay?.Invoke(id);};displays.Items.Add(item);
         }
-        if (toggleWindows is not null || (state.Selected == "all" && state.Displays.Length > 1))
+        if (hasToggle || (state.Selected == "all" && state.Displays.Length > 1))
         {
-            var split = LocalizedText.Bind(new MenuItem { IsCheckable = true, IsChecked = windowsOpen, IsEnabled = toggleWindows is not null },
+            var split = LocalizedText.Bind(new MenuItem { IsCheckable = true, IsChecked = windowsOpen, IsEnabled = hasToggle },
                 "Header", "Viewer.SeparateDisplayWindows");
             ToolTipService.SetShowOnDisabled(split, true);
             LocalizedText.Bind(split, "ToolTip", "Viewer.SeparateDisplayWindowsTip");
-            split.Click += (_, _) => { ShortcutMenu.IsOpen = false; toggleWindows?.Invoke(); };
+            split.Click += (_, _) => { ShortcutMenu.IsOpen = false; _toggleDisplayWindows?.Invoke(); };
             displays.Items.Add(split);
         }
     }
@@ -347,6 +375,7 @@ internal sealed partial class SessionToolbar : Window, IDisposable
     private Action<SessionPaths?>? _pathsChanged;
     private SessionPaths? _displayedPaths;
     private string _sessionAddress = "";
+    private long _lastConnectionInfoRefreshTick;
     public void SetStatistics(Action? open, Func<ToolbarStatistics>? source, Action<SessionPaths?>? onPathsChanged)
     {
         _openStatistics = open;
@@ -356,6 +385,7 @@ internal sealed partial class SessionToolbar : Window, IDisposable
         if (source is null) showStatisticsHud.IsChecked = false;
         _pathsChanged = onPathsChanged;
         _previousStatistics = null;
+        _lastConnectionInfoRefreshTick = 0;
         if (source is null) SetPaths(null);
         else RefreshConnectionInfo();
     }
@@ -558,9 +588,9 @@ internal sealed partial class SessionToolbar : Window, IDisposable
             if (int.TryParse(customZoom.Text, out int percent) && percent is >= 25 and <= 400) ChooseZoom(percent);
             else LocalizedText.Bind(customZoom,"ToolTip","Ui.SessionToolbar.Text459");
         };
-        ShortcutMenu.Opened += (_, _) => releaseInput?.Invoke();
+        ShortcutMenu.Opened += (_, _) => { releaseInput?.Invoke(); _lastConnectionInfoRefreshTick = 0; RefreshConnectionInfo(); };
         statistics.Click += (_, _) => { ShortcutMenu.IsOpen = false; _openStatistics?.Invoke(); };
-        showStatisticsHud.Checked += (_, _) => { statisticsHud.Visibility = Visibility.Visible; Reveal(); };
+        showStatisticsHud.Checked += (_, _) => { statisticsHud.Visibility = Visibility.Visible; _lastConnectionInfoRefreshTick = 0; RefreshConnectionInfo(); Reveal(); };
         showStatisticsHud.Unchecked += (_, _) => { statisticsHud.Visibility = Visibility.Collapsed; UpdatePosition(); };
         ShortcutsButton.Click += (_, _) => OpenSessionMenu();
         ShortcutMenu.Closed += (_, _) => { _keepUntil = DateTime.UtcNow.AddSeconds(1); MenuClosed?.Invoke(); };
@@ -684,14 +714,25 @@ internal sealed partial class SessionToolbar : Window, IDisposable
             meter.Value = capture.Peak;
             UpdateMicrophoneStatus();
         }
-        try { UpdatePointerRegion(); }
-        finally { if (!_disposed) PointerRegionChanged?.Invoke(); }
+        var before = (IsVisible, _left, _top, _width, _height, ShortcutMenu.IsOpen);
+        UpdatePointerRegion();
+        if (!_disposed && before != (IsVisible, _left, _top, _width, _height, ShortcutMenu.IsOpen))
+            PointerRegionChanged?.Invoke();
     }
 
     private void UpdatePointerRegion()
     {
         if (_disposed) return;
-        RefreshConnectionInfo();
+        if (_statisticsSource is not null &&
+            (statisticsHud.Visibility == Visibility.Visible || ShortcutMenu.IsOpen || _pathsChanged is not null))
+        {
+            long nowTick = Environment.TickCount64;
+            if (_lastConnectionInfoRefreshTick == 0 || nowTick - _lastConnectionInfoRefreshTick >= 500)
+            {
+                _lastConnectionInfoRefreshTick = nowTick;
+                RefreshConnectionInfo();
+            }
+        }
         if (!_owner.IsVisible || _owner.WindowState == WindowState.Minimized || !ViewerOwnsForeground())
         {
             EndDrag(); ShortcutMenu.IsOpen = false; Hide(); _edgeSince = null;
@@ -774,6 +815,7 @@ internal sealed partial class SessionToolbar : Window, IDisposable
                 if (_disposed || _expanded || generation != _collapseAnimationGeneration) return;
                 FluentMotion.ClearMotionState(bar);
                 ApplyBarChrome(false, nextLeft, nextTop, nextWidth, 2, VisualTreeHelper.GetDpi(_owner));
+                PointerRegionChanged?.Invoke();
             });
         }
     }

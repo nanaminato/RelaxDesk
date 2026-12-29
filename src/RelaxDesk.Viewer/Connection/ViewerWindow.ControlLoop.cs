@@ -77,6 +77,55 @@ public sealed partial class ViewerWindow
 
         private int _lastStatusWidth, _lastStatusHeight;
         private bool? _lastStatusGpu;
+        private volatile bool _hasPresentedUiState;
+        private int _lastPresentedWidth, _lastPresentedHeight, _lastPresentedVideoGeneration;
+        private long _lastPresentedDisplayGeneration;
+        private bool _lastPresentedGpu, _lastPresentedHardwareEncoded, _lastPresentedHardwareDecoded, _lastPresentedHevcHdr;
+        private MediaCodec _lastPresentedCodec;
+        private ViewportOptions? _lastPresentedViewport;
+        private EncoderFallbackReason _lastPresentedRuntimeFallback;
+        private long _pendingEncoderStatusSequence;
+
+        private bool NeedsUiDispatch(bool gpu, MediaFrame frame, ViewportOptions? drawnViewport, bool hardwareDecoded)
+        {
+            if (!_hasPresentedUiState || !gpu ||
+                window._smoke is not null || _videoSettingsTest || _autoRecoveryTest || App.VerificationMode ||
+                window._videoPresentedForPauseVerification is not null ||
+                Volatile.Read(ref _videoResumeRequestedAt) != 0)
+                return true;
+
+            if (frame.Width != _lastPresentedWidth ||
+                frame.Height != _lastPresentedHeight ||
+                gpu != _lastPresentedGpu ||
+                frame.VideoGeneration != _lastPresentedVideoGeneration ||
+                frame.DisplayGeneration != _lastPresentedDisplayGeneration ||
+                frame.Codec != _lastPresentedCodec ||
+                frame.HardwareEncoded != _lastPresentedHardwareEncoded ||
+                hardwareDecoded != _lastPresentedHardwareDecoded ||
+                frame.HevcHdr != _lastPresentedHevcHdr ||
+                !ReferenceEquals(drawnViewport, _lastPresentedViewport))
+                return true;
+
+            long pendingEncoderSeq = Interlocked.Read(ref _pendingEncoderStatusSequence);
+            if (pendingEncoderSeq > 0 && frame.Sequence >= pendingEncoderSeq)
+                return true;
+
+            if (!window._viewportInputReady ||
+                window._reconnectCover is not null ||
+                window._windowResolutionPending ||
+                window._restoreVideoPreferences)
+                return true;
+
+            if (window._displaySession is { Ready: false })
+                return true;
+
+            if (window._videoSettingsSession is { } videoSettings &&
+                (!videoSettings.Ready || videoSettings.Pending ||
+                 videoSettings.PresentedRuntimeFallback != _lastPresentedRuntimeFallback))
+                return true;
+
+            return false;
+        }
 
         private void Presented(bool gpu, MediaFrame frame, double decodeMs, ViewportOptions? drawnViewport = null,
             string? transport = null, long receivedAt = 0, bool hardwareDecoded = false)
@@ -196,6 +245,21 @@ public sealed partial class ViewerWindow
                         window.FinishReconnectView(resumed: true);
                         window.RestoreReconnectDisplays();
                     }
+                    _lastPresentedWidth = frame.Width;
+                    _lastPresentedHeight = frame.Height;
+                    _lastPresentedGpu = gpu;
+                    _lastPresentedVideoGeneration = frame.VideoGeneration;
+                    _lastPresentedDisplayGeneration = frame.DisplayGeneration;
+                    _lastPresentedCodec = frame.Codec;
+                    _lastPresentedHardwareEncoded = frame.HardwareEncoded;
+                    _lastPresentedHardwareDecoded = hardwareDecoded;
+                    _lastPresentedHevcHdr = frame.HevcHdr;
+                    _lastPresentedViewport = drawnViewport;
+                    _lastPresentedRuntimeFallback = runtimeFallback;
+                    long pendingEncoderSeq = Interlocked.Read(ref _pendingEncoderStatusSequence);
+                    if (pendingEncoderSeq > 0 && frame.Sequence >= pendingEncoderSeq)
+                        Interlocked.CompareExchange(ref _pendingEncoderStatusSequence, 0, pendingEncoderSeq);
+                    _hasPresentedUiState = true;
                     if (_videoSettingsTest)
                     {
                         _videoSettingsProbe ??= ProbeVideoSettingsAsync(frame);
@@ -234,7 +298,19 @@ public sealed partial class ViewerWindow
                 catch (Exception error) { Failed("ui-state", "viewer-update", error); _cancellation.Cancel(); }
             }
 
-            if (window.Dispatcher.CheckAccess()) Update(); else window.Dispatcher.BeginInvoke(Update);
+            if (window.Dispatcher.CheckAccess())
+            {
+                Update();
+            }
+            else if (NeedsUiDispatch(gpu, frame, drawnViewport, hardwareDecoded))
+            {
+                window.Dispatcher.BeginInvoke(Update);
+            }
+            else
+            {
+                _connection.Latency.Presented(frame, receivedAt);
+                window._audioSession?.VideoPresented(frame.Timestamp100Ns);
+            }
         }
 
         private void QueueBitmapSubmit()
@@ -498,6 +574,7 @@ public sealed partial class ViewerWindow
                     var encoder = packet.EncoderStatus!.Value;
                     if (window._smoke?.BitmapProbeFrameRate is not null)
                         Console.WriteLine($"bitmap_probe_encoder sequence={packet.Sequence} rate_limit_fps={encoder.FrameRateLimit} software_pacing_limited={encoder.SoftwarePacingLimited} bitrate_pacing_limited={encoder.BitratePacingLimited}");
+                    Interlocked.Exchange(ref _pendingEncoderStatusSequence, packet.Sequence);
                     _ = window.Dispatcher.BeginInvoke(() =>
                     {
                         if (ReferenceEquals(window._session, _cancellation) && !_cancellation.IsCancellationRequested)

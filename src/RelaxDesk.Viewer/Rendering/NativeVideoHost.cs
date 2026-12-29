@@ -43,7 +43,7 @@ public sealed class NativeVideoHost : HwndHost
     private ViewportOptions _viewport=new();
     public void SetViewport(ViewportOptions options){if(!options.Valid)throw new ArgumentException("Invalid viewport");Volatile.Write(ref _viewport,options);RenderInvalidated?.Invoke();}
     private nint _previousIme;
-    private bool _keyboardAttached, _keyboardOwned, _focusingKeyboard, _mouseTracking;
+    private bool _keyboardAttached, _keyboardOwned, _focusingKeyboard, _mouseTracking, _lastPointerInClient, _lastPointerOverOverlay;
     private Action<string[]>? _filesDropped;
     [DllImport("shell32.dll")]
     private static extern void DragAcceptFiles(nint hwnd,bool accept);
@@ -332,17 +332,32 @@ public sealed class NativeVideoHost : HwndHost
         {
             case 0x200:
             {
+                bool startedTracking = false;
                 if (!_mouseTracking)
                 {
-                    var tracking = new MouseTracking { Size = (uint)Marshal.SizeOf<MouseTracking>(),Flags = 2,Window = hwnd };
+                    var tracking = new MouseTracking { Size = (uint)Marshal.SizeOf<MouseTracking>(), Flags = 2, Window = hwnd };
                     _mouseTracking = TrackMouseEvent(ref tracking);
+                    startedTracking = true;
                 }
-                PointerRegionChanged?.Invoke();
-                if (GetCursorPos(out var position)) UpdateCursor(hwnd, position);
+                int clientX = (short)((long)lParam & 65535), clientY = (short)((long)lParam >> 16);
+                bool inClient = GetClientRect(hwnd, out var clientBounds) &&
+                    clientX >= 0 && clientY >= 0 && clientX < clientBounds.Right && clientY < clientBounds.Bottom;
+                bool hasPosition = GetCursorPos(out var position);
+                bool overOverlay = hasPosition && LocalPointerOverlay?.Invoke(position.X, position.Y) == true;
+                if (startedTracking || inClient != _lastPointerInClient || overOverlay != _lastPointerOverOverlay)
+                {
+                    _lastPointerInClient = inClient;
+                    _lastPointerOverOverlay = overOverlay;
+                    PointerRegionChanged?.Invoke();
+                }
+                if (hasPosition) UpdateCursor(hwnd, position);
                 break;
             }
             case 0x2A3:
-                _mouseTracking = false; PointerRegionChanged?.Invoke(); // WM_MOUSELEAVE, including toolbar entry.
+                _mouseTracking = false;
+                _lastPointerInClient = false;
+                _lastPointerOverOverlay = false;
+                PointerRegionChanged?.Invoke(); // WM_MOUSELEAVE, including toolbar entry.
                 break;
             case 0x233:
                 try

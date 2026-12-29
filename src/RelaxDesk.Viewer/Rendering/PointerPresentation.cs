@@ -4,6 +4,7 @@ using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Threading;
+using RelaxDesk.Core.Display;
 using RelaxDesk.Core.Input;
 using RelaxDesk.Viewer.Diagnostics;
 using RelaxDesk.Windows.Capture;
@@ -22,6 +23,9 @@ public sealed partial class ViewerWindow
     private byte[] _currentPointerRawShape = [];
     private RemoteSystemCursor? _activeRemoteCursor;
     private (double ScaleX, double ScaleY) _activeCursorScale = (1.0, 1.0);
+    private DpiScale? _cachedWindowDpi;
+    private DpiScale? _cachedVideoPanelDpi;
+    private (double X, double Y, nint Hit, bool NativeVisible, nint NativeHandle, int VideoWidth, int VideoHeight, ViewportOptions Viewport)? _lastPointerCheck;
     private CpuBitmapRenderer? _activeCpuRenderer;
     private Action<RemotePointerUpdate>? _pointerUpdateForVerification;
     internal (double ScaleX, double ScaleY)? CursorScaleOverrideForVerification;
@@ -52,7 +56,16 @@ public sealed partial class ViewerWindow
         MouseLeave += (_, _) => SetPointerPresentation(false);
         Activated += (_, _) => RefreshPointerPresentation();
         Deactivated += (_, _) => SetPointerPresentation(false);
-        DpiChanged += (_, _) => RefreshRemoteCursorDpi();
+        DpiChanged += (_, _) =>
+        {
+            _cachedWindowDpi = null;
+            _cachedVideoPanelDpi = null;
+            _lastPointerCheck = null;
+            RefreshRemoteCursorDpi();
+        };
+        LocationChanged += (_, _) => _lastPointerCheck = null;
+        SizeChanged += (_, _) => _lastPointerCheck = null;
+        videoPanel.SizeChanged += (_, _) => _lastPointerCheck = null;
         image.MouseEnter += (_, _) => RefreshPointerPresentation();
         image.MouseLeave += (_, _) => SetPointerPresentation(false);
     }
@@ -101,7 +114,7 @@ public sealed partial class ViewerWindow
     {
         if (CursorScaleOverrideForVerification is { } overridden)
             return overridden;
-        var localDpi = VisualTreeHelper.GetDpi(this);
+        var localDpi = _cachedWindowDpi ??= VisualTreeHelper.GetDpi(this);
         double localX = localDpi.PixelsPerInchX > 0 ? localDpi.PixelsPerInchX : 96.0;
         double localY = localDpi.PixelsPerInchY > 0 ? localDpi.PixelsPerInchY : 96.0;
         double remoteX = 96.0, remoteY = 96.0;
@@ -233,18 +246,28 @@ public sealed partial class ViewerWindow
 
     private void RefreshPointerPresentation(Point point, nint hit, bool foreground)
     {
-        bool visible = false;
-        if (_desktopView && IsVisible && WindowState != WindowState.Minimized && foreground && !IsLocalPointer(point.X, point.Y))
+        if (!_desktopView || !IsVisible || WindowState == WindowState.Minimized || !foreground || IsLocalPointer(point.X, point.Y))
         {
-            var local = videoPanel.PointFromScreen(new Point(point.X, point.Y));
-            var dpi = VisualTreeHelper.GetDpi(videoPanel);
-            if (TryViewportLayout(out var layout) && layout.TryNormalize(local.X * dpi.DpiScaleX, local.Y * dpi.DpiScaleY, false, out _, out _))
-            {
-                // Reject overlapping windows/popups even when mouse capture routes moves here.
-                visible = _nativeView is { IsVisible: true } native
-                    ? hit == native.Handle
-                    : hit == new WindowInteropHelper(this).Handle && IsBitmapHit(local);
-            }
+            _lastPointerCheck = null;
+            SetPointerPresentation(false);
+            return;
+        }
+        var native = _nativeView;
+        bool nativeVisible = native is { IsVisible: true };
+        nint nativeHandle = nativeVisible ? native!.Handle : 0;
+        var checkKey = (point.X, point.Y, hit, nativeVisible, nativeHandle, _viewportVideoWidth, _viewportVideoHeight, CurrentViewport);
+        if (_lastPointerCheck is { } last && last == checkKey) return;
+        _lastPointerCheck = checkKey;
+
+        bool visible = false;
+        var local = videoPanel.PointFromScreen(point);
+        var dpi = _cachedVideoPanelDpi ??= VisualTreeHelper.GetDpi(videoPanel);
+        if (TryViewportLayout(out var layout) && layout.TryNormalize(local.X * dpi.DpiScaleX, local.Y * dpi.DpiScaleY, false, out _, out _))
+        {
+            // Reject overlapping windows/popups even when mouse capture routes moves here.
+            visible = nativeVisible
+                ? hit == nativeHandle
+                : hit == new WindowInteropHelper(this).Handle && IsBitmapHit(local);
         }
         SetPointerPresentation(visible);
     }
@@ -262,6 +285,7 @@ public sealed partial class ViewerWindow
 
     private void SetPointerPresentation(bool visible)
     {
+        if (!visible) _lastPointerCheck = null;
         if (_remotePointerVisible == visible) return;
         _remotePointerVisible = visible;
         if (_remotePointerSyncActive)

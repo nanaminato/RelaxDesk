@@ -89,6 +89,7 @@ internal sealed partial class DeviceDirectoryWindow : Window
         ResizeMode = ResizeMode.NoResize;
         SetResourceReference(BackgroundProperty, "AppBackground");
         SetResourceReference(ForegroundProperty, "ControlText");
+        DesktopAppearance.ApplyWindowChrome(this);
         FontFamily = owner.FontFamily;
         FontSize = owner.FontSize;
         var content = new StackPanel { Margin = new(20) };

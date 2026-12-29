@@ -32,6 +32,10 @@ internal sealed partial class HostWindow:Window
     private TextBlock Peer => _consent.Peer;
     private TextBlock ConsentAccess => _consent.Access;
     private HostPanelWindow? _requestWindow;
+    private HostPanelWindow? _diagnosticsWindow;
+    private bool _logsDirty;
+    private readonly System.Windows.Threading.DispatcherTimer _logFlushTimer = new() { Interval = TimeSpan.FromMilliseconds(200) };
+    private EventHandler? _languageChangedHandler;
     private bool _fullControlRequest;
     private bool _stoppingSharing, _sharingRequested;
     private bool _activeInput;
@@ -53,7 +57,13 @@ internal sealed partial class HostWindow:Window
         _deviceTrust = trustStore ?? DeviceTrustStore.CurrentUser();
         _application=hostApplication??Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,"..","Host","RelaxDesk.Host.exe"));
         InitializeComponent();
+        DesktopAppearance.ApplyWindowChrome(this);
         _logs = (TextBox)Resources["HostLogPanel"];
+        _logFlushTimer.Tick += (_, _) =>
+        {
+            _logFlushTimer.Stop();
+            FlushDiagnosticsLogs();
+        };
         BuildVersion.Text = BuildIdentity.Display;
         var addresses = Addresses();
         // Addresses() already prefers interfaces with a gateway.
@@ -96,7 +106,11 @@ internal sealed partial class HostWindow:Window
         ConfigureDeviceTrust();
         ConfigureAuthenticator();
         ConfigureSettingsWindow(openDevices, "Host.TrustedDevices", _trustedDeviceSettings);
-        ConfigureSettingsWindow(openLogs, "Host.DiagnosticsAndLogs", CreateDiagnosticsPanel());
+        ConfigureSettingsWindow(openLogs, "Host.DiagnosticsAndLogs", CreateDiagnosticsPanel(), window =>
+        {
+            _diagnosticsWindow = window;
+            if (window is not null) FlushDiagnosticsLogs();
+        });
         ConfigureLanguageSelector();
         DesktopAppearance.Configure(appearanceSelector);
         ConfigureDirectoryPresence();
@@ -122,10 +136,25 @@ internal sealed partial class HostWindow:Window
         start.Style = (Style)FindResource("PrimaryButton");
         Allow.Style = (Style)FindResource("PrimaryButton");
         Deny.Style = (Style)FindResource("DangerButton");
-        System.ComponentModel.DependencyPropertyDescriptor.FromProperty(TextBlock.TextProperty, typeof(TextBlock))
-            .AddValueChanged(state, (_, _) => UpdateStatusTone());
+        var stateTextProperty = System.ComponentModel.DependencyPropertyDescriptor.FromProperty(TextBlock.TextProperty, typeof(TextBlock));
+        EventHandler stateTextChanged = (_, _) => UpdateStatusTone();
+        stateTextProperty.AddValueChanged(state, stateTextChanged);
         UpdateStatusTone();
-        Closed += async (_, _) => { _sendTo?.Dispose(); CloseRequest(); CloseUploadConflictDialog(); CloseUploadProgressWindow(); await Host.CloseLog(); };
+        Closed += async (_, _) =>
+        {
+            _logFlushTimer.Stop();
+            stateTextProperty.RemoveValueChanged(state, stateTextChanged);
+            if (_languageChangedHandler is not null)
+            {
+                LocalizationManager.Current.LanguageChanged -= _languageChangedHandler;
+                _languageChangedHandler = null;
+            }
+            _sendTo?.Dispose();
+            CloseRequest();
+            CloseUploadConflictDialog();
+            CloseUploadProgressWindow();
+            await Host.CloseLog();
+        };
         start.Click += async (_, _) =>
         {
             if (Host.Running || RestartPending) await StopSharing();
@@ -134,28 +163,44 @@ internal sealed partial class HostWindow:Window
         AllowAndRemember.Click += async (_, _) => await Decide(true, remember: true);
         Allow.Click += async (_, _) => await Decide(true);
         Deny.Click += async (_, _) => await Decide(false);
-        Host.Changed+=change=>Dispatcher.BeginInvoke(()=>Changed(change));Host.Diagnostic+=line=>Dispatcher.BeginInvoke(()=>{_logs.Text=string.Join(Environment.NewLine,Host.Snapshot());if(!Host.Running)return;if(line.StartsWith("producer_error")||line.StartsWith("Session ended:")||line.StartsWith("clipboard_")||line.StartsWith("file_transfer_disabled"))detail.Text=line;if(line.StartsWith("audio_disabled")){LocalizedText.Bind(detail,"Text","Ui.AudioSession.Text164");}});
+        Host.Changed+=change=>Dispatcher.BeginInvoke(()=>Changed(change));
+        Host.Diagnostic+=line=>Dispatcher.BeginInvoke(()=>
+        {
+            _logsDirty = true;
+            if (_diagnosticsWindow is { IsVisible: true } && !_logFlushTimer.IsEnabled)
+                _logFlushTimer.Start();
+            if(!Host.Running)return;
+            if(line.StartsWith("producer_error")||line.StartsWith("Session ended:")||line.StartsWith("clipboard_")||line.StartsWith("file_transfer_disabled"))detail.Text=line;
+            if(line.StartsWith("audio_disabled")){LocalizedText.Bind(detail,"Text","Ui.AudioSession.Text164");}
+        });
         Closing+=async(_,e)=>{if(ServiceSetupBusy||_lockedAccessBusy){e.Cancel=true;LocalizedText.Bind<TextBlock>(ServiceSetupNotice,"Text","Ui.HostWindow.Text353");return;}CancelRecovery();if(!Host.Running&&_serviceAgent is null&&_serviceAttempt is null&&_serviceWatch is null&&_virtualDisplayGuard is null)return;e.Cancel=true;if(_closing)return;_closing=true;await DisconnectService();await StopSharing();Close();};
     }
 
     private bool _showingSettings;
 
+    private void FlushDiagnosticsLogs()
+    {
+        if (!_logsDirty) return;
+        _logsDirty = false;
+        _logs.Text = string.Join(Environment.NewLine, Host.Snapshot());
+    }
+
     // Maps the bound state message to a visual tone; text stays the single source of truth.
     private void UpdateStatusTone()
     {
         string? stateKey = LocalizedText.KeyOf(state, TextBlock.TextProperty);
-        var (dot, halo, pulse) = stateKey switch
+        var (dotKey, haloKey, pulse) = stateKey switch
         {
-            "Ui.HostWindow.Text345" => ("#16A34A", "#DCFCE7", true),
-            "Ui.HostWindow.Text408" => ("#2563EB", "#DBEAFE", true),
-            "Ui.HostWindow.Text350" or "Ui.HostWindow.Text355" or "Ui.HostWindow.Text360" => ("#0EA5E9", "#E0F2FE", true),
-            "Ui.HostWindow.Text402" or "Ui.HostWindow.Text405" => ("#D97706", "#FEF3C7", false),
+            "Ui.HostWindow.Text345" => ("StatusSuccessDot", "StatusSuccessHalo", true),
+            "Ui.HostWindow.Text408" => ("StatusInfoDot", "StatusInfoHalo", true),
+            "Ui.HostWindow.Text350" or "Ui.HostWindow.Text355" or "Ui.HostWindow.Text360" => ("StatusProgressDot", "StatusProgressHalo", true),
+            "Ui.HostWindow.Text402" or "Ui.HostWindow.Text405" => ("StatusWarningDot", "StatusWarningHalo", false),
             "Ui.HostWindow.Text287" or "Ui.HostWindow.Text175" or "Ui.HostWindow.Text311" or "Ui.HostWindow.Text413"
-                or "Ui.HostWindow.Text218" or "Admission.HostCleanupFailed" => ("#DC2626", "#FEE2E2", false),
-            _ => ("#94A3B8", "#F1F5F9", false),
+                or "Ui.HostWindow.Text218" or "Admission.HostCleanupFailed" => ("StatusErrorDot", "StatusErrorHalo", false),
+            _ => ("StatusNeutralDot", "StatusNeutralHalo", false),
         };
-        StatusDot.Fill = (System.Windows.Media.Brush)new System.Windows.Media.BrushConverter().ConvertFromString(dot)!;
-        StatusHalo.Fill = (System.Windows.Media.Brush)new System.Windows.Media.BrushConverter().ConvertFromString(halo)!;
+        StatusDot.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, dotKey);
+        StatusHalo.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, haloKey);
         FluentMotion.SetStatusPulse(StatusHalo, pulse);
         start.Style = (Style)FindResource(Host.Running || RestartPending ? "DangerButton" : "PrimaryButton");
     }
@@ -170,7 +215,7 @@ internal sealed partial class HostWindow:Window
             if (languageSelector.SelectedItem is LanguageOption option && !string.Equals(option.Code, manager.CurrentLanguageCode, StringComparison.OrdinalIgnoreCase))
                 manager.SetLanguage(option.Code);
         };
-        manager.LanguageChanged += (_, _) =>
+        _languageChangedHandler = (_, _) =>
         {
             Dispatcher.BeginInvoke(() =>
             {
@@ -180,6 +225,7 @@ internal sealed partial class HostWindow:Window
                     languageSelector.SelectedValue = manager.CurrentLanguageCode;
             });
         };
+        manager.LanguageChanged += _languageChangedHandler;
     }
 
     private enum SettingsCategory { All, General, Display, Security, Access, System }
@@ -245,6 +291,7 @@ internal sealed partial class HostWindow:Window
         {
             try
             {
+                FlushDiagnosticsLogs();
                 Clipboard.SetText(_logs.Text ?? "");
                 LocalizedText.Bind(copyButton,"Content","Ui.HostWindow.Text214");
             }
@@ -271,7 +318,7 @@ internal sealed partial class HostWindow:Window
         return panel;
     }
 
-    private void ConfigureSettingsWindow(Button open, string titleKey, UIElement body)
+    private void ConfigureSettingsWindow(Button open, string titleKey, UIElement body, Action<HostPanelWindow?>? onWindowChanged = null)
     {
         HostPanelWindow? dialog = null;
         open.Click += (_, _) =>
@@ -283,8 +330,9 @@ internal sealed partial class HostWindow:Window
                 return;
             }
             var window = new HostPanelWindow(this, Strings.Get(titleKey), body);
-            window.Closed += (_, _) => dialog = null;
+            window.Closed += (_, _) => { dialog = null; onWindowChanged?.Invoke(null); };
             dialog = window;
+            onWindowChanged?.Invoke(window);
             window.Show();
         };
     }

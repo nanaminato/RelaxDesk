@@ -1,4 +1,5 @@
 using System.Windows;
+using RelaxDesk.SharedUI;
 
 namespace RelaxDesk.HostShell.Settings;
 
@@ -7,6 +8,7 @@ internal sealed partial class HostPanelWindow : Window
     internal HostPanelWindow(Window owner, string title, UIElement body)
     {
         InitializeComponent();
+        DesktopAppearance.ApplyWindowChrome(this);
         if (owner.WindowState == WindowState.Minimized)
             WindowStartupLocation = WindowStartupLocation.CenterScreen;
         else

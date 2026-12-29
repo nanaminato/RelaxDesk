@@ -125,7 +125,8 @@ internal sealed class ClipboardPasteWindow : Window
         _detail.SetResourceReference(TextBlock.ForegroundProperty, "ControlTextSecondary");
 
         _cancel.Content = Text("Cancel");
-        _cancel.Cursor = Cursors.Arrow;
+        _cancel.SetResourceReference(FrameworkElement.StyleProperty, "CompactButton");
+        _cancel.Cursor = Cursors.Hand;
         _cancel.Click += (_, _) => { paste.Cancel(); Refresh(); };
 
         var panel = new StackPanel { Margin = new Thickness(18, 16, 18, 16) };

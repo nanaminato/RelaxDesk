@@ -1,7 +1,9 @@
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Security;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Interop;
 using System.Windows.Media;
 using Microsoft.Win32;
 using RelaxDesk.Core.Presentation;
@@ -11,11 +13,49 @@ namespace RelaxDesk.SharedUI;
 internal static class DesktopAppearance
 {
     private const string SettingsKey = @"Software\RelaxDesk\Appearance";
+    private const int DwmwaUseImmersiveDarkMode = 20;
+    private const int DwmwaWindowCornerPreference = 33;
+    private const int DwmwcpRound = 2;
     private static ResourceDictionary? activeBrushes;
     private static AppearanceTheme current;
     private static string? role;
 
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmSetWindowAttribute(nint hwnd, int attribute, ref int value, int size);
+
     public static bool IsDark => current == AppearanceTheme.Dark;
+    public static event EventHandler? ThemeChanged;
+
+    public static void UpdateDarkTitleBar(Window window, bool isDark)
+    {
+        var hwnd = new WindowInteropHelper(window).Handle;
+        if (hwnd == 0) return;
+        int dark = isDark ? 1 : 0;
+        _ = DwmSetWindowAttribute(hwnd, DwmwaUseImmersiveDarkMode, ref dark, sizeof(int));
+    }
+
+    public static void ApplyWindowChrome(Window window, bool roundCorners = false)
+    {
+        if (new WindowInteropHelper(window).Handle != 0)
+        {
+            ApplyWindowChromeCore(window, roundCorners);
+            return;
+        }
+        window.SourceInitialized += (_, _) => ApplyWindowChromeCore(window, roundCorners);
+    }
+
+    private static void ApplyWindowChromeCore(Window window, bool roundCorners)
+    {
+        var hwnd = new WindowInteropHelper(window).Handle;
+        if (hwnd == 0) return;
+        int dark = IsDark ? 1 : 0;
+        _ = DwmSetWindowAttribute(hwnd, DwmwaUseImmersiveDarkMode, ref dark, sizeof(int));
+        if (roundCorners)
+        {
+            int round = DwmwcpRound;
+            _ = DwmSetWindowAttribute(hwnd, DwmwaWindowCornerPreference, ref round, sizeof(int));
+        }
+    }
 
     public static void Initialize(Application app, string applicationRole)
     {
@@ -101,6 +141,18 @@ internal static class DesktopAppearance
         Add("DangerText", dark ? "#FFB4AC" : "#A4262C");
         Add("SuccessText", dark ? "#96DD92" : "#296B38");
         Add("WarningText", dark ? "#FFCB82" : "#825016");
+        Add("StatusSuccessDot", dark ? "#4ADE80" : "#16A34A");
+        Add("StatusSuccessHalo", dark ? "#143B24" : "#DCFCE7");
+        Add("StatusInfoDot", dark ? "#60A5FA" : "#2563EB");
+        Add("StatusInfoHalo", dark ? "#172D4F" : "#DBEAFE");
+        Add("StatusProgressDot", dark ? "#38BDF8" : "#0EA5E9");
+        Add("StatusProgressHalo", dark ? "#123548" : "#E0F2FE");
+        Add("StatusWarningDot", dark ? "#FBBF24" : "#D97706");
+        Add("StatusWarningHalo", dark ? "#422E12" : "#FEF3C7");
+        Add("StatusErrorDot", dark ? "#F87171" : "#DC2626");
+        Add("StatusErrorHalo", dark ? "#451C1E" : "#FEE2E2");
+        Add("StatusNeutralDot", dark ? "#9CA3AF" : "#94A3B8");
+        Add("StatusNeutralHalo", dark ? "#2B3038" : "#F1F5F9");
 
         int index = activeBrushes is null ? -1 : app.Resources.MergedDictionaries.IndexOf(activeBrushes);
         if (index >= 0)
@@ -110,5 +162,8 @@ internal static class DesktopAppearance
 
         activeBrushes = brushes;
         current = theme;
+        foreach (Window window in app.Windows)
+            UpdateDarkTitleBar(window, dark);
+        ThemeChanged?.Invoke(null, EventArgs.Empty);
     }
 }

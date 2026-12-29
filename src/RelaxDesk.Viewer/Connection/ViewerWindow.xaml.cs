@@ -29,6 +29,7 @@ public sealed partial class ViewerWindow
     private void ConfigureInterface()
     {
         InitializeComponent();
+        DesktopAppearance.ApplyWindowChrome(this);
         openDirectory.Click += async (_, _) =>
         {
             if (_managedComputer || _connectionRun is not null) return;

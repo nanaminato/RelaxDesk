@@ -301,6 +301,100 @@ internal static class FluentMotion
         return host;
     }
 
+    public static readonly DependencyProperty TrackIndeterminateProgressProperty =
+        DependencyProperty.RegisterAttached(
+            "TrackIndeterminateProgress",
+            typeof(bool),
+            typeof(FluentMotion),
+            new PropertyMetadata(false, OnTrackIndeterminateProgressChanged));
+
+    public static bool GetTrackIndeterminateProgress(DependencyObject element) =>
+        (bool)element.GetValue(TrackIndeterminateProgressProperty);
+
+    public static void SetTrackIndeterminateProgress(DependencyObject element, bool value) =>
+        element.SetValue(TrackIndeterminateProgressProperty, value);
+
+    private static void OnTrackIndeterminateProgressChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+    {
+        if (d is not Panel host) return;
+        if ((bool)e.NewValue)
+        {
+            host.IsVisibleChanged += OnIndeterminateHostChanged;
+            host.SizeChanged += OnIndeterminateHostSizeChanged;
+            host.Loaded += OnIndeterminateHostLoaded;
+            host.Unloaded += OnIndeterminateHostUnloaded;
+            UpdateIndeterminateHost(host);
+        }
+        else
+        {
+            host.IsVisibleChanged -= OnIndeterminateHostChanged;
+            host.SizeChanged -= OnIndeterminateHostSizeChanged;
+            host.Loaded -= OnIndeterminateHostLoaded;
+            host.Unloaded -= OnIndeterminateHostUnloaded;
+            StopIndeterminateHost(host);
+        }
+    }
+
+    private static void OnIndeterminateHostChanged(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        if (sender is Panel host) UpdateIndeterminateHost(host);
+    }
+
+    private static void OnIndeterminateHostSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (sender is Panel host) UpdateIndeterminateHost(host);
+    }
+
+    private static void OnIndeterminateHostLoaded(object sender, RoutedEventArgs e)
+    {
+        if (sender is Panel host) UpdateIndeterminateHost(host);
+    }
+
+    private static void OnIndeterminateHostUnloaded(object sender, RoutedEventArgs e)
+    {
+        if (sender is Panel host) StopIndeterminateHost(host);
+    }
+
+    private static void StopIndeterminateHost(Panel host)
+    {
+        if (host.Children.Count == 0 || host.Children[0] is not FrameworkElement bar) return;
+        if (bar.RenderTransform is TranslateTransform translate && !translate.IsFrozen)
+            translate.BeginAnimation(TranslateTransform.XProperty, null);
+    }
+
+    private static void UpdateIndeterminateHost(Panel host)
+    {
+        if (host.Children.Count == 0 || host.Children[0] is not FrameworkElement bar) return;
+        var translate = EnsureTranslateTransform(bar);
+        double trackWidth = host.ActualWidth;
+        if (!host.IsVisible || trackWidth <= 0)
+        {
+            translate.BeginAnimation(TranslateTransform.XProperty, null);
+            return;
+        }
+
+        double barWidth = Math.Clamp(trackWidth * 0.35, 36, 120);
+        bar.Width = barWidth;
+
+        if (!IsEnabled)
+        {
+            translate.BeginAnimation(TranslateTransform.XProperty, null);
+            translate.X = Math.Max(0, (trackWidth - barWidth) * 0.5);
+            return;
+        }
+
+        double startX = -barWidth;
+        double endX = trackWidth + 8;
+        var animation = new DoubleAnimationUsingKeyFrames { RepeatBehavior = RepeatBehavior.Forever };
+        animation.KeyFrames.Add(new LinearDoubleKeyFrame(startX, KeyTime.FromTimeSpan(TimeSpan.Zero)));
+        animation.KeyFrames.Add(new EasingDoubleKeyFrame(endX, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(1250)))
+        {
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseInOut }
+        });
+        animation.KeyFrames.Add(new DiscreteDoubleKeyFrame(startX, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(1450))));
+        translate.BeginAnimation(TranslateTransform.XProperty, animation);
+    }
+
     public static void ClearMotionState(UIElement element)
     {
         element.BeginAnimation(UIElement.OpacityProperty, null);

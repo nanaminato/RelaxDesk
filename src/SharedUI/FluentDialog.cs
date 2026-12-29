@@ -1,7 +1,5 @@
-using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Interop;
 using System.Windows.Media;
 using RelaxDesk.Core.Localization;
 
@@ -22,30 +20,17 @@ internal enum FluentDialogTone
 /// </summary>
 internal static class FluentDialog
 {
-    private const int DwmwaUseImmersiveDarkMode = 20;
-    private const int DwmwaWindowCornerPreference = 33;
-    private const int DwmwcpRound = 2;
-
-    [DllImport("dwmapi.dll")]
-    private static extern int DwmSetWindowAttribute(nint hwnd, int attribute, ref int value, int size);
+    private static readonly FontFamily DialogFontFamily = new("Segoe UI Variable Text, Segoe UI, Microsoft YaHei UI");
 
     public static void ApplyModernChrome(Window window)
     {
         window.UseLayoutRounding = true;
         window.SnapsToDevicePixels = true;
-        window.FontFamily = new FontFamily("Segoe UI Variable Text, Segoe UI");
+        window.FontFamily = DialogFontFamily;
         window.FontSize = 14;
         window.SetResourceReference(Control.BackgroundProperty, "AppBackground");
         window.SetResourceReference(Control.ForegroundProperty, "ControlText");
-        window.SourceInitialized += (_, _) =>
-        {
-            var hwnd = new WindowInteropHelper(window).Handle;
-            if (hwnd == 0) return;
-            int dark = DesktopAppearance.IsDark ? 1 : 0;
-            _ = DwmSetWindowAttribute(hwnd, DwmwaUseImmersiveDarkMode, ref dark, sizeof(int));
-            int round = DwmwcpRound;
-            _ = DwmSetWindowAttribute(hwnd, DwmwaWindowCornerPreference, ref round, sizeof(int));
-        };
+        DesktopAppearance.ApplyWindowChrome(window, roundCorners: true);
     }
 
     public static Window CreateShell(Window? owner, string title, UIElement body, out StackPanel actions,
@@ -114,7 +99,7 @@ internal static class FluentDialog
             IsDefault = isDefault,
             IsCancel = isCancel,
             Margin = margin ?? new Thickness(0),
-            FontFamily = new FontFamily("Segoe UI Variable Text, Segoe UI"),
+            FontFamily = DialogFontFamily,
             FontSize = 14,
             Cursor = System.Windows.Input.Cursors.Hand
         };

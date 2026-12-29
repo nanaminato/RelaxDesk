@@ -8,6 +8,7 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Threading;
 using RelaxDesk.Core.Connection;
 using RelaxDesk.Core.Localization;
 using RelaxDesk.Core.Media;
@@ -30,6 +31,7 @@ public sealed partial class ComputerManagerWindow : Window
     private readonly SemaphoreSlim _writes = new(1, 1);
     private readonly Dictionary<Guid, Card> _cards = [];
     private readonly Dictionary<Guid, Window> _prompts = [];
+    private readonly DispatcherTimer _searchDebounce = new() { Interval = TimeSpan.FromMilliseconds(120) };
     private SavedComputers? _collection;
     private Guid? _detailId;
     private bool _shutdown, _exiting, _loadingLibrary, _updatingThumbnailMode, _updatingClipboardFileLimit;
@@ -52,7 +54,16 @@ public sealed partial class ComputerManagerWindow : Window
         _library = new(directory);
         _thumbnails = new(Path.Combine(directory, "device-thumbnails"));
         InitializeComponent();
+        DesktopAppearance.ApplyWindowChrome(this);
         DesktopAppearance.Configure(appearanceSelector);
+        _searchDebounce.Tick += (_, _) => { _searchDebounce.Stop(); Render(); };
+        PreviewKeyDown += OnWindowPreviewKeyDown;
+        DesktopAppearance.ThemeChanged += RefreshThemeBrushes;
+        Closed += (_, _) =>
+        {
+            _searchDebounce.Stop();
+            DesktopAppearance.ThemeChanged -= RefreshThemeBrushes;
+        };
         sort.SelectedIndex = 0;
         SizeChanged += (_, _) => UpdateDetails();
         var localization = LocalizationManager.Current;
@@ -144,6 +155,7 @@ public sealed partial class ComputerManagerWindow : Window
         args.Cancel = true;
         if (_shutdown) return;
         _shutdown = true;
+        _searchDebounce.Stop();
         _lifetime.Cancel();
         try { await _sessions.CloseAll(); }
         catch (Exception error) when (ComputerLibrary.StorageError(error)) { ViewerSessionLog.Record("device-session-close", error); }
@@ -483,7 +495,7 @@ public sealed partial class ComputerManagerWindow : Window
             var item = LocalizedText.Bind(new MenuItem
             {
                 Style = (Style)FindResource(destructive ? "DeviceFlyoutDelete" : "DeviceFlyoutItem"),
-                Icon = new TextBlock { Text = glyph, FontFamily = new FontFamily("Segoe MDL2 Assets"), FontSize = 15 }
+                Icon = new TextBlock { Text = glyph, FontFamily = (FontFamily)FindResource("IconFont"), FontSize = 15 }
             }, "Header", key);
             item.Click += async (_, _) => await Perform(action);
             menu.Items.Add(item);
@@ -575,7 +587,50 @@ public sealed partial class ComputerManagerWindow : Window
             : deviceScroll;
         FluentMotion.PlayEntrance(target, offsetY: 16, durationMs: 200);
     }
-    private void SearchChanged(object sender, TextChangedEventArgs args) => Render();
+    private void RefreshThemeBrushes(object? sender, EventArgs args) => Dispatcher.BeginInvoke(UpdateStatuses);
+
+    private void OnWindowPreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.F && Keyboard.Modifiers == ModifierKeys.Control)
+        {
+            if (settings.IsChecked != true && search.IsVisible)
+            {
+                search.Focus();
+                search.SelectAll();
+                e.Handled = true;
+            }
+        }
+        else if (e.Key == Key.Escape && Keyboard.Modifiers == ModifierKeys.None)
+        {
+            if (settings.IsChecked != true && search.Text.Length > 0)
+            {
+                search.Text = "";
+                _searchDebounce.Stop();
+                Render();
+                e.Handled = true;
+            }
+            else if (_detailId is not null)
+            {
+                _detailId = null;
+                UpdateDetails();
+                e.Handled = true;
+            }
+        }
+        else if (e.Key == Key.F5 && Keyboard.Modifiers == ModifierKeys.None)
+        {
+            if (settings.IsChecked != true)
+            {
+                _ = Perform(_collection is null ? LoadLibrary : Refresh);
+                e.Handled = true;
+            }
+        }
+    }
+
+    private void SearchChanged(object sender, TextChangedEventArgs args)
+    {
+        _searchDebounce.Stop();
+        _searchDebounce.Start();
+    }
     private void SortChanged(object sender, SelectionChangedEventArgs args) => Render();
     private async void AddClick(object sender, RoutedEventArgs args) => await Perform(() => Edit(null));
     private async void RefreshClick(object sender, RoutedEventArgs args) => await Perform(_collection is null ? LoadLibrary : Refresh);
@@ -711,13 +766,32 @@ public sealed partial class ComputerManagerWindow : Window
 
     private sealed class Card(SavedComputer device, ImageSource? thumbnail) : INotifyPropertyChanged
     {
+        private static readonly Brush FallbackSuccess = Freeze(new SolidColorBrush(Color.FromRgb(0x16, 0xA3, 0x4A)));
+        private static readonly Brush FallbackInfo = Freeze(new SolidColorBrush(Color.FromRgb(0x25, 0x63, 0xEB)));
+        private static readonly Brush FallbackWarning = Freeze(new SolidColorBrush(Color.FromRgb(0xD9, 0x77, 0x06)));
+        private static readonly Brush FallbackNeutral = Freeze(new SolidColorBrush(Color.FromRgb(0x94, 0xA3, 0xB8)));
+
+        private static Brush Freeze(SolidColorBrush brush) { brush.Freeze(); return brush; }
+
+        private static Brush ResolveStatusBrush(string key)
+        {
+            var (resourceKey, fallback) = key switch
+            {
+                "Connected" or "Online" => ("StatusSuccessDot", FallbackSuccess),
+                "Connecting" or "Checking" => ("StatusInfoDot", FallbackInfo),
+                "Failed" or "Unverified" => ("StatusWarningDot", FallbackWarning),
+                _ => ("StatusNeutralDot", FallbackNeutral)
+            };
+            return Application.Current?.TryFindResource(resourceKey) as Brush ?? fallback;
+        }
+
         public SavedComputer Device { get; } = device;
         public string Name => Device.Name;
         public string Address => Device.Address;
         public string FavoriteMark => Device.Favorite ? "★" : "";
         private string _status = "";
         public string Status => _status;
-        public Brush StatusColor { get; private set; } = Brushes.SlateGray;
+        public Brush StatusColor { get; private set; } = ResolveStatusBrush("");
         private ImageSource? _preview = thumbnail;
         public ImageSource? Thumbnail
         {
@@ -729,17 +803,14 @@ public sealed partial class ComputerManagerWindow : Window
         {
             string text = Strings.Get("Devices." + key);
             if (roundTrip is { } measured) text += $" · RTT {measured.TotalMilliseconds:F1} ms";
-            if (_status == text) return;
+            var nextColor = ResolveStatusBrush(key);
+            if (_status == text && ReferenceEquals(StatusColor, nextColor)) return;
+            bool textChanged = _status != text;
+            bool colorChanged = !ReferenceEquals(StatusColor, nextColor);
             _status = text;
-            StatusColor = key switch
-            {
-                "Connected" or "Online" => Brushes.SeaGreen,
-                "Connecting" or "Checking" => Brushes.RoyalBlue,
-                "Failed" or "Unverified" => Brushes.DarkOrange,
-                _ => Brushes.SlateGray
-            };
-            PropertyChanged?.Invoke(this, new(nameof(Status)));
-            PropertyChanged?.Invoke(this, new(nameof(StatusColor)));
+            StatusColor = nextColor;
+            if (textChanged) PropertyChanged?.Invoke(this, new(nameof(Status)));
+            if (colorChanged) PropertyChanged?.Invoke(this, new(nameof(StatusColor)));
         }
 
         public event PropertyChangedEventHandler? PropertyChanged;

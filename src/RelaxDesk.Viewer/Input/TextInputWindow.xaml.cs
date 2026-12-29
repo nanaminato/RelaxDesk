@@ -30,6 +30,7 @@ internal sealed partial class TextInputWindow : Window
         _send = send;
         _sendClipboard = sendClipboard;
         InitializeComponent();
+        DesktopAppearance.ApplyWindowChrome(this);
         Owner = owner;
         ModePanel.Visibility = supportsPolicy ? Visibility.Visible : Visibility.Collapsed;
         SelectMode(initialMode);

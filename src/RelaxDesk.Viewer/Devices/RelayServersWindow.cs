@@ -26,6 +26,7 @@ internal sealed class RelayServersWindow : Window
         });
         SetResourceReference(BackgroundProperty, "AppBackground");
         SetResourceReference(ForegroundProperty, "ControlText");
+        DesktopAppearance.ApplyWindowChrome(this);
         FontFamily = owner.FontFamily;
         FontSize = owner.FontSize;
         LocalizedText.Bind(this, nameof(Title), "Directory.ServerManagerTitle");
