@@ -22,6 +22,36 @@
 2. 保留 DirectTcpCandidates.IsAdvertisable、地址族和代次检查。实时地址直接交给第二个 Probe。各批沿用内部 Distinct 和数量上限，允许相同端点在两批各拨一次。取消跨批去重，不跟踪 DNS 展开、排队和已拨集合。两批各最多 4 个并行端点任务，合计最多 8 个，底层地址族竞速可使用更多套接字。
 3. 用一个异步协调流程串行消费两批的完成结果。延迟到期和首批结束只能触发同一次查询。Task.WhenAny 只用于唤醒，取出并观察完成任务后再判断。两批对 ControlPathRace 仍表现为一个任务。只有已通过指定指纹校验且代次有效的流能胜出。两者同时成功时任选一个，无需追加等待。
 
+```mermaid
+sequenceDiagram
+    participant C as ControlPathRace
+    participant OD as OpenDirect (局部取消源)
+    participant P1 as 首批 Probe (缓存/配置地址, <=4 路)
+    participant Q as ApprovedCandidateQuery.Fetch (上限 3s)
+    participant P2 as 次批 Probe (实时地址, <=4 路)
+    participant R as Relay 通道
+
+    C->>OD: 启动直连竞速 (单批预算 900ms, 底层 RaceFamilies 竞速 IPv4/IPv6)
+    OD->>P1: 立即并行探测已知地址 (无已知地址则直接跳至 Fetch)
+    alt 首批 100ms 内完成且校验指纹/代次通过
+        P1-->>OD: 返回可信直连流
+        OD-->>C: 交付直连胜方，撤销未启动的 Fetch 与 Relay
+    else 满 100ms 或首批返回空/失败 (取较早者)
+        OD->>Q: 触发一次实时目录查询 (最多 1 次)
+        Q-->>OD: 返回 Host 实时候选地址
+        OD->>P2: 启动第二批并行探测 (与未结束的 P1 并行，合计 <=8 路)
+    end
+    Note over C,R: 若第 550ms 直连仍未完成 (或提前返空)，ControlPathRace 启动 Relay
+    C->>R: 并行建立 Relay 控制通道
+    alt 直连任一批率先胜出
+        OD-->>C: 交付胜方流并释放同批/另一批败方流
+        C->>R: 取消 Relay 并释放未交付连接
+    else Relay 先就绪
+        R-->>C: Relay 就绪，再给直连 40ms 宽限
+        Note over C,OD: 40ms 内无直连胜出则取消 OD，等待其清理完毕后交付 Relay
+    end
+```
+
 ### 竞态、超时和所有权
 
 - 单批返回空、普通网络错误或查询拒绝不终止另一批。区分 Fetch 的现有拒绝处理与 Probe 报告的端点指纹错误。暂存已观察到的端点认证错误，按既有规则清理相关缓存，允许另一批以同一预期指纹成功。若没有可信直连，向外层保留已观察到的认证错误，不能用败方取消覆盖它。用户或会话取消优先。沿用 ControlPathRace 的认证异常策略，无需等待已取消的拨号再做身份判定。

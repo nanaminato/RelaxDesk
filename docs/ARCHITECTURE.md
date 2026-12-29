@@ -26,6 +26,40 @@ flowchart LR
 
 平台无关状态与授权逻辑和 Windows 图形、UI、服务保持分离。C++20 模块用于 DXGI、D3D11 和 Media Foundation 互操作。
 
+```mermaid
+flowchart TB
+    subgraph HostPC["受控端 Windows"]
+        HS["HostShell (设置与审批界面)"]
+        H["Host 核心 (会话/编解码/网络)"]
+        SVC["Service Broker (Session 0)"]
+        EI["ElevatedInput (交互会话 SYSTEM 辅助)"]
+        HS <-->|"本机控制/日志"| H
+        H <-->|"授权 IPC"| SVC
+        SVC -->|"按需拉起"| EI
+        EI <-->|"安全桌面画面与特权输入 IPC"| H
+    end
+
+    subgraph Relay["Rendezvous (可选自建中转)"]
+        DIR["HTTPS 目录与管理后台 (RelayAdmin)"]
+        RB["RelayBroker (WSS / 单端口 UDP 转发)"]
+        DB[("SQLite (WAL 持久化登记与授权)")]
+        DIR <--> DB
+        RB -.->|"批量撤销校验"| DB
+    end
+
+    subgraph Clients["连接端 Viewer"]
+        WV["Windows Viewer (WPF + D3D11)"]
+        AV["Android Viewer (MediaCodec + HardwareCanvas)"]
+    end
+
+    H <-->|"端到端 TLS 控制 / 剪贴板 / 文件 / 音频"| WV
+    H <-->|"端到端 TLS 控制 / 文件 / 音频"| AV
+    H <-->|"QUIC Datagram 或 TCP/TLS 视频"| WV
+    H <-->|"QUIC Datagram 或 TCP/TLS 视频"| AV
+    H <-->|"租约与中继隧道"| Relay
+    Relay <-->|"目录查询与中继隧道"| Clients
+```
+
 普通桌面采集每 250 毫秒复查显示拓扑，待刷新或采集初始化遇到拓扑竞争时会提前复查。普通指针移动最多复用 100 毫秒内验证过的显示几何，按键、点击、滚轮和特权输入仍在注入前校验。拓扑刷新预算用尽时，暂停画面更新和输入，等待下一次允许的刷新。
 
 Windows Viewer 只在手动选择的显示器成功呈现后记住它。重连收到首帧后，Viewer 在 Host 本次授权范围内按物理显示器标识查找并请求恢复。显示器编号可变，实体显示器缺失时沿用 Host 的初始选择。该偏好保存在本地设备库。
@@ -35,6 +69,44 @@ Windows Viewer 的「连接信息 → 导出诊断包」把当前会话的数值
 ## 画面与输入
 
 Windows 使用 Desktop Duplication / Windows Graphics Capture 与硬件 H.264；另有明确的兼容回退。视频使用有界队列，并携带帧、显示与视频设置代次。硬件支持、HDR、驱动和桌面状态影响实际可用路径。
+
+```mermaid
+flowchart LR
+    subgraph Capture["Host 采集 (DXGI / WGC)"]
+        CAP["桌面纹理捕获"]
+        HDRSPLIT{"retain_hdr 且 FP16?"}
+        LHDR["保留 linear_hdr (跳过逐帧 SDR 转换)"]
+        SDRCONV["desktop_converter (4 槽位 SRV 缓存)"]
+        CAP --> HDRSPLIT
+        HDRSPLIT -->|"是"| LHDR
+        HDRSPLIT -->|"否 / 回退时懒转换"| SDRCONV
+    end
+
+    subgraph Encode["Host 编码与发送"]
+        ENC["MF 硬件 H.264/HEVC / FFmpeg 4:4:4 / RGB 无损"]
+        TX["RDM2 合并写入 (QUIC rd_quic_wait 或 TCP/TLS)"]
+        LHDR --> ENC
+        SDRCONV --> ENC
+        ENC --> TX
+    end
+
+    subgraph Render["Windows Viewer 解码与 D3D11 呈现"]
+        DEC["DXVA 硬件解码 (Texture2DArray) / 软解"]
+        PATH{"显示模式?"}
+        ONE["单趟直采 (1:1 或最近邻 / HDR 直采)"]
+        PASS1["Pass 1: ps_nv12_to_rgb (源分辨率双边重建)"]
+        PASS2["Pass 2: ps_scale_rgb (Catmull-Rom / 双线性)"]
+        CUR["光标合成 (BGRA Alpha 直混 / XOR 背景拷贝)"]
+        SWAP["DXGI SwapChain 呈现"]
+        TX --> DEC
+        DEC --> PATH
+        PATH -->|"1:1 / 最近邻 / HDR"| ONE
+        PATH -->|"非 1:1 SDR 缩放"| PASS1 --> PASS2
+        ONE --> CUR
+        PASS2 --> CUR
+        CUR --> SWAP
+    end
+```
 
 标准 HEVC 视频可单独协商 [Main10 4:2:0 HDR](design/HEVC-MAIN10-HDR.md)。Host 从 HDR 桌面的线性 FP16 画面生成 P010 PQ，Windows 与 Android Viewer 按帧识别 HDR。任一端缺少能力时沿用 SDR，运行中拒绝 HDR 也可保留普通 HEVC。
 
@@ -127,6 +199,26 @@ Windows Viewer 与 Host 协商 `video-pause-v1` 后，通过已认证控制通�
 普通桌面共享运行在用户交互会话。系统服务是独立的可选部署，维护通过明确的管理员授权执行。已批准的共享可经 broker 在相同活动 Windows 会话中启动受保护的 SYSTEM 输入辅助进程；网络、媒体和 UI 不提升。辅助进程通过会话绑定、双向身份验证的独立输入/画面本机 IPC 接收输入并提供 UAC 画面，使用专用 OS 线程处理桌面关联，断开时释放输入并退出。普通桌面保留 Host 的 GPU 采集；只有当前未锁定会话的 Winlogon 桌面且前台程序为受保护的 Windows consent.exe 时，才允许辅助进程采集和注入 UAC 输入。屏幕锁定、未知桌面、无法验证锁定状态或非 UAC 前台均不获得此授权。
 
 服务画面为有界原始 BGRA 本机帧，Host 继续使用现有编码与 TLS/媒体通道发送。每次桌面变化更新本机输入 epoch，并复用网络显示代次屏障：清理旧输入、废弃旧帧、发送新代次、等待 Viewer 配置和实际呈现新画面后才接收对应输入。切换前排队的输入不重放到新桌面。安全桌面采集限制为 10 FPS，返回 Default 重建原 GPU 管线；不将此基线描述为性能优化结果。
+
+```mermaid
+sequenceDiagram
+    participant D as Windows 桌面状态
+    participant EI as ElevatedInput (SYSTEM)
+    participant H as Host 会话
+    participant V as Viewer
+
+    D->>H: 切换至 Winlogon 安全桌面 (前台 consent.exe)
+    H->>H: 递增本机输入 epoch 与网络显示代次
+    H->>EI: 清理旧桌面按住的键鼠状态
+    H->>H: 废弃旧代次视频帧，暂停旧输入注入
+    EI->>H: 以 10 FPS 上报有界 BGRA 安全桌面帧
+    H->>V: 发送新显示代次配置与关键帧
+    V->>V: 丢弃旧代次帧，配置视口并呈现首帧
+    V-->>H: 回报新显示代次已呈现
+    H->>EI: 按预约顺序注入新代次输入
+    D->>H: 返回 Default 普通桌面
+    H->>H: 递增 epoch，清理输入并重建 GPU 采集管线
+```
 
 Host 在输入授权和显示代次校验期间预订管理员输入管道的写入顺序，退出锁后异步等待传输。取得写入权时再次检查授权和桌面 epoch。显示选择与同一次输入共用一次写入预约，确保随后的按键释放消息遵守管道顺序。服务不接受客户端指定的程序路径或会话 ID。管理员权限不等于能控制任何安全桌面，Session 0 也不等于用户桌面。
 

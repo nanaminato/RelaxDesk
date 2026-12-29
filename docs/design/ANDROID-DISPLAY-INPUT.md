@@ -18,6 +18,26 @@
 
 快捷键条和附加键盘跟随当前主题。点「键盘」打开系统输入法，点「123」切换数字键与功能键。输入法通过 `RemoteImeEditText` 和 `InputConnection` 提交文字、退格和回车。粘滞修饰键生效时，首个 ASCII 字母或数字按组合键发送，随后释放修饰键。画质、显示、文件、声音与实时指标在「更多操作」中。
 
+## 媒体解码与呈现管线
+
+```mermaid
+flowchart LR
+    RX["RemoteDesktopSession 视频读线程 (RDM2)"] --> MODE{"编码格式?"}
+    MODE -->|"H.264 / H.265"| Q["LatestQueue 最新帧队列"]
+    Q --> DEC["LiveVideoDecoder (GetDirectBufferAddress + Marshal.Copy 直写)"]
+    DEC --> MC["Android MediaCodec (PeriodicTimer 轮转输出)"]
+    MC --> SURF["SurfaceView / Surface 直接合成"]
+
+    MODE -->|"原画 RGB 无损"| LDEC["LosslessSurfacePresenter.Decode (SIMD Vector128 打包 + 三缓冲)"]
+    LDEC --> CH["单槽 DropOldest 呈现通道"]
+    CH --> HWC["LockHardwareCanvas 硬件缩放 (不可用时回退软件画布)"]
+    HWC --> SURF
+
+    IN["触控 / 触控板 / RemoteImeEditText"] -->|"Viewport 映射与手势状态机"| CTL["已认证控制通道"]
+    CUR["pointer-state-v1"] --> OVL["RemoteCursorView (脏检查短路重绘)"]
+    OVL --> SURF
+```
+
 ## 验收
 
 | 验收项 | 结果 |

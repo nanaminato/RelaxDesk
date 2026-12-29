@@ -23,6 +23,22 @@ Android 在「设置 → 连接与媒体 → HDR 显示」可选择「强制 SDR
 3. Host 检查 Annex B 关键帧 SPS 的 profile、4:2:0、双分量位深和 VUI。仅对本机已生成 PQ 的 P010 输入，在驱动明确标记有限范围但漏写色彩描述时补入 9/16/9 并重新校验。遇到冲突值、未支持的 SPS 结构或无法确认格式时回退。接收端只校验，不修补。
 4. Windows Viewer 硬解到 P010，着色器逆转换为线性 scRGB，使用 FP16 交换链交给系统合成。Android Viewer 检查当前屏幕 HDR10 能力与硬件解码器 HDR profile，配置 MediaCodec 的色域、传递函数、范围和 Surface，并检查输出格式。
 
+```mermaid
+flowchart LR
+    WGC["WGC HDR 捕获 (R16G16B16A16_FLOAT)"] --> LHDR["linear_hdr (retain_hdr 跳过实时 SDR 转换)"]
+    LHDR -->|"BT.2020 + ST 2084 PQ"| P010["有限范围 P010 输入"]
+    P010 --> ENC["硬件 HEVC Main10 编码器"]
+    ENC --> VUI{"SPS / VUI 校验"}
+    VUI -->|"通过 (RDM2 flags 0x04)"| NET["加密视频通道"]
+    VUI -->|"不支持或冲突"| FB["回退 SDR 关键帧"]
+    NET --> WIN["Windows DXVA 硬解 (P010 Texture2DArray)"]
+    NET --> AND["Android MediaCodec (HDR10 Surface)"]
+    WIN -->|"零拷贝 video_hdr_ps_arr 逆转 PQ"| SCRGB["FP16 scRGB 交换链呈现"]
+    WIN -.->|"解码或显示异常"| KEY["发送 keyframe-v2 (HevcHdr=true) 停用 HDR"]
+    AND -.->|"设备切换或解码失败"| KEY
+    KEY --> FB
+```
+
 ## 复验
 
 在 Windows 交互桌面构建 Release 原生库和对应项目后运行。前两项为协议及状态测试。后三项需要可用的 GPU 和编解码器，最后两项还需要已开启 HDR 的桌面。

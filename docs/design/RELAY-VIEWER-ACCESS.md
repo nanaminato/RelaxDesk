@@ -88,7 +88,7 @@ Windows 和 Android Viewer 使用自动路径时调用 `POST /v1/viewer/route`�
 - 只有确认「未激活」才显示邀请码。已激活时「重新激活」先查状态，不重复兑换；已撤销不能用普通邀请码恢复。「无法确认」不等于未激活，也不会取消既有授权。
 - Windows 添加电脑时可先选「按 ID 查询」，选 Relay 服务器并查找九位设备 ID，核对 Host 指纹后选择该设备；查询后点「使用此设备」或「保存」都会把该设备 ID 带回，无需主机 IP。直连地址与 Relay 设备不再互斥：可以只保存其中一种，也可以同时保存。自动模式优先使用可达的直连（包括局域网），直连不可用时回退 Relay；「清除 Relay」只移除 Relay 选择，不清空直连地址。需要明确禁止直连回退时，在连接路径选择「仅中继」。登录和 Host 审批要求不变。
 
-### 发放和撤销### 发放和撤销
+### 发放和撤销
 
 服务首次启动会初始化数据库。使用仓库的 Compose 模板时，在部署目录执行以下命令。直接部署时省去 `docker compose exec -T relay`，在发布目录运行相同的 `dotnet` 命令，并使用服务的 `Directory__Database` 设置。也可在命令末尾加 `--Directory:Database` 和数据库的绝对路径。
 
@@ -108,6 +108,36 @@ docker compose exec -T relay dotnet RelaxDesk.Rendezvous.dll --revoke-viewer '<�
 设备密钥按 HTTPS 来源和 ServerId 区分，Windows 使用用户 CNG，Android 使用 Android Keystore。初次受限请求返回 401 和短时挑战。客户端确认服务器 UUID 后，用长期密钥签名用途、随机数、目标设备及临时会话公钥。挑战仅可使用一次，有效期 30 秒。兑换接口先用空请求取得挑战，随后提交邀请码及绑定摘要的签名，数据库在同一事务内消费邀请码并写入授权。已激活设备再次兑换或已撤销密钥兑换都会失败并保留未用邀请码。
 
 `POST /v1/viewer/status` 沿用相同的挑战—签名证明，只返回请求密钥自己的状态（`active`、`inactive` 或 `revoked`）和服务器 ID，不返回其他设备或授权信息。网络不可达、证书不符、服务器 ID 变化或旧服务器不支持状态查询时，Viewer 显示“无法确认”，不会将其显示为未激活。
+
+```mermaid
+sequenceDiagram
+    participant A as 管理员 (RelayAdmin / CLI)
+    participant S as Rendezvous (HTTPS + Admin API)
+    participant DB as SQLite (WAL + 连接池)
+    participant M as ViewerRevocationMonitor
+    participant V as Viewer (CNG / Keystore)
+
+    alt 方式一: 邀请码激活
+        A->>S: 创建一次性邀请码 (仅展示一次明文)
+        S->>DB: 写入邀请码摘要与过期时间
+        V->>S: 请求挑战并提交邀请码 + 长期密钥签名
+        S->>DB: 单事务扣减邀请码并写入 viewer_grants
+        S-->>V: 返回已激活状态
+    else 方式二: 管理员直接授权本机
+        V->>S: 提交设备长期密钥签名申请
+        S-->>V: 返回 8 位确认码 (5 分钟有效)
+        A->>S: 登录后台输入确认码并核对完整指纹
+        S->>DB: 单事务批准申请并写入 viewer_grants
+        V->>S: POST /v1/viewer/status 轮询确认 active
+    end
+
+    Note over M,DB: 后台每 2 秒巡检活跃中继会话
+    A->>S: 撤销设备授权
+    S->>DB: 标记 revoked = 1
+    M->>DB: 单条批量查询 SELECT grant_id ... IN (...)
+    Note over M: 遇瞬态 SQLITE_BUSY 最多重试 3 次，避免误断会话
+    M->>S: 关闭已撤销授权对应的活跃 RelayGroup
+```
 
 Windows Viewer 侧使用计算机管理器的“设置 → 管理服务器”，Android 使用“设置 → Relay 服务器”，两端都保存一份独立的 Relay 服务器清单（HTTPS 来源、ServerId、证书指纹和代理选择）。旧版单服务器设置和已保存设备引用的服务器会在首次加载时迁移并去重。设备查询窗口只从该清单选择服务器并显示本机授权状态；添加服务器必须完成 HTTPS 验证、证书核对和 ServerId 核对。
 

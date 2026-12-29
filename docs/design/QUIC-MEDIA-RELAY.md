@@ -56,6 +56,35 @@ PR #31 · 基线 main ecab0e37 · Codex 实施规格。仅设计，以下性能�
 6. 只能转发到同组、同代、另一侧的已验证端点。热路径仅查表、检查生命周期与额度、原样发送。不增加包头、逐包 HMAC、滑动窗口或 DATA 重传。保留 QUIC 端到端校验和现有附着票据。
 7. 限制单会话、账户、全局带宽和包速率，UDP/WSS 共享既有额度，不重复计费。区分丢弃过载与授权撤销，后者不可通过 WSS 绕过。避免无界排队。先复用 QUIC 活动与现有保活，实测静止桌面下的 NAT 生命周期，必要时才加低频保活。WSS 保活不能刷新 UDP 映射。
 
+```mermaid
+sequenceDiagram
+    participant H as Host (WindowsQuicDatagrams)
+    participant R as Rendezvous (RelayBroker / UDP)
+    participant V as Viewer (AutoFallbackVideoChannel)
+
+    Note over H,V: 初始视频经备用 WSS 传输，控制流保持存活
+    H->>V: 控制流发送 relay-quic-video-v1 offer (新 Sequence)
+    par Host 注册配对
+        H->>R: UDP REGISTER (17 B: 类型 + Ticket)
+        R-->>H: UDP CHALLENGE (17 B: 随机数)
+        H->>R: HTTPS CONFIRM (Grant + Challenge + Sequence)
+    and Viewer 注册配对
+        V->>R: UDP REGISTER (17 B: 类型 + Ticket)
+        R-->>V: UDP CHALLENGE (17 B: 随机数)
+        V->>R: HTTPS CONFIRM (Grant + Challenge + Sequence)
+    end
+    R->>R: 锁外完成非对称验签，锁内原子发布双向端点映射
+    R-->>H: CONFIRM 成功
+    R-->>V: CONFIRM 成功
+    H->>R: 原始 QUIC 数据报 (0 字节额外头)
+    R->>V: 查表与额度检查后在锁外 Socket.SendTo 原样转发
+    Note over H,V: Windows 端通过 rd_quic_wait 事件回调零轮询唤醒收发
+    alt UDP 黑洞、超时或静默换端口
+        V->>H: 备用视频流发送 media-fallback-v3 (附失败代次 Sequence)
+        H->>V: 在备用 WSS 强制发送可解码关键帧并恢复显示
+    end
+```
+
 ### 超时预算
 
 以下为实验初值，使用单调时间。每次尝试共享会话取消源及总截止时间，阶段预算取自身上限与总剩余时间的较小值。重试不得重置总时钟。
