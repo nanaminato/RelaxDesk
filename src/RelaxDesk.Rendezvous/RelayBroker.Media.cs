@@ -210,32 +210,23 @@ internal sealed partial class RelayBroker
 
     internal delegate bool SendPacket(RelayUdpKey destination, ReadOnlySpan<byte> packet);
 
-    // Resolve destination and enforce budgets under _sync, then invoke the
-    // nonblocking SendTo outside the lock so socket syscalls do not stall other threads.
+    // Keep the nonblocking send serialized with revocation and endpoint reuse.
+    // Once cleanup returns, no packet may still be pending for the old pair.
     internal bool Route(RelayUdpKey key, Span<byte> packet, SendPacket send)
     {
         if ((packet.Length is < RelayUdpProtocol.MinimumData or > RelayUdpProtocol.MaximumData) &&
             packet.Length != RelayUdpProtocol.RegistrationBytes) return false;
-        RelayUdpKey destination;
         lock (_sync)
         {
-            if (packet.Length == RelayUdpProtocol.RegistrationBytes)
-            {
-                if (!Challenge(key, packet)) return false;
-                destination = key;
-            }
-            else
-            {
-                if (!_endpoints.TryGetValue(key, out var item) || !item.Pair.Active ||
-                    item.Owner.Current != item.Pair) return false;
-                var owner = item.Owner;
-                var peer = owner.Host.Reservation == item ? owner.Viewer.Reservation : owner.Host.Reservation;
-                if (peer?.Source is not { } target || peer.Pair != item.Pair ||
-                    !Spend(owner, packet.Length, udp: true, out _)) return false;
-                destination = target;
-            }
+            if (packet.Length == RelayUdpProtocol.RegistrationBytes) return Challenge(key, packet) && send(key, packet);
+            if (!_endpoints.TryGetValue(key, out var item) || !item.Pair.Active ||
+                item.Owner.Current != item.Pair) return false;
+            var owner = item.Owner;
+            var peer = owner.Host.Reservation == item ? owner.Viewer.Reservation : owner.Host.Reservation;
+            if (peer?.Source is not { } destination || peer.Pair != item.Pair ||
+                !Spend(owner, packet.Length, udp: true, out _)) return false;
+            return send(destination, packet);
         }
-        return send(destination, packet);
     }
 
     internal (int Grants, int Tickets, int Endpoints, int Accounts) MediaCounts
