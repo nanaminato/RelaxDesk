@@ -90,6 +90,16 @@ public sealed partial class DatagramVideoChannel : IVideoFrameChannel
     private static readonly TimeSpan AssemblyLifetime = TimeSpan.FromMilliseconds(150);
     private const int ProgressFrameBytes = 64 * 1024;
     private static readonly TimeSpan LargeFrameIdleLimit = TimeSpan.FromMilliseconds(350);
+
+    // The receiver keeps a partial large frame alive for this long between
+    // fragments. Don't abandon a burst on a shorter sender-side credit timer.
+    // The first fragment and heartbeats retain fast path-failure detection.
+    public static TimeSpan PartialFrameGrace(ReadOnlySpan<byte> packet) =>
+        packet.Length >= HeaderSize &&
+        BinaryPrimitives.ReadUInt32LittleEndian(packet) is Magic or RepairMagic or PredictionMagic or StripeData or StripeParity &&
+        BinaryPrimitives.ReadInt32LittleEndian(packet[12..]) is >= ProgressFrameBytes and <= MaxFrameBytes &&
+        BinaryPrimitives.ReadInt32LittleEndian(packet[16..]) > 0
+            ? LargeFrameIdleLimit : TimeSpan.Zero;
     private static readonly TimeSpan LowBandwidthIdleLimit = TimeSpan.FromMilliseconds(500);
     private static readonly TimeSpan LargeFrameLifetime = TimeSpan.FromMilliseconds(1500);
     private static readonly TimeSpan MaxLowBandwidthLifetime = TimeSpan.FromMilliseconds(4500);

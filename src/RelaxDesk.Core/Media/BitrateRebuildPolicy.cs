@@ -16,9 +16,12 @@ public sealed class BitrateRebuildPolicy
         }
         if (target == configured) return false;
         if (userChange) return true;
-        // A recovered path's credit limit is transient. Pace the existing
-        // encoder instead of blocking capture to replace it twice.
-        if (queueOnly) return false;
+        // Pace through short credit dips. With sustained severe pressure a
+        // rejected rate change leaves each IDR at the old burst size even
+        // when we skip captures. Allow one stable, substantial reduction.
+        if (queueOnly)
+            return (long)target * 5 <= (long)configured * 3 &&
+                nowMs - _since >= 6000 && sinceLastRebuildMs >= 12000;
         if (target < configured) return sinceLastRebuildMs >= 5000;
         return (target == ceiling || (long)target * 4 >= (long)configured * 5) &&
             nowMs - _since >= 12000 && sinceLastRebuildMs >= 12000;

@@ -302,6 +302,8 @@ public sealed partial class WindowsQuicDatagrams : IQuicDatagrams, IQuicPathStat
                     blockedAt = Stopwatch.GetTimestamp();
                     initial = ReadPathStatistics();
                     limit = TimeSpan.FromMilliseconds(QuicBitrateController.CreditWaitMilliseconds(initial));
+                    var grace = DatagramVideoChannel.PartialFrameGrace(data.Span);
+                    if (grace > limit) limit = grace;
                 }
                 TimeSpan elapsed = Stopwatch.GetElapsedTime(blockedAt.Value);
                 if (elapsed >= limit)

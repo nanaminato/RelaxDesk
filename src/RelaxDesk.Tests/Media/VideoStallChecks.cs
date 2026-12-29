@@ -169,7 +169,12 @@ internal static class VideoStallChecks
               !rebuild.ShouldRebuild(30000, 22500, 30000, false, 57999, 20000, true) &&
               !rebuild.ShouldRebuild(30000, 22500, 30000, false, 58000, 20000, true) &&
               !rebuild.ShouldRebuild(30000, 16860, 30000, false, 59000, 20000, true),
-              "queue pressure alone must never replace a working encoder");
+              "transient or moderate queue pressure only paces the encoder");
+        Check(!rebuild.ShouldRebuild(30000, 16860, 30000, false, 64999, 25000, true) &&
+              !rebuild.ShouldRebuild(30000, 16860, 30000, false, 65000, 11999, true) &&
+              rebuild.ShouldRebuild(30000, 16860, 30000, false, 65000, 12000, true) &&
+              !rebuild.ShouldRebuild(16860, 16860, 30000, false, 80000, 15000, true),
+              "stable severe pressure reduces rejected encoder rate once after cooldown");
         Check(BitrateRebuildPolicy.Pace(30, 30000, 16860, true) == 16 &&
               BitrateRebuildPolicy.Pace(30, 30000, 30000, true) == 30 &&
               BitrateRebuildPolicy.Pace(30, 30000, 16860, false) == 30 &&

@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Net;
 using System.Net.Quic;
 using System.Net.Security;
@@ -78,6 +79,19 @@ internal static class QuicStreamChecks
             QuicBitrateController.CreditWaitMilliseconds(new(220_000, 20_000, 0, 0, 0)) != 300 ||
             QuicBitrateController.CreditWaitMilliseconds(new(uint.MaxValue, uint.MaxValue, 0, 0, 0)) != 450)
             throw new IOException("Video send credit deadline not bounded for RTT and jitter");
+        Span<byte> fragment = stackalloc byte[21];
+        fragment.Clear();
+        "RDF1"u8.CopyTo(fragment);
+        BinaryPrimitives.WriteInt32LittleEndian(fragment[12..], 503452);
+        if (DatagramVideoChannel.PartialFrameGrace(fragment) != TimeSpan.Zero)
+            throw new IOException("First fragment incorrectly extended path detection");
+        BinaryPrimitives.WriteInt32LittleEndian(fragment[16..], 32);
+        if (DatagramVideoChannel.PartialFrameGrace(fragment) != TimeSpan.FromMilliseconds(350) ||
+            DatagramVideoChannel.PartialFrameGrace(fragment[..12]) != TimeSpan.Zero)
+            throw new IOException("Partial frame credit deadline diverged from assembly window");
+        BinaryPrimitives.WriteInt32LittleEndian(fragment[12..], 65535);
+        if (DatagramVideoChannel.PartialFrameGrace(fragment) != TimeSpan.Zero)
+            throw new IOException("Short frame incorrectly extended path detection");
         Console.WriteLine($"PASS QUIC credit clean={clean} delayed={delayed}, bounded stall detection and recovery");
     }
 
