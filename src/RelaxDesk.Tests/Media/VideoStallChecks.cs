@@ -208,6 +208,23 @@ internal static class VideoStallChecks
         Check(heavy.RecommendedVideoSendLimit(20_000_000, 100_000) < cleanLimit,
               "real RTT pressure still limits credit during a producer stall");
 
+        var primary = new QuicBitrateController();
+        var recoveredRate = primary.CreateRecoveryController();
+        primary.OnCreditTimeout();
+        Check(primary.TargetWithCause(20_000_000, standby: true) == (10_000_000, true) &&
+              recoveredRate.Target(20_000_000) == 10_000_000, "TCP and a staged QUIC path inherit the producer cap");
+        recoveredRate.OnCreditTimeout();
+        Check(primary.TargetWithCause(20_000_000, standby: true) == (5_000_000, true) &&
+              primary.CreateRecoveryController().Target(20_000_000) == 5_000_000 &&
+              new QuicBitrateController().Target(20_000_000) == 20_000_000,
+              "failed recovery backs off the same session without affecting a new session");
+        for (int i = 0; i <= 8; i++) primary.ObserveProducerWait(1000 + 1000 * i, 0, 1 + 25 * i);
+        Check(recoveredRate.Target(20_000_000) == 6_000_000, "active TCP samples can release the shared producer cap");
+        for (ulong i = 0; i <= 6; i++) recoveredRate.Observe(new QuicSendStatistics(100 + i * 100, i * 40), 100_000);
+        Check(recoveredRate.PreferReliableMedia && !primary.CreateRecoveryController().PreferReliableMedia &&
+              primary.TargetWithCause(20_000_000, standby: true) == (6_000_000, true),
+              "a fresh path never inherits QUIC loss history");
+
         var stopped = new VideoStallRecovery();
         stopped.Poll(0, true, 1, 1, 0, 1);
         stopped.Poll(250, true, 8, 8, 0, 2);

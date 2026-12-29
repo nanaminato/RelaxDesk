@@ -78,7 +78,7 @@ internal static partial class VideoHostSession
     private sealed record RecoveredPath(WindowsQuicDatagrams Datagrams, DatagramVideoChannel Video, int Budget, long Sequence, long RelayRate)
     {
         public volatile bool Aborted;
-        public QuicBitrateController Adaptation { get; } = new();
+        public required QuicBitrateController Adaptation { get; init; }
     }
 
     private sealed record RecoveryProbe(long Attempt, bool Relay)

@@ -30,52 +30,83 @@ public sealed class QuicBitrateController
     private uint _minimumRtt = uint.MaxValue;
     private bool _windowDelayed;
     private int _pressureWindows;
-    private long _waitMs, _sequence, _sampleMs;
-    private int _queueScale = FullScale, _blockedWindows, _heavyWindows, _clearWindows;
+    // The capture queue survives a media handoff. Packet loss, RTT, audio
+    // and send credit still belong to a single QUIC connection.
+    private readonly ProducerBudget _producer;
+    public QuicBitrateController() : this(new ProducerBudget()) { }
+    private QuicBitrateController(ProducerBudget producer) => _producer = producer;
+    public QuicBitrateController CreateRecoveryController() => new(_producer);
+    public void ObserveProducerWait(long nowMs, long waitMs, long sequence) =>
+        _producer.Observe(nowMs, waitMs, sequence);
+    public void OnCreditTimeout() => _producer.OnCreditTimeout();
 
-    // Native send credit can limit throughput
-    // without a single lost packet. Keep this cap separate from loss control.
-    public void ObserveProducerWait(long nowMs, long waitMs, long sequence)
+    private sealed class ProducerBudget
     {
-        long elapsed = nowMs - _sampleMs, blocked = waitMs - _waitMs, frames = sequence - _sequence;
-        bool first = _sequence == 0;
-        (_sampleMs, _waitMs, _sequence) = (nowMs, waitMs, sequence);
-        if (first || elapsed is < 750 or > 2000 || blocked < 0 || frames < 5)
+        private readonly Lock _sync = new();
+        private long _waitMs, _sequence, _sampleMs;
+        private int _queueScale = FullScale, _blockedWindows, _heavyWindows, _clearWindows;
+        public int Scale => Volatile.Read(ref _queueScale);
+
+        public void OnCreditTimeout()
         {
-            _blockedWindows = _heavyWindows = _clearWindows = 0;
-            return;
+            lock (_sync)
+            {
+                // Back off before the standby key frame. Repeated failures can
+                // arrive before a complete quality window has been sampled.
+                Volatile.Write(ref _queueScale, Math.Max(250, _queueScale / 2));
+                _blockedWindows = _heavyWindows = _clearWindows = 0;
+            }
         }
-        _blockedWindows = blocked >= elapsed / 8 ? _blockedWindows + 1 : 0;
-        _heavyWindows = blocked >= elapsed / 4 ? _heavyWindows + 1 : 0;
-        _clearWindows = blocked <= elapsed / 50 ? _clearWindows + 1 : 0;
-        if (_blockedWindows >= 2)
+
+        public void Observe(long nowMs, long waitMs, long sequence)
         {
-            // Sustained capture stalls can exhaust the normal 56% cap.
-            // A milder backlog must never raise a previously reduced target.
-            int floor = _heavyWindows >= 2 ? 250 : 560;
-            Volatile.Write(ref _queueScale, Math.Min(_queueScale, Math.Max(floor, _queueScale * 3 / 4)));
-            _blockedWindows = _heavyWindows = 0;
+            lock (_sync) ObserveWindow(nowMs, waitMs, sequence);
         }
-        else if (_clearWindows >= 8)
+
+        // Native send credit can limit throughput
+        // without a single lost packet. Keep this cap separate from loss control.
+        private void ObserveWindow(long nowMs, long waitMs, long sequence)
         {
-            Volatile.Write(ref _queueScale, Math.Min(FullScale, _queueScale + 50));
-            _clearWindows = 0;
+            long elapsed = nowMs - _sampleMs, blocked = waitMs - _waitMs, frames = sequence - _sequence;
+            bool first = _sequence == 0;
+            (_sampleMs, _waitMs, _sequence) = (nowMs, waitMs, sequence);
+            if (first || elapsed is < 750 or > 2000 || blocked < 0 || frames < 5)
+            {
+                _blockedWindows = _heavyWindows = _clearWindows = 0;
+                return;
+            }
+            _blockedWindows = blocked >= elapsed / 8 ? _blockedWindows + 1 : 0;
+            _heavyWindows = blocked >= elapsed / 4 ? _heavyWindows + 1 : 0;
+            _clearWindows = blocked <= elapsed / 50 ? _clearWindows + 1 : 0;
+            if (_blockedWindows >= 2)
+            {
+                // Sustained capture stalls can exhaust the normal 56% cap.
+                // A milder backlog must never raise a previously reduced target.
+                int floor = _heavyWindows >= 2 ? 250 : 560;
+                Volatile.Write(ref _queueScale, Math.Min(_queueScale, Math.Max(floor, _queueScale * 3 / 4)));
+                _blockedWindows = _heavyWindows = 0;
+            }
+            else if (_clearWindows >= 8)
+            {
+                Volatile.Write(ref _queueScale, Math.Min(FullScale, _queueScale + 50));
+                _clearWindows = 0;
+            }
         }
     }
 
     // Never exceeds the ceiling; never below min(PolicyFloor, ceiling).
     public int Target(int ceiling) => TargetWithCause(ceiling).Bitrate;
 
-    public (int Bitrate, bool QueueOnly) TargetWithCause(int ceiling)
+    public (int Bitrate, bool QueueOnly) TargetWithCause(int ceiling, bool standby = false)
     {
         if (ceiling <= 0) return (0, false);
-        int scale = Volatile.Read(ref _scale);
+        int scale = standby ? FullScale : Volatile.Read(ref _scale);
         bool unconstrained = scale == FullScale;
         // A queue correction must not lower the frame-rate cap on thin links.
         if (ceiling >= 5_000_000)
         {
             // Preserve the previous thin-link minimum (56% of 5 Mbit/s).
-            int queueScale = Math.Max(Volatile.Read(ref _queueScale),
+            int queueScale = Math.Max(_producer.Scale,
                 (int)((2_800_000L * FullScale + ceiling - 1) / ceiling));
             scale = Math.Min(scale, queueScale);
         }

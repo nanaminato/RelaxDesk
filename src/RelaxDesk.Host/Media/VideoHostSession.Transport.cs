@@ -139,8 +139,8 @@ internal static partial class VideoHostSession
                 {
                     var recovered = Volatile.Read(ref _activeRecovered);
                     bool udpActive = recovered is not null || _quicBudget != 0 && Volatile.Read(ref _fallbackRequested) == 0;
-                    var (target, queueOnly) = (recovered?.Adaptation ??
-                        (Volatile.Read(ref _fallbackRequested) == 0 ? _adaptation : null))?.TargetWithCause(ceiling) ?? (ceiling, false);
+                    var (target, queueOnly) = (recovered?.Adaptation ?? _adaptation)
+                        ?.TargetWithCause(ceiling, standby: !udpActive) ?? (ceiling, false);
                     if (recovered is { RelayRate: > 0 })
                         target = (int)Math.Min(target, recovered.RelayRate * 8);
                     if (udpActive && _reservePredictionBitrate && _predictionBudget is 3 or 6)
@@ -440,7 +440,10 @@ internal static partial class VideoHostSession
                                 candidate.SendVideoWithStallLimitAsync, candidate.ReceiveAsync, _displayVersion != 0, _video is not null,
                                 recoveryDiagnostic: message => HostSessionLog.Write($"{message} attempt={attempt}"))
                                 { KeyFrameRepair = _repairKeys, PredictionRepair = _predictionBudget > 0,
-                                    PredictionBudgetPercent = _predictionBudget, StripedRepair = _striped }, budget, attempt, relayRate);
+                                    PredictionBudgetPercent = _predictionBudget, StripedRepair = _striped }, budget, attempt, relayRate)
+                            {
+                                Adaptation = _adaptation?.CreateRecoveryController() ?? new QuicBitrateController()
+                            };
                             lock (_pathLock)
                             {
                                 if (current.Cancelled || current != _currentProbe) continue;
@@ -617,8 +620,9 @@ internal static partial class VideoHostSession
                 nextQuality = now + 1000;
                 long waitMs = (long)Stopwatch.GetElapsedTime(0, Interlocked.Read(ref _captureBackpressureTicks)).TotalMilliseconds;
                 long written = Interlocked.Read(ref _lastVideoWritten);
-                if (source is not null)
-                    (recovered?.Adaptation ?? _adaptation)?.ObserveProducerWait(now, waitMs, written);
+                // Continue observing the same producer on standby TCP. Only
+                // the datagram counters below need a live QUIC path.
+                (recovered?.Adaptation ?? _adaptation)?.ObserveProducerWait(now, waitMs, written);
                 // A static desktop is legal. Emit one progress snapshot, not an error or reconnect.
                 if (written != previousWritten)
                 {
@@ -956,6 +960,7 @@ internal static partial class VideoHostSession
                     catch (Exception error) when (usingRecoveredUdp && !_session!.IsCancellationRequested && QuicDatagramAttachment.Recoverable(error))
                     {
                         LogDatagramFailure(error, candidate!.Sequence, frame.Sequence, sendStart, frameBytes);
+                        if (error is QuicVideoQueueTimeoutException) candidate.Adaptation.OnCreditTimeout();
                         AbortRecoveredPath(candidate, error is DatagramFrameSizeException ? "udp-frame-too-large" : "udp-host-send-interrupted");
                         continue;
                     }
@@ -963,6 +968,7 @@ internal static partial class VideoHostSession
                         QuicDatagramAttachment.Recoverable(error))
                     {
                         if (!_directTcpStandby) LogDatagramFailure(error, 0, frame.Sequence, sendStart, frameBytes);
+                        if (error is QuicVideoQueueTimeoutException) _adaptation?.OnCreditTimeout();
                         RequestTcpFallback(_directTcpStandby ? TcpVideoFallbackProtocol.Reason :
                             error is DatagramFrameSizeException ? "udp-frame-too-large" : "udp-host-send-interrupted");
                         if (error is not DatagramFrameSizeException || !independentlyDecodable)
