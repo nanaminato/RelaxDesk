@@ -1,4 +1,4 @@
-import { Component, input } from '@angular/core';
+import { ChangeDetectionStrategy, Component, input } from '@angular/core';
 
 const paths = {
   home: 'M3 10 12 2l9 8v10a1 1 0 0 1-1 1h-5v-8H9v8H4a1 1 0 0 1-1-1Z',
@@ -22,6 +22,7 @@ const paths = {
 
 @Component({
   selector: 'rd-icon',
+  changeDetection: ChangeDetectionStrategy.OnPush,
   host: { 'aria-hidden': 'true' },
   template: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65"
     stroke-linecap="round" stroke-linejoin="round"><path [attr.d]="paths[name()]"/></svg>`

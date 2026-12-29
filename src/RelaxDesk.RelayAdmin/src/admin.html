@@ -7,8 +7,17 @@
   }
 </header>
 @if (busy()) { <div class="progress" role="progressbar" aria-label="正在处理"></div> }
-@if (loading()) {
+@if (state() === 'loading') {
   <main class="loading">正在验证管理会话…</main>
+} @else if (state() === 'error' && !data()) {
+  <main class="signin">
+    <section class="card" id="login">
+      <relay-art/>
+      <h1>无法连接管理服务</h1>
+      <p>{{ notice() || '请检查网络连接或中继服务器状态后重试。' }}</p>
+      <button class="primary" [disabled]="busy()" (click)="retryInitial()"><rd-icon name="reload"/>重试</button>
+    </section>
+  </main>
 } @else if (data(); as overview) {
   <div class="shell">
     <nav aria-label="中继管理">
@@ -81,11 +90,11 @@
         }
         @case ('devices') {
           <p>按公钥指纹查找已授权的控制端。撤销权限不影响独立的 P2P 连接。</p>
-          <label class="search"><rd-icon name="search"/><input type="search" placeholder="搜索公钥指纹" aria-label="搜索公钥指纹" #deviceQuery (input)="query.set(deviceQuery.value)"></label>
+          <label class="search"><rd-icon name="search"/><input type="search" placeholder="搜索公钥指纹" aria-label="搜索公钥指纹" [value]="query()" #deviceQuery (input)="query.set(deviceQuery.value)"></label>
           <section class="list" id="viewers">
             @for (device of devices(); track device.id) {
               <div class="entry"><rd-icon name="devices"/>
-                <div><strong>激活于 {{ date(device.issued) }}</strong><code>{{ device.fingerprint }}</code></div>
+                <div><strong>激活于 {{ device.issuedLabel }}</strong><code>{{ device.fingerprint }}</code></div>
                 <button [disabled]="busy()" (click)="remove('revoke', device.id, device.fingerprint)">撤销授权</button>
               </div>
             } @empty {
@@ -97,12 +106,12 @@
         }
         @case ('invite') {
           <p>每个邀请码仅可使用一次，30 分钟后过期。列表显示最近 100 个有效邀请码的摘要。</p>
-          <label class="search"><rd-icon name="search"/><input type="search" placeholder="搜索邀请码摘要" aria-label="搜索邀请码摘要" #inviteQuery (input)="query.set(inviteQuery.value)"></label>
+          <label class="search"><rd-icon name="search"/><input type="search" placeholder="搜索邀请码摘要" aria-label="搜索邀请码摘要" [value]="query()" #inviteQuery (input)="query.set(inviteQuery.value)"></label>
           <section class="list" id="invites">
             @for (invite of invites(); track invite.id) {
               <div class="entry"><rd-icon name="invite"/>
-                <div><strong>{{ invite.id.slice(0, 12) }}…</strong><p>到期时间 {{ date(invite.expires * 1000) }}</p></div>
-                <button [disabled]="busy()" (click)="remove('withdraw', invite.id, invite.id.slice(0, 12) + '…')">废止</button>
+                <div><strong>{{ invite.shortId }}</strong><p>到期时间 {{ invite.expiresLabel }} · <span [class.error]="invite.expired">{{ invite.remainingLabel }}</span></p></div>
+                <button [disabled]="busy()" (click)="remove('withdraw', invite.id, invite.shortId)">废止</button>
               </div>
             } @empty {
               <div class="empty"><rd-icon name="invite"/><h2>{{ query() ? '没有匹配的邀请码' : '暂无有效邀请码' }}</h2>
@@ -117,8 +126,8 @@
           <section class="card approval">
             <h2>核对设备</h2>
             <form id="inspect" (submit)="$event.preventDefault(); inspect(code)">
-              <input #code name="code" aria-label="确认码" placeholder="8 位确认码" maxlength="8" pattern="[a-fA-F0-9]{8}"
-                required autocomplete="off" spellcheck="false" (input)="pending.set(null)">
+              <input #code name="code" aria-label="确认码" placeholder="8 位确认码" maxlength="16" pattern="[a-fA-F0-9]{8}"
+                required autocomplete="off" spellcheck="false" (input)="normalizeCode(code)">
               <button [disabled]="busy()" class="primary">核对设备</button>
             </form>
             @if (pending(); as review) {
@@ -151,17 +160,17 @@
         }
         <button class="primary" [disabled]="busy()">{{ setup() ? '设置密码并登录' : '登录' }}</button>
       </form>
-      <button id="setup" class="link" [disabled]="busy()" (click)="credentials.reset(); setup.set(!setup()); notice.set('')">{{ setup() ? '返回登录' : '首次设置或重置密码' }}</button>
+      <button id="setup" class="link" [disabled]="busy()" (click)="credentials.reset(); setup.set(!setup()); clearNotice()">{{ setup() ? '返回登录' : '首次设置或重置密码' }}</button>
     </section>
   </main>
 }
-@if (notice() && !secret() && !confirm() && !policy()) {
+@if (notice() && !secret() && !confirm() && !policy() && !(state() === 'error' && !data())) {
   <div class="toast" role="status" [class.error]="error()">
     <rd-icon [name]="error() ? 'info' : 'check'"/>{{ notice() }}
-    <button class="flat" aria-label="关闭通知" (click)="notice.set('')"><rd-icon name="close"/></button>
+    <button class="flat" aria-label="关闭通知" (click)="clearNotice()"><rd-icon name="close"/></button>
   </div>
 }
-<dialog #dialog aria-labelledby="dialogTitle" (cancel)="$event.preventDefault(); !busy() && dismiss()">
+<dialog #dialog aria-labelledby="dialogTitle" (cancel)="$event.preventDefault(); !busy() && requestDismiss()">
   @if (policy(); as change) {
     <form #policyForm id="policyForm" (submit)="$event.preventDefault(); savePolicy(policyForm)">
       <h2 id="dialogTitle">切换到{{ modes[change].label }}？</h2>
@@ -187,11 +196,11 @@
   }
   @if (notice()) { <p role="status" [class.error]="error()">{{ notice() }}</p> }
   <footer>
-    <button id="cancel" autofocus [disabled]="busy()" (click)="dismiss()">{{ secret() ? '完成' : '取消' }}</button>
+    <button id="cancel" autofocus [disabled]="busy()" (click)="requestDismiss()">{{ secret() ? (confirmDiscardSecret() ? '仍要关闭' : '完成') : '取消' }}</button>
     @if (policy(); as change) {
       <button id="savePolicy" type="submit" form="policyForm" class="primary" [class.danger]="change === 'Public'" [disabled]="busy()">确认修改</button>
     } @else if (secret()) {
-      <button id="copy" class="primary" (click)="copy(secret(), '邀请码已复制。')"><rd-icon name="copy"/>复制邀请码</button>
+      <button id="copy" class="primary" (click)="copySecret()"><rd-icon name="copy"/>{{ secretCopied() ? '再次复制' : '复制邀请码' }}</button>
     } @else {
       <button id="confirm" class="danger" [disabled]="busy()" (click)="confirmRemoval()">{{ confirm()?.action === 'withdraw' ? '废止' : '撤销授权' }}</button>
     }
