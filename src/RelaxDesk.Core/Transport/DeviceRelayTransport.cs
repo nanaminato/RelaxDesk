@@ -10,6 +10,7 @@ namespace RelaxDesk.Core.Transport;
 public sealed class DeviceRelayTransport : ISessionTransport, IDisposable
 {
     public Func<DeviceDirectorySettings, ECDsa>? OpenViewerKey { get; init; }
+    internal Action<string>? OpeningStage { get; init; }
     private readonly DeviceRelayTarget _target;
     internal DeviceRelayTarget Target => Volatile.Read(ref _selectedAlias)?.Target ?? _target;
     private DeviceRelayTarget[] _aliases = [];
@@ -113,6 +114,7 @@ public sealed class DeviceRelayTransport : ISessionTransport, IDisposable
                     !DeviceDirectoryProtocol.IsDeviceId(_target.DeviceId) || !DeviceDirectoryProtocol.IsHash(_target.HostFingerprint))
                     throw new InvalidDataException("Invalid relay target");
                 var request = new DeviceRelayRequest(_target.Directory.ServerId, _target.DeviceId, DeviceIdentity.Export(_viewerKey));
+                OpeningStage?.Invoke("reservation");
                 using var response = await ViewerAccess.Post(_http, origin, request.ServerId, DeviceRelayProtocol.SessionPath,
                     request, request.DeviceId, request.ViewerKey, OpenViewerKey is null ? null : () => OpenViewerKey(_target.Directory),
                     deadline.Token).ConfigureAwait(false);
@@ -123,6 +125,7 @@ public sealed class DeviceRelayTransport : ISessionTransport, IDisposable
                 _session = reservation?.Token;
             }
             if (_session is null) throw new IOException("Relay control channel has not been opened");
+            OpeningStage?.Invoke("websocket");
             var socket = await DeviceRelayProtocol.Open(_target.Directory.Origin, DeviceRelayProtocol.ViewerPath,
                 _session, deadline.Token, kind, _sockets, _viewerKey, Interlocked.Increment(ref _sequence),
                 classifyAuthenticationFailure: true).ConfigureAwait(false);
@@ -149,7 +152,10 @@ public sealed class DeviceRelayTransport : ISessionTransport, IDisposable
         finally
         {
             if (!opened && reservation is { CanCancel: true } && DeviceDirectoryProtocol.IsHash(reservation.Token))
+            {
+                OpeningStage?.Invoke("release");
                 await ReleaseReservation(reservation.Token).ConfigureAwait(false);
+            }
         }
     }
 

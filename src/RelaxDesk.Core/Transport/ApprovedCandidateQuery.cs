@@ -17,20 +17,23 @@ public static class ApprovedCandidateQuery
 
     public static async Task<IPEndPoint[]> Fetch(DeviceRelayTarget target, ECDsa deviceKey,
         AddressFamilyPreference preference, CancellationToken cancellation,
-        Func<DeviceDirectorySettings, ECDsa>? openViewerKey = null, Action? denied = null)
+        Func<DeviceDirectorySettings, ECDsa>? openViewerKey = null, Action? denied = null,
+        Action<string>? stage = null)
     {
         if (!DeviceDirectoryProtocol.IsHash(target.HostFingerprint))
             throw new AuthenticationException("A pinned Host is required for candidate discovery");
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
         deadline.CancelAfter(TimeSpan.FromSeconds(3));
-        using var relay = new DeviceRelayTransport(target) { OpenViewerKey = openViewerKey };
+        using var relay = new DeviceRelayTransport(target) { OpenViewerKey = openViewerKey, OpeningStage = stage };
         var connection = await relay.OpenAsync(target.DeviceId, 0, SessionStreamKind.Control, deadline.Token);
         using var tls = new SslStream(connection.Stream, false, (_, cert, _, _) =>
             cert is not null && target.MatchesFingerprint(cert.GetCertHashString(HashAlgorithmName.SHA256)));
+        stage?.Invoke("tls");
         await tls.AuthenticateAsClientAsync(new SslClientAuthenticationOptions
         {
             TargetHost = "RelaxDesk", EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13
         }, deadline.Token);
+        stage?.Invoke("authorization");
         return await Exchange(tls, target.HostFingerprint, deviceKey, preference, deadline.Token, denied);
     }
 

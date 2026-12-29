@@ -150,6 +150,9 @@ internal static partial class DeviceRelayChecks
             var tcp = relayed ? SessionPath.Relay : SessionPath.DirectTcp;
             if (initial?.Video != tcp || initial?.Control != tcp || keys != (name is "hot" or "relay" || baseline && relayed ? 1 : 2))
                 throw new IOException($"Unconfirmed TCP or unexpected query count {name} keys={keys} paths={initial}");
+            if (!baseline && !ice && keys == 2 &&
+                !log.Any(s => s.Contains("query stage=authorization")))
+                throw new IOException("Missing device authorization diagnostics");
             await client.WriteControl(new("display-ready-v2", 1, DisplayGeneration: frame.DisplayGeneration), token);
             if (!baseline && (!log.Any(s => s.Contains("recovery_offer reason=") && s.Contains($"direct={recover && !ice} ice={ice} relay=False control={control && !ice} initial_network=none initial_ice=False")) ||
                 !log.Any(s => s.Contains($"recovery_approval direct={recover && !ice && name != "refused"} ice={ice && name != "no-ice"} relay=False control={control && !ice && name != "refused"}"))))

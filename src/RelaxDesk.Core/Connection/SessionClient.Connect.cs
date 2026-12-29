@@ -566,7 +566,8 @@ public sealed partial class SessionClient
                 using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token, generationEnd);
                 using var key = OpenDeviceKey!();
                 discovered = await ApprovedCandidateQuery.Fetch(queryTarget!, key, AddressPreference, deadline.Token,
-                    (Transport as DeviceRelayTransport)?.OpenViewerKey, () => RouteStep("query state=rate_limited_or_denied"));
+                    (Transport as DeviceRelayTransport)?.OpenViewerKey, () => RouteStep("query state=rate_limited_or_denied"),
+                    stage => RouteStep($"query stage={stage}"));
                 RouteStep($"query state=finished count={discovered.Length}");
             }
             catch (Exception error) when (error is IOException or InvalidDataException or SocketException or
@@ -575,7 +576,8 @@ public sealed partial class SessionClient
                 string reason = token.IsCancellationRequested ? CancelReason() : !Current() ? "generation_expired" :
                     error is OperationCanceledException or RelayTransportException { Failure: RelayFailure.Timeout } ? "timeout" :
                     error is AuthenticationException ? "rejected" : "failed";
-                RouteStep($"query state={reason}");
+                string failure = error is RelayTransportException relay ? relay.Failure.ToString() : error.GetType().Name;
+                RouteStep($"query state={reason} error={failure}");
                 return null;
             }
             token.ThrowIfCancellationRequested();
