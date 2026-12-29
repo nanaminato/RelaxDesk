@@ -188,7 +188,7 @@ public sealed partial class RemoteSessionActivity
         extraKeysBar.Elevation = Dp(4);
         additionalKeyboardPanel.Background = AndroidTheme.MakeRounded(palette.SessionPillBg, Dp(12), palette.SessionPillStroke, Dp(1));
         additionalKeyboardPanel.Elevation = Dp(6);
-        foreach (var key in keyboardKeys) PaintKeyboardKey(key, GetKeyLatchState(key));
+        foreach (var key in keyboardKeys) PaintKeyboardKey(key, GetKeyLatchState(key), force: true);
     }
 
     ModifierLatchState GetKeyLatchState(SessionKey key)
@@ -202,8 +202,10 @@ public sealed partial class RemoteSessionActivity
         return ModifierLatchState.Inactive;
     }
 
-    void PaintKeyboardKey(SessionKey key, ModifierLatchState state)
+    void PaintKeyboardKey(SessionKey key, ModifierLatchState state, bool force = false)
     {
+        if (!force && key.RenderedState == state) return;
+        key.RenderedState = state;
         var palette = AndroidTheme.GetPalette(this);
         bool active = state != ModifierLatchState.Inactive;
         bool locked = state == ModifierLatchState.Locked;
@@ -385,9 +387,29 @@ public sealed partial class RemoteSessionActivity
         keyboardIme.Post(() =>
         {
             if (!keyboardOpen || additionalKeyboardPanel.Visibility == ViewStates.Visible) return;
-            (GetSystemService(InputMethodService) as InputMethodManager)?
-                .ShowSoftInput(keyboardIme, ShowFlags.Implicit);
+            if (OperatingSystem.IsAndroidVersionAtLeast(30) && Window?.InsetsController is { } insetsController)
+            {
+                insetsController.Show(WindowInsets.Type.Ime());
+            }
+            else
+            {
+#pragma warning disable CA1422
+                (GetSystemService(InputMethodService) as InputMethodManager)?
+                    .ShowSoftInput(keyboardIme, ShowFlags.Forced);
+#pragma warning restore CA1422
+            }
         });
+    }
+
+    void OnSystemKeyboardDismissed()
+    {
+        inputRouter?.Keyboard.DiscardImeComposingState();
+        ReleaseStickyModifiers();
+        keyboardOpen = false;
+        keyboardLayoutSwitch.Label.Text = "123";
+        keyboardIme?.ClearFocus();
+        extraKeysBar.Visibility = ViewStates.Gone;
+        ApplyResponsiveLayout();
     }
 
     void HideKeyboard()
@@ -576,6 +598,7 @@ sealed class SessionKey : FrameLayout
     public ImageView? IconView { get; }
     public View? Indicator { get; }
     public View? LockDot { get; }
+    public ModifierLatchState? RenderedState { get; set; }
 
     public SessionKey(Context context, string text, bool modifier, float textSizeSp = 12f, int? iconResource = null)
         : base(context)

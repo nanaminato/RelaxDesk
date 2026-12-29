@@ -16,7 +16,8 @@ public sealed partial class RemoteSessionActivity
     float lastTouchpadTapX, lastTouchpadTapY;
     float pairStartDist;
     (float X, float Y) pairStartFirst, pairStartSecond;
-    Java.Lang.Runnable? pendingLongPress;
+    Java.Lang.Runnable? longPressRunnable;
+    long scheduledLongPressToken;
     long touchGestureToken;
 
     void InitializeExternalInput()
@@ -142,30 +143,28 @@ public sealed partial class RemoteSessionActivity
     void ScheduleLongPressTimer()
     {
         CancelLongPressTimer();
-        long token = ++touchGestureToken;
-        pendingLongPress = new Java.Lang.Runnable(() =>
-        {
-            if (token != touchGestureToken || session is null || !session.CanSendInput || session.InputSuspended)
-                return;
-            if (movedSinceDown || touchpadDragging || touchpadDragCandidate || gesture.MultiplePointers)
-                return;
-            if (!gesture.TryFireLongPress())
-                return;
-            pendingLongPress = null;
-            stage?.PerformHapticFeedback(FeedbackConstants.LongPress);
-            SendTouchClick(2);
-        });
-        uiHandler?.PostDelayed(pendingLongPress, TouchGestureState.LongPressMilliseconds);
+        scheduledLongPressToken = ++touchGestureToken;
+        longPressRunnable ??= new Java.Lang.Runnable(OnLongPressTimeout);
+        uiHandler?.PostDelayed(longPressRunnable, TouchGestureState.LongPressMilliseconds);
+    }
+
+    void OnLongPressTimeout()
+    {
+        if (scheduledLongPressToken != touchGestureToken || session is null || !session.CanSendInput || session.InputSuspended)
+            return;
+        if (movedSinceDown || touchpadDragging || touchpadDragCandidate || gesture.MultiplePointers)
+            return;
+        if (!gesture.TryFireLongPress())
+            return;
+        stage?.PerformHapticFeedback(FeedbackConstants.LongPress);
+        SendTouchClick(2);
     }
 
     void CancelLongPressTimer()
     {
         touchGestureToken++;
-        if (pendingLongPress is not null)
-        {
-            uiHandler?.RemoveCallbacks(pendingLongPress);
-            pendingLongPress = null;
-        }
+        if (longPressRunnable is not null)
+            uiHandler?.RemoveCallbacks(longPressRunnable);
     }
 
     void ResetTouchInput()

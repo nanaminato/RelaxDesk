@@ -66,11 +66,28 @@ internal static class DeviceThumbnailStore
         }
     }
 
-    public static Bitmap? Load(Context context, Guid deviceId)
+    public static bool TryGetThumbnailFile(Context context, Guid deviceId, out string path, out long lastWriteTicks)
     {
-        if (deviceId == Guid.Empty || !IsEnabled(context)) return null;
-        string path = FilePath(context, deviceId);
-        if (!File.Exists(path)) return null;
+        path = "";
+        lastWriteTicks = 0;
+        if (deviceId == Guid.Empty || !IsEnabled(context)) return false;
+        string candidate = FilePath(context, deviceId);
+        if (!File.Exists(candidate)) return false;
+        try
+        {
+            lastWriteTicks = File.GetLastWriteTimeUtc(candidate).Ticks;
+            path = candidate;
+            return true;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
+    public static Bitmap? DecodeFile(string path)
+    {
+        if (string.IsNullOrEmpty(path) || !File.Exists(path)) return null;
         try
         {
             return BitmapFactory.DecodeFile(path);
@@ -79,6 +96,12 @@ internal static class DeviceThumbnailStore
         {
             return null;
         }
+    }
+
+    public static Bitmap? Load(Context context, Guid deviceId)
+    {
+        if (deviceId == Guid.Empty || !IsEnabled(context)) return null;
+        return DecodeFile(FilePath(context, deviceId));
     }
 
     public static void SaveJpeg(Context context, Guid deviceId, byte[] jpeg, string sha256)

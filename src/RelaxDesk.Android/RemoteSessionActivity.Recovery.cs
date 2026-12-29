@@ -10,6 +10,7 @@ public sealed partial class RemoteSessionActivity
     ImageView frozenVideo = null!;
     ImageView connectBackdrop = null!;
     View connectBackdropScrim = null!;
+    Bitmap? frozenBitmap;
     Bitmap? connectBackdropBitmap;
     int freezeGeneration;
     bool reconnecting;
@@ -43,6 +44,9 @@ public sealed partial class RemoteSessionActivity
                 {
                     if (result == 0 && generation == freezeGeneration && foreground && !IsFinishing && !IsDestroyed)
                     {
+                        frozenVideo.SetImageDrawable(null);
+                        frozenBitmap?.Dispose();
+                        frozenBitmap = bitmap;
                         frozenVideo.LayoutParameters = videoSurface.LayoutParameters;
                         frozenVideo.SetImageBitmap(bitmap);
                         if (DiagnosticLogPreference.Enabled)
@@ -187,6 +191,8 @@ public sealed partial class RemoteSessionActivity
         freezeGeneration++;
         frozenVideo.Visibility = ViewStates.Gone;
         frozenVideo.SetImageDrawable(null);
+        frozenBitmap?.Dispose();
+        frozenBitmap = null;
         UpdateReconnectScrim();
     }
 }

@@ -360,6 +360,32 @@ internal sealed partial class RemoteDesktopSession
         int revision = client.VideoTransportRevision;
         int lastConfirmedRevision = -1;
         long rxCount = 0;
+        Channel<(MediaFrame Frame, long StartedTimestamp)>? losslessQueue = null;
+        Task losslessPresenter = Task.CompletedTask;
+        if (lossless is not null)
+        {
+            losslessQueue = Channel.CreateBounded<(MediaFrame Frame, long StartedTimestamp)>(
+                new BoundedChannelOptions(1) { SingleReader = true, SingleWriter = true, FullMode = BoundedChannelFullMode.DropOldest });
+            var reader = losslessQueue.Reader;
+            losslessPresenter = Task.Run(async () =>
+            {
+                await foreach (var item in reader.ReadAllAsync(ct).ConfigureAwait(false))
+                {
+                    Surface? surface;
+                    lock (surfaceLock) surface = currentSurface;
+                    if (surface is not null && lossless.PresentLatest(surface))
+                    {
+                        double elapsed = Stopwatch.GetElapsedTime(item.StartedTimestamp).TotalMilliseconds;
+                        diagnostics.Submitted();
+                        diagnostics.Output(elapsed);
+                        telemetry.RecordDecodedAndPresented(elapsed, "RGB Lossless");
+                        presented(item.Frame);
+                    }
+                }
+            }, ct);
+        }
+        try
+        {
         while (!ct.IsCancellationRequested)
         {
             long readStarted = Stopwatch.GetTimestamp();
@@ -430,21 +456,10 @@ internal sealed partial class RemoteDesktopSession
 
             if (lossless is not null)
             {
-                Surface? surface;
-                lock (surfaceLock) surface = currentSurface;
                 telemetry.RecordReceived(frame.Width, frame.Height, 0);
                 diagnostics.Received(frame, 0);
-                if (surface is not null)
-                {
-                    if (lossless.Present(surface, frame))
-                    {
-                        double elapsed = Stopwatch.GetElapsedTime(losslessStarted).TotalMilliseconds;
-                        diagnostics.Submitted();
-                        diagnostics.Output(elapsed);
-                        telemetry.RecordDecodedAndPresented(elapsed, "RGB Lossless");
-                        presented(frame);
-                    }
-                }
+                lossless.StageFrame(frame);
+                losslessQueue!.Writer.TryWrite((frame, losslessStarted));
                 continue;
             }
             bool ok = videoQueue!.TryEnqueue(frame, out var dropReason);
@@ -453,17 +468,31 @@ internal sealed partial class RemoteDesktopSession
             telemetry.RecordReceived(frame.Width, frame.Height, videoQueue.Depth);
             diagnostics.Received(frame, videoQueue.Depth);
         }
+        }
+        finally
+        {
+            losslessQueue?.Writer.TryComplete();
+            await Observe(losslessPresenter).ConfigureAwait(false);
+        }
     }
 
     async Task RunDecodeLoopAsync(CancellationToken ct)
     {
-        // Keep one pending dequeue. Output can become ready without another
-        // incoming frame, particularly on an unchanged desktop.
+        // Keep one pending dequeue and one reusable periodic poll timer. Output can become
+        // ready without another incoming frame, particularly on an unchanged desktop.
+        using var pollTimer = new PeriodicTimer(TimeSpan.FromMilliseconds(10));
         var pending = videoQueue!.DequeueAsync(ct).AsTask();
+        var tick = pollTimer.WaitForNextTickAsync(ct).AsTask();
         while (!ct.IsCancellationRequested)
         {
-            await Task.WhenAny(pending, Task.Delay(10, ct)).ConfigureAwait(false);
+            if (!pending.IsCompleted)
+                await Task.WhenAny(pending, tick).ConfigureAwait(false);
             ct.ThrowIfCancellationRequested();
+            if (tick.IsCompleted)
+            {
+                if (!await tick.ConfigureAwait(false)) break;
+                tick = pollTimer.WaitForNextTickAsync(ct).AsTask();
+            }
             decoder?.DrainOutput();
             if (videoRecovery.TakeDecoderReset() && !videoQueue.WaitingForBootstrap && !pending.IsCompleted)
                 decoder?.ResetStalledOutput();

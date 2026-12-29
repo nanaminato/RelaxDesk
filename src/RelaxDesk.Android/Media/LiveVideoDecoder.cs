@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using Android.Media;
 using Android.OS;
 using Android.Views;
@@ -38,8 +39,30 @@ internal sealed class LiveVideoDecoder : IDisposable
     bool adaptiveTrial, disableAdaptive;
     int configuredVideoGeneration;
     long configuredDisplayGeneration;
+    readonly record struct SubmittedFrame(
+        long Timestamp,
+        MediaCodec Codec,
+        long Sequence,
+        long Timestamp100Ns,
+        int Width,
+        int Height,
+        bool KeyFrame,
+        bool HardwareEncoded,
+        long CaptureMicroseconds,
+        long EncodeMicroseconds,
+        long DisplayGeneration,
+        int VideoGeneration,
+        bool HevcHdr)
+    {
+        public MediaFrame ToMetadataFrame() => new(
+            Codec, Sequence, Timestamp100Ns, Width, Height,
+            KeyFrame, HardwareEncoded, CaptureMicroseconds, EncodeMicroseconds,
+            [], [], DisplayGeneration, VideoGeneration, HevcHdr);
+    }
+
     byte[] configuredSps = [], configuredPps = [];
-    readonly Dictionary<long, (long Timestamp, MediaFrame Frame)> submittedAt = new();
+    readonly Dictionary<long, SubmittedFrame> submittedAt = new(64);
+    readonly Queue<long> submittedOrder = new(64);
     bool disposed;
 
     public LiveVideoDecoder(AndroidPipelineTelemetry telemetry, AndroidPipelineDiagnostics diagnostics,
@@ -125,18 +148,27 @@ internal sealed class LiveVideoDecoder : IDisposable
 
     public string ActiveCodecName => activeCodecName;
 
-    static string FormatCodecLabel(MediaCodec codec, bool? hardwareEncoded, bool hdr)
+    static string FormatCodecLabel(MediaCodec codec, bool? hardwareEncoded, bool hdr) => (codec, hardwareEncoded, hdr) switch
     {
-        string name = codec switch
-        {
-            MediaCodec.Av1 => "AV1",
-            MediaCodec.Hevc => hdr ? "H.265 Main10 HDR" : "H.265",
-            MediaCodec.H264 => "H.264",
-            MediaCodec.H264444 => "H.264 4:4:4",
-            _ => codec.ToString()
-        };
-        return hardwareEncoded is bool hw ? $"{name} ({(hw ? "HW" : "SW")})" : name;
-    }
+        (MediaCodec.Av1, true, _) => "AV1 (HW)",
+        (MediaCodec.Av1, false, _) => "AV1 (SW)",
+        (MediaCodec.Av1, null, _) => "AV1",
+        (MediaCodec.Hevc, true, true) => "H.265 Main10 HDR (HW)",
+        (MediaCodec.Hevc, false, true) => "H.265 Main10 HDR (SW)",
+        (MediaCodec.Hevc, null, true) => "H.265 Main10 HDR",
+        (MediaCodec.Hevc, true, false) => "H.265 (HW)",
+        (MediaCodec.Hevc, false, false) => "H.265 (SW)",
+        (MediaCodec.Hevc, null, false) => "H.265",
+        (MediaCodec.H264, true, _) => "H.264 (HW)",
+        (MediaCodec.H264, false, _) => "H.264 (SW)",
+        (MediaCodec.H264, null, _) => "H.264",
+        (MediaCodec.H264444, true, _) => "H.264 4:4:4 (HW)",
+        (MediaCodec.H264444, false, _) => "H.264 4:4:4 (SW)",
+        (MediaCodec.H264444, null, _) => "H.264 4:4:4",
+        (_, true, _) => $"{codec} (HW)",
+        (_, false, _) => $"{codec} (SW)",
+        _ => codec.ToString()
+    };
 
     public void SetSurface(Surface? surface)
     {
@@ -305,7 +337,8 @@ internal sealed class LiveVideoDecoder : IDisposable
         }
         format.SetInteger(MediaFormat.KeyMaxInputSize, Math.Max(2 * 1024 * 1024, width * height));
         format.SetInteger(MediaFormat.KeyPriority, 0); // Realtime priority
-        if (!frame.HevcHdr && !disableAdaptive && candidate.GetCapabilitiesForType(mime)?.IsFeatureSupported("adaptive-playback") == true)
+        var capabilities = candidate.GetCapabilitiesForType(mime);
+        if (!frame.HevcHdr && !disableAdaptive && capabilities?.IsFeatureSupported("adaptive-playback") == true)
         {
             format.SetInteger("max-width", width);
             format.SetInteger("max-height", height);
@@ -314,14 +347,10 @@ internal sealed class LiveVideoDecoder : IDisposable
         }
 
         bool lowLatency = false;
-        if (OperatingSystem.IsAndroidVersionAtLeast(30))
+        if (OperatingSystem.IsAndroidVersionAtLeast(30) && capabilities?.IsFeatureSupported("low-latency") == true)
         {
-            var caps = candidate.GetCapabilitiesForType(mime);
-            if (caps?.IsFeatureSupported("low-latency") == true)
-            {
-                format.SetInteger(MediaFormat.KeyLowLatency, 1);
-                lowLatency = true;
-            }
+            format.SetInteger(MediaFormat.KeyLowLatency, 1);
+            lowLatency = true;
         }
 
         using var sequence = csd0.Length == 0 ? null : Java.Nio.ByteBuffer.Wrap(csd0);
@@ -360,8 +389,8 @@ internal sealed class LiveVideoDecoder : IDisposable
 
     bool SubmitInputLocked(PlatformCodec codec, MediaFrame frame, CancellationToken ct)
     {
-        var deadline = Stopwatch.StartNew();
-        while (deadline.Elapsed < TimeSpan.FromMilliseconds(250))
+        long deadlineStart = Stopwatch.GetTimestamp();
+        while (Stopwatch.GetElapsedTime(deadlineStart) < TimeSpan.FromMilliseconds(250))
         {
             ct.ThrowIfCancellationRequested();
             int index = codec.DequeueInputBuffer(4000);
@@ -373,18 +402,56 @@ internal sealed class LiveVideoDecoder : IDisposable
                 continue;
             }
 
-            diagnostics.Add("input_wait", deadline.Elapsed.TotalMilliseconds);
+            diagnostics.Add("input_wait", Stopwatch.GetElapsedTime(deadlineStart).TotalMilliseconds);
             using var input = codec.GetInputBuffer(index);
             if (input is null) return false;
             input.Clear();
-            if (frame.Data.Length > input.Remaining())
+            int length = frame.Data.Length;
+            if (length > input.Remaining())
                 throw new InvalidDataException("Frame exceeds MediaCodec input buffer capacity.");
-            input.Put(frame.Data);
-            codec.QueueInputBuffer(index, 0, frame.Data.Length, frame.Timestamp100Ns / 10, MediaCodecBufferFlags.None);
+            if (input.IsDirect)
+            {
+                IntPtr ptr = input.GetDirectBufferAddress();
+                if (ptr != IntPtr.Zero && length <= input.Capacity())
+                {
+                    Marshal.Copy(frame.Data, 0, ptr, length);
+                    input.Position(0);
+                    input.Limit(length);
+                }
+                else
+                {
+                    input.Put(frame.Data);
+                }
+            }
+            else
+            {
+                input.Put(frame.Data);
+            }
+            long ptsUs = frame.Timestamp100Ns / 10;
+            codec.QueueInputBuffer(index, 0, length, ptsUs, MediaCodecBufferFlags.None);
             if (configuredCodec is MediaCodec.Hevc or MediaCodec.Av1 && hevcPendingSince == 0)
                 hevcPendingSince = Stopwatch.GetTimestamp();
-            if (submittedAt.Count >= 64) submittedAt.Remove(submittedAt.Keys.First());
-            submittedAt[frame.Timestamp100Ns / 10] = (Stopwatch.GetTimestamp(), frame with { Data = [], Metadata = [] });
+            while (submittedAt.Count >= 64 && submittedOrder.Count > 0)
+                submittedAt.Remove(submittedOrder.Dequeue());
+            if (submittedAt.Count >= 64)
+            {
+                foreach (long key in submittedAt.Keys)
+                {
+                    submittedAt.Remove(key);
+                    break;
+                }
+            }
+            if (submittedOrder.Count > 128)
+            {
+                while (submittedOrder.Count > 0 && !submittedAt.ContainsKey(submittedOrder.Peek()))
+                    submittedOrder.Dequeue();
+            }
+            submittedAt[ptsUs] = new SubmittedFrame(
+                Stopwatch.GetTimestamp(),
+                frame.Codec, frame.Sequence, frame.Timestamp100Ns, frame.Width, frame.Height,
+                frame.KeyFrame, frame.HardwareEncoded, frame.CaptureMicroseconds, frame.EncodeMicroseconds,
+                frame.DisplayGeneration, frame.VideoGeneration, frame.HevcHdr);
+            submittedOrder.Enqueue(ptsUs);
             return true;
         }
         return false;
@@ -414,7 +481,7 @@ internal sealed class LiveVideoDecoder : IDisposable
 
             bool render = bufferInfo.Size > 0;
             if (submittedAt.TryGetValue(bufferInfo.PresentationTimeUs, out var prior) &&
-                prior.Frame.VideoGeneration != configuredVideoGeneration)
+                prior.VideoGeneration != configuredVideoGeneration)
             {
                 submittedAt.Remove(bufferInfo.PresentationTimeUs);
                 render = false;
@@ -428,13 +495,13 @@ internal sealed class LiveVideoDecoder : IDisposable
                 long surfaceSubmitted = Stopwatch.GetTimestamp();
                 bool known = submittedAt.Remove(bufferInfo.PresentationTimeUs, out var submitted);
                 double ms = known ? Stopwatch.GetElapsedTime(submitted.Timestamp, surfaceSubmitted).TotalMilliseconds : 0;
-                string codecLabel = FormatCodecLabel(known ? submitted.Frame.Codec : configuredCodec,
-                    known ? submitted.Frame.HardwareEncoded : null, configuredHdr);
+                string codecLabel = FormatCodecLabel(known ? submitted.Codec : configuredCodec,
+                    known ? submitted.HardwareEncoded : null, configuredHdr);
                 telemetry.RecordDecodedAndPresented(ms, codecLabel);
                 diagnostics.Output(Stopwatch.GetElapsedTime(outputReady, surfaceSubmitted).TotalMilliseconds);
                 if (known) diagnostics.Add("submit_to_output", ms);
                 if (known) diagnostics.Add("decoder_output_ready", Stopwatch.GetElapsedTime(submitted.Timestamp, outputReady).TotalMilliseconds);
-                if (known) onPresented(submitted.Frame);
+                if (known) onPresented(submitted.ToMetadataFrame());
             }
         }
     }
@@ -479,7 +546,7 @@ internal sealed class LiveVideoDecoder : IDisposable
         configuredHeight = 0;
         configuredVideoGeneration = 0;
         configuredDisplayGeneration = 0;
-        configuredSps = []; configuredPps = []; submittedAt.Clear();
+        configuredSps = []; configuredPps = []; submittedAt.Clear(); submittedOrder.Clear();
         if (codec is null) return;
         try { codec.Release(); } catch { }
         try { codec.Dispose(); } catch { }

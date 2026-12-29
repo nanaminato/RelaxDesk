@@ -54,8 +54,8 @@
 
     <Button
         android:id="@+id/btn_pill_collapse"
-        android:layout_width="36dp"
-        android:layout_height="34dp"
+        android:layout_width="40dp"
+        android:layout_height="40dp"
         android:minWidth="0dp"
         android:text="‹"
         android:textSize="14sp"
@@ -80,7 +80,7 @@
         <Button
             android:id="@+id/btn_video"
             android:layout_width="wrap_content"
-            android:layout_height="34dp"
+            android:layout_height="40dp"
             android:minWidth="0dp"
             android:layout_marginLeft="4dp"
             android:textSize="12sp"
@@ -94,7 +94,7 @@
         <Button
             android:id="@+id/btn_mode"
             android:layout_width="wrap_content"
-            android:layout_height="34dp"
+            android:layout_height="40dp"
             android:minWidth="0dp"
             android:layout_marginLeft="4dp"
             android:textSize="12sp"
@@ -108,7 +108,7 @@
         <Button
             android:id="@+id/btn_keys_toggle"
             android:layout_width="wrap_content"
-            android:layout_height="34dp"
+            android:layout_height="40dp"
             android:minWidth="0dp"
             android:layout_marginLeft="4dp"
             android:textSize="12sp"
@@ -122,7 +122,7 @@
         <Button
             android:id="@+id/btn_reset_zoom"
             android:layout_width="wrap_content"
-            android:layout_height="34dp"
+            android:layout_height="40dp"
             android:minWidth="0dp"
             android:layout_marginLeft="4dp"
             android:text="1:1"
@@ -136,7 +136,7 @@
         <Button
             android:id="@+id/btn_audio_toggle"
             android:layout_width="wrap_content"
-            android:layout_height="34dp"
+            android:layout_height="40dp"
             android:minWidth="0dp"
             android:layout_marginLeft="4dp"
             android:text="🔊"
@@ -150,7 +150,7 @@
         <Button
             android:id="@+id/btn_hud_toggle"
             android:layout_width="wrap_content"
-            android:layout_height="34dp"
+            android:layout_height="40dp"
             android:minWidth="0dp"
             android:layout_marginLeft="4dp"
             android:textSize="12sp"
@@ -164,7 +164,7 @@
         <Button
             android:id="@+id/btn_disconnect"
             android:layout_width="wrap_content"
-            android:layout_height="34dp"
+            android:layout_height="40dp"
             android:minWidth="0dp"
             android:layout_marginLeft="4dp"
             android:textSize="12sp"

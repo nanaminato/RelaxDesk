@@ -696,7 +696,8 @@ public sealed partial class MainActivity
     protected override void OnDestroy()
     {
         directoryDialog?.Dismiss();
-        DisposeCardThumbnails();
+        thumbnailGeneration++;
+        DisposeThumbnailCache();
         base.OnDestroy();
     }
 }

@@ -234,18 +234,18 @@ public sealed partial class RemoteSessionActivity : Activity, ISurfaceHolderCall
 
         displayBtn = new Button(this) { TextSize = 12f };
         displayBtn.SetAllCaps(false);
-        pillButtonsContainer.AddView(displayBtn, 3, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, Dp(34)));
+        pillButtonsContainer.AddView(displayBtn, 3, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, Dp(40)));
         keyboardBtn = new Button(this) { TextSize = 12f };
         keyboardBtn.SetAllCaps(false);
         keyboardBtn.StateListAnimator = null;
         keyboardBtn.Elevation = 0;
         keyboardBtn.SetPadding(Dp(10), 0, Dp(10), 0);
-        pillButtonsContainer.AddView(keyboardBtn, 4, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, Dp(34)));
+        pillButtonsContainer.AddView(keyboardBtn, 4, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, Dp(40)));
         moreBtn = new ImageButton(this);
         moreBtn.SetImageResource(Resource.Drawable.ic_fluent_more_horizontal_24);
         moreBtn.SetScaleType(ImageView.ScaleType.CenterInside);
         moreBtn.SetPadding(Dp(8), 0, Dp(8), 0);
-        pillButtonsContainer.AddView(moreBtn, 0, new LinearLayout.LayoutParams(Dp(40), Dp(34)));
+        pillButtonsContainer.AddView(moreBtn, 0, new LinearLayout.LayoutParams(Dp(40), Dp(40)));
         // Secondary actions live in the More sheet so the session bar stays compact.
         videoBtn.Visibility = keysToggleBtn.Visibility = displayBtn.Visibility =
             resetZoomBtn.Visibility = audioToggleBtn.Visibility = hudToggleBtn.Visibility = ViewStates.Gone;
@@ -510,6 +510,9 @@ public sealed partial class RemoteSessionActivity : Activity, ISurfaceHolderCall
     protected override void OnDestroy()
     {
         manager?.Detach(this);
+        frozenVideo?.SetImageDrawable(null);
+        frozenBitmap?.Dispose();
+        frozenBitmap = null;
         connectBackdrop?.SetImageDrawable(null);
         connectBackdropBitmap?.Dispose();
         connectBackdropBitmap = null;

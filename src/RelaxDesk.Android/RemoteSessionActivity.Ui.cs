@@ -41,11 +41,18 @@ public sealed partial class RemoteSessionActivity
 
         sessionRoot.SetOnApplyWindowInsetsListener(new InsetsListener((top, bottom, left, right, imeBottom) =>
         {
+            int previousKeyboardInset = keyboardInset;
             insetTop = top;
             insetBottom = bottom;
             insetLeft = left;
             insetRight = right;
             keyboardInset = imeBottom;
+            if (previousKeyboardInset > 0 && imeBottom == 0 && keyboardOpen &&
+                additionalKeyboardPanel.Visibility != ViewStates.Visible)
+            {
+                OnSystemKeyboardDismissed();
+                return;
+            }
             ApplyResponsiveLayout();
         }));
 
@@ -165,6 +172,7 @@ public sealed partial class RemoteSessionActivity
         hudToggleBtn.Text = AndroidStrings.Get("metrics");
         disconnectBtn.Text = AndroidStrings.Get("disconnect");
         keyboardBtn.Text = AndroidStrings.Get("keyboard_input");
+        collapseBtn.ContentDescription = AndroidStrings.Get("shortcut_show_toolbar");
         moreBtn.ContentDescription = AndroidStrings.Get("Directory.MoreActions");
         statusText.Text = AndroidStrings.Get("connect_prompt");
     }
@@ -232,6 +240,11 @@ public sealed partial class RemoteSessionActivity
         hudText.Background = AndroidTheme.MakeRounded(p.HudBg, Dp(8), p.SessionPillStroke, Dp(1));
         zoomText.SetTextColor(p.PrimaryText);
         zoomText.Background = AndroidTheme.MakeRounded(p.SessionPillBg, Dp(12), p.SessionPillStroke, Dp(1));
+        if (exitCaptureBtn is not null)
+        {
+            exitCaptureBtn.Background = AndroidTheme.MakeInteractive(p.AccentBg, Dp(16), Color.ParseColor("#33FFFFFF"));
+            exitCaptureBtn.SetTextColor(p.AccentText);
+        }
 
     }
 
@@ -273,6 +286,18 @@ public sealed partial class RemoteSessionActivity
             hudLp.TopMargin = Dp(12) + insetTop;
             hudLp.LeftMargin = Dp(12) + insetLeft;
             hudText.LayoutParameters = hudLp;
+        }
+
+        if (exitCaptureBtn?.LayoutParameters is FrameLayout.LayoutParams exitLp)
+        {
+            int top = Dp(12) + insetTop;
+            int right = Dp(12) + insetRight;
+            if (exitLp.TopMargin != top || exitLp.RightMargin != right)
+            {
+                exitLp.TopMargin = top;
+                exitLp.RightMargin = right;
+                exitCaptureBtn.LayoutParameters = exitLp;
+            }
         }
 
         int bottomInset = Math.Max(insetBottom, keyboardInset);

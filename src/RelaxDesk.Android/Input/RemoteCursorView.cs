@@ -50,19 +50,25 @@ internal sealed class RemoteCursorView : View
 
     public void UpdateLocalPosition(float x, float y)
     {
+        if (hasPosition && viewX == x && viewY == y) return;
         viewX = x;
         viewY = y;
         hasPosition = true;
-        Invalidate();
+        if (cursorVisible) Invalidate();
     }
 
     public void ApplyRemoteState(RemotePointerState state)
     {
-        cursorVisible = state.Visible || !state.UsesHostPointer;
+        bool nextVisible = state.Visible || !state.UsesHostPointer;
+        bool shapeChanged = state.ShapeVersion != currentShapeVersion;
+        if (!shapeChanged && cursorVisible == nextVisible && hotspotX == state.HotspotX && hotspotY == state.HotspotY)
+            return;
+
+        cursorVisible = nextVisible;
         hotspotX = state.HotspotX;
         hotspotY = state.HotspotY;
 
-        if (state.ShapeVersion != currentShapeVersion)
+        if (shapeChanged)
         {
             currentShapeVersion = state.ShapeVersion;
             RebuildBitmap(state);
@@ -73,9 +79,16 @@ internal sealed class RemoteCursorView : View
     public void ApplyStyle(RemotePointerUpdate update)
     {
         bool color = update.Mode == RemoteCursorMode.Shape && update.PointerType == 2;
-        cursorVisible = update.Mode is RemoteCursorMode.Default or RemoteCursorMode.Shape;
-        hotspotX = color ? update.HotspotX : 0;
-        hotspotY = color ? update.HotspotY : 0;
+        bool nextVisible = update.Mode is RemoteCursorMode.Default or RemoteCursorMode.Shape;
+        int nextHotspotX = color ? update.HotspotX : 0;
+        int nextHotspotY = color ? update.HotspotY : 0;
+        if (!color && remoteBitmap is null && currentShapeVersion == -1 &&
+            cursorVisible == nextVisible && hotspotX == nextHotspotX && hotspotY == nextHotspotY)
+            return;
+
+        cursorVisible = nextVisible;
+        hotspotX = nextHotspotX;
+        hotspotY = nextHotspotY;
         currentShapeVersion = -1;
         RebuildBitmap(new RemotePointerState(cursorVisible, 0, 0, color ? RemotePointerType.Color : RemotePointerType.None,
             update.Width, update.Height, update.Pitch, hotspotX, hotspotY,

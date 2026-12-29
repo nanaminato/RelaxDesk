@@ -34,6 +34,7 @@ public sealed partial class MainActivity : Activity
     LinearLayout contentColumn = null!;
     LinearLayout pcListContainer = null!;
     Button btnAddPc = null!;
+    ImageButton btnTransfers = null!;
     ImageButton btnMoreMenu = null!;
     TextView txtSectionTitle = null!;
 
@@ -44,7 +45,8 @@ public sealed partial class MainActivity : Activity
     CancellationTokenSource? presenceScan;
     AndroidDefaultNetworkWatch? presenceNetwork;
     readonly SemaphoreSlim presenceSlots = new(4);
-    readonly List<Bitmap> cardThumbnails = [];
+    readonly Dictionary<Guid, (long LastWriteTicks, Bitmap Bitmap)> thumbnailCache = new();
+    int thumbnailGeneration;
     const int ScanConnectionQrRequest = 21;
 
     protected override void OnCreate(Bundle? savedInstanceState)
@@ -76,10 +78,10 @@ public sealed partial class MainActivity : Activity
         }));
 
         btnAddPc.Click += (_, _) => ShowAddComputer();
-        var transfers = FluentUi.IconButton(this, AndroidTheme.GetPalette(this),
+        btnTransfers = FluentUi.IconButton(this, AndroidTheme.GetPalette(this),
             Resource.Drawable.ic_fluent_swap_horiz_24, AndroidStrings.Get("tasks_title"), AndroidTheme.GetPalette(this).PrimaryText, 42);
-        transfers.Click += (_, _) => StartActivity(typeof(FileTasksActivity));
-        appBar.AddView(transfers, appBar.IndexOfChild(btnMoreMenu));
+        btnTransfers.Click += (_, _) => StartActivity(typeof(FileTasksActivity));
+        appBar.AddView(btnTransfers, appBar.IndexOfChild(btnMoreMenu));
         btnMoreMenu.Click += (_, _) => StartActivity(typeof(SettingsActivity));
 
         ApplyLocalization();
@@ -118,10 +120,40 @@ public sealed partial class MainActivity : Activity
         base.OnPause();
     }
 
-    void DisposeCardThumbnails()
+    void DisposeThumbnailCache()
     {
-        foreach (var bmp in cardThumbnails) bmp.Dispose();
-        cardThumbnails.Clear();
+        foreach (var entry in thumbnailCache.Values) entry.Bitmap.Dispose();
+        thumbnailCache.Clear();
+    }
+
+    void PruneThumbnailCache(IReadOnlyList<SavedHostEntry> hosts)
+    {
+        if (!DeviceThumbnailStore.IsEnabled(this) || hosts.Count == 0)
+        {
+            DisposeThumbnailCache();
+            return;
+        }
+        HashSet<Guid> activeIds = new(hosts.Count);
+        foreach (var host in hosts)
+            if (host.Id != Guid.Empty) activeIds.Add(host.Id);
+
+        List<Guid>? stale = null;
+        foreach (var id in thumbnailCache.Keys)
+        {
+            if (!activeIds.Contains(id))
+            {
+                stale ??= [];
+                stale.Add(id);
+            }
+        }
+        if (stale is not null)
+        {
+            foreach (var id in stale)
+            {
+                if (thumbnailCache.Remove(id, out var removed))
+                    removed.Bitmap.Dispose();
+            }
+        }
     }
 
     public override void OnConfigurationChanged(Configuration newConfig)
@@ -135,6 +167,7 @@ public sealed partial class MainActivity : Activity
     void ApplyLocalization()
     {
         btnAddPc.Text = AndroidStrings.Get("add_pc");
+        btnTransfers.ContentDescription = AndroidStrings.Get("tasks_title");
         btnMoreMenu.ContentDescription = AndroidStrings.Get("settings_title");
         txtSectionTitle.Text = AndroidStrings.Get("saved_pcs");
     }
@@ -153,6 +186,9 @@ public sealed partial class MainActivity : Activity
         btnAddPc.SetTextColor(p.AccentText);
         btnAddPc.Background = AndroidTheme.MakeInteractive(p.AccentBg, Dp(8), Color.ParseColor("#33FFFFFF"));
         btnAddPc.SetTypeface(Typeface.Default, TypefaceStyle.Bold);
+
+        btnTransfers.ImageTintList = ColorStateList.ValueOf(p.PrimaryText);
+        btnTransfers.Background = AndroidTheme.MakeInteractive(Color.Transparent, Dp(21), p.RippleColor);
 
         btnMoreMenu.ImageTintList = ColorStateList.ValueOf(p.PrimaryText);
         btnMoreMenu.Background = AndroidTheme.MakeInteractive(Color.Transparent, Dp(21), p.RippleColor);
@@ -268,10 +304,11 @@ public sealed partial class MainActivity : Activity
         presenceScan?.Cancel();
         presenceScan?.Dispose();
         presenceScan = presenceForeground ? new CancellationTokenSource() : null;
+        int thumbGen = ++thumbnailGeneration;
         pcListContainer.RemoveAllViews();
-        DisposeCardThumbnails();
         var p = AndroidTheme.GetPalette(this);
         var hosts = ConnectionStore.Load(this);
+        PruneThumbnailCache(hosts);
         if (hosts.Count == 0)
         {
             var empty = new LinearLayout(this) { Orientation = Orientation.Vertical };
@@ -297,7 +334,7 @@ public sealed partial class MainActivity : Activity
         {
             foreach (var entry in hosts)
             {
-                var card = InflatePcCard(inflater, pcListContainer, entry, p);
+                var card = InflatePcCard(inflater, pcListContainer, entry, p, thumbGen);
                 pcListContainer.AddView(card, new LinearLayout.LayoutParams(-1, -2) { BottomMargin = gap });
             }
             return;
@@ -315,7 +352,7 @@ public sealed partial class MainActivity : Activity
                 int index = i + c;
                 if (index < hosts.Count)
                 {
-                    var card = InflatePcCard(inflater, row, hosts[index], p);
+                    var card = InflatePcCard(inflater, row, hosts[index], p, thumbGen);
                     var cardLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f);
                     if (c > 0) cardLp.LeftMargin = gap;
                     card.LayoutParameters = cardLp;
@@ -335,7 +372,7 @@ public sealed partial class MainActivity : Activity
         }
     }
 
-    View InflatePcCard(LayoutInflater inflater, ViewGroup parent, SavedHostEntry entry, ThemePalette p)
+    View InflatePcCard(LayoutInflater inflater, ViewGroup parent, SavedHostEntry entry, ThemePalette p, int thumbGen)
     {
         var card = inflater.Inflate(Resource.Layout.item_pc_card, parent, false)!;
         card.Background = AndroidTheme.MakeInteractive(p.CardBackground, Dp(12), p.RippleColor, p.CardStroke, Dp(1));
@@ -349,19 +386,28 @@ public sealed partial class MainActivity : Activity
         badge.ImageTintList = ColorStateList.ValueOf(p.AccentSubtleText);
 
         var thumbView = card.FindViewById<ImageView>(Resource.Id.card_pc_thumbnail)!;
-        var thumb = DeviceThumbnailStore.Load(this, entry.Id);
-        if (thumb is not null)
+        thumbView.SetImageDrawable(null);
+        thumbView.Visibility = ViewStates.Gone;
+        badge.Visibility = ViewStates.Visible;
+        if (entry.Id != Guid.Empty && DeviceThumbnailStore.TryGetThumbnailFile(this, entry.Id, out string thumbPath, out long lastWriteTicks))
         {
-            cardThumbnails.Add(thumb);
-            thumbView.SetImageBitmap(thumb);
-            thumbView.Visibility = ViewStates.Visible;
-            badge.Visibility = ViewStates.Gone;
+            if (thumbnailCache.TryGetValue(entry.Id, out var cached) &&
+                cached.LastWriteTicks == lastWriteTicks && !cached.Bitmap.IsRecycled)
+            {
+                thumbView.SetImageBitmap(cached.Bitmap);
+                thumbView.Visibility = ViewStates.Visible;
+                badge.Visibility = ViewStates.Gone;
+            }
+            else
+            {
+                if (thumbnailCache.Remove(entry.Id, out var stale))
+                    stale.Bitmap.Dispose();
+                _ = LoadCardThumbnailAsync(entry.Id, thumbPath, lastWriteTicks, thumbGen, thumbView, badge);
+            }
         }
-        else
+        else if (entry.Id != Guid.Empty && thumbnailCache.Remove(entry.Id, out var stale))
         {
-            thumbView.SetImageDrawable(null);
-            thumbView.Visibility = ViewStates.Gone;
-            badge.Visibility = ViewStates.Visible;
+            stale.Bitmap.Dispose();
         }
 
         var nameView = card.FindViewById<TextView>(Resource.Id.card_pc_name)!;
@@ -392,6 +438,38 @@ public sealed partial class MainActivity : Activity
 
         card.Click += (_, _) => LaunchSession(entry);
         return card;
+    }
+
+    async Task LoadCardThumbnailAsync(Guid deviceId, string path, long lastWriteTicks, int generation,
+        ImageView thumbView, ImageView badge)
+    {
+        var decoded = await Task.Run(() => DeviceThumbnailStore.DecodeFile(path));
+        if (decoded is null) return;
+        if (IsFinishing || IsDestroyed || generation != thumbnailGeneration)
+        {
+            decoded.Dispose();
+            return;
+        }
+        if (thumbnailCache.TryGetValue(deviceId, out var existing))
+        {
+            if (existing.LastWriteTicks == lastWriteTicks && !existing.Bitmap.IsRecycled)
+            {
+                decoded.Dispose();
+                decoded = existing.Bitmap;
+            }
+            else
+            {
+                existing.Bitmap.Dispose();
+                thumbnailCache[deviceId] = (lastWriteTicks, decoded);
+            }
+        }
+        else
+        {
+            thumbnailCache[deviceId] = (lastWriteTicks, decoded);
+        }
+        thumbView.SetImageBitmap(decoded);
+        thumbView.Visibility = ViewStates.Visible;
+        badge.Visibility = ViewStates.Gone;
     }
 
     async Task UpdatePresence(SavedHostEntry entry, TextView detail, CancellationToken cancellation)
