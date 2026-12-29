@@ -151,7 +151,7 @@ internal static class DeviceDirectoryChecks
 #if WINDOWS
         if (DeviceRelayChecks.NetLabPath is null && DeviceRelayChecks.LabSide is null)
 #endif
-            if (signInTest is null) await AdminChecks.Run(folder, certPath, certPassword, TrustedHandler, ct);
+            if (signInTest is null && ice?.PathScenario is null) await AdminChecks.Run(folder, certPath, certPassword, TrustedHandler, ct);
 
         string hostPublicKey = DeviceIdentity.Export(hostKey);
         string fingerprint = new('A', 64);
@@ -166,6 +166,16 @@ internal static class DeviceDirectoryChecks
             using var wire = new HttpClient(TrustedHandler()) { BaseAddress = https };
             serverId = (await wire.GetFromJsonAsync<DeviceDirectoryServer>(Route, ct))!.ServerId;
             Check(serverId != Guid.Empty, "Persistent server namespace");
+            if (ice?.PathScenario is not null)
+            {
+                try
+                {
+                    await DeviceRelayChecks.Run(new(https, serverId, cert.GetCertHashString(HashAlgorithmName.SHA256)),
+                        TrustedHandler, hostPath, folder, ct, ice);
+                }
+                finally { await server.StopAsync(ct); }
+                return;
+            }
             if (signInTest is not null)
             {
                 try

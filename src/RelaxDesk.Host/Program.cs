@@ -89,6 +89,9 @@ switch (args)
         await HostSessionDuration.Verify(); return;
     case ["--quic-port-range-contract"]:
         HostMediaPorts.Verify(); return;
+    case ["--path-recovery-fixture", var device, var pathPort, "test-deflate" or "test-udp-unavailable"]
+        when int.TryParse(pathPort, out int fixtureListener) && fixtureListener is > 0 and <= 65535:
+        await HostStatusFixture.Run(device, fixtureListener, args[3]); return;
     case ["--candidate-relay-fixture", var candidateFixtureDevice]:
         await HostStatusFixture.Run(candidateFixtureDevice); return;
     case ["--candidate-query-check"]:

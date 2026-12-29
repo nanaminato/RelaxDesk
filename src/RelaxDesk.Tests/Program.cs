@@ -20,6 +20,15 @@ using RelaxDesk.Tests.Transport;
 switch (args)
 {
 #if WINDOWS
+    case ["--relay-path-android", var androidHost, "control" or "ice", var selector] when int.TryParse(selector, out int transport) && transport > 0:
+        DeviceRelayChecks.AndroidPathTransport = transport;
+        await DeviceDirectoryChecks.Run(androidHost, new(() => null, (_, _) => throw new InvalidOperationException(),
+            true, PathScenario: args[2]));
+        return;
+    case ["--relay-path-matrix", var pathHost, "sample" or "baseline" or "control" or "datagrams" or "timeout" or "ice" or "refused" or "blocked" or "no-quic" or "explicit" or "wrong-pin" or "no-ice"]:
+        await DeviceDirectoryChecks.Run(pathHost, new(() => LibjuiceIceVideoPath.TryOpen(AddressFamilyPreference.PreferIPv6),
+            RelaxDesk.Windows.Transport.WindowsQuicDatagrams.Connect, true, PathScenario: args[2]));
+        return;
     case ["--relay-header-fixture" or "--relay-ipv6-fixture", var native]:
         System.Runtime.InteropServices.NativeLibrary.SetDllImportResolver(
             typeof(RelaxDesk.Windows.Transport.WindowsQuicDatagrams).Assembly,

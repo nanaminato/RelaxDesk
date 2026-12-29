@@ -31,7 +31,7 @@ internal sealed record IceRelayFixture(Func<IIceVideoPath?> Open, Func<IPEndPoin
     bool DisableDirectControlMigration = false, bool DelayRelayControlFallback = false, bool CutControlStandbyFirst = false,
     bool WpfReconnectAfterControlLoss = false, bool WpfFileReattachWithDirectControl = false,
     bool DisableBackgroundIce = false, Func<long, IIceVideoPath?>? OpenRecoveryPath = null, bool WpfRejectApproval = false,
-    bool FailQuicAfterNomination = false);
+    bool FailQuicAfterNomination = false, string? PathScenario = null);
 
 internal static partial class DeviceRelayChecks
 {
@@ -144,6 +144,11 @@ internal static partial class DeviceRelayChecks
         using var sockets = new HttpMessageInvoker(handler());
         using var wire = new HttpClient(handler()) { BaseAddress = settings.Origin };
         using var directory = new DeviceDirectoryClient(settings.Origin, settings.ServerId, handler());
+        if (ice?.PathScenario is not null)
+        {
+            await VerifyRealHost(hostPath!, folder, settings, handler, sockets, wire, directory, ct, ice, relayOnly);
+            return;
+        }
         using var identity = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         using var streamKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         using var impostor = ECDsa.Create(ECCurve.NamedCurves.nistP256);

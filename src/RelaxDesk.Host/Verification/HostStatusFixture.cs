@@ -85,26 +85,32 @@ internal static class HostStatusFixture
         }
     }
 
-    public static async Task Run(string? candidateDevice = null)
+    public static async Task Run(string? candidateDevice = null, int port = 0, string backend = "test-deflate")
     {
-        // Loopback-only, ephemeral certificate and an undisclosed random password.
-        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        // Isolated loopback listener, ephemeral certificate and a per-process password.
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(port == 0 ? 30 : 70));
         using var shell = new ShellBridge(stop);
         using var identity = new HostMediaIdentity(persistent: false);
-        var password = PasswordVerifier.Create("status-fixture", Guid.NewGuid().ToString("N"));
+        var password = port == 0 ? PasswordVerifier.Create("status-fixture", Guid.NewGuid().ToString("N")) :
+            System.Text.Json.JsonSerializer.Deserialize<PasswordVerifier>(
+                Environment.GetEnvironmentVariable("RELAXDESK_TEST_PASSWORD_VERIFIER") ?? "")
+                is { IsValid: true } verifier ? verifier : throw new InvalidDataException("Missing test verifier");
+        Environment.SetEnvironmentVariable("RELAXDESK_TEST_PASSWORD_VERIFIER", null);
+        var files = port == 0 ? null : Directory.CreateTempSubdirectory("relaxdesk-path-files-");
         var folder = candidateDevice is null ? null : Directory.CreateTempSubdirectory("relaxdesk-relay-candidates-");
         string? trustFile = folder is null ? null : Path.Combine(folder.FullName, "trust.json");
         try
         {
             var trust = trustFile is null ? null : new DeviceTrustStore(trustFile);
             if (trust is not null) await trust.Save(candidateDevice!);
-            await new HostAdmission(identity, shell, password, "test-deflate", null, null, null, stop.Token, trust)
-                .Run(IPAddress.Loopback, 0, automatic: false, stop);
+            await new HostAdmission(identity, shell, password, backend, files?.FullName, null, null, stop.Token, trust)
+                .Run(IPAddress.Loopback, port, automatic: false, stop);
         }
         catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
         finally
         {
             if (trustFile is not null) File.Delete(trustFile);
+            files?.Delete(recursive: true);
             folder?.Delete();
         }
     }

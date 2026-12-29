@@ -30,6 +30,145 @@ internal static partial class DeviceRelayChecks
             public void Dispose() { }
         }
 
+        private class DatagramOnly(IQuicDatagrams inner) : IQuicDatagrams
+        {
+            public Task<int> WaitForBudget(CancellationToken token) => inner.WaitForBudget(token);
+            public ValueTask SendAsync(ReadOnlyMemory<byte> data, CancellationToken token) => inner.SendAsync(data, token);
+            public ValueTask<ReadOnlyMemory<byte>> ReceiveAsync(CancellationToken token) => inner.ReceiveAsync(token);
+            public void Dispose() => inner.Dispose();
+        }
+
+        private sealed class BindingTimeout(IQuicDatagrams inner) : DatagramOnly(inner), IQuicReliableStreams
+        {
+            public void EnableReliableStreams() { }
+            public async ValueTask<Stream> OpenReliableStream(CancellationToken cancellation, ushort? priority = null)
+            {
+                await Task.Delay(Timeout.Infinite, cancellation);
+                throw new IOException();
+            }
+            public ValueTask<Stream> AcceptReliableStream(CancellationToken cancellation, ushort? priority = null) =>
+                throw new InvalidOperationException();
+        }
+
+        private async Task RunPathScenarioAsync(string scenario)
+        {
+#if WINDOWS
+            if (AndroidPathTransport > 0)
+            {
+                await MeasureAndroidPathAsync(scenario);
+                await StopAndVerifyProcessAsync();
+                return;
+            }
+#endif
+            bool baseline = scenario == "baseline";
+            string[] cases = scenario is "baseline" or "sample" ? ["cold", "hot", "stale", "relay", "reconnect"] : [scenario];
+            foreach (string name in cases)
+            {
+                await MeasurePathAsync(name, "Windows", baseline);
+                if (cases.Length == 1) await MeasurePathAsync(name, "Android", baseline);
+            }
+            await StopAndVerifyProcessAsync();
+        }
+
+        private async Task MeasurePathAsync(string name, string platform, bool baseline)
+        {
+            bool reconnect = name is not ("cold" or "hot" or "stale" or "relay");
+            bool ice = name is "ice" or "no-ice" || baseline && name == "reconnect";
+            bool recover = reconnect && name is not ("no-quic" or "explicit" or "wrong-pin");
+            bool control = name is "control" or "timeout" or "refused" or "ice";
+            bool expectControl = name == "control";
+            bool expectVideo = recover && name is not ("refused" or "blocked" or "no-ice");
+            bool relayed = name == "relay" || ice || baseline && name is "stale" or "reconnect";
+            var profile = Guid.NewGuid();
+            var cache = new ApprovedDirectPathCache(TimeProvider.System, allowLoopbackForTests: true);
+            using var stalled = new TcpListener(IPAddress.Loopback, 0);
+            stalled.Start();
+            if (name is "hot" or "stale" or "ice" or "wrong-pin")
+                cache.Remember(profile, _fingerprint, name == "hot" ? _endpoint : (IPEndPoint)stalled.LocalEndpoint, 0);
+
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(_ct);
+            deadline.CancelAfter(TimeSpan.FromSeconds(13));
+            var token = deadline.Token;
+            using var transport = new DeviceRelayTransport(_route, _handler(), _sockets);
+            using var wrong = name == "wrong-pin" ? SessionCertificate.Create() : null;
+            async Task PresentWrongCertificate()
+            {
+                if (wrong is null) return;
+                using var socket = await stalled.AcceptTcpClientAsync(token);
+                using var stream = new System.Net.Security.SslStream(socket.GetStream());
+                try { await stream.AuthenticateAsServerAsync(new() { ServerCertificate = wrong }, token); }
+                catch (Exception error) when (error is IOException or AuthenticationException) { }
+            }
+            int keys = 0, probes = 0;
+            var key = _viewerKey.ExportParameters(true);
+            using var client = new SessionClient
+            {
+                ClientPlatform = platform, Network = NetworkMode.Tcp, Transport = transport,
+                PathPreference = name == "relay" ? ConnectionPathPreference.RelayOnly : ConnectionPathPreference.Automatic,
+                DeviceProfileId = profile, DirectPathCache = cache, AllowLoopbackDirectCandidatesForTests = !ice,
+                OpenDeviceKey = () => { Interlocked.Increment(ref keys); return ECDsa.Create(key); },
+                RecoverDirectQuicAfterTcpReconnect = recover && !baseline,
+                RecoverIceAfterTcpReconnect = recover, RequestQuicRecovery = recover,
+                RequestQuicControl = control, RequestControlFallback = true,
+                OpenIceVideo = _ => throw new IOException("TCP opened initial ICE"),
+                OpenRecoveryIceVideo = (_, _) => ice ? _ice!.Open() : throw new IOException("Unexpected ICE"),
+                ConnectQuic = !recover ? null : (endpoint, certificate) =>
+                {
+                    probes++;
+                    if (name == "blocked") throw new IOException("Injected UDP outage");
+                    var quic = _ice!.Connect(endpoint, certificate);
+                    return name switch
+                    {
+                        "datagrams" => new DatagramOnly(quic),
+                        "timeout" => new BindingTimeout(quic),
+                        _ => quic
+                    };
+                }
+            };
+            var log = new System.Collections.Concurrent.ConcurrentQueue<string>();
+            client.ConnectionStepChanged += step =>
+            {
+                if (step.StartsWith("route ", StringComparison.Ordinal)) log.Enqueue(step);
+            };
+            client.IceRecoveryDiagnostic += log.Enqueue;
+            var serving = PresentWrongCertificate();
+            long start = Stopwatch.GetTimestamp();
+            await client.ConnectWithPassword(_route.DeviceId, 48200, _fingerprint, _user, _password,
+                (_, _) => throw new IOException("Unexpected trust request"), token, reconnectOnly: reconnect);
+            await serving;
+            if (wrong is not null && (!log.Any(s => s.Contains("state=fingerprint_rejected")) ||
+                cache.Find(profile, _fingerprint)?.Port != _endpoint.Port))
+                throw new IOException("Rejected cached certificate prevented a trusted replacement");
+            if (client.ReadConfirmedPaths() is not null || probes != 0 ||
+                client.SupportsQuicRecovery != (recover && name is not ("refused" or "no-ice")) ||
+                relayed != (client.DirectControlEndpoint is null) || !relayed && client.RelayMediaOrigin is not null)
+                throw new IOException($"Wrong initial route or offer {name}: {string.Join(" | ", log)}");
+            var frame = await client.Video.Read(token);
+            client.ConfirmVideoPath(frame);
+            double first = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+            var initial = client.ReadConfirmedPaths();
+            var tcp = relayed ? SessionPath.Relay : SessionPath.DirectTcp;
+            if (initial?.Video != tcp || initial?.Control != tcp || keys != (name is "hot" or "relay" || baseline && relayed ? 1 : 2))
+                throw new IOException($"Unconfirmed TCP or unexpected query count {name} keys={keys} paths={initial}");
+            await client.WriteControl(new("display-ready-v2", 1, DisplayGeneration: frame.DisplayGeneration), token);
+            if (!baseline && (!log.Any(s => s.Contains("recovery_offer reason=") && s.Contains($"direct={recover && !ice} ice={ice} relay=False control={control && !ice} initial_network=none initial_ice=False")) ||
+                !log.Any(s => s.Contains($"recovery_approval direct={recover && !ice && name != "refused"} ice={ice && name != "no-ice"} relay=False control={control && !ice && name != "refused"}"))))
+                throw new IOException($"Incorrect recovery negotiation: {string.Join(" | ", log)}");
+
+            var final = await RelayPathProbe.Exercise(client, frame, name, tcp, ice, expectControl, expectVideo, log, token);
+            if (reconnect && !baseline)
+                foreach (string message in log.Where(s => s.StartsWith("route recovery_", StringComparison.Ordinal) ||
+                    s.Contains("result=committed") || s.Contains("route confirmed")))
+                    Console.WriteLine($"{platform} {message}");
+            if (probes != (client.SupportsQuicRecovery ? 1 : 0)) throw new IOException("Overlapping probes");
+            client.Dispose();
+            await EventAsync("session-ended", rejectApproval: true);
+            await EventAsync("listening", rejectApproval: true);
+            if (_inputCount != 1) throw new IOException($"Input count {_inputCount}");
+            _inputCount = 0;
+            Console.WriteLine(FormattableString.Invariant($"PATH case={name} client={platform} queries={keys - 1} first_ms={first:F2} control={initial.Value.Control} video={initial.Value.Video} final_control={final.Control} final_video={final.Video} probes={probes}"));
+        }
+
         private sealed class PrimarySessionState
         {
             public long ApprovedAt, FirstFrameAt;
@@ -358,7 +497,7 @@ internal static partial class DeviceRelayChecks
             var nat = Nat;
             bool blocked = nat?.Mode == "blocked" || AttachmentLoss?[0].Confirmations == 3;
             bool idle = nat?.Mode == "idle";
-            deadline.CancelAfter(TimeSpan.FromSeconds(idle ? 65 : nat is null ? 28 : 48));
+            deadline.CancelAfter(TimeSpan.FromSeconds(idle ? 65 : nat is null && !EmptyIceBeforeRelay ? 28 : 48));
             var ct = deadline.Token;
             if (!viewer.SupportsQuicRecovery) throw new IOException("Relay recovery not negotiated");
             string? confirmedPath = null;
@@ -444,6 +583,28 @@ internal static partial class DeviceRelayChecks
                 await Wire.Write(media!, QuicRecoveryProtocol.Fallback(previous), ct);
                 await Wire.Write(media!, QuicRecoveryProtocol.Fallback(offer.Sequence + 1), ct);
                 if (hints) viewer.NetworkChanged();
+                if (EmptyIceBeforeRelay && round == 0)
+                {
+                    var hold = Stopwatch.StartNew();
+                    long ping = 10;
+                    do
+                    {
+                        var until = hold.Elapsed + TimeSpan.FromSeconds(2);
+                        do { frame = await viewer.Video.Read(ct); } while (hold.Elapsed < until);
+                        viewer.ConfirmVideoPath(frame);
+                        if (viewer.ReadConfirmedPaths()?.Video != SessionPath.RelayQuic || viewer.UsesIceVideo)
+                            throw new IOException("Healthy Relay QUIC was interrupted or reported as P2P");
+                        await viewer.WriteControl(new("ping-v2", ++ping), ct);
+                        while (true)
+                        {
+                            var next = await viewer.ReadControl(ct);
+                            if (next.Kind == "pong-v2" && next.Sequence == ping) break;
+                            if (next.Kind is QuicRecoveryProtocol.IceOfferKind or QuicRecoveryProtocol.RelayOfferKind or QuicRecoveryProtocol.OfferKind)
+                                throw new IOException("Overlapping recovery during healthy Relay QUIC");
+                        }
+                    } while (hold.Elapsed <= QuicRecoveryProtocol.MinimumRetryInterval);
+                    Console.WriteLine($"PASS healthy Relay QUIC with ICE enabled hold_ms={hold.ElapsedMilliseconds}");
+                }
                 if (idle && round == 0)
                     frame = await VerifyQuietRelay(viewer, frame, ct);
                 for (int i = 0; !idle && i < 5; i++)
@@ -527,7 +688,8 @@ internal static partial class DeviceRelayChecks
                 {
                     var packet = await viewer.ReadControl(ct);
                     if (packet.Kind == "pong-v2" && packet.Sequence == ping) break;
-                    if (packet.Kind == QuicRecoveryProtocol.RelayOfferKind) throw new IOException("Unexpected idle re-registration");
+                    if (packet.Kind is QuicRecoveryProtocol.RelayOfferKind or QuicRecoveryProtocol.IceOfferKind or QuicRecoveryProtocol.OfferKind)
+                        throw new IOException("Overlapping probe on healthy Relay QUIC");
                 }
                 if (read.IsCompleted)
                     throw new IOException($"Unexpected frame while quiet: {(await read).Sequence}, {viewer.Video.TransportName}");
@@ -710,7 +872,9 @@ internal static partial class DeviceRelayChecks
                 MediaFrame firstUdp;
                 do { firstUdp = await viewer.Video.Read(_ct); }
                 while (viewer.Video.TransportName != "UDP");
-                if (!firstUdp.KeyFrame || !viewer.UsesIceVideo ||
+                viewer.ConfirmVideoPath(firstUdp);
+                if (viewer.ReadConfirmedPaths() is not { Video: SessionPath.PeerQuic, Control: SessionPath.Relay } ||
+                    !firstUdp.KeyFrame || !viewer.UsesIceVideo ||
                     viewer.ReadSessionPaths() != new SessionPaths(SessionPath.PeerQuic, SessionPath.Relay))
                     throw new IOException("Background ICE video did not begin with a keyframe");
                 if (!iceDiagnostics.Any(line => line.StartsWith($"quic_video_complete frame={firstUdp.Sequence} key=True ", StringComparison.Ordinal)) ||

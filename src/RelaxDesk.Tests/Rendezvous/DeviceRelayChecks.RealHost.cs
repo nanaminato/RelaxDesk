@@ -66,6 +66,7 @@ internal static partial class DeviceRelayChecks
         private CancellationTokenSource? _bridgeStop;
         private Task? _bridge;
 
+        private int _inputCount;
         private bool _inputReachedHost, _heldInputsReleased, _hostIceCancelled, _handoffReleased;
         private bool? _nativeResourcesReleased;
         private bool? _hardwareVideoEncoder;
@@ -132,9 +133,14 @@ internal static partial class DeviceRelayChecks
                 ice?.SequentialCodec == "software" ? "test-software" :
                 ice?.WpfDirectControlViewer is null ? "test-clipboard-files" : "test-udp-unavailable";
             if (managedHost) start.ArgumentList.Add(hostApplication);
-            foreach (string arg in new[] { "--shell", "--file-root", root, "127.0.0.1", endpoint.Port.ToString(CultureInfo.InvariantCulture), backend })
-                start.ArgumentList.Add(arg);
+            using var approvedKey = ice?.PathScenario is null ? null : ECDsa.Create(ECCurve.NamedCurves.nistP256);
+            string port = endpoint.Port.ToString(CultureInfo.InvariantCulture);
+            string[] arguments = approvedKey is null ? ["--shell", "--file-root", root, "127.0.0.1", port, backend] :
+                ["--path-recovery-fixture", DeviceIdentity.Fingerprint(approvedKey), port,
+                    ice!.PathScenario == "refused" ? "test-udp-unavailable" : "test-deflate"];
+            foreach (string arg in arguments) start.ArgumentList.Add(arg);
             start.Environment.Remove("RD_LAB_TOKEN");
+            if (ice?.PathScenario == "no-ice") start.Environment["RELAXDESK_ICE_LIBRARY"] = Path.Combine(folder, "missing.dll");
             if (mobileLab) start.Environment["RELAXDESK_QUIC_PORT_RANGE"] = "48200";
             start.Environment["RELAXDESK_TEST_PASSWORD_VERIFIER"] = JsonSerializer.Serialize(PasswordVerifier.Create("relay-fixture", password));
             if (ice?.InterruptHostProbe == true) start.Environment["RELAXDESK_TEST_ICE_NETWORK_CHANGE"] = "1";
@@ -146,6 +152,7 @@ internal static partial class DeviceRelayChecks
             var harness = new RealHostHarness(folder, root, backend, password, endpoint, settings, handler, sockets, wire, directory, ct, ice, relayOnly, process);
             try
             {
+                if (approvedKey is not null) harness._viewerKey.ImportParameters(approvedKey.ExportParameters(true));
                 harness._fingerprint = (await harness.EventAsync("listening")).GetProperty("serverFingerprint").GetString()!;
                 var registration = await directory.Register(harness._hostKey, harness._fingerprint, ct);
                 var lookup = await directory.Lookup(registration!.DeviceId, ct);
@@ -163,6 +170,11 @@ internal static partial class DeviceRelayChecks
 
         public async Task RunAsync()
         {
+            if (_ice?.PathScenario is { } scenario)
+            {
+                await RunPathScenarioAsync(scenario);
+                return;
+            }
             if (_ice is { SequentialDirectControlSessions: > 0 })
             {
                 await RunSequentialDirectControlAsync();
@@ -216,7 +228,11 @@ internal static partial class DeviceRelayChecks
                     if (rejectApproval && !AssociationVerified) throw new IOException("Rejected connection received relay capability");
                     AssociationVerified = true;
                 }
-                if (line.Contains("test_display_input generation=", StringComparison.Ordinal)) _inputReachedHost = true;
+                if (line.Contains("test_display_input generation=", StringComparison.Ordinal))
+                {
+                    _inputReachedHost = true;
+                    _inputCount++;
+                }
                 if (line.Contains("test_input_cleanup before=2 after=0", StringComparison.Ordinal)) _heldInputsReleased = true;
                 if (line.Contains("test_control_handoff_release before=2 after=0", StringComparison.Ordinal)) _handoffReleased = true;
                 if (line.Contains("ice_recovery_probe result=network-changed", StringComparison.Ordinal)) _hostIceCancelled = true;
