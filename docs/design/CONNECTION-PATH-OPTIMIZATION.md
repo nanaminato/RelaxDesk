@@ -1,8 +1,8 @@
 # RelaxDesk 连接路径优化实施设计
 
-适用于桌面 Viewer 和 Android。先完成 P0 并提交测量结果，再分别评估两个 P1。仅设计，未改变运行行为。无需等待 #30 或 #31 合并。沿用地址族策略、授权查询和现有 Relay 传输抽象。范围外包括 mDNS、广播、组播、子网扫描、修改 libjuice 和 Relay 转发协议。
+桌面 Viewer 和 Android 已实现 P0。见[对照测量、验收范围与 P1 评估](../benchmarks/CONNECTION-PATH-RESULTS.md)。沿用地址族策略、授权查询和现有 Relay 传输抽象。范围外包括 mDNS、广播、组播、子网扫描、修改 libjuice 和 Relay 转发协议。
 
-## 现状与复现假设
+## 优化前的行为与复现假设
 
 在 src/RelaxDesk.Core 下，Connection/SessionClient.Connect.cs 的 RaceDirectControlCandidatesAsync 先等待 PinnedControlCandidates.Probe 返回空，再调用 ApprovedCandidateQuery.Fetch。Transport 下的探测预算为 900 ms，目录查询自身上限为 3 s。ControlPathRace 在直连未完成时等待 550 ms 启动 Relay，Relay 成功后给直连 40 ms，选定后取消败方。直连提前返回空时可立即启动 Relay。
 

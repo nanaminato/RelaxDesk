@@ -36,7 +36,7 @@
   - [访客 P2P 信令与首次直连](design/GUEST-P2P-SIGNALING.md) — 独立 WSS 信令与 QUIC 直连实现
   - [IPv6 直连、ICE 打洞与路径诊断](design/IPV6-ICE-DIAGNOSTICS.md) — Relay ID 会话的双栈偏好、候选筛选与路径诊断
   - [QUIC 视频中转与 WSS 回退](design/QUIC-MEDIA-RELAY.md) — 单端口 UDP 原样中转、配对与 WSS 回退设计
-  - [连接路径优化实施设计](design/CONNECTION-PATH-OPTIMIZATION.md) — 并行直连发现、自动 TCP 重连与 QUIC 恢复（实施设计）
+  - [连接路径优化实施设计](design/CONNECTION-PATH-OPTIMIZATION.md) — 并行直连发现、自动 TCP 重连与 QUIC 恢复
   - [自建 Relay 的 Viewer 准入与管理后台](design/RELAY-VIEWER-ACCESS.md) — 邀请码签发、管理后台构建与部署
   - [弱网快速恢复机制](design/WEAK-NETWORK-RECOVERY.md) — 停帧检测、QUIC 回退与快速恢复
 - **画质、音频与优化**
@@ -70,6 +70,7 @@
 - [中转服务器原生并发测试](BENCHMARKS.md#中转服务器原生并发测试) — 双架构分档压力、长稳测试、容量报告与复测命令
 - [性能测试索引](../benchmarks/README.md) — 按场景选择复测方法
 - [合成基准采集工具](benchmarks/BENCHMARK-COLLECTION.md) — 可复现的采集与探针命令
+- [连接路径优化实测](benchmarks/CONNECTION-PATH-RESULTS.md) — 首帧对照、控制与视频路径、Android 设备验证和 P1 评估
 - [低带宽与弱网性能测试指南](benchmarks/WEAK-NETWORK-TESTING.md) — 弱网拓扑与 MSTSC 办公室对照步骤
 - [视频分片重放](benchmarks/VIDEO-IMPAIRMENT.md) — 确定性乱序、随机/连续丢包与断流重放
 - [RelaxNetLab 实机视频实验](benchmarks/VIDEO-NETLAB.md) — 私有弱网网关实机视频采集与对比
