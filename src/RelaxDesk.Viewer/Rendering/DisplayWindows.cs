@@ -132,6 +132,7 @@ public sealed partial class ViewerWindow
             Left = Left + 36 * (_displayWindows.Count + 1), Top = Top + 36 * (_displayWindows.Count + 1),
             Content = container
         };
+        RelaxDesk.SharedUI.DesktopAppearance.ApplyWindowChrome(window);
         var view = new DisplayWindow(window, surface, region) { IndependentOnly = independentOnly };
         if (bitmap is not null)
         {

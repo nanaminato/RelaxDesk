@@ -239,7 +239,7 @@
                             </DockPanel>
                         </Border>
                         <ControlTemplate.Triggers>
-                            <Trigger Property="IsHighlighted" Value="True"><Setter TargetName="row" Property="Background" Value="{DynamicResource AppBackground}"/></Trigger>
+                            <Trigger Property="IsHighlighted" Value="True"><Setter TargetName="row" Property="Background" Value="{DynamicResource ControlHover}"/></Trigger>
                             <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="row" Property="BorderBrush" Value="{DynamicResource ControlAccent}"/></Trigger>
                             <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.45"/></Trigger>
                         </ControlTemplate.Triggers>
@@ -254,7 +254,7 @@
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Separator">
-                        <Border Background="{DynamicResource ControlPressed}" Height="1" Margin="8,4"/>
+                        <Border Background="{DynamicResource SubtleDivider}" Height="1" Margin="8,4"/>
                     </ControlTemplate>
                 </Setter.Value>
             </Setter>
@@ -272,11 +272,18 @@
                         </Border>
                         <TextBlock Grid.Row="1" Text="{Binding Name}" FontSize="15" FontWeight="SemiBold" Margin="0,10,38,0" TextTrimming="CharacterEllipsis" />
                         <TextBlock Grid.Row="2" Text="{Binding Address}" Foreground="{DynamicResource ControlTextSecondary}" FontSize="12" Margin="0,2,36,0" TextTrimming="CharacterEllipsis" />
-                        <StackPanel Grid.Row="3" Orientation="Horizontal" Margin="0,8,36,0">
-                            <Ellipse Width="8" Height="8" VerticalAlignment="Center" Fill="{Binding StatusColor}" Margin="0,0,6,0"/>
-                            <TextBlock VerticalAlignment="Center" Text="{Binding Status}" FontSize="12" Foreground="{DynamicResource ControlTextSecondary}"/>
-                            <TextBlock Margin="8,0,0,0" VerticalAlignment="Center" Text="{Binding FavoriteMark}" Foreground="{DynamicResource WarningText}"/>
-                        </StackPanel>
+                        <Grid Grid.Row="3" Margin="0,8,36,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <Ellipse Grid.Column="0" Width="8" Height="8" VerticalAlignment="Center" Fill="{Binding StatusColor}" Margin="0,0,6,0"/>
+                            <TextBlock Grid.Column="1" VerticalAlignment="Center" Text="{Binding Status}" FontSize="12"
+                                       Foreground="{DynamicResource ControlTextSecondary}" TextTrimming="CharacterEllipsis"/>
+                            <TextBlock Grid.Column="2" Margin="6,0,0,0" VerticalAlignment="Center" FontFamily="{StaticResource IconFont}"
+                                       FontSize="12" Text="{Binding FavoriteMark}" Foreground="{DynamicResource WarningText}"/>
+                        </Grid>
                     </Grid>
                 </Button>
                 <Button Style="{StaticResource DeviceMoreButton}" ToolTip="{ui:Loc Devices.More}" AutomationProperties.Name="{ui:Loc Devices.More}"
@@ -313,19 +320,29 @@
         <Border Grid.Column="1" Background="{DynamicResource LayerSurface}" BorderBrush="{DynamicResource CardBorder}" BorderThickness="1,1,0,0" CornerRadius="8,0,0,0" Margin="0,6,0,0">
             <DockPanel Margin="26,22,22,16" LastChildFill="True">
                 <TextBlock x:Name="heading" DockPanel.Dock="Top" Text="{ui:Loc Devices.All}" FontSize="26" FontWeight="SemiBold" Foreground="{DynamicResource ControlText}" Margin="0,0,0,16" />
-                <StackPanel x:Name="relayHeading" DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,16" Visibility="Collapsed">
-                    <Button x:Name="relaySettingsLink" Style="{StaticResource SettingsBreadcrumbButton}" Click="RelayBackClick" />
-                    <TextBlock Text="›" FontSize="26" FontWeight="SemiBold" Margin="8,0" VerticalAlignment="Center" Foreground="{DynamicResource ControlText}" />
-                    <TextBlock x:Name="relayHeadingCurrent" FontSize="26" FontWeight="SemiBold" VerticalAlignment="Center" Foreground="{DynamicResource ControlText}" />
-                </StackPanel>
+                <Grid x:Name="relayHeading" DockPanel.Dock="Top" Margin="0,0,0,16" Visibility="Collapsed">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+                    <Button x:Name="relaySettingsLink" Grid.Column="0" Style="{StaticResource SettingsBreadcrumbButton}" Click="RelayBackClick" />
+                    <TextBlock Grid.Column="1" Text="&#xE76C;" FontFamily="{StaticResource IconFont}" FontSize="15"
+                               Margin="8,2,8,0" VerticalAlignment="Center" Foreground="{DynamicResource ControlTextSecondary}" />
+                    <TextBlock x:Name="relayHeadingCurrent" Grid.Column="2" FontSize="26" FontWeight="SemiBold" VerticalAlignment="Center"
+                               TextTrimming="CharacterEllipsis" Foreground="{DynamicResource ControlText}" />
+                </Grid>
                 <WrapPanel x:Name="actions" DockPanel.Dock="Top" Margin="0,0,0,12">
                     <Button x:Name="add" Content="{ui:Loc Devices.Add}" Style="{DynamicResource ConnectAction}" IsEnabled="False" Click="AddClick" Margin="0,0,8,7" />
                     <Button x:Name="importConnection" Content="{ui:Loc Devices.ImportConnection}" IsEnabled="False" Click="ImportConnectionClick" Margin="0,0,8,7" />
                     <Button Content="{ui:Loc Devices.Refresh}" Click="RefreshClick" Margin="0,0,8,7" />
-                    <Grid Width="204" Margin="0,0,8,7">
-                        <TextBox x:Name="search" TextChanged="SearchChanged"
+                    <Grid Width="216" Margin="0,0,8,7">
+                        <TextBox x:Name="search" TextChanged="SearchChanged" Padding="30,6,10,6"
                             ToolTip="{ui:Loc Devices.Search}" AutomationProperties.Name="{ui:Loc Devices.Search}" />
-                        <TextBlock Text="{ui:Loc Devices.Search}" IsHitTestVisible="False" Margin="11,0,8,0"
+                        <TextBlock Text="&#xE721;" FontFamily="{StaticResource IconFont}" FontSize="12" IsHitTestVisible="False"
+                                   Margin="10,0,0,0" HorizontalAlignment="Left" VerticalAlignment="Center"
+                                   Foreground="{DynamicResource ControlTextSecondary}" />
+                        <TextBlock Text="{ui:Loc Devices.Search}" IsHitTestVisible="False" Margin="30,0,8,0"
                                    VerticalAlignment="Center" Foreground="{DynamicResource ControlTextSecondary}" TextTrimming="CharacterEllipsis">
                             <TextBlock.Style>
                                 <Style TargetType="TextBlock">
@@ -401,13 +418,13 @@
                                 <ComboBox x:Name="diagnostics" Margin="0,6,0,0"/>
                                 <Border Height="1" Background="{DynamicResource SubtleDivider}" Margin="0,14"/>
                                 <Label Content="{ui:Loc Viewer.ClipboardFileLimit}" Target="{Binding ElementName=clipboardFileLimit}" Padding="0" FontWeight="SemiBold"/>
-                                <ComboBox x:Name="clipboardFileLimit" Width="280" HorizontalAlignment="Left" Margin="0,6,0,0" SelectedValuePath="Tag" SelectionChanged="ClipboardFileLimitChanged"/>
+                                <ComboBox x:Name="clipboardFileLimit" Margin="0,6,0,0" SelectedValuePath="Tag" SelectionChanged="ClipboardFileLimitChanged"/>
                                 <Border Height="1" Background="{DynamicResource SubtleDivider}" Margin="0,14"/>
                                 <Button x:Name="relayAdmin" Content="{ui:Loc Directory.ManageServers}" Click="RelayAdminClick"
                                         HorizontalAlignment="Left" Padding="16,7" Margin="0" />
                                 <Border Height="1" Background="{DynamicResource SubtleDivider}" Margin="0,14"/>
                                 <TextBlock Text="{ui:Loc Devices.DesktopThumbnails}" FontWeight="SemiBold" Margin="0,0,0,8"/>
-                                <ComboBox x:Name="thumbnailMode" Width="280" HorizontalAlignment="Left" Margin="0,0,0,8" SelectionChanged="ThumbnailModeChanged">
+                                <ComboBox x:Name="thumbnailMode" Margin="0,0,0,8" SelectionChanged="ThumbnailModeChanged">
                                     <ComboBoxItem Content="{ui:Loc Devices.ThumbnailMode.Wallpaper}" />
                                     <ComboBoxItem Content="{ui:Loc Devices.ThumbnailMode.Automatic}" />
                                     <ComboBoxItem Content="{ui:Loc Devices.ThumbnailMode.Manual}" />

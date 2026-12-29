@@ -16,7 +16,7 @@ namespace RelaxDesk.Mobile;
 // The compatibility camera API provides NV21 preview frames on supported Android versions.
 #pragma warning disable CS0618
 [Activity(Exported = false, ScreenOrientation = ScreenOrientation.Portrait,
-    Theme = "@android:style/Theme.DeviceDefault.NoActionBar")]
+    Theme = "@style/Theme.RelaxDesk")]
 public sealed class ConnectionQrScannerActivity : Activity, ISurfaceHolderCallback, Camera.IPreviewCallback
 {
     internal const string ResultText = "relaxdesk_connection_qr";
@@ -39,22 +39,46 @@ public sealed class ConnectionQrScannerActivity : Activity, ISurfaceHolderCallba
     {
         base.OnCreate(savedInstanceState);
         AndroidStrings.Init(this);
+        AndroidTheme.Init(this);
+        var palette = AndroidTheme.GetPalette(this);
         var page = new LinearLayout(this) { Orientation = Orientation.Vertical };
         page.SetBackgroundColor(global::Android.Graphics.Color.Black);
         page.SetOnApplyWindowInsetsListener(new MainActivity.InsetsListener((top, bottom, left, right) =>
             page.SetPadding(left, top, right, bottom)));
-        hint = new TextView(this) { Text = AndroidStrings.Get("qr_scan_hint"), TextSize = 16 };
-        hint.SetTextColor(global::Android.Graphics.Color.White);
-        int inset = (int)Math.Round(16 * Resources!.DisplayMetrics!.Density);
+
+        hint = FluentUi.Text(this, AndroidStrings.Get("qr_scan_hint"), 15f, global::Android.Graphics.Color.White);
+        hint.Gravity = GravityFlags.Center;
+        int inset = FluentUi.Dp(this, 16);
         hint.SetPadding(inset, inset, inset, inset);
-        page.AddView(hint);
+        page.AddView(hint, new LinearLayout.LayoutParams(-1, -2));
+
+        var previewHost = new FrameLayout(this);
         preview = new SurfaceView(this);
         preview.Holder!.AddCallback(this);
-        page.AddView(preview, new LinearLayout.LayoutParams(-1, 0, 1));
-        var cancel = new Button(this) { Text = AndroidStrings.Get("cancel") };
+        previewHost.AddView(preview, new FrameLayout.LayoutParams(-1, -1));
+
+        int frameSize = FluentUi.Dp(this, 240);
+        var reticle = new View(this);
+        reticle.Background = AndroidTheme.MakeRounded(
+            global::Android.Graphics.Color.Transparent, FluentUi.Dp(this, 16),
+            global::Android.Graphics.Color.ParseColor("#CCFFFFFF"), FluentUi.Dp(this, 2));
+        previewHost.AddView(reticle, new FrameLayout.LayoutParams(frameSize, frameSize)
+        {
+            Gravity = GravityFlags.Center
+        });
+        page.AddView(previewHost, new LinearLayout.LayoutParams(-1, 0, 1));
+
+        var footer = new LinearLayout(this) { Orientation = Orientation.Horizontal };
+        footer.SetGravity(GravityFlags.Center);
+        footer.SetPadding(inset, FluentUi.Dp(this, 12), inset, FluentUi.Dp(this, 16));
+        var cancel = FluentUi.Button(this, palette, AndroidStrings.Get("cancel"), heightDp: 48);
         cancel.Click += (_, _) => Finish();
-        page.AddView(cancel);
+        footer.AddView(cancel, new LinearLayout.LayoutParams(FluentUi.Dp(this, 180), FluentUi.Dp(this, 48)));
+        page.AddView(footer, new LinearLayout.LayoutParams(-1, -2));
+
         SetContentView(page);
+        AndroidTheme.ApplyWindowChrome(this, immersiveDark: true);
+        page.RequestApplyInsets();
         if (CheckSelfPermission(CameraPermission) != Permission.Granted && savedInstanceState is null)
             RequestPermissions([CameraPermission], CameraPermissionRequest);
     }

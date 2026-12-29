@@ -46,7 +46,7 @@ internal static class FluentUi
         float iconDp = 22, Color? background = null, Color? tint = null)
     {
         var tile = new FrameLayout(context);
-        tile.Background = AndroidTheme.MakeRounded(background ?? palette.AccentSubtleBg, Dp(context, tileDp * 0.28f));
+        tile.Background = AndroidTheme.MakeRounded(background ?? palette.AccentSubtleBg, Dp(context, 10));
         var icon = Icon(context, resource, tint ?? palette.AccentSubtleText, iconDp);
         tile.AddView(icon, new FrameLayout.LayoutParams(Dp(context, iconDp), Dp(context, iconDp))
         {
@@ -57,7 +57,7 @@ internal static class FluentUi
     }
 
     public static ImageButton IconButton(Context context, ThemePalette palette, int resource, string contentDescription,
-        Color? tint = null, float sizeDp = 44)
+        Color? tint = null, float sizeDp = 48)
     {
         var button = new ImageButton(context);
         button.SetImageResource(resource);
@@ -71,7 +71,7 @@ internal static class FluentUi
     }
 
     public static Button Button(Context context, ThemePalette palette, string text, bool primary = false,
-        bool danger = false, float heightDp = 44, float textSp = 14)
+        bool danger = false, float heightDp = 48, float textSp = 14)
     {
         var button = new Button(context) { Text = text, TextSize = textSp, Gravity = GravityFlags.Center };
         button.SetAllCaps(false);
@@ -205,9 +205,9 @@ internal static class FluentUi
         header.AddView(Text(activity, title, 19f, palette.PrimaryText, semibold: true),
             new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f));
         var close = IconButton(activity, palette, Resource.Drawable.ic_fluent_dismiss_24,
-            AndroidStrings.Get("cancel"), palette.SecondaryText, 40);
+            AndroidStrings.Get("cancel"), palette.SecondaryText, 48);
         close.Click += (_, _) => sheet.Dismiss();
-        header.AddView(close, new LinearLayout.LayoutParams(Dp(activity, 40), Dp(activity, 40)));
+        header.AddView(close, new LinearLayout.LayoutParams(Dp(activity, 48), Dp(activity, 48)));
         card.AddView(header);
 
         var content = new LinearLayout(activity) { Orientation = Orientation.Vertical };
@@ -247,6 +247,45 @@ internal static class FluentUi
         return spinner;
     }
 
+    public static void ShowChoiceSheet(Activity activity, ThemePalette palette, string title, string[] items,
+        int selectedIndex, Action<int> onSelected, int bottomInsetPx = 0)
+    {
+        var sheet = CreateBottomSheet(activity, palette, title, bottomInsetPx, out var body, out var card);
+        for (int i = 0; i < items.Length; i++)
+        {
+            int idx = i;
+            bool selected = idx == selectedIndex;
+            var row = new LinearLayout(activity) { Orientation = Orientation.Horizontal, Clickable = true, Focusable = true };
+            row.SetGravity(GravityFlags.CenterVertical);
+            row.SetPadding(Dp(activity, 14), Dp(activity, 12), Dp(activity, 14), Dp(activity, 12));
+            row.SetMinimumHeight(Dp(activity, 48));
+            row.Background = AndroidTheme.MakeInteractive(
+                selected ? palette.AccentSubtleBg : Color.Transparent, Dp(activity, 10), palette.RippleColor);
+
+            var label = Text(activity, items[idx], 15f,
+                selected ? palette.AccentSubtleText : palette.PrimaryText, semibold: selected);
+            row.AddView(label, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f));
+
+            if (selected)
+            {
+                row.AddView(Icon(activity, Resource.Drawable.ic_fluent_check_circle_24, palette.AccentSubtleText, 20),
+                    new LinearLayout.LayoutParams(Dp(activity, 20), Dp(activity, 20)) { LeftMargin = Dp(activity, 10) });
+            }
+
+            row.Click += (_, _) =>
+            {
+                sheet.Dismiss();
+                onSelected(idx);
+            };
+            body.AddView(row, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent,
+                ViewGroup.LayoutParams.WrapContent)
+            {
+                BottomMargin = Dp(activity, 4)
+            });
+        }
+        ShowBottomSheet(activity, sheet, card);
+    }
+
     public static LinearLayout SheetActions(Context context, ThemePalette palette, string cancelText, string applyText,
         Action onCancel, Action onApply)
     {
@@ -254,16 +293,16 @@ internal static class FluentUi
         row.SetGravity(GravityFlags.End | GravityFlags.CenterVertical);
         row.SetPadding(0, Dp(context, 16), 0, 0);
 
-        var cancel = Button(context, palette, cancelText, heightDp: 44);
+        var cancel = Button(context, palette, cancelText, heightDp: 48);
         cancel.Click += (_, _) => onCancel();
-        var apply = Button(context, palette, applyText, primary: true, heightDp: 44);
+        var apply = Button(context, palette, applyText, primary: true, heightDp: 48);
         apply.Click += (_, _) => onApply();
 
-        row.AddView(cancel, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, Dp(context, 44))
+        row.AddView(cancel, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, Dp(context, 48))
         {
             RightMargin = Dp(context, 10)
         });
-        row.AddView(apply, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, Dp(context, 44)));
+        row.AddView(apply, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, Dp(context, 48)));
         return row;
     }
 }

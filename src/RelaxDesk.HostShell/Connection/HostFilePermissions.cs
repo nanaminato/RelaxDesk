@@ -257,9 +257,10 @@ internal sealed partial class HostWindow
         string title = Strings.Get("Host.TransferConflictTitle");
         var dialog = FluentDialog.CreateShell(null, title, root, out var actions, 510, FluentDialogTone.Warning, title);
         dialog.Topmost = true;
-        var overwriteButton = FluentDialog.CreateButton(Strings.Get("Host.TransferConflictOverwrite"), destructive: true);
         var renameButton = FluentDialog.CreateButton(Strings.Get("Host.TransferConflictRename"), primary: true,
-            isDefault: true, margin: new(8, 0, 8, 0));
+            isDefault: true, margin: new(0, 0, 8, 0));
+        var overwriteButton = FluentDialog.CreateButton(Strings.Get("Host.TransferConflictOverwrite"), destructive: true,
+            margin: new(0, 0, 8, 0));
         var cancelButton = FluentDialog.CreateButton(Strings.Get("Host.TransferConflictCancel"));
         dialog.PreviewKeyDown += (_, e) =>
         {
@@ -270,8 +271,8 @@ internal sealed partial class HostWindow
         renameButton.Click += (_, _) => Commit("RENAME", dialog);
         cancelButton.Click += (_, _) => Commit("REJECT", dialog);
 
-        actions.Children.Add(overwriteButton);
         actions.Children.Add(renameButton);
+        actions.Children.Add(overwriteButton);
         actions.Children.Add(cancelButton);
 
         var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(24) };

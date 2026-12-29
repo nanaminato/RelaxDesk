@@ -58,12 +58,14 @@ internal sealed partial class HostWindow
         var qrFrame = new Border
         {
             Background = Brushes.White,
-            CornerRadius = new CornerRadius(12),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(8),
             Padding = new Thickness(12),
             Margin = new Thickness(0, 16, 0, 0),
             HorizontalAlignment = HorizontalAlignment.Center,
             Child = image
         };
+        qrFrame.SetResourceReference(Border.BorderBrushProperty, "CardBorder");
         content.Children.Add(qrFrame);
 
         string title = Strings.Get("Host.ConnectionQr");

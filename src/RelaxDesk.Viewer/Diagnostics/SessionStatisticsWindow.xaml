@@ -3,10 +3,12 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:ui="clr-namespace:RelaxDesk.SharedUI"
         Title="{ui:Loc Ui.SessionStatisticsWindow.Text043}" Width="620" MinWidth="460"
+        MaxHeight="{Binding Source={x:Static SystemParameters.WorkArea}, Path=Height}"
         SizeToContent="Height" ResizeMode="NoResize" ShowInTaskbar="False"
         WindowStartupLocation="CenterOwner" Background="{DynamicResource AppBackground}" Foreground="{DynamicResource ControlText}"
-        FontFamily="Segoe UI Variable Text, Segoe UI, Microsoft YaHei UI" FontSize="13.5"
+        FontFamily="{StaticResource FluentTextFont}" FontSize="13.5"
         UseLayoutRounding="True" SnapsToDevicePixels="True" TextOptions.TextFormattingMode="Display">
+    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
     <Border Background="{DynamicResource AppBackground}" Padding="18">
         <StackPanel>
             <Border Background="{DynamicResource CardSurface}" BorderBrush="{DynamicResource CardBorder}" BorderThickness="1" CornerRadius="8" Padding="16,13">
@@ -73,14 +75,15 @@
                 </Border>
             </Expander>
             <WrapPanel Margin="0,14,0,0" HorizontalAlignment="Right">
-                <Button Content="{ui:Loc Ui.SessionStatisticsWindow.Text169}" Click="CopyDetails" />
-                <Button x:Name="ShareReportButton" Content="{ui:Loc Viewer.StatisticsShareCopy}" IsEnabled="False" Click="CopyShareDetails" />
-                <Button x:Name="ExportBundleButton" Content="{ui:Loc Viewer.ExportDiagnosticBundle}" IsEnabled="False" Click="ExportDiagnosticBundle" />
+                <Button Content="{ui:Loc Ui.SessionStatisticsWindow.Text169}" Click="CopyDetails" Margin="4,3" />
+                <Button x:Name="ShareReportButton" Content="{ui:Loc Viewer.StatisticsShareCopy}" IsEnabled="False" Click="CopyShareDetails" Margin="4,3" />
+                <Button x:Name="ExportBundleButton" Content="{ui:Loc Viewer.ExportDiagnosticBundle}" IsEnabled="False" Click="ExportDiagnosticBundle" Margin="4,3" />
                 <Button Content="{ui:Loc Ui.SessionStatisticsWindow.Text394}" MinWidth="86" IsDefault="True" IsCancel="True" Click="CloseDetails"
-                        Style="{DynamicResource PrimaryButton}" />
+                        Style="{DynamicResource PrimaryButton}" Margin="4,3,0,3" />
             </WrapPanel>
             <TextBlock x:Name="CopyStatus" Text="{ui:Loc Ui.SessionStatisticsWindow.Text023}" Foreground="{DynamicResource ControlTextSecondary}"
-                       FontSize="12" VerticalAlignment="Center" TextWrapping="Wrap" />
+                       FontSize="12" Margin="0,6,0,0" VerticalAlignment="Center" TextWrapping="Wrap" />
         </StackPanel>
     </Border>
+    </ScrollViewer>
 </Window>

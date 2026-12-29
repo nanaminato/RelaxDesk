@@ -287,6 +287,12 @@ internal sealed partial class HostWindow:Window
         {
             VerticalAlignment = VerticalAlignment.Center,Margin = new Thickness(12, 0, 0, 0)
         },"Content","Ui.HostWindow.Text167");
+        var copyResetTimer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
+        copyResetTimer.Tick += (_, _) =>
+        {
+            copyResetTimer.Stop();
+            LocalizedText.Bind(copyButton, "Content", "Ui.HostWindow.Text167");
+        };
         copyButton.Click += (_, _) =>
         {
             try
@@ -294,6 +300,8 @@ internal sealed partial class HostWindow:Window
                 FlushDiagnosticsLogs();
                 Clipboard.SetText(_logs.Text ?? "");
                 LocalizedText.Bind(copyButton,"Content","Ui.HostWindow.Text214");
+                copyResetTimer.Stop();
+                copyResetTimer.Start();
             }
             catch { }
         };
@@ -301,7 +309,7 @@ internal sealed partial class HostWindow:Window
         header.Children.Add(copyButton);
 
         var titles = new StackPanel();
-        titles.Children.Add(LocalizedText.Bind(new TextBlock { FontSize = 20, FontWeight = FontWeights.Bold },
+        titles.Children.Add(LocalizedText.Bind(new TextBlock { FontSize = 20, FontWeight = FontWeights.SemiBold },
             "Text", "Host.DiagnosticsAndLogs"));
         var subtitle = LocalizedText.Bind(new TextBlock
         {
@@ -311,8 +319,17 @@ internal sealed partial class HostWindow:Window
         titles.Children.Add(subtitle);
         header.Children.Add(titles);
         panel.Children.Add(header);
-        var fileLogging = new ComboBox { Margin = new Thickness(0, 0, 0, 12) };
+        var fileLogging = new ComboBox { Margin = new Thickness(0, 4, 0, 12) };
         DiagnosticLogToggle.Bind(fileLogging, DiagnosticLogSetting.Host);
+        var loggingLabel = LocalizedText.Bind(new Label
+        {
+            Target = fileLogging,
+            Padding = new Thickness(0),
+            FontSize = 12,
+            FontWeight = FontWeights.SemiBold
+        }, "Content", "Diagnostics.EnableLogging");
+        loggingLabel.SetResourceReference(Label.ForegroundProperty, "ControlTextSecondary");
+        panel.Children.Add(loggingLabel);
         panel.Children.Add(fileLogging);
         panel.Children.Add(_logs);
         return panel;
@@ -343,7 +360,11 @@ internal sealed partial class HostWindow:Window
         CloseRequest();
         var window = new HostPanelWindow(this, Strings.Get("Ui.HostWindow.Text048"), _consent)
         {
-            SizeToContent = SizeToContent.Height,            MaxHeight = SystemParameters.WorkArea.Height * 0.85
+            Width = 500,
+            MinWidth = 420,
+            MinHeight = 200,
+            SizeToContent = SizeToContent.Height,
+            MaxHeight = SystemParameters.WorkArea.Height * 0.85
         };
         _requestWindow = window;
         window.Closing += (_, args) =>

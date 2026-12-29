@@ -190,13 +190,13 @@ public sealed partial class RemoteSessionActivity
         });
 
         var cancelBtn = FluentUi.IconButton(this, palette, Resource.Drawable.ic_fluent_dismiss_24,
-            AndroidStrings.Get("cancel"), palette.SecondaryText, 34);
+            AndroidStrings.Get("cancel"), palette.SecondaryText, 44);
         cancelBtn.Click += (_, _) =>
         {
             cancelBtn.Enabled = false;
             AndroidUploadSources.Jobs.Cancel(id);
         };
-        top.AddView(cancelBtn, new LinearLayout.LayoutParams(Dp(34), Dp(34)) { LeftMargin = Dp(4) });
+        top.AddView(cancelBtn, new LinearLayout.LayoutParams(Dp(44), Dp(44)) { LeftMargin = Dp(4) });
         infoStack.Click += (_, _) => StartActivity(typeof(FileTasksActivity));
         card.AddView(top);
 
@@ -214,7 +214,7 @@ public sealed partial class RemoteSessionActivity
         var lp = new FrameLayout.LayoutParams(maxWidth, ViewGroup.LayoutParams.WrapContent)
         {
             Gravity = GravityFlags.Bottom | GravityFlags.CenterHorizontal,
-            BottomMargin = Dp(16) + insetBottom,
+            BottomMargin = Dp(16) + Math.Max(insetBottom, keyboardInset),
             LeftMargin = Dp(12) + insetLeft,
             RightMargin = Dp(12) + insetRight
         };

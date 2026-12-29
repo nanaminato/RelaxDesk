@@ -14,12 +14,13 @@ using Resource = RelaxDesk.Android.Resource;
 
 namespace RelaxDesk.Mobile;
 
-[Activity(Exported = false, Theme = "@android:style/Theme.DeviceDefault.NoActionBar",
+[Activity(Exported = false, Theme = "@style/Theme.RelaxDesk",
     ConfigurationChanges = ConfigChanges.Orientation | ConfigChanges.ScreenSize | ConfigChanges.SmallestScreenSize |
         ConfigChanges.ScreenLayout | ConfigChanges.UiMode)]
 public sealed partial class SettingsActivity : Activity
 {
     ScrollView? settingsScroll;
+    int bottomInset;
 
     protected override void OnCreate(Bundle? savedInstanceState)
     {
@@ -42,8 +43,6 @@ public sealed partial class SettingsActivity : Activity
         var palette = AndroidTheme.GetPalette(this);
         var page = new LinearLayout(this) { Orientation = Orientation.Vertical };
         page.SetBackgroundColor(palette.PageBackground);
-        page.SetOnApplyWindowInsetsListener(new MainActivity.InsetsListener((top, bottom, left, right) =>
-            page.SetPadding(left, top, right, bottom)));
 
         var bar = new LinearLayout(this);
         bar.SetGravity(GravityFlags.CenterVertical);
@@ -54,14 +53,22 @@ public sealed partial class SettingsActivity : Activity
         back.Click += (_, _) => Finish();
         bar.AddView(back);
         var title = FluentUi.Text(this, AndroidStrings.Get("settings_title"), 22, palette.PrimaryText, semibold: true);
+        title.SetSingleLine(true);
+        title.Ellipsize = global::Android.Text.TextUtils.TruncateAt.End;
         title.SetPadding(Dp(6), 0, 0, 0);
-        bar.AddView(title);
+        bar.AddView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f));
         page.AddView(bar);
 
         var scroll = FluentUi.CreateScrollView(this, fillViewport: true);
         settingsScroll = scroll;
         var shell = new LinearLayout(this) { Orientation = Orientation.Vertical };
         shell.SetPadding(Dp(16), Dp(0), Dp(16), Dp(28));
+        page.SetOnApplyWindowInsetsListener(new MainActivity.InsetsListener((top, bottom, left, right) =>
+        {
+            bottomInset = bottom;
+            page.SetPadding(left, top, right, 0);
+            scroll.SetPadding(0, 0, 0, bottom);
+        }));
         var metrics = Resources!.DisplayMetrics!;
         int targetWidth = Math.Min(Dp(760), Math.Max(1, metrics.WidthPixels - Dp(32)));
         scroll.AddView(shell, new FrameLayout.LayoutParams(targetWidth, ViewGroup.LayoutParams.WrapContent)
@@ -137,6 +144,39 @@ public sealed partial class SettingsActivity : Activity
                 new LinearLayout.LayoutParams(Dp(20), Dp(20)) { LeftMargin = Dp(6) });
             owner.AddView(row, new LinearLayout.LayoutParams(-1, -2));
         }
+        void AddToggleOption(int iconResource, string key, bool isChecked, Action<bool> onChanged)
+        {
+            var owner = card!;
+            if (!firstRow)
+            {
+                var rowDivider = new View(this);
+                rowDivider.SetBackgroundColor(palette.CardStroke);
+                owner.AddView(rowDivider, new LinearLayout.LayoutParams(-1, Dp(1))
+                {
+                    LeftMargin = Dp(62),
+                    RightMargin = Dp(8)
+                });
+            }
+            firstRow = false;
+
+            var row = new LinearLayout(this) { Orientation = Orientation.Horizontal, Clickable = true, Focusable = true };
+            row.SetGravity(GravityFlags.CenterVertical);
+            row.SetPadding(Dp(14), Dp(10), Dp(14), Dp(10));
+            row.SetMinimumHeight(Dp(62));
+            row.Background = AndroidTheme.MakeInteractive(Color.Transparent, 0, palette.RippleColor);
+
+            row.AddView(FluentUi.IconTile(this, palette, iconResource, 36, 20),
+                new LinearLayout.LayoutParams(Dp(36), Dp(36)) { RightMargin = Dp(12) });
+            var label = new TextView(this) { Text = AndroidStrings.Get(key), TextSize = 15 };
+            label.SetTextColor(palette.PrimaryText);
+            row.AddView(label, new LinearLayout.LayoutParams(0, -2, 1f));
+
+            var toggle = FluentUi.Toggle(this, palette, "", isChecked);
+            toggle.CheckedChange += (_, e) => onChanged(e.IsChecked);
+            row.Click += (_, _) => toggle.Checked = !toggle.Checked;
+            row.AddView(toggle, new LinearLayout.LayoutParams(-2, -2) { LeftMargin = Dp(8) });
+            owner.AddView(row, new LinearLayout.LayoutParams(-1, -2));
+        }
 
         StartGroup("settings_group_appearance");
         AddOption(Resource.Drawable.ic_fluent_translate_24, "select_language", currentLang, ShowLanguageDialog);
@@ -179,20 +219,18 @@ public sealed partial class SettingsActivity : Activity
             AddOption(Resource.Drawable.ic_fluent_settings_24, "video_fps", $"{videoPrefs.FramesPerSecond} FPS", ShowFrameRateDialog);
             AddOption(Resource.Drawable.ic_fluent_settings_24, "video_bitrate", $"{videoPrefs.Bitrate / 1_000_000d:0.##} Mbps", ShowBitrateDialog);
             AddOption(Resource.Drawable.ic_fluent_desktop_24, "video_resolution", FormatResolution(videoPrefs.MaximumHeight), ShowResolutionDialog);
-            AddOption(Resource.Drawable.ic_fluent_refresh_24, "video_auto",
-                AndroidStrings.Get(videoPrefs.Automatic ? "session_state_on" : "session_state_off"),
-                () =>
+            AddToggleOption(Resource.Drawable.ic_fluent_refresh_24, "video_auto", videoPrefs.Automatic,
+                enabled =>
                 {
-                    AndroidConnectionPreferences.WriteVideoPreferences(this, videoPrefs with { Automatic = !videoPrefs.Automatic });
+                    AndroidConnectionPreferences.WriteVideoPreferences(this, videoPrefs with { Automatic = enabled });
                     ShowSettings();
                 });
             if (videoPrefs.Automatic)
             {
-                AddOption(Resource.Drawable.ic_fluent_desktop_24, "video_auto_resolution",
-                    AndroidStrings.Get(videoPrefs.AllowResolutionReduction ? "session_state_on" : "session_state_off"),
-                    () =>
+                AddToggleOption(Resource.Drawable.ic_fluent_desktop_24, "video_auto_resolution", videoPrefs.AllowResolutionReduction,
+                    enabled =>
                     {
-                        AndroidConnectionPreferences.WriteVideoPreferences(this, videoPrefs with { AllowResolutionReduction = !videoPrefs.AllowResolutionReduction });
+                        AndroidConnectionPreferences.WriteVideoPreferences(this, videoPrefs with { AllowResolutionReduction = enabled });
                         ShowSettings();
                     });
             }
@@ -212,13 +250,9 @@ public sealed partial class SettingsActivity : Activity
         AddOption(Resource.Drawable.ic_fluent_keyboard_24, "keyboard_input_mode_title",
             KeyboardInputModeDialog.Label(ExternalInputPreferences.ReadKeyboardInputMode(this)),
             ShowKeyboardInputModeDialog);
-        AddOption(Resource.Drawable.ic_fluent_mouse_24, "edge_auto_pan_title",
-            AndroidStrings.Get(ExternalInputPreferences.ReadEdgeAutoPan(this) ? "session_state_on" : "session_state_off"),
-            () =>
-            {
-                ExternalInputPreferences.WriteEdgeAutoPan(this, !ExternalInputPreferences.ReadEdgeAutoPan(this));
-                ShowSettings();
-            });
+        AddToggleOption(Resource.Drawable.ic_fluent_mouse_24, "edge_auto_pan_title",
+            ExternalInputPreferences.ReadEdgeAutoPan(this),
+            enabled => ExternalInputPreferences.WriteEdgeAutoPan(this, enabled));
         var devices = InputDeviceMonitor.EnumerateDevices();
         string deviceSummary = devices.Count == 0
             ? AndroidStrings.Get("input_devices_none")
@@ -244,6 +278,10 @@ public sealed partial class SettingsActivity : Activity
         _ => "thumbnail_mode_wallpaper"
     };
 
+    void ShowChoicePicker(string titleKey, string[] items, int selectedIndex, Action<int> onSelected) =>
+        FluentUi.ShowChoiceSheet(this, AndroidTheme.GetPalette(this), AndroidStrings.Get(titleKey),
+            items, selectedIndex, onSelected, bottomInset);
+
     void ShowThumbnailModeDialog()
     {
         ThumbnailSourceMode[] modes =
@@ -254,18 +292,14 @@ public sealed partial class SettingsActivity : Activity
             ThumbnailSourceMode.Off
         ];
         var current = DeviceThumbnailStore.GetMode(this);
-        AndroidTheme.CreateDialogBuilder(this)
-            .SetTitle(AndroidStrings.Get("settings_thumbnail_source"))!
-            .SetSingleChoiceItems(modes.Select(m => AndroidStrings.Get(ThumbnailModeKey(m))).ToArray(),
-                Math.Max(0, Array.IndexOf(modes, current)), (sender, e) =>
-                {
-                    var selected = modes[e.Which];
-                    DeviceThumbnailStore.SetMode(this, selected);
-                    (sender as Dialog)?.Dismiss();
-                    ShowSettings();
-                })!
-            .SetNegativeButton(AndroidStrings.Get("cancel"), (_, _) => { })!
-            .Show();
+        ShowChoicePicker("settings_thumbnail_source",
+            modes.Select(m => AndroidStrings.Get(ThumbnailModeKey(m))).ToArray(),
+            Math.Max(0, Array.IndexOf(modes, current)),
+            which =>
+            {
+                DeviceThumbnailStore.SetMode(this, modes[which]);
+                ShowSettings();
+            });
     }
 
     static string PresetKey(AndroidExperiencePreset preset) => preset switch
@@ -327,119 +361,98 @@ public sealed partial class SettingsActivity : Activity
             AndroidExperiencePreset.Compatibility
         ];
         var current = AndroidConnectionPreferences.DetectPreset(this);
-        AndroidTheme.CreateDialogBuilder(this)
-            .SetTitle(AndroidStrings.Get("settings_experience_preset"))!
-            .SetSingleChoiceItems(presets.Select(p => AndroidStrings.Get(PresetKey(p))).ToArray(),
-                Array.IndexOf(presets, current), (sender, e) =>
-                {
-                    AndroidConnectionPreferences.ApplyPreset(this, presets[e.Which]);
-                    (sender as Dialog)?.Dismiss();
-                    ShowSettings();
-                })!
-            .SetNegativeButton(AndroidStrings.Get("cancel"), (_, _) => { })!
-            .Show();
+        ShowChoicePicker("settings_experience_preset",
+            presets.Select(p => AndroidStrings.Get(PresetKey(p))).ToArray(),
+            Array.IndexOf(presets, current),
+            which =>
+            {
+                AndroidConnectionPreferences.ApplyPreset(this, presets[which]);
+                ShowSettings();
+            });
     }
 
     void ShowCodecPriorityDialog()
     {
         var priorities = AndroidConnectionPreferences.CodecPriorities;
         var profile = AndroidConnectionPreferences.ReadVideoProfile(this);
-        AndroidTheme.CreateDialogBuilder(this)
-            .SetTitle(AndroidStrings.Get("video_auto_codec_priority"))!
-            .SetSingleChoiceItems(priorities.Select(p => AndroidStrings.Get(CodecPriorityKey(p))).ToArray(),
-                Math.Max(0, Array.IndexOf(priorities, profile.CodecPriority)), (sender, e) =>
-                {
-                    AndroidConnectionPreferences.WriteVideoProfile(this, profile with { CodecPriority = priorities[e.Which] });
-                    (sender as Dialog)?.Dismiss();
-                    ShowSettings();
-                })!
-            .SetNegativeButton(AndroidStrings.Get("cancel"), (_, _) => { })!
-            .Show();
+        ShowChoicePicker("video_auto_codec_priority",
+            priorities.Select(p => AndroidStrings.Get(CodecPriorityKey(p))).ToArray(),
+            Math.Max(0, Array.IndexOf(priorities, profile.CodecPriority)),
+            which =>
+            {
+                AndroidConnectionPreferences.WriteVideoProfile(this, profile with { CodecPriority = priorities[which] });
+                ShowSettings();
+            });
     }
 
     void ShowFrameRateDialog()
     {
         var rates = AndroidConnectionPreferences.FrameRates;
         var current = AndroidConnectionPreferences.ReadVideoPreferences(this);
-        AndroidTheme.CreateDialogBuilder(this)
-            .SetTitle(AndroidStrings.Get("video_fps"))!
-            .SetSingleChoiceItems(rates.Select(r => $"{r} FPS").ToArray(),
-                Math.Max(0, Array.IndexOf(rates, current.FramesPerSecond)), (sender, e) =>
-                {
-                    AndroidConnectionPreferences.WriteVideoPreferences(this, current with { FramesPerSecond = rates[e.Which] });
-                    (sender as Dialog)?.Dismiss();
-                    ShowSettings();
-                })!
-            .SetNegativeButton(AndroidStrings.Get("cancel"), (_, _) => { })!
-            .Show();
+        ShowChoicePicker("video_fps",
+            rates.Select(r => $"{r} FPS").ToArray(),
+            Math.Max(0, Array.IndexOf(rates, current.FramesPerSecond)),
+            which =>
+            {
+                AndroidConnectionPreferences.WriteVideoPreferences(this, current with { FramesPerSecond = rates[which] });
+                ShowSettings();
+            });
     }
 
     void ShowBitrateDialog()
     {
         var bitrates = AndroidConnectionPreferences.Bitrates;
         var current = AndroidConnectionPreferences.ReadVideoPreferences(this);
-        AndroidTheme.CreateDialogBuilder(this)
-            .SetTitle(AndroidStrings.Get("video_bitrate"))!
-            .SetSingleChoiceItems(bitrates.Select(b => $"{b / 1_000_000d:0.##} Mbps").ToArray(),
-                Math.Max(0, Array.IndexOf(bitrates, current.Bitrate)), (sender, e) =>
-                {
-                    AndroidConnectionPreferences.WriteVideoPreferences(this, current with { Bitrate = bitrates[e.Which] });
-                    (sender as Dialog)?.Dismiss();
-                    ShowSettings();
-                })!
-            .SetNegativeButton(AndroidStrings.Get("cancel"), (_, _) => { })!
-            .Show();
+        ShowChoicePicker("video_bitrate",
+            bitrates.Select(b => $"{b / 1_000_000d:0.##} Mbps").ToArray(),
+            Math.Max(0, Array.IndexOf(bitrates, current.Bitrate)),
+            which =>
+            {
+                AndroidConnectionPreferences.WriteVideoPreferences(this, current with { Bitrate = bitrates[which] });
+                ShowSettings();
+            });
     }
 
     void ShowResolutionDialog()
     {
         var heights = AndroidConnectionPreferences.MaximumHeights;
         var current = AndroidConnectionPreferences.ReadVideoPreferences(this);
-        AndroidTheme.CreateDialogBuilder(this)
-            .SetTitle(AndroidStrings.Get("video_resolution"))!
-            .SetSingleChoiceItems(heights.Select(FormatResolution).ToArray(),
-                Math.Max(0, Array.IndexOf(heights, current.MaximumHeight)), (sender, e) =>
-                {
-                    AndroidConnectionPreferences.WriteVideoPreferences(this, current with { MaximumHeight = heights[e.Which] });
-                    (sender as Dialog)?.Dismiss();
-                    ShowSettings();
-                })!
-            .SetNegativeButton(AndroidStrings.Get("cancel"), (_, _) => { })!
-            .Show();
+        ShowChoicePicker("video_resolution",
+            heights.Select(FormatResolution).ToArray(),
+            Math.Max(0, Array.IndexOf(heights, current.MaximumHeight)),
+            which =>
+            {
+                AndroidConnectionPreferences.WriteVideoPreferences(this, current with { MaximumHeight = heights[which] });
+                ShowSettings();
+            });
     }
 
     void ShowEncoderPreferenceDialog()
     {
         VideoEncoderPreference[] encoders = [VideoEncoderPreference.Auto, VideoEncoderPreference.HardwarePreferred, VideoEncoderPreference.SoftwareOnly];
         var profile = AndroidConnectionPreferences.ReadVideoProfile(this);
-        AndroidTheme.CreateDialogBuilder(this)
-            .SetTitle(AndroidStrings.Get("video_encoder_preference"))!
-            .SetSingleChoiceItems(encoders.Select(enc => AndroidStrings.Get(EncoderPreferenceKey(enc))).ToArray(),
-                Math.Max(0, Array.IndexOf(encoders, profile.Encoder)), (sender, e) =>
-                {
-                    AndroidConnectionPreferences.WriteVideoProfile(this, profile with { Encoder = encoders[e.Which] });
-                    (sender as Dialog)?.Dismiss();
-                    ShowSettings();
-                })!
-            .SetNegativeButton(AndroidStrings.Get("cancel"), (_, _) => { })!
-            .Show();
+        ShowChoicePicker("video_encoder_preference",
+            encoders.Select(enc => AndroidStrings.Get(EncoderPreferenceKey(enc))).ToArray(),
+            Math.Max(0, Array.IndexOf(encoders, profile.Encoder)),
+            which =>
+            {
+                AndroidConnectionPreferences.WriteVideoProfile(this, profile with { Encoder = encoders[which] });
+                ShowSettings();
+            });
     }
 
     void ShowGopDialog()
     {
         var options = AndroidConnectionPreferences.GopSecondsOptions;
         var profile = AndroidConnectionPreferences.ReadVideoProfile(this);
-        AndroidTheme.CreateDialogBuilder(this)
-            .SetTitle(AndroidStrings.Get("video_gop_seconds"))!
-            .SetSingleChoiceItems(options.Select(FormatGop).ToArray(),
-                Math.Max(0, Array.IndexOf(options, profile.GopSeconds)), (sender, e) =>
-                {
-                    AndroidConnectionPreferences.WriteVideoProfile(this, profile with { GopSeconds = options[e.Which] });
-                    (sender as Dialog)?.Dismiss();
-                    ShowSettings();
-                })!
-            .SetNegativeButton(AndroidStrings.Get("cancel"), (_, _) => { })!
-            .Show();
+        ShowChoicePicker("video_gop_seconds",
+            options.Select(FormatGop).ToArray(),
+            Math.Max(0, Array.IndexOf(options, profile.GopSeconds)),
+            which =>
+            {
+                AndroidConnectionPreferences.WriteVideoProfile(this, profile with { GopSeconds = options[which] });
+                ShowSettings();
+            });
     }
 
     void ShowRateControlDialog()
@@ -452,34 +465,28 @@ public sealed partial class SettingsActivity : Activity
             VideoRateControlPreference.ConstantQuality
         ];
         var profile = AndroidConnectionPreferences.ReadVideoProfile(this);
-        AndroidTheme.CreateDialogBuilder(this)
-            .SetTitle(AndroidStrings.Get("video_rate_control"))!
-            .SetSingleChoiceItems(modes.Select(m => AndroidStrings.Get(RateControlKey(m))).ToArray(),
-                Math.Max(0, Array.IndexOf(modes, profile.RateControl)), (sender, e) =>
-                {
-                    AndroidConnectionPreferences.WriteVideoProfile(this, profile with { RateControl = modes[e.Which] });
-                    (sender as Dialog)?.Dismiss();
-                    ShowSettings();
-                })!
-            .SetNegativeButton(AndroidStrings.Get("cancel"), (_, _) => { })!
-            .Show();
+        ShowChoicePicker("video_rate_control",
+            modes.Select(m => AndroidStrings.Get(RateControlKey(m))).ToArray(),
+            Math.Max(0, Array.IndexOf(modes, profile.RateControl)),
+            which =>
+            {
+                AndroidConnectionPreferences.WriteVideoProfile(this, profile with { RateControl = modes[which] });
+                ShowSettings();
+            });
     }
 
     void ShowQualityQpDialog()
     {
         var options = AndroidConnectionPreferences.QualityQpOptions;
         var profile = AndroidConnectionPreferences.ReadVideoProfile(this);
-        AndroidTheme.CreateDialogBuilder(this)
-            .SetTitle(AndroidStrings.Get("video_quality_qp"))!
-            .SetSingleChoiceItems(options.Select(FormatQp).ToArray(),
-                Math.Max(0, Array.IndexOf(options, profile.QualityQp)), (sender, e) =>
-                {
-                    AndroidConnectionPreferences.WriteVideoProfile(this, profile with { QualityQp = options[e.Which] });
-                    (sender as Dialog)?.Dismiss();
-                    ShowSettings();
-                })!
-            .SetNegativeButton(AndroidStrings.Get("cancel"), (_, _) => { })!
-            .Show();
+        ShowChoicePicker("video_quality_qp",
+            options.Select(FormatQp).ToArray(),
+            Math.Max(0, Array.IndexOf(options, profile.QualityQp)),
+            which =>
+            {
+                AndroidConnectionPreferences.WriteVideoProfile(this, profile with { QualityQp = options[which] });
+                ShowSettings();
+            });
     }
 
     static string TransportKey(NetworkMode mode) => mode switch
@@ -492,21 +499,18 @@ public sealed partial class SettingsActivity : Activity
     void ShowTransportDialog()
     {
         NetworkMode[] modes = [NetworkMode.Auto, NetworkMode.Tcp, NetworkMode.Udp];
-        AndroidTheme.CreateDialogBuilder(this)
-            .SetTitle(AndroidStrings.Get("video_transport"))!
-            .SetSingleChoiceItems(modes.Select(m => AndroidStrings.Get(TransportKey(m))).ToArray(),
-                Array.IndexOf(modes, VideoTransportPreference.Read(this)), (sender, e) =>
-                {
-                    var mode = modes[e.Which];
-                    if (mode == NetworkMode.Udp && !MobileQuicDatagrams.Available)
-                        Toast.MakeText(this, AndroidStrings.Get("diag_ice_runtime_quic_missing"), ToastLength.Long)?.Show();
-                    else
-                        VideoTransportPreference.Write(this, mode);
-                    (sender as Dialog)?.Dismiss();
-                    ShowSettings();
-                })!
-            .SetNegativeButton(AndroidStrings.Get("cancel"), (_, _) => { })!
-            .Show();
+        ShowChoicePicker("video_transport",
+            modes.Select(m => AndroidStrings.Get(TransportKey(m))).ToArray(),
+            Array.IndexOf(modes, VideoTransportPreference.Read(this)),
+            which =>
+            {
+                var mode = modes[which];
+                if (mode == NetworkMode.Udp && !MobileQuicDatagrams.Available)
+                    Toast.MakeText(this, AndroidStrings.Get("diag_ice_runtime_quic_missing"), ToastLength.Long)?.Show();
+                else
+                    VideoTransportPreference.Write(this, mode);
+                ShowSettings();
+            });
     }
 
     static string PictureModeKey(AndroidPictureMode mode) => mode switch
@@ -521,16 +525,14 @@ public sealed partial class SettingsActivity : Activity
     void ShowHdrDialog()
     {
         string[] choices = [AndroidStrings.Get("video_hdr_auto"), AndroidStrings.Get("video_force_sdr")];
-        AndroidTheme.CreateDialogBuilder(this)
-            .SetTitle(AndroidStrings.Get("video_hdr_display"))!
-            .SetSingleChoiceItems(choices, AndroidConnectionPreferences.ReadForceSdr(this) ? 1 : 0, (sender, e) =>
+        ShowChoicePicker("video_hdr_display",
+            choices,
+            AndroidConnectionPreferences.ReadForceSdr(this) ? 1 : 0,
+            which =>
             {
-                AndroidConnectionPreferences.WriteForceSdr(this, e.Which == 1);
-                (sender as Dialog)?.Dismiss();
+                AndroidConnectionPreferences.WriteForceSdr(this, which == 1);
                 ShowSettings();
-            })!
-            .SetNegativeButton(AndroidStrings.Get("cancel"), (_, _) => { })!
-            .Show();
+            });
     }
 
     void ShowPictureModeDialog()
@@ -543,49 +545,42 @@ public sealed partial class SettingsActivity : Activity
             AndroidPictureMode.H264,
             AndroidPictureMode.RgbLossless
         ];
-        AndroidTheme.CreateDialogBuilder(this)
-            .SetTitle(AndroidStrings.Get("video_picture_mode"))!
-            .SetSingleChoiceItems(modes.Select(m => AndroidStrings.Get(PictureModeKey(m))).ToArray(),
-                Array.IndexOf(modes, OriginalPicturePreference.ReadMode(this)), (sender, e) =>
-                {
-                    OriginalPicturePreference.WriteMode(this, modes[e.Which]);
-                    (sender as Dialog)?.Dismiss();
-                    ShowSettings();
-                })!
-            .SetNegativeButton(AndroidStrings.Get("cancel"), (_, _) => { })!
-            .Show();
+        ShowChoicePicker("video_picture_mode",
+            modes.Select(m => AndroidStrings.Get(PictureModeKey(m))).ToArray(),
+            Array.IndexOf(modes, OriginalPicturePreference.ReadMode(this)),
+            which =>
+            {
+                OriginalPicturePreference.WriteMode(this, modes[which]);
+                ShowSettings();
+            });
     }
 
     void ShowAudioQualityDialog()
     {
         string[] modes = ["audio_quality_auto", "audio_quality_saver", "audio_quality_standard",
             "audio_quality_high", "audio_quality_lossless"];
-        AndroidTheme.CreateDialogBuilder(this)
-            .SetTitle(AndroidStrings.Get("audio_quality"))!
-            .SetSingleChoiceItems(modes.Select(AndroidStrings.Get).ToArray(), (int)AudioQualityPreference.Read(this), (sender, e) =>
+        ShowChoicePicker("audio_quality",
+            modes.Select(AndroidStrings.Get).ToArray(),
+            (int)AudioQualityPreference.Read(this),
+            which =>
             {
-                AudioQualityPreference.Write(this, (SystemAudioQuality)e.Which);
-                (sender as Dialog)?.Dismiss();
+                AudioQualityPreference.Write(this, (SystemAudioQuality)which);
                 ShowSettings();
-            })!
-            .SetNegativeButton(AndroidStrings.Get("cancel"), (_, _) => { })!
-            .Show();
+            });
     }
 
     void ShowLanguageDialog()
     {
         string[] labels = AndroidStrings.SupportedLanguages.Select(l => l.DisplayName).ToArray();
         int checkedIndex = Array.FindIndex(AndroidStrings.SupportedLanguages, l => l.Code == AndroidStrings.CurrentLanguage);
-        AndroidTheme.CreateDialogBuilder(this)
-            .SetTitle(AndroidStrings.Get("select_language"))!
-            .SetSingleChoiceItems(labels, checkedIndex, (sender, e) =>
+        ShowChoicePicker("select_language",
+            labels,
+            checkedIndex,
+            which =>
             {
-                AndroidStrings.SetLanguage(this, AndroidStrings.SupportedLanguages[e.Which].Code);
-                (sender as Dialog)?.Dismiss();
+                AndroidStrings.SetLanguage(this, AndroidStrings.SupportedLanguages[which].Code);
                 ShowSettings();
-            })!
-            .SetNegativeButton(AndroidStrings.Get("cancel"), (_, _) => { })!
-            .Show();
+            });
     }
 
     void ShowThemeDialog()
@@ -593,16 +588,14 @@ public sealed partial class SettingsActivity : Activity
         var modes = Enum.GetValues<AppThemeMode>();
         string[] labels = modes.Select(mode => AndroidStrings.Get(AndroidTheme.LabelKey(mode))).ToArray();
         int checkedIndex = Array.IndexOf(modes, AndroidTheme.CurrentMode);
-        AndroidTheme.CreateDialogBuilder(this)
-            .SetTitle(AndroidStrings.Get("select_theme"))!
-            .SetSingleChoiceItems(labels, checkedIndex, (sender, e) =>
+        ShowChoicePicker("select_theme",
+            labels,
+            checkedIndex,
+            which =>
             {
-                AndroidTheme.SetMode(this, modes[e.Which]);
-                (sender as Dialog)?.Dismiss();
+                AndroidTheme.SetMode(this, modes[which]);
                 ShowSettings();
-            })!
-            .SetNegativeButton(AndroidStrings.Get("cancel"), (_, _) => { })!
-            .Show();
+            });
     }
 
     void ShowDiagnosticsMenu()

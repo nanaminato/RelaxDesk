@@ -62,7 +62,7 @@
                     <StackPanel>
                         <TextBox x:Name="errorReport" IsReadOnly="True" TextWrapping="Wrap" MaxHeight="190"
                                  VerticalScrollBarVisibility="Auto" FontFamily="Consolas" />
-                        <WrapPanel>
+                        <WrapPanel Margin="0,8,0,0">
                             <Button x:Name="copyError" Content="{ui:Loc Viewer.CopyDiagnostics}" ToolTip="{ui:Loc Viewer.CopyDiagnosticsTip}" />
                             <Button x:Name="clearError" Content="{ui:Loc Viewer.ClearDetails}" />
                         </WrapPanel>
@@ -179,8 +179,14 @@
                                     <Label Style="{StaticResource FieldLabel}" Content="{ui:Loc Viewer.Password}" Target="{Binding ElementName=token}" />
                                     <PasswordBox x:Name="token" Grid.Column="1" />
                                 </Grid>
-                                <CheckBox x:Name="rememberCredentials" Content="{ui:Loc Viewer.RememberCredentials}" Margin="88,4,0,7"
-                                          ToolTip="{ui:Loc Viewer.RememberCredentialsTip}" />
+                                <Grid Style="{StaticResource FieldRow}">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" MinWidth="88" SharedSizeGroup="ConnectionLabel" />
+                                        <ColumnDefinition />
+                                    </Grid.ColumnDefinitions>
+                                    <CheckBox x:Name="rememberCredentials" Grid.Column="1" Content="{ui:Loc Viewer.RememberCredentials}" Margin="0,4,0,7"
+                                              ToolTip="{ui:Loc Viewer.RememberCredentialsTip}" />
+                                </Grid>
                                 <TextBlock Text="{ui:Loc Viewer.FirstConnectHint}" Foreground="{DynamicResource ControlTextSecondary}" FontSize="12" TextWrapping="Wrap" Margin="0,8,0,4" />
                                 <Expander x:Name="connectionHistoryPanel" Header="{ui:Loc Viewer.RecentConnections}" Margin="0,8,0,0">
                                     <StackPanel>
@@ -198,7 +204,8 @@
                             <TabItem x:Name="generalTab" Header="{ui:Loc Viewer.TabGeneral}" />
                             <TabItem Header="{ui:Loc Viewer.TabDisplay}">
                                 <StackPanel Margin="16,13">
-                                    <Label Content="{ui:Loc Viewer.AudioQuality}" Target="{Binding ElementName=audioQuality}" />
+                                    <Label Content="{ui:Loc Viewer.AudioQuality}" Target="{Binding ElementName=audioQuality}"
+                                           Padding="0" Margin="0,0,0,6" />
                                     <ComboBox x:Name="audioQuality" SelectedIndex="0" Margin="0,0,0,12">
                                         <ComboBoxItem Content="{ui:Loc Viewer.AudioQualityAutomatic}" />
                                         <ComboBoxItem Content="{ui:Loc Viewer.AudioQualitySaver}" />
@@ -247,20 +254,23 @@
                                     <ComboBox x:Name="videoMaximumHeight" SelectedValuePath="Tag" Margin="0,0,0,12" />
                                     <CheckBox x:Name="startFullScreen" Content="{ui:Loc Viewer.StartFullScreen}" IsChecked="True" />
                                     <CheckBox x:Name="verticalSync" Content="{ui:Loc Viewer.VerticalSync}" Margin="0,8,0,8" />
-                                    <Label Content="{ui:Loc Viewer.ScalingFilter}" Target="{Binding ElementName=videoScalingFilter}" />
+                                    <Label Content="{ui:Loc Viewer.ScalingFilter}" Target="{Binding ElementName=videoScalingFilter}"
+                                           Padding="0" Margin="0,0,0,6" />
                                     <ComboBox x:Name="videoScalingFilter" Margin="0,0,0,12">
                                         <ComboBoxItem Content="{ui:Loc Common.Automatic}" />
                                         <ComboBoxItem Content="{ui:Loc Viewer.ScalingLinear}" />
                                         <ComboBoxItem Content="{ui:Loc Viewer.ScalingNearestNeighbor}" />
                                     </ComboBox>
-                                    <Label Content="{ui:Loc Viewer.WindowsShortcuts}" Target="{Binding ElementName=windowsShortcuts}" />
+                                    <Label Content="{ui:Loc Viewer.WindowsShortcuts}" Target="{Binding ElementName=windowsShortcuts}"
+                                           Padding="0" Margin="0,0,0,6" />
                                     <ComboBox x:Name="windowsShortcuts" Margin="0,0,0,12">
                                         <ComboBoxItem Content="{ui:Loc Viewer.WindowsShortcutsFullScreen}" />
                                         <ComboBoxItem Content="{ui:Loc Viewer.WindowsShortcutsLocal}" />
                                         <ComboBoxItem Content="{ui:Loc Viewer.WindowsShortcutsRemote}" />
                                     </ComboBox>
                                     <StackPanel x:Name="encoderPreferenceSection">
-                                        <TextBlock Text="{ui:Loc Viewer.EncoderPreference}" />
+                                        <Label Content="{ui:Loc Viewer.EncoderPreference}" Target="{Binding ElementName=videoEncoderPreference}"
+                                               Padding="0" Margin="0,0,0,6" />
                                         <ComboBox x:Name="videoEncoderPreference" Margin="0,0,0,12"
                                                   AutomationProperties.Name="{ui:Loc Viewer.EncoderPreference}">
                                             <ComboBoxItem Content="{ui:Loc Viewer.DecodeAuto}" />
@@ -268,7 +278,8 @@
                                             <ComboBoxItem Content="{ui:Loc Viewer.DecodeSoftware}" />
                                         </ComboBox>
                                     </StackPanel>
-                                    <TextBlock Text="{ui:Loc Viewer.DecodeMode}" />
+                                    <Label Content="{ui:Loc Viewer.DecodeMode}" Target="{Binding ElementName=videoDecodeMode}"
+                                           Padding="0" Margin="0,0,0,6" />
                                     <ComboBox x:Name="videoDecodeMode" Margin="0,0,0,12">
                                         <ComboBoxItem Content="{ui:Loc Viewer.DecodeAuto}" />
                                         <ComboBoxItem Content="{ui:Loc Viewer.DecodeHardware}" />

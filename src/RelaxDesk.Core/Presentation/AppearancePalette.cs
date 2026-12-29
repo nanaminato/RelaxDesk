@@ -2,6 +2,45 @@ namespace RelaxDesk.Core.Presentation;
 
 public enum AppearanceTheme { Light, Dark, Forest, Peach }
 
+public sealed record SemanticPalette(
+    string DangerFill, string DangerFillHover, string DangerFillPressed,
+    string DangerSurface, string DangerSurfaceHover, string DangerSurfacePressed,
+    string DangerBorder, string DangerText,
+    string SuccessText, string WarningText,
+    string StatusSuccessDot, string StatusSuccessHalo,
+    string StatusInfoDot, string StatusInfoHalo,
+    string StatusProgressDot, string StatusProgressHalo,
+    string StatusWarningDot, string StatusWarningHalo,
+    string StatusErrorDot, string StatusErrorHalo,
+    string StatusNeutralDot, string StatusNeutralHalo)
+{
+    public static SemanticPalette For(AppearanceTheme theme) => theme switch
+    {
+        AppearanceTheme.Dark => new(
+            "#D94336", "#E05548", "#C43629",
+            "#462526", "#533031", "#633537",
+            "#805456", "#FFB4AC",
+            "#96DD92", "#FFCB82",
+            "#4ADE80", "#143B24",
+            "#60A5FA", "#172D4F",
+            "#38BDF8", "#123548",
+            "#FBBF24", "#422E12",
+            "#F87171", "#451C1E",
+            "#9CA3AF", "#2B3038"),
+        _ => new(
+            "#C42B1C", "#B22518", "#9E2115",
+            "#FDE7E9", "#FAD2D6", "#F9C9CE",
+            "#F4C7CC", "#A4262C",
+            "#296B38", "#825016",
+            "#16A34A", "#DCFCE7",
+            "#2563EB", "#DBEAFE",
+            "#0EA5E9", "#E0F2FE",
+            "#D97706", "#FEF3C7",
+            "#DC2626", "#FEE2E2",
+            "#94A3B8", "#F1F5F9")
+    };
+}
+
 public sealed record AppearancePalette(
     string Background, string Layer, string Surface, string Border,
     string Button, string Hover, string Pressed, string Accent,

@@ -33,6 +33,11 @@ internal sealed class GpuMediaNotice : Window
         AllowsTransparency = true;
         Background = Brushes.Transparent;
         SizeToContent = SizeToContent.WidthAndHeight;
+        UseLayoutRounding = true;
+        SnapsToDevicePixels = true;
+        TextOptions.SetTextFormattingMode(this, TextFormattingMode.Display);
+        FontFamily = Application.Current?.TryFindResource("FluentTextFont") as FontFamily ?? owner.FontFamily;
+        FontSize = 13;
         var text = new TextBlock { TextWrapping = TextWrapping.Wrap };
         text.SetResourceReference(TextBlock.ForegroundProperty, "ControlText");
         AutomationProperties.SetLiveSetting(text, AutomationLiveSetting.Polite);
@@ -41,7 +46,7 @@ internal sealed class GpuMediaNotice : Window
         {
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(8),
-            Padding = new Thickness(12, 8, 12, 8),
+            Padding = new Thickness(14, 9, 14, 9),
             Child = text
         };
         notice.SetResourceReference(Border.BackgroundProperty, "CardSurface");
@@ -77,7 +82,7 @@ internal sealed class GpuMediaNotice : Window
     {
         if (_handle == 0 || !_viewport.IsVisible || _owner.WindowState == WindowState.Minimized) return;
         MaxWidth = Math.Clamp(_viewport.ActualWidth - 32, 1, 620);
-        Point origin = _viewport.PointToScreen(new Point(Math.Max(0, (_viewport.ActualWidth - ActualWidth) / 2), 42));
+        Point origin = _viewport.PointToScreen(new Point(Math.Max(0, (_viewport.ActualWidth - ActualWidth) / 2), 48));
         SetWindowPos(_handle, 0, (int)Math.Round(origin.X), (int)Math.Round(origin.Y), 0, 0,
             0x0015); // SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE
     }

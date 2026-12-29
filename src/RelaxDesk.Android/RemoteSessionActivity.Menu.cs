@@ -141,6 +141,7 @@ public sealed partial class RemoteSessionActivity
         };
         input.SetMinLines(2);
         input.SetMaxLines(6);
+        AndroidTheme.StyleField(input, AndroidTheme.GetPalette(this));
         int pad = Dp(16);
         var container = new FrameLayout(this);
         container.SetPadding(pad, Dp(8), pad, 0);

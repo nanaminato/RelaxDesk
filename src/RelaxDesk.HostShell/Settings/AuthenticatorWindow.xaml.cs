@@ -9,7 +9,8 @@ internal sealed partial class AuthenticatorWindow : Window
     internal AuthenticatorWindow(ImageSource qrCode, string setupKey)
     {
         InitializeComponent();
-        DesktopAppearance.ApplyWindowChrome(this);
+        DesktopAppearance.ApplyWindowChrome(this, roundCorners: true);
+        FluentMotion.AttachDialogEntrance(this);
         MaxHeight = SystemParameters.WorkArea.Height;
         QrCode.Source = qrCode;
         SetupKey.Text = setupKey;

@@ -81,13 +81,19 @@ internal sealed partial class RelayServersView : UserControl
         _observed = sharedObserved ?? [];
         _confirmed = sharedConfirmed ?? [];
         var content = new StackPanel { Margin = new(20) };
-        Content = _scroll = new ScrollViewer { Content = content, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+        Content = _scroll = new ScrollViewer
+        {
+            Content = content,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
+        };
 
         content.Children.Add(_list);
         _list.Children.Add(LocalizedText.Bind(new TextBlock { FontWeight = FontWeights.SemiBold },
             nameof(TextBlock.Text), "Directory.SavedServers"));
         _list.Children.Add(_serverRows);
         _newServer = ActionButton("Directory.AddServer");
+        _newServer.SetResourceReference(FrameworkElement.StyleProperty, "PrimaryButton");
         _newServer.HorizontalAlignment = HorizontalAlignment.Left;
         _list.Children.Add(_newServer);
         _newServer.Click += (_, _) =>
@@ -116,6 +122,7 @@ internal sealed partial class RelayServersView : UserControl
         LocalizedText.Bind(_useSystemProxy, nameof(Content), "Directory.UseSystemProxy");
         _addPanel.Children.Add(_useSystemProxy);
         _add = ActionButton("Directory.AddServerAction");
+        _add.SetResourceReference(FrameworkElement.StyleProperty, "PrimaryButton");
         _addPanel.Children.Add(_add);
 
         content.Children.Add(_detail);
@@ -269,10 +276,41 @@ internal sealed partial class RelayServersView : UserControl
                 Text = named ? server.DisplayName : server.Origin.AbsoluteUri,
                 TextWrapping = TextWrapping.Wrap, FontWeight = FontWeights.SemiBold
             });
-            if (named) label.Children.Add(new TextBlock { Text = server.Origin.AbsoluteUri, TextWrapping = TextWrapping.Wrap });
-            label.Children.Add(LocalizedText.Bind(new TextBlock(), nameof(TextBlock.Text),
-                _observed.TryGetValue(Key(server), out var state) ? AccessKey(state) : "Directory.AccessUnchecked"));
-            var row = new Button { Tag = server, Content = label, Margin = new(0, 6, 0, 0), HorizontalContentAlignment = HorizontalAlignment.Left };
+            if (named)
+            {
+                var originText = new TextBlock { Text = server.Origin.AbsoluteUri, FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new(0, 2, 0, 0) };
+                originText.SetResourceReference(TextBlock.ForegroundProperty, "ControlTextSecondary");
+                label.Children.Add(originText);
+            }
+            var stateText = LocalizedText.Bind(new TextBlock { FontSize = 12, Margin = new(0, 2, 0, 0) }, nameof(TextBlock.Text),
+                _observed.TryGetValue(Key(server), out var state) ? AccessKey(state) : "Directory.AccessUnchecked");
+            stateText.SetResourceReference(TextBlock.ForegroundProperty, "ControlTextSecondary");
+            label.Children.Add(stateText);
+            var rowGrid = new Grid();
+            rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            Grid.SetColumn(label, 0);
+            var chevron = new TextBlock
+            {
+                Text = "\uE76C",
+                FontFamily = Application.Current?.TryFindResource("FluentIconFont") as System.Windows.Media.FontFamily
+                    ?? new System.Windows.Media.FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"),
+                FontSize = 11,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(10, 0, 0, 0)
+            };
+            chevron.SetResourceReference(TextBlock.ForegroundProperty, "ControlTextSecondary");
+            Grid.SetColumn(chevron, 1);
+            rowGrid.Children.Add(label);
+            rowGrid.Children.Add(chevron);
+            var row = new Button
+            {
+                Tag = server,
+                Content = rowGrid,
+                Margin = new(0, 6, 0, 0),
+                Padding = new Thickness(12, 9, 12, 9),
+                HorizontalContentAlignment = HorizontalAlignment.Stretch
+            };
             row.Click += (_, _) =>
             {
                 if (_useEditorDialogs) OpenEditorDialog(server, add: false);

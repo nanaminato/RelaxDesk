@@ -60,12 +60,20 @@ internal sealed class TransferProgressWindow : Window
         Width = 412;
         UseLayoutRounding = true;
         SnapsToDevicePixels = true;
-        FontFamily = new FontFamily("Segoe UI Variable Text, Segoe UI, Microsoft YaHei UI");
+        TextOptions.SetTextFormattingMode(this, TextFormattingMode.Display);
+        FontFamily = Application.Current?.TryFindResource("FluentTextFont") as FontFamily
+            ?? new FontFamily("Segoe UI Variable Text, Segoe UI, Microsoft YaHei UI");
         FontSize = 13;
 
         var workArea = SystemParameters.WorkArea;
         Left = Math.Max(workArea.Left + 12, workArea.Right - Width - 12);
         Top = Math.Max(workArea.Top + 12, workArea.Bottom - 200);
+        Loaded += (_, _) =>
+        {
+            var area = SystemParameters.WorkArea;
+            if (ActualHeight > 0)
+                Top = Math.Max(area.Top + 12, area.Bottom - ActualHeight - 12);
+        };
 
         _icon = new TextBlock
         {
@@ -217,8 +225,14 @@ internal sealed class TransferProgressWindow : Window
         }
         Point currentScreen = PointToScreen(e.GetPosition(this));
         DpiScale dpi = VisualTreeHelper.GetDpi(this);
-        Left = _dragStartLeft + (currentScreen.X - _dragStartScreen.X) / dpi.DpiScaleX;
-        Top = _dragStartTop + (currentScreen.Y - _dragStartScreen.Y) / dpi.DpiScaleY;
+        double nextLeft = _dragStartLeft + (currentScreen.X - _dragStartScreen.X) / dpi.DpiScaleX;
+        double nextTop = _dragStartTop + (currentScreen.Y - _dragStartScreen.Y) / dpi.DpiScaleY;
+        double minLeft = SystemParameters.VirtualScreenLeft;
+        double maxLeft = SystemParameters.VirtualScreenLeft + SystemParameters.VirtualScreenWidth - Math.Max(ActualWidth, Width);
+        double minTop = SystemParameters.VirtualScreenTop;
+        double maxTop = SystemParameters.VirtualScreenTop + SystemParameters.VirtualScreenHeight - Math.Max(ActualHeight, 80);
+        Left = Math.Clamp(nextLeft, minLeft, Math.Max(minLeft, maxLeft));
+        Top = Math.Clamp(nextTop, minTop, Math.Max(minTop, maxTop));
     }
 
     private void EndDrag()
@@ -285,7 +299,7 @@ internal sealed class TransferProgressWindow : Window
                 _bar.IsIndeterminate = false;
                 FluentMotion.AnimateProgress(_bar, 100, 140);
                 _bar.SetResourceReference(ProgressBar.ForegroundProperty, "SuccessText");
-                _badge.SetResourceReference(Border.BackgroundProperty, "ControlHover");
+                _badge.SetResourceReference(Border.BackgroundProperty, "StatusSuccessHalo");
                 _icon.SetResourceReference(TextBlock.ForegroundProperty, "SuccessText");
                 _icon.Text = "\uE73E";
                 SetIconMotion(false);

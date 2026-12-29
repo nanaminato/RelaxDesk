@@ -21,7 +21,7 @@ namespace RelaxDesk.Mobile;
 [Activity(
     Label = "RelaxDesk",
     Exported = false,
-    Theme = "@android:style/Theme.DeviceDefault.NoActionBar",
+    Theme = "@style/Theme.RelaxDesk",
     ScreenOrientation = ScreenOrientation.SensorLandscape,
     ConfigurationChanges = ConfigChanges.Orientation | ConfigChanges.ScreenSize | ConfigChanges.SmallestScreenSize | ConfigChanges.ScreenLayout | ConfigChanges.UiMode | ConfigChanges.Keyboard | ConfigChanges.KeyboardHidden)]
 public sealed partial class RemoteSessionActivity : Activity, ISurfaceHolderCallback

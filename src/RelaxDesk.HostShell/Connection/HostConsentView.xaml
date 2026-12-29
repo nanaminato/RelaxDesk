@@ -3,15 +3,34 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:ui="clr-namespace:RelaxDesk.SharedUI">
     <StackPanel>
-        <TextBlock Text="{ui:Loc Ui.HostConsentView.Text310}" FontSize="19" FontWeight="SemiBold" Foreground="{DynamicResource ControlText}" Margin="0,0,0,4" />
-        <TextBlock x:Name="Peer" FontSize="16" FontWeight="SemiBold" Foreground="{DynamicResource ControlText}" TextWrapping="Wrap" Margin="0,10,0,8" />
-        <TextBlock x:Name="Access" TextWrapping="Wrap" Foreground="{DynamicResource ControlTextSecondary}" />
-        <TextBlock Text="{ui:Loc Host.Device.RememberHint}" TextWrapping="Wrap" Margin="0,8,0,0"
-                   Foreground="{DynamicResource ControlTextSecondary}" Visibility="{Binding Visibility, ElementName=AllowAndRemember}" />
-        <WrapPanel Margin="0,14,0,0">
-            <Button x:Name="AllowAndRemember" Content="{ui:Loc Ui.HostConsentView.Text104}" Visibility="Collapsed" IsEnabled="False" />
-            <Button x:Name="Allow" Content="{ui:Loc Ui.HostConsentView.Text114}" />
-            <Button x:Name="Deny" Content="{ui:Loc Ui.HostConsentView.Text241}" />
+        <Grid Margin="0,0,0,12">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+            <Border Width="34" Height="34" CornerRadius="17" Background="{DynamicResource ControlSelection}"
+                    Margin="0,0,12,0" VerticalAlignment="Center">
+                <TextBlock Text="&#xE72E;" FontFamily="{StaticResource FluentIconFont}" FontSize="16"
+                           Foreground="{DynamicResource ControlAccentText}"
+                           HorizontalAlignment="Center" VerticalAlignment="Center" />
+            </Border>
+            <TextBlock Grid.Column="1" Text="{ui:Loc Ui.HostConsentView.Text310}" FontSize="18" FontWeight="SemiBold"
+                       Foreground="{DynamicResource ControlText}" VerticalAlignment="Center" TextWrapping="Wrap" />
+        </Grid>
+        <Border Background="{DynamicResource CardSurface}" BorderBrush="{DynamicResource CardBorder}"
+                BorderThickness="1" CornerRadius="8" Padding="14,12">
+            <StackPanel>
+                <TextBlock x:Name="Peer" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource ControlText}" TextWrapping="Wrap" />
+                <TextBlock x:Name="Access" TextWrapping="Wrap" Foreground="{DynamicResource ControlTextSecondary}" Margin="0,6,0,0" />
+                <TextBlock Text="{ui:Loc Host.Device.RememberHint}" TextWrapping="Wrap" Margin="0,8,0,0"
+                           FontSize="12.5" Foreground="{DynamicResource ControlTextSecondary}" Visibility="{Binding Visibility, ElementName=AllowAndRemember}" />
+            </StackPanel>
+        </Border>
+        <WrapPanel Margin="0,16,0,0" HorizontalAlignment="Right">
+            <Button x:Name="AllowAndRemember" Content="{ui:Loc Ui.HostConsentView.Text104}" Style="{StaticResource PrimaryButton}"
+                    Visibility="Collapsed" IsEnabled="False" Margin="0,0,8,0" />
+            <Button x:Name="Allow" Content="{ui:Loc Ui.HostConsentView.Text114}" Margin="0,0,8,0" />
+            <Button x:Name="Deny" Content="{ui:Loc Ui.HostConsentView.Text241}" Style="{StaticResource DangerButton}" Margin="0" />
         </WrapPanel>
     </StackPanel>
 </UserControl>

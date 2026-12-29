@@ -276,7 +276,7 @@ internal sealed class ClipboardPasteWindow : Window
                 _bar.IsIndeterminate = false;
                 FluentMotion.AnimateProgress(_bar, 100, 140);
                 _bar.SetResourceReference(ProgressBar.ForegroundProperty, "SuccessText");
-                _badge.SetResourceReference(Border.BackgroundProperty, "ControlHover");
+                _badge.SetResourceReference(Border.BackgroundProperty, "StatusSuccessHalo");
                 _icon.SetResourceReference(TextBlock.ForegroundProperty, "SuccessText");
                 _icon.Text = "\uE73E";
                 SetIconMotion(false);

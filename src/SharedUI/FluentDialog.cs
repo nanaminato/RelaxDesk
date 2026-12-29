@@ -26,7 +26,8 @@ internal static class FluentDialog
     {
         window.UseLayoutRounding = true;
         window.SnapsToDevicePixels = true;
-        window.FontFamily = DialogFontFamily;
+        TextOptions.SetTextFormattingMode(window, TextFormattingMode.Display);
+        window.FontFamily = Application.Current?.TryFindResource("FluentTextFont") as FontFamily ?? DialogFontFamily;
         window.FontSize = 14;
         window.SetResourceReference(Control.BackgroundProperty, "AppBackground");
         window.SetResourceReference(Control.ForegroundProperty, "ControlText");
@@ -220,7 +221,7 @@ internal static class FluentDialog
     {
         (string glyph, string fgKey, string bgKey) = tone switch
         {
-            FluentDialogTone.Warning => ("\uE7BA", "WarningText", "ControlHover"),
+            FluentDialogTone.Warning => ("\uE7BA", "WarningText", "StatusWarningHalo"),
             FluentDialogTone.Error => ("\uEA39", "DangerText", "DangerSurface"),
             FluentDialogTone.Security => ("\uE72E", "ControlAccentText", "ControlSelection"),
             FluentDialogTone.Question => ("\uE897", "ControlAccentText", "ControlSelection"),
@@ -230,7 +231,8 @@ internal static class FluentDialog
         var icon = new TextBlock
         {
             Text = glyph,
-            FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"),
+            FontFamily = Application.Current?.TryFindResource("FluentIconFont") as FontFamily
+                ?? new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"),
             FontSize = 16,
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center

@@ -98,6 +98,7 @@ internal static class DesktopAppearance
     internal static void Apply(Application app, AppearanceTheme theme)
     {
         var palette = AppearancePalette.For(theme);
+        var semantic = SemanticPalette.For(theme);
         bool dark = theme == AppearanceTheme.Dark;
         var brushes = new ResourceDictionary();
         void Add(string key, string hex) => AddColor(key, (Color)ColorConverter.ConvertFromString(hex));
@@ -134,25 +135,28 @@ internal static class DesktopAppearance
         Add("ControlTextSecondary", palette.Secondary);
         Add("ControlTextDisabled", palette.Muted);
         Add("SubtleDivider", palette.Border);
-        Add("DangerSurface", dark ? "#462526" : "#FDE7E9");
-        Add("DangerSurfaceHover", dark ? "#533031" : "#FAD2D6");
-        Add("DangerSurfacePressed", dark ? "#633537" : "#F9C9CE");
-        Add("DangerBorder", dark ? "#805456" : "#F4C7CC");
-        Add("DangerText", dark ? "#FFB4AC" : "#A4262C");
-        Add("SuccessText", dark ? "#96DD92" : "#296B38");
-        Add("WarningText", dark ? "#FFCB82" : "#825016");
-        Add("StatusSuccessDot", dark ? "#4ADE80" : "#16A34A");
-        Add("StatusSuccessHalo", dark ? "#143B24" : "#DCFCE7");
-        Add("StatusInfoDot", dark ? "#60A5FA" : "#2563EB");
-        Add("StatusInfoHalo", dark ? "#172D4F" : "#DBEAFE");
-        Add("StatusProgressDot", dark ? "#38BDF8" : "#0EA5E9");
-        Add("StatusProgressHalo", dark ? "#123548" : "#E0F2FE");
-        Add("StatusWarningDot", dark ? "#FBBF24" : "#D97706");
-        Add("StatusWarningHalo", dark ? "#422E12" : "#FEF3C7");
-        Add("StatusErrorDot", dark ? "#F87171" : "#DC2626");
-        Add("StatusErrorHalo", dark ? "#451C1E" : "#FEE2E2");
-        Add("StatusNeutralDot", dark ? "#9CA3AF" : "#94A3B8");
-        Add("StatusNeutralHalo", dark ? "#2B3038" : "#F1F5F9");
+        Add("DangerFill", semantic.DangerFill);
+        Add("DangerFillHover", semantic.DangerFillHover);
+        Add("DangerFillPressed", semantic.DangerFillPressed);
+        Add("DangerSurface", semantic.DangerSurface);
+        Add("DangerSurfaceHover", semantic.DangerSurfaceHover);
+        Add("DangerSurfacePressed", semantic.DangerSurfacePressed);
+        Add("DangerBorder", semantic.DangerBorder);
+        Add("DangerText", semantic.DangerText);
+        Add("SuccessText", semantic.SuccessText);
+        Add("WarningText", semantic.WarningText);
+        Add("StatusSuccessDot", semantic.StatusSuccessDot);
+        Add("StatusSuccessHalo", semantic.StatusSuccessHalo);
+        Add("StatusInfoDot", semantic.StatusInfoDot);
+        Add("StatusInfoHalo", semantic.StatusInfoHalo);
+        Add("StatusProgressDot", semantic.StatusProgressDot);
+        Add("StatusProgressHalo", semantic.StatusProgressHalo);
+        Add("StatusWarningDot", semantic.StatusWarningDot);
+        Add("StatusWarningHalo", semantic.StatusWarningHalo);
+        Add("StatusErrorDot", semantic.StatusErrorDot);
+        Add("StatusErrorHalo", semantic.StatusErrorHalo);
+        Add("StatusNeutralDot", semantic.StatusNeutralDot);
+        Add("StatusNeutralHalo", semantic.StatusNeutralHalo);
 
         int index = activeBrushes is null ? -1 : app.Resources.MergedDictionaries.IndexOf(activeBrushes);
         if (index >= 0)

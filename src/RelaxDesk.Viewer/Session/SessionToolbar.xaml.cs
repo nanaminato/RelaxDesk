@@ -805,12 +805,12 @@ internal sealed partial class SessionToolbar : Window, IDisposable
         {
             _collapseAnimationGeneration++;
             ApplyBarChrome(true, nextLeft, nextTop, nextWidth, nextHeight, dpi);
-            FluentMotion.PlaySlideIn(bar, offsetY: -ExpandedHeight, durationMs: 170);
+            FluentMotion.PlaySlideIn(bar, offsetY: -expandedHeight, durationMs: 170);
         }
         else
         {
             int generation = ++_collapseAnimationGeneration;
-            FluentMotion.PlaySlideOut(bar, offsetY: -ExpandedHeight, durationMs: 140, onCompleted: () =>
+            FluentMotion.PlaySlideOut(bar, offsetY: -expandedHeight, durationMs: 140, onCompleted: () =>
             {
                 if (_disposed || _expanded || generation != _collapseAnimationGeneration) return;
                 FluentMotion.ClearMotionState(bar);

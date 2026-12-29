@@ -93,7 +93,9 @@
                 <MenuItem x:Name="statistics" Header="{ui:Loc Ui.SessionToolbar.Text489}" IsEnabled="False">
                     <MenuItem.Icon><TextBlock Text="&#xE9D9;" FontFamily="{StaticResource IconFont}" FontSize="16" /></MenuItem.Icon>
                 </MenuItem>
-                <MenuItem x:Name="showStatisticsHud" Header="{ui:Loc Viewer.ShowStatisticsHud}" IsEnabled="False" IsCheckable="True" />
+                <MenuItem x:Name="showStatisticsHud" Header="{ui:Loc Viewer.ShowStatisticsHud}" IsEnabled="False" IsCheckable="True">
+                    <MenuItem.Icon><TextBlock Text="&#xE9D2;" FontFamily="{StaticResource IconFont}" FontSize="16" /></MenuItem.Icon>
+                </MenuItem>
             </ContextMenu>
         </Border.Tag>
         <StackPanel x:Name="bar">
@@ -109,7 +111,7 @@
                 <Border DockPanel.Dock="Left" Style="{StaticResource BarDivider}" />
                 <Border x:Name="dragRegion" Background="Transparent" Cursor="SizeWE" CornerRadius="4" ToolTip="{ui:Loc Ui.SessionToolbar.Text190}">
                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="8,0">
-                        <Ellipse Width="7" Height="7" Fill="{DynamicResource SuccessText}" VerticalAlignment="Center" Margin="0,1,8,0" />
+                        <Ellipse Width="7" Height="7" Fill="{DynamicResource StatusSuccessDot}" VerticalAlignment="Center" Margin="0,1,8,0" />
                         <TextBlock x:Name="endpoint" Foreground="{DynamicResource ControlText}" FontWeight="SemiBold" VerticalAlignment="Center"
                                    MaxWidth="260" TextTrimming="CharacterEllipsis" TextAlignment="Center" />
                     </StackPanel>

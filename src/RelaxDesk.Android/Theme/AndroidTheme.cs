@@ -67,13 +67,14 @@ internal static class AndroidTheme
     static ThemePalette MakePalette(AppearanceTheme theme)
     {
         var p = AppearancePalette.For(theme);
+        var s = SemanticPalette.For(theme);
         bool light = theme != AppearanceTheme.Dark;
-        Color successBg = Color.ParseColor(light ? "#E7F6EC" : "#173D2A");
-        Color successText = Color.ParseColor(light ? "#0E6B33" : "#7DDB9F");
-        Color warningBg = Color.ParseColor(light ? "#FFF4CE" : "#43351A");
-        Color warningText = Color.ParseColor(light ? "#7A4D00" : "#F2C66D");
-        Color dangerSubtleBg = Color.ParseColor(light ? "#FDE7E9" : "#482321");
-        Color dangerSubtleText = Color.ParseColor(light ? "#B3261E" : "#FFB4AB");
+        Color successBg = Color.ParseColor(s.StatusSuccessHalo);
+        Color successText = Color.ParseColor(s.SuccessText);
+        Color warningBg = Color.ParseColor(s.StatusWarningHalo);
+        Color warningText = Color.ParseColor(s.WarningText);
+        Color dangerSubtleBg = Color.ParseColor(s.DangerSurface);
+        Color dangerSubtleText = Color.ParseColor(s.DangerText);
         return new(
             IsLight: light,
             PageBackground: Color.ParseColor(p.Background),
@@ -90,7 +91,7 @@ internal static class AndroidTheme
             AccentText: Color.White,
             AccentSubtleBg: Color.ParseColor(p.Selection),
             AccentSubtleText: Color.ParseColor(p.AccentText),
-            DangerBg: Color.ParseColor("#C42B1C"),
+            DangerBg: Color.ParseColor(s.DangerFill),
             DangerText: Color.White,
             OverlayScrim: Color.ParseColor(p.Background),
             SessionPillBg: Color.ParseColor(p.Surface),
@@ -182,14 +183,37 @@ internal static class AndroidTheme
         if (window is null) return;
 
         bool light = !immersiveDark && IsLight(activity);
+        var palette = GetPalette(activity);
         if (OperatingSystem.IsAndroidVersionAtLeast(30))
         {
+            if (!OperatingSystem.IsAndroidVersionAtLeast(35))
+            {
+                window.SetDecorFitsSystemWindows(false);
+#pragma warning disable CA1422
+                window.SetStatusBarColor(immersiveDark ? Color.Black : Color.Transparent);
+                window.SetNavigationBarColor(immersiveDark ? Color.Black : Color.Transparent);
+#pragma warning restore CA1422
+            }
             var controller = window.InsetsController;
             if (controller is not null)
             {
                 int mask = (int)(WindowInsetsControllerAppearance.LightStatusBars | WindowInsetsControllerAppearance.LightNavigationBars);
                 controller.SetSystemBarsAppearance(light ? mask : 0, mask);
             }
+        }
+        else
+        {
+#pragma warning disable CA1422, CS0618
+            window.SetStatusBarColor(immersiveDark ? Color.Black : palette.PageBackground);
+            window.SetNavigationBarColor(immersiveDark ? Color.Black : palette.PageBackground);
+            var decor = window.DecorView;
+            var flags = decor.SystemUiFlags;
+            if (light)
+                flags |= SystemUiFlags.LightStatusBar | SystemUiFlags.LightNavigationBar;
+            else
+                flags &= ~(SystemUiFlags.LightStatusBar | SystemUiFlags.LightNavigationBar);
+            decor.SystemUiFlags = flags;
+#pragma warning restore CA1422, CS0618
         }
     }
 

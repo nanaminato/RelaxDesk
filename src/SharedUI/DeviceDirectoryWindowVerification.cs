@@ -100,6 +100,7 @@ internal sealed partial class DeviceDirectoryWindow
             {
                 try
                 {
+                    if (dialog._enabled.Parent is null) throw new InvalidOperationException("Directory enable checkbox is not mounted");
                     if (dialog._origin.IsEnabled) throw new InvalidOperationException("Directory should be disabled by default");
                     dialog._enabled.IsChecked = true;
                     if (dialog._useSystemProxy.IsChecked != true || !dialog._useSystemProxy.IsEnabled)

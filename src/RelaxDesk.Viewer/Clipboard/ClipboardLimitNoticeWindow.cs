@@ -45,18 +45,22 @@ internal sealed class ClipboardLimitNoticeWindow : Window
         Width = 420;
         UseLayoutRounding = true;
         SnapsToDevicePixels = true;
-        FontFamily = new FontFamily("Segoe UI Variable Text, Segoe UI, Microsoft YaHei UI");
+        TextOptions.SetTextFormattingMode(this, TextFormattingMode.Display);
+        FontFamily = Application.Current?.TryFindResource("FluentTextFont") as FontFamily
+            ?? new FontFamily("Segoe UI Variable Text, Segoe UI, Microsoft YaHei UI");
         FontSize = 13;
 
+        var iconFont = Application.Current?.TryFindResource("FluentIconFont") as FontFamily
+            ?? new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets");
         var icon = new TextBlock
         {
             Text = "\uE7BA",
-            FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"),
+            FontFamily = iconFont,
             FontSize = 15,
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center
         };
-        icon.SetResourceReference(TextBlock.ForegroundProperty, "DangerText");
+        icon.SetResourceReference(TextBlock.ForegroundProperty, "WarningText");
 
         var badge = new Border
         {
@@ -67,7 +71,7 @@ internal sealed class ClipboardLimitNoticeWindow : Window
             VerticalAlignment = VerticalAlignment.Top,
             Child = icon
         };
-        badge.SetResourceReference(Border.BackgroundProperty, "DangerSurface");
+        badge.SetResourceReference(Border.BackgroundProperty, "StatusWarningHalo");
 
         var titleText = new TextBlock
         {
@@ -97,15 +101,17 @@ internal sealed class ClipboardLimitNoticeWindow : Window
         _closeButton = new Button
         {
             Content = "\uE8BB",
-            FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"),
+            FontFamily = iconFont,
             FontSize = 10,
             Width = 26,
             Height = 26,
             MinHeight = 26,
             Padding = new Thickness(0),
             Margin = new Thickness(8, 0, 0, 0),
+            BorderThickness = new Thickness(0),
+            Background = Brushes.Transparent,
             VerticalAlignment = VerticalAlignment.Top,
-            Cursor = Cursors.Arrow
+            Cursor = Cursors.Hand
         };
         _closeButton.Click += (_, _) => DismissSmoothly();
 

@@ -23,7 +23,7 @@ namespace RelaxDesk.Mobile;
     Label = "RelaxDesk",
     MainLauncher = true,
     Exported = true,
-    Theme = "@android:style/Theme.DeviceDefault.NoActionBar",
+    Theme = "@style/Theme.RelaxDesk",
     ConfigurationChanges = ConfigChanges.Orientation | ConfigChanges.ScreenSize | ConfigChanges.SmallestScreenSize | ConfigChanges.ScreenLayout | ConfigChanges.UiMode)]
 public sealed partial class MainActivity : Activity
 {
@@ -851,6 +851,13 @@ public sealed partial class MainActivity : Activity
             {
                 var bars = insets.GetInsets(WindowInsets.Type.SystemBars() | WindowInsets.Type.DisplayCutout());
                 onInsets(bars.Top, bars.Bottom, bars.Left, bars.Right);
+            }
+            else
+            {
+#pragma warning disable CA1422
+                onInsets(insets.SystemWindowInsetTop, insets.SystemWindowInsetBottom,
+                    insets.SystemWindowInsetLeft, insets.SystemWindowInsetRight);
+#pragma warning restore CA1422
             }
             return insets;
         }

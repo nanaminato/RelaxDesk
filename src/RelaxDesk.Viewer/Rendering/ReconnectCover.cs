@@ -34,12 +34,23 @@ internal sealed class ReconnectCover : Window
         ShowActivated = false;
         ShowInTaskbar = false;
         AllowsTransparency = true;
-        Background = Brushes.Black;
+        UseLayoutRounding = true;
+        SnapsToDevicePixels = true;
+        TextOptions.SetTextFormattingMode(this, TextFormattingMode.Display);
+        FontFamily = Application.Current?.TryFindResource("FluentTextFont") as FontFamily ?? viewer.FontFamily;
+        if (frame is null) SetResourceReference(BackgroundProperty, "AppBackground");
+        else Background = Brushes.Black;
         Width = Math.Max(1, viewport.ActualWidth);
         Height = Math.Max(1, viewport.ActualHeight);
 
         _still = new Image { Source = frame, Stretch = Stretch.Uniform, Opacity = .52 };
-        var label = new TextBlock { TextWrapping = TextWrapping.Wrap, FontSize = 16, FontWeight = FontWeights.SemiBold };
+        var label = new TextBlock
+        {
+            TextWrapping = TextWrapping.Wrap,
+            TextAlignment = TextAlignment.Center,
+            FontSize = 16,
+            FontWeight = FontWeights.SemiBold
+        };
         label.SetResourceReference(TextBlock.ForegroundProperty, "ControlText");
         LocalizedText.Bind(label, "Text", signingIn ? "Viewer.WaitingForDesktop" : "Viewer.Reconnecting");
         CancelButton = new Button { HorizontalAlignment = HorizontalAlignment.Center, Padding = new Thickness(16, 5, 16, 5) };
@@ -48,6 +59,7 @@ internal sealed class ReconnectCover : Window
         _card = new Border
         {
             HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
+            MinWidth = 280, MaxWidth = 420, Margin = new Thickness(24),
             CornerRadius = new CornerRadius(10), Padding = new Thickness(24, 20, 24, 18),
             BorderThickness = new Thickness(1),
             Effect = new DropShadowEffect

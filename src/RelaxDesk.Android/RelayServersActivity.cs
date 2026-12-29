@@ -21,7 +21,7 @@ using Resource = RelaxDesk.Android.Resource;
 namespace RelaxDesk.Mobile;
 
 /// <summary>Adds, edits, removes and activates Relay servers for the Android Viewer.</summary>
-[Activity(Exported = false, EnableOnBackInvokedCallback = true, Theme = "@android:style/Theme.DeviceDefault.NoActionBar",
+[Activity(Exported = false, EnableOnBackInvokedCallback = true, Theme = "@style/Theme.RelaxDesk",
     ConfigurationChanges = ConfigChanges.Orientation | ConfigChanges.ScreenSize | ConfigChanges.SmallestScreenSize |
         ConfigChanges.ScreenLayout | ConfigChanges.UiMode)]
 public sealed class RelayServersActivity : Activity
@@ -66,6 +66,13 @@ public sealed class RelayServersActivity : Activity
         base.OnResume();
         if (resumed && current is not null && operation is null) _ = RefreshAccessAsync();
         else resumed = true;
+    }
+
+    public override void OnConfigurationChanged(Configuration newConfig)
+    {
+        base.OnConfigurationChanged(newConfig);
+        if (operation is null)
+            Show(current, adding: current is null && origin is not null);
     }
 
     protected override void OnDestroy()
@@ -143,10 +150,10 @@ public sealed class RelayServersActivity : Activity
             if (current is null)
             {
                 var add = FluentUi.Button(this, palette, AndroidStrings.Get("Directory.AddServer"), primary: true,
-                    heightDp: 36, textSp: 13);
-                add.SetPadding(Dp(12), 0, Dp(12), 0);
+                    heightDp: 44, textSp: 13.5f);
+                add.SetPadding(Dp(14), 0, Dp(14), 0);
                 add.Click += (_, _) => Show(adding: true);
-                bar.AddView(add, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, Dp(36)));
+                bar.AddView(add, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, Dp(44)));
                 navigation.Add(add);
             }
             else

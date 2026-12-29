@@ -6,22 +6,22 @@
         Icon="/RelaxDesk.HostShell;component/Assets/host.ico"
         SizeToContent="Height" ResizeMode="NoResize" ShowInTaskbar="False"
         WindowStartupLocation="CenterOwner" Background="{DynamicResource AppBackground}" Foreground="{DynamicResource ControlText}"
-        FontFamily="Segoe UI Variable Text, Segoe UI, Microsoft YaHei UI" FontSize="13"
+        FontFamily="{StaticResource FluentTextFont}" FontSize="14"
         FocusManager.FocusedElement="{Binding ElementName=Code}"
         UseLayoutRounding="True" SnapsToDevicePixels="True" TextOptions.TextFormattingMode="Display">
     <DockPanel Background="{Binding Background, RelativeSource={RelativeSource AncestorType=Window}}">
         <Border DockPanel.Dock="Bottom" Background="{DynamicResource LayerSurface}" BorderBrush="{DynamicResource CardBorder}" BorderThickness="0,1,0,0">
             <DockPanel Margin="24,12">
                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                    <Button Content="{ui:Loc Admission.Cancel}" IsCancel="True" MinWidth="76" Margin="0,0,8,0" />
                     <Button x:Name="Enable" Content="{ui:Loc Admission.EnableTotp}" IsDefault="True"
-                            Style="{StaticResource PrimaryButton}" MinWidth="110" Margin="0" />
+                            Style="{StaticResource PrimaryButton}" MinWidth="110" Margin="0,0,8,0" />
+                    <Button Content="{ui:Loc Admission.Cancel}" IsCancel="True" MinWidth="84" Margin="0" />
                 </StackPanel>
             </DockPanel>
         </Border>
         <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
             <StackPanel Margin="24,20">
-                <TextBlock Text="{ui:Loc Admission.TotpSettings}" FontSize="24" FontWeight="SemiBold" />
+                <TextBlock Text="{ui:Loc Admission.TotpSettings}" FontSize="20" FontWeight="SemiBold" />
                 <TextBlock Text="{ui:Loc Admission.TotpSetup}" Margin="0,7,0,18"
                            Foreground="{DynamicResource ControlTextSecondary}" TextWrapping="Wrap" />
                 <Border Background="{DynamicResource CardSurface}" BorderBrush="{DynamicResource CardBorder}" BorderThickness="1" CornerRadius="8" Padding="16">

@@ -513,7 +513,7 @@ public sealed partial class ComputerManagerWindow : Window
         Item("Devices.Rename", "\uE8AC", () => Rename(device));
         Item("Devices.ExportConnection", "\uE74E", () => ExportConnection(device));
         Item(device.Favorite ? "Devices.Unfavorite" : "Devices.Favorite", device.Favorite ? "\uE735" : "\uE734", () => ChangeDevice(device.Id, entry => entry with { Favorite = !entry.Favorite }));
-        if (ActualWidth >= 790)
+        if (ActualWidth >= 900)
             Item("Devices.Details", "\uE946", () =>
             {
                 _detailId = device.Id;
@@ -531,7 +531,7 @@ public sealed partial class ComputerManagerWindow : Window
     private void UpdateDetails()
     {
         if (detailPanel is null) return;
-        if (settings.IsChecked == true || ActualWidth < 790 || _detailId is not { } id || !_cards.TryGetValue(id, out var card))
+        if (settings.IsChecked == true || ActualWidth < 900 || _detailId is not { } id || !_cards.TryGetValue(id, out var card))
         {
             detailPanel.Visibility = Visibility.Collapsed;
             detailPanel.DataContext = null;
@@ -788,7 +788,7 @@ public sealed partial class ComputerManagerWindow : Window
         public SavedComputer Device { get; } = device;
         public string Name => Device.Name;
         public string Address => Device.Address;
-        public string FavoriteMark => Device.Favorite ? "★" : "";
+        public string FavoriteMark => Device.Favorite ? "\uE735" : "";
         private string _status = "";
         public string Status => _status;
         public Brush StatusColor { get; private set; } = ResolveStatusBrush("");

@@ -58,15 +58,10 @@ internal sealed partial class DeviceDirectoryWindow : Window
     {
         Owner = owner;
         _viewer = viewer;
-        if (viewer)
-        {
-            // The directory uses the shared defaults instead of the Viewer's control overrides.
-            Resources.MergedDictionaries.Add(new ResourceDictionary
-            {
-                Source = new Uri("/RelaxDesk.Viewer;component/Themes/ModernTheme.xaml", UriKind.Relative)
-            });
-        }
+        Icon = owner.Icon;
         UseLayoutRounding = true;
+        SnapsToDevicePixels = true;
+        System.Windows.Media.TextOptions.SetTextFormattingMode(this, System.Windows.Media.TextFormattingMode.Display);
         _writeSettings = writeSettings;
         _saved = saved;
         _selected = selected;
@@ -89,12 +84,38 @@ internal sealed partial class DeviceDirectoryWindow : Window
         ResizeMode = ResizeMode.NoResize;
         SetResourceReference(BackgroundProperty, "AppBackground");
         SetResourceReference(ForegroundProperty, "ControlText");
-        DesktopAppearance.ApplyWindowChrome(this);
+        DesktopAppearance.ApplyWindowChrome(this, roundCorners: true);
+        FluentMotion.AttachDialogEntrance(this);
         FontFamily = owner.FontFamily;
         FontSize = owner.FontSize;
-        var content = new StackPanel { Margin = new(20) };
-        MaxHeight = SystemParameters.WorkArea.Height * 0.95;
-        Content = new ScrollViewer { Content = content, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+        var root = new Grid();
+        root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        var content = new StackPanel { Margin = new(24, 20, 24, 18) };
+        MaxHeight = SystemParameters.WorkArea.Height * 0.9;
+        var scroll = new ScrollViewer
+        {
+            Content = content,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
+        };
+        var bodyHost = new Border { Child = scroll };
+        bodyHost.SetResourceReference(Border.BackgroundProperty, "CardSurface");
+        Grid.SetRow(bodyHost, 0);
+        root.Children.Add(bodyHost);
+
+        var divider = new Border { Height = 1 };
+        divider.SetResourceReference(Border.BackgroundProperty, "SubtleDivider");
+        Grid.SetRow(divider, 1);
+        root.Children.Add(divider);
+
+        var actions = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+        var footer = new Border { Padding = new Thickness(24, 14, 24, 14), Child = actions };
+        footer.SetResourceReference(Border.BackgroundProperty, "LayerSurface");
+        Grid.SetRow(footer, 2);
+        root.Children.Add(footer);
+        Content = root;
         _enabled.IsChecked = current is not null || rememberServer is not null;
         LocalizedText.Bind(_enabled, nameof(Content), "Directory.UseServer");
         if (viewer)
@@ -174,9 +195,11 @@ internal sealed partial class DeviceDirectoryWindow : Window
         }
         else
         {
+            _enabled.Margin = new Thickness(0, 0, 0, 8);
+            content.Children.Add(_enabled);
             _origin.Text = current?.Origin.AbsoluteUri ?? "";
             Field(content, _origin, "Directory.Origin");
-            content.Children.Add(LocalizedText.Bind(new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new(0, 6, 0, 0) },
+            content.Children.Add(LocalizedText.Bind(new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new(0, 2, 0, 6) },
                 nameof(TextBlock.Text), "Directory.AutoId"));
             _useSystemProxy.IsChecked = current?.UseSystemProxy ?? true;
             LocalizedText.Bind(_useSystemProxy, nameof(Content), "Directory.UseSystemProxy");
@@ -192,15 +215,13 @@ internal sealed partial class DeviceDirectoryWindow : Window
             content.Children.Add(_fingerprint);
         }
         content.Children.Add(_status);
-        var actions = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
-        _save = ActionButton("Directory.Save");
-        _connect = ActionButton(rememberServer is null ? "Directory.ConnectRelay" : "Directory.UseDevice");
+        _save = ActionButton("Directory.Save", primary: selected is null);
+        _connect = ActionButton(rememberServer is null ? "Directory.ConnectRelay" : "Directory.UseDevice", primary: selected is not null);
         if (selected is not null) actions.Children.Add(_connect);
-        var cancel = ActionButton("Common.Cancel");
+        var cancel = ActionButton("Common.Cancel", last: true);
         cancel.IsCancel = true;
         actions.Children.Add(_save);
         actions.Children.Add(cancel);
-        content.Children.Add(actions);
 
         _enabled.Checked += (_, _) => UpdateControls();
         _enabled.Unchecked += (_, _) => { ResetLookup(); UpdateControls(); };
@@ -241,14 +262,25 @@ internal sealed partial class DeviceDirectoryWindow : Window
 
     private static void Field(Panel panel, TextBox input, string key)
     {
-        var label = new Label { Target = input, Margin = new(0, 5, 0, 0) };
+        var label = new Label { Target = input, Padding = new Thickness(0), Margin = new(0, 6, 0, 4) };
         LocalizedText.Bind(label, nameof(Content), key);
+        input.Margin = new Thickness(0, 0, 0, 6);
         panel.Children.Add(label);
         panel.Children.Add(input);
     }
 
-    private static Button ActionButton(string key) => LocalizedText.Bind(
-        new Button { MinWidth = 90, Padding = new(10, 4, 10, 4), Margin = new(0, 8, 6, 0) }, nameof(Content), key);
+    private static Button ActionButton(string key, bool primary = false, bool last = false)
+    {
+        var button = LocalizedText.Bind(
+            new Button
+            {
+                MinWidth = 96,
+                Padding = new(14, 6, 14, 6),
+                Margin = last ? new Thickness(0) : new Thickness(0, 0, 8, 0)
+            }, nameof(Content), key);
+        if (primary) button.SetResourceReference(FrameworkElement.StyleProperty, "PrimaryButton");
+        return button;
+    }
 
     private static Button CompactActionButton(string key) => LocalizedText.Bind(
         new Button

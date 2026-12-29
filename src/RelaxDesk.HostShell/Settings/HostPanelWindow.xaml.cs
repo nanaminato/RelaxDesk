@@ -8,7 +8,8 @@ internal sealed partial class HostPanelWindow : Window
     internal HostPanelWindow(Window owner, string title, UIElement body)
     {
         InitializeComponent();
-        DesktopAppearance.ApplyWindowChrome(this);
+        DesktopAppearance.ApplyWindowChrome(this, roundCorners: true);
+        FluentMotion.AttachDialogEntrance(this);
         if (owner.WindowState == WindowState.Minimized)
             WindowStartupLocation = WindowStartupLocation.CenterScreen;
         else

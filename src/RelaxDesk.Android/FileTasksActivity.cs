@@ -11,7 +11,10 @@ using Resource = RelaxDesk.Android.Resource;
 
 namespace RelaxDesk.Mobile;
 
-[Activity(Exported = false, Theme = "@android:style/Theme.DeviceDefault.NoActionBar")]
+[Activity(Exported = false, Theme = "@style/Theme.RelaxDesk",
+    ConfigurationChanges = global::Android.Content.PM.ConfigChanges.Orientation | global::Android.Content.PM.ConfigChanges.ScreenSize |
+        global::Android.Content.PM.ConfigChanges.SmallestScreenSize | global::Android.Content.PM.ConfigChanges.ScreenLayout |
+        global::Android.Content.PM.ConfigChanges.UiMode)]
 public sealed class FileTasksActivity : Activity
 {
     readonly Handler main = new(Looper.MainLooper!);
@@ -47,6 +50,8 @@ public sealed class FileTasksActivity : Activity
         back.Click += (_, _) => Finish();
         header.AddView(back);
         var title = FluentUi.Text(this, T("title"), 22, colors.PrimaryText, true);
+        title.SetSingleLine(true);
+        title.Ellipsize = global::Android.Text.TextUtils.TruncateAt.End;
         header.AddView(title, new Layout(0, -2, 1) { LeftMargin = Dp(6) });
         sessionButton = FluentUi.IconButton(this, colors, Resource.Drawable.ic_fluent_desktop_24, T("return"), colors.AccentSubtleText);
         sessionButton.Click += (_, _) =>
@@ -97,8 +102,17 @@ public sealed class FileTasksActivity : Activity
                 Refresh(force: true);
                 scroll.ScrollTo(0, 0);
             };
-            filters.AddView(tab, new Layout(0, Dp(40), 1));
+            filters.AddView(tab, new Layout(0, Dp(44), 1));
         }
+    }
+
+    public override void OnConfigurationChanged(Configuration newConfig)
+    {
+        base.OnConfigurationChanged(newConfig);
+        colors = AndroidTheme.GetPalette(this);
+        AndroidTheme.ApplyWindowChrome(this);
+        RenderFilters();
+        Refresh(force: true);
     }
 
     protected override void OnStart()

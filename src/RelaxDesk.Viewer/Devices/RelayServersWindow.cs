@@ -15,18 +15,19 @@ internal sealed class RelayServersWindow : Window
         Func<DeviceDirectorySettings, CancellationToken, Task<ViewerAccessState?>>? accessStatus = null)
     {
         Owner = owner;
+        Icon = owner.Icon;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         Width = 560;
         SizeToContent = SizeToContent.Height;
         ResizeMode = ResizeMode.NoResize;
         MaxHeight = SystemParameters.WorkArea.Height * 0.95;
-        Resources.MergedDictionaries.Add(new ResourceDictionary
-        {
-            Source = new Uri("/RelaxDesk.Viewer;component/Themes/ModernTheme.xaml", UriKind.Relative)
-        });
+        UseLayoutRounding = true;
+        SnapsToDevicePixels = true;
+        System.Windows.Media.TextOptions.SetTextFormattingMode(this, System.Windows.Media.TextFormattingMode.Display);
         SetResourceReference(BackgroundProperty, "AppBackground");
         SetResourceReference(ForegroundProperty, "ControlText");
-        DesktopAppearance.ApplyWindowChrome(this);
+        DesktopAppearance.ApplyWindowChrome(this, roundCorners: true);
+        FluentMotion.AttachDialogEntrance(this);
         FontFamily = owner.FontFamily;
         FontSize = owner.FontSize;
         LocalizedText.Bind(this, nameof(Title), "Directory.ServerManagerTitle");
