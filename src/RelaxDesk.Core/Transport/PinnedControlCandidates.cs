@@ -12,6 +12,7 @@ internal static class PinnedControlCandidates
 {
     internal sealed record Path(SslStream Stream, IPAddress Address, int Port, ConnectionEndpoint Source) : IDisposable
     {
+        public bool GenerationBound { get; init; }
         public void Dispose() => Stream.Dispose();
     }
 
@@ -91,7 +92,10 @@ internal static class PinnedControlCandidates
                                     {
                                         TargetHost = "RelaxDesk", EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13
                                     }, dialToken);
-                                    var verified = new Path(tls, candidate.DirectPeerAddress!, endpoint.Port, endpoint);
+                                    var verified = new Path(tls, candidate.DirectPeerAddress!, endpoint.Port, endpoint)
+                                    {
+                                        GenerationBound = expiry.CanBeCanceled
+                                    };
                                     tls = null;
                                     return verified;
                                 }

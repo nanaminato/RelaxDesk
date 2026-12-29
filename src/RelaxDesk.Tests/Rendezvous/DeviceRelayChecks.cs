@@ -613,7 +613,9 @@ internal static partial class DeviceRelayChecks
                 try { candidates = await ApprovedCandidateQuery.Fetch(route, approved, AddressFamilyPreference.IPv4Only, ct); break; }
                 catch (IOException) when (attempt < 5 && !ct.IsCancellationRequested) { await Task.Delay(100, ct); }
             }
-            if (!candidates.Contains(endpoint) || (await ApprovedCandidateQuery.Fetch(route, unknown, AddressFamilyPreference.PreferIPv6, ct)).Length != 0)
+            bool denied = false;
+            if (!candidates.Contains(endpoint) || (await ApprovedCandidateQuery.Fetch(route, unknown,
+                    AddressFamilyPreference.PreferIPv6, ct, denied: () => denied = true)).Length != 0 || !denied)
                 throw new IOException("Relay candidate query ignored Host device authorization");
             var v6 = await ApprovedCandidateQuery.Fetch(route, approved, AddressFamilyPreference.IPv6Only, ct);
             if (v6.Any(e => e.AddressFamily != AddressFamily.InterNetworkV6))

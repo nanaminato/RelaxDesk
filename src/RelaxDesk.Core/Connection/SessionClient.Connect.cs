@@ -506,64 +506,78 @@ public sealed partial class SessionClient
             return stream;
         }
 
-        async Task<PinnedControlCandidates.Path?> OpenDirect(CancellationToken token)
+        bool Current() => cache?.IsCurrent(observedGeneration) != false;
+        bool Valid(PinnedControlCandidates.Path path) => !path.GenerationBound || Current();
+        string CancelReason() => ct.IsCancellationRequested ? "cancelled" : "race_cancelled";
+
+        async Task<PinnedControlCandidates.Path?> Probe(IEnumerable<ConnectionEndpoint> sources, bool live, CancellationToken token)
         {
-            PinnedControlCandidates.Path? path;
+            string source = live ? "live" : "known";
+            RouteStep($"probe source={source} state=started");
             try
             {
-                RouteStep($"probe source=known cached={cached is not null} configured={configured.Length} state=started");
-                path = await PinnedControlCandidates.Probe(endpoints, expected, token, Eligible, Expires, AddressPreference, directOnly,
-                    result => RouteStep($"probe source=known state={result}"));
-                if (path is not null && queryTarget is not null && Eligible(path.Source))
-                    RouteStep("query state=skipped reason=known_success");
-                if (path is not null && !Eligible(path.Source))
-                {
-                    path.Dispose();
-                    path = await PinnedControlCandidates.Probe(configured, expected, token, preference: AddressPreference, directOnly: directOnly);
-                }
-                if (path is null && queryTarget is not null && cache?.IsCurrent(observedGeneration) != false)
-                {
-                    IPEndPoint[] discovered;
-                    try
-                    {
-                        RouteStep("query state=started");
-                        using var queryDeadline = CancellationTokenSource.CreateLinkedTokenSource(token, generationEnd);
-                        using var queryKey = OpenDeviceKey!();
-                        discovered = await ApprovedCandidateQuery.Fetch(queryTarget, queryKey, AddressPreference, queryDeadline.Token,
-                            (Transport as DeviceRelayTransport)?.OpenViewerKey,
-                            () => RouteStep("query state=rate_limited_or_denied"));
-                        RouteStep($"query state=finished count={discovered.Length}");
-                    }
-                    catch (Exception error) when (!token.IsCancellationRequested &&
-                        error is IOException or InvalidDataException or SocketException or AuthenticationException or
-                            OperationCanceledException or CryptographicException)
-                    {
-                        RouteStep($"query state={(generationEnd.IsCancellationRequested ? "generation_expired" : error is OperationCanceledException ? "timeout" : error is AuthenticationException ? "rejected" : "failed")}");
-                        discovered = [];
-                    }
-                    path = await PinnedControlCandidates.Probe(discovered.Where(endpoint => DirectTcpCandidates.IsAdvertisable(endpoint.Address))
-                        .Select(endpoint => new ConnectionEndpoint(endpoint.Address.ToString(), endpoint.Port)), expected, token,
-                        _ => cache?.IsCurrent(observedGeneration) != false, _ => generationEnd, AddressPreference,
-                        report: result => RouteStep($"probe source=live state={result}"));
-                    if (path is not null && cache?.IsCurrent(observedGeneration) == false)
-                    {
-                        path.Dispose();
-                        path = null;
-                    }
-                }
-            }
-            catch (OperationCanceledException)
-            {
-                RouteStep($"direct state={(ct.IsCancellationRequested ? "cancelled" : "race_cancelled")}");
-                throw;
+                return await PinnedControlCandidates.Probe(sources, expected, token,
+                    live ? _ => Current() : Eligible, live ? _ => generationEnd : Expires, AddressPreference, directOnly,
+                    result => RouteStep($"probe source={source} state={result}"));
             }
             catch (AuthenticationException)
             {
-                RouteStep("direct state=fingerprint_rejected");
-                if (cached is not null) cache!.ForgetRejected(DeviceProfileId, expected, cached, observedGeneration);
+                RouteStep($"probe source={source} state=fingerprint_rejected");
+                if (!live && cached is not null) cache!.ForgetRejected(DeviceProfileId, expected, cached, observedGeneration);
                 throw;
             }
-            return path;
+            catch (OperationCanceledException)
+            {
+                RouteStep($"probe source={source} state={CancelReason()}");
+                throw;
+            }
+        }
+
+        bool queried = false;
+        async Task<PinnedControlCandidates.Path?> Discover(CancellationToken token)
+        {
+            if (!Current()) return null;
+            token.ThrowIfCancellationRequested();
+            queried = true;
+            RouteStep("query state=started");
+            IPEndPoint[] discovered;
+            try
+            {
+                using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token, generationEnd);
+                using var key = OpenDeviceKey!();
+                discovered = await ApprovedCandidateQuery.Fetch(queryTarget!, key, AddressPreference, deadline.Token,
+                    (Transport as DeviceRelayTransport)?.OpenViewerKey, () => RouteStep("query state=rate_limited_or_denied"));
+                RouteStep($"query state=finished count={discovered.Length}");
+            }
+            catch (Exception error) when (error is IOException or InvalidDataException or SocketException or
+                AuthenticationException or OperationCanceledException or CryptographicException)
+            {
+                string reason = token.IsCancellationRequested ? CancelReason() : !Current() ? "generation_expired" :
+                    error is OperationCanceledException ? "timeout" : error is AuthenticationException ? "rejected" : "failed";
+                RouteStep($"query state={reason}");
+                return null;
+            }
+            if (!Current() || discovered.Length == 0) return null;
+            return await Probe(discovered.Where(endpoint => DirectTcpCandidates.IsAdvertisable(endpoint.Address) ||
+                    AllowLoopbackDirectCandidatesForTests && IPAddress.IsLoopback(endpoint.Address))
+                .Select(endpoint => new ConnectionEndpoint(endpoint.Address.ToString(), endpoint.Port)), true, token);
+        }
+
+        async Task<PinnedControlCandidates.Path?> OpenDirect(CancellationToken token)
+        {
+            bool known = cached is not null || configured.Length != 0;
+            RouteStep($"candidates cached={cached is not null} configured={configured.Length}");
+            try
+            {
+                return await DirectCandidateRace.Open(known ? t => Probe(endpoints, false, t) : null,
+                    queryTarget is null ? null : Discover, Valid, token, ct);
+            }
+            finally
+            {
+                if (!Current()) RouteStep("candidates state=generation_expired");
+                if (queryTarget is not null && !queried)
+                    RouteStep($"query state=skipped reason={(token.IsCancellationRequested ? CancelReason() : !Current() ? "generation_expired" : "known_success")}");
+            }
         }
 
         var selection = PathPreference == ConnectionPathPreference.Automatic && Transport is DeviceRelayTransport
@@ -571,11 +585,17 @@ public sealed partial class SessionClient
             : new ControlPathRace.Selection(await OpenDirect(ct), null);
         var chosen = selection.Direct;
         // The network may have changed while the race was closing its losing connection.
-        if (chosen is not null && !configured.Contains(chosen.Source) && cache?.IsCurrent(observedGeneration) == false)
+        if (chosen is not null && !Valid(chosen))
         {
             RouteStep("direct state=generation_expired");
             chosen.Dispose();
             chosen = await PinnedControlCandidates.Probe(configured, expected, ct, preference: AddressPreference, directOnly: directOnly);
+        }
+        if (ct.IsCancellationRequested)
+        {
+            chosen?.Dispose();
+            selection.Relay?.Dispose();
+            ct.ThrowIfCancellationRequested();
         }
         if (chosen is not null)
         {

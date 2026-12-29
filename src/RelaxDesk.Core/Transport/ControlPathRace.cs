@@ -67,10 +67,10 @@ internal static class ControlPathRace
                 }
                 catch when (relay.IsFaulted || relay.IsCanceled) { }
             }
-            if (selected is not null && cancellation.IsCancellationRequested)
+            if (cancellation.IsCancellationRequested)
             {
-                selected.Direct?.Dispose();
-                selected.Relay?.Dispose();
+                selected?.Direct?.Dispose();
+                selected?.Relay?.Dispose();
                 cancellation.ThrowIfCancellationRequested();
             }
         }

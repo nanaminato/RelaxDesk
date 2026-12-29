@@ -9,7 +9,7 @@ using RelaxDesk.Core.Transport;
 
 namespace RelaxDesk.Tests.Transport;
 
-static class LoopbackRelayChecks
+static partial class LoopbackRelayChecks
 {
     private sealed class RankingClock : TimeProvider
     {
@@ -51,6 +51,7 @@ static class LoopbackRelayChecks
             if (!condition) throw new InvalidOperationException(message);
             count++;
         }
+        await CheckDiscovery(Check);
         using (var budget = new CancellationTokenSource(TimeSpan.FromSeconds(5)))
         {
             bool directCancelled = false;
