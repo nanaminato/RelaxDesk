@@ -104,14 +104,14 @@ public sealed class ApprovedDirectPathCache
 
     public ConnectionEndpoint? Find(Guid profile, string fingerprint) => Read(profile, fingerprint).Endpoint;
 
-    internal void ForgetRejected(Guid profile, string fingerprint, ConnectionEndpoint endpoint, long observedGeneration)
+    internal long ForgetRejected(Guid profile, string fingerprint, ConnectionEndpoint endpoint, long observedGeneration)
     {
         lock (_sync)
         {
             if (_generation != observedGeneration || !_entries.TryGetValue(profile, out var entry) ||
-                entry.Fingerprint != fingerprint || entry.Endpoint != endpoint) return;
+                entry.Fingerprint != fingerprint || entry.Endpoint != endpoint) return observedGeneration;
             _entries.Remove(profile);
-            _generation++;
+            return ++_generation;
         }
     }
 

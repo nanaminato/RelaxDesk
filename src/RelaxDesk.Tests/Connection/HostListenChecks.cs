@@ -177,11 +177,13 @@ static class HostListenChecks
         cache.ForgetRejected(profile, new string('B', 64), replacementHint, generation);
         if (cache.Find(profile, pin) != replacementHint || !cache.IsCurrent(generation))
             throw new InvalidOperationException("An unrelated rejection removed the current verified hint");
-        cache.ForgetRejected(profile, pin, replacementHint, generation);
+        long replacementGeneration = cache.ForgetRejected(profile, pin, replacementHint, generation);
         cache.Remember(profile, pin, replacement, generation);
         if (cache.Find(profile, pin) is not null || cache.IsCurrent(generation))
             throw new InvalidOperationException("The currently rejected hint was retained or repopulated by an in-flight probe");
         generation = cache.Read(profile, pin).Generation;
+        if (replacementGeneration != generation)
+            throw new InvalidOperationException("Verified replacement lost its cache generation");
         cache.Remember(profile, pin, endpoint, generation);
         cache.Forget(profile);
         cache.Remember(profile, pin, endpoint, generation);

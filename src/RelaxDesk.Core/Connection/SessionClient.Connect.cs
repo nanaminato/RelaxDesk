@@ -213,7 +213,7 @@ public sealed partial class SessionClient
         if (RequiredDirectEndpoint is null && !relayOnly && !relayOnlyRecovery && expected.Length != 0 &&
             (additional.Count > 0 || cached is not null || queryTarget is not null))
         {
-            (host, port) = await RaceDirectControlCandidatesAsync(host, port, expected, cache, observedGeneration, cached,
+            (host, port, observedGeneration) = await RaceDirectControlCandidatesAsync(host, port, expected, cache, observedGeneration, cached,
                 additional, queryTarget, Open, ct);
         }
 
@@ -482,7 +482,7 @@ public sealed partial class SessionClient
             throw new UdpMediaUnavailableException(UdpMediaFailure.LocalUnavailable);
     }
 
-    private async Task<(string Host, int Port)> RaceDirectControlCandidatesAsync(
+    private async Task<(string Host, int Port, long Generation)> RaceDirectControlCandidatesAsync(
         string host, int port, string expected, ApprovedDirectPathCache? cache, long observedGeneration,
         ConnectionEndpoint? cached, IReadOnlyList<ConnectionEndpoint> additional, DeviceRelayTarget? queryTarget,
         Func<SessionStreamKind, string, bool, CancellationToken?, Stream?, ISessionTransport?, Task<SslStream>> openStream,
@@ -510,6 +510,7 @@ public sealed partial class SessionClient
         bool Valid(PinnedControlCandidates.Path path) => !path.GenerationBound || Current();
         string CancelReason() => ct.IsCancellationRequested ? "cancelled" : "race_cancelled";
 
+        bool rejectedKnown = false;
         async Task<PinnedControlCandidates.Path?> Probe(IEnumerable<ConnectionEndpoint> sources, bool live, CancellationToken token)
         {
             string source = live ? "live" : "known";
@@ -523,7 +524,7 @@ public sealed partial class SessionClient
             catch (AuthenticationException)
             {
                 RouteStep($"probe source={source} state=fingerprint_rejected");
-                if (!live && cached is not null) cache!.ForgetRejected(DeviceProfileId, expected, cached, observedGeneration);
+                if (!live) rejectedKnown = true;
                 throw;
             }
             catch (OperationCanceledException)
@@ -574,6 +575,10 @@ public sealed partial class SessionClient
             }
             finally
             {
+                // Eviction advances the cache generation. Do it after both probes
+                // finish so a rejected hint cannot invalidate its trusted replacement.
+                if (rejectedKnown && cached is not null)
+                    observedGeneration = cache!.ForgetRejected(DeviceProfileId, expected, cached, observedGeneration);
                 if (!Current()) RouteStep("candidates state=generation_expired");
                 if (queryTarget is not null && !queried)
                     RouteStep($"query state=skipped reason={(token.IsCancellationRequested ? CancelReason() : !Current() ? "generation_expired" : "known_success")}");
@@ -615,7 +620,7 @@ public sealed partial class SessionClient
             PhaseChanged?.Invoke(ConnectionPhase.Authenticating);
             ConnectionStepChanged?.Invoke("control-relay-selected");
         }
-        return (host, port);
+        return (host, port, observedGeneration);
     }
 
     private async Task<(Packet Approval, bool DeviceChallenged, bool LockedConsole)> CompleteAuthenticationChallengesAsync(
