@@ -17,11 +17,23 @@ function resize() {
 resize();
 addEventListener("resize",resize);
 let previous = -1, previousTime = 0, longest = 0, count = 0;
+const group = new URLSearchParams(location.search).get("blur");
+const blur = group === "S" || group === "M";
+let start;
+function blurFrame(now) {
+  start ??= now;
+  const tick = Math.round((now - start) * 60 / 1000);
+  if (group === "M" || tick < 900) return tick;
+  // After warmup hold the entire canvas for two seconds. The 181-step
+  // motion segment shifts the stop relative to a 180-frame encoder GOP.
+  const elapsed = tick - 900;
+  return 900 + Math.floor(elapsed / 301) * 181 + Math.min(elapsed % 301, 180);
+}
 function render(now) {
   requestAnimationFrame(render);
-  const frame = Math.floor(now * 30 / 1000);
+  const frame = blur ? blurFrame(now) : Math.floor(now * 30 / 1000);
   if (frame === previous || document.hidden) return;
-  if (previousTime) longest = Math.max(longest, now - previousTime);
+  if (previousTime && !blur) longest = Math.max(longest, now - previousTime);
   previousTime = now;
   previous = frame;
   count++;
@@ -31,7 +43,12 @@ function render(now) {
   ctx.fillStyle = "#e2f1ff";
   ctx.fillText("RelaxDesk    /    动态桌面测试",52,62);
   ctx.font = "22px monospace";
-  ctx.fillText("30 fps    DRAW "+count+"    MAX GAP "+Math.round(longest)+" ms",850,60);
+  ctx.fillText(blur ? group+"    60 fps    STEP "+frame : "30 fps    DRAW "+count+"    MAX GAP "+Math.round(longest)+" ms",850,60);
+  if (blur) {
+    ctx.font = "14px monospace";
+    ctx.fillText("0123456789  Il1O0  /  固定文字边缘  /  RelaxDesk  H.264  1920 × 1080",54,90);
+    ctx.font = "22px monospace";
+  }
   ctx.save();
   ctx.beginPath();
   ctx.rect(44,112,1512,694);

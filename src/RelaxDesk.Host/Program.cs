@@ -382,6 +382,14 @@ switch (args)
         try { CodecVerification.Compare1080P(); }
         catch (Exception e) { Console.Error.WriteLine(e.Message); Environment.ExitCode = 1; }
         return;
+    case ["--static-blur-contracts", "software" or "hardware"]:
+        try { await VideoHostSession.CheckStaticBlur(args[1] == "hardware"); }
+        catch (Exception error) { Console.Error.WriteLine(error.Message); Environment.ExitCode = 1; }
+        return;
+    case ["--codec-blur-contracts", "software" or "hardware"]:
+        try { PeriodicBlurProbe.Run(args[1] == "hardware"); }
+        catch (Exception error) { Console.Error.WriteLine(error.Message); Environment.ExitCode = 1; }
+        return;
     case ["--codec-runtime-bitrate", "software" or "hardware"]:
         try { CodecVerification.MeasureRuntimeBitrate(args[1] == "hardware"); }
         catch (Exception error) { Console.Error.WriteLine(error.Message); Environment.ExitCode = 1; }

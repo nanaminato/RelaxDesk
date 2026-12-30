@@ -52,6 +52,6 @@ internal static class MetricsChecks
         var time=new Clock();var rtt=new ControlRoundTrip(time);rtt.Sent(1);time.Advance(10);rtt.Sent(2);time.Advance(20);Check(rtt.Reply(1)==30);Check(rtt.Reply(1) is null);Check(rtt.Reply(99) is null);
         for(int i=3;i<=8;i++)rtt.Sent(i);Check(rtt.Reply(2) is null&&rtt.Reply(4) is null);Check(rtt.Reply(5)==0);time.Advance(25);Check(rtt.Reply(6)==25);
         bool rejected=false;try{rtt.Sent(8);}catch(InvalidDataException){rejected=true;}Check(rejected);rejected=false;try{rtt.Sent(0);}catch(ArgumentOutOfRangeException){rejected=true;}Check(rejected);Check(rtt.Reply(-1) is null);
-        return checks;
+        return checks + await PeriodicVideoBlurChecks.Run();
     }
 }

@@ -6,6 +6,7 @@
 | --- | --- | --- |
 | 操作后多久看到响应 | [输入到发光采样](acceptance/PHYSICAL-ACCEPTANCE.md#mstsc-输入到发光采样) | 同画面记录开关触发与屏幕响应，分开统计键盘、鼠标及超时 |
 | 滚动和文字清晰度 | [双机办公负载](benchmarks/BENCHMARK-COLLECTION.md#repeatable-office-motion-across-two-windows-pcs) | 固定文字、滚动速度和缩放，对比实际提交率、间隔、重复帧、边缘和色差 |
+| 静止残留与滚动中的周期性模糊 | [分组实验与本机探针](benchmarks/PERIODIC-VIDEO-BLUR.md) | 按帧序号核对关键帧、后续预测帧、缓冲回读和实际呈现 |
 | 视频路径能否恢复 | [弱网测试](benchmarks/WEAK-NETWORK-TESTING.md) | 分别中断 UDP 和全部路径，检查首个可解码帧、实际呈现和按键释放 |
 | 文件传输是否影响操作 | [网关测试](acceptance/NETLAB-QOS.md) | 比较同一链路空载和带载时的控制 RTT、排队及吞吐，核对文件内容 |
 | 中转镜像能否发布 | [原生并发测试](#中转服务器原生并发测试) | AMD64 和 ARM64 分别检查会话回收、六档并发和持续负载下的交付率、控制延迟 |
