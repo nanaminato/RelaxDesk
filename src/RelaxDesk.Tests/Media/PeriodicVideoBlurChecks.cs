@@ -2,6 +2,7 @@ using RelaxDesk.Core.Media;
 using RelaxDesk.Core.Transport;
 using RelaxDesk.Host.Media;
 using RelaxDesk.Viewer.Diagnostics;
+using RelaxDesk.Windows.Verification;
 
 namespace RelaxDesk.Tests.Media;
 
@@ -46,6 +47,11 @@ internal static class PeriodicVideoBlurChecks
         Check(!BlurExperiment.CanReuse(false, false, 0, 3, 3), "switch or recovery");
         Check(!BlurExperiment.CanReuse(false, true, 1, 3, 3), "backlog");
         Check(!BlurExperiment.CanReuse(false, true, 0, 2, 3), "send in progress");
+        Check(BlurExperiment.CanReuse(false, true, 0, 2, 3, true), "lab: sole key in flight");
+        Check(!BlurExperiment.CanReuse(false, true, 0, 1, 3, true), "lab: prior backlog");
+        Check(!BlurExperiment.CanReuse(false, true, 1, 2, 3, true), "lab: key still queued");
+        Check(!BlurExperiment.CanReuse(false, false, 0, 2, 3, true), "lab: recovery");
+        Check(!BlurExperiment.CanReuse(true, true, 0, 2, 3, true), "lab: new capture");
         long source = 3;
         int pending = 2;
         Check(BlurExperiment.Consume(ref source, ref pending) == 3 && pending == 1 && source == 3, "debit before encode");
@@ -149,6 +155,23 @@ internal static class PeriodicVideoBlurChecks
         trace.Flush();
         Check(logs[^3].Contains("samples=1@0,2@") && logs[^3].Contains(",32@") &&
             logs[^2].Contains("samples=33@") && logs[^1].Contains("revision=1") && logs[^1].Contains("samples=34@"), "bounded presentation batches");
+        var sourceChart = new PeriodicBlurChart(false);
+        var oracle = new PeriodicBlurChart(true);
+        var pixels = new int[PeriodicBlurChart.CropWidth * PeriodicBlurChart.CropHeight];
+        foreach (int step in new[] { 1, 180, 360, 682, 2048, 65535 })
+        {
+            byte[] bgra = sourceChart.Frame(step);
+            for (int y = 0; y < PeriodicBlurChart.CropHeight; ++y)
+                Buffer.BlockCopy(bgra, y * PeriodicBlurChart.Width * 4, pixels,
+                    y * PeriodicBlurChart.CropWidth * 4, PeriodicBlurChart.CropWidth * 4);
+            Check(oracle.Measure(pixels, out int a, out int b, out int c, out int d) == step &&
+                (a | b | c | d) == 0, "lossless chart including wrap");
+            Array.Fill(pixels, 0x808080, 16 * PeriodicBlurChart.CropWidth, pixels.Length - 16 * PeriodicBlurChart.CropWidth);
+            Check(oracle.Measure(pixels, out a, out b, out c, out d) == step &&
+                a > 0 && b > 0 && c > 0 && d > 0, "lost contrast");
+            pixels[5 + 8 * PeriodicBlurChart.CropWidth] = pixels[165 + 8 * PeriodicBlurChart.CropWidth];
+            Check(oracle.Measure(pixels, out _, out _, out _, out _) < 0, "bad inverse marker");
+        }
         return count;
     }
 }

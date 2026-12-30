@@ -61,7 +61,7 @@ internal static partial class DeviceRelayChecks
         private async Task DrainFixture()
         {
             while (await _process.StandardOutput.ReadLineAsync(_ct) is { } line)
-                if (line.StartsWith("lab_sample ", StringComparison.Ordinal))
+                if (line.StartsWith("lab_sample ", StringComparison.Ordinal) || line.StartsWith("lab_blur ", StringComparison.Ordinal))
                     Console.WriteLine(line);
         }
 
@@ -89,7 +89,7 @@ internal static partial class DeviceRelayChecks
             await Adb(files + "mkdir -p files");
             await Adb(files + "rm -f files/report");
             await Adb(files + "\"sh -c 'cat > files/request'\"",
-                string.Join('\n', lan, _fingerprint, _user, _password, lab.Window, lab.Delay, lab.Target, lab.Seconds, lab.RepairPercent, lab.Striped, lab.Chart));
+                string.Join('\n', lan, _fingerprint, _user, _password, lab.Window, lab.Delay, lab.Target, lab.Seconds, lab.RepairPercent, lab.Striped, lab.Chart, lab.Blur));
             await Adb($"am start --user 0 -n {package}/.Run");
 
             async Task<string> Result()

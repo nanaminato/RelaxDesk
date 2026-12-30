@@ -19,6 +19,13 @@ namespace RelaxDesk.Host.Media;
 
 internal static partial class VideoHostSession
 {
+    private static string? BlurLabScene(string backend)
+    {
+        if (backend != "test-clipboard-files") return null;
+        string? scene = Environment.GetEnvironmentVariable("RD_VIDEO_BLUR_SCENE");
+        return scene is "M" or "S" ? scene : null;
+    }
+
     private sealed record ProducerOptions(
         LatestQueue<QueuedFrame> Queue,
         string Backend,
@@ -279,7 +286,7 @@ internal static partial class VideoHostSession
         }
     }
 
-    private static void ReportEncoderRateControl(bool detailed, H264Encoder? current, int target, string stage)
+    private static void ReportEncoderRateControl(bool detailed, H264Encoder? current, int target, string stage, bool lab = false)
     {
         if (!detailed || current?.ReadRateControl() is not { } control) return;
         string common = $"encoder_rate_control encoder={current.Name} instance={current.Instance} target={target} " +
@@ -290,7 +297,9 @@ internal static partial class VideoHostSession
             string fields = current.ReadBuffer(snapshot) is { } b
                 ? BlurExperiment.BufferFields(b.Requested, b.SetHr, b.ReadValid != 0 ? b.Readback : null, b.ReadHr)
                 : "buffer_status=unknown";
-            HostSessionLog.WriteSample($"{common} stage={stage} snapshot={snapshot} {fields}");
+            string message = $"{common} stage={stage} snapshot={snapshot} {fields}";
+            if (lab) Console.WriteLine("lab_blur " + message);
+            else HostSessionLog.WriteSample(message);
         }
         if (stage is "create" or "prepared" or "rebuild")
         {
@@ -495,7 +504,10 @@ internal static partial class VideoHostSession
         var bitrateWindow = new EncodedBitrateWindow();
         bool awaitBitrateKeyFrame = false;
         bool staticProbe = options.StaticProbeGroup is not null;
-        bool measureEncodedBitrate = staticProbe || DiagnosticLogSetting.Host.Detailed;
+        string? blurScene = BlurLabScene(backend);
+        var labChart = blurScene is null ? null : new PeriodicBlurChart(false);
+        long stopUntil = 0;
+        bool measureEncodedBitrate = labChart is not null || staticProbe || DiagnosticLogSetting.Host.Detailed;
         bool synthetic = backend.StartsWith("test-", StringComparison.Ordinal);
         bool pointerSync = pointerUpdated is not null;
         int syntheticPointerStep = 0;
@@ -559,7 +571,11 @@ internal static partial class VideoHostSession
         long refinementKey = 0;
         long lastInputTime = -1, firstOutputInstance = 0;
         var windows = measureEncodedBitrate ? new KeyFrameWindow(staticProbe ? Console.WriteLine : HostSessionLog.WriteSample) : null;
-        var experiment = BlurExperiment.Select(options.StaticProbeGroup ?? Environment.GetEnvironmentVariable("RD_VIDEO_BLUR"),
+        string? group = options.StaticProbeGroup ?? Environment.GetEnvironmentVariable("RD_VIDEO_BLUR");
+        // F is restricted to the synthetic stop fixture. It isolates the cost
+        // of requiring the idle queue's sole key to have completed its write.
+        bool pipelineLabKey = blurScene == "S" && group == "F";
+        var experiment = BlurExperiment.Select(pipelineLabKey ? "B" : group,
             measureEncodedBitrate, gopSeconds, activeVideo.Bitrate, rateControl, hybridTextRefinement);
         int? BufferOption(bool secure, int ceiling) => !measureEncodedBitrate ? null :
             secure || ceiling != 20_000_000 ? 0 : experiment.BufferMs;
@@ -575,7 +591,7 @@ internal static partial class VideoHostSession
             HostSessionLog.WriteSample($"encoder_experiment extra_frames={experiment.ExtraFrames} buffer_ms={experiment.BufferMs} gop_seconds={gopSeconds} ceiling={activeVideo.Bitrate} fps={activeVideo.FramesPerSecond} rate={rateControl} hybrid={hybridTextRefinement}");
         var refinementTest = backend == "test-clipboard-files"
             ? Environment.GetEnvironmentVariable("RD_VIDEO_SETTLE") : null;
-        bool scripted = staticProbe || refinementTest is "6" or "2";
+        bool scripted = labChart is not null || staticProbe || refinementTest is "6" or "2";
         bool chart = backend == "test-clipboard-files" && Environment.GetEnvironmentVariable("RD_VIDEO_QUALITY") == "2";
         bool recoveryGuard = scripted && Environment.GetEnvironmentVariable("RD_VIDEO_RECOVERY_GUARD") == "1";
         int motionSamples = 0;
@@ -954,7 +970,7 @@ internal static partial class VideoHostSession
                     // N90 fixture: 24 distinct updates every two seconds. Repeats and
                     // recovery keys must not advance the source or change its pixels.
                     if (scripted && motionStart < 0) motionStart = clock.ElapsedMilliseconds;
-                    bool paused = staticProbe ? motionSamples >= 181 :
+                    bool paused = labChart is not null ? clock.ElapsedMilliseconds < stopUntil : staticProbe ? motionSamples >= 181 :
                         scripted && clock.ElapsedMilliseconds - motionStart < motionSamples / 24 * 2000L;
                     var frame = serviceSecure
                         ? new CapturedFrame(serviceFrame!.Width, serviceFrame.Height, serviceFrame.Pixels,
@@ -964,7 +980,7 @@ internal static partial class VideoHostSession
                         : synthetic
                             ? paused || backend is ("test-video-settings-static" or "test-desktop-pause" or "test-pointer-sync") && sequence > 0
                                 ? (refresh ? staticFrame : null)
-                                : new CapturedFrame(testWidth, testHeight, CodecVerification.Pattern(testWidth, testHeight,
+                                : new CapturedFrame(testWidth, testHeight, labChart?.Frame(++motionSamples) ?? CodecVerification.Pattern(testWidth, testHeight,
                                     scripted ? motionSamples++ % 200 : (int)(sequence % 200)),
                                     backend == "test-pointer-sync" ? SyntheticPointerMetadata(1)
                                         : new(Stopwatch.GetTimestamp(), scripted ? (uint)motionSamples : 1u, [], [], 0, 0, false, 0, 0, 0, 0, 0, 0, []))
@@ -977,7 +993,7 @@ internal static partial class VideoHostSession
                     // Check again after the blocking capture, without consuming a pending refresh.
                     long extraKey = 0;
                     if (refinementKey != 0 && !BlurExperiment.CanReuse(frame is not null, Current(frameGeneration, pauseRevision),
-                        queue.Depth, options.LastWritten?.Invoke(), sequence))
+                        queue.Depth, options.LastWritten?.Invoke(), sequence, pipelineLabKey && sequence == refinementKey))
                         CancelExtra();
                     if (frame is null && (!synthetic || scripted) && !serviceSecure && !refresh && pendingStaticSettleFrames > 0 &&
                         MediaProtocol.IsStandardVideo(codec) && encoder is not null &&
@@ -1332,7 +1348,7 @@ internal static partial class VideoHostSession
                             if (firstOutputInstance != encoder.Instance)
                             {
                                 firstOutputInstance = encoder.Instance;
-                                ReportEncoderRateControl(true, encoder, configuredBitrate, "first_output");
+                                ReportEncoderRateControl(true, encoder, configuredBitrate, "first_output", labChart is not null);
                             }
                         }
                         else windows.Idle(clock.ElapsedMilliseconds);
@@ -1487,7 +1503,15 @@ internal static partial class VideoHostSession
                     if (MediaProtocol.IsHighChromaVideo(packet.Codec)) chromaPacer?.Prepared(enqueuedAt - captureStarted);
                     if (packet.KeyFrame && encoder is not null && !isHybridRefine) windows?.Published(sequence, eligible);
                     queue.Write(new(packet, enqueuedAt, deltaSource, pauseRevision, matched ? extraKey : 0));
-                    if (scripted && !staticProbe)
+                    if (labChart is not null)
+                    {
+                        long ms = clock.ElapsedMilliseconds;
+                        if (blurScene == "S" && eligible && ms > 15000) stopUntil = ms + 1500;
+                        Console.WriteLine($"lab_blur {sequence} {motionSamples} {(isStaticSettle ? "cached" : paused ? "refresh" : "motion")} " +
+                            $"{(packet.KeyFrame ? 1 : 0)} {(force ? 1 : 0)} {(eligible ? 1 : 0)} {encoded.OutputQp?.ToString() ?? "-"} " +
+                            $"{packet.Data.Length} {configuredBitrate} {ms} {(long)(encodeMs * 1000)} {effectiveFps} {(matched ? 1 : 0)} {queue.Depth}");
+                    }
+                    else if (scripted && !staticProbe)
                         Console.WriteLine($"lab_sample {sequence} {motionSamples} {(isStaticSettle ? "cached" : paused ? "refresh" : "motion")} {packet.Data.Length}");
                     watchdog?.Enter("post-publish");
                     if (recovery.FramePublished())

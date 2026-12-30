@@ -25,8 +25,9 @@ internal readonly record struct BlurExperiment(int ExtraFrames, int BufferMs)
         codec is MediaCodec.H264 or MediaCodec.Hevc && desktopChange && !force && !refresh &&
         !cached && !hybridRefine && !secure && !hybrid;
 
-    public static bool CanReuse(bool acquired, bool current, int queueDepth, long? written, long sequence) =>
-        !acquired && current && queueDepth == 0 && written == sequence;
+    public static bool CanReuse(bool acquired, bool current, int queueDepth, long? written, long sequence, bool labKeyInFlight = false) =>
+        !acquired && current && queueDepth == 0 &&
+        (written == sequence || labKeyInFlight && sequence > 1 && written == sequence - 1);
 
     public static bool Eligible(bool candidate, bool key, long? output, long input) =>
         candidate && key && output == input;

@@ -339,7 +339,9 @@ internal static partial class VideoHostSession
 
             // Oversized UDP fixtures must negotiate the geometry they actually send.
             // The Viewer must continue rejecting frames outside its authorized display.
-            DisplayInfo[]? syntheticTopology = _fixtureOversizedDisplays
+            DisplayInfo[]? syntheticTopology = BlurLabScene(backend) is not null
+                ? [new("test-primary", new(0, 0, 1920, 1080), 0, 96, 96, true, false, new string('A', 64))]
+                : _fixtureOversizedDisplays
                 ? [new("test-primary", new(0, 0, 3840, 2160), 0, 96, 96, true, false, new string('A', 64)),
                    new("test-left", new(-3840, 0, 3840, 2160), 0, 96, 96, false, false, new string('B', 64))]
                 : fixtureOversizedQualityFallback || backend is "test-oversized-udp" or "test-video-policy" or "test-window-resolution" or "test-software-resolution-pressure"

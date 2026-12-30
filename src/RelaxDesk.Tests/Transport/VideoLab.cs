@@ -26,6 +26,10 @@ internal sealed class VideoLab(int window, int delay, int bitrate, int seconds, 
     public bool Parity => budget is 3 or 6;
     public bool Striped => striped;
     public bool Chart { get; init; }
+    public string Blur { get; init; } = "";
+    public VideoProfile? BlurProfile => Blur.Length == 0 ? null : new(
+        GopSeconds: Blur switch { "C" => 6, "C10" => 10, _ => 0 },
+        RateControl: VideoRateControlPreference.ConstantBitrate);
     private readonly HashSet<long> Repairs = [];
     private readonly HashSet<long> Pairs = [];
     public void Repaired(long sequence, bool pair)
@@ -34,7 +38,7 @@ internal sealed class VideoLab(int window, int delay, int bitrate, int seconds, 
         if (pair) Pairs.Add(sequence);
     }
     public int Target => bitrate;
-    public VideoSettings Settings => new(30, Parity ? bitrate * (100 - budget) / 100 : bitrate, 1);
+    public VideoSettings Settings => new(Blur.Length == 0 ? 30 : 60, Parity ? bitrate * (100 - budget) / 100 : bitrate, 1);
     public Func<MediaFrame, int>? Budget => window == 0 ? null : _ =>
         recovery.Pending || last == 0 || clock.Elapsed.TotalMilliseconds - last > 90 ? 0 : Adaptive ? 10 : window;
 
@@ -53,7 +57,11 @@ internal sealed class VideoLab(int window, int delay, int bitrate, int seconds, 
         RunSeconds,
         int.Parse(Environment.GetEnvironmentVariable("RD_VIDEO_FEC") ?? "0"),
         Environment.GetEnvironmentVariable("RD_VIDEO_STRIPE") == "1")
-    { Chart = Environment.GetEnvironmentVariable("RD_VIDEO_QUALITY") == "2" };
+    {
+        Chart = Environment.GetEnvironmentVariable("RD_VIDEO_QUALITY") == "2",
+        Blur = Environment.GetEnvironmentVariable("RD_VIDEO_BLUR_SCENE") is "S" or "M"
+            ? Environment.GetEnvironmentVariable("RD_VIDEO_BLUR") ?? "A" : ""
+    };
 
     private sealed class Output : IDisposable
     {
@@ -171,7 +179,7 @@ internal sealed class VideoLab(int window, int delay, int bitrate, int seconds, 
         long sequence = 1, bytes = 0, prior = 0;
         var presents = new List<double>();
         var stamps = new List<long>();
-        int warmup = seconds > 16 ? 10 : 0;
+        int warmup = Blur.Length > 0 && seconds > 16 ? 15 : seconds > 16 ? 10 : 0;
         var relativeAge = new List<double>();
         var decodeAge = new List<double>();
         var arrival = new Dictionary<long, double>();
@@ -243,8 +251,11 @@ internal sealed class VideoLab(int window, int delay, int bitrate, int seconds, 
         var queue = new BoundedAvcQueue(onKeyFrameNeeded: Refresh);
         bool started = false;
         using var decoder = new LiveVideoDecoder(new(), new(), () => { if (started) Refresh(); },
-            () => throw new IOException("HEVC rejected"), () => throw new IOException("AV1 rejected"), Presented);
+            () => throw new IOException("HEVC rejected"), () => throw new IOException("AV1 rejected"),
+            () => throw new IOException("HDR rejected"), () => null, Presented);
         decoder.SetSurface(surface);
+        var sampler = Blur.Length == 0 ? null : new BlurSurfaceSampler();
+        var sampling = sampler?.Sample(surface, clock, warmup, token);
         started = true;
         string Device() => decoder.ActiveCodecName;
         void Decode(MediaFrame frame)
@@ -253,6 +264,21 @@ internal sealed class VideoLab(int window, int delay, int bitrate, int seconds, 
             if (queue.TryDequeue(out var item)) decoder.ProcessFrame(item, token);
         }
 #endif
+        // Keep the control plane alive on long synthetic runs. Use the same
+        // writer and sequence as refresh requests, including during media stalls.
+        long nextPing = 5000;
+        void Heartbeat()
+        {
+            if (seconds <= 16 || clock.ElapsedMilliseconds < nextPing) return;
+            viewer.WriteControl(new Packet("ping-v2", ++sequence), token).GetAwaiter().GetResult();
+            nextPing = clock.ElapsedMilliseconds + 5000;
+        }
+        async Task DrainControl()
+        {
+            try { while (!token.IsCancellationRequested) await viewer.ReadControl(token); }
+            catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        }
+        var control = seconds > 16 ? DrainControl() : Task.CompletedTask;
         Task<MediaFrame>? pending = null;
         try
         {
@@ -276,6 +302,7 @@ internal sealed class VideoLab(int window, int delay, int bitrate, int seconds, 
                     chartErrors.Add(VideoLabChart.Measure(ReadChart(surface, token)));
                 }
 #endif
+                Heartbeat();
                 pending = viewer.Video.Read(token);
 #if WINDOWS
                 if (retryBusy && retained is not null && retained.Frame.Sequence > prior && !pending.Wait(12, CancellationToken.None))
@@ -290,6 +317,7 @@ internal sealed class VideoLab(int window, int delay, int bitrate, int seconds, 
 #endif
                 while (!pending.Wait(5, CancellationToken.None))
                 {
+                    Heartbeat();
 #if WINDOWS
                     // Separate quality runs only. Sample the synthetic backbuffer once per
                     // completed stop, well after presentation. No readback on a moving desktop.
@@ -323,9 +351,12 @@ internal sealed class VideoLab(int window, int delay, int bitrate, int seconds, 
         finally
         {
             lifetime.Cancel();
+            control.GetAwaiter().GetResult();
 #if WINDOWS
             retained?.Dispose();
             renderer?.Dispose();
+#else
+            sampling?.GetAwaiter().GetResult();
 #endif
         }
         ct.ThrowIfCancellationRequested();
@@ -350,6 +381,8 @@ internal sealed class VideoLab(int window, int delay, int bitrate, int seconds, 
             chartColor = chartErrors.Count == 0 ? (double?)null : chartErrors.Average(x => x.Color),
 #if WINDOWS
             samples = errors.Count, lumaMae = errors.Count == 0 ? (double?)null : errors.Values.Average(),
+#else
+            blur = Blur, surfaceSamples = sampler?.Samples, surfaceFailures = sampler?.Failures,
 #endif
             path = viewer.ReadVideoNetworkStatistics(), frames = presents.Count, fps = presents.Count / (double)seconds,
             p95 = P(.95), p99 = P(.99), max = gaps[^1], over100 = gaps.Count(g => g > 100),

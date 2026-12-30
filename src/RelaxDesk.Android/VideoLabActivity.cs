@@ -43,7 +43,8 @@ public sealed class VideoLabActivity : Activity, ISurfaceHolderCallback
             string report = await Task.Run(async () =>
             {
                 var lab = new VideoLab(int.Parse(input[4]), int.Parse(input[5]), int.Parse(input[6]), int.Parse(input[7]),
-                    int.Parse(input[8]), bool.Parse(input[9])) { Chart = bool.Parse(input[10]) };
+                    int.Parse(input[8]), bool.Parse(input[9])) { Chart = bool.Parse(input[10]),
+                    Blur = input.Length > 11 ? input[11] : "" };
                 if (lab.Seconds is > 16 and <= 1200) stop.CancelAfter(TimeSpan.FromSeconds(lab.Seconds + 23));
                 using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
                 using var viewer = new SessionClient
@@ -53,6 +54,7 @@ public sealed class VideoLabActivity : Activity, ISurfaceHolderCallback
                     RequestDirectTcp = false, ConnectQuic = MobileQuicDatagrams.Connect,
                     RequestKeyFrameRepair = true, RequestQuicFile = true, RequestQuicAttachments = true,
                     RequestQuicControl = true, RequestedInitialVideoSettings = lab.Settings,
+                    RequestedVideoProfile = lab.BlurProfile,
                     RequestPredictionRepair = lab.Parity,
                     RequestStripedRepair = lab.Striped,
                     AdaptiveReorder = lab.Adaptive,

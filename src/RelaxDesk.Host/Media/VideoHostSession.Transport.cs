@@ -786,6 +786,7 @@ internal static partial class VideoHostSession
             long sentPauseRevision = 0;
             var metrics = new PipelineMetrics();
             long pacingStart = Stopwatch.GetTimestamp();
+            bool blurLab = BlurLabScene(backend) is not null;
             var blurTraffic = DiagnosticLogSetting.Host.Detailed ? new VideoSendWindow(HostSessionLog.WriteSample) : null;
             double last = 0;
             long stale = 0;
@@ -824,6 +825,7 @@ internal static partial class VideoHostSession
                     if (!oversized && queueWait > 250)
                     {
                         stale++;
+                        if (blurLab) Console.WriteLine($"lab_blur stale {queued.Frame.Sequence} {(long)(queueWait * 1000)}");
                         if (stale <= 12)
                             HostSessionLog.WriteSample($"video_skip reason=queue_age frame={queued.Frame.Sequence} display={queued.Frame.DisplayGeneration} video={queued.Frame.VideoGeneration} wait_ms={(long)queueWait}");
                         Interlocked.Exchange(ref _forceKeyFrame, 1);
@@ -1001,11 +1003,13 @@ internal static partial class VideoHostSession
                     Interlocked.Exchange(ref _lastSendMs, (long)sendElapsed.TotalMilliseconds);
                     Interlocked.Exchange(ref _lastVideoWritten, frame.Sequence);
                     sentPauseRevision = pauseRevision;
-                    if (blurTraffic is not null)
+                    if (blurLab || blurTraffic is not null)
                     {
                         var path = usingStandby && !usingRecoveredUdp ? _standbyVideo! : output;
                         long sentBytes = path is DatagramVideoChannel datagrams ? datagrams.LastWriteBytes : frameBytes;
-                        blurTraffic.Sent((long)Stopwatch.GetElapsedTime(pacingStart).TotalMilliseconds, frame.Sequence,
+                        if (blurLab)
+                            Console.WriteLine($"lab_blur sent {frame.Sequence} {sentBytes} {(long)(queueWait * 1000)} {(long)sendElapsed.TotalMicroseconds} {path.TransportName} {queued.RefinementKey}");
+                        blurTraffic?.Sent((long)Stopwatch.GetElapsedTime(pacingStart).TotalMilliseconds, frame.Sequence,
                             path.TransportName, usingRecoveredUdp, frame.KeyFrame, frame.Data.Length, sentBytes,
                             queueWait, sendElapsed.TotalMilliseconds, queued.RefinementKey);
                     }

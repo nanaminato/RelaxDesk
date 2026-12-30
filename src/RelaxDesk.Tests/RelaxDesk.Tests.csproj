@@ -11,6 +11,7 @@
     <ProjectReference Include="../RelaxDesk.Android.Media/RelaxDesk.Android.Media.csproj" Condition="'$(RelaxDeskIceTests)' == 'true'" />
     <ProjectReference Include="../RelaxDesk.Windows/RelaxDesk.Windows.csproj" Condition="'$(RelaxDeskIceTests)' == 'true'" />
     <Compile Include="../RelaxDesk.Viewer/Diagnostics/BlurPresentationTrace.cs" Link="Media/BlurPresentationTrace.cs" />
+    <Compile Include="../RelaxDesk.Windows/Verification/PeriodicBlurChart.cs" Link="Media/PeriodicBlurChart.cs" Condition="'$(RelaxDeskIceTests)' != 'true'" />
     <Compile Include="../RelaxDesk.Host/Media/PeriodicVideoBlur.cs" Link="Media/PeriodicVideoBlur.cs" />
     <Compile Include="../RelaxDesk.Host/Media/VideoSendWindow.cs" Link="Media/VideoSendWindow.cs" />
     <Compile Include="../RelaxDesk.Host/Media/SessionWorkers.cs" Link="Session/SessionWorkers.cs" />
