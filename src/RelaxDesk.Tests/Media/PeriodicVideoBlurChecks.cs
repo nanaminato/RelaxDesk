@@ -39,6 +39,20 @@ internal static class PeriodicVideoBlurChecks
         Check(VideoWriteBarrier.CanRestart(false, false, 0) && VideoWriteBarrier.CanRestart(false, false, 2) &&
               !VideoWriteBarrier.CanRestart(true, false, 0) && !VideoWriteBarrier.CanRestart(false, true, 0) &&
               !VideoWriteBarrier.CanRestart(false, false, -1), "bounded deadline recovery after first frame");
+        var startup = new VideoWriteBarrier.InitialStandby(7, 100);
+        Check(startup.Waiting(100, 7, false, false) && startup.Waiting(10099, 7, false, false) &&
+              !startup.Waiting(10100, 7, false, false) && !startup.Waiting(101, 8, false, false) &&
+              !startup.Waiting(101, 7, true, false) && !startup.Waiting(101, 7, false, true),
+              "bounded first TCP display wait yields to display changes and refresh");
+        var pressure = new VideoWriteBarrier();
+        Check(pressure.QueueWait(15, 32) == 0 && pressure.QueueWait(16, 32) == 0 &&
+              pressure.QueueWait(20, 32) == 19 && pressure.QueueWait(8, 32) == 8,
+              "consecutive stalls consume queue capacity only once");
+        pressure.Drain(5);
+        Check(pressure.QueueWait(12, 32) == 7, "only actual idle time restores capacity");
+        pressure.Drain(400);
+        Check(pressure.QueueWait(280, 32) == 248 && pressure.QueueWait(5, 16) == 5,
+              "long stalls still count and a faster cadence cannot erase a wait");
         var barrier = new VideoWriteBarrier();
         using (new VideoWriteBarrier.Completion(null, 1)) { }
         Check(barrier.Pending(1), "unpaced frame can complete without a signal");

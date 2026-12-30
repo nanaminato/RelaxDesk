@@ -58,7 +58,7 @@ internal static partial class VideoHostSession
         AutoCodecPriority CodecPriority = AutoCodecPriority.Av1HevcH264,
         EncoderPolicyApplied EncoderPolicy = EncoderPolicyApplied.None,
         Action<Packet>? ReportEncoder = null,
-        Action<long>? ReportQueueWait = null,
+        Action<long, long>? ReportQueueWait = null,
         ChromaCapturePacer? ChromaPacer = null,
         bool ReportCaptureSize = false,
         Func<long>? ReadPauseRevision = null,
@@ -902,12 +902,14 @@ internal static partial class VideoHostSession
                         long waitStart = Stopwatch.GetTimestamp();
                         barrier.WaitForProgress(sequence);
                         long waited = Stopwatch.GetTimestamp() - waitStart;
-                        reportQueueWait?.Invoke(waited);
+                        long capacity = Stopwatch.Frequency * QuicSendStatistics.HostVideoQueueCapacity / effectiveFps;
+                        reportQueueWait?.Invoke(waited, barrier.QueueWait(waited, capacity));
                         if (labChart is not null) writeWaitTicks += waited;
                         continue;
                     }
                     if (barrier is not null)
                     {
+                        barrier.OnNextCapture(sequence);
                         if (labChart is not null && writeWaitTicks != 0)
                             Console.WriteLine($"lab_blur gate {sequence} {(long)Stopwatch.GetElapsedTime(0, writeWaitTicks).TotalMicroseconds}");
                         writeWaitTicks = 0;
@@ -922,7 +924,8 @@ internal static partial class VideoHostSession
                         CancelExtra();
                         long started = Stopwatch.GetTimestamp();
                         if (ct.WaitHandle.WaitOne(8)) break;
-                        reportQueueWait?.Invoke(Stopwatch.GetTimestamp() - started);
+                        long waited = Stopwatch.GetTimestamp() - started;
+                        reportQueueWait?.Invoke(waited, waited);
                         continue;
                     }
                     if (refinementKey != 0 && (queue.Depth > 0 || desiredBitrate != configuredBitrate || queueOnly))
@@ -933,7 +936,8 @@ internal static partial class VideoHostSession
                         long waitStarted = Stopwatch.GetTimestamp();
                         watchdog?.Enter("queue-space");
                         queue.WaitForSpace(queueLimit, 16);
-                        reportQueueWait?.Invoke(Stopwatch.GetTimestamp() - waitStarted);
+                        long waited = Stopwatch.GetTimestamp() - waitStarted;
+                        reportQueueWait?.Invoke(waited, waited);
                         if (ct.IsCancellationRequested) break;
                         continue;
                     }

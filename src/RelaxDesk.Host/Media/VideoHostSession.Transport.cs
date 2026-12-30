@@ -34,6 +34,21 @@ internal static partial class VideoHostSession
 {
     private sealed partial class SessionRunner
     {
+        private VideoWriteBarrier.InitialStandby? _initialStandby;
+
+        private bool WaitingForInitialDisplay()
+        {
+            if (Volatile.Read(ref _initialStandby) is not { } wait) return false;
+            var display = _displays!.Switch;
+            if (wait.Waiting(Environment.TickCount64, display.Generation, display.Ready,
+                    display.Pending is not null || _video?.Pending is not null ||
+                    Volatile.Read(ref _forceKeyFrame) != 0 || Volatile.Read(ref _recoveryVideo) is not null ||
+                    Volatile.Read(ref _replacement) is not null))
+                return true;
+            Interlocked.CompareExchange(ref _initialStandby, null, wait);
+            return false;
+        }
+
         private async Task RunSessionAsync()
         {
             _controlTraffic = new TrafficAccountingStream(_quicControl ?? control, leaveOpen: _quicControl is null, sharedCounters: _controlCounters);
@@ -119,7 +134,7 @@ internal static partial class VideoHostSession
             _chromaPacer = _highChroma is null ? null : new ChromaCapturePacer();
             var producerOptions = new ProducerOptions(
                 Queue: _queue,
-                WaitForViewer: () => _relayWindow?.Wait(Interlocked.Read(ref _lastVideoWritten), Environment.TickCount64,
+                WaitForViewer: () => WaitingForInitialDisplay() || _relayWindow?.Wait(Interlocked.Read(ref _lastVideoWritten), Environment.TickCount64,
                     RelayFrameWindow.RecommendedWindow(Interlocked.Read(ref _lastSendMs))) == true,
                 ReliableVideo: () => Volatile.Read(ref _activeRecovered) is null &&
                     (_quicBudget == 0 || Volatile.Read(ref _fallbackRequested) != 0),
@@ -176,7 +191,11 @@ internal static partial class VideoHostSession
                     Interlocked.Exchange(ref _lastCaptured, captured);
                     Interlocked.Exchange(ref _lastEncoded, encoded);
                 },
-                ReportQueueWait: ticks => Interlocked.Add(ref _captureBackpressureTicks, ticks),
+                ReportQueueWait: (elapsed, queued) =>
+                {
+                    Interlocked.Add(ref _captureBackpressureTicks, elapsed);
+                    Interlocked.Add(ref _queueBackpressureTicks, queued);
+                },
                 ChromaPacer: _chromaPacer,
                 AllowHdr: () => _hevcHdr && Volatile.Read(ref _disableHdr) == 0,
                 DisableHevc: () => Volatile.Read(ref _disableHevc) != 0,
@@ -629,7 +648,8 @@ internal static partial class VideoHostSession
                 long written = Interlocked.Read(ref _lastVideoWritten);
                 // Continue observing the same producer on standby TCP. Only
                 // the datagram counters below need a live QUIC path.
-                (recovered?.Adaptation ?? _adaptation)?.ObserveProducerWait(now, waitMs, written);
+                long queueWaitMs = (long)Stopwatch.GetElapsedTime(0, Interlocked.Read(ref _queueBackpressureTicks)).TotalMilliseconds;
+                (recovered?.Adaptation ?? _adaptation)?.ObserveProducerWait(now, queueWaitMs, written);
                 // A static desktop is legal. Emit one progress snapshot, not an error or reconnect.
                 if (written != previousWritten)
                 {
@@ -643,7 +663,7 @@ internal static partial class VideoHostSession
                     HostSessionLog.Write($"video_quiet stage={_producerWatch.Stage} captures={Interlocked.Read(ref _lastCaptured)} encoded={Interlocked.Read(ref _lastEncoded)} sent={written} queue_depth={_queue.Depth} producer_wait_ms={waitMs} recovered={recovered is not null}");
                 }
                 if (DiagnosticLogSetting.Host.Detailed)
-                    HostSessionLog.WriteSample($"video_progress session_id={_diagnosticSessionId} recovered={recovered is not null} captures={Interlocked.Read(ref _lastCaptured)} encoded={Interlocked.Read(ref _lastEncoded)} sent={written} send_ms={Interlocked.Read(ref _lastSendMs)} queue_depth={_queue.Depth} producer_wait_ms={waitMs}");
+                    HostSessionLog.WriteSample($"video_progress session_id={_diagnosticSessionId} recovered={recovered is not null} captures={Interlocked.Read(ref _lastCaptured)} encoded={Interlocked.Read(ref _lastEncoded)} sent={written} send_ms={Interlocked.Read(ref _lastSendMs)} queue_depth={_queue.Depth} producer_wait_ms={waitMs} queue_wait_ms={queueWaitMs}");
                 if (recovered is not null)
                 {
                     if (snapshot is { Send: not null } recoveredSample)
@@ -790,6 +810,7 @@ internal static partial class VideoHostSession
             long pacingStart = Stopwatch.GetTimestamp();
             bool blurLab = BlurLabScene(backend) is not null;
             int nextLabHold = blurLab && Environment.GetEnvironmentVariable("RD_VIDEO_KEY_HOLD") == "1" ? 18000 : 0;
+            bool paceInitial = !blurLab || Environment.GetEnvironmentVariable("RD_VIDEO_LEGACY_QUEUE") != "1";
             bool holdRecovery = blurLab && Environment.GetEnvironmentVariable("RD_VIDEO_RECOVERY_HOLD") == "1";
             bool holdPrediction = blurLab && Environment.GetEnvironmentVariable("RD_VIDEO_PREDICTION_HOLD") == "1";
             var blurTraffic = DiagnosticLogSetting.Host.Detailed ? new VideoSendWindow(HostSessionLog.WriteSample) : null;
@@ -966,6 +987,11 @@ internal static partial class VideoHostSession
                         if (backend == "test-h264-444-backpressure")
                             await Task.Delay(100, _session!.Token);
                         if (pauseRevision != Volatile.Read(ref _videoPauseRevision)) continue;
+                        if (paceInitial && !_firstFrameSent.Task.IsCompleted && usingStandby && !usingRecoveredUdp &&
+                            _quicBudget > 0 && !_directTcpStandby && !_lockedConsole && _displayVersion > 0 &&
+                            frame is { Codec: MediaCodec.H264, KeyFrame: true, DisplayGeneration: > 0 } &&
+                            frame.Data.Length >= 64 * 1024 && ReferenceEquals(output, _standbyVideo))
+                            Volatile.Write(ref _initialStandby, new(frame.DisplayGeneration, Environment.TickCount64));
                         if (losslessTcp)
                         {
                             await _bandwidth.Send(SendPriority.Media, frameBytes,

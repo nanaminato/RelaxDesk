@@ -196,7 +196,7 @@ internal static partial class VideoHostSession
         private long _mediaSentBytes;
         private long _microphoneReceivedBytes;
         private readonly LatestQueue<QueuedFrame> _queue = new(QuicSendStatistics.HostVideoQueueCapacity);
-        private long _captureBackpressureTicks;
+        private long _captureBackpressureTicks, _queueBackpressureTicks;
         private long _lastCaptured, _lastEncoded, _lastSendMs;
         private readonly ProducerWatchdog _producerWatch = new();
         private readonly AccessGate _gate = new();
