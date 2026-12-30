@@ -294,7 +294,7 @@ internal static partial class VideoHostSession
         if (!detailed || current?.ReadRateControl() is not { } control) return;
         string common = $"encoder_rate_control encoder={current.Name} instance={current.Instance} target={target} " +
             $"mode={control.Mode} mean={control.MeanBitrate} media={control.MediaBitrate} mode_status=0x{control.ModeStatus:X8} " +
-            $"bitrate_status=0x{control.BitrateStatus:X8} gop_frames={current.ReadGopFrames()?.ToString() ?? "unknown"}";
+            $"bitrate_status=0x{control.BitrateStatus:X8} gop_frames={current.ReadGopFrames(diagnostic: lab)?.ToString() ?? "unknown"}";
         void Report(EncoderBufferStage snapshot)
         {
             string fields = current.ReadBuffer(snapshot) is { } b
@@ -1551,6 +1551,8 @@ internal static partial class VideoHostSession
                     if (labChart is not null)
                     {
                         long ms = clock.ElapsedMilliseconds;
+                        if (packet.Codec == MediaCodec.H264)
+                            TraceAvcRefresh(sequence, encoded.Data, packet.KeyFrame, force, forceRequested, firstOutputInstance);
                         if (blurScene == "S" && eligible && ms > 15000) stopUntil = ms + 1500;
                         Console.WriteLine($"lab_blur {sequence} {motionSamples} {(isStaticSettle ? "cached" : paused ? "refresh" : "motion")} " +
                             $"{(packet.KeyFrame ? 1 : 0)} {(force ? 1 : 0)} {(eligible ? 1 : 0)} {encoded.OutputQp?.ToString() ?? "-"} " +

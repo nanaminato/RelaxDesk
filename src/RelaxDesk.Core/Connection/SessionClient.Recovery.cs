@@ -211,6 +211,7 @@ public sealed partial class SessionClient
                 DisplayVersion != 0, VideoVersion != 0, detectSilence: true, missingTailDetected: () => MissingVideoTailDetected?.Invoke(),
                 recoveryDiagnostic: diagnostic is null ? VideoReceiveDiagnostic : Report)
             {
+                TrackAvcKeyProgress = TrackAvcKeyProgress,
                 RelayLoss = relay ? new RelayFrameLoss() : null,
                 LargeFrameLost = OnLargeFrameLost, KeyFrameRepair = KeyFrameRepair, ReorderBudget = ReorderBudget,
                 AdaptiveReorder = AdaptiveReorder, StripedRepair = StripedRepair,

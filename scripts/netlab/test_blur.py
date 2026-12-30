@@ -2,7 +2,7 @@ import unittest
 
 from unittest.mock import Mock
 
-from blur import Frame, check_routes, events, longest_break, queue_events, refreshes
+from blur import Frame, avc_refresh, check_routes, events, longest_break, lost_recovery, queue_events, refreshes
 
 
 def frame(n, key=False, forced=False, step=None, matched=True):
@@ -15,6 +15,36 @@ def sample(ms, step, mae):
 
 
 class BlurEvents(unittest.TestCase):
+    def test_loss_requires_two_damaged_keys_then_independent_restart(self):
+        video = dict(damagedFrames=[2, 4, 6], damagedFragments=5)
+        frames = {n: frame(n, n in (4, 6, 8), n in (4, 6, 8)) for n in range(1, 10)}
+        result = lost_recovery(video, frames, {1: 50, 8: 1000}, [8])
+        self.assertEqual(result["recoveryGap"], 950)
+        for released in ({1: 50}, {1: 50, 6: 500, 8: 900}, {1: 50, 7: 600, 8: 900}):
+            with self.assertRaises(ValueError):
+                lost_recovery(video, frames, released, [8])
+        with self.assertRaises(ValueError):
+            lost_recovery(dict(video, damagedFragments=4), frames, {1: 50, 8: 900}, [8])
+
+    def test_recovery_point_cannot_replace_an_idr(self):
+        lines = ["lab_blur avc 1 bootstrap=1 recovery=-1",
+                 "lab_blur avc 2 bootstrap=0 recovery=3840",
+                 "lab_blur avc 3 bootstrap=1 recovery=-1"]
+        frames = [frame(1, True, True), frame(2), frame(3, True, True)]
+        result = avc_refresh(lines, frames, {1, 2})
+        self.assertEqual(result["recoveryPoints"], [[2, 29]])
+        self.assertEqual(result["releasedForcedIdr"], [1])
+        detailed = [lines[0] + " instance=1 request=1", lines[1] + " instance=1 request=0",
+                    lines[2] + " instance=2 request=0"]
+        result = avc_refresh(detailed, frames, {1, 2, 3})
+        self.assertEqual(result["requestedIdr"], [1])
+        self.assertEqual(result["rebuiltIdr"], [3])
+        self.assertEqual(avc_refresh([], frames, {}), {})
+        with self.assertRaises(ValueError):
+            avc_refresh(lines, [frame(2, True)], {2})
+        with self.assertRaises(ValueError):
+            avc_refresh(lines + lines, frames, {})
+
     def test_auto_requires_ordered_independent_starts_and_per_release_path(self):
         paths = [dict(path=p, seq=n, revision=n, ms=n * 15 - 100)
                  for n, p in [(1, "UDP"), (3, "TCP/TLS"), (5, "UDP")]]

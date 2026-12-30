@@ -47,6 +47,12 @@ struct encoder_context {
     runtime lifetime;
     capture_context* capture = nullptr;
     std::unique_ptr<capture_context> synthetic;
+#ifdef RELAXDESK_QSV_LAB
+    struct qsv_encoder;
+    std::shared_ptr<qsv_encoder> qsv;
+    bool start_qsv_lab(UINT bitrate);
+    void encode_qsv_lab(IMFSample* sample, int64_t time, bool force, const uint8_t** data, UINT* bytes, int* key, int64_t* output_time);
+#endif
     UINT width, height, fps, gop_seconds, rate_control, quality_qp;
     bool hdr = false;
     bool hevc = false, av1 = false, hevc_started = false, hardware = false, input_ready = false;

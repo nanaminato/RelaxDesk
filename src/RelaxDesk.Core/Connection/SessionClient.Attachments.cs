@@ -307,6 +307,7 @@ public sealed partial class SessionClient
                         missingTailDetected: () => MissingVideoTailDetected?.Invoke(), udpOnly: Network == NetworkMode.Udp,
                         recoveryDiagnostic: VideoReceiveDiagnostic)
                     {
+                        TrackAvcKeyProgress = TrackAvcKeyProgress,
                         LargeFrameLost = OnLargeFrameLost, KeyFrameRepair = KeyFrameRepair, ReorderBudget = ReorderBudget,
                         AdaptiveReorder = AdaptiveReorder,
                         StripedRepair = StripedRepair,

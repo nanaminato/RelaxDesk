@@ -115,6 +115,9 @@ void encoder_context::initialize(capture_context* c, bool hw, UINT bitrate, sett
             synthetic = std::make_unique<capture_context>();
             synthetic->graphics.create();
             capture = synthetic.get();
+#ifdef RELAXDESK_QSV_LAB
+            if (detailed && !hevc && !av1 && fps == 60 && start_qsv_lab(bitrate)) return;
+#endif
         }
         MFT_REGISTER_TYPE_INFO input{MFMediaType_Video, hdr ? MFVideoFormat_P010 : MFVideoFormat_NV12};
         const GUID out_subtype = av1 ? MFVideoFormat_AV1 : (hevc ? MFVideoFormat_HEVC : MFVideoFormat_H264);
@@ -287,7 +290,19 @@ void encoder_context::configure(UINT bitrate, settings_probe probe) {
     if (detailed) initial_buffer = read_buffer();
     // Use a 3-second GOP (capped at [fps, 300]) so 1Hz IDR frames do not periodically starve CBR text P-frames.
     const UINT default_gop = std::min(fps * 3u, 300u);
-    const UINT requested_gop = gop_seconds == 0 ? default_gop : std::min(fps * gop_seconds, 1800u);
+    UINT requested_gop = gop_seconds == 0 ? default_gop : std::min(fps * gop_seconds, 1800u);
+#ifdef RELAXDESK_VIDEO_LAB
+    if (synthetic && detailed && !hevc && !av1 && fps == 60) {
+        wchar_t value[16]{};
+        const auto size = GetEnvironmentVariableW(L"RD_VIDEO_LAB_GOP", value, 16);
+        if (size > 0 && size < 16) {
+            if (!wcscmp(value, L"1800")) requested_gop = 1800;
+            if (!wcscmp(value, L"3600")) requested_gop = 3600;
+            if (!wcscmp(value, L"7200")) requested_gop = 7200;
+            if (!wcscmp(value, L"65535")) requested_gop = 65535;
+        }
+    }
+#endif
     HRESULT gop_status = codec_property(transform.Get(), CODECAPI_AVEncMPVGOPSize, requested_gop);
     if (FAILED(gop_status) && requested_gop != default_gop)
         gop_status = codec_property(transform.Get(), CODECAPI_AVEncMPVGOPSize, default_gop);
@@ -700,6 +715,9 @@ RD int32_t rd_encoder_create_observed(void* capture, uint32_t width, uint32_t he
 RD int32_t rd_encoder_buffer(void* encoder, int stage, rd_buffer_status* status) {
     if (!encoder || !status || stage < 0 || stage > 2) return E_INVALIDARG;
     auto& e = *static_cast<encoder_context*>(encoder);
+#ifdef RELAXDESK_QSV_LAB
+    if (e.qsv) return S_FALSE;
+#endif
     if (!e.detailed) return S_FALSE;
     *status = stage == 0 ? e.initial_buffer : stage == 1 ? e.finalized_buffer : e.read_buffer();
     return S_OK;
@@ -741,6 +759,9 @@ RD void rd_encoder_cancel_prepare(void* pending) { delete static_cast<encoder_pr
 RD int32_t rd_encoder_set_bitrate(void* encoder, uint32_t bitrate) {
     if (!encoder || bitrate < 100000 || bitrate > 100000000) return E_INVALIDARG;
     auto* context = static_cast<encoder_context*>(encoder);
+#ifdef RELAXDESK_QSV_LAB
+    if (context->qsv) return E_NOTIMPL; // Use the existing keyframe rebuild path.
+#endif
     // The Host enforces the output budget for fixed QP.
     if (context->quality_mode) return S_OK;
     // Changing only the mean would leave the previous peak in force.
@@ -761,6 +782,14 @@ RD int32_t rd_encoder_rate_control(void* encoder, uint32_t* mode, uint32_t* mean
     uint32_t* media_bitrate, int32_t* mode_status, int32_t* bitrate_status) {
     if (!encoder || !mode || !mean_bitrate || !media_bitrate || !mode_status || !bitrate_status) return E_INVALIDARG;
     auto* context = static_cast<encoder_context*>(encoder);
+#ifdef RELAXDESK_QSV_LAB
+    if (context->qsv) {
+        // No MFT readback. Report the input target separately in the Host log.
+        *mode = *mean_bitrate = *media_bitrate = UINT32_MAX;
+        *mode_status = *bitrate_status = E_NOTIMPL;
+        return S_OK;
+    }
+#endif
     auto* transform = context->transform.Get();
     *mode = rd_codec::codec_read_uint(transform, CODECAPI_AVEncCommonRateControlMode);
     *mean_bitrate = rd_codec::codec_read_uint(transform, CODECAPI_AVEncCommonMeanBitRate);
@@ -812,6 +841,9 @@ RD int32_t rd_encoder_gop_frames(void* encoder, uint32_t* frames) {
     return guarded([&] {
         auto& context = *static_cast<encoder_context*>(encoder);
         context.lifetime.verify();
+#ifdef RELAXDESK_QSV_LAB
+        if (context.qsv) { *frames = 0; return; }
+#endif
         *frames = rd_codec::codec_read_uint(context.transform.Get(), CODECAPI_AVEncMPVGOPSize);
     });
 }
@@ -865,6 +897,13 @@ RD int32_t rd_encoder_bgra(void* encoder, const uint8_t* data, uint32_t bytes, i
             e.timing.upload_bytes = bytes;
             if (e.profile_open) e.capture->graphics.commands->End(e.upload_end.Get());
             auto sample = e.gpu_sample();
+#ifdef RELAXDESK_QSV_LAB
+            if (e.qsv) {
+                e.encode_qsv_lab(sample.Get(), time, force != 0, output, length, key, output_time);
+                e.finish_timing();
+                return;
+            }
+#endif
             result = e.encode(sample.Get(), time, force != 0, output, length, key, output_time);
             e.finish_timing();
             return;

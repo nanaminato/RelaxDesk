@@ -29,6 +29,10 @@ internal sealed class VideoLab(int window, int delay, int bitrate, int seconds, 
     public string Blur { get; init; } = "";
     public bool AutoPath { get; init; }
     public bool LegacyQueue { get; init; }
+    public bool LoseRecoveryKeys => Blur is "L" or "LT";
+    public bool DeferKeyRetry => Blur is "T" or "LT";
+    private readonly List<long> damagedFrames = [];
+    private int damagedFragments;
     public string InitialPath { get; set; } = "UDP";
     public object? Bridge { get; set; }
     public string? QuicStage { get; set; }
@@ -138,6 +142,24 @@ internal sealed class VideoLab(int window, int delay, int bitrate, int seconds, 
                 long seq = BinaryPrimitives.ReadInt64LittleEndian(data[4..]);
                 int length = BinaryPrimitives.ReadInt32LittleEndian(data[12..]);
                 int index = BinaryPrimitives.ReadInt32LittleEndian(data[16..]);
+                if (LoseRecoveryKeys)
+                {
+                    // Start after warmup. Lose the first P header, then two
+                    // data shards from the same XOR group of each of two
+                    // subsequent IDRs. Leave the IDR header and parity intact.
+                    if (index == 0 && clock.ElapsedMilliseconds >= 21000 && damagedFrames.Count < 3 &&
+                        (damagedFrames.Count == 0 || seq > damagedFrames[^1]) && length > 7 * width &&
+                        MediaProtocol.ReadDatagramParsedHeader(data[20..], seq, length, true, true).KeyFrame ==
+                            (damagedFrames.Count > 0))
+                        damagedFrames.Add(seq);
+                    int position = damagedFrames.IndexOf(seq);
+                    if (position == 0 && index == 0 || position > 0 && index is 6 or 7)
+                    {
+                        damagedFragments++;
+                        continue;
+                    }
+                    return packet;
+                }
                 if (index == 0 && seq % 30 == 10 && length > width &&
                     MediaProtocol.ReadDatagramParsedHeader(data[20..], seq, length, true, true) is { KeyFrame: false })
                     prediction = seq;
@@ -215,6 +237,7 @@ internal sealed class VideoLab(int window, int delay, int bitrate, int seconds, 
         var stalls = new AndroidVideoRecovery();
         stalls.SetSurface(AutoPath);
         int stallRefreshes = 0;
+        int progressDeferrals = 0;
         long lastRefresh = -1000;
 #endif
         void Refresh()
@@ -336,7 +359,10 @@ internal sealed class VideoLab(int window, int delay, int bitrate, int seconds, 
 #if VIDEO_LAB
             if (AutoPath && viewer.Video.TransportName == "UDP" && last > 0)
             {
-                queue.PollBootstrap();
+                if (DeferKeyRetry && queue.WaitingForBootstrap && viewer.MeasurementChannel?.ReceivingAvcKey == true)
+                    progressDeferrals++;
+                else
+                    queue.PollBootstrap();
                 viewer.PollVideoBootstrap();
             }
             if (AutoPath)
@@ -515,7 +541,8 @@ internal sealed class VideoLab(int window, int delay, int bitrate, int seconds, 
 #if WINDOWS
             samples = errors.Count, lumaMae = errors.Count == 0 ? (double?)null : errors.Values.Average(),
 #else
-            stallRefreshes, switchRequests, legacyQueue = LegacyQueue, initialKeyProgress = InitialKeyProgress, controlMs, pendingPings = pings.Count,
+            stallRefreshes, progressDeferrals, switchRequests, legacyQueue = LegacyQueue, initialKeyProgress = InitialKeyProgress, controlMs, pendingPings = pings.Count,
+            damagedFrames, damagedFragments, retryGuard = "stripe",
             usbAtFirstRead = Bridge, quicStage = QuicStage, autoPath = AutoPath, initialPath = InitialPath, firstReadMs = FirstReadMs, paths,
             blur = Blur, surfaceSamples = sampler?.Samples, surfaceFailures = sampler?.Failures,
 #endif

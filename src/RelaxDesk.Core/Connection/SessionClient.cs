@@ -93,7 +93,8 @@ public sealed partial class SessionClient : IDisposable
     public bool AdaptiveReorder { get; init; }
     internal Func<int, Func<CancellationToken, ValueTask<ReadOnlyMemory<byte>>>,
         Func<CancellationToken, ValueTask<ReadOnlyMemory<byte>>>>? TestVideoReceive { get; init; }
-    internal DatagramVideoChannel? MeasurementChannel => _datagramVideo;
+    internal bool TrackAvcKeyProgress { get; init; }
+    internal DatagramVideoChannel? MeasurementChannel => Volatile.Read(ref _datagramVideo);
     public string? DiagnosticSessionId { get; private set; }
 
     public ISessionTransport? Transport { get; init; }

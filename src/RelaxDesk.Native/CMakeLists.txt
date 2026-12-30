@@ -58,6 +58,17 @@ compile_shader(desktop_color.hlsl ps ps_4_0 desktop_ps /Ges)
 
 target_include_directories(RelaxDesk.Native PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 target_compile_definitions(RelaxDesk.Native PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
+option(RELAXDESK_VIDEO_LAB "Enable isolated synthetic video encoder experiments" OFF)
+if(RELAXDESK_VIDEO_LAB)
+    target_compile_definitions(RelaxDesk.Native PRIVATE RELAXDESK_VIDEO_LAB)
+    if(RELAXDESK_QSV_LAB_ROOT)
+        target_compile_definitions(RelaxDesk.Native PRIVATE RELAXDESK_QSV_LAB)
+        target_sources(RelaxDesk.Native PRIVATE qsv_lab.cpp)
+        target_include_directories(RelaxDesk.Native SYSTEM PRIVATE "${RELAXDESK_QSV_LAB_ROOT}/include")
+        target_link_libraries(RelaxDesk.Native PRIVATE
+            "${RELAXDESK_QSV_LAB_ROOT}/lib/avcodec.lib" "${RELAXDESK_QSV_LAB_ROOT}/lib/avutil.lib")
+    endif()
+endif()
 target_compile_options(RelaxDesk.Native PRIVATE /W4 /EHsc)
 target_link_libraries(RelaxDesk.Native PRIVATE
     swdevice d3d11 dxgi dwmapi mfplat mf mfuuid wmcodecdspuuid ole32 oleaut32

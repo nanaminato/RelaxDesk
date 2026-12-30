@@ -137,12 +137,13 @@ public sealed class H264Encoder : IDisposable
         Hardware = hardware;
         HevcHdr = hdr;
     }
-    public int? ReadGopFrames()
+    public int? ReadGopFrames() => ReadGopFrames(diagnostic: false);
+    public int? ReadGopFrames(bool diagnostic)
     {
         try
         {
             int result = NativeMethods.rd_encoder_gop_frames(_context.Value, out uint frames);
-            return result == 0 && frames is >= 1 and <= 1440 ? (int)frames : null;
+            return result == 0 && frames >= 1 && frames <= (diagnostic ? 65535u : 1440u) ? (int)frames : null;
         }
         catch (EntryPointNotFoundException) { return null; }
     }

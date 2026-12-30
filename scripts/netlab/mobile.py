@@ -128,9 +128,11 @@ async def run():
                 env["RD_LAB_USB_TICKET"] = await stack.enter_async_context(tablet_usb(register, remote, secret))
                 print("tabletLink=usb", flush=True)
             if os.getenv("RD_LAB_VIDEO") == "motion" and os.getenv("RD_LAB_TABLET"):
+                host_executable = ("build/video-lab-host/RelaxDesk.Host.exe" if env.get("RD_VIDEO_ENCODER_LAB") == "1"
+                                   else "src/RelaxDesk.Host/bin/Release/net11.0-windows/RelaxDesk.Host.exe")
                 process = await asyncio.create_subprocess_exec(
                     "dotnet", "src/RelaxDesk.Tests/bin/Release/net11.0-windows/RelaxDesk.Tests.dll",
-                    "--netlab-path", "src/RelaxDesk.Host/bin/Release/net11.0-windows/RelaxDesk.Host.exe", "DirectQuic", env=env)
+                    "--netlab-path", host_executable, "DirectQuic", env=env)
                 try:
                     seconds = int(os.getenv("RD_VIDEO_SECONDS") or 14)
                     if await asyncio.wait_for(process.wait(), seconds + 30 if seconds > 16 else 29):

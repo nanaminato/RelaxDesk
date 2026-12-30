@@ -49,6 +49,7 @@ public sealed partial class DatagramVideoChannel : IVideoFrameChannel
     private long _repairCredit;
     private const uint RepairMagic = 0x31584452; // RDX1
     private const int GroupSize = 8;
+    private const int RepairLanes = 8;
     public bool KeyFrameRepair { get; init; }
     public long RepairedFragments { get; private set; }
 
@@ -130,6 +131,7 @@ public sealed partial class DatagramVideoChannel : IVideoFrameChannel
         public bool Striped;
         public readonly long Started = started;
         public long LastProgress = started;
+        public int Contiguous, Highest;
         public bool Expired(TimeProvider clock, double observedBitsPerSecond = 0)
         {
             // A 1 MiB intra frame alone needs ~420 ms at 20 Mbit/s. Do not
@@ -206,6 +208,22 @@ public sealed partial class DatagramVideoChannel : IVideoFrameChannel
     private long _receivedFragments;
     private readonly byte[] _heartbeatProbe = new byte[12];
     private readonly SortedList<long, Assembly> _pending = new(MaxPending);
+    // The timer thread must never enumerate the media reader's pending list.
+    // Only fresh, distinct fragments of an identified large AVC key buy time.
+    internal bool TrackAvcKeyProgress { get; init; }
+    private Assembly? _receivingKey;
+    internal bool ReceivingAvcKey
+    {
+        get
+        {
+            var key = Volatile.Read(ref _receivingKey);
+            if (key is null) return false;
+            long last = Volatile.Read(ref key.LastProgress);
+            long now = _clock.GetTimestamp();
+            return _clock.GetElapsedTime(last, now) < TimeSpan.FromMilliseconds(100) &&
+                _clock.GetElapsedTime(key.Started, now) < TimeSpan.FromMilliseconds(600);
+        }
+    }
     private long _retiredSequence, _lastSentSequence;
     private long _lastDelivered, _delivered, _missing, _discardedAssemblies;
     private long? _lastTailProbe;
@@ -262,7 +280,7 @@ public sealed partial class DatagramVideoChannel : IVideoFrameChannel
         int submitted = 0;
         // Stripe up to eight existing XOR groups. Consecutive wire losses
         // then affect different groups without changing the receiver format.
-        const int lanes = 8;
+        const int lanes = RepairLanes;
         int fragments = (int)((length + _fragmentBytes - 1) / _fragmentBytes);
         // Negotiated sessions reserve 3 or 6% from their encoder target. Charge exact parity bytes
         // against actual payload. Bound carry to one full group plus one packet.
@@ -617,6 +635,20 @@ public sealed partial class DatagramVideoChannel : IVideoFrameChannel
         assembly.LastProgress = _clock.GetTimestamp();
         assembly.Received[index] = true;
         assembly.Count++;
+        if (!TrackAvcKeyProgress || assembly.Length < ProgressFrameBytes ||
+            assembly.Frame is not { Codec: MediaCodec.H264, KeyFrame: true })
+            return;
+        // Data is interleaved across eight XOR groups. Don't suppress a
+        // retry on the first few shards, or when a previous stripe has holes.
+        const int stripe = RepairLanes * GroupSize;
+        assembly.Highest = Math.Max(assembly.Highest, index);
+        while (assembly.Contiguous < assembly.Received.Length && assembly.Received[assembly.Contiguous])
+            assembly.Contiguous++;
+        if (sequence == _pending.GetKeyAtIndex(_pending.Count - 1))
+        {
+            bool progressing = assembly.Contiguous >= stripe && assembly.Highest - assembly.Contiguous < stripe;
+            Volatile.Write(ref _receivingKey, progressing ? assembly : null);
+        }
     }
 
     private MediaFrame ReadHeader(ReadOnlySpan<byte> fragment, long sequence, int bytes)
@@ -635,6 +667,7 @@ public sealed partial class DatagramVideoChannel : IVideoFrameChannel
         while (_pending.Count != 0 && _pending.GetKeyAtIndex(0) <= sequence)
         {
             var assembly = _pending.GetValueAtIndex(0);
+            if (_receivingKey == assembly) Volatile.Write(ref _receivingKey, null);
             if (assembly.Count < assembly.Received.Length)
             {
                 Interlocked.Increment(ref _discardedAssemblies);

@@ -75,7 +75,8 @@ public sealed class VideoLabActivity : Activity, ISurfaceHolderCallback
                     RequestStripedRepair = lab.Striped,
                     AdaptiveReorder = lab.Adaptive,
                     PredictionRepaired = lab.Repaired,
-                    ReorderBudget = lab.Budget, TestVideoReceive = lab.Delay == 0 ? null : lab.Impair
+                    TrackAvcKeyProgress = lab.DeferKeyRetry,
+                    ReorderBudget = lab.Budget, TestVideoReceive = lab.Delay == 0 && !lab.LoseRecoveryKeys ? null : lab.Impair
                 };
                 viewer.ConnectionStepChanged += step =>
                 {

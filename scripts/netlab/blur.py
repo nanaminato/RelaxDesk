@@ -41,7 +41,7 @@ def read(log):
         if kind == "sent":
             seq, size, wait, elapsed, path, extra = values
             sent[int(seq)] = (int(size), int(wait), int(elapsed), path, int(extra))
-        elif kind in ("stale", "hold", "gate", "deadline", "prediction_hold"):
+        elif kind in ("stale", "hold", "gate", "deadline", "prediction_hold", "avc"):
             continue  # sender lifecycle events are joined by sequence in queue_events
         elif kind == "encoder_rate_control":
             configs.append(dict(v.split("=", 1) for v in values if "=" in v))
@@ -86,6 +86,67 @@ def check_routes(video, frames, sent):
             raise ValueError("Release mismatch on automatic path")
         displayed[index] += 1
     return displayed
+
+
+def avc_refresh(lines, segment, released):
+    """Keep independent frames distinct from gradual recovery announcements."""
+    traces = {}
+    for line in lines:
+        if not line.startswith("lab_blur avc "):
+            continue
+        _, _, seq, *values = line.split()
+        seq = int(seq)
+        if seq in traces:
+            raise ValueError("Duplicate AVC trace")
+        traces[seq] = dict(item.split("=", 1) for item in values)
+    if not traces:
+        return {}  # Previous Host versions didn't emit NAL diagnostics.
+    forced, points, requested, rebuilt = [], [], [], []
+    previous = None
+    first = segment[0].seq if segment else 0
+    for seq, trace in traces.items():
+        if seq < first and "instance" in trace:
+            previous = trace["instance"]
+    for frame in segment:
+        fields = traces.get(frame.seq, {})
+        independent = fields.get("bootstrap") == "1"
+        if independent != bool(frame.key):
+            raise ValueError(f"Key flag and SPS/PPS/IDR disagree on {frame.seq}")
+        if frame.force and independent and frame.seq in released:
+            forced.append(frame.seq)
+            if fields.get("request") == "1":
+                requested.append(frame.seq)
+            if previous is not None and fields.get("instance") != previous:
+                rebuilt.append(frame.seq)
+        if "instance" in fields:
+            previous = fields["instance"]
+        prefix = int(fields.get("recovery", -1))
+        if prefix >= 0:
+            # recovery_frame_cnt is the first unsigned Exp-Golomb value.
+            zeros = 16 - prefix.bit_length()
+            if zeros < 0 or zeros > 7:
+                raise ValueError("Incomplete recovery count")
+            points.append([frame.seq, (prefix >> (15 - zeros * 2)) - 1])
+    result = dict(releasedForcedIdr=forced, recoveryPoints=points)
+    if any("instance" in trace for trace in traces.values()):
+        result.update(requestedIdr=requested, rebuiltIdr=rebuilt)
+    return result
+
+
+def lost_recovery(video, frames, released, idrs):
+    lost = video.get("damagedFrames", [])
+    if len(lost) != 3 or sorted(set(lost)) != lost or video.get("damagedFragments") != 5:
+        raise ValueError("Expected one P loss and two unrepaired key losses")
+    if any(n not in frames or n in released for n in lost) or frames[lost[0]].key:
+        raise ValueError("Missing source or damaged picture reached the decoder")
+    keys = sorted(n for n, f in frames.items() if n > lost[0] and f.key)
+    if keys[:2] != lost[1:] or not all(frames[n].force for n in lost[1:]):
+        raise ValueError("Did not damage consecutive recovery keys")
+    before = max((n for n in released if n < lost[0]), default=None)
+    after = min((n for n in released if n > lost[0]), default=None)
+    if before is None or after is None or after <= lost[-1] or after not in idrs:
+        raise ValueError("No verified independent recovery after the two lost keys")
+    return dict(damagedFrames=lost, recoveryIdr=after, recoveryGap=round(released[after] - released[before]))
 
 
 def analyze(log):
@@ -157,9 +218,23 @@ def analyze(log):
     row["freeze250"] = round(sum(max(0, b - a - 250) for a, b in gaps))
     row["lastGap"] = round(gaps[-1][1] - gaps[-1][0])
     row["firstPresent"] = round(video["presents"][0])
+    if "progressDeferrals" in video:
+        row["progressDeferrals"] = video["progressDeferrals"]
+        row["retryGuard"] = video.get("retryGuard", "progress")
     row["phase"] = {key: [len(data), *(round(median(col), 3) for col in list(zip(*data))[1:])]
                     for key, data in phase.items()}
+    # A long-GOP run may have no K during the entire measurement window.
+    # Keep a per-step quality comparison even when the K-relative phases are empty.
+    quality = [sampled[f.step][0] for f in segment if f.matched and f.source == "motion"
+               and f.seq in released and f.step in sampled]
+    row["motionMae"] = [round(median(col), 3) for col in list(zip(*quality))[3:]]
+    row["motionMae95"] = [percentile(col) for col in list(zip(*quality))[3:]]
     row.update(events(segment, released, samples, video["seconds"]))
+    lines = log.read_text(encoding="utf-8-sig").splitlines()
+    row.update(avc_refresh(lines, segment, released))
+    row["loopbackInterruptions"] = lines.count("loopbackUdp=unreachable")
+    if video["blur"] in ("L", "LT"):
+        row.update(lost_recovery(video, frames, released, row.get("releasedForcedIdr", [])))
     row.update(queue_events(log, segment, released, samples, video["seconds"]))
     if video.get("autoPath"):
         row["releasesByPath"] = path_counts

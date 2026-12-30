@@ -12,7 +12,10 @@ param(
     [switch]$HoldPrediction,
     [switch]$HoldRecoveryKey,
     [switch]$LegacyKeyQueue,
-    [ValidateSet('A','B','B2','C','C10','D','E1','E2','E3','F','R10','R5')][string]$BlurGroup,
+    [ValidateSet(0,1800,3600,7200,65535)][int]$LabGopFrames=0,
+    [ValidateSet('long','vertical')][string]$LabQsv,
+    [switch]$EncoderLab,
+    [ValidateSet('A','B','B2','C','C10','D','E1','E2','E3','F','R10','R5','T','L','LT')][string]$BlurGroup,
     [ValidateSet('S','M')][string]$BlurScene='M',
     [ValidateSet(0,2,5,10)][int]$Window=0,
     [switch]$Adaptive,
@@ -34,6 +37,20 @@ $ErrorActionPreference='Stop'
 $null = New-Item -ItemType Directory -Force -Path $OutputDirectory
 $id = [guid]::NewGuid().ToString('N')
 $log = Join-Path $OutputDirectory "$id.log"
+if ($EncoderLab -and (!$Usb -or !$BlurGroup)) { throw 'Encoder lab requires the synthetic tablet USB fixture' }
+if (($LabGopFrames -or $LabQsv) -and !$EncoderLab) { throw 'Use -EncoderLab with the isolated Host' }
+if ($BlurGroup -in 'L','LT' -and ($Event -ne 'off' -or $Rate -ne 100 -or $Loss -or $Delay -or $Seconds -lt 22)) {
+    throw 'Recovery loss requires at least 22 seconds on a clean 100 Mbps link'
+}
+if ($BlurGroup -in 'T','L','LT' -and (!$Usb -or !$AutoPath -or $BlurScene -ne 'M' -or $LegacyKeyQueue)) {
+    throw 'Retry and recovery loss tests require the USB automatic motion fixture'
+}
+if ($LabGopFrames -and (!$Usb -or $BlurGroup -notin 'A','T','L','LT' -or $BlurScene -ne 'M')) {
+    throw 'Long GOP requires synthetic USB motion A, T, L or LT'
+}
+if ($LabQsv -and (!$Usb -or $BlurGroup -notin 'A','T','L','LT' -or $BlurScene -ne 'M' -or $LabGopFrames)) {
+    throw 'QSV requires synthetic USB motion A, T, L or LT without an MFT override'
+}
 if ($Usb) {
     if (!$BlurGroup -or $Tablet -or $GatewayLan -or $AdbTransport -le 0) { throw 'USB requires a blur group and AdbTransport only' }
     $Tablet = 'usb'
@@ -63,7 +80,7 @@ if ($BlurGroup) {
     $BlurGroup = $BlurGroup.ToUpperInvariant()
     if (($BlurScene -eq 'S' -and ($BlurGroup -notin 'A','B','B2','F' -or $Seconds -le 16)) -or
         ($BlurScene -eq 'M' -and $BlurGroup -in 'B','B2','F')) {
-        throw 'Use A/B/B2/F with S after warmup, or A/C/C10/D/E1/E2/E3/R10/R5 with M'
+        throw 'Use A/B/B2/F with S after warmup, or A/C/C10/D/E1/E2/E3/R10/R5/T/L/LT with M'
     }
     $target = switch ($BlurGroup) {
         'D' { 40000000 }
@@ -73,6 +90,9 @@ if ($BlurGroup) {
     }
 }
 $variables = @{
+    RD_VIDEO_ENCODER_LAB=if ($EncoderLab) { '1' } else { $null }
+    RD_VIDEO_LAB_GOP=if ($LabGopFrames) { "$LabGopFrames" } else { $null }
+    RD_VIDEO_LAB_QSV=if ($LabQsv) { $LabQsv.ToLowerInvariant() } else { $null }
     RD_VIDEO_BLUR_SCENE=if ($BlurGroup) { $BlurScene.ToUpperInvariant() } else { $null }
     RD_VIDEO_BLUR=$BlurGroup
     RD_VIDEO_RECOVERY_HOLD=if ($HoldRecoveryKey) { '1' } else { '0' }
@@ -126,6 +146,25 @@ try {
     if ($Chart -and !(Select-String -LiteralPath $log -Pattern '"chartSamples":[1-9]' -Quiet)) { throw 'No chart samples' }
     if ($BlurGroup -and !(Select-String -LiteralPath $log -Pattern '"surfaceSamples":\[\[' -Quiet)) {
         throw 'No decoded Surface samples'
+    }
+    if ($BlurGroup -in 'T','L','LT' -and !(Select-String -LiteralPath $log -SimpleMatch '"retryGuard":"stripe"' -Quiet)) {
+        throw 'Update the tablet VideoLab APK for the retry experiment'
+    }
+    if ($LabGopFrames) {
+        $configs = @(Select-String -LiteralPath $log -Pattern '^lab_blur encoder_rate_control ')
+        if (!$configs.Count -or ($configs.Line -notmatch " gop_frames=$LabGopFrames ")) {
+            throw "Unconfirmed GOP $LabGopFrames. Check the lab build, driver and encoder resets."
+        }
+    }
+    if ($LabQsv) {
+        $configs = @(Select-String -LiteralPath $log -Pattern '^lab_blur encoder_rate_control ')
+        if (!$configs.Count -or ($configs.Line -notmatch " encoder=FFmpeg-h264_qsv-$LabQsv ")) {
+            throw 'Unconfirmed QSV backend. Check the lab DLL and encoder resets.'
+        }
+        if ($LabQsv -eq 'vertical' -and $Seconds -ge 22 -and
+            !(Select-String -LiteralPath $log -Pattern '^lab_blur avc \d+ bootstrap=0 recovery=\d+' -Quiet)) {
+            throw 'No AVC recovery-point SEI found in the vertical refresh run'
+        }
     }
     if ($HoldLargeKeys -and @(Select-String -LiteralPath $log -Pattern '^lab_blur hold ').Count -ne 2) {
         throw 'Incomplete sender stalls'

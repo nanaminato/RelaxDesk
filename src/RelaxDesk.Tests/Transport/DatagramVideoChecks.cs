@@ -91,6 +91,49 @@ internal static class DatagramVideoChecks
         }
         Check(packets.Count == 5 && packets.All(packet => packet.Length <= 1200));
         {
+            var progressClock = new TestClock();
+            var parts = new List<byte[]>();
+            var sender = new DatagramVideoChannel(1200, (data, _) =>
+            {
+                parts.Add(data.ToArray());
+                return ValueTask.CompletedTask;
+            }, _ => throw new NotSupportedException(), videoGeneration: true);
+            var large = frame with { Data = new byte[192 * 1024] };
+            await sender.Write(large, CancellationToken.None);
+            DatagramVideoChannel receiver = null!;
+            IEnumerable<ReadOnlyMemory<byte>> SendParts()
+            {
+                yield return parts[1];
+                Check(!receiver.ReceivingAvcKey); // No header yet.
+                yield return parts[0];
+                Check(!receiver.ReceivingAvcKey);
+                for (int i = 2; i < 64; ++i) yield return parts[i];
+                Check(receiver.ReceivingAvcKey);
+                progressClock.Now = 100;
+                yield return parts[1]; // Duplicate cannot renew progress.
+                Check(!receiver.ReceivingAvcKey);
+                for (int i = 2; i < 8; ++i)
+                {
+                    progressClock.Now = i * 80;
+                    yield return parts[i + 62];
+                    Check(receiver.ReceivingAvcKey);
+                }
+                yield return parts[134]; // A complete stripe beyond the gap.
+                Check(!receiver.ReceivingAvcKey);
+                yield return parts[70];
+                Check(receiver.ReceivingAvcKey);
+                progressClock.Now = 600;
+                Check(!receiver.ReceivingAvcKey);
+                for (int i = 71; i < parts.Count; ++i)
+                    if (i != 134) yield return parts[i];
+            }
+            using var wire = SendParts().GetEnumerator();
+            receiver = new DatagramVideoChannel(1200, (_, _) => ValueTask.CompletedTask,
+                _ => wire.MoveNext() ? ValueTask.FromResult(wire.Current) : throw new EndOfStreamException(),
+                videoGeneration: true, clock: progressClock) { TrackAvcKeyProgress = true };
+            Check((await receiver.Read(CancellationToken.None)).Sequence == 1 && !receiver.ReceivingAvcKey);
+        }
+        {
             var lanClock = new TestClock();
             int reductions = 0, advanceOnLast = 0;
             var wire = new Queue<ReadOnlyMemory<byte>>();
