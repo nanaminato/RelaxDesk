@@ -71,6 +71,7 @@ public sealed partial class ViewerWindow
         private string? _displayedMediaWarning;
         private GpuMediaNotice? _gpuMediaNotice;
         private bool _localRelayFixture;
+        private BlurPresentationTrace? _blurTrace;
         private ViewerPreferences _connectionPreferences = null!;
         private VideoCodecPreference _codecPreference;
         private bool _offerHevc, _offerHdr;
@@ -196,6 +197,15 @@ public sealed partial class ViewerWindow
             bool requestVideoScaling = !target.RgbLossless && _highChroma is null && _hevc444 is null && window._requestPointerSyncForVerification &&
                 (!App.VerificationMode || window._allowVideoScalingForVerification);
             var initialVideo = PreferredVideoSettings(_connectionPreferences, 1, requestVideoScaling, out int? initialAutomaticHeight);
+            string? blurGroup = Environment.GetEnvironmentVariable("RD_VIDEO_BLUR");
+            if (blurGroup is "A" or "B" or "B2" or "C" or "D" or "E1" or "E2" or "E3" &&
+                DiagnosticLogSetting.Viewer.Detailed && window._smoke is null && !target.RgbLossless &&
+                !target.H264444 && !target.Hevc444 && !target.HybridTextRefinement && !highChromaAuto &&
+                !_connectionPreferences.AutomaticVideoQuality)
+            {
+                (initialVideo, requestedVideoProfile) = BlurPresentationTrace.Request(blurGroup, initialVideo, requestedVideoProfile);
+                _blurTrace = new(blurGroup, message => ViewerSessionLog.Record(message, correlationId: _diagnosticId));
+            }
             _codecPreference = window._smoke is null && !target.RgbLossless && !target.H264444 && !target.Hevc444
                 ? _connectionPreferences.CodecPreference : VideoCodecPreference.Auto;
             bool allowHardwareCodecs = window._smoke is null && !target.RgbLossless && !target.H264444 && !target.Hevc444 &&
@@ -683,6 +693,7 @@ public sealed partial class ViewerWindow
             _heartbeat = new() { Interval = TimeSpan.FromSeconds(5) };
             _heartbeat.Tick += (_, _) =>
             {
+                _blurTrace?.Flush();
                 if (_cancellation.IsCancellationRequested) { _heartbeat.Stop(); return; }
                 var ping = new Packet("ping-v2", ++window._sequence, QueryVideoQueue: true);
                 _roundTrip.Sent(ping.Sequence);
@@ -855,6 +866,7 @@ public sealed partial class ViewerWindow
             window.StateChanged -= BitmapWindowStateChanged;
             window.image.IsVisibleChanged -= BitmapVisibilityChanged;
             CompositionTarget.Rendering -= RenderPendingBitmap;
+            _blurTrace?.Flush();
             _heartbeat?.Stop();
             _cancellation.Cancel();
             window.EndStatistics();

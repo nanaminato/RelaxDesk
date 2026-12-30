@@ -126,6 +126,10 @@ internal static partial class VideoHostSession
                 Backend: backend,
                 Capabilities: _capabilities,
                 RequestedKeyFrame: () => Interlocked.Exchange(ref _forceKeyFrame, 0) != 0,
+                RefreshPending: () => Volatile.Read(ref _forceKeyFrame) != 0 ||
+                    Volatile.Read(ref _recoveryVideo) != Volatile.Read(ref _activeRecovered) ||
+                    Volatile.Read(ref _replacement) is { } replacement && replacement != _videoChannel,
+                LastWritten: () => Interlocked.Read(ref _lastVideoWritten),
                 Failed: (stage, frames, error) => { if (!_session.IsCancellationRequested) _failures.Record("capture-encode", stage, frames, error); },
                 Cancellation: _session.Token,
                 DisplaySelection: _displaySelection,
@@ -782,6 +786,7 @@ internal static partial class VideoHostSession
             long sentPauseRevision = 0;
             var metrics = new PipelineMetrics();
             long pacingStart = Stopwatch.GetTimestamp();
+            var blurTraffic = DiagnosticLogSetting.Host.Detailed ? new VideoSendWindow(HostSessionLog.WriteSample) : null;
             double last = 0;
             long stale = 0;
             CancellationTokenSource? deadlineCts = null;
@@ -996,6 +1001,14 @@ internal static partial class VideoHostSession
                     Interlocked.Exchange(ref _lastSendMs, (long)sendElapsed.TotalMilliseconds);
                     Interlocked.Exchange(ref _lastVideoWritten, frame.Sequence);
                     sentPauseRevision = pauseRevision;
+                    if (blurTraffic is not null)
+                    {
+                        var path = usingStandby && !usingRecoveredUdp ? _standbyVideo! : output;
+                        long sentBytes = path is DatagramVideoChannel datagrams ? datagrams.LastWriteBytes : frameBytes;
+                        blurTraffic.Sent((long)Stopwatch.GetElapsedTime(pacingStart).TotalMilliseconds, frame.Sequence,
+                            path.TransportName, usingRecoveredUdp, frame.KeyFrame, frame.Data.Length, sentBytes,
+                            queueWait, sendElapsed.TotalMilliseconds, queued.RefinementKey);
+                    }
                     metrics.Add("queue_wait", queueWait);
                     metrics.Add("send", sendElapsed.TotalMilliseconds);
                     metrics.Add("capture", frame.CaptureMicroseconds / 1000d);
@@ -1021,6 +1034,7 @@ internal static partial class VideoHostSession
             }
             finally
             {
+                blurTraffic?.Finish((long)Stopwatch.GetElapsedTime(pacingStart).TotalMilliseconds);
                 deadlineCts?.Dispose();
                 Console.WriteLine("media " + metrics.Report(_queue.Dropped + stale, _queue.Depth));
             }

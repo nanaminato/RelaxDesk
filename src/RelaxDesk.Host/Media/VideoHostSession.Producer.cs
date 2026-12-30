@@ -59,7 +59,10 @@ internal static partial class VideoHostSession
         Func<bool>? DisableHevc = null,
         Func<bool>? DisableAv1 = null,
         Action<long, long>? ReportProgress = null,
-        ProducerWatchdog? Watchdog = null);
+        ProducerWatchdog? Watchdog = null,
+        Func<bool>? RefreshPending = null,
+        Func<long>? LastWritten = null,
+        string? StaticProbeGroup = null);
 
     private struct DxgiDamageCounters
     {
@@ -124,9 +127,9 @@ internal static partial class VideoHostSession
     private struct EncodedBitrateWindow
     {
         private long _started, _bytes, _keyBytes;
-        private int _frames, _keyFrames, _sampledBitrate, _viewerRequests, _queueForces;
+        private int _frames, _keyFrames, _sampledBitrate, _viewerRequests, _queueForces, _cached;
 
-        public void Observe(int configuredBitrate, int payloadLength, bool keyFrame, bool viewerRequested, bool queueForced)
+        public void Observe(int configuredBitrate, int payloadLength, bool keyFrame, bool viewerRequested, bool queueForced, bool cached)
         {
             long now = Stopwatch.GetTimestamp();
             if (_sampledBitrate != configuredBitrate || _started == 0)
@@ -136,13 +139,14 @@ internal static partial class VideoHostSession
             }
             _bytes += payloadLength;
             ++_frames;
+            if (cached) ++_cached;
             if (viewerRequested) ++_viewerRequests;
             if (queueForced) ++_queueForces;
             if (keyFrame) { ++_keyFrames; _keyBytes += payloadLength; }
             double elapsed = Stopwatch.GetElapsedTime(_started, now).TotalSeconds;
             if (elapsed >= 2)
             {
-                HostSessionLog.WriteSample($"adaptive_bitrate_output configured={_sampledBitrate} encoded_bps={(long)(8 * _bytes / elapsed)} frames={_frames} window_ms={(long)(elapsed * 1000)} bytes={_bytes} key_frames={_keyFrames} key_bytes={_keyBytes} viewer_key_requests={_viewerRequests} queue_drop_forces={_queueForces}");
+                HostSessionLog.WriteSample($"adaptive_bitrate_output configured={_sampledBitrate} encoded_bps={(long)(8 * _bytes / elapsed)} frames={_frames} window_ms={(long)(elapsed * 1000)} bytes={_bytes} key_frames={_keyFrames} key_bytes={_keyBytes} viewer_key_requests={_viewerRequests} queue_drop_forces={_queueForces} cached={_cached}");
                 Reset(now);
             }
         }
@@ -151,7 +155,7 @@ internal static partial class VideoHostSession
         {
             _started = now;
             _bytes = _keyBytes = 0;
-            _frames = _keyFrames = _viewerRequests = _queueForces = 0;
+            _frames = _keyFrames = _viewerRequests = _queueForces = _cached = 0;
         }
     }
 
@@ -275,10 +279,25 @@ internal static partial class VideoHostSession
         }
     }
 
-    private static void ReportEncoderRateControl(bool measureEncodedBitrate, H264Encoder? current, int target)
+    private static void ReportEncoderRateControl(bool detailed, H264Encoder? current, int target, string stage)
     {
-        if (measureEncodedBitrate && current?.ReadRateControl() is { } control)
-            HostSessionLog.WriteSample($"encoder_rate_control encoder={current.Name} target={target} mode={control.Mode} mean={control.MeanBitrate} media={control.MediaBitrate} mode_status=0x{control.ModeStatus:X8} bitrate_status=0x{control.BitrateStatus:X8}");
+        if (!detailed || current?.ReadRateControl() is not { } control) return;
+        string common = $"encoder_rate_control encoder={current.Name} instance={current.Instance} target={target} " +
+            $"mode={control.Mode} mean={control.MeanBitrate} media={control.MediaBitrate} mode_status=0x{control.ModeStatus:X8} " +
+            $"bitrate_status=0x{control.BitrateStatus:X8} gop_frames={current.ReadGopFrames()?.ToString() ?? "unknown"}";
+        void Report(EncoderBufferStage snapshot)
+        {
+            string fields = current.ReadBuffer(snapshot) is { } b
+                ? BlurExperiment.BufferFields(b.Requested, b.SetHr, b.ReadValid != 0 ? b.Readback : null, b.ReadHr)
+                : "buffer_status=unknown";
+            HostSessionLog.WriteSample($"{common} stage={stage} snapshot={snapshot} {fields}");
+        }
+        if (stage is "create" or "prepared" or "rebuild")
+        {
+            Report(EncoderBufferStage.Initial);
+            Report(EncoderBufferStage.Finalized);
+        }
+        else Report(EncoderBufferStage.Live);
     }
 
     private static H264Encoder? CreateStandardEncoder(
@@ -303,6 +322,7 @@ internal static partial class VideoHostSession
         bool requireBitrateTarget,
         Func<bool>? disableHevc,
         Func<bool>? disableAv1,
+        int? diagnosticBufferMs,
         ref bool hdrCandidate,
         ref bool tryHevc,
         ref bool tryAv1,
@@ -324,7 +344,7 @@ internal static partial class VideoHostSession
                 {
                     encoder = new(dxgi, encodedWidth, encodedHeight, hardware: true,
                         fps: fps, bitrate: desiredBitrate, gopSeconds: gopSeconds, rateControl: activeRateControl,
-                        qualityQp: qp, hevc: true, hdr: true);
+                        qualityQp: qp, hevc: true, hdr: true, diagnosticBufferMs: diagnosticBufferMs);
                     codec = MediaCodec.Hevc;
                 }
                 catch (Exception error) when (error is ExternalException or EntryPointNotFoundException)
@@ -350,7 +370,7 @@ internal static partial class VideoHostSession
                     {
                         encoder = new(capture as DxgiCaptureBackend, encodedWidth, encodedHeight, hardware: true,
                             fps: fps, bitrate: desiredBitrate, gopSeconds: gopSeconds, rateControl: activeRateControl,
-                            qualityQp: qp, av1: true);
+                            qualityQp: qp, av1: true, diagnosticBufferMs: diagnosticBufferMs);
                         codec = MediaCodec.Av1;
                     }
                     catch (Exception error) when (error is ExternalException or DllNotFoundException or EntryPointNotFoundException or BadImageFormatException)
@@ -367,7 +387,7 @@ internal static partial class VideoHostSession
                     {
                         encoder = new(capture as DxgiCaptureBackend, encodedWidth, encodedHeight, hardware: true,
                             fps: fps, bitrate: desiredBitrate, gopSeconds: gopSeconds, rateControl: activeRateControl,
-                            qualityQp: qp, hevc: true);
+                            qualityQp: qp, hevc: true, diagnosticBufferMs: diagnosticBufferMs);
                         codec = MediaCodec.Hevc;
                     }
                     catch (Exception error) when (error is ExternalException or DllNotFoundException or EntryPointNotFoundException or BadImageFormatException)
@@ -383,7 +403,7 @@ internal static partial class VideoHostSession
                     {
                         encoder = new(capture as DxgiCaptureBackend, encodedWidth, encodedHeight, hardware: true,
                             fps: fps, bitrate: desiredBitrate, gopSeconds: gopSeconds, rateControl: activeRateControl,
-                            qualityQp: qp);
+                            qualityQp: qp, diagnosticBufferMs: diagnosticBufferMs);
                         codec = MediaCodec.H264;
                     }
                     catch (Exception error) when (error is ExternalException or DllNotFoundException or BadImageFormatException)
@@ -406,7 +426,7 @@ internal static partial class VideoHostSession
                     throw new ExternalException("Injected software CBR initialization failure");
                 encoder = new(null, encodedWidth, encodedHeight, hardware: false,
                     fps: fps, bitrate: desiredBitrate, gopSeconds: gopSeconds, rateControl: activeRateControl,
-                    qualityQp: qp);
+                    qualityQp: qp, diagnosticBufferMs: diagnosticBufferMs);
             }
             catch (Exception error) when (!forceSoftware && error is (ExternalException or DllNotFoundException or BadImageFormatException))
             {
@@ -474,7 +494,8 @@ internal static partial class VideoHostSession
         long lastBitrateRebuild = 0;
         var bitrateWindow = new EncodedBitrateWindow();
         bool awaitBitrateKeyFrame = false;
-        bool measureEncodedBitrate = DiagnosticLogSetting.Host.Detailed;
+        bool staticProbe = options.StaticProbeGroup is not null;
+        bool measureEncodedBitrate = staticProbe || DiagnosticLogSetting.Host.Detailed;
         bool synthetic = backend.StartsWith("test-", StringComparison.Ordinal);
         bool pointerSync = pointerUpdated is not null;
         int syntheticPointerStep = 0;
@@ -535,9 +556,26 @@ internal static partial class VideoHostSession
         long videoSettingsApplyStarted = 0;
         double videoSettingsEncoderInitMs = 0;
         int pendingStaticSettleFrames = 0;
+        long refinementKey = 0;
+        long lastInputTime = -1, firstOutputInstance = 0;
+        var windows = measureEncodedBitrate ? new KeyFrameWindow(staticProbe ? Console.WriteLine : HostSessionLog.WriteSample) : null;
+        var experiment = BlurExperiment.Select(options.StaticProbeGroup ?? Environment.GetEnvironmentVariable("RD_VIDEO_BLUR"),
+            measureEncodedBitrate, gopSeconds, activeVideo.Bitrate, rateControl, hybridTextRefinement);
+        int? BufferOption(bool secure, int ceiling) => !measureEncodedBitrate ? null :
+            secure || ceiling != 20_000_000 ? 0 : experiment.BufferMs;
+        void CancelExtra() => BlurExperiment.Cancel(ref refinementKey, ref pendingStaticSettleFrames);
+        bool Current(long display, long pause) =>
+            (displays is null || displays.Switch.Generation == display && displays.Switch.Pending is null &&
+                displays.Switch.Configured && !displays.NeedsRefresh) &&
+            (video is null || video.Pending is null && video.Current.Generation == activeVideo.Generation) &&
+            (readPauseRevision?.Invoke() ?? 0) == pause &&
+            desktopPause?.IsPaused != true && options.RefreshPending?.Invoke() != true &&
+            queue.Dropped == previousDrops && !queueKeyFramePending;
+        if (measureEncodedBitrate)
+            HostSessionLog.WriteSample($"encoder_experiment extra_frames={experiment.ExtraFrames} buffer_ms={experiment.BufferMs} gop_seconds={gopSeconds} ceiling={activeVideo.Bitrate} fps={activeVideo.FramesPerSecond} rate={rateControl} hybrid={hybridTextRefinement}");
         var refinementTest = backend == "test-clipboard-files"
             ? Environment.GetEnvironmentVariable("RD_VIDEO_SETTLE") : null;
-        bool scripted = refinementTest is "6" or "2";
+        bool scripted = staticProbe || refinementTest is "6" or "2";
         bool chart = backend == "test-clipboard-files" && Environment.GetEnvironmentVariable("RD_VIDEO_QUALITY") == "2";
         bool recoveryGuard = scripted && Environment.GetEnvironmentVariable("RD_VIDEO_RECOVERY_GUARD") == "1";
         int motionSamples = 0;
@@ -568,6 +606,9 @@ internal static partial class VideoHostSession
             while (!ct.IsCancellationRequested)
             {
                 watchdog?.Enter("iteration");
+                if (refinementKey != 0 && (forceNextKeyFrame || desktopPause?.IsPaused == true ||
+                    video?.Pending is not null || displays?.Switch.Pending is not null || displays?.NeedsRefresh == true))
+                    CancelExtra();
                 if (desktopPause?.IsPaused == true)
                 {
                     DisposeCaptureAndEncoder(ref encoder, ref capture);
@@ -581,6 +622,7 @@ internal static partial class VideoHostSession
                 long pauseRevision = readPauseRevision?.Invoke() ?? 0;
                 if (pauseRevision < 0)
                 {
+                    CancelExtra();
                     watchdog?.Enter("video-pause");
                     ct.WaitHandle.WaitOne(10);
                     continue;
@@ -596,6 +638,7 @@ internal static partial class VideoHostSession
                 {
                     if (watchdog?.TakeReopen() == true)
                     {
+                        CancelExtra();
                         watchdog.Enter("reopen");
                         DisposeCaptureAndEncoder(ref encoder, ref capture);
                         pointerEpoch++;
@@ -637,6 +680,7 @@ internal static partial class VideoHostSession
                         bool allowUnchangedSecure = inServiceSecure && !forceNextKeyFrame && video?.Pending is null;
                         serviceFrame = serviceDesktop.Capture(displaySelection!.Device, ct, separateSecurePointer, allowUnchangedSecure).GetAwaiter().GetResult();
                         serviceCaptureMs = Stopwatch.GetElapsedTime(requestStart).TotalMilliseconds;
+                        if (serviceFrame.Kind != ServiceDesktopKind.Default || serviceFrame.Epoch != desktopEpoch) CancelExtra();
                         if (serviceFrame.Epoch != desktopEpoch)
                         {
                             inServiceSecure = false;
@@ -676,6 +720,7 @@ internal static partial class VideoHostSession
                         displays.Observe(observed, releaseInput);
                         if (displays.NeedsRefresh)
                         {
+                            CancelExtra();
                             stage = "display-topology";
                             watchdog?.Enter(stage);
                             DisposeCaptureAndEncoder(ref encoder, ref capture);
@@ -691,6 +736,7 @@ internal static partial class VideoHostSession
                     }
                     if (displays?.Switch.Pending is { } requestedDisplay)
                     {
+                        CancelExtra();
                         stage = "display-switch";
                         watchdog?.Enter(stage);
                         DisposeCaptureAndEncoder(ref encoder, ref capture);
@@ -751,7 +797,8 @@ internal static partial class VideoHostSession
                                     int effectivePrepareGop = gopSeconds != 0 ? gopSeconds : (options.ReliableVideo() ? 30 : 0);
                                     preparing = new(source, size.Item1, size.Item2, desired.FramesPerSecond, warmBitrate,
                                         effectivePrepareGop, activeRateControl, activeRateControl == VideoRateControlPreference.ConstantQuality ? qualityQp : 0,
-                                        codec == MediaCodec.Hevc, codec == MediaCodec.Av1);
+                                        codec == MediaCodec.Hevc, codec == MediaCodec.Av1,
+                                        BufferOption(false, desired.Bitrate));
                                 }
                                 next = preparing.TryTake(source);
                                 waiting = next is null;
@@ -782,6 +829,7 @@ internal static partial class VideoHostSession
                                 if (next is not null)
                                 {
                                     configuredBitrate = warmBitrate;
+                                    ReportEncoderRateControl(measureEncodedBitrate, next, warmBitrate, "prepared");
                                     rejectedBitrate = 0;
                                     awaitBitrateKeyFrame = false;
                                 }
@@ -820,11 +868,14 @@ internal static partial class VideoHostSession
                         ? QuicSendStatistics.HostVideoQueueCapacity : 1;
                     if (!serviceSecure && options.ReliableVideo() && options.WaitForViewer())
                     {
+                        CancelExtra();
                         long started = Stopwatch.GetTimestamp();
                         if (ct.WaitHandle.WaitOne(8)) break;
                         reportQueueWait?.Invoke(Stopwatch.GetTimestamp() - started);
                         continue;
                     }
+                    if (refinementKey != 0 && (queue.Depth > 0 || desiredBitrate != configuredBitrate || queueOnly))
+                        CancelExtra();
                     if (!serviceSecure && queue.Depth >= queueLimit)
                     {
                         // Capture has not started, so the full queue does not increment the drop count.
@@ -881,6 +932,8 @@ internal static partial class VideoHostSession
                     previousDrops = currentDrops;
                     bool forceForQueueDrop = queueKeyFramePending && clock.ElapsedMilliseconds >= nextQueueKeyFrame;
                     bool refresh = forceRequested || forceNextKeyFrame || forceForQueueDrop || video?.Pending is not null;
+                    if (refinementKey != 0 && (refresh || queueKeyFramePending || awaitBitrateKeyFrame || encoder is null))
+                        CancelExtra();
                     // Recheck session control promptly when the native capture is waiting on an idle desktop.
                     // Static refinement must not hold the producer for 100 ms during a path change.
                     int captureWaitMilliseconds = capture is not DxgiCaptureBackend ? 100
@@ -901,7 +954,8 @@ internal static partial class VideoHostSession
                     // N90 fixture: 24 distinct updates every two seconds. Repeats and
                     // recovery keys must not advance the source or change its pixels.
                     if (scripted && motionStart < 0) motionStart = clock.ElapsedMilliseconds;
-                    bool paused = scripted && clock.ElapsedMilliseconds - motionStart < motionSamples / 24 * 2000L;
+                    bool paused = staticProbe ? motionSamples >= 181 :
+                        scripted && clock.ElapsedMilliseconds - motionStart < motionSamples / 24 * 2000L;
                     var frame = serviceSecure
                         ? new CapturedFrame(serviceFrame!.Width, serviceFrame.Height, serviceFrame.Pixels,
                             new(Stopwatch.GetTimestamp(), 1, [], [], serviceFrame.PointerX - displaySelection!.Bounds.X,
@@ -919,12 +973,18 @@ internal static partial class VideoHostSession
                     idlePolls = frame is null && !refresh ? Math.Min(24, idlePolls + 1) : 0;
                     if (scripted && !paused) staticFrame = frame;
                     if (chart && frame?.Bgra is { } chartPixels) VideoLabChart.Paint(chartPixels, (int)(sequence % 16));
+                    // Even pointer-only or ambiguous acquisitions displace the experimental budget.
+                    // Check again after the blocking capture, without consuming a pending refresh.
+                    long extraKey = 0;
+                    if (refinementKey != 0 && !BlurExperiment.CanReuse(frame is not null, Current(frameGeneration, pauseRevision),
+                        queue.Depth, options.LastWritten?.Invoke(), sequence))
+                        CancelExtra();
                     if (frame is null && (!synthetic || scripted) && !serviceSecure && !refresh && pendingStaticSettleFrames > 0 &&
                         MediaProtocol.IsStandardVideo(codec) && encoder is not null &&
                         (scripted ? staticFrame : capture?.CachedFrame()) is { } settleFrame)
                     {
                         frame = settleFrame;
-                        pendingStaticSettleFrames--;
+                        extraKey = BlurExperiment.Consume(ref refinementKey, ref pendingStaticSettleFrames);
                         isStaticSettle = true;
                     }
                     else if (frame is null && !synthetic && !serviceSecure && !refresh && hybridTextRefinement &&
@@ -957,6 +1017,8 @@ internal static partial class VideoHostSession
                     }
                     if (frame is null)
                     {
+                        CancelExtra();
+                        windows?.Idle(clock.ElapsedMilliseconds);
                         if (capture is DxgiCaptureBackend) dxgiCounters.IdlePolls++;
                         // The static synthetic source has no blocking capture call.
                         if (synthetic || capture is GdiCaptureBackend) ct.WaitHandle.WaitOne(10);
@@ -976,7 +1038,10 @@ internal static partial class VideoHostSession
                         var changeKind = dxgiCounters.RecordFrame(frame, watchdog);
                         hasDesktopChange = changeKind == CaptureChangeKind.DesktopChanged;
                         if (pointerSync && changeKind == CaptureChangeKind.PointerOnly && !refresh && sequence > 0 && pendingStaticSettleFrames == 0)
+                        {
+                            windows?.Idle(clock.ElapsedMilliseconds);
                             continue;
+                        }
                     }
                     // An accepted frame has already spent part of its interval waiting for capture.
                     if (!pacedServiceSecure) pacer.StartedAt(captureStarted);
@@ -1031,6 +1096,7 @@ internal static partial class VideoHostSession
                         forceNextKeyFrame = true;
                         pendingStaticSettleFrames = 0;
                         pointerEpoch++;
+                        CancelExtra();
                         HostSessionLog.Write($"producer_skip_stale_metadata sequence={sequence}");
                         continue;
                     }
@@ -1047,7 +1113,7 @@ internal static partial class VideoHostSession
                             activeVideo.FramesPerSecond, desiredBitrate, effectiveGop, activeRateControl, qualityQp,
                             encoderPreference, codecPriority, policyRequiresSoftware, forceSoftware, synthetic, serviceSecure,
                             simulateQualityFallbackFailure, qualitySwitchPending, requireBitrateTarget, disableHevc, disableAv1,
-                            ref hdrCandidate, ref tryHevc, ref tryAv1, ref codec, ref encoderFallback);
+                            BufferOption(serviceSecure, activeVideo.Bitrate), ref hdrCandidate, ref tryHevc, ref tryAv1, ref codec, ref encoderFallback);
                         if (attemptedHdr && !hdrCandidate) hdrFailed = true;
                         encoderSourceWidth = frame.Width;
                         encoderSourceHeight = frame.Height;
@@ -1056,7 +1122,7 @@ internal static partial class VideoHostSession
                         configuredBitrate = desiredBitrate;
                         rejectedBitrate = 0;
                         awaitBitrateKeyFrame = false;
-                        ReportEncoderRateControl(measureEncodedBitrate, encoder, desiredBitrate);
+                        ReportEncoderRateControl(measureEncodedBitrate, encoder, configuredBitrate, "create");
                         Console.WriteLine($"backend={capture?.Name ?? "synthetic-test"} codec={codec} hardware_encode={encoder?.Hardware == true} encoder={encoder?.Name ?? "Deflate"} requested_encoder={encoderPreference}");
                     }
                     if (encoder is not null && desiredBitrate != configuredBitrate && desiredBitrate != rejectedBitrate)
@@ -1066,7 +1132,7 @@ internal static partial class VideoHostSession
                         if (applied) { configuredBitrate = desiredBitrate; rejectedBitrate = 0; bitrateOnlySettingsChange = false; }
                         else rejectedBitrate = desiredBitrate;
                         HostSessionLog.Write($"adaptive_bitrate target={desiredBitrate} ceiling={activeVideo.Bitrate} applied={applied} method=in-place hresult=0x{bitrateStatus:X8}");
-                        ReportEncoderRateControl(measureEncodedBitrate, encoder, desiredBitrate);
+                        ReportEncoderRateControl(measureEncodedBitrate, encoder, configuredBitrate, applied ? "bitrate" : "rejected");
                     }
 
                     RetiringBitrateEncoder? retiredEncoder = null;
@@ -1089,7 +1155,8 @@ internal static partial class VideoHostSession
                                 int effectiveRebuildGop = gopSeconds != 0 ? gopSeconds : (options.ReliableVideo() ? 30 : 0);
                                 replacement = new(capture as DxgiCaptureBackend, encodedWidth, encodedHeight,
                                     encoder.Hardware, activeVideo.FramesPerSecond, desiredBitrate, effectiveRebuildGop, activeRateControl,
-                                    activeRateControl == VideoRateControlPreference.ConstantQuality ? qualityQp : 0, hevc: codec == MediaCodec.Hevc, av1: codec == MediaCodec.Av1, hdr: encoder.HevcHdr);
+                                    activeRateControl == VideoRateControlPreference.ConstantQuality ? qualityQp : 0, hevc: codec == MediaCodec.Hevc, av1: codec == MediaCodec.Av1, hdr: encoder.HevcHdr,
+                                    diagnosticBufferMs: BufferOption(serviceSecure, activeVideo.Bitrate));
                             }
                             finally
                             {
@@ -1120,10 +1187,19 @@ internal static partial class VideoHostSession
                     if (retireAfterFrame.HasValue)
                     {
                         HostSessionLog.Write($"adaptive_bitrate stage=encoder_ready sequence={sequence} target={desiredBitrate}");
-                        ReportEncoderRateControl(measureEncodedBitrate, encoder, desiredBitrate);
+                        ReportEncoderRateControl(measureEncodedBitrate, encoder, configuredBitrate, "rebuild");
                     }
 
                     EncodedVideo? encoded;
+                    bool candidate = false;
+                    bool uniqueTime = timestamp > lastInputTime;
+                    lastInputTime = Math.Max(lastInputTime, timestamp);
+                    if (extraKey != 0 && (force || !Current(frameGeneration, pauseRevision)))
+                    {
+                        CancelExtra();
+                        if (!force) continue;
+                        extraKey = 0; // Existing recovery owns this submission.
+                    }
                     bool tiledRgb = false;
                     byte[]? deltaSource = null;
                     stage = "encode-submit";
@@ -1200,6 +1276,9 @@ internal static partial class VideoHostSession
                     else if (!serviceSecure && encoder is { Hardware: true } && capture is DxgiCaptureBackend)
                     {
                         if (needKeyFrameAfterRefine) { force = true; needKeyFrameAfterRefine = false; }
+                        candidate = measureEncodedBitrate && uniqueTime && !queueKeyFramePending &&
+                            BlurExperiment.Candidate(codec, hasDesktopChange, force, refresh, isStaticSettle,
+                                isHybridRefine, serviceSecure, hybridTextRefinement);
                         encoded = encoder.EncodeGpu(timestamp, force);
                         if (encoder.HevcHdr && encoded is { KeyFrame: true })
                         {
@@ -1218,6 +1297,9 @@ internal static partial class VideoHostSession
                         if (encoder is not null)
                         {
                             if (needKeyFrameAfterRefine) { force = true; needKeyFrameAfterRefine = false; }
+                            candidate = measureEncodedBitrate && uniqueTime && !queueKeyFramePending &&
+                                BlurExperiment.Candidate(codec, hasDesktopChange, force, refresh, isStaticSettle,
+                                    isHybridRefine, serviceSecure, hybridTextRefinement);
                             encoded = encoder.EncodeBgra(encodePixels, timestamp, force);
                         }
                         else if (losslessDelta && !serviceSecure)
@@ -1236,9 +1318,30 @@ internal static partial class VideoHostSession
                         }
                     }
 
+                    long submittedAt = Stopwatch.GetTimestamp();
+                    var submitTime = Stopwatch.GetElapsedTime(encodeSubmitStarted, submittedAt);
+                    bool matched = uniqueTime && encoded?.Timestamp == timestamp;
+                    if (windows is not null && encoder is not null && !isHybridRefine)
+                    {
+                        windows.Begin(encoder.Instance, frameGeneration, activeVideo.Generation, configuredBitrate);
+                        if (encoded is not null)
+                        {
+                            windows.Observe(new(encoded.Timestamp, encoded.Data.Length, encoded.OutputQp,
+                                (long)submitTime.TotalMicroseconds, encoded.KeyFrame),
+                                matched ? force : null, clock.ElapsedMilliseconds);
+                            if (firstOutputInstance != encoder.Instance)
+                            {
+                                firstOutputInstance = encoder.Instance;
+                                ReportEncoderRateControl(true, encoder, configuredBitrate, "first_output");
+                            }
+                        }
+                        else windows.Idle(clock.ElapsedMilliseconds);
+                    }
+                    if (extraKey != 0)
+                        HostSessionLog.WriteSample($"encoder_refinement key={extraKey} submitted=1 timestamp={timestamp} matched={matched} output_timestamp={encoded?.Timestamp.ToString() ?? "unknown"} output_bytes={(matched ? encoded!.Data.Length.ToString() : "unknown")}");
                     if (forceForQueueDrop) nextQueueKeyFrame = clock.ElapsedMilliseconds + 500;
                     if (encoder is { Hardware: false } && !serviceSecure &&
-                        softwareEncodeRate.Observe(Stopwatch.GetElapsedTime(encodeSubmitStarted).TotalMilliseconds))
+                        softwareEncodeRate.Observe(submitTime.TotalMilliseconds))
                         HostSessionLog.WriteSample($"software_encode_pacing fps_limit={softwareEncodeRate.Limit}");
                     watchdog?.Enter("encode-finish");
                     if (retireAfterFrame.HasValue)
@@ -1281,9 +1384,9 @@ internal static partial class VideoHostSession
                         awaitBitrateKeyFrame = false;
                     }
                     if (measureEncodedBitrate && encoder is not null)
-                        bitrateWindow.Observe(configuredBitrate, encoded.Data.Length, encoded.KeyFrame, forceRequested, forceForQueueDrop);
+                        bitrateWindow.Observe(configuredBitrate, encoded.Data.Length, encoded.KeyFrame, forceRequested, forceForQueueDrop, isStaticSettle);
 
-                    double encodeMs = Stopwatch.GetElapsedTime(encodeStarted).TotalMilliseconds; // Exclude settings ACK IO/diagnostics from source encode timing.
+                    double encodeMs = Stopwatch.GetElapsedTime(encodeStarted, submittedAt).TotalMilliseconds; // Exclude settings ACK IO/diagnostics from source encode timing.
                     if (video is not null && unreportedRuntimeFallback != EncoderFallbackReason.None)
                     {
                         if (!encoded.KeyFrame) { forceNextKeyFrame = true; continue; }
@@ -1308,13 +1411,20 @@ internal static partial class VideoHostSession
                         videoSettingsApplyStarted = 0;
                     }
                     forceNextKeyFrame &= !encoded.KeyFrame;
+                    bool eligible = BlurExperiment.Eligible(candidate, encoded.KeyFrame, encoded.Timestamp, timestamp) &&
+                        Current(frameGeneration, pauseRevision);
                     if (!isStaticSettle)
                     {
                         firstSettleBytes = 0;
-                        if (encoded.KeyFrame) pendingStaticSettleFrames = 0;
+                        if (encoded.KeyFrame)
+                        {
+                            pendingStaticSettleFrames = eligible && queue.Depth == 0 && !queueOnly &&
+                                configuredBitrate == desiredBitrate && activeVideo.Bitrate == 20_000_000 ? experiment.ExtraFrames : 0;
+                            refinementKey = pendingStaticSettleFrames > 0 ? sequence + 1 : 0;
+                        }
                         else if (hasDesktopChange && MediaProtocol.IsStandardVideo(codec)) pendingStaticSettleFrames = 6;
                     }
-                    else if (limitRefinement && (scripted || capture is DxgiCaptureBackend) && !encoded.KeyFrame &&
+                    else if (extraKey == 0 && limitRefinement && (scripted || capture is DxgiCaptureBackend) && !encoded.KeyFrame &&
                         encoded.Timestamp == timestamp && configuredBitrate == desiredBitrate)
                     {
                         if (pendingStaticSettleFrames == 5) firstSettleBytes = encoded.Data.Length;
@@ -1375,8 +1485,9 @@ internal static partial class VideoHostSession
                     watchdog?.Enter(stage);
                     long enqueuedAt = Stopwatch.GetTimestamp();
                     if (MediaProtocol.IsHighChromaVideo(packet.Codec)) chromaPacer?.Prepared(enqueuedAt - captureStarted);
-                    queue.Write(new(packet, enqueuedAt, deltaSource, pauseRevision));
-                    if (scripted)
+                    if (packet.KeyFrame && encoder is not null && !isHybridRefine) windows?.Published(sequence, eligible);
+                    queue.Write(new(packet, enqueuedAt, deltaSource, pauseRevision, matched ? extraKey : 0));
+                    if (scripted && !staticProbe)
                         Console.WriteLine($"lab_sample {sequence} {motionSamples} {(isStaticSettle ? "cached" : paused ? "refresh" : "motion")} {packet.Data.Length}");
                     watchdog?.Enter("post-publish");
                     if (recovery.FramePublished())
@@ -1472,6 +1583,7 @@ internal static partial class VideoHostSession
         }
         finally
         {
+            windows?.Finish("session");
             Exception? cleanupFailure = null;
             void Release(IDisposable? resource, string resourceStage)
             {

@@ -43,6 +43,8 @@ public sealed partial class DatagramVideoChannel : IVideoFrameChannel
     public int PredictionBudgetPercent { get; init; } = 6;
     internal Action<long, bool>? PredictionRepaired { get; init; }
     public long RepairedPredictions { get; private set; }
+    // Single writer. Includes fragment headers and all repair datagrams, excludes heartbeats.
+    public long LastWriteBytes { get; private set; }
     public long PredictionParityBytes { get; private set; }
     private long _repairCredit;
     private const uint RepairMagic = 0x31584452; // RDX1
@@ -332,6 +334,8 @@ public sealed partial class DatagramVideoChannel : IVideoFrameChannel
                 _recoveryDiagnostic!($"quic_video_send frame={frame.Sequence} bytes={length} submitted={submitted} expected={(length + _fragmentBytes - 1) / _fragmentBytes}");
             }
         }
+        int repairs = parity is null ? 0 : striped ? 2 : (fragments + GroupSize - 1) / GroupSize;
+        LastWriteBytes = length + (long)fragments * HeaderSize + (long)repairs * headerOffset;
         Interlocked.Exchange(ref _lastSentSequence, frame.Sequence);
     }
 

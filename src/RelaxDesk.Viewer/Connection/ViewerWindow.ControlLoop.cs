@@ -133,6 +133,7 @@ public sealed partial class ViewerWindow
             long presentedAt = Stopwatch.GetTimestamp();
             Interlocked.Exchange(ref _lastPresentation, presentedAt);
             _connection.ReportVideoPresentation(frame);
+            _blurTrace?.Presented(frame, presentedAt, _connection.VideoTransportRevision);
             if (gpu) Interlocked.Increment(ref _gpuFrames); else Interlocked.Increment(ref _cpuFrames);
             switch (gpu)
             {

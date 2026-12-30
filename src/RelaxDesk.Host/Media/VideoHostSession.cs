@@ -24,7 +24,7 @@ internal static partial class VideoHostSession
 {
     private sealed record DesktopBinding(long Epoch, long DisplayGeneration);
 
-    private sealed record QueuedFrame(MediaFrame Frame, long EnqueuedAt, byte[]? Rgb = null, long PauseRevision = 0);
+    private sealed record QueuedFrame(MediaFrame Frame, long EnqueuedAt, byte[]? Rgb = null, long PauseRevision = 0, long RefinementKey = 0);
 
     private readonly record struct RetiringBitrateEncoder(H264Encoder Encoder, int Target, int Ceiling, int PreviousStatus, double InitMs) : IDisposable
     {
