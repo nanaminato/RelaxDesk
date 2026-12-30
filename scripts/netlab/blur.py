@@ -1,0 +1,223 @@
+"""Join synthetic source, QUIC send, decoder release and PixelCopy by sequence/step."""
+from collections import defaultdict
+from dataclasses import dataclass
+from itertools import pairwise
+import json
+import math
+from pathlib import Path
+from statistics import median
+import sys
+
+from video import summarize
+
+
+@dataclass(frozen=True)
+class Frame:
+    seq: int
+    step: int
+    source: str
+    key: int
+    force: int
+    eligible: int
+    qp: int | None
+    size: int
+    bitrate: int
+    ms: int
+    encode_us: int
+    fps: int
+    matched: int
+    depth: int
+
+
+def read(log):
+    frames, sent, configs = {}, {}, []
+    video = None
+    for line in log.read_text(encoding="utf-8-sig").splitlines():
+        if line.startswith("VIDEO "):
+            video = json.loads(line[6:])
+        if not line.startswith("lab_blur "):
+            continue
+        _, kind, *values = line.split()
+        if kind == "sent":
+            seq, size, wait, elapsed, path, extra = values
+            sent[int(seq)] = (int(size), int(wait), int(elapsed), path, int(extra))
+        elif kind == "stale":
+            continue  # counted under unsent, retain sequence and wait in the source log
+        elif kind == "encoder_rate_control":
+            configs.append(dict(v.split("=", 1) for v in values if "=" in v))
+        else:
+            step, source, key, force, eligible, qp, *rest = values
+            frame = Frame(int(kind), int(step), source, int(key), int(force), int(eligible),
+                          None if qp == "-" else int(qp), *map(int, rest))
+            if frame.seq in frames:
+                raise ValueError("Duplicate Host sequence")
+            frames[frame.seq] = frame
+    if not video or not frames or not configs or not sent or not video["surfaceSamples"]:
+        raise ValueError("Missing tablet or Host observations")
+    return frames, sent, configs, video
+
+
+def percentile(values, fraction=.95):
+    ordered = sorted(values)
+    return ordered[math.ceil(len(ordered) * fraction) - 1] if ordered else None
+
+
+def analyze(log):
+    summary = summarize(log)  # checks path, cleanup, presentation order and trace completeness
+    frames, sent, configs, video = read(log)
+    released = dict(zip(video["stamps"], video["presents"], strict=True))
+    lo, hi = min(released), max(released)
+    segment = sorted((f for f in frames.values() if lo <= f.seq <= hi), key=lambda f: f.seq)
+    if len(segment) != hi - lo + 1 or any(n not in sent for n in released):
+        raise ValueError("Release without source frame")
+    if video["settings"]["FramesPerSecond"] != 60 or not video["blur"]:
+        raise ValueError("Expected a 60 FPS blur profile")
+    if video["Width"] != 1920 or video["Height"] != 1080 or not video["HardwareEncoded"]:
+        raise ValueError("Not a 1080p hardware run")
+    natural = [f for f in segment if f.eligible]
+    key_frames = [f for f in segment if f.key]
+    delivered = [sent[f.seq] for f in segment if f.seq in sent]
+    if not delivered or any(s[3] != "UDP" for s in delivered):
+        raise ValueError("Missing datagram path")
+    sampled = defaultdict(list)
+    if any(a[0] > b[0] for a, b in pairwise(video["surfaceSamples"])):
+        raise ValueError("Surface time regressed")
+    for ms, step, *metrics in video["surfaceSamples"]:
+        if 0 <= ms < video["seconds"] * 1000:
+            sampled[step].append((ms, *(x / 100 for x in metrics)))
+    samples = sorted((row[0], step, *row[1:]) for step, items in sampled.items() for row in items)
+    last = None
+    phase = defaultdict(list)
+    for f in segment:
+        if f.key:
+            last = f
+        if last and f.matched and f.source == "motion" and f.seq in released and f.step in sampled:
+            delta = f.seq - last.seq
+            name = ("K" if not delta else "P1-3" if delta <= 3 else "P4-15" if delta <= 15
+                    else "P16-45" if delta <= 45 else "later")
+            if last.eligible:
+                phase[name].append(sampled[f.step][0])
+    row = dict(run=log.parent.name, group=video["blur"], frames=len(segment), released=len(released),
+               read=len(sampled), seconds=video["seconds"], natural=len(natural),
+               unsent=len(segment) - len(delivered), forced=sum(f.force for f in key_frames),
+               minPacing=min(f.fps for f in segment),
+               missingK=sum(f.seq not in released for f in natural),
+               unmatched=sum(not f.matched for f in segment), rate=sorted({f.bitrate for f in segment}),
+               buffer=[c.get("buffer_readback_bytes") for c in configs], gop=[c["gop_frames"] for c in configs],
+               mode=[c["mode"] for c in configs], mean=[c["mean"] for c in configs],
+               kBytes=percentile([f.size for f in natural], .5), maxKey=max((f.size for f in key_frames), default=0),
+               encode95=percentile([f.encode_us for f in segment]), queue95=percentile([s[1] for s in delivered]),
+               send95=percentile([s[2] for s in delivered]), sendMax=max(s[2] for s in delivered),
+               sendK50=percentile([sent[f.seq][2] for f in natural if f.seq in sent], .5),
+               qpK=percentile([f.qp for f in natural if f.qp is not None], .5),
+               qpP=percentile([f.qp for f in segment if not f.key and f.qp is not None], .5),
+               cached=sum(f.source == "cached" for f in segment),
+               releasedExtra=sum(sent[n][4] != 0 for n in released if n in sent), sentExtra=sum(s[4] != 0 for s in delivered),
+               extraBytes=sum(s[0] for s in delivered if s[4]),
+               payload=round(sum(f.size for f in segment)*8e-6/video["seconds"], 3),
+               wire=round(sum(s[0] for s in delivered)*8e-6/video["seconds"], 3))
+    for k in ("fps", "p99", "max", "over250PerMinute", "peak100ms", "queueDrops", "missing", "requests",
+              "rttUs", "surfaceFailures", "downDrops", "upDrops"):
+        row[k] = summary[k]
+    row["phase"] = {key: [len(data), *(round(median(col), 3) for col in list(zip(*data))[1:])]
+                    for key, data in phase.items()}
+    row.update(events(segment, released, samples, video["seconds"]))
+    if summary.get("event") == "refresh":
+        row["burstMs"] = summary["eventBurstMs"]
+        row["refresh"] = refreshes(segment, released, samples)
+    # For static holds compare a settled plateau at +300..1000 ms with
+    # the last pre-stop prediction, even if PixelCopy missed the key itself.
+    holds = []
+    for f in natural:
+        copies = sampled.get(f.step, [])
+        if not copies or copies[-1][0] - copies[0][0] < 1000:
+            continue
+        plateau = [r for r in copies if 300 <= r[0] - copies[0][0] <= 1000]
+        if plateau:
+            holds.append([median(col) for col in list(zip(*plateau))[1:]])
+    if holds:
+        row["holds"] = len(holds)
+        row["plateau"] = [round(median(col), 3) for col in zip(*holds)]
+        row["stillLow"] = sum(min(r[2:]) >= 1.5 for r in holds)
+    return row
+
+
+def refreshes(segment, released, samples):
+    # Report each released forced K separately. The gateway clock cannot
+    # measure the tablet's elapsed time; only use release and sample clocks.
+    result = []
+    previous = None
+    for i, frame in enumerate(segment):
+        if frame.seq not in released:
+            continue
+        start = released[frame.seq]
+        if frame.key and frame.force:
+            end = next((f.step for f in segment[i + 1:] if f.key), segment[-1].step + 1)
+            recovery = next((ms - start for ms, step, _, _, a, b in samples
+                             if frame.step <= step < end and ms >= start and min(a, b) < 1.5), None)
+            result.append(dict(seq=frame.seq, gap=None if previous is None else round(start - previous),
+                               clear=None if recovery is None else round(recovery)))
+        previous = start
+    return result
+
+
+def events(segment, released, samples, seconds):
+    # Use only the tablet clock for timings. Hold each observed value until
+    # the next sample, report gaps separately. A held K and a cached P have
+    # the same source step so do not attribute later copies to a specific frame.
+    source = {f.step: f for f in segment if f.matched and f.source == "motion"}
+    keys = [f for f in segment if f.key]
+    starts = {f.step: f for f in keys if f.eligible and f.seq in released}
+    k_gaps = [released[f.seq] - released[f.seq - 1] for f in starts.values() if f.seq - 1 in released]
+    intervals = [b.ms - a.ms for a, b in pairwise(keys) if b.eligible]
+    observed, blurred, recovered = set(), set(), []
+    total = severe = predicted = repeats = unknown = gap_max = censored = 0
+    active = None
+    by_key = {}
+    last = None
+    for frame in segment:
+        if frame.key:
+            last = frame
+        by_key[frame.seq] = last
+    natural_ms = forced_ms = 0
+    for i, (ms, step, fixed, moving, fixed_mae, moving_mae) in enumerate(samples):
+        duration = (samples[i + 1][0] if i + 1 < len(samples) else seconds * 1000) - ms
+        gap_max = max(duration, gap_max)
+        low = fixed_mae >= 1.5 and moving_mae >= 1.5
+        f = source.get(step)
+        if not f or f.seq not in released:
+            unknown += 1
+            continue
+        if i and samples[i - 1][1] == step:
+            repeats += 1
+        if active and by_key[f.seq] != starts[active[0]]:
+            censored += 1
+            active = None
+        if low:
+            if by_key[f.seq] and by_key[f.seq].eligible:
+                natural_ms += duration
+            elif by_key[f.seq] and by_key[f.seq].force:
+                forced_ms += duration
+            total += duration
+            if not f.key:
+                predicted += duration
+            if min(fixed_mae, moving_mae) >= 5:
+                severe += duration
+        if active is not None and not low:
+            recovered.append(ms - active[1])
+            active = None
+        if step in starts and step not in observed:
+            observed.add(step)
+            if low:
+                blurred.add(step)
+                active = step, ms
+    return dict(gopMs=percentile(intervals, .5), preKGap=round(percentile(k_gaps, .5), 3) if k_gaps else None,
+                sampledK=len(observed), lowK=len(blurred), censored=censored + int(active is not None),
+                recovery50=percentile(recovered, .5), recovery95=percentile(recovered),
+                worst=max(recovered, default=None), lowMs=total, pLowMs=predicted, severeMs=severe,
+                naturalMs=natural_ms, forcedMs=forced_ms, repeats=repeats, unknown=unknown, sampleGap=gap_max)
+
+
+if __name__ == "__main__":
+    for arg in sys.argv[1:]:
+        print(json.dumps(analyze(Path(arg))))

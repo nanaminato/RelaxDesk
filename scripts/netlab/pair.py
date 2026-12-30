@@ -147,7 +147,7 @@ stage = dict(durationMs=stage_seconds * 1000, rateMbps=int(rate), delayMs=int(de
 plan = dict(protocol="all", stages=[stage] + [dict(stage, durationMs=2000)] * 2)
 options = {"high_capacity": True} if int(rate) == 500 else {}
 if trace == "1":
-    options["observer"] = Trace(stage_seconds > 300)
+    options["observer"] = Trace(stage_seconds > 300 or int(rate) >= 100 and stage_seconds > 36)
 if stage_seconds > 36:
     options["video_soak"] = True
 run_packet(((gateway, int(port)), peer), plan, paired, **options)

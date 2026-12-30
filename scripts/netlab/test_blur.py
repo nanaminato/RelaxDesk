@@ -1,0 +1,50 @@
+import unittest
+
+from blur import Frame, events, refreshes
+
+
+def frame(n, key=False, forced=False, step=None, matched=True):
+    return Frame(n, step or n, "motion" if step is None else "cached", key, forced,
+                 key and not forced and matched, 19, 4096, 20000000, n * 17, 2000, 60, matched, 0)
+
+
+def sample(ms, step, mae):
+    return ms, step, 0, 0, mae, mae
+
+
+class BlurEvents(unittest.TestCase):
+    def test_refresh_uses_last_release_and_stops_at_next_key(self):
+        segment = [frame(1), frame(2), frame(3, True, True), frame(4), frame(5, True, True), frame(6)]
+        rows = refreshes(segment, {1: 5, 3: 106, 4: 136, 5: 151, 6: 180},
+                         [sample(110, 3, 5), sample(189, 6, 1)])
+        self.assertEqual(rows, [dict(seq=3, gap=101, clear=None), dict(seq=5, gap=15, clear=38)])
+
+    def test_duplicate_step_and_cached_output(self):
+        segment = [frame(1, True), frame(2, step=1), frame(3)]
+        result = events(segment, {1: 5, 2: 30, 3: 500},
+                        [sample(8, 1, 3), sample(50, 1, 3), sample(91, 1, 1), sample(500, 3, 1)], 1)
+        self.assertEqual((result["lowK"], result["recovery50"], result["lowMs"]), (1, 83, 83))
+        self.assertEqual(result["repeats"], 2)
+
+    def test_unreleased_and_unmatched_keys_are_unknown(self):
+        result = events([frame(1, True), frame(2, True, matched=False), frame(3)], {2: 50, 3: 90},
+                        [sample(30, 1, 3), sample(52, 2, 2), sample(95, 3, 1)], 1)
+        self.assertEqual((result["unknown"], result["lowK"], result["lowMs"]), (2, 0, 0))
+
+    def test_missed_recovery_key_separates_episodes(self):
+        result = events([frame(1, True), frame(2, True, True), frame(3), frame(4)],
+                        {1: 8, 2: 30, 3: 36, 4: 90},
+                        [sample(10, 1, 2), sample(45, 3, 6), sample(95, 4, 1)], 1)
+        self.assertEqual((result["naturalMs"], result["forcedMs"], result["severeMs"]), (35, 50, 50))
+        self.assertEqual(result["censored"], 1)
+        self.assertIsNone(result["recovery95"])
+
+    def test_recovery_outside_encoder_window_and_right_boundary(self):
+        result = events([frame(1, True), frame(2), frame(3), frame(4, True)],
+                        {1: 5, 2: 85, 3: 360, 4: 945},
+                        [sample(12, 1, 3), sample(88, 2, 2), sample(365, 3, 1), sample(955, 4, 2)], 1)
+        self.assertEqual((result["recovery95"], result["censored"], result["pLowMs"]), (353, 1, 277))
+
+
+if __name__ == "__main__":
+    unittest.main()

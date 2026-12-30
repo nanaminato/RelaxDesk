@@ -40,7 +40,7 @@ def run(root, target, user, peer, port, rate, delay, loss, *child):
     if not 0 <= jitter <= min(30, int(delay)):
         raise ValueError("Invalid gateway jitter")
     event = os.getenv("RD_VIDEO_EVENT") or "off"
-    if event != "off" and (not capture or event not in ("burst", "late", "mixed") or os.getenv("RD_LAB_VIDEO") != "motion"):
+    if event != "off" and (not capture or event not in ("burst", "late", "mixed", "refresh") or os.getenv("RD_LAB_VIDEO") != "motion"):
         raise ValueError("UDP events require an instrumented video run")
     if capture:
         source += b"\n" + Path(__file__).with_name("trace.py").read_bytes()

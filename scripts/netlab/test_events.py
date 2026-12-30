@@ -25,6 +25,16 @@ class EventTests(unittest.TestCase):
         self.assertEqual(lost, [200, 201, 400, 401])
         self.assertEqual(events.finish()["eventCount"], 4)
 
+    def test_two_bursts_after_startup(self):
+        loop = Mock()
+        events = VideoEvents("refresh", loop)
+        for t, expected in [(5, 0), (26.99, 0), (27, 8), (29, 0), (35, 8), (45, 0)]:
+            loop.time.return_value = t
+            self.assertFalse(events.intercept(None, b"x", None))
+            self.assertEqual(sum(events.intercept(None, bytes(1200), None) for _ in range(15)), expected)
+        self.assertEqual(events.finish()["eventBurstMs"], [22000, 30000])
+        self.assertEqual(events.finish()["eventLost"], 16)
+
     def test_single_pending_delay_and_cancel(self):
         sender, loop = Mock(), Mock()
         loop.time.side_effect = [1, 1.038, 2]

@@ -95,7 +95,7 @@ def summarize(log):
             raise ValueError(f"{log.name}: missing or ambiguous {prefix}")
         return items[0]
     result = json.loads(one("VIDEO ")[6:])
-    if result['seconds'] > 16 and result.get('warmup') != 10:
+    if result['seconds'] > 16 and result.get('warmup') != (15 if result.get('blur') else 10):
         raise ValueError("Missing warmup")
     if (result['frames'] != len(result['presents']) or
             any(b < a for a, b in pairwise(result['presents']))):
@@ -123,7 +123,9 @@ def summarize(log):
                missing=result["path"]["Frames"]["MissingFrames"], bps=result["settings"]["Bitrate"],
                sourceFps=result["settings"]["FramesPerSecond"])
     row.update((k, round(v, 3) if isinstance(v, float) else v)
-               for k, v in result.items() if k not in ("path", "presents", "stamps", "settings"))
+               for k, v in result.items() if k not in ("path", "presents", "stamps", "settings", "surfaceSamples"))
+    if "extraUdpDelayMs=30" in lines:
+        row["profile"] += " extra_udp_delay_ms=30"
     row.update(refinement(lines, result))
     if "source" not in row:
         gaps = sorted(b - a for a, b in pairwise([0, *result['presents'], result['seconds'] * 1000]))
@@ -136,6 +138,8 @@ def summarize(log):
             row['worstMinuteFreeze'] = max(w['freeze'] for w in windows)
             row['worstMinuteP99'] = max(w['p99'] for w in windows)
     if 'event' in counters:
+        if counters["event"] == "refresh" and counters["eventLost"] != 16:
+            raise ValueError("Incomplete timed bursts")
         if counters['eventErrors'] or counters['eventCount'] < 1:
             raise ValueError("Missing or failed UDP events")
         row.update({key: value for key, value in counters.items() if key.startswith("event")})

@@ -44,9 +44,31 @@ async def run():
     loop = asyncio.get_running_loop()
 
     async def pump(source, dest):
-        while True:
-            data = await loop.sock_recv(source, 65536)
-            await loop.sock_sendall(dest, data)
+        if os.getenv("RD_VIDEO_UDP_EXTRA") != "30":
+            while True:
+                data = await loop.sock_recv(source, 65536)
+                await loop.sock_sendall(dest, data)
+
+        # N90 caps netem at 60 ms per direction. Only the 180 ms QUIC
+        # profile adds another 30 ms on each local UDP leg, in order.
+        pending = asyncio.Queue(maxsize=256)
+
+        async def delayed():
+            while True:
+                due, data = await pending.get()
+                await asyncio.sleep(max(0, due - loop.time()))
+                await loop.sock_sendall(dest, data)
+
+        writer = asyncio.create_task(delayed())
+        try:
+            while True:
+                data = await loop.sock_recv(source, 65536)
+                if writer.done():
+                    writer.result()
+                pending.put_nowait((loop.time() + .030, data))
+        finally:
+            writer.cancel()
+            await asyncio.gather(writer, return_exceptions=True)
 
     with socket.socket(type=socket.SOCK_DGRAM) as link, socket.socket(type=socket.SOCK_DGRAM) as host:
         link.connect(remote)
@@ -60,6 +82,8 @@ async def run():
         tasks = [asyncio.create_task(pair(*streams)) for streams in channels]
         tasks.extend([asyncio.create_task(pump(host, link)), asyncio.create_task(pump(link, host))])
         print("Mobile gateway ready", flush=True)
+        if os.getenv("RD_VIDEO_UDP_EXTRA") == "30":
+            print("extraUdpDelayMs=30", flush=True)
         try:
             if os.getenv("RD_LAB_VIDEO") == "motion" and os.getenv("RD_LAB_TABLET"):
                 process = await asyncio.create_subprocess_exec(

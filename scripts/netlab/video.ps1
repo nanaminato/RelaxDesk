@@ -2,12 +2,16 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$Peer,
-    [ValidateSet(5,20)][int]$Rate=20,
-    [ValidateRange(0,3)][int]$Loss=0,
+    [ValidateSet(1,5,20,100)][int]$Rate=20,
+    [ValidateRange(0,5)][int]$Loss=0,
+    [ValidateRange(0,60)][int]$Delay=10,
+    [switch]$ExtraUdpDelay30,
+    [ValidateSet('A','B','B2','C','C10','D','E1','E2','E3','F')][string]$BlurGroup,
+    [ValidateSet('S','M')][string]$BlurScene='M',
     [ValidateSet(0,2,5,10)][int]$Window=0,
     [switch]$Adaptive,
     [ValidateRange(0,10)][int]$TailDelay=0,
-    [ValidateSet('off','late','burst','mixed')][string]$Event='off',
+    [ValidateSet('off','late','burst','mixed','refresh')][string]$Event='off',
     [switch]$RetryBusy,
     [ValidateSet(0,3,6)][int]$PredictionRepair=0,
     [switch]$Striped,
@@ -24,14 +28,35 @@ $ErrorActionPreference='Stop'
 $null = New-Item -ItemType Directory -Force -Path $OutputDirectory
 $id = [guid]::NewGuid().ToString('N')
 $log = Join-Path $OutputDirectory "$id.log"
+if ($ExtraUdpDelay30 -and (!$BlurGroup -or $Rate -ne 5 -or $Loss -ne 5 -or $Delay -ne 60)) {
+    throw 'Extra UDP delay is only for tablet blur runs at 5 Mbps, 60 ms each way, 5% loss'
+}
+if ($Event -eq 'refresh' -and (!$BlurGroup -or $BlurScene -ne 'M' -or $Seconds -lt 22)) {
+    throw 'Timed bursts require a moving tablet blur run of at least 22 seconds'
+}
+if ($BlurGroup) {
+    if (!$Tablet -or $Chart -or $Settle -or $Window -or $Adaptive -or $TailDelay -or $Event -notin 'off','refresh' -or
+        $PredictionRepair -or $Seconds -gt 120 -or $PSBoundParameters.ContainsKey('Bitrate')) {
+        throw 'Blur runs require a tablet and a single preset of at most 120 s'
+    }
+    $BlurGroup = $BlurGroup.ToUpperInvariant()
+    if (($BlurScene -eq 'S' -and ($BlurGroup -notin 'A','B','B2','F' -or $Seconds -le 16)) -or
+        ($BlurScene -eq 'M' -and $BlurGroup -in 'B','B2','F')) {
+        throw 'Use A/B/B2/F with S after warmup, or A/C/C10/D/E1/E2/E3 with M'
+    }
+    $target = if ($BlurGroup -eq 'D') { 40000000 } else { 20000000 }
+}
 $variables = @{
+    RD_VIDEO_BLUR_SCENE=if ($BlurGroup) { $BlurScene.ToUpperInvariant() } else { $null }
+    RD_VIDEO_BLUR=$BlurGroup
+    RD_VIDEO_UDP_EXTRA=if ($ExtraUdpDelay30) { '30' } else { '0' }
     RD_LAB_VIDEO='motion'
     RD_LAB_CAPTURE=(Join-Path (Resolve-Path $OutputDirectory) 'trace')
     RD_VIDEO_WINDOW=if ($Adaptive) { '-1' } else { "$Window" }
     RD_VIDEO_DELAY="$TailDelay"
     RD_VIDEO_EVENT=$Event.ToLowerInvariant()
     RD_VIDEO_RETRY=if ($RetryBusy) { '1' } else { '0' }
-    RD_VIDEO_BITRATE="$Bitrate"
+    RD_VIDEO_BITRATE=if ($BlurGroup) { "$target" } else { "$Bitrate" }
     RD_VIDEO_SECONDS="$Seconds"
     RD_VIDEO_FEC="$PredictionRepair"
     RD_VIDEO_STRIPE=if ($Striped) { '1' } else { '0' }
@@ -61,13 +86,16 @@ try {
         [Environment]::SetEnvironmentVariable($key,$variables[$key])
     }
     if ($Tablet) {
-        & "$PSScriptRoot/run.ps1" -Peer $Peer -Rate $Rate -Port 48358 -Loss $Loss -Command @(
+        & "$PSScriptRoot/run.ps1" -Peer $Peer -Rate $Rate -Port 48358 -Delay $Delay -Loss $Loss -Command @(
             'python','scripts/netlab/mobile.py') *> $log
     } else {
-        & "$PSScriptRoot/paths.ps1" -Peer $Peer -Rates $Rate -Modes DirectQuic -Loss $Loss *> $log
+        & "$PSScriptRoot/paths.ps1" -Peer $Peer -Rates $Rate -Modes DirectQuic -Delay $Delay -Loss $Loss *> $log
     }
     if ($Settle -and !(Select-String -LiteralPath $log -Pattern '^lab_sample ' -Quiet)) { throw 'No source trace' }
     if ($Chart -and !(Select-String -LiteralPath $log -Pattern '"chartSamples":[1-9]' -Quiet)) { throw 'No chart samples' }
+    if ($BlurGroup -and !(Select-String -LiteralPath $log -Pattern '"surfaceSamples":\[\[' -Quiet)) {
+        throw 'No decoded Surface samples'
+    }
     python "$PSScriptRoot/video.py" $log
     if ($LASTEXITCODE) { throw "Invalid run $log" }
 } finally {
