@@ -2,6 +2,8 @@
 
 [实验设计与验收门槛](../design/PERIODIC-VIDEO-BLUR.md)仍然有效。实验默认关闭，不改保存的画质偏好、默认日志级别、媒体协议或弱网恢复策略。
 
+[RelaxNetLab 与三星平板实测](PERIODIC-VIDEO-BLUR-NETLAB.md)给出实际帧周期、解码画质和静止残留对照。
+
 ## 先核对本机编码器
 
 在 Windows 仓库根目录用 PowerShell 7 运行。使用同一次构建的 Host 与原生 DLL。
