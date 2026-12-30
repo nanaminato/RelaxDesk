@@ -381,7 +381,9 @@ struct decoder_context {
         ComPtr<IMFSample> output;
         for (int attempt = 0; attempt < 2; ++attempt) {
             try {
-                output = rd_codec::transform_output(transform.Get(), reuse_output ? &reusable_output_sample : nullptr);
+                // WRL overloads operator& for COM out parameters. Pass the cache object itself.
+                auto* cache = reuse_output ? std::addressof(reusable_output_sample) : nullptr;
+                output = rd_codec::transform_output(transform.Get(), cache);
                 break;
             } catch (failure e) {
                 if (e.hr == MF_E_TRANSFORM_STREAM_CHANGE) { select_output(); continue; }
