@@ -7,10 +7,16 @@ import zlib
 
 
 class Trace:
-    def __init__(self, long_run=False):
+    def __init__(self, long_run=False, stages=1):
+        self.remaining = stages
+        self.started = False
         self.limit = (32 if long_run else 8) * 1024 * 1024
 
     def start(self):
+        # The private namespace and socket stay the same across qdisc changes.
+        if self.started:
+            return
+        self.started = True
         if (os.readlink("/proc/self/ns/net") == os.readlink("/proc/1/ns/net")
                 or socket.if_nameindex() != [(1, "lo")]):
             raise RuntimeError("Capture requires a private loopback")
@@ -52,6 +58,9 @@ class Trace:
                                                 size - header, seq, ack, flags))
 
     def stop(self):
+        self.remaining -= 1
+        if self.remaining:
+            return
         self.done.set()
         self.worker.join()
         _, drops = struct.unpack("II", self.sock.getsockopt(263, 6, 8))  # PACKET_STATISTICS

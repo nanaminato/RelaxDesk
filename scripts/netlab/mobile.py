@@ -59,13 +59,19 @@ async def run():
                 await asyncio.sleep(max(0, due - loop.time()))
                 await loop.sock_sendall(dest, data)
 
+        timed = os.getenv("RD_VIDEO_EVENT") == "weak"
+        first = None
         writer = asyncio.create_task(delayed())
         try:
             while True:
                 data = await loop.sock_recv(source, 65536)
                 if writer.done():
                     writer.result()
-                pending.put_nowait((loop.time() + .030, data))
+                now = loop.time()
+                if first is None:
+                    first = now
+                delay = .030 if not timed or 22 <= now - first < 24 else 0
+                pending.put_nowait((now + delay, data))
         finally:
             writer.cancel()
             await asyncio.gather(writer, return_exceptions=True)

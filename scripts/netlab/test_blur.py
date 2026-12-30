@@ -1,6 +1,8 @@
 import unittest
 
-from blur import Frame, events, refreshes
+from unittest.mock import Mock
+
+from blur import Frame, events, longest_break, queue_events, refreshes
 
 
 def frame(n, key=False, forced=False, step=None, matched=True):
@@ -13,6 +15,48 @@ def sample(ms, step, mae):
 
 
 class BlurEvents(unittest.TestCase):
+    def test_break_does_not_count_held_old_surface_as_recovery(self):
+        rows = longest_break([frame(1), frame(2), frame(3, True, True), frame(4)],
+                             {1: 10, 3: 2010, 4: 2110},
+                             [sample(2020, 1, 1), sample(2040, 3, 3), sample(2120, 4, 1)])
+        self.assertEqual(rows, dict(at=10, gap=2000, after=3, usable=2030, clear=2110))
+
+    def test_terminal_break_is_censored_and_no_release_pair_is_unknown(self):
+        self.assertIsNone(longest_break([frame(1)], {1: 0}, []))
+        result = longest_break([frame(1), frame(2)], {1: 0, 2: 100}, [sample(102, 2, 6)])
+        self.assertIsNone(result["usable"])
+        self.assertIsNone(result["clear"])
+
+    def test_key_stall_window_excludes_warmup_and_later_refresh(self):
+        frames = [frame(n, key=n in (21, 25, 38), forced=n in (25, 38)) for n in range(20, 40)]
+        log = Mock()
+        log.read_text.return_value = "\n".join([
+            "lab_blur hold 1 280", "lab_blur stale 2 355000", "lab_blur hold 21 280",
+            "lab_blur gate 21 400000", "lab_blur stale 23 301000", "lab_blur stale 38 450000"])
+        row = queue_events(log, frames, {22: 100, 24: 350, 38: 500},
+                           [sample(100, 22, 1), sample(200, 23, 7),
+                            sample(350, 24, 5), sample(500, 38, 6)], 1)
+        self.assertEqual(row["stale"], 2)
+        self.assertEqual(row["gateMs"], 400)
+        self.assertEqual(row["stalls"], [dict(seq=21, delayMs=280, gateUs=400000, stale=1, forced=1,
+                                             observed=2, severeMs=150)])
+
+    def test_no_sample_in_key_window_is_not_a_zero_error_result(self):
+        log = Mock()
+        log.read_text.return_value = "lab_blur hold 1 280"
+        row = queue_events(log, [frame(1), frame(2)], {1: 100, 2: 300}, [sample(100, 1, 2)], 1)
+        self.assertIsNone(row["stalls"][0]["severeMs"])
+
+    def test_prediction_hold_records_elapsed_time_and_excludes_warmup(self):
+        log = Mock()
+        log.read_text.return_value = "\n".join([
+            "lab_blur deadline 1 85000 4500", "lab_blur prediction_hold 8 2100",
+            "lab_blur deadline 8 41000 2001", "lab_blur gate 8 1985000"])
+        row = queue_events(log, [frame(7), frame(8), frame(9)], {7: 100, 9: 2400}, [], 3)
+        self.assertEqual(row["predictionHolds"], {8: 2100})
+        self.assertEqual(row["deadlines"], {8: 2001})
+        self.assertEqual(row["stale"], 0)
+
     def test_refresh_uses_last_release_and_stops_at_next_key(self):
         segment = [frame(1), frame(2), frame(3, True, True), frame(4), frame(5, True, True), frame(6)]
         rows = refreshes(segment, {1: 5, 3: 106, 4: 136, 5: 151, 6: 180},

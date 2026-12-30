@@ -87,6 +87,11 @@ def refinement(lines, result):
                 stops=len(stops))
 
 
+def check_weak_interval(times):
+    if len(times) != 2 or not 22000 <= times[0] <= 22500 or not 1999 <= times[1] - times[0] <= 2500:
+        raise ValueError("Incomplete weak network interval")
+
+
 def summarize(log):
     lines = log.read_text(encoding="utf-8-sig").splitlines()
     def one(prefix):
@@ -137,6 +142,11 @@ def summarize(log):
             windows = list(minute_windows(result['presents'], result['seconds']))
             row['worstMinuteFreeze'] = max(w['freeze'] for w in windows)
             row['worstMinuteP99'] = max(w['p99'] for w in windows)
+    if "weakTransitionsMs" in counters:
+        times = counters["weakTransitionsMs"]
+        check_weak_interval(times)
+        row["profile"] += " weak_interval_ms=" + str(times)
+        row["weakTransitionsMs"] = times
     if 'event' in counters:
         if counters["event"] == "refresh" and counters["eventLost"] != 16:
             raise ValueError("Incomplete timed bursts")

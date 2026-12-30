@@ -73,13 +73,28 @@ async def paired(profile, scenario, hop):
     udp.bind(bind)
     pairs, endpoints, clients = {}, {}, {}
     events = VideoEvents(event, loop)
+    transitions = []
+    first_down = None
+    timer = None
+
+    def advance_stage():
+        nonlocal timer
+        hop.advance()
+        transitions.append(round(1000 * (loop.time() - first_down)))
+        if len(transitions) == 1:
+            timer = loop.call_later(2, advance_stage)
 
     def send(source, destination):
+        nonlocal first_down, timer
         try:
             data = source.recv(65536)
             if destination in clients:
                 sender = local if tablet and destination == (0, 0) else udp
-                if destination[1] == 0 and event != "off" and events.intercept(sender, data, clients[destination]):
+                if destination[1] == 0 and event == "weak":
+                    if first_down is None:
+                        first_down = loop.time()
+                        timer = loop.call_later(22, advance_stage)
+                elif destination[1] == 0 and event != "off" and events.intercept(sender, data, clients[destination]):
                     return
                 sender.sendto(data, clients[destination])
         except BlockingIOError:
@@ -135,7 +150,15 @@ async def paired(profile, scenario, hop):
                     record(*key, sock)
                 for task in tasks:
                     task.cancel()
-                extra = events.finish() if event != "off" else {}
+                if event == "weak":
+                    if timer is not None:
+                        timer.cancel()
+                    # End early failures cleanly without claiming both transitions.
+                    for _ in range(len(transitions), 2):
+                        hop.advance()
+                    extra = dict(weakTransitionsMs=transitions)
+                else:
+                    extra = events.finish() if event != "off" else {}
                 print(json.dumps(dict(hop.advance(True), flows=totals, tcp=len(channels), udp=len(pairs), **extra)), flush=True)
 
 
@@ -145,9 +168,16 @@ if not 36 <= stage_seconds <= 1236:
     raise ValueError("Bad stage duration")
 stage = dict(durationMs=stage_seconds * 1000, rateMbps=int(rate), delayMs=int(delay), jitterMs=int(jitter), lossPercent=int(loss), queuePackets=96)
 plan = dict(protocol="all", stages=[stage] + [dict(stage, durationMs=2000)] * 2)
+if event == "weak":
+    if not tablet or stage_seconds < 58 or trace != "1":
+        raise ValueError("Expected a long tablet run with trace")
+    normal = dict(stage, rateMbps=100, delayMs=0, lossPercent=0)
+    plan["stages"] = [dict(normal, durationMs=22000), dict(stage, durationMs=2000),
+                      dict(normal, durationMs=(stage_seconds - 24) * 1000)]
 options = {"high_capacity": True} if int(rate) == 500 else {}
 if trace == "1":
-    options["observer"] = Trace(stage_seconds > 300 or int(rate) >= 100 and stage_seconds > 36)
+    options["observer"] = Trace(event == "weak" or stage_seconds > 300 or int(rate) >= 100 and stage_seconds > 36,
+                                stages=3 if event == "weak" else 1)
 if stage_seconds > 36:
     options["video_soak"] = True
 run_packet(((gateway, int(port)), peer), plan, paired, **options)

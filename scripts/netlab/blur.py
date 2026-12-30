@@ -41,8 +41,8 @@ def read(log):
         if kind == "sent":
             seq, size, wait, elapsed, path, extra = values
             sent[int(seq)] = (int(size), int(wait), int(elapsed), path, int(extra))
-        elif kind == "stale":
-            continue  # counted under unsent, retain sequence and wait in the source log
+        elif kind in ("stale", "hold", "gate", "deadline", "prediction_hold"):
+            continue  # sender lifecycle events are joined by sequence in queue_events
         elif kind == "encoder_rate_control":
             configs.append(dict(v.split("=", 1) for v in values if "=" in v))
         else:
@@ -66,6 +66,8 @@ def analyze(log):
     summary = summarize(log)  # checks path, cleanup, presentation order and trace completeness
     frames, sent, configs, video = read(log)
     released = dict(zip(video["stamps"], video["presents"], strict=True))
+    if not released:
+        raise ValueError("No releases in measurement window")
     lo, hi = min(released), max(released)
     segment = sorted((f for f in frames.values() if lo <= f.seq <= hi), key=lambda f: f.seq)
     if len(segment) != hi - lo + 1 or any(n not in sent for n in released):
@@ -122,9 +124,16 @@ def analyze(log):
     row["phase"] = {key: [len(data), *(round(median(col), 3) for col in list(zip(*data))[1:])]
                     for key, data in phase.items()}
     row.update(events(segment, released, samples, video["seconds"]))
+    row.update(queue_events(log, segment, released, samples, video["seconds"]))
+    row["longestBreak"] = longest_break(segment, released, samples)
+    if "weakTransitionsMs" in summary:
+        row["weakTransitionsMs"] = summary["weakTransitionsMs"]
+        # Report load before injection on the source clock. This does not
+        # timestamp the event or assume that the two clocks are aligned.
+        row["earlyFps"] = round(sum(15000 <= f.ms < 19500 for f in frames.values()) / 4.5, 1)
     if summary.get("event") == "refresh":
         row["burstMs"] = summary["eventBurstMs"]
-        row["refresh"] = refreshes(segment, released, samples)
+    row["refresh"] = refreshes(segment, released, samples)
     # For static holds compare a settled plateau at +300..1000 ms with
     # the last pre-stop prediction, even if PixelCopy missed the key itself.
     holds = []
@@ -140,6 +149,51 @@ def analyze(log):
         row["plateau"] = [round(median(col), 3) for col in zip(*holds)]
         row["stillLow"] = sum(min(r[2:]) >= 1.5 for r in holds)
     return row
+
+
+def longest_break(segment, released, samples):
+    # Both timestamps are local to Android. Do not subtract a gateway
+    # stage timestamp from the release or PixelCopy clock.
+    if len(released) < 2:
+        return None
+    before, after = max(pairwise(released), key=lambda p: released[p[1]] - released[p[0]])
+    resumed = released[after]
+    steps = {f.step for f in segment if f.matched and f.seq >= after and f.seq in released}
+
+    def elapsed(threshold):
+        return next((round(ms - released[before]) for ms, step, _, _, fixed, moving in samples
+                     if ms >= resumed and step in steps and min(fixed, moving) < threshold), None)
+
+    return dict(at=round(released[before]), gap=round(resumed - released[before]), after=after,
+                usable=elapsed(5), clear=elapsed(1.5))
+
+
+def queue_events(log, segment, released, samples, seconds):
+    series = {"hold": {}, "gate": {}, "stale": {}, "deadline": {}, "prediction_hold": {}}
+    for line in log.read_text(encoding="utf-8-sig").splitlines():
+        if not line.startswith("lab_blur "):
+            continue
+        _, kind, *fields = line.split()
+        if kind not in series:
+            continue
+        seq, value = fields[0], fields[-1]
+        if segment[0].seq <= int(seq) <= segment[-1].seq:
+            series[kind][int(seq)] = int(value)
+    holds = []
+    for seq, delay in series["hold"].items():
+        # Match by producer sequence, never compare gateway and device clocks.
+        following = [f for f in segment if seq < f.seq <= seq + 16]
+        steps = {f.step for f in following if f.matched and f.seq in released and f.source == "motion"}
+        observed = [(i, row) for i, row in enumerate(samples) if row[1] in steps]
+        severe = sum((samples[i + 1][0] if i + 1 < len(samples) else seconds * 1000) - row[0]
+                     for i, row in observed if min(row[-2:]) >= 5)
+        holds.append(dict(seq=seq, delayMs=delay, gateUs=series["gate"].get(seq, 0),
+                          observed=len(observed), severeMs=severe if observed else None,
+                          stale=sum(f.seq in series["stale"] for f in following),
+                          forced=sum(f.key and f.force for f in following)))
+    return dict(stalls=holds, deadlines=series["deadline"], predictionHolds=series["prediction_hold"],
+                stale=len(series["stale"]), gated=len(series["gate"]),
+                gateMs=round(sum(series["gate"].values()) / 1000, 1))
 
 
 def refreshes(segment, released, samples):

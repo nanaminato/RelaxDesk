@@ -1,10 +1,16 @@
 import unittest
 
-from video import minute_windows, refinement, traffic
+from video import check_weak_interval, minute_windows, refinement, traffic
 from compare_video import compare
 
 
 class VideoPairs(unittest.TestCase):
+    def test_weak_interval_requires_two_timely_transitions(self):
+        check_weak_interval([22031, 24080])
+        for times in ([], [22000], [21000, 23000], [22000, 23000], [22000, 25001], [22000, 24000, 26000]):
+            with self.assertRaises(ValueError):
+                check_weak_interval(times)
+
     def test_peak_exact_boundary_and_both_directions(self):
         rows = [(0, 2, 0, 0, 0, 4), (50_000_000, 3, 0, 0, 0, 2), (100_000_000, 3, 0, 0, 0, 9)]
         self.assertEqual(traffic(rows), (3, {2: 4, 3: 11}, 11, .1))

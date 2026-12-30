@@ -6,12 +6,15 @@ param(
     [ValidateRange(0,5)][int]$Loss=0,
     [ValidateRange(0,60)][int]$Delay=10,
     [switch]$ExtraUdpDelay30,
-    [ValidateSet('A','B','B2','C','C10','D','E1','E2','E3','F')][string]$BlurGroup,
+    [switch]$HoldLargeKeys,
+    [switch]$HoldPrediction,
+    [switch]$LegacyKeyQueue,
+    [ValidateSet('A','B','B2','C','C10','D','E1','E2','E3','F','R10','R5')][string]$BlurGroup,
     [ValidateSet('S','M')][string]$BlurScene='M',
     [ValidateSet(0,2,5,10)][int]$Window=0,
     [switch]$Adaptive,
     [ValidateRange(0,10)][int]$TailDelay=0,
-    [ValidateSet('off','late','burst','mixed','refresh')][string]$Event='off',
+    [ValidateSet('off','late','burst','mixed','refresh','weak')][string]$Event='off',
     [switch]$RetryBusy,
     [ValidateSet(0,3,6)][int]$PredictionRepair=0,
     [switch]$Striped,
@@ -28,27 +31,42 @@ $ErrorActionPreference='Stop'
 $null = New-Item -ItemType Directory -Force -Path $OutputDirectory
 $id = [guid]::NewGuid().ToString('N')
 $log = Join-Path $OutputDirectory "$id.log"
+if (($HoldLargeKeys -or $HoldPrediction -or $LegacyKeyQueue) -and (!$BlurGroup -or $BlurScene -ne 'M')) {
+    throw 'Key queue tests require a synthetic tablet motion run'
+}
+if ($HoldLargeKeys -and $HoldPrediction) { throw 'Use one sender stall scenario at a time' }
+if (($HoldLargeKeys -or $HoldPrediction) -and ($Event -ne 'off' -or $Seconds -lt 22)) {
+    throw 'Use isolated sender stalls with at least 22 measured seconds'
+}
 if ($ExtraUdpDelay30 -and (!$BlurGroup -or $Rate -ne 5 -or $Loss -ne 5 -or $Delay -ne 60)) {
     throw 'Extra UDP delay is only for tablet blur runs at 5 Mbps, 60 ms each way, 5% loss'
 }
-if ($Event -eq 'refresh' -and (!$BlurGroup -or $BlurScene -ne 'M' -or $Seconds -lt 22)) {
-    throw 'Timed bursts require a moving tablet blur run of at least 22 seconds'
+if ($Event -in 'refresh','weak' -and (!$BlurGroup -or $BlurScene -ne 'M' -or $Seconds -lt 22)) {
+    throw 'Timed events require a moving tablet blur run of at least 22 seconds'
 }
 if ($BlurGroup) {
-    if (!$Tablet -or $Chart -or $Settle -or $Window -or $Adaptive -or $TailDelay -or $Event -notin 'off','refresh' -or
+    if (!$Tablet -or $Chart -or $Settle -or $Window -or $Adaptive -or $TailDelay -or $Event -notin 'off','refresh','weak' -or
         $PredictionRepair -or $Seconds -gt 120 -or $PSBoundParameters.ContainsKey('Bitrate')) {
         throw 'Blur runs require a tablet and a single preset of at most 120 s'
     }
     $BlurGroup = $BlurGroup.ToUpperInvariant()
     if (($BlurScene -eq 'S' -and ($BlurGroup -notin 'A','B','B2','F' -or $Seconds -le 16)) -or
         ($BlurScene -eq 'M' -and $BlurGroup -in 'B','B2','F')) {
-        throw 'Use A/B/B2/F with S after warmup, or A/C/C10/D/E1/E2/E3 with M'
+        throw 'Use A/B/B2/F with S after warmup, or A/C/C10/D/E1/E2/E3/R10/R5 with M'
     }
-    $target = if ($BlurGroup -eq 'D') { 40000000 } else { 20000000 }
+    $target = switch ($BlurGroup) {
+        'D' { 40000000 }
+        'R10' { 10000000 }
+        'R5' { 5000000 }
+        default { 20000000 }
+    }
 }
 $variables = @{
     RD_VIDEO_BLUR_SCENE=if ($BlurGroup) { $BlurScene.ToUpperInvariant() } else { $null }
     RD_VIDEO_BLUR=$BlurGroup
+    RD_VIDEO_PREDICTION_HOLD=if ($HoldPrediction) { '1' } else { '0' }
+    RD_VIDEO_KEY_HOLD=if ($HoldLargeKeys) { '1' } else { '0' }
+    RD_VIDEO_LEGACY_QUEUE=if ($LegacyKeyQueue) { '1' } else { '0' }
     RD_VIDEO_UDP_EXTRA=if ($ExtraUdpDelay30) { '30' } else { '0' }
     RD_LAB_VIDEO='motion'
     RD_LAB_CAPTURE=(Join-Path (Resolve-Path $OutputDirectory) 'trace')
@@ -95,6 +113,21 @@ try {
     if ($Chart -and !(Select-String -LiteralPath $log -Pattern '"chartSamples":[1-9]' -Quiet)) { throw 'No chart samples' }
     if ($BlurGroup -and !(Select-String -LiteralPath $log -Pattern '"surfaceSamples":\[\[' -Quiet)) {
         throw 'No decoded Surface samples'
+    }
+    if ($HoldLargeKeys -and @(Select-String -LiteralPath $log -Pattern '^lab_blur hold ').Count -ne 2) {
+        throw 'Incomplete sender stalls'
+    }
+    if ($HoldPrediction) {
+        $stall = Select-String -LiteralPath $log -Pattern '^lab_blur prediction_hold (\d+) '
+        if (!$stall -or !(Select-String -LiteralPath $log -Pattern "^lab_blur deadline $($stall.Matches[0].Groups[1].Value) " -Quiet)) {
+            throw 'Missing prediction write deadline'
+        }
+    }
+    if ($LegacyKeyQueue -and (Select-String -LiteralPath $log -Pattern '^lab_blur gate ' -Quiet)) {
+        throw 'Unexpected write barrier in the baseline'
+    }
+    if ($HoldLargeKeys -and !$LegacyKeyQueue -and !(Select-String -LiteralPath $log -Pattern '^lab_blur gate ' -Quiet)) {
+        throw 'No sender backpressure observed'
     }
     python "$PSScriptRoot/video.py" $log
     if ($LASTEXITCODE) { throw "Invalid run $log" }
