@@ -22,7 +22,11 @@ def run(root, target, user, peer, port, rate, delay, loss, *child):
         raise ValueError("Bad profile")
     lan = os.getenv("RD_LAB_LAN", "")
     tablet = os.getenv("RD_LAB_TABLET", "")
-    if lan or tablet:
+    wired = tablet == "usb"
+    if wired:
+        if lan or child[:2] != ("python", "scripts/netlab/mobile.py") or not os.getenv("RD_VIDEO_ADB"):
+            raise ValueError("Expected a dedicated USB video test")
+    elif lan or tablet:
         network = ipaddress.ip_network(lan + "/24", strict=False)
         if (not all(ipaddress.ip_address(i) in network and ipaddress.ip_address(i).is_private
                     and not ipaddress.ip_address(i).is_loopback for i in (lan, tablet))
@@ -53,7 +57,7 @@ def run(root, target, user, peer, port, rate, delay, loss, *child):
     command = shlex.join(["sudo", "-S", "-p", "", "--", "systemd-run", "--quiet", "--pipe", "--collect", "--wait",
                           "-p", f"RuntimeMaxSec={stage_seconds + 19}", "-p", "TimeoutStopSec=2", "-p", "KillMode=control-group",
                           "-p", "ProtectHome=yes", "-p", "PrivateTmp=yes", "-p", "NoNewPrivileges=yes",
-                          "/usr/bin/python3", "-I", "-c", loader, target, peer, port, rate, delay, loss, "1" if capture else "0", lan, tablet, event, str(stage_seconds), str(jitter)])
+                          "/usr/bin/python3", "-I", "-c", loader, target, peer, port, rate, delay, loss, "1" if capture else "0", lan, "" if wired else tablet, event, str(stage_seconds), str(jitter), "1" if wired else "0"])
     with paramiko.SSHClient() as client:
         client.load_host_keys(str(Path.home() / ".ssh/known_hosts"))
         password = sys.stdin.readline().rstrip("\r\n")

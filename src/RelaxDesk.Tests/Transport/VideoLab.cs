@@ -27,6 +27,18 @@ internal sealed class VideoLab(int window, int delay, int bitrate, int seconds, 
     public bool Striped => striped;
     public bool Chart { get; init; }
     public string Blur { get; init; } = "";
+    public bool AutoPath { get; init; }
+    public bool LegacyQueue { get; init; }
+    public string InitialPath { get; set; } = "UDP";
+    public object? Bridge { get; set; }
+    public string? QuicStage { get; set; }
+    public string? InitialKeyProgress { get; set; }
+    public long FirstReadMs { get; set; }
+#if VIDEO_LAB
+    BoundedAvcQueue? tabletQueue;
+    public bool BootstrapStalled() => last > 0 && tabletQueue?.BootstrapStalled(
+        TimeSpan.FromMilliseconds(clock.Elapsed.TotalMilliseconds - last)) == true;
+#endif
     public VideoProfile? BlurProfile => Blur.Length == 0 ? null : new(
         GopSeconds: Blur switch { "C" => 6, "C10" => 10, _ => 0 },
         RateControl: VideoRateControlPreference.ConstantBitrate);
@@ -58,6 +70,8 @@ internal sealed class VideoLab(int window, int delay, int bitrate, int seconds, 
         int.Parse(Environment.GetEnvironmentVariable("RD_VIDEO_FEC") ?? "0"),
         Environment.GetEnvironmentVariable("RD_VIDEO_STRIPE") == "1")
     {
+        AutoPath = Environment.GetEnvironmentVariable("RD_VIDEO_AUTO") == "1",
+        LegacyQueue = Environment.GetEnvironmentVariable("RD_VIDEO_LEGACY_QUEUE") == "1",
         Chart = Environment.GetEnvironmentVariable("RD_VIDEO_QUALITY") == "2",
         Blur = Environment.GetEnvironmentVariable("RD_VIDEO_BLUR_SCENE") is "S" or "M"
             ? Environment.GetEnvironmentVariable("RD_VIDEO_BLUR") ?? "A" : ""
@@ -168,15 +182,19 @@ internal sealed class VideoLab(int window, int delay, int bitrate, int seconds, 
 #endif
     )
     {
-        var channel = viewer.MeasurementChannel ?? throw new IOException("Missing QUIC video");
-        if (channel.PredictionRepair != Parity || channel.StripedRepair != striped || viewer.VideoSettings?.Bitrate != Settings.Bitrate)
+        var channel = viewer.MeasurementChannel;
+        if (!AutoPath && channel is null) throw new IOException("Missing QUIC video");
+        var paths = new List<object>();
+        var switchRequests = new List<long>();
+        int revision = -1;
+        if ((channel?.PredictionRepair ?? false) != Parity || (channel?.StripedRepair ?? false) != striped || viewer.VideoSettings?.Bitrate != Settings.Bitrate)
             throw new IOException("Prediction budget mismatch");
         var display = new DisplayViewerSession(viewer.DisplayState!, viewer.DisplayVersion == DisplayProtocol.TopologyVersion);
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct);
         var token = lifetime.Token;
         int requests = 0, keys = 0, received = 0, blocked = 0;
         int retries = 0, recoveredPresents = 0;
-        long sequence = 1, bytes = 0, prior = 0;
+        long sequence = AutoPath ? 0 : 1, bytes = 0, prior = 0;
         var presents = new List<double>();
         var stamps = new List<long>();
         int warmup = Blur.Length > 0 && seconds > 16 ? 15 : seconds > 16 ? 10 : 0;
@@ -186,15 +204,39 @@ internal sealed class VideoLab(int window, int delay, int bitrate, int seconds, 
         int warmOutputs = 0;
         int nextSample = warmup * 1000 + 800;
         var chartErrors = new List<(double Luma, double Color)>();
+        using var writer = new SemaphoreSlim(1, 1);
+        async Task Send(Packet packet)
+        {
+            await writer.WaitAsync(token);
+            try { await viewer.WriteControl(packet, token); }
+            finally { writer.Release(); }
+        }
+#if VIDEO_LAB
+        var stalls = new AndroidVideoRecovery();
+        stalls.SetSurface(AutoPath);
+        int stallRefreshes = 0;
+        long lastRefresh = -1000;
+#endif
         void Refresh()
         {
-            viewer.WriteControl(new Packet("keyframe-v2", ++sequence), token).GetAwaiter().GetResult();
+#if VIDEO_LAB
+            if (AutoPath && clock.ElapsedMilliseconds - lastRefresh < (tabletQueue?.WaitingForBootstrap == true ? 100 : 250))
+                return;
+            lastRefresh = clock.ElapsedMilliseconds;
+#endif
+            Send(new Packet("keyframe-v2", ++sequence)).GetAwaiter().GetResult();
             requests++;
         }
         void Presented(MediaFrame frame)
         {
             if (frame.Sequence <= prior) throw new IOException("Presentation order regressed");
+            if (AutoPath && prior == 0)
+                Send(new Packet("display-ready-v2", ++sequence, DisplayGeneration: frame.DisplayGeneration)).GetAwaiter().GetResult();
             prior = frame.Sequence;
+            if (AutoPath) viewer.ReportVideoPresentation(frame);
+#if VIDEO_LAB
+            if (AutoPath) stalls.Presented();
+#endif
             if (frame.KeyFrame) recovery.Reset();
             last = clock.Elapsed.TotalMilliseconds;
             if (last < warmup * 1000) { warmOutputs++; return; }
@@ -248,7 +290,9 @@ internal sealed class VideoLab(int window, int delay, int bitrate, int seconds, 
             retained = null;
         }
 #else
-        var queue = new BoundedAvcQueue(onKeyFrameNeeded: Refresh);
+        var queue = tabletQueue = new BoundedAvcQueue(onKeyFrameNeeded: Refresh);
+        int missingTail = 0;
+        if (AutoPath) viewer.MissingVideoTailDetected = () => Interlocked.Exchange(ref missingTail, 1);
         bool started = false;
         using var decoder = new LiveVideoDecoder(new(), new(), () => { if (started) Refresh(); },
             () => throw new IOException("HEVC rejected"), () => throw new IOException("AV1 rejected"),
@@ -258,27 +302,95 @@ internal sealed class VideoLab(int window, int delay, int bitrate, int seconds, 
         var sampling = sampler?.Sample(surface, clock, warmup, token);
         started = true;
         string Device() => decoder.ActiveCodecName;
+        bool incomingKey = false;
         void Decode(MediaFrame frame)
         {
-            if (!queue.TryEnqueue(frame, out _)) { blocked++; return; }
+            if (AutoPath)
+            {
+                stalls.ObserveFrame(frame.Sequence);
+                stalls.Received();
+            }
+            bool accepted = incomingKey ? queue.TryEnqueuePathStart(frame, out _) : queue.TryEnqueue(frame, out _);
+            incomingKey = false;
+            if (!accepted) { blocked++; return; }
             if (queue.TryDequeue(out var item)) decoder.ProcessFrame(item, token);
         }
 #endif
         // Keep the control plane alive on long synthetic runs. Use the same
         // writer and sequence as refresh requests, including during media stalls.
-        long nextPing = 5000;
+        int interval = AutoPath ? 250 : 5000;
+        long nextPing = interval;
+        var pings = new System.Collections.Concurrent.ConcurrentDictionary<long, long>();
+        var controlMs = new List<double>();
         void Heartbeat()
         {
-            if (seconds <= 16 || clock.ElapsedMilliseconds < nextPing) return;
-            viewer.WriteControl(new Packet("ping-v2", ++sequence), token).GetAwaiter().GetResult();
-            nextPing = clock.ElapsedMilliseconds + 5000;
+#if VIDEO_LAB
+            if (AutoPath && Interlocked.Exchange(ref missingTail, 0) != 0)
+            {
+                if (queue.WaitingForBootstrap) queue.NotifyMissingTail();
+                else Refresh();
+            }
+#endif
+            if ((!AutoPath && seconds <= 16) || clock.ElapsedMilliseconds < nextPing) return;
+            bool probe = false;
+#if VIDEO_LAB
+            if (AutoPath && viewer.Video.TransportName == "UDP" && last > 0)
+            {
+                queue.PollBootstrap();
+                viewer.PollVideoBootstrap();
+            }
+            if (AutoPath)
+            {
+                var action = stalls.Poll(Environment.TickCount64, sequence + 1, routePending: false, lossless: false);
+                probe = action == VideoStallAction.Probe;
+                if (action == VideoStallAction.Refresh)
+                {
+                    stallRefreshes++;
+                    if (queue.WaitingForBootstrap) queue.NotifyMissingTail();
+                    else Refresh();
+                }
+                if (action == VideoStallAction.Reconnect)
+                    throw new IOException("Control and video stalled during automatic recovery");
+            }
+#endif
+            long ping = ++sequence;
+            if (AutoPath && clock.ElapsedMilliseconds >= warmup * 1000) pings[ping] = Stopwatch.GetTimestamp();
+            Send(new Packet("ping-v2", ping, QueryVideoQueue: probe ? true : null)).GetAwaiter().GetResult();
+            nextPing = clock.ElapsedMilliseconds + interval;
         }
         async Task DrainControl()
         {
-            try { while (!token.IsCancellationRequested) await viewer.ReadControl(token); }
+            Task probe = Task.CompletedTask;
+            try
+            {
+                while (!token.IsCancellationRequested)
+                {
+                    var packet = await viewer.ReadControl(token);
+                    if (probe.IsCompleted) await probe;
+                    if (AutoPath && packet.Kind == QuicRecoveryProtocol.OfferKind)
+                    {
+                        if (!probe.IsCompleted) throw new InvalidDataException("Overlapping QUIC probes");
+                        probe = Task.Run(async () => await Send(await viewer.ProbeQuicRecovery(packet, token)), token);
+                    }
+                    else if (AutoPath && packet.Kind == "pong-v2")
+                    {
+#if VIDEO_LAB
+                        if (!stalls.Reply(packet.Sequence, Environment.TickCount64, packet.VideoQueue is { Depth: > 0 }))
+#endif
+                            viewer.ObserveControlPong(packet);
+                        if (pings.TryRemove(packet.Sequence, out long at))
+                            controlMs.Add(Math.Round(Stopwatch.GetElapsedTime(at).TotalMilliseconds, 2));
+                    }
+                }
+            }
             catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+            finally
+            {
+                try { await probe; }
+                catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+            }
         }
-        var control = seconds > 16 ? DrainControl() : Task.CompletedTask;
+        var control = AutoPath || seconds > 16 ? DrainControl() : Task.CompletedTask;
         Task<MediaFrame>? pending = null;
         try
         {
@@ -288,13 +400,32 @@ internal sealed class VideoLab(int window, int delay, int bitrate, int seconds, 
             while (!token.IsCancellationRequested)
             {
                 if (!display.AcceptFrame(current) || current.VideoGeneration != first.VideoGeneration ||
-                    current.Codec != MediaCodec.H264 || viewer.Video.TransportName != "UDP")
+                    current.Codec != MediaCodec.H264 || !AutoPath && viewer.Video.TransportName != "UDP")
                     throw new IOException($"Changed at {received} frames/{presents.Count} presents: {viewer.Video.TransportName} {viewer.VideoFallback} {current.Codec} v={current.VideoGeneration} d={current.DisplayGeneration} keys={keys} drops={blocked} reason={viewer.ReadVideoNetworkStatistics()?.Quic?.ReceiverQueueDrops}");
+                int beforeAdmission = requests;
+                bool handoff = AutoPath && revision >= 0 && revision != viewer.VideoTransportRevision;
+                if (AutoPath && revision != viewer.VideoTransportRevision)
+                {
+                    if (!current.KeyFrame || viewer.Video.TransportName is not ("UDP" or "TCP/TLS"))
+                        throw new IOException("Path did not begin with an independent frame");
+#if VIDEO_LAB
+                    if (revision >= 0)
+                    {
+                        if (LegacyQueue) queue.RequestRecovery();
+                        else incomingKey = true;
+                    }
+#endif
+                    viewer.ConfirmVideoPath(current);
+                    revision = viewer.VideoTransportRevision;
+                    paths.Add(new { revision, path = viewer.Video.TransportName, seq = current.Sequence,
+                        ms = clock.ElapsedMilliseconds - warmup * 1000, fallback = viewer.VideoFallback });
+                }
                 if (current.KeyFrame) keys++;
                 bytes += current.Data.Length;
                 received++;
                 arrival[current.Sequence] = clock.Elapsed.TotalMilliseconds;
                 Decode(current);
+                if (handoff && requests > beforeAdmission) switchRequests.Add(current.Sequence);
 #if VIDEO_LAB
                 if (Chart && last >= nextSample)
                 {
@@ -341,6 +472,8 @@ internal sealed class VideoLab(int window, int delay, int bitrate, int seconds, 
 #endif
 #if VIDEO_LAB
                     decoder.DrainOutput();
+                    if (AutoPath && stalls.TakeDecoderReset() && !queue.WaitingForBootstrap && !pending.IsCompleted)
+                        decoder.ResetStalledOutput();
 #endif
                     if (recovery.TryRequest(timer: true)) Refresh();
                 }
@@ -360,7 +493,7 @@ internal sealed class VideoLab(int window, int delay, int bitrate, int seconds, 
 #endif
         }
         ct.ThrowIfCancellationRequested();
-        if (presents.Count < 2 || viewer.VideoTransportRevision != 0 || clock.Elapsed.TotalSeconds < seconds + warmup - .1)
+        if (presents.Count < 2 || !AutoPath && viewer.VideoTransportRevision != 0 || clock.Elapsed.TotalSeconds < seconds + warmup - .1)
             throw new IOException($"Invalid video run ({presents.Count} outputs, {received} in, {Device()}, revision {viewer.VideoTransportRevision})");
         double[] gaps = presents.Append(seconds * 1000d).Zip(presents.Prepend(0d), (a,b) => Math.Max(0,a-b)).Order().ToArray();
         double P(double q) => gaps[(int)Math.Ceiling(q * gaps.Length)-1];
@@ -373,15 +506,17 @@ internal sealed class VideoLab(int window, int delay, int bitrate, int seconds, 
             warmup, warmOutputs, relativeAgeP99 = P99(relativeAge) - relativeAge[0],
             decodeP99 = P99(decodeAge),
             window, delay, injected, seconds, received, bytes, keys, requests, blocked, retries, recoveredPresents,
-            channel.Holds, channel.Salvaged, channel.LongestHoldMs, channel.RepairedFragments,
-            channel.TransitVetoes,
-            budget, striped, channel.RepairedPairs, channel.RepairedPredictions, repairedOutputs = stamps.Count(Repairs.Contains),
+            Holds = channel?.Holds, Salvaged = channel?.Salvaged, LongestHoldMs = channel?.LongestHoldMs,
+            RepairedFragments = channel?.RepairedFragments, TransitVetoes = channel?.TransitVetoes,
+            budget, striped, RepairedPairs = channel?.RepairedPairs, RepairedPredictions = channel?.RepairedPredictions, repairedOutputs = stamps.Count(Repairs.Contains),
             pairOutputs = stamps.Count(Pairs.Contains),
             chartSamples = chartErrors.Count, chartLuma = chartErrors.Count == 0 ? (double?)null : chartErrors.Average(x => x.Luma),
             chartColor = chartErrors.Count == 0 ? (double?)null : chartErrors.Average(x => x.Color),
 #if WINDOWS
             samples = errors.Count, lumaMae = errors.Count == 0 ? (double?)null : errors.Values.Average(),
 #else
+            stallRefreshes, switchRequests, legacyQueue = LegacyQueue, initialKeyProgress = InitialKeyProgress, controlMs, pendingPings = pings.Count,
+            usbAtFirstRead = Bridge, quicStage = QuicStage, autoPath = AutoPath, initialPath = InitialPath, firstReadMs = FirstReadMs, paths,
             blur = Blur, surfaceSamples = sampler?.Samples, surfaceFailures = sampler?.Failures,
 #endif
             path = viewer.ReadVideoNetworkStatistics(), frames = presents.Count, fps = presents.Count / (double)seconds,

@@ -99,6 +99,8 @@ def summarize(log):
         if len(items) != 1:
             raise ValueError(f"{log.name}: missing or ambiguous {prefix}")
         return items[0]
+    if any(line.startswith("Traceback (most recent call last)") for line in lines):
+        raise ValueError("NetLab process failed")
     result = json.loads(one("VIDEO ")[6:])
     if result['seconds'] > 16 and result.get('warmup') != (15 if result.get('blur') else 10):
         raise ValueError("Missing warmup")
@@ -120,13 +122,33 @@ def summarize(log):
         raise ValueError(f"{log.name}: invalid trace")
     if any(a >= b for a, b in zip(result['stamps'], result['stamps'][1:])):
         raise ValueError(f"{log.name}: repeated/out-of-order display")
+    usb = "tabletLink=usb" in lines
+    auto = result.get("autoPath", False)
+    if auto and (not usb or not result.get("paths")):
+        raise ValueError("Automatic path requires a wired tablet with path history")
+    if usb and (not result.get("usbAtFirstRead") or
+                (result["initialPath"] == "UDP" and any(result["usbAtFirstRead"].get(k, 0) <= 0
+                                                        for k in ("Uploaded", "Received")))):
+        raise ValueError("Missing USB bridge observations")
+    stats = result["path"] or {}
+    quic = stats.get("Quic") or {}
+    frames = stats.get("Frames") or {}
+    if not auto or result["paths"][-1]["path"] == "UDP":
+        if not {"RttMicroseconds", "ReceiverQueueDrops"} <= quic.keys() or "MissingFrames" not in frames:
+            raise ValueError("Missing QUIC statistics")
     row = dict(run=log.stem, profile=one("netem "), down=amounts[3], up=amounts[2],
                total=sum(amounts.values()), peak100ms=peak, traceSeconds=span,
                downDrops=counters['hopDownDrops'], upDrops=counters['hopUpDrops'],
-               rttUs=result["path"]["Quic"]["RttMicroseconds"],
-               queueDrops=result["path"]["Quic"]["ReceiverQueueDrops"],
-               missing=result["path"]["Frames"]["MissingFrames"], bps=result["settings"]["Bitrate"],
+               rttUs=quic.get("RttMicroseconds"),
+               queueDrops=quic.get("ReceiverQueueDrops"),
+               missing=frames.get("MissingFrames"), bps=result["settings"]["Bitrate"],
                sourceFps=result["settings"]["FramesPerSecond"])
+    if usb:
+        row["tabletLink"] = "usb"
+    if auto and "controlMs" in result:
+        times = sorted(result.pop("controlMs"))
+        row["controlReplies"] = len(times)
+        row["control95"] = times[math.ceil(.95 * len(times)) - 1] if times else None
     row.update((k, round(v, 3) if isinstance(v, float) else v)
                for k, v in result.items() if k not in ("path", "presents", "stamps", "settings", "surfaceSamples"))
     if "extraUdpDelayMs=30" in lines:

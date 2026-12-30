@@ -62,6 +62,32 @@ def percentile(values, fraction=.95):
     return ordered[math.ceil(len(ordered) * fraction) - 1] if ordered else None
 
 
+def check_routes(video, frames, sent):
+    paths = video["paths"]
+    if video["initialPath"] not in ("UDP", "TCP/TLS") or not paths:
+        raise ValueError("Missing video path")
+    if paths[0]["revision"] < 0 or paths[0]["revision"] == 0 and paths[0]["path"] != video["initialPath"]:
+        raise ValueError("Inconsistent initial video path")
+    for a, b in pairwise(paths):
+        if (a["seq"] >= b["seq"] or a["revision"] >= b["revision"] or
+                a["ms"] > b["ms"] or a["path"] == b["path"]):
+            raise ValueError("Invalid path transition")
+    for item in paths:
+        n = item["seq"]
+        if (item["path"] not in ("UDP", "TCP/TLS") or n not in frames or not frames[n].key or
+                n not in sent or sent[n][3] != item["path"]):
+            raise ValueError("Path missing matching Host key frame")
+    index = 0
+    displayed = [0] * len(paths)
+    for n in video["stamps"]:
+        while index + 1 < len(paths) and n >= paths[index + 1]["seq"]:
+            index += 1
+        if n < paths[index]["seq"] or sent[n][3] != paths[index]["path"]:
+            raise ValueError("Release mismatch on automatic path")
+        displayed[index] += 1
+    return displayed
+
+
 def analyze(log):
     summary = summarize(log)  # checks path, cleanup, presentation order and trace completeness
     frames, sent, configs, video = read(log)
@@ -79,7 +105,9 @@ def analyze(log):
     natural = [f for f in segment if f.eligible]
     key_frames = [f for f in segment if f.key]
     delivered = [sent[f.seq] for f in segment if f.seq in sent]
-    if not delivered or any(s[3] != "UDP" for s in delivered):
+    if video.get("autoPath"):
+        path_counts = check_routes(video, frames, sent)
+    elif not delivered or any(s[3] != "UDP" for s in delivered):
         raise ValueError("Missing datagram path")
     sampled = defaultdict(list)
     if any(a[0] > b[0] for a, b in pairwise(video["surfaceSamples"])):
@@ -121,10 +149,30 @@ def analyze(log):
     for k in ("fps", "p99", "max", "over250PerMinute", "peak100ms", "queueDrops", "missing", "requests",
               "rttUs", "surfaceFailures", "downDrops", "upDrops"):
         row[k] = summary[k]
+    for key in ("tabletLink", "autoPath", "legacyQueue", "firstReadMs", "initialPath", "paths", "controlReplies", "control95", "pendingPings",
+                "initialKeyProgress", "switchRequests", "stallRefreshes"):
+        if key in summary:
+            row[key] = summary[key]
+    gaps = list(pairwise([0, *video["presents"], video["seconds"] * 1000]))
+    row["freeze250"] = round(sum(max(0, b - a - 250) for a, b in gaps))
+    row["lastGap"] = round(gaps[-1][1] - gaps[-1][0])
+    row["firstPresent"] = round(video["presents"][0])
     row["phase"] = {key: [len(data), *(round(median(col), 3) for col in list(zip(*data))[1:])]
                     for key, data in phase.items()}
     row.update(events(segment, released, samples, video["seconds"]))
     row.update(queue_events(log, segment, released, samples, video["seconds"]))
+    if video.get("autoPath"):
+        row["releasesByPath"] = path_counts
+        first = video["paths"][0]["seq"]
+        if first + 1 in frames:
+            row["afterFirstEncodeMs"] = frames[first + 1].ms - frames[first].ms
+        row["recoveryKeys"] = [
+            dict(seq=item["seq"], size=frames[item["seq"]].size, released=item["seq"] in released,
+                 sendMs=round(sent[item["seq"]][2] / 1000))
+            for item in video["paths"] if item["revision"] > 0 and item["path"] == "UDP"]
+        for hold in row["stalls"]:
+            if not any(k["seq"] == hold["seq"] and k["released"] for k in row["recoveryKeys"]):
+                raise ValueError("Held key did not start a displayed UDP recovery")
     row["longestBreak"] = longest_break(segment, released, samples)
     if "weakTransitionsMs" in summary:
         row["weakTransitionsMs"] = summary["weakTransitionsMs"]

@@ -84,12 +84,14 @@ internal static partial class DeviceRelayChecks
                 if (process.ExitCode != 0) throw new IOException("QA device bridge failed");
                 return text.Trim();
             }
-            string lan = Environment.GetEnvironmentVariable("RD_LAB_LAN")!;
+            string? ticket = Environment.GetEnvironmentVariable("RD_LAB_USB_TICKET");
+            string lan = ticket is null ? Environment.GetEnvironmentVariable("RD_LAB_LAN")! : "127.0.0.1";
             string files = $"run-as {package} ";
             await Adb(files + "mkdir -p files");
             await Adb(files + "rm -f files/report");
             await Adb(files + "\"sh -c 'cat > files/request'\"",
-                string.Join('\n', lan, _fingerprint, _user, _password, lab.Window, lab.Delay, lab.Target, lab.Seconds, lab.RepairPercent, lab.Striped, lab.Chart, lab.Blur));
+                string.Join('\n', lan, _fingerprint, _user, _password, lab.Window, lab.Delay, lab.Target, lab.Seconds, lab.RepairPercent, lab.Striped, lab.Chart, lab.Blur,
+                    lab.AutoPath ? "auto" : "udp", ticket ?? "", lab.LegacyQueue));
             await Adb($"am start --user 0 -n {package}/.Run");
 
             async Task<string> Result()

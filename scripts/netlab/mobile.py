@@ -1,7 +1,10 @@
 """Back end for the physical device test. Only the loopback synthetic Host is reachable."""
 import asyncio
+from contextlib import AsyncExitStack
 import os
 import socket
+
+from tablet_usb import tablet_usb
 
 
 async def run():
@@ -9,12 +12,16 @@ async def run():
     remote = address, int(port)
     secret = bytes.fromhex(os.environ["RD_LAB_TOKEN"])
 
-    async def register(channel):
+    async def register(channel, side=1):
         reader, writer = await asyncio.open_connection(*remote)
-        writer.write(secret + bytes((channel, 1)))
-        if await reader.readexactly(1) != b"K":
-            raise ConnectionError("Pair registration failed")
-        return reader, writer
+        try:
+            writer.write(secret + bytes((channel, side)))
+            if await asyncio.wait_for(reader.readexactly(1), 3) != b"K":
+                raise ConnectionError("Pair registration failed")
+            return reader, writer
+        except BaseException:
+            writer.close()
+            raise
 
     async def forward(reader, writer):
         while data := await reader.read(65536):
@@ -43,10 +50,27 @@ async def run():
 
     loop = asyncio.get_running_loop()
 
+    auto = os.getenv("RD_VIDEO_AUTO") == "1"
+
+    async def receive(source):
+        # A closed loopback UDP listener can report an ICMP port unreachable
+        # between retiring the initial QUIC path and binding its replacement.
+        if source is not host or not auto:
+            return await loop.sock_recv(source, 65536)
+        for attempt in range(64):
+            try:
+                return await loop.sock_recv(source, 65536)
+            except OSError as error:
+                if getattr(error, "winerror", None) not in (1234, 10054):
+                    raise
+                if attempt == 0:
+                    print("loopbackUdp=unreachable", flush=True)
+        raise ConnectionError("Host UDP port remained unavailable")
+
     async def pump(source, dest):
         if os.getenv("RD_VIDEO_UDP_EXTRA") != "30":
             while True:
-                data = await loop.sock_recv(source, 65536)
+                data = await receive(source)
                 await loop.sock_sendall(dest, data)
 
         # N90 caps netem at 60 ms per direction. Only the 180 ms QUIC
@@ -64,7 +88,7 @@ async def run():
         writer = asyncio.create_task(delayed())
         try:
             while True:
-                data = await loop.sock_recv(source, 65536)
+                data = await receive(source)
                 if writer.done():
                     writer.result()
                 now = loop.time()
@@ -90,11 +114,23 @@ async def run():
         print("Mobile gateway ready", flush=True)
         if os.getenv("RD_VIDEO_UDP_EXTRA") == "30":
             print("extraUdpDelayMs=30", flush=True)
-        try:
+
+        async def shutdown():
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+
+        async with AsyncExitStack() as stack:
+            stack.push_async_callback(shutdown)
+            env = dict(os.environ)
+            env.pop("RD_LAB_USB_TICKET", None)
+            if env.get("RD_LAB_TABLET") == "usb":
+                env["RD_LAB_USB_TICKET"] = await stack.enter_async_context(tablet_usb(register, remote, secret))
+                print("tabletLink=usb", flush=True)
             if os.getenv("RD_LAB_VIDEO") == "motion" and os.getenv("RD_LAB_TABLET"):
                 process = await asyncio.create_subprocess_exec(
                     "dotnet", "src/RelaxDesk.Tests/bin/Release/net11.0-windows/RelaxDesk.Tests.dll",
-                    "--netlab-path", "src/RelaxDesk.Host/bin/Release/net11.0-windows/RelaxDesk.Host.exe", "DirectQuic")
+                    "--netlab-path", "src/RelaxDesk.Host/bin/Release/net11.0-windows/RelaxDesk.Host.exe", "DirectQuic", env=env)
                 try:
                     seconds = int(os.getenv("RD_VIDEO_SECONDS") or 14)
                     if await asyncio.wait_for(process.wait(), seconds + 30 if seconds > 16 else 29):
@@ -108,10 +144,6 @@ async def run():
             for task in tasks:
                 if task.done():
                     task.result()
-        finally:
-            for task in tasks:
-                task.cancel()
-            await asyncio.gather(*tasks, return_exceptions=True)
 
 
 if __name__ == "__main__":

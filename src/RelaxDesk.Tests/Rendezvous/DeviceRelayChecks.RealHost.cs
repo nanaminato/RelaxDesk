@@ -140,6 +140,7 @@ internal static partial class DeviceRelayChecks
                     ice!.PathScenario == "refused" ? "test-udp-unavailable" : "test-deflate"];
             foreach (string arg in arguments) start.ArgumentList.Add(arg);
             start.Environment.Remove("RD_LAB_TOKEN");
+            start.Environment.Remove("RD_LAB_USB_TICKET");
             if (ice?.PathScenario == "no-ice") start.Environment["RELAXDESK_ICE_LIBRARY"] = Path.Combine(folder, "missing.dll");
             if (mobileLab) start.Environment["RELAXDESK_QUIC_PORT_RANGE"] = "48200";
             start.Environment["RELAXDESK_TEST_PASSWORD_VERIFIER"] = JsonSerializer.Serialize(PasswordVerifier.Create("relay-fixture", password));

@@ -6,8 +6,11 @@ param(
     [ValidateRange(0,5)][int]$Loss=0,
     [ValidateRange(0,60)][int]$Delay=10,
     [switch]$ExtraUdpDelay30,
+    [switch]$Usb,
+    [switch]$AutoPath,
     [switch]$HoldLargeKeys,
     [switch]$HoldPrediction,
+    [switch]$HoldRecoveryKey,
     [switch]$LegacyKeyQueue,
     [ValidateSet('A','B','B2','C','C10','D','E1','E2','E3','F','R10','R5')][string]$BlurGroup,
     [ValidateSet('S','M')][string]$BlurScene='M',
@@ -31,6 +34,14 @@ $ErrorActionPreference='Stop'
 $null = New-Item -ItemType Directory -Force -Path $OutputDirectory
 $id = [guid]::NewGuid().ToString('N')
 $log = Join-Path $OutputDirectory "$id.log"
+if ($Usb) {
+    if (!$BlurGroup -or $Tablet -or $GatewayLan -or $AdbTransport -le 0) { throw 'USB requires a blur group and AdbTransport only' }
+    $Tablet = 'usb'
+} elseif ($AutoPath -or $Tablet -eq 'usb') { throw 'Use -Usb for the automatic path lab' }
+if ($HoldRecoveryKey -and (!$AutoPath -or $Event -ne 'weak')) {
+    throw 'A recovery key hold requires an automatic path with a timed weak interval'
+}
+if ($AutoPath -and ($HoldLargeKeys -or $HoldPrediction)) { throw 'Sender holds require the isolated UDP profile' }
 if (($HoldLargeKeys -or $HoldPrediction -or $LegacyKeyQueue) -and (!$BlurGroup -or $BlurScene -ne 'M')) {
     throw 'Key queue tests require a synthetic tablet motion run'
 }
@@ -64,6 +75,7 @@ if ($BlurGroup) {
 $variables = @{
     RD_VIDEO_BLUR_SCENE=if ($BlurGroup) { $BlurScene.ToUpperInvariant() } else { $null }
     RD_VIDEO_BLUR=$BlurGroup
+    RD_VIDEO_RECOVERY_HOLD=if ($HoldRecoveryKey) { '1' } else { '0' }
     RD_VIDEO_PREDICTION_HOLD=if ($HoldPrediction) { '1' } else { '0' }
     RD_VIDEO_KEY_HOLD=if ($HoldLargeKeys) { '1' } else { '0' }
     RD_VIDEO_LEGACY_QUEUE=if ($LegacyKeyQueue) { '1' } else { '0' }
@@ -81,11 +93,12 @@ $variables = @{
     RD_VIDEO_SETTLE="$Settle"
     RD_VIDEO_QUALITY=if ($Chart) { '2' } elseif ($SampleQuality) { '1' } else { '0' }
     RD_VIDEO_RECOVERY_GUARD=if ($RecoveryGuard) { '1' } else { '0' }
+    RD_VIDEO_AUTO=if ($AutoPath) { '1' } else { '0' }
     RD_LAB_LAN=$GatewayLan
     RD_LAB_TABLET=$Tablet
     RD_VIDEO_ADB="$AdbTransport"
 }
-if (($Tablet -or $GatewayLan -or $AdbTransport) -and !($Tablet -and $GatewayLan -and $AdbTransport -gt 0)) {
+if (!$Usb -and ($Tablet -or $GatewayLan -or $AdbTransport) -and !($Tablet -and $GatewayLan -and $AdbTransport -gt 0)) {
     throw 'Specify GatewayLan, Tablet and AdbTransport together'
 }
 $saved = @{}
@@ -117,6 +130,9 @@ try {
     if ($HoldLargeKeys -and @(Select-String -LiteralPath $log -Pattern '^lab_blur hold ').Count -ne 2) {
         throw 'Incomplete sender stalls'
     }
+    if ($HoldRecoveryKey -and @(Select-String -LiteralPath $log -Pattern '^lab_blur hold ').Count -ne 1) {
+        throw 'QUIC recovery key was not exercised'
+    }
     if ($HoldPrediction) {
         $stall = Select-String -LiteralPath $log -Pattern '^lab_blur prediction_hold (\d+) '
         if (!$stall -or !(Select-String -LiteralPath $log -Pattern "^lab_blur deadline $($stall.Matches[0].Groups[1].Value) " -Quiet)) {
@@ -131,6 +147,10 @@ try {
     }
     python "$PSScriptRoot/video.py" $log
     if ($LASTEXITCODE) { throw "Invalid run $log" }
+    if ($AutoPath) {
+        python "$PSScriptRoot/blur.py" $log | Out-Null
+        if ($LASTEXITCODE) { throw "Invalid Host and Viewer route history $log" }
+    }
 } finally {
     foreach ($key in $saved.Keys) { [Environment]::SetEnvironmentVariable($key,$saved[$key]) }
     Write-Verbose "Video session log $log"

@@ -2,7 +2,7 @@ import unittest
 
 from unittest.mock import Mock
 
-from blur import Frame, events, longest_break, queue_events, refreshes
+from blur import Frame, check_routes, events, longest_break, queue_events, refreshes
 
 
 def frame(n, key=False, forced=False, step=None, matched=True):
@@ -15,6 +15,23 @@ def sample(ms, step, mae):
 
 
 class BlurEvents(unittest.TestCase):
+    def test_auto_requires_ordered_independent_starts_and_per_release_path(self):
+        paths = [dict(path=p, seq=n, revision=n, ms=n * 15 - 100)
+                 for n, p in [(1, "UDP"), (3, "TCP/TLS"), (5, "UDP")]]
+        frames = {n: frame(n, n % 2 == 1) for n in range(1, 7)}
+        video = dict(initialPath="UDP", paths=paths, stamps=[2, 3, 4, 6])
+        sent = {n: (0, 0, 0, "TCP/TLS" if 3 <= n <= 4 else "UDP", 0) for n in frames}
+        self.assertEqual(check_routes(video, frames, sent), [1, 2, 1])
+        self.assertEqual(check_routes(dict(video, stamps=[3, 4]), frames, sent), [0, 2, 0])
+        with self.assertRaises(ValueError):
+            check_routes(dict(video, initialPath="TCP/TLS", paths=[dict(paths[0], revision=0)]), frames, sent)
+        for change in [dict(seq=1), dict(revision=0), dict(ms=-200), dict(seq=4), dict(path="UDP")]:
+            with self.assertRaises(ValueError):
+                check_routes(dict(video, paths=[paths[0], dict(paths[1], **change), paths[2]]), frames, sent)
+        sent[4] = sent[2]
+        with self.assertRaises(ValueError):
+            check_routes(video, frames, sent)
+
     def test_break_does_not_count_held_old_surface_as_recovery(self):
         rows = longest_break([frame(1), frame(2), frame(3, True, True), frame(4)],
                              {1: 10, 3: 2010, 4: 2110},
