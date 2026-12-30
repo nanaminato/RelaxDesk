@@ -59,12 +59,17 @@ HRESULT codec_property(IMFTransform* transform, const GUID& property, ULONG valu
     return api->SetValue(&property, &v);
 }
 
-UINT32 codec_read_uint(IMFTransform* transform, const GUID& property) {
+UINT32 codec_read_uint(IMFTransform* transform, const GUID& property, HRESULT* read_hr, bool* valid) {
     ComPtr<ICodecAPI> api;
-    if (FAILED(transform->QueryInterface(IID_PPV_ARGS(&api)))) return UINT32_MAX;
+    const auto query = transform->QueryInterface(IID_PPV_ARGS(&api));
+    if (read_hr) *read_hr = query;
+    if (valid) *valid = false;
+    if (FAILED(query)) return UINT32_MAX;
     VARIANT value;
     VariantInit(&value);
     const auto status = api->GetValue(&property, &value);
+    if (read_hr) *read_hr = status;
+    if (valid) *valid = SUCCEEDED(status) && value.vt == VT_UI4;
     const UINT32 result = SUCCEEDED(status) && value.vt == VT_UI4 ? value.ulVal : UINT32_MAX;
     VariantClear(&value);
     return result;

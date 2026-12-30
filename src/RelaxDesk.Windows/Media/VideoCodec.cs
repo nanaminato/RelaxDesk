@@ -5,7 +5,21 @@ using RelaxDesk.Windows.Interop;
 
 namespace RelaxDesk.Windows.Media;
 
-public sealed record EncodedVideo(byte[] Data, bool KeyFrame, long Timestamp);
+public sealed record EncodedVideo(byte[] Data, bool KeyFrame, long Timestamp)
+{
+    public ulong? OutputQp { get; init; }
+}
+
+[StructLayout(LayoutKind.Sequential)]
+public struct EncoderBufferStatus
+{
+    public uint Requested, Readback;
+    public int SetHr, ReadHr;
+    public uint ReadValid;
+}
+
+public enum EncoderBufferStage { Initial, Finalized, Live }
+
 public readonly record struct EncoderRateControl(uint Mode, uint MeanBitrate, uint MediaBitrate, int ModeStatus, int BitrateStatus);
 [StructLayout(LayoutKind.Sequential)]
 public struct EncodeTiming
@@ -22,11 +36,15 @@ public sealed class H264Encoder : IDisposable
         public Context(nint prepared) => Handle = prepared;
 
         public Context(DxgiCaptureBackend? capture, int width, int height, bool hardware, int fps, int bitrate, int gopSeconds,
-            VideoRateControlPreference rateControl, int qualityQp, bool hevc, bool av1, bool hdr)
+            VideoRateControlPreference rateControl, int qualityQp, bool hevc, bool av1, bool hdr, int? diagnosticBufferMs)
         {
             nint source = capture?.NativeContext ?? 0;
             int mode = hardware ? 1 : 0;
-            int result = hdr
+            int result = diagnosticBufferMs is { } ms
+                ? NativeMethods.rd_encoder_create_observed(source, (uint)width, (uint)height, (uint)fps, (uint)bitrate, mode,
+                    checked((uint)gopSeconds), (uint)rateControl, checked((uint)qualityQp), hdr ? 3 : av1 ? 2 : hevc ? 1 : 0,
+                    0, checked((uint)ms), out Handle)
+                : hdr
                 ? NativeMethods.rd_hevc_hdr_encoder_create(source, (uint)width, (uint)height, (uint)fps, (uint)bitrate,
                     checked((uint)gopSeconds), (uint)rateControl, checked((uint)qualityQp), out Handle)
                 : av1
@@ -57,11 +75,16 @@ public sealed class H264Encoder : IDisposable
     {
         private readonly int owner = Environment.CurrentManagedThreadId;
         private nint pending;
+        private readonly bool detailed;
 
         public Preparation(DxgiCaptureBackend capture, int width, int height, int fps, int bitrate,
-            int gop, VideoRateControlPreference rate, int qp, bool hevc, bool av1 = false)
+            int gop, VideoRateControlPreference rate, int qp, bool hevc, bool av1 = false, int? diagnosticBufferMs = null)
         {
-            NativeMethods.Check(NativeMethods.rd_encoder_prepare(capture.NativeContext, (uint)width, (uint)height,
+            detailed = diagnosticBufferMs.HasValue;
+            NativeMethods.Check(diagnosticBufferMs is { } ms
+                ? NativeMethods.rd_encoder_create_observed(capture.NativeContext, (uint)width, (uint)height,
+                    (uint)fps, (uint)bitrate, 1, (uint)gop, (uint)rate, (uint)qp, av1 ? 2 : hevc ? 1 : 0, 1, checked((uint)ms), out pending)
+                : NativeMethods.rd_encoder_prepare(capture.NativeContext, (uint)width, (uint)height,
                 (uint)fps, (uint)bitrate, (uint)gop, (uint)rate, (uint)qp, av1 ? 2 : hevc ? 1 : 0, out pending));
         }
 
@@ -72,7 +95,7 @@ public sealed class H264Encoder : IDisposable
             int result = NativeMethods.rd_encoder_take(pending, capture.NativeContext, out var handle);
             if (result == 1) return null;
             NativeMethods.Check(result);
-            return new H264Encoder(handle);
+            return new H264Encoder(handle, detailed);
         }
 
         private void VerifyOwner()
@@ -89,8 +112,13 @@ public sealed class H264Encoder : IDisposable
         }
     }
 
-    private H264Encoder(nint prepared)
+    private readonly bool _detailed;
+    private static long _nextInstance;
+    public long Instance { get; } = Interlocked.Increment(ref _nextInstance);
+
+    private H264Encoder(nint prepared, bool detailed)
     {
+        _detailed = detailed;
         _context = new Context(prepared);
         Hardware = true;
     }
@@ -101,9 +129,11 @@ public sealed class H264Encoder : IDisposable
     public string Name => Marshal.PtrToStringUTF8(NativeMethods.rd_encoder_name(_context.Value)) ?? "unknown";
     public EncodeTiming Timing { get { NativeMethods.Check(NativeMethods.rd_encoder_timing(_context.Value, out var timing)); return timing; } }
     public H264Encoder(DxgiCaptureBackend? capture, int width, int height, bool hardware, int fps = 30, int bitrate = 8_000_000,
-        int gopSeconds = 0, VideoRateControlPreference rateControl = VideoRateControlPreference.Auto, int qualityQp = 0, bool hevc = false, bool av1 = false, bool hdr = false)
+        int gopSeconds = 0, VideoRateControlPreference rateControl = VideoRateControlPreference.Auto, int qualityQp = 0, bool hevc = false, bool av1 = false, bool hdr = false,
+        int? diagnosticBufferMs = null)
     {
-        _context = new(capture, width, height, hardware, fps, bitrate, gopSeconds, rateControl, qualityQp, hevc, av1, hdr);
+        _detailed = diagnosticBufferMs.HasValue;
+        _context = new(capture, width, height, hardware, fps, bitrate, gopSeconds, rateControl, qualityQp, hevc, av1, hdr, diagnosticBufferMs);
         Hardware = hardware;
         HevcHdr = hdr;
     }
@@ -146,17 +176,26 @@ public sealed class H264Encoder : IDisposable
         return null;
     }
 
+    public EncoderBufferStatus? ReadBuffer(EncoderBufferStage stage) =>
+        _detailed && NativeMethods.rd_encoder_buffer(_context.Value, (int)stage, out var status) == 0 ? status : null;
+
+    private EncodedVideo Output(nint data, uint bytes, int key, long time) =>
+        new(NativeMethods.Copy(data, bytes), key != 0, time)
+        {
+            OutputQp = _detailed && NativeMethods.rd_encoder_output_qp(_context.Value, time, out ulong qp) == 0 ? qp : null
+        };
+
     public EncodedVideo? EncodeGpu(long timestamp, bool forceKeyFrame)
     {
         int hr = NativeMethods.rd_encoder_frame(_context.Value, timestamp, forceKeyFrame ? 1 : 0, out var data, out var bytes, out int key, out long time);
         NativeMethods.Check(hr);
-        return hr == 1 ? null : new(NativeMethods.Copy(data, bytes), key != 0, time);
+        return hr == 1 ? null : Output(data, bytes, key, time);
     }
     public EncodedVideo? EncodeBgra(byte[] pixels, long timestamp, bool forceKeyFrame = false)
     {
         int hr = NativeMethods.rd_encoder_bgra(_context.Value, pixels, (uint)pixels.Length, timestamp, forceKeyFrame ? 1 : 0, out var data, out var bytes, out int key, out long time);
         NativeMethods.Check(hr);
-        return hr == 1 ? null : new(NativeMethods.Copy(data, bytes), key != 0, time);
+        return hr == 1 ? null : Output(data, bytes, key, time);
     }
     public void Dispose() => _context.Dispose();
 }

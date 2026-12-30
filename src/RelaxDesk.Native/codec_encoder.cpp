@@ -107,6 +107,7 @@ void encoder_context::init_hlsl_color() {
 }
 
 void encoder_context::initialize(capture_context* c, bool hw, UINT bitrate, settings_probe probe) {
+    const UINT experiment_ms = buffer_ms;
     hardware = hw;
     capture = c;
     if (hw) {
@@ -133,6 +134,7 @@ void encoder_context::initialize(capture_context* c, bool hw, UINT bitrate, sett
             try {
                 check(activations[i]->ActivateObject(IID_PPV_ARGS(&transform)), "activate hardware H264");
                 activation = activations[i];
+                buffer_ms = experiment_ms;
                 configure(bitrate, probe);
                 WCHAR* friendly = nullptr;
                 UINT length = 0;
@@ -168,7 +170,31 @@ bool encoder_context::confirms_quality() const {
         eAVEncCommonRateControlMode_Quality && codec_read_qp(transform.Get()) == quality_qp;
 }
 
+static constexpr UINT buffer_bytes(UINT bitrate, UINT milliseconds) {
+    return std::max<UINT>(65536u, static_cast<UINT>(static_cast<UINT64>(bitrate) * milliseconds / 8000u));
+}
+
+static_assert(buffer_bytes(20000000, 750) == 1875000 && buffer_bytes(5000000, 750) == 468750);
+static_assert(buffer_bytes(1000000, 500) == 65536 && buffer_bytes(100000000, 1500) == 18750000);
+static_assert(buffer_bytes(19999999, 1000) == 19999999 / 8);
+
+void encoder_context::set_buffer(UINT bitrate) {
+    buffer.requested = buffer_bytes(bitrate, buffer_ms ? buffer_ms : 1000u);
+    buffer.set_hr = codec_property(transform.Get(), CODECAPI_AVEncCommonBufferSize, buffer.requested);
+}
+
+rd_buffer_status encoder_context::read_buffer() const {
+    auto result = buffer;
+    bool valid = false;
+    HRESULT hr;
+    result.readback = codec_read_uint(transform.Get(), CODECAPI_AVEncCommonBufferSize, &hr, &valid);
+    result.read_hr = hr;
+    result.read_valid = valid;
+    return result;
+}
+
 void encoder_context::configure(UINT bitrate, settings_probe probe) {
+    buffer = {};
     settings = 0;
     ComPtr<IMFAttributes> attributes;
     check(transform->GetAttributes(&attributes), "encoder attributes");
@@ -253,11 +279,12 @@ void encoder_context::configure(UINT bitrate, settings_probe probe) {
     if (!peak_vbr && !quality_mode) set_cbr();
     if (SUCCEEDED(rate_mode_status)) settings |= 4;
     rate_mean_status = quality_mode ? E_NOTIMPL : codec_property(transform.Get(), CODECAPI_AVEncCommonMeanBitRate, bitrate);
-    if (!quality_mode) {
-        // Best-effort 1-second VBV buffer cap to curb oversized first-frame / scene-cut IDRs on thin links.
-        const UINT vbv_bytes = std::max<UINT>(65536u, bitrate / 8u);
-        codec_property(transform.Get(), CODECAPI_AVEncCommonBufferSize, vbv_bytes);
-    }
+    // Keep the existing best-effort initialization even when the transform
+    // cannot confirm CBR until after media type negotiation.
+    const UINT requested_ms = buffer_ms;
+    buffer_ms = 0;
+    if (!quality_mode) set_buffer(bitrate);
+    if (detailed) initial_buffer = read_buffer();
     // Use a 3-second GOP (capped at [fps, 300]) so 1Hz IDR frames do not periodically starve CBR text P-frames.
     const UINT default_gop = std::min(fps * 3u, 300u);
     const UINT requested_gop = gop_seconds == 0 ? default_gop : std::min(fps * gop_seconds, 1800u);
@@ -316,6 +343,13 @@ void encoder_context::configure(UINT bitrate, settings_probe probe) {
     if (rate_control != 0 && !peak_vbr && !quality_mode &&
         codec_read_uint(transform.Get(), CODECAPI_AVEncCommonRateControlMode) !=
         eAVEncCommonRateControlMode_CBR) check(MF_E_INVALIDMEDIATYPE, "requested CBR mode not confirmed");
+    if (requested_ms && !hevc && !av1 && !gop_seconds && rate_control <= 1 &&
+        rate_mode_status == S_OK && rate_mean_status == S_OK &&
+        codec_read_uint(transform.Get(), CODECAPI_AVEncCommonRateControlMode) == eAVEncCommonRateControlMode_CBR) {
+        buffer_ms = requested_ms;
+        set_buffer(bitrate);
+    }
+    if (detailed) finalized_buffer = read_buffer();
     if (event_pump) event_pump->start();
     check(transform->ProcessMessage(MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0), "begin encoder streaming");
     streaming = true;
@@ -362,6 +396,7 @@ void encoder_context::prepare_hevc_access_unit(int* key) {
 HRESULT encoder_context::encode(IMFSample* sample, int64_t time, bool force, const uint8_t** data, UINT* bytes, int* key, int64_t* output_time) {
     lifetime.verify();
     *bytes = 0; *data = nullptr; *key = 0;
+    has_output_qp = false;
     if (force) codec_property(transform.Get(), CODECAPI_AVEncVideoForceKeyFrame, 1);
     check(sample->SetSampleTime(time), "sample time");
     check(sample->SetSampleDuration(10000000 / fps), "sample duration");
@@ -386,6 +421,8 @@ HRESULT encoder_context::encode(IMFSample* sample, int64_t time, bool force, con
     ComPtr<IMFSample> output;
     for (int attempt = 0; attempt < 2; ++attempt) {
         try {
+            // Caller-provided samples may retain optional attributes across ProcessOutput calls.
+            if (detailed && reusable_output_sample) reusable_output_sample->DeleteItem(MFSampleExtension_VideoEncodeQP);
             output = transform_output(transform.Get(), &reusable_output_sample);
             break;
         } catch (failure e) {
@@ -425,6 +462,10 @@ HRESULT encoder_context::encode(IMFSample* sample, int64_t time, bool force, con
     if (hevc) {
         if (*output_time != time) check(MF_E_INVALID_STREAM_DATA, "HEVC encoder reordered the frame");
         prepare_hevc_access_unit(key);
+    }
+    if (detailed && !encoded.empty()) {
+        qp_timestamp = *output_time;
+        has_output_qp = SUCCEEDED(output->GetUINT64(MFSampleExtension_VideoEncodeQP, &output_qp));
     }
     *data = encoded.data();
     *bytes = static_cast<UINT>(encoded.size());
@@ -607,7 +648,8 @@ struct encoder_preparation {
 };
 
 static int32_t create_video_encoder(int codec_kind, void* capture, uint32_t width, uint32_t height, uint32_t fps, uint32_t bitrate,
-    int hardware, uint32_t gop_seconds, uint32_t rate_control, uint32_t quality_qp, void** encoder, bool prepare = false) {
+    int hardware, uint32_t gop_seconds, uint32_t rate_control, uint32_t quality_qp, void** encoder, bool prepare = false,
+    bool detailed = false, UINT buffer_ms = 0) {
     if (!encoder || !width || !height || (width & 1) || (height & 1) || width > 7680 || height > 4320 ||
         fps < 1 || fps > 144 || bitrate < 100000 || bitrate > 100000000 || gop_seconds > 60 ||
         rate_control > 3 || quality_qp > 51 || (quality_qp != 0 && rate_control != 3) ||
@@ -615,6 +657,8 @@ static int32_t create_video_encoder(int codec_kind, void* capture, uint32_t widt
     *encoder = nullptr;
     return guarded([&] {
         auto instance = std::make_unique<encoder_context>(width, height, fps, gop_seconds, rate_control, quality_qp);
+        instance->detailed = detailed;
+        instance->buffer_ms = buffer_ms;
         instance->hdr = codec_kind == 3;
         if (instance->hdr && !static_cast<capture_context*>(capture)->linear_hdr)
             check(MF_E_INVALIDMEDIATYPE, "HDR requires FP16 capture");
@@ -643,6 +687,30 @@ static int32_t create_video_encoder(int codec_kind, void* capture, uint32_t widt
         instance->initialize(static_cast<capture_context*>(capture), hardware != 0, bitrate);
         *encoder = instance.release();
     });
+}
+
+RD int32_t rd_encoder_create_observed(void* capture, uint32_t width, uint32_t height, uint32_t fps, uint32_t bitrate,
+    int hardware, uint32_t gop, uint32_t rate, uint32_t qp, int codec, int prepare, uint32_t buffer_ms, void** encoder) {
+    if (prepare && (!capture || !hardware)) return E_INVALIDARG;
+    if (buffer_ms != 0 && buffer_ms != 750 && buffer_ms != 500 && buffer_ms != 1500) return E_INVALIDARG;
+    return create_video_encoder(codec, capture, width, height, fps, bitrate, hardware, gop, rate, qp, encoder,
+        prepare != 0, true, buffer_ms);
+}
+
+RD int32_t rd_encoder_buffer(void* encoder, int stage, rd_buffer_status* status) {
+    if (!encoder || !status || stage < 0 || stage > 2) return E_INVALIDARG;
+    auto& e = *static_cast<encoder_context*>(encoder);
+    if (!e.detailed) return S_FALSE;
+    *status = stage == 0 ? e.initial_buffer : stage == 1 ? e.finalized_buffer : e.read_buffer();
+    return S_OK;
+}
+
+RD int32_t rd_encoder_output_qp(void* encoder, int64_t timestamp, uint64_t* qp) {
+    if (!encoder || !qp) return E_INVALIDARG;
+    auto& e = *static_cast<encoder_context*>(encoder);
+    if (!e.has_output_qp || timestamp != e.qp_timestamp) return S_FALSE;
+    *qp = e.output_qp;
+    return S_OK;
 }
 
 RD int32_t rd_encoder_prepare(void* capture, uint32_t width, uint32_t height, uint32_t fps, uint32_t bitrate,
@@ -679,9 +747,12 @@ RD int32_t rd_encoder_set_bitrate(void* encoder, uint32_t bitrate) {
     if (context->peak_vbr) return E_NOTIMPL;
     const HRESULT hr = context->rate_mean_status =
         rd_codec::codec_property(context->transform.Get(), CODECAPI_AVEncCommonMeanBitRate, bitrate);
-    if (SUCCEEDED(hr)) {
-        const UINT vbv_bytes = std::max<UINT>(65536u, bitrate / 8u);
-        rd_codec::codec_property(context->transform.Get(), CODECAPI_AVEncCommonBufferSize, vbv_bytes);
+    // Host accepts an in-place update only on S_OK. Some drivers return S_FALSE
+    // and retain the previous mean. Keep the legacy SUCCEEDED path outside E.
+    if (context->buffer_ms ? hr == S_OK : SUCCEEDED(hr)) {
+        if (context->buffer_ms && rd_codec::codec_read_uint(context->transform.Get(),
+            CODECAPI_AVEncCommonRateControlMode) != eAVEncCommonRateControlMode_CBR) context->buffer_ms = 0;
+        context->set_buffer(bitrate);
     }
     return hr;
 }

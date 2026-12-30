@@ -46,6 +46,16 @@ RD int32_t rd_capture_blob(void* context, uint32_t kind, const void** data, uint
 RD int32_t rd_capture_copy_pixels(void* context, uint64_t* pixels);
 RD int32_t rd_capture_pixels(void* context, uint8_t* data, uint32_t bytes);
 RD void rd_capture_destroy(void* context);
+// Additive diagnostics. Stages: 0 initial property, 1 finalized media types, 2 live.
+struct rd_buffer_status {
+    uint32_t requested, readback;
+    int32_t set_hr, read_hr;
+    uint32_t read_valid;
+};
+RD int32_t rd_encoder_create_observed(void* capture, uint32_t width, uint32_t height, uint32_t fps, uint32_t bitrate,
+    int hardware, uint32_t gop, uint32_t rate, uint32_t qp, int codec, int prepare, uint32_t buffer_ms, void** encoder);
+RD int32_t rd_encoder_buffer(void* encoder, int stage, rd_buffer_status* status);
+RD int32_t rd_encoder_output_qp(void* encoder, int64_t timestamp, uint64_t* qp);
 RD int32_t rd_encoder_set_bitrate(void* encoder, uint32_t bitrate);
 RD int32_t rd_encoder_rate_control(void* encoder, uint32_t* mode, uint32_t* mean_bitrate,
     uint32_t* media_bitrate, int32_t* mode_status, int32_t* bitrate_status);

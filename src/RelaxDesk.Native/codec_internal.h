@@ -10,7 +10,7 @@ namespace rd_codec {
 ComPtr<IMFSample> sample_buffer(DWORD capacity);
 ComPtr<IMFSample> transform_output(IMFTransform* transform, ComPtr<IMFSample>* reusable_output = nullptr);
 HRESULT codec_property(IMFTransform* transform, const GUID& property, ULONG value, bool boolean = false);
-UINT32 codec_read_uint(IMFTransform* transform, const GUID& property);
+UINT32 codec_read_uint(IMFTransform* transform, const GUID& property, HRESULT* read_hr = nullptr, bool* valid = nullptr);
 HRESULT codec_set_qp(IMFTransform* transform, UINT32 qp);
 UINT32 codec_read_qp(IMFTransform* transform);
 void start_transform(IMFTransform* transform);
@@ -60,6 +60,13 @@ struct encoder_context {
     UINT settings = 0;
     int64_t total_start = 0;
     HRESULT rate_mode_status = E_UNEXPECTED, rate_mean_status = E_UNEXPECTED;
+    bool detailed = false, has_output_qp = false;
+    UINT buffer_ms = 0;
+    UINT64 output_qp = 0;
+    int64_t qp_timestamp = 0;
+    rd_buffer_status initial_buffer{}, finalized_buffer{}, buffer{};
+    void set_buffer(UINT bitrate);
+    rd_buffer_status read_buffer() const;
     UINT diagnostic_slice_rows = 0;
     HRESULT diagnostic_slice_mode_status = E_NOTIMPL, diagnostic_slice_size_status = E_NOTIMPL;
     ComPtr<ID3D11Query> disjoint, upload_start, upload_end, color_start, color_end;

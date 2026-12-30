@@ -31,6 +31,13 @@ internal static class NativeMethods
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern int rd_capture_copy_pixels(nint context, out ulong pixels);
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern int rd_capture_pixels(nint context, [Out] byte[] data, uint bytes);
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern void rd_capture_destroy(nint context);
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern int rd_encoder_create_observed(
+        nint capture, uint width, uint height, uint fps, uint bitrate, int hardware, uint gop, uint rate, uint qp,
+        int codec, int prepare, uint bufferMs, out nint encoder);
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern int rd_encoder_buffer(
+        nint encoder, int stage, out EncoderBufferStatus status);
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern int rd_encoder_output_qp(
+        nint encoder, long timestamp, out ulong qp);
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern int rd_encoder_set_bitrate(nint encoder, uint bitrate);
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern int rd_encoder_rate_control(nint encoder,
         out uint mode, out uint meanBitrate, out uint mediaBitrate, out int modeStatus, out int bitrateStatus);
