@@ -72,6 +72,8 @@ Get-Content "build/installers/$id/SHA256SUMS.txt"
 
 ### Android
 
+**给平板或手机装包前**，先按[真机打包与覆盖安装](ANDROID-VIEWER.md#真机打包与覆盖安装)核对原生库缓存，再运行 `./build.ps1 -Android -Full`。`-Full` 会直接使用已有的库，构建成功仍可能缺少当前 Viewer 调用的函数。安装前检查最终 APK 的导出符号、16 KiB 对齐和签名，安装后逐台核对 SHA-256。
+
 设置 `ANDROID_HOME` 和 `JAVA_HOME`。基础构建会忽略现有的可选原生库，APK 在 `build/artifacts/android/bin/RelaxDesk.Android/release_android-arm64/`。完整构建使用 `build/android-native/arm64-v8a/`，输出到 `build/arm64-ice-package/bin/RelaxDesk.Android/release_android-arm64/`。两种构建都跳过本地合成媒体素材，成功时打印签名 APK 的完整路径。发布签名和真机验证单独进行。
 
 ## 常见问题

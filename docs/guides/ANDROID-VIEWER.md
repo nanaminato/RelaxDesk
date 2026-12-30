@@ -84,6 +84,8 @@ Android 连接端与 Windows 共用[弱网停帧检测和恢复策略](../design
 
 ## 从源码构建
 
+要给 ARM64 平板或手机安装当前版本，先看[真机打包与覆盖安装](#真机打包与覆盖安装)。
+
 [统一构建入口](BUILD.md)使用仓库固定的 .NET SDK 和 Android workload，目标为 `net11.0-android37.0`。设置 `ANDROID_HOME` 指向含 API 37.0 的 Android SDK，`JAVA_HOME` 指向 JDK 21。运行以下命令检查环境并构建基础 ARM64 APK。基础版不打入可选原生库。
 
 ```powershell
@@ -123,10 +125,70 @@ ARM64 ICE 构建默认要求 Opus。首次准备需将 Xiph Opus v1.6.1 源码�
 ./build.ps1 -Android -Full
 ```
 
-用 `scripts/verify-android-ice-package.ps1 -Apk <APK路径> -Abi arm64-v8a` 检查最终 APK 中的 ELF 架构、原生库和通知文件。传入 `-ReadElf` 并指定 GNU `readelf` 或 NDK 的 `llvm-readelf.exe`，还可校验 Viewer 调用的原生函数均已导出。两个 Android 工作流均启用此检查。实际加载与 UDP 视频升级仍需在设备上验收。
-
 Windows 可从 Git Bash 或 MSYS2 运行同一原生构建脚本。将 `ANDROID_NDK_HOME` 指向 Windows NDK，并将原生 Windows CMake、Ninja、MSYS 兼容的 Perl 和 GNU Make 加入 `PATH`。若 Git for Windows 的 Perl 安装缺少核心模块，使用同版本的模块补全其 `PERL5LIB`，路径使用 MSYS 格式。脚本在 Windows 生成的 Ninja 文件中显式通过 Perl 执行 QuicTLS 配置，第三方源仍保持锁定版本。
 
-Windows 可通过 `RELAXDESK_READELF` 给 `scripts/check-android-apk-pages.py` 指定 NDK 的 `llvm-readelf.exe`。原生库加载及切网需在目标平台分别验证。
+## 真机打包与覆盖安装
+
+### 1. 先检查 ARM64 原生库缓存
+
+`-Full` 直接打包 `build/android-native/arm64-v8a/` 下的库。旧版 `libjuice.so` 即使架构正确，也可能缺少 `juice_set_address_preference`。在仓库根目录运行以下 PowerShell，按本机安装版本调整 NDK 和 Build Tools 路径。
+
+```powershell
+$ErrorActionPreference = 'Stop'
+$env:ANDROID_NDK_HOME = "$env:ANDROID_HOME/ndk/30.0.16248370"
+$bt = "$env:ANDROID_HOME/build-tools/36.0.0"
+$env:RELAXDESK_READELF = "$env:ANDROID_NDK_HOME/toolchains/llvm/prebuilt/windows-x86_64/bin/llvm-readelf.exe"
+$native = 'build/android-native/arm64-v8a'
+$meta = Get-Content "$native/libjuice-build.txt" -Raw | ConvertFrom-StringData
+$patch = Get-FileHash third_party/libjuice/patches/0001-address-family-preference.patch
+$ndk = Get-FileHash "$env:ANDROID_NDK_HOME/source.properties"
+if ($meta.abi -ne 'arm64-v8a' -or $meta.patch -ne $patch.Hash -or
+    $meta.toolchain -ne $ndk.Hash -or
+    !(Select-String -Path scripts/build-android-quic.sh -SimpleMatch " $($meta.revision) https://github.com/paullouisageneau/libjuice.git" -Quiet)) {
+    throw '请重新准备 ARM64 原生库'
+}
+foreach ($lib in 'libjuice.so', 'librelaxdesk_quic_client.so', 'libopus.so') {
+    if (!(Test-Path "$native/$lib" -PathType Leaf)) { throw "缺少 $lib" }
+}
+$exports = & $env:RELAXDESK_READELF --wide --dyn-syms "$native/libjuice.so"
+if ($LASTEXITCODE -or !($exports -cmatch '\bGLOBAL\s+DEFAULT\s+\d+\s+juice_set_address_preference\s*$')) {
+    throw 'libjuice 缺少地址选择接口'
+}
+```
+
+如果清单缺失、版本不符、缺少导出或 QUIC 原生代码有变更，按[从源码构建](#从源码构建)运行 `scripts/build-android-quic.sh arm64-v8a`，缺少 Opus 时运行对应构建脚本。若设置过 `RELAXDESK_ANDROID_STAGE`，确认完整库、清单与许可证都已放入上面的默认目录。重新检查后再打包。
+
+### 2. 校验最终签名包
+
+继续在同一 PowerShell 会话运行。必须传入 `-ReadElf` 才会逐项检查托管代码调用的原生函数。Python 对齐检查也需要 `RELAXDESK_READELF`。任一检查失败时停止安装，修复后重新打包和校验。
+
+```powershell
+./build.ps1 -Android -Full
+$apk = 'build/arm64-ice-package/bin/RelaxDesk.Android/release_android-arm64/com.relaxdesk.viewer.probe-Signed.apk'
+./scripts/verify-android-ice-package.ps1 -Apk $apk -Abi arm64-v8a -ReadElf $env:RELAXDESK_READELF
+python scripts/check-android-apk-pages.py $apk "$bt/zipalign.exe"
+if ($LASTEXITCODE) { throw '16 KiB 对齐检查失败' }
+& "$bt/apksigner.bat" verify --print-certs $apk
+if ($LASTEXITCODE) { throw '签名校验失败' }
+$expected = (Get-FileHash $apk).Hash
+adb devices -l
+```
+
+### 3. 按设备覆盖安装并核对哈希
+
+按型号确认目标设备。对每台设备分别使用本次 `adb devices -l` 显示的序列号，包括无线连接的完整名称。以下示例适用于 Android 主用户 0 的单 APK 安装。使用同一签名覆盖安装，遇到签名冲突先找回匹配的签名密钥，避免卸载或清除数据导致配对密钥丢失。
+
+```powershell
+$serial = Read-Host '目标设备序列号'
+adb -s $serial install --user 0 -r $apk
+if ($LASTEXITCODE) { throw '覆盖安装失败' }
+$base = (adb -s $serial shell pm path --user 0 com.relaxdesk.viewer.probe) -replace '^package:', ''
+if ($LASTEXITCODE -or !$base -or @($base).Count -ne 1) { throw '无法确定已安装 APK 路径' }
+$actual = ((adb -s $serial shell sha256sum $base) -split '\s+')[0]
+if ($LASTEXITCODE -or $actual -ne $expected) { throw '设备 APK 哈希不符' }
+"$serial SHA-256 $actual"
+```
+
+同版本号覆盖时以哈希确认更新。记录签名证书类型，Release 构建仍可能使用 Android Debug 证书。原生库加载、UDP 视频升级及切网恢复另做真机验收。
 
 连接失败时先核对两端版本、Host 日志、证书和批准状态。排障资料见[诊断指南](DIAGNOSTICS.md)。

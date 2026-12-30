@@ -31,6 +31,8 @@ Start with Phase 0 then produce a minimal authenticated LAN vertical slice: a ho
 
 Default RelaxDesk packaging to .NET framework-dependent Host and Viewer packages. Pass `-SelfContained` only when the request explicitly calls for self-contained packages.
 
+For Android ARM64 devices, follow [the full APK checklist](docs/guides/ANDROID-VIEWER.md#真机打包与覆盖安装) **before building**. Check the staged native libraries and `libjuice-build.txt` first. Use `./build.ps1 -Android -Full` for device installs unless a basic build is requested. Verify the signed APK with `verify-android-ice-package.ps1 -ReadElf`, the 16 KiB page checker and `apksigner`. Preserve app data with `adb install -r` and compare the installed APK SHA-256 on each requested device.
+
 Use [the RelaxDesk installer runbook](docs/guides/EXE-INSTALLERS.md#从源码构建标准-relaxpack-安装包) for `scripts/package-roles.ps1` and `scripts/package-installers.ps1`. It maps role ZIP validation, installer compilation and final checksums to their scripts and diagnostic files. Use [the RelaxPack tools publishing runbook](https://github.com/nanaminato/RelaxPack#publish-and-verify-a-tools-bundle) when publishing the reusable CLI, Studio and bootstrapper bundle.
 
 ## Licensing
