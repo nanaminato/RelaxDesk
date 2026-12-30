@@ -21,6 +21,8 @@ public sealed class TcpTlsVideoChannel(Stream stream, bool displayGeneration, bo
     public string TransportName => "TCP/TLS";
     public Task<MediaFrame> Read(CancellationToken cancellation) =>
         MediaProtocol.Read(stream, cancellation, displayGeneration, videoGeneration, ReadLosslessBody);
+    internal Task<MediaFrame> ReadInitialStandby(Action<int> progress) =>
+        MediaProtocol.Read(stream, CancellationToken.None, displayGeneration, videoGeneration, ReadLosslessBody, progress);
     public Task Write(MediaFrame frame, CancellationToken cancellation) =>
         MediaProtocol.Write(stream, frame, cancellation);
 

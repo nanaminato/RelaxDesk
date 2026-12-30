@@ -121,9 +121,69 @@ internal static class QuicMediaAttachmentChecks
         await VerifyRouteCancellation(true);
         await VerifyRecoveryDeadline();
         count++;
-        await VerifySlowRgbFallback();
-        count++;
+        await Task.WhenAll(VerifySlowRgbFallback(), VerifySlowAvcFallback(), VerifyLiveAvcDeadline());
+        count += 3;
         return count;
+    }
+
+    private static async Task VerifyLiveAvcDeadline()
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(9));
+        var frame = new MediaFrame(MediaCodec.H264, 1, 0, 640, 360, true, false, 0, 0, [], new byte[65536]);
+        using var control = new MemoryStream();
+        using var slow = new SlowMediaStream(TimeSpan.FromMilliseconds(850), 8192);
+        await MediaProtocol.Write(slow, frame with { Sequence = 2 }, timeout.Token);
+        slow.Position = 0;
+        int reads = 0;
+        var udp = new ReadChannel("UDP", _ => ++reads == 1 ? Task.FromResult(frame)
+            : Task.FromException<MediaFrame>(new DatagramSilenceException()));
+        var channel = new AutoFallbackVideoChannel(udp, new TcpTlsVideoChannel(slow, false, false),
+            control, () => { }, _ => { });
+        if (await channel.Read(timeout.Token) != frame) throw new IOException("Missing initial UDP key");
+        try { await channel.Read(timeout.Token); }
+        catch (IOException error) when (error.InnerException is TimeoutException && channel.TransportRevision == 0)
+        {
+            Console.WriteLine("PASS initial AVC grace does not extend a live handoff");
+            return;
+        }
+        throw new IOException("Unexpected deadline extension after initial UDP delivery");
+    }
+
+    private static async Task VerifySlowAvcFallback()
+    {
+        static double Grace(int bytes, int idle, int elapsed) =>
+            AutoFallbackVideoChannel.InitialKeyGrace(bytes, TimeSpan.FromMilliseconds(idle),
+                TimeSpan.FromMilliseconds(elapsed)).TotalMilliseconds;
+        if (Grace(16383, 0, 5000) != 0 || Grace(16384, 3000, 5000) != 0 ||
+            Grace(16384, 1800, 5000) != 1200 || Grace(65536, 0, 9800) != 200 || Grace(65536, 0, 10000) != 0)
+            throw new IOException("Unexpected initial AVC grace");
+
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(12));
+        byte[] payload = new byte[64 * 1024];
+        new Random(14).NextBytes(payload);
+        var frame = new MediaFrame(MediaCodec.H264, 2, 0, 640, 360, true, false, 0, 0, [], payload);
+        using var control = new MemoryStream();
+        using var slow = new SlowMediaStream(TimeSpan.FromMilliseconds(700), 8192);
+        await MediaProtocol.Write(slow, frame, timeout.Token);
+        slow.Position = 0;
+        var udp = new ReadChannel("UDP", _ => Task.FromException<MediaFrame>(new DatagramSilenceException()));
+        bool extended = false;
+        var channel = new AutoFallbackVideoChannel(udp, new TcpTlsVideoChannel(slow, false, false), control,
+            () => { }, _ => { }, diagnostic: text => extended |= text.Contains("phase=initial_key"));
+        var delivered = await channel.Read(timeout.Token);
+        if (!extended || !delivered.Data.AsSpan().SequenceEqual(payload) || channel.TransportRevision != 1)
+            throw new IOException("A progressing initial AVC key did not complete TCP fallback");
+
+        foreach (var other in new[] { frame with { KeyFrame = false }, frame with { Data = payload[..65535] },
+                                      frame with { Codec = MediaCodec.Hevc, HardwareEncoded = true } })
+        {
+            using var body = new MemoryStream();
+            await MediaProtocol.Write(body, other, timeout.Token);
+            body.Position = 0;
+            await new TcpTlsVideoChannel(body, false, false).ReadInitialStandby(
+                _ => throw new IOException("Not a large AVC key"));
+        }
+        Console.WriteLine("PASS bounded first AVC key read with progress and header checks");
     }
 
     internal static async Task VerifySlowRgbFallback()
@@ -133,7 +193,7 @@ internal static class QuicMediaAttachmentChecks
         new Random(13).NextBytes(payload);
         var frame = new MediaFrame(MediaCodec.DeflateBgra, 1, 0, 640, 360, true, false, 0, 0, [], payload);
         using var control = new MemoryStream();
-        using var slow = new SlowRgbStream(TimeSpan.FromMilliseconds(900));
+        using var slow = new SlowMediaStream(TimeSpan.FromMilliseconds(900));
         await MediaProtocol.Write(slow, frame, timeout.Token);
         slow.Position = 0;
         var udp = new ReadChannel("UDP", _ => Task.FromException<MediaFrame>(new DatagramSilenceException()));
@@ -146,7 +206,7 @@ internal static class QuicMediaAttachmentChecks
             channel.TransportName != "TCP/TLS" || channel.TransportRevision != 1 || reason != "udp-datagrams-silent")
             throw new IOException("An advancing RGB frame did not complete the TCP fallback");
 
-        using var stalled = new SlowRgbStream(Timeout.InfiniteTimeSpan);
+        using var stalled = new SlowMediaStream(Timeout.InfiniteTimeSpan);
         await MediaProtocol.Write(stalled, frame, timeout.Token);
         stalled.Position = 0;
         try { await new TcpTlsVideoChannel(stalled, false, false).Read(timeout.Token); }
@@ -158,12 +218,12 @@ internal static class QuicMediaAttachmentChecks
         throw new IOException("A stalled RGB body did not time out");
     }
 
-    private sealed class SlowRgbStream(TimeSpan delay) : MemoryStream
+    private sealed class SlowMediaStream(TimeSpan delay, int chunk = 1024) : MemoryStream
     {
         public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
         {
             if (Position >= MediaProtocol.HeaderSize) await Task.Delay(delay, cancellationToken);
-            return await base.ReadAsync(buffer[..Math.Min(buffer.Length, 1024)], cancellationToken);
+            return await base.ReadAsync(buffer[..Math.Min(buffer.Length, chunk)], cancellationToken);
         }
     }
 

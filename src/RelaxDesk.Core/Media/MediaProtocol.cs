@@ -133,7 +133,7 @@ public static class MediaProtocol
         => Read(stream, ct, displayGeneration, videoGeneration, null);
 
     internal static async Task<MediaFrame> Read(Stream stream, CancellationToken ct, bool displayGeneration, bool videoGeneration,
-        Func<MediaFrame, CancellationToken, Task>? readLosslessBody)
+        Func<MediaFrame, CancellationToken, Task>? readLosslessBody, Action<int>? initialKeyProgress = null)
     {
         var header = ArrayPool<byte>.Shared.Rent(HeaderSize);
         ParsedHeader parsed;
@@ -152,7 +152,19 @@ public static class MediaProtocol
             return frame;
         }
         if (metadata.Length > 0) await stream.ReadExactlyAsync(metadata, ct).ConfigureAwait(false);
-        await stream.ReadExactlyAsync(data, ct).ConfigureAwait(false);
+        if (initialKeyProgress is not null && frame is { Codec: MediaCodec.H264, KeyFrame: true } &&
+            data.Length >= 64 * 1024)
+        {
+            int offset = 0;
+            while (offset < data.Length)
+            {
+                int read = await stream.ReadAsync(data.AsMemory(offset), ct).ConfigureAwait(false);
+                if (read == 0) throw new EndOfStreamException("Incomplete AVC key frame");
+                offset += read;
+                initialKeyProgress(offset);
+            }
+        }
+        else await stream.ReadExactlyAsync(data, ct).ConfigureAwait(false);
         return frame;
     }
 

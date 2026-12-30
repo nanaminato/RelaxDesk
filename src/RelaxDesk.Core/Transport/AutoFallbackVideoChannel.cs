@@ -23,6 +23,26 @@ internal sealed class AutoFallbackVideoChannel(
     private CancellationTokenSource? _recoveryDeadline;
     private long _lastTcpSequence;
     private long _lastUdpSequence;
+    private int _initialKeyBytes;
+    private long _initialKeyProgress;
+
+    private void RecordInitialKey(int bytes)
+    {
+        Volatile.Write(ref _initialKeyBytes, bytes);
+        Volatile.Write(ref _initialKeyProgress, System.Diagnostics.Stopwatch.GetTimestamp());
+    }
+
+    // Only an advancing, validated first AVC key may outlive the regular
+    // standby wait. Never extend a live path switch or a recovered route.
+    internal static TimeSpan InitialKeyGrace(int bytes, TimeSpan idle, TimeSpan elapsed)
+    {
+        if (bytes < 16 * 1024) return TimeSpan.Zero;
+        var remaining = TimeSpan.FromSeconds(10) - elapsed;
+        var progress = TimeSpan.FromSeconds(3) - idle;
+        if (remaining <= TimeSpan.Zero || progress <= TimeSpan.Zero) return TimeSpan.Zero;
+        return remaining < progress ? remaining : progress;
+    }
+
     private int _transportRevision;
     private bool _standbyUnavailable;
     private TaskCompletionSource _bootstrapWake = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -69,7 +89,8 @@ internal sealed class AutoFallbackVideoChannel(
         if (_standbyUnavailable) return await _udp.Read(cancellation);
         bool initialDirectTcp = directTcpInitial && TransportRevision == 0;
         // This read spans multiple UDP frames and ends when the session closes the TCP stream.
-        _standbyFrame ??= Observe(tcp.Read(CancellationToken.None));
+        _standbyFrame ??= Observe(!initialDirectTcp && TransportRevision == 0 && _lastUdpSequence == 0 &&
+            tcp is TcpTlsVideoChannel tls ? tls.ReadInitialStandby(RecordInitialKey) : tcp.Read(CancellationToken.None));
         var pendingStandby = _standbyFrame;
         if (_udpReadStop is null || _udpReadStop.IsCancellationRequested ||
             _udpReadStopCancellation != cancellation || _udpReadStopRouteLost != _activeRouteLost)
@@ -268,13 +289,29 @@ internal sealed class AutoFallbackVideoChannel(
             if (remaining <= TimeSpan.Zero) throw new IOException("No fresh TCP fallback key frame");
             var pending = _standbyFrame ??= Observe(tcp.Read(CancellationToken.None));
             MediaFrame frame;
-            try { frame = await pending.WaitAsync(remaining, cancellation); }
-            catch (TimeoutException error)
+            while (true)
             {
-                if (!pending.IsCompleted && tcp is not TcpTlsVideoChannel { ReadingLossless: true })
+                try { frame = await pending.WaitAsync(remaining, cancellation); break; }
+                catch (TimeoutException error)
+                {
+                    // A validated RGB body has independent progress and total deadlines.
+                    if (pending.IsCompleted || tcp is TcpTlsVideoChannel { ReadingLossless: true })
+                    {
+                        frame = await pending.WaitAsync(cancellation);
+                        break;
+                    }
+                    long progress = Volatile.Read(ref _initialKeyProgress);
+                    if (progress != 0 && lastFrame == 0 && sequence == 0 && TransportRevision == 0)
+                    {
+                        int bytes = Volatile.Read(ref _initialKeyBytes);
+                        var idle = System.Diagnostics.Stopwatch.GetElapsedTime(progress);
+                        var elapsed = System.Diagnostics.Stopwatch.GetElapsedTime(started);
+                        remaining = InitialKeyGrace(bytes, idle, elapsed);
+                        diagnostic?.Invoke($"media_fallback phase=initial_key bytes={bytes} idle_ms={(long)idle.TotalMilliseconds} wait_ms={(long)elapsed.TotalMilliseconds}");
+                        if (remaining > TimeSpan.Zero) continue;
+                    }
                     throw new IOException("TCP fallback did not receive a frame before the deadline", error);
-                // A validated RGB body has independent progress and total deadlines.
-                frame = await pending.WaitAsync(cancellation);
+                }
             }
             if (frame.Sequence > lastFrame && MediaProtocol.CanStartPath(frame))
             {
