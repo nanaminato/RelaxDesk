@@ -54,6 +54,21 @@ internal static class AndroidQueueBurstTests
         Check(!switched.TryEnqueue(Frame(3), out _) && switched.TryEnqueue(Frame(4, true), out _), "Fallback waits for an IDR");
         var replacement = await switched.DequeueAsync(default) ?? throw new IOException("Missing fallback keyframe");
         Check(switched.IsCurrent(replacement) && replacement.Action == FrameAction.Reconfigure, "Fallback keyframe reconfigures the decoder");
+        int handoffRequests = 0;
+        var handoff = new BoundedAvcQueue(clock: clock, onKeyFrameNeeded: () => handoffRequests++);
+        handoff.TryEnqueue(Frame(1, true), out _);
+        var old = await handoff.DequeueAsync(default) ?? throw new IOException("Expected initial key");
+        handoff.TryEnqueue(Frame(2), out _);
+        Check(handoff.TryEnqueuePathStart(Frame(3, true), out _) && !handoff.IsCurrent(old) &&
+              handoff.Depth == 1 && handoffRequests == 0, "A complete handoff IDR needs no second refresh");
+        Check(handoff.TryDequeue(out var accepted) && accepted.Action == FrameAction.Reconfigure &&
+              handoff.IsCurrent(accepted), "Handoff starts a new decoder generation");
+        Check(!handoff.TryEnqueuePathStart(Frame(4, true) with { Data = [0,0,1,0x41] }, out _) &&
+              handoff.WaitingForBootstrap && handoffRequests == 1, "Malformed candidate requests one replacement");
+        Check(!handoff.TryEnqueue(Frame(5), out _) && handoffRequests == 1 &&
+              handoff.TryEnqueue(Frame(6, true), out _), "Reject dependent data and keep recovery backoff");
+        Check(!handoff.TryEnqueuePathStart(Frame(6, true), out _) && handoffRequests == 2,
+              "Stale candidate cannot satisfy recovery");
         queue.TryEnqueue(Frame(7,true),out _);queue.TryEnqueue(Frame(8),out _);
         clock.Milliseconds=50;
         Check(!queue.TryDequeue(out _),"Never submit a dependency chain resident for 50 ms");

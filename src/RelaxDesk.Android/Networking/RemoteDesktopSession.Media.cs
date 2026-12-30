@@ -395,11 +395,13 @@ internal sealed partial class RemoteDesktopSession
                 controlQueue.TryWrite(new Packet(RelayVideoBudget.Progress, Revision: frame.Sequence));
             videoRecovery.ObserveFrame(frame.Sequence);
             diagnostics.Add("video_read_wait", Stopwatch.GetElapsedTime(readStarted).TotalMilliseconds);
-            if (revision != client.VideoTransportRevision)
+            bool changed = revision != client.VideoTransportRevision;
+            bool incomingKey = changed && frame.Codec == MediaCodec.H264 && frame.KeyFrame;
+            if (changed)
             {
                 revision = client.VideoTransportRevision;
                 UpdateSessionPaths(client);
-                videoQueue?.RequestRecovery();
+                if (!incomingKey) videoQueue?.RequestRecovery();
                 if (DiagnosticLogPreference.Enabled)
                     global::Android.Util.Log.Info("RelaxDesk", $"video_transport={client.Video.TransportName} fallback={client.VideoFallback}");
             }
@@ -435,6 +437,7 @@ internal sealed partial class RemoteDesktopSession
             }
             if (!videoSettings!.Accept(frame, out int? maximumHeight) || !displaySession.AcceptFrame(frame, maximumHeight))
             {
+                if (incomingKey) videoQueue?.RequestRecovery();
                 if (rxCount <= 5 && DiagnosticLogPreference.Enabled)
                     global::Android.Util.Log.Warn("RelaxDesk", $"DisplaySession rejected frame #{rxCount} dGen={frame.DisplayGeneration}");
                 continue;
@@ -462,7 +465,9 @@ internal sealed partial class RemoteDesktopSession
                 losslessQueue!.Writer.TryWrite((frame, losslessStarted));
                 continue;
             }
-            bool ok = videoQueue!.TryEnqueue(frame, out var dropReason);
+            bool ok = incomingKey
+                ? videoQueue!.TryEnqueuePathStart(frame, out var dropReason)
+                : videoQueue!.TryEnqueue(frame, out dropReason);
             if (!ok && rxCount <= 5 && DiagnosticLogPreference.Enabled)
                 global::Android.Util.Log.Warn("RelaxDesk", $"Queue dropped frame #{rxCount}: reason={dropReason}");
             telemetry.RecordReceived(frame.Width, frame.Height, videoQueue.Depth);

@@ -101,7 +101,19 @@ public sealed class BoundedAvcQueue
     // and invalidate queued HDR work under the same lock as TryEnqueue.
     public bool TryRejectHdr() => Reset(rejectHevc: false, rejectAv1: false, rejectHdr: true);
 
-    bool Reset(bool rejectHevc, bool rejectAv1, bool rejectHdr = false)
+    // A path handoff already carries a candidate bootstrap. Invalidate old
+    // decoder work, then let normal admission validate the new IDR before
+    // sending another request. A rejected candidate still starts recovery.
+    public bool TryEnqueuePathStart(MediaFrame frame, out VideoDropReason dropReason)
+    {
+        Reset(rejectHevc: false, rejectAv1: false, incoming: true);
+        if (TryEnqueue(frame, out dropReason)) return true;
+        // AwaitingKeyFrame already requested synchronously in TryEnqueue.
+        if (dropReason == VideoDropReason.StaleGeneration) RequestBootstrap();
+        return false;
+    }
+
+    bool Reset(bool rejectHevc, bool rejectAv1, bool rejectHdr = false, bool incoming = false)
     {
         bool notify = false;
         lock (gateLock)
@@ -123,7 +135,7 @@ public sealed class BoundedAvcQueue
                 notify = true;
             }
         }
-        if (notify && !rejectHevc && !rejectAv1 && !rejectHdr) RequestBootstrap();
+        if (notify && !incoming && !rejectHevc && !rejectAv1 && !rejectHdr) RequestBootstrap();
         return true;
     }
 
