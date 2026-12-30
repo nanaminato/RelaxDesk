@@ -337,7 +337,10 @@ public sealed partial class SessionClient
         }
         if (RequestClipboardTextWrite && requestedFeatures.Contains(SessionCapabilities.ClipboardText))
             offered.Add(ClipboardContentWire.TextWriteCapability);
-        if (RequestEncoderStatus) offered.Add(VideoEncoderStatusProtocol.CaptureSizeCapability);
+        // The approval-only fixture accepts only codec names in Capabilities.
+        // Encoder status itself is requested by its separate packet field.
+        bool codecOnlyApproval = approvalOnly && userName is null;
+        if (RequestEncoderStatus && !codecOnlyApproval) offered.Add(VideoEncoderStatusProtocol.CaptureSizeCapability);
         bool requestRebind = RequestTcpVideoRebind && userName is not null && ActiveTransport is DirectTcpSessionTransport &&
             !requestDirectAfterTcpReconnect && Network != NetworkMode.Udp;
         if (requestRebind) offered.Add(TcpVideoRebindProtocol.Capability);
@@ -391,7 +394,7 @@ public sealed partial class SessionClient
                 !DeflateOnly && !OfferH264444;
             RelayBootstrap = scalable && (ActiveTransport is DeviceRelayTransport ||
                 _directPeerAddress is not null && RelayVideoBudget.PublicPeer(_directPeerAddress));
-            offered.Add(MediaLatency.Capability);
+            if (!codecOnlyApproval) offered.Add(MediaLatency.Capability);
             if (RelayBootstrap && ActiveTransport is DeviceRelayTransport) offered.Add(RelayVideoBudget.Progress);
             initialOffer = RelayBootstrap
                 ? RelayVideoBudget.Initial(RequestedInitialVideoSettings!, AllowRelayResolutionReduction)
