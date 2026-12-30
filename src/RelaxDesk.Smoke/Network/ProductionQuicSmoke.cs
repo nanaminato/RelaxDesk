@@ -63,6 +63,7 @@ internal static class ProductionQuicSmoke
         long refusedUdpAt = 0;
         bool refusedRecovery = false;
         int recoveredPaths = 0;
+        string? lossReason = null;
         long audioSequence = 0;
         Task? drainingAudio = null;
         using var stopAudio = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token);
@@ -333,9 +334,12 @@ internal static class ProductionQuicSmoke
                 await Wire.Write(viewer.Control, new("ping-v2", 5, QueryVideoQueue: true), ct);
                 var lossPong = await ReadControlPacket();
                 viewer.ObserveControlPong(lossPong);
-                if (lossPong != new Packet("pong-v2", 5, VideoQueue: lossPong.VideoQueue, VideoFallbackReason: "udp-recovered-persistent-loss") ||
-                    viewer.VideoFallback != "udp-recovered-persistent-loss" || viewer.ReadVideoNetworkStatistics() is not null)
-                    throw new IOException("Recovered-path loss did not report the new fallback with UDP statistics cleared on TCP");
+                lossReason = lossPong.VideoFallbackReason;
+                if (lossReason is not ("udp-recovered-persistent-loss" or "udp-host-send-interrupted") ||
+                    lossPong != new Packet("pong-v2", 5, VideoQueue: lossPong.VideoQueue, VideoFallbackReason: lossReason) ||
+                    viewer.VideoFallback != lossReason || viewer.ReadVideoNetworkStatistics() is not null)
+                    throw new IOException($"Recovered-path loss did not report the new fallback with UDP statistics cleared on TCP: " +
+                        $"reason={lossPong.VideoFallbackReason} viewer={viewer.VideoFallback} stats={viewer.ReadVideoNetworkStatistics() is not null} dropped={recoveredRelay.Dropped}");
                 Console.WriteLine($"PASS recovered-path loss triggered Host TCP fallback: dropped={recoveredRelay.Dropped}");
                 await CheckAudio(Interlocked.Read(ref audioSequence));
                 Console.WriteLine("PASS session TLS audio continued through repeated TCP/UDP video switches");
@@ -354,8 +358,10 @@ internal static class ProductionQuicSmoke
                 await Wire.Write(viewer.Control, new("ping-v2", 2, QueryVideoQueue: true), ct);
                 var tcpPong = await ReadControlPacket();
                 viewer.ObserveControlPong(tcpPong);
-                if (tcpPong != new Packet("pong-v2", 2, VideoQueue: tcpPong.VideoQueue, VideoFallbackReason: "udp-persistent-loss") ||
-                    viewer.HostVideoQueue is null || viewer.VideoFallback != "udp-persistent-loss")
+                lossReason = tcpPong.VideoFallbackReason;
+                if (lossReason is not ("udp-persistent-loss" or "udp-host-send-interrupted") ||
+                    tcpPong != new Packet("pong-v2", 2, VideoQueue: tcpPong.VideoQueue, VideoFallbackReason: lossReason) ||
+                    viewer.HostVideoQueue is null || viewer.VideoFallback != lossReason || viewer.ReadVideoNetworkStatistics() is not null)
                     throw new IOException($"Unexpected control reply after persistent loss: kind={tcpPong.Kind}, sequence={tcpPong.Sequence}, fallback={tcpPong.VideoFallbackReason}, queue={tcpPong.VideoQueue is not null}");
                 relay.DisableLoss();
                 var nextFrame = await viewer.Video.Read(ct);
@@ -536,9 +542,26 @@ internal static class ProductionQuicSmoke
             if (process.ExitCode != 0) throw new IOException("Host shutdown failed");
             if (persistentLoss || oversized || viewer.SupportsQuicRecovery)
             {
-                string reason = oversized ? "udp-frame-too-large" : persistentLoss ? "udp-persistent-loss" : "udp-recovered-persistent-loss";
-                if (!(await process.StandardOutput.ReadToEndAsync(ct)).Contains($"fallback={reason}", StringComparison.Ordinal))
+                string reason = oversized ? "udp-frame-too-large" : lossReason ?? "udp-recovered-persistent-loss";
+                string output = await process.StandardOutput.ReadToEndAsync(ct);
+                if (!output.Contains($"fallback={reason}", StringComparison.Ordinal))
                     throw new IOException($"Host did not attribute the TCP fallback to {reason}");
+                // Dropping every second datagram can exhaust a fragment's write
+                // credit before the loss controller has six full sample windows.
+                // Require explicit evidence from this path, not just a generic error.
+                if (reason == "udp-host-send-interrupted")
+                {
+                    var lines = output.Split('\n');
+                    int fallbackIndex = Array.FindLastIndex(lines, l => l.Contains($"fallback={reason}", StringComparison.Ordinal));
+                    string? sequence = lines[fallbackIndex].Split(' ').FirstOrDefault(s => s.StartsWith("recovered_sequence="));
+                    if (persistentLoss != (sequence is null))
+                        throw new IOException("Wrong path reported the send interruption");
+                    string attempt = sequence?.Split('=')[1] ?? "0";
+                    var failure = lines.Take(fallbackIndex).LastOrDefault(l => l.Contains($"quic_send_failed attempt={attempt} "));
+                    if (failure is null || !failure.Contains("cause=credit_timeout "))
+                        throw new IOException($"Loss fallback without a matching QUIC credit timeout: {failure}");
+                    Console.WriteLine($"PASS authenticated loss fallback matched a QUIC credit timeout on attempt {attempt}");
+                }
                 if (oversized) Console.WriteLine("PASS oversized frame arrived and decoded over TCP with the original TLS control");
             }
         }
