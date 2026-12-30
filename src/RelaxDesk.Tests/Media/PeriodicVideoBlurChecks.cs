@@ -23,6 +23,14 @@ internal static class PeriodicVideoBlurChecks
             bool required = VideoWriteBarrier.Required(codec, (flags & 1) != 0, (flags & 2) != 0);
             Check(required == (codec == MediaCodec.H264 && flags == 0), "AVC datagram backpressure");
         }
+        Check(VideoWriteBarrier.Required(MediaCodec.H264, true, false, 1) &&
+              !VideoWriteBarrier.Required(MediaCodec.H264, true, false, 0) &&
+              !VideoWriteBarrier.Required(MediaCodec.H264, true, true, 1) &&
+              !VideoWriteBarrier.Required(MediaCodec.Hevc, true, false, 1), "candidate AVC key before UDP commit");
+        Check(VideoWriteBarrier.SamePath(3, 3, true, true) && VideoWriteBarrier.SamePath(3, 3, false, false) &&
+              !VideoWriteBarrier.SamePath(3, 0, true, true) && !VideoWriteBarrier.SamePath(3, 4, true, true) &&
+              !VideoWriteBarrier.SamePath(0, 3, true, true) && !VideoWriteBarrier.SamePath(0, 0, false, true) &&
+              VideoWriteBarrier.SamePath(0, 0, false, false), "hold only within one live recovery attempt");
         Check(DatagramVideoChannel.KeyWriteLimit(65535, false, false).TotalMilliseconds == 2000 &&
               DatagramVideoChannel.KeyWriteLimit(65536, true, false).TotalMilliseconds == 2000 &&
               DatagramVideoChannel.KeyWriteLimit(65536, false, true).TotalMilliseconds == 2000 &&

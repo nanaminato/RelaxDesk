@@ -130,6 +130,7 @@ internal static partial class VideoHostSession
                 PathChanging: () => Volatile.Read(ref _recoveryVideo) != Volatile.Read(ref _activeRecovered) ||
                     Volatile.Read(ref _replacement) is { } replacement && replacement != _videoChannel,
                 LastWritten: () => Interlocked.Read(ref _lastVideoWritten),
+                RecoveryAttempt: () => Volatile.Read(ref _recoveryVideo) is { Aborted: false } path ? path.Sequence : 0,
                 PaceDatagrams: BlurLabScene(backend) is null || Environment.GetEnvironmentVariable("RD_VIDEO_LEGACY_QUEUE") != "1",
                 Failed: (stage, frames, error) => { if (!_session.IsCancellationRequested) _failures.Record("capture-encode", stage, frames, error); },
                 Cancellation: _session.Token,
@@ -789,6 +790,7 @@ internal static partial class VideoHostSession
             long pacingStart = Stopwatch.GetTimestamp();
             bool blurLab = BlurLabScene(backend) is not null;
             int nextLabHold = blurLab && Environment.GetEnvironmentVariable("RD_VIDEO_KEY_HOLD") == "1" ? 18000 : 0;
+            bool holdRecovery = blurLab && Environment.GetEnvironmentVariable("RD_VIDEO_RECOVERY_HOLD") == "1";
             bool holdPrediction = blurLab && Environment.GetEnvironmentVariable("RD_VIDEO_PREDICTION_HOLD") == "1";
             var blurTraffic = DiagnosticLogSetting.Host.Detailed ? new VideoSendWindow(HostSessionLog.WriteSample) : null;
             double last = 0;
@@ -948,6 +950,12 @@ internal static partial class VideoHostSession
                             nextLabHold = nextLabHold == 18000 ? 27000 : 0;
                             Console.WriteLine($"lab_blur hold {frame.Sequence} 280");
                             await Task.Delay(280, _session!.Token);
+                        }
+                        if (holdRecovery && usingRecoveredUdp && frame.KeyFrame && Volatile.Read(ref _activeRecovered) is null)
+                        {
+                            holdRecovery = false;
+                            Console.WriteLine($"lab_blur hold {frame.Sequence} 280");
+                            await Task.Delay(280, deadlineCts!.Token);
                         }
                         if (holdPrediction && !frame.KeyFrame && Stopwatch.GetElapsedTime(pacingStart).TotalSeconds >= 22)
                         {

@@ -71,7 +71,8 @@ internal static partial class VideoHostSession
         Func<long>? LastWritten = null,
         string? StaticProbeGroup = null,
         bool PaceDatagrams = false,
-        Func<bool>? PathChanging = null);
+        Func<bool>? PathChanging = null,
+        Func<long>? RecoveryAttempt = null);
 
     private struct DxgiDamageCounters
     {
@@ -511,6 +512,7 @@ internal static partial class VideoHostSession
         long stopUntil = 0;
         var writes = options.PaceDatagrams ? new VideoWriteBarrier() : null;
         VideoWriteBarrier? barrier = null;
+        long keyAttempt = 0;
         long writeWaitTicks = 0;
         bool measureEncodedBitrate = labChart is not null || staticProbe || DiagnosticLogSetting.Host.Detailed;
         bool synthetic = backend.StartsWith("test-", StringComparison.Ordinal);
@@ -892,7 +894,8 @@ internal static partial class VideoHostSession
                     // An ordinary key request stays latched until this write finishes.
                     // A path handoff must be able to prepare its own independent frame.
                     if (barrier?.Pending(sequence) == true && !serviceSecure && !forceNextKeyFrame &&
-                        video?.Pending is null && !options.ReliableVideo() && options.PathChanging?.Invoke() != true)
+                        video?.Pending is null && VideoWriteBarrier.SamePath(keyAttempt,
+                            options.RecoveryAttempt?.Invoke() ?? 0, options.ReliableVideo(), options.PathChanging?.Invoke() == true))
                     {
                         CancelExtra();
                         watchdog?.Enter("queue-space");
@@ -1534,7 +1537,10 @@ internal static partial class VideoHostSession
                     long enqueuedAt = Stopwatch.GetTimestamp();
                     if (MediaProtocol.IsHighChromaVideo(packet.Codec)) chromaPacer?.Prepared(enqueuedAt - captureStarted);
                     if (packet.KeyFrame && encoder is not null && !isHybridRefine) windows?.Published(sequence, eligible);
-                    if (writes is not null && VideoWriteBarrier.Required(packet.Codec, options.ReliableVideo(), serviceSecure))
+                    // TCP remains active until the sender finishes the candidate's first
+                    // key. Pace its predictions on that attempt, releasing on abort or replacement.
+                    keyAttempt = packet.KeyFrame ? options.RecoveryAttempt?.Invoke() ?? 0 : 0;
+                    if (writes is not null && VideoWriteBarrier.Required(packet.Codec, options.ReliableVideo(), serviceSecure, keyAttempt))
                         barrier = writes;
                     if (!queue.Write(new(packet, enqueuedAt, deltaSource, pauseRevision, matched ? extraKey : 0, barrier)))
                         barrier = null;

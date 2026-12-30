@@ -9,8 +9,11 @@ namespace RelaxDesk.Host.Media;
 internal sealed class VideoWriteBarrier
 {
     // Even a small prediction can stall on a sudden loss of send credit.
-    public static bool Required(MediaCodec codec, bool reliable, bool secure) =>
-        codec == MediaCodec.H264 && !reliable && !secure;
+    public static bool Required(MediaCodec codec, bool reliable, bool secure, long keyAttempt = 0) =>
+        codec == MediaCodec.H264 && (!reliable || keyAttempt > 0) && !secure;
+
+    public static bool SamePath(long keyAttempt, long currentAttempt, bool reliable, bool changing) =>
+        keyAttempt > 0 ? currentAttempt == keyAttempt : !reliable && !changing;
 
     // Only the local whole-frame deadline may abandon a partial frame. A
     // negative revision requires an independent frame before predictions.
