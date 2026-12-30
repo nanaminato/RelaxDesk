@@ -107,6 +107,14 @@ public sealed partial class DatagramVideoChannel : IVideoFrameChannel
     private static readonly TimeSpan MaxLowBandwidthLifetime = TimeSpan.FromMilliseconds(4500);
     private const double LowBandwidthThresholdBps = 2_500_000d;
 
+    // A live, slow datagram-only connection can still be delivering a key
+    // after the ordinary write deadline. Never delay a standby handoff or
+    // extend the per-fragment credit watchdog.
+    public static TimeSpan KeyWriteLimit(int bytes, bool hasStandby, bool firstFrame) =>
+        !hasStandby && !firstFrame && bytes >= ProgressFrameBytes
+            ? MaxLowBandwidthLifetime
+            : RelayVideoBudget.WriteLimit(bytes, reliableKeyFrame: false);
+
     private enum RetirementReason { Expired, Capacity, NewerFrameCompleted }
 
     private sealed class Assembly(int bytes, int fragments, long started, MediaFrame? frame)

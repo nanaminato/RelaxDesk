@@ -126,10 +126,11 @@ internal static partial class VideoHostSession
                 Backend: backend,
                 Capabilities: _capabilities,
                 RequestedKeyFrame: () => Interlocked.Exchange(ref _forceKeyFrame, 0) != 0,
-                RefreshPending: () => Volatile.Read(ref _forceKeyFrame) != 0 ||
-                    Volatile.Read(ref _recoveryVideo) != Volatile.Read(ref _activeRecovered) ||
+                RefreshPending: () => Volatile.Read(ref _forceKeyFrame) != 0,
+                PathChanging: () => Volatile.Read(ref _recoveryVideo) != Volatile.Read(ref _activeRecovered) ||
                     Volatile.Read(ref _replacement) is { } replacement && replacement != _videoChannel,
                 LastWritten: () => Interlocked.Read(ref _lastVideoWritten),
+                PaceDatagrams: BlurLabScene(backend) is null || Environment.GetEnvironmentVariable("RD_VIDEO_LEGACY_QUEUE") != "1",
                 Failed: (stage, frames, error) => { if (!_session.IsCancellationRequested) _failures.Record("capture-encode", stage, frames, error); },
                 Cancellation: _session.Token,
                 DisplaySelection: _displaySelection,
@@ -223,6 +224,7 @@ internal static partial class VideoHostSession
                 Interlocked.CompareExchange(ref _activeRecovered, null, path);
                 Interlocked.Exchange(ref _forceKeyFrame, 1);
             }
+            HostSessionLog.Write($"media_transport=TCP/TLS fallback={cause ?? "udp-viewer-request"} recovered_sequence={path.Sequence}");
         }
 
         private void HandleFallback(long sequence)
@@ -655,7 +657,6 @@ internal static partial class VideoHostSession
                         }
                         if (recovered.Adaptation.PreferReliableMedia && ReferenceEquals(recovered, Volatile.Read(ref _activeRecovered)))
                         {
-                            HostSessionLog.Write("media_transport=TCP/TLS fallback=udp-recovered-persistent-loss");
                             AbortRecoveredPath(recovered, "udp-recovered-persistent-loss");
                         }
                     }
@@ -787,6 +788,8 @@ internal static partial class VideoHostSession
             var metrics = new PipelineMetrics();
             long pacingStart = Stopwatch.GetTimestamp();
             bool blurLab = BlurLabScene(backend) is not null;
+            int nextLabHold = blurLab && Environment.GetEnvironmentVariable("RD_VIDEO_KEY_HOLD") == "1" ? 18000 : 0;
+            bool holdPrediction = blurLab && Environment.GetEnvironmentVariable("RD_VIDEO_PREDICTION_HOLD") == "1";
             var blurTraffic = DiagnosticLogSetting.Host.Detailed ? new VideoSendWindow(HostSessionLog.WriteSample) : null;
             double last = 0;
             long stale = 0;
@@ -820,6 +823,7 @@ internal static partial class VideoHostSession
                         }
                     }
                     var queued = await pending;
+                    using var completion = new VideoWriteBarrier.Completion(queued.Barrier, queued.Frame.Sequence);
                     pending = null;
                     double queueWait = Stopwatch.GetElapsedTime(queued.EnqueuedAt).TotalMilliseconds;
                     if (!oversized && queueWait > 250)
@@ -926,14 +930,31 @@ internal static partial class VideoHostSession
                             deadlineCts = CancellationTokenSource.CreateLinkedTokenSource(parent);
                             deadlineParent = parent;
                         }
-                        deadlineCts.CancelAfter(RelayVideoBudget.WriteLimit(frameBytes,
-                            output is TcpTlsVideoChannel && frame.KeyFrame, firstFrame: !_firstFrameSent.Task.IsCompleted));
+                        bool firstFrame = !_firstFrameSent.Task.IsCompleted;
+                        var writeLimit = queued.Barrier is not null && frame.KeyFrame && output is DatagramVideoChannel
+                            ? DatagramVideoChannel.KeyWriteLimit(frameBytes, _standbyVideo is not null, firstFrame || sentPauseRevision < 0)
+                            : RelayVideoBudget.WriteLimit(frameBytes, output is TcpTlsVideoChannel && frame.KeyFrame, firstFrame);
+                        deadlineCts.CancelAfter(writeLimit);
                     }
                     var sendPacer = frame.Codec == MediaCodec.H264444 && output is TcpTlsVideoChannel ? _chromaPacer : null;
                     long sendStart = Stopwatch.GetTimestamp();
                     sendPacer?.BeginSend(frameBytes);
                     try
                     {
+                        // Synthetic-only: two repeatable sender stalls, after startup.
+                        if (nextLabHold != 0 && frame.KeyFrame && frame.Data.Length >= 256 * 1024 &&
+                            Stopwatch.GetElapsedTime(pacingStart).TotalMilliseconds >= nextLabHold)
+                        {
+                            nextLabHold = nextLabHold == 18000 ? 27000 : 0;
+                            Console.WriteLine($"lab_blur hold {frame.Sequence} 280");
+                            await Task.Delay(280, _session!.Token);
+                        }
+                        if (holdPrediction && !frame.KeyFrame && Stopwatch.GetElapsedTime(pacingStart).TotalSeconds >= 22)
+                        {
+                            holdPrediction = false;
+                            Console.WriteLine($"lab_blur prediction_hold {frame.Sequence} 2100");
+                            await Task.Delay(2100, deadlineCts!.Token);
+                        }
                         if (backend == "test-h264-444-backpressure")
                             await Task.Delay(100, _session!.Token);
                         if (pauseRevision != Volatile.Read(ref _videoPauseRevision)) continue;
@@ -958,6 +979,22 @@ internal static partial class VideoHostSession
                                 if (candidate is { Aborted: false } && ReferenceEquals(_recoveryVideo, candidate))
                                     Volatile.Write(ref _activeRecovered, candidate);
                         }
+                    }
+                    catch (OperationCanceledException) when (output is DatagramVideoChannel && _standbyVideo is null &&
+                        deadlineCts?.IsCancellationRequested == true && !_session!.IsCancellationRequested &&
+                        !deadlineParent.IsCancellationRequested)
+                    {
+                        if (blurLab)
+                            Console.WriteLine($"lab_blur deadline {frame.Sequence} {frameBytes} {(long)Stopwatch.GetElapsedTime(sendStart).TotalMilliseconds}");
+                        if (queued.Barrier is null || !VideoWriteBarrier.CanRestart(_standbyVideo is not null,
+                            !_firstFrameSent.Task.IsCompleted, sentPauseRevision)) throw;
+                        // The receiver can abandon incomplete datagram assemblies.
+                        // Reuse the resume guard to reject predictions until a fresh
+                        // key succeeds. A second deadline ends the session as before.
+                        sentPauseRevision = -1;
+                        Interlocked.Exchange(ref _forceKeyFrame, 1);
+                        HostSessionLog.WriteSample($"video_skip reason=datagram_deadline frame={frame.Sequence} bytes={frameBytes}");
+                        continue;
                     }
                     catch (TimeoutException error) when (losslessTcp && !_session!.IsCancellationRequested)
                     {

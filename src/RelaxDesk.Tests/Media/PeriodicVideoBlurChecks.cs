@@ -17,6 +17,41 @@ internal static class PeriodicVideoBlurChecks
             ++count;
         }
 
+        foreach (var codec in Enum.GetValues<MediaCodec>())
+        foreach (int flags in Enumerable.Range(0, 4))
+        {
+            bool required = VideoWriteBarrier.Required(codec, (flags & 1) != 0, (flags & 2) != 0);
+            Check(required == (codec == MediaCodec.H264 && flags == 0), "AVC datagram backpressure");
+        }
+        Check(DatagramVideoChannel.KeyWriteLimit(65535, false, false).TotalMilliseconds == 2000 &&
+              DatagramVideoChannel.KeyWriteLimit(65536, true, false).TotalMilliseconds == 2000 &&
+              DatagramVideoChannel.KeyWriteLimit(65536, false, true).TotalMilliseconds == 2000 &&
+              DatagramVideoChannel.KeyWriteLimit(65536, false, false).TotalMilliseconds == 4500,
+              "partial key grace only without standby");
+        Check(VideoWriteBarrier.CanRestart(false, false, 0) && VideoWriteBarrier.CanRestart(false, false, 2) &&
+              !VideoWriteBarrier.CanRestart(true, false, 0) && !VideoWriteBarrier.CanRestart(false, true, 0) &&
+              !VideoWriteBarrier.CanRestart(false, false, -1), "bounded deadline recovery after first frame");
+        var barrier = new VideoWriteBarrier();
+        using (new VideoWriteBarrier.Completion(null, 1)) { }
+        Check(barrier.Pending(1), "unpaced frame can complete without a signal");
+        var writes = new LatestQueue<VideoWriteBarrier.Completion>();
+        Check(writes.Write(new(barrier, 1)), "enqueue key");
+        var taken = await writes.Read(default);
+        barrier.WaitForProgress(1);
+        Check(writes.Depth == 0 && barrier.Pending(1), "taking the key is not write completion");
+        try
+        {
+            using var sending = taken;
+            throw new IOException("simulated discarded key");
+        }
+        catch (IOException) { }
+        Check(!barrier.Pending(1), "discarded key cannot deadlock capture");
+        using (new VideoWriteBarrier.Completion(barrier, 2))
+            Check(barrier.Pending(3), "new path can enqueue before previous exit");
+        Check(barrier.Pending(3), "old path completion cannot release a new key");
+        using (new VideoWriteBarrier.Completion(barrier, 3)) { }
+        Check(!barrier.Pending(3), "successful write releases capture");
+
         foreach (var (name, frames, ms) in new[] { ("A", 0, 0), ("B", 1, 0), ("B2", 2, 0),
             ("E1", 0, 750), ("E2", 0, 500), ("E3", 0, 1500), ("B+E1", 0, 0), ("", 0, 0) })
         {

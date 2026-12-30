@@ -69,7 +69,9 @@ internal static partial class VideoHostSession
         ProducerWatchdog? Watchdog = null,
         Func<bool>? RefreshPending = null,
         Func<long>? LastWritten = null,
-        string? StaticProbeGroup = null);
+        string? StaticProbeGroup = null,
+        bool PaceDatagrams = false,
+        Func<bool>? PathChanging = null);
 
     private struct DxgiDamageCounters
     {
@@ -507,6 +509,9 @@ internal static partial class VideoHostSession
         string? blurScene = BlurLabScene(backend);
         var labChart = blurScene is null ? null : new PeriodicBlurChart(false);
         long stopUntil = 0;
+        var writes = options.PaceDatagrams ? new VideoWriteBarrier() : null;
+        VideoWriteBarrier? barrier = null;
+        long writeWaitTicks = 0;
         bool measureEncodedBitrate = labChart is not null || staticProbe || DiagnosticLogSetting.Host.Detailed;
         bool synthetic = backend.StartsWith("test-", StringComparison.Ordinal);
         bool pointerSync = pointerUpdated is not null;
@@ -585,7 +590,7 @@ internal static partial class VideoHostSession
                 displays.Switch.Configured && !displays.NeedsRefresh) &&
             (video is null || video.Pending is null && video.Current.Generation == activeVideo.Generation) &&
             (readPauseRevision?.Invoke() ?? 0) == pause &&
-            desktopPause?.IsPaused != true && options.RefreshPending?.Invoke() != true &&
+            desktopPause?.IsPaused != true && options.RefreshPending?.Invoke() != true && options.PathChanging?.Invoke() != true &&
             queue.Dropped == previousDrops && !queueKeyFramePending;
         if (measureEncodedBitrate)
             HostSessionLog.WriteSample($"encoder_experiment extra_frames={experiment.ExtraFrames} buffer_ms={experiment.BufferMs} gop_seconds={gopSeconds} ceiling={activeVideo.Bitrate} fps={activeVideo.FramesPerSecond} rate={rateControl} hybrid={hybridTextRefinement}");
@@ -691,7 +696,11 @@ internal static partial class VideoHostSession
                         }
                         long requestStart = Stopwatch.GetTimestamp();
                         watchdog?.Enter("service-capture");
-                        if (requestedKeyFrame()) forceNextKeyFrame = true;
+                        // On the ordinary desktop leave the request latched until the
+                        // preceding datagram write has completed. Secure capture needs
+                        // the request before it can decide to skip unchanged pixels.
+                        if ((inServiceSecure || barrier?.Pending(sequence) != true) && requestedKeyFrame())
+                            forceNextKeyFrame = true;
                         bool separateSecurePointer = pointerSync && serviceDesktop.SupportsSeparatePointer;
                         bool allowUnchangedSecure = inServiceSecure && !forceNextKeyFrame && video?.Pending is null;
                         serviceFrame = serviceDesktop.Capture(displaySelection!.Device, ct, separateSecurePointer, allowUnchangedSecure).GetAwaiter().GetResult();
@@ -877,6 +886,29 @@ internal static partial class VideoHostSession
                         watchdog?.Enter("frame-pacing");
                         var delay = pacer.Delay(effectiveFps);
                         if (delay > TimeSpan.Zero && frameWait.WaitForCancellation(delay)) break;
+                    }
+                    // Avoid aging dependent predictions behind a stalled write. Never
+                    // consume a refresh request here or keep a captured image waiting.
+                    // An ordinary key request stays latched until this write finishes.
+                    // A path handoff must be able to prepare its own independent frame.
+                    if (barrier?.Pending(sequence) == true && !serviceSecure && !forceNextKeyFrame &&
+                        video?.Pending is null && !options.ReliableVideo() && options.PathChanging?.Invoke() != true)
+                    {
+                        CancelExtra();
+                        watchdog?.Enter("queue-space");
+                        long waitStart = Stopwatch.GetTimestamp();
+                        barrier.WaitForProgress(sequence);
+                        long waited = Stopwatch.GetTimestamp() - waitStart;
+                        reportQueueWait?.Invoke(waited);
+                        if (labChart is not null) writeWaitTicks += waited;
+                        continue;
+                    }
+                    if (barrier is not null)
+                    {
+                        if (labChart is not null && writeWaitTicks != 0)
+                            Console.WriteLine($"lab_blur gate {sequence} {(long)Stopwatch.GetElapsedTime(0, writeWaitTicks).TotalMicroseconds}");
+                        writeWaitTicks = 0;
+                        barrier = null;
                     }
                     // RGB and 4:4:4 can skip unsent captures. Keep at most one pending
                     // frame behind the sender to limit capture and encode work on a slow link.
@@ -1502,7 +1534,10 @@ internal static partial class VideoHostSession
                     long enqueuedAt = Stopwatch.GetTimestamp();
                     if (MediaProtocol.IsHighChromaVideo(packet.Codec)) chromaPacer?.Prepared(enqueuedAt - captureStarted);
                     if (packet.KeyFrame && encoder is not null && !isHybridRefine) windows?.Published(sequence, eligible);
-                    queue.Write(new(packet, enqueuedAt, deltaSource, pauseRevision, matched ? extraKey : 0));
+                    if (writes is not null && VideoWriteBarrier.Required(packet.Codec, options.ReliableVideo(), serviceSecure))
+                        barrier = writes;
+                    if (!queue.Write(new(packet, enqueuedAt, deltaSource, pauseRevision, matched ? extraKey : 0, barrier)))
+                        barrier = null;
                     if (labChart is not null)
                     {
                         long ms = clock.ElapsedMilliseconds;
