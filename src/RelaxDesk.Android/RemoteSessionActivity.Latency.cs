@@ -77,8 +77,12 @@ public sealed partial class RemoteSessionActivity
                 sheet.Dismiss();
                 return;
             }
-            path.Text = active.VideoSettingsStatus + "\n" + active.SessionPathStatus +
-                (active.AudioPathStatus is { } audio ? "\n" + audio : "");
+            var summaryLines = new List<string>(3) { active.VideoSettingsStatus };
+            if (!string.IsNullOrEmpty(active.SessionPathStatus))
+                summaryLines.Add(active.SessionPathStatus);
+            if (active.AudioPathStatus is { Length: > 0 } audio)
+                summaryLines.Add(audio);
+            path.Text = string.Join("\n", summaryLines);
             path.Visibility = ViewStates.Visible;
             foreach (var (stage, cells) in rows)
             {

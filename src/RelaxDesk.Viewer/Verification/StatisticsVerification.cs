@@ -134,15 +134,15 @@ public sealed partial class ViewerWindow
                 if (!panel.DisplayText.Contains("传输帧：") || !panel.DisplayText.Contains("Viewer 画面区域：") ||
                     panel.DisplayText.Contains("传输帧：未采集") || panel.DisplayText.Contains("Viewer 画面区域：未采集"))
                     throw new IOException("Capture, transmitted frame and viewport sizes were not reported independently");
-                if (panel.PerformanceDetails.IsExpanded || panel.PerformanceDetails.Visibility != Visibility.Visible)
-                    throw new IOException("Performance details must be available and collapsed initially");
-                panel.PerformanceDetails.IsExpanded = true;
+                if (panel.ActiveTab != 0 || panel.PerformanceText.IsVisible || panel.PerformanceDetails.Visibility != Visibility.Visible)
+                    throw new IOException("Overview tab must be active initially with performance panel available");
+                panel.SwitchToTab(3);
                 panel.UpdateLayout();
                 if (!panel.PerformanceText.IsVisible || !panel.PerformanceText.Text.Contains("阶段 P50") ||
                     !panel.PerformanceText.Text.Contains("关键帧请求（会话累计）：3") ||
                     !panel.PerformanceText.Text.Contains("收帧到提交渲染 P50 / P95"))
-                    throw new IOException("Live performance details are missing recovery or stage metrics");
-                panel.PerformanceDetails.IsExpanded = false;
+                    throw new IOException("Live performance panel did not directly show recovery or stage metrics");
+                panel.SwitchToTab(0);
                 if (panel.Owner != window || !panel.IsVisible ||
                     IsWindowEnabled(new System.Windows.Interop.WindowInteropHelper(window).Handle))
                     throw new IOException("Connection information did not open as an owned modal dialog");
@@ -179,9 +179,14 @@ public sealed partial class ViewerWindow
                     }
                     Console.WriteLine("PASS statistics dialog exported a local diagnostic ZIP without connection credentials");
                 }
-                panel.DetailsExpanded = false;
-                if (!panel.IsVisible) throw new IOException("Collapsing details closed the connection dialog");
-                panel.DetailsExpanded = true;
+                panel.SwitchToTab(1);
+                panel.UpdateLayout();
+                if (panel.NetworkTopologyCanvas.Children.Count == 0)
+                    throw new IOException("Network topology diagram did not render any visual elements");
+                panel.SwitchToTab(2);
+                panel.UpdateLayout();
+                if (!panel.IsVisible || !panel.ReportText.IsVisible) throw new IOException("Switching to details tab did not display connection details");
+                panel.SwitchToTab(0);
                 if (!panel.DiagnosticReport.Contains("Viewer 控制队列") || !panel.DiagnosticReport.Contains("已合并鼠标移动") || !panel.DiagnosticReport.Contains("队列满时丢弃移动：0 条"))
                     throw new IOException("Control queue depth and coalesced mouse moves were not displayed");
                 if(!panel.DiagnosticReport.Contains("Present 调用不代表屏幕已显示")||!panel.DiagnosticReport.Contains("不含 TLS")||!panel.DiagnosticReport.Contains("P95 不相加")||!panel.DiagnosticReport.Contains("控制往返"))throw new IOException("Statistics units/provenance missing");
@@ -217,6 +222,7 @@ public sealed partial class ViewerWindow
                         throw new IOException("Missing local MsQuic did not select TCP before UDP negotiation");
                     Console.WriteLine("PASS WPF Auto selected TCP and reported the missing local UDP runtime");
                 }
+                panel.SwitchToTab(0);
                 panel.UpdateLayout();await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.Render);var content=(FrameworkElement)panel.Content;var bitmap=new RenderTargetBitmap((int)content.ActualWidth,(int)content.ActualHeight,96,96,System.Windows.Media.PixelFormats.Pbgra32);bitmap.Render(content);byte[] pixels=new byte[bitmap.PixelWidth*bitmap.PixelHeight*4];bitmap.CopyPixels(pixels,bitmap.PixelWidth*4,0);if(!pixels.Where((_,index)=>index%4==3).Any(value=>value>0)||!pixels.Where((_,index)=>index%4==0).Any(value=>value>0&&value<250))throw new IOException("Statistics rendered no readable content");var png=new PngBitmapEncoder();png.Frames.Add(BitmapFrame.Create(bitmap));using(var output=File.Create(Path.Combine(root,"statistics.png")))png.Save(output);
                 string nextTransport = udp ? "TCP/TLS" : "UDP";
                 await Until(()=>!panel.DisplayText.Contains("媒体应用数据：等待下一次采样"));

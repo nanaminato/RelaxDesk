@@ -26,7 +26,7 @@ public sealed partial class ViewerWindow
             () => counters?.Invoke().ControlRtt ?? -1,
             () => (_sessionToolbar?.MediaPathText ?? "", _sessionToolbar?.PresentedVideoForDiagnostics),
             () => TryViewportLayout(out var layout) ? new(layout.DestinationWidth, layout.DestinationHeight) : null);
-        window.PerformanceDetails.IsExpanded = expandPerformance;
+        if (expandPerformance) window.SwitchToTab(3);
         _statisticsWindow = window;
         window.Closed += (_, _) => { if (ReferenceEquals(_statisticsWindow, window)) _statisticsWindow = null; };
         _ = Dispatcher.BeginInvoke(() =>

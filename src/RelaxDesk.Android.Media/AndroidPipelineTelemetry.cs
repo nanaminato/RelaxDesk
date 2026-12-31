@@ -166,10 +166,7 @@ public sealed class AndroidPipelineTelemetry
     public string FormatHud()
     {
         var s = Sample();
-        double heapMb = s.ManagedHeapBytes / (1024.0 * 1024.0);
-        return $"{s.VideoWidth}x{s.VideoHeight} | RX {s.ReceiveFps:F0} / OUT {s.PresentFps:F0} fps | RTT {s.RttMs:F1}ms\n" +
-               $"Sub {s.ReceiveToSubmitMs:F1}ms | Dec {s.DecodeToPresentMs:F1}ms | Q:{s.QueueDepth} Drop:{s.TotalDropped}\n" +
-               $"Heap {heapMb:F1}MB GC:{s.Gen0Collections}/{s.Gen1Collections}/{s.Gen2Collections} | {s.CodecName}";
+        return $"{s.VideoWidth}x{s.VideoHeight} · {s.PresentFps:F0} FPS · RTT {s.RttMs:F1} ms";
     }
 
     static double Smooth(double previous, double sample) =>

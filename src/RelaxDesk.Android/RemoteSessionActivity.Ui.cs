@@ -665,9 +665,16 @@ public sealed partial class RemoteSessionActivity
                         ? $"\n↑ {NetworkTrafficRate.Format(rate.UploadKbps, showTrafficInBytes)}  ↓ {NetworkTrafficRate.Format(rate.DownloadKbps, showTrafficInBytes)}"
                         : "";
                 }
-                string audioPath = activeSession.AudioPathStatus is { } activeAudio ? "\n" + activeAudio : "";
-                hudText.Text = activeSession.VideoSettingsStatus + "\n" + activeSession.SessionPathStatus + audioPath + "\n" + activeSession.Telemetry.FormatHud() + "\n" + activeSession.Latency.Hud(AndroidStrings.Get) +
-                    $"\n{AndroidStrings.Get("pointer_hud")} {viewport.CursorNormalizedX},{viewport.CursorNormalizedY}" + trafficHudLine;
+                var hudLines = new List<string>(6) { activeSession.VideoSettingsStatus };
+                if (!string.IsNullOrEmpty(activeSession.SessionPathStatus))
+                    hudLines.Add(activeSession.SessionPathStatus);
+                if (activeSession.AudioPathStatus is { Length: > 0 } activeAudio)
+                    hudLines.Add(activeAudio);
+                hudLines.Add(activeSession.Telemetry.FormatHud());
+                hudLines.Add(activeSession.Latency.Hud(AndroidStrings.Get));
+                if (!string.IsNullOrEmpty(trafficHudLine))
+                    hudLines.Add(trafficHudLine.TrimStart('\n'));
+                hudText.Text = string.Join("\n", hudLines);
             }
             ScheduleHudTick(activeSession, !sampleTraffic);
         }, 500);

@@ -195,7 +195,16 @@ internal static class PipelineAndViewportTests
         telemetry.RecordDecodedAndPresented(3.5, "c2.exynos.h264.decoder");
         var snap = telemetry.Sample();
         Check(snap.TotalReceived == 1 && snap.TotalPresented == 1 && snap.VideoWidth == 1920 && snap.RttMs > 0, "Telemetry records metrics");
-        Check(telemetry.FormatHud().Contains("1920x1080"), "HUD string includes resolution");
+        string hud = telemetry.FormatHud();
+        Check(hud.Contains("1920x1080") && hud.Contains("FPS") && hud.Contains("RTT"), "HUD string includes resolution, FPS and RTT");
+        Check(!hud.Contains("Sub ") && !hud.Contains("Dec ") && !hud.Contains("Q:") && !hud.Contains("Drop:") && !hud.Contains("Heap") && !hud.Contains("GC:"),
+            "HUD string hides internal sub/dec/q/drop and heap/gc metrics");
+        Check(new RelaxDesk.Core.Connection.SessionPaths(RelaxDesk.Core.Connection.SessionPath.DirectQuic, RelaxDesk.Core.Connection.SessionPath.DirectQuic)
+            { VideoFamily = System.Net.Sockets.AddressFamily.InterNetwork, ControlFamily = System.Net.Sockets.AddressFamily.InterNetwork }
+            .CompactActivePaths() == "IPv4 QUIC", "Single active path is simplified");
+        Check(new RelaxDesk.Core.Connection.SessionPaths(RelaxDesk.Core.Connection.SessionPath.PeerQuic, RelaxDesk.Core.Connection.SessionPath.Relay)
+            { VideoFamily = System.Net.Sockets.AddressFamily.InterNetworkV6, ControlFamily = System.Net.Sockets.AddressFamily.InterNetwork }
+            .CompactActivePaths() == "IPv6 P2P QUIC + IPv4 Relay WSS", "Multiple active paths are all displayed");
 
         var clock = new SampleClock();
         var polled = new AndroidPipelineTelemetry(clock);

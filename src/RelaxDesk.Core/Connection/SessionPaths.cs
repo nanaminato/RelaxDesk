@@ -16,6 +16,40 @@ public readonly record struct SessionPaths(SessionPath Video, SessionPath Contro
         $"{text("Devices.VideoPath")} · {Label(Video, text("Viewer.PathDirect"), true)}{Suffix(VideoFamily)}\n" +
         $"{text("Devices.ControlPath")} · {Label(Control, text("Viewer.PathDirect"), true)}{Suffix(ControlFamily)}";
 
+    /// <summary>
+    /// Formats the active path(s) in a minimal, human-readable form (e.g. "IPv4 QUIC",
+    /// or "IPv4 QUIC + IPv4 TCP" when multiple distinct paths are active simultaneously).
+    /// </summary>
+    public string CompactActivePaths()
+    {
+        string video = CompactLabel(Video, VideoFamily);
+        string control = CompactLabel(Control, ControlFamily);
+        return string.Equals(video, control, StringComparison.Ordinal)
+            ? video
+            : $"{video} + {control}";
+    }
+
+    public static string CompactLabel(SessionPath path, AddressFamily? family)
+    {
+        string? ip = family switch
+        {
+            AddressFamily.InterNetwork => "IPv4",
+            AddressFamily.InterNetworkV6 => "IPv6",
+            _ => null
+        };
+        string transport = path switch
+        {
+            SessionPath.DirectQuic => "QUIC",
+            SessionPath.DirectTcp => "TCP",
+            SessionPath.PeerQuic => "P2P QUIC",
+            SessionPath.PeerTcp => "P2P TCP",
+            SessionPath.RelayQuic => "Relay QUIC",
+            SessionPath.Relay => "Relay WSS",
+            _ => path.ToString()
+        };
+        return ip is null ? transport : $"{ip} {transport}";
+    }
+
     private static string Suffix(AddressFamily? family) => family switch
     {
         AddressFamily.InterNetwork => " · IPv4",
