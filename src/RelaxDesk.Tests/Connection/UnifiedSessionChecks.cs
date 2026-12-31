@@ -75,11 +75,12 @@ internal static class UnifiedSessionChecks
                     throw new InvalidDataException("Viewer did not send the expected initial video request");
                 if (hello.Kind != (audioRecoveryOnly ? FullControlProtocol.PasswordRequest : FullControlProtocol.Request))
                     throw new IOException("Wrong approval mode");
+                // Only the password flow here negotiates the media clock.
                 if (!hello.Capabilities!.SequenceEqual(audioRecoveryOnly
                     ? ["h264", "deflate", AudioRecoveryProtocol.Capability, MediaLatency.Capability]
                     : clipboardRecoveryOnly ? ["h264", "deflate", TextInjectionProtocol.Capability,
-                        TextInjectionProtocol.ResultCapability, ClipboardContentWire.TextWriteCapability, MediaLatency.Capability]
-                    : ["h264", "deflate", MediaLatency.Capability]))
+                        TextInjectionProtocol.ResultCapability, ClipboardContentWire.TextWriteCapability]
+                    : ["h264", "deflate"]))
                     throw new InvalidOperationException("Unexpected codec or recovery capability offer");
                 if(alternate && (hello.Network is not null || hello.QuicRecovery is not null || hello.ClipboardPull != "v1"))
                     throw new InvalidDataException("Alternate transport did not negotiate the expected capabilities");
@@ -171,6 +172,11 @@ internal static class UnifiedSessionChecks
                             certificate.GetCertHashString(HashAlgorithmName.SHA256), "audio-fixture", "fixture-only-password",
                             (_, _) => Task.FromResult(false), ct);
                     else await client.ConnectByApproval("127.0.0.1", relay?.ListenPort ?? hostPort, ct);
+                }
+                catch (EndOfStreamException) when (server.IsFaulted)
+                {
+                    await server; // Surface a failed offer assertion rather than the resulting client EOF.
+                    throw;
                 }
                 catch (HostAdmissionException error) when (mode == "video" && error.Message == FullControlProtocol.UpdateRequired)
                 {
