@@ -114,7 +114,7 @@ public sealed partial class ViewerWindow
 
         connect.Visibility = Visibility.Collapsed;
         connect.IsDefault = false;
-        var buttons = (StackPanel)connect.Parent;
+        var buttons = (Panel)connect.Parent;
         var save = LocalizedText.Bind(new Button(), "Content", "Devices.Save");
         var saveConnect = LocalizedText.Bind(new Button { Style = (Style)FindResource("ConnectAction") }, "Content", "Devices.SaveConnect");
         buttons.Children.Add(save);
@@ -530,7 +530,7 @@ public sealed partial class ViewerWindow
         LocalizedText.Bind<TextBlock>(status, "Text", "Viewer.StatusConnecting");
         UpdateConnectionMotion(busy: true, animateStatus: false);
         optionsButton.Visibility = connect.Visibility = Visibility.Collapsed;
-        var buttons = (StackPanel)connect.Parent;
+        var buttons = (Panel)connect.Parent;
         var tryAgain = LocalizedText.Bind(new Button { Visibility = Visibility.Collapsed }, "Content", "Devices.Retry");
         var change = LocalizedText.Bind(new Button { Visibility = Visibility.Collapsed }, "Content", "Devices.Edit");
         buttons.Children.Insert(0, tryAgain);

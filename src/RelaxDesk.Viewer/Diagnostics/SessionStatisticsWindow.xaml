@@ -2,7 +2,7 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:ui="clr-namespace:RelaxDesk.SharedUI"
-        Title="{ui:Loc Ui.SessionStatisticsWindow.Text043}" Width="660" Height="620" MinWidth="540" MinHeight="480"
+        Title="{ui:Loc Ui.SessionStatisticsWindow.Text043}" Width="660" Height="620" MinWidth="420" MinHeight="420"
         MaxHeight="{Binding Source={x:Static SystemParameters.WorkArea}, Path=Height}"
         ResizeMode="CanResizeWithGrip" ShowInTaskbar="False"
         WindowStartupLocation="CenterOwner" Background="{DynamicResource AppBackground}" Foreground="{DynamicResource ControlText}"
@@ -53,9 +53,9 @@
                 <!-- Panel 0: Overview (Simple KPI Cards + Live Charts + Compact Latency) -->
                 <ScrollViewer x:Name="OverviewPanel" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                     <StackPanel>
-                        <UniformGrid Columns="4">
+                        <UniformGrid x:Name="KpiGrid" Columns="4" Margin="-3,-3,-3,0">
                             <Border Background="{DynamicResource CardSurface}" BorderBrush="{DynamicResource CardBorder}" BorderThickness="1"
-                                    CornerRadius="8" Padding="11,9" Margin="0,0,6,0">
+                                    CornerRadius="8" Padding="11,9" Margin="3">
                                 <StackPanel>
                                     <TextBlock Text="{ui:Loc Stats.KpiFps}" Foreground="{DynamicResource ControlTextSecondary}" FontSize="11.5" />
                                     <TextBlock x:Name="KpiFpsValue" Text="—" Foreground="{DynamicResource ControlText}" FontSize="19" FontWeight="SemiBold" Margin="0,2,0,0" />
@@ -63,7 +63,7 @@
                                 </StackPanel>
                             </Border>
                             <Border Background="{DynamicResource CardSurface}" BorderBrush="{DynamicResource CardBorder}" BorderThickness="1"
-                                    CornerRadius="8" Padding="11,9" Margin="3,0">
+                                    CornerRadius="8" Padding="11,9" Margin="3">
                                 <StackPanel>
                                     <TextBlock Text="{ui:Loc Stats.KpiBitrate}" Foreground="{DynamicResource ControlTextSecondary}" FontSize="11.5" />
                                     <TextBlock x:Name="KpiBitrateValue" Text="—" Foreground="{DynamicResource ControlText}" FontSize="19" FontWeight="SemiBold" Margin="0,2,0,0" />
@@ -71,7 +71,7 @@
                                 </StackPanel>
                             </Border>
                             <Border Background="{DynamicResource CardSurface}" BorderBrush="{DynamicResource CardBorder}" BorderThickness="1"
-                                    CornerRadius="8" Padding="11,9" Margin="3,0">
+                                    CornerRadius="8" Padding="11,9" Margin="3">
                                 <StackPanel>
                                     <TextBlock Text="{ui:Loc Stats.KpiRtt}" Foreground="{DynamicResource ControlTextSecondary}" FontSize="11.5" />
                                     <TextBlock x:Name="KpiRttValue" Text="—" Foreground="{DynamicResource ControlText}" FontSize="19" FontWeight="SemiBold" Margin="0,2,0,0" />
@@ -79,7 +79,7 @@
                                 </StackPanel>
                             </Border>
                             <Border Background="{DynamicResource CardSurface}" BorderBrush="{DynamicResource CardBorder}" BorderThickness="1"
-                                    CornerRadius="8" Padding="11,9" Margin="6,0,0,0">
+                                    CornerRadius="8" Padding="11,9" Margin="3">
                                 <StackPanel>
                                     <TextBlock Text="{ui:Loc Stats.KpiVideoLatency}" Foreground="{DynamicResource ControlTextSecondary}" FontSize="11.5" />
                                     <TextBlock x:Name="KpiVideoLatencyValue" Text="—" Foreground="{DynamicResource ControlText}" FontSize="19" FontWeight="SemiBold" Margin="0,2,0,0" />
@@ -89,9 +89,9 @@
                         </UniformGrid>
 
                         <!-- Live Trend Charts -->
-                        <UniformGrid Columns="2" Margin="0,10,0,0">
+                        <UniformGrid x:Name="ChartsGrid" Columns="2" Margin="-4,6,-4,0">
                             <Border Background="{DynamicResource CardSurface}" BorderBrush="{DynamicResource CardBorder}" BorderThickness="1"
-                                    CornerRadius="8" Padding="12,10" Margin="0,0,5,0">
+                                    CornerRadius="8" Padding="12,10" Margin="4">
                                 <StackPanel>
                                     <DockPanel Margin="0,0,0,6">
                                         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
@@ -111,7 +111,7 @@
                             </Border>
 
                             <Border Background="{DynamicResource CardSurface}" BorderBrush="{DynamicResource CardBorder}" BorderThickness="1"
-                                    CornerRadius="8" Padding="12,10" Margin="5,0,0,0">
+                                    CornerRadius="8" Padding="12,10" Margin="4">
                                 <StackPanel>
                                     <DockPanel Margin="0,0,0,6">
                                         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">

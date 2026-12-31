@@ -43,6 +43,14 @@ public sealed partial class ComputerManagerWindow : Window
         DependencyProperty.Register(nameof(ListView), typeof(bool), typeof(ComputerManagerWindow));
     public bool ListView { get => (bool)GetValue(ListViewProperty); private set => SetValue(ListViewProperty, value); }
 
+    public static readonly DependencyProperty CompactSidebarProperty =
+        DependencyProperty.Register(nameof(CompactSidebar), typeof(bool), typeof(ComputerManagerWindow));
+    public bool CompactSidebar { get => (bool)GetValue(CompactSidebarProperty); private set => SetValue(CompactSidebarProperty, value); }
+
+    public static readonly DependencyProperty TileWidthProperty =
+        DependencyProperty.Register(nameof(TileWidth), typeof(double), typeof(ComputerManagerWindow), new PropertyMetadata(240d));
+    public double TileWidth { get => (double)GetValue(TileWidthProperty); private set => SetValue(TileWidthProperty, value); }
+
     public ComputerManagerWindow() : this(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         "RelaxDesk", "preferences")) { }
 
@@ -65,7 +73,8 @@ public sealed partial class ComputerManagerWindow : Window
             DesktopAppearance.ThemeChanged -= RefreshThemeBrushes;
         };
         sort.SelectedIndex = 0;
-        SizeChanged += (_, _) => UpdateDetails();
+        SizeChanged += (_, _) => { UpdateAdaptiveLayout(); UpdateDetails(); };
+        deviceScroll.SizeChanged += (_, _) => UpdateTileWidth();
         var localization = LocalizationManager.Current;
         languages.ItemsSource = localization.AvailableLanguages;
         languages.SelectedValue = localization.CurrentLanguageCode;
@@ -528,6 +537,36 @@ public sealed partial class ComputerManagerWindow : Window
             menu.Opened += (_, _) => ((MenuItem)menu.Items[0]).Focus();
         menu.IsOpen = true;
         return menu;
+    }
+
+    private void UpdateAdaptiveLayout()
+    {
+        bool compact = ActualWidth > 0 && ActualWidth < 760;
+        if (CompactSidebar != compact)
+        {
+            CompactSidebar = compact;
+            sidebarColumn.Width = new GridLength(compact ? 60 : 212);
+            sidebarPane.Padding = compact ? new Thickness(6, 18, 6, 14) : new Thickness(10, 18, 10, 14);
+            brandHeader.HorizontalAlignment = compact ? HorizontalAlignment.Center : HorizontalAlignment.Left;
+            brandHeader.Margin = compact ? new Thickness(0, 2, 0, 20) : new Thickness(10, 2, 0, 24);
+            brandTitle.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
+            mainContentDock.Margin = compact ? new Thickness(16, 14, 14, 12) : new Thickness(26, 22, 22, 16);
+        }
+        UpdateTileWidth();
+    }
+
+    private void UpdateTileWidth()
+    {
+        if (ListView || deviceScroll is null) return;
+        double viewport = deviceScroll.ViewportWidth;
+        if (viewport <= 0) viewport = deviceScroll.ActualWidth;
+        if (viewport <= 40) return;
+        const double gap = 12;
+        int columns = Math.Max(1, (int)Math.Floor((viewport + gap) / 248d));
+        double computed = Math.Floor((viewport - gap * columns) / columns);
+        double clamped = Math.Clamp(computed, 200d, 320d);
+        if (Math.Abs(TileWidth - clamped) >= 1d)
+            TileWidth = clamped;
     }
 
     private void UpdateDetails()

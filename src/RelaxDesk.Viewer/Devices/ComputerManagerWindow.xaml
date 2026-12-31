@@ -3,7 +3,7 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:ui="clr-namespace:RelaxDesk.SharedUI"
     Title="RelaxDesk" Icon="/RelaxDesk.Viewer;component/Assets/viewer.ico"
-    Width="1060" Height="720" MinWidth="610" MinHeight="420" WindowStartupLocation="CenterScreen"
+    Width="1060" Height="720" MinWidth="520" MinHeight="400" WindowStartupLocation="CenterScreen"
     FontFamily="Segoe UI Variable Text, Segoe UI, Microsoft YaHei UI" FontSize="14" Foreground="{DynamicResource ControlText}"
     Background="{DynamicResource AppBackground}" UseLayoutRounding="True" SnapsToDevicePixels="True"
     TextOptions.TextFormattingMode="Display">
@@ -31,11 +31,18 @@
                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                     <TextBlock Text="{TemplateBinding Tag}" FontFamily="{StaticResource IconFont}" FontSize="15"
                                                Foreground="{DynamicResource ControlTextSecondary}" x:Name="navIcon" VerticalAlignment="Center" Margin="0,0,12,0" />
-                                    <ContentPresenter VerticalAlignment="Center" />
+                                    <ContentPresenter x:Name="navLabel" VerticalAlignment="Center" />
                                 </StackPanel>
                             </Grid>
                         </Border>
                         <ControlTemplate.Triggers>
+                            <DataTrigger Binding="{Binding CompactSidebar, RelativeSource={RelativeSource AncestorType={x:Type Window}}}" Value="True">
+                                <Setter TargetName="navLabel" Property="Visibility" Value="Collapsed" />
+                                <Setter TargetName="navIcon" Property="Margin" Value="0" />
+                                <Setter TargetName="navBorder" Property="Padding" Value="0,9" />
+                                <Setter TargetName="navIcon" Property="HorizontalAlignment" Value="Center" />
+                                <Setter TargetName="navIndicator" Property="Margin" Value="0" />
+                            </DataTrigger>
                             <Trigger Property="IsMouseOver" Value="True">
                                 <Setter TargetName="navBorder" Property="Background" Value="{DynamicResource ControlHover}" />
                             </Trigger>
@@ -260,7 +267,7 @@
             </Setter>
         </Style>
         <DataTemplate x:Key="DeviceTemplate">
-            <Grid x:Name="tile" Width="240" Margin="0,0,12,12" Background="Transparent" MouseRightButtonUp="DeviceRightClick" PreviewKeyDown="DeviceMenuKeyDown">
+            <Grid x:Name="tile" Width="{Binding TileWidth, RelativeSource={RelativeSource AncestorType={x:Type Window}}}" Margin="0,0,12,12" Background="Transparent" MouseRightButtonUp="DeviceRightClick" PreviewKeyDown="DeviceMenuKeyDown">
                 <Button Style="{StaticResource Card}" Click="DeviceClick" AutomationProperties.Name="{Binding Name}">
                     <Grid Margin="12">
                         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
@@ -299,26 +306,26 @@
         </DataTemplate>
     </Window.Resources>
     <Grid Background="{DynamicResource AppBackground}">
-        <Grid.ColumnDefinitions><ColumnDefinition Width="212"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+        <Grid.ColumnDefinitions><ColumnDefinition x:Name="sidebarColumn" Width="212"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
         <!-- Windows 11 NavigationView Pane -->
-        <Border Background="{DynamicResource AppBackground}" Padding="10,18,10,14">
+        <Border x:Name="sidebarPane" Background="{DynamicResource AppBackground}" Padding="10,18,10,14">
             <StackPanel>
-                <StackPanel Orientation="Horizontal" Margin="10,2,0,24">
+                <StackPanel x:Name="brandHeader" Orientation="Horizontal" Margin="10,2,0,24">
                     <Image Width="30" Height="30" Margin="0,0,10,0" VerticalAlignment="Center"
                            Source="/RelaxDesk.Viewer;component/Assets/viewer-logo.png"
                            RenderOptions.BitmapScalingMode="HighQuality" />
-                    <TextBlock Text="RelaxDesk" FontSize="17" FontWeight="SemiBold" VerticalAlignment="Center" Foreground="{DynamicResource ControlText}"/>
+                    <TextBlock x:Name="brandTitle" Text="RelaxDesk" FontSize="17" FontWeight="SemiBold" VerticalAlignment="Center" Foreground="{DynamicResource ControlText}"/>
                 </StackPanel>
-                <RadioButton x:Name="all" GroupName="Pages" IsChecked="True" Style="{StaticResource Nav}" Tag="&#xE7F4;" Content="{ui:Loc Devices.All}" Click="PageClick"/>
-                <RadioButton x:Name="recent" GroupName="Pages" Style="{StaticResource Nav}" Tag="&#xE823;" Content="{ui:Loc Devices.Recent}" Click="PageClick"/>
-                <RadioButton x:Name="favorites" GroupName="Pages" Style="{StaticResource Nav}" Tag="&#xE734;" Content="{ui:Loc Devices.Favorites}" Click="PageClick"/>
+                <RadioButton x:Name="all" GroupName="Pages" IsChecked="True" Style="{StaticResource Nav}" Tag="&#xE7F4;" Content="{ui:Loc Devices.All}" ToolTip="{ui:Loc Devices.All}" Click="PageClick"/>
+                <RadioButton x:Name="recent" GroupName="Pages" Style="{StaticResource Nav}" Tag="&#xE823;" Content="{ui:Loc Devices.Recent}" ToolTip="{ui:Loc Devices.Recent}" Click="PageClick"/>
+                <RadioButton x:Name="favorites" GroupName="Pages" Style="{StaticResource Nav}" Tag="&#xE734;" Content="{ui:Loc Devices.Favorites}" ToolTip="{ui:Loc Devices.Favorites}" Click="PageClick"/>
                 <Border Height="1" Background="{DynamicResource CardBorder}" Margin="8,12"/>
-                <RadioButton x:Name="settings" GroupName="Pages" Style="{StaticResource Nav}" Tag="&#xE713;" Content="{ui:Loc Devices.Settings}" Click="PageClick"/>
+                <RadioButton x:Name="settings" GroupName="Pages" Style="{StaticResource Nav}" Tag="&#xE713;" Content="{ui:Loc Devices.Settings}" ToolTip="{ui:Loc Devices.Settings}" Click="PageClick"/>
             </StackPanel>
         </Border>
         <!-- Windows 11 Layered Content Surface -->
         <Border Grid.Column="1" Background="{DynamicResource LayerSurface}" BorderBrush="{DynamicResource CardBorder}" BorderThickness="1,1,0,0" CornerRadius="8,0,0,0" Margin="0,6,0,0">
-            <DockPanel Margin="26,22,22,16" LastChildFill="True">
+            <DockPanel x:Name="mainContentDock" Margin="26,22,22,16" LastChildFill="True">
                 <TextBlock x:Name="heading" DockPanel.Dock="Top" Text="{ui:Loc Devices.All}" FontSize="26" FontWeight="SemiBold" Foreground="{DynamicResource ControlText}" Margin="0,0,0,16" />
                 <Grid x:Name="relayHeading" DockPanel.Dock="Top" Margin="0,0,0,16" Visibility="Collapsed">
                     <Grid.ColumnDefinitions>

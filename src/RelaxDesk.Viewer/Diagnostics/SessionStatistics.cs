@@ -304,10 +304,10 @@ internal sealed partial class SessionStatisticsWindow:Window
             _ => directBrush
         };
 
-        const double nodeW = 112;
+        double nodeW = Math.Clamp(width * 0.22, 84, 114);
         const double nodeH = 62;
-        double leftX = 12;
-        double rightX = width - nodeW - 12;
+        double leftX = 10;
+        double rightX = width - nodeW - 10;
         double midY = height / 2d;
         double nodeY = midY - nodeH / 2d;
 
@@ -333,7 +333,7 @@ internal sealed partial class SessionStatisticsWindow:Window
         }
         else
         {
-            const double relayW = 104;
+            double relayW = Math.Clamp(width * 0.20, 82, 106);
             const double relayH = 48;
             double relayX = (width - relayW) / 2d;
             double relayY = singleLane ? midY - relayH / 2d : height - relayH - 12;
@@ -560,9 +560,19 @@ internal sealed partial class SessionStatisticsWindow:Window
         DesktopAppearance.ApplyWindowChrome(this);
         Owner=owner;_source=source;_connection=connection;_latestRtt=latestRtt;_videoPath=videoPath;_presentationSize=presentationSize;
         EndpointLabel.Text = connection.Endpoint;
+        SizeChanged += (_, _) => UpdateAdaptiveLayout();
         CommandBindings.Add(new CommandBinding(ApplicationCommands.Copy, (_, _) => CopyReport()));
         InputBindings.Add(new KeyBinding(ApplicationCommands.Copy, Key.C, ModifierKeys.Control));
         Loaded+=(_,_)=>Completion=Refresh();Closed+=(_,_)=>{_lifetime.Cancel();_=Completion.ContinueWith(_=>_lifetime.Dispose(),TaskScheduler.Default);};
+    }
+
+    private void UpdateAdaptiveLayout()
+    {
+        bool narrow = ActualWidth > 0 && ActualWidth < 560;
+        int targetKpiCols = narrow ? 2 : 4;
+        int targetChartCols = narrow ? 1 : 2;
+        if (KpiGrid.Columns != targetKpiCols) KpiGrid.Columns = targetKpiCols;
+        if (ChartsGrid.Columns != targetChartCols) ChartsGrid.Columns = targetChartCols;
     }
 
     private void CopyDetails(object sender, RoutedEventArgs e) => CopyReport();

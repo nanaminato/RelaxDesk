@@ -6,7 +6,7 @@
         xmlns:services="clr-namespace:RelaxDesk.HostShell.Services"
         Title="{ui:Loc Host.WindowTitle}"
         Icon="/RelaxDesk.HostShell;component/Assets/host.ico"
-        Width="940" Height="670" MinWidth="760" MinHeight="540"
+        Width="940" Height="670" MinWidth="580" MinHeight="460"
         WindowStartupLocation="CenterScreen"
         FontSize="14" FontFamily="{StaticResource FluentTextFont}" Background="{DynamicResource AppBackground}" Foreground="{DynamicResource ControlText}"
         UseLayoutRounding="True" SnapsToDevicePixels="True" TextOptions.TextFormattingMode="Display">
@@ -94,7 +94,7 @@
     </Window.Resources>
     <Grid Background="{Binding Background, RelativeSource={RelativeSource AncestorType=Window}}">
         <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="228" />
+            <ColumnDefinition x:Name="sidebarColumn" Width="228" />
             <ColumnDefinition />
         </Grid.ColumnDefinitions>
         <!-- Windows 11 Light Mica NavigationView Sidebar -->
@@ -141,7 +141,7 @@
         <!-- Right Main Content (Windows 11 Layered Surface) -->
         <Border Grid.Column="1" Background="{DynamicResource LayerSurface}" BorderBrush="{DynamicResource CardBorder}" BorderThickness="1,1,0,0" CornerRadius="8,0,0,0" Margin="0,6,0,0">
         <ScrollViewer x:Name="MainScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-            <StackPanel Margin="28,22,28,28" MaxWidth="760">
+            <StackPanel x:Name="mainContentStack" Margin="28,22,28,28" MaxWidth="760">
                 <TextBlock x:Name="PageTitle" TextWrapping="Wrap" Text="{ui:Loc Host.PageTitleSharing}" FontSize="26" FontWeight="SemiBold" Foreground="{DynamicResource ControlText}" Margin="2,0,0,16" />
 
                 <Button x:Name="accessAlert" Visibility="Collapsed" Style="{StaticResource DangerButton}"
@@ -167,7 +167,7 @@
                                 <Button x:Name="start" Grid.Column="2" Content="{ui:Loc Host.StartSharing}" VerticalAlignment="Center"
                                         MinWidth="132" MinHeight="40" FontSize="15" FontWeight="SemiBold" Margin="16,0,0,0" />
                             </Grid>
-                            <WrapPanel Margin="64,12,0,0">
+                            <WrapPanel x:Name="statusActionsWrap" Margin="64,12,0,0">
                                 <Button x:Name="connectionQrButton" Content="{ui:Loc Host.ConnectionQr}" Margin="0,0,10,4" IsEnabled="False" />
                                 <Button x:Name="PauseLocalInput" Content="{ui:Loc Host.LocalInputPause}" Margin="0,0,10,4" IsEnabled="False" />
                             </WrapPanel>
@@ -182,7 +182,7 @@
                                     </Style>
                                 </TextBlock.Style>
                             </TextBlock>
-                            <DockPanel Margin="64,6,0,0">
+                            <DockPanel x:Name="statusDirectoryDock" Margin="64,6,0,0">
                                 <Button x:Name="copyDirectoryId" DockPanel.Dock="Right" Visibility="Collapsed"
                                         Content="{ui:Loc Directory.CopyId}" Margin="8,0,0,0" />
                                 <TextBlock x:Name="directoryStatus" VerticalAlignment="Center" Style="{StaticResource Overview}" />
@@ -211,7 +211,7 @@
                             <Grid Margin="0,14,0,0">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition />
-                                    <ColumnDefinition Width="140" />
+                                    <ColumnDefinition Width="112" />
                                 </Grid.ColumnDefinitions>
                                 <StackPanel Margin="0,0,16,0">
                                     <TextBlock Text="{ui:Loc Host.ListenAddress}" Style="{StaticResource FieldLabel}" />
@@ -336,7 +336,7 @@
                                                 <TextBlock Text="{ui:Loc Host.TransferDirectoryHint}" Style="{StaticResource RowSubtitle}" />
                                             </StackPanel>
                                         </Grid>
-                                        <StackPanel Margin="48,10,0,0">
+                                        <StackPanel x:Name="transferBodyStack" Margin="48,10,0,0">
                                             <TextBox x:Name="transferDirectoryPath" IsReadOnly="True" Padding="10,7" Margin="0,0,0,8"
                                                      AutomationProperties.Name="{ui:Loc Host.TransferDirectoryTitle}" />
                                             <WrapPanel>
@@ -518,13 +518,13 @@
                                             <TextBlock x:Name="authenticatorNotice" Style="{StaticResource CollapsingNotice}"
                                                        Foreground="{DynamicResource DangerText}" Margin="0,4,0,0" AutomationProperties.LiveSetting="Polite" />
                                         </StackPanel>
-                                        <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                                        <WrapPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Right">
                                             <CheckBox x:Name="authenticatorEnabled" Style="{StaticResource ToggleSwitch}"
-                                                      Content="{ui:Loc Admission.TotpEnabled}" VerticalAlignment="Center" Margin="0,0,12,0" FontSize="13" />
+                                                      Content="{ui:Loc Admission.TotpEnabled}" VerticalAlignment="Center" Margin="0,2,10,2" FontSize="13" />
                                             <Button x:Name="openAuthenticatorSettings" Content="{ui:Loc Common.OpenSettings}"
-                                                    Style="{StaticResource CompactButton}" MinWidth="96"
+                                                    Style="{StaticResource CompactButton}" MinWidth="96" Margin="0,2,0,2"
                                                     AutomationProperties.Name="{ui:Loc Admission.TotpSettings}" VerticalAlignment="Center" />
-                                        </StackPanel>
+                                        </WrapPanel>
                                     </Grid>
                                 </Border>
                                 <Border Style="{StaticResource RowDivider}" />

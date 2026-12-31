@@ -51,6 +51,21 @@ internal sealed partial class HostWindow:Window
     private static string AdminDeploymentNotice => Strings.Get("Ui.HostWindow.Text176");
     private static string DesktopUnavailableNotice =>Strings.Get("Ui.HostWindow.Text079");
     private string? _displayedSessionId;
+    private bool _compactLayout;
+
+    private void UpdateAdaptiveLayout()
+    {
+        bool compact = ActualWidth > 0 && ActualWidth < 760;
+        if (_compactLayout == compact) return;
+        _compactLayout = compact;
+        sidebarColumn.Width = new GridLength(compact ? 168 : 228);
+        mainContentStack.Margin = compact ? new Thickness(16, 14, 16, 20) : new Thickness(28, 22, 28, 28);
+        statusActionsWrap.Margin = compact ? new Thickness(0, 12, 0, 0) : new Thickness(64, 12, 0, 0);
+        LocalInputPauseStatus.Margin = compact ? new Thickness(0) : new Thickness(64, 0, 0, 0);
+        statusDirectoryDock.Margin = compact ? new Thickness(0, 6, 0, 0) : new Thickness(64, 6, 0, 0);
+        transferBodyStack.Margin = compact ? new Thickness(0, 10, 0, 0) : new Thickness(48, 10, 0, 0);
+    }
+
     private static string ResolveDefaultHostApplication()
     {
         string deployed = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "Host", "RelaxDesk.Host.exe"));
@@ -70,6 +85,7 @@ internal sealed partial class HostWindow:Window
         _application = hostApplication ?? ResolveDefaultHostApplication();
         InitializeComponent();
         DesktopAppearance.ApplyWindowChrome(this);
+        SizeChanged += (_, _) => UpdateAdaptiveLayout();
         _logs = (TextBox)Resources["HostLogPanel"];
         _logFlushTimer.Tick += (_, _) =>
         {

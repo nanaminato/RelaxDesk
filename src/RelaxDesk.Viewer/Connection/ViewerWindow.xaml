@@ -6,7 +6,7 @@
         xmlns:connection="clr-namespace:RelaxDesk.Core.Connection;assembly=RelaxDesk.Core"
         Title="{ui:Loc Viewer.WindowTitle}"
         Icon="/RelaxDesk.Viewer;component/Assets/viewer.ico"
-        Width="560" Height="480" MinWidth="540" MinHeight="460"
+        Width="560" Height="480" MinWidth="420" MinHeight="380"
         WindowStartupLocation="CenterScreen" FontFamily="Segoe UI Variable Text, Segoe UI, Microsoft YaHei UI" FontSize="13"
         Background="{DynamicResource AppBackground}" Foreground="{DynamicResource ControlText}" UseLayoutRounding="True" SnapsToDevicePixels="True">
     <Window.Resources>
@@ -45,12 +45,12 @@
             <Border Height="1" Background="{DynamicResource CardBorder}" />
             <ProgressBar x:Name="connectionProgress" Height="3" IsIndeterminate="True" Visibility="Collapsed" />
             <DockPanel Margin="20,12,20,8">
-                <Button x:Name="optionsButton" Content="{ui:Loc Viewer.ShowOptions}" MinWidth="96" />
-                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                <Button x:Name="optionsButton" Content="{ui:Loc Viewer.ShowOptions}" MinWidth="96" VerticalAlignment="Center" />
+                <WrapPanel HorizontalAlignment="Right" VerticalAlignment="Center">
                     <Button x:Name="disconnect" Content="{ui:Loc Viewer.CancelConnection}" IsEnabled="False" Visibility="Collapsed" />
                     <Button x:Name="connect" Content="{ui:Loc Viewer.Connect}" IsDefault="True" MinWidth="96" Style="{StaticResource ConnectAction}" />
                     <Button x:Name="cancelConnection" Content="{ui:Loc Common.Cancel}" MinWidth="82" />
-                </StackPanel>
+                </WrapPanel>
             </DockPanel>
             <StackPanel Margin="24,0,24,6">
                 <DockPanel x:Name="statusRow">
@@ -150,7 +150,7 @@
                 </Border>
             </Grid>
             <ScrollViewer x:Name="connectionOverlay" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                <Border x:Name="connectionCard" Grid.IsSharedSizeScope="True" Margin="20,14,20,8"
+                <Border x:Name="connectionCard" Grid.IsSharedSizeScope="True" Margin="20,14,20,8" MaxWidth="640"
                         Style="{StaticResource SurfaceCard}" Padding="4">
                     <Grid>
                         <Border x:Name="basicConnection">
