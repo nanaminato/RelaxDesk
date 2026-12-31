@@ -20,6 +20,8 @@ using RelaxDesk.Tests.Transport;
 switch (args)
 {
 #if WINDOWS
+    case ["--qsv-refresh"]:
+        QsvRefreshChecks.Run(); return;
     case ["--relay-path-android", var androidHost, "control" or "ice", var selector] when int.TryParse(selector, out int transport) && transport > 0:
         DeviceRelayChecks.AndroidPathTransport = transport;
         await DeviceDirectoryChecks.Run(androidHost, new(() => null, (_, _) => throw new InvalidOperationException(),

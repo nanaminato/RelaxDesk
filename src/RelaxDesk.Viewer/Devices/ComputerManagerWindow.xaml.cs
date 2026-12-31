@@ -448,6 +448,8 @@ public sealed partial class ComputerManagerWindow : Window
             EncoderPreference = before.EncoderPreference != after.EncoderPreference ? after.EncoderPreference : saved.EncoderPreference,
             VideoRateControl = before.VideoRateControl != after.VideoRateControl ? after.VideoRateControl : saved.VideoRateControl,
             VideoQualityQp = before.VideoQualityQp != after.VideoQualityQp ? after.VideoQualityQp : saved.VideoQualityQp,
+            QsvIntraRefresh = before.QsvIntraRefresh != after.QsvIntraRefresh ? after.QsvIntraRefresh : saved.QsvIntraRefresh,
+            NetworkRecommendations = before.NetworkRecommendations != after.NetworkRecommendations ? after.NetworkRecommendations : saved.NetworkRecommendations,
             VideoGopSeconds = before.VideoGopSeconds != after.VideoGopSeconds ? after.VideoGopSeconds : saved.VideoGopSeconds,
             WindowsShortcuts = before.WindowsShortcuts != after.WindowsShortcuts ? after.WindowsShortcuts : saved.WindowsShortcuts,
             DecodeMode = before.DecodeMode != after.DecodeMode ? after.DecodeMode : saved.DecodeMode,

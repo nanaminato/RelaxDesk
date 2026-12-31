@@ -502,7 +502,7 @@ internal static partial class VideoHostSession
                 using var streamStop = CancellationTokenSource.CreateLinkedTokenSource(_session.Token);
                 using var frameWait = new VideoFrameWait(streamStop.Token);
                 var peer = WatchDisplayPeerAsync(connection.Stream, streamStop);
-                int gopSeconds = hello.VideoProfile?.GopSeconds ?? 0;
+                int gopSeconds = settings.GopSeconds(hello.VideoProfile?.GopSeconds ?? 0);
                 var rateControl = hello.VideoProfile?.RateControl ?? VideoRateControlPreference.Auto;
                 int qualityQp = hello.VideoProfile?.QualityQp ?? 0;
                 try
@@ -521,7 +521,8 @@ internal static partial class VideoHostSession
                         hardware: !_videoPolicy.ForceSoftwareEncoder && hello.VideoProfile?.Encoder != VideoEncoderPreference.SoftwareOnly &&
                             capture is DxgiCaptureBackend, fps, settings.Bitrate, settings.Generation, gopSeconds,
                         diagnostic: message => HostSessionLog.Write($"{message} display={id} video_generation={settings.Generation}"),
-                        rateControl: rateControl, qualityQp: qualityQp);
+                        rateControl: rateControl, qualityQp: qualityQp,
+                        qsvIntraRefresh: gopSeconds >= 30 && hello.VideoProfile?.QsvIntraRefresh == true);
                     int effectiveFps = encoder.EffectiveFramesPerSecond;
                     long lastFrameRevision = 0;
                     while (!streamStop.IsCancellationRequested && IsCurrent())

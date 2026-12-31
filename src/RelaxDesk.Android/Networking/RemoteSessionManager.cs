@@ -135,6 +135,7 @@ internal sealed class RemoteSessionManager
             PictureMode = pictureMode,
             AudioQuality = AudioQualityPreference.Read(context),
             VideoProfile = videoProfile,
+            NetworkRecommendations = AndroidConnectionPreferences.RecommendationsEnabled(context),
             RequestWallpaperThumbnail = targetDeviceId != Guid.Empty && thumbnailMode == ThumbnailSourceMode.Wallpaper,
             KnownWallpaperSha256 = targetDeviceId != Guid.Empty && thumbnailMode == ThumbnailSourceMode.Wallpaper
                 ? DeviceThumbnailStore.ReadWallpaperHash(context, targetDeviceId)

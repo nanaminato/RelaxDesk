@@ -53,6 +53,7 @@ internal static partial class VideoHostSession
         bool RequireBitrateTarget = false,
         VideoEncoderPreference EncoderPreference = VideoEncoderPreference.Auto,
         int GopSeconds = 0,
+        bool QsvIntraRefresh = false,
         VideoRateControlPreference RateControl = VideoRateControlPreference.Auto,
         int QualityQp = 0,
         AutoCodecPriority CodecPriority = AutoCodecPriority.Av1HevcH264,
@@ -235,8 +236,11 @@ internal static partial class VideoHostSession
             var baseCodec = VideoEncoderStatusProtocol.BaseCodec(packet.Codec);
             var fallback = MediaProtocol.IsHighChromaVideo(codec) ? EncoderFallbackReason.None : encoderFallback;
             var policy = standard ? encoderPolicy : encoderPolicy & EncoderPolicyApplied.StandardChroma;
-            bool gopAdjusted = standard && gopSeconds != 0 && _reportedGopFrames != activeVideo.FramesPerSecond * gopSeconds;
-            bool rateControlAdjusted = standard && requestedRateControl != VideoRateControlPreference.Auto && rateMode != _requestedRateMode;
+            int requestedGop = activeVideo.GopSeconds(gopSeconds);
+            bool gopAdjusted = standard && encoder?.UsesQsv != true && requestedGop != 0 &&
+                _reportedGopFrames != activeVideo.FramesPerSecond * requestedGop;
+            bool rateControlAdjusted = standard && encoder?.UsesQsv != true &&
+                requestedRateControl != VideoRateControlPreference.Auto && rateMode != _requestedRateMode;
             int? qualityQp = standard ? _reportedQualityQp : null;
             bool budgetExceeded = standard && qualityBudgetExceeded;
             bool softwarePacing = standard && !packet.HardwareEncoded && softwarePacingLimited;
@@ -291,7 +295,14 @@ internal static partial class VideoHostSession
 
     private static void ReportEncoderRateControl(bool detailed, H264Encoder? current, int target, string stage, bool lab = false)
     {
-        if (!detailed || current?.ReadRateControl() is not { } control) return;
+        if (!detailed || current is null) return;
+        if (current.UsesQsv && lab)
+        {
+            Console.WriteLine($"lab_blur encoder_rate_control encoder={current.Name} instance={current.Instance} target={target} " +
+                $"mode=unknown mean=unknown media=unknown gop_frames=unknown stage={stage} snapshot=Live buffer_status=unknown");
+            return;
+        }
+        if (current.ReadRateControl() is not { } control) return;
         string common = $"encoder_rate_control encoder={current.Name} instance={current.Instance} target={target} " +
             $"mode={control.Mode} mean={control.MeanBitrate} media={control.MediaBitrate} mode_status=0x{control.ModeStatus:X8} " +
             $"bitrate_status=0x{control.BitrateStatus:X8} gop_frames={current.ReadGopFrames(diagnostic: lab)?.ToString() ?? "unknown"}";
@@ -321,6 +332,7 @@ internal static partial class VideoHostSession
         int fps,
         int desiredBitrate,
         int gopSeconds,
+        bool qsvIntraRefresh,
         VideoRateControlPreference activeRateControl,
         int qualityQp,
         VideoEncoderPreference encoderPreference,
@@ -399,7 +411,7 @@ internal static partial class VideoHostSession
                     {
                         encoder = new(capture as DxgiCaptureBackend, encodedWidth, encodedHeight, hardware: true,
                             fps: fps, bitrate: desiredBitrate, gopSeconds: gopSeconds, rateControl: activeRateControl,
-                            qualityQp: qp, hevc: true, diagnosticBufferMs: diagnosticBufferMs);
+                            qualityQp: qp, hevc: true, diagnosticBufferMs: diagnosticBufferMs, qsvIntraRefresh: qsvIntraRefresh);
                         codec = MediaCodec.Hevc;
                     }
                     catch (Exception error) when (error is ExternalException or DllNotFoundException or EntryPointNotFoundException or BadImageFormatException)
@@ -415,7 +427,7 @@ internal static partial class VideoHostSession
                     {
                         encoder = new(capture as DxgiCaptureBackend, encodedWidth, encodedHeight, hardware: true,
                             fps: fps, bitrate: desiredBitrate, gopSeconds: gopSeconds, rateControl: activeRateControl,
-                            qualityQp: qp, diagnosticBufferMs: diagnosticBufferMs);
+                            qualityQp: qp, diagnosticBufferMs: diagnosticBufferMs, qsvIntraRefresh: qsvIntraRefresh && !serviceSecure);
                         codec = MediaCodec.H264;
                     }
                     catch (Exception error) when (error is ExternalException or DllNotFoundException or BadImageFormatException)
@@ -567,6 +579,15 @@ internal static partial class VideoHostSession
         int warmBitrate = 0;
         long warmStarted = 0, warmSequence = 0;
         var activeVideo = video?.Current ?? VideoSettingsProtocol.Default;
+        int EffectiveGop(VideoSettings settings)
+        {
+            int seconds = settings.GopSeconds(gopSeconds);
+            return seconds != 0 ? seconds : options.ReliableVideo() ? 30 : 0;
+        }
+        bool qsvFailed = false;
+        bool PreferQsv(VideoSettings settings) => options.QsvIntraRefresh && !qsvFailed &&
+            settings.GopSeconds(gopSeconds) >= 30 &&
+            rateControl is VideoRateControlPreference.Auto or VideoRateControlPreference.ConstantBitrate;
         var pacer = new VideoFramePacer();
         int videoKeyAttempts = 0;
         using var frameWait = new VideoFrameWait(ct);
@@ -798,12 +819,13 @@ internal static partial class VideoHostSession
                         videoSettingsApplyStarted = Stopwatch.GetTimestamp();
                         videoSettingsEncoderInitMs = 0;
                         bool rebuildEncoder = encoder is not null &&
-                            (desired.FramesPerSecond != activeVideo.FramesPerSecond ||
+                            (desired.Refresh != activeVideo.Refresh || desired.FramesPerSecond != activeVideo.FramesPerSecond ||
                              VideoSettingsProtocol.EncodedSize(encoderSourceWidth, encoderSourceHeight, desired.MaximumHeight) !=
                              VideoSettingsProtocol.EncodedSize(encoderSourceWidth, encoderSourceHeight, activeVideo.MaximumHeight));
                         H264Encoder? next = null;
                         bool waiting = false;
-                        if (rebuildEncoder && encoder is { Hardware: true, HevcHdr: false } && capture is DxgiCaptureBackend source &&
+                        if (rebuildEncoder && (codec == MediaCodec.Av1 || !PreferQsv(desired)) &&
+                            encoder is { Hardware: true, HevcHdr: false } && capture is DxgiCaptureBackend source &&
                             !serviceSecure && !forceSoftware && !qualitySwitchPending && highChroma is null &&
                             MediaProtocol.IsStandardVideo(codec) &&
                             (codec != MediaCodec.Hevc || disableHevc?.Invoke() != true) &&
@@ -821,7 +843,7 @@ internal static partial class VideoHostSession
                                     warmSequence = sequence;
                                     warmBitrate = bitrateTarget?.Invoke(desired.Bitrate).Bitrate ?? desired.Bitrate;
                                     var size = VideoSettingsProtocol.EncodedSize(encoderSourceWidth, encoderSourceHeight, desired.MaximumHeight);
-                                    int effectivePrepareGop = gopSeconds != 0 ? gopSeconds : (options.ReliableVideo() ? 30 : 0);
+                                    int effectivePrepareGop = EffectiveGop(desired);
                                     preparing = new(source, size.Item1, size.Item2, desired.FramesPerSecond, warmBitrate,
                                         effectivePrepareGop, activeRateControl, activeRateControl == VideoRateControlPreference.ConstantQuality ? qualityQp : 0,
                                         codec == MediaCodec.Hevc, codec == MediaCodec.Av1,
@@ -1162,10 +1184,10 @@ internal static partial class VideoHostSession
                     {
                         softwareEncodeRate.Reset();
                         long encoderInitStarted = Stopwatch.GetTimestamp();
-                        int effectiveGop = gopSeconds != 0 ? gopSeconds : (options.ReliableVideo() ? 30 : 0);
+                        int effectiveGop = EffectiveGop(activeVideo);
                         bool attemptedHdr = hdrCandidate;
                         encoder = CreateStandardEncoder(capture, backend, capabilities, encodedWidth, encodedHeight,
-                            activeVideo.FramesPerSecond, desiredBitrate, effectiveGop, activeRateControl, qualityQp,
+                            activeVideo.FramesPerSecond, desiredBitrate, effectiveGop, PreferQsv(activeVideo), activeRateControl, qualityQp,
                             encoderPreference, codecPriority, policyRequiresSoftware, forceSoftware, synthetic, serviceSecure,
                             simulateQualityFallbackFailure, qualitySwitchPending, requireBitrateTarget, disableHevc, disableAv1,
                             BufferOption(serviceSecure, activeVideo.Bitrate), ref hdrCandidate, ref tryHevc, ref tryAv1, ref codec, ref encoderFallback);
@@ -1207,11 +1229,11 @@ internal static partial class VideoHostSession
                             long encoderInitStarted = Stopwatch.GetTimestamp();
                             try
                             {
-                                int effectiveRebuildGop = gopSeconds != 0 ? gopSeconds : (options.ReliableVideo() ? 30 : 0);
+                                int effectiveRebuildGop = EffectiveGop(activeVideo);
                                 replacement = new(capture as DxgiCaptureBackend, encodedWidth, encodedHeight,
                                     encoder.Hardware, activeVideo.FramesPerSecond, desiredBitrate, effectiveRebuildGop, activeRateControl,
                                     activeRateControl == VideoRateControlPreference.ConstantQuality ? qualityQp : 0, hevc: codec == MediaCodec.Hevc, av1: codec == MediaCodec.Av1, hdr: encoder.HevcHdr,
-                                    diagnosticBufferMs: BufferOption(serviceSecure, activeVideo.Bitrate));
+                                    diagnosticBufferMs: BufferOption(serviceSecure, activeVideo.Bitrate), qsvIntraRefresh: encoder.UsesQsv);
                             }
                             finally
                             {
@@ -1623,6 +1645,15 @@ internal static partial class VideoHostSession
                 catch (ExternalException error) when (stage == "encode-submit" && encoder?.Hardware == true && !forceSoftware &&
                     !ct.IsCancellationRequested && error.HResult is not (unchecked((int)0x887A0026) or unchecked((int)0x887A0005) or unchecked((int)0x887A0007)))
                 {
+                    if (encoder.UsesQsv)
+                    {
+                        HostSessionLog.Write($"qsv_runtime_fallback hresult=0x{error.HResult:X8} fallback=mft");
+                        qsvFailed = true;
+                        forceNextKeyFrame = true;
+                        encoder.Dispose();
+                        encoder = null;
+                        continue;
+                    }
                     HostSessionLog.Write($"recoverable_encoder_error stage={stage} completed_frames={sequence} accepted_setting_mask={accepted} error_type={error.GetType().Name} hresult=0x{error.HResult:X8} reason={error.Message} fallback=software-h264");
                     encoderFallback = EncoderFallbackReason.HardwareFailed;
                     unreportedRuntimeFallback = encoderFallback;

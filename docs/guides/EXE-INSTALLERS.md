@@ -1,6 +1,6 @@
 # Windows 安装、升级与卸载
 
-Host 与 Viewer 使用独立的 Windows x64 包：`RelaxDesk-Host-Setup-x64.exe` 和 `RelaxDesk-Viewer-Setup-x64.exe`。未明确要求自包含时，默认构建依赖 .NET 的包，目标机需要安装 .NET 11 Desktop Runtime（x64）。明确要求自包含时，才将 .NET 运行时打入包内。两个包都随附精简版 FFmpeg 共享运行时（`ffmpeg-shared/` 下的 `avcodec-63.dll`、`avutil-61.dll`、`swresample-7.dll`、`swscale-10.dll`），供 4:4:4 模式进程内直调，无需捆绑独立 `ffmpeg.exe`（如需回退到外部 `ffmpeg.exe`，可通过环境变量 `RELAXDESK_FFMPEG_444` 指定路径）。源码构建要求见[统一构建指南](BUILD.md)。
+Host 与 Viewer 使用独立的 Windows x64 包：`RelaxDesk-Host-Setup-x64.exe` 和 `RelaxDesk-Viewer-Setup-x64.exe`。未明确要求自包含时，默认构建依赖 .NET 的包，目标机需要安装 .NET 11 Desktop Runtime（x64）。明确要求自包含时，才将 .NET 运行时打入包内。两个包都随附精简版 FFmpeg 共享运行时（`ffmpeg-shared/` 下的 `avcodec-63.dll`、`avutil-61.dll`、`swresample-7.dll`、`swscale-10.dll`），供 4:4:4 模式和 Host 的 H.264 / H.265 QSV 渐进刷新进程内调用，无需捆绑独立 `ffmpeg.exe`（如需回退到外部 `ffmpeg.exe`，可通过环境变量 `RELAXDESK_FFMPEG_444` 指定路径）。源码构建要求见[统一构建指南](BUILD.md)。
 
 RelaxPack 安装向导提供英语、简体中文、繁体中文和日语。桌面与开始菜单快捷方式使用固定名称 `RelaxDesk Host` 和 `RelaxDesk Viewer`。
 

@@ -107,6 +107,10 @@ internal sealed partial class RemoteDesktopSession : IDisposable
     public bool SupportsVideoScaling { get; private set; }
     public SystemAudioQuality AudioQuality { get; init; }
     public AndroidPictureMode PictureMode { get; init; }
+    public bool NetworkRecommendations { get; init; } = true;
+    public NetworkRefresh? RefreshSuggestion => videoSettings?.Recommendation;
+    public void ApplyRefresh(NetworkRefresh offer) => videoSettings?.ApplyRecommendation(offer);
+    public void DismissRefresh() => videoSettings?.DismissRecommendation();
     public VideoProfile VideoProfile { get; init; } = new();
     public bool RequestWallpaperThumbnail { get; init; }
     public string? KnownWallpaperSha256 { get; init; }

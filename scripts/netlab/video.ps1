@@ -15,7 +15,7 @@ param(
     [ValidateSet(0,1800,3600,7200,65535)][int]$LabGopFrames=0,
     [ValidateSet('long','vertical')][string]$LabQsv,
     [switch]$EncoderLab,
-    [ValidateSet('A','B','B2','C','C10','D','E1','E2','E3','F','R10','R5','T','L','LT')][string]$BlurGroup,
+    [ValidateSet('A','B','B2','C','C10','D','E1','E2','E3','F','R10','R5','T','L','LT','Q','G120')][string]$BlurGroup,
     [ValidateSet('S','M')][string]$BlurScene='M',
     [ValidateSet(0,2,5,10)][int]$Window=0,
     [switch]$Adaptive,
@@ -37,6 +37,9 @@ $ErrorActionPreference='Stop'
 $null = New-Item -ItemType Directory -Force -Path $OutputDirectory
 $id = [guid]::NewGuid().ToString('N')
 $log = Join-Path $OutputDirectory "$id.log"
+if ($BlurGroup -in 'Q','G120' -and ($EncoderLab -or !$Usb -or !$AutoPath -or $Seconds -lt 22)) {
+    throw 'Use the production Host and an automatic USB run of at least 22 seconds'
+}
 if ($EncoderLab -and (!$Usb -or !$BlurGroup)) { throw 'Encoder lab requires the synthetic tablet USB fixture' }
 if (($LabGopFrames -or $LabQsv) -and !$EncoderLab) { throw 'Use -EncoderLab with the isolated Host' }
 if ($BlurGroup -in 'L','LT' -and ($Event -ne 'off' -or $Rate -ne 100 -or $Loss -or $Delay -or $Seconds -lt 22)) {
@@ -80,7 +83,7 @@ if ($BlurGroup) {
     $BlurGroup = $BlurGroup.ToUpperInvariant()
     if (($BlurScene -eq 'S' -and ($BlurGroup -notin 'A','B','B2','F' -or $Seconds -le 16)) -or
         ($BlurScene -eq 'M' -and $BlurGroup -in 'B','B2','F')) {
-        throw 'Use A/B/B2/F with S after warmup, or A/C/C10/D/E1/E2/E3/R10/R5/T/L/LT with M'
+        throw 'Use A/B/B2/F with S after warmup, or A/C/C10/D/E1/E2/E3/R10/R5/T/L/LT/Q/G120 with M'
     }
     $target = switch ($BlurGroup) {
         'D' { 40000000 }
@@ -150,18 +153,20 @@ try {
     if ($BlurGroup -in 'T','L','LT' -and !(Select-String -LiteralPath $log -SimpleMatch '"retryGuard":"stripe"' -Quiet)) {
         throw 'Update the tablet VideoLab APK for the retry experiment'
     }
-    if ($LabGopFrames) {
+    $expectedGop = if ($BlurGroup -eq 'G120') { 7200 } else { $LabGopFrames }
+    $expectedQsv = if ($BlurGroup -eq 'Q') { 'vertical' } else { $LabQsv }
+    if ($expectedGop) {
         $configs = @(Select-String -LiteralPath $log -Pattern '^lab_blur encoder_rate_control ')
-        if (!$configs.Count -or ($configs.Line -notmatch " gop_frames=$LabGopFrames ")) {
-            throw "Unconfirmed GOP $LabGopFrames. Check the lab build, driver and encoder resets."
+        if (!$configs.Count -or ($configs.Line -notmatch " gop_frames=$expectedGop ")) {
+            throw "Unconfirmed GOP $expectedGop. Check the Host build, driver and encoder resets."
         }
     }
-    if ($LabQsv) {
+    if ($expectedQsv) {
         $configs = @(Select-String -LiteralPath $log -Pattern '^lab_blur encoder_rate_control ')
-        if (!$configs.Count -or ($configs.Line -notmatch " encoder=FFmpeg-h264_qsv-$LabQsv ")) {
-            throw 'Unconfirmed QSV backend. Check the lab DLL and encoder resets.'
+        if (!$configs.Count -or ($configs.Line -notmatch " encoder=FFmpeg-h264_qsv-$expectedQsv ")) {
+            throw 'Unconfirmed QSV backend. Check the FFmpeg runtime, Host and encoder resets.'
         }
-        if ($LabQsv -eq 'vertical' -and $Seconds -ge 22 -and
+        if ($expectedQsv -eq 'vertical' -and $Seconds -ge 22 -and
             !(Select-String -LiteralPath $log -Pattern '^lab_blur avc \d+ bootstrap=0 recovery=\d+' -Quiet)) {
             throw 'No AVC recovery-point SEI found in the vertical refresh run'
         }

@@ -2,12 +2,24 @@ using RelaxDesk.Core.Protocol;
 
 namespace RelaxDesk.Core.Media;
 
+public enum NetworkRefresh { Configured, Weak, Stable }
+
 public sealed record VideoSettings(int FramesPerSecond,int Bitrate,int Generation,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
-    int? MaximumHeight = null);
+    int? MaximumHeight = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    NetworkRefresh Refresh = NetworkRefresh.Configured)
+{
+    public int GopSeconds(int configured) => Refresh switch
+    {
+        NetworkRefresh.Weak => 3,
+        NetworkRefresh.Stable => VideoProfile.MaximumGopSeconds,
+        _ => configured
+    };
+}
 public static class VideoSettingsProtocol
 {
-    public const int Version = 6;
+    public const int Version = 7;
     public const string RequestKind = "video-settings-v4";
     public const string StateKind = "video-settings-state-v4";
     public const string FallbackKind = "video-settings-fallback-v4";
@@ -19,12 +31,12 @@ public static class VideoSettingsProtocol
     public static readonly VideoSettings Default=new(30,8_000_000,1);
     public static bool Supported(int version)=>version is 0 or Version;
     public static bool ValidInitialRequest(VideoSettings? settings, bool allowScaling) =>
-        settings is null || settings.Generation == 1 && (allowScaling || settings.MaximumHeight is null) && Valid(settings);
+        settings is null || settings.Refresh == NetworkRefresh.Configured && settings.Generation == 1 && (allowScaling || settings.MaximumHeight is null) && Valid(settings);
     public static bool Empty(Packet p)=>p.VideoVersion==0&&p.VideoSettings is null&&p.VideoLimits==VideoPolicyLimits.None&&p.VideoProfile is null&&
         !p.RequestEncoderStatus&&p.EncoderStatus is null;
     public static VideoSettings Validate(VideoSettings settings)
     {
-        if(settings is null||settings.FramesPerSecond is <5 or >144||settings.Bitrate is <MinimumBitrate or >MaximumBitrate||
+        if(settings is null||!Enum.IsDefined(settings.Refresh)||settings.FramesPerSecond is <5 or >144||settings.Bitrate is <MinimumBitrate or >MaximumBitrate||
             settings.Generation is <1 or >1_000_000||settings.MaximumHeight is not (null or 720 or 1080 or 1440 or 2160))
             throw new InvalidDataException("Invalid video settings");
         return settings;
@@ -174,13 +186,13 @@ public sealed class ViewerVideoSettings(VideoSettings initial, TimeProvider? tim
     }
     public bool Ready{get{lock(_sync)return _current.Generation<1_000_000&&_pending is null&&_initialPresented&&_lastPresented==_current.Generation&&(_lastAck is null||_clock.GetElapsedTime(_lastAck.Value)>=TimeSpan.FromSeconds(1));}}
     public VideoSettings Request(int fps,int bitrate) => Request(fps, bitrate, Current.MaximumHeight);
-    public VideoSettings Request(int fps,int bitrate,int? maximumHeight)
+    public VideoSettings Request(int fps,int bitrate,int? maximumHeight, NetworkRefresh? refresh = null)
     {
         lock(_sync)
         {
             if(!Ready)throw new InvalidOperationException("Video settings not ready");
             if (!allowScaling && maximumHeight is not null) throw new InvalidOperationException("Video scaling was not negotiated");
-            var request=VideoSettingsProtocol.Validate(new(fps,bitrate,_current.Generation,maximumHeight));
+            var request=VideoSettingsProtocol.Validate(new(fps,bitrate,_current.Generation,maximumHeight,refresh ?? _current.Refresh));
             if(request==_current||_current.Generation==1_000_000)throw new InvalidOperationException("Video settings unchanged or exhausted");
             _pending=request with{Generation=_current.Generation+1};_acknowledged=_discardedUnconfirmedKeyFrame=false;return request;
         }

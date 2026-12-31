@@ -33,6 +33,20 @@ internal static class AndroidVideoSettingsTests
             sent.Add(packet);
             settings!.BindRequestSequence(sent.Count);
         }
+        {
+            var packets = new List<Packet>();
+            var defaults = new AndroidVideoPreferences();
+            var recommended = new AndroidVideoSettings(VideoSettingsProtocol.Default, defaults, packets.Add, clock,
+                negotiatedPreferences: defaults, recommendationGop: 120);
+            recommended.Presented(Frame(1));
+            for (int i = 0; i <= 12; i++) recommended.Observe(new(i, 250, 20 * i, 100000 * i, 0, 0));
+            Check(packets.Count == 0 && recommended.Recommendation == NetworkRefresh.Weak);
+            recommended.ApplyRecommendation(NetworkRefresh.Stable);
+            Check(packets.Count == 0);
+            recommended.ApplyRecommendation(NetworkRefresh.Weak);
+            recommended.ApplyRecommendation(NetworkRefresh.Weak);
+            Check(packets.Count == 1 && packets[0].VideoSettings == VideoSettingsProtocol.Default with { Refresh = NetworkRefresh.Weak });
+        }
         settings.Pump(); Check(sent.Count==0);
         settings.Presented(Frame(1));settings.Pump();
         Check(sent.Count==1 && sent[^1].VideoSettings==new VideoSettings(60,12_000_000,1));

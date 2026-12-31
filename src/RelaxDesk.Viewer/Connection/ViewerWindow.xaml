@@ -90,6 +90,19 @@
                         <TextBlock TextWrapping="Wrap" Foreground="{DynamicResource ControlTextSecondary}"><Run Text="{ui:Loc Viewer.DisplayUnavailableTitle}" /><LineBreak /><LineBreak /><Run Text="{ui:Loc Viewer.DisplayUnavailableBody}" /></TextBlock>
                     </Border>
                 </Grid>
+                <Border x:Name="refreshSuggestion" Visibility="Collapsed" Panel.ZIndex="2"
+                        HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="12,0,12,36" MaxWidth="660"
+                        Background="{DynamicResource CardSurface}" BorderBrush="{DynamicResource CardBorder}"
+                        BorderThickness="1" CornerRadius="8" Padding="14,10">
+                    <DockPanel>
+                        <Button DockPanel.Dock="Right" Content="×" AutomationProperties.Name="{ui:Loc Viewer.DismissRefresh}"
+                                Click="DismissRefresh" Padding="8,4" Margin="6,0,0,0" Focusable="False" />
+                        <Button x:Name="applyRefreshSuggestion" DockPanel.Dock="Right" Content="{ui:Loc Viewer.ApplyRefresh}" Click="ApplyRefresh"
+                                Padding="12,5" Margin="10,0,0,0" Focusable="False" />
+                        <TextBlock x:Name="refreshSuggestionText" TextWrapping="Wrap" VerticalAlignment="Center"
+                                   Foreground="{DynamicResource ControlText}" AutomationProperties.LiveSetting="Polite" />
+                    </DockPanel>
+                </Border>
                 <Border x:Name="mediaNotice" Visibility="Collapsed" Panel.ZIndex="1" IsHitTestVisible="False"
                         HorizontalAlignment="Center" VerticalAlignment="Top" Margin="16,48,16,0" MaxWidth="620"
                         Background="{DynamicResource CardSurface}" BorderBrush="{DynamicResource CardBorder}" BorderThickness="1" CornerRadius="8" Padding="14,9">
@@ -326,6 +339,8 @@
                                         <ComboBoxItem Content="{ui:Loc Viewer.AutomaticSmoothness}" />
                                         <ComboBoxItem Content="{ui:Loc Viewer.AutomaticBandwidth}" />
                                     </ComboBox>
+                                    <CheckBox x:Name="networkRecommendations" Content="{ui:Loc Viewer.NetworkRecommendations}" Margin="0,0,0,12" />
+                                    <CheckBox x:Name="qsvIntraRefresh" Content="{ui:Loc Viewer.QsvIntraRefresh}" Margin="0,0,0,12" />
                                     <CheckBox x:Name="automaticResolutionReduction" Content="{ui:Loc Viewer.AutomaticResolutionReduction}" Margin="0,0,0,12" />
                                     <ComboBox x:Name="diagnosticLogging" Margin="0,0,0,12" />
                                     <Grid Style="{StaticResource FieldRow}">

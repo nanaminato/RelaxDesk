@@ -6,6 +6,7 @@ using Android.Views;
 using Android.Views.InputMethods;
 using Android.Widget;
 using RelaxDesk.Core.Input;
+using RelaxDesk.Core.Media;
 using RelaxDesk.Core.Protocol;
 using RelaxDesk.Mobile.Media;
 using CoreRemoteInput = RelaxDesk.Core.Input.RemoteInput;
@@ -16,6 +17,59 @@ namespace RelaxDesk.Mobile;
 
 public sealed partial class RemoteSessionActivity
 {
+    LinearLayout? refreshBanner;
+    NetworkRefresh? displayedRefresh;
+
+    void UpdateRefreshBanner(RemoteDesktopSession active)
+    {
+        var offer = foreground ? active.RefreshSuggestion : null;
+        if (offer == displayedRefresh) return;
+        RemoveRefreshBanner();
+        if (offer is not { } choice) return;
+        displayedRefresh = choice;
+        var banner = refreshBanner = new LinearLayout(this)
+        {
+            Orientation = Orientation.Horizontal
+        };
+        banner.SetGravity(GravityFlags.CenterVertical);
+        banner.SetPadding(Dp(12), Dp(4), Dp(6), Dp(4));
+        banner.SetBackgroundColor(Color.Argb(242, 30, 36, 48));
+        var label = new TextView(this)
+        {
+            Text = AndroidStrings.Get(choice == NetworkRefresh.Weak ? "video_refresh_weak" : "video_refresh_stable"),
+            TextSize = 14
+        };
+        label.SetTextColor(Color.White);
+        banner.AddView(label, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1));
+        var apply = new Button(this) { Text = AndroidStrings.Get("video_refresh_apply") };
+        var close = new Button(this) { Text = "×", ContentDescription = AndroidStrings.Get("video_refresh_dismiss") };
+        apply.Click += (_, _) =>
+        {
+            if (ReferenceEquals(active, session)) active.ApplyRefresh(choice);
+            RemoveRefreshBanner();
+        };
+        close.Click += (_, _) =>
+        {
+            if (ReferenceEquals(active, session)) active.DismissRefresh();
+            RemoveRefreshBanner();
+        };
+        banner.AddView(apply);
+        banner.AddView(close, Dp(48), Dp(48));
+        var layout = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent)
+        {
+            Gravity = GravityFlags.Bottom, BottomMargin = Dp(48) + insetBottom,
+            LeftMargin = Dp(12) + insetLeft, RightMargin = Dp(12) + insetRight
+        };
+        ((FrameLayout)sessionRoot).AddView(banner, layout);
+    }
+
+    void RemoveRefreshBanner()
+    {
+        if (refreshBanner?.Parent is ViewGroup parent) parent.RemoveView(refreshBanner);
+        refreshBanner = null;
+        displayedRefresh = null;
+    }
+
     static readonly int[] VideoFrameRates = [5, 10, 15, 24, 30, 45, 60, 90, 120, 144];
     static readonly int[] VideoBitrates = [1_000_000, 2_000_000, 4_000_000, 6_000_000, 8_000_000, 12_000_000, 16_000_000, 20_000_000, 30_000_000, 50_000_000, 100_000_000];
     static readonly int?[] VideoMaximumHeights = [null, 2160, 1440, 1080, 720];
@@ -599,6 +653,7 @@ public sealed partial class RemoteSessionActivity
         uiHandler?.PostDelayed(() =>
         {
             if (generation != hudGeneration || !ReferenceEquals(session, activeSession) || IsFinishing || IsDestroyed) return;
+            UpdateRefreshBanner(activeSession);
             if (showHud && foreground)
             {
                 if (sampleTraffic)

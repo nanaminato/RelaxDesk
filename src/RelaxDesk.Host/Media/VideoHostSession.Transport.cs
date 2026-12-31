@@ -178,6 +178,7 @@ internal static partial class VideoHostSession
                 RequireBitrateTarget: _videoPolicy.MaximumBitrate is not null,
                 EncoderPreference: hello.VideoProfile?.Encoder ?? VideoEncoderPreference.Auto,
                 GopSeconds: hello.VideoProfile?.GopSeconds ?? 0,
+                QsvIntraRefresh: hello.VideoProfile?.QsvIntraRefresh == true,
                 RateControl: hello.VideoProfile?.RateControl ?? VideoRateControlPreference.Auto,
                 QualityQp: hello.VideoProfile?.QualityQp ?? 0,
                 CodecPriority: hello.VideoProfile?.CodecPriority ?? AutoCodecPriority.Av1HevcH264,

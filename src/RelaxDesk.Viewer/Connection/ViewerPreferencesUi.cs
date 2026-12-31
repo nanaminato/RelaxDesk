@@ -76,7 +76,7 @@ public sealed partial class ViewerWindow
         else SavePreferences();
     }
 
-    private CheckBox[] PreferenceChecks()=>[startFullScreen,gpuRendering,rememberConnections,autoConnectionQuality,automaticResolutionReduction,verticalSync,adaptiveVideoReorder];
+    private CheckBox[] PreferenceChecks()=>[startFullScreen,gpuRendering,rememberConnections,autoConnectionQuality,automaticResolutionReduction,verticalSync,adaptiveVideoReorder,qsvIntraRefresh,networkRecommendations];
 
     private void ApplyPreferences(bool applyViewport = true)
     {
@@ -84,7 +84,7 @@ public sealed partial class ViewerWindow
         _loadingPreferences = true;
         try
         {
-            bool[] values=[_preferences.FullScreen,_preferences.Gpu,_preferences.RememberConnections,_preferences.AutomaticVideoQuality,_preferences.AutomaticResolutionReduction,_preferences.VerticalSync,_preferences.AdaptiveVideoReorder];
+            bool[] values=[_preferences.FullScreen,_preferences.Gpu,_preferences.RememberConnections,_preferences.AutomaticVideoQuality,_preferences.AutomaticResolutionReduction,_preferences.VerticalSync,_preferences.AdaptiveVideoReorder,_preferences.QsvIntraRefresh,_preferences.NetworkRecommendations];
             var controls = PreferenceChecks();
             for (int i = 0; i < controls.Length; i++) controls[i].IsChecked = values[i];
             networkMode.SelectedIndex = _preferences.Network;
@@ -130,7 +130,7 @@ public sealed partial class ViewerWindow
         foreach (int height in new[] { 720, 1080, 1440, 2160 })
             videoMaximumHeight.Items.Add(new ComboBoxItem { Content = $"{height}p", Tag = height });
         videoGopSeconds.Items.Add(LocalizedText.Bind(new ComboBoxItem { Tag = 0 }, "Content", "Common.Automatic"));
-        for (int seconds = 1; seconds <= VideoProfile.MaximumGopSeconds; seconds++)
+        foreach (int seconds in VideoProfile.GopChoices.Skip(1))
             videoGopSeconds.Items.Add(new ComboBoxItem { Tag = seconds, Content = $"{seconds} s" });
         videoQualityQp.Items.Add(LocalizedText.Bind(new ComboBoxItem { Tag = 0 }, "Content", "Common.Automatic"));
         for (int qp = 1; qp <= 51; qp++) videoQualityQp.Items.Add(new ComboBoxItem { Tag = qp, Content = qp });
@@ -191,6 +191,8 @@ public sealed partial class ViewerWindow
             EncoderPreference = videoEncoderPreference.SelectedIndex >= 0 ? (VideoEncoderPreference)videoEncoderPreference.SelectedIndex : _preferences.EncoderPreference,
             VideoRateControl = rateControl,
             VideoQualityQp = rateControl == VideoRateControlPreference.ConstantQuality && videoQualityQp.SelectedValue is int qp ? qp : 0,
+            QsvIntraRefresh = qsvIntraRefresh.IsChecked == true,
+            NetworkRecommendations = networkRecommendations.IsChecked == true,
             VideoGopSeconds = videoGopSeconds.SelectedValue is int gop ? gop : _preferences.VideoGopSeconds,
             WindowsShortcuts = windowsShortcuts.SelectedIndex >= 0 ? (WindowsShortcutMode)windowsShortcuts.SelectedIndex : previousShortcuts,
             VerticalSync = verticalSync.IsChecked == true,

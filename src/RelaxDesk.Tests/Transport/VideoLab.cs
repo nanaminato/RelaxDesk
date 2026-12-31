@@ -44,8 +44,8 @@ internal sealed class VideoLab(int window, int delay, int bitrate, int seconds, 
         TimeSpan.FromMilliseconds(clock.Elapsed.TotalMilliseconds - last)) == true;
 #endif
     public VideoProfile? BlurProfile => Blur.Length == 0 ? null : new(
-        GopSeconds: Blur switch { "C" => 6, "C10" => 10, _ => 0 },
-        RateControl: VideoRateControlPreference.ConstantBitrate);
+        GopSeconds: Blur switch { "C" => 6, "C10" => 10, "Q" or "G120" => 120, _ => 0 },
+        RateControl: VideoRateControlPreference.ConstantBitrate, QsvIntraRefresh: Blur == "Q");
     private readonly HashSet<long> Repairs = [];
     private readonly HashSet<long> Pairs = [];
     public void Repaired(long sequence, bool pair)

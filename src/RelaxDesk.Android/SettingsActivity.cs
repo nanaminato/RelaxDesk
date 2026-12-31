@@ -238,6 +238,12 @@ public sealed partial class SettingsActivity : Activity
                 AndroidStrings.Get(EncoderPreferenceKey(videoProfile.Encoder)), ShowEncoderPreferenceDialog);
             AddOption(Resource.Drawable.ic_fluent_settings_24, "video_gop_seconds",
                 FormatGop(videoProfile.GopSeconds), ShowGopDialog);
+            AddToggleOption(Resource.Drawable.ic_fluent_refresh_24, "video_qsv_refresh", videoProfile.QsvIntraRefresh,
+                enabled => AndroidConnectionPreferences.WriteVideoProfile(this,
+                    AndroidConnectionPreferences.ReadVideoProfile(this) with { QsvIntraRefresh = enabled }));
+            AddToggleOption(Resource.Drawable.ic_fluent_desktop_24, "video_recommendations",
+                AndroidConnectionPreferences.RecommendationsEnabled(this),
+                enabled => AndroidConnectionPreferences.SetRecommendations(this, enabled));
             AddOption(Resource.Drawable.ic_fluent_settings_24, "video_rate_control",
                 AndroidStrings.Get(RateControlKey(videoProfile.RateControl)), ShowRateControlDialog);
             if (videoProfile.RateControl == VideoRateControlPreference.ConstantQuality)

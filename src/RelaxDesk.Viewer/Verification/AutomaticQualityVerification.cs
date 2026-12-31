@@ -29,6 +29,14 @@ public sealed partial class ViewerWindow
                 var store = new ViewerPreferencesStore(Path.Combine(fixtureDirectory, "viewer.json"));
                 window._preferencesStore = store;
                 Check(store.Load() is { ExperiencePreset: VideoExperiencePreset.Office, AutomaticVideoQuality: true });
+                Check(store.Load() is { VideoGopSeconds: 120, QsvIntraRefresh: true, NetworkRecommendations: true });
+                window.qsvIntraRefresh.IsChecked = false;
+                window.networkRecommendations.IsChecked = false;
+                window.videoGopSeconds.SelectedValue = 60;
+                await window._preferencesOperation;
+                Check(store.Load() is { VideoGopSeconds: 60, QsvIntraRefresh: false, NetworkRecommendations: false });
+                window.networkRecommendations.IsChecked = true;
+                window.experiencePreset.SelectedValue = VideoExperiencePreset.Office;
                 foreach (var (index, codec) in new[] { (1, VideoCodecPreference.Av1), (2, VideoCodecPreference.Hevc), (3, VideoCodecPreference.H264) })
                 {
                     window.pictureMode.SelectedIndex = index;
@@ -265,6 +273,27 @@ public sealed partial class ViewerWindow
                 Check(window._outgoing.TryRead(out command) && command?.VideoSettings is
                     { Bitrate: 4_000_000, MaximumHeight: null });
                 window.EndVideoSettings();
+                window._settingsCodec = MediaCodec.Hevc;
+                window._sessionVideoPreferences = window._preferences = ViewerPreferences.OfficeDefaults;
+                window._videoSettingsSession = new(VideoSettingsProtocol.Default, clock);
+                window._videoSettingsSession.Presented(Frame(1));
+                window._refreshAdvisor = new(clock);
+                var refreshHost = new HostVideoSettings(clock);
+                for (int i = 0; i <= 3; i++) window.ObserveRefreshSuggestion(Sample(i, 260));
+                Check(window.refreshSuggestion.Visibility == Visibility.Visible && window._outgoing.Depth == 0);
+                window.applyRefreshSuggestion.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Check(window._outgoing.TryRead(out command) && command?.VideoSettings?.Refresh == NetworkRefresh.Weak);
+                refreshHost.Request(command!);
+                window.ReceiveVideoSettings(refreshHost.Commit(refreshHost.Pending!), lifetime.Token);
+                window.VideoSettingsPresented(Frame(2) with { Codec = MediaCodec.Hevc });
+                clock.Advance();
+                for (int i = 4; i <= 22; i++) window.ObserveRefreshSuggestion(Sample(i, 20));
+                Check(window.refreshSuggestion.Visibility == Visibility.Visible && window._outgoing.Depth == 0);
+                window.applyRefreshSuggestion.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Check(window._outgoing.TryRead(out command) && command?.VideoSettings?.Refresh == NetworkRefresh.Stable);
+                Check(window._preferences == ViewerPreferences.OfficeDefaults);
+                window.EndVideoSettings();
+                Check(window.refreshSuggestion.Visibility == Visibility.Collapsed);
                 Console.WriteLine($"PASS {checks} automatic quality WPF/state checks: Advanced controls/save, bounded auto request, ACK/keyframe/pending barrier, unchanged saved caps, toolbar manual override, old Host and teardown; synthetic metrics, no bandwidth claim");
             }
             catch (Exception error) { Console.Error.WriteLine(error); Environment.ExitCode = 1; }

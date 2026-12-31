@@ -15,6 +15,7 @@ public sealed class DisplayCaptureEncoder : IDisposable
     private readonly DisplayWindowRegion _region;
     private H264Encoder? _encoder;
     private bool _preferHardware;
+    private readonly bool _qsvIntraRefresh;
     private readonly bool _failHardwareForVerification;
     private readonly int _fps, _bitrate, _gopSeconds, _bitrateFrameLimit, _qualityQp;
     private VideoRateControlPreference _rateControl;
@@ -36,10 +37,10 @@ public sealed class DisplayCaptureEncoder : IDisposable
 
     public DisplayCaptureEncoder(ICaptureBackend capture, DisplayWindowRegion region, bool hardware, int fps, int bitrate,
         int videoGeneration = 1, int gopSeconds = 0, Action<string>? diagnostic = null,
-        VideoRateControlPreference rateControl = VideoRateControlPreference.Auto, int qualityQp = 0)
+        VideoRateControlPreference rateControl = VideoRateControlPreference.Auto, int qualityQp = 0, bool qsvIntraRefresh = false)
         : this(capture, region, hardware, fps, bitrate, videoGeneration, gopSeconds, diagnostic, false,
             rateControl: rateControl, qualityQp: qualityQp)
-    { }
+    { _qsvIntraRefresh = qsvIntraRefresh; }
 
     internal DisplayCaptureEncoder(ICaptureBackend capture, DisplayWindowRegion region, bool hardware, int fps, int bitrate,
         int videoGeneration, int gopSeconds, Action<string>? diagnostic, bool failHardwareForVerification,
@@ -86,7 +87,7 @@ public sealed class DisplayCaptureEncoder : IDisposable
     {
         var created = new H264Encoder(hardware ? _capture as DxgiCaptureBackend : null,
             _region.VideoRegion.Width, _region.VideoRegion.Height, hardware, _fps, _bitrate, _gopSeconds,
-            _rateControl, _rateControl == VideoRateControlPreference.ConstantQuality ? _qualityQp : 0);
+            _rateControl, _rateControl == VideoRateControlPreference.ConstantQuality ? _qualityQp : 0, qsvIntraRefresh: _qsvIntraRefresh);
         if (_rateControl == VideoRateControlPreference.ConstantQuality && created.ReadRateControl()?.Mode != 0)
             _qualityBudget ??= new QualityVideoBudget();
         else

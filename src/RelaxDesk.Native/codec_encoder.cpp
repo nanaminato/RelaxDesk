@@ -196,6 +196,40 @@ rd_buffer_status encoder_context::read_buffer() const {
     return result;
 }
 
+void encoder_context::init_video_input() {
+    check(capture->graphics.device.As(&video), "ID3D11VideoDevice");
+    check(capture->graphics.commands.As(&video_commands), "ID3D11VideoContext");
+    D3D11_VIDEO_PROCESSOR_CONTENT_DESC desc{};
+    desc.InputFrameFormat = D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE;
+    desc.InputWidth = desc.OutputWidth = width;
+    desc.InputHeight = desc.OutputHeight = height;
+    ID3D11Texture2D* cap_tex = (hdr && capture->linear_hdr) ? capture->linear_hdr.Get() : capture->texture.Get();
+    if (!cap_tex && capture->linear_hdr) {
+        capture->ensure_sdr_texture();
+        cap_tex = capture->texture.Get();
+    }
+    if (cap_tex) {
+        D3D11_TEXTURE2D_DESC texture{};
+        cap_tex->GetDesc(&texture);
+        desc.InputWidth = texture.Width;
+        desc.InputHeight = texture.Height;
+    }
+    if (desc.InputWidth < width || desc.InputHeight < height) check(E_INVALIDARG, "GPU encoder cannot upscale capture");
+    input_width = desc.InputWidth;
+    input_height = desc.InputHeight;
+    desc.InputFrameRate = desc.OutputFrameRate = {fps, 1};
+    desc.Usage = D3D11_VIDEO_USAGE_PLAYBACK_NORMAL;
+    check(video->CreateVideoProcessorEnumerator(&desc, &enumerator), "video processor enumerator");
+    check(video->CreateVideoProcessor(enumerator.Get(), 0, &processor), "video processor BGRA to NV12");
+    if (hdr || (input_width == width && input_height == height)) init_hlsl_color();
+    if (hdr && !hlsl_color) check(MF_E_UNSUPPORTED_D3D_TYPE, "P010 render targets unavailable");
+    D3D11_QUERY_DESC query{D3D11_QUERY_TIMESTAMP_DISJOINT, 0};
+    check(capture->graphics.device->CreateQuery(&query, &disjoint), "encode disjoint query");
+    query.Query = D3D11_QUERY_TIMESTAMP;
+    for (auto target : {std::addressof(upload_start), std::addressof(upload_end), std::addressof(color_start), std::addressof(color_end)})
+        check(capture->graphics.device->CreateQuery(&query, target->ReleaseAndGetAddressOf()), "encode timestamp query");
+}
+
 void encoder_context::configure(UINT bitrate, settings_probe probe) {
     buffer = {};
     settings = 0;
@@ -217,37 +251,7 @@ void encoder_context::configure(UINT bitrate, settings_probe probe) {
         check(manager->ResetDevice(capture->graphics.device.Get(), token), "ResetDevice");
         check(transform->ProcessMessage(MFT_MESSAGE_SET_D3D_MANAGER, reinterpret_cast<ULONG_PTR>(manager.Get())), "encoder D3D manager");
         manager_bound = true;
-        check(capture->graphics.device.As(&video), "ID3D11VideoDevice");
-        check(capture->graphics.commands.As(&video_commands), "ID3D11VideoContext");
-        D3D11_VIDEO_PROCESSOR_CONTENT_DESC desc{};
-        desc.InputFrameFormat = D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE;
-        desc.InputWidth = desc.OutputWidth = width;
-        desc.InputHeight = desc.OutputHeight = height;
-        ID3D11Texture2D* cap_tex = (hdr && capture->linear_hdr) ? capture->linear_hdr.Get() : capture->texture.Get();
-        if (!cap_tex && capture->linear_hdr) {
-            capture->ensure_sdr_texture();
-            cap_tex = capture->texture.Get();
-        }
-        if (cap_tex) {
-            D3D11_TEXTURE2D_DESC texture{};
-            cap_tex->GetDesc(&texture);
-            desc.InputWidth = texture.Width;
-            desc.InputHeight = texture.Height;
-        }
-        if (desc.InputWidth < width || desc.InputHeight < height) check(E_INVALIDARG, "GPU encoder cannot upscale capture");
-        input_width = desc.InputWidth;
-        input_height = desc.InputHeight;
-        desc.InputFrameRate = desc.OutputFrameRate = {fps, 1};
-        desc.Usage = D3D11_VIDEO_USAGE_PLAYBACK_NORMAL;
-        check(video->CreateVideoProcessorEnumerator(&desc, &enumerator), "video processor enumerator");
-        check(video->CreateVideoProcessor(enumerator.Get(), 0, &processor), "video processor BGRA to NV12");
-        if (hdr || (input_width == width && input_height == height)) init_hlsl_color();
-        if (hdr && !hlsl_color) check(MF_E_UNSUPPORTED_D3D_TYPE, "P010 render targets unavailable");
-        D3D11_QUERY_DESC query{D3D11_QUERY_TIMESTAMP_DISJOINT, 0};
-        check(capture->graphics.device->CreateQuery(&query, &disjoint), "encode disjoint query");
-        query.Query = D3D11_QUERY_TIMESTAMP;
-        for (auto target : {std::addressof(upload_start), std::addressof(upload_end), std::addressof(color_start), std::addressof(color_end)})
-            check(capture->graphics.device->CreateQuery(&query, target->ReleaseAndGetAddressOf()), "encode timestamp query");
+        init_video_input();
     }
     if (SUCCEEDED(codec_property(transform.Get(), CODECAPI_AVLowLatencyMode, 1, true))) settings |= 1;
     if (SUCCEEDED(codec_property(transform.Get(), CODECAPI_AVEncMPVDefaultBPictureCount, 0))) settings |= 2;
@@ -290,7 +294,7 @@ void encoder_context::configure(UINT bitrate, settings_probe probe) {
     if (detailed) initial_buffer = read_buffer();
     // Use a 3-second GOP (capped at [fps, 300]) so 1Hz IDR frames do not periodically starve CBR text P-frames.
     const UINT default_gop = std::min(fps * 3u, 300u);
-    UINT requested_gop = gop_seconds == 0 ? default_gop : std::min(fps * gop_seconds, 1800u);
+    UINT requested_gop = gop_seconds == 0 ? default_gop : fps * gop_seconds;
 #ifdef RELAXDESK_VIDEO_LAB
     if (synthetic && detailed && !hevc && !av1 && fps == 60) {
         wchar_t value[16]{};
@@ -666,7 +670,7 @@ static int32_t create_video_encoder(int codec_kind, void* capture, uint32_t widt
     int hardware, uint32_t gop_seconds, uint32_t rate_control, uint32_t quality_qp, void** encoder, bool prepare = false,
     bool detailed = false, UINT buffer_ms = 0) {
     if (!encoder || !width || !height || (width & 1) || (height & 1) || width > 7680 || height > 4320 ||
-        fps < 1 || fps > 144 || bitrate < 100000 || bitrate > 100000000 || gop_seconds > 60 ||
+        fps < 1 || fps > 144 || bitrate < 100000 || bitrate > 100000000 || gop_seconds > 120 ||
         rate_control > 3 || quality_qp > 51 || (quality_qp != 0 && rate_control != 3) ||
         codec_kind < 0 || codec_kind > 3 || (codec_kind == 3 && (!capture || !hardware || prepare))) return E_INVALIDARG;
     *encoder = nullptr;
@@ -857,6 +861,81 @@ RD int32_t rd_encoder_quality_qp(void* encoder, uint32_t* qp) {
     });
 }
 
+static void upload_bgra(encoder_context& e, const uint8_t* data, uint32_t bytes) {
+    if (!e.synthetic) check(E_INVALIDARG, "BGRA upload only allowed for explicit synthetic test encoder");
+    if (!e.capture->texture) {
+        D3D11_TEXTURE2D_DESC desc{};
+        desc.Width = e.width; desc.Height = e.height; desc.MipLevels = desc.ArraySize = 1;
+        desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM; desc.SampleDesc.Count = 1;
+        desc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+        check(e.capture->graphics.device->CreateTexture2D(&desc, nullptr, &e.capture->texture), "synthetic BGRA texture");
+    }
+    auto upload_start = ticks();
+    e.capture->graphics.commands->UpdateSubresource(e.capture->texture.Get(), 0, nullptr, data, e.width * 4, 0);
+    e.timing.upload_submit_ms = elapsed_ms(upload_start);
+    e.timing.upload_bytes = bytes;
+    if (e.profile_open) e.capture->graphics.commands->End(e.upload_end.Get());
+}
+
+// FFmpeg owns the writable planes. Keep the D3D conversion and scale identical
+// to MFT and never expose a mapped texture beyond the capture thread.
+RD int32_t rd_nv12_create(void* capture, UINT width, UINT height, UINT fps, void** converter) {
+    if (!converter || !width || !height || (width & 1) || (height & 1) ||
+        width > 7680 || height > 4320 || !fps || fps > 144) return E_INVALIDARG;
+    *converter = nullptr;
+    return guarded([&] {
+        auto e = std::make_unique<encoder_context>(width, height, fps, 0, 0, 0);
+        e->hardware = true;
+        e->capture = static_cast<capture_context*>(capture);
+        if (!capture) {
+            e->synthetic = std::make_unique<capture_context>();
+            e->synthetic->graphics.create();
+            e->capture = e->synthetic.get();
+        }
+        e->capture->lifetime.verify();
+        e->init_video_input();
+        D3D11_TEXTURE2D_DESC desc{};
+        desc.Width = width; desc.Height = height;
+        desc.ArraySize = desc.MipLevels = desc.SampleDesc.Count = 1;
+        desc.Format = DXGI_FORMAT_NV12;
+        desc.Usage = D3D11_USAGE_STAGING;
+        desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+        check(e->capture->graphics.device->CreateTexture2D(&desc, nullptr, &e->nv12_readback), "NV12 staging");
+        *converter = e.release();
+    });
+}
+
+RD int32_t rd_nv12_read(void* converter, const uint8_t* bgra, UINT bytes, uint8_t* y, int y_stride, uint8_t* uv, int uv_stride) {
+    if (!converter || !y || !uv) return E_INVALIDARG;
+    return guarded([&] {
+        auto& e = *static_cast<encoder_context*>(converter);
+        e.lifetime.verify();
+        if (!e.nv12_readback || y_stride < static_cast<int>(e.width) || uv_stride < static_cast<int>(e.width) ||
+            (bgra && bytes != e.width * e.height * 4) || (!bgra && e.synthetic)) check(E_INVALIDARG, "NV12 input");
+        e.begin_timing();
+        if (bgra) upload_bgra(e, bgra, bytes);
+        else if (e.profile_open) e.capture->graphics.commands->End(e.upload_end.Get());
+        auto sample = e.gpu_sample();
+        ComPtr<IMFMediaBuffer> buffer;
+        ComPtr<IMFDXGIBuffer> dxgi;
+        ComPtr<ID3D11Texture2D> texture;
+        check(sample->GetBufferByIndex(0, &buffer), "NV12 buffer");
+        check(buffer.As(&dxgi), "NV12 DXGI");
+        check(dxgi->GetResource(IID_PPV_ARGS(&texture)), "NV12 texture");
+        auto ctx = e.capture->graphics.commands.Get();
+        ctx->CopyResource(e.nv12_readback.Get(), texture.Get());
+        D3D11_MAPPED_SUBRESOURCE map{};
+        check(ctx->Map(e.nv12_readback.Get(), 0, D3D11_MAP_READ, 0, &map), "NV12 readback");
+        auto src = static_cast<const uint8_t*>(map.pData);
+        for (UINT row = 0; row < e.height; ++row, src += map.RowPitch)
+            memcpy(y + row * y_stride, src, e.width);
+        for (UINT row = 0; row < e.height / 2; ++row, src += map.RowPitch)
+            memcpy(uv + row * uv_stride, src, e.width);
+        ctx->Unmap(e.nv12_readback.Get(), 0);
+        e.finish_timing();
+    });
+}
+
 RD int32_t rd_encoder_frame(void* encoder, int64_t time, int force, const uint8_t** data, uint32_t* bytes, int* key, int64_t* output_time) {
     if (!encoder || !data || !bytes || !key || !output_time) return E_INVALIDARG;
     HRESULT result = S_OK;
@@ -883,19 +962,7 @@ RD int32_t rd_encoder_bgra(void* encoder, const uint8_t* data, uint32_t bytes, i
         if (bytes != static_cast<uint64_t>(e.width) * e.height * 4) check(E_INVALIDARG, "BGRA encoder input");
         e.begin_timing();
         if (e.hardware) {
-            if (!e.synthetic) check(E_INVALIDARG, "BGRA upload only allowed for explicit synthetic test encoder");
-            if (!e.capture->texture) {
-                D3D11_TEXTURE2D_DESC desc{};
-                desc.Width = e.width; desc.Height = e.height; desc.MipLevels = desc.ArraySize = 1;
-                desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM; desc.SampleDesc.Count = 1;
-                desc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
-                check(e.capture->graphics.device->CreateTexture2D(&desc, nullptr, &e.capture->texture), "synthetic BGRA texture");
-            }
-            auto upload_start = ticks();
-            e.capture->graphics.commands->UpdateSubresource(e.capture->texture.Get(), 0, nullptr, data, e.width * 4, 0);
-            e.timing.upload_submit_ms = elapsed_ms(upload_start);
-            e.timing.upload_bytes = bytes;
-            if (e.profile_open) e.capture->graphics.commands->End(e.upload_end.Get());
+            upload_bgra(e, data, bytes);
             auto sample = e.gpu_sample();
 #ifdef RELAXDESK_QSV_LAB
             if (e.qsv) {

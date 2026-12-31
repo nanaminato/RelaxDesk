@@ -149,7 +149,8 @@ internal sealed partial class RemoteDesktopSession
                     },
                     allowScaling: client.SupportsVideoScaling, initialLimits: client.VideoLimits,
                     negotiatedPreferences: offeredPreferences, relayBootstrap: client.RelayBootstrap,
-                    probeStartup: !OriginalPicture)
+                    probeStartup: !OriginalPicture,
+                    recommendationGop: NetworkRecommendations && !OriginalPicture ? VideoProfile.GopSeconds : null)
                 : throw new InvalidDataException("Host does not support video settings");
 
         var audioVideoClock = new AudioPlaybackClock();

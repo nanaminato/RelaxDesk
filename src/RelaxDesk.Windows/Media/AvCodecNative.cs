@@ -1,3 +1,5 @@
+using RelaxDesk.Core.Media;
+using RelaxDesk.Windows.Interop;
 using System.Globalization;
 using System.Runtime.InteropServices;
 
@@ -16,6 +18,7 @@ internal static unsafe class AvCodecNative
     // FFmpeg AVPixelFormat constants (stable across FFmpeg 6/7/8/9, libavutil 58-60).
     internal const int AvPixFmtYuv444P = 5;
     internal const int AvPixFmtBgr24 = 3;
+    internal const int AvPixFmtNv12 = 23;
     internal const int AvPixFmtBgra = 28;
     internal const int AvPixFmtGbrp = 82;
 
@@ -30,7 +33,7 @@ internal static unsafe class AvCodecNative
 
     private static readonly object LoadSync = new();
     private static AvApi? _loaded;
-    private static bool _probed;
+    private static volatile bool _probed;
 
     internal static bool IsAvailable => TryLoad() is not null;
 
@@ -42,8 +45,8 @@ internal static unsafe class AvCodecNative
         lock (LoadSync)
         {
             if (_probed) return _loaded;
-            _probed = true;
             _loaded = LoadCore();
+            _probed = true;
             return _loaded;
         }
     }
@@ -73,8 +76,7 @@ internal static unsafe class AvCodecNative
             Environment.GetEnvironmentVariable(DirectoryVariable) ?? "",
             AppContext.BaseDirectory,
             Path.Combine(AppContext.BaseDirectory, "ffmpeg-shared"),
-            Path.Combine(AppContext.BaseDirectory, "ffmpeg"),
-            ""
+            Path.Combine(AppContext.BaseDirectory, "ffmpeg")
         ];
 
         (string avcodec, string avutil, string swscale, string swresample)[] candidates =
@@ -88,6 +90,8 @@ internal static unsafe class AvCodecNative
 
         foreach (string dir in searchDirs)
         {
+            // The default encoder must not probe the working directory or PATH.
+            if (!Path.IsPathFullyQualified(dir)) continue;
             foreach (var (codecName, utilName, swsName, swrName) in candidates)
             {
                 if (!TryLoadLibrary(dir, utilName, out nint utilLib)) continue;
@@ -122,8 +126,6 @@ internal static unsafe class AvCodecNative
     private static bool TryLoadLibrary(string dir, string fileName, out nint handle)
     {
         handle = 0;
-        if (string.IsNullOrEmpty(dir))
-            return NativeLibrary.TryLoad(fileName, out handle);
         string full = Path.Combine(dir, fileName);
         return File.Exists(full) && NativeLibrary.TryLoad(full, out handle);
     }
@@ -388,6 +390,19 @@ internal static unsafe class AvCodecNative
             catch (IOException) { return null; }
         }
 
+        public static InProcessEncoder? TryOpenQsv(int width, int height, int fps, int bitrate, int gop, bool hevc)
+        {
+            var options = new Dictionary<string, string>()
+            {
+                ["async_depth"] = "1", ["forced_idr"] = "1",
+                ["adaptive_i"] = "0", ["preset"] = "veryfast", ["int_ref_type"] = "vertical",
+                ["int_ref_cycle_size"] = "30", ["int_ref_cycle_dist"] = "180", ["recovery_point_sei"] = "1",
+                ["color_primaries"] = "bt709", ["color_trc"] = "bt709", ["colorspace"] = "bt709", ["color_range"] = "tv"
+            };
+            if (!hevc) options["look_ahead"] = "0";
+            return TryCreate(hevc ? "hevc_qsv" : "h264_qsv", AvPixFmtNv12, width, height, fps, gop, bitrate, 1, options);
+        }
+
         private void Open()
         {
             nint namePtr = Marshal.StringToCoTaskMemUTF8(_encoderName);
@@ -415,7 +430,14 @@ internal static unsafe class AvCodecNative
                     ch->RcMaxRate = _maxBitrate;
                     ch->RcBufferSize = Math.Max(2_000_000, _maxBitrate / 4);
                 }
-                foreach (var (k, v) in _extraOptions) _api.SetOption(_ctx, k, v);
+                if (_targetPixFmt == AvPixFmtNv12)
+                {
+                    ch->TimeBase = new AvRational(1, 90000);
+                    ch->BitRate = ch->RcBufferSize = _maxBitrate;
+                }
+                foreach (var (k, v) in _extraOptions)
+                    if (_api.SetOption(_ctx, k, v) < 0 && _targetPixFmt == AvPixFmtNv12)
+                        throw new IOException($"Unsupported QSV option {k}");
 
                 int rc = _api.Open2(_ctx, codec, null);
                 if (rc < 0) throw new IOException($"avcodec_open2 failed ({rc}) for {_encoderName}");
@@ -430,6 +452,7 @@ internal static unsafe class AvCodecNative
                 fh->Format = _targetPixFmt;
                 if (_api.FrameGetBuffer(_frame, 32) < 0) throw new IOException("av_frame_get_buffer failed");
 
+                if (_targetPixFmt == AvPixFmtNv12) return;
                 _sws = _api.SwsGetContext(_width, _height, AvPixFmtBgra, _width, _height, _targetPixFmt,
                     SwsFastBilinear, 0, 0, 0);
                 if (_sws == 0) throw new IOException("sws_getContext failed");
@@ -462,7 +485,27 @@ internal static unsafe class AvCodecNative
                 _api.SwsScale(_sws, srcData, srcStride, 0, _height, dstData, dstStride);
             }
 
-            fh->Pts = _pts++;
+            return Submit(forceKeyFrame);
+        }
+
+        public EncodedVideo EncodeQsv(nint converter, byte[]? pixels, long timestamp, bool force)
+        {
+            if (_api.FrameMakeWritable(_frame) < 0) throw new IOException("QSV frame unavailable");
+            var fh = (AvFrameHead*)_frame;
+            NativeMethods.Check(NativeMethods.rd_nv12_read(converter, pixels, (uint)(pixels?.Length ?? 0),
+                (nint)fh->Data[0], fh->LineSize[0], (nint)fh->Data[1], fh->LineSize[1]));
+            var (data, _) = Submit(force);
+            // Recovery point SEI can carry AV_PKT_FLAG_KEY without an IDR.
+            var (idr, independent, _) = VideoRefreshHeader.Inspect(data, _encoderName == "hevc_qsv");
+            if ((force || idr || _pts == 1) && !independent)
+                throw new IOException("QSV missing independent video bootstrap");
+            return new(data, idr, timestamp);
+        }
+
+        private (byte[] Data, bool KeyFrame) Submit(bool forceKeyFrame)
+        {
+            var fh = (AvFrameHead*)_frame;
+            fh->Pts = _targetPixFmt == AvPixFmtNv12 ? _pts++ * 90000 / _fps : _pts++;
             fh->PictType = forceKeyFrame ? AvPictureTypeI : AvPictureTypeNone;
 
             int send = _api.SendFrame(_ctx, _frame);
@@ -473,7 +516,10 @@ internal static unsafe class AvCodecNative
             try
             {
                 var ph = (AvPacketHead*)_pkt;
-                if (ph->Size <= 0 || ph->Data is null) throw new IOException("Empty packet from libavcodec");
+                if (_targetPixFmt == AvPixFmtNv12 && ph->Pts != fh->Pts)
+                    throw new IOException("QSV reordered the input frame");
+                if (ph->Size is <= 0 or > 32 * 1024 * 1024 || ph->Data is null)
+                    throw new IOException("Invalid packet size from libavcodec");
                 var output = new byte[ph->Size];
                 Marshal.Copy((nint)ph->Data, output, 0, ph->Size);
                 bool key = (ph->Flags & AvPktFlagKey) != 0;

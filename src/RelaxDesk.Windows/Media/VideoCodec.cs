@@ -33,6 +33,9 @@ public sealed class H264Encoder : IDisposable
 {
     private sealed class Context : ThreadOwned
     {
+        public Context(DxgiCaptureBackend? capture, int width, int height, int fps) =>
+            NativeMethods.Check(NativeMethods.rd_nv12_create(capture?.NativeContext ?? 0, (uint)width, (uint)height, (uint)fps, out Handle));
+
         public Context(nint prepared) => Handle = prepared;
 
         public Context(DxgiCaptureBackend? capture, int width, int height, bool hardware, int fps, int bitrate, int gopSeconds,
@@ -126,12 +129,39 @@ public sealed class H264Encoder : IDisposable
     private readonly Context _context;
     public bool Hardware { get; }
     public bool HevcHdr { get; }
-    public string Name => Marshal.PtrToStringUTF8(NativeMethods.rd_encoder_name(_context.Value)) ?? "unknown";
+    private readonly AvCodecNative.InProcessEncoder? _qsv;
+    private readonly bool _hevc;
+    public bool UsesQsv => _qsv is not null;
+    public string Name => UsesQsv ? (_hevc ? "FFmpeg-hevc_qsv-vertical" : "FFmpeg-h264_qsv-vertical") : Marshal.PtrToStringUTF8(NativeMethods.rd_encoder_name(_context.Value)) ?? "unknown";
     public EncodeTiming Timing { get { NativeMethods.Check(NativeMethods.rd_encoder_timing(_context.Value, out var timing)); return timing; } }
     public H264Encoder(DxgiCaptureBackend? capture, int width, int height, bool hardware, int fps = 30, int bitrate = 8_000_000,
         int gopSeconds = 0, VideoRateControlPreference rateControl = VideoRateControlPreference.Auto, int qualityQp = 0, bool hevc = false, bool av1 = false, bool hdr = false,
-        int? diagnosticBufferMs = null)
+        int? diagnosticBufferMs = null, bool qsvIntraRefresh = false)
     {
+        if (qsvIntraRefresh && gopSeconds is >= 30 and <= VideoProfile.MaximumGopSeconds && hardware && !av1 && !hdr &&
+            rateControl is VideoRateControlPreference.Auto or VideoRateControlPreference.ConstantBitrate)
+        {
+            var qsv = AvCodecNative.InProcessEncoder.TryOpenQsv(width, height, fps, bitrate, checked(fps * gopSeconds), hevc);
+            if (qsv is not null)
+            {
+                try
+                {
+                    _context = new(capture, width, height, fps);
+                    _hevc = hevc;
+                    _qsv = qsv;
+                    Hardware = true;
+                    return;
+                }
+                catch (Exception error) when (error is ExternalException or EntryPointNotFoundException)
+                {
+                    // The MFT path can still work without the NV12 readback entry point.
+                }
+                finally
+                {
+                    if (_qsv is null) qsv.Dispose();
+                }
+            }
+        }
         _detailed = diagnosticBufferMs.HasValue;
         _context = new(capture, width, height, hardware, fps, bitrate, gopSeconds, rateControl, qualityQp, hevc, av1, hdr, diagnosticBufferMs);
         Hardware = hardware;
@@ -140,10 +170,11 @@ public sealed class H264Encoder : IDisposable
     public int? ReadGopFrames() => ReadGopFrames(diagnostic: false);
     public int? ReadGopFrames(bool diagnostic)
     {
+        if (UsesQsv) return null;
         try
         {
             int result = NativeMethods.rd_encoder_gop_frames(_context.Value, out uint frames);
-            return result == 0 && frames >= 1 && frames <= (diagnostic ? 65535u : 1440u) ? (int)frames : null;
+            return result == 0 && frames >= 1 && frames <= (diagnostic ? 65535u : 144u * VideoProfile.MaximumGopSeconds) ? (int)frames : null;
         }
         catch (EntryPointNotFoundException) { return null; }
     }
@@ -161,12 +192,14 @@ public sealed class H264Encoder : IDisposable
 
     public int SetBitrateStatus(int bitrate)
     {
+        if (UsesQsv) return unchecked((int)0x80004001); // Rebuild at the new target with an IDR.
         try { return NativeMethods.rd_encoder_set_bitrate(_context.Value, checked((uint)bitrate)); }
         catch (EntryPointNotFoundException error) { return error.HResult; }
     }
 
     public EncoderRateControl? ReadRateControl()
     {
+        if (UsesQsv) return null;
         try
         {
             if (NativeMethods.rd_encoder_rate_control(_context.Value, out uint mode, out uint mean, out uint media,
@@ -188,17 +221,29 @@ public sealed class H264Encoder : IDisposable
 
     public EncodedVideo? EncodeGpu(long timestamp, bool forceKeyFrame)
     {
+        if (UsesQsv) return EncodeQsv(null, timestamp, forceKeyFrame);
         int hr = NativeMethods.rd_encoder_frame(_context.Value, timestamp, forceKeyFrame ? 1 : 0, out var data, out var bytes, out int key, out long time);
         NativeMethods.Check(hr);
         return hr == 1 ? null : Output(data, bytes, key, time);
     }
     public EncodedVideo? EncodeBgra(byte[] pixels, long timestamp, bool forceKeyFrame = false)
     {
+        if (UsesQsv) return EncodeQsv(pixels, timestamp, forceKeyFrame);
         int hr = NativeMethods.rd_encoder_bgra(_context.Value, pixels, (uint)pixels.Length, timestamp, forceKeyFrame ? 1 : 0, out var data, out var bytes, out int key, out long time);
         NativeMethods.Check(hr);
         return hr == 1 ? null : Output(data, bytes, key, time);
     }
-    public void Dispose() => _context.Dispose();
+    private EncodedVideo EncodeQsv(byte[]? pixels, long timestamp, bool force)
+    {
+        try { return _qsv!.EncodeQsv(_context.Value, pixels, timestamp, force); }
+        catch (IOException error) { throw new ExternalException(error.Message, error); }
+    }
+
+    public void Dispose()
+    {
+        _context.Dispose();
+        _qsv?.Dispose();
+    }
 }
 
 // GPU decode/color conversion with one explicit readback for WPF Image; CPU decode remains selectable.

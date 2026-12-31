@@ -28,7 +28,9 @@ public sealed record ViewerPreferences
     public VideoScalingFilter ScalingFilter { get; init; }
     public VideoDecodeMode DecodeMode { get; init; }
     public VideoEncoderPreference EncoderPreference { get; init; }
-    public int VideoGopSeconds { get; init; }
+    public int VideoGopSeconds { get; init; } = VideoProfile.MaximumGopSeconds;
+    public bool QsvIntraRefresh { get; init; } = true;
+    public bool NetworkRecommendations { get; init; } = true;
     public VideoRateControlPreference VideoRateControl { get; init; }
     public int VideoQualityQp { get; init; }
     public VideoExperiencePreset ExperiencePreset { get; init; }

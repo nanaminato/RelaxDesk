@@ -29,7 +29,9 @@ public static class VideoExperiencePresets
             RgbLossless = false,
             H264444 = chroma444,
             EncoderPreference = encoder,
-            VideoGopSeconds = 0,
+            VideoGopSeconds = preset is VideoExperiencePreset.LowBandwidth or VideoExperiencePreset.Compatibility
+                ? 0 : VideoProfile.MaximumGopSeconds,
+            QsvIntraRefresh = preset is not (VideoExperiencePreset.LowBandwidth or VideoExperiencePreset.Compatibility),
             VideoQualityQp = 0,
             VideoRateControl = preset switch
             {

@@ -372,6 +372,7 @@ public sealed partial class RemoteSessionActivity : Activity, ISurfaceHolderCall
 
     void StopSession()
     {
+        RemoveRefreshBanner();
         manager?.Stop();
         inputRouter?.ExitPointerCapture();
         ResetTouchInput();

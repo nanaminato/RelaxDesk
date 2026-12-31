@@ -1,4 +1,6 @@
 using System.IO;
+using System.Windows;
+using RelaxDesk.Core.Localization;
 using RelaxDesk.Core.Connection;
 using RelaxDesk.Core.Media;
 using RelaxDesk.Core.Protocol;
@@ -8,6 +10,7 @@ namespace RelaxDesk.Viewer.Connection;
 
 public sealed partial class ViewerWindow
 {
+    private NetworkRefreshAdvisor _refreshAdvisor = new();
     private ViewerVideoSettings? _videoSettingsSession;
     private MediaCodec? _settingsCodec;
     private bool _restoreVideoPreferences;
@@ -28,6 +31,7 @@ public sealed partial class ViewerWindow
 
     private void BeginVideoSettings(SessionClient connection, ViewerPreferences videoPreferences, int? initialAutomaticHeight)
     {
+        _refreshAdvisor = new();
         _videoSettingsSession = connection.VideoVersion == VideoSettingsProtocol.Version
             ? new(connection.VideoSettings!, initialLimits: connection.VideoLimits, allowScaling: connection.SupportsVideoScaling) : null;
         _allowVideoScaling = connection.SupportsVideoScaling;
@@ -54,7 +58,7 @@ public sealed partial class ViewerWindow
             : target;
     }
 
-    private void EndVideoSettings(){_videoSettingsSession=null;_allowVideoScaling=false;_sessionVideoPreferences=null;_settingsCodec=null;_videoMenuState=null;_restoreVideoPreferences=false;_qualityRecovery=new();_automaticQuality=new();_followWindowResolution=false;_windowResolutionPending=false;_windowResolutionLimit=null;_automaticResolutionLimit=null;_windowResolutionTimer?.Stop();}
+    private void EndVideoSettings(){refreshSuggestion.Visibility = Visibility.Collapsed;_videoSettingsSession=null;_allowVideoScaling=false;_sessionVideoPreferences=null;_settingsCodec=null;_videoMenuState=null;_restoreVideoPreferences=false;_qualityRecovery=new();_automaticQuality=new();_followWindowResolution=false;_windowResolutionPending=false;_windowResolutionLimit=null;_automaticResolutionLimit=null;_windowResolutionTimer?.Stop();}
 
     private bool AcceptVideoFrame(MediaFrame frame)
     {
@@ -78,6 +82,7 @@ public sealed partial class ViewerWindow
                                                                              desired.EncoderPreference != active.EncoderPreference || desired.DecodeMode != active.DecodeMode ||
                                                                              desired.Gpu != active.Gpu || desired.VerticalSync != active.VerticalSync || desired.ScalingFilter != active.ScalingFilter ||
                                                                              desired.VideoGopSeconds != active.VideoGopSeconds ||
+                                                                             desired.QsvIntraRefresh != active.QsvIntraRefresh ||
                                                                              desired.VideoRateControl != active.VideoRateControl || desired.VideoQualityQp != active.VideoQualityQp);
 
     private void ChangeSessionPreset(VideoExperiencePreset preset)
@@ -126,7 +131,7 @@ public sealed partial class ViewerWindow
         RequestVideoSettings(model.Current.FramesPerSecond, model.Current.Bitrate, maximumHeight);
     }
 
-    private void RequestVideoSettings(int fps, int bitrate, int? maximumHeight = null, bool automaticAdjustment = false)
+    private void RequestVideoSettings(int fps, int bitrate, int? maximumHeight = null, bool automaticAdjustment = false, NetworkRefresh? refresh = null)
     {
         var model=_videoSettingsSession;if(model is null||!model.Ready||_session is null||_session.IsCancellationRequested)return;
         var current = model.Current;
@@ -135,11 +140,11 @@ public sealed partial class ViewerWindow
             maximumHeight = Math.Min(maximumHeight ?? cap, cap);
         if (_followWindowResolution && _windowResolutionLimit is int windowLimit)
             maximumHeight = Math.Min(maximumHeight ?? windowLimit, windowLimit);
-        var desired = new VideoSettings(fps, bitrate, current.Generation, maximumHeight);
+        var desired = new VideoSettings(fps, bitrate, current.Generation, maximumHeight, refresh ?? current.Refresh);
         var projected = automaticAdjustment ? model.ApplyKnownHostLimits(desired) : desired;
         if (projected != current)
         {
-            var request=model.Request(fps,bitrate,maximumHeight);
+            var request=model.Request(fps,bitrate,maximumHeight,desired.Refresh);
             model.BindRequestSequence(++_sequence);
             if(!_outgoing.TryWrite(new(VideoSettingsProtocol.RequestKind,_sequence,VideoVersion:VideoSettingsProtocol.Version,VideoSettings:request)))_session.Cancel();
         }
@@ -284,8 +289,44 @@ public sealed partial class ViewerWindow
         RequestVideoSettings(target.FramesPerSecond, target.Bitrate, target.MaximumHeight, automaticAdjustment: true);
     }
 
+    private void DismissRefresh(object sender, RoutedEventArgs e)
+    {
+        _refreshAdvisor.Dismiss();
+        refreshSuggestion.Visibility = Visibility.Collapsed;
+    }
+
+    private void ApplyRefresh(object sender, RoutedEventArgs e)
+    {
+        if (_preferences.NetworkRecommendations && _refreshAdvisor.Offer is { } offer &&
+            _videoSettingsSession is { Ready: true } model && MediaProtocol.IsStandardVideo(_settingsCodec))
+        {
+            var current = model.Current;
+            RequestVideoSettings(current.FramesPerSecond, current.Bitrate, current.MaximumHeight,
+                automaticAdjustment: true, refresh: offer);
+            DismissRefresh(sender, e);
+        }
+    }
+
+    private void ObserveRefreshSuggestion(ConnectionQualitySample sample)
+    {
+        if (!_preferences.NetworkRecommendations || _videoSettingsSession is not { } model ||
+            _sessionVideoPreferences is not { } profile || !MediaProtocol.IsStandardVideo(_settingsCodec))
+        {
+            refreshSuggestion.Visibility = Visibility.Collapsed;
+            return;
+        }
+        _refreshAdvisor.Observe(sample, model.Current.GopSeconds(profile.VideoGopSeconds));
+        if (model.Ready && _refreshAdvisor.Offer is { } offer)
+        {
+            refreshSuggestionText.Text = Strings.Get(offer == NetworkRefresh.Weak ? "Viewer.RefreshWeak" : "Viewer.RefreshStable");
+            refreshSuggestion.Visibility = Visibility.Visible;
+        }
+        else refreshSuggestion.Visibility = Visibility.Collapsed;
+    }
+
     private void ObserveAutomaticVideoQuality(ConnectionQualitySample sample)
     {
+        ObserveRefreshSuggestion(sample);
         if (sample.Relay && _allowVideoScaling && MediaProtocol.IsStandardVideo(_settingsCodec))
         {
             _relayBudget ??= new(startup: false);

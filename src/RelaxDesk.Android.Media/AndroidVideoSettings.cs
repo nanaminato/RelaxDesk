@@ -39,9 +39,29 @@ public sealed record AndroidVideoPreferences(int FramesPerSecond = 30, int Bitra
 // A desired change waits for presentation + acknowledgement + protocol cooldown.
 public sealed class AndroidVideoSettings(VideoSettings initial, AndroidVideoPreferences preferences,
     Action<Packet> send, TimeProvider? clock = null, bool allowScaling = false,
-    VideoPolicyLimits initialLimits = VideoPolicyLimits.None, AndroidVideoPreferences? negotiatedPreferences = null, bool relayBootstrap = false, bool probeStartup = false)
+    VideoPolicyLimits initialLimits = VideoPolicyLimits.None, AndroidVideoPreferences? negotiatedPreferences = null, bool relayBootstrap = false, bool probeStartup = false,
+    int? recommendationGop = null)
 {
     readonly object sync = new();
+    readonly NetworkRefreshAdvisor advisor = new(clock);
+    public NetworkRefresh? Recommendation
+    {
+        get { lock (sync) return model.Ready && !restore ? advisor.Offer : null; }
+    }
+
+    public void DismissRecommendation() { lock (sync) advisor.Dismiss(); }
+
+    public void ApplyRecommendation(NetworkRefresh offer)
+    {
+        lock (sync)
+        {
+            if (Recommendation != offer) return;
+            var current = model.Current;
+            send(new Packet(VideoSettingsProtocol.RequestKind, VideoVersion: VideoSettingsProtocol.Version,
+                VideoSettings: model.Request(current.FramesPerSecond, current.Bitrate, current.MaximumHeight, offer)));
+            advisor.Dismiss();
+        }
+    }
     readonly ViewerVideoSettings model = new(initial, clock, initialLimits, allowScaling);
     AndroidVideoPreferences desired = preferences.Validate();
     AutomaticVideoQuality automatic = new();
@@ -188,6 +208,7 @@ public sealed class AndroidVideoSettings(VideoSettings initial, AndroidVideoPref
     {
         lock (sync)
         {
+            if (recommendationGop is int gop) advisor.Observe(sample, model.Current.GopSeconds(gop));
             if (desired.Automatic && model.Ready && !restore && !recovery.Active &&
                 automatic.ObserveNarrowLink(sample, model.Current, allowScaling && desired.AllowResolutionReduction) is { } fast &&
                 model.ApplyKnownHostLimits(fast) != model.Current)
@@ -251,6 +272,7 @@ public sealed class AndroidVideoSettings(VideoSettings initial, AndroidVideoPref
     }
     void Request(VideoSettings target)
     {
+        target = target with { Refresh = model.Current.Refresh };
         if (target == model.Current) return;
         send(new Packet(VideoSettingsProtocol.RequestKind, VideoVersion: VideoSettingsProtocol.Version,
             VideoSettings: model.Request(target.FramesPerSecond, target.Bitrate, target.MaximumHeight)));

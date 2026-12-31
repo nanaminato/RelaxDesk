@@ -110,6 +110,8 @@ struct encoder_context {
     void resolve_gpu();
     void begin_timing();
     void finish_timing();
+    ComPtr<ID3D11Texture2D> nv12_readback;
+    void init_video_input();
     void init_hlsl_color();
     void initialize(capture_context* c, bool hw, UINT bitrate, settings_probe probe = settings_probe::none);
     bool confirms_peak_vbr(UINT bitrate) const;

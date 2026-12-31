@@ -2,6 +2,43 @@
 
 2026-12-30，基于 1c10220f。沿用[换路实验](VIDEO-KEY-HANDOFF.md)的 N90 RelaxNetLab、USB 转发、SM-X510 平板和独立 VideoLab 包。源为 1920×1080 匀速滚动小字，60 FPS、20 Mbps 协商上限。保留真实码率自适应、修复分片和 UDP → TCP/TLS → UDP 换路。网关、Host 与平板的时钟独立。
 
+## 正式设置复测（2026-12-31）
+
+本节使用正式 Host 和视频设置协议 7。下文 12 月 30 日的实验 Host、65535 帧 QSV 参数和默认值结论仅针对当时的版本。现有连接端的新配置默认选择 120 秒 GOP、优先 QSV 和网络建议。设置与回退条件见[架构说明](../ARCHITECTURE.md#长-gop-与会话内网络建议)。
+
+Windows 本机 1280×720、60 FPS 合成输入，H.264 与 H.265 的 MFT 对 7200 帧请求均回读 7200。未找到可用的 AV1 MFT 硬编。改用短 GOP，启用 QSV 偏好时也正确回读了 MFT 180 帧。
+
+正式 FFmpeg QSV 后端以 8 Mbps 编解码 H.264、H.265 各 240 帧，均解码 240 帧。每组只有第 0 和 210 帧是独立 IDR，第二张也能让新建的解码器从零开始。H.264 观察到 1 个非独立恢复点。H.265 成功设置刷新参数，去尾零后第 150–179、180–209 帧的总字节分别为 1273 和 5530，未观察到恢复点 SEI，不能仅凭字节变化确认驱动按列刷新。两者均通过 GPU 上传合成画面，未实测物理桌面切屏、HDR 或其他 GPU。
+
+RelaxNetLab 与 SM-X510 各轮测量 22 秒，使用同一 1080p 滚动图和真实硬件解码。G120 请求 120 秒 GOP，关闭 QSV。Q 同样请求 120 秒并启用 QSV。A 为原有的 MFT 180 帧对照。两档弱网的时序同[短时弱网](#短时弱网)。六轮均确认网关清理成功。
+
+| 场景 | 组 | 释放 FPS | 强制 K | 低谷 / 严重 ms | 冻结 ms | 至清晰 ms | 控制 P95 ms |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 100 Mbps | G120 | 48.86 | 2 | 1045 / 416 | 678 | 1963 | 63.48 |
+| 100 Mbps | Q | 55.09 | 1 | 1451 / 0 | 421 | 95 | 25.14 |
+| 5 Mbps | A | 35.82 | 3 | 1752 / 615 | 2866 | 3697 | 130.03 |
+| 5 Mbps | Q | 40.50 | 3 | 719 / 156 | 2809 | 3687 | 157.82 |
+| 1 Mbps | A | 33.64 | 3 | 5903 / 737 | 2293 | 2404 | 889.55 |
+| 1 Mbps | Q | 36.91 | 6 | 5228 / 725 | 2826 | 2466 | 1034.45 |
+
+100 Mbps 的 Q 组在预热阶段换路，实测目标降至 11.24 Mbps，低谷全部落在重建强制 IDR 段。G120 保持 20 Mbps。两组均未跨越标称 GOP。冻结包含统计窗口边界，至清晰只在有相邻帧的间隔计算。短时弱网四轮均从 UDP 切至 TCP/TLS 后返回 UDP。5 Mbps 下 Q 组严重模糊减少，但两档控制 P95 均升高。1 Mbps 下 Q 组冻结增加 23.2%。单轮不足以归因，**未通过弱网不退化验收**。2 秒注入没有达到持续 12 秒建议阈值。提示、点击、确认和代次切换分别通过模拟网络样本覆盖，未在平板完整前台界面点按。
+
+### 复测正式版
+
+按[实机实验](VIDEO-NETLAB.md#复现)准备网关、原生 DLL、Windows 测试入口和独立 VideoLab APK。开发环境设置 `RELAXDESK_AVCODEC_DIR` 指向已校验的 FFmpeg 9.1 共享 DLL 绝对目录，角色包使用自带的 `ffmpeg-shared`。使用正式 Host，不加 `-EncoderLab`。每个场景选择新输出目录。
+
+```powershell
+dotnet src/RelaxDesk.Tests/bin/Release/net11.0-windows/RelaxDesk.Tests.dll --qsv-refresh
+$lab = @{ Peer=$peer; Usb=$true; AdbTransport=$transport; AutoPath=$true; Seconds=22 }
+./scripts/netlab/video.ps1 @lab -BlurGroup Q -Rate 100 -Loss 0 -Delay 0 -OutputDirectory artifacts/refresh-defaults/Q
+./scripts/netlab/video.ps1 @lab -BlurGroup G120 -Rate 100 -Loss 0 -Delay 0 -OutputDirectory artifacts/refresh-defaults/G120
+foreach ($group in 'A','Q') {
+    ./scripts/netlab/video.ps1 @lab -BlurGroup $group -Event weak -Rate 5 -Loss 5 -Delay 60 -ExtraUdpDelay30 -OutputDirectory "artifacts/refresh-defaults/weak-$group"
+    ./scripts/netlab/video.ps1 @lab -BlurGroup $group -Event weak -Rate 1 -Loss 1 -Delay 40 -OutputDirectory "artifacts/refresh-defaults/weak1-$group"
+}
+python scripts/netlab/blur.py (Get-ChildItem artifacts/refresh-defaults/*/*.log).FullName
+```
+
 ## 如何判读
 
 - 预热 15 秒后记录 Android 解码释放与 PixelCopy 样本。固定与移动文字区 MAE 均达到 1.5 时记作低谷，均达到 5 时计入严重模糊。按相邻采样间隔估算时长。冻结为每个释放间隔超过 250 ms 的部分之和，包含窗口两端。零表示样本中未观测到。阈值只用于这张合成图。

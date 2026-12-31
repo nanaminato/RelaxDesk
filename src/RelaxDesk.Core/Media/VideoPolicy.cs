@@ -41,7 +41,7 @@ public sealed record VideoPolicy(int? MaximumFramesPerSecond = null, int? Maximu
     public static bool ValidGrant(VideoSettings requested, VideoSettings granted, VideoPolicyLimits limits, bool scaling)
     {
         int? requestedHeight = scaling ? requested.MaximumHeight : null;
-        if (!scaling && granted.MaximumHeight is not null ||
+        if (requested.Refresh != granted.Refresh || !scaling && granted.MaximumHeight is not null ||
             granted.FramesPerSecond > requested.FramesPerSecond || granted.Bitrate > requested.Bitrate ||
             requestedHeight is int cap && (granted.MaximumHeight is null || granted.MaximumHeight > cap))
             return false;

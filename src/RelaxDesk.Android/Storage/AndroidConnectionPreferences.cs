@@ -30,6 +30,8 @@ internal static class AndroidConnectionPreferences
     const string KeyForceSdr = "force_sdr";
     const string KeyEncoderPreference = "encoder_preference";
     const string KeyCodecPriority = "codec_priority";
+    const string KeyQsv = "qsv_intra_refresh";
+    const string KeyRecommendations = "network_recommendations";
     const string KeyGopSeconds = "gop_seconds";
     const string KeyRateControl = "rate_control";
     const string KeyQualityQp = "quality_qp";
@@ -37,7 +39,7 @@ internal static class AndroidConnectionPreferences
     public static readonly int[] FrameRates = [5, 10, 15, 24, 30, 45, 60, 90, 120, 144];
     public static readonly int[] Bitrates = [1_000_000, 2_000_000, 4_000_000, 6_000_000, 8_000_000, 12_000_000, 16_000_000, 20_000_000, 30_000_000, 50_000_000, 100_000_000];
     public static readonly int?[] MaximumHeights = [null, 2160, 1440, 1080, 720];
-    public static readonly int[] GopSecondsOptions = [0, 1, 2, 3, 5, 10];
+    public static readonly int[] GopSecondsOptions = VideoProfile.GopChoices;
     public static readonly int[] QualityQpOptions = [0, 18, 22, 26, 30, 34, 38];
     public static readonly AutoCodecPriority[] CodecPriorities =
     [
@@ -96,6 +98,20 @@ internal static class AndroidConnectionPreferences
         editor.Apply();
     }
 
+    public static bool RecommendationsEnabled(Context context)
+    {
+        using var prefs = context.GetSharedPreferences(PrefsName, FileCreationMode.Private);
+        return prefs?.GetBoolean(KeyRecommendations, true) ?? true;
+    }
+
+    public static void SetRecommendations(Context context, bool enabled)
+    {
+        using var prefs = context.GetSharedPreferences(PrefsName, FileCreationMode.Private);
+        using var editor = prefs?.Edit();
+        editor?.PutBoolean(KeyRecommendations, enabled);
+        editor?.Apply();
+    }
+
     public static VideoProfile ReadVideoProfile(Context context)
     {
         using var prefs = context.GetSharedPreferences(PrefsName, FileCreationMode.Private);
@@ -106,8 +122,8 @@ internal static class AndroidConnectionPreferences
         var priority = (AutoCodecPriority)prefs.GetInt(KeyCodecPriority, (int)AutoCodecPriority.Av1HevcH264);
         if (Array.IndexOf(CodecPriorities, priority) < 0) priority = AutoCodecPriority.Av1HevcH264;
 
-        int gop = prefs.GetInt(KeyGopSeconds, 0);
-        if (gop is < 0 or > VideoProfile.MaximumGopSeconds) gop = 0;
+        int gop = prefs.GetInt(KeyGopSeconds, VideoProfile.MaximumGopSeconds);
+        if (!VideoProfile.ValidGop(gop)) gop = VideoProfile.MaximumGopSeconds;
 
         var rateControl = (VideoRateControlPreference)prefs.GetInt(KeyRateControl, (int)VideoRateControlPreference.Auto);
         if (!Enum.IsDefined(rateControl)) rateControl = VideoRateControlPreference.Auto;
@@ -115,7 +131,7 @@ internal static class AndroidConnectionPreferences
         int qp = rateControl == VideoRateControlPreference.ConstantQuality ? prefs.GetInt(KeyQualityQp, 0) : 0;
         if (qp is < 0 or > 51) qp = 0;
 
-        var profile = new VideoProfile(encoder, gop, rateControl, qp, priority);
+        var profile = new VideoProfile(encoder, gop, rateControl, qp, priority, prefs.GetBoolean(KeyQsv, true));
         return profile.IsValid ? profile : new();
     }
 
@@ -131,6 +147,7 @@ internal static class AndroidConnectionPreferences
         if (editor is null) return;
         editor.PutInt(KeyEncoderPreference, (int)normalized.Encoder);
         editor.PutInt(KeyCodecPriority, (int)normalized.CodecPriority);
+        editor.PutBoolean(KeyQsv, normalized.QsvIntraRefresh);
         editor.PutInt(KeyGopSeconds, normalized.GopSeconds);
         editor.PutInt(KeyRateControl, (int)normalized.RateControl);
         editor.PutInt(KeyQualityQp, normalized.QualityQp);
@@ -145,14 +162,14 @@ internal static class AndroidConnectionPreferences
                 OriginalPicturePreference.WriteMode(context, AndroidPictureMode.Auto);
                 VideoTransportPreference.Write(context, NetworkMode.Auto);
                 WriteVideoPreferences(context, new(60, 12_000_000, Automatic: true, MaximumHeight: null, AllowResolutionReduction: false));
-                WriteVideoProfile(context, new(VideoEncoderPreference.Auto, 0, VideoRateControlPreference.Auto, 0, AutoCodecPriority.Av1HevcH264));
+                WriteVideoProfile(context, new(VideoEncoderPreference.Auto, VideoProfile.MaximumGopSeconds, VideoRateControlPreference.Auto, 0, AutoCodecPriority.Av1HevcH264, true));
                 break;
 
             case AndroidExperiencePreset.LowLatency:
                 OriginalPicturePreference.WriteMode(context, AndroidPictureMode.Auto);
                 VideoTransportPreference.Write(context, NetworkMode.Auto);
                 WriteVideoPreferences(context, new(60, 10_000_000, Automatic: true, MaximumHeight: 1080, AllowResolutionReduction: true));
-                WriteVideoProfile(context, new(VideoEncoderPreference.HardwarePreferred, 0, VideoRateControlPreference.ConstantBitrate, 0, AutoCodecPriority.H264Hevc));
+                WriteVideoProfile(context, new(VideoEncoderPreference.HardwarePreferred, VideoProfile.MaximumGopSeconds, VideoRateControlPreference.ConstantBitrate, 0, AutoCodecPriority.H264Hevc, true));
                 break;
 
             case AndroidExperiencePreset.CrispOffice:
@@ -187,12 +204,12 @@ internal static class AndroidConnectionPreferences
 
         if (picture == AndroidPictureMode.Auto && transport == NetworkMode.Auto &&
             video == new AndroidVideoPreferences(60, 12_000_000, true, null, false) &&
-            profile == new VideoProfile(VideoEncoderPreference.Auto, 0, VideoRateControlPreference.Auto, 0, AutoCodecPriority.Av1HevcH264))
+            profile == new VideoProfile(VideoEncoderPreference.Auto, VideoProfile.MaximumGopSeconds, VideoRateControlPreference.Auto, 0, AutoCodecPriority.Av1HevcH264, true))
             return AndroidExperiencePreset.Balanced;
 
         if (picture == AndroidPictureMode.Auto && transport == NetworkMode.Auto &&
             video == new AndroidVideoPreferences(60, 10_000_000, true, 1080, true) &&
-            profile == new VideoProfile(VideoEncoderPreference.HardwarePreferred, 0, VideoRateControlPreference.ConstantBitrate, 0, AutoCodecPriority.H264Hevc))
+            profile == new VideoProfile(VideoEncoderPreference.HardwarePreferred, VideoProfile.MaximumGopSeconds, VideoRateControlPreference.ConstantBitrate, 0, AutoCodecPriority.H264Hevc, true))
             return AndroidExperiencePreset.LowLatency;
 
         if (picture == AndroidPictureMode.Auto && transport == NetworkMode.Auto &&

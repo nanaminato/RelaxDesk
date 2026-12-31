@@ -234,6 +234,7 @@ public sealed partial class RemoteSessionActivity
         hudText.Visibility = showHud ? ViewStates.Visible : ViewStates.Gone;
         ResetTrafficHud();
         hudText.Text = "";
+        RemoveRefreshBanner();
         ScheduleHudTick(prepared, sampleTraffic: true);
         unsubscribe = () =>
         {

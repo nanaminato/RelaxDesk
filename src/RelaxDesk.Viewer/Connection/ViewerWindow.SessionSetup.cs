@@ -188,12 +188,13 @@ public sealed partial class ViewerWindow
 
             var encoderPreference = window._smoke?.BitmapProbeEncoder ?? _connectionPreferences.EncoderPreference;
             var codecPriority = window._smoke is null ? _connectionPreferences.AutoCodecPriority : AutoCodecPriority.Av1HevcH264;
+            bool qsvIntraRefresh = window._smoke is null && _connectionPreferences.QsvIntraRefresh;
             VideoProfile? requestedVideoProfile = !target.RgbLossless &&
-                (encoderPreference != VideoEncoderPreference.Auto || _connectionPreferences.VideoGopSeconds != 0 ||
+                (qsvIntraRefresh || encoderPreference != VideoEncoderPreference.Auto || _connectionPreferences.VideoGopSeconds != 0 ||
                     _connectionPreferences.VideoRateControl != VideoRateControlPreference.Auto ||
                     codecPriority != AutoCodecPriority.Av1HevcH264)
                 ? new(encoderPreference, _connectionPreferences.VideoGopSeconds, _connectionPreferences.VideoRateControl,
-                    _connectionPreferences.VideoQualityQp, codecPriority) : null;
+                    _connectionPreferences.VideoQualityQp, codecPriority, qsvIntraRefresh) : null;
             bool requestVideoScaling = !target.RgbLossless && _highChroma is null && _hevc444 is null && window._requestPointerSyncForVerification &&
                 (!App.VerificationMode || window._allowVideoScalingForVerification);
             var initialVideo = PreferredVideoSettings(_connectionPreferences, 1, requestVideoScaling, out int? initialAutomaticHeight);

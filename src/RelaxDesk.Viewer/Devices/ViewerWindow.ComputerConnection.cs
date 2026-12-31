@@ -489,6 +489,7 @@ public sealed partial class ViewerWindow
         Move(autoConnectionQuality, display);
         display.Children.Add(Field(automaticQualityPreference, "Viewer.AutomaticQualityPreference"));
         Move(automaticResolutionReduction, display);
+        Move(networkRecommendations, display);
         Move(startFullScreen, display);
         Move(gpuRendering, display);
         _encoderPreferenceContainer = Field(videoEncoderPreference, "Viewer.EncoderPreference");
@@ -500,6 +501,7 @@ public sealed partial class ViewerWindow
         display.Children.Add(Field(videoDecodeMode, "Viewer.DecodeMode"));
         advanced.Children.Add(Pair(Field(videoRateControl, "Viewer.VideoRateControl"), Field(videoQualityQp, "Viewer.VideoQualityQp"), new GridLength(1, GridUnitType.Star)));
         advanced.Children.Add(Field(videoGopSeconds, "Viewer.VideoGop"));
+        Move(qsvIntraRefresh, advanced);
         advanced.Children.Add(Pair(Field(networkMode, "Viewer.MediaTransport"), Field(fileRateLimit, "Viewer.FileRateLimit"), new GridLength(1, GridUnitType.Star)));
         Move(adaptiveVideoReorder, advanced);
         advanced.Children.Add(Field(predictionParityBudget, "Viewer.PredictionParityBudget"));

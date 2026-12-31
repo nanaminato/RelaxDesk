@@ -112,9 +112,11 @@ internal static class VideoSettingsChecks
         budgetClock.Advance(5_000);
         Check(!qualityBudget.TryAdmit(62_501, 500_000));
         Check(qualityBudget.TryAdmit(62_500, 500_000));
+        Check(new VideoProfile(GopSeconds: 120, QsvIntraRefresh: true).IsValid);
+        Check(!new VideoProfile(GopSeconds: 121).IsValid);
         Check(!new VideoProfile(GopSeconds: 11).IsValid && !new VideoProfile(GopSeconds: -1).IsValid);
         Check(VideoEncoderStatusProtocol.Valid(encoderPacket with { EncoderStatus = encoder with { GopFrames = 1440, GopAdjusted = true } }));
-        Check(!VideoEncoderStatusProtocol.Valid(encoderPacket with { EncoderStatus = encoder with { GopFrames = 1441 } }));
+        Check(!VideoEncoderStatusProtocol.Valid(encoderPacket with { EncoderStatus = encoder with { GopFrames = 17281 } }));
         Check(!new VideoProfile((VideoEncoderPreference)(-1)).IsValid);
         var profileOffer = new Packet(FullControlProtocol.Request, VideoProfile: new(VideoEncoderPreference.HardwarePreferred, 2, VideoRateControlPreference.ConstrainedVariableBitrate));
         using var profileBytes = new MemoryStream();
@@ -164,6 +166,42 @@ internal static class VideoSettingsChecks
         MediaFrame Frame(int generation)=>new(MediaCodec.H264,1,0,1,1,true,false,0,0,[],[1],VideoGeneration:generation);
         Packet Request(VideoSettings value, long sequence) => new(VideoSettingsProtocol.RequestKind, sequence,
             VideoVersion: VideoSettingsProtocol.Version, VideoSettings: value);
+        {
+            var adviceClock = new Clock();
+            var advisor = new NetworkRefreshAdvisor(adviceClock);
+            ConnectionQualitySample Network(int t, int rtt = 300, int path = 0) =>
+                new(t, rtt, 20 * t, 200_000 * t, 0, path);
+            for (int i = 0; i <= 30; i++) advisor.Observe(Network(i) with { Frames = 0 }, 120);
+            Check(advisor.Offer is null);
+            for (int i = 31; i <= 41; i++) advisor.Observe(Network(i), 120);
+            Check(advisor.Offer is null);
+            advisor.Observe(Network(42, path: 1), 120);
+            for (int i = 43; i <= 53; i++) advisor.Observe(Network(i, path: 1), 120);
+            Check(advisor.Offer is null);
+            advisor.Observe(Network(54, path: 1), 120);
+            Check(advisor.Offer == NetworkRefresh.Weak);
+            advisor.Dismiss();
+            for (int i = 55; i < 143; i++) advisor.Observe(Network(i, 20, 1), 3);
+            Check(advisor.Offer is null);
+            advisor.Observe(Network(143, 20, 1), 3);
+            Check(advisor.Offer == NetworkRefresh.Stable);
+            adviceClock.Advance(21000);
+            Check(advisor.Offer is null);
+            var refreshHost = new HostVideoSettings(clock);
+            var receiver = new ViewerVideoSettings(initial, clock);
+            receiver.Presented(Frame(1));
+            var weak = receiver.Request(initial.FramesPerSecond, initial.Bitrate, null, NetworkRefresh.Weak);
+            Check(weak.GopSeconds(120) == 3 && !VideoSettingsProtocol.ValidInitialRequest(weak, true));
+            Check(!VideoSettingsProtocol.ValidCommand(Request(weak with { Refresh = (NetworkRefresh)99 }, 1)));
+            refreshHost.Request(Request(weak, 1));
+            receiver.BindRequestSequence(1);
+            var ack = refreshHost.Commit(refreshHost.Pending!);
+            Reject(() => receiver.Receive(ack with { VideoSettings = ack.VideoSettings! with { Refresh = NetworkRefresh.Stable } }));
+            receiver.Receive(ack);
+            receiver.Presented(Frame(2));
+            clock.Advance(1001);
+            Check(receiver.Request(15, 2_000_000).Refresh == NetworkRefresh.Weak);
+        }
         Reject(()=>viewer.Request(15,2_000_000));viewer.Presented(Frame(1));Check(viewer.Ready);
         var request=Request(viewer.Request(30,12_000_000), 7);
         viewer.BindRequestSequence(request.Sequence);
