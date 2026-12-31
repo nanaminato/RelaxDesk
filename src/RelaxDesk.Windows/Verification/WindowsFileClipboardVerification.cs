@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.IO.Pipes;
 using System.Runtime.InteropServices;
 using System.Text;
 using RelaxDesk.Core.Clipboard;
@@ -57,7 +58,7 @@ public static class WindowsFileClipboardVerification
         nint memory = Allocate(bytes);
         try
         {
-            if (!OpenClipboard(0)) throw new IOException("Window clipboard test open failed");
+            if (!SpinWait.SpinUntil(() => OpenClipboard(0), 1000)) throw new IOException("Window clipboard test open failed");
             try
             {
                 if (!EmptyClipboard() || SetClipboardData(format, memory) == 0) throw new IOException("Window clipboard test publish failed");
@@ -100,7 +101,15 @@ public static class WindowsFileClipboardVerification
 
     private static void RestoreText(string? text)
     {
-        if (text is null) { try { if (OpenClipboard(0)) { try { EmptyClipboard(); } finally { CloseClipboard(); } } } catch { } return; }
+        if (text is null)
+        {
+            if (SpinWait.SpinUntil(() => OpenClipboard(0), 1000))
+            {
+                try { EmptyClipboard(); }
+                finally { CloseClipboard(); }
+            }
+            return;
+        }
         try { PublishRawText(text); } catch { }
     }
 
@@ -171,10 +180,16 @@ public static class WindowsFileClipboardVerification
                 byte[] pixels = Noise(1600, 1600);
                 byte[] largePng = ClipboardImageCodec.Encode(pixels, 1600, 1600);
                 Check(largePng.Length > 8 * 1024 * 1024, "fixture PNG exceeds the old 8 MiB cap");
-                Check(clipboard.TryWrite(new ClipboardContent(Png: largePng), GetClipboardSequenceNumber(), out _),
+                Check(clipboard.TryWrite(new ClipboardContent(Png: largePng), GetClipboardSequenceNumber(), out long imageVersion),
                     "publish PNG larger than 8 MiB");
-                Check(clipboard.TryRead(formats, out var imageRead) && imageRead.Echo && imageRead.Content?.Png is not null,
-                    "read large PNG and recognize own write");
+                // A clipboard history reader can hold a large allocation beyond
+                // the first poll. Retry only while this exact copy is current.
+                ClipboardContentSnapshot imageRead = new(0, null);
+                Check(SpinWait.SpinUntil(() => GetClipboardSequenceNumber() == imageVersion &&
+                    clipboard.TryRead(formats, out imageRead), 2000) && imageRead.Version == imageVersion,
+                    "read large PNG clipboard");
+                Check(imageRead.Content?.Png is not null, "large PNG has pixels");
+                Check(imageRead.Echo, "recognize own large PNG write");
                 byte[] decoded = ClipboardImageCodec.DecodePng(imageRead.Content!.Png!, out int width, out int height);
                 Check(width == 1600 && height == 1600 && decoded.AsSpan(0, 256).SequenceEqual(pixels.AsSpan(0, 256)),
                     "large PNG pixels round-trip");
@@ -256,6 +271,7 @@ public static class WindowsFileClipboardVerification
             Check(ReadRawText() == "survives teardown", "adapter teardown keeps text it did not publish as files");
 
             SynchronizerEchoTest().GetAwaiter().GetResult();
+            ImageSessionTest().GetAwaiter().GetResult();
 
             Console.WriteLine("PASS native Windows clipboard: post-close sequence, text/HTML echo, 300 KB text, >8 MiB PNG, 8193-pixel width, Unicode CF_HDROP, own-publication echo, real local re-copy detection, teardown invalidation, synchronizer no-echo/no-stale-overwrite");
         }
@@ -270,6 +286,66 @@ public static class WindowsFileClipboardVerification
             Check(clipboard.TryRead(formats, out _), "pump native clipboard command");
             return command.GetAwaiter().GetResult();
         }
+    }
+
+    private static async Task ImageSessionTest()
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        var ct = deadline.Token;
+        string name = "RelaxDesk-ImageTest-" + Guid.NewGuid().ToString("N");
+        using var server = new NamedPipeServerStream(name, PipeDirection.InOut, 1, PipeTransmissionMode.Byte,
+            PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+        using var peer = new NamedPipeClientStream(".", name, PipeDirection.InOut, PipeOptions.Asynchronous);
+        await Task.WhenAll(server.WaitForConnectionAsync(ct), peer.ConnectAsync(ct));
+        var gate = new AccessGate();
+        gate.Approve(SessionCapabilities.All);
+        await using var session = new ClipboardContentSession(server, () => new WindowsTextClipboard(), gate, ct,
+            Console.WriteLine, pollMilliseconds: 20, delayedImages: true);
+
+        string origin = Guid.NewGuid().ToString("N");
+        await ClipboardContentWire.Write(peer, new(origin, 1, new(Text: origin)), 1, ct);
+        await Until(() => ReadRawText() == origin, "native image session ready");
+
+        // A screenshot in CF_DIB with an extended header must produce a
+        // fetchable offer even if Windows cannot synthesize CF_DIBV5.
+        var pixels = Noise(641, 359);
+        var png = ClipboardImageCodec.Encode(pixels, 641, 359);
+        PublishRaw(8, ClipboardImageCodec.PngToDib(png));
+        var offer = await ClipboardContentWire.ReadFrame(peer, false, ct, delayedImages: true);
+        Guid id = offer?.Update.Content.ImageOffer ?? throw new IOException("No native screenshot offer");
+        await ClipboardContentWire.Write(peer, new(id.ToString("N"), 1, new(Clear: true), ClipboardImageOperation.Request), 2, ct);
+        var response = await ClipboardContentWire.ReadFrame(peer, false, ct, delayedImages: true, acceptsImageResponse: key => key == id);
+        Check(response?.Update.Content.Png is { } bytes &&
+            ClipboardImageCodec.DecodePng(bytes, out _, out _).SequenceEqual(pixels), "outgoing native screenshot");
+
+        // Reverse direction. The consumer waits synchronously for WM_RENDERFORMAT
+        // while the simulated peer serves an asynchronous image request.
+        Guid remote = Guid.NewGuid();
+        await ClipboardContentWire.Write(peer, new(origin, 3, new(ImageOffer: remote)), 3, ct);
+        await Until(() => IsClipboardFormatAvailable(RegisterClipboardFormat("RelaxDesk.ClipboardSnapshot")) &&
+            IsClipboardFormatAvailable(8), "remote image advertised");
+        var paste = Task.Run(() =>
+        {
+            Check(SpinWait.SpinUntil(() => OpenClipboard(0), 1000), "open remote image");
+            try
+            {
+                nint memory = GetClipboardData(8);
+                Check(memory != 0, "render remote bitmap");
+                byte[] dib = new byte[checked((int)GlobalSize(memory))];
+                nint data = GlobalLock(memory);
+                Check(data != 0, "read remote bitmap");
+                try { Marshal.Copy(data, dib, 0, dib.Length); }
+                finally { GlobalUnlock(memory); }
+                return ClipboardImageCodec.DecodePng(ClipboardImageCodec.DibToPng(dib), out _, out _);
+            }
+            finally { CloseClipboard(); }
+        }, ct);
+        var request = await ClipboardContentWire.ReadFrame(peer, false, ct, delayedImages: true);
+        Check(request?.Update.ImageOperation == ClipboardImageOperation.Request &&
+            request.Value.Update.Origin == remote.ToString("N"), "request matches reverse offer");
+        await ClipboardContentWire.Write(peer, new(remote.ToString("N"), 1, new(Png: png), ClipboardImageOperation.Response), 4, ct);
+        Check((await paste.WaitAsync(ct)).SequenceEqual(pixels), "incoming native screenshot");
+        Console.WriteLine("PASS bidirectional native screenshot session over local pipe, exact 641x359 pixels");
     }
 
     private static async Task SynchronizerEchoTest()

@@ -14,7 +14,7 @@ public sealed partial class WindowsTextClipboard:IContentClipboard
 
     private readonly ClipboardFilePull? _remoteFilePull;
     private VirtualFileClipboard? _virtualFiles;
-    private uint _pngFormat,_htmlFormat,_markerFormat;
+    private uint _pngFormat,_mimePngFormat,_htmlFormat,_markerFormat,_shellIdListFormat;
 
     private void ClearVirtualFiles()
     {
@@ -72,16 +72,56 @@ public sealed partial class WindowsTextClipboard:IContentClipboard
         try{return StrictUtf8.GetString(raw);}catch(DecoderFallbackException){return null;}
     }
 
-    private static byte[] NormalizePng(byte[] allocated)
+    private static byte[] NormalizePng(byte[] png)
     {
-        int offset=8,end=0;
-        while(offset<=allocated.Length-12)
+        var pixels = ClipboardImageCodec.DecodePng(png, out int width, out int height);
+        return ClipboardImageCodec.Encode(pixels, width, height);
+    }
+
+    private static byte[] ReadPngAllocation(byte[] allocated)
+    {
+        // GlobalSize describes the allocation, not the length of a clipboard PNG.
+        // Never decode or transmit unused space following the validated IEND.
+        int offset = 8;
+        while (offset <= allocated.Length - 12)
         {
-            uint length=System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(allocated.AsSpan(offset));if(length>allocated.Length-offset-12)break;
-            int next=offset+(int)length+12;if(allocated.AsSpan(offset+4,4).SequenceEqual("IEND"u8)){end=next;break;}offset=next;
+            uint length = System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(allocated.AsSpan(offset));
+            if (length > allocated.Length - offset - 12) break;
+            int next = offset + (int)length + 12;
+            if (allocated.AsSpan(offset + 4, 4).SequenceEqual("IEND"u8))
+                return NormalizePng(next == allocated.Length ? allocated : allocated[..next]);
+            offset = next;
         }
-        if(end==0||allocated.Length-end>64||allocated.AsSpan(end).ContainsAnyExcept((byte)0))throw new InvalidDataException("Invalid PNG clipboard allocation");
-        var pixels=ClipboardImageCodec.DecodePng(allocated.AsSpan(0,end).ToArray(),out int width,out int height);return ClipboardImageCodec.Encode(pixels,width,height);
+        throw new InvalidDataException("Invalid PNG clipboard allocation");
+    }
+
+    private bool TryReadImage(out byte[]? png)
+    {
+        png = null;
+        bool busy = false;
+        uint standard = Format(ref _pngFormat, "PNG");
+        uint mime = Format(ref _mimePngFormat, "image/png");
+        ReadOnlySpan<uint> formats = [standard, mime, DibV5, 8];
+        foreach (uint format in formats)
+        {
+            bool encoded = format == standard || format == mime;
+            int maximum = encoded ? ClipboardContentRules.MaximumPngBytes + 64 : ClipboardContentRules.MaximumPixels * 4 + 8192;
+            // Windows advertises synthesized bitmap formats even when conversion
+            // fails. A different representation of the same copy may still work.
+            if (!ReadMemory(format, maximum, out var raw))
+            {
+                busy = true;
+                continue;
+            }
+            if (raw is null) continue;
+            try
+            {
+                png = encoded ? ReadPngAllocation(raw) : ClipboardImageCodec.DibToPng(raw);
+                return true;
+            }
+            catch (Exception error) when (error is InvalidDataException or IOException or OverflowException) { }
+        }
+        return !busy;
     }
 
     private void TrackClipboard(long sequence,string? identity)
@@ -164,7 +204,12 @@ public sealed partial class WindowsTextClipboard:IContentClipboard
                 snapshot=_richCached=new(sequence,new(Clear:true));_cachedFormats=formats;return true;
             }
             string? marker=ReadMarker();bool ownMarker=marker is not null&&marker==_publishedMarker;
-            if(formats.Files&&IsClipboardFormatAvailable(15))
+            // Screenshot utilities can include a temporary file alongside the
+            // actual pixels. Keep Explorer's shell selections on the file path.
+            bool files = formats.Files && IsClipboardFormatAvailable(15);
+            bool shellSelection = files && IsClipboardFormatAvailable(Format(ref _shellIdListFormat, "Shell IDList Array"));
+            if (formats.Image && !shellSelection && !TryReadImage(out png)) return false;
+            if(files && png is null)
             {
                 if(!ReadMemory(15,ClipboardFileFormat.MaximumBytes,out var drop))return false;
                 sequence=GetClipboardSequenceNumber();
@@ -212,7 +257,7 @@ public sealed partial class WindowsTextClipboard:IContentClipboard
             }
             if(formats.Text)
             {
-                if(!ReadMemory(UnicodeText,ClipboardTextProtocol.MaximumBytes+66,out var raw))return false;
+                if(!ReadMemory(UnicodeText,ClipboardTextProtocol.MaximumBytes+66,out var raw) && png is null)return false;
                 if(raw is not null&&raw.Length%2==0)
                 {
                     var chars=MemoryMarshal.Cast<byte,char>(raw);int end=chars.IndexOf('\0');
@@ -221,22 +266,8 @@ public sealed partial class WindowsTextClipboard:IContentClipboard
             }
             if(formats.Html)
             {
-                if(!ReadMemory(Format(ref _htmlFormat,"HTML Format"),HtmlClipboardFormat.MaximumBytes,out var raw))return false;
+                if(!ReadMemory(Format(ref _htmlFormat,"HTML Format"),HtmlClipboardFormat.MaximumBytes,out var raw) && png is null)return false;
                 if(raw is not null)HtmlClipboardFormat.TryRead(raw,out html);
-            }
-            if(formats.Image)
-            {
-                if(!ReadMemory(Format(ref _pngFormat,"PNG"),ClipboardContentRules.MaximumPngBytes+64,out var raw))return false;
-                if(raw is not null)try{png=NormalizePng(raw);}catch(Exception error)when(error is InvalidDataException or IOException or OverflowException){}
-                if(png is null)
-                {
-                    foreach(uint dibFormat in new uint[]{17,8})
-                    {
-                        if(!ReadMemory(dibFormat,ClipboardContentRules.MaximumPixels*4+8192,out raw))return false;
-                        if(raw is not null)try{png=ClipboardImageCodec.DibToPng(raw);}catch(Exception error)when(error is InvalidDataException or IOException or OverflowException){}
-                        if(png is not null)break;
-                    }
-                }
             }
             _fileSources?.ClearLatest();
             var content=new ClipboardContent(text,png,html);bool valid=ClipboardContentRules.Valid(content);

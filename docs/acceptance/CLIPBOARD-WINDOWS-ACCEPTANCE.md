@@ -3,10 +3,18 @@
 | 验收项 | 结果 |
 | --- | --- |
 | Windows 会话首次写入时从 Viewer 复制文本并在 Host 粘贴 | 通过 |
+| 本机 Windows 剪贴板与模拟对端通过命名管道双向按需收发截图，641×359 像素逐一比对 | 通过 |
+| PNG、image/png、CF_DIB、带临时文件的截图、PNG 分配尾部填充、扩展位图头及无效 PNG 回退 | 通过 |
 
 ## 未测试
 
-双向资源管理器粘贴、受保护目录、按需图片、真实剪贴板与 TLS 断流恢复、完整套件复测和性能对照。
+双向资源管理器粘贴、受保护目录、双机按需图片、真实剪贴板与 TLS 断流恢复、完整套件复测和性能对照。
+
+## 双向截图粘贴
+
+在两台 Windows 电脑上更新 Host 和 Viewer，连接并批准后再截图。分别用系统截图工具和常用的第三方截图程序复制一张带彩色标记的截图，在对端画图程序和聊天输入框中按 Ctrl+V。交换两端重复操作。核对图像尺寸、颜色和方向，确认收到的是图片，且没有同时发起临时文件传输。另从资源管理器复制一个图片文件，确认仍按文件粘贴。
+
+首次粘贴前保持来源剪贴板不变。替换原图或断开会话后，未下载的旧图片应无法再从原会话拉取。
 
 ## Viewer 上的受保护目录
 
@@ -36,10 +44,12 @@ dotnet run --project src/RelaxDesk.Smoke -- --clipboard-pull clipboard-test-fixt
 dotnet run --project src/RelaxDesk.Viewer -- --clipboard-paste-window
 dotnet run --project src/RelaxDesk.Smoke -- --windows-file-clipboard --replace-current-clipboard
 dotnet run --project src/RelaxDesk.Smoke -- --clipboard-image-contracts
+dotnet run --project src/RelaxDesk.Smoke -- --delayed-image-clipboard-if-empty
 ```
 
 `--windows-file-clipboard` 现在覆盖：
 
+- 真实 Windows 剪贴板与本机模拟对端的双向图片通知、按需读取和像素校验；
 - 写后序号等于当前序号（回归根因）；
 - 本适配器写文本/HTML 后读回 `Echo=true`，不产生本地复制；
 - 300 KB 文本、约 9 MiB PNG（超过旧 8 MiB 上限）和 8193 像素宽 PNG（超过旧 8192 像素边长上限）的写入、读回和像素校验；
