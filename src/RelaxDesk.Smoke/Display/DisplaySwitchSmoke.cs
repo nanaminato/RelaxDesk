@@ -26,13 +26,14 @@ internal static class DisplaySwitchSmoke
         public Task<bool> Decode(MediaFrame frame){var done=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);_queue.Add((frame,done));return done.Task;}
         public void Dispose(){_queue.CompleteAdding();_worker.GetAwaiter().GetResult();_queue.Dispose();}
     }
-    public static async Task Run(string application, string? sessionDeadline = null)
+    public static async Task Run(string application, string? sessionDeadline = null, bool resolution = false)
     {
-        foreach(bool restricted in sessionDeadline is null ? new[]{false,true} : new[]{false})
+        foreach(bool restricted in resolution ? new[]{true} : sessionDeadline is null ? new[]{false,true} : new[]{false})
         {
             var reservation=new TcpListener(IPAddress.Loopback,0);reservation.Start();int port=((IPEndPoint)reservation.LocalEndpoint).Port;reservation.Stop();
             var arguments=restricted?new[]{"--display","test-primary","127.0.0.1",port.ToString(),"test-displays"}:new[]{"127.0.0.1",port.ToString(),"test-displays"};
             var start = ChildProcess.Create(application, arguments);
+            if (resolution) start.Environment["RELAXDESK_TEST_INDEPENDENT_DISPLAYS"] = "host-resolution";
             if (sessionDeadline is not null) start.Environment["RELAXDESK_TEST_SESSION_DEADLINE"] = sessionDeadline;
             using var host=Process.Start(start)??throw new IOException("Display Host launch failed");using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(30));
             using var client=new SessionClient();Task<string>? logs=null;
@@ -55,6 +56,29 @@ internal static class DisplaySwitchSmoke
                     }
                 }
                 _=await Pixels(1);await Send(new("display-ready-v2",++sequence,DisplayGeneration:1));
+                if (resolution)
+                {
+                    var menu = client.DisplayState.Resolution ?? throw new IOException("Resolution menu missing");
+                    await Send(menu.Change(new(512, 320), generation, ++sequence));
+                    var reply = await SessionControl.Read(client.Control, timeout.Token);
+                    if (reply.Kind != "display-topology-v2" || reply.DisplayState?.Generation != ++generation ||
+                        reply.DisplayState.Resolution?.Original != new DesktopSize(640, 360))
+                        throw new IOException($"Missing resolution update or original size: {reply.Kind}");
+                    await Send(new("display-configured-v2", ++sequence, DisplayGeneration: generation));
+                    var resized = await Pixels(generation);
+                    if (resized.Width != 512 || resized.Height != 320) throw new IOException("Wrong decoded dimensions");
+                    await Send(new("display-ready-v2", ++sequence, DisplayGeneration: generation));
+                    await Send(new("ping-v2", ++sequence));
+                    if ((await SessionControl.Read(client.Control, timeout.Token)).Kind != "pong-v2")
+                        throw new IOException("Control channel lost after resizing");
+                    client.Dispose();
+                    await host.WaitForExitAsync(timeout.Token);
+                    string output = await logs;
+                    if (host.ExitCode != 0 || !output.Contains("native_live_resources=0") || !output.Contains("test_resolution_restored"))
+                        throw new IOException("Resolution restoration or Host cleanup failed");
+                    Console.WriteLine("PASS TLS Host changed synthetic display, decoded 512x320, restored 640x360 on disconnect and released resources");
+                    return;
+                }
                 if (sessionDeadline is not null)
                 {
                     using var drainStop = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token);

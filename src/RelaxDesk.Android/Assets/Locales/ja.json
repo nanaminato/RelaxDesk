@@ -1,4 +1,8 @@
 {
+  "host_resolution": "ホストの解像度",
+  "host_resolution_restore": "{0} に戻す",
+  "host_resolution_confirm": "ホストの画面 {0} を {1} から {2} に一時的に変更しますか？画面がちらつき、ウィンドウが移動する場合があります。切断時に元の解像度に戻します。",
+  "host_resolution_failed": "ホストの解像度を変更できませんでした。画面を確認して再試行してください。",
   "Latency.Title": "遅延 · 10 秒",
   "Latency.Current": "現在",
   "Latency.Mean": "平均",

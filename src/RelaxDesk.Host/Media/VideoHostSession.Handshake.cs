@@ -82,6 +82,7 @@ internal static partial class VideoHostSession
         private int _fixtureDisplayDrops;
         private bool _sharedVideoBudget;
         private HostDisplaySession? _displays;
+        private HostResolutionLease? _resolution;
         private int _displayVersion;
         private string[] _features = [];
         private WindowsFileRoot? _fileRoot;
@@ -268,7 +269,15 @@ internal static partial class VideoHostSession
         {
             if (!await NegotiateHandshakeAsync()) return;
             if (!await EstablishAttachmentsAsync()) return;
-            await RunSessionAsync();
+            try { await RunSessionAsync(); }
+            finally
+            {
+                if (_resolution?.Restore() == false)
+                {
+                    HostSessionLog.Write("host_resolution_restore_failed");
+                    if (shellSessionId != null) ShellBridge.Emit("resolution-restore-failed", sessionId: shellSessionId);
+                }
+            }
         }
 
         private async Task<bool> NegotiateHandshakeAsync()
@@ -619,6 +628,10 @@ internal static partial class VideoHostSession
                 && hello.Capabilities?.Count(c => c == ClipboardContentWire.TextWriteCapability) == 1;
             if (_clipboardTextWrite) approved.Add(ClipboardContentWire.TextWriteCapability);
 
+            if (!_synthetic && !_lockedConsole && expectedDisplayIdentity == null && WindowsResolutionModes.InteractiveConsole())
+                _resolution = new HostResolutionLease();
+            else if (_fixtureDisplayMode == "host-resolution")
+                _resolution = _displays!.CreateResolutionFixture();
             await Wire.Write(control, new Packet(
                 FullControlProtocol.Approved,
                 Text: _ticket.Value,
@@ -632,7 +645,7 @@ internal static partial class VideoHostSession
                 InputVersion: hello.InputVersion,
                 ClipboardTicket: _clipboardTicket?.Value,
                 DisplayVersion: _displayVersion,
-                DisplayState: _displays?.Switch.Snapshot,
+                DisplayState: _resolution?.Advertise(_displays!.Switch.Snapshot) ?? _displays?.Switch.Snapshot,
                 AudioTicket: _audioTicket?.Value,
                 VideoVersion: _video is null ? 0 : VideoSettingsProtocol.Version,
                 VideoSettings: _video?.Current,

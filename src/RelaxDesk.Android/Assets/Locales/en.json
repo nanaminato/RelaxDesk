@@ -1,4 +1,8 @@
 {
+  "host_resolution": "Host resolution",
+  "host_resolution_restore": "Restore {0}",
+  "host_resolution_confirm": "Temporarily change host display {0} from {1} to {2}? The screen may flicker and windows may move. The original resolution will be restored on disconnect.",
+  "host_resolution_failed": "Could not change the host resolution. Check the display and try again.",
   "Latency.Title": "Live latency · 10 s",
   "Latency.Current": "Now",
   "Latency.Mean": "Mean",

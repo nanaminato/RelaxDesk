@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using RelaxDesk.Core.Display;
+using RelaxDesk.Core.Protocol;
 using RelaxDesk.Windows.Display;
 
 namespace RelaxDesk.Host.Media;
@@ -16,6 +17,8 @@ internal sealed class HostDisplaySession
     private WindowsDisplaySelection? _active;
     private DisplayInfo[] _catalog;
     private bool _needsRefresh;
+    private bool _readAfterModeChange;
+    private ResolutionFixture? _resolutionFixture;
     private long _scriptStart;
     public int Version{get;}
     public bool TopologyEnabled=>Version==DisplayProtocol.TopologyVersion;
@@ -43,6 +46,26 @@ internal sealed class HostDisplaySession
     {
         lock(_sync)if(Switch.TryRequest(id,generation,release))_authorization?.Prefer(Switch.Snapshot,id);
     }
+    internal HostResolutionLease CreateResolutionFixture()
+    {
+        if (!_synthetic || _fixedTopology || _scripted) throw new InvalidOperationException();
+        _resolutionFixture = new ResolutionFixture(_originalCatalog);
+        return new HostResolutionLease(_resolutionFixture);
+    }
+
+    public bool TryChangeResolution(HostResolutionLease lease, Packet request, Func<bool> authorized, Action release)
+    {
+        lock (_sync)
+        {
+            if (!Switch.Ready || _needsRefresh || (_synthetic && _resolutionFixture == null) || _fixedTopology) return false;
+            return lease.TryChange(Switch.Snapshot, request, authorized, () =>
+            {
+                _readAfterModeChange = true;
+                Volatile.Write(ref _needsRefresh, true);
+                Switch.SuspendTopology(release);
+            });
+        }
+    }
     public DisplaySessionInfo? Commit(string id)
     {lock(_sync)return Switch.CommitIfPending(id,()=>Volatile.Write(ref _active,_synthetic?null:new WindowsDisplaySelection(_catalog,id)));}
     public void Observe(DisplayInfo[] observed,Action release)
@@ -59,6 +82,12 @@ internal sealed class HostDisplaySession
         lock(_sync)
         {
             if(!_refreshBudget.TryBegin(Stopwatch.GetElapsedTime(_refreshStart)))return null;
+            // The producer may have enumerated the old layout before waiting on our lock.
+            if (_readAfterModeChange)
+            {
+                observed = CurrentTopology();
+                _readAfterModeChange = false;
+            }
             var update=_authorization!.Reconcile(observed,Switch.Generation+1);
             var result=Switch.ApplyTopology(update,()=>{_catalog=observed.ToArray();Volatile.Write(ref _active,_synthetic||update.Unavailable?null:new WindowsDisplaySelection(_catalog,update.Selected));});
             Volatile.Write(ref _needsRefresh,false);return result;
@@ -71,6 +100,7 @@ internal sealed class HostDisplaySession
             try{var current=WindowsDisplays.Enumerate(false,true);lock(_sync)_metadataRecovery.Success();return current;}
             catch(DisplayMetadataUnavailableException)when(TopologyEnabled){RecordMetadataFailure();return [];}
         }
+        if (_resolutionFixture != null) return _resolutionFixture.ReadTopology();
         if(!_scripted)return _originalCatalog;
         if(_scriptStart==0&&Switch.Ready)_scriptStart=Stopwatch.GetTimestamp();
         int stage=_scriptStart==0?0:(int)(Stopwatch.GetElapsedTime(_scriptStart).TotalSeconds/4);

@@ -38,6 +38,28 @@
 | 部署 | 当前用户安装/升级/卸载；可选服务的真实 UAC、SCM、登录/重启单独测试 |
 | Android 生命周期 | 旋转、前后台、Surface 重建、断线后重连及长时温度 |
 
+## 宿主机分辨率与断开恢复
+
+从仓库根目录运行以下测试。前两项使用模拟屏幕，最后一项只读当前显示器信息。
+
+```powershell
+dotnet build src/RelaxDesk.Host -c Release --artifacts-path build/host-resolution
+dotnet build src/RelaxDesk.Smoke -c Release --artifacts-path build/host-resolution
+$smoke = 'build/host-resolution/bin/RelaxDesk.Smoke/release/RelaxDesk.Smoke.exe'
+$hostExe = (Resolve-Path 'build/host-resolution/bin/RelaxDesk.Host/release/RelaxDesk.Host.exe').Path
+& $smoke --host-resolution-contracts
+& $smoke --host-resolution-tls $hostExe
+& $smoke --host-resolution-probe
+```
+
+经本地使用者确认并准备好手动恢复后，在单屏、未锁定的物理控制台运行 `& $smoke --host-resolution-probe --apply-and-restore`。它会短暂切换到较小的同宽高比模式，约 1.2 秒后恢复。窗口可能移动，现有连接可能中断。
+
+单屏实测通过 2560×1440 → 2048×1152 → 2560×1440，恢复后读回布局一致。另一次回环 TLS 测试在模拟屏幕上验证了新画面解码及断开恢复。以下双机和多屏测试仍需实机验收。
+
+1. Windows 和 Android 分别连接物理 Host。取消确认应无变化，确认后检查画面、鼠标或触控坐标。连续切换两次，分别验证手动恢复、主动断开和网络中断后恢复首次修改前的尺寸。
+2. 混合 DPI、HDR 和负坐标副屏分别测试全桌面与单屏授权，检查未选屏幕的尺寸、布局与输入映射。记录驱动对刷新率和 HDR 的实际处理。
+3. 切换后拔出目标屏、换接另一块屏或在本地另改尺寸，断开时应保留其他设备与本地改动。确认恢复失败时 Host 提示和日志可见。
+
 ## MSTSC 对齐双机复测
 
 使用同次构建的 Windows x64 Host 和 Viewer 角色 ZIP。将 ZIP 和对应 `.sha256` 文件复制到测试机，解包前用 `Get-FileHash -Algorithm SHA256 -LiteralPath <ZIP>` 校验。Host 从本地窗口启动共享并批准首次连接，Viewer 从设备库连接。每轮保存解包版本、传输模式、实际编码和解码路径及帧尺寸。

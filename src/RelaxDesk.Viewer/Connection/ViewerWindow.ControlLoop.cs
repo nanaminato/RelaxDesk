@@ -628,6 +628,16 @@ public sealed partial class ViewerWindow
 
             switch (packet.Kind)
             {
+                case HostResolutionMenu.Failed:
+                    if (packet.DisplayGeneration <= 0 || packet != new Packet(packet.Kind, DisplayGeneration: packet.DisplayGeneration))
+                        throw new InvalidDataException("Malformed host resolution result");
+                    _ = window.Dispatcher.BeginInvoke(() =>
+                    {
+                        if (ReferenceEquals(window._session, _cancellation) && !_cancellation.IsCancellationRequested)
+                            FluentDialog.ShowMessage(window, Strings.Get("Viewer.ResolutionFailed"),
+                                Strings.Get("Viewer.HostResolution"), FluentDialogTone.Warning);
+                    });
+                    return true;
                 case "display-state-v2" or "display-topology-v2":
                     if (window._displaySession is null || packet.DisplayState is null || packet != new Packet(packet.Kind, DisplayState: packet.DisplayState))
                         throw new InvalidDataException("Unnegotiated or malformed display update");

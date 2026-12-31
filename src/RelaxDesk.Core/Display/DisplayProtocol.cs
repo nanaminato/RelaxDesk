@@ -2,7 +2,11 @@ using RelaxDesk.Core.Protocol;
 
 namespace RelaxDesk.Core.Display;
 
-public sealed record DisplaySessionInfo(DisplayInfo[] Displays,string[] Allowed,string Selected,long Generation,bool Unavailable=false);
+public sealed record DisplaySessionInfo(DisplayInfo[] Displays,string[] Allowed,string Selected,long Generation,bool Unavailable=false)
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public HostResolutionMenu? Resolution { get; init; }
+}
 public static class DisplayProtocol
 {
     public const int Version=1;
@@ -15,7 +19,7 @@ public static class DisplayProtocol
         DisplayTopology.Validate(state.Displays,allowUnavailable&&state.Unavailable);
         if(state.Unavailable&&(!allowUnavailable||state.Selected.Length!=0)||state.Generation is <1 or >1_000_000||state.Allowed.Length>33||!state.Unavailable&&(state.Allowed.Length==0||!state.Allowed.Contains(state.Selected,StringComparer.Ordinal))||state.Allowed.Any(id=>id is null||id!="all"&&!state.Displays.Any(d=>d.Id==id))||state.Allowed.Distinct(StringComparer.OrdinalIgnoreCase).Count()!=state.Allowed.Length)throw new InvalidDataException("Invalid display selection grant");
         foreach(string id in state.Allowed)_=DisplayTopology.Select(state.Displays,id);
-        return state with{Displays=state.Displays.ToArray(),Allowed=state.Allowed.ToArray()};
+        return state with{Displays=state.Displays.ToArray(),Allowed=state.Allowed.ToArray(),Resolution=state.Resolution?.Validate(state)};
     }
     public static bool ValidCommand(Packet p)=>p.Sequence>0&&p.DisplayGeneration is >=1 and <=1_000_000&&(p.Kind switch
     {

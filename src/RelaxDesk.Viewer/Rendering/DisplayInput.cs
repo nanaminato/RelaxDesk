@@ -4,6 +4,7 @@ using System.Windows.Controls;
 using System.Windows.Threading;
 using RelaxDesk.Core.Connection;
 using RelaxDesk.Core.Display;
+using RelaxDesk.Core.Localization;
 using RelaxDesk.Core.Media;
 using RelaxDesk.Core.Rendezvous;
 using RelaxDesk.Viewer.Rendering;
@@ -56,11 +57,30 @@ public sealed partial class ViewerWindow
     private void RefreshDisplayMenu()
     {
         _sessionToolbar?.SetDisplays(_displaySession?.Snapshot,_displaySession?.CanSelect==true,SelectRemoteDisplay,
-            CanOpenDisplayWindows ? ToggleDisplayWindows : null, _displayWindows.Count > 0);
+            CanOpenDisplayWindows ? ToggleDisplayWindows : null, _displayWindows.Count > 0, ChangeHostResolution);
         bool inputReady=_inputAuthorized&&_viewportInputReady&&(_displaySession is null||_displaySession.Ready);
         _sessionToolbar?.SetRemoteInputReady(inputReady);
         _sessionToolbar?.SetTextInput(inputReady&&_inputVersion==2?OpenTextInput:null);
         _sessionToolbar?.SetSecureAttention(_lockedConsoleInput && inputReady ? SendSecureAttention : null);
+    }
+
+    private void ChangeHostResolution(long generation, DesktopSize mode)
+    {
+        var session = _session;
+        var display = _displaySession;
+        if (session == null || session.IsCancellationRequested || display?.Ready != true ||
+            display.Snapshot is not { Resolution: { } menu } state || state.Generation != generation ||
+            !_inputAuthorized || !menu.Modes.Contains(mode)) return;
+        var target = state.Displays.Single(d => d.Id == menu.DisplayId);
+        var message = Strings.Format("Viewer.ConfirmResolution", target.Id,
+            new DesktopSize(target.Bounds.Width, target.Bounds.Height), mode);
+        if (!FluentDialog.Confirm(this, message, Strings.Get("Viewer.HostResolution"),
+                Strings.Get("Ui.SessionToolbar.Text228"), Strings.Get("Admission.Cancel"), FluentDialogTone.Warning,
+                defaultConfirm: false, cancellation: session.Token)) return;
+        if (!ReferenceEquals(session, _session) || session.IsCancellationRequested || !_inputAuthorized ||
+            !display.Ready || display.Generation != generation) return;
+        ReleaseHeldInputs();
+        if (!_outgoing.TryWrite(menu.Change(mode, generation, ++_sequence))) session.Cancel();
     }
 
     private void SelectRemoteDisplay(string id) => SelectRemoteDisplay(id, remember: true);

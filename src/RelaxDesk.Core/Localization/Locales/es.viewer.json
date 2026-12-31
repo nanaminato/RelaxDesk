@@ -2,6 +2,11 @@
   "code": "es",
   "displayName": "Español",
   "strings": {
+    "Viewer.HostResolution": "Resolución del equipo remoto",
+    "Viewer.RestoreResolution": "Restaurar {0}",
+    "Viewer.ConfirmResolution": "¿Cambiar la pantalla {0} de {1} a {2} temporalmente? La pantalla puede parpadear y las ventanas pueden moverse. Al desconectar se restaurará la resolución original.",
+    "Viewer.ResolutionFailed": "No se pudo cambiar la resolución. Comprueba la pantalla e inténtalo de nuevo.",
+    "Host.ResolutionRestoreFailed": "No se pudo restaurar la resolución original. Comprueba la conexión del monitor y la configuración de pantalla de Windows.",
     "Latency.Title": "Latencia · 10 s",
     "Latency.Current": "Actual",
     "Latency.Mean": "Media",

@@ -3,6 +3,7 @@ using System.Diagnostics;
 using Android.Views;
 using RelaxDesk.Core.Audio;
 using RelaxDesk.Core.Connection;
+using RelaxDesk.Core.Display;
 using RelaxDesk.Core.Input;
 using RelaxDesk.Core.Media;
 using RelaxDesk.Core.Protocol;
@@ -45,6 +46,17 @@ internal sealed partial class RemoteDesktopSession : IDisposable
     bool audioMuted;
     long sequence;
     long activeDisplayGeneration;
+    volatile AndroidDisplaySession? hostDisplay;
+    public DisplaySessionInfo? ReadyDisplay => hostDisplay?.ReadyDisplay;
+    public event Action? ResolutionFailed;
+
+    public bool ChangeHostResolution(long generation, DesktopSize mode)
+    {
+        if (ReadyDisplay is not { Resolution: { } menu } state || state.Generation != generation ||
+            Volatile.Read(ref activeDisplayGeneration) != generation || !menu.Modes.Contains(mode)) return false;
+        ReleaseAllInputs();
+        return controlQueue.TryWrite(menu.Change(mode, generation, Interlocked.Increment(ref sequence)));
+    }
     long lastKeyFrameRequestTimestamp;
     int disposed;
     int supportsVideoPause;

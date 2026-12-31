@@ -629,6 +629,10 @@ internal sealed partial class HostWindow:Window
                 LocalizedText.Bind(state,"Text","Ui.HostWindow.Text175");
                 detail.Text = _adminStartupNotice = Strings.Get("Ui.HostWindow.Text412");
                 break;
+            case "resolution-restore-failed":
+                FluentDialog.ShowMessage(this, Strings.Get("Host.ResolutionRestoreFailed"),
+                    Strings.Get("Viewer.HostResolution"), FluentDialogTone.Warning);
+                break;
             case "admin-worker-lost":
                 LocalizedText.Bind(state,"Text","Ui.HostWindow.Text413");
                 detail.Text = _adminStartupNotice = Strings.Get("Ui.HostWindow.Text340");

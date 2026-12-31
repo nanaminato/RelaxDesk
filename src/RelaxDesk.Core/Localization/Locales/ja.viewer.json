@@ -2,6 +2,11 @@
   "code": "ja",
   "displayName": "日本語",
   "strings": {
+    "Viewer.HostResolution": "ホストの解像度",
+    "Viewer.RestoreResolution": "{0} に戻す",
+    "Viewer.ConfirmResolution": "ホストの画面 {0} を {1} から {2} に一時的に変更しますか？画面がちらつき、ウィンドウが移動する場合があります。切断時に元の解像度に戻します。",
+    "Viewer.ResolutionFailed": "ホストの解像度を変更できませんでした。画面を確認して再試行してください。",
+    "Host.ResolutionRestoreFailed": "元の解像度に戻せませんでした。接続と Windows のディスプレイ設定を確認してください。",
     "Latency.Title": "遅延 · 10 秒",
     "Latency.Current": "現在",
     "Latency.Mean": "平均",

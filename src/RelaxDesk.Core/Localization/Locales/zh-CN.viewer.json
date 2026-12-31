@@ -2,6 +2,11 @@
   "code": "zh-CN",
   "displayName": "简体中文",
   "strings": {
+    "Viewer.HostResolution": "宿主机分辨率",
+    "Viewer.RestoreResolution": "恢复 {0}",
+    "Viewer.ConfirmResolution": "将宿主机显示器 {0} 从 {1} 临时改为 {2}？本机屏幕会短暂闪烁，窗口可能移动。断开后将恢复连接前的分辨率。",
+    "Viewer.ResolutionFailed": "无法切换宿主机分辨率。请检查显示器状态，稍后重试。",
+    "Host.ResolutionRestoreFailed": "未能恢复原分辨率。请检查显示器连接，在 Windows 显示设置中确认分辨率。",
     "Latency.Title": "实时延迟 · 10 秒",
     "Latency.Current": "当前",
     "Latency.Mean": "平均",

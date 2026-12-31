@@ -128,6 +128,7 @@ internal sealed partial class RemoteDesktopSession
 
         var displaySession = new AndroidDisplaySession(initialDisplay, client.DisplayVersion == DisplayProtocol.TopologyVersion,
             packet => { if (!controlQueue.TryWrite(packet)) throw new IOException("Control queue full"); });
+        hostDisplay = displaySession;
 
         using var activeCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         await using var transfers = new SessionTransfers(client, activeCts.Token, AndroidUploadSources.Jobs, bandwidth);
@@ -256,6 +257,7 @@ internal sealed partial class RemoteDesktopSession
         finally
         {
             RequiresTcpRecovery = client.RequiresTcpRecovery;
+            hostDisplay = null;
             ReleaseAllInputs();
             transfers.OffersChanged -= NotifyIncoming;
             SessionKeepAliveService.NotifyIncoming([]);

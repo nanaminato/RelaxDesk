@@ -1,4 +1,8 @@
 {
+  "host_resolution": "Resolución del equipo remoto",
+  "host_resolution_restore": "Restaurar {0}",
+  "host_resolution_confirm": "¿Cambiar la pantalla {0} de {1} a {2} temporalmente? La pantalla puede parpadear y las ventanas pueden moverse. Al desconectar se restaurará la resolución original.",
+  "host_resolution_failed": "No se pudo cambiar la resolución. Comprueba la pantalla e inténtalo de nuevo.",
   "Latency.Title": "Latencia · 10 s",
   "Latency.Current": "Actual",
   "Latency.Mean": "Media",

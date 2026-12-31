@@ -145,6 +145,11 @@ public sealed partial class RemoteSessionActivity
         prepared.CaptureBeforeRetry = () => FreezeVideoAsync(prepared);
 
         prepared.StatusChanged += OnStatusChanged;
+        prepared.ResolutionFailed += () => RunOnUiThread(() =>
+        {
+            if (ReferenceEquals(session, prepared) && !IsFinishing)
+                Toast.MakeText(this, AndroidStrings.Get("host_resolution_failed"), ToastLength.Long)?.Show();
+        });
         void OnStatusChanged(string msg) => RunOnUiThread(() =>
         {
             if (ReferenceEquals(session, prepared) && !IsFinishing) statusText.Text = msg;

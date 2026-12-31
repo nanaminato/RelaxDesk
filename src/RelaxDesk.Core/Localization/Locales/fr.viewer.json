@@ -2,6 +2,11 @@
   "code": "fr",
   "displayName": "Français",
   "strings": {
+    "Viewer.HostResolution": "Résolution de l’hôte",
+    "Viewer.RestoreResolution": "Rétablir {0}",
+    "Viewer.ConfirmResolution": "Passer temporairement l’écran {0} de {1} à {2} ? L’écran peut clignoter et les fenêtres peuvent se déplacer. La résolution initiale sera rétablie à la déconnexion.",
+    "Viewer.ResolutionFailed": "Impossible de modifier la résolution. Vérifiez l’écran et réessayez.",
+    "Host.ResolutionRestoreFailed": "Impossible de rétablir la résolution initiale. Vérifiez le branchement de l’écran et les paramètres d’affichage Windows.",
     "Latency.Title": "Latence · 10 s",
     "Latency.Current": "Actuel",
     "Latency.Mean": "Moyenne",

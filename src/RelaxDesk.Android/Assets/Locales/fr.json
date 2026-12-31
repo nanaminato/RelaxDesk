@@ -1,4 +1,8 @@
 {
+  "host_resolution": "Résolution de l’hôte",
+  "host_resolution_restore": "Rétablir {0}",
+  "host_resolution_confirm": "Passer temporairement l’écran {0} de {1} à {2} ? L’écran peut clignoter et les fenêtres peuvent se déplacer. La résolution initiale sera rétablie à la déconnexion.",
+  "host_resolution_failed": "Impossible de modifier la résolution. Vérifiez l’écran et réessayez.",
   "Latency.Title": "Latence · 10 s",
   "Latency.Current": "Actuel",
   "Latency.Mean": "Moyenne",

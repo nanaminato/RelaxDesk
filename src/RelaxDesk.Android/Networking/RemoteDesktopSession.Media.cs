@@ -308,6 +308,13 @@ internal sealed partial class RemoteDesktopSession
                     continue;
                 }
 
+                if (packet.Kind == HostResolutionMenu.Failed)
+                {
+                    if (packet.DisplayGeneration <= 0 || packet != new Packet(packet.Kind, DisplayGeneration: packet.DisplayGeneration))
+                        throw new InvalidDataException("Malformed host resolution result");
+                    ResolutionFailed?.Invoke();
+                    continue;
+                }
                 if (packet.Kind is "display-state-v2" or "display-topology-v2" && packet.DisplayState is { } nextState)
                 {
                     ReleaseAllInputs();

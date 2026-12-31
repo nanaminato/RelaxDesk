@@ -95,6 +95,15 @@ internal static partial class VideoHostSession
                     case VideoSettingsProtocol.RequestKind:
                         _video!.Request(packet);
                         break;
+                    case HostResolutionMenu.Request:
+                    {
+                        bool changed = _resolution != null && _displays!.TryChangeResolution(_resolution, packet,
+                            () => _canForwardInput() && !_session!.IsCancellationRequested && !stop.IsCancellationRequested,
+                            ReleaseDisplayInput);
+                        HostSessionLog.Write($"host_resolution_change generation={packet.DisplayGeneration} width={packet.Width} height={packet.Height} applied={changed}");
+                        if (!changed) await WriteControlAsync(new(HostResolutionMenu.Failed, DisplayGeneration: packet.DisplayGeneration));
+                        break;
+                    }
                     case "display-select-v2":
                     {
                         bool needRelease = false;

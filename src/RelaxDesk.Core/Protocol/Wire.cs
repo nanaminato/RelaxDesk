@@ -213,6 +213,7 @@ public static class Wire
                 packet.Kind is TotpExchange.Challenge or TotpExchange.Response or TotpExchange.Cancelled or
                 TotpExchange.Accepted or TotpExchange.Rejected or TextInjectionProtocol.StatusKind or
                 AdmissionFeedback.Capability or AdmissionFeedback.Receipt ||
+                packet.Kind == HostResolutionMenu.Request ||
                 packet.Kind == "input-v2" && packet.Input?.TextMode is not null)
                 packet = JsonSerializer.Deserialize(body.AsSpan(0, length), StrictAdmission.Packet)!;
             return packet;
@@ -310,6 +311,11 @@ public sealed class AccessGate
             {
                 case "input" or "input-v2":
                     return Accept(p);
+                case HostResolutionMenu.Request:
+                    if (!_approved || !InputAuthorized || _displayVersion != DisplayProtocol.TopologyVersion ||
+                        p.Sequence <= _sequence || !HostResolutionMenu.ValidRequest(p)) return false;
+                    _sequence = p.Sequence;
+                    return true;
                 case "display-select-v2" or "display-ready-v2" or "display-configured-v2":
                 {
                     if (!_approved || _displayVersion == 0 || p.Kind == "display-configured-v2" && _displayVersion != DisplayProtocol.TopologyVersion || p.Sequence <= _sequence || !DisplayProtocol.ValidCommand(p)) return false;

@@ -22,6 +22,12 @@ using RelaxDesk.Windows.Verification;
 
 switch (args)
 {
+    case ["--host-resolution-contracts"]:
+        await HostResolutionSmoke.Contracts(); return;
+    case ["--host-resolution-tls", var resolutionHost]:
+        await DisplaySwitchSmoke.Run(resolutionHost, resolution: true); return;
+    case ["--host-resolution-probe"] or ["--host-resolution-probe", "--apply-and-restore"]:
+        HostResolutionSmoke.Probe(args.Length == 2); return;
     case ["--file-window-benchmark", var delayMs]:
         await FileWindowBenchmark.Run(int.Parse(delayMs, System.Globalization.CultureInfo.InvariantCulture)); return;
     case ["--totp-policy-store"]:
