@@ -184,6 +184,12 @@ public sealed partial class RemoteSessionActivity
     void SendTouchButton(int button, bool up)
     {
         var input = new CoreRemoteInput("button", Button: button, Up: up);
+        if (touchpadMode && !up)
+        {
+            if (inputRouter != null) inputRouter.TrySendTouchpadPress(input);
+            else if (session != null) TouchpadInput.TryPress(viewport, null, input, session.SendInput);
+            return;
+        }
         if (inputRouter is not null)
         {
             if (up) inputRouter.TrySendOwnedRelease(InputOwner.Touch, input);

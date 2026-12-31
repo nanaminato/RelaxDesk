@@ -1,4 +1,5 @@
 using RelaxDesk.Core.Input;
+using RelaxDesk.Core.Protocol;
 using RelaxDesk.Mobile.Media;
 using RelaxDesk.Mobile.Media.Input;
 
@@ -209,6 +210,50 @@ internal static class ExternalInputTests
         Check(capture.Release() && !capture.IsCaptured, "Release transitions back to Absolute and signals platform release");
         Check(!capture.Release(), "Second release is a no-op");
 
+        CheckTouchpadPress(Check);
         return checks;
+    }
+
+    static void CheckTouchpadPress(Action<bool, string> check)
+    {
+        var viewport = new ViewportMapper();
+        var held = new InputOwnershipTracker();
+        var queue = new OutgoingControlQueue();
+        long seq = 0;
+        bool Send(RemoteInput input) => queue.TryWrite(InputProtocol.Encode(input, ++seq, 1));
+        var left = new RemoteInput("button", Button: 1);
+        check(!TouchpadInput.TryPress(viewport, held, left, Send) && queue.Depth == 0,
+            "Unconfigured view cannot click a stale host position");
+        viewport.SetViewSize(2304, 1440);
+        viewport.SetVideoSize(2560, 1440);
+        viewport.ApplyScaleAndPan(1.5f, 1100, 640, 20, -30);
+        check(viewport.TryApplyRelativeDelta(230, -130, 1.2f, out int x, out int y), "Predict touchpad movement");
+        var expected = new RemoteInput("move", X: x, Y: y);
+        foreach (var down in new[] { left, left, left with { Button = 2 } })
+        {
+            check(TouchpadInput.TryPress(viewport, held, down, Send), "Touchpad press queued");
+            var up = held.Release(InputOwner.Touch, down);
+            check(up != null && Send(up), "Touchpad release queued");
+            check(queue.TryRead(out var move) && move?.Input == expected &&
+                queue.TryRead(out var press) && press?.Input == down &&
+                queue.TryRead(out var release) && release?.Input == (down with { Up = true }) && queue.Depth == 0,
+                "Each click restores predicted coordinates before down, followed by up only");
+        }
+        check(viewport.CursorNormalizedX == x && viewport.CursorNormalizedY == y, "Press preserves local prediction");
+        check(!TouchpadInput.TryPress(viewport, held, left, _ => false) && !held.IsHeld(left),
+            "Rejected synchronization leaves no held button");
+        check(!TouchpadInput.TryPress(viewport, held, left, input => input.Kind == "move") && !held.IsHeld(left),
+            "Rejected press releases touch ownership");
+        Send(new("move", X: 0, Y: 0));
+        check(TouchpadInput.TryPress(viewport, held, left, Send) && queue.TryRead(out var first) &&
+            first?.Input == expected && queue.TryRead(out var second) && second?.Input == left && queue.Depth == 0,
+            "Drag start replaces a stale queued move with the displayed position");
+        check(viewport.TryApplyRelativeDelta(10, 0, 1, out int dx, out int dy) && dx > x && dy == y,
+            "Drag continues from predicted position without waiting for Host");
+        check(held.Release(InputOwner.Touch, left) == (left with { Up = true }), "Drag released");
+        held.Press(InputOwner.FromDevice(1), left);
+        check(!TouchpadInput.TryPress(viewport, held, left, Send) && queue.Depth == 0 &&
+            held.Release(InputOwner.Touch, left) == null && held.IsHeld(left),
+            "Touch does not reposition or release a physical mouse drag");
     }
 }

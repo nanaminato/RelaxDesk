@@ -111,6 +111,10 @@ internal sealed class AndroidInputRouter
 
     bool CanSend => getSession() is { CanSendInput: true, InputSuspended: false };
 
+    public bool TrySendTouchpadPress(CoreRemoteInput button) =>
+        getSession() is { CanSendInput: true, InputSuspended: false } active &&
+        TouchpadInput.TryPress(viewport, ownership, button, active.SendInput);
+
     public bool TrySendOwnedPress(InputOwner owner, CoreRemoteInput input)
     {
         if (!CanSend) return false;

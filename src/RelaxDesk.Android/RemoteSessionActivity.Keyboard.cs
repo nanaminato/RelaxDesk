@@ -303,8 +303,7 @@ public sealed partial class RemoteSessionActivity
     void SendRightClick()
     {
         if (session is null) return;
-        session.SendInput(new CoreRemoteInput("button", Button: 2, Up: false));
-        session.SendInput(new CoreRemoteInput("button", Button: 2, Up: true));
+        SendTouchClick(2);
         inputRouter?.ReleaseOneShotUiModifiers();
     }
 
