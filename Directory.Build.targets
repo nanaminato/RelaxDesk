@@ -2,8 +2,16 @@
   <PropertyGroup>
     <RelaxDeskNativePath Condition="'$(RelaxDeskNativePath)' == '' And Exists('$(MSBuildThisFileDirectory)build/native/Release/RelaxDesk.Native.dll')">$(MSBuildThisFileDirectory)build/native/Release/RelaxDesk.Native.dll</RelaxDeskNativePath>
     <RelaxDeskNativePath Condition="'$(RelaxDeskNativePath)' == ''">$(MSBuildThisFileDirectory)build/native-desktop/Release/RelaxDesk.Native.dll</RelaxDeskNativePath>
+    <RelaxDeskJuicePath Condition="'$(RelaxDeskJuicePath)' == '' And Exists('$(MSBuildThisFileDirectory)build/ice-libjuice-windows/juice.dll')">$(MSBuildThisFileDirectory)build/ice-libjuice-windows/juice.dll</RelaxDeskJuicePath>
+    <RelaxDeskOpusPath Condition="'$(RelaxDeskOpusPath)' == '' And Exists('$(MSBuildThisFileDirectory)build/opus/codec/opus.dll')">$(MSBuildThisFileDirectory)build/opus/codec/opus.dll</RelaxDeskOpusPath>
   </PropertyGroup>
   <ItemGroup Condition="'$(MSBuildProjectName)' == 'RelaxDesk.Windows' And Exists('$(RelaxDeskNativePath)')">
     <Content Include="$(RelaxDeskNativePath)" Link="RelaxDesk.Native.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(MSBuildProjectName)' == 'RelaxDesk.Windows' And '$(Configuration)' == 'Debug' And Exists('$(RelaxDeskJuicePath)')">
+    <Content Include="$(RelaxDeskJuicePath)" Link="juice.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="Never" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(MSBuildProjectName)' == 'RelaxDesk.Windows' And '$(Configuration)' == 'Debug' And Exists('$(RelaxDeskOpusPath)')">
+    <Content Include="$(RelaxDeskOpusPath)" Link="opus.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="Never" />
   </ItemGroup>
 </Project>

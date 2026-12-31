@@ -51,11 +51,23 @@ internal sealed partial class HostWindow:Window
     private static string AdminDeploymentNotice => Strings.Get("Ui.HostWindow.Text176");
     private static string DesktopUnavailableNotice =>Strings.Get("Ui.HostWindow.Text079");
     private string? _displayedSessionId;
+    private static string ResolveDefaultHostApplication()
+    {
+        string deployed = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "Host", "RelaxDesk.Host.exe"));
+        if (File.Exists(deployed)) return deployed;
+        foreach (string config in new[] { "Debug", "Release" })
+        {
+            string dev = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "RelaxDesk.Host", "bin", config, "net11.0-windows", "RelaxDesk.Host.exe"));
+            if (File.Exists(dev)) return dev;
+        }
+        return deployed;
+    }
+
     public HostWindow(string? hostApplication=null, DeviceTrustStore? trustStore=null, HostVideoPolicyStore? videoPolicyStore=null,
         HostSessionLimitsStore? sessionLimitsStore = null)
     {
         _deviceTrust = trustStore ?? DeviceTrustStore.CurrentUser();
-        _application=hostApplication??Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,"..","Host","RelaxDesk.Host.exe"));
+        _application = hostApplication ?? ResolveDefaultHostApplication();
         InitializeComponent();
         DesktopAppearance.ApplyWindowChrome(this);
         _logs = (TextBox)Resources["HostLogPanel"];
