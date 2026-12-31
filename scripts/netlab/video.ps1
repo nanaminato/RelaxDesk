@@ -15,6 +15,7 @@ param(
     [ValidateSet(0,1800,3600,7200,65535)][int]$LabGopFrames=0,
     [ValidateSet('long','vertical')][string]$LabQsv,
     [switch]$EncoderLab,
+    [ValidateSet('d3d11','dynamic','vpl')][string]$IntelEncoder,
     [ValidateSet('A','B','B2','C','C10','D','E1','E2','E3','F','R10','R5','T','L','LT','Q','G120')][string]$BlurGroup,
     [ValidateSet('S','M')][string]$BlurScene='M',
     [ValidateSet(0,2,5,10)][int]$Window=0,
@@ -38,8 +39,9 @@ $null = New-Item -ItemType Directory -Force -Path $OutputDirectory
 $id = [guid]::NewGuid().ToString('N')
 $log = Join-Path $OutputDirectory "$id.log"
 if ($BlurGroup -in 'Q','G120' -and ($EncoderLab -or !$Usb -or !$AutoPath -or $Seconds -lt 22)) {
-    throw 'Use the production Host and an automatic USB run of at least 22 seconds'
+    throw 'Use the standard video session and an automatic USB run of at least 22 seconds'
 }
+if ($IntelEncoder -and $BlurGroup -ne 'Q') { throw 'Intel GPU comparisons require group Q' }
 if ($EncoderLab -and (!$Usb -or !$BlurGroup)) { throw 'Encoder lab requires the synthetic tablet USB fixture' }
 if (($LabGopFrames -or $LabQsv) -and !$EncoderLab) { throw 'Use -EncoderLab with the isolated Host' }
 if ($BlurGroup -in 'L','LT' -and ($Event -ne 'off' -or $Rate -ne 100 -or $Loss -or $Delay -or $Seconds -lt 22)) {
@@ -93,6 +95,7 @@ if ($BlurGroup) {
     }
 }
 $variables = @{
+    RELAXDESK_INTEL_ENCODER=if ($IntelEncoder) { $IntelEncoder.ToLowerInvariant() } else { $null }
     RD_VIDEO_ENCODER_LAB=if ($EncoderLab) { '1' } else { $null }
     RD_VIDEO_LAB_GOP=if ($LabGopFrames) { "$LabGopFrames" } else { $null }
     RD_VIDEO_LAB_QSV=if ($LabQsv) { $LabQsv.ToLowerInvariant() } else { $null }
@@ -163,7 +166,10 @@ try {
     }
     if ($expectedQsv) {
         $configs = @(Select-String -LiteralPath $log -Pattern '^lab_blur encoder_rate_control ')
-        if (!$configs.Count -or ($configs.Line -notmatch " encoder=FFmpeg-h264_qsv-$expectedQsv ")) {
+        $backend = if ($IntelEncoder -eq 'vpl') { 'oneVPL-h264' }
+                   elseif ($IntelEncoder) { "FFmpeg-h264_qsv-$IntelEncoder" }
+                   else { "FFmpeg-h264_qsv-$expectedQsv" }
+        if (!$configs.Count -or ($configs.Line -notmatch " encoder=$backend ")) {
             throw 'Unconfirmed QSV backend. Check the FFmpeg runtime, Host and encoder resets.'
         }
         if ($expectedQsv -eq 'vertical' -and $Seconds -ge 22 -and

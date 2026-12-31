@@ -1210,6 +1210,8 @@ internal static partial class VideoHostSession
                         else rejectedBitrate = desiredBitrate;
                         HostSessionLog.Write($"adaptive_bitrate target={desiredBitrate} ceiling={activeVideo.Bitrate} applied={applied} method=in-place hresult=0x{bitrateStatus:X8}");
                         ReportEncoderRateControl(measureEncodedBitrate, encoder, configuredBitrate, applied ? "bitrate" : "rejected");
+                        if (labChart is not null && encoder.UsesQsv)
+                            Console.WriteLine($"lab_blur qsv_rate encoder={encoder.Name} instance={encoder.Instance} target={desiredBitrate} applied={applied}");
                     }
 
                     RetiringBitrateEncoder? retiredEncoder = null;

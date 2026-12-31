@@ -2,6 +2,8 @@ import unittest
 
 from unittest.mock import Mock
 
+from intel_report import backend
+
 from blur import Frame, avc_refresh, check_routes, events, longest_break, lost_recovery, queue_events, refreshes
 
 
@@ -15,6 +17,18 @@ def sample(ms, step, mae):
 
 
 class BlurEvents(unittest.TestCase):
+    def test_intel_comparison_rejects_hidden_fallback(self):
+        mft = dict(encoder="Intel", gop_frames="7200")
+        ff = dict(encoder="FFmpeg-h264_qsv-dynamic", gop_frames="unknown")
+        vpl = dict(encoder="oneVPL-h264", gop_frames="unknown")
+        self.assertEqual(backend([ff, ff], "Q"), "dynamic")
+        self.assertEqual(backend([vpl], "Q"), "vpl")
+        self.assertEqual(backend([mft], "G120"), "MFT")
+        for group, configs in [("Q", []), ("Q", [mft]), ("Q", [ff, vpl]), ("Q", [ff, mft]),
+                               ("G120", [dict(mft, gop_frames="180")])]:
+            with self.assertRaises(ValueError):
+                backend(configs, group)
+
     def test_loss_requires_two_damaged_keys_then_independent_restart(self):
         video = dict(damagedFrames=[2, 4, 6], damagedFragments=5)
         frames = {n: frame(n, n in (4, 6, 8), n in (4, 6, 8)) for n in range(1, 10)}

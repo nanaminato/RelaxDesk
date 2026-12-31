@@ -130,8 +130,12 @@ async def run():
             if os.getenv("RD_LAB_VIDEO") == "motion" and os.getenv("RD_LAB_TABLET"):
                 host_executable = ("build/video-lab-host/RelaxDesk.Host.exe" if env.get("RD_VIDEO_ENCODER_LAB") == "1"
                                    else "src/RelaxDesk.Host/bin/Release/net11.0-windows/RelaxDesk.Host.exe")
+                tests = "src/RelaxDesk.Tests/bin/Release/net11.0-windows/RelaxDesk.Tests.dll"
+                if env.get("RELAXDESK_INTEL_ENCODER") in ("d3d11", "dynamic", "vpl"):
+                    host_executable = "build/intel-host/RelaxDesk.Host.exe"
+                    tests = "build/intel-tests/RelaxDesk.Tests.dll"
                 process = await asyncio.create_subprocess_exec(
-                    "dotnet", "src/RelaxDesk.Tests/bin/Release/net11.0-windows/RelaxDesk.Tests.dll",
+                    "dotnet", tests,
                     "--netlab-path", host_executable, "DirectQuic", env=env)
                 try:
                     seconds = int(os.getenv("RD_VIDEO_SECONDS") or 14)

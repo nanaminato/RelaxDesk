@@ -41,7 +41,7 @@ def read(log):
         if kind == "sent":
             seq, size, wait, elapsed, path, extra = values
             sent[int(seq)] = (int(size), int(wait), int(elapsed), path, int(extra))
-        elif kind in ("stale", "hold", "gate", "deadline", "prediction_hold", "avc"):
+        elif kind in ("stale", "hold", "gate", "deadline", "prediction_hold", "avc", "qsv_rate"):
             continue  # sender lifecycle events are joined by sequence in queue_events
         elif kind == "encoder_rate_control":
             configs.append(dict(v.split("=", 1) for v in values if "=" in v))
@@ -232,6 +232,13 @@ def analyze(log):
     row.update(events(segment, released, samples, video["seconds"]))
     lines = log.read_text(encoding="utf-8-sig").splitlines()
     row.update(avc_refresh(lines, segment, released))
+    changes = [line for line in lines if line.startswith("lab_blur qsv_rate ")]
+    row["qsvRateRequests"] = len(changes)
+    row["qsvRateApplied"] = sum(line.endswith(" applied=True") for line in changes)
+    row["encoderInstances"] = len({c["instance"] for c in configs if "instance" in c})
+    row["profile"] = summary["profile"]
+    row["decodeP99"] = video.get("decodeP99")
+    row["relativeAgeP99"] = video.get("relativeAgeP99")
     row["loopbackInterruptions"] = lines.count("loopbackUdp=unreachable")
     if video["blur"] in ("L", "LT"):
         row.update(lost_recovery(video, frames, released, row.get("releasedForcedIdr", [])))
