@@ -20,7 +20,11 @@ public sealed class App:Application
 
     [STAThread] public static void Main(string[] args)
     {
-        FluentMotion.SuppressAnimations = args.Any(value => value.StartsWith("--", StringComparison.Ordinal));
+        bool verificationMode = args.Any(value => value.StartsWith("--", StringComparison.Ordinal));
+#if DEBUG
+        bool debugModulesOk = RelaxDesk.Windows.Diagnostics.DebugRuntimeSync.SyncAndVerify(out string debugModulesWarning);
+#endif
+        FluentMotion.SuppressAnimations = verificationMode;
         switch (args)
         {
             case ["--version"]:
@@ -116,6 +120,10 @@ public sealed class App:Application
                 if(!acquired)return;
                 try
                 {
+#if DEBUG
+                    if (!verificationMode && !logon && !serviceMode && !debugModulesOk)
+                        MessageBox.Show(debugModulesWarning, "RelaxDesk Host (Debug)", MessageBoxButton.OK, MessageBoxImage.Warning);
+#endif
                     var window=new HostWindow(){ShowActivated=!logon};
                     if (serviceMode) window.ServiceRequired = true;
                     window.Loaded += async (_, _) => await window.RestoreService(logon, serviceMode);

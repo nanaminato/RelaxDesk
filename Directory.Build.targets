@@ -14,4 +14,13 @@
   <ItemGroup Condition="'$(MSBuildProjectName)' == 'RelaxDesk.Windows' And '$(Configuration)' == 'Debug' And Exists('$(RelaxDeskOpusPath)')">
     <Content Include="$(RelaxDeskOpusPath)" Link="opus.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="Never" />
   </ItemGroup>
+  <Target Name="CheckRelaxDeskDebugModules" AfterTargets="Build"
+          Condition="'$(Configuration)' == 'Debug' And ('$(MSBuildProjectName)' == 'RelaxDesk.Viewer' Or '$(MSBuildProjectName)' == 'RelaxDesk.Host' Or '$(MSBuildProjectName)' == 'RelaxDesk.HostShell')">
+    <Warning Condition="!Exists('$(TargetDir)RelaxDesk.Native.dll')"
+             Text="RelaxDesk.Native.dll is missing in $(TargetDir). Run scripts/build-native.ps1 before debugging." />
+    <Message Importance="High" Condition="!Exists('$(TargetDir)juice.dll')"
+             Text="Note: juice.dll is not in $(TargetDir) (run scripts/build-ice.ps1 to enable P2P ICE in Debug)." />
+    <Message Importance="High" Condition="!Exists('$(TargetDir)opus.dll')"
+             Text="Note: opus.dll is not in $(TargetDir) (run scripts/build-microphone-opus.ps1 to enable Opus audio in Debug)." />
+  </Target>
 </Project>

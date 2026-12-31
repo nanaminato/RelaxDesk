@@ -49,6 +49,9 @@ public sealed class App : Application
     public static void Main(string[] args)
     {
         VerificationMode=args.Any(value=>value.StartsWith("--",StringComparison.Ordinal));
+#if DEBUG
+        bool debugModulesOk = RelaxDesk.Windows.Diagnostics.DebugRuntimeSync.SyncAndVerify(out string debugModulesWarning);
+#endif
         FluentMotion.SuppressAnimations = VerificationMode;
         switch (args)
         {
@@ -471,6 +474,12 @@ public sealed class App : Application
                                     break;
                                 default:
                                 {
+#if DEBUG
+                                    if (!VerificationMode && !debugModulesOk)
+                                    {
+                                        MessageBox.Show(debugModulesWarning, "RelaxDesk (Debug)", MessageBoxButton.OK, MessageBoxImage.Warning);
+                                    }
+#endif
                                     if (smoke is not null) app.Run(new ViewerWindow(smoke));
                                     else app.Run(new ComputerManagerWindow());
                                     break;

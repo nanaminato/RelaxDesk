@@ -24,6 +24,9 @@ using RelaxDesk.Windows.Transfers;
 using RelaxDesk.Windows.Transport;
 using RelaxDesk.Windows.Verification;
 
+#if DEBUG
+DebugRuntimeSync.SyncAndVerify(out _);
+#endif
 if (args is [ProducerStackProbe.ChildMode])
 {
     ProducerStackProbe.ReadParent();
