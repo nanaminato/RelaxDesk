@@ -48,6 +48,11 @@ internal static class NativeMethods
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern int rd_encoder_quality_qp(nint encoder, out uint qp);
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern int rd_encoder_gop_frames(nint encoder, out uint frames);
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern int rd_nv12_create(nint capture, uint width, uint height, uint fps, out nint converter);
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern int rd_vpl_open(nint converter, uint bitrate, uint gop, int hevc);
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern int rd_vpl_frame(nint converter, byte[]? bgra, uint bytes, int force, out nint data, out uint length);
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern int rd_vpl_rate(nint converter, uint bitrate);
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern int rd_qsv_bind(nint converter, nint util, nint codec);
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern int rd_qsv_render(nint converter, nint codec, nint frame, byte[]? bgra, uint bytes);
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern int rd_nv12_read(nint converter, byte[]? bgra, uint bytes, nint y, int yStride, nint uv, int uvStride);
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern int rd_encoder_frame(nint encoder, long timestamp, int forceKeyframe, out nint data, out uint bytes, out int keyframe, out long outputTime);
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern int rd_encoder_bgra(nint encoder, byte[] bgra, uint bytes, long timestamp, int forceKeyFrame, out nint output, out uint length, out int keyframe, out long outputTime);

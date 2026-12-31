@@ -131,8 +131,13 @@ public sealed class H264Encoder : IDisposable
     public bool HevcHdr { get; }
     private readonly AvCodecNative.InProcessEncoder? _qsv;
     private readonly bool _hevc;
-    public bool UsesQsv => _qsv is not null;
-    public string Name => UsesQsv ? (_hevc ? "FFmpeg-hevc_qsv-vertical" : "FFmpeg-h264_qsv-vertical") : Marshal.PtrToStringUTF8(NativeMethods.rd_encoder_name(_context.Value)) ?? "unknown";
+    private readonly string? _intelMode;
+    private readonly bool _nativeVpl;
+    private bool _started;
+    public bool UsesQsv => _nativeVpl || _qsv is not null;
+    public string Name => _nativeVpl ? (_hevc ? "oneVPL-hevc" : "oneVPL-h264") :
+        UsesQsv ? $"FFmpeg-{(_hevc ? "hevc" : "h264")}_qsv-{_intelMode ?? "vertical"}" :
+        Marshal.PtrToStringUTF8(NativeMethods.rd_encoder_name(_context.Value)) ?? "unknown";
     public EncodeTiming Timing { get { NativeMethods.Check(NativeMethods.rd_encoder_timing(_context.Value, out var timing)); return timing; } }
     public H264Encoder(DxgiCaptureBackend? capture, int width, int height, bool hardware, int fps = 30, int bitrate = 8_000_000,
         int gopSeconds = 0, VideoRateControlPreference rateControl = VideoRateControlPreference.Auto, int qualityQp = 0, bool hevc = false, bool av1 = false, bool hdr = false,
@@ -141,25 +146,37 @@ public sealed class H264Encoder : IDisposable
         if (qsvIntraRefresh && gopSeconds is >= 30 and <= VideoProfile.MaximumGopSeconds && hardware && !av1 && !hdr &&
             rateControl is VideoRateControlPreference.Auto or VideoRateControlPreference.ConstantBitrate)
         {
-            var qsv = AvCodecNative.InProcessEncoder.TryOpenQsv(width, height, fps, bitrate, checked(fps * gopSeconds), hevc);
-            if (qsv is not null)
+            string? mode = Environment.GetEnvironmentVariable("RELAXDESK_INTEL_ENCODER");
+            _intelMode = mode is "d3d11" or "dynamic" or "vpl" ? mode : null;
+            Context? converter = null;
+            try
             {
-                try
+                converter = new(capture, width, height, fps);
+                int gop = checked(fps * gopSeconds);
+                if (_intelMode == "vpl")
                 {
-                    _context = new(capture, width, height, fps);
+                    NativeMethods.Check(NativeMethods.rd_vpl_open(converter.Value, (uint)bitrate, (uint)gop, hevc ? 1 : 0));
+                    _nativeVpl = true;
+                }
+                else
+                    _qsv = AvCodecNative.InProcessEncoder.TryOpenQsv(width, height, fps, bitrate, gop,
+                        hevc, _intelMode is null ? 0 : converter.Value, _intelMode == "dynamic");
+                if (UsesQsv)
+                {
+                    _context = converter;
                     _hevc = hevc;
-                    _qsv = qsv;
                     Hardware = true;
                     return;
                 }
-                catch (Exception error) when (error is ExternalException or EntryPointNotFoundException)
-                {
-                    // The MFT path can still work without the NV12 readback entry point.
-                }
-                finally
-                {
-                    if (_qsv is null) qsv.Dispose();
-                }
+            }
+            catch (Exception error) when (error is ExternalException or EntryPointNotFoundException)
+            {
+                // Older native builds and unsupported adapters keep the MFT fallback.
+                System.Diagnostics.Trace.WriteLine($"Intel encoder initialization failed: {error.Message}");
+            }
+            finally
+            {
+                if (!UsesQsv) converter?.Dispose();
             }
         }
         _detailed = diagnosticBufferMs.HasValue;
@@ -192,8 +209,13 @@ public sealed class H264Encoder : IDisposable
 
     public int SetBitrateStatus(int bitrate)
     {
-        if (UsesQsv) return unchecked((int)0x80004001); // Rebuild at the new target with an IDR.
-        try { return NativeMethods.rd_encoder_set_bitrate(_context.Value, checked((uint)bitrate)); }
+        try
+        {
+            if (UsesQsv && _intelMode is "dynamic" or "vpl")
+                return NativeMethods.rd_vpl_rate(_context.Value, (uint)bitrate);
+            if (UsesQsv) return unchecked((int)0x80004001); // Rebuild at the new target with an IDR.
+            return NativeMethods.rd_encoder_set_bitrate(_context.Value, checked((uint)bitrate));
+        }
         catch (EntryPointNotFoundException error) { return error.HResult; }
     }
 
@@ -235,14 +257,25 @@ public sealed class H264Encoder : IDisposable
     }
     private EncodedVideo EncodeQsv(byte[]? pixels, long timestamp, bool force)
     {
+        if (_nativeVpl)
+        {
+            NativeMethods.Check(NativeMethods.rd_vpl_frame(_context.Value, pixels, (uint)(pixels?.Length ?? 0),
+                force ? 1 : 0, out nint output, out uint length));
+            byte[] data = NativeMethods.Copy(output, length);
+            var header = VideoRefreshHeader.Inspect(data, _hevc);
+            if ((force || header.Idr || !_started) && !header.Independent)
+                throw new ExternalException("oneVPL missing independent video bootstrap");
+            _started = true;
+            return new(data, header.Idr, timestamp);
+        }
         try { return _qsv!.EncodeQsv(_context.Value, pixels, timestamp, force); }
         catch (IOException error) { throw new ExternalException(error.Message, error); }
     }
 
     public void Dispose()
     {
-        _context.Dispose();
         _qsv?.Dispose();
+        _context.Dispose();
     }
 }
 

@@ -514,6 +514,7 @@ ComPtr<IMFSample> encoder_context::prepare_input(nv12_input& slot) {
         check(video->CreateVideoProcessorOutputView(slot.texture.Get(), enumerator.Get(), &view, &slot.output), "NV12 processor output");
     }
 
+    if (slot.external) return {}; // External encoder owns the surface lifetime.
     ComPtr<IMFMediaBuffer> buffer;
     check(MFCreateDXGISurfaceBuffer(__uuidof(ID3D11Texture2D), slot.texture.Get(), 0, FALSE, &buffer), "MFCreateDXGISurfaceBuffer");
     ComPtr<IMFSample> sample;
@@ -530,7 +531,7 @@ ComPtr<IMFSample> encoder_context::prepare_input(nv12_input& slot) {
     return sample;
 }
 
-ComPtr<IMFSample> encoder_context::gpu_sample() {
+ComPtr<IMFSample> encoder_context::gpu_sample(nv12_input* external) {
     if (!capture) check(E_UNEXPECTED, "capture before GPU encode");
     if (!hdr) capture->ensure_sdr_texture();
     ID3D11Texture2D* src_frame = hdr ? capture->linear_hdr.Get() : capture->texture.Get();
@@ -543,13 +544,15 @@ ComPtr<IMFSample> encoder_context::gpu_sample() {
     // A driver can retain more samples than the cache. Keep the cache
     // bounded and use a transient surface if all four are still busy.
     nv12_input transient;
-    nv12_input* slot = &transient;
-    for (auto& candidate : input_surfaces) {
-        if (!candidate.recycle) {
-            candidate.recycle = Microsoft::WRL::Make<nv12_recycle>();
-            check(candidate.recycle ? S_OK : E_OUTOFMEMORY, "NV12 recycle callback");
+    nv12_input* slot = external ? external : &transient;
+    if (!external) {
+        for (auto& candidate : input_surfaces) {
+            if (!candidate.recycle) {
+                candidate.recycle = Microsoft::WRL::Make<nv12_recycle>();
+                check(candidate.recycle ? S_OK : E_OUTOFMEMORY, "NV12 recycle callback");
+            }
+            if (!candidate.recycle->busy.exchange(true)) { slot = &candidate; break; }
         }
-        if (!candidate.recycle->busy.exchange(true)) { slot = &candidate; break; }
     }
     ComPtr<IMFSample> sample;
     try { sample = prepare_input(*slot); }
@@ -877,8 +880,8 @@ static void upload_bgra(encoder_context& e, const uint8_t* data, uint32_t bytes)
     if (e.profile_open) e.capture->graphics.commands->End(e.upload_end.Get());
 }
 
-// FFmpeg owns the writable planes. Keep the D3D conversion and scale identical
-// to MFT and never expose a mapped texture beyond the capture thread.
+// Both Intel paths use the same D3D conversion and scaling as MFT.
+// Only the system-memory path needs a staging texture.
 RD int32_t rd_nv12_create(void* capture, UINT width, UINT height, UINT fps, void** converter) {
     if (!converter || !width || !height || (width & 1) || (height & 1) ||
         width > 7680 || height > 4320 || !fps || fps > 144) return E_INVALIDARG;
@@ -894,15 +897,20 @@ RD int32_t rd_nv12_create(void* capture, UINT width, UINT height, UINT fps, void
         }
         e->capture->lifetime.verify();
         e->init_video_input();
-        D3D11_TEXTURE2D_DESC desc{};
-        desc.Width = width; desc.Height = height;
-        desc.ArraySize = desc.MipLevels = desc.SampleDesc.Count = 1;
-        desc.Format = DXGI_FORMAT_NV12;
-        desc.Usage = D3D11_USAGE_STAGING;
-        desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
-        check(e->capture->graphics.device->CreateTexture2D(&desc, nullptr, &e->nv12_readback), "NV12 staging");
         *converter = e.release();
     });
+}
+
+void encoder_context::render_nv12(rd_codec::nv12_input& target, const uint8_t* bgra, UINT bytes) {
+    lifetime.verify();
+    if (!target.texture || (bgra && bytes != width * height * 4) || (!bgra && synthetic))
+        check(E_INVALIDARG, "GPU NV12 input");
+    begin_timing();
+    if (bgra) upload_bgra(*this, bgra, bytes);
+    else if (profile_open) capture->graphics.commands->End(upload_end.Get());
+    target.external = true;
+    gpu_sample(&target);
+    finish_timing();
 }
 
 RD int32_t rd_nv12_read(void* converter, const uint8_t* bgra, UINT bytes, uint8_t* y, int y_stride, uint8_t* uv, int uv_stride) {
@@ -910,8 +918,17 @@ RD int32_t rd_nv12_read(void* converter, const uint8_t* bgra, UINT bytes, uint8_
     return guarded([&] {
         auto& e = *static_cast<encoder_context*>(converter);
         e.lifetime.verify();
-        if (!e.nv12_readback || y_stride < static_cast<int>(e.width) || uv_stride < static_cast<int>(e.width) ||
+        if (y_stride < static_cast<int>(e.width) || uv_stride < static_cast<int>(e.width) ||
             (bgra && bytes != e.width * e.height * 4) || (!bgra && e.synthetic)) check(E_INVALIDARG, "NV12 input");
+        if (!e.nv12_readback) {
+            D3D11_TEXTURE2D_DESC desc{};
+            desc.Width = e.width; desc.Height = e.height;
+            desc.ArraySize = desc.MipLevels = desc.SampleDesc.Count = 1;
+            desc.Format = DXGI_FORMAT_NV12;
+            desc.Usage = D3D11_USAGE_STAGING;
+            desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+            check(e.capture->graphics.device->CreateTexture2D(&desc, nullptr, &e.nv12_readback), "NV12 staging");
+        }
         e.begin_timing();
         if (bgra) upload_bgra(e, bgra, bytes);
         else if (e.profile_open) e.capture->graphics.commands->End(e.upload_end.Get());

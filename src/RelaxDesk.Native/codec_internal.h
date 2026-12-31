@@ -34,6 +34,7 @@ struct nv12_recycle : Microsoft::WRL::RuntimeClass<
 };
 
 struct nv12_input {
+    bool external = false;
     ComPtr<nv12_recycle> recycle;
     ComPtr<ID3D11Texture2D> texture;
     ComPtr<ID3D11RenderTargetView> y, uv;
@@ -122,7 +123,10 @@ struct encoder_context {
     void prepare_hevc_access_unit(int* key);
     HRESULT encode(IMFSample* sample, int64_t time, bool force, const uint8_t** data, UINT* bytes, int* key, int64_t* output_time);
     ComPtr<IMFSample> prepare_input(nv12_input& slot);
-    ComPtr<IMFSample> gpu_sample();
+    ComPtr<IMFSample> gpu_sample(nv12_input* external = nullptr);
+    void render_nv12(nv12_input& target, const uint8_t* bgra, UINT bytes);
+    struct vpl_encoder;
+    std::shared_ptr<vpl_encoder> vpl;
 };
 
 } // namespace rd_codec

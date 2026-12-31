@@ -1,6 +1,7 @@
 #if WINDOWS
 using RelaxDesk.Core.Media;
 using RelaxDesk.Windows.Media;
+using RelaxDesk.Windows.Verification;
 
 namespace RelaxDesk.Tests.Media;
 
@@ -28,6 +29,46 @@ internal static class QsvRefreshChecks
         }
         Verify(false);
         Verify(true);
+        if (Environment.GetEnvironmentVariable("RELAXDESK_INTEL_ENCODER") is "dynamic" or "vpl")
+        {
+            VerifyRate(false);
+            VerifyRate(true);
+        }
+    }
+
+    private static void VerifyRate(bool hevc)
+    {
+        var chart = new PeriodicBlurChart(false);
+        const int width = PeriodicBlurChart.Width, height = PeriodicBlurChart.Height;
+        using var encoder = new H264Encoder(null, width, height, true, 60, 16_000_000, 120, hevc: hevc, qsvIntraRefresh: true);
+        using var decoder = new H264Decoder(width, height, true, hevc: hevc);
+        if (!encoder.UsesQsv || encoder.TrySetBitrate(0) || encoder.TrySetBitrate(100_000_001)) throw new IOException("Unexpected bitrate support");
+        int[] targets = [16_000_000, 4_000_000, 16_000_000];
+        double[] rates = new double[3];
+        int decoded = 0;
+        for (int phase = 0; phase < targets.Length; ++phase)
+        {
+            if (phase != 0 && !encoder.TrySetBitrate(targets[phase]))
+                throw new IOException($"Reset failed on {encoder.Name}");
+            long bytes = 0;
+            for (int j = 0; j < 180; ++j)
+            {
+                int i = phase * 180 + j;
+                var frame = encoder.EncodeBgra(chart.Frame(i), i * 10000000L / 60, i == 0)
+                    ?? throw new IOException("No encoded packet after reset");
+                if (frame.KeyFrame != (i == 0)) throw new IOException($"Unexpected IDR {i} on {encoder.Name}");
+                if (decoder.Decode(frame.Data, frame.Timestamp) is not null) decoded++;
+                if (j >= 60) bytes += frame.Data.Length;
+            }
+            rates[phase] = bytes * 8 / 2e6;
+        }
+        Console.WriteLine($"{encoder.Name} 1080p60 Mbps={string.Join(",", rates)} decoded={decoded}/540");
+        if (decoded < 535 || rates[1] >= rates[0] * .65 || rates[2] <= rates[1] * 1.5)
+            throw new IOException("Bitrate step response or decoder continuity failed");
+        var refresh = encoder.EncodeBgra(chart.Frame(540), 90_000_000, true);
+        using var restarted = new H264Decoder(width, height, true, hevc: hevc);
+        if (refresh is not { KeyFrame: true } || restarted.Decode(refresh.Data, refresh.Timestamp) is null)
+            throw new IOException("No independent recovery after bitrate reset");
     }
 
     private static void Verify(bool hevc)

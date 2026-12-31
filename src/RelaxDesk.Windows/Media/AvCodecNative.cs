@@ -173,7 +173,7 @@ internal static unsafe class AvCodecNative
 
         uint minor = (version >> 8) & 0xFF;
         uint micro = version & 0xFF;
-        return new AvApi(
+        return new AvApi(utilLib,
             $"libavcodec {major}.{minor}.{micro}",
             (delegate* unmanaged[Cdecl]<nint, nint>)findEnc,
             (delegate* unmanaged[Cdecl]<nint, nint>)findDec,
@@ -210,7 +210,7 @@ internal static unsafe class AvCodecNative
         public readonly int Den = den;
     }
 
-    internal sealed class AvApi(
+    internal sealed class AvApi(nint utilLib,
         string versionLabel,
         delegate* unmanaged[Cdecl]<nint, nint> findEncoderByName,
         delegate* unmanaged[Cdecl]<nint, nint> findDecoderByName,
@@ -239,6 +239,7 @@ internal static unsafe class AvCodecNative
         delegate* unmanaged[Cdecl]<nint, byte**, int*, int, int, byte**, int*, int> swsScale,
         delegate* unmanaged[Cdecl]<nint, void> swsFreeContext)
     {
+        public nint UtilLibrary { get; } = utilLib;
         public string VersionLabel { get; } = versionLabel;
         public delegate* unmanaged[Cdecl]<nint, nint> FindEncoderByName { get; } = findEncoderByName;
         public delegate* unmanaged[Cdecl]<nint, nint> FindDecoderByName { get; } = findDecoderByName;
@@ -358,6 +359,7 @@ internal static unsafe class AvCodecNative
         private readonly int _targetPixFmt;
         private readonly int _width, _height, _fps, _gop, _maxBitrate;
         private readonly int _threads;
+        private readonly nint _gpuConverter;
         private readonly Dictionary<string, string> _extraOptions;
         private nint _ctx;
         private nint _frame;
@@ -366,8 +368,9 @@ internal static unsafe class AvCodecNative
         private long _pts;
 
         private InProcessEncoder(AvApi api, string encoderName, int targetPixFmt, int width, int height,
-            int fps, int gop, int maxBitrate, int threads, Dictionary<string, string> extraOptions)
+            int fps, int gop, int maxBitrate, int threads, Dictionary<string, string> extraOptions, nint gpuConverter = 0)
         {
+            _gpuConverter = gpuConverter;
             _api = api;
             _encoderName = encoderName;
             _targetPixFmt = targetPixFmt;
@@ -390,7 +393,7 @@ internal static unsafe class AvCodecNative
             catch (IOException) { return null; }
         }
 
-        public static InProcessEncoder? TryOpenQsv(int width, int height, int fps, int bitrate, int gop, bool hevc)
+        public static InProcessEncoder? TryOpenQsv(int width, int height, int fps, int bitrate, int gop, bool hevc, nint gpuConverter, bool dynamicRate)
         {
             var options = new Dictionary<string, string>()
             {
@@ -400,7 +403,14 @@ internal static unsafe class AvCodecNative
                 ["color_primaries"] = "bt709", ["color_trc"] = "bt709", ["colorspace"] = "bt709", ["color_range"] = "tv"
             };
             if (!hevc) options["look_ahead"] = "0";
-            return TryCreate(hevc ? "hevc_qsv" : "h264_qsv", AvPixFmtNv12, width, height, fps, gop, bitrate, 1, options);
+            // MFX_CODINGOPTION_OFF (32). HRD timing would require a new
+            // sequence when the requested target changes.
+            if (dynamicRate)
+                options["qsv_params"] = "mfxExtCodingOption.NalHrdConformance=32:mfxExtCodingOption.VuiNalHrdParameters=32";
+            var api = TryLoad();
+            if (api is null) return null;
+            try { return new(api, hevc ? "hevc_qsv" : "h264_qsv", AvPixFmtNv12, width, height, fps, gop, bitrate, 1, options, gpuConverter); }
+            catch (IOException) { return null; }
         }
 
         private void Open()
@@ -439,6 +449,8 @@ internal static unsafe class AvCodecNative
                     if (_api.SetOption(_ctx, k, v) < 0 && _targetPixFmt == AvPixFmtNv12)
                         throw new IOException($"Unsupported QSV option {k}");
 
+                if (_gpuConverter != 0)
+                    NativeMethods.Check(NativeMethods.rd_qsv_bind(_gpuConverter, _api.UtilLibrary, _ctx));
                 int rc = _api.Open2(_ctx, codec, null);
                 if (rc < 0) throw new IOException($"avcodec_open2 failed ({rc}) for {_encoderName}");
 
@@ -446,6 +458,7 @@ internal static unsafe class AvCodecNative
                 _pkt = _api.PacketAlloc();
                 if (_frame == 0 || _pkt == 0) throw new IOException("Failed to allocate AVFrame/AVPacket");
 
+                if (_gpuConverter != 0) return; // The native pool supplies each AVFrame.
                 var fh = (AvFrameHead*)_frame;
                 fh->Width = _width;
                 fh->Height = _height;
@@ -490,10 +503,15 @@ internal static unsafe class AvCodecNative
 
         public EncodedVideo EncodeQsv(nint converter, byte[]? pixels, long timestamp, bool force)
         {
-            if (_api.FrameMakeWritable(_frame) < 0) throw new IOException("QSV frame unavailable");
-            var fh = (AvFrameHead*)_frame;
-            NativeMethods.Check(NativeMethods.rd_nv12_read(converter, pixels, (uint)(pixels?.Length ?? 0),
-                (nint)fh->Data[0], fh->LineSize[0], (nint)fh->Data[1], fh->LineSize[1]));
+            if (_gpuConverter != 0)
+                NativeMethods.Check(NativeMethods.rd_qsv_render(converter, _ctx, _frame, pixels, (uint)(pixels?.Length ?? 0)));
+            else
+            {
+                if (_api.FrameMakeWritable(_frame) < 0) throw new IOException("QSV frame unavailable");
+                var fh = (AvFrameHead*)_frame;
+                NativeMethods.Check(NativeMethods.rd_nv12_read(converter, pixels, (uint)(pixels?.Length ?? 0),
+                    (nint)fh->Data[0], fh->LineSize[0], (nint)fh->Data[1], fh->LineSize[1]));
+            }
             var (data, _) = Submit(force);
             // Recovery point SEI can carry AV_PKT_FLAG_KEY without an IDR.
             var (idr, independent, _) = VideoRefreshHeader.Inspect(data, _encoderName == "hevc_qsv");
