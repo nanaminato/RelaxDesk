@@ -251,7 +251,7 @@ internal sealed partial class SessionToolbar : Window, IDisposable
     }
 
     public void SetDisplays(DisplaySessionInfo? state,bool ready,Action<string>? select,
-        Action? toggleWindows = null, bool windowsOpen = false)
+        Action? toggleWindows = null, bool windowsOpen = false, Action<long, DesktopSize>? changeResolution = null)
     {
         _selectDisplay = select;
         _toggleDisplayWindows = toggleWindows;
@@ -278,6 +278,24 @@ internal sealed partial class SessionToolbar : Window, IDisposable
             if (id == "all" && mixedLayout)
                 LocalizedText.Bind(item, "ToolTip", "Viewer.MixedDisplayLayout");
             item.Click+=(_,_)=>{ShortcutMenu.IsOpen=false;_selectDisplay?.Invoke(id);};displays.Items.Add(item);
+        }
+        if (state.Resolution is { } menu && changeResolution != null)
+        {
+            var target = state.Displays.Single(d => d.Id == menu.DisplayId);
+            var resolution = new MenuItem
+            {
+                Header = $"{Strings.Get("Viewer.HostResolution")} · {target.Bounds.Width} × {target.Bounds.Height}",
+                IsEnabled = ready && !windowsOpen
+            };
+            foreach (var mode in menu.Modes)
+            {
+                var item = new MenuItem { Header = mode == menu.Original
+                    ? Strings.Format("Viewer.RestoreResolution", mode) : mode.ToString() };
+                item.Click += (_, _) => { ShortcutMenu.IsOpen = false; changeResolution(state.Generation, mode); };
+                resolution.Items.Add(item);
+            }
+            displays.Items.Add(new Separator());
+            displays.Items.Add(resolution);
         }
         if (hasToggle || (state.Selected == "all" && state.Displays.Length > 1))
         {
@@ -390,6 +408,21 @@ internal sealed partial class SessionToolbar : Window, IDisposable
         else RefreshConnectionInfo();
     }
 
+    private string CompactCodecLabel()
+    {
+        if (_lastEncoderFrame is not { } frame) return "";
+        var codec = VideoEncoderStatusProtocol.BaseCodec(frame.Codec);
+        return codec switch
+        {
+            MediaCodec.DeflateBgra => "RGB",
+            MediaCodec.Av1 => "AV1",
+            MediaCodec.Hevc => frame.HevcHdr ? "H.265 HDR" : "H.265",
+            MediaCodec.Hevc444 => "H.265 4:4:4",
+            MediaCodec.H264444 => "H.264 4:4:4",
+            _ => "H.264"
+        };
+    }
+
     private void RefreshConnectionInfo()
     {
         if (_statisticsSource is null) return;
@@ -406,11 +439,13 @@ internal sealed partial class SessionToolbar : Window, IDisposable
         _mediaRate = rate is null ? "— FPS   ·   — Mbit/s" : $"{rate.FramesPerSecond:F1} FPS   ·   {rate.ApplicationMegabitsPerSecond:F2} Mbit/s";
         string rtt = sample.ControlRtt < 0 ? "—" : $"{sample.ControlRtt:F1} ms";
         _connectionTiming = $"{sample.Transport}   ·   RTT {rtt}";
-        statisticsHud.Text = $"{_mediaRate}   ·   {_connectionTiming}" +
+        string codec = CompactCodecLabel();
+        string codecSuffix = codec.Length > 0 ? $"   ·   {codec}" : "";
+        statisticsHud.Text = $"{_mediaRate}   ·   {_connectionTiming}{codecSuffix}" +
             (sample.Latency is { } latency ? "\n" + latency.Hud(Strings.Get) : "");
         statistics.ToolTip = (sample.Paths is { } paths ? paths.Describe(includeTransport: true) + "\n" : "") +
             (sample.AttachmentPaths is { } attachments ? attachments + "\n" : "") +
-            _mediaRate + "\n" + _connectionTiming;
+            _mediaRate + codecSuffix + "\n" + _connectionTiming;
     }
     internal MenuItem AudioAction=>audio;
     internal MenuItem MicrophoneAction => microphone;

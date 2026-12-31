@@ -196,7 +196,8 @@ internal static class PipelineAndViewportTests
         var snap = telemetry.Sample();
         Check(snap.TotalReceived == 1 && snap.TotalPresented == 1 && snap.VideoWidth == 1920 && snap.RttMs > 0, "Telemetry records metrics");
         string hud = telemetry.FormatHud();
-        Check(hud.Contains("1920x1080") && hud.Contains("FPS") && hud.Contains("RTT"), "HUD string includes resolution, FPS and RTT");
+        Check(hud.Contains("1920x1080") && hud.Contains("FPS") && hud.Contains("RTT") && hud.Contains("c2.exynos.h264.decoder"),
+            "HUD string includes resolution, FPS, RTT and active codec");
         Check(!hud.Contains("Sub ") && !hud.Contains("Dec ") && !hud.Contains("Q:") && !hud.Contains("Drop:") && !hud.Contains("Heap") && !hud.Contains("GC:"),
             "HUD string hides internal sub/dec/q/drop and heap/gc metrics");
         Check(new RelaxDesk.Core.Connection.SessionPaths(RelaxDesk.Core.Connection.SessionPath.DirectQuic, RelaxDesk.Core.Connection.SessionPath.DirectQuic)

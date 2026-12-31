@@ -745,6 +745,23 @@ internal sealed partial class SessionStatisticsWindow:Window
                 }
                 previousSampleTime = sampleTime;
                 var (mediaFormat, presentedVideo) = _videoPath();
+                string codecLabel = presentedVideo is { } pv
+                    ? VideoEncoderStatusProtocol.BaseCodec(pv.Codec) switch
+                    {
+                        MediaCodec.DeflateBgra => "RGB",
+                        MediaCodec.Av1 => "AV1",
+                        MediaCodec.Hevc => "H.265",
+                        MediaCodec.Hevc444 => "H.265 4:4:4",
+                        MediaCodec.H264444 => "H.264 4:4:4",
+                        _ => "H.264"
+                    }
+                    : "";
+                if (codecLabel.Length > 0)
+                {
+                    KpiFpsSub.Text = $"{size} · {codecLabel}";
+                    ActivePathText.Text = string.IsNullOrEmpty(compactPath) ? codecLabel : $"{compactPath} · {codecLabel}";
+                    ActivePathBadge.Visibility = Visibility.Visible;
+                }
                 var presentedSize = presentedVideo is null ? null : _presentationSize();
                 string FormatSize(VideoPixelSize? pixels) => pixels is { } value
                     ? $"{value.Width} × {value.Height}" : Strings.Get("Ui.SessionStatistics.Text328");

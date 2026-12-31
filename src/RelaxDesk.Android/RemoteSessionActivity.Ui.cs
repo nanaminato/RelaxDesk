@@ -466,6 +466,34 @@ public sealed partial class RemoteSessionActivity
         tip.SetPadding(Dp(4), Dp(6), Dp(4), Dp(10));
         layout.AddView(tip);
 
+        if (session is { ReadyDisplay: { Resolution: { } menu } state } active)
+        {
+            var target = state.Displays.Single(d => d.Id == menu.DisplayId);
+            string current = $"{target.Bounds.Width} × {target.Bounds.Height}";
+            string title = AndroidStrings.Get("host_resolution");
+            var change = FluentUi.Button(this, p, $"{title} · {current}", primary: false, heightDp: 44);
+            layout.AddView(change);
+            change.Click += (_, _) =>
+            {
+                sheet.Dismiss();
+                string[] choices = menu.Modes.Select(size => size == menu.Original
+                    ? AndroidStrings.Format("host_resolution_restore", size.ToString()) : size.ToString()).ToArray();
+                AndroidTheme.CreateDialogBuilder(this).SetTitle(title)!
+                    .SetItems(choices, (_, item) =>
+                    {
+                        var mode = menu.Modes[item.Which];
+                        AndroidTheme.CreateDialogBuilder(this).SetTitle(title)!
+                            .SetMessage(AndroidStrings.Format("host_resolution_confirm", target.Id, current, mode.ToString()))!
+                            .SetNegativeButton(AndroidStrings.Get("cancel"), (_, _) => { })!
+                            .SetPositiveButton(AndroidStrings.Get("video_apply"), (_, _) =>
+                            {
+                                if (!ReferenceEquals(session, active) || !active.ChangeHostResolution(state.Generation, mode))
+                                    Toast.MakeText(this, AndroidStrings.Get("host_resolution_failed"), ToastLength.Long)?.Show();
+                            })!.Show();
+                    })!.Show();
+            };
+        }
+
         var sensitivityHeader = new LinearLayout(this) { Orientation = Orientation.Horizontal };
         sensitivityHeader.SetGravity(GravityFlags.CenterVertical);
         sensitivityHeader.SetPadding(Dp(4), Dp(8), Dp(4), Dp(6));
@@ -665,13 +693,11 @@ public sealed partial class RemoteSessionActivity
                         ? $"\n↑ {NetworkTrafficRate.Format(rate.UploadKbps, showTrafficInBytes)}  ↓ {NetworkTrafficRate.Format(rate.DownloadKbps, showTrafficInBytes)}"
                         : "";
                 }
-                var hudLines = new List<string>(6) { activeSession.VideoSettingsStatus };
+                var hudLines = new List<string>(5) { activeSession.VideoSettingsStatus };
                 if (!string.IsNullOrEmpty(activeSession.SessionPathStatus))
                     hudLines.Add(activeSession.SessionPathStatus);
-                if (activeSession.AudioPathStatus is { Length: > 0 } activeAudio)
-                    hudLines.Add(activeAudio);
                 hudLines.Add(activeSession.Telemetry.FormatHud());
-                hudLines.Add(activeSession.Latency.Hud(AndroidStrings.Get));
+                hudLines.Add($"{AndroidStrings.Get("Latency.Video")} {LatencyReading.Ms(activeSession.Latency.Read(LatencyStage.Video, true).Current, true)}");
                 if (!string.IsNullOrEmpty(trafficHudLine))
                     hudLines.Add(trafficHudLine.TrimStart('\n'));
                 hudText.Text = string.Join("\n", hudLines);

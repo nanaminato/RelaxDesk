@@ -166,7 +166,8 @@ public sealed class AndroidPipelineTelemetry
     public string FormatHud()
     {
         var s = Sample();
-        return $"{s.VideoWidth}x{s.VideoHeight} · {s.PresentFps:F0} FPS · RTT {s.RttMs:F1} ms";
+        string codec = string.IsNullOrWhiteSpace(s.CodecName) || s.CodecName == "-" ? "" : $" · {s.CodecName}";
+        return $"{s.VideoWidth}x{s.VideoHeight} · {s.PresentFps:F0} FPS · RTT {s.RttMs:F1} ms{codec}";
     }
 
     static double Smooth(double previous, double sample) =>
