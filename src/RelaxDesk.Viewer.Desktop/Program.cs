@@ -16,7 +16,11 @@ internal sealed class Program : Application
         return args is ["--render-smoke"] ? Environment.ExitCode : result;
     }
 
-    public override void Initialize() => Styles.Add(new FluentTheme());
+    public override void Initialize()
+    {
+        RequestedThemeVariant = Avalonia.Styling.ThemeVariant.Light;
+        Styles.Add(new FluentTheme());
+    }
 
     public override void OnFrameworkInitializationCompleted()
     {

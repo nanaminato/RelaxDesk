@@ -1,3 +1,5 @@
+using RelaxDesk.Core.Clipboard;
+using RelaxDesk.Windows.Clipboard;
 using RelaxDesk.Core.Transport;
 using System.Diagnostics;
 using System.Threading.Channels;
@@ -14,7 +16,7 @@ using RelaxDesk.Windows.Media;
 namespace RelaxDesk.Windows.Viewer;
 
 internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface surface, Action<Action> post,
-    Action<DisplaySessionInfo?> ready, int frameLimit = 0) : IDisposable
+    Action<DisplaySessionInfo?> ready, int frameLimit = 0, bool syncClipboard = false) : IDisposable
 {
     private readonly CancellationTokenSource _stop = new();
     private bool _disposed;
@@ -32,6 +34,9 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
         return last != 0 && !_paused && _visible && _recovery.IsStalled(Stopwatch.GetElapsedTime(last));
     }
     private readonly PressedRemoteInputs _held = new();
+    private ClipboardContentSession? _clipboard;
+    internal bool ClipboardActive => _clipboard is { Completion.IsCompleted: false } && ClipboardFormats.Granted(_permissions).Any;
+    internal string TransportName => _attached ? client.Video.TransportName : "";
     private AudioStreamSession? _audio;
     private readonly AccessGate _permissions = new();
     private readonly TaskCompletionSource _drained = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -179,6 +184,10 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
                 estimatedSkewMeasured: ms => Metrics.Add("audio_video_submit_skew", ms)) { PlaybackMeasured = client.Latency.Audio };
             SetVolume(_volume);
         }
+        _permissions.RevokeFeature(SessionCapabilities.ClipboardFiles);
+        if (syncClipboard && ClipboardFormats.Granted(_permissions).Any && client.ClipboardData is { } data)
+            _clipboard = new ClipboardContentSession(data, () => new WindowsTextClipboard(), _permissions,
+                Token, receiveFiles: false);
         _attached = true;
         Task[] tasks = [
             Task.Run(Write),
@@ -204,6 +213,7 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
             try { await Task.WhenAll(tasks); }
             catch (Exception) when (tasks.All(t => t.IsCompleted)) { /* first terminal task above owns the result */ }
             if (_audio is not null) await _audio.DisposeAsync();
+            if (_clipboard is not null) await _clipboard.DisposeAsync();
         }
     }
 
@@ -227,10 +237,17 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
             }
             switch (packet.Kind)
             {
-                case "component-unavailable-v5" when packet.Features is [SessionCapabilities.SystemAudio]:
-                    _permissions.RevokeFeature(SessionCapabilities.SystemAudio);
-                    _audio?.Stop();
+                case "component-unavailable-v5" when packet.Features is [var feature] && client.Features.Contains(feature):
+                    _permissions.RevokeFeature(feature);
+                    if (feature == SessionCapabilities.SystemAudio) _audio?.Stop();
+                    if (SessionCapabilities.IsClipboard(feature))
+                    {
+                        SessionCapabilities.RevokeClipboard(_permissions);
+                        _clipboard?.Stop();
+                    }
                     break;
+                case "component-unavailable-v5":
+                    throw new InvalidDataException("Invalid component notice");
                 case TcpVideoRebindProtocol.Offer:
                     await client.RebindVideo(packet, Token);
                     break;
@@ -252,7 +269,7 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
                             RequestKeyFrame();
                         }
                     }
-                    if (state.Unavailable) post(() => ready(state));
+                    if (state.Unavailable) post(() => { if (_display.Generation == state.Generation) ready(state); });
                     break;
                 case "desktop-paused-v2": Release(); _paused = true; break;
                 case "desktop-resumed-v2": _paused = false; RequestKeyFrame(); break;

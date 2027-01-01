@@ -1,3 +1,4 @@
+using RelaxDesk.Core.Media;
 using RelaxDesk.Core.Rendezvous;
 using RelaxDesk.Core.Input;
 using RelaxDesk.Windows.Transport;
@@ -38,6 +39,7 @@ internal sealed class SessionWindow : Window
 
     private readonly DesktopLibrary _library = new(Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RelaxDesk.Viewer.Desktop"));
+    private readonly CheckBox _clipboard = new() { Content = "本次双向同步剪贴板（文字、HTML、图片）" };
     private readonly CheckBox _remember = new() { Content = "保存此电脑和已核对的指纹" };
     private readonly StackPanel _devices = new() { Spacing = 8 };
     private readonly TextBox _search = new() { PlaceholderText = "搜索名称或地址" };
@@ -82,7 +84,7 @@ internal sealed class SessionWindow : Window
                 Children =
             {
                 new TextBlock { Text = "RelaxDesk", FontSize = 26, FontWeight = FontWeight.SemiBold },
-                _route, address, _relay, _user, _password, _remember, _connect,
+                _route, address, _relay, _user, _password, _remember, _clipboard, _connect,
                 new TextBlock { Text = "首次连接请核对主机指纹。密码仅用于本次登录。", FontSize = 12, TextWrapping = TextWrapping.Wrap }
             }
             }
@@ -165,14 +167,48 @@ internal sealed class SessionWindow : Window
             catch (OperationCanceledException) { }
             finally { input.Text = ""; }
         };
-        var controls = new WrapPanel { IsVisible = false, Children = { full, zoom, quality, sendText, audio, _screens } };
+        var statistics = new CheckBox { Content = "统计" };
+        var details = new TextBlock { IsVisible = false, TextWrapping = TextWrapping.Wrap };
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+        DesktopAttempt? measured = null;
+        PipelineCounters previous = default;
+        timer.Tick += (_, _) =>
+        {
+            if (_current is not { } attempt || attempt.Submitted == 0)
+            {
+                details.Text = "等待画面…";
+                measured = null;
+                return;
+            }
+            var counters = attempt.Metrics.ReadCounters();
+            var rate = PipelineRate.BetweenCounters(measured == attempt ? previous : default, counters);
+            measured = attempt;
+            previous = counters;
+            var stages = attempt.Metrics.Snapshot(0, 0).Stages;
+            string P95(string name) => stages.FirstOrDefault(stage => stage.Name == name)?.P95Milliseconds.ToString("F2") ?? "—";
+            details.Text = $"{attempt.TransportName} · {rate.FramesPerSecond:F1} FPS · {rate.ApplicationMegabitsPerSecond:F2} Mbps" +
+                $" · 解码 P95 {P95("decode")} ms · 收帧至提交 P95 {P95("video_submit_latency")} ms" +
+                $" · 剪贴板{(attempt.ClipboardActive ? "同步中" : "未同步")}";
+        };
+        statistics.IsCheckedChanged += (_, _) =>
+        {
+            details.IsVisible = statistics.IsChecked == true;
+            if (details.IsVisible) timer.Start();
+            else
+            {
+                timer.Stop();
+                measured = null;
+                details.Text = "";
+            }
+        };
+        var controls = new WrapPanel { IsVisible = false, Children = { full, zoom, quality, sendText, audio, statistics, _screens } };
         var bar = new StackPanel
         {
             Margin = new Thickness(14, 10),
             Spacing = 8,
             Children =
             { new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10,
-                Children = { _stop, _status } }, controls }
+                Children = { _stop, _status } }, controls, details }
         };
         DockPanel.SetDock(bar, Dock.Top);
         Content = new DockPanel { Children = { bar, new Grid { Children = { home, _video } } } };
@@ -195,6 +231,8 @@ internal sealed class SessionWindow : Window
             quality.SelectedIndex = -1;
             _stop.IsVisible = controls.IsVisible = full.IsVisible = audio.IsVisible = true;
             await Connect(endpoint?.Address ?? "", endpoint?.Port ?? 48200, null);
+            _clipboard.IsChecked = false;
+            statistics.IsChecked = false;
             RefreshDevices();
             home.IsVisible = true;
             _stop.IsVisible = controls.IsVisible = full.IsVisible = audio.IsVisible = false;
@@ -375,7 +413,8 @@ internal sealed class SessionWindow : Window
                 OpenDeviceKey = key is null ? null : () => new ECDsaCng(key),
                 RequestTotp = ct => Dispatcher.UIThread.InvokeAsync(() => Totp(ct))
             };
-            using var attempt = active = new DesktopAttempt(client, surface, a => Dispatcher.UIThread.Post(a), Ready, smoke?.Frames ?? 0);
+            using var attempt = active = new DesktopAttempt(client, surface, a => Dispatcher.UIThread.Post(a), Ready, smoke?.Frames ?? 0,
+                syncClipboard: smoke is null && _clipboard.IsChecked == true);
             using var registration = lifetime.Token.Register(attempt.Stop);
             _current = attempt;
             _status.Text = "正在连接，等待身份验证和主机批准…";
@@ -457,7 +496,7 @@ internal sealed class SessionWindow : Window
             void Ready(DisplaySessionInfo? state)
             {
                 if (active is null || _current != active || active.Token.IsCancellationRequested || state is null) return;
-                _status.Text = active.BitmapFrames > 0 ? "已连接 · 兼容显示" : "已连接 · H.264";
+                _status.Text = state.Unavailable ? "显示器不可用，请切换显示器" : active.BitmapFrames > 0 ? "已连接 · 兼容显示" : "已连接 · H.264";
                 _stop.Content = "断开";
                 _screens.Children.Clear();
                 foreach (var id in state.Allowed)
@@ -466,7 +505,7 @@ internal sealed class SessionWindow : Window
                     button.Click += (_, _) => active.Select(id);
                     _screens.Children.Add(button);
                 }
-                surface.FocusInput();
+                if (!state.Unavailable) surface.FocusInput();
             }
         }
 
