@@ -19,6 +19,7 @@ internal static class DesktopLibraryContracts
             string pin = new('A', 64);
             VerifyIdentity(first, endpoint, pin);
             VerifyCredentials(root, first, second, endpoint, pin);
+            VerifyWallpapers(first, second, endpoint, pin);
             first.Remember(endpoint, "viewer", pin, null);
             var existing = second.Load().Single();
             if (existing.VerifiedHostFingerprint != pin || existing.CredentialId is not null)
@@ -45,6 +46,39 @@ internal static class DesktopLibraryContracts
             return 0;
         }
         finally { root.Delete(recursive: true); }
+    }
+
+    internal static byte[] WallpaperSample(int width = 96)
+    {
+        using var bitmap = new SkiaSharp.SKBitmap(width, 54);
+        bitmap.Erase(SkiaSharp.SKColors.SteelBlue);
+        using var image = SkiaSharp.SKImage.FromBitmap(bitmap);
+        using var data = image.Encode(SkiaSharp.SKEncodedImageFormat.Jpeg, 82);
+        return data.ToArray();
+    }
+
+    private static void VerifyWallpapers(DesktopLibrary first, DesktopLibrary second, ConnectionEndpoint endpoint, string pin)
+    {
+        var saved = first.Remember(endpoint, "viewer", pin, null);
+        byte[] jpeg = WallpaperSample();
+        string digest = Convert.ToHexString(SHA256.HashData(jpeg));
+        bool Save() => second.SaveWallpaper(saved.Id, pin, jpeg, digest);
+        if (first.WallpapersEnabled || Save()) throw new IOException("Wallpaper storage requires opt-in");
+        first.SetWallpapers(true);
+        var wide = WallpaperSample(481);
+        if (second.SaveWallpaper(saved.Id, pin, wide, Convert.ToHexString(SHA256.HashData(wide))) ||
+            second.SaveWallpaper(saved.Id, pin, jpeg, new string('0', 64)) ||
+            second.SaveWallpaper(saved.Id, new string('C', 64), jpeg, digest) ||
+            !Save() || first.ReadWallpaper(saved.Id)?.SequenceEqual(jpeg) != true)
+            throw new IOException("Unexpected wallpaper bounds, hash or identity check");
+        first.SetWallpapers(false);
+        if (first.ReadWallpaper(saved.Id) is not null || Save()) throw new IOException("Wallpaper retained after opt-out");
+        first.SetWallpapers(true);
+        if (!Save()) throw new IOException("Wallpaper re-enable failed");
+        first.Forget(saved);
+        if (first.ReadWallpaper(saved.Id) is not null || Save()) throw new IOException("Wallpaper retained after revocation");
+        first.SetWallpapers(false);
+        Console.WriteLine("PASS wallpaper opt-in, dimensions, digest, cleanup and late writers");
     }
 
     private static void VerifyCredentials(DirectoryInfo root, DesktopLibrary first, DesktopLibrary second,

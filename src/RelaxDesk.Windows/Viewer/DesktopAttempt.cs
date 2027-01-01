@@ -96,6 +96,9 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
     }
 
     internal ViewerMicrophone Microphone { get; } = new();
+    internal Action<byte[], string>? WallpaperReceived { get; set; }
+    private long _wallpaperRequest;
+
     internal bool CanCapture => _attached && client.SupportsMicrophone;
     internal bool CanQueryMicrophone => _attached && client.MicrophoneUnavailable is not null;
     private readonly ControlRoundTrip _roundTrip = new();
@@ -389,6 +392,9 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
                 }), _permissions, Token);
         Microphone.Status = client.SupportsMicrophone ? "Microphone.Off" :
             ViewerMicrophone.StatusResource(client.MicrophoneUnavailable);
+        if (client.SupportsWallpaperThumbnail && WallpaperReceived is not null &&
+            client.SignInGrant is null && !client.SupportsLockedConsoleSas)
+            Queue(sequence => WallpaperThumbnailProtocol.Request(_wallpaperRequest = sequence));
         _attached = true;
         Task[] tasks = [
             Task.Run(Write),
@@ -459,6 +465,13 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
                     break;
                 case "component-unavailable-v5":
                     throw new InvalidDataException("Invalid component notice");
+                case WallpaperThumbnailProtocol.ResponseKind:
+                    if (_wallpaperRequest <= 0 || packet.Sequence != _wallpaperRequest ||
+                        !WallpaperThumbnailProtocol.ValidResponse(packet))
+                        throw new InvalidDataException("Unexpected wallpaper thumbnail response");
+                    _wallpaperRequest = 0;
+                    if (packet.Data is { } jpeg && packet.Text is { } digest) WallpaperReceived?.Invoke(jpeg, digest);
+                    break;
                 case MicrophoneControl.Offer or MicrophoneControl.Status:
                     if (Microphone.Accepts(packet, client))
                         post(() => { if (_attached) Microphone.HandleReply(packet); });

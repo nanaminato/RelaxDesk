@@ -16,6 +16,7 @@ namespace RelaxDesk.Viewer.Verification;
 internal sealed class SignInHost(TcpListener listener, System.Security.Cryptography.X509Certificates.X509Certificate2 cert,
     ECDsa key, string userName, string password, Action checkHidden, Func<bool, RemoteInput, Task> sendInput, CancellationToken ct)
 {
+    internal byte[]? Wallpaper { get; init; }
     private readonly Guid grant = Guid.NewGuid();
     private readonly string pin = cert.GetCertHashString(HashAlgorithmName.SHA256);
 
@@ -78,6 +79,11 @@ internal sealed class SignInHost(TcpListener listener, System.Security.Cryptogra
             DataTicket: login ? null : Ticket(), ClipboardTicket: login ? null : Ticket(),
             AudioTicket: login ? null : Ticket(), SignInGrant: probe is not null ? null : wrongGrant ? Guid.NewGuid() : grant,
             EndAfterSignIn: endAfterSignIn);
+        if (Wallpaper is not null && !login)
+        {
+            Check(hello.Capabilities?.Contains(WallpaperThumbnailProtocol.Capability) == true, "Missing wallpaper negotiation");
+            approval = approval with { Capabilities = ["deflate", WallpaperThumbnailProtocol.Capability] };
+        }
         await Wire.Write(control, approval, ct);
         if (wrongGrant) return;
         async Task<SslStream?> Bind(string channel, string? ticket)
@@ -97,6 +103,13 @@ internal sealed class SignInHost(TcpListener listener, System.Security.Cryptogra
             await probe.Run(control, video!, ct);
             await Wire.Write(control, new("session-ended-v2", Text: "host-ended", EndReason: SessionEndReason.ReplacedByViewer), ct);
             return;
+        }
+        if (!login && Wallpaper is { } jpeg)
+        {
+            var request = await SessionControl.Read(control, ct);
+            Check(WallpaperThumbnailProtocol.ValidRequest(request), "Invalid wallpaper request");
+            await Wire.Write(control, WallpaperThumbnailProtocol.Response(request.Sequence, 96, 54, jpeg,
+                Convert.ToHexString(SHA256.HashData(jpeg))), ct);
         }
         var (data, _) = DeflateBgra.Encode(Enumerable.Repeat((byte)attempt, width * height * 4).ToArray());
         await MediaProtocol.Write(video!, new(MediaCodec.DeflateBgra, 1, 1, width, height,

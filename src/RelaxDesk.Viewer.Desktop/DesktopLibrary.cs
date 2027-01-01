@@ -6,7 +6,7 @@ namespace RelaxDesk.Viewer.Desktop;
 
 // Only explicitly remembered, confirmed endpoints belong in this library.
 // The Windows viewer's device database and credential targets remain untouched.
-internal sealed class DesktopLibrary(string directory)
+internal sealed partial class DesktopLibrary(string directory)
 {
     private readonly SavedComputerStore _store = new(Path.Combine(directory, "devices.json"));
 
@@ -98,6 +98,7 @@ internal sealed class DesktopLibrary(string directory)
         {
             if (current is null || !SameLogin(current.Entries.SingleOrDefault(e => e.Id == selected.Id), selected))
                 throw new IOException("Host trust changed before removal");
+            DeleteWallpaper(selected.Id);
             return current with { Entries = current.Entries.Where(item => item.Id != selected.Id).ToArray() };
         }, replaceBackup: true);
         try { RemovePassword(selected); }

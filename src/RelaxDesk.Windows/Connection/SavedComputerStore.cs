@@ -89,7 +89,7 @@ public sealed class SavedComputerStore(string file)
     private const int MaximumBytes = 4 * 1024 * 1024;
     private const int MaximumEntries = 1000;
 
-    private void Guard(string candidate)
+    internal static void Guard(string candidate)
     {
         for (string? current = candidate; current is not null; current = Path.GetDirectoryName(current))
         {
@@ -175,7 +175,7 @@ public sealed class SavedComputerStore(string file)
         return Write(result, recovered, replaceBackup, preserveBackup: current is { Format: 1 });
     }
 
-    private FileStream AcquireWriteLock()
+    internal FileStream AcquireWriteLock()
     {
         var directory = Path.GetDirectoryName(_path)!;
         Guard(_path);

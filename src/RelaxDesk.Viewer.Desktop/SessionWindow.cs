@@ -114,7 +114,7 @@ internal sealed partial class SessionWindow : Window
             Children =
             {
                 new TextBlock { Text = "已保存的电脑", FontSize = 20, FontWeight = FontWeight.SemiBold },
-                _search, new ScrollViewer { MaxHeight = 370, Content = _devices }
+                _wallpapers, _search, new ScrollViewer { MaxHeight = 370, Content = _devices }
             }
         };
         var home = new ScrollViewer
@@ -128,6 +128,13 @@ internal sealed partial class SessionWindow : Window
                 Children = { library, login }
             }
         };
+        _wallpapers.Click += (_, _) =>
+        {
+            try { _library.SetWallpapers(_wallpapers.IsChecked == true); }
+            catch (Exception error) when (CredentialError(error)) { _status.Text = "壁纸缩略图设置未保存"; }
+            RefreshDevices();
+        };
+        Closed += (_, _) => ClearWallpapers();
         _search.TextChanged += (_, _) => ShowDevices();
         if (smoke is null) RefreshDevices();
         var full = new Button { Content = "全屏", IsVisible = false };
@@ -273,6 +280,7 @@ internal sealed partial class SessionWindow : Window
                 _status.Text = "请输入有效的主机地址";
                 return;
             }
+            ClearWallpapers();
             home.IsVisible = false;
             zoom.SelectedIndex = 0;
             quality.SelectedIndex = -1;
@@ -323,7 +331,11 @@ internal sealed partial class SessionWindow : Window
     {
         _selectedLogin = null;
         _password.PlaceholderText = "密码";
-        try { _entries = _library.Load(); }
+        try
+        {
+            _entries = _library.Load();
+            _wallpapers.IsChecked = _library.WallpapersEnabled;
+        }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException or JsonException or NotSupportedException)
         {
             _entries = [];
@@ -334,6 +346,7 @@ internal sealed partial class SessionWindow : Window
 
     private void ShowDevices()
     {
+        ClearWallpapers();
         _devices.Children.Clear();
         var query = _search.Text?.Trim() ?? "";
         foreach (var entry in _entries)
@@ -342,6 +355,7 @@ internal sealed partial class SessionWindow : Window
                 !entry.Name.Contains(query, StringComparison.OrdinalIgnoreCase)) continue;
             var label = entry.Relay is { } route ? $"{route.DeviceId} · {route.Directory.Origin.Host}" : entry.Address;
             var select = new Button { Content = label, Width = 230 };
+            if (_wallpapers.IsChecked == true) AddWallpaper(select, entry.Id, label);
             select.Click += (_, _) =>
             {
                 _route.SelectedIndex = entry.Relay is null ? 0 : 1;
@@ -486,6 +500,9 @@ internal sealed partial class SessionWindow : Window
             var relay = guest is null ? directory : null;
             var endpoint = new ConnectionEndpoint(host, port);
             var saved = smoke is null ? _library.Load().SingleOrDefault(item => DesktopLibrary.Matches(item, endpoint, route)) : null;
+            bool requestWallpaper = smoke is null && _wallpapers.IsChecked == true &&
+                (saved is not null || _remember.IsChecked == true);
+            Task pendingWallpaper = Task.CompletedTask;
             long connectedAt = 0;
             _videoSlot.Child = _video;
             _video.IsVisible = true;
@@ -536,6 +553,7 @@ internal sealed partial class SessionWindow : Window
                 ReorderBudget = reorder.WindowMs == 0 ? null : frame => active?.ReorderBudget(frame, reorder) ?? 0,
                 VideoBootstrapStalled = auto ? () => active?.BootstrapStalled() == true : null,
                 ProtectControlOnVideoFallback = auto && relay is null,
+                RequestWallpaperThumbnail = requestWallpaper,
                 RequestPointerCompression = true,
                 OfferMicrophone = smoke is null && MicrophoneOpusEncoder.IsPackaged,
                 OpenDeviceKey = smoke is null ? () => identity!.Open() : null,
@@ -617,6 +635,12 @@ internal sealed partial class SessionWindow : Window
                         }
                     }
                     selectedHost = saved?.Id ?? identity.Id;
+                    if (requestWallpaper && !differentUser && selectedHost is Guid wallpaperId)
+                    {
+                        string fingerprint = client.VerifiedFingerprint;
+                        attempt.WallpaperReceived = (jpeg, digest) =>
+                            pendingWallpaper = StoreWallpaper(wallpaperId, fingerprint, jpeg, digest);
+                    }
                     approved = client.VerifiedFingerprint;
                     handoff = null;
                     endAfterSignIn = client.EndAfterSignIn;
@@ -680,6 +704,7 @@ internal sealed partial class SessionWindow : Window
                 // The worker has retired. Drop the native child and its last
                 // pixels before a new login can attach to the same window.
                 _videoSlot.Child = null;
+                await pendingWallpaper;
                 await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
             }
 

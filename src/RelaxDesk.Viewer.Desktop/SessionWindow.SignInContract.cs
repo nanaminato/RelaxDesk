@@ -39,6 +39,11 @@ internal sealed partial class SessionWindow
                 string pin = cert.GetCertHashString(HashAlgorithmName.SHA256);
                 const string user = "fixture";
                 string password = Convert.ToHexString(RandomNumberGenerator.GetBytes(16));
+                if (!inputMarker)
+                {
+                    library.SetWallpapers(true);
+                    window._wallpapers.IsChecked = true;
+                }
                 var record = library.Remember(endpoint, user, pin, null);
                 library.SetPassword(record, password);
                 window._selectedLogin = library.Load().Single();
@@ -63,7 +68,7 @@ internal sealed partial class SessionWindow
                     if (login) loginGeneration = window._video.Surface.Generation;
                     else if (loginGeneration == 0 || loginGeneration == window._video.Surface.Generation) throw new IOException("Missing sign-in desktop");
                     return Task.CompletedTask;
-                }, ct);
+                }, ct) { Wallpaper = inputMarker ? null : DesktopLibraryContracts.WallpaperSample() };
                 async Task StartAndRun(int count, bool endAfterSignIn = false, bool wrongGrant = false)
                 {
                     running = window.Connect(endpoint.Address, endpoint.Port, null);
@@ -89,6 +94,9 @@ internal sealed partial class SessionWindow
                 await StartAndRun(3);
                 if (window._status.Text != "会话已被其他连接端接管")
                     throw new IOException("Missing takeover notice");
+                if (library.ReadWallpaper(record.Id)?.SequenceEqual(fixture.Wallpaper!) != true)
+                    throw new IOException("Missing negotiated desktop wallpaper");
+                Console.WriteLine("PASS authenticated wallpaper transfer with isolated storage");
                 await StartAndRun(1, endAfterSignIn: true);
                 if (window._status.Text != "登录会话已结束") throw new IOException("Failed to honor login-only approval");
                 await StartAndRun(3, wrongGrant: true);
