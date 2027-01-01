@@ -495,12 +495,11 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
         try
         {
             Task terminal = await Task.WhenAny(tasks.Append(_probeFault.Task));
-            if (terminal == _probeFault.Task) throw await _probeFault.Task;
-            if (terminal != tasks[1] && terminal.Exception?.GetBaseException() is { } error)
+            if (terminal != tasks[1])
             {
-                var failure = new SessionFailure("viewer", terminal == tasks[3] ? "media-read" : "control-write", Received, error);
-                await ConnectionRecovery.AwaitTerminalNotice(tasks[1], failure, Token);
-                if (tasks[1].Exception?.GetBaseException() is RemoteSessionEndedException) terminal = tasks[1];
+                var error = terminal == _probeFault.Task ? await _probeFault.Task : terminal.Exception?.GetBaseException();
+                if (error is not null)
+                    await PreferTerminalNotice(tasks[1], error, terminal == tasks[3], Received, Token);
             }
             await terminal;
         }
@@ -529,6 +528,17 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
             if (_stopping) _drained.TrySetResult();
         }
     });
+
+    // A probe, media stream or writer may fail just before the Host's
+    // authenticated takeover notice. Never turn that notice into a retry.
+    internal static async Task PreferTerminalNotice(Task control, Exception error, bool media, long received,
+        CancellationToken token)
+    {
+        var failure = new SessionFailure("viewer", media ? "media-read" : "control-write", received, error);
+        await ConnectionRecovery.AwaitTerminalNotice(control, failure, token).ConfigureAwait(false);
+        if (control.Exception?.GetBaseException() is RemoteSessionEndedException) await control.ConfigureAwait(false);
+        System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(error);
+    }
 
     private async Task Read()
     {

@@ -264,3 +264,9 @@ build/weak9 两端交替先后顺序，图表 B 档六轮日志在 build/trace-b
 Avalonia 在 Host 协商恢复能力后接受一次同会话文件通道更换。沿用 SessionClient 的绑定校验、队列的源文件身份检查、断点与拥塞限速。显式上传保留已完成的目录项、原作业 ID 及原剪贴板版本，版本冲突拒绝发布。取消时通过新通道请求清除旧检查点。未授权、已撤权、不同会话和临时剪贴板下载均不重放。整会话重连恢复、真实 Shell 复制粘贴和 Relay 路径断流尚未覆盖。
 
 build/files5 的 win-x64 Release 回环验证通过。C 的 --session-contracts 使用 test-clipboard-files 合成 Host，等待夹具主动变更剪贴板，再选取含 2 MiB 随机文件的目录，完成至少 128 KiB 后关闭文件流。观察到从 500000 字节恢复，任务 ID 不变，接收端 SHA-256 一致，原控制、视频实例继续工作。另一会话切断后立即取消，验证没有成品、没有遗留 .partial 且新选择成功。C 的 --file-contracts 覆盖 Unicode、空目录、反复接收、剪贴板冲突、取消和撤权。--session-udp-contracts 复测 QUIC 文件传输。B 的 --file-reattach-contracts 从 524288 字节恢复并通过哈希校验。偏移是实测样本，不是固定要求。
+
+### 普通桌面重连、接管与撤销
+
+build/takeover3 的 B/C win-x64 Release 发布与 --signin-handoff-contracts 通过。C 增加普通授权桌面传输 EOF 后的真实 TLS 重连。回环夹具验证原设备签名、ReconnectOnly、无登录接续令牌、未请求 RDP 抢占、新窗口首帧前无旧输入。第二次连接先关闭视频流，250 ms 后从原控制通道发出 ReplacedByViewer。C 显示被接管，结束连接且监听器无待接入客户端。恢复探测的瞬时异常也沿用 Core 的终止通知等待策略。该分支用任务模拟竞争，未注入真实 QUIC 探测错误。
+
+同一测试以独立 DesktopLibrary 实例分别删除保存的密码和忘记主机。当前会话 EOF 后验证没有新 TLS 连接，已移除的主机和壁纸未重建。Relay 恢复在访客路径发现前后均检查已批准的身份与使用的凭据。C --guest-direct-contracts 通过本机 ICE、QUIC、签名绑定、独立附件和数据报。尚未在真实 Relay 发现过程中撤销信任，也未做双物理 Viewer 抢占。preview-05 基于 fe1e8539，不含本次修复。

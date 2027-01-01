@@ -512,11 +512,23 @@ internal sealed partial class SessionWindow : Window
             lifetime.Token.ThrowIfCancellationRequested();
             var preference = handoff?.Preference ?? ConnectionPathPreference.Automatic;
             var directory = handoff is null ? route : handoff.Relay;
+            var endpoint = new ConnectionEndpoint(host, port);
+            SavedComputer? LoadLogin()
+            {
+                var current = smoke is null ? _library.Load().SingleOrDefault(item => DesktopLibrary.Matches(item, endpoint, route)) : null;
+                if (usedCredential is not null && current?.CredentialId != usedCredential)
+                    throw new System.Security.Authentication.AuthenticationException("Saved password changed");
+                if (approved is not null && (selectedHost != current?.Id || current is not null && current.VerifiedHostFingerprint != approved))
+                    throw new System.Security.Authentication.AuthenticationException("Saved identity changed");
+                return current;
+            }
+            // Guest route discovery may start ICE before the desktop handshake.
+            // Check revocation before contacting the directory and again after discovery.
+            if (approved is not null && directory is not null) _ = LoadLogin();
             using var guest = await ViewerGuestRoute.Open(directory, preference, WindowsDeviceKey.OpenDesktopViewer, lifetime.Token);
             lifetime.Token.ThrowIfCancellationRequested();
             var relay = guest is null ? directory : null;
-            var endpoint = new ConnectionEndpoint(host, port);
-            var saved = smoke is null ? _library.Load().SingleOrDefault(item => DesktopLibrary.Matches(item, endpoint, route)) : null;
+            var saved = LoadLogin();
             var preview = smoke is null && (saved is not null || _remember.IsChecked == true)
                 ? PreviewMode : ThumbnailSourceMode.Off;
             bool requestWallpaper = preview == ThumbnailSourceMode.Wallpaper;
@@ -628,8 +640,6 @@ internal sealed partial class SessionWindow : Window
                             return 1;
                         }
                     }
-                    if (usedCredential is not null && saved?.CredentialId != usedCredential)
-                        throw new System.Security.Authentication.AuthenticationException("Saved password changed");
                     bool differentUser = saved?.CredentialId is not null && saved.UserName != user;
                     if (differentUser && savePassword)
                     {
@@ -637,8 +647,6 @@ internal sealed partial class SessionWindow : Window
                         return 1;
                     }
                     identity ??= new DesktopIdentity(differentUser ? null : saved, !differentUser && _remember.IsChecked == true);
-                    if (approved is not null && (selectedHost != saved?.Id || saved is not null && saved.VerifiedHostFingerprint != approved))
-                        throw new System.Security.Authentication.AuthenticationException("Saved identity changed");
                     var pin = approved ?? saved?.VerifiedHostFingerprint ?? "";
                     if (route is not null && pin.Length != 0 && !route.MatchesFingerprint(pin))
                         throw new System.Security.Authentication.AuthenticationException("Relay identity changed");

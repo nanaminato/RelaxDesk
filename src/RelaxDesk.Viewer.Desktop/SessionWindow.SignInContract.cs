@@ -1,3 +1,4 @@
+using RelaxDesk.Windows.Viewer;
 using RelaxDesk.Core.Localization;
 using RelaxDesk.Windows.Verification;
 using System.Net;
@@ -55,6 +56,8 @@ internal sealed partial class SessionWindow
                 using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(35));
                 var ct = timeout.Token;
                 long loginGeneration = 0;
+                bool desktopReconnect = false;
+                Action? beforeDisconnect = null;
                 var fixture = new SignInHost(listener, cert, key, user, password, () =>
                 {
                     if (window._video.Surface.Generation == loginGeneration)
@@ -66,8 +69,9 @@ internal sealed partial class SessionWindow
                     var attempt = window._current ?? throw new IOException("Missing desktop");
                     if ((attempt.Files is null) != login || !attempt.InputReady || !attempt.TryInput(move))
                         throw new IOException("Incorrect permissions or stale input");
-                    if (login) loginGeneration = window._video.Surface.Generation;
+                    if (login || desktopReconnect && loginGeneration == 0) loginGeneration = window._video.Surface.Generation;
                     else if (loginGeneration == 0 || loginGeneration == window._video.Surface.Generation) throw new IOException("Missing sign-in desktop");
+                    beforeDisconnect?.Invoke();
                     return Task.CompletedTask;
                 }, ct) { Wallpaper = inputMarker ? null : DesktopLibraryContracts.WallpaperSample() };
                 async Task StartAndRun(int count, bool endAfterSignIn = false, bool wrongGrant = false)
@@ -75,7 +79,7 @@ internal sealed partial class SessionWindow
                     running = window.Connect(endpoint.Address, endpoint.Port, null);
                     for (int i = 1; i <= count; i++)
                     {
-                        var step = fixture.Desktop(i, endAfterSignIn, wrongGrant && i == 3, window._inputMarkerProbe);
+                        var step = fixture.Desktop(i, endAfterSignIn, wrongGrant && i == 3, window._inputMarkerProbe, desktopReconnect);
                         if (await Task.WhenAny(step, running) == running && !step.IsCompleted)
                             throw new IOException($"Ended early on step {i}: {window._status.Text}");
                         await step;
@@ -102,6 +106,43 @@ internal sealed partial class SessionWindow
                 if (window._status.Text != Strings.Get("Desktop.LoginEnded")) throw new IOException("Failed to honor login-only approval");
                 await StartAndRun(3, wrongGrant: true);
                 if (window._status.Text != Strings.Get("Desktop.AuthFailed")) throw new IOException("Wrong grant accepted");
+                desktopReconnect = true;
+                loginGeneration = 0;
+                await StartAndRun(2);
+                if (window._status.Text != Strings.Get("Desktop.Replaced"))
+                    throw new IOException("Lost delayed takeover notice after media EOF");
+                Console.WriteLine("PASS ordinary TLS desktop reconnect-only, fresh input and delayed terminal takeover");
+
+                var control = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                var failedProbe = DesktopAttempt.PreferTerminalNotice(control.Task, new IOException("probe"), false, 1, ct);
+                if (failedProbe.IsCompleted) throw new IOException("Skipped control notice grace period");
+                control.SetException(new RemoteSessionEndedException(SessionEndReason.ReplacedByViewer));
+                try { await failedProbe; throw new IOException("Ignored terminal takeover"); }
+                catch (RemoteSessionEndedException error) when (error.Reason == SessionEndReason.ReplacedByViewer) { }
+                Console.WriteLine("PASS control takeover takes precedence over transient probe failure");
+                // Simulate another window editing the same saved entry while video is live.
+                var other = new DesktopLibrary(root.FullName);
+                foreach (bool forget in new[] { false, true })
+                {
+                    loginGeneration = 0;
+                    beforeDisconnect = () =>
+                    {
+                        var saved = other.Load().Single();
+                        if (forget) other.Forget(saved);
+                        else other.SetPassword(saved, null);
+                    };
+                    await StartAndRun(1);
+                    if (window._status.Text != Strings.Get("Desktop.AuthFailed"))
+                        throw new IOException("Revoked login was reused for automatic recovery");
+                    if (!forget)
+                    {
+                        other.SetPassword(other.Load().Single(), password);
+                        window._selectedLogin = library.Load().Single();
+                    }
+                }
+                if (library.Load().Length != 0 || library.ReadWallpaper(record.Id) is not null)
+                    throw new IOException("Revoked host was recreated");
+                Console.WriteLine("PASS saved password removal and trust revocation both blocked recovery before TLS");
                 Console.WriteLine("PASS login-only termination, wrong grant rejection and native teardown");
                 Console.WriteLine("PASS Avalonia stored login, TLS sign-in EOF, pending desktop, fresh input and terminal takeover");
                 result = 0;

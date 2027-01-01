@@ -47,20 +47,21 @@ internal sealed class SignInHost(TcpListener listener, System.Security.Cryptogra
             DeviceIdentity.Verify(key, nonce, pin, proof.Data!), "Original device did not sign a new challenge");
     }
 
-    internal async Task Desktop(int attempt, bool endAfterSignIn = false, bool wrongGrant = false, InputMarkerProbe? probe = null)
+    internal async Task Desktop(int attempt, bool endAfterSignIn = false, bool wrongGrant = false, InputMarkerProbe? probe = null,
+        bool desktopReconnect = false)
     {
         bool initial = attempt == 1;
-        bool login = initial && probe is null;
+        bool login = initial && probe is null && !desktopReconnect;
         using var control = await Accept();
         var hello = await Wire.Read(control, ct);
         FullControlProtocol.RequireCurrent(hello);
         Check(hello.Kind == FullControlProtocol.PasswordRequest && hello.DeviceKey == DeviceIdentity.Export(key) &&
             hello.Text == userName && hello.Data!.SequenceEqual(PasswordVerifier.EncodePassword(password)) &&
-            hello.ReconnectOnly == !initial && hello.SignInGrant == (initial ? null : grant) &&
+            hello.ReconnectOnly == !initial && hello.SignInGrant == (initial || desktopReconnect ? null : grant) &&
             (initial || !hello.RdpTakeover), "Wrong reconnect credentials or mode");
-        if (attempt == 2)
+        if (attempt == 2) checkHidden();
+        if (attempt == 2 && !desktopReconnect)
         {
-            checkHidden();
             await Wire.Write(control, new("admission-desktop-unavailable-v5"), ct);
             return;
         }
@@ -77,7 +78,7 @@ internal sealed class SignInHost(TcpListener listener, System.Security.Cryptogra
             DisplayVersion: DisplayProtocol.TopologyVersion, DisplayState: topology,
             VideoVersion: VideoSettingsProtocol.Version, VideoSettings: hello.VideoSettings! with { MaximumHeight = null },
             DataTicket: login ? null : Ticket(), ClipboardTicket: login ? null : Ticket(),
-            AudioTicket: login ? null : Ticket(), SignInGrant: probe is not null ? null : wrongGrant ? Guid.NewGuid() : grant,
+            AudioTicket: login ? null : Ticket(), SignInGrant: desktopReconnect || probe is not null ? null : wrongGrant ? Guid.NewGuid() : grant,
             EndAfterSignIn: endAfterSignIn);
         if (Wallpaper is not null && !login)
         {
@@ -128,6 +129,12 @@ internal sealed class SignInHost(TcpListener listener, System.Security.Cryptogra
             if (command.Input is null or { Kind: "release" }) continue;
             Check(command.Input == move && command.DisplayGeneration == 1, "Stale or missing input after presentation");
             break;
+        }
+        if (desktopReconnect)
+        {
+            if (initial) return; // Transport EOF on a fully authorized desktop.
+            video!.Dispose();
+            await Task.Delay(250, ct);
         }
         if (!login) await Wire.Write(control, new("session-ended-v2", Text: "host-ended",
             EndReason: SessionEndReason.ReplacedByViewer), ct);
