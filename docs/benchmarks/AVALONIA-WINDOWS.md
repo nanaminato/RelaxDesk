@@ -169,3 +169,7 @@ Quick 运行窗口、输入、信任、凭据、登录接续、文件、TCP 登�
 ### 连续会话资源趋势
 
 `python scripts/analyze_viewer_soak.py build/soak-50f9d89c-01/soak.log` 可独立复查日志。新启动的 Soak 自动将分析结果和原始日志 SHA-256 写进报告。忽略前 10 分钟预热，按完整 10 分钟窗口计算中位数，保留全程峰值。若末窗高于首窗且至少 75% 相邻变化为正，列入 growthReview 并保留 INCONCLUSIVE。这是筛查阈值，仍需结合进程、原生资源归还和 GC 记录判断泄漏。缺失采样、进程替换、只有收帧没有提交和硬解退化均不能作为有效连续样本。运行 `python scripts/test_analyze_viewer_soak.py` 验证。
+
+### 弱网代理饱和校验
+
+运行 `dotnet run --project src/RelaxDesk.Smoke -c Release -- --media-link-contracts`。用真实回环套接字并发传输，按 TCP 与 UDP 核对共享计费、等待时间、转发量、主动丢包、队列溢出及撤销后的计费停止。QueueMs 是累计排队时间，包含前序包受限速产生的等待。固定种子 8402 的一次运行中，B 档 1.387 秒计费 349000 字节，UDP 丢弃 1/100，C 档 1.962 秒计费 194000 字节，UDP 丢弃 6/100，两档溢出均为零。仅验证代理，不计入 Viewer 弱网体验通过项。

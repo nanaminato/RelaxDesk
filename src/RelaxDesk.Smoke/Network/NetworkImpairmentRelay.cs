@@ -15,6 +15,9 @@ namespace RelaxDesk.Smoke.Network
             private readonly SemaphoreSlim _turn = new(1);
             private long _updated = Stopwatch.GetTimestamp();
             private double _available;
+            private long _charged, _waitTicks;
+            public long ChargedBytes => Interlocked.Read(ref _charged);
+            public double WaitMs => Interlocked.Read(ref _waitTicks) * 1000d / Stopwatch.Frequency;
             public async Task Pace(int bytes, CancellationToken cancellation)
             {
                 await _turn.WaitAsync(cancellation).ConfigureAwait(false);
@@ -31,9 +34,12 @@ namespace RelaxDesk.Smoke.Network
                         if (_available >= bytes)
                         {
                             _available -= bytes;
+                            Interlocked.Add(ref _charged, bytes);
                             break;
                         }
+                        long start = Stopwatch.GetTimestamp();
                         await Task.Delay(TimeSpan.FromMilliseconds(Math.Ceiling((bytes - _available) * 1000 / bytesPerSecond)), cancellation).ConfigureAwait(false);
+                        Interlocked.Add(ref _waitTicks, Stopwatch.GetTimestamp() - start);
                     }
                 }
                 finally { _turn.Release(); }
@@ -45,7 +51,9 @@ namespace RelaxDesk.Smoke.Network
         {
             private Profile _profile = new();
             private SharedBudget? _sharedDownstream;
-            private long _stallUntil, _bytes;
+            private long _stallUntil, _bytes, _charged, _upstream;
+            public long ChargedBytes => Interlocked.Read(ref _charged);
+            public long UpstreamBytes => Interlocked.Read(ref _upstream);
             public long DownstreamBytes => Interlocked.Read(ref _bytes);
             public void ShareDownstream(SharedBudget? budget) => Volatile.Write(ref _sharedDownstream, budget);
             public void Configure(Profile value)
@@ -74,10 +82,15 @@ namespace RelaxDesk.Smoke.Network
                         double remaining = (Interlocked.Read(ref _stallUntil) - Stopwatch.GetTimestamp()) / (double)Stopwatch.Frequency;
                         if (remaining > 0) await Task.Delay(TimeSpan.FromSeconds(remaining), ct).ConfigureAwait(false);
                         if (current.BytesPerSecond > 0) await Task.Delay(TimeSpan.FromSeconds(count / (double)current.BytesPerSecond), ct).ConfigureAwait(false);
-                        if (Volatile.Read(ref _sharedDownstream) is { } shared) await shared.Pace(count, ct).ConfigureAwait(false);
+                        if (Volatile.Read(ref _sharedDownstream) is { } shared)
+                        {
+                            await shared.Pace(count, ct).ConfigureAwait(false);
+                            Interlocked.Add(ref _charged, count);
+                        }
                     }
                     await destination.WriteAsync(buffer.AsMemory(0, count), ct).ConfigureAwait(false);
                     if (downstream) Interlocked.Add(ref _bytes, count);
+                    else Interlocked.Add(ref _upstream, count);
                 }
             }
         }

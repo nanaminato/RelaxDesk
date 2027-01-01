@@ -19,56 +19,6 @@ internal static class QuicAdaptiveQualitySmoke
     private static readonly TimeSpan[] Durations = [TimeSpan.FromSeconds(12), TimeSpan.FromSeconds(45), TimeSpan.FromSeconds(42)];
     private static readonly string[] Phases = ["baseline", "impaired", "recovery"];
 
-    private sealed class MediaLink(NetworkImpairmentRelay.SharedBudget budget, TimeSpan delay, double lossProbability) : IAsyncDisposable
-    {
-        private readonly List<UdpLossRelay> _udp = [];
-        private bool _impaired, _disposed;
-        public NetworkImpairmentRelay.Link? Tcp { get; set; }
-
-        public IPEndPoint RouteUdp(IPEndPoint endpoint)
-        {
-            lock (_udp)
-            {
-                ObjectDisposedException.ThrowIf(_disposed, this);
-                var relay = new UdpLossRelay(endpoint, queueDownstream: true);
-                if (_impaired) relay.ConfigureDownstream(delay, lossProbability, budget);
-                _udp.Add(relay);
-                return relay.Endpoint;
-            }
-        }
-
-        public void SetImpaired(bool value)
-        {
-            lock (_udp)
-            {
-                _impaired = value;
-                foreach (var relay in _udp)
-                {
-                    if (value) relay.ConfigureDownstream(delay, lossProbability, budget);
-                    else relay.ConfigureDownstream(TimeSpan.Zero);
-                }
-            }
-            Tcp?.ShareDownstream(value ? budget : null);
-        }
-
-        public (long UdpBytes, long TcpBytes, long Drops, long Overflow) Read()
-        {
-            lock (_udp) return (_udp.Sum(relay => relay.DownstreamBytes), Tcp?.DownstreamBytes ?? 0,
-                _udp.Sum(relay => (long)relay.Dropped), _udp.Sum(relay => (long)relay.DelayQueueDrops));
-        }
-
-        public async ValueTask DisposeAsync()
-        {
-            UdpLossRelay[] relays;
-            lock (_udp)
-            {
-                _disposed = true;
-                relays = _udp.ToArray();
-            }
-            foreach (var relay in relays) await relay.DisposeAsync();
-        }
-    }
-
     public static async Task Run(string application, string profile, string mode, bool useHostRtt, bool auto)
     {
         var (bitsPerSecond, delayMs, lossProbability) = profile switch

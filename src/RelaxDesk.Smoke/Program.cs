@@ -328,6 +328,8 @@ switch (args)
     {
         string root=Path.Combine(Path.GetFullPath(dataFixtures),"rejected-data-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(root);await SecuritySmoke.Run(dataHost,"--reject-data",root);return;
     }
+    case ["--media-link-contracts"]:
+        await MediaLinkContracts.Run(); return;
     case [var quicHost, "--quic-production"]:
         await ProductionQuicSmoke.Run(quicHost); return;
     case [var pacingHost, "--quic-bitrate-pacing"]:

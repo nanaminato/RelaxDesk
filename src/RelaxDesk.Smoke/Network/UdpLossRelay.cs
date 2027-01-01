@@ -10,7 +10,7 @@ internal sealed class UdpLossRelay : IAsyncDisposable
 {
     private sealed record DownstreamProfile(TimeSpan Delay, int DropEvery, double LossProbability, NetworkImpairmentRelay.SharedBudget? Budget);
 
-    private readonly record struct DelayedDatagram(byte[] Bytes, IPEndPoint Viewer, long ReadyAt,
+    private readonly record struct DelayedDatagram(byte[] Bytes, IPEndPoint Viewer, long QueuedAt, long ReadyAt,
         NetworkImpairmentRelay.SharedBudget? Budget);
 
     private readonly UdpClient _socket = new(new IPEndPoint(IPAddress.Loopback, 0));
@@ -23,7 +23,12 @@ internal sealed class UdpLossRelay : IAsyncDisposable
     private DownstreamProfile _profile;
     private volatile bool _shaping;
     private NetworkImpairmentRelay.SharedBudget? _sharedDownstream;
-    private long _downstreamBytes;
+    private long _downstreamBytes, _charged, _upstream, _delayTicks, _delayedPackets, _received;
+    public long ChargedBytes => Interlocked.Read(ref _charged);
+    public long UpstreamBytes => Interlocked.Read(ref _upstream);
+    public long ReceivedPackets => Interlocked.Read(ref _received);
+    public long DelayedPackets => Interlocked.Read(ref _delayedPackets);
+    public double QueueMs => Interlocked.Read(ref _delayTicks) * 1000d / Stopwatch.Frequency;
     private int _sent;
     private int _dropped;
     private int _delayQueueDrops;
@@ -34,6 +39,7 @@ internal sealed class UdpLossRelay : IAsyncDisposable
 
     public UdpLossRelay(IPEndPoint host, TimeSpan downstreamDelay = default, bool queueDownstream = false)
     {
+        Host = host;
         _profile = new(downstreamDelay, 0, 0, null);
         if (queueDownstream || downstreamDelay > TimeSpan.Zero)
         {
@@ -47,6 +53,7 @@ internal sealed class UdpLossRelay : IAsyncDisposable
         _forward = Forward(host);
     }
 
+    public IPEndPoint Host { get; }
     public IPEndPoint Endpoint => (IPEndPoint)_socket.Client.LocalEndPoint!;
     public int Dropped => Volatile.Read(ref _dropped);
     public int DelayQueueDrops => Volatile.Read(ref _delayQueueDrops);
@@ -97,6 +104,7 @@ internal sealed class UdpLossRelay : IAsyncDisposable
                 if (packet.RemoteEndPoint.Equals(host))
                 {
                     if (viewer is null) continue;
+                    Interlocked.Increment(ref _received);
                     var active = Volatile.Read(ref _profile);
                     int loss = active.DropEvery;
                     if (loss > 0 && ++_sent % loss == 0 ||
@@ -107,8 +115,9 @@ internal sealed class UdpLossRelay : IAsyncDisposable
                     }
                     if (_delayed is not null)
                     {
-                        long readyAt = Stopwatch.GetTimestamp() + (long)(active.Delay.TotalSeconds * Stopwatch.Frequency);
-                        if (!_delayed.Writer.TryWrite(new(packet.Buffer, viewer, readyAt, active.Budget)))
+                        long queuedAt = Stopwatch.GetTimestamp();
+                        long readyAt = queuedAt + (long)(active.Delay.TotalSeconds * Stopwatch.Frequency);
+                        if (!_delayed.Writer.TryWrite(new(packet.Buffer, viewer, queuedAt, readyAt, active.Budget)))
                             Interlocked.Increment(ref _delayQueueDrops);
                         continue;
                     }
@@ -136,7 +145,10 @@ internal sealed class UdpLossRelay : IAsyncDisposable
                 {
                     viewer ??= packet.RemoteEndPoint;
                     if (viewer.Equals(packet.RemoteEndPoint))
+                    {
                         await _socket.SendAsync(packet.Buffer, host, ct);
+                        Interlocked.Add(ref _upstream, packet.Buffer.Length);
+                    }
                 }
             }
         }
@@ -153,7 +165,16 @@ internal sealed class UdpLossRelay : IAsyncDisposable
                 var remaining = Stopwatch.GetElapsedTime(Stopwatch.GetTimestamp(), packet.ReadyAt);
                 if (remaining > TimeSpan.Zero) await Task.Delay(remaining, ct);
                 // Keep the upstream receive loop available for QUIC acknowledgements.
-                if (packet.Budget is { } budget) await budget.Pace(packet.Bytes.Length, ct);
+                if (packet.ReadyAt > packet.QueuedAt)
+                {
+                    Interlocked.Add(ref _delayTicks, Stopwatch.GetTimestamp() - packet.QueuedAt);
+                    Interlocked.Increment(ref _delayedPackets);
+                }
+                if (packet.Budget is { } budget)
+                {
+                    await budget.Pace(packet.Bytes.Length, ct);
+                    Interlocked.Add(ref _charged, packet.Bytes.Length);
+                }
                 await _socket.SendAsync(packet.Bytes, packet.Viewer, ct);
                 Interlocked.Add(ref _downstreamBytes, packet.Bytes.Length);
             }
