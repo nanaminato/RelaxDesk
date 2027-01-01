@@ -27,6 +27,22 @@ dotnet publish src/RelaxDesk.Viewer.Desktop -c Release -r win-x64 --no-self-cont
 - db36e42a、b9bb9dfa 的隔离测试覆盖临时和持久签名密钥、取消登记、跨主机和账号隔离、凭据轮换与删除、过期写入拒绝，以及设备文件和备份明文检查。仅使用随机测试项。
 - 88d52176 的 B、C 共用回环 TLS 模拟 Host，测试登录画面、连接中断、用户桌面尚未就绪、重新认证、附件权限、输入以及被接管后停止。C 另测从凭据管理器读取模拟密码、仅登录后结束、错误授权拒绝、子窗口换代及退出释放。未操作真实登录界面，未实测服务、UAC、RDP 断开、弹窗确认、真实 TOTP 或 Relay 接续。
 
+### 访客直连与 ICE
+
+两端通过 ViewerGuestRoute 查询目录策略。仅直连的访客使用 libjuice ICE 与 QUIC 可靠流，在流内继续执行 Host TLS、设备证明、密码和审批。按已有 WPF 行为，此时会话使用可靠流模式，访客连接失败不会在该次连接中改用普通 Relay 流。已保存设备的普通目录连接可以使用 Core 已验证的内存直连缓存。首次连接仍要核对主机指纹。
+
+在已有经过验证的 Windows x64 原生依赖时，可以同时启用 ICE 和 Opus。只发布基础项目不包含这两项。请为不同依赖组合使用独立的空输出目录。
+
+~~~powershell
+$ice = (Resolve-Path build/ice-libjuice-windows).Path
+$opus = (Resolve-Path build/opus/codec).Path
+if ((Get-FileHash "$ice/juice.dll").Hash -ne (Get-Content "$ice/libjuice-build.json" -Raw | ConvertFrom-Json).dll) { throw "ICE hash mismatch" }
+dotnet publish src/RelaxDesk.Viewer.Desktop -c Release -r win-x64 --no-self-contained -o build/guest/C "-p:DesktopIceDirectory=$ice" "-p:DesktopOpusDirectory=$opus"
+dotnet build/guest/C/RelaxDesk.Viewer.Desktop.dll --guest-direct-contracts
+~~~
+
+779cad73 的组合包通过回环 ICE 提名、可靠流签名、固定证书 TLS、独立附件内容与数据报测试。测试使用包内 juice.dll，拒绝环境变量覆盖。核对了运行库、libjuice-build.json 和 libjuice-LICENSE，libjuice 版本为 9924b454794e00237192c799b7d07d9c7b00af2e。此处数据报验证底层传输能力，访客视频仍走可靠流。真实目录策略、访客信令、授权与跨网 NAT 穿透待验。Standard 在检测到库时运行此契约，Final 要求执行。
+
 ### 可选麦克风
 
 仅当发布目录有可用的 opus.dll 时才通告麦克风能力。准备好仓库的 Opus 构建产物后可另行发布。保留原始 A/B/C 对照包的依赖组合。
@@ -57,7 +73,7 @@ WPF 工具栏与 Avalonia 子窗口测试均通过合成 Windows 会话通知的
 | 1A 共享 | 两端共用 Windows 原生子窗口、输入翻译、指针、媒体读取、保留帧 GPU 输出、控制写入、心跳、乱序及部分恢复策略。WPF 的 ConnectionAttemptRunner、控制循环及部分解码呈现编排仍独立。尚未证明所有反馈次数、抢占及过期回调等价 |
 | 1B 连接 | 合成回环 Host 在 TCP/TLS 和 UDP 下分别通过密码、指纹、设备证明、审批、模拟键盘、切屏期间拒绝输入、恢复输入与断开。TCP 另测拒绝指纹、拒绝审批、等待审批时取消，均未呈现或接受输入。实际双机 LAN、接管后不抢回仍待测 |
 | 1B 图形 | 真实子 HWND、调整大小、销毁、按键路由通过。H.264 GPU 和兼容显示均有冒烟记录。合成会话通过最小化停止呈现和输入、还原后恢复。仍需验证设备丢失、重连快照、旧画面清除、长时资源回收与混合 DPI |
-| 1C 设备 | 本地搜索、历史排序、指纹变化、撤销、过期写入、跨 Relay 目录隔离已有实现，其中信任存储有自动化。TOTP、Relay 激活和设备 ID 查询、自动重连待联机验证。缺少完整 Relay 管理、缩略图、国际化、访客。无人值守接续仅有合成验证 |
+| 1C 设备 | 本地搜索、历史排序、指纹变化、撤销、过期写入、跨 Relay 目录隔离已有实现，其中信任存储有自动化。TOTP、Relay 激活和设备 ID 查询、自动重连待联机验证。缺少完整 Relay 管理、缩略图、国际化。访客已接入，待跨网实测。无人值守接续仅有合成验证 |
 | 1C 操作 | 已接入切屏、全屏、缩放、画质、文字发送、统计、系统音频和可选剪贴板。组合键菜单复用 15 组 Core 定义，TCP 和 UDP 均已验证切屏后 Alt+Tab 四个模拟输入事件到达。同画布三窗口裁剪、负坐标映射及窗口退出已有合成测试。超大桌面独立视频通道仍缺。未实测物理 IME、负坐标、拖动、音频热插拔、同步和 Windows Shell 双向粘贴 |
 | 1C 发布 | 尚未验证干净安装、升级、卸载、第三方声明及原生依赖完整性。保留现有 WPF 包，退出预览后可直接运行 WPF |
 
@@ -102,6 +118,7 @@ $pair = @{
 
 Quick 运行窗口、输入、信任、凭据、登录接续、文件、TCP 登录契约及单轮固定收帧预算 GPU 场景。Final 额外运行 100 次连接与关闭。Standard 和 Final 增加 UDP 会话与传输恢复、三端三至六轮 GPU 对照以及独立的 B/C 配对回放。每个片段先跑三轮，仅有波动或超界的片段加至六轮。静态不比较 FPS，按应呈现帧数重新计算掉帧率差，阈值为 0.2 个百分点。即使传 Final 也不具备发布资格。检查 report.json、rounds.csv、summary.md 和各轮日志。INCONCLUSIVE 对应脚本退出码 2。回放输出在 replay/replay.csv 和各场景的 comparison JSON。第二条命令可单独执行回放。提交延迟只统计收帧至本地提交，不表示显示器发光或用户输入响应时间。
 
+- 779cad73 对应 build/abc-guest-01。C 带 ICE 和 Opus。Quick 八组契约通过，A/B/C 各收 120 帧，提交 117、117、118 帧，提交 P95 分别为 1.08、1.22、1.17 ms，帧间隔 P95 分别为 38.22、37.83、41.87 ms。单轮 C−B 帧间隔 +4.04 ms 超界，需多轮复核，整体 INCONCLUSIVE。另测 UDP 直连及 TCP 恢复 QUIC 成功。
 - 88d52176 对应 build/abc-handoff-01。Quick 八组契约通过。A/B/C 各收 120 帧，提交 116、116、117 帧，提交 P95 分别为 1.12、1.09、1.25 ms。整帧回读为零。总体 INCONCLUSIVE。
 - 616d8483 对应 build/abc-resume-01。Quick 单轮 A/B/C 各收 120 帧，提交 117、118、118 帧，提交 P95 为 1.05、1.20、1.86 ms。C−B +0.66 ms，需多轮复核。总体 INCONCLUSIVE。另跑 TCP、UDP、恢复契约通过。在 UDP 会话中直接模拟暂停和恢复，验证暂停期间禁止提交、恢复后收到新帧并提交才允许输入。未操作 Windows 安全桌面。
 - 7849b35b 对应 build/abc-route-01。Quick 单轮 A/B/C 各收 120 帧，提交 115、117、118 帧，提交 P95 分别为 1.07、1.11、1.07 ms，整帧回读为零。总体 INCONCLUSIVE。另跑 UDP 契约，确认从 8 Mbps 切至手动 4 Mbps 再恢复自动 8 Mbps，每次等待新一代画面就绪。接入 Core 自动画质、Relay 预算和文件限速，仍需弱网实测。
