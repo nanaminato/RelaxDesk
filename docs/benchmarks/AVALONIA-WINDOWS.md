@@ -1,0 +1,77 @@
+# Windows x64 Avalonia 预览与阶段一对照
+
+[迁移计划](../design/AVALONIA-DESKTOP-VIEWER.md) · [功能对照基准](../guides/VIEWER-UI.md)
+
+**阶段一未通过验收。** 保留 WPF 默认入口、安装包和回退路径。独立预览仅针对 Windows x64。未改 Host、Relay、协议或 Android 实现。
+
+## 运行
+
+在有交互桌面、Windows x64、.NET 11 SDK 和 Python 3 的机器上，从仓库根目录运行。以下发布均依赖框架。实测 SDK 11.0.100，Avalonia 12.1.4。
+
+~~~powershell
+dotnet build src/RelaxDesk.Host -c Release
+dotnet build src/RelaxDesk.Smoke -c Release
+dotnet publish src/RelaxDesk.Viewer -c Release -r win-x64 --no-self-contained -o build/B
+dotnet publish src/RelaxDesk.Viewer.Desktop -c Release -r win-x64 --no-self-contained -o build/C
+./build/C/RelaxDesk.Viewer.Desktop.exe
+~~~
+
+选择局域网直连，填写 Host 地址、端口和登录信息。用可信渠道核对完整 SHA-256 指纹，再由 Host 批准。保存电脑会保留用户名、目标和已核对的指纹。密码仅在本次连接使用。移除设备可撤销本机保存的信任。设备库与 WPF 分开。剪贴板默认为关闭，勾选后本次连接可双向同步文字、HTML、图片，可能覆盖本机内容。请用测试账户验证。
+
+## 实现与差距
+
+| 项目 | 当前证据与待办 |
+| --- | --- |
+| 1A 共享 | 两端共用 Windows 原生子窗口、输入翻译、指针、媒体读取、保留帧 GPU 输出、乱序及部分恢复策略。WPF 的 ConnectionAttemptRunner、控制循环及部分解码呈现编排仍独立。尚未证明所有反馈次数、抢占及过期回调等价 |
+| 1B 连接 | 合成回环 Host 在 TCP/TLS 和 UDP 下分别通过密码、指纹、设备证明、审批、模拟键盘、切屏期间拒绝输入、恢复输入与断开。实际双机 LAN、拒绝及取消登录、接管后不抢回仍待测 |
+| 1B 图形 | 真实子 HWND、调整大小、销毁、按键路由通过。H.264 GPU 和兼容显示均有冒烟记录。仍需验证隐藏恢复、设备丢失、重连快照、旧画面清除、长时资源回收与混合 DPI |
+| 1C 设备 | 本地搜索、历史排序、指纹变化、撤销、过期写入、跨 Relay 目录隔离已有实现，其中信任存储有自动化。TOTP、Relay 激活和设备 ID 查询、自动重连待联机验证。缺少完整 Relay 管理、缩略图、国际化、访客及无人值守接续 |
+| 1C 操作 | 已接入切屏、全屏、缩放、画质、文字发送、统计、系统音频和可选剪贴板。独立多屏窗口、完整组合键菜单、麦克风、文件和目录传输仍缺。未实测物理 IME、负坐标、拖动、音频热插拔、同步和 Windows Shell 双向粘贴 |
+| 1C 发布 | 尚未验证干净安装、升级、卸载、第三方声明及原生依赖完整性。保留现有 WPF 包，退出预览后可直接运行 WPF |
+
+## 自动化复跑
+
+~~~powershell
+dotnet run --project src/RelaxDesk.Tests -c Release
+dotnet run --project src/RelaxDesk.Android.Tests -c Release
+python scripts/test_compare_viewer_samples.py
+foreach ($mode in 'hwnd','keyboard','input-ui','display-pointer-input','reconnect-view','reconnect-gpu') {
+    dotnet build/B/RelaxDesk.Viewer.dll "--$mode-contracts"
+    if ($LASTEXITCODE) { throw $mode }
+}
+$viewer = 'build/C/RelaxDesk.Viewer.Desktop.dll'
+$fixture = 'src/RelaxDesk.Host/bin/Release/net11.0-windows/RelaxDesk.Host.dll'
+dotnet $viewer --hwnd-contracts
+dotnet $viewer --library-contracts
+dotnet $viewer --session-contracts $fixture
+dotnet $viewer --session-udp-contracts $fixture
+~~~
+
+会话测试只传入本仓库编译的 Host。测试创建临时身份和目录，仅在回环地址启用 test-displays。自动审批只面向该子进程，不向物理桌面注入按键。Core 曾通过 47697 项检查，Android 托管测试、五项比较脚本测试及上列窗口契约通过。未覆盖 Android 真机安装和连接。
+
+## 性能复跑与结果
+
+A 使用 98cec6804e007cb68fb7aa710a7934718a36b1bd。在该提交的独立工作树执行上述 WPF 发布命令，将输出改为主工作树 build/A，保留依赖与哈希清单。当前机器原始清单在 build/A.json。不要用 B 覆盖 A。每次使用新的输出目录。
+
+~~~powershell
+$pair = @{
+    SharedWpfViewer = 'build/B/RelaxDesk.Viewer.exe'
+    AvaloniaViewer = 'build/C/RelaxDesk.Viewer.Desktop.exe'
+}
+./scripts/compare-windows-viewers.ps1 @pair -BaselineViewer build/A/RelaxDesk.Viewer.exe -Profile Standard -OutputDirectory build/abc-new
+./scripts/benchmark-viewer-replay.ps1 @pair -Rounds 3 -OutputDirectory build/replay-new
+~~~
+
+脚本目前只比较固定收帧预算的合成 GPU 场景。即使传 Final 也不具备发布资格。检查 report.json、rounds.csv、summary.md 和各轮日志。INCONCLUSIVE 对应脚本退出码 2。回放独立执行，结果在 replay.csv。提交延迟只统计收帧至本地提交，不表示显示器发光或用户输入响应时间。
+
+- aa4e5965 对应本机 build/abc-session。Standard 扩展到六轮，每轮 A/B/C 顺序轮换，每端收 120 帧，18 次单项均通过。B 相对 A 解码 P95 配对中位差 −0.025 ms，CPU 无结论。C 相对 B 解码 P95 +0.035 ms，提交 P95 +0.025 ms，CPU、FPS 和帧间隔无结论。总体 INCONCLUSIVE。
+- fff25920 对应 build/abc-clipboard。新增统计和可选剪贴板后 Quick 单轮 A/B/C 分别提交 117、117、118 帧，各收 120 帧，整帧回读均为零。未开启剪贴板同步。早期 60 帧试跑 B 仅提交 53 帧，未达 90% 门槛。
+- 较早版本单轮 1080p60 同哈希回放如下。静态及滚动来自 build/fixed-01，动态改用全屏移动色带后重测于 build/fixed-motion-02。仅作可行性记录。最终版本仍需多轮复测。
+
+| 场景 | B 提交 | C 提交 | B 提交 P95 ms | C 提交 P95 ms |
+| --- | ---: | ---: | ---: | ---: |
+| 静态 30 秒 | 1797/1800 | 1798/1800 | 0.8842 | 0.8895 |
+| 滚动 60 秒 | 3598/3600 | 3599/3600 | 0.9337 | 0.9044 |
+| 动态 60 秒 | 3599/3600 | 3598/3600 | 0.9195 | 0.8676 |
+
+本地 build 目录未提交。尚缺完整稳态场景、弱网、输入响应、两小时稳定性、真实双机与发布回退证据。不可据此判定 WPF 废弃。
