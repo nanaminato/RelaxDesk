@@ -35,6 +35,10 @@ $payload = Join-Path $output $name
 $project = "$root/src/RelaxDesk.Viewer.Desktop"
 dotnet publish "$project/RelaxDesk.Viewer.Desktop.csproj" -c Release -r win-x64 --no-self-contained --no-restore -p:UsedAvaloniaProducts= "-p:DesktopIceDirectory=$ice" "-p:DesktopOpusDirectory=$opus" "-p:RelaxDeskNativePath=$native" -p:CopyOutputSymbolsToPublishDirectory=false -o $payload
 if ($LASTEXITCODE) { throw 'Publish failed. Restore the desktop project for win-x64 first.' }
+$symbols = New-Item -ItemType Directory -Path "$output/symbols"
+foreach ($symbol in Get-ChildItem -LiteralPath $payload -File -Filter '*.pdb') {
+    Move-Item -LiteralPath $symbol.FullName -Destination $symbols.FullName
+}
 $entry = 'RelaxDesk.Viewer.Desktop.exe'
 $runtime = (Get-Content "$payload/RelaxDesk.Viewer.Desktop.runtimeconfig.json" -Raw | ConvertFrom-Json).runtimeOptions
 if ($runtime.framework.name -cne 'Microsoft.NETCore.App' -or $runtime.framework.version -cne '11.0.0' -or
@@ -108,6 +112,29 @@ $manifest = (Get-Content "$output/inspect.json" -Raw | ConvertFrom-Json).manifes
 if ($manifest.product.id -cne $id -or $manifest.product.version -cne $version -or $manifest.files.Count -ne $files.Count + 1 -or
     $manifest.actions.Count -or $manifest.drivers.Count -or $manifest.registry.Count -or
     $manifest.runtimeRequirements[0].framework -cne 'Microsoft.NETCore.App') { throw 'Unexpected installer manifest' }
+if ($manifest.installDirectory -cne $recipe.installDirectory -or
+    [bool]$manifest.registerInstalledApp -ne !$Isolated -or
+    $manifest.shortcuts.Count -ne [int](!$Isolated) -or
+    (!$Isolated -and ($manifest.shortcuts[0].target -cne $entry -or $manifest.installedAppIcon -cne $entry)) -or
+    $manifest.runtimeRequirements.Count -ne 1 -or $manifest.runtimeRequirements[0].architecture -cne 'x64' -or
+    $manifest.runtimeRequirements[0].minimumVersion -cne '11.0.0') { throw 'Unexpected deployment settings' }
+$compiled = Get-Content "$output/compile.json" -Raw | ConvertFrom-Json
+$artifact = @($compiled.artifactDetails | Where-Object path -EQ ([IO.Path]::GetFullPath($exe)))
+if ($artifact.Count -ne 1 -or $artifact[0].sha256 -ne (Get-FileHash $exe).Hash) { throw 'Setup hash mismatch' }
+$archive = [IO.Compression.ZipFile]::OpenRead($zip)
+try {
+    if ($archive.Entries.Count -ne $manifest.files.Count) { throw 'Different file counts' }
+    foreach ($file in $manifest.files) {
+        $member = $archive.GetEntry($file.path)
+        if (!$member -or $member.Length -ne $file.bytes) { throw "Missing or invalid ZIP member $($file.path)" }
+        $stream = $member.Open()
+        try { $hash = (Get-FileHash -InputStream $stream).Hash }
+        finally { $stream.Dispose() }
+        if ($hash -ne $file.sha256 -or $hash -ne (Get-FileHash -LiteralPath "$payload/$($file.path)").Hash) {
+            throw "Setup, ZIP and staging differ for $($file.path)"
+        }
+    }
+} finally { $archive.Dispose() }
 if ((git -C $root rev-parse HEAD) -cne $revision -or (git -C $root status --porcelain) -or
     (Compare-Object $inputs @(Get-FileHash -LiteralPath $cli,$engine,$native,"$ice/juice.dll","$opus/opus.dll",$PSCommandPath) -Property Path,Hash)) {
     throw 'Inputs changed during build'
