@@ -6,6 +6,13 @@ namespace RelaxDesk.Tests;
 
 internal static class NetworkDiagnosticChecks
 {
+    private sealed class Clock : TimeProvider
+    {
+        public long Seconds { get; set; }
+        public override long TimestampFrequency => 1;
+        public override long GetTimestamp() => Seconds;
+    }
+
     public static int Run()
     {
         int count = 0;
@@ -15,12 +22,40 @@ internal static class NetworkDiagnosticChecks
             count++;
         }
 
-        static string Loss(QuicSendStatistics? sample) => PacketLossDisplay.Format(sample, key => key);
-        string pending = $"Network.PacketLoss {0:F2}% (Network.NoSample)";
-        Check(Loss(null) == pending && Loss(new(0, 0)) == pending && Loss(new(1, 2)) == pending,
-            "Always show a percentage and identify missing samples");
-        Check(Loss(new(50, 0)) == $"Network.PacketLoss {0:F2}%", "Measured zero loss");
-        Check(Loss(new(400, 5)) == $"Network.PacketLoss {1.25:F2}%", "Cumulative packet loss percentage");
+        var clock = new Clock();
+        var window = new PacketLossWindow(clock);
+        void Sample(long seconds, ulong sent, ulong lost, int revision = 1)
+        {
+            clock.Seconds = seconds;
+            window.Observe(revision, new(sent, lost));
+        }
+        string Display() => PacketLossDisplay.Format(window.Read(1), key => key);
+        Sample(0, 10000, 500);
+        Check(Display() == $"Network.PacketLoss {0:F2}% (Network.NoSample)", "Need a counter baseline");
+        Sample(1, 10100, 500);
+        Check(Display() == $"Network.PacketLoss {0:F2}%", "Ignore historical loss");
+        Sample(7, 10700, 500);
+        Sample(10, 11000, 530);
+        Check(window.Read(1) == 10, "3 s spike wins over 10 s average");
+        Sample(13, 11300, 530);
+        Check(window.Read(1) == 3, "10 s rate wins after short window clears");
+        Sample(20, 12000, 530);
+        Check(window.Read(1) == 0, "Spike expires after 10 s");
+        Sample(21, 12000, 530);
+        Sample(22, 12050, 529);
+        Check(window.Read(1) == 0, "Spurious loss correction cannot show negative loss");
+        Sample(23, 5, 1);
+        Check(window.Read(1) is null, "Reset counters");
+        Sample(24, 105, 2);
+        Sample(25, 205, 3, 2);
+        Check(window.Read(1) is null && window.Read(2) is null, "Path change isolates samples");
+        Sample(27, 605, 43, 2);
+        Sample(29, 1205, 43, 2);
+        Check(window.Read(2) == 4, "Packet-weighted 10 s rate beats partial short interval");
+        Sample(33, 1605, 83, 2);
+        Check(window.Read(2) == 10, "Interpolate a 3 s boundary between heartbeats");
+        clock.Seconds = 44;
+        Check(window.Read(2) is null, "Stale counters expire");
         Check(QuicSendStatistics.FromCounters(400, 7, 2).EstimatedLossPercent() == 1.25, "Exclude spurious loss");
         Check(new QuicSendStatistics(ulong.MaxValue, ulong.MaxValue).EstimatedLossPercent() == 100, "Large packet counters");
 

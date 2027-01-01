@@ -9,8 +9,8 @@ internal static class ControlHeartbeat
 {
     internal static readonly TimeSpan Interval = TimeSpan.FromSeconds(5);
     internal static readonly TimeSpan BackgroundInterval = TimeSpan.FromSeconds(3);
-    internal static TimeSpan Cadence(bool background, bool learning) =>
-        background ? BackgroundInterval : learning ? TimeSpan.FromSeconds(1) : Interval;
+    internal static TimeSpan Cadence(bool background, bool fastSampling) =>
+        background ? BackgroundInterval : fastSampling ? TimeSpan.FromSeconds(1) : Interval;
     static readonly TimeSpan SendTimeout = TimeSpan.FromSeconds(8);
 
     // A plain heartbeat has no user input and does not trigger another probe.
@@ -25,11 +25,11 @@ internal static class ControlHeartbeat
     }
 
     internal static async Task Run(Func<CancellationToken, Task> sendPing, CancellationToken stop, Func<bool>? isBackground = null,
-        Func<bool>? learning = null)
+        Func<bool>? fastSampling = null)
     {
         while (!stop.IsCancellationRequested)
         {
-            await Task.Delay(Cadence(isBackground?.Invoke() == true, learning?.Invoke() == true), stop).ConfigureAwait(false);
+            await Task.Delay(Cadence(isBackground?.Invoke() == true, fastSampling?.Invoke() == true), stop).ConfigureAwait(false);
             stop.ThrowIfCancellationRequested();
             using var write = CancellationTokenSource.CreateLinkedTokenSource(stop);
             write.CancelAfter(SendTimeout);

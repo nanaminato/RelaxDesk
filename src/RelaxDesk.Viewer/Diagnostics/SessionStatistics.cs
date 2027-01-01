@@ -20,13 +20,13 @@ using RelaxDesk.Windows.Media;
 
 namespace RelaxDesk.Viewer.Diagnostics;
 
-internal sealed record ViewerStatistics(PipelineSnapshot Pipeline,long Received,long GpuFrames,long CpuFrames,long ReadbackBytes,int RendererGenerations,string Transport = "TCP/TLS", string? Fallback = null, VideoNetworkStatistics? Network = null, VideoQueueStatistics? HostQueue = null, int ControlDepth = 0, long CoalescedMoves = 0, int TransportRevision = 0, long DroppedPointerMoves = 0, int VideoWidth = 0, int VideoHeight = 0, SessionPaths? Paths = null, string? AttachmentPaths = null, ViewerAudioStatistics? Audio = null, int KeyframeRequests = 0, MediaLatency? Latency = null, NetworkDiagnosticSnapshot? NetworkDiagnostics = null);
+internal sealed record ViewerStatistics(PipelineSnapshot Pipeline,long Received,long GpuFrames,long CpuFrames,long ReadbackBytes,int RendererGenerations,string Transport = "TCP/TLS", string? Fallback = null, VideoNetworkStatistics? Network = null, VideoQueueStatistics? HostQueue = null, int ControlDepth = 0, long CoalescedMoves = 0, int TransportRevision = 0, long DroppedPointerMoves = 0, int VideoWidth = 0, int VideoHeight = 0, SessionPaths? Paths = null, string? AttachmentPaths = null, ViewerAudioStatistics? Audio = null, int KeyframeRequests = 0, MediaLatency? Latency = null, NetworkDiagnosticSnapshot? NetworkDiagnostics = null, double? PacketLossPercent = null);
 internal sealed record ViewerAudioStatistics(AudioStreamSession Stream, string Codec, string Transport, long PayloadBytes,
-    long Packets, long Plc, long Fec, long Late, double BufferedMs, int DeviceRecoveries, int TransportRecoveries,
-    OpusAudioDatagrams.Statistics? Datagrams, AudioSendQueueStatistics? SendQueue);
+    long Late, double BufferedMs, int DeviceRecoveries, int TransportRecoveries,
+    AudioSendQueueStatistics? SendQueue);
 
 internal readonly record struct ToolbarStatistics(PipelineCounters Counters, string Transport, int TransportRevision, double ControlRtt,
-    SessionPaths? Paths = null, string? AttachmentPaths = null, MediaLatency? Latency = null, QuicSendStatistics? HostSend = null);
+    SessionPaths? Paths = null, string? AttachmentPaths = null, MediaLatency? Latency = null, double? PacketLossPercent = null);
 internal sealed record ViewerConnectionDetails(string Endpoint, DateTimeOffset ConnectedAt, string ActivityId,
     string Login, int InputVersion, int DisplayVersion, int VideoVersion, string[] Features);
 
@@ -179,11 +179,11 @@ internal sealed partial class SessionStatisticsWindow:Window
         FlushSegment();
     }
 
-    private void UpdateNetworkDiagnostics(NetworkDiagnosticSnapshot? diagnostics, SessionPaths activePaths, double controlRttMs, string rttText, VideoNetworkStatistics? network, string? fallbackReason)
+    private void UpdateNetworkDiagnostics(NetworkDiagnosticSnapshot? diagnostics, SessionPaths activePaths, double controlRttMs, string rttText, VideoNetworkStatistics? network, double? lossPercent, string? fallbackReason)
     {
         _lastTopologyPaths = activePaths;
         _lastTopologyRtt = rttText;
-        NetworkRttText.Text = $"RTT {rttText} · {PacketLossDisplay.Format(network?.HostSend, Strings.Get)}";
+        NetworkRttText.Text = $"RTT {rttText} · {PacketLossDisplay.Format(lossPercent, Strings.Get)}";
 
         NetworkHealthTone tone;
         if (diagnostics is not null)
@@ -675,7 +675,7 @@ internal sealed partial class SessionStatisticsWindow:Window
                     network = Strings.Format("Ui.SessionStatistics.Text050",gaps,udp.Frames.ReassemblyDepth,udp.Frames.DiscardedAssemblies);
                     if (udp.Frames.FrameArrivalJitterMs is double jitter)
                         network += Strings.Format("Ui.SessionStatistics.Text439",jitter);
-                    if (udp.HostSend?.EstimatedLossPercent() is double lossPercent)
+                    if (sample.PacketLossPercent is double lossPercent)
                         network += Strings.Format("Ui.SessionStatistics.Text026", lossPercent);
                     if (sample.HostQueue is null && udp.HostSend is { VideoQueueDepth: int depth, VideoQueueDrops: long drops })
                         network += Strings.Format("Ui.SessionStatistics.Text030",depth,drops);
@@ -735,15 +735,6 @@ internal sealed partial class SessionStatisticsWindow:Window
                         Format("audio_video_submit_skew"));
                     if (audio.SendQueue is { } sendQueue)
                         mediaSummary += "\n" + Strings.Format("Viewer.AudioSendQueue", sendQueue.Packets, sendQueue.Dropped);
-                    if (audio.Datagrams is { } udpAudio)
-                    {
-                        double observed = (double)udpAudio.Decoded + udpAudio.Evicted + udpAudio.Lost;
-                        string loss = observed > 0 ? $"{100d * udpAudio.Lost / observed:F1}%" : unavailable;
-                        mediaSummary += "\n" + Strings.Format("Viewer.AudioDatagramStatistics", loss, udpAudio.Reordered,
-                            udpAudio.Expired, udpAudio.Duplicate, udpAudio.Plc, udpAudio.Fec, udpAudio.TargetMs);
-                        mediaSummary += "\n" + Strings.Format("Audio.DatagramHealth", udpAudio.Lost, udpAudio.Evicted,
-                            udpAudio.DirectDecodePercent, udpAudio.Resyncs);
-                    }
                 }
                 previousSampleTime = sampleTime;
                 var (mediaFormat, presentedVideo) = _videoPath();
@@ -782,7 +773,7 @@ internal sealed partial class SessionStatisticsWindow:Window
                 string Mean(string stage) => pipeline.Stages.FirstOrDefault(value => value.Name == stage)
                     ?.RecentMeanMilliseconds is double ms ? $"{ms:F1} ms" : Strings.Get("Ui.SessionStatistics.Text328");
                 UpdateLatency(sample.Latency);
-                UpdateNetworkDiagnostics(sample.NetworkDiagnostics, activePaths, currentRtt, rtt, sample.Network, sample.Transport == "TCP/TLS" ? sample.Fallback : null);
+                UpdateNetworkDiagnostics(sample.NetworkDiagnostics, activePaths, currentRtt, rtt, sample.Network, sample.PacketLossPercent, sample.Transport == "TCP/TLS" ? sample.Fallback : null);
                 LatencySummary.Text = Strings.Format("Viewer.ConnectionAverageLatencies",
                     Mean("video_submit_latency"), Mean("control_rtt"), Mean("audio_output_queue"));
                 ReportText.Text = header;

@@ -110,7 +110,7 @@ public sealed partial class ViewerWindow
                 if (bar.StatisticsHud.Visibility != Visibility.Visible || bar.Height <= regularHeight)
                     throw new IOException($"Enabling live statistics did not expand the fullscreen toolbar ({bar.StatisticsHud.Visibility}, {regularHeight} → {bar.Height})");
                 if (!bar.StatisticsHud.Text.Contains(bar.MediaRateText) ||
-                    !bar.StatisticsHud.Text.Contains(bar.ConnectionTimingText) || !bar.StatisticsHud.Text.Contains($"累计丢包率 {0:F2}% (未采样)"))
+                    !bar.StatisticsHud.Text.Contains(bar.ConnectionTimingText) || !bar.StatisticsHud.Text.Contains($"丢包率 {0:F2}% (未采样)"))
                     throw new IOException("Live connection statistics did not show the current rate and RTT");
                 bar.StatisticsHudAction.IsChecked = false;
                 if (bar.StatisticsHud.Visibility != Visibility.Collapsed || bar.Height != regularHeight)
@@ -121,7 +121,7 @@ public sealed partial class ViewerWindow
                     throw new IOException("Active route missing from the connection bar or window title");
                 bar.StatisticsAction.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
                 var panel=window._statisticsWindow??throw new IOException("Panel absent after clicking the toolbar readings");
-                await Until(() => panel.Updates >= 2 && panel.NetworkRttText.Text.Contains($"累计丢包率 {0:F2}% (未采样)") &&
+                await Until(() => panel.Updates >= 2 && panel.NetworkRttText.Text.Contains($"丢包率 {0:F2}% (未采样)") &&
                     panel.LatencySummary.Text.Contains("视频（收帧到提交渲染）：") &&
                     !panel.LatencySummary.Text.Contains("控制（往返）：未采集") &&
                     panel.DisplayText.Contains("Host 采集：") && !panel.DisplayText.Contains("Host 采集：未采集"));

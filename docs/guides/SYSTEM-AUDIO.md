@@ -28,7 +28,7 @@ Datagram 用独立的有界重排队列，启动目标 40 ms，按到达时间�
 
 播放前比较 Host PCM 样本计数与采集时间戳，以及本地 WASAPI IAudioClock 或 Android AudioTrack 的播放位置与设备时间戳。两个时钟各自在自己的单调时域内估计速率。共享线性重采样器用连续的分数样本位置校正双声道 PCM，单时钟估计限制为 ±2,000 ppm。Datagram 放包节奏同时跟踪 Host 时间戳速率，设备切换、静音冲刷及新流会重置估计。设备时间戳暂不可用时用标称播放速率，采集速率校正仍可工作。 [WASAPI 播放时钟](https://learn.microsoft.com/en-us/windows/win32/api/audioclient/nf-audioclient-iaudioclock-getposition) · [Android AudioTrack 时间戳](https://learn.microsoft.com/en-us/dotnet/api/android.media.audiotrack.gettimestamp?view=net-android-37.0)
 
-Windows 会话统计显示音频格式、协议、路径、采样周期内的已交付载荷码率、队列时长、估算缺包率、乱序和丢弃、PLC/FEC 及恢复次数。Opus 会话同时显示 Host 采集发送队列的深度和淘汰计数。队列时长和音画提交偏差分别反映软件缓冲与时钟估算。真实扬声器输出到屏幕显示的同步与端到端延迟仍需外部测量。
+Windows 会话统计显示音频格式、协议、路径、采样周期内的已交付载荷码率、队列时长、迟到丢弃及恢复次数。Opus 会话同时显示 Host 采集发送队列的深度和淘汰计数。队列时长和音画提交偏差分别反映软件缓冲与时钟估算。真实扬声器输出到屏幕显示的同步与端到端延迟仍需外部测量。
 
 参考 [QUIC Datagram](https://www.rfc-editor.org/rfc/rfc9221.html)、[Opus 包化与 FEC](https://www.rfc-editor.org/rfc/rfc7587.html)、[WebRTC NetEq 播放缓冲](https://webrtc.googlesource.com/src/+/refs/heads/main/modules/audio_coding/neteq/g3doc/index.md)。
 
@@ -36,11 +36,11 @@ Windows 会话统计显示音频格式、协议、路径、采样周期内的已
 
 接收端淘汰过期或溢出的包时会推进播放序号，避免再为已淘汰的包生成补偿帧。发生淘汰，或连续三个播放时隙的队列比目标和当前帧之和多出至少三帧时，播放器追赶到目标深度，从保留的首个原包重置解码器并淡入。队列中有原包时，连续补偿最多三帧。正常静音期间不会因缺少媒体帧强制重连。
 
-Android 实时指标和 Windows 连接统计按当前音频 Datagram 通道累计显示下列数值。
+Android 和 Windows 发布版不显示音频 Datagram 的逐项恢复计数。调试时可按以下口径分析当前通道。
 
 - 缺包表示播放时缺失的序号，可能包含迟到的包。本地主动淘汰单独计数。重同步记录积压或连续补偿触发的重新对齐次数。
 - 原包解码比例为成功解码的原包帧数除以原包、PLC 和 FEC 帧数之和。该值反映解码器的输入来源，无法证明扬声器实际出声。
-- Android 诊断日志可按 `RelaxDeskAudio` 过滤，比较 `dg_lost`、`dg_evicted`、`dg_resync`、`dg_decoded`、`dg_plc` 和 `dg_fec` 的增量。
+- Android Debug 构建的诊断日志可按 `RelaxDeskAudio` 过滤，比较 `dg_lost`、`dg_evicted`、`dg_resync`、`dg_decoded`、`dg_plc` 和 `dg_fec` 的增量。
 
 ## 构建和验收
 

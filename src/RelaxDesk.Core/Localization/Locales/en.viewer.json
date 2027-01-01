@@ -142,8 +142,6 @@
     "Viewer.VideoBitrate": "Video bitrate",
     "Viewer.AudioSendQueue": "Host audio send queue · {0} pending · {1} evicted",
     "Viewer.AudioStatistics": "Audio {0} over {1} · payload {2} · queued {3:F0} ms · late drops {4} · recoveries device {5} / transport {6} · estimated A/V submission offset {7}",
-    "Audio.DatagramHealth": "Audio gaps {0} · evicted {1} · direct {2:F1}% · resync {3}",
-    "Viewer.AudioDatagramStatistics": "Audio Datagram · estimated gaps {0} · reordered {1} · expired {2} · duplicates {3} · PLC {4} / FEC {5} · target {6:F0} ms",
     "Viewer.AudioQuality": "Audio quality (next connection)",
     "Viewer.AudioQualityAutomatic": "Automatic",
     "Viewer.AudioQualitySaver": "Data saver",

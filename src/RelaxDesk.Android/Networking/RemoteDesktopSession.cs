@@ -65,15 +65,15 @@ internal sealed partial class RemoteDesktopSession : IDisposable
 
     internal volatile SessionTransfers? Transfers;
     NetworkMode preferredTransport;
-    QuicSendStatistics? hostVideoSend;
-    public string PacketLoss => RelaxDesk.Core.Diagnostics.PacketLossDisplay.Format(Volatile.Read(ref hostVideoSend), AndroidStrings.Get);
+    volatile SessionClient? metricsClient;
+    public string PacketLoss => RelaxDesk.Core.Diagnostics.PacketLossDisplay.Format(metricsClient?.PacketLossPercent, AndroidStrings.Get);
     string sessionPathStatus = "";
     public string SessionPathStatus => Volatile.Read(ref sessionPathStatus);
 
     SessionPaths UpdateSessionPaths(SessionClient client)
     {
         var paths = client.ReadSessionPaths();
-        Volatile.Write(ref hostVideoSend, client.HostVideoSend);
+        metricsClient = client;
         bandwidth.SetPath(videoPaused == 0, sharedMedium: true, client.FilePath == SessionPath.Relay);
         string status = client.ReadConfirmedPaths()?.CompactActivePaths() ?? "";
         if (TransportStatus.VideoReason(paths.Video, preferredTransport, client.Network, client.VideoFallback) is { } reason)
@@ -86,7 +86,6 @@ internal sealed partial class RemoteDesktopSession : IDisposable
     public AndroidPipelineTelemetry Telemetry => telemetry;
     public bool AudioMuted { get { lock (audioLock) return audioMuted; } }
     public string? AudioPathStatus { get { lock (audioLock) return audioPathStatus; } }
-    public OpusAudioDatagrams.Statistics? AudioStatistics { get { lock (audioLock) return audioPlayer?.Statistics; } }
     public void SetAudioMuted(bool muted)
     {
         lock (audioLock)

@@ -210,7 +210,7 @@ internal sealed partial class RemoteDesktopSession
             controlQueue.TryWrite(new Packet("ping-v2", Sequence: seq, QueryVideoQueue: Volatile.Read(ref videoPaused) == 0 ? true : null));
             return Task.CompletedTask;
         }, activeCts.Token, () => Volatile.Read(ref videoPaused) != 0,
-            () => !OriginalPicture && offeredPreferences.Automatic &&
+            () => client.Video.TransportName == "UDP" || !OriginalPicture && offeredPreferences.Automatic &&
                 Stopwatch.GetElapsedTime(approvedAt) < TimeSpan.FromSeconds(15));
         var networkProbeTask = RunNetworkProbeAsync(client, activeCts.Token);
         var audioOffers = Channel.CreateBounded<Packet>(new BoundedChannelOptions(1) { SingleReader = true, SingleWriter = true });

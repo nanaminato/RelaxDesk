@@ -631,9 +631,9 @@ public sealed partial class ViewerWindow
                 string protocol = udp is not null ? "QUIC Datagram" :
                     _connection.AudioRecoveryCount == 0 && _connection.AudioUsesQuic ? "QUIC Stream" : "TCP/TLS";
                 return new(sound, _connection.SystemAudioOpusBitrate == 0 ? "PCM" : "Opus", protocol,
-                    sound.PayloadBytes, sound.Packets, sound.PlcFrames, sound.FecFrames, sound.LateFrames,
+                    sound.PayloadBytes, sound.LateFrames,
                     sound.BufferedFrames * 1000d / AudioProtocol.Rate + (udp?.BufferedMs ?? 0),
-                    sound.DeviceRecoveries, _connection.AudioRecoveryCount, udp, _connection.HostAudioQueue);
+                    sound.DeviceRecoveries, _connection.AudioRecoveryCount, _connection.HostAudioQueue);
             }
 
             window.BeginStatistics(() =>
@@ -647,6 +647,7 @@ public sealed partial class ViewerWindow
                     Interlocked.Read(ref window._droppedPointerMoves) - initialDroppedPointerMoves,
                     Volatile.Read(ref window._viewportVideoWidth), Volatile.Read(ref window._viewportVideoHeight),
                     _connection.ReadConfirmedPaths(), AttachmentPaths(), AudioStatistics(), KeyframeRequests: Volatile.Read(ref _keyframeRequests), Latency: _connection.Latency,
+                    PacketLossPercent: _connection.PacketLossPercent,
                     NetworkDiagnostics: _networkDiagnostics.Snapshot(_connection.ReadSessionPaths(), _connection.ReadConfirmedPaths(), _connection.VideoFallback));
             }, new(_connection.DirectControlEndpoint?.ToString() ?? window.SessionEndpoint, DateTimeOffset.UtcNow,
                 DiagnosticCorrelation.Current, target.UserName is null ? Strings.Get("Viewer.AuthModeApproval") : Strings.Get("Viewer.AuthModePassword"),
@@ -667,7 +668,7 @@ public sealed partial class ViewerWindow
                         correlationId: _diagnosticId);
                 }
                 return new(_metrics.ReadCounters(), transport, _connection.VideoTransportRevision,
-                    Volatile.Read(ref _latestControlRtt), paths, AttachmentPaths(), _connection.Latency, _connection.HostVideoSend);
+                    Volatile.Read(ref _latestControlRtt), paths, AttachmentPaths(), _connection.Latency, _connection.PacketLossPercent);
             };
 
             LocalizedText.Bind(window.status, "Text", "Viewer.StatusAuthorized");
@@ -691,9 +692,11 @@ public sealed partial class ViewerWindow
 
         private void StartHeartbeats()
         {
-            _heartbeat = new() { Interval = TimeSpan.FromSeconds(5) };
+            TimeSpan HeartbeatInterval() => TimeSpan.FromSeconds(_connection.Video.TransportName == "UDP" ? 1 : 5);
+            _heartbeat = new() { Interval = HeartbeatInterval() };
             _heartbeat.Tick += (_, _) =>
             {
+                _heartbeat.Interval = HeartbeatInterval();
                 _blurTrace?.Flush();
                 if (_cancellation.IsCancellationRequested) { _heartbeat.Stop(); return; }
                 var ping = new Packet("ping-v2", ++window._sequence, QueryVideoQueue: true);

@@ -8,9 +8,8 @@ namespace RelaxDesk.Core.Diagnostics;
 
 public static class PacketLossDisplay
 {
-    public static string Format(QuicSendStatistics? sample, Func<string, string> localize)
+    public static string Format(double? percent, Func<string, string> localize)
     {
-        double? percent = sample?.EstimatedLossPercent();
         string suffix = percent.HasValue ? "" : $" ({localize("Network.NoSample")})";
         return $"{localize("Network.PacketLoss")} {percent.GetValueOrDefault():F2}%{suffix}";
     }

@@ -438,7 +438,7 @@ internal sealed partial class SessionToolbar : Window, IDisposable
         _previousStatistics = sample;
         _mediaRate = rate is null ? "— FPS   ·   — Mbit/s" : $"{rate.FramesPerSecond:F1} FPS   ·   {rate.ApplicationMegabitsPerSecond:F2} Mbit/s";
         string rtt = sample.ControlRtt < 0 ? "—" : $"{sample.ControlRtt:F1} ms";
-        string loss = RelaxDesk.Core.Diagnostics.PacketLossDisplay.Format(sample.HostSend, Strings.Get);
+        string loss = RelaxDesk.Core.Diagnostics.PacketLossDisplay.Format(sample.PacketLossPercent, Strings.Get);
         _connectionTiming = $"{sample.Transport}   ·   {loss}   ·   RTT {rtt}";
         string codec = CompactCodecLabel();
         string codecSuffix = codec.Length > 0 ? $"   ·   {codec}" : "";

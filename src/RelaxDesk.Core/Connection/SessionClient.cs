@@ -128,7 +128,8 @@ public sealed partial class SessionClient : IDisposable
     public SslStream Media { get; private set; } = null!;
     internal SslStream? DirectVideoStream { get; private set; }
     public AudioSendQueueStatistics? HostAudioQueue => Volatile.Read(ref _hostAudioQueue);
-    public QuicSendStatistics? HostVideoSend => Video.TransportName == "UDP" ? Volatile.Read(ref _hostSend) : null;
+    private readonly Diagnostics.PacketLossWindow _lossWindow = new(TimeProvider.System);
+    public double? PacketLossPercent => Video.TransportName == "UDP" ? _lossWindow.Read(VideoTransportRevision) : null;
     public VideoQueueStatistics? HostVideoQueue => Volatile.Read(ref _hostVideoQueue);
 
     public NetworkMode Network { get; init; } = NetworkMode.Auto;
@@ -300,7 +301,10 @@ public sealed partial class SessionClient : IDisposable
             pong != new Packet("pong-v2", pong.Sequence, QuicSend: pong.QuicSend, VideoQueue: pong.VideoQueue, VideoFallbackReason: pong.VideoFallbackReason, AudioSendQueue: pong.AudioSendQueue))
             throw new InvalidDataException("Invalid Host media statistics");
         if (pong.QuicSend is not null && Video.TransportName == "UDP")
+        {
+            _lossWindow.Observe(VideoTransportRevision, pong.QuicSend);
             Volatile.Write(ref _hostSend, pong.QuicSend);
+        }
         if (pong.VideoQueue is not null) Volatile.Write(ref _hostVideoQueue, pong.VideoQueue);
         Volatile.Write(ref _hostAudioQueue, pong.AudioSendQueue);
         if (pong.VideoFallbackReason is { } fallback && Video.TransportName == "TCP/TLS")
