@@ -110,6 +110,8 @@ switch (args)
         await ShortOptimizationChecks.Run(report: true); return;
     case ["--pipeline-metrics"]:
         Console.WriteLine($"PASS {await MetricsChecks.Run()} pipeline metrics checks"); return;
+    case ["--display-switch"]:
+        Console.WriteLine($"PASS {await DisplaySwitchChecks.Run()} display switch checks"); return;
     case ["--display-window-layout"]:
         DisplayWindowLayoutChecks.Run(); return;
     case ["--display-video-channel"]:

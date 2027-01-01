@@ -485,7 +485,6 @@ internal static partial class VideoHostSession
         var ct = options.Cancellation;
         var displaySelection = options.DisplaySelection;
         var displays = options.Displays;
-        var displayChanged = options.DisplayChanged;
         var releaseInput = options.ReleaseInput;
         var commonClock = options.CommonClock;
         var video = options.Video;
@@ -493,7 +492,7 @@ internal static partial class VideoHostSession
         var bitrateTarget = options.BitrateTarget;
         var desktopPause = options.DesktopPause;
         var serviceDesktop = options.ServiceDesktop;
-        var desktopChanged = options.DesktopChanged;
+        var publisher = new DisplayPublisher(options.DisplayChanged, serviceDesktop is null ? null : options.DesktopChanged);
         var pointerUpdated = options.PointerUpdated;
         var highChroma = options.HighChroma;
         var hevc444 = options.Hevc444;
@@ -704,7 +703,7 @@ internal static partial class VideoHostSession
                                 var refreshed = displays.TryRefresh(observed);
                                 if (refreshed is null) { ct.WaitHandle.WaitOne(250); continue; }
                                 displaySelection = displays.Active;
-                                displayChanged(refreshed, true);
+                                publisher.Publish(refreshed, true, desktopEpoch);
                                 if (refreshed.Unavailable) ResetPointer();
                             }
                             if (displaySelection is null) { ct.WaitHandle.WaitOne(250); continue; }
@@ -743,8 +742,7 @@ internal static partial class VideoHostSession
                             if (renewed is null) { ct.WaitHandle.WaitOne(250); continue; }
                             displaySelection = displays.Active;
                             desktopEpoch = serviceFrame.Epoch;
-                            desktopChanged!(desktopEpoch, renewed.Generation);
-                            displayChanged(renewed, true);
+                            publisher.Publish(renewed, true, desktopEpoch);
                             if (serviceFrame.Kind != ServiceDesktopKind.Secure)
                                 ResetPointer();
                             HostSessionLog.Write($"service_desktop_transition epoch={desktopEpoch} display_generation={renewed.Generation} kind={serviceFrame.Kind}");
@@ -777,7 +775,7 @@ internal static partial class VideoHostSession
                             if (refreshed is null) { ct.WaitHandle.WaitOne(250); continue; }
                             displaySelection = displays.Active;
                             forceNextKeyFrame = true;
-                            displayChanged(refreshed, true);
+                            publisher.Publish(refreshed, true, desktopEpoch);
                             if (refreshed.Unavailable) ResetPointer();
                             HostSessionLog.Write($"display_topology generation={refreshed.Generation} unavailable={refreshed.Unavailable} allowed={refreshed.Allowed.Length}");
                         }
@@ -793,7 +791,7 @@ internal static partial class VideoHostSession
                         if (changed is null) continue;
                         displaySelection = displays.Active;
                         forceNextKeyFrame = true;
-                        displayChanged(changed, false);
+                        publisher.Publish(changed, false, desktopEpoch);
                         ResetPointer();
                         HostSessionLog.Write($"display_switch generation={changed.Generation} selected={changed.Selected}");
                         if (serviceDesktop is not null)

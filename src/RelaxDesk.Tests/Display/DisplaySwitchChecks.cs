@@ -13,6 +13,16 @@ internal static class DisplaySwitchChecks
         void Reject(Action action){try{action();throw new Exception("Invalid display state accepted");}catch(Exception e)when(e is IOException or InvalidDataException or InvalidOperationException){count++;}}
         DisplayInfo[] catalog=[new("one",new(0,0,640,360),0,96,96,true,false),new("two",new(-640,0,640,360),0,144,144,false,false)];
         var initial=new DisplaySessionInfo(catalog,["one","two","all"],"all",1);var host=new DisplaySwitchSession(initial);var viewer=new DisplayViewerSession(initial);
+        (long Epoch, long Generation) binding = (7, 1);
+        var publisher = new RelaxDesk.Host.Media.DisplayPublisher(
+            (state, _) => Check(binding.Generation == state.Generation),
+            (epoch, generation) => binding = (epoch, generation));
+        publisher.Publish(initial with { Generation = 2 }, true, 7);
+        Check(binding == (7, 2));
+        publisher.Publish(initial with { Generation = 3, Selected = "one" }, false, 7);
+        Check(binding == (7, 3));
+        publisher.Publish(initial with { Generation = 4 }, true, 8);
+        Check(binding == (8, 4));
         int inputs=0,releases=0;Check(!host.TryInput(1,()=>inputs++));Check(!viewer.Ready);
         MediaFrame Frame(long gen,int width=1280)=>new(MediaCodec.DeflateBgra,1,0,width,360,true,false,0,0,[],[1],gen);
         Check(viewer.AcceptFrame(Frame(1)));Check(viewer.Presented(1));Check(!viewer.Presented(1));Check(host.Confirm(1));Check(host.TryInput(1,()=>inputs++));
