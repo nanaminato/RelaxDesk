@@ -18,6 +18,7 @@ internal static class DesktopLibraryContracts
             var endpoint = ConnectionHistory.Endpoint("192.0.2.1", 48200);
             string pin = new('A', 64);
             VerifyIdentity(first, endpoint, pin);
+            VerifyCredentials(root, first, second, endpoint, pin);
             first.Remember(endpoint, "viewer", pin, null);
             var existing = second.Load().Single();
             if (existing.VerifiedHostFingerprint != pin || existing.CredentialId is not null)
@@ -44,6 +45,56 @@ internal static class DesktopLibraryContracts
             return 0;
         }
         finally { root.Delete(recursive: true); }
+    }
+
+    private static void VerifyCredentials(DirectoryInfo root, DesktopLibrary first, DesktopLibrary second,
+        ConnectionEndpoint endpoint, string pin)
+    {
+        string password = Convert.ToHexString(RandomNumberGenerator.GetBytes(24));
+        string updated = Convert.ToHexString(RandomNumberGenerator.GetBytes(24));
+        var record = first.Remember(endpoint, "viewer", pin, null);
+        try
+        {
+            first.SetPassword(record, password);
+            var saved = second.Load().Single();
+            if (saved.CredentialId is null || second.ReadPassword(saved, saved, "viewer") != password ||
+                second.ReadPassword(saved, record, "viewer") is not null ||
+                second.ReadPassword(saved, saved, "other") is not null)
+                throw new IOException("Credential selection mismatch");
+            foreach (var edited in new[]
+            {
+                saved with { Endpoint = ConnectionHistory.Endpoint("192.0.2.2", 48200) },
+                saved with { VerifiedHostFingerprint = new string('B', 64) },
+                saved with { Id = Guid.NewGuid() }
+            })
+                if (second.ReadPassword(edited, edited, "viewer") is not null)
+                    throw new IOException("Saved password crossed a trust boundary");
+            ExpectConflict(() => first.SetPassword(record, updated));
+            ExpectConflict(() => first.Forget(record));
+            ExpectConflict(() => first.Remember(endpoint, "viewer", pin, record));
+            second.SetPassword(saved, updated);
+            var changed = first.Load().Single();
+            if (first.ReadPassword(saved, saved, "viewer") is not null ||
+                first.ReadPassword(changed, changed, "viewer") != updated)
+                throw new IOException("Password rotation failed");
+            first.SetPassword(changed, null);
+            if (first.ReadPassword(changed, changed, "viewer") is not null ||
+                second.Load().Single().CredentialId is not null) throw new IOException("Credential removal failed");
+            first.SetPassword(second.Load().Single(), password);
+            var last = second.Load().Single();
+            first.Forget(last);
+            if (second.ReadPassword(last, last, "viewer") is not null) throw new IOException("Credential retained after removal");
+            foreach (var file in root.GetFiles("devices.json*"))
+            {
+                string text = File.ReadAllText(file.FullName);
+                if (text.Contains(password) || text.Contains(updated)) throw new IOException("Password in device file");
+            }
+            Console.WriteLine("PASS Windows credential isolation, stale writes, rotation, removal and JSON inspection");
+        }
+        finally
+        {
+            if (first.Load().SingleOrDefault() is { } remaining) first.Forget(remaining);
+        }
     }
 
     private static void VerifyIdentity(DesktopLibrary library, ConnectionEndpoint endpoint, string pin)

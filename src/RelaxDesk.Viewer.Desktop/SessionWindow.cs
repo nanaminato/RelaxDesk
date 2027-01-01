@@ -46,6 +46,8 @@ internal sealed partial class SessionWindow : Window
     private readonly DesktopLibrary _library = new(Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RelaxDesk.Viewer.Desktop"));
     private readonly CheckBox _clipboard = new() { Content = "本次双向同步剪贴板（文字、HTML、图片）" };
+    private SavedComputer? _selectedLogin;
+    private readonly CheckBox _savePassword = new() { Content = "登录成功后将输入的密码保存到 Windows" };
     private readonly CheckBox _remember = new() { Content = "保存此电脑、指纹和本机设备身份" };
     private readonly StackPanel _devices = new() { Spacing = 8 };
     private readonly TextBox _search = new() { PlaceholderText = "搜索名称或地址" };
@@ -76,6 +78,12 @@ internal sealed partial class SessionWindow : Window
             _relay.IsVisible = !address.IsVisible;
             _password.Text = "";
         };
+        _remember.IsCheckedChanged += (_, _) =>
+        {
+            _savePassword.IsVisible = _remember.IsChecked == true;
+            if (!_savePassword.IsVisible) _savePassword.IsChecked = false;
+        };
+        _savePassword.IsVisible = false;
         var login = new Border
         {
             Background = Brushes.White,
@@ -90,8 +98,8 @@ internal sealed partial class SessionWindow : Window
                 Children =
             {
                 new TextBlock { Text = "RelaxDesk", FontSize = 26, FontWeight = FontWeight.SemiBold },
-                _route, address, _relay, _network, _user, _password, _remember, _clipboard, _connect,
-                new TextBlock { Text = "首次连接请核对主机指纹。密码仅用于本次登录。", FontSize = 12, TextWrapping = TextWrapping.Wrap }
+                _route, address, _relay, _network, _user, _password, _remember, _savePassword, _clipboard, _connect,
+                new TextBlock { Text = "首次连接请核对主机指纹。默认不保存密码。", FontSize = 12, TextWrapping = TextWrapping.Wrap }
             }
             }
         };
@@ -251,7 +259,7 @@ internal sealed partial class SessionWindow : Window
         Content = new DockPanel { Children = { bar, new Grid { Children = { home, _video } } } };
         _connect.Click += async (_, _) =>
         {
-            if (string.IsNullOrWhiteSpace(_user.Text) || string.IsNullOrEmpty(_password.Text))
+            if (string.IsNullOrWhiteSpace(_user.Text) || string.IsNullOrEmpty(_password.Text) && _selectedLogin?.CredentialId is null)
             {
                 _status.Text = "请检查地址、端口、用户名和密码";
                 return;
@@ -268,6 +276,7 @@ internal sealed partial class SessionWindow : Window
             quality.SelectedIndex = -1;
             _stop.IsVisible = controls.IsVisible = full.IsVisible = audio.IsVisible = true;
             await Connect(endpoint?.Address ?? "", endpoint?.Port ?? 48200, null);
+            _savePassword.IsChecked = false;
             _clipboard.IsChecked = false;
             statistics.IsChecked = false;
             RefreshDevices();
@@ -304,8 +313,14 @@ internal sealed partial class SessionWindow : Window
         }
     }
 
+    private static bool CredentialError(Exception e) =>
+        e is IOException or UnauthorizedAccessException or InvalidDataException or JsonException or
+            CryptographicException or System.ComponentModel.Win32Exception or System.Security.SecurityException;
+
     private void RefreshDevices()
     {
+        _selectedLogin = null;
+        _password.PlaceholderText = "密码";
         try { _entries = _library.Load(); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException or JsonException or NotSupportedException)
         {
@@ -334,6 +349,9 @@ internal sealed partial class SessionWindow : Window
                     _host.Text = endpoint.Address;
                     _port.Text = endpoint.Port.ToString();
                 }
+                _selectedLogin = entry;
+                _savePassword.IsChecked = false;
+                _password.PlaceholderText = entry.CredentialId is null ? "密码" : "留空使用此电脑的已保存密码";
                 _user.Text = entry.UserName;
                 _password.Text = "";
                 _remember.IsChecked = true;
@@ -344,11 +362,23 @@ internal sealed partial class SessionWindow : Window
             {
                 if (!await Prompt("移除电脑并撤销本地指纹信任", entry.Address, null, CancellationToken.None, "移除")) return;
                 try { _library.Forget(entry); }
-                catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException or JsonException or CryptographicException)
+                catch (Exception e) when (CredentialError(e))
                 { _status.Text = "未能撤销信任，请重新检查设备记录"; }
                 RefreshDevices();
             };
             _devices.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { select, remove } });
+            if (entry.CredentialId is not null)
+            {
+                var forget = new Button { Content = "删除已保存的密码" };
+                forget.Click += async (_, _) =>
+                {
+                    if (!await Prompt("仅删除密码，保留主机信任", label, null, CancellationToken.None, "删除密码")) return;
+                    try { _library.SetPassword(entry, null); }
+                    catch (Exception e) when (CredentialError(e)) { _status.Text = "请在 Windows 凭据管理器中检查密码是否已删除"; }
+                    RefreshDevices();
+                };
+                _devices.Children.Add(forget);
+            }
         }
         if (_devices.Children.Count == 0)
             _devices.Children.Add(new TextBlock { Text = _entries.Length == 0 ? "尚未保存电脑" : "没有匹配的电脑" });
@@ -373,6 +403,10 @@ internal sealed partial class SessionWindow : Window
         };
         bool temporaryTcp = false, requiresTcp = false;
         var password = _password.Text ?? "";
+        bool savePassword = password.Length != 0 && _remember.IsChecked == true && _savePassword.IsChecked == true;
+        bool saveFailed = false;
+        Guid? usedCredential = null;
+        Guid? selectedHost = null;
         _password.Text = "";
         var user = _user.Text?.Trim() ?? "";
         DeviceRelayTarget? route = null;
@@ -514,9 +548,30 @@ internal sealed partial class SessionWindow : Window
                 {
                     var endpoint = new ConnectionEndpoint(host, port);
                     var saved = _library.Load().SingleOrDefault(item => DesktopLibrary.Matches(item, endpoint, route));
-                    identity ??= new DesktopIdentity(saved, _remember.IsChecked == true);
-                    if (approved is not null && (identity.Id.HasValue || saved is not null) &&
-                        (saved?.Id != identity.Id || saved?.VerifiedHostFingerprint != approved))
+                    if (password.Length == 0)
+                    {
+                        try
+                        {
+                            password = _library.ReadPassword(saved, _selectedLogin, user) ?? "";
+                            usedCredential = saved?.CredentialId;
+                        }
+                        catch (Exception error) when (CredentialError(error)) { password = ""; }
+                        if (password.Length == 0)
+                        {
+                            _status.Text = "找不到匹配的已保存密码，请重新选择电脑或输入密码";
+                            return 1;
+                        }
+                    }
+                    if (usedCredential is not null && saved?.CredentialId != usedCredential)
+                        throw new System.Security.Authentication.AuthenticationException("Saved password changed");
+                    bool differentUser = saved?.CredentialId is not null && saved.UserName != user;
+                    if (differentUser && savePassword)
+                    {
+                        _status.Text = "此电脑已有其他用户的密码。取消保存密码可临时登录，或先删除原密码。";
+                        return 1;
+                    }
+                    identity ??= new DesktopIdentity(differentUser ? null : saved, !differentUser && _remember.IsChecked == true);
+                    if (approved is not null && (selectedHost != saved?.Id || saved is not null && saved.VerifiedHostFingerprint != approved))
                         throw new System.Security.Authentication.AuthenticationException("Saved identity changed");
                     var pin = approved ?? saved?.VerifiedHostFingerprint ?? "";
                     if (route is not null && pin.Length != 0 && !route.MatchesFingerprint(pin))
@@ -528,11 +583,17 @@ internal sealed partial class SessionWindow : Window
                         confirmTakeover: approved is not null ? null : ct => ConfirmTakeover(attempt, false, ct),
                         confirmRdpTakeover: approved is not null ? null : ct => ConfirmTakeover(attempt, true, ct));
                     attempt.Token.ThrowIfCancellationRequested();
-                    if (approved is null && (saved is not null || _remember.IsChecked == true))
+                    if (approved is null && !differentUser && (saved is not null || _remember.IsChecked == true))
                     {
-                        _library.Remember(endpoint, user, client.VerifiedFingerprint, saved, route, identity.Id);
+                        var record = _library.Remember(endpoint, user, client.VerifiedFingerprint, saved, route, identity.Id);
                         identity.Committed();
+                        if (savePassword)
+                        {
+                            try { _library.SetPassword(record, password); }
+                            catch (Exception error) when (CredentialError(error)) { saveFailed = true; }
+                        }
                     }
+                    selectedHost = saved?.Id ?? identity.Id;
                     approved = client.VerifiedFingerprint;
                     connectedAt = Stopwatch.GetTimestamp();
                     lifetime.CancelAfter(Timeout.InfiniteTimeSpan);
@@ -565,7 +626,7 @@ internal sealed partial class SessionWindow : Window
                         attempt.Metrics.Report(attempt.Received - attempt.Submitted, 0));
                     return pass ? 0 : 1;
                 }
-                _status.Text = "已断开";
+                _status.Text = saveFailed ? "已断开，密码保存未确认，请检查 Windows 凭据管理器" : "已断开";
                 return 0;
             }
             finally
@@ -592,6 +653,7 @@ internal sealed partial class SessionWindow : Window
             {
                 if (active is null || _current != active || active.Token.IsCancellationRequested || state is null) return;
                 _status.Text = state.Unavailable ? "显示器不可用，请切换显示器" : active.BitmapFrames > 0 ? "已连接 · 兼容显示" : "已连接 · H.264";
+                if (saveFailed) _status.Text += " · 密码保存未确认";
                 _stop.Content = "断开";
                 RefreshMicrophone();
                 windows!.CloseAll();
