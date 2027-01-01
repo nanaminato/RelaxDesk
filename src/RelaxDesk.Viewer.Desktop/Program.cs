@@ -11,6 +11,7 @@ internal sealed class Program : Application
     [STAThread]
     public static int Main(string[] args)
     {
+        if (args is ["--file-contracts"]) return DesktopFileContracts.Run().GetAwaiter().GetResult();
         if (args is ["--library-contracts"]) return DesktopLibraryContracts.Run();
         int result = AppBuilder.Configure<Program>().UsePlatformDetect().StartWithClassicDesktopLifetime(args);
         return args is ["--render-smoke"] ? Environment.ExitCode : result;

@@ -22,7 +22,7 @@ namespace RelaxDesk.Viewer.Desktop;
 internal sealed record SmokeRequest(string Host, int Port, string Fingerprint, string Token, int Frames,
     bool RequireGpu, bool FixedMediaBudget);
 
-internal sealed class SessionWindow : Window
+internal sealed partial class SessionWindow : Window
 {
     private readonly RelayEditor _relay = new() { IsVisible = false };
     private readonly ComboBox _route = new() { ItemsSource = new[] { "局域网直连", "通过 Relay 设备 ID 连接" }, SelectedIndex = 0 };
@@ -167,6 +167,7 @@ internal sealed class SessionWindow : Window
             catch (OperationCanceledException) { }
             finally { input.Text = ""; }
         };
+        ConfigureTransfers();
         var shortcuts = new MenuFlyout();
         foreach (var (shortcut, label) in new (RemoteShortcut, string)[]
         {
@@ -230,14 +231,14 @@ internal sealed class SessionWindow : Window
                 details.Text = "";
             }
         };
-        var controls = new WrapPanel { IsVisible = false, Children = { full, zoom, quality, sendText, sendShortcut, audio, statistics, _screens } };
+        var controls = new WrapPanel { IsVisible = false, Children = { full, zoom, quality, sendText, sendShortcut, _transfer, _cancelTransfer, audio, statistics, _screens } };
         var bar = new StackPanel
         {
             Margin = new Thickness(14, 10),
             Spacing = 8,
             Children =
             { new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10,
-                Children = { _stop, _status } }, controls, details }
+                Children = { _stop, _status } }, controls, details, _fileStatus }
         };
         DockPanel.SetDock(bar, Dock.Top);
         Content = new DockPanel { Children = { bar, new Grid { Children = { home, _video } } } };
@@ -443,7 +444,15 @@ internal sealed class SessionWindow : Window
                 RequestTotp = ct => Dispatcher.UIThread.InvokeAsync(() => Totp(ct))
             };
             using var attempt = active = new DesktopAttempt(client, surface, a => Dispatcher.UIThread.Post(a), Ready, smoke?.Frames ?? 0,
-                syncClipboard: smoke is null && _clipboard.IsChecked == true);
+                syncClipboard: smoke is null && _clipboard.IsChecked == true)
+            {
+                RemoteFilesAvailable = () =>
+                {
+                    if (_current != active || active?.Files?.Enabled != true || !_transfer.IsEnabled) return;
+                    _fileStatus.IsVisible = true;
+                    _fileStatus.Text = "远端已复制文件，可通过“文件传输”接收";
+                }
+            };
             using var registration = lifetime.Token.Register(attempt.Stop);
             _current = attempt;
             _status.Text = "正在连接，等待身份验证和主机批准…";
@@ -515,6 +524,9 @@ internal sealed class SessionWindow : Window
                 if (connectedAt != 0 && attempt.Received > 0 && Stopwatch.GetElapsedTime(connectedAt) >= TimeSpan.FromSeconds(30))
                     recovery.Stable();
                 _current = null;
+                _transfer.IsEnabled = true;
+                _fileStatus.IsVisible = _cancelTransfer.IsVisible = false;
+                _fileStatus.Text = "";
                 _video.IsVisible = false;
                 surface.RichInput = null;
                 surface.InputBacklogExceeded = surface.InputFocusLost = surface.InputCaptureLost = surface.RenderInvalidated = null;

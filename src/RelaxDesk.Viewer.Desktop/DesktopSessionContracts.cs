@@ -142,9 +142,21 @@ internal static class DesktopSessionContracts
             await VerifyInput(next.Generation);
             if (!attempt.SendShortcut(RemoteShortcut.SwitchWindow)) throw new IOException("Shortcut rejected");
             await VerifyInput(next.Generation, 4);
+            var channel = attempt.Files ?? throw new IOException("No authorized file channel");
+            var selection = Directory.CreateTempSubdirectory("RelaxDesk-Upload-");
+            try
+            {
+                byte[] sample = RandomNumberGenerator.GetBytes(8192);
+                await File.WriteAllBytesAsync(Path.Combine(selection.FullName, "demo.bin"), sample, token);
+                await channel.Send([selection.FullName]);
+                string copy = Directory.EnumerateFiles(root.FullName, "demo.bin", SearchOption.AllDirectories).Single();
+                if (!(await File.ReadAllBytesAsync(copy, token)).SequenceEqual(sample))
+                    throw new IOException("Authenticated attachment changed file contents");
+            }
+            finally { selection.Delete(true); }
             await attempt.Disconnect();
             try { await running; } catch (OperationCanceledException) when (!token.IsCancellationRequested) { }
-            Console.WriteLine("PASS password, full fingerprint, approval, synthetic input applied, display switch, shortcut and disconnect");
+            Console.WriteLine("PASS password, full fingerprint, approval, synthetic input applied, display switch, shortcut, scoped upload and disconnect");
         }
         finally
         {

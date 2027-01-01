@@ -34,6 +34,9 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
         return last != 0 && !_paused && _visible && _recovery.IsStalled(Stopwatch.GetElapsedTime(last));
     }
     private readonly PressedRemoteInputs _held = new();
+    internal Action? RemoteFilesAvailable { get; init; }
+    internal DesktopFiles? Files { get; private set; }
+    private readonly AccessGate _filePermissions = new();
     private ClipboardContentSession? _clipboard;
     internal bool ClipboardActive => _clipboard is { Completion.IsCompleted: false } && ClipboardFormats.Granted(_permissions).Any;
     internal string TransportName => _attached ? client.Video.TransportName : "";
@@ -199,10 +202,17 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
                 estimatedSkewMeasured: ms => Metrics.Add("audio_video_submit_skew", ms)) { PlaybackMeasured = client.Latency.Audio };
             SetVolume(_volume);
         }
-        _permissions.RevokeFeature(SessionCapabilities.ClipboardFiles);
+        _filePermissions.Approve(client.Features);
+        if (frameLimit == 0 && ClipboardFormats.Granted(_filePermissions).Files && client.Data is { } files)
+            Files = new DesktopFiles(files, Token, () => ClipboardFormats.Granted(_filePermissions).Files, _settings.Current.Bitrate);
         if (syncClipboard && ClipboardFormats.Granted(_permissions).Any && client.ClipboardData is { } data)
-            _clipboard = new ClipboardContentSession(data, () => new WindowsTextClipboard(), _permissions,
-                Token, receiveFiles: false);
+            // Consume remote file notifications without taking ownership of the local clipboard.
+            // No local file source is registered. Only an explicit picker action may upload files.
+            _clipboard = new ClipboardContentSession(data, () => new WindowsTextClipboard(
+                remoteFilesReceived: (_, _) =>
+                {
+                    if (RemoteFilesAvailable is { } notify && Files?.Enabled == true) post(notify);
+                }), _permissions, Token);
         _attached = true;
         Task[] tasks = [
             Task.Run(Write),
@@ -227,6 +237,7 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
             _stop.Cancel();
             try { await Task.WhenAll(tasks); }
             catch (Exception) when (tasks.All(t => t.IsCompleted)) { /* first terminal task above owns the result */ }
+            if (Files is not null) await Files.DisposeAsync();
             if (_audio is not null) await _audio.DisposeAsync();
             if (_clipboard is not null) await _clipboard.DisposeAsync();
         }
@@ -248,12 +259,15 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
             if (VideoSettingsProtocol.IsState(packet.Kind))
             {
                 if (_settings!.Receive(packet)) RequestKeyFrame();
+                Files?.SetBitrate(_settings.Current.Bitrate);
                 continue;
             }
             switch (packet.Kind)
             {
                 case "component-unavailable-v5" when packet.Features is [var feature] && client.Features.Contains(feature):
                     _permissions.RevokeFeature(feature);
+                    _filePermissions.RevokeFeature(feature);
+                    if (!ClipboardFormats.Granted(_filePermissions).Files) Files?.Stop();
                     if (feature == SessionCapabilities.SystemAudio) _audio?.Stop();
                     if (SessionCapabilities.IsClipboard(feature))
                     {

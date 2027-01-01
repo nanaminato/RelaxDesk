@@ -18,6 +18,15 @@ dotnet publish src/RelaxDesk.Viewer.Desktop -c Release -r win-x64 --no-self-cont
 
 选择局域网直连，填写 Host 地址、端口和登录信息。用可信渠道核对完整 SHA-256 指纹，再由 Host 批准。保存电脑会保留用户名、目标和已核对的指纹。密码仅在本次连接使用。移除设备可撤销本机保存的信任。设备库与 WPF 分开。剪贴板默认为关闭，勾选后本次连接可双向同步文字、HTML、图片，可能覆盖本机内容。请用测试账户验证。
 
+### 文件传输
+
+连接获批后，选择工具栏的「文件传输」。文件操作需要 Host 同时授予文件传输和文件剪贴板权限，不要求开启自动文字同步。
+
+- 发送文件或目录时，在本机选择最多 128 个名称不重复的项目。上传全部成功且远端剪贴板版本未改变时，Host 才发布本次选择。请在远端目标目录粘贴。传输过程中可取消。
+- 接收时，先在远端资源管理器复制所需文件或目录，再选「接收远端已复制的文件或文件夹」和本机保存位置。每次新建独立子目录，不合并旧目录。取消时保留已完成的文件。
+- 使用原有 WindowsFileRoot、FileTransferQueue 和按视频码率计算的限速。显式收发不读取本机文件剪贴板，不列举对端任意目录。复制通知不会自动下载。当前临时文件选择不支持断流续传。
+- 隔离管道测试通过真实 FileTransferServer 检查中文目录、空目录、内容一致、重复接收、重名拒绝、剪贴板变动、取消和撤权。TCP/TLS 和 UDP 视频会话均通过合成 Host 附件上传校验，未据此认定文件通道使用 UDP。WPF unified-session 夹具验证了自动双向复制。真实双机资源管理器、并发交互延迟和断流仍未验收。
+
 ## 实现与差距
 
 | 项目 | 当前证据与待办 |
@@ -26,7 +35,7 @@ dotnet publish src/RelaxDesk.Viewer.Desktop -c Release -r win-x64 --no-self-cont
 | 1B 连接 | 合成回环 Host 在 TCP/TLS 和 UDP 下分别通过密码、指纹、设备证明、审批、模拟键盘、切屏期间拒绝输入、恢复输入与断开。TCP 另测拒绝指纹、拒绝审批、等待审批时取消，均未呈现或接受输入。实际双机 LAN、接管后不抢回仍待测 |
 | 1B 图形 | 真实子 HWND、调整大小、销毁、按键路由通过。H.264 GPU 和兼容显示均有冒烟记录。仍需验证隐藏恢复、设备丢失、重连快照、旧画面清除、长时资源回收与混合 DPI |
 | 1C 设备 | 本地搜索、历史排序、指纹变化、撤销、过期写入、跨 Relay 目录隔离已有实现，其中信任存储有自动化。TOTP、Relay 激活和设备 ID 查询、自动重连待联机验证。缺少完整 Relay 管理、缩略图、国际化、访客及无人值守接续 |
-| 1C 操作 | 已接入切屏、全屏、缩放、画质、文字发送、统计、系统音频和可选剪贴板。组合键菜单复用 15 组 Core 定义，TCP 和 UDP 均已验证切屏后 Alt+Tab 四个模拟输入事件到达。独立多屏窗口、麦克风、文件和目录传输仍缺。未实测物理 IME、负坐标、拖动、音频热插拔、同步和 Windows Shell 双向粘贴 |
+| 1C 操作 | 已接入切屏、全屏、缩放、画质、文字发送、统计、系统音频和可选剪贴板。组合键菜单复用 15 组 Core 定义，TCP 和 UDP 均已验证切屏后 Alt+Tab 四个模拟输入事件到达。独立多屏窗口、麦克风仍缺。未实测物理 IME、负坐标、拖动、音频热插拔、同步和 Windows Shell 双向粘贴 |
 | 1C 发布 | 尚未验证干净安装、升级、卸载、第三方声明及原生依赖完整性。保留现有 WPF 包，退出预览后可直接运行 WPF |
 
 ## 自动化复跑
@@ -43,6 +52,8 @@ $viewer = 'build/C/RelaxDesk.Viewer.Desktop.dll'
 $fixture = 'src/RelaxDesk.Host/bin/Release/net11.0-windows/RelaxDesk.Host.dll'
 dotnet $viewer --hwnd-contracts
 dotnet $viewer --library-contracts
+dotnet $viewer --file-contracts
+dotnet build/B/RelaxDesk.Viewer.dll --unified-session-contracts $fixture build/wpf-files
 dotnet $viewer --session-contracts $fixture
 dotnet $viewer --session-udp-contracts $fixture
 ~~~

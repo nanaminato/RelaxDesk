@@ -10,7 +10,7 @@ namespace RelaxDesk.Windows.Transfers;
 // injection and no virtual OLE file object is involved.
 public sealed class FileClipboardTransfer(FileTransferClient client,FileTransferQueue queue,ILocalFileClipboard local,Func<bool> allowed,Func<int>? maxClipboardFiles=null)
 {
-    private ClipboardFiles? _uploaded;
+    private StagedFiles? _uploaded;
     private string[]? _downloaded;
     private WindowsFileRoot? _downloadRoot;
     public bool CanPrepareRemote=>_uploaded is not null;
@@ -41,13 +41,30 @@ public sealed class FileClipboardTransfer(FileTransferClient client,FileTransfer
     {
         Check(ct);int maxEntries=MaxClipboardFiles();_=ClipboardFileFormat.Encode(selection.Paths,maxEntries);
         var fresh=await local.ReadFiles(ct);if(fresh is null||fresh.Version!=selection.Version||!fresh.Paths.SequenceEqual(selection.Paths,StringComparer.OrdinalIgnoreCase))throw new IOException(Strings.Get("Ui.FileClipboardTransfer.Text331"));
-        long version=await client.ClipboardVersion(ct);Check(ct);string stage=Stage();await client.CreateDirectory(stage,ct);
-        Guid[] jobs=await queue.EnqueueUploads(selection.Paths,stage,ct);var completed=await Complete(jobs,ct);Check(ct);
-        string[] tops=selection.Paths.Select(path=>stage+"/"+Path.GetFileName(path)).ToArray();
-        _uploaded=new(completed.Where(job=>tops.Contains(job.RemotePath,StringComparer.OrdinalIgnoreCase)).Select(job=>job.RemotePath).ToArray());
-        if(!ClipboardFiles.Valid(_uploaded,maxEntries)||_uploaded.Paths.Length!=selection.Paths.Length)throw new IOException(Strings.Get("Ui.FileClipboardTransfer.Text274"));
+        _uploaded = await StageUpload(client, queue, selection.Paths, maxEntries, ct, () => Check(ct),
+            ids => Complete(ids, ct));
         if(await local.ClipboardVersion(ct)!=selection.Version)throw new IOException(Strings.Get("Ui.FileClipboardTransfer.Text330"));
-        await client.PrepareClipboard(_uploaded,version,ct);
+        Check(ct);
+        await client.PrepareClipboard(_uploaded.Files, _uploaded.Version, ct);
+    }
+
+    internal sealed record StagedFiles(ClipboardFiles Files, long Version);
+
+    internal static async Task<StagedFiles> StageUpload(FileTransferClient client, FileTransferQueue queue,
+        string[] paths, int maxEntries, CancellationToken ct, Action check, Func<Guid[], Task<TransferJobSnapshot[]>> complete)
+    {
+        var version = await client.ClipboardVersion(ct);
+        check();
+        string stage = Stage();
+        await client.CreateDirectory(stage, ct);
+        var jobs = await queue.EnqueueUploads(paths, stage, ct);
+        var completed = await complete(jobs);
+        check();
+        var tops = paths.Select(path => stage + "/" + Path.GetFileName(path)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var files = new ClipboardFiles(completed.Where(job => tops.Contains(job.RemotePath)).Select(job => job.RemotePath).ToArray());
+        if (!ClipboardFiles.Valid(files, maxEntries) || files.Paths.Length != paths.Length)
+            throw new IOException(Strings.Get("Ui.FileClipboardTransfer.Text274"));
+        return new(files, version);
     }
 
     private async Task<TransferEntry> Describe(string path,CancellationToken ct)
@@ -72,7 +89,7 @@ public sealed class FileClipboardTransfer(FileTransferClient client,FileTransfer
         _=root.DescribeClipboard(_downloaded);if(!await local.PublishFiles(_downloaded,prior,ct))throw new IOException(Strings.Get("Ui.FileClipboardTransfer.Text332"));
     }
     public async Task PrepareRemote(CancellationToken ct)
-    {Check(ct);if(_uploaded is null)throw new IOException(Strings.Get("Ui.FileClipboardTransfer.Text183"));long version=await client.ClipboardVersion(ct);Check(ct);await client.PrepareClipboard(_uploaded,version,ct);}
+    {Check(ct);if(_uploaded is null)throw new IOException(Strings.Get("Ui.FileClipboardTransfer.Text183"));long version=await client.ClipboardVersion(ct);Check(ct);await client.PrepareClipboard(_uploaded.Files,version,ct);}
     public async Task PrepareLocal(CancellationToken ct)
     {
         Check(ct);if(_downloaded is null||_downloadRoot is null)throw new IOException(Strings.Get("Ui.FileClipboardTransfer.Text184"));_=_downloadRoot.DescribeClipboard(_downloaded);
