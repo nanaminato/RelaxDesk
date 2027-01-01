@@ -123,6 +123,7 @@ internal static class ServiceSetupSmoke
         var inputTasks = new InputTaskFixture();
         var setup=new ServiceSetupTransaction(files,services,()=>true,point=>{if(point==fault)throw new IOException("Injected "+point);},inputTasks);
         var plan=await setup.Install(first,own,null,false,true,CancellationToken.None);
+        await Reject(() => setup.UpdateExisting(second, own, CancellationToken.None));
         Check(!plan.Changed&&plan.Startup==3&&!plan.Running&&!Directory.Exists(files.Root)&&services.Writes==0);
         await Reject(async()=>await new ServiceSetupTransaction(files,services,()=>false).Install(first,own,null,false,false,CancellationToken.None));Check(services.Writes==0&&!Directory.Exists(files.Root));
         RejectPolicy(()=>ServiceDeploymentTrust.RequireRuntime(fixture,own));
@@ -226,6 +227,17 @@ internal static class ServiceSetupSmoke
         Check(!(group with { Restore = false }).Valid);
         RejectPolicy(() => setup.SetLockedConsoleAccess(own, true, device, tlsPin, group, envelope, Guid.NewGuid()));
         setup.SetLockedConsoleAccess(own, true, device, tlsPin, group, envelope, boot.Id);
+        string previousRelease = files.ReadState()!.Current;
+        await Reject(() => setup.UpdateExisting(first, own, CancellationToken.None)); // no worker
+        await Reject(() => setup.UpdateExisting(second, parentReader.Value, CancellationToken.None));
+        services.FailNextStart = true;
+        await Reject(() => setup.UpdateExisting(second, own, CancellationToken.None));
+        Check(files.ReadState()!.Current == previousRelease && services.Current?.State == 4);
+        Check(group.SamePolicy(files.ReadState()!.Boot) && files.ReadBootSecret(group.Id).SequenceEqual(envelope));
+        var upgrade = await setup.UpdateExisting(second, own, CancellationToken.None);
+        Check(upgrade.Running && upgrade.Startup == 2 && files.ReadState()!.Current != previousRelease);
+        Check(files.ReadState()!.Boot?.Id == group.Id && files.ReadBootSecret(group.Id).SequenceEqual(envelope));
+        Check(inputTasks.Registered.SetEquals([ServiceDeploymentTrust.ResolveElevatedInput(files, own)]));
         Check(group.SamePolicy(files.ReadState()!.Boot));
         Check(ServiceDeploymentTrust.ApprovedSignInHandoff(files, own, otherDevice, tlsPin, group.Id));
         Check(!ServiceDeploymentTrust.ApprovedSignInHandoff(files, own, expired, tlsPin, group.Id));
@@ -248,8 +260,11 @@ internal static class ServiceSetupSmoke
         setup.SetLockedConsoleAccess(own, true, device, tlsPin);
         var manual=await setup.Install(first,own,false,false,false,CancellationToken.None);Check(manual.Startup==3&&services.Current?.Startup==3&&manual.Running);
         Check(inputTasks.Registered.Count == 0);
-        Check(!ServiceDeploymentTrust.IsLockedConsoleAccessEnabled(files, own));
         RejectPolicy(() => ServiceDeploymentTrust.ResolveElevatedInput(files, own));
+        services.Current = services.Current! with { State = 1 };
+        var stopped = await setup.UpdateExisting(second, own, CancellationToken.None);
+        Check(!stopped.Running && stopped.Startup == 3 && services.Current?.State == 1);
+        Check(!ServiceDeploymentTrust.IsLockedConsoleAccessEnabled(files, own));
         var removePlan=await setup.Uninstall(own,true,CancellationToken.None);Check(!removePlan.Changed&&Directory.Exists(files.Root)&&services.Current is not null);
         string junction=Path.Combine(files.ReleasePath(files.ReadState()!.Current),"unowned-junction");
         Junction(junction,first);
@@ -295,6 +310,8 @@ internal static class ServiceSetupSmoke
         var overrideRoot=await Cli("--install-service","--package",first,"--owner-sid",own,"--install-root",fixture,"--what-if");Check(overrideRoot.Code!=0&&overrideRoot.Text.Contains("ArgumentException"));
         if(!Directory.Exists(ServiceFilePolicy.MachineRoot)&&new WindowsServiceRegistrationStore().Read() is null)
         {
+            var skipped = await Cli("--update-installed-service");
+            Check(skipped.Code == 0 && !Directory.Exists(ServiceFilePolicy.MachineRoot));
             var preview=await Cli("--install-service","--package",first,"--owner-sid",own,"--what-if");Check(preview.Code==0&&preview.Text.Contains("\"Changed\":false")&&preview.Text.Contains("\"Startup\":3"));Check(!Directory.Exists(ServiceFilePolicy.MachineRoot));
             var quietPreview=await Cli("--install-service","--package",first,"--owner-sid",own,"--what-if","--show-issues");Check(quietPreview.Code==0&&quietPreview.Text.Contains("\"Changed\":false")&&!Directory.Exists(ServiceFilePolicy.MachineRoot));
         }

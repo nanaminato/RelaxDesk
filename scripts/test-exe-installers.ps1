@@ -321,7 +321,10 @@ try {
                 [IO.Directory]::Delete($role.root)
             }
             $candidate = $candidateFiles[$role.name]
-            Run ($role.name+'-install-relaxpack-after-inno') $candidate @('--silent','--directory',$role.root)
+            if (Test-Path 'HKLM:/SYSTEM/CurrentControlSet/Services/RelaxDeskBroker') {
+                throw 'Run installer migration tests on a clean VM without a deployed RelaxDesk broker.'
+            }
+            Run ($role.name+'-install-relaxpack-after-inno') $candidate @('--silent','--allow-actions','--directory',$role.root)
             $receipt = Get-Content -LiteralPath (Join-Path $role.root '.relaxpack.json') -Raw | ConvertFrom-Json
             Check ($receipt.product.id -ceq "RelaxDesk.$($role.name)" -and
                 (Test-Path -LiteralPath (Join-Path $role.root $role.entry) -PathType Leaf) -and

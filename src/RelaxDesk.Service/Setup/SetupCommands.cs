@@ -1,10 +1,49 @@
 using System.Text.Json;
+using System.Diagnostics;
+using System.Security.Principal;
 using RelaxDesk.Session.Deployment;
 
 namespace RelaxDesk.Service.Setup;
 
 internal static class SetupCommands
 {
+    internal static async Task<int> UpdateInstalledService(string[] args)
+    {
+        using var identity = WindowsIdentity.GetCurrent();
+        bool elevated = new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator);
+        bool child = args.Length == 3;
+        if (child && !elevated) return 5;
+        // Capture the installing user's SID before UAC can switch accounts.
+        string owner = child ? args[2] : identity.User!.Value;
+        var status = MachineServiceSetup.Inspect(owner);
+        if (!status.Installed) return child ? 1 : 0;
+        if (status.PendingDelete || status.State is not (1 or 4)) return 1;
+        string package = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, ".."));
+        if (elevated)
+        {
+            await MachineServiceSetup.UpdateExisting(package, owner, CancellationToken.None);
+            return 0;
+        }
+
+        MachineServiceSetup.ValidatePackage(package);
+        var start = new ProcessStartInfo(Path.Combine(AppContext.BaseDirectory, "RelaxDesk.Service.exe"))
+        {
+            UseShellExecute = true, Verb = "runas", WorkingDirectory = package,
+            WindowStyle = ProcessWindowStyle.Hidden,
+            ArgumentList = { "--update-installed-service", "--owner-sid", owner }
+        };
+        try
+        {
+            using var process = Process.Start(start) ?? throw new IOException("Cannot start service update");
+            await process.WaitForExitAsync();
+            return process.ExitCode;
+        }
+        catch (System.ComponentModel.Win32Exception error) when (error.NativeErrorCode == 1223)
+        {
+            return 1223;
+        }
+    }
+
     internal static async Task Run(string[] args)
     {
         bool install=args[0]=="--install-service";string? package=null,owner=null;bool? automatic=null;bool start=false,whatIf=false,showResult=false,showIssues=false;

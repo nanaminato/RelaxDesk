@@ -301,6 +301,16 @@ $results = foreach ($inputRole in $verified) {
         sources = @(@{ directory = $inputRole.Name })
     }
     $entry = if ($role -eq 'Host') { 'HostUi/RelaxDesk.HostShell.exe' } else { 'Viewer/RelaxDesk.Viewer.exe' }
+    $updateBroker = $StandardLayout -and $role -eq 'Host' -and !$inputRole.Driver -and
+        $metadata.PSObject.Properties['update_installed_service'] -and $metadata.update_installed_service -eq $true
+    if ($updateBroker) {
+        $project.actions = @(@{
+            phase = 'postInstall'
+            executable = 'Service/RelaxDesk.Service.exe'
+            arguments = @('--update-installed-service')
+            timeoutSeconds = 600
+        })
+    }
     if ($StandardLayout) {
         $project.installDirectory = "{localAppData}/Programs/RelaxDesk/$role"
         $project.icon = "$role.ico"
@@ -368,6 +378,14 @@ $results = foreach ($inputRole in $verified) {
     }
     Write-Host "== Inspect compiled $role installer at $exe =="
     $inspection = Invoke-RelaxPack inspect --package $exe | ConvertFrom-Json
+    if ($updateBroker) {
+        $actions = @($inspection.manifest.actions)
+        if ($actions.Count -ne 1 -or $actions[0].phase -cne 'postInstall' -or
+            $actions[0].executable -cne 'Service/RelaxDesk.Service.exe' -or
+            $actions[0].arguments.Count -ne 1 -or $actions[0].arguments[0] -cne '--update-installed-service') {
+            throw 'Host installer is missing the expected service update action.'
+        }
+    }
     if ($LASTEXITCODE -or $inspection.sha256 -cne $detail[0].sha256 -or $inspection.bytes -ne $detail[0].bytes -or
         $inspection.hasCertificateTable -ne $signed -or $inspection.engineArchitecture -cne 'x64' -or
         $inspection.manifest.product.id -cne $project.product.id -or

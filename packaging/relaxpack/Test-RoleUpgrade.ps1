@@ -127,6 +127,12 @@ function Invoke-Setup([string] $file, [string] $target, [int] $expected, [string
     $start.UseShellExecute = $false
     $start.RedirectStandardError = $true
     $start.ArgumentList.Add('--silent')
+    if ($extra -notcontains '--uninstall-receipt' -and $extra -notcontains '--uninstall' -and $extra -notcontains '--repair') {
+        if (Test-Path 'HKLM:/SYSTEM/CurrentControlSet/Services/RelaxDeskBroker') {
+            throw 'Run installer lifecycle tests on a clean VM without a deployed RelaxDesk broker.'
+        }
+        $start.ArgumentList.Add('--allow-actions')
+    }
     if ($target) {
         $start.ArgumentList.Add('--directory')
         $start.ArgumentList.Add($target)

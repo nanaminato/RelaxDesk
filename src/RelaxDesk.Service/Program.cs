@@ -8,6 +8,15 @@ using RelaxDesk.Session.Rdp;
 
 switch (args)
 {
+    case ["--update-installed-service"]:
+    case ["--update-installed-service", "--owner-sid", _]:
+        try { Environment.ExitCode = await SetupCommands.UpdateInstalledService(args); }
+        catch (Exception error)
+        {
+            Console.Error.WriteLine($"service_update_failed type={error.GetType().Name} hresult=0x{error.HResult:X8}");
+            Environment.ExitCode = 1;
+        }
+        return;
     case ["--signin-listener", var link, var parent] when Guid.TryParseExact(link, "N", out var channel) &&
         int.TryParse(parent, out int brokerPid):
         try { await SignInListener.Run(channel, brokerPid); }

@@ -13,6 +13,11 @@ public sealed record MachineServiceStatus(bool Installed,uint State,uint Startup
 
 public static class MachineServiceSetup
 {
+    public static Task<ServiceSetupResult> UpdateExisting(string package, string owner, CancellationToken ct) =>
+        new ServiceSetupTransaction(new(ServiceFilePolicy.MachineRoot), new WindowsServiceRegistrationStore(),
+            () => WindowsServiceRegistrationStore.Administrator, inputTasks: new AdminInputTask())
+            .UpdateExisting(package, owner, ct);
+
     public static string ValidateMicrophoneMaintenancePackage(string packageRoot)
     {
         var driver = MicrophoneDriverPayload.VerifyProtectedRelease(packageRoot);
@@ -160,8 +165,12 @@ internal sealed class ServiceSetupTransaction(ServiceFilePolicy files,IServiceRe
     internal Task<ServiceSetupResult> Install(string package,string owner,bool? automatic,bool start,bool whatIf,CancellationToken ct)=>
         Task.Run(()=>InstallCore(package,owner,automatic,start,whatIf,ct),ct);
 
+    internal Task<ServiceSetupResult> UpdateExisting(string package, string owner, CancellationToken ct) =>
+        Task.Run(() => InstallCore(package, owner, null, false, false, ct, updateOnly: true), ct);
+
     // Keep the Windows mutex on its acquiring thread across SCM polling.
-    private ServiceSetupResult InstallCore(string package,string owner,bool? automatic,bool start,bool whatIf,CancellationToken ct)
+    private ServiceSetupResult InstallCore(string package,string owner,bool? automatic,bool start,bool whatIf,CancellationToken ct,
+        bool updateOnly = false)
     {
         owner=LocalAgentPipe.CanonicalUser(owner);
         if(!whatIf)DemandAdmin();
@@ -177,6 +186,18 @@ internal sealed class ServiceSetupTransaction(ServiceFilePolicy files,IServiceRe
         {
             var previous=files.ReadState();Preflight(previous,owner);var before=services.Read();if(before is not null)ValidateRegistration(before,previous);
             EnsureInstallable(previous, before);
+            if (updateOnly)
+            {
+                // Recheck under the setup lock. Never recreate a removed service or
+                // silently drop an existing sign-in grant during an application update.
+                if (previous is not { Ready: true } || before is not { State: 1 or 4 } ||
+                    !before.Command.Equals(Command(files, previous.Current, owner), StringComparison.OrdinalIgnoreCase) ||
+                    !payload.Entries.Any(entry => ServicePayload.IsWorkerFile(entry.Path)))
+                    throw new IOException("An existing, ready broker and a complete Host package are required");
+                startup = before.Startup;
+                if (previous.Boot is not null && (startup != 2 || !previous.LockedConsoleEnabled))
+                    throw new IOException("Cannot preserve unattended access with inconsistent service settings");
+            }
             if(previous?.Releases.Length>=4)throw new IOException("Retained release limit reached; review/uninstall retained content first");
             startup=automatic is {} selected?(selected?2u:3u):before?.Startup??3u;
             files.EnsureRoot();var release=payload.CreateRelease();bool committed=false;
