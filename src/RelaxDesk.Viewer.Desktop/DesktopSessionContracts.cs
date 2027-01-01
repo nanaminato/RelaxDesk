@@ -119,7 +119,7 @@ internal static class DesktopSessionContracts
         // Process does not own synchronous redirected streams after a caller retrieves them.
         using var hostEvents = host.StandardOutput;
         using var approvals = host.StandardInput;
-        using var key = CngKey.Create(CngAlgorithm.ECDsaP256);
+        using var identity = new DesktopIdentity(null, udp);
         bool recover = scenario == Scenario.Recover;
         int opens = 0, tcpFrames = 0, udpFrames = 0;
         using var client = new SessionClient
@@ -138,7 +138,7 @@ internal static class DesktopSessionContracts
                     throw new IOException("Synthetic initial UDP interruption");
                 return WindowsQuicDatagrams.Connect(endpoint, certificate);
             } : null,
-            OpenDeviceKey = () => new ECDsaCng(key) };
+            OpenDeviceKey = identity.Open };
         var displayed = Channel.CreateUnbounded<DisplaySessionInfo>();
         using var attempt = new DesktopAttempt(client, surface, action => Dispatcher.UIThread.Post(action),
             state => displayed.Writer.TryWrite(state!))
@@ -159,7 +159,9 @@ internal static class DesktopSessionContracts
             int confirmations = 0;
             using var login = CancellationTokenSource.CreateLinkedTokenSource(token);
             var connect = client.ConnectWithPassword("127.0.0.1", port, "", user, password,
-                (pin, _) => Task.FromResult(++confirmations == 1 && pin == expected && scenario != Scenario.RejectFingerprint), login.Token);
+                (pin, _) => Task.FromResult(++confirmations == 1 && pin == expected && scenario != Scenario.RejectFingerprint), login.Token,
+                confirmTakeover: _ => throw new IOException("Unexpected existing Viewer"),
+                confirmRdpTakeover: _ => throw new IOException("Unexpected RDP takeover"));
             if (scenario == Scenario.RejectFingerprint)
             {
                 try { await connect; }

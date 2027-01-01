@@ -20,7 +20,7 @@ internal sealed class DesktopLibrary(string directory)
             known.Directory.ServerId == relay.Directory.ServerId && known.DeviceId == relay.DeviceId;
 
     internal void Remember(ConnectionEndpoint endpoint, string user, string pin, SavedComputer? previous,
-        DeviceRelayTarget? relay = null)
+        DeviceRelayTarget? relay = null, Guid? enrollment = null)
     {
         if (!DeviceDirectoryProtocol.IsHash(pin) || relay is not null && !relay.MatchesFingerprint(pin))
             throw new IOException("Invalid or mismatched host fingerprint");
@@ -32,18 +32,22 @@ internal sealed class DesktopLibrary(string directory)
                 entry?.VerifiedHostFingerprint is { } saved && saved != pin)
                 throw new IOException("Host trust changed during connection");
             var now = DateTimeOffset.UtcNow;
-            entry ??= new SavedComputer(Guid.NewGuid(), endpoint.Address[..Math.Min(endpoint.Address.Length, 96)],
+            entry ??= new SavedComputer(enrollment ?? Guid.NewGuid(), endpoint.Address[..Math.Min(endpoint.Address.Length, 96)],
                 relay is null ? endpoint : null, relay, user, ViewerPreferences.OfficeDefaults, null, false, now);
             entry = entry with { LastConnectedAt = now, UserName = user, VerifiedHostFingerprint = pin };
             return current with { Entries = [entry, .. current.Entries.Where(item => item.Id != entry.Id)] };
         });
     }
 
-    internal void Forget(SavedComputer selected) => _store.Update(current =>
+    internal void Forget(SavedComputer selected)
     {
-        if (current is null || !current.Entries.Any(item => item.Id == selected.Id &&
-            item.VerifiedHostFingerprint == selected.VerifiedHostFingerprint))
-            throw new IOException("Host trust changed before removal");
-        return current with { Entries = current.Entries.Where(item => item.Id != selected.Id).ToArray() };
-    }, replaceBackup: true);
+        _store.Update(current =>
+        {
+            if (current is null || !current.Entries.Any(item => item.Id == selected.Id &&
+                item.VerifiedHostFingerprint == selected.VerifiedHostFingerprint))
+                throw new IOException("Host trust changed before removal");
+            return current with { Entries = current.Entries.Where(item => item.Id != selected.Id).ToArray() };
+        }, replaceBackup: true);
+        WindowsDeviceKey.ForgetDesktopHost(selected.Id);
+    }
 }

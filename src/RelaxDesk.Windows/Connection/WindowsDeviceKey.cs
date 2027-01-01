@@ -17,6 +17,21 @@ public static class WindowsDeviceKey
     internal static ECDsa OpenDesktopViewer(Core.Rendezvous.DeviceDirectorySettings settings) =>
         Open("Desktop." + Core.Rendezvous.ViewerAccess.KeyName(settings));
 
+    private static string DesktopHostName(Guid id) =>
+        id == Guid.Empty ? throw new ArgumentException(nameof(id)) : $"RelaxDesk.Desktop.Host.v1.{id:N}";
+
+    internal static CngKey OpenDesktopHost(Guid id) =>
+        GetKey(DesktopHostName(id), CngProvider.MicrosoftSoftwareKeyStorageProvider);
+
+    internal static void ForgetDesktopHost(Guid id)
+    {
+        var name = DesktopHostName(id);
+        var provider = CngProvider.MicrosoftSoftwareKeyStorageProvider;
+        if (!CngKey.Exists(name, provider)) return;
+        using var key = CngKey.Open(name, provider);
+        key.Delete();
+    }
+
     private static ECDsa Open(string name)
     {
         var provider = CngProvider.MicrosoftSoftwareKeyStorageProvider;

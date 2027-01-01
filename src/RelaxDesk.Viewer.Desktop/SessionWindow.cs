@@ -46,7 +46,7 @@ internal sealed partial class SessionWindow : Window
     private readonly DesktopLibrary _library = new(Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RelaxDesk.Viewer.Desktop"));
     private readonly CheckBox _clipboard = new() { Content = "本次双向同步剪贴板（文字、HTML、图片）" };
-    private readonly CheckBox _remember = new() { Content = "保存此电脑和已核对的指纹" };
+    private readonly CheckBox _remember = new() { Content = "保存此电脑、指纹和本机设备身份" };
     private readonly StackPanel _devices = new() { Spacing = 8 };
     private readonly TextBox _search = new() { PlaceholderText = "搜索名称或地址" };
     private SavedComputer[] _entries = [];
@@ -344,7 +344,7 @@ internal sealed partial class SessionWindow : Window
             {
                 if (!await Prompt("移除电脑并撤销本地指纹信任", entry.Address, null, CancellationToken.None, "移除")) return;
                 try { _library.Forget(entry); }
-                catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException or JsonException)
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException or JsonException or CryptographicException)
                 { _status.Text = "未能撤销信任，请重新检查设备记录"; }
                 RefreshDevices();
             };
@@ -365,7 +365,7 @@ internal sealed partial class SessionWindow : Window
     private async Task<int> Connect(string host, int port, SmokeRequest? smoke)
     {
         using var lifetime = new CancellationTokenSource();
-        using var key = smoke is null ? CngKey.Create(CngAlgorithm.ECDsaP256) : null;
+        DesktopIdentity? identity = null;
         var recovery = new ViewerRecovery();
         var preferred = smoke is not null ? NetworkMode.Tcp : _network.SelectedIndex switch
         {
@@ -377,7 +377,6 @@ internal sealed partial class SessionWindow : Window
         var user = _user.Text?.Trim() ?? "";
         DeviceRelayTarget? route = null;
         string? approved = null;
-        bool rememberedIdentity = false;
         _lifetime = lifetime;
         _disconnecting = false;
         try
@@ -419,6 +418,10 @@ internal sealed partial class SessionWindow : Window
                 RemoteSessionEndedException { Reason: SessionEndReason.ReplacedByViewer } => "会话已被其他连接端接管",
                 RemoteSessionEndedException => "主机已结束会话",
                 UdpMediaUnavailableException => "UDP 视频不可用，请检查网络和 QUIC 支持",
+                HostAdmissionException { Reason: "takeover-cancel-v5" } => "已取消接管",
+                HostAdmissionException { Reason: "admission-busy-v5" or "admission-pending-v5" } => "主机已有会话或正在处理连接请求",
+                HostAdmissionException { Reason: "admission-rdp-takeover-failed-v1" } => "未能接管 Windows 远程桌面会话",
+                HostAdmissionException { Reason: "admission-stale-v5" } => "主机会话已改变，请重新连接",
                 HostConsentRejectedException => "主机拒绝了连接请求",
                 System.Security.Authentication.AuthenticationException => "身份验证失败，请核对主机指纹和登录信息",
                 _ => $"连接失败 · {error.GetType().Name}"
@@ -426,7 +429,7 @@ internal sealed partial class SessionWindow : Window
             if (smoke is not null) Console.Error.WriteLine(error.GetType().Name + " " + error.StackTrace);
             return 1;
         }
-        finally { _lifetime = null; }
+        finally { _lifetime = null; identity?.Dispose(); }
 
         async Task<int> RunAttempt()
         {
@@ -477,8 +480,8 @@ internal sealed partial class SessionWindow : Window
                 ProtectControlOnVideoFallback = auto && route is null,
                 RequestPointerCompression = true,
                 OfferMicrophone = smoke is null && MicrophoneOpusEncoder.IsPackaged,
-                OpenDeviceKey = key is null ? null : () => new ECDsaCng(key),
-                RequestTotp = ct => Dispatcher.UIThread.InvokeAsync(() => Totp(ct))
+                OpenDeviceKey = smoke is null ? () => identity!.Open() : null,
+                RequestTotp = ct => Dispatcher.UIThread.InvokeAsync(() => Totp(ct, identity?.Id is not null))
             };
             DisplayWindows? windows = null;
             using var attempt = active = new DesktopAttempt(client, surface, a => Dispatcher.UIThread.Post(a), Ready, smoke?.Frames ?? 0,
@@ -511,7 +514,9 @@ internal sealed partial class SessionWindow : Window
                 {
                     var endpoint = new ConnectionEndpoint(host, port);
                     var saved = _library.Load().SingleOrDefault(item => DesktopLibrary.Matches(item, endpoint, route));
-                    if (approved is not null && (rememberedIdentity || saved is not null) && saved?.VerifiedHostFingerprint != approved)
+                    identity ??= new DesktopIdentity(saved, _remember.IsChecked == true);
+                    if (approved is not null && (identity.Id.HasValue || saved is not null) &&
+                        (saved?.Id != identity.Id || saved?.VerifiedHostFingerprint != approved))
                         throw new System.Security.Authentication.AuthenticationException("Saved identity changed");
                     var pin = approved ?? saved?.VerifiedHostFingerprint ?? "";
                     if (route is not null && pin.Length != 0 && !route.MatchesFingerprint(pin))
@@ -519,12 +524,14 @@ internal sealed partial class SessionWindow : Window
                     await client.ConnectWithPassword(host, port, pin, user, password,
                         (presented, ct) => route is not null && !route.MatchesFingerprint(presented)
                             ? Task.FromResult(false) : Dispatcher.UIThread.InvokeAsync(() => Confirm(presented, ct)),
-                        attempt.Token, reconnectOnly: approved is not null);
+                        attempt.Token, reconnectOnly: approved is not null,
+                        confirmTakeover: approved is not null ? null : ct => ConfirmTakeover(attempt, false, ct),
+                        confirmRdpTakeover: approved is not null ? null : ct => ConfirmTakeover(attempt, true, ct));
                     attempt.Token.ThrowIfCancellationRequested();
                     if (approved is null && (saved is not null || _remember.IsChecked == true))
                     {
-                        _library.Remember(endpoint, user, client.VerifiedFingerprint, saved, route);
-                        rememberedIdentity = true;
+                        _library.Remember(endpoint, user, client.VerifiedFingerprint, saved, route, identity.Id);
+                        identity.Committed();
                     }
                     approved = client.VerifiedFingerprint;
                     connectedAt = Stopwatch.GetTimestamp();
@@ -615,16 +622,27 @@ internal sealed partial class SessionWindow : Window
 
     }
 
+    private Task<bool> ConfirmTakeover(DesktopAttempt attempt, bool rdp, CancellationToken ct) =>
+        Dispatcher.UIThread.InvokeAsync(async () =>
+        {
+            if (_current != attempt || attempt.Token.IsCancellationRequested || ct.IsCancellationRequested) return false;
+            var warning = rdp ? "接管将断开当前的 Windows 远程桌面（RDP）客户端。" : "接管将断开当前正在控制这台电脑的 RelaxDesk 客户端。";
+            return await Prompt("是否接管已有会话？", warning, null, ct, "断开现有连接并接管") &&
+                _current == attempt && !attempt.Token.IsCancellationRequested;
+        });
+
     private async Task<bool> Confirm(string pin, CancellationToken ct) =>
         await Prompt("请通过可信渠道逐字核对主机 SHA-256 指纹", pin, null, ct);
 
-    private async Task<TotpAnswer?> Totp(CancellationToken ct)
+    private async Task<TotpAnswer?> Totp(CancellationToken ct, bool persistent)
     {
         var code = new TextBox { MaxLength = 6, PasswordChar = '●' };
-        return await Prompt("输入动态验证码", "", code, ct) ? new(code.Text ?? "", false) : null;
+        var remember = new CheckBox { Content = "请求主机记住此设备", IsVisible = persistent };
+        var form = new StackPanel { Spacing = 8, Children = { code, remember } };
+        return await Prompt("输入动态验证码", "", form, ct) ? new(code.Text ?? "", persistent && remember.IsChecked == true) : null;
     }
 
-    private async Task<bool> Prompt(string title, string text, TextBox? field, CancellationToken ct, string? accept = null)
+    private async Task<bool> Prompt(string title, string text, Control? field, CancellationToken ct, string? accept = null)
     {
         ct.ThrowIfCancellationRequested();
         var panel = new StackPanel { Margin = new Thickness(20), Spacing = 14 };
