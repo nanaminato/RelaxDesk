@@ -1,3 +1,5 @@
+using RelaxDesk.Core.Media;
+using RelaxDesk.Windows.Media;
 using System.Security.Cryptography;
 using RelaxDesk.Windows.Connection;
 using RelaxDesk.Windows.Viewer;
@@ -73,7 +75,23 @@ internal static class DesktopLibraryContracts
             throw new IOException("Unexpected wallpaper bounds, hash or identity check");
         first.SetWallpapers(false);
         if (first.ReadWallpaper(saved.Id) is not null || Save()) throw new IOException("Wallpaper retained after opt-out");
+        var pixels = new byte[960 * 540 * 4];
+        pixels[0] = 123;
+        var preview = BitmapThumbnail.Copy(960, 540, pixels);
+        pixels[0] = 0;
+        if (preview.Width != 480 || preview.Height != 270 || preview.Pixels[0] != 123)
+            throw new IOException("Thumbnail was not a bounded independent copy");
+        first.SetThumbnailMode(ThumbnailSourceMode.Manual);
+        bool Screen(ThumbnailSourceMode mode) => second.SaveDesktop(saved.Id, pin, mode, preview);
+        if (Save() || Screen(ThumbnailSourceMode.Automatic) || !Screen(ThumbnailSourceMode.Manual) ||
+            first.ReadWallpaper(saved.Id) is null) throw new IOException("Incorrect manual screen permission");
+        first.SetThumbnailMode(ThumbnailSourceMode.Automatic);
+        if (first.ReadWallpaper(saved.Id) is not null || Screen(ThumbnailSourceMode.Manual) ||
+            !Screen(ThumbnailSourceMode.Automatic)) throw new IOException("Old screen source retained");
         first.SetWallpapers(true);
+        if (Screen(ThumbnailSourceMode.Automatic) || first.ReadWallpaper(saved.Id) is not null)
+            throw new IOException("Late screen writer");
+        Console.WriteLine("PASS bitmap thumbnail ownership, source changes and opt-in");
         if (!Save()) throw new IOException("Wallpaper re-enable failed");
         first.Forget(saved);
         if (first.ReadWallpaper(saved.Id) is not null || Save()) throw new IOException("Wallpaper retained after revocation");

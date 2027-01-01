@@ -97,6 +97,23 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
     }
 
     internal ViewerMicrophone Microphone { get; } = new();
+    internal Action<BitmapThumbnail>? ThumbnailReceived { get; set; }
+    internal bool SoftwareOnly { get; init; }
+    internal bool AutomaticThumbnail { get; set; }
+    private bool _manualThumbnail;
+
+    internal bool RequestThumbnail()
+    {
+        lock (_order)
+        {
+            if (ThumbnailReceived is null || !InputReady || BitmapFrames == 0 ||
+                client.SignInGrant.HasValue || client.SupportsLockedConsoleSas) return false;
+            _manualThumbnail = true;
+            Redraw();
+            return true;
+        }
+    }
+
     internal Action<byte[], string>? WallpaperReceived { get; set; }
     private long _wallpaperRequest;
 
@@ -236,6 +253,7 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
             if (paused) Release();
             else Interlocked.Exchange(ref _resumeAt, Stopwatch.GetTimestamp());
             Volatile.Write(ref _drawnViewport, null);
+            _manualThumbnail = false;
             _paused = paused;
             if (!paused) RequestKeyFrame();
         }
@@ -256,6 +274,7 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
                 Release();
                 Volatile.Write(ref _drawnViewport, null);
             }
+            _manualThumbnail = false;
             _visible = visible;
         }
         Redraw();
@@ -577,10 +596,10 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
     {
         MediaDecoder CreateDecoder(bool hardware) => new(RequestKeyFrame, preferHardware: hardware, cancellation: Token)
             { Recovery = _recovery };
-        var decoder = CreateDecoder(true);
+        var decoder = CreateDecoder(!SoftwareOnly);
         DecodedMedia? bitmap = null;
         long bitmapReceived = 0;
-        bool bitmapMode = false, bitmapSubmitted = false;
+        bool bitmapMode = SoftwareOnly, bitmapSubmitted = false;
         int recoveries = 0;
         using var output = new ViewerGpuOutput(hwnd, false, VideoScalingFilter.Automatic, post) { MarkerProbe = MarkerProbe };
         using var reader = new ViewerMediaReader(client, _redraw, Token);
@@ -703,6 +722,13 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
             {
                 if (receivedAt < _resumeAt || _paused || !_visible || !surface.Matches(hwnd, generation) || Token.IsCancellationRequested || !Accept(frame)) return false;
                 Volatile.Write(ref _drawnViewport, viewport);
+                if (bitmapMode && bitmap is not null && ThumbnailReceived is { } capture &&
+                    (AutomaticThumbnail || _manualThumbnail) && !client.SignInGrant.HasValue &&
+                    !client.SupportsLockedConsoleSas && !client.EndAfterSignIn)
+                {
+                    AutomaticThumbnail = _manualThumbnail = false;
+                    capture(BitmapThumbnail.Copy(bitmap));
+                }
                 if (!first) return true;
                 surface.SetVideoSize(frame.Width, frame.Height);
                 surface.SetHostPointer(CaptureMetadataCodec.UsesHostPointer(frame.Metadata), metadata);

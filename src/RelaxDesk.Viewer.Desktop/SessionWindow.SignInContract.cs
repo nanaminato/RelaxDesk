@@ -43,7 +43,7 @@ internal sealed partial class SessionWindow
                 if (!inputMarker)
                 {
                     library.SetWallpapers(true);
-                    window._wallpapers.IsChecked = true;
+                    window.RefreshDevices();
                 }
                 var record = library.Remember(endpoint, user, pin, null);
                 library.SetPassword(record, password);

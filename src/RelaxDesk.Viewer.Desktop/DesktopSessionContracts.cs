@@ -35,6 +35,7 @@ internal static class DesktopSessionContracts
             await RunCase(hostPath, window, surface, false, Scenario.RejectFingerprint);
             await RunCase(hostPath, window, surface, false, Scenario.Deny);
             await RunCase(hostPath, window, surface, false, Scenario.Cancel);
+            await RunCase(hostPath, window, surface, false, Scenario.Bitmap);
         }
         await RunCase(hostPath, window, surface, udp, Scenario.Approve);
     }
@@ -138,7 +139,7 @@ internal static class DesktopSessionContracts
         }
     }
 
-    private enum Scenario { RejectFingerprint, Deny, Cancel, Approve, Recover }
+    private enum Scenario { RejectFingerprint, Deny, Cancel, Approve, Recover, Bitmap }
 
     private static async Task RunCase(string hostPath, Window window, NativeVideoSurface surface, bool udp, Scenario scenario, int soakSeconds = 0)
     {
@@ -189,10 +190,14 @@ internal static class DesktopSessionContracts
                 return WindowsQuicDatagrams.Connect(endpoint, certificate);
             } : null,
             OpenDeviceKey = identity.Open };
+        var thumbnails = Channel.CreateUnbounded<Windows.Media.BitmapThumbnail>();
         var displayed = Channel.CreateUnbounded<DisplaySessionInfo>();
         using var attempt = new DesktopAttempt(client, surface, action => Dispatcher.UIThread.Post(action),
             state => displayed.Writer.TryWrite(state!))
         {
+            SoftwareOnly = scenario == Scenario.Bitmap,
+            AutomaticThumbnail = scenario == Scenario.Bitmap,
+            ThumbnailReceived = scenario == Scenario.Bitmap ? frame => thumbnails.Writer.TryWrite(frame) : null,
             AutomaticCeiling = client.RequestedInitialVideoSettings,
             SubmissionForVerification = !recover ? null : path =>
             {
@@ -265,6 +270,23 @@ internal static class DesktopSessionContracts
             surface.RenderInvalidated = attempt.Redraw;
             running = attempt.Run();
             var first = await WaitDisplay();
+            if (scenario == Scenario.Bitmap)
+            {
+                var automatic = await thumbnails.Reader.ReadAsync(token);
+                if (automatic.Width > 480 || automatic.Height > 270 || attempt.BitmapFrames == 0 ||
+                    attempt.ReadbackBytes != 0) throw new IOException("Missing software-only preview");
+                await Task.Delay(200, token);
+                if (thumbnails.Reader.TryPeek(out _) || !attempt.RequestThumbnail())
+                    throw new IOException("Expected one automatic preview and an enabled manual action");
+                var manual = await thumbnails.Reader.ReadAsync(token);
+                if (ReferenceEquals(automatic.Pixels, manual.Pixels)) throw new IOException("Reused preview pixels");
+                attempt.SetDesktopPaused(true);
+                if (attempt.RequestThumbnail()) throw new IOException("Captured paused desktop");
+                await attempt.Disconnect();
+                await running.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+                Console.WriteLine("PASS software display, one automatic and one manual preview, pause denied");
+                return;
+            }
             if (recover)
             {
                 if (!client.SupportsQuicRecovery) throw new IOException("No recovery negotiated");

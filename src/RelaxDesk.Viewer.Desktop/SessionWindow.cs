@@ -28,6 +28,11 @@ internal sealed record SmokeRequest(string Host, int Port, string Fingerprint, s
 internal sealed partial class SessionWindow : Window
 {
     private readonly RelayEditor _relay = new() { IsVisible = false };
+    private readonly ComboBox _renderMode = new()
+    {
+        ItemsSource = new[] { Strings.Get("Viewer.DisplayModeGpu"), Strings.Get("Viewer.DisplayModeCompat") },
+        SelectedIndex = 0
+    };
     private readonly ComboBox _network = new()
     {
         ItemsSource = new[] { Strings.Get("Desktop.AutoTransport"), Strings.Get("Desktop.TcpOnly"), Strings.Get("Desktop.UdpOnly") }, SelectedIndex = 0
@@ -69,7 +74,7 @@ internal sealed partial class SessionWindow : Window
         Background = new SolidColorBrush(Color.Parse("#F2F5F9"));
         _user.Width = _password.Width = _connect.Width = 344;
         ToolTip.SetTip(_host, Strings.Get("Desktop.Example"));
-        foreach (var option in new[] { _remember, _savePassword, _clipboard, _wallpapers })
+        foreach (var option in new[] { _remember, _savePassword, _clipboard })
             option.Content = new TextBlock { Text = option.Content as string, TextWrapping = TextWrapping.Wrap };
         _connect.HorizontalContentAlignment = HorizontalAlignment.Center;
         _connect.Classes.Add("accent");
@@ -103,7 +108,7 @@ internal sealed partial class SessionWindow : Window
                 Children =
             {
                 new TextBlock { Text = "RelaxDesk", FontSize = 26, FontWeight = FontWeight.SemiBold },
-                _route, address, _relay, _network, _user, _password, _remember, _savePassword, _clipboard, _connect,
+                _route, address, _relay, _network, _renderMode, _user, _password, _remember, _savePassword, _clipboard, _connect,
                 new TextBlock { Text = Strings.Get("Desktop.TrustHint"), FontSize = 12, TextWrapping = TextWrapping.Wrap }
             }
             }
@@ -117,7 +122,9 @@ internal sealed partial class SessionWindow : Window
             Children =
             {
                 new TextBlock { Text = Strings.Get("Desktop.Saved"), FontSize = 20, FontWeight = FontWeight.SemiBold },
-                _wallpapers, _search, new ScrollViewer { MaxHeight = 370, Content = _devices }
+                _previewMode,
+                new TextBlock { Text = Strings.Get("Devices.ThumbnailNote"), TextWrapping = TextWrapping.Wrap, FontSize = 12 },
+                _search, new ScrollViewer { MaxHeight = 280, Content = _devices }
             }
         };
         var home = new ScrollViewer
@@ -131,12 +138,7 @@ internal sealed partial class SessionWindow : Window
                 Children = { library, login }
             }
         };
-        _wallpapers.Click += (_, _) =>
-        {
-            try { _library.SetWallpapers(_wallpapers.IsChecked == true); }
-            catch (Exception error) when (CredentialError(error)) { _status.Text = Strings.Get("Desktop.WallpaperSettingError"); }
-            RefreshDevices();
-        };
+        ConfigurePreviews();
         Closed += (_, _) => ClearWallpapers();
         _search.TextChanged += (_, _) => ShowDevices();
         if (smoke is null) RefreshDevices();
@@ -258,7 +260,7 @@ internal sealed partial class SessionWindow : Window
                 details.Text = "";
             }
         };
-        var controls = new WrapPanel { IsVisible = false, Children = { full, zoom, quality, sendText, sendShortcut, _transfer, _cancelTransfer, audio, _microphoneButton, _micDevices.Button, _muteMic, _micGain, statistics, _screens } };
+        var controls = new WrapPanel { IsVisible = false, Children = { full, zoom, quality, sendText, sendShortcut, _capturePreview, _transfer, _cancelTransfer, audio, _microphoneButton, _micDevices.Button, _muteMic, _micGain, statistics, _screens } };
         _status.TextWrapping = _micStatus.TextWrapping = details.TextWrapping = TextWrapping.Wrap;
         DockPanel.SetDock(_stop, Dock.Left);
         _stop.Margin = new Thickness(0, 0, 10, 0);
@@ -339,7 +341,9 @@ internal sealed partial class SessionWindow : Window
         try
         {
             _entries = _library.Load();
-            _wallpapers.IsChecked = _library.WallpapersEnabled;
+            _loadingMode = true;
+            try { _previewMode.SelectedIndex = (int)_library.ThumbnailMode; }
+            finally { _loadingMode = false; }
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException or JsonException or NotSupportedException)
         {
@@ -365,7 +369,7 @@ internal sealed partial class SessionWindow : Window
                 HorizontalAlignment = HorizontalAlignment.Stretch
             };
             ToolTip.SetTip(select, label);
-            if (_wallpapers.IsChecked == true) AddWallpaper(select, entry.Id, label);
+            if (PreviewMode != ThumbnailSourceMode.Off) AddWallpaper(select, entry.Id, label);
             select.Click += (_, _) =>
             {
                 _route.SelectedIndex = entry.Relay is null ? 0 : 1;
@@ -512,8 +516,9 @@ internal sealed partial class SessionWindow : Window
             var relay = guest is null ? directory : null;
             var endpoint = new ConnectionEndpoint(host, port);
             var saved = smoke is null ? _library.Load().SingleOrDefault(item => DesktopLibrary.Matches(item, endpoint, route)) : null;
-            bool requestWallpaper = smoke is null && _wallpapers.IsChecked == true &&
-                (saved is not null || _remember.IsChecked == true);
+            var preview = smoke is null && (saved is not null || _remember.IsChecked == true)
+                ? PreviewMode : ThumbnailSourceMode.Off;
+            bool requestWallpaper = preview == ThumbnailSourceMode.Wallpaper;
             Task pendingWallpaper = Task.CompletedTask;
             long connectedAt = 0;
             _videoSlot.Child = _video;
@@ -575,6 +580,7 @@ internal sealed partial class SessionWindow : Window
             using var attempt = active = new DesktopAttempt(client, surface, a => Dispatcher.UIThread.Post(a), Ready, smoke?.Frames ?? 0,
                 syncClipboard: smoke is null && _clipboard.IsChecked == true)
             {
+                SoftwareOnly = smoke is null && _renderMode.SelectedIndex == 1,
                 MarkerProbe = _inputMarkerProbe,
                 FrameForVerification = _weakProbe is null ? null : _weakProbe.Frame,
                 PongForVerification = _weakProbe is null ? null : _weakProbe.Pong,
@@ -655,6 +661,15 @@ internal sealed partial class SessionWindow : Window
                         attempt.WallpaperReceived = (jpeg, digest) =>
                             pendingWallpaper = StoreWallpaper(wallpaperId, fingerprint, jpeg, digest);
                     }
+                    if (preview is ThumbnailSourceMode.Automatic or ThumbnailSourceMode.Manual &&
+                        !differentUser && selectedHost is Guid desktopId && !client.SignInGrant.HasValue &&
+                        !client.SupportsLockedConsoleSas && !client.EndAfterSignIn)
+                    {
+                        string fingerprint = client.VerifiedFingerprint;
+                        attempt.AutomaticThumbnail = preview == ThumbnailSourceMode.Automatic;
+                        attempt.ThumbnailReceived = image =>
+                            pendingWallpaper = StoreDesktop(attempt, pendingWallpaper, desktopId, fingerprint, preview, image);
+                    }
                     approved = client.VerifiedFingerprint;
                     handoff = null;
                     endAfterSignIn = client.EndAfterSignIn;
@@ -704,6 +719,7 @@ internal sealed partial class SessionWindow : Window
                 requiresTcp = client.RequiresTcpRecovery;
                 windows.End();
                 _current = null;
+                _capturePreview.IsVisible = false;
                 RefreshMicrophone();
                 _transfer.IsEnabled = true;
                 _fileStatus.IsVisible = _cancelTransfer.IsVisible = false;
@@ -727,6 +743,7 @@ internal sealed partial class SessionWindow : Window
                 if (active is null || _current != active || active.Token.IsCancellationRequested || state is null) return;
                 _status.Text = state.Unavailable ? Strings.Get("Desktop.DisplayMissing") : active.BitmapFrames > 0 ? Strings.Get("Desktop.Bitmap") : Strings.Get("Desktop.Connected");
                 if (saveFailed) _status.Text += Strings.Get("Desktop.SaveWarning");
+                _capturePreview.IsVisible = active.ThumbnailReceived is not null && active.BitmapFrames > 0;
                 _stop.Content = Strings.Get("Desktop.Disconnect");
                 RefreshMicrophone();
                 windows!.CloseAll();
