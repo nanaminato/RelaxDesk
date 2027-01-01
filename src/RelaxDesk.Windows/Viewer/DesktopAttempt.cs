@@ -160,7 +160,7 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
         Files?.ObserveLink(rtt, sample.ViewerDrops + (sample.HostQueue?.Dropped ?? 0));
         lock (_order)
         {
-            if (_automatic is null || AutomaticCeiling is null || _paused || _stopping ||
+            if (_automatic is null || AutomaticCeiling is null || _paused || !_visible || _stopping ||
                 _settings is not { Ready: true } settings) return;
             var current = settings.Current;
             var cap = settings.ApplyKnownHostLimits(AutomaticCeiling with { Generation = current.Generation });
@@ -214,6 +214,22 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
     internal long Busy { get; private set; }
     private long _lastSubmission;
     private volatile bool _paused;
+    private long _resumeAt;
+
+    // A retained frame from before a desktop transition cannot unlock input.
+    internal void SetDesktopPaused(bool paused)
+    {
+        lock (_order)
+        {
+            if (_paused == paused || !_attached || _stopping) return;
+            if (paused) Release();
+            else Interlocked.Exchange(ref _resumeAt, Stopwatch.GetTimestamp());
+            Volatile.Write(ref _drawnViewport, null);
+            _paused = paused;
+            if (!paused) RequestKeyFrame();
+        }
+    }
+
     internal int BitmapFrames { get; private set; }
     internal int Submitted { get; private set; }
     internal PipelineMetrics Metrics { get; } = new();
@@ -476,15 +492,10 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
                     }
                     if (state.Unavailable) post(() => { if (_display.Generation == state.Generation) ready(state); });
                     break;
-                case "desktop-paused-v2":
-                    lock (_order)
-                    {
-                        Release();
-                        _paused = true;
-                        Volatile.Write(ref _drawnViewport, null);
-                    }
+                case "desktop-paused-v2" or "desktop-resumed-v2":
+                    if (packet != new Packet(packet.Kind)) throw new InvalidDataException("Malformed desktop transition");
+                    SetDesktopPaused(packet.Kind == "desktop-paused-v2");
                     break;
-                case "desktop-resumed-v2": _paused = false; RequestKeyFrame(); break;
                 default:
                     if (packet.Kind.StartsWith("session-", StringComparison.Ordinal)) return;
                     break;
@@ -636,7 +647,7 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
             var viewport = Volatile.Read(ref _viewport);
             if (bitmapMode)
             {
-                if (bitmap is null || !Accept(bitmap.Frame)) return;
+                if (bitmap is null || bitmapReceived < Interlocked.Read(ref _resumeAt) || !Accept(bitmap.Frame)) return;
                 foreach (var target in Volatile.Read(ref _targets))
                     if (target.Matches(bitmap.Frame) && BitmapOutput.Present(target.Hwnd, bitmap, new(), target.Region.VideoRegion))
                         target.Presented(post);
@@ -645,7 +656,7 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
                     bitmapSubmitted = true;
                 return;
             }
-            if (output.Retained is not { } retained || !Accept(retained.Frame)) return;
+            if (output.Retained is not { } retained || output.ReceivedAt < Interlocked.Read(ref _resumeAt) || !Accept(retained.Frame)) return;
             try { DrawGpu(retained, viewport, fresh); }
             catch (System.Runtime.InteropServices.ExternalException) { Recover(); }
         }
@@ -666,7 +677,7 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
         {
             lock (_order)
             {
-                if (_paused || !_visible || !surface.Matches(hwnd, generation) || Token.IsCancellationRequested || !Accept(frame)) return false;
+                if (receivedAt < _resumeAt || _paused || !_visible || !surface.Matches(hwnd, generation) || Token.IsCancellationRequested || !Accept(frame)) return false;
                 Volatile.Write(ref _drawnViewport, viewport);
                 if (!first) return true;
                 surface.SetVideoSize(frame.Width, frame.Height);

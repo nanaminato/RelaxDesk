@@ -272,6 +272,19 @@ internal static class DesktopSessionContracts
             window.Activate();
             while (!attempt.InputReady) await Task.Delay(20, token);
             Console.WriteLine("PASS hidden presentation and input gate, restore");
+            if (udp)
+            {
+                attempt.SetDesktopPaused(true);
+                int frozen = attempt.Submitted;
+                attempt.Redraw();
+                await Task.Delay(100, token);
+                if (attempt.InputReady || attempt.Submitted != frozen) throw new IOException("Paused desktop advanced");
+                attempt.SetDesktopPaused(false);
+                attempt.Redraw();
+                while (!attempt.InputReady) await Task.Delay(20, token);
+                if (attempt.Submitted <= frozen) throw new IOException("Stale frame unlocked input");
+                Console.WriteLine("PASS simulated desktop pause, fresh presentation before input");
+            }
             var target = first.Allowed.First(id => id != first.Selected);
             surface.FocusInput();
             SendMessageW(surface.Handle, 0x100, 65, 0x1e0001);
