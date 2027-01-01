@@ -209,19 +209,13 @@ public sealed partial class ViewerWindow
 
             try
             {
-                bool capH264 = _connection.Capabilities.Contains("h264");
-                bool capHevc = _connection.Capabilities.Contains(MediaProtocol.Hevc);
-                bool capAv1 = _connection.Capabilities.Contains(MediaProtocol.Av1);
-                bool capH264444 = _connection.Capabilities.Contains("h264-444");
-                bool capHevc444 = _connection.Capabilities.Contains(MediaProtocol.Hevc444);
-                bool capDeflate = _connection.Capabilities.Contains("deflate");
-                var nativePointer = new CaptureMetadataCodec.NativePointerDecoder();
                 bool allowBusyRetry = _connection.ReorderBudget is not null &&
                     Environment.GetEnvironmentVariable("RELAXDESK_VIDEO_RETRY_BUSY") == "1";
                 bool retryBusyPresent = false;
-                while (!_cancellation.IsCancellationRequested)
+                reader.Run(PrepareWait, Repaint, ProcessFrame, () => stage = "media-read");
+
+                ViewerMediaReader.WaitOptions PrepareWait()
                 {
-                    reader.BeginRead();
                     if (!hevcRejected && hevcPendingSince != 0 && Stopwatch.GetElapsedTime(hevcPendingSince).TotalSeconds >= 2)
                     {
                         if (hdrActive) RejectHdr("no Main10 output");
@@ -238,40 +232,41 @@ public sealed partial class ViewerWindow
                         (!hevcRejected && hevcPendingSince != 0) || (!av1Rejected && av1PendingSince != 0);
                     // A recovered pair can finish in one refresh interval. Retry the latest
                     // busy surface once, while the in-flight media read still has priority.
-                    bool redraw = reader.WaitForRedraw(retryBusyPresent, pollOutput, hdrActive);
+                    var options = new ViewerMediaReader.WaitOptions(retryBusyPresent, pollOutput, hdrActive);
                     retryBusyPresent = false;
-                    if (_cancellation.IsCancellationRequested) break;
-                    if (redraw)
-                    {
-                        try
-                        {
-                            stage = "gpu-present";
-                            var idleViewport = window.CurrentViewport;
-                            var retained = output.Retained;
-                            bool canDraw = retained is not null && window.AcceptVideoFrame(retained.Frame);
-                            output.UpdateWindows(Volatile.Read(ref window._displayGpuTargets), canDraw);
-                            if (canDraw && output.Present(idleViewport, window._remotePointerVisible, out bool first))
-                            {
-                                Interlocked.Increment(ref _idleRepaints);
-                                if (first) SubmitRetainedFrame(retained!, idleViewport, output.Renderer!);
-                                else _ = window.Dispatcher.BeginInvoke(() =>
-                                {
-                                    if (ReferenceEquals(window._session, _cancellation) && !_cancellation.IsCancellationRequested)
-                                        window.ViewportDrawn(idleViewport);
-                                });
-                            }
-                            CollectRenderState();
-                        }
-                        catch (ExternalException e)
-                        {
-                            if (hdrActive) RejectHdr(e.Message);
-                            else RecoverGpu(e);
-                        }
-                    }
-                    if (!reader.Completed) continue;
+                    return options;
+                }
 
-                    stage = "media-read";
-                    var frame = reader.Take();
+                void Repaint()
+                {
+                    try
+                    {
+                        stage = "gpu-present";
+                        var idleViewport = window.CurrentViewport;
+                        var retained = output.Retained;
+                        bool canDraw = retained is not null && window.AcceptVideoFrame(retained.Frame);
+                        output.UpdateWindows(Volatile.Read(ref window._displayGpuTargets), canDraw);
+                        if (canDraw && output.Present(idleViewport, window._remotePointerVisible, out bool first))
+                        {
+                            Interlocked.Increment(ref _idleRepaints);
+                            if (first) SubmitRetainedFrame(retained!, idleViewport, output.Renderer!);
+                            else _ = window.Dispatcher.BeginInvoke(() =>
+                            {
+                                if (ReferenceEquals(window._session, _cancellation) && !_cancellation.IsCancellationRequested)
+                                    window.ViewportDrawn(idleViewport);
+                            });
+                        }
+                        CollectRenderState();
+                    }
+                    catch (ExternalException e)
+                    {
+                        if (hdrActive) RejectHdr(e.Message);
+                        else RecoverGpu(e);
+                    }
+                }
+
+                void ProcessFrame(MediaFrame frame)
+                {
                     if (window._smoke?.GatewayProbe == true)
                         Console.WriteLine($"gateway_frame utc_ms={DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()} transport={_connection.Video.TransportName} sequence={frame.Sequence} key={frame.KeyFrame} bytes={frame.Data.Length}");
                     string? transport = _autoRecoveryTest ? _connection.Video.TransportName : null;
@@ -288,20 +283,8 @@ public sealed partial class ViewerWindow
                     _metrics.Traffic(frameBytes);
                     _metrics.Add("capture", frame.CaptureMicroseconds / 1000d);
                     _metrics.Add("encode", frame.EncodeMicroseconds / 1000d);
-                    if (!window.AcceptVideoFrame(frame)) { Interlocked.Increment(ref _skipped); continue; }
-                    bool codecNegotiated = frame.Codec switch
-                    {
-                        MediaCodec.H264 => capH264,
-                        MediaCodec.Hevc => capHevc,
-                        MediaCodec.Av1 => capAv1,
-                        MediaCodec.H264444 => capH264444,
-                        MediaCodec.Hevc444 => capHevc444,
-                        _ => capDeflate
-                    };
-                    if (frame.HevcHdr && !_connection.HevcHdrNegotiated || !codecNegotiated ||
-                        (frame.Codec == MediaCodec.DeflateBgraTiles && !_connection.SupportsLosslessRgbTiles) ||
-                        (frame.Codec == MediaCodec.DeflateBgraDelta && !_connection.SupportsLosslessRgbDelta))
-                        throw new InvalidDataException("Unnegotiated codec");
+                    if (!window.AcceptVideoFrame(frame)) { Interlocked.Increment(ref _skipped); return; }
+                    reader.Validate(frame);
                     if (_codecPreference == VideoCodecPreference.Av1 && frame.Codec != MediaCodec.Av1 ||
                         _codecPreference == VideoCodecPreference.Hevc && frame.Codec != MediaCodec.Hevc ||
                         _codecPreference == VideoCodecPreference.H264 && frame.Codec != MediaCodec.H264)
@@ -309,24 +292,22 @@ public sealed partial class ViewerWindow
                     _connection.ConfirmVideoPath(frame);
                     if (_connection.TakeRecoveredControlReady() is { } controlReady && !window._outgoing.TryWrite(controlReady))
                         throw new IOException("QUIC control readiness could not be queued");
-                    if (frame.Codec == MediaCodec.Hevc && hevcRejected || frame.Codec == MediaCodec.Av1 && av1Rejected) continue;
-                    if (window._smoke?.SimulateGap == true && !simulatedGap && _receivedFrames == 15) { simulatedGap = true; continue; }
-                    if (frame.HevcHdr && hdrRejected) continue;
+                    if (frame.Codec == MediaCodec.Hevc && hevcRejected || frame.Codec == MediaCodec.Av1 && av1Rejected) return;
+                    if (window._smoke?.SimulateGap == true && !simulatedGap && _receivedFrames == 15) { simulatedGap = true; return; }
+                    if (frame.HevcHdr && hdrRejected) return;
                     hdrActive = frame.HevcHdr;
                     if (hdrActive && (!gpu || frame.KeyFrame && !HevcHdrFormat.IsMain10Pq(frame.Data)))
                     {
                         RejectHdr("no HDR output or invalid HEVC parameter sets");
-                        continue;
+                        return;
                     }
-                    if (_bitmapProbe?.SkipRgbReference(frame) == true) continue;
-                    if (_bitmapProbe?.SkipChromaReference(frame, receivedAt) == true) continue;
+                    if (_bitmapProbe?.SkipRgbReference(frame) == true) return;
+                    if (_bitmapProbe?.SkipChromaReference(frame, receivedAt) == true) return;
 
                     if (gpu)
                     {
                         byte[]? expectedPointerMetadata = window._pointerFrameForVerification is null ? null : CaptureMetadataCodec.Encode(CaptureMetadataCodec.Decode(frame.Metadata));
-                        byte[] decodedMetadata = nativePointer.Decode(frame.Metadata);
-                        if (!ReferenceEquals(decodedMetadata, frame.Metadata))
-                            frame = frame with { Metadata = decodedMetadata };
+                        frame = reader.DecodePointer(frame);
                         if (expectedPointerMetadata is not null && !frame.Metadata.AsSpan().SequenceEqual(expectedPointerMetadata))
                             throw new InvalidDataException("GPU pointer metadata differs from CPU decode");
                         try
@@ -340,7 +321,7 @@ public sealed partial class ViewerWindow
                             window.InjectPipelineFault(stage);
                             var surface = output.Decode(decoder, frame, receivedAt, transport);
                             TrackHevcOutput(frame, surface is not null);
-                            if (surface is null) continue;
+                            if (surface is null) return;
                             if (decoder.ReusedFirstFrame) _metrics.Add("decode_h264_generation_reuse", surface.DecodeMilliseconds);
                             if (output.ResetForGeneration(decoder))
                             {
@@ -384,7 +365,7 @@ public sealed partial class ViewerWindow
                             if (shown) SubmitRetainedFrame(surface, drawnViewport, renderer);
                             else Interlocked.Increment(ref _skipped);
                             BudgetReached();
-                            continue;
+                            return;
                         }
                         catch (Exception e) when (e is ExternalException or NotSupportedException)
                         {
@@ -392,7 +373,7 @@ public sealed partial class ViewerWindow
                             else if (frame.Codec == MediaCodec.Av1 && stage == "gpu-decode") RejectAv1(e.Message);
                             else if (frame.Codec == MediaCodec.Hevc && stage == "gpu-decode") RejectHevc(e.Message);
                             else RecoverGpu(e);
-                            continue;
+                            return;
                         }
                     }
 
@@ -405,7 +386,7 @@ public sealed partial class ViewerWindow
                     {
                         if (frame.Codec == MediaCodec.Av1) RejectAv1(error.Message);
                         else RejectHevc(error.Message);
-                        continue;
+                        return;
                     }
                     TrackHevcOutput(frame, pixels is not null);
                     if (pixels is not null)

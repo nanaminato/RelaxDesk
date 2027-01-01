@@ -1,3 +1,4 @@
+using RelaxDesk.Core.Transport;
 using System.Diagnostics;
 using System.Threading.Channels;
 using RelaxDesk.Core.Connection;
@@ -21,6 +22,15 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
     private readonly Channel<Packet> _send = Channel.CreateBounded<Packet>(256);
     private readonly object _order = new();
     private long _sequence;
+    private long _inputCount;
+    private readonly VideoStallRecovery _stall = new();
+    internal int ReorderBudget(MediaFrame frame, ViewerReorder policy) =>
+        policy.Budget(frame, _settings, Interlocked.Read(ref _lastSubmission), _paused, _recovery);
+    internal bool BootstrapStalled()
+    {
+        long last = Interlocked.Read(ref _lastSubmission);
+        return last != 0 && !_paused && _visible && _recovery.IsStalled(Stopwatch.GetElapsedTime(last));
+    }
     private readonly PressedRemoteInputs _held = new();
     private AudioStreamSession? _audio;
     private readonly AccessGate _permissions = new();
@@ -72,6 +82,7 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
     internal long Busy { get; private set; }
     private long _lastSubmission;
     private volatile bool _paused;
+    internal int BitmapFrames { get; private set; }
     internal int Submitted { get; private set; }
     internal PipelineMetrics Metrics { get; } = new();
     internal CancellationToken Token => _stop.Token;
@@ -89,16 +100,20 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
             if (!_stopping && !_stop.IsCancellationRequested && !_send.Writer.TryWrite(create(++_sequence))) _stop.Cancel();
     }
 
-    internal void Input(RemoteInput input)
+    internal void Input(RemoteInput input) => TryInput(input);
+
+    internal bool TryInput(RemoteInput input)
     {
-        if (!_attached || _paused || !_visible || _stop.IsCancellationRequested) return;
+        if (!_attached || _paused || !_visible || _stop.IsCancellationRequested) return false;
         lock (_order)
         {
             if (!ReferenceEquals(Volatile.Read(ref _drawnViewport), Volatile.Read(ref _viewport)) ||
                 _stopping || !_permissions.InputAuthorized || _display is not { Ready: true } display ||
-                _settings is not { Ready: true }) return;
+                _settings is not { Ready: true }) return false;
             _held.Update(input);
+            _inputCount++;
             Queue(sequence => InputProtocol.Encode(input, sequence, display.Generation));
+            return !_stop.IsCancellationRequested;
         }
     }
 
@@ -152,6 +167,7 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
         _settings = new(client.VideoSettings, initialLimits: client.VideoLimits, allowScaling: client.SupportsVideoScaling);
         surface.SetViewport(_viewport);
         var hwnd = surface.Handle;
+        long generation = surface.Generation;
         if (hwnd == 0) throw new InvalidOperationException("Missing video target");
         _permissions.Approve(client.Features, client.InputVersion, client.DisplayVersion, client.VideoVersion);
         if (_permissions.Allows(SessionCapabilities.SystemAudio) && client.AudioData is { } stream)
@@ -168,9 +184,19 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
             Task.Run(Write),
             Task.Run(Read),
             Task.Run(Heartbeat),
-            Task.Factory.StartNew(() => Receive(hwnd), Token, TaskCreationOptions.LongRunning, TaskScheduler.Default)
+            Task.Factory.StartNew(() => Receive(hwnd, generation), Token, TaskCreationOptions.LongRunning, TaskScheduler.Default)
         ];
-        try { await await Task.WhenAny(tasks); }
+        try
+        {
+            Task terminal = await Task.WhenAny(tasks);
+            if (terminal != tasks[1] && terminal.Exception?.GetBaseException() is { } error)
+            {
+                var failure = new SessionFailure("viewer", terminal == tasks[3] ? "media-read" : "control-write", Received, error);
+                await ConnectionRecovery.AwaitTerminalNotice(tasks[1], failure, Token);
+                if (tasks[1].Exception?.GetBaseException() is RemoteSessionEndedException) terminal = tasks[1];
+            }
+            await terminal;
+        }
         finally
         {
             _attached = false;
@@ -205,7 +231,13 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
                     _permissions.RevokeFeature(SessionCapabilities.SystemAudio);
                     _audio?.Stop();
                     break;
-                case "pong-v2": client.ObserveControlPong(packet); break;
+                case TcpVideoRebindProtocol.Offer:
+                    await client.RebindVideo(packet, Token);
+                    break;
+                case "pong-v2":
+                    _stall.Acknowledge(packet.Sequence, Environment.TickCount64, packet.VideoQueue is { Depth: > 0 });
+                    client.ObserveControlPong(packet);
+                    break;
                 case "display-state-v2" or "display-topology-v2":
                     if (packet.DisplayState is not { } state) throw new InvalidDataException();
                     lock (_order)
@@ -227,59 +259,142 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
     private void RequestKeyFrame() => Queue(sequence => new("keyframe-v2", sequence));
     private async Task Heartbeat()
     {
-        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1));
+        using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(250));
+        int ticks = 0;
         while (await timer.WaitForNextTickAsync(Token))
         {
-            Queue(sequence => new("ping-v2", sequence, QueryVideoQueue: true));
-            if (_recovery.TryRequest(timer: true)) RequestKeyFrame();
+            if (++ticks % 4 == 0) Queue(sequence => new("ping-v2", sequence, QueryVideoQueue: true));
+            bool enabled = _visible && !_paused && Submitted != 0;
+            if (enabled)
+            {
+                client.PollVideoBootstrap();
+                if (client.Video.TransportName == "UDP" && _recovery.TryRequest(timer: true)) RequestKeyFrame();
+            }
+            lock (_order)
+            {
+                switch (_stall.Poll(Environment.TickCount64, enabled, Received, Submitted, _inputCount, _sequence + 1))
+                {
+                    case VideoStallAction.Probe:
+                        Queue(sequence => new("ping-v2", sequence, QueryVideoQueue: true,
+                            Text: client.CanRebindVideo ? TcpVideoRebindProtocol.Capability : null));
+                        break;
+                    case VideoStallAction.Refresh:
+                        if (!_recovery.Pending || _recovery.TryRequest()) RequestKeyFrame();
+                        break;
+                    case VideoStallAction.Rebind:
+                        if (client.BeginVideoRebind(_sequence + 1))
+                            Queue(sequence => new("keyframe-v2", sequence, Text: TcpVideoRebindProtocol.Capability));
+                        break;
+                    case VideoStallAction.Reconnect:
+                        throw new VideoStallException();
+                }
+            }
         }
     }
 
     private bool Accept(MediaFrame frame) => _settings!.Accept(frame, out var height) && _display!.AcceptFrame(frame, height);
 
-    private void Receive(nint hwnd)
+    private void Receive(nint hwnd, long generation)
     {
-        using var decoder = new MediaDecoder(RequestKeyFrame, cancellation: Token) { Recovery = _recovery };
+        MediaDecoder CreateDecoder(bool hardware) => new(RequestKeyFrame, preferHardware: hardware, cancellation: Token)
+            { Recovery = _recovery };
+        var decoder = CreateDecoder(true);
+        DecodedMedia? bitmap = null;
+        long bitmapReceived = 0;
+        bool bitmapMode = false, bitmapSubmitted = false;
+        int recoveries = 0;
         using var output = new ViewerGpuOutput(hwnd, false, VideoScalingFilter.Automatic, post);
         using var reader = new ViewerMediaReader(client, _redraw, Token);
-        var pointer = new CaptureMetadataCodec.NativePointerDecoder();
-        surface.SetViewport(_viewport);
         bool retry = false;
-        try
+        try { reader.Run(PrepareWait, () => Draw(false), ProcessFrame, frameLimit: frameLimit); }
+        finally
         {
-            while (!Token.IsCancellationRequested)
+            try { client.CloseVideo(); }
+            finally
             {
-                reader.BeginRead();
-                bool redraw = reader.WaitForRedraw(retry, _visible && output.Blocked);
-                retry = false;
-                if (Token.IsCancellationRequested) break;
-                if (redraw) Draw(false);
-                if (!reader.Completed) continue;
-                var frame = reader.Take();
-                long receivedAt = Stopwatch.GetTimestamp();
-                Received++;
-                if (!Accept(frame)) continue;
-                if (frame.Codec != MediaCodec.H264 || !client.Capabilities.Contains("h264"))
-                    throw new NotSupportedException("H.264 required");
-                client.ConfirmVideoPath(frame);
-                var metadata = pointer.Decode(frame.Metadata);
-                if (!ReferenceEquals(frame.Metadata, metadata)) frame = frame with { Metadata = metadata };
-                var decoded = output.Decode(decoder, frame, receivedAt, client.Video.TransportName);
-                if (decoded is null) continue;
-                Metrics.Add("decode", decoded.DecodeMilliseconds);
-                ReadbackBytes += checked((long)decoded.Timing.ReadbackBytes);
-                output.ResetForGeneration(decoder);
-                output.Initialize();
-                Draw(true);
-                if (frameLimit > 0 && Received >= frameLimit) return;
+                bitmap?.Dispose();
+                output.Reset();
+                decoder.Dispose();
             }
         }
-        finally { client.CloseVideo(); }
+
+        ViewerMediaReader.WaitOptions PrepareWait()
+        {
+            var options = new ViewerMediaReader.WaitOptions(retry, _visible && output.Blocked);
+            retry = false;
+            return options;
+        }
+
+        void ProcessFrame(MediaFrame frame)
+        {
+            if (!surface.Matches(hwnd, generation)) throw new InvalidOperationException("Video target detached");
+            long receivedAt = Stopwatch.GetTimestamp();
+            Received++;
+            if (!Accept(frame)) return;
+            reader.Validate(frame);
+            if (frame.Codec is not (MediaCodec.H264 or MediaCodec.DeflateBgra))
+                throw new NotSupportedException("Unsupported desktop preview codec");
+            client.ConfirmVideoPath(frame);
+            if (frame.Codec == MediaCodec.DeflateBgra && !bitmapMode)
+            {
+                output.Reset();
+                bitmapMode = true;
+            }
+            if (bitmapMode)
+            {
+                bitmap?.Dispose();
+                bitmap = decoder.DecodePooled(frame);
+                if (bitmap is null) return;
+                bitmapReceived = receivedAt;
+                bitmapSubmitted = false;
+                Metrics.Add("decode", bitmap.DecodeMilliseconds);
+                ReadbackBytes += checked((long)bitmap.Timing.ReadbackBytes);
+            }
+            else
+            {
+                try
+                {
+                    frame = reader.DecodePointer(frame);
+                    var decoded = output.Decode(decoder, frame, receivedAt, client.Video.TransportName);
+                    if (decoded is null) return;
+                    Metrics.Add("decode", decoded.DecodeMilliseconds);
+                    ReadbackBytes += checked((long)decoded.Timing.ReadbackBytes);
+                    output.ResetForGeneration(decoder);
+                    output.Initialize();
+                }
+                catch (System.Runtime.InteropServices.ExternalException) { Recover(); return; }
+            }
+            Draw(true);
+        }
+
+        void Recover()
+        {
+            output.Reset();
+            decoder.Dispose();
+            bitmapMode = ++recoveries > 1;
+            decoder = CreateDecoder(!bitmapMode);
+            Volatile.Write(ref _drawnViewport, null);
+            if (_recovery.TryRequest()) RequestKeyFrame();
+        }
 
         void Draw(bool fresh)
         {
-            if (!_visible || surface.Handle != hwnd || output.Retained is not { } retained || !Accept(retained.Frame)) return;
+            if (!_visible || !surface.Matches(hwnd, generation) || Token.IsCancellationRequested) return;
             var viewport = Volatile.Read(ref _viewport);
+            if (bitmapMode)
+            {
+                if (bitmap is null || !Accept(bitmap.Frame) || !BitmapOutput.Present(hwnd, bitmap, viewport)) return;
+                Commit(bitmap.Frame, bitmap.Metadata, viewport, bitmapReceived, !bitmapSubmitted);
+                bitmapSubmitted = true;
+                return;
+            }
+            if (output.Retained is not { } retained || !Accept(retained.Frame)) return;
+            try { DrawGpu(retained, viewport, fresh); }
+            catch (System.Runtime.InteropServices.ExternalException) { Recover(); }
+        }
+
+        void DrawGpu(DecodedSurface retained, ViewportOptions viewport, bool fresh)
+        {
             var before = output.Renderer!.Timing.Busy;
             if (!output.Present(viewport, true, out bool first))
             {
@@ -290,18 +405,23 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
                 }
                 return;
             }
-            var frame = retained.Frame;
-            if (!_visible || Token.IsCancellationRequested || !Accept(frame)) return;
+            Commit(retained.Frame, retained.Metadata, viewport, output.ReceivedAt, first);
+        }
+
+        void Commit(MediaFrame frame, CaptureMetadata metadata, ViewportOptions viewport, long receivedAt, bool first)
+        {
+            if (!_visible || !surface.Matches(hwnd, generation) || Token.IsCancellationRequested || !Accept(frame)) return;
             Volatile.Write(ref _drawnViewport, viewport);
             if (!first) return;
             surface.SetVideoSize(frame.Width, frame.Height);
-            surface.SetHostPointer(CaptureMetadataCodec.UsesHostPointer(frame.Metadata), retained.Metadata);
+            surface.SetHostPointer(CaptureMetadataCodec.UsesHostPointer(frame.Metadata), metadata);
             long now = Stopwatch.GetTimestamp();
             if (_lastSubmission != 0) Metrics.Add("frame_interval", Stopwatch.GetElapsedTime(_lastSubmission, now).TotalMilliseconds);
             _lastSubmission = now;
+            if (bitmapMode) BitmapFrames++;
             Submitted++;
             Metrics.Frame(frame.Data.Length);
-            Metrics.Add("video_submit_latency", Stopwatch.GetElapsedTime(output.ReceivedAt).TotalMilliseconds);
+            Metrics.Add("video_submit_latency", Stopwatch.GetElapsedTime(receivedAt).TotalMilliseconds);
             client.ReportVideoPresentation(frame);
             _audio?.VideoPresented(frame.Timestamp100Ns);
             _settings!.Presented(frame);

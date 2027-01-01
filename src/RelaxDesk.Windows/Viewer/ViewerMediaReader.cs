@@ -1,3 +1,4 @@
+using RelaxDesk.Windows.Capture;
 using RelaxDesk.Core.Connection;
 using RelaxDesk.Core.Media;
 
@@ -12,9 +13,58 @@ internal sealed class ViewerMediaReader(SessionClient connection, WaitHandle rep
     private WaitHandle[]? _wake;
     private Task<MediaFrame>? _pending;
     private Task? _notification;
-    internal bool Completed => _pending?.IsCompleted == true;
+    private readonly bool _capH264 = connection.Capabilities.Contains("h264");
+    private readonly bool _capHevc = connection.Capabilities.Contains(MediaProtocol.Hevc);
+    private readonly bool _capAv1 = connection.Capabilities.Contains(MediaProtocol.Av1);
+    private readonly bool _capH264444 = connection.Capabilities.Contains("h264-444");
+    private readonly bool _capHevc444 = connection.Capabilities.Contains(MediaProtocol.Hevc444);
+    private readonly bool _capDeflate = connection.Capabilities.Contains("deflate");
+    private readonly CaptureMetadataCodec.NativePointerDecoder _nativePointer = new();
 
-    internal void BeginRead()
+    internal readonly record struct WaitOptions(bool RetryBusy, bool PollOutput, bool Hdr = false);
+
+    internal void Run(Func<WaitOptions> prepare, Action repaintFrame, Action<MediaFrame> process,
+        Action? beforeRead = null, int frameLimit = 0)
+    {
+        int received = 0;
+        while (!cancellation.IsCancellationRequested)
+        {
+            BeginRead();
+            var options = prepare();
+            bool draw = WaitForRedraw(options.RetryBusy, options.PollOutput, options.Hdr);
+            if (cancellation.IsCancellationRequested) break;
+            if (draw) repaintFrame();
+            if (!_pending!.IsCompleted) continue;
+            beforeRead?.Invoke();
+            process(Take());
+            if (frameLimit > 0 && ++received >= frameLimit) break;
+        }
+    }
+
+    internal void Validate(MediaFrame frame)
+    {
+        bool codecNegotiated = frame.Codec switch
+        {
+            MediaCodec.H264 => _capH264,
+            MediaCodec.Hevc => _capHevc,
+            MediaCodec.Av1 => _capAv1,
+            MediaCodec.H264444 => _capH264444,
+            MediaCodec.Hevc444 => _capHevc444,
+            _ => _capDeflate
+        };
+        if (frame.HevcHdr && !connection.HevcHdrNegotiated || !codecNegotiated ||
+            (frame.Codec == MediaCodec.DeflateBgraTiles && !connection.SupportsLosslessRgbTiles) ||
+            (frame.Codec == MediaCodec.DeflateBgraDelta && !connection.SupportsLosslessRgbDelta))
+            throw new InvalidDataException("Unnegotiated codec");
+    }
+
+    internal MediaFrame DecodePointer(MediaFrame frame)
+    {
+        var metadata = _nativePointer.Decode(frame.Metadata);
+        return ReferenceEquals(metadata, frame.Metadata) ? frame : frame with { Metadata = metadata };
+    }
+
+    private void BeginRead()
     {
         if (_pending is not null) return;
         _pending = connection.Video.Read(cancellation);
@@ -23,14 +73,14 @@ internal sealed class ViewerMediaReader(SessionClient connection, WaitHandle rep
             _ready, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
     }
 
-    internal bool WaitForRedraw(bool retryBusy, bool pollOutput, bool hdr = false)
+    private bool WaitForRedraw(bool retryBusy, bool pollOutput, bool hdr = false)
     {
         _wake ??= [_ready, repaint, cancellation.WaitHandle];
         int signal = WaitHandle.WaitAny(_wake, retryBusy ? 12 : pollOutput ? 100 : hdr ? 1000 : Timeout.Infinite);
         return signal is 1 or WaitHandle.WaitTimeout;
     }
 
-    internal MediaFrame Take()
+    private MediaFrame Take()
     {
         var frame = _pending!.GetAwaiter().GetResult();
         _notification?.GetAwaiter().GetResult();

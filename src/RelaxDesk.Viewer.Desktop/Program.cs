@@ -11,6 +11,7 @@ internal sealed class Program : Application
     [STAThread]
     public static int Main(string[] args)
     {
+        if (args is ["--library-contracts"]) return DesktopLibraryContracts.Run();
         int result = AppBuilder.Configure<Program>().UsePlatformDetect().StartWithClassicDesktopLifetime(args);
         return args is ["--render-smoke"] ? Environment.ExitCode : result;
     }
@@ -21,7 +22,7 @@ internal sealed class Program : Application
     {
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
-            if (desktop.Args is not ["--hwnd-contracts"])
+            if (desktop.Args is not (["--hwnd-contracts"] or ["--viewer-replay", _, _]))
             {
                 var request = desktop.Args is ["--render-smoke"]
                     ? System.Text.Json.JsonSerializer.Deserialize<SmokeRequest>(Console.ReadLine() ?? "") ?? throw new InvalidDataException()
@@ -33,7 +34,41 @@ internal sealed class Program : Application
             var video = new VideoHost();
             var window = new Window { Title = "RelaxDesk · Avalonia", Width = 960, Height = 600, Content = video };
             desktop.MainWindow = window;
-            if (desktop.Args is ["--hwnd-contracts"])
+            if (desktop.Args is ["--viewer-replay", var path, var hash])
+            {
+                window.WindowState = WindowState.FullScreen;
+                var stop = new CancellationTokenSource();
+                bool finished = false;
+                window.Closing += (_, e) =>
+                {
+                    if (finished) return;
+                    e.Cancel = true;
+                    stop.Cancel();
+                };
+                window.Opened += async (_, _) =>
+                {
+                    int code = 0;
+                    try
+                    {
+                        await Task.Delay(150, stop.Token);
+                        var hwnd = video.Surface.Handle;
+                        await Task.Factory.StartNew(() => Windows.Verification.ViewerReplay.Play(path, hash, hwnd, "avalonia", stop.Token),
+                            stop.Token, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+                    }
+                    catch (Exception error)
+                    {
+                        Console.Error.WriteLine(error);
+                        code = 1;
+                    }
+                    finally
+                    {
+                        finished = true;
+                        stop.Dispose();
+                        desktop.Shutdown(code);
+                    }
+                };
+            }
+            else
                 window.Opened += async (_, _) =>
                 {
                     try

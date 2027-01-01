@@ -1,3 +1,6 @@
+using RelaxDesk.Core.Input;
+using RelaxDesk.Windows.Transport;
+using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text.Json;
 using Avalonia;
@@ -10,6 +13,7 @@ using RelaxDesk.Core.Display;
 using RelaxDesk.Core.Transport;
 using RelaxDesk.Windows.Viewer;
 using RelaxDesk.Windows.Media;
+using RelaxDesk.Windows.Connection;
 
 namespace RelaxDesk.Viewer.Desktop;
 
@@ -29,7 +33,15 @@ internal sealed class SessionWindow : Window
     private readonly VideoHost _video = new() { IsVisible = false };
     private readonly Slider _volume = new() { Minimum = 0, Maximum = 100, Value = 100, Width = 100 };
 
+    private readonly DesktopLibrary _library = new(Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RelaxDesk.Viewer.Desktop"));
+    private readonly CheckBox _remember = new() { Content = "保存此电脑和已核对的指纹" };
+    private readonly StackPanel _devices = new() { Spacing = 8 };
+    private readonly TextBox _search = new() { PlaceholderText = "搜索名称或地址" };
+    private SavedComputer[] _entries = [];
     private DesktopAttempt? _current;
+    private CancellationTokenSource? _lifetime;
+    private bool _disconnecting;
     private bool _closing;
 
     internal SessionWindow(SmokeRequest? smoke)
@@ -39,12 +51,11 @@ internal sealed class SessionWindow : Window
         Height = 740;
         MinWidth = 880;
         Background = new SolidColorBrush(Color.Parse("#F2F5F9"));
-        _host.Width = _user.Width = _password.Width = _connect.Width = 344;
+        _user.Width = _password.Width = _connect.Width = 344;
         _host.PlaceholderText = "例如 192.168.1.10";
         _connect.HorizontalContentAlignment = HorizontalAlignment.Center;
         _connect.Classes.Add("accent");
         var address = new Grid { ColumnDefinitions = new("*,12,82") };
-        _host.Width = double.NaN;
         address.Children.Add(_host);
         Grid.SetColumn(_port, 2);
         address.Children.Add(_port);
@@ -63,17 +74,47 @@ internal sealed class SessionWindow : Window
             {
                 new TextBlock { Text = "RelaxDesk", FontSize = 26, FontWeight = FontWeight.SemiBold },
                 new TextBlock { Text = "连接局域网电脑", FontSize = 17 },
-                new TextBlock { Text = "主机地址和端口" }, address, _user, _password, _connect,
-                new TextBlock { Text = "每次连接都需核对主机指纹。密码仅用于本次登录。", FontSize = 12, TextWrapping = TextWrapping.Wrap }
+                new TextBlock { Text = "主机地址和端口" }, address, _user, _password, _remember, _connect,
+                new TextBlock { Text = "首次连接请核对主机指纹。密码仅用于本次登录。", FontSize = 12, TextWrapping = TextWrapping.Wrap }
             }
             }
         };
-        var full = new Button { Content = "全屏", IsVisible = false };
-        full.Click += (_, _) =>
+        var library = new StackPanel
         {
+            Width = 320,
+            MaxHeight = 490,
+            VerticalAlignment = VerticalAlignment.Center,
+            Spacing = 16,
+            Children =
+            {
+                new TextBlock { Text = "已保存的电脑", FontSize = 20, FontWeight = FontWeight.SemiBold },
+                _search, new ScrollViewer { MaxHeight = 370, Content = _devices }
+            }
+        };
+        var home = new ScrollViewer
+        {
+            Content = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+                Spacing = 40,
+                Children = { library, login }
+            }
+        };
+        _search.TextChanged += (_, _) => ShowDevices();
+        if (smoke is null) RefreshDevices();
+        var full = new Button { Content = "全屏", IsVisible = false };
+        full.Click += (_, _) => ToggleFull();
+        _video.ToggleFullscreen = ToggleFull;
+        _video.FocusToolbar = () => _stop.Focus();
+        _video.Surface.LetWindowsHandleKey = (key, flags, _) => RemoteKeyboardKeys.IsLocalWindowsShortcut(key, flags);
+        void ToggleFull()
+        {
+            if (_current is null) return;
             WindowState = WindowState == WindowState.FullScreen ? WindowState.Normal : WindowState.FullScreen;
             full.Content = WindowState == WindowState.FullScreen ? "退出全屏" : "全屏";
-        };
+        }
         var audio = new StackPanel
         {
             IsVisible = false,
@@ -99,7 +140,24 @@ internal sealed class SessionWindow : Window
             }
             else _status.Text = "已请求调整画质";
         };
-        var controls = new WrapPanel { IsVisible = false, Children = { full, zoom, quality, audio, _screens } };
+        var sendText = new Button { Content = "输入文字" };
+        sendText.Click += async (_, _) =>
+        {
+            if (_current is not { } attempt) return;
+            var input = new TextBox { MaxLength = InputProtocol.MaximumTextUnits, AcceptsReturn = true, MinHeight = 90 };
+            try
+            {
+                if (await Prompt("在本机完成输入法组词后发送", "", input, attempt.Token, "发送") && _current == attempt)
+                {
+                    if (!InputProtocol.TextValid(input.Text) || !attempt.TryInput(new("text", Text: input.Text)))
+                        _status.Text = "文字未发送，请检查内容和会话状态";
+                    else _video.Surface.FocusInput();
+                }
+            }
+            catch (OperationCanceledException) { }
+            finally { input.Text = ""; }
+        };
+        var controls = new WrapPanel { IsVisible = false, Children = { full, zoom, quality, sendText, audio, _screens } };
         var bar = new StackPanel
         {
             Margin = new Thickness(14, 10),
@@ -109,7 +167,7 @@ internal sealed class SessionWindow : Window
                 Children = { _stop, _status } }, controls }
         };
         DockPanel.SetDock(bar, Dock.Top);
-        Content = new DockPanel { Children = { bar, new Grid { Children = { login, _video } } } };
+        Content = new DockPanel { Children = { bar, new Grid { Children = { home, _video } } } };
         _connect.Click += async (_, _) =>
         {
             if (string.IsNullOrWhiteSpace(_host.Text) || !int.TryParse(_port.Text, out int port) || port is < 1 or > 65535 ||
@@ -118,12 +176,18 @@ internal sealed class SessionWindow : Window
                 _status.Text = "请检查地址、端口、用户名和密码";
                 return;
             }
-            login.IsVisible = false;
+            if (!ConnectionHistory.TryEndpoint(_host.Text.Trim(), port, out var endpoint))
+            {
+                _status.Text = "请输入有效的主机地址";
+                return;
+            }
+            home.IsVisible = false;
             zoom.SelectedIndex = 0;
             quality.SelectedIndex = -1;
             _stop.IsVisible = controls.IsVisible = full.IsVisible = audio.IsVisible = true;
-            await Connect(_host.Text.Trim(), port, null);
-            login.IsVisible = true;
+            await Connect(endpoint.Address, endpoint.Port, null);
+            RefreshDevices();
+            home.IsVisible = true;
             _stop.IsVisible = controls.IsVisible = full.IsVisible = audio.IsVisible = false;
             if (WindowState == WindowState.FullScreen) WindowState = WindowState.Normal;
             full.Content = "全屏";
@@ -133,7 +197,7 @@ internal sealed class SessionWindow : Window
         _stop.Click += (_, _) => Disconnect();
         Closing += (_, e) =>
         {
-            if (_current is null) return;
+            if (_lifetime is null) return;
             e.Cancel = true;
             _closing = true;
             Disconnect();
@@ -144,7 +208,7 @@ internal sealed class SessionWindow : Window
         };
         if (smoke is not null)
         {
-            login.IsVisible = bar.IsVisible = false;
+            home.IsVisible = bar.IsVisible = false;
             WindowState = WindowState.FullScreen;
             Opened += async (_, _) =>
             {
@@ -156,109 +220,227 @@ internal sealed class SessionWindow : Window
         }
     }
 
+    private void RefreshDevices()
+    {
+        try { _entries = _library.Load(); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException or JsonException or NotSupportedException)
+        {
+            _entries = [];
+            _status.Text = "设备库不可用，请检查当前用户的数据目录";
+        }
+        ShowDevices();
+    }
+
+    private void ShowDevices()
+    {
+        _devices.Children.Clear();
+        var query = _search.Text?.Trim() ?? "";
+        foreach (var entry in _entries)
+        {
+            if (entry.Endpoint is not { } endpoint ||
+                !entry.Address.Contains(query, StringComparison.OrdinalIgnoreCase) &&
+                !entry.Name.Contains(query, StringComparison.OrdinalIgnoreCase)) continue;
+            var select = new Button { Content = entry.Address, Width = 230 };
+            select.Click += (_, _) =>
+            {
+                _host.Text = endpoint.Address;
+                _port.Text = endpoint.Port.ToString();
+                _user.Text = entry.UserName;
+                _password.Text = "";
+                _remember.IsChecked = true;
+                _password.Focus();
+            };
+            var remove = new Button { Content = "移除" };
+            remove.Click += async (_, _) =>
+            {
+                if (!await Prompt("移除电脑并撤销本地指纹信任", entry.Address, null, CancellationToken.None, "移除")) return;
+                try { _library.Forget(entry); }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException or JsonException)
+                { _status.Text = "未能撤销信任，请重新检查设备记录"; }
+                RefreshDevices();
+            };
+            _devices.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { select, remove } });
+        }
+        if (_devices.Children.Count == 0)
+            _devices.Children.Add(new TextBlock { Text = _entries.Length == 0 ? "尚未保存电脑" : "没有匹配的电脑" });
+    }
+
     private void Disconnect()
     {
+        _disconnecting = true;
         _video.Surface.ReleaseInputCapture();
         if (_current is { } attempt) _ = attempt.Disconnect();
+        else _lifetime?.Cancel();
     }
 
     private async Task<int> Connect(string host, int port, SmokeRequest? smoke)
     {
-        _video.IsVisible = true;
-        var surface = _video.Surface;
-        using var client = new SessionClient
-        {
-            ClientPlatform = "Windows",
-            Network = NetworkMode.Tcp,
-            RequestPointerCompression = true,
-            OpenDeviceKey = smoke is null ? () => ECDsa.Create(ECCurve.NamedCurves.nistP256) : null,
-            RequestTotp = ct => Dispatcher.UIThread.InvokeAsync(() => Totp(ct))
-        };
-        DesktopAttempt? active = null;
-        using var attempt = active = new DesktopAttempt(client, surface, a => Dispatcher.UIThread.Post(a), Ready, smoke?.Frames ?? 0);
-        _current = attempt;
-        _status.Text = "正在连接，等待身份验证和主机批准…";
-        _stop.Content = "取消";
-        attempt.SetVolume(_volume.Value / 100);
-        surface.InputFocusLost = attempt.Release;
-        surface.InputCaptureLost = attempt.ReleaseButtons;
-        surface.RenderInvalidated = attempt.Redraw;
-        surface.InputBacklogExceeded = attempt.Stop;
-        surface.RichInput = attempt.Input;
+        using var lifetime = new CancellationTokenSource();
+        using var key = smoke is null ? CngKey.Create(CngAlgorithm.ECDsaP256) : null;
+        var recovery = new ViewerRecovery();
+        var password = _password.Text ?? "";
+        _password.Text = "";
+        var user = _user.Text?.Trim() ?? "";
+        string? approved = null;
+        bool rememberedIdentity = false;
+        _lifetime = lifetime;
+        _disconnecting = false;
         try
         {
-            if (smoke is null)
+            while (true)
             {
-                var password = _password.Text!;
-                _password.Text = "";
-                await client.ConnectWithPassword(host, port, "", _user.Text!.Trim(), password,
-                    (pin, ct) => Dispatcher.UIThread.InvokeAsync(() => Confirm(pin, ct)), attempt.Token);
-            }
-            else
-            {
-                if (host != "127.0.0.1" || !smoke.RequireGpu || smoke.Frames is < 1 or > 1800 ||
-                    string.IsNullOrEmpty(smoke.Fingerprint) || string.IsNullOrEmpty(smoke.Token)) throw new InvalidDataException();
-                await client.Connect(host, port, smoke.Fingerprint, smoke.Token, attempt.Token);
-            }
-            await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
-            await attempt.Run();
-            if (smoke is not null)
-            {
-                Content = null;
-                await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
-                bool released = GraphicsDiagnostics.Resources().Empty;
-                bool pass = released && attempt.ReadbackBytes == 0 && attempt.Submitted >= smoke.Frames * .9 && attempt.Received == smoke.Frames;
-                Console.WriteLine("viewer_result " + JsonSerializer.Serialize(new
+                try { return await RunAttempt(); }
+                catch (Exception error) when (smoke is null && !_disconnecting && approved is not null &&
+                    !lifetime.IsCancellationRequested && recovery.Evaluate(error, true, true).Allowed)
                 {
-                    client = "avalonia",
-                    pid = Environment.ProcessId,
-                    scenario = "gpu",
-                    renderer = "d3d11",
-                    received = attempt.Received,
-                    submitted = attempt.Submitted
-                }));
-                Console.WriteLine((pass ? "PASS Avalonia " : "FAIL Avalonia ") + $"renderer=d3d11 gpu_frames={attempt.Submitted} cpu_frames=0 full_frame_readback_bytes={attempt.ReadbackBytes} gpu_busy={attempt.Busy} resources_empty={released} received_frames={attempt.Received} " +
-                    attempt.Metrics.Report(attempt.Received - attempt.Submitted, 0));
-                return pass ? 0 : 1;
+                    var delay = recovery.Schedule(error);
+                    var remaining = ConnectionRecovery.RecoveryWindow - recovery.Elapsed;
+                    if (delay is null || remaining <= TimeSpan.Zero) throw;
+                    lifetime.CancelAfter(remaining);
+                    _status.Text = $"网络中断，正在重连（第 {recovery.Retry} 次）";
+                    _screens.Children.Clear();
+                    await Task.Delay(delay.Value, lifetime.Token);
+                }
             }
-            _status.Text = "已断开";
-            return 0;
         }
-        catch (OperationCanceledException) when (attempt.Token.IsCancellationRequested)
+        catch (OperationCanceledException)
         {
-            _status.Text = "已断开";
+            _status.Text = lifetime.IsCancellationRequested && !_disconnecting ? "恢复连接超时" : "已断开";
             return smoke is null ? 0 : 1;
         }
         catch (Exception error)
         {
-            _status.Text = $"连接失败 · {error.GetType().Name}";
+            _status.Text = error switch
+            {
+                RemoteSessionEndedException { Reason: SessionEndReason.ReplacedByViewer } => "会话已被其他连接端接管",
+                RemoteSessionEndedException => "主机已结束会话",
+                HostConsentRejectedException => "主机拒绝了连接请求",
+                System.Security.Authentication.AuthenticationException => "身份验证失败，请核对主机指纹和登录信息",
+                _ => $"连接失败 · {error.GetType().Name}"
+            };
             if (smoke is not null) Console.Error.WriteLine(error.GetType().Name + " " + error.StackTrace);
             return 1;
         }
-        finally
+        finally { _lifetime = null; }
+
+        async Task<int> RunAttempt()
         {
-            _current = null;
-            _video.IsVisible = false;
-            surface.RichInput = null;
-            surface.InputBacklogExceeded = surface.InputFocusLost = surface.InputCaptureLost = surface.RenderInvalidated = null;
-            surface.ReleaseInputCapture();
-            surface.SetHostPointer(false);
+            lifetime.Token.ThrowIfCancellationRequested();
+            long connectedAt = 0;
+            _video.IsVisible = true;
+            var surface = _video.Surface;
+            DesktopAttempt? active = null;
+            var defaults = ViewerPreferences.OfficeDefaults;
+            var reorder = ViewerReorder.FromEnvironment(defaults.AdaptiveVideoReorder);
+            bool auto = smoke is null && WindowsQuicDatagrams.ReadTlsProvider() is not null;
+            using var client = new SessionClient
+            {
+                ClientPlatform = "Windows",
+                Network = auto ? NetworkMode.Auto : NetworkMode.Tcp,
+                ConnectQuic = auto ? WindowsQuicDatagrams.Connect : null,
+                RequestTcpVideoRebind = true,
+                RequestKeyFrameRepair = auto,
+                RequestPredictionParityBudgetPercent = auto ? defaults.PredictionParityBudgetPercent : 0,
+                AdaptiveReorder = reorder.Adaptive,
+                ReorderBudget = reorder.WindowMs == 0 ? null : frame => active?.ReorderBudget(frame, reorder) ?? 0,
+                VideoBootstrapStalled = auto ? () => active?.BootstrapStalled() == true : null,
+                ProtectControlOnVideoFallback = auto,
+                RequestPointerCompression = true,
+                OpenDeviceKey = key is null ? null : () => new ECDsaCng(key),
+                RequestTotp = ct => Dispatcher.UIThread.InvokeAsync(() => Totp(ct))
+            };
+            using var attempt = active = new DesktopAttempt(client, surface, a => Dispatcher.UIThread.Post(a), Ready, smoke?.Frames ?? 0);
+            using var registration = lifetime.Token.Register(attempt.Stop);
+            _current = attempt;
+            _status.Text = "正在连接，等待身份验证和主机批准…";
+            _stop.Content = "取消";
+            attempt.SetVolume(_volume.Value / 100);
+            surface.InputFocusLost = attempt.Release;
+            surface.InputCaptureLost = attempt.ReleaseButtons;
+            surface.RenderInvalidated = attempt.Redraw;
+            surface.InputBacklogExceeded = attempt.Stop;
+            surface.RichInput = attempt.Input;
+            try
+            {
+                if (smoke is null)
+                {
+                    var endpoint = new ConnectionEndpoint(host, port);
+                    var saved = _library.Load().SingleOrDefault(item => item.Endpoint == endpoint);
+                    if (approved is not null && (rememberedIdentity || saved is not null) && saved?.VerifiedHostFingerprint != approved)
+                        throw new System.Security.Authentication.AuthenticationException("Saved identity changed");
+                    var pin = approved ?? saved?.VerifiedHostFingerprint ?? "";
+                    await client.ConnectWithPassword(host, port, pin, user, password,
+                        (presented, ct) => Dispatcher.UIThread.InvokeAsync(() => Confirm(presented, ct)),
+                        attempt.Token, reconnectOnly: approved is not null);
+                    attempt.Token.ThrowIfCancellationRequested();
+                    if (approved is null && (saved is not null || _remember.IsChecked == true))
+                    {
+                        _library.Remember(endpoint, user, client.VerifiedFingerprint, saved);
+                        rememberedIdentity = true;
+                    }
+                    approved = client.VerifiedFingerprint;
+                    connectedAt = Stopwatch.GetTimestamp();
+                    lifetime.CancelAfter(Timeout.InfiniteTimeSpan);
+                }
+                else
+                {
+                    if (host != "127.0.0.1" || smoke.Frames is < 1 or > 1800 ||
+                        string.IsNullOrEmpty(smoke.Fingerprint) || string.IsNullOrEmpty(smoke.Token)) throw new InvalidDataException();
+                    await client.Connect(host, port, smoke.Fingerprint, smoke.Token, attempt.Token);
+                }
+                await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+                await attempt.Run();
+                if (smoke is not null)
+                {
+                    Content = null;
+                    await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+                    bool released = GraphicsDiagnostics.Resources().Empty;
+                    string renderer = attempt.BitmapFrames == 0 ? "d3d11" : "cpu-or-fallback";
+                    bool pass = released && (!smoke.RequireGpu || attempt.BitmapFrames == 0 && attempt.ReadbackBytes == 0) && attempt.Submitted >= smoke.Frames * .9 && attempt.Received == smoke.Frames;
+                    Console.WriteLine("viewer_result " + JsonSerializer.Serialize(new
+                    {
+                        client = "avalonia",
+                        pid = Environment.ProcessId,
+                        scenario = smoke.RequireGpu ? "gpu" : "compatibility",
+                        renderer,
+                        received = attempt.Received,
+                        submitted = attempt.Submitted
+                    }));
+                    Console.WriteLine((pass ? "PASS Avalonia " : "FAIL Avalonia ") + $"renderer={renderer} gpu_frames={attempt.Submitted - attempt.BitmapFrames} cpu_frames={attempt.BitmapFrames} full_frame_readback_bytes={attempt.ReadbackBytes} gpu_busy={attempt.Busy} resources_empty={released} received_frames={attempt.Received} " +
+                        attempt.Metrics.Report(attempt.Received - attempt.Submitted, 0));
+                    return pass ? 0 : 1;
+                }
+                _status.Text = "已断开";
+                return 0;
+            }
+            finally
+            {
+                if (connectedAt != 0 && attempt.Received > 0 && Stopwatch.GetElapsedTime(connectedAt) >= TimeSpan.FromSeconds(30))
+                    recovery.Stable();
+                _current = null;
+                _video.IsVisible = false;
+                surface.RichInput = null;
+                surface.InputBacklogExceeded = surface.InputFocusLost = surface.InputCaptureLost = surface.RenderInvalidated = null;
+                surface.ReleaseInputCapture();
+                surface.SetHostPointer(false);
+            }
+
+            void Ready(DisplaySessionInfo? state)
+            {
+                if (active is null || _current != active || active.Token.IsCancellationRequested || state is null) return;
+                _status.Text = active.BitmapFrames > 0 ? "已连接 · 兼容显示" : "已连接 · H.264";
+                _stop.Content = "断开";
+                _screens.Children.Clear();
+                foreach (var id in state.Allowed)
+                {
+                    var button = new Button { Content = id, IsEnabled = id != state.Selected };
+                    button.Click += (_, _) => active.Select(id);
+                    _screens.Children.Add(button);
+                }
+                surface.FocusInput();
+            }
         }
 
-        void Ready(DisplaySessionInfo? state)
-        {
-            if (active is null || _current != active || active.Token.IsCancellationRequested || state is null) return;
-            _status.Text = "已连接 · H.264";
-            _stop.Content = "断开";
-            _screens.Children.Clear();
-            foreach (var id in state.Allowed)
-            {
-                var button = new Button { Content = id, IsEnabled = id != state.Selected };
-                button.Click += (_, _) => active.Select(id);
-                _screens.Children.Add(button);
-            }
-            surface.FocusInput();
-        }
     }
 
     private async Task<bool> Confirm(string pin, CancellationToken ct) =>
@@ -270,7 +452,7 @@ internal sealed class SessionWindow : Window
         return await Prompt("输入动态验证码", "", code, ct) ? new(code.Text ?? "", false) : null;
     }
 
-    private async Task<bool> Prompt(string title, string text, TextBox? field, CancellationToken ct)
+    private async Task<bool> Prompt(string title, string text, TextBox? field, CancellationToken ct, string? accept = null)
     {
         ct.ThrowIfCancellationRequested();
         var panel = new StackPanel { Margin = new Thickness(20), Spacing = 14 };
@@ -284,7 +466,7 @@ internal sealed class SessionWindow : Window
         };
         if (field is null) panel.Children.Add(new SelectableTextBlock { Text = text, TextWrapping = Avalonia.Media.TextWrapping.Wrap });
         else panel.Children.Add(field);
-        var yes = new Button { Content = field is null ? "指纹完全一致，继续" : "验证" };
+        var yes = new Button { Content = accept ?? (field is null ? "指纹完全一致，继续" : "验证") };
         var no = new Button { Content = "取消" };
         yes.Click += (_, _) => dialog.Close(true);
         no.Click += (_, _) => dialog.Close(false);

@@ -9,6 +9,8 @@ namespace RelaxDesk.Windows.Viewer;
 internal sealed class NativeVideoSurface(Action<Action> post, Action focusHost, Action<Exception> cursorError)
 {
     private long _generation;
+    internal long Generation => Volatile.Read(ref _generation);
+    internal bool Matches(nint hwnd, long generation) => hwnd != 0 && Handle == hwnd && Generation == generation;
     internal nint Handle { get; private set; }
     public Action<int, bool, int, int>? Input;
     public Action<RemoteInput>? RichInput;
@@ -96,7 +98,9 @@ internal sealed class NativeVideoSurface(Action<Action> post, Action focusHost, 
         return child;
     }
 
-    internal void Destroy(nint hwnd)
+    internal void Destroy(nint hwnd) => Detach(hwnd, destroy: true);
+
+    internal void Detach(nint hwnd, bool destroy)
     {
         if (hwnd == 0 || hwnd != Handle) return;
         Interlocked.Increment(ref _generation);
@@ -109,13 +113,13 @@ internal sealed class NativeVideoSurface(Action<Action> post, Action focusHost, 
         _keyboardOwned = false;
         if (_previousIme != 0) { ImmAssociateContext(hwnd, _previousIme); _previousIme = 0; }
         Handle = 0;
-        GraphicsDiagnostics.DestroyChildWindow(hwnd);
+        if (destroy) GraphicsDiagnostics.DestroyChildWindow(hwnd);
     }
 
     private void FocusRemoteKeyboard()
     {
-        // Calling Keyboard.Focus(this) when the child HWND already owns focus moves
-        // Win32 focus back to the parent WPF window (WM_KILLFOCUS), which would
+        // Focusing the parent control while its child owns focus would send
+        // WM_KILLFOCUS to the remote surface and
         // spuriously release held modifier keys (Ctrl/Shift/Alt) and mouse buttons
         // right before a click or multi-button chord.
         if (Handle == 0 || OwnsKeyboard) return;
@@ -463,8 +467,7 @@ internal sealed class NativeVideoSurface(Action<Action> post, Action focusHost, 
                 handled = RouteKeyboard(hwnd, message, wParam, lParam);
                 break;
         }
-        // HwndHost enforces layout geometry on WM_WINDOWPOSCHANGING and clears
-        // its HWND on WM_NCDESTROY. Skipping the base loses both contracts.
+        // The framework adapter must forward unhandled layout and teardown messages.
         return 0;
     }
 }

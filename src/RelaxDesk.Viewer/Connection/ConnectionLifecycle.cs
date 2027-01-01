@@ -1,3 +1,4 @@
+using RelaxDesk.Windows.Viewer;
 using RelaxDesk.SharedUI;
 using System.Diagnostics;
 using System.IO;
@@ -117,16 +118,15 @@ public sealed partial class ViewerWindow
         using var lifetime = new CancellationTokenSource(); _connectionRun = lifetime;
         _connectionEnded = new(TaskCreationOptions.RunContinuationsAsynchronously);
         connect.IsEnabled = connectionCard.IsEnabled = false; disconnect.IsEnabled = true;
-        string? approvedPin = null; int retry = 0, pendingAdmissions = 0;
-        bool recoveringDesktop = false, recoveringNetwork = false;
-        Stopwatch? outage = null;
+        string? approvedPin = null;
+        var recovery = new ViewerRecovery();
         using var recoveryBudget = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
         try
         {
             while (true)
             {
                 var result = await connectAttempt(target, approvedPin,
-                    retry > 0 ? recoveryBudget.Token : lifetime.Token, () =>
+                    recovery.Retry > 0 ? recoveryBudget.Token : lifetime.Token, () =>
                     {
                         recoveryBudget.CancelAfter(Timeout.InfiniteTimeSpan);
                         if (_smoke?.BitmapProbeCodec is not null || _smoke?.GatewayProbe == true) return;
@@ -146,7 +146,7 @@ public sealed partial class ViewerWindow
                     approvedPin = result.Pin;
                     target = target with { Token = target.UserName is null ? "" : target.Token, Pin = approvedPin, Features = result.Features, FullScreen = result.FullScreen };
                     // Briefly successful handshakes must not permit endless reconnect loops.
-                    if (result.Stable) { retry = 0; outage = null; recoveringDesktop = false; recoveringNetwork = false; }
+                    if (result.Stable) recovery.Stable();
                 }
                 if (lifetime.IsCancellationRequested) { SetConnectionPhase(ConnectionPhase.Disconnected); break; }
                 if (recoveryBudget.IsCancellationRequested)
@@ -166,15 +166,12 @@ public sealed partial class ViewerWindow
                     ViewerSessionLog.Record("signin-desktop-wait");
                 }
                 bool signingIn = target.ResumeSignInGrant.HasValue;
-                var transportRecovery = ConnectionRecovery.EvaluateTransportFailure(result.Error, approvedPin is not null,
-                    result.RequiresTcpRecovery, recoveringNetwork, result.RouteChanged, target.Relay is not null);
-                recoveringNetwork = transportRecovery.RecoveringNetwork;
+                var (transportRecovery, retryAllowed) = recovery.Evaluate(result.Error, approvedPin is not null,
+                    target.UserName is not null, signingIn, result.RequiresTcpRecovery, result.RouteChanged, target.Relay is not null);
                 if (transportRecovery.ForceTcp && target.Network != NetworkMode.Udp)
                     target = target with { RecoverUdpAfterTcpReconnect = target.RecoverUdpAfterTcpReconnect ||
                         target.Network == NetworkMode.Auto, Network = NetworkMode.Tcp };
-                bool retryDesktop = target.UserName is not null && ConnectionRecovery.CanRetryDesktop(result.Error, recoveringDesktop);
-                bool retryAllowed = signingIn ? ConnectionRecovery.CanRetrySignIn(result.Error) : retryDesktop || transportRecovery.Retry;
-                bool probeRetry = _smoke is { GatewayProbe: true, RequireUdp: true } && retry == 0 && transportRecovery.Retry;
+                bool probeRetry = _smoke is { GatewayProbe: true, RequireUdp: true } && recovery.Retry == 0 && transportRecovery.Retry;
                 if (approvedPin is null || !PipelineAllowsReconnect || !retryAllowed || (_smoke is not null && !_smoke.ReconnectTest && !probeRetry))
                 {
                     SetConnectionPhase(result.Error is RemoteSessionEndedException ? ConnectionPhase.Disconnected : ConnectionPhase.Failed);
@@ -220,20 +217,15 @@ public sealed partial class ViewerWindow
                     if (result.Error is not RemoteSessionEndedException && PipelineFailureText is { } pipelineText) status.Text = pipelineText;
                     break;
                 }
-                if (outage is null) outage = Stopwatch.StartNew();
-                recoveringDesktop |= retryDesktop;
-                retry++;
-                if (signingIn && result.Error is HostAdmissionException) pendingAdmissions++;
-                var delay = signingIn ? ConnectionRecovery.SignInDelay(retry, outage.Elapsed, pendingAdmissions)
-                    : ConnectionRecovery.Delay(retry, outage.Elapsed, Random.Shared.NextDouble());
+                var delay = recovery.Schedule(result.Error, signingIn);
                 if (delay is null || recoveryBudget.IsCancellationRequested)
                 { SetConnectionPhase(ConnectionPhase.Failed); LocalizedText.Bind(status,"Text","Ui.ConnectionLifecycle.Text434"); break; }
-                var remaining = ConnectionRecovery.RecoveryWindow - outage.Elapsed;
+                var remaining = ConnectionRecovery.RecoveryWindow - recovery.Elapsed;
                 if (remaining <= TimeSpan.Zero)
                 { SetConnectionPhase(ConnectionPhase.Failed); LocalizedText.Bind(status,"Text","Ui.ConnectionLifecycle.Text433"); break; }
                 recoveryBudget.CancelAfter(remaining);
                 SetConnectionPhase(ConnectionPhase.Reconnecting);
-                LocalizedText.Bind(status,"Text","Ui.ConnectionLifecycle.Text486",delay.Value.TotalSeconds,retry,signingIn ? ConnectionRecovery.SignInRetries : ConnectionRecovery.MaximumRetries);
+                LocalizedText.Bind(status,"Text","Ui.ConnectionLifecycle.Text486",delay.Value.TotalSeconds,recovery.Retry,signingIn ? ConnectionRecovery.SignInRetries : ConnectionRecovery.MaximumRetries);
                 ViewerSessionLog.Record("reconnect-wait");
                 await Task.Delay(delay.Value, recoveryBudget.Token);
             }
