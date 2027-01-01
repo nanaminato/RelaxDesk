@@ -49,6 +49,23 @@ public sealed class WindowsDisplaySelection
     private readonly Dictionary<string, (DisplayInfo Geometry, uint Bit)> _geometryById;
     public DisplayInfo[] Topology=>_snapshot.ToArray();
     public WindowsDisplaySelection Select(string device)=>new(_snapshot,device);
+    internal WindowsDisplaySelection RefreshInputGeometry(DisplayInfo[] current)
+    {
+        if (MatchesApproved(current)) return this;
+        var next = new WindowsDisplaySelection(current, Device);
+        // A geometry update must not grant access to a replacement output.
+        foreach (var output in _snapshot)
+        {
+            if (Device != "all" && output.Id != Device) continue;
+            if (output.Identity is null ||
+                current.Count(d => d.Identity == output.Identity) != 1 ||
+                !current.Any(d => d.Id == output.Id && d.Identity == output.Identity))
+                throw new DisplayTopologyChangedException(current);
+        }
+        if (Device == "all" && current.Length != _snapshot.Length)
+            throw new DisplayTopologyChangedException(current);
+        return next;
+    }
     public WindowsDisplaySelection(string? device):this(WindowsDisplays.Enumerate(),device){}
     public static WindowsDisplaySelection ForSharing(string? device, out bool independentOnly, string? expectedIdentity = null)
     {

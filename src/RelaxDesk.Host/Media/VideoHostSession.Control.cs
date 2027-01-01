@@ -62,6 +62,7 @@ internal static partial class VideoHostSession
         {
             using var directControl = _prepareDirectControl ? await PrepareDirectControlAsync() : null;
             if (_prepareDirectControl && _stopAttachmentListener) listener.Stop();
+            var lastInputSelection = _displays?.Active;
             var directControlMigration = directControl is null ? null : new DirectControlMigration(_controlTraffic,
                 new TrafficAccountingStream(directControl.Stream, sharedCounters: _controlCounters), host: true, _session!.Token, ReleaseControlInput);
             _directControlReady?.TrySetResult(directControlMigration);
@@ -112,7 +113,15 @@ internal static partial class VideoHostSession
                         break;
                     }
                     case "display-configured-v2":
-                        _displays!.Switch.ConfirmConfiguration(packet.DisplayGeneration);
+                        if (_displays!.Switch.ConfirmConfiguration(packet.DisplayGeneration) &&
+                            elevated is not null && _displays.Active is { } active &&
+                            active.Device == _elevatedDisplay && !ReferenceEquals(active, lastInputSelection))
+                        {
+                            // Rebind even when a mode change kept the same Windows device name.
+                            await elevated.SelectDisplay(active.Device, _session!.Token);
+                            lastInputSelection = active;
+                            HostSessionLog.Write($"input_display_refresh_sent generation={packet.DisplayGeneration}");
+                        }
                         break;
                     case "display-ready-v2":
                         if (_displays!.Switch.Confirm(packet.DisplayGeneration) && elevated?.Desktop is { } serviceDesktop &&

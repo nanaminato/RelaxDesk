@@ -61,6 +61,24 @@ public static class DisplayContracts
             try{input.Inject(new("move",X:65535));throw new InvalidOperationException("Stale input injected");}catch(IOException){Check(sends.Count==2);}
             input.ReleaseAll();Check(sends.Count==3&&input.HeldCount==0&&WindowsInputPlan.IsUp(sends[^1][0]));
         }
+        var original = primary with { Identity = new string('a', 64), Bounds = new(0, 0, 2560, 1440) };
+        var target = new WindowsDisplaySelection([original], original.Id);
+        var resized = original with { Bounds = new(0, 0, 1920, 1080) };
+        var events = new List<NativeInput>();
+        using (var worker = new WindowsInputSession(batch => { events.AddRange(batch); return (uint)batch.Length; },
+            () => { }, () => { target.EnsureCurrent([resized]); return target.InputGeometry; }))
+        {
+            try { worker.Inject(new("key", VirtualKey: 65)); throw new InvalidOperationException("Stale key accepted"); }
+            catch (DisplayTopologyChangedException) { Check(events.Count == 0); }
+            target = target.RefreshInputGeometry([resized]);
+            worker.Inject(new("move", X: 65535, Y: 65535));
+            worker.Inject(new("key", VirtualKey: 65));
+            Check(target.Bounds == resized.Bounds && events.Count == 2);
+            worker.ReleaseAll();
+        }
+        Check(target.RefreshInputGeometry([original]).Bounds == original.Bounds);
+        try { target.RefreshInputGeometry([resized with { Identity = new string('b', 64) }]); throw new InvalidOperationException("Replacement accepted"); }
+        catch (DisplayTopologyChangedException) { Check(true); }
         Check(DisplayDeviceIdentities.StructureSizes.SequenceEqual(new[]{72,64,20,84,420}));
         var identities=DisplayDeviceIdentities.Read(out int identityStatus);Check(identities.Values.All(value=>value.Length==64&&value.All(char.IsAsciiHexDigit)));
         var before=GraphicsDiagnostics.Resources();var clock=Stopwatch.StartNew();var actual=WindowsDisplays.Enumerate();Check(actual.Length>0);var actualSelection=new WindowsDisplaySelection(actual,null);actualSelection.EnsureCurrent();Check(true);

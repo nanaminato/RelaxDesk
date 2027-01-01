@@ -190,7 +190,17 @@ public static class ServiceDesktopWorker
         {
             var currentSelection = Volatile.Read(ref selection);
             bool sameDevice = currentSelection.Device == device;
-            if (sameDevice && (!refreshDefaultGeometry || consolePrimaryIdentity is null)) return;
+            if (sameDevice && !refreshDefaultGeometry) return;
+            if (sameDevice && consolePrimaryIdentity is null)
+            {
+                // Only the ordered input channel signals a new approved layout.
+                // Capture polls the device every frame, before Viewer acknowledgement.
+                if (isCaptureThread) return;
+                var refreshed = currentSelection.RefreshInputGeometry(WindowsDisplays.Enumerate(false, true));
+                Volatile.Write(ref selection, refreshed);
+                diagnostic?.Invoke($"service_input_geometry width={refreshed.Bounds.Width} height={refreshed.Bounds.Height}");
+                return;
+            }
             if (consolePrimaryIdentity is not null)
             {
                 if (!refreshDefaultGeometry)
@@ -247,6 +257,7 @@ public static class ServiceDesktopWorker
                     else if (desktop == ServiceInputDesktop.UacConsent) EnsureUacForeground();
                 };
                 try { InputGate(input!.TryInject(command) ? "accepted" : $"temporarily-blocked win32={input.LastRejectedWin32Error}"); }
+                catch (DisplayTopologyChangedException) { InputGate("stale-geometry"); }
                 catch (IOException error) when (IsTransition(error)) { BeginTransition(isCaptureThread: false); }
                 finally { WindowsDesktopSwitch.ExpectedInputDesktop = null; WindowsDesktopSwitch.ExpectedInputAuthorization = null; }
             }, coalescable: isMove, coalesceKey: epoch);

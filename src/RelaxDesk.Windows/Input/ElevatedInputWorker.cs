@@ -37,7 +37,9 @@ public static class ElevatedInputWorker
                     () => inputThread.Invoke(() => input!.ReleaseAll()), lifetime,
                     device => inputThread.Invoke(() =>
                     {
-                        var next = selection.Select(device);
+                        var next = selection.Device == device
+                            ? selection.RefreshInputGeometry(WindowsDisplays.Enumerate(false, true))
+                            : selection.Select(device);
                         next.EnsureCurrent();
                         selection = next;
                     }));
