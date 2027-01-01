@@ -1,3 +1,4 @@
+using RelaxDesk.Core.Input;
 using RelaxDesk.Windows.Transport;
 using System.Diagnostics;
 using System.Net;
@@ -20,6 +21,19 @@ internal static class DesktopSessionContracts
     private static extern nint SendMessageW(nint hwnd, int message, nint key, nint flags);
 
     internal static async Task Run(string hostPath, NativeVideoSurface surface, bool udp)
+    {
+        if (!udp)
+        {
+            await RunCase(hostPath, surface, false, Scenario.RejectFingerprint);
+            await RunCase(hostPath, surface, false, Scenario.Deny);
+            await RunCase(hostPath, surface, false, Scenario.Cancel);
+        }
+        await RunCase(hostPath, surface, udp, Scenario.Approve);
+    }
+
+    private enum Scenario { RejectFingerprint, Deny, Cancel, Approve }
+
+    private static async Task RunCase(string hostPath, NativeVideoSurface surface, bool udp, Scenario scenario)
     {
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         var token = deadline.Token;
@@ -57,8 +71,20 @@ internal static class DesktopSessionContracts
         {
             string expected = (await Event("listening")).GetProperty("serverFingerprint").GetString()!;
             int confirmations = 0;
+            using var login = CancellationTokenSource.CreateLinkedTokenSource(token);
             var connect = client.ConnectWithPassword("127.0.0.1", port, "", user, password,
-                (pin, _) => Task.FromResult(++confirmations == 1 && pin == expected), token);
+                (pin, _) => Task.FromResult(++confirmations == 1 && pin == expected && scenario != Scenario.RejectFingerprint), login.Token);
+            if (scenario == Scenario.RejectFingerprint)
+            {
+                try { await connect; }
+                catch (System.Security.Authentication.AuthenticationException error)
+                    when (confirmations == 1 && error.Message == "Server certificate was not confirmed")
+                {
+                    VerifyBlocked();
+                    return;
+                }
+                throw new IOException("Unconfirmed fingerprint accepted");
+            }
             var request = Event("approval-request");
             if (await Task.WhenAny(request, connect) == connect)
             {
@@ -68,8 +94,29 @@ internal static class DesktopSessionContracts
             var approval = await request;
             if (confirmations != 1 || string.IsNullOrEmpty(approval.GetProperty("deviceFingerprint").GetString()))
                 throw new IOException("Device proof or fingerprint confirmation missing");
-            await host.StandardInput.WriteLineAsync("APPROVE " + approval.GetProperty("sessionId").GetString());
+            if (scenario == Scenario.Cancel)
+            {
+                login.Cancel();
+                try { await connect; }
+                catch (OperationCanceledException) when (!token.IsCancellationRequested)
+                {
+                    VerifyBlocked();
+                    return;
+                }
+                throw new IOException("Canceled login completed");
+            }
+            await host.StandardInput.WriteLineAsync((scenario == Scenario.Deny ? "DENY " : "APPROVE ") + approval.GetProperty("sessionId").GetString());
             await host.StandardInput.FlushAsync(token);
+            if (scenario == Scenario.Deny)
+            {
+                try { await connect; }
+                catch (HostConsentRejectedException)
+                {
+                    VerifyBlocked();
+                    return;
+                }
+                throw new IOException("Host denial ignored");
+            }
             await connect;
             Console.WriteLine($"transport={client.Video.TransportName}");
             if (udp && client.Video.TransportName != "UDP") throw new IOException("UDP was not negotiated");
@@ -93,9 +140,11 @@ internal static class DesktopSessionContracts
             SendMessageW(surface.Handle, 0x100, 65, 0x1e0001);
             SendMessageW(surface.Handle, 0x101, 65, unchecked((int)0xc01e0001));
             await VerifyInput(next.Generation);
+            if (!attempt.SendShortcut(RemoteShortcut.SwitchWindow)) throw new IOException("Shortcut rejected");
+            await VerifyInput(next.Generation, 4);
             await attempt.Disconnect();
             try { await running; } catch (OperationCanceledException) when (!token.IsCancellationRequested) { }
-            Console.WriteLine("PASS password, full fingerprint, approval, synthetic input applied, display switch and disconnect");
+            Console.WriteLine("PASS password, full fingerprint, approval, synthetic input applied, display switch, shortcut and disconnect");
         }
         finally
         {
@@ -107,7 +156,15 @@ internal static class DesktopSessionContracts
             root.Delete(true);
         }
 
-        async Task VerifyInput(long generation)
+        void VerifyBlocked()
+        {
+            token.ThrowIfCancellationRequested();
+            if (attempt.TryInput(new("key", VirtualKey: 65)) || displayed.Reader.TryPeek(out _) || attempt.Submitted != 0)
+                throw new IOException("Rejected attempt accepted input or presented a frame");
+            Console.WriteLine($"PASS {scenario} blocked connection, presentation and input");
+        }
+
+        async Task VerifyInput(long generation, int expectedCount = 2)
         {
             int count = 0;
             while (await host.StandardOutput.ReadLineAsync(token) is { } line)
@@ -115,7 +172,7 @@ internal static class DesktopSessionContracts
                 if (!line.StartsWith("test_display_input ", StringComparison.Ordinal)) continue;
                 if (!line.StartsWith($"test_display_input generation={generation} ", StringComparison.Ordinal))
                     throw new IOException("Host applied stale input");
-                if (++count == 2) return;
+                if (++count == expectedCount) return;
             }
             throw new IOException("Missing input acknowledgement");
         }

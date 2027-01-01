@@ -122,6 +122,21 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
         }
     }
 
+    internal bool SendShortcut(RemoteShortcut shortcut)
+    {
+        lock (_order)
+        {
+            Release();
+            foreach (var key in RemoteShortcuts.Create(shortcut))
+                if (!TryInput(new("key", VirtualKey: key.Code, Up: key.Up)))
+                {
+                    Release();
+                    return false;
+                }
+            return true;
+        }
+    }
+
     internal void Release()
     {
         lock (_order)

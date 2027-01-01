@@ -167,6 +167,35 @@ internal sealed class SessionWindow : Window
             catch (OperationCanceledException) { }
             finally { input.Text = ""; }
         };
+        var shortcuts = new MenuFlyout();
+        foreach (var (shortcut, label) in new (RemoteShortcut, string)[]
+        {
+            (RemoteShortcut.Copy, "复制  Ctrl+C"), (RemoteShortcut.Paste, "粘贴  Ctrl+V"),
+            (RemoteShortcut.Cut, "剪切  Ctrl+X"), (RemoteShortcut.SelectAll, "全选  Ctrl+A"),
+            (RemoteShortcut.Undo, "撤销  Ctrl+Z"), (RemoteShortcut.Redo, "重做  Ctrl+Y"),
+            (RemoteShortcut.Save, "保存  Ctrl+S"), (RemoteShortcut.Find, "查找  Ctrl+F"),
+            (RemoteShortcut.AddressBar, "地址栏  Ctrl+L"), (RemoteShortcut.TaskManager, "任务管理器  Ctrl+Shift+Esc"),
+            (RemoteShortcut.SwitchWindow, "切换窗口  Alt+Tab"), (RemoteShortcut.Explorer, "资源管理器  Win+E"),
+            (RemoteShortcut.Desktop, "桌面  Win+D"), (RemoteShortcut.Run, "运行  Win+R"),
+            (RemoteShortcut.CloseWindow, "关闭窗口  Alt+F4")
+        })
+        {
+            var item = new MenuItem { Header = label };
+            item.Click += (_, _) =>
+            {
+                if (!IsActive || _current is not { } attempt || !attempt.SendShortcut(shortcut))
+                {
+                    _status.Text = "当前无法发送组合键";
+                    return;
+                }
+                Dispatcher.UIThread.Post(() =>
+                {
+                    if (IsActive && _current == attempt && !attempt.Token.IsCancellationRequested) _video.Surface.FocusInput();
+                });
+            };
+            shortcuts.Items.Add(item);
+        }
+        var sendShortcut = new Button { Content = "发送组合键", Flyout = shortcuts };
         var statistics = new CheckBox { Content = "统计" };
         var details = new TextBlock { IsVisible = false, TextWrapping = TextWrapping.Wrap };
         var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
@@ -201,7 +230,7 @@ internal sealed class SessionWindow : Window
                 details.Text = "";
             }
         };
-        var controls = new WrapPanel { IsVisible = false, Children = { full, zoom, quality, sendText, audio, statistics, _screens } };
+        var controls = new WrapPanel { IsVisible = false, Children = { full, zoom, quality, sendText, sendShortcut, audio, statistics, _screens } };
         var bar = new StackPanel
         {
             Margin = new Thickness(14, 10),
