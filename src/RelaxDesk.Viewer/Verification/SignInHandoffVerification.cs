@@ -1,3 +1,4 @@
+using RelaxDesk.Windows.Verification;
 using System.Diagnostics;
 using System.IO;
 using System.Net;
@@ -16,9 +17,11 @@ namespace RelaxDesk.Viewer.Connection;
 
 public sealed partial class ViewerWindow
 {
+    private InputMarkerProbe? _inputMarkerProbe;
+
     // Actual Viewer, TLS and frames. Both desktops are fixtures. No Windows
     // credentials, input injection, persistent device keys or real clipboard.
-    internal static void VerifySignInHandoff(Application app)
+    internal static void VerifySignInHandoff(Application app, bool inputMarker = false)
     {
         using var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
@@ -26,8 +29,15 @@ public sealed partial class ViewerWindow
         using var cert = SessionCertificate.Create();
         string pin = cert.GetCertHashString(HashAlgorithmName.SHA256);
         using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
-        var window = new ViewerWindow(null, managed: true) { ShowActivated = false };
+        var window = new ViewerWindow(null, managed: true) { ShowActivated = inputMarker };
         window.ConfigureManagedSessionFixture();
+        if (inputMarker)
+            window._inputMarkerProbe = new("wpf", () =>
+            {
+                window.Activate();
+                window._nativeView!.FocusInput();
+                return window._nativeView.Handle;
+            });
         window._sessionDeviceKeyForVerification = () => ECDsa.Create(key.ExportParameters(true));
         var target = new ConnectionTarget("127.0.0.1", port, true, pin, Convert.ToHexString(RandomNumberGenerator.GetBytes(16)),
             SessionCapabilities.All, Network: NetworkMode.Tcp, FullControl: true, UserName: "fixture");
@@ -56,6 +66,14 @@ public sealed partial class ViewerWindow
             try
             {
                 running = window.RunConnection(target);
+                if (window._inputMarkerProbe is { } probe)
+                {
+                    await fixture.Desktop(1, probe: probe);
+                    await running.WaitAsync(ct);
+                    Check(window._connectionGeneration == 1, "Unexpected reconnect");
+                    Console.WriteLine("PASS WPF software input to first GPU submission");
+                    return;
+                }
                 await fixture.Desktop(1);
                 var elapsed = Stopwatch.StartNew();
                 await fixture.Desktop(2);

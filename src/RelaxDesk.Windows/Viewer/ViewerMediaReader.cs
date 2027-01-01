@@ -25,12 +25,16 @@ internal sealed class ViewerMediaReader(SessionClient connection, WaitHandle rep
     internal readonly record struct WaitOptions(bool RetryBusy, bool PollOutput, bool Hdr = false);
 
     internal void Run(Func<WaitOptions> prepare, Action repaintFrame, Action<MediaFrame> process,
-        Action? beforeRead = null, int frameLimit = 0)
+        Action? beforeRead = null, int frameLimit = 0, Func<bool>? pollMarker = null)
     {
         int received = 0;
         while (!cancellation.IsCancellationRequested)
         {
             BeginRead();
+            // Only the synthetic test enables asynchronous ROI sampling. Never
+            // force a redraw or submit a second frame to complete the read.
+            while (pollMarker?.Invoke() == true)
+                if (cancellation.WaitHandle.WaitOne(1)) return;
             var options = prepare();
             bool draw = WaitForRedraw(options.RetryBusy, options.PollOutput, options.Hdr);
             if (cancellation.IsCancellationRequested) break;

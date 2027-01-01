@@ -1,3 +1,4 @@
+using RelaxDesk.Windows.Verification;
 using System.Net;
 using System.Net.Sockets;
 using System.Security.Cryptography;
@@ -10,12 +11,21 @@ namespace RelaxDesk.Viewer.Desktop;
 
 internal sealed partial class SessionWindow
 {
-    internal static SessionWindow SignInContract(IClassicDesktopStyleApplicationLifetime app)
+    private InputMarkerProbe? _inputMarkerProbe;
+
+    internal static SessionWindow SignInContract(IClassicDesktopStyleApplicationLifetime app, bool inputMarker)
     {
         var root = Directory.CreateTempSubdirectory("RelaxDesk-Handoff-");
         var library = new DesktopLibrary(root.FullName);
         var window = new SessionWindow(null, library);
         window._connect.IsEnabled = false;
+        if (inputMarker)
+            window._inputMarkerProbe = new("avalonia", () =>
+            {
+                window.Activate();
+                window._video.Surface.FocusInput();
+                return window._video.Surface.Handle;
+            });
         window.Opened += async (_, _) =>
         {
             int result = 1;
@@ -59,7 +69,7 @@ internal sealed partial class SessionWindow
                     running = window.Connect(endpoint.Address, endpoint.Port, null);
                     for (int i = 1; i <= count; i++)
                     {
-                        var step = fixture.Desktop(i, endAfterSignIn, wrongGrant && i == 3);
+                        var step = fixture.Desktop(i, endAfterSignIn, wrongGrant && i == 3, window._inputMarkerProbe);
                         if (await Task.WhenAny(step, running) == running && !step.IsCompleted)
                             throw new IOException($"Ended early on step {i}: {window._status.Text}");
                         await step;
@@ -69,6 +79,13 @@ internal sealed partial class SessionWindow
                         throw new IOException("Unexpected retry or retained native window");
                 }
 
+                if (inputMarker)
+                {
+                    await StartAndRun(1);
+                    Console.WriteLine("PASS Avalonia software input to first GPU submission");
+                    result = 0;
+                    return;
+                }
                 await StartAndRun(3);
                 if (window._status.Text != "会话已被其他连接端接管")
                     throw new IOException("Missing takeover notice");

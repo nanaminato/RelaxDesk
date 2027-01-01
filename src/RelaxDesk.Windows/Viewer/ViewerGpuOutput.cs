@@ -13,6 +13,25 @@ internal sealed class ViewerGpuOutput(nint hwnd, bool verticalSync, VideoScaling
     private int _generation = -1;
     internal D3D11Renderer? Renderer { get; private set; }
     internal DecodedSurface? Retained { get; private set; }
+    internal Verification.InputMarkerProbe? MarkerProbe { get; init; }
+    private long _markerSubmitted;
+    private long _markerSequence;
+
+    internal bool PollMarker()
+    {
+        if (_markerSubmitted == 0) return false;
+        if (Renderer is null) throw new IOException("Renderer retired during input sample");
+        if (!Renderer.InputMarker(null, out uint value))
+        {
+            if (System.Diagnostics.Stopwatch.GetElapsedTime(_markerSubmitted) > TimeSpan.FromSeconds(2))
+                throw new TimeoutException("GPU marker readback timeout");
+            return true;
+        }
+        MarkerProbe!.Observed(value, _markerSubmitted, _markerSequence);
+        _markerSubmitted = 0;
+        return false;
+    }
+
     internal bool Submitted { get; private set; }
     internal long ReceivedAt { get; private set; }
     internal string? Transport { get; private set; }
@@ -60,6 +79,14 @@ internal sealed class ViewerGpuOutput(nint hwnd, bool verticalSync, VideoScaling
             return false;
         first = !Submitted;
         Submitted = true;
+        if (first && MarkerProbe is not null)
+        {
+            _markerSubmitted = System.Diagnostics.Stopwatch.GetTimestamp();
+            _markerSequence = frame.Frame.Sequence;
+            if (Renderer.Timing.FullFrameReadbackBytes != 0 || frame.Timing.ReadbackBytes != 0)
+                throw new IOException("Full-frame readback during input measurement");
+            Renderer.InputMarker(frame.Surface, out _);
+        }
         return true;
     }
 

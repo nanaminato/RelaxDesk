@@ -38,9 +38,9 @@ internal sealed class Program : Application
     {
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
-            if (desktop.Args is ["--signin-handoff-contracts"])
+            if (desktop.Args is ["--signin-handoff-contracts" or "--input-marker-contracts"])
             {
-                desktop.MainWindow = SessionWindow.SignInContract(desktop);
+                desktop.MainWindow = SessionWindow.SignInContract(desktop, desktop.Args[0] == "--input-marker-contracts");
                 base.OnFrameworkInitializationCompleted();
                 return;
             }

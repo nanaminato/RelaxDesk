@@ -280,6 +280,9 @@ public sealed class App : Application
                         case ["--reconnect-gpu-contracts"]:
                             ViewerWindow.VerifyReconnectGpu(app);
                             break;
+                        case ["--input-marker-contracts"]:
+                            ViewerWindow.VerifySignInHandoff(app, inputMarker: true);
+                            break;
                         case ["--signin-handoff-contracts"]:
                             ViewerWindow.VerifySignInHandoff(app);
                             break;

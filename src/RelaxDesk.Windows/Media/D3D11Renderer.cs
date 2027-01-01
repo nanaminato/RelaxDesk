@@ -58,6 +58,13 @@ public sealed class D3D11Renderer : IDisposable
     public bool OutputBlocked { get; private set; }
     public string Diagnostics() {NativeMethods.Check(NativeMethods.rd_renderer_diagnostics(_context.Value,out var json));return Marshal.PtrToStringUTF8(json)??"{}";}
     public D3D11Renderer(GpuVideoFrame frame, nint hwnd) => _context = new(frame, hwnd);
+    internal bool InputMarker(GpuVideoFrame? frame, out uint bits)
+    {
+        int hr = NativeMethods.rd_renderer_input_marker(_context.Value, frame?.NativeFrame ?? 0, out bits);
+        NativeMethods.Check(hr);
+        return hr == 0;
+    }
+
     internal float[] ReadHdrRampForTest(GpuVideoFrame frame)
     {
         int result = NativeMethods.rd_renderer_draw(_context.Value, frame.NativeFrame, HiddenPointerMetadata, (uint)HiddenPointerMetadata.Length);

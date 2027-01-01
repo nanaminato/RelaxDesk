@@ -111,6 +111,7 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
         }, changed, register, unregister);
     }
 
+    internal Verification.InputMarkerProbe? MarkerProbe { get; init; }
     internal Action<SessionPath>? SubmissionForVerification { get; init; }
     internal Action? RemoteFilesAvailable { get; init; }
     internal DesktopFiles? Files { get; private set; }
@@ -560,11 +561,11 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
         long bitmapReceived = 0;
         bool bitmapMode = false, bitmapSubmitted = false;
         int recoveries = 0;
-        using var output = new ViewerGpuOutput(hwnd, false, VideoScalingFilter.Automatic, post);
+        using var output = new ViewerGpuOutput(hwnd, false, VideoScalingFilter.Automatic, post) { MarkerProbe = MarkerProbe };
         using var reader = new ViewerMediaReader(client, _redraw, Token);
         Func<Packet, bool> enqueueControl = EnqueueControl;
         bool retry = false;
-        try { reader.Run(PrepareWait, () => Draw(false), ProcessFrame, frameLimit: frameLimit); }
+        try { reader.Run(PrepareWait, () => Draw(false), ProcessFrame, frameLimit: frameLimit, pollMarker: MarkerProbe is null ? null : output.PollMarker); }
         finally
         {
             try { client.CloseVideo(); }

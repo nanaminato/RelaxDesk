@@ -106,6 +106,8 @@ RD int32_t rd_renderer_set_view(void* renderer,int32_t zoom,double pan_x,double 
 RD int32_t rd_renderer_set_source(void* renderer,int32_t x,int32_t y,int32_t width,int32_t height);
 RD int32_t rd_renderer_present(void* renderer, rd_render_timing* timing);
 RD int32_t rd_renderer_diagnostics(void* renderer, const char** json);
+// Synthetic input test only. Non-null frame queues a small NV12 copy, null polls it.
+RD int32_t rd_renderer_input_marker(void* renderer, void* frame, uint32_t* bits);
 RD int32_t rd_renderer_hdr_ramp(void* renderer, float* nits, uint32_t count);
 RD int32_t rd_renderer_probe_pixel(void* renderer, uint32_t x, uint32_t y, uint32_t* bgra);
 RD void rd_renderer_destroy(void* renderer);

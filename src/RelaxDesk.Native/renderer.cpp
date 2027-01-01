@@ -48,6 +48,7 @@ struct renderer_context {
     DXGI_FORMAT output_format() const { return hdr ? DXGI_FORMAT_R16G16B16A16_FLOAT : DXGI_FORMAT_B8G8R8A8_UNORM; }
     HWND hwnd=nullptr;
     gpu graphics;
+    ComPtr<ID3D11Texture2D> marker_staging;
     ComPtr<IDXGISwapChain1> swap;
     std::unique_ptr<void,decltype(&CloseHandle)> frame_ready{nullptr,&CloseHandle};
     ComPtr<ID3D11VideoDevice> video;
@@ -493,6 +494,48 @@ RD int32_t rd_renderer_diagnostics(void* renderer,const char** json){if(!rendere
     s<<"{\"hdr_scrgb\":"<<(r.hdr?"true":"false")<<",\"device_luid_high\":"<<desc.AdapterLuid.HighPart<<",\"device_luid_low\":"<<desc.AdapterLuid.LowPart<<",\"window_output_found\":"<<found<<",\"device_window_adapter_match\":"<<match<<",\"window_rect\":"<<rect(window)<<",\"child_rect\":"<<rect(child)<<",\"monitor_rect\":"<<rect(monitor)<<",\"visible\":"<<IsWindowVisible(root)<<",\"iconic\":"<<IsIconic(root)<<",\"cloaked\":"<<cloaked<<",\"dpi\":"<<GetDpiForWindow(root)<<",\"dwm_enabled\":"<<composition<<",\"last_present_hr\":"<<static_cast<uint32_t>(r.last_present)<<",\"last_test_hr\":"<<static_cast<uint32_t>(r.last_test)<<",\"test_calls\":"<<r.test_calls<<",\"occlusion_idle\":"<<r.visibility.idle<<",\"hwnd_thread\":"<<r.window_thread<<",\"render_thread\":"<<GetCurrentThreadId()<<",\"swap_effect\":"<<chain.SwapEffect<<",\"swap_width\":"<<chain.Width<<",\"swap_height\":"<<chain.Height<<",\"buffer_count\":"<<chain.BufferCount<<",\"factory_current\":"<<factory->IsCurrent()<<",\"device_removed_hr\":"<<static_cast<uint32_t>(r.graphics.device->GetDeviceRemovedReason())<<",\"sync_interval\":"<<r.sync_interval<<",\"scaling_filter\":"<<r.scaling_filter<<",\"hlsl_video_active\":"<<(r.hlsl_video_ready?"true":"false")
         <<",\"swap_allow_tearing\":"<<((chain.Flags&DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING)?"true":"false")
         <<",\"last_present_flags\":"<<r.last_present_flags<<'}';text=s.str();*json=text.c_str();});}
+// Only the synthetic software-input fixture calls this after successful Present.
+// Sample the middle two scan lines of 16 cells, never the full decoded surface.
+RD int32_t rd_renderer_input_marker(void* renderer, void* frame, uint32_t* bits) {
+    if (!renderer || !bits) return E_INVALIDARG;
+    return guarded([&] {
+        auto& r = *static_cast<renderer_context*>(renderer);
+        r.lifetime.verify();
+        auto* context = r.graphics.commands.Get();
+        if (frame) {
+            auto& f = *static_cast<gpu_frame*>(frame);
+            D3D11_TEXTURE2D_DESC desc{};
+            f.texture->GetDesc(&desc);
+            if (desc.Format != DXGI_FORMAT_NV12 || f.width < 256 || f.height < 16)
+                check(E_INVALIDARG, "NV12 marker surface");
+            if (!r.marker_staging) {
+                desc.Width = 256;
+                desc.Height = 2;
+                desc.MipLevels = desc.ArraySize = 1;
+                desc.Usage = D3D11_USAGE_STAGING;
+                desc.BindFlags = desc.MiscFlags = 0;
+                desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+                check(r.graphics.device->CreateTexture2D(&desc, nullptr, &r.marker_staging), "marker staging");
+            }
+            const D3D11_BOX region{0, 8, 0, 256, 10, 1};
+            context->CopySubresourceRegion(r.marker_staging.Get(), 0, 0, 0, 0, f.texture.Get(), f.subresource, &region);
+            context->Flush();
+            return;
+        }
+        if (!r.marker_staging) check(E_INVALIDARG, "missing marker staging");
+        D3D11_MAPPED_SUBRESOURCE map{};
+        auto hr = context->Map(r.marker_staging.Get(), 0, D3D11_MAP_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, &map);
+        if (hr == DXGI_ERROR_WAS_STILL_DRAWING) throw failure{S_FALSE};
+        check(hr, "poll marker staging");
+        const auto* luma = static_cast<const uint8_t*>(map.pData);
+        uint32_t value = 0;
+        for (unsigned i = 0; i < 16; ++i)
+            if (luma[16 * i + 8] > 128) value |= 1u << i;
+        context->Unmap(r.marker_staging.Get(), 0);
+        *bits = value;
+    });
+}
+
 // Explicit synthetic test only: measure linear luminance before Windows composition.
 RD int32_t rd_renderer_hdr_ramp(void* renderer, float* nits, uint32_t count) {
     if (!renderer || !nits || count != 5) return E_INVALIDARG;

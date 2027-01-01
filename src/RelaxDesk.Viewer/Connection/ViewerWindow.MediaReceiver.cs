@@ -100,7 +100,7 @@ public sealed partial class ViewerWindow
                 }) : null;
             using var output = new ViewerGpuOutput(_hwnd, _connectionPreferences.VerticalSync,
                 _connectionPreferences.ScalingFilter, action => window.Dispatcher.BeginInvoke(action),
-                window._displayGpuOutputForVerification);
+                window._displayGpuOutputForVerification) { MarkerProbe = window._inputMarkerProbe };
             Func<Packet, bool> enqueueControl = window._outgoing.TryWrite;
             var reader = new ViewerMediaReader(_connection, _repaintSignal, _cancellation.Token);
 
@@ -213,7 +213,8 @@ public sealed partial class ViewerWindow
                 bool allowBusyRetry = _connection.ReorderBudget is not null &&
                     Environment.GetEnvironmentVariable("RELAXDESK_VIDEO_RETRY_BUSY") == "1";
                 bool retryBusyPresent = false;
-                reader.Run(PrepareWait, Repaint, ProcessFrame, () => stage = "media-read");
+                reader.Run(PrepareWait, Repaint, ProcessFrame, () => stage = "media-read",
+                    pollMarker: output.MarkerProbe is null ? null : output.PollMarker);
 
                 ViewerMediaReader.WaitOptions PrepareWait()
                 {

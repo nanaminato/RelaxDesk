@@ -1,3 +1,4 @@
+using RelaxDesk.Windows.Verification;
 using System.IO;
 using System.Net.Security;
 using System.Net.Sockets;
@@ -45,16 +46,17 @@ internal sealed class SignInHost(TcpListener listener, System.Security.Cryptogra
             DeviceIdentity.Verify(key, nonce, pin, proof.Data!), "Original device did not sign a new challenge");
     }
 
-    internal async Task Desktop(int attempt, bool endAfterSignIn = false, bool wrongGrant = false)
+    internal async Task Desktop(int attempt, bool endAfterSignIn = false, bool wrongGrant = false, InputMarkerProbe? probe = null)
     {
-        bool login = attempt == 1;
+        bool initial = attempt == 1;
+        bool login = initial && probe is null;
         using var control = await Accept();
         var hello = await Wire.Read(control, ct);
         FullControlProtocol.RequireCurrent(hello);
         Check(hello.Kind == FullControlProtocol.PasswordRequest && hello.DeviceKey == DeviceIdentity.Export(key) &&
             hello.Text == userName && hello.Data!.SequenceEqual(PasswordVerifier.EncodePassword(password)) &&
-            hello.ReconnectOnly == !login && hello.SignInGrant == (login ? null : grant) &&
-            (login || !hello.RdpTakeover), "Wrong reconnect credentials or mode");
+            hello.ReconnectOnly == !initial && hello.SignInGrant == (initial ? null : grant) &&
+            (initial || !hello.RdpTakeover), "Wrong reconnect credentials or mode");
         if (attempt == 2)
         {
             checkHidden();
@@ -63,17 +65,18 @@ internal sealed class SignInHost(TcpListener listener, System.Security.Cryptogra
         }
         await Challenge(control, false);
         if (login) await Challenge(control, true);
-        const int width = 320, height = 180;
+        int width = probe is null ? 320 : InputMarkerProbe.Width;
+        int height = probe is null ? 180 : InputMarkerProbe.Height;
         string id = login ? "signin" : "desktop";
         var topology = new DisplaySessionInfo([new(id, new(0, 0, width, height), 0, 96, 96, true, false, new string('A', 64))],
             [id], id, 1);
         string Ticket() => Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
-        var approval = new Packet(FullControlProtocol.Approved, Text: Ticket(), Capabilities: ["deflate"],
+        var approval = new Packet(FullControlProtocol.Approved, Text: Ticket(), Capabilities: probe is null ? ["deflate"] : ["h264"],
             Features: login ? [] : SessionCapabilities.All, InputVersion: InputProtocol.Version,
             DisplayVersion: DisplayProtocol.TopologyVersion, DisplayState: topology,
             VideoVersion: VideoSettingsProtocol.Version, VideoSettings: hello.VideoSettings! with { MaximumHeight = null },
             DataTicket: login ? null : Ticket(), ClipboardTicket: login ? null : Ticket(),
-            AudioTicket: login ? null : Ticket(), SignInGrant: wrongGrant ? Guid.NewGuid() : grant,
+            AudioTicket: login ? null : Ticket(), SignInGrant: probe is not null ? null : wrongGrant ? Guid.NewGuid() : grant,
             EndAfterSignIn: endAfterSignIn);
         await Wire.Write(control, approval, ct);
         if (wrongGrant) return;
@@ -89,6 +92,12 @@ internal sealed class SignInHost(TcpListener listener, System.Security.Cryptogra
         using var files = await Bind("data", approval.DataTicket);
         using var clipboard = await Bind("clipboard", approval.ClipboardTicket);
         using var audio = await Bind("audio", approval.AudioTicket);
+        if (probe is not null)
+        {
+            await probe.Run(control, video!, ct);
+            await Wire.Write(control, new("session-ended-v2", Text: "host-ended", EndReason: SessionEndReason.ReplacedByViewer), ct);
+            return;
+        }
         var (data, _) = DeflateBgra.Encode(Enumerable.Repeat((byte)attempt, width * height * 4).ToArray());
         await MediaProtocol.Write(video!, new(MediaCodec.DeflateBgra, 1, 1, width, height,
             true, false, 1, 1, MediaProtocol.EmptyCaptureMetadata(), data, 1, 1), ct);

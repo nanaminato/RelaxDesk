@@ -66,6 +66,7 @@ internal static class NativeMethods
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern int rd_encoder_prepare(nint capture, uint width, uint height, uint fps, uint bitrate, uint gop, uint rate, uint qp, int codec, out nint pending);
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern int rd_encoder_take(nint pending, nint capture, out nint encoder);
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern void rd_encoder_cancel_prepare(nint pending);
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern int rd_renderer_input_marker(nint renderer, nint frame, out uint bits);
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern int rd_renderer_hdr_ramp(nint renderer, [Out] float[] nits, uint count);
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern int rd_hdr_main10_probe(int encode, out nint bytes, out uint length);
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern int rd_window_hdr(nint hwnd);

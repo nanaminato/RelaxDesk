@@ -545,6 +545,7 @@ internal sealed partial class SessionWindow : Window
             using var attempt = active = new DesktopAttempt(client, surface, a => Dispatcher.UIThread.Post(a), Ready, smoke?.Frames ?? 0,
                 syncClipboard: smoke is null && _clipboard.IsChecked == true)
             {
+                MarkerProbe = _inputMarkerProbe,
                 AutomaticCeiling = client.RequestedInitialVideoSettings,
                 RemoteFilesAvailable = () =>
                 {

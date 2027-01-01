@@ -11,6 +11,8 @@ EXTRA = ("video_submit_latency_p95_ms", "frame_interval_p95_ms")
 
 
 def tolerance(metric, base):
+    if metric == "software_input_to_submission_p95_ms":
+        return 5
     if metric == "drop_percentage_points":
         return .2
     if metric == "fps":
