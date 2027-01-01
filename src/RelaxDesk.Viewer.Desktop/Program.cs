@@ -1,3 +1,4 @@
+using RelaxDesk.Core.Localization;
 using System.Runtime.InteropServices;
 using Avalonia;
 using Avalonia.Controls;
@@ -11,6 +12,15 @@ internal sealed class Program : Application
     [STAThread]
     public static int Main(string[] args)
     {
+        if (args is ["--language", var code, .. var remaining])
+        {
+            if (!LocalizationManager.Current.SetLanguage(code, persist: false))
+            {
+                Console.Error.WriteLine("Unknown language code");
+                return 2;
+            }
+            args = remaining;
+        }
         if (args is ["--guest-direct-contracts"])
         {
             try
@@ -145,6 +155,7 @@ internal sealed class Program : Application
         window.Activate();
         CheckMicrophoneNotifications(window);
         await MicrophoneDevices.Verify();
+        SessionWindow.CheckTranslations();
         await Task.Delay(350);
         var surface = video.Surface;
         var hwnd = surface.Handle;

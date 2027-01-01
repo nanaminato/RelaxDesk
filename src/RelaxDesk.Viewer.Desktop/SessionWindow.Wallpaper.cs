@@ -1,3 +1,4 @@
+using RelaxDesk.Core.Localization;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
@@ -8,7 +9,7 @@ namespace RelaxDesk.Viewer.Desktop;
 
 internal sealed partial class SessionWindow
 {
-    private readonly CheckBox _wallpapers = new() { Content = "保存已连接电脑的壁纸缩略图" };
+    private readonly CheckBox _wallpapers = new() { Content = Strings.Get("Desktop.Wallpapers") };
     private readonly List<(Image Target, Bitmap Pixels)> _images = [];
     private int _wallpaperRevision;
 
@@ -68,7 +69,7 @@ internal sealed partial class SessionWindow
         try { await Task.Run(() => _library.SaveWallpaper(id, pin, bytes, digest)); }
         catch (Exception error) when (CredentialError(error) || error is ArgumentException or NotSupportedException)
         {
-            _status.Text = "未能保存壁纸缩略图";
+            _status.Text = Strings.Get("Desktop.WallpaperError");
         }
     }
 }

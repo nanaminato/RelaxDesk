@@ -1,3 +1,4 @@
+using RelaxDesk.Core.Localization;
 using RelaxDesk.Windows.Verification;
 using System.Net;
 using System.Net.Sockets;
@@ -92,15 +93,15 @@ internal sealed partial class SessionWindow
                     return;
                 }
                 await StartAndRun(3);
-                if (window._status.Text != "会话已被其他连接端接管")
+                if (window._status.Text != Strings.Get("Desktop.Replaced"))
                     throw new IOException("Missing takeover notice");
                 if (library.ReadWallpaper(record.Id)?.SequenceEqual(fixture.Wallpaper!) != true)
                     throw new IOException("Missing negotiated desktop wallpaper");
                 Console.WriteLine("PASS authenticated wallpaper transfer with isolated storage");
                 await StartAndRun(1, endAfterSignIn: true);
-                if (window._status.Text != "登录会话已结束") throw new IOException("Failed to honor login-only approval");
+                if (window._status.Text != Strings.Get("Desktop.LoginEnded")) throw new IOException("Failed to honor login-only approval");
                 await StartAndRun(3, wrongGrant: true);
-                if (window._status.Text != "身份验证失败，请核对主机指纹和登录信息") throw new IOException("Wrong grant accepted");
+                if (window._status.Text != Strings.Get("Desktop.AuthFailed")) throw new IOException("Wrong grant accepted");
                 Console.WriteLine("PASS login-only termination, wrong grant rejection and native teardown");
                 Console.WriteLine("PASS Avalonia stored login, TLS sign-in EOF, pending desktop, fresh input and terminal takeover");
                 result = 0;

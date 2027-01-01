@@ -1,3 +1,4 @@
+using RelaxDesk.Core.Localization;
 using RelaxDesk.Core.Audio;
 using RelaxDesk.Windows.Audio;
 using RelaxDesk.Core.Media;
@@ -29,28 +30,28 @@ internal sealed partial class SessionWindow : Window
     private readonly RelayEditor _relay = new() { IsVisible = false };
     private readonly ComboBox _network = new()
     {
-        ItemsSource = new[] { "自动选择传输", "仅 TCP", "仅 UDP 视频" }, SelectedIndex = 0
+        ItemsSource = new[] { Strings.Get("Desktop.AutoTransport"), Strings.Get("Desktop.TcpOnly"), Strings.Get("Desktop.UdpOnly") }, SelectedIndex = 0
     };
-    private readonly ComboBox _route = new() { ItemsSource = new[] { "局域网直连", "通过 Relay 设备 ID 连接" }, SelectedIndex = 0 };
-    private readonly TextBox _host = new() { PlaceholderText = "主机 IP 或名称", Width = 210 };
+    private readonly ComboBox _route = new() { ItemsSource = new[] { Strings.Get("Desktop.Lan"), Strings.Get("Desktop.Relay") }, SelectedIndex = 0 };
+    private readonly TextBox _host = new() { PlaceholderText = Strings.Get("Desktop.Address"), Width = 210 };
     private readonly TextBox _port = new() { Text = "48200", Width = 82 };
-    private readonly TextBox _user = new() { PlaceholderText = "用户名", Width = 165 };
-    private readonly TextBox _password = new() { PlaceholderText = "密码", PasswordChar = '●', Width = 165 };
-    private readonly Button _connect = new() { Content = "连接" };
-    private readonly Button _stop = new() { Content = "取消", IsVisible = false };
-    private readonly TextBlock _status = new() { Text = "输入受控电脑的地址和 RelaxDesk 登录信息", VerticalAlignment = VerticalAlignment.Center };
+    private readonly TextBox _user = new() { PlaceholderText = Strings.Get("Desktop.User"), Width = 165 };
+    private readonly TextBox _password = new() { PlaceholderText = Strings.Get("Desktop.Password"), PasswordChar = '●', Width = 165 };
+    private readonly Button _connect = new() { Content = Strings.Get("Desktop.Connect") };
+    private readonly Button _stop = new() { Content = Strings.Get("Common.Cancel"), IsVisible = false };
+    private readonly TextBlock _status = new() { Text = Strings.Get("Desktop.Welcome"), VerticalAlignment = VerticalAlignment.Center };
     private readonly StackPanel _screens = new() { Orientation = Orientation.Horizontal, Spacing = 6 };
     private readonly Border _videoSlot = new();
     private readonly VideoHost _video = new() { IsVisible = false };
     private readonly Slider _volume = new() { Minimum = 0, Maximum = 100, Value = 100, Width = 100 };
 
     private readonly DesktopLibrary _library;
-    private readonly CheckBox _clipboard = new() { Content = "本次双向同步剪贴板（文字、HTML、图片）" };
+    private readonly CheckBox _clipboard = new() { Content = Strings.Get("Desktop.Clipboard") };
     private SavedComputer? _selectedLogin;
-    private readonly CheckBox _savePassword = new() { Content = "登录成功后将输入的密码保存到 Windows" };
-    private readonly CheckBox _remember = new() { Content = "保存此电脑、指纹和本机设备身份" };
+    private readonly CheckBox _savePassword = new() { Content = Strings.Get("Desktop.SavePassword") };
+    private readonly CheckBox _remember = new() { Content = Strings.Get("Desktop.Remember") };
     private readonly StackPanel _devices = new() { Spacing = 8 };
-    private readonly TextBox _search = new() { PlaceholderText = "搜索名称或地址" };
+    private readonly TextBox _search = new() { PlaceholderText = Strings.Get("Desktop.Search") };
     private SavedComputer[] _entries = [];
     private DesktopAttempt? _current;
     private CancellationTokenSource? _lifetime;
@@ -61,13 +62,15 @@ internal sealed partial class SessionWindow : Window
     {
         _library = devices ?? new(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "RelaxDesk.Viewer.Desktop"));
-        Title = "RelaxDesk · Windows 预览";
+        Title = Strings.Get("Desktop.Title");
         Width = 1120;
         Height = 740;
         MinWidth = 880;
         Background = new SolidColorBrush(Color.Parse("#F2F5F9"));
         _user.Width = _password.Width = _connect.Width = 344;
-        _host.PlaceholderText = "例如 192.168.1.10";
+        ToolTip.SetTip(_host, Strings.Get("Desktop.Example"));
+        foreach (var option in new[] { _remember, _savePassword, _clipboard, _wallpapers })
+            option.Content = new TextBlock { Text = option.Content as string, TextWrapping = TextWrapping.Wrap };
         _connect.HorizontalContentAlignment = HorizontalAlignment.Center;
         _connect.Classes.Add("accent");
         var address = new Grid { ColumnDefinitions = new("*,12,82") };
@@ -101,7 +104,7 @@ internal sealed partial class SessionWindow : Window
             {
                 new TextBlock { Text = "RelaxDesk", FontSize = 26, FontWeight = FontWeight.SemiBold },
                 _route, address, _relay, _network, _user, _password, _remember, _savePassword, _clipboard, _connect,
-                new TextBlock { Text = "首次连接请核对主机指纹。默认不保存密码。", FontSize = 12, TextWrapping = TextWrapping.Wrap }
+                new TextBlock { Text = Strings.Get("Desktop.TrustHint"), FontSize = 12, TextWrapping = TextWrapping.Wrap }
             }
             }
         };
@@ -113,7 +116,7 @@ internal sealed partial class SessionWindow : Window
             Spacing = 16,
             Children =
             {
-                new TextBlock { Text = "已保存的电脑", FontSize = 20, FontWeight = FontWeight.SemiBold },
+                new TextBlock { Text = Strings.Get("Desktop.Saved"), FontSize = 20, FontWeight = FontWeight.SemiBold },
                 _wallpapers, _search, new ScrollViewer { MaxHeight = 370, Content = _devices }
             }
         };
@@ -131,13 +134,13 @@ internal sealed partial class SessionWindow : Window
         _wallpapers.Click += (_, _) =>
         {
             try { _library.SetWallpapers(_wallpapers.IsChecked == true); }
-            catch (Exception error) when (CredentialError(error)) { _status.Text = "壁纸缩略图设置未保存"; }
+            catch (Exception error) when (CredentialError(error)) { _status.Text = Strings.Get("Desktop.WallpaperSettingError"); }
             RefreshDevices();
         };
         Closed += (_, _) => ClearWallpapers();
         _search.TextChanged += (_, _) => ShowDevices();
         if (smoke is null) RefreshDevices();
-        var full = new Button { Content = "全屏", IsVisible = false };
+        var full = new Button { Content = Strings.Get("Ui.SessionToolbar.Text116"), IsVisible = false };
         full.Click += (_, _) => ToggleFull();
         _video.ToggleFullscreen = ToggleFull;
         _video.FocusToolbar = () => _stop.Focus();
@@ -146,22 +149,22 @@ internal sealed partial class SessionWindow : Window
         {
             if (_current is null) return;
             WindowState = WindowState == WindowState.FullScreen ? WindowState.Normal : WindowState.FullScreen;
-            full.Content = WindowState == WindowState.FullScreen ? "退出全屏" : "全屏";
+            full.Content = WindowState == WindowState.FullScreen ? Strings.Get("Desktop.ExitFull") : Strings.Get("Ui.SessionToolbar.Text116");
         }
         var audio = new StackPanel
         {
             IsVisible = false,
             Orientation = Orientation.Horizontal,
             Spacing = 6,
-            Children = { new TextBlock { Text = "音量", VerticalAlignment = VerticalAlignment.Center }, _volume }
+            Children = { new TextBlock { Text = Strings.Get("Desktop.Volume"), VerticalAlignment = VerticalAlignment.Center }, _volume }
         };
         _volume.ValueChanged += (_, _) => _current?.SetVolume(_volume.Value / 100);
-        var zoom = new ComboBox { ItemsSource = new[] { "适应窗口", "原始尺寸", "125%", "150%" }, SelectedIndex = 0 };
+        var zoom = new ComboBox { ItemsSource = new[] { Strings.Get("Desktop.Fit"), Strings.Get("Desktop.Actual"), "125%", "150%" }, SelectedIndex = 0 };
         zoom.SelectionChanged += (_, _) =>
         {
             if (zoom.SelectedIndex >= 0) _current?.SetZoom(new[] { 0, 100, 125, 150 }[zoom.SelectedIndex]);
         };
-        var quality = new ComboBox { PlaceholderText = "画质", ItemsSource = new[] { "30 FPS · 4 Mbps", "60 FPS · 8 Mbps", "60 FPS · 16 Mbps", "自动 · 办公" } };
+        var quality = new ComboBox { PlaceholderText = Strings.Get("Desktop.Quality"), ItemsSource = new[] { "30 FPS · 4 Mbps", "60 FPS · 8 Mbps", "60 FPS · 16 Mbps", Strings.Get("Desktop.Office") } };
         quality.SelectionChanged += (_, _) =>
         {
             int i = quality.SelectedIndex;
@@ -169,21 +172,21 @@ internal sealed partial class SessionWindow : Window
             if (!_current.RequestQuality(i == 0 ? 30 : 60, 4_000_000 << i, automatic: i == 3))
             {
                 quality.SelectedIndex = -1;
-                _status.Text = "请等待画面就绪后重试";
+                _status.Text = Strings.Get("Desktop.NotReady");
             }
-            else _status.Text = "已请求调整画质";
+            else _status.Text = Strings.Get("Desktop.QualityRequested");
         };
-        var sendText = new Button { Content = "输入文字" };
+        var sendText = new Button { Content = Strings.Get("Desktop.Text") };
         sendText.Click += async (_, _) =>
         {
             if (_current is not { } attempt) return;
             var input = new TextBox { MaxLength = InputProtocol.MaximumTextUnits, AcceptsReturn = true, MinHeight = 90 };
             try
             {
-                if (await Prompt("在本机完成输入法组词后发送", "", input, attempt.Token, "发送") && _current == attempt)
+                if (await Prompt(Strings.Get("Desktop.Compose"), "", input, attempt.Token, Strings.Get("Desktop.Send")) && _current == attempt)
                 {
                     if (!InputProtocol.TextValid(input.Text) || !attempt.TryInput(new("text", Text: input.Text)))
-                        _status.Text = "文字未发送，请检查内容和会话状态";
+                        _status.Text = Strings.Get("Desktop.SendFailed");
                     else _video.Surface.FocusInput();
                 }
             }
@@ -195,14 +198,14 @@ internal sealed partial class SessionWindow : Window
         var shortcuts = new MenuFlyout();
         foreach (var (shortcut, label) in new (RemoteShortcut, string)[]
         {
-            (RemoteShortcut.Copy, "复制  Ctrl+C"), (RemoteShortcut.Paste, "粘贴  Ctrl+V"),
-            (RemoteShortcut.Cut, "剪切  Ctrl+X"), (RemoteShortcut.SelectAll, "全选  Ctrl+A"),
-            (RemoteShortcut.Undo, "撤销  Ctrl+Z"), (RemoteShortcut.Redo, "重做  Ctrl+Y"),
-            (RemoteShortcut.Save, "保存  Ctrl+S"), (RemoteShortcut.Find, "查找  Ctrl+F"),
-            (RemoteShortcut.AddressBar, "地址栏  Ctrl+L"), (RemoteShortcut.TaskManager, "任务管理器  Ctrl+Shift+Esc"),
-            (RemoteShortcut.SwitchWindow, "切换窗口  Alt+Tab"), (RemoteShortcut.Explorer, "资源管理器  Win+E"),
-            (RemoteShortcut.Desktop, "桌面  Win+D"), (RemoteShortcut.Run, "运行  Win+R"),
-            (RemoteShortcut.CloseWindow, "关闭窗口  Alt+F4")
+            (RemoteShortcut.Copy, Strings.Get("Ui.SessionToolbar.Text166")), (RemoteShortcut.Paste, Strings.Get("Ui.SessionToolbar.Text415")),
+            (RemoteShortcut.Cut, Strings.Get("Ui.SessionToolbar.Text134")), (RemoteShortcut.SelectAll, Strings.Get("Ui.SessionToolbar.Text117")),
+            (RemoteShortcut.Undo, Strings.Get("Ui.SessionToolbar.Text244")), (RemoteShortcut.Redo, Strings.Get("Ui.SessionToolbar.Text500")),
+            (RemoteShortcut.Save, Strings.Get("Ui.SessionToolbar.Text097")), (RemoteShortcut.Find, Strings.Get("Ui.SessionToolbar.Text342")),
+            (RemoteShortcut.AddressBar, Strings.Get("Ui.SessionToolbar.Text160")), (RemoteShortcut.TaskManager, Strings.Get("Ui.SessionToolbar.Text086")),
+            (RemoteShortcut.SwitchWindow, Strings.Get("Desktop.SwitchWindow")), (RemoteShortcut.Explorer, Strings.Get("Desktop.Explorer")),
+            (RemoteShortcut.Desktop, Strings.Get("Desktop.Desktop")), (RemoteShortcut.Run, Strings.Get("Ui.SessionToolbar.Text470")),
+            (RemoteShortcut.CloseWindow, Strings.Get("Desktop.CloseWindow"))
         })
         {
             var item = new MenuItem { Header = label };
@@ -210,7 +213,7 @@ internal sealed partial class SessionWindow : Window
             {
                 if (!IsActive || _current is not { } attempt || !attempt.SendShortcut(shortcut))
                 {
-                    _status.Text = "当前无法发送组合键";
+                    _status.Text = Strings.Get("Desktop.ShortcutFailed");
                     return;
                 }
                 Dispatcher.UIThread.Post(() =>
@@ -220,8 +223,8 @@ internal sealed partial class SessionWindow : Window
             };
             shortcuts.Items.Add(item);
         }
-        var sendShortcut = new Button { Content = "发送组合键", Flyout = shortcuts };
-        var statistics = new CheckBox { Content = "统计" };
+        var sendShortcut = new Button { Content = Strings.Get("Desktop.Shortcut"), Flyout = shortcuts };
+        var statistics = new CheckBox { Content = Strings.Get("Desktop.Stats") };
         var details = new TextBlock { IsVisible = false, TextWrapping = TextWrapping.Wrap };
         var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         DesktopAttempt? measured = null;
@@ -230,7 +233,7 @@ internal sealed partial class SessionWindow : Window
         {
             if (_current is not { } attempt || attempt.Submitted == 0)
             {
-                details.Text = "等待画面…";
+                details.Text = Strings.Get("Desktop.Waiting");
                 measured = null;
                 return;
             }
@@ -241,8 +244,8 @@ internal sealed partial class SessionWindow : Window
             var stages = attempt.Metrics.Snapshot(0, 0).Stages;
             string P95(string name) => stages.FirstOrDefault(stage => stage.Name == name)?.P95Milliseconds.ToString("F2") ?? "—";
             details.Text = $"{attempt.Paths} · {rate.FramesPerSecond:F1} FPS · {rate.ApplicationMegabitsPerSecond:F2} Mbps" +
-                $" · 解码 P95 {P95("decode")} ms · 收帧至提交 P95 {P95("video_submit_latency")} ms" +
-                $" · 剪贴板{(attempt.ClipboardActive ? "同步中" : "未同步")}";
+                $" · {Strings.Get("Desktop.Decode")} P95 {P95("decode")} ms · {Strings.Get("Desktop.Submit")} P95 {P95("video_submit_latency")} ms" +
+                " · " + Strings.Get(attempt.ClipboardActive ? "Desktop.ClipboardOn" : "Desktop.ClipboardOff");
         };
         statistics.IsCheckedChanged += (_, _) =>
         {
@@ -256,13 +259,15 @@ internal sealed partial class SessionWindow : Window
             }
         };
         var controls = new WrapPanel { IsVisible = false, Children = { full, zoom, quality, sendText, sendShortcut, _transfer, _cancelTransfer, audio, _microphoneButton, _micDevices.Button, _muteMic, _micGain, statistics, _screens } };
+        _status.TextWrapping = _micStatus.TextWrapping = details.TextWrapping = TextWrapping.Wrap;
+        DockPanel.SetDock(_stop, Dock.Left);
+        _stop.Margin = new Thickness(0, 0, 10, 0);
         var bar = new StackPanel
         {
             Margin = new Thickness(14, 10),
             Spacing = 8,
             Children =
-            { new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10,
-                Children = { _stop, _status } }, controls, details, _fileStatus, _micStatus }
+            { new DockPanel { Children = { _stop, _status } }, controls, details, _fileStatus, _micStatus }
         };
         DockPanel.SetDock(bar, Dock.Top);
         Content = new DockPanel { Children = { bar, new Grid { Children = { home, _videoSlot } } } };
@@ -270,14 +275,14 @@ internal sealed partial class SessionWindow : Window
         {
             if (string.IsNullOrWhiteSpace(_user.Text) || string.IsNullOrEmpty(_password.Text) && _selectedLogin?.CredentialId is null)
             {
-                _status.Text = "请检查地址、端口、用户名和密码";
+                _status.Text = Strings.Get("Desktop.InvalidLogin");
                 return;
             }
             ConnectionEndpoint? endpoint = null;
             if (!_relay.IsVisible && (!int.TryParse(_port.Text, out int port) ||
                 !ConnectionHistory.TryEndpoint(_host.Text?.Trim(), port, out endpoint)))
             {
-                _status.Text = "请输入有效的主机地址";
+                _status.Text = Strings.Get("Desktop.InvalidAddress");
                 return;
             }
             ClearWallpapers();
@@ -293,7 +298,7 @@ internal sealed partial class SessionWindow : Window
             home.IsVisible = true;
             _stop.IsVisible = controls.IsVisible = full.IsVisible = audio.IsVisible = false;
             if (WindowState == WindowState.FullScreen) WindowState = WindowState.Normal;
-            full.Content = "全屏";
+            full.Content = Strings.Get("Ui.SessionToolbar.Text116");
             _screens.Children.Clear();
             if (_closing) Close();
         };
@@ -330,7 +335,7 @@ internal sealed partial class SessionWindow : Window
     private void RefreshDevices()
     {
         _selectedLogin = null;
-        _password.PlaceholderText = "密码";
+        _password.PlaceholderText = Strings.Get("Desktop.Password");
         try
         {
             _entries = _library.Load();
@@ -339,7 +344,7 @@ internal sealed partial class SessionWindow : Window
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException or JsonException or NotSupportedException)
         {
             _entries = [];
-            _status.Text = "设备库不可用，请检查当前用户的数据目录";
+            _status.Text = Strings.Get("Desktop.LibraryError");
         }
         ShowDevices();
     }
@@ -354,7 +359,12 @@ internal sealed partial class SessionWindow : Window
             if (!entry.Address.Contains(query, StringComparison.OrdinalIgnoreCase) &&
                 !entry.Name.Contains(query, StringComparison.OrdinalIgnoreCase)) continue;
             var label = entry.Relay is { } route ? $"{route.DeviceId} · {route.Directory.Origin.Host}" : entry.Address;
-            var select = new Button { Content = label, Width = 230 };
+            var select = new Button
+            {
+                Content = new TextBlock { Text = label, TextTrimming = TextTrimming.CharacterEllipsis },
+                HorizontalAlignment = HorizontalAlignment.Stretch
+            };
+            ToolTip.SetTip(select, label);
             if (_wallpapers.IsChecked == true) AddWallpaper(select, entry.Id, label);
             select.Click += (_, _) =>
             {
@@ -367,37 +377,39 @@ internal sealed partial class SessionWindow : Window
                 }
                 _selectedLogin = entry;
                 _savePassword.IsChecked = false;
-                _password.PlaceholderText = entry.CredentialId is null ? "密码" : "留空使用此电脑的已保存密码";
+                _password.PlaceholderText = entry.CredentialId is null ? Strings.Get("Desktop.Password") : Strings.Get("Desktop.SavedHint");
                 _user.Text = entry.UserName;
                 _password.Text = "";
                 _remember.IsChecked = true;
                 _password.Focus();
             };
-            var remove = new Button { Content = "移除" };
+            var remove = new Button { Content = Strings.Get("Desktop.Remove") };
             remove.Click += async (_, _) =>
             {
-                if (!await Prompt("移除电脑并撤销本地指纹信任", entry.Address, null, CancellationToken.None, "移除")) return;
+                if (!await Prompt(Strings.Get("Desktop.Revoke"), entry.Address, null, CancellationToken.None, Strings.Get("Desktop.Remove"))) return;
                 try { _library.Forget(entry); }
                 catch (Exception e) when (CredentialError(e))
-                { _status.Text = "未能撤销信任，请重新检查设备记录"; }
+                { _status.Text = Strings.Get("Desktop.RevokeError"); }
                 RefreshDevices();
             };
-            _devices.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { select, remove } });
+            DockPanel.SetDock(remove, Dock.Right);
+            remove.Margin = new Thickness(8, 0, 0, 0);
+            _devices.Children.Add(new DockPanel { Children = { remove, select } });
             if (entry.CredentialId is not null)
             {
-                var forget = new Button { Content = "删除已保存的密码" };
+                var forget = new Button { Content = Strings.Get("Desktop.Forget") };
                 forget.Click += async (_, _) =>
                 {
-                    if (!await Prompt("仅删除密码，保留主机信任", label, null, CancellationToken.None, "删除密码")) return;
+                    if (!await Prompt(Strings.Get("Desktop.ForgetHint"), label, null, CancellationToken.None, Strings.Get("Desktop.DeletePassword"))) return;
                     try { _library.SetPassword(entry, null); }
-                    catch (Exception e) when (CredentialError(e)) { _status.Text = "请在 Windows 凭据管理器中检查密码是否已删除"; }
+                    catch (Exception e) when (CredentialError(e)) { _status.Text = Strings.Get("Desktop.ForgetError"); }
                     RefreshDevices();
                 };
                 _devices.Children.Add(forget);
             }
         }
         if (_devices.Children.Count == 0)
-            _devices.Children.Add(new TextBlock { Text = _entries.Length == 0 ? "尚未保存电脑" : "没有匹配的电脑" });
+            _devices.Children.Add(new TextBlock { Text = _entries.Length == 0 ? Strings.Get("Desktop.Empty") : Strings.Get("Desktop.NoMatch") });
     }
 
     private void Disconnect()
@@ -435,7 +447,7 @@ internal sealed partial class SessionWindow : Window
         {
             if (smoke is null && host.Length == 0)
             {
-                _status.Text = "正在验证 Relay 和查询设备…";
+                _status.Text = Strings.Get("Desktop.Resolve");
                 route = await _relay.Resolve(lifetime.Token);
                 host = route.DeviceId;
             }
@@ -447,7 +459,7 @@ internal sealed partial class SessionWindow : Window
                 {
                     if (endAfterSignIn)
                     {
-                        _status.Text = "登录会话已结束";
+                        _status.Text = Strings.Get("Desktop.LoginEnded");
                         return 0;
                     }
                     bool signingIn = handoff is not null;
@@ -459,7 +471,7 @@ internal sealed partial class SessionWindow : Window
                     var remaining = ConnectionRecovery.RecoveryWindow - recovery.Elapsed;
                     if (delay is null || remaining <= TimeSpan.Zero) throw;
                     lifetime.CancelAfter(remaining);
-                    _status.Text = signingIn ? $"正在等待用户桌面（第 {recovery.Retry} 次）" : $"网络中断，正在重连（第 {recovery.Retry} 次）";
+                    _status.Text = signingIn ? Strings.Format("Desktop.WaitLogin", recovery.Retry) : Strings.Format("Desktop.Reconnect", recovery.Retry);
                     _screens.Children.Clear();
                     await Task.Delay(delay.Value, lifetime.Token);
                 }
@@ -467,23 +479,23 @@ internal sealed partial class SessionWindow : Window
         }
         catch (OperationCanceledException)
         {
-            _status.Text = lifetime.IsCancellationRequested && !_disconnecting ? "恢复连接超时" : "已断开";
+            _status.Text = lifetime.IsCancellationRequested && !_disconnecting ? Strings.Get("Desktop.RecoveryTimeout") : Strings.Get("Desktop.Disconnected");
             return smoke is null ? 0 : 1;
         }
         catch (Exception error)
         {
             _status.Text = error switch
             {
-                RemoteSessionEndedException { Reason: SessionEndReason.ReplacedByViewer } => "会话已被其他连接端接管",
-                RemoteSessionEndedException => "主机已结束会话",
-                UdpMediaUnavailableException => "UDP 视频不可用，请检查网络和 QUIC 支持",
-                HostAdmissionException { Reason: "takeover-cancel-v5" } => "已取消接管",
-                HostAdmissionException { Reason: "admission-busy-v5" or "admission-pending-v5" } => "主机已有会话或正在处理连接请求",
-                HostAdmissionException { Reason: "admission-rdp-takeover-failed-v1" } => "未能接管 Windows 远程桌面会话",
-                HostAdmissionException { Reason: "admission-stale-v5" } => "主机会话已改变，请重新连接",
-                HostConsentRejectedException => "主机拒绝了连接请求",
-                System.Security.Authentication.AuthenticationException => "身份验证失败，请核对主机指纹和登录信息",
-                _ => $"连接失败 · {error.GetType().Name}"
+                RemoteSessionEndedException { Reason: SessionEndReason.ReplacedByViewer } => Strings.Get("Desktop.Replaced"),
+                RemoteSessionEndedException => Strings.Get("Desktop.Ended"),
+                UdpMediaUnavailableException => Strings.Get("Desktop.UdpError"),
+                HostAdmissionException { Reason: "takeover-cancel-v5" } => Strings.Get("Desktop.TakeoverCancelled"),
+                HostAdmissionException { Reason: "admission-busy-v5" or "admission-pending-v5" } => Strings.Get("Desktop.Busy"),
+                HostAdmissionException { Reason: "admission-rdp-takeover-failed-v1" } => Strings.Get("Desktop.RdpError"),
+                HostAdmissionException { Reason: "admission-stale-v5" } => Strings.Get("Desktop.Stale"),
+                HostConsentRejectedException => Strings.Get("Desktop.Denied"),
+                System.Security.Authentication.AuthenticationException => Strings.Get("Desktop.AuthFailed"),
+                _ => Strings.Format("Desktop.ConnectFailed", error.GetType().Name)
             };
             if (smoke is not null) Console.Error.WriteLine(error.GetType().Name + " " + error.StackTrace);
             return 1;
@@ -571,14 +583,14 @@ internal sealed partial class SessionWindow : Window
                 {
                     if (_current != active || active?.Files?.Enabled != true || !_transfer.IsEnabled) return;
                     _fileStatus.IsVisible = true;
-                    _fileStatus.Text = "远端已复制文件，可通过“文件传输”接收";
+                    _fileStatus.Text = Strings.Get("Desktop.FilesAvailable");
                 }
             };
             windows = new DisplayWindows(this, attempt);
             using var registration = lifetime.Token.Register(attempt.Stop);
             _current = attempt;
-            _status.Text = "正在连接，等待身份验证和主机批准…";
-            _stop.Content = "取消";
+            _status.Text = Strings.Get("Desktop.Connecting");
+            _stop.Content = Strings.Get("Common.Cancel");
             attempt.SetVolume(_volume.Value / 100);
             surface.InputFocusLost = attempt.Release;
             surface.InputCaptureLost = attempt.ReleaseButtons;
@@ -601,7 +613,7 @@ internal sealed partial class SessionWindow : Window
                         catch (Exception error) when (CredentialError(error)) { password = ""; }
                         if (password.Length == 0)
                         {
-                            _status.Text = "找不到匹配的已保存密码，请重新选择电脑或输入密码";
+                            _status.Text = Strings.Get("Desktop.NoPassword");
                             return 1;
                         }
                     }
@@ -610,7 +622,7 @@ internal sealed partial class SessionWindow : Window
                     bool differentUser = saved?.CredentialId is not null && saved.UserName != user;
                     if (differentUser && savePassword)
                     {
-                        _status.Text = "此电脑已有其他用户的密码。取消保存密码可临时登录，或先删除原密码。";
+                        _status.Text = Strings.Get("Desktop.OtherPassword");
                         return 1;
                     }
                     identity ??= new DesktopIdentity(differentUser ? null : saved, !differentUser && _remember.IsChecked == true);
@@ -677,7 +689,7 @@ internal sealed partial class SessionWindow : Window
                         attempt.Metrics.Report(attempt.Received - attempt.Submitted, 0));
                     return pass ? 0 : 1;
                 }
-                _status.Text = saveFailed ? "已断开，密码保存未确认，请检查 Windows 凭据管理器" : "已断开";
+                _status.Text = saveFailed ? Strings.Get("Desktop.SaveUnconfirmed") : Strings.Get("Desktop.Disconnected");
                 return 0;
             }
             catch (Exception error) when (connectedAt != 0 && !endAfterSignIn && ConnectionRecovery.IsTransient(error))
@@ -713,15 +725,15 @@ internal sealed partial class SessionWindow : Window
             void Ready(DisplaySessionInfo? state)
             {
                 if (active is null || _current != active || active.Token.IsCancellationRequested || state is null) return;
-                _status.Text = state.Unavailable ? "显示器不可用，请切换显示器" : active.BitmapFrames > 0 ? "已连接 · 兼容显示" : "已连接 · H.264";
-                if (saveFailed) _status.Text += " · 密码保存未确认";
-                _stop.Content = "断开";
+                _status.Text = state.Unavailable ? Strings.Get("Desktop.DisplayMissing") : active.BitmapFrames > 0 ? Strings.Get("Desktop.Bitmap") : Strings.Get("Desktop.Connected");
+                if (saveFailed) _status.Text += Strings.Get("Desktop.SaveWarning");
+                _stop.Content = Strings.Get("Desktop.Disconnect");
                 RefreshMicrophone();
                 windows!.CloseAll();
                 _screens.Children.Clear();
                 if (active.Regions(state).Length > 1)
                 {
-                    var separate = new Button { Content = "分屏窗口" };
+                    var separate = new Button { Content = Strings.Get("Desktop.Separate") };
                     separate.Click += (_, _) =>
                     {
                         if (_current == active && !active.Token.IsCancellationRequested) windows.Open(state);
@@ -749,20 +761,20 @@ internal sealed partial class SessionWindow : Window
         Dispatcher.UIThread.InvokeAsync(async () =>
         {
             if (_current != attempt || attempt.Token.IsCancellationRequested || ct.IsCancellationRequested) return false;
-            var warning = rdp ? "接管将断开当前的 Windows 远程桌面（RDP）客户端。" : "接管将断开当前正在控制这台电脑的 RelaxDesk 客户端。";
-            return await Prompt("是否接管已有会话？", warning, null, ct, "断开现有连接并接管") &&
+            var warning = rdp ? Strings.Get("Desktop.RdpWarning") : Strings.Get("Desktop.ViewerWarning");
+            return await Prompt(Strings.Get("Desktop.Takeover"), warning, null, ct, Strings.Get("Desktop.ConfirmTakeover")) &&
                 _current == attempt && !attempt.Token.IsCancellationRequested;
         });
 
     private async Task<bool> Confirm(string pin, CancellationToken ct) =>
-        await Prompt("请通过可信渠道逐字核对主机 SHA-256 指纹", pin, null, ct);
+        await Prompt(Strings.Get("Desktop.VerifyPin"), pin, null, ct);
 
     private async Task<TotpAnswer?> Totp(CancellationToken ct, bool persistent)
     {
         var code = new TextBox { MaxLength = 6, PasswordChar = '●' };
-        var remember = new CheckBox { Content = "请求主机记住此设备", IsVisible = persistent };
+        var remember = new CheckBox { Content = Strings.Get("Desktop.RememberOtp"), IsVisible = persistent };
         var form = new StackPanel { Spacing = 8, Children = { code, remember } };
-        return await Prompt("输入动态验证码", "", form, ct) ? new(code.Text ?? "", persistent && remember.IsChecked == true) : null;
+        return await Prompt(Strings.Get("Desktop.Otp"), "", form, ct) ? new(code.Text ?? "", persistent && remember.IsChecked == true) : null;
     }
 
     private async Task<bool> Prompt(string title, string text, Control? field, CancellationToken ct, string? accept = null)
@@ -777,10 +789,11 @@ internal sealed partial class SessionWindow : Window
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
             Content = panel
         };
+        panel.Children.Add(new TextBlock { Text = title, FontWeight = FontWeight.SemiBold, TextWrapping = TextWrapping.Wrap });
         if (field is null) panel.Children.Add(new SelectableTextBlock { Text = text, TextWrapping = Avalonia.Media.TextWrapping.Wrap });
         else panel.Children.Add(field);
-        var yes = new Button { Content = accept ?? (field is null ? "指纹完全一致，继续" : "验证") };
-        var no = new Button { Content = "取消" };
+        var yes = new Button { Content = accept ?? (field is null ? Strings.Get("Desktop.ConfirmPin") : Strings.Get("Desktop.Verify")) };
+        var no = new Button { Content = Strings.Get("Common.Cancel") };
         yes.Click += (_, _) => dialog.Close(true);
         no.Click += (_, _) => dialog.Close(false);
         panel.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12, Children = { no, yes } });

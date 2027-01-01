@@ -6,8 +6,8 @@ namespace RelaxDesk.Viewer.Desktop;
 internal sealed partial class SessionWindow
 {
     private readonly MicrophoneDevices _micDevices = new();
-    private readonly Button _microphoneButton = new() { Content = "麦克风不可用", IsEnabled = false };
-    private readonly CheckBox _muteMic = new() { Content = "静音麦克风", IsVisible = false };
+    private readonly Button _microphoneButton = new() { Content = Strings.Get("Desktop.MicUnavailable"), IsEnabled = false };
+    private readonly CheckBox _muteMic = new() { Content = Strings.Get("Desktop.MicMute"), IsVisible = false };
     private readonly Slider _micGain = new() { Minimum = 0, Maximum = 1, Value = 1, Width = 90, IsVisible = false };
     private readonly TextBlock _micStatus = new() { IsVisible = false };
     private readonly DesktopMicrophoneMonitor _monitor = new();
@@ -38,8 +38,8 @@ internal sealed partial class SessionWindow
         bool query = attempt?.CanQueryMicrophone == true;
         _micDevices.Bind(capture ? mic : null);
         _microphoneButton.IsEnabled = capture || query;
-        _microphoneButton.Content = pending ? (capture ? "停止麦克风" : "取消查询") : capture ? "启用麦克风" :
-            query ? "查询麦克风状态" : "麦克风不可用";
+        _microphoneButton.Content = pending ? (capture ? Strings.Get("Microphone.Disable") : Strings.Get("Desktop.CancelQuery")) : capture ? Strings.Get("Microphone.Enable") :
+            query ? Strings.Get("Desktop.MicQuery") : Strings.Get("Desktop.MicUnavailable");
         _muteMic.IsVisible = _micGain.IsVisible = capture && pending;
         _micStatus.IsVisible = mic is not null && (pending || query || mic.Status is not ("Microphone.Off" or "Microphone.Unsupported"));
         _micStatus.Text = mic is null ? "" : Strings.Get(mic.Muted && mic.Status == "Microphone.Active" ?

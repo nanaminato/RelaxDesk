@@ -43,7 +43,7 @@ for code, entries in packs.items():
 # UI source trees that must never embed CJK copy. Benchmark sample text and
 # verification fixtures are deliberate content, not product copy.
 areas = [
-    "RelaxDesk.Viewer", "RelaxDesk.HostShell", "RelaxDesk.Windows", "RelaxDesk.Core",
+    "RelaxDesk.Viewer", "RelaxDesk.Viewer.Desktop", "RelaxDesk.HostShell", "RelaxDesk.Windows", "RelaxDesk.Core",
     "RelaxDesk.Service", "RelaxDesk.ElevatedInput", "SharedUI", "RelaxDesk.Host",
     "RelaxDesk.Session",
 ]
@@ -52,7 +52,7 @@ for area in areas:
     for path in (root / "src" / area).rglob("*"):
         if path.suffix not in {".cs", ".xaml"} or any(part in path.parts for part in ("obj", "bin", "Verification", "Localization")):
             continue
-        if path.name in {"OfficeTextQuality.cs", "OfficeTextQuality.Rendering.cs"}:
+        if path.name in {"OfficeTextQuality.cs", "OfficeTextQuality.Rendering.cs", "DesktopFileContracts.cs"}:
             continue
         source = path.read_text(encoding="utf-8-sig")
         files += 1

@@ -1,3 +1,4 @@
+using RelaxDesk.Core.Localization;
 using Avalonia.Controls;
 using RelaxDesk.Core.Rendezvous;
 using RelaxDesk.Windows.Connection;
@@ -9,9 +10,9 @@ namespace RelaxDesk.Viewer.Desktop;
 internal sealed class RelayEditor : StackPanel
 {
     private readonly TextBox _origin = new() { PlaceholderText = "https://relay.example.org" };
-    private readonly TextBox _server = new() { PlaceholderText = "Relay 服务器 ID（GUID）" };
-    private readonly TextBox _device = new() { PlaceholderText = "9 位设备 ID", MaxLength = 9 };
-    private readonly TextBox _invitation = new() { PlaceholderText = "激活码（仅首次激活时填写）", PasswordChar = '●', MaxLength = 32 };
+    private readonly TextBox _server = new() { PlaceholderText = Strings.Get("Desktop.RelayId") };
+    private readonly TextBox _device = new() { PlaceholderText = Strings.Get("Desktop.DeviceId"), MaxLength = 9 };
+    private readonly TextBox _invitation = new() { PlaceholderText = Strings.Get("Desktop.Activation"), PasswordChar = '●', MaxLength = 32 };
 
     internal RelayEditor()
     {
@@ -20,7 +21,7 @@ internal sealed class RelayEditor : StackPanel
         Children.Add(_server);
         Children.Add(_device);
         Children.Add(_invitation);
-        Children.Add(new TextBlock { Text = "激活码将提交到所填服务器。请先核对地址和服务器 ID。",
+        Children.Add(new TextBlock { Text = Strings.Get("Desktop.ActivationHint"),
             FontSize = 12, TextWrapping = Avalonia.Media.TextWrapping.Wrap });
     }
 

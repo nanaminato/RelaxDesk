@@ -1,3 +1,4 @@
+using RelaxDesk.Core.Localization;
 using RelaxDesk.Core.Clipboard;
 using RelaxDesk.Windows.Clipboard;
 using RelaxDesk.Core.Transport;
@@ -130,9 +131,11 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
         {
             if (!_attached) return "";
             if (client.Transport is GuestDirectTransport)
-                return Files is null ? "访客直连 · ICE / QUIC 可靠流 · 视频、控制" : "访客直连 · ICE / QUIC 可靠流 · 视频、控制、文件";
+                return Strings.Get("Desktop.Guest") + " · " + Strings.Get("Desktop.Video") + ", " +
+                    Strings.Get("Desktop.Control") + (Files is null ? "" : ", " + Strings.Get("Desktop.Files"));
             var paths = client.ReadSessionPaths();
-            return $"视频 {paths.Video} · 控制 {paths.Control} · 文件 {client.FilePath}";
+            return $"{Strings.Get("Desktop.Video")} {paths.Video} · {Strings.Get("Desktop.Control")} {paths.Control} · " +
+                $"{Strings.Get("Desktop.Files")} {client.FilePath}";
         }
     }
     private AudioStreamSession? _audio;
