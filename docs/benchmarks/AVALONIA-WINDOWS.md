@@ -209,3 +209,23 @@ python scripts/test_compare_viewer_network.py
 启动时读取现有 RelaxDesk 语言设置和系统语言。也可用 `RelaxDesk.Viewer.Desktop.exe --language fr` 仅为这次运行选择语言，支持 en、es、fr、ja、zh-CN 和已加载的语言包，不覆盖其他客户端的语言设置。未知代码返回 2。设备名、主机地址和操作系统提供的内容保持原样。
 
 `python scripts/test-localization.py` 已纳入 Avalonia 项目，核对五种语言的键与占位符。Release 的 `--hwnd-contracts` 以临时设备库构造五种语言的主窗口并检查凭据提示、连接和进度文案。发布包 `--language fr --signin-handoff-contracts` 验证了合成登录、壁纸、错误授权、登录结束和被接管。尚未逐语言人工检查不同 DPI 下的文字截断与屏幕阅读器。
+
+### 独立预览包和隔离升级
+
+保留标准 Host 和 WPF 角色、rdesk 别名和已有安装目录。Windows x64 预览使用独立产品 ID RelaxDesk.Viewer.Desktop，默认目录为当前用户的 Programs/RelaxDesk/ViewerDesktop，开始菜单项为 RelaxDesk Viewer Desktop Preview。仅依赖 Microsoft.NETCore.App 11 x64。包内包含 libjuice、Opus、图形运行库、第三方声明与补丁。MsQuic 使用 .NET 运行时提供的 DLL。预览没有签名，未完成发行验收。
+
+准备 SDK、Release 原生 DLL、libjuice、Opus 和 win-x64 NuGet 还原。按安装指南准备 packaging/relaxpack/SOURCE-REVISION.txt 指定的干净 RelaxPack 源码、Release CLI 和 win-x64 Native AOT 引擎。在已提交且干净的 RelaxDesk 根目录执行以下 PowerShell 7.4 以上命令。BuildId 必须是新目录名。
+
+```powershell
+$tools = 'E:/RelaxPack'
+dotnet restore src/RelaxDesk.Viewer.Desktop -r win-x64
+./scripts/package-desktop-viewer.ps1 -BuildId preview-new -RelaxPackSourceDirectory $tools
+./scripts/package-desktop-viewer.ps1 -BuildId isolated-new -RelaxPackSourceDirectory $tools -Isolated
+./scripts/test-desktop-install.ps1 -RelaxPackSourceDirectory $tools -PreviousViewerDirectory build/C -WpfViewerDirectory build/B -IsolatedPackageDirectory build/desktop-packages/isolated-new -PreviewPackageDirectory build/desktop-packages/preview-new
+```
+
+最后一条的 build/C 应为可信的、与待测程序 DLL 不同的旧版 Avalonia 发布目录，build/B 为已有 WPF 发布目录。脚本将旧版打成测试版本 0.0.1，在 build/desktop-lifecycle-随机编号 下运行，不注册应用、快捷方式或服务。验证占用目标 DLL 时失败类型与旧文件完整性，重新启动旧窗口，正常升级后检查所有文件、窗口、真实 ICE/QUIC 回环，移出一份第三方清单后验证修复，卸载并重新验证 WPF 窗口与目录哈希。文件占用测试仅证明这类升级失败保留旧版。没有模拟断电或所有事务失败。
+
+7cc13cbe 对应 build/desktop-packages/preview-03 与 isolated-01。预览 ZIP 与安装包的 77 个成员按 SHA-256 与发布目录一致。两个安装包的程序与声明一致，包内 desktop-manifest.json 的 JSON 字段顺序可不同。build/desktop-lifecycle-7e9627e7c1034a4680dfa99f60e73e80/result.json 的九个检查通过。此机有现存 Host 服务，不作为干净系统证据。
+
+还需在干净的 Windows 10/11 标准用户环境测试实际预览安装包的运行时检测、默认目录、开始菜单、已安装应用登记、覆盖升级、卸载和 WPF 手动回退。确认既有 WPF 数据与凭据未改，预览用户数据按预期保留，卸载后没有残留入口。保留安装包哈希、系统版本及安装日志。
