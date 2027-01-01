@@ -128,6 +128,7 @@ public sealed partial class SessionClient : IDisposable
     public SslStream Media { get; private set; } = null!;
     internal SslStream? DirectVideoStream { get; private set; }
     public AudioSendQueueStatistics? HostAudioQueue => Volatile.Read(ref _hostAudioQueue);
+    public QuicSendStatistics? HostVideoSend => Video.TransportName == "UDP" ? Volatile.Read(ref _hostSend) : null;
     public VideoQueueStatistics? HostVideoQueue => Volatile.Read(ref _hostVideoQueue);
 
     public NetworkMode Network { get; init; } = NetworkMode.Auto;

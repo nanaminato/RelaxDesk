@@ -142,6 +142,7 @@
     "Viewer.VideoBitrate": "ビットレート",
     "Viewer.AudioSendQueue": "Host 音声送信キュー · 保留 {0} · 破棄 {1}",
     "Viewer.AudioStatistics": "音声 {0} / {1} · ペイロード {2} · キュー {3:F0} ms · 遅延破棄 {4} · デバイス復旧 {5} / 通信復旧 {6} · 推定 A/V 提出差 {7}",
+    "Audio.DatagramHealth": "音声欠落 {0} · 破棄 {1} · 直接復号 {2:F1}% · 再同期 {3}",
     "Viewer.AudioDatagramStatistics": "音声 Datagram · 推定損失 {0} · 順序逆転 {1} · 期限切れ {2} · 重複 {3} · PLC {4} / FEC {5} · 目標 {6:F0} ms",
     "Viewer.AudioQuality": "音質（次回接続から有効）",
     "Viewer.AudioQualityAutomatic": "自動",

@@ -32,7 +32,26 @@ Windows 会话统计显示音频格式、协议、路径、采样周期内的已
 
 参考 [QUIC Datagram](https://www.rfc-editor.org/rfc/rfc9221.html)、[Opus 包化与 FEC](https://www.rfc-editor.org/rfc/rfc7587.html)、[WebRTC NetEq 播放缓冲](https://webrtc.googlesource.com/src/+/refs/heads/main/modules/audio_coding/neteq/g3doc/index.md)。
 
+### 积压恢复和诊断
+
+接收端淘汰过期或溢出的包时会推进播放序号，避免再为已淘汰的包生成补偿帧。发生淘汰，或连续三个播放时隙的队列比目标和当前帧之和多出至少三帧时，播放器追赶到目标深度，从保留的首个原包重置解码器并淡入。队列中有原包时，连续补偿最多三帧。正常静音期间不会因缺少媒体帧强制重连。
+
+Android 实时指标和 Windows 连接统计按当前音频 Datagram 通道累计显示下列数值。
+
+- 缺包表示播放时缺失的序号，可能包含迟到的包。本地主动淘汰单独计数。重同步记录积压或连续补偿触发的重新对齐次数。
+- 原包解码比例为成功解码的原包帧数除以原包、PLC 和 FEC 帧数之和。该值反映解码器的输入来源，无法证明扬声器实际出声。
+- Android 诊断日志可按 `RelaxDeskAudio` 过滤，比较 `dg_lost`、`dg_evicted`、`dg_resync`、`dg_decoded`、`dg_plc` 和 `dg_fec` 的增量。
+
 ## 构建和验收
+
+在 Windows x64 完整构建后，可用下列命令复测 30 秒虚拟时钟回放。三组分别设置 0%、3%、10% 的周期性丢包和 0、15、65 毫秒的最大附加抖动。前 25 帧不丢包，后两组额外丢弃第 470–475 帧。每组暂停消费两次，每次 200 毫秒，期间照常收包。测试目录含 Opus 时还会对合成音调进行编解码并检查末段信号。
+
+```powershell
+dotnet build src/RelaxDesk.Tests -c Release --artifacts-path build/artifacts/loss-replay
+$d = 'build/artifacts/loss-replay/bin/RelaxDesk.Tests/release'
+Copy-Item build/opus/codec/opus.dll $d -Force
+dotnet "$d/RelaxDesk.Tests.dll" --audio-core-contracts
+```
 
 Windows 角色使用已有 `scripts/build-microphone-opus.ps1` 生成 DLL，并用角色打包参数 `-OpusDirectory build/opus/codec` 随对应许可分发。系统音频没有虚拟麦克风驱动前置条件。Android 使用同一份已固定的 Opus 源码，可以分别为 `arm64-v8a` 和 `x86_64` 运行 `scripts/build-android-opus.ps1 -NdkDirectory <NDK> -Abi <ABI>`，随后传入 `-p:RelaxDeskMobileNativeDir=<仓库>/build/android-native`。工具在 PATH 外时传入 `-CMake` 和 `-Ninja`。
 

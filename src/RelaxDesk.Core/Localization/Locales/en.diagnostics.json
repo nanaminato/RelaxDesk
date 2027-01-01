@@ -9,6 +9,8 @@
     "Diagnostics.EnableLogging": "Enable diagnostic logging",
     "Diagnostics.LoggingSaveFailed": "Could not save the diagnostic logging setting.",
     "Ui.SessionStatisticsWindow.Text023": "Ctrl+C Copy details",
+    "Network.NoSample": "no sample",
+    "Network.PacketLoss": "Cumulative loss",
     "Ui.SessionStatistics.Text026": "Host QUIC estimated loss: {0:F2}% (session total)\n",
     "Ui.SessionStatistics.Text030": "Host encoded queue: {0} frames · Queue drops: {1} (session total)\n",
     "Ui.SessionStatistics.Text040": "QUIC RTT: {0:F2} ms · RTT variation: {1}\n",

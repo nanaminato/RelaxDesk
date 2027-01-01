@@ -111,10 +111,17 @@ public sealed class SystemAudioOpusReceiver : IDisposable
         if (datagrams is not null)
         {
             var datagram = await datagrams.Read(ct);
-            return Decode(datagram.Sequence, datagram.Timestamp, datagram.Discontinuity, datagram.Payload, datagram.Repair);
+            return DecodeDatagram(datagrams, datagram);
         }
         var packet = await _wire.Read(stream, ct);
         return Decode(packet.Sequence, packet.Timestamp, packet.Discontinuity, _wire.Payload.Span[..packet.Bytes]);
+    }
+
+    internal (AudioFrame Frame, int Bytes, bool Fec) DecodeDatagram(OpusAudioDatagrams source, OpusAudioDatagrams.Packet packet)
+    {
+        var result = Decode(packet.Sequence, packet.Timestamp, packet.Discontinuity, packet.Payload, packet.Repair);
+        source.RecordDecode(result.Bytes > 0, result.Fec);
+        return result;
     }
 
     private (AudioFrame Frame, int Bytes, bool Fec) Decode(long sequence, long timestamp, bool discontinuity,

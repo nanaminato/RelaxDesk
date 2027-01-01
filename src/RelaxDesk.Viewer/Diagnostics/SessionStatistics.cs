@@ -26,7 +26,7 @@ internal sealed record ViewerAudioStatistics(AudioStreamSession Stream, string C
     OpusAudioDatagrams.Statistics? Datagrams, AudioSendQueueStatistics? SendQueue);
 
 internal readonly record struct ToolbarStatistics(PipelineCounters Counters, string Transport, int TransportRevision, double ControlRtt,
-    SessionPaths? Paths = null, string? AttachmentPaths = null, MediaLatency? Latency = null);
+    SessionPaths? Paths = null, string? AttachmentPaths = null, MediaLatency? Latency = null, QuicSendStatistics? HostSend = null);
 internal sealed record ViewerConnectionDetails(string Endpoint, DateTimeOffset ConnectedAt, string ActivityId,
     string Login, int InputVersion, int DisplayVersion, int VideoVersion, string[] Features);
 
@@ -183,7 +183,7 @@ internal sealed partial class SessionStatisticsWindow:Window
     {
         _lastTopologyPaths = activePaths;
         _lastTopologyRtt = rttText;
-        NetworkRttText.Text = $"RTT {rttText}";
+        NetworkRttText.Text = $"RTT {rttText} · {PacketLossDisplay.Format(network?.HostSend, Strings.Get)}";
 
         NetworkHealthTone tone;
         if (diagnostics is not null)
@@ -675,8 +675,8 @@ internal sealed partial class SessionStatisticsWindow:Window
                     network = Strings.Format("Ui.SessionStatistics.Text050",gaps,udp.Frames.ReassemblyDepth,udp.Frames.DiscardedAssemblies);
                     if (udp.Frames.FrameArrivalJitterMs is double jitter)
                         network += Strings.Format("Ui.SessionStatistics.Text439",jitter);
-                    if (udp.HostSend is { SentPackets: > 0 } sent)
-                        network += Strings.Format("Ui.SessionStatistics.Text026",sent.EstimatedLostPackets * 100d / sent.SentPackets);
+                    if (udp.HostSend?.EstimatedLossPercent() is double lossPercent)
+                        network += Strings.Format("Ui.SessionStatistics.Text026", lossPercent);
                     if (sample.HostQueue is null && udp.HostSend is { VideoQueueDepth: int depth, VideoQueueDrops: long drops })
                         network += Strings.Format("Ui.SessionStatistics.Text030",depth,drops);
                     if (udp.Quic is { } path)
@@ -737,10 +737,12 @@ internal sealed partial class SessionStatisticsWindow:Window
                         mediaSummary += "\n" + Strings.Format("Viewer.AudioSendQueue", sendQueue.Packets, sendQueue.Dropped);
                     if (audio.Datagrams is { } udpAudio)
                     {
-                        long observed = audio.Packets - audio.Plc - audio.Fec + udpAudio.Lost;
+                        double observed = (double)udpAudio.Decoded + udpAudio.Evicted + udpAudio.Lost;
                         string loss = observed > 0 ? $"{100d * udpAudio.Lost / observed:F1}%" : unavailable;
                         mediaSummary += "\n" + Strings.Format("Viewer.AudioDatagramStatistics", loss, udpAudio.Reordered,
-                            udpAudio.Expired, udpAudio.Duplicate, audio.Plc, audio.Fec, udpAudio.TargetMs);
+                            udpAudio.Expired, udpAudio.Duplicate, udpAudio.Plc, udpAudio.Fec, udpAudio.TargetMs);
+                        mediaSummary += "\n" + Strings.Format("Audio.DatagramHealth", udpAudio.Lost, udpAudio.Evicted,
+                            udpAudio.DirectDecodePercent, udpAudio.Resyncs);
                     }
                 }
                 previousSampleTime = sampleTime;

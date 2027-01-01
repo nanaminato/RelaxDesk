@@ -6,6 +6,16 @@ using RelaxDesk.Core.Transport;
 
 namespace RelaxDesk.Core.Diagnostics;
 
+public static class PacketLossDisplay
+{
+    public static string Format(QuicSendStatistics? sample, Func<string, string> localize)
+    {
+        double? percent = sample?.EstimatedLossPercent();
+        string suffix = percent.HasValue ? "" : $" ({localize("Network.NoSample")})";
+        return $"{localize("Network.PacketLoss")} {percent.GetValueOrDefault():F2}%{suffix}";
+    }
+}
+
 public enum NetworkHealthTone
 {
     Unknown,
@@ -39,9 +49,7 @@ public sealed record NetworkDiagnosticSnapshot(
     {
         if (ConfirmedPaths is not { } confirmed) return NetworkHealthTone.Unknown;
 
-        double lossPercent = 0;
-        if (network?.HostSend is { SentPackets: > 0 } sent)
-            lossPercent = sent.EstimatedLostPackets * 100d / sent.SentPackets;
+        double lossPercent = network?.HostSend?.EstimatedLossPercent() ?? 0;
         double gapPercent = 0;
         if (network is { } udp)
         {

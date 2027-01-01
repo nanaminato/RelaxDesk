@@ -667,7 +667,7 @@ public sealed partial class ViewerWindow
                         correlationId: _diagnosticId);
                 }
                 return new(_metrics.ReadCounters(), transport, _connection.VideoTransportRevision,
-                    Volatile.Read(ref _latestControlRtt), paths, AttachmentPaths(), _connection.Latency);
+                    Volatile.Read(ref _latestControlRtt), paths, AttachmentPaths(), _connection.Latency, _connection.HostVideoSend);
             };
 
             LocalizedText.Bind(window.status, "Text", "Viewer.StatusAuthorized");

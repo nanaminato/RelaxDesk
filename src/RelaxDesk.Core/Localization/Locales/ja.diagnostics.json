@@ -9,6 +9,8 @@
     "Diagnostics.EnableLogging": "診断ログを有効にする",
     "Diagnostics.LoggingSaveFailed": "診断ログの設定を保存できませんでした。",
     "Ui.SessionStatisticsWindow.Text023": "Ctrl+C 詳細をコピー",
+    "Network.NoSample": "未計測",
+    "Network.PacketLoss": "累積損失率",
     "Ui.SessionStatistics.Text026": "Host QUIC推定損失：{0:F2}%（セッション累計）\n",
     "Ui.SessionStatistics.Text030": "Host符号化キュー：{0}フレーム · 破棄：{1}（セッション累計）\n",
     "Ui.SessionStatistics.Text040": "QUIC RTT：{0:F2} ms · 変動：{1}\n",

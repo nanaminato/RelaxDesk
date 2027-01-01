@@ -20,6 +20,9 @@ public sealed class OpusAudioDatagrams
     private readonly SemaphoreSlim _activity = new(0, 1);
     private readonly (long Sequence, Packet Packet, long Arrival)[] _pending = new (long, Packet, long)[Capacity];
     private int _pendingCount;
+    private int _overTargetSlots, _consecutiveRepairs;
+    private bool _resyncPending;
+    private long _evicted, _resyncs, _decoded, _plc, _fec;
     private readonly ulong _streamId;
     private readonly int _budget;
     private readonly SemaphoreSlim _probes = new(0, 1);
@@ -37,7 +40,11 @@ public sealed class OpusAudioDatagrams
     private bool _haveArrival, _started, _playing, _retired;
 
     public readonly record struct Packet(long Sequence, long Timestamp, bool Discontinuity, byte[] Payload, byte[]? Repair = null);
-    public readonly record struct Statistics(long Lost, long Duplicate, long Reordered, long Expired, double TargetMs, int BufferedMs);
+    public readonly record struct Statistics(long Lost, long Duplicate, long Reordered, long Expired, double TargetMs, int BufferedMs,
+        long Evicted, long Resyncs, long Decoded, long Plc, long Fec)
+    {
+        public double DirectDecodePercent => Decoded * 100d / Math.Max(1, Decoded + Plc + Fec);
+    }
 
     public OpusAudioDatagrams(IQuicDatagrams carrier, int budget, string ticket, TimeProvider? clock = null)
     {
@@ -140,6 +147,25 @@ public sealed class OpusAudioDatagrams
         _pending[_pendingCount] = default;
     }
 
+    // Local eviction advances the playout cursor. Never spend another 20 ms
+    // concealing a packet we intentionally removed to reduce latency.
+    private void EvictOldest()
+    {
+        var first = _pending[0];
+        RecordEviction(first.Sequence, first.Packet.Discontinuity);
+        RemoveFirstPending();
+    }
+
+    private void RecordEviction(long sequence, bool discontinuity)
+    {
+        if (_expected > 0 && !discontinuity)
+            _losses += sequence - _expected;
+        _expected = sequence + 1;
+        _resyncPending = true;
+        _expired++;
+        _evicted++;
+    }
+
     private void InsertPending(long sequence, Packet packet, long arrival)
     {
         int index = _pendingCount;
@@ -218,8 +244,12 @@ public sealed class OpusAudioDatagrams
                     break;
                 }
                 case >= Capacity:
-                    RemoveFirstPending();
-                    _expired++;
+                    if (sequence < _pending[0].Sequence)
+                    {
+                        RecordEviction(sequence, flags == 1);
+                        return true;
+                    }
+                    EvictOldest();
                     break;
             }
 
@@ -246,9 +276,20 @@ public sealed class OpusAudioDatagrams
         _sourceClockTimestamp = timestamp;
     }
 
+    internal void RecordDecode(bool direct, bool fec)
+    {
+        lock (_sync)
+        {
+            if (direct) _decoded++;
+            else if (fec) _fec++;
+            else _plc++;
+        }
+    }
+
     public Statistics ReadStatistics()
     {
-        lock (_sync) return new(_losses, _duplicates, _reordered, _expired, _targetMs, _pendingCount * 20);
+        lock (_sync) return new(_losses, _duplicates, _reordered, _expired, _targetMs, _pendingCount * 20,
+            _evicted, _resyncs, _decoded, _plc, _fec);
     }
 
     public void Retire()
@@ -292,12 +333,10 @@ public sealed class OpusAudioDatagrams
     {
         packet = default;
         while (_pendingCount != 0 && _clock.GetElapsedTime(_pending[0].Arrival, now) > MaximumAge)
-        {
-            RemoveFirstPending();
-            _expired++;
-        }
+            EvictOldest();
         if (_pendingCount == 0)
         {
+            _overTargetSlots = 0;
             if (_playing && _clock.GetElapsedTime(_lastPlayed, now) >= Starvation)
                 _playing = false;
             return false;
@@ -307,8 +346,19 @@ public sealed class OpusAudioDatagrams
             _clock.GetElapsedTime(_firstArrival, now).TotalMilliseconds < _targetMs)
             return false;
 
+        // Allow short bursts. After overflow or three persistently overfull
+        // slots retain the target lead plus the frame about to be consumed.
+        int keep = (int)Math.Ceiling(_targetMs / 20) + 1;
+        _overTargetSlots = _pendingCount >= keep + 3 ? _overTargetSlots + 1 : 0;
+        if (_resyncPending || _overTargetSlots >= 3)
+        {
+            while (_pendingCount > keep) EvictOldest();
+            _overTargetSlots = 0;
+        }
+
         var first = _pending[0];
-        bool reset = !_playing || first.Packet.Discontinuity || first.Sequence - _expected > 3 ||
+        bool stalled = _consecutiveRepairs >= 3 && first.Sequence > _expected;
+        bool reset = !_playing || _resyncPending || stalled || first.Packet.Discontinuity || first.Sequence - _expected > 3 ||
             first.Packet.Timestamp < _previousTimestamp;
         if (!reset && first.Sequence > _expected)
         {
@@ -316,10 +366,14 @@ public sealed class OpusAudioDatagrams
             packet = new(_expected, _previousTimestamp, false, [], first.Sequence == _expected + 1 ? first.Packet.Payload : null);
             _expected++;
             _losses++;
+            _consecutiveRepairs++;
         }
         else
         {
             RemoveFirstPending();
+            if (_resyncPending || stalled) _resyncs++;
+            _resyncPending = false;
+            _consecutiveRepairs = 0;
             if (reset && _expected > 0 && !first.Packet.Discontinuity) _losses += first.Sequence - _expected;
             packet = first.Packet with { Discontinuity = reset };
             _expected = first.Sequence + 1;

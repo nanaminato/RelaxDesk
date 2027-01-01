@@ -13,6 +13,8 @@ internal sealed class AndroidAudioPlayer : IDisposable
     AudioTrack? track;
     volatile bool muted;
     volatile bool disposed;
+    volatile OpusAudioDatagrams? activeDatagrams;
+    public OpusAudioDatagrams.Statistics? Statistics => activeDatagrams?.ReadStatistics();
 
     public bool Muted
     {
@@ -37,6 +39,7 @@ internal sealed class AndroidAudioPlayer : IDisposable
         try
         {
             using var decoder = opusBitrate == 0 ? null : new SystemAudioOpusReceiver();
+            activeDatagrams = datagrams;
             AudioTrack output = StartTrack();
             var drift = new AudioDriftCorrector();
             var watermark = new RelaxDesk.Mobile.Media.AudioPlaybackWatermark();
@@ -165,7 +168,8 @@ internal sealed class AndroidAudioPlayer : IDisposable
                     if (DiagnosticLogPreference.Enabled)
                     {
                         var dg = datagrams?.ReadStatistics();
-                        string dgInfo = dg is { } s ? $" dg_target_ms={s.TargetMs:0.0} dg_buf_ms={s.BufferedMs} dg_lost={s.Lost} dg_reord={s.Reordered}" : "";
+                        string dgInfo = dg is { } s ? $" dg_target_ms={s.TargetMs:0.0} dg_buf_ms={s.BufferedMs} dg_lost={s.Lost} dg_reord={s.Reordered}" +
+                            $" dg_evicted={s.Evicted} dg_resync={s.Resyncs} dg_plc={s.Plc} dg_fec={s.Fec} dg_decoded={s.Decoded} dg_direct_pct={s.DirectDecodePercent:F1}" : "";
                         global::Android.Util.Log.Info("RelaxDeskAudio",
                             $"audio_watermark queued_ms={queuedBeforeWriteMs:0.0} drops={watermark.DroppedFrames} flushes={watermark.HardFlushes} underruns={output.UnderrunCount}{dgInfo}");
                     }

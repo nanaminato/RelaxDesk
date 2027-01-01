@@ -15,6 +15,15 @@ internal static class NetworkDiagnosticChecks
             count++;
         }
 
+        static string Loss(QuicSendStatistics? sample) => PacketLossDisplay.Format(sample, key => key);
+        string pending = $"Network.PacketLoss {0:F2}% (Network.NoSample)";
+        Check(Loss(null) == pending && Loss(new(0, 0)) == pending && Loss(new(1, 2)) == pending,
+            "Always show a percentage and identify missing samples");
+        Check(Loss(new(50, 0)) == $"Network.PacketLoss {0:F2}%", "Measured zero loss");
+        Check(Loss(new(400, 5)) == $"Network.PacketLoss {1.25:F2}%", "Cumulative packet loss percentage");
+        Check(QuicSendStatistics.FromCounters(400, 7, 2).EstimatedLossPercent() == 1.25, "Exclude spurious loss");
+        Check(new QuicSendStatistics(ulong.MaxValue, ulong.MaxValue).EstimatedLossPercent() == 100, "Large packet counters");
+
         var recorder = new NetworkDiagnosticRecorder();
         recorder.RecordConnectionStep("route ms=0 start reconnect=False preference=Automatic network=Auto family=PreferIPv6");
         recorder.RecordConnectionStep("route ms=2 candidates cached=True configured=2");

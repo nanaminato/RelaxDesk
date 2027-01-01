@@ -697,7 +697,10 @@ public sealed partial class RemoteSessionActivity
                 if (!string.IsNullOrEmpty(activeSession.SessionPathStatus))
                     hudLines.Add(activeSession.SessionPathStatus);
                 hudLines.Add(activeSession.Telemetry.FormatHud());
-                hudLines.Add($"{AndroidStrings.Get("Latency.Video")} {LatencyReading.Ms(activeSession.Latency.Read(LatencyStage.Video, true).Current, true)}");
+                hudLines.Add($"{activeSession.PacketLoss} · {AndroidStrings.Get("Latency.Video")} {LatencyReading.Ms(activeSession.Latency.Read(LatencyStage.Video, true).Current, true)}");
+                if (activeSession.AudioStatistics is { } sound)
+                    hudLines.Add(AndroidStrings.Format("Audio.DatagramHealth", sound.Lost, sound.Evicted,
+                        sound.DirectDecodePercent, sound.Resyncs, sound.Plc, sound.Fec));
                 if (!string.IsNullOrEmpty(trafficHudLine))
                     hudLines.Add(trafficHudLine.TrimStart('\n'));
                 hudText.Text = string.Join("\n", hudLines);

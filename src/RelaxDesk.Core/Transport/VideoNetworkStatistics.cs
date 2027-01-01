@@ -10,6 +10,9 @@ public sealed record QuicSendStatistics(ulong SentPackets, ulong EstimatedLostPa
 {
     public const int HostVideoQueueCapacity = 2;
 
+    public double? EstimatedLossPercent() =>
+        SentPackets > 0 && IsValid ? EstimatedLostPackets * 100d / SentPackets : null;
+
     public static QuicSendStatistics FromCounters(ulong sent, ulong suspected, ulong spurious) =>
         new(sent, Math.Min(sent, suspected > spurious ? suspected - spurious : 0));
 
