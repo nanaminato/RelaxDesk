@@ -1,3 +1,4 @@
+using RelaxDesk.Core.Rendezvous;
 using RelaxDesk.Core.Input;
 using RelaxDesk.Windows.Transport;
 using System.Diagnostics;
@@ -22,6 +23,8 @@ internal sealed record SmokeRequest(string Host, int Port, string Fingerprint, s
 
 internal sealed class SessionWindow : Window
 {
+    private readonly RelayEditor _relay = new() { IsVisible = false };
+    private readonly ComboBox _route = new() { ItemsSource = new[] { "局域网直连", "通过 Relay 设备 ID 连接" }, SelectedIndex = 0 };
     private readonly TextBox _host = new() { PlaceholderText = "主机 IP 或名称", Width = 210 };
     private readonly TextBox _port = new() { Text = "48200", Width = 82 };
     private readonly TextBox _user = new() { PlaceholderText = "用户名", Width = 165 };
@@ -59,6 +62,12 @@ internal sealed class SessionWindow : Window
         address.Children.Add(_host);
         Grid.SetColumn(_port, 2);
         address.Children.Add(_port);
+        _route.SelectionChanged += (_, _) =>
+        {
+            address.IsVisible = _route.SelectedIndex == 0;
+            _relay.IsVisible = !address.IsVisible;
+            _password.Text = "";
+        };
         var login = new Border
         {
             Background = Brushes.White,
@@ -73,8 +82,7 @@ internal sealed class SessionWindow : Window
                 Children =
             {
                 new TextBlock { Text = "RelaxDesk", FontSize = 26, FontWeight = FontWeight.SemiBold },
-                new TextBlock { Text = "连接局域网电脑", FontSize = 17 },
-                new TextBlock { Text = "主机地址和端口" }, address, _user, _password, _remember, _connect,
+                _route, address, _relay, _user, _password, _remember, _connect,
                 new TextBlock { Text = "首次连接请核对主机指纹。密码仅用于本次登录。", FontSize = 12, TextWrapping = TextWrapping.Wrap }
             }
             }
@@ -170,13 +178,14 @@ internal sealed class SessionWindow : Window
         Content = new DockPanel { Children = { bar, new Grid { Children = { home, _video } } } };
         _connect.Click += async (_, _) =>
         {
-            if (string.IsNullOrWhiteSpace(_host.Text) || !int.TryParse(_port.Text, out int port) || port is < 1 or > 65535 ||
-                string.IsNullOrWhiteSpace(_user.Text) || string.IsNullOrEmpty(_password.Text))
+            if (string.IsNullOrWhiteSpace(_user.Text) || string.IsNullOrEmpty(_password.Text))
             {
                 _status.Text = "请检查地址、端口、用户名和密码";
                 return;
             }
-            if (!ConnectionHistory.TryEndpoint(_host.Text.Trim(), port, out var endpoint))
+            ConnectionEndpoint? endpoint = null;
+            if (!_relay.IsVisible && (!int.TryParse(_port.Text, out int port) ||
+                !ConnectionHistory.TryEndpoint(_host.Text?.Trim(), port, out endpoint)))
             {
                 _status.Text = "请输入有效的主机地址";
                 return;
@@ -185,7 +194,7 @@ internal sealed class SessionWindow : Window
             zoom.SelectedIndex = 0;
             quality.SelectedIndex = -1;
             _stop.IsVisible = controls.IsVisible = full.IsVisible = audio.IsVisible = true;
-            await Connect(endpoint.Address, endpoint.Port, null);
+            await Connect(endpoint?.Address ?? "", endpoint?.Port ?? 48200, null);
             RefreshDevices();
             home.IsVisible = true;
             _stop.IsVisible = controls.IsVisible = full.IsVisible = audio.IsVisible = false;
@@ -237,14 +246,19 @@ internal sealed class SessionWindow : Window
         var query = _search.Text?.Trim() ?? "";
         foreach (var entry in _entries)
         {
-            if (entry.Endpoint is not { } endpoint ||
-                !entry.Address.Contains(query, StringComparison.OrdinalIgnoreCase) &&
+            if (!entry.Address.Contains(query, StringComparison.OrdinalIgnoreCase) &&
                 !entry.Name.Contains(query, StringComparison.OrdinalIgnoreCase)) continue;
-            var select = new Button { Content = entry.Address, Width = 230 };
+            var label = entry.Relay is { } route ? $"{route.DeviceId} · {route.Directory.Origin.Host}" : entry.Address;
+            var select = new Button { Content = label, Width = 230 };
             select.Click += (_, _) =>
             {
-                _host.Text = endpoint.Address;
-                _port.Text = endpoint.Port.ToString();
+                _route.SelectedIndex = entry.Relay is null ? 0 : 1;
+                if (entry.Relay is { } target) _relay.Select(target);
+                if (entry.Endpoint is { } endpoint)
+                {
+                    _host.Text = endpoint.Address;
+                    _port.Text = endpoint.Port.ToString();
+                }
                 _user.Text = entry.UserName;
                 _password.Text = "";
                 _remember.IsChecked = true;
@@ -281,12 +295,19 @@ internal sealed class SessionWindow : Window
         var password = _password.Text ?? "";
         _password.Text = "";
         var user = _user.Text?.Trim() ?? "";
+        DeviceRelayTarget? route = null;
         string? approved = null;
         bool rememberedIdentity = false;
         _lifetime = lifetime;
         _disconnecting = false;
         try
         {
+            if (smoke is null && host.Length == 0)
+            {
+                _status.Text = "正在验证 Relay 和查询设备…";
+                route = await _relay.Resolve(lifetime.Token);
+                host = route.DeviceId;
+            }
             while (true)
             {
                 try { return await RunAttempt(); }
@@ -333,9 +354,14 @@ internal sealed class SessionWindow : Window
             var defaults = ViewerPreferences.OfficeDefaults;
             var reorder = ViewerReorder.FromEnvironment(defaults.AdaptiveVideoReorder);
             bool auto = smoke is null && WindowsQuicDatagrams.ReadTlsProvider() is not null;
+            using var transport = route is null ? null : new DeviceRelayTransport(route)
+                { OpenViewerKey = WindowsDeviceKey.OpenDesktopViewer };
             using var client = new SessionClient
             {
                 ClientPlatform = "Windows",
+                Transport = transport,
+                ConnectRelayQuic = auto && route is not null ? WindowsQuicDatagrams.ConnectRelay : null,
+                OpenIceVideo = route is null ? null : preference => LibjuiceIceVideoPath.TryOpen(preference),
                 Network = auto ? NetworkMode.Auto : NetworkMode.Tcp,
                 ConnectQuic = auto ? WindowsQuicDatagrams.Connect : null,
                 RequestTcpVideoRebind = true,
@@ -344,7 +370,7 @@ internal sealed class SessionWindow : Window
                 AdaptiveReorder = reorder.Adaptive,
                 ReorderBudget = reorder.WindowMs == 0 ? null : frame => active?.ReorderBudget(frame, reorder) ?? 0,
                 VideoBootstrapStalled = auto ? () => active?.BootstrapStalled() == true : null,
-                ProtectControlOnVideoFallback = auto,
+                ProtectControlOnVideoFallback = auto && route is null,
                 RequestPointerCompression = true,
                 OpenDeviceKey = key is null ? null : () => new ECDsaCng(key),
                 RequestTotp = ct => Dispatcher.UIThread.InvokeAsync(() => Totp(ct))
@@ -365,17 +391,20 @@ internal sealed class SessionWindow : Window
                 if (smoke is null)
                 {
                     var endpoint = new ConnectionEndpoint(host, port);
-                    var saved = _library.Load().SingleOrDefault(item => item.Endpoint == endpoint);
+                    var saved = _library.Load().SingleOrDefault(item => DesktopLibrary.Matches(item, endpoint, route));
                     if (approved is not null && (rememberedIdentity || saved is not null) && saved?.VerifiedHostFingerprint != approved)
                         throw new System.Security.Authentication.AuthenticationException("Saved identity changed");
                     var pin = approved ?? saved?.VerifiedHostFingerprint ?? "";
+                    if (route is not null && pin.Length != 0 && !route.MatchesFingerprint(pin))
+                        throw new System.Security.Authentication.AuthenticationException("Relay identity changed");
                     await client.ConnectWithPassword(host, port, pin, user, password,
-                        (presented, ct) => Dispatcher.UIThread.InvokeAsync(() => Confirm(presented, ct)),
+                        (presented, ct) => route is not null && !route.MatchesFingerprint(presented)
+                            ? Task.FromResult(false) : Dispatcher.UIThread.InvokeAsync(() => Confirm(presented, ct)),
                         attempt.Token, reconnectOnly: approved is not null);
                     attempt.Token.ThrowIfCancellationRequested();
                     if (approved is null && (saved is not null || _remember.IsChecked == true))
                     {
-                        _library.Remember(endpoint, user, client.VerifiedFingerprint, saved);
+                        _library.Remember(endpoint, user, client.VerifiedFingerprint, saved, route);
                         rememberedIdentity = true;
                     }
                     approved = client.VerifiedFingerprint;

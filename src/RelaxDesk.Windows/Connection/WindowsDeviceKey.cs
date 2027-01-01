@@ -14,6 +14,9 @@ public static class WindowsDeviceKey
     public static ECDsa OpenViewer(Core.Rendezvous.DeviceDirectorySettings settings) =>
         Open(Core.Rendezvous.ViewerAccess.KeyName(settings));
 
+    internal static ECDsa OpenDesktopViewer(Core.Rendezvous.DeviceDirectorySettings settings) =>
+        Open("Desktop." + Core.Rendezvous.ViewerAccess.KeyName(settings));
+
     private static ECDsa Open(string name)
     {
         var provider = CngProvider.MicrosoftSoftwareKeyStorageProvider;

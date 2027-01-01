@@ -1,9 +1,10 @@
+using RelaxDesk.Core.Rendezvous;
 using RelaxDesk.Core.Connection;
 using RelaxDesk.Windows.Connection;
 
 namespace RelaxDesk.Viewer.Desktop;
 
-// Only explicitly remembered, confirmed LAN endpoints belong in this library.
+// Only explicitly remembered, confirmed endpoints belong in this library.
 // The Windows viewer's device database and credential targets remain untouched.
 internal sealed class DesktopLibrary(string directory)
 {
@@ -13,18 +14,26 @@ internal sealed class DesktopLibrary(string directory)
         .OrderByDescending(item => item.Favorite)
         .ThenByDescending(item => item.LastConnectedAt).ToArray();
 
-    internal void Remember(ConnectionEndpoint endpoint, string user, string pin, SavedComputer? previous)
+    internal static bool Matches(SavedComputer item, ConnectionEndpoint endpoint, DeviceRelayTarget? relay) =>
+        relay is null ? item.Relay is null && item.Endpoint == endpoint :
+        item.Relay is { } known && known.Directory.Origin == relay.Directory.Origin &&
+            known.Directory.ServerId == relay.Directory.ServerId && known.DeviceId == relay.DeviceId;
+
+    internal void Remember(ConnectionEndpoint endpoint, string user, string pin, SavedComputer? previous,
+        DeviceRelayTarget? relay = null)
     {
+        if (!DeviceDirectoryProtocol.IsHash(pin) || relay is not null && !relay.MatchesFingerprint(pin))
+            throw new IOException("Invalid or mismatched host fingerprint");
         _store.Update(current =>
         {
             current ??= new(SavedComputerStore.CurrentFormat, []);
-            var entry = current.Entries.SingleOrDefault(item => item.Endpoint == endpoint);
+            var entry = current.Entries.SingleOrDefault(item => Matches(item, endpoint, relay));
             if (entry?.Id != previous?.Id || entry?.VerifiedHostFingerprint != previous?.VerifiedHostFingerprint ||
                 entry?.VerifiedHostFingerprint is { } saved && saved != pin)
                 throw new IOException("Host trust changed during connection");
             var now = DateTimeOffset.UtcNow;
             entry ??= new SavedComputer(Guid.NewGuid(), endpoint.Address[..Math.Min(endpoint.Address.Length, 96)],
-                endpoint, null, user, ViewerPreferences.OfficeDefaults, null, false, now);
+                relay is null ? endpoint : null, relay, user, ViewerPreferences.OfficeDefaults, null, false, now);
             entry = entry with { LastConnectedAt = now, UserName = user, VerifiedHostFingerprint = pin };
             return current with { Entries = [entry, .. current.Entries.Where(item => item.Id != entry.Id)] };
         });

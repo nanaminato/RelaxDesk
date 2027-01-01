@@ -1,3 +1,4 @@
+using RelaxDesk.Core.Rendezvous;
 using RelaxDesk.Core.Connection;
 
 namespace RelaxDesk.Viewer.Desktop;
@@ -25,6 +26,16 @@ internal static class DesktopLibraryContracts
             first.Remember(endpoint, "viewer", new string('B', 64), null);
             ExpectConflict(() => second.Forget(existing));
             if (first.Load().Single().Id == existing.Id) throw new InvalidDataException("Identity was reused");
+            ExpectConflict(() => first.Remember(endpoint, "viewer", "short", null));
+            var directory = new DeviceDirectorySettings(new Uri("https://relay.example.org"), Guid.NewGuid());
+            var route = new DeviceRelayTarget(directory, "123456789", pin);
+            first.Remember(endpoint, "viewer", pin, null, route);
+            var other = route with { Directory = directory with { ServerId = Guid.NewGuid() }, HostFingerprint = new string('C', 64) };
+            ExpectConflict(() => second.Remember(endpoint, "viewer", pin, null, other));
+            second.Remember(endpoint, "viewer", other.HostFingerprint, null, other);
+            var saved = first.Load();
+            if (saved.Length != 3 || saved.Single(item => DesktopLibrary.Matches(item, endpoint, route)).VerifiedHostFingerprint != pin)
+                throw new InvalidDataException("Relay identities overlapped");
             Console.WriteLine("PASS independent desktop library, fingerprint change, revocation and stale writers");
             return 0;
         }

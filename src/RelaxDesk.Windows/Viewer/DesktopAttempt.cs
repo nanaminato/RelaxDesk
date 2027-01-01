@@ -239,13 +239,20 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
                     client.ObserveControlPong(packet);
                     break;
                 case "display-state-v2" or "display-topology-v2":
-                    if (packet.DisplayState is not { } state) throw new InvalidDataException();
+                    if (packet.DisplayState is not { } state || packet != new Packet(packet.Kind, DisplayState: state))
+                        throw new InvalidDataException("Malformed display update");
                     lock (_order)
                     {
+                        Release();
                         if (packet.Kind == "display-state-v2") _display!.Receive(state);
                         else _display!.ReceiveTopology(state);
+                        if (!state.Unavailable && client.DisplayVersion == DisplayProtocol.TopologyVersion)
+                        {
+                            Queue(sequence => new("display-configured-v2", sequence, DisplayGeneration: state.Generation));
+                            RequestKeyFrame();
+                        }
                     }
-                    post(() => ready(state));
+                    if (state.Unavailable) post(() => ready(state));
                     break;
                 case "desktop-paused-v2": Release(); _paused = true; break;
                 case "desktop-resumed-v2": _paused = false; RequestKeyFrame(); break;
@@ -424,8 +431,15 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
             Metrics.Add("video_submit_latency", Stopwatch.GetElapsedTime(receivedAt).TotalMilliseconds);
             client.ReportVideoPresentation(frame);
             _audio?.VideoPresented(frame.Timestamp100Ns);
-            _settings!.Presented(frame);
-            if (_display!.Presented(frame.DisplayGeneration)) post(() => ready(_display.Snapshot));
+            lock (_order)
+            {
+                _settings!.Presented(frame);
+                if (!_display!.Presented(frame.DisplayGeneration)) return;
+                // No key or pointer packet may overtake this generation's ready acknowledgement.
+                Queue(sequence => new("display-ready-v2", sequence, DisplayGeneration: frame.DisplayGeneration));
+                var state = _display.Snapshot;
+                post(() => { if (_display.Generation == state.Generation) ready(state); });
+            }
         }
     }
 
