@@ -23,8 +23,13 @@ internal static class DesktopSessionContracts
     [DllImport("user32.dll")]
     private static extern nint SendMessageW(nint hwnd, int message, nint key, nint flags);
 
-    internal static async Task Run(string hostPath, Window window, NativeVideoSurface surface, bool udp)
+    internal static async Task Run(string hostPath, Window window, NativeVideoSurface surface, bool udp, bool recovery)
     {
+        if (recovery)
+        {
+            await RunCase(hostPath, window, surface, false, Scenario.Recover);
+            return;
+        }
         if (!udp)
         {
             await RunCase(hostPath, window, surface, false, Scenario.RejectFingerprint);
@@ -64,7 +69,8 @@ internal static class DesktopSessionContracts
             var record = new
             {
                 cycle, pid = process.Id, utc = DateTimeOffset.UtcNow, process.PrivateMemorySize64,
-                process.WorkingSet64, process.HandleCount, gdi = GetGuiResources(process.Handle, 0),
+                process.WorkingSet64, process.HandleCount, threads = process.Threads.Count,
+                gen2 = GC.CollectionCount(2), gdi = GetGuiResources(process.Handle, 0),
                 user = GetGuiResources(process.Handle, 1), resources.Windows, resources.Renderers,
                 resources.Decoders, resources.Frames, resources.Callbacks, resources.Empty
             };
@@ -72,10 +78,18 @@ internal static class DesktopSessionContracts
             if (!resources.Empty || video.Surface.Handle != 0)
                 throw new IOException($"Unreleased video resources after cycle {cycle}");
         }
+        // Diagnostics only, after the measured interval. Never use this sample
+        // to replace a cycle count or to hide a pre-collection resource failure.
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+        await Task.Delay(500);
+        process.Refresh();
+        Console.WriteLine($"post_collection handles={process.HandleCount} private_bytes={process.PrivateMemorySize64}");
         Console.WriteLine("PASS 100 fresh connections, display switch, minimize/restore, disconnect and close cycles");
     }
 
-    private enum Scenario { RejectFingerprint, Deny, Cancel, Approve }
+    private enum Scenario { RejectFingerprint, Deny, Cancel, Approve, Recover }
 
     private static async Task RunCase(string hostPath, Window window, NativeVideoSurface surface, bool udp, Scenario scenario)
     {
@@ -102,14 +116,38 @@ internal static class DesktopSessionContracts
             start.ArgumentList.Add(arg);
         start.Environment["RELAXDESK_TEST_PASSWORD_VERIFIER"] = JsonSerializer.Serialize(PasswordVerifier.Create(user, password));
         using var host = Process.Start(start) ?? throw new IOException("Synthetic host failed to start");
+        // Process does not own synchronous redirected streams after a caller retrieves them.
+        using var hostEvents = host.StandardOutput;
+        using var approvals = host.StandardInput;
         using var key = CngKey.Create(CngAlgorithm.ECDsaP256);
-        using var client = new SessionClient { Network = udp ? NetworkMode.Udp : NetworkMode.Tcp,
+        bool recover = scenario == Scenario.Recover;
+        int opens = 0, tcpFrames = 0, udpFrames = 0;
+        using var client = new SessionClient
+        {
+            Network = recover ? NetworkMode.Auto : udp ? NetworkMode.Udp : NetworkMode.Tcp,
+            RequestQuicRecovery = recover,
             OfferMicrophone = true,
-            ConnectQuic = udp ? WindowsQuicDatagrams.Connect : null,
+            RequestControlFallback = true,
+            RequestQuicControl = udp || recover,
+            RequestQuicFile = udp,
+            RequestQuicAttachments = udp,
+            ConnectQuic = udp || recover ? (endpoint, certificate) =>
+            {
+                if (recover && Interlocked.Increment(ref opens) == 1)
+                    throw new IOException("Synthetic initial UDP interruption");
+                return WindowsQuicDatagrams.Connect(endpoint, certificate);
+            } : null,
             OpenDeviceKey = () => new ECDsaCng(key) };
         var displayed = Channel.CreateUnbounded<DisplaySessionInfo>();
         using var attempt = new DesktopAttempt(client, surface, action => Dispatcher.UIThread.Post(action),
-            state => displayed.Writer.TryWrite(state!));
+            state => displayed.Writer.TryWrite(state!))
+        {
+            SubmissionForVerification = !recover ? null : path =>
+            {
+                if (path == SessionPath.DirectTcp) Interlocked.Increment(ref tcpFrames);
+                if (path == SessionPath.DirectQuic) Interlocked.Increment(ref udpFrames);
+            }
+        };
         using var cancel = token.Register(attempt.Stop);
         var windows = new DisplayWindows(window, attempt);
         Task? running = null;
@@ -151,8 +189,8 @@ internal static class DesktopSessionContracts
                 }
                 throw new IOException("Canceled login completed");
             }
-            await host.StandardInput.WriteLineAsync((scenario == Scenario.Deny ? "DENY " : "APPROVE ") + approval.GetProperty("sessionId").GetString());
-            await host.StandardInput.FlushAsync(token);
+            await approvals.WriteLineAsync((scenario == Scenario.Deny ? "DENY " : "APPROVE ") + approval.GetProperty("sessionId").GetString());
+            await approvals.FlushAsync(token);
             if (scenario == Scenario.Deny)
             {
                 try { await connect; }
@@ -164,13 +202,26 @@ internal static class DesktopSessionContracts
                 throw new IOException("Host denial ignored");
             }
             await connect;
-            Console.WriteLine($"transport={client.Video.TransportName}");
-            if (udp && client.Video.TransportName != "UDP") throw new IOException("UDP was not negotiated");
+            Console.WriteLine($"transport={client.Video.TransportName} paths={client.ReadSessionPaths()} file={client.FilePath}");
+            if (udp && (client.Video.TransportName != "UDP" || !client.FileUsesQuic ||
+                client.FilePath != SessionPath.DirectQuic))
+                throw new IOException("Expected both UDP video and a reliable QUIC file stream");
             int accepted = 0, routed = 0;
             surface.RichInput = input => { routed++; if (attempt.TryInput(input)) accepted++; };
             surface.RenderInvalidated = attempt.Redraw;
             running = attempt.Run();
             var first = await WaitDisplay();
+            if (recover)
+            {
+                if (!client.SupportsQuicRecovery) throw new IOException("No recovery negotiated");
+                while (Volatile.Read(ref udpFrames) < 5)
+                {
+                    if (running.IsCompleted) { await running; throw new IOException("Recovery ended early"); }
+                    await Task.Delay(50, token);
+                }
+                if (opens < 2 || tcpFrames == 0) throw new IOException("Missing TCP fallback submissions");
+                Console.WriteLine($"PASS synthetic UDP startup interruption, presented TCP={tcpFrames} recovered UDP={udpFrames}");
+            }
             // test-displays never allows capture. Exercise only the status command.
             if (attempt.CanCapture || !attempt.CanQueryMicrophone) throw new IOException("Unexpected microphone grant");
             var status = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -274,7 +325,7 @@ internal static class DesktopSessionContracts
         async Task VerifyInput(long generation, int expectedCount = 2)
         {
             int count = 0;
-            while (await host.StandardOutput.ReadLineAsync(token) is { } line)
+            while (await hostEvents.ReadLineAsync(token) is { } line)
             {
                 if (!line.StartsWith("test_display_input ", StringComparison.Ordinal)) continue;
                 if (!line.StartsWith($"test_display_input generation={generation} ", StringComparison.Ordinal))
@@ -293,7 +344,7 @@ internal static class DesktopSessionContracts
 
         async Task<JsonElement> Event(string name)
         {
-            while (await host.StandardOutput.ReadLineAsync(token) is { } line)
+            while (await hostEvents.ReadLineAsync(token) is { } line)
             {
                 if (!line.StartsWith("RD_EVENT ", StringComparison.Ordinal)) continue;
                 using var json = JsonDocument.Parse(line[9..]);

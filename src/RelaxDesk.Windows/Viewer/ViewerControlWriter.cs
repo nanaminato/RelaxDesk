@@ -11,6 +11,16 @@ internal sealed class ViewerControlWriter
     private long _inputPackets;
     internal long InputPackets => Interlocked.Read(ref _inputPackets);
 
+    internal static async Task Probe(SessionClient client, Packet offer, Func<Packet, bool> enqueue,
+        CancellationToken cancellation)
+    {
+        var result = await client.ProbeQuicRecovery(offer, cancellation, description =>
+        {
+            if (!enqueue(description)) throw new IOException("ICE recovery description could not be queued");
+        });
+        if (!enqueue(result)) throw new IOException("QUIC recovery result could not be queued");
+    }
+
     internal async Task Run(SessionClient client, OutgoingControlQueue queue, PipelineMetrics metrics,
         CancellationToken cancellation, Stream? fixedControl = null, Action<Packet>? sent = null)
     {

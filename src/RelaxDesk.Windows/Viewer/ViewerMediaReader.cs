@@ -1,3 +1,4 @@
+using RelaxDesk.Core.Protocol;
 using RelaxDesk.Windows.Capture;
 using RelaxDesk.Core.Connection;
 using RelaxDesk.Core.Media;
@@ -56,6 +57,13 @@ internal sealed class ViewerMediaReader(SessionClient connection, WaitHandle rep
             (frame.Codec == MediaCodec.DeflateBgraTiles && !connection.SupportsLosslessRgbTiles) ||
             (frame.Codec == MediaCodec.DeflateBgraDelta && !connection.SupportsLosslessRgbDelta))
             throw new InvalidDataException("Unnegotiated codec");
+    }
+
+    internal void ConfirmPath(MediaFrame frame, Func<Packet, bool> enqueue)
+    {
+        connection.ConfirmVideoPath(frame);
+        if (connection.TakeRecoveredControlReady() is { } ready && !enqueue(ready))
+            throw new IOException("QUIC control readiness could not be queued");
     }
 
     internal MediaFrame DecodePointer(MediaFrame frame)

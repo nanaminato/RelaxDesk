@@ -101,6 +101,7 @@ public sealed partial class ViewerWindow
             using var output = new ViewerGpuOutput(_hwnd, _connectionPreferences.VerticalSync,
                 _connectionPreferences.ScalingFilter, action => window.Dispatcher.BeginInvoke(action),
                 window._displayGpuOutputForVerification);
+            Func<Packet, bool> enqueueControl = window._outgoing.TryWrite;
             var reader = new ViewerMediaReader(_connection, _repaintSignal, _cancellation.Token);
 
             void BudgetReached()
@@ -291,9 +292,7 @@ public sealed partial class ViewerWindow
                         _codecPreference == VideoCodecPreference.Hevc && frame.Codec != MediaCodec.Hevc ||
                         _codecPreference == VideoCodecPreference.H264 && frame.Codec != MediaCodec.H264)
                         throw new NotSupportedException(Strings.Get("Viewer.CodecUnavailable"));
-                    _connection.ConfirmVideoPath(frame);
-                    if (_connection.TakeRecoveredControlReady() is { } controlReady && !window._outgoing.TryWrite(controlReady))
-                        throw new IOException("QUIC control readiness could not be queued");
+                    reader.ConfirmPath(frame, enqueueControl);
                     if (frame.Codec == MediaCodec.Hevc && hevcRejected || frame.Codec == MediaCodec.Av1 && av1Rejected) return;
                     if (window._smoke?.SimulateGap == true && !simulatedGap && _receivedFrames == 15) { simulatedGap = true; return; }
                     if (frame.HevcHdr && hdrRejected) return;

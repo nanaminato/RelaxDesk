@@ -25,6 +25,21 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
     private readonly object _order = new();
     private long _sequence;
     private readonly ViewerControlWriter _writer = new();
+    private Task _probe = Task.CompletedTask;
+    private readonly TaskCompletionSource<Exception> _probeFault = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    private bool EnqueueControl(Packet packet)
+    {
+        lock (_order) return TryQueue(packet);
+    }
+
+    private async Task Probe(Packet offer)
+    {
+        try { await ViewerControlWriter.Probe(client, offer, EnqueueControl, Token); }
+        catch (OperationCanceledException) when (Token.IsCancellationRequested) { }
+        catch (Exception error) { _probeFault.TrySetResult(error); }
+    }
+
     private readonly VideoStallRecovery _stall = new();
     internal int ReorderBudget(MediaFrame frame, ViewerReorder policy) =>
         policy.Budget(frame, _settings, Interlocked.Read(ref _lastSubmission), _paused, _recovery);
@@ -83,7 +98,8 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
     internal ViewerMicrophone Microphone { get; } = new();
     internal bool CanCapture => _attached && client.SupportsMicrophone;
     internal bool CanQueryMicrophone => _attached && client.MicrophoneUnavailable is not null;
-    private long _pingSequence, _pingAt;
+    private readonly ControlRoundTrip _roundTrip = new();
+    private long _lastVideoReceived;
 
     internal void ToggleMicrophone(Action changed, Action register, Action unregister)
     {
@@ -95,12 +111,22 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
         }, changed, register, unregister);
     }
 
+    internal Action<SessionPath>? SubmissionForVerification { get; init; }
     internal Action? RemoteFilesAvailable { get; init; }
     internal DesktopFiles? Files { get; private set; }
     private readonly AccessGate _filePermissions = new();
     private ClipboardContentSession? _clipboard;
     internal bool ClipboardActive => _clipboard is { Completion.IsCompleted: false } && ClipboardFormats.Granted(_permissions).Any;
     internal string TransportName => _attached ? client.Video.TransportName : "";
+    internal string Paths
+    {
+        get
+        {
+            if (!_attached) return "";
+            var paths = client.ReadSessionPaths();
+            return $"视频 {paths.Video} · 控制 {paths.Control} · 文件 {client.FilePath}";
+        }
+    }
     private AudioStreamSession? _audio;
     private readonly AccessGate _permissions = new();
     private readonly TaskCompletionSource _drained = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -315,7 +341,8 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
         ];
         try
         {
-            Task terminal = await Task.WhenAny(tasks);
+            Task terminal = await Task.WhenAny(tasks.Append(_probeFault.Task));
+            if (terminal == _probeFault.Task) throw await _probeFault.Task;
             if (terminal != tasks[1] && terminal.Exception?.GetBaseException() is { } error)
             {
                 var failure = new SessionFailure("viewer", terminal == tasks[3] ? "media-read" : "control-write", Received, error);
@@ -330,6 +357,7 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
             _stop.Cancel();
             try { await Task.WhenAll(tasks); }
             catch (Exception) when (tasks.All(t => t.IsCompleted)) { /* first terminal task above owns the result */ }
+            await _probe;
             await Microphone.End();
             if (Files is not null) await Files.DisposeAsync();
             if (_audio is not null) await _audio.DisposeAsync();
@@ -378,17 +406,18 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
                     if (Microphone.Accepts(packet, client))
                         post(() => { if (_attached) Microphone.HandleReply(packet); });
                     break;
+                case QuicRecoveryProtocol.OfferKind or QuicRecoveryProtocol.IceOfferKind or QuicRecoveryProtocol.RelayOfferKind:
+                    if (!client.SupportsQuicRecovery || !_probe.IsCompletedSuccessfully || _probeFault.Task.IsCompleted)
+                        throw new InvalidDataException("Unexpected QUIC recovery offer");
+                    _probe = Task.Run(() => Probe(packet));
+                    break;
                 case TcpVideoRebindProtocol.Offer:
                     await client.RebindVideo(packet, Token);
                     break;
                 case "pong-v2":
-                    _stall.Acknowledge(packet.Sequence, Environment.TickCount64, packet.VideoQueue is { Depth: > 0 });
-                    client.ObserveControlPong(packet);
-                    if (packet.Sequence == Interlocked.Read(ref _pingSequence) && client.SupportsMicrophone)
-                    {
-                        double elapsed = Stopwatch.GetElapsedTime(Interlocked.Read(ref _pingAt)).TotalMilliseconds;
-                        post(() => { if (_attached) Microphone.ObserveQuality(elapsed); });
-                    }
+                    if (ViewerHeartbeat.Receive(client, packet, _stall, Interlocked.Read(ref _lastVideoReceived),
+                        _roundTrip, Metrics, out _) is { } rtt && client.SupportsMicrophone)
+                        post(() => { if (_attached) Microphone.ObserveQuality(rtt); });
                     break;
                 case "display-state-v2" or "display-topology-v2":
                     if (packet.DisplayState is not { } state || packet != new Packet(packet.Kind, DisplayState: state))
@@ -426,15 +455,18 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
     private async Task Heartbeat()
     {
         using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(250));
-        int ticks = 0;
+        long lastPing = Stopwatch.GetTimestamp();
         while (await timer.WaitForNextTickAsync(Token))
         {
-            if (++ticks % 4 == 0) Queue(sequence =>
+            if (Stopwatch.GetElapsedTime(lastPing) >= ViewerHeartbeat.Interval(client))
             {
-                Interlocked.Exchange(ref _pingAt, Stopwatch.GetTimestamp());
-                Interlocked.Exchange(ref _pingSequence, sequence);
-                return new("ping-v2", sequence, QueryVideoQueue: true);
-            });
+                lastPing = Stopwatch.GetTimestamp();
+                Queue(sequence =>
+                {
+                    _roundTrip.Sent(sequence);
+                    return new("ping-v2", sequence, QueryVideoQueue: true);
+                });
+            }
             bool enabled = _visible && !_paused && Submitted != 0;
             if (enabled)
             {
@@ -476,6 +508,7 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
         int recoveries = 0;
         using var output = new ViewerGpuOutput(hwnd, false, VideoScalingFilter.Automatic, post);
         using var reader = new ViewerMediaReader(client, _redraw, Token);
+        Func<Packet, bool> enqueueControl = EnqueueControl;
         bool retry = false;
         try { reader.Run(PrepareWait, () => Draw(false), ProcessFrame, frameLimit: frameLimit); }
         finally
@@ -504,11 +537,12 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
             if (!surface.Matches(hwnd, generation)) throw new InvalidOperationException("Video target detached");
             long receivedAt = Stopwatch.GetTimestamp();
             Received++;
+            Interlocked.Exchange(ref _lastVideoReceived, frame.Sequence);
             if (!Accept(frame)) return;
             reader.Validate(frame);
             if (frame.Codec is not (MediaCodec.H264 or MediaCodec.DeflateBgra))
                 throw new NotSupportedException("Unsupported desktop preview codec");
-            client.ConfirmVideoPath(frame);
+            reader.ConfirmPath(frame, enqueueControl);
             if (frame.Codec == MediaCodec.DeflateBgra && !bitmapMode)
             {
                 output.Reset();
@@ -600,6 +634,8 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
                 Metrics.Frame(frame.Data.Length);
                 Metrics.Add("video_submit_latency", Stopwatch.GetElapsedTime(receivedAt).TotalMilliseconds);
                 client.ReportVideoPresentation(frame);
+                if (SubmissionForVerification is { } verify && client.ReadConfirmedPaths() is { } paths)
+                    verify(paths.Video);
                 _audio?.VideoPresented(frame.Timestamp100Ns);
                 _frameWidth = frame.Width;
                 _frameHeight = frame.Height;

@@ -1,5 +1,5 @@
+using RelaxDesk.Windows.Viewer;
 using System.Diagnostics;
-using System.Globalization;
 using System.IO;
 using System.Windows;
 using System.Windows.Media.Imaging;
@@ -473,14 +473,9 @@ public sealed partial class ViewerWindow
                     case QuicRecoveryProtocol.OfferKind or QuicRecoveryProtocol.IceOfferKind or QuicRecoveryProtocol.RelayOfferKind:
                         if (!_connection.SupportsQuicRecovery || !_recoveryProbe.IsCompletedSuccessfully)
                             throw new InvalidDataException("Unexpected QUIC recovery offer");
-                        _recoveryProbe = Task.Run(() => Observe(async () =>
-                        {
-                            var result = await _connection.ProbeQuicRecovery(packet, _cancellation.Token, description =>
-                            {
-                                if (!window._outgoing.TryWrite(description)) throw new IOException("ICE recovery description could not be queued");
-                            });
-                            if (!window._outgoing.TryWrite(result)) throw new IOException("QUIC recovery result could not be queued");
-                        }, "media", "quic-recovery"));
+                        _recoveryProbe = Task.Run(() => Observe(
+                            () => ViewerControlWriter.Probe(_connection, packet, window._outgoing.TryWrite, _cancellation.Token),
+                            "media", "quic-recovery"));
                         continue;
                 }
 
@@ -498,20 +493,10 @@ public sealed partial class ViewerWindow
         private void HandlePong(Packet packet)
         {
             Interlocked.Increment(ref _heartbeatReplies);
-            long written = 0;
-            bool sampled = _connection.CanRebindVideo && long.TryParse(packet.Text,
-                NumberStyles.None, CultureInfo.InvariantCulture, out written);
-            bool validPong = packet == new Packet("pong-v2", packet.Sequence, Text: sampled ? packet.Text : null, QuicSend: packet.QuicSend,
-                VideoQueue: packet.VideoQueue, VideoFallbackReason: packet.VideoFallbackReason, AudioSendQueue: packet.AudioSendQueue);
-            if (validPong && _stall.Acknowledge(packet.Sequence, Environment.TickCount64, packet.VideoQueue is { Depth: > 0 },
-                sampled && written > Interlocked.Read(ref _lastVideoReceived)))
-                return;
-            if (_roundTrip.Reply(packet.Sequence) is { } rtt)
+            if (ViewerHeartbeat.Receive(_connection, packet, _stall, Interlocked.Read(ref _lastVideoReceived),
+                _roundTrip, _metrics, out bool validPong) is { } rtt)
             {
-                _connection.ObserveControlPong(packet);
                 if (validPong) _networkProbe.Acknowledge(packet.Sequence);
-                _connection.Latency.Pong(rtt, _connection.SupportsMediaClock ? packet.VideoQueue?.Clock100Ns : null);
-                _metrics.Add("control_rtt", rtt);
                 Volatile.Write(ref _latestControlRtt, rtt);
                 var counters = _metrics.ReadCounters();
                 var network = _connection.ReadVideoNetworkStatistics();

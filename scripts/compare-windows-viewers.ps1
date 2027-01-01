@@ -66,7 +66,7 @@ try {
     $report.fixtureBinaries = @(Get-FileHash -LiteralPath $HostPath,$SmokePath)
     $report.revision = git -C $root rev-parse HEAD
     $report.frames = $Frames
-    $report.scripts = @(Get-FileHash -LiteralPath $PSCommandPath,"$PSScriptRoot/benchmark-renderers.ps1","$PSScriptRoot/measure-resources.ps1","$PSScriptRoot/summarize-renderers.py","$PSScriptRoot/compare_viewer_samples.py","$PSScriptRoot/benchmark-viewer-replay.ps1")
+    $report.scripts = @(Get-FileHash -LiteralPath $PSCommandPath,"$PSScriptRoot/benchmark-renderers.ps1","$PSScriptRoot/measure-resources.ps1","$PSScriptRoot/summarize-renderers.py","$PSScriptRoot/compare_viewer_samples.py","$PSScriptRoot/benchmark-viewer-replay.ps1","$PSScriptRoot/benchmark-viewer-cycles.ps1")
     $report.contracts = @{}
     Invoke-ViewerContract B keyboard
     Invoke-ViewerContract B input-ui
@@ -76,6 +76,7 @@ try {
     Invoke-ViewerContract C session @((Resolve-Path -LiteralPath $HostPath).Path)
     if ($Profile -ne 'Quick') {
         Invoke-ViewerContract C session-udp @((Resolve-Path -LiteralPath $HostPath).Path)
+        Invoke-ViewerContract C session-recovery @((Resolve-Path -LiteralPath $HostPath).Path)
     }
     $count = if ($Profile -eq 'Quick') { 1 } else { 3 }
     for ($round = 1; $round -le $count; $round++) {
@@ -109,7 +110,14 @@ try {
             $report.mandatoryMissing = @($report.mandatoryMissing | Where-Object { $_ -ne 'fixed replay' })
         }
     }
-    $report.status = $report.performance
+    if ($Profile -eq 'Final') {
+        $cycles = Join-Path $output 'cycles'
+        & "$PSScriptRoot/benchmark-viewer-cycles.ps1" -AvaloniaViewer $viewers.C -HostPath $HostPath -OutputDirectory $cycles
+        $report.cycles = Get-Content "$cycles/cycles.json" -Raw | ConvertFrom-Json
+        if ($report.cycles.status -eq 'FAIL') { $report.stability = 'FAIL' }
+        elseif ($report.cycles.status -ne 'PASS') { throw 'Missing cycle evidence' }
+    }
+    $report.status = if ($report.stability -eq 'FAIL') { 'FAIL' } else { $report.performance }
 }
 catch {
     if ($report.performance -eq 'FAIL') { $report.status = 'FAIL' }

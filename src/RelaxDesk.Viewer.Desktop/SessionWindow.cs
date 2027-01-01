@@ -1,3 +1,4 @@
+using RelaxDesk.Core.Audio;
 using RelaxDesk.Windows.Audio;
 using RelaxDesk.Core.Media;
 using RelaxDesk.Core.Rendezvous;
@@ -26,6 +27,10 @@ internal sealed record SmokeRequest(string Host, int Port, string Fingerprint, s
 internal sealed partial class SessionWindow : Window
 {
     private readonly RelayEditor _relay = new() { IsVisible = false };
+    private readonly ComboBox _network = new()
+    {
+        ItemsSource = new[] { "自动选择传输", "仅 TCP", "仅 UDP 视频" }, SelectedIndex = 0
+    };
     private readonly ComboBox _route = new() { ItemsSource = new[] { "局域网直连", "通过 Relay 设备 ID 连接" }, SelectedIndex = 0 };
     private readonly TextBox _host = new() { PlaceholderText = "主机 IP 或名称", Width = 210 };
     private readonly TextBox _port = new() { Text = "48200", Width = 82 };
@@ -85,7 +90,7 @@ internal sealed partial class SessionWindow : Window
                 Children =
             {
                 new TextBlock { Text = "RelaxDesk", FontSize = 26, FontWeight = FontWeight.SemiBold },
-                _route, address, _relay, _user, _password, _remember, _clipboard, _connect,
+                _route, address, _relay, _network, _user, _password, _remember, _clipboard, _connect,
                 new TextBlock { Text = "首次连接请核对主机指纹。密码仅用于本次登录。", FontSize = 12, TextWrapping = TextWrapping.Wrap }
             }
             }
@@ -218,7 +223,7 @@ internal sealed partial class SessionWindow : Window
             previous = counters;
             var stages = attempt.Metrics.Snapshot(0, 0).Stages;
             string P95(string name) => stages.FirstOrDefault(stage => stage.Name == name)?.P95Milliseconds.ToString("F2") ?? "—";
-            details.Text = $"{attempt.TransportName} · {rate.FramesPerSecond:F1} FPS · {rate.ApplicationMegabitsPerSecond:F2} Mbps" +
+            details.Text = $"{attempt.Paths} · {rate.FramesPerSecond:F1} FPS · {rate.ApplicationMegabitsPerSecond:F2} Mbps" +
                 $" · 解码 P95 {P95("decode")} ms · 收帧至提交 P95 {P95("video_submit_latency")} ms" +
                 $" · 剪贴板{(attempt.ClipboardActive ? "同步中" : "未同步")}";
         };
@@ -362,6 +367,11 @@ internal sealed partial class SessionWindow : Window
         using var lifetime = new CancellationTokenSource();
         using var key = smoke is null ? CngKey.Create(CngAlgorithm.ECDsaP256) : null;
         var recovery = new ViewerRecovery();
+        var preferred = smoke is not null ? NetworkMode.Tcp : _network.SelectedIndex switch
+        {
+            1 => NetworkMode.Tcp, 2 => NetworkMode.Udp, _ => NetworkMode.Auto
+        };
+        bool temporaryTcp = false, requiresTcp = false;
         var password = _password.Text ?? "";
         _password.Text = "";
         var user = _user.Text?.Trim() ?? "";
@@ -382,8 +392,11 @@ internal sealed partial class SessionWindow : Window
             {
                 try { return await RunAttempt(); }
                 catch (Exception error) when (smoke is null && !_disconnecting && approved is not null &&
-                    !lifetime.IsCancellationRequested && recovery.Evaluate(error, true, true).Allowed)
+                    !lifetime.IsCancellationRequested)
                 {
+                    var decision = recovery.Evaluate(error, true, true, requiresTcp: requiresTcp, relay: route is not null);
+                    if (!decision.Allowed) throw;
+                    if (decision.Transport.ForceTcp && preferred == NetworkMode.Auto) temporaryTcp = true;
                     var delay = recovery.Schedule(error);
                     var remaining = ConnectionRecovery.RecoveryWindow - recovery.Elapsed;
                     if (delay is null || remaining <= TimeSpan.Zero) throw;
@@ -405,6 +418,7 @@ internal sealed partial class SessionWindow : Window
             {
                 RemoteSessionEndedException { Reason: SessionEndReason.ReplacedByViewer } => "会话已被其他连接端接管",
                 RemoteSessionEndedException => "主机已结束会话",
+                UdpMediaUnavailableException => "UDP 视频不可用，请检查网络和 QUIC 支持",
                 HostConsentRejectedException => "主机拒绝了连接请求",
                 System.Security.Authentication.AuthenticationException => "身份验证失败，请核对主机指纹和登录信息",
                 _ => $"连接失败 · {error.GetType().Name}"
@@ -423,20 +437,39 @@ internal sealed partial class SessionWindow : Window
             DesktopAttempt? active = null;
             var defaults = ViewerPreferences.OfficeDefaults;
             var reorder = ViewerReorder.FromEnvironment(defaults.AdaptiveVideoReorder);
-            bool auto = smoke is null && WindowsQuicDatagrams.ReadTlsProvider() is not null;
+            bool available = preferred != NetworkMode.Tcp && WindowsQuicDatagrams.ReadTlsProvider() is not null;
+            bool startQuic = available && !temporaryTcp;
+            bool auto = preferred == NetworkMode.Auto && startQuic;
+            bool recover = available && temporaryTcp;
             using var transport = route is null ? null : new DeviceRelayTransport(route)
                 { OpenViewerKey = WindowsDeviceKey.OpenDesktopViewer };
             using var client = new SessionClient
             {
                 ClientPlatform = "Windows",
                 Transport = transport,
-                ConnectRelayQuic = auto && route is not null ? WindowsQuicDatagrams.ConnectRelay : null,
+                ConnectRelayQuic = startQuic && route is not null ? WindowsQuicDatagrams.ConnectRelay : null,
                 OpenIceVideo = route is null ? null : preference => LibjuiceIceVideoPath.TryOpen(preference),
-                Network = auto ? NetworkMode.Auto : NetworkMode.Tcp,
-                ConnectQuic = auto ? WindowsQuicDatagrams.Connect : null,
+                OpenRecoveryIceVideo = route is null ? null :
+                    (preference, index) => LibjuiceIceVideoPath.TryOpen(preference, stunAttempt: index),
+                Network = temporaryTcp || !available && preferred == NetworkMode.Auto ? NetworkMode.Tcp : preferred,
+                ConnectQuic = available ? WindowsQuicDatagrams.Connect : null,
+                RequestQuicRecovery = auto || recover,
+                RecoverDirectQuicAfterTcpReconnect = recover,
+                RecoverIceAfterTcpReconnect = recover && route is not null && LibjuiceIceVideoPath.Available,
+                RequestControlFallback = smoke is null,
+                RequestDirectControlMigration = smoke is null,
+                RequestQuicControl = available,
+                RequestQuicFile = startQuic,
+                RequestQuicAttachments = startQuic,
+                SupportsSystemOpus = smoke is null && SystemAudioOpus.IsPackaged,
+                AudioQuality = defaults.AudioQuality,
+                ControlFallbackCommitted = () => Dispatcher.UIThread.Post(() =>
+                {
+                    if (active is not null && _current == active) active.Release();
+                }),
                 RequestTcpVideoRebind = true,
-                RequestKeyFrameRepair = auto,
-                RequestPredictionParityBudgetPercent = auto ? defaults.PredictionParityBudgetPercent : 0,
+                RequestKeyFrameRepair = available,
+                RequestPredictionParityBudgetPercent = available ? defaults.PredictionParityBudgetPercent : 0,
                 AdaptiveReorder = reorder.Adaptive,
                 ReorderBudget = reorder.WindowMs == 0 ? null : frame => active?.ReorderBudget(frame, reorder) ?? 0,
                 VideoBootstrapStalled = auto ? () => active?.BootstrapStalled() == true : null,
@@ -530,6 +563,7 @@ internal sealed partial class SessionWindow : Window
             {
                 if (connectedAt != 0 && attempt.Received > 0 && Stopwatch.GetElapsedTime(connectedAt) >= TimeSpan.FromSeconds(30))
                     recovery.Stable();
+                requiresTcp = client.RequiresTcpRecovery;
                 windows.End();
                 _current = null;
                 RefreshMicrophone();

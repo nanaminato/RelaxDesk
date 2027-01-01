@@ -677,7 +677,7 @@ public sealed partial class ViewerWindow
 
         private void StartHeartbeats()
         {
-            TimeSpan HeartbeatInterval() => TimeSpan.FromSeconds(_connection.Video.TransportName == "UDP" ? 1 : 5);
+            TimeSpan HeartbeatInterval() => ViewerHeartbeat.Interval(_connection);
             _heartbeat = new() { Interval = HeartbeatInterval() };
             _heartbeat.Tick += (_, _) =>
             {
