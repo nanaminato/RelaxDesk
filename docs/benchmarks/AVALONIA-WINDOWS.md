@@ -16,7 +16,16 @@ dotnet publish src/RelaxDesk.Viewer.Desktop -c Release -r win-x64 --no-self-cont
 ./build/C/RelaxDesk.Viewer.Desktop.exe
 ~~~
 
-选择局域网直连，填写 Host 地址、端口和登录信息。用可信渠道核对完整 SHA-256 指纹，再由 Host 批准。保存电脑会保留用户名、目标和已核对的指纹。密码仅在本次连接使用。移除设备可撤销本机保存的信任。设备库与 WPF 分开。剪贴板默认为关闭，勾选后本次连接可双向同步文字、HTML、图片，可能覆盖本机内容。请用测试账户验证。
+选择局域网直连，填写 Host 地址、端口和登录信息。用可信渠道核对完整 SHA-256 指纹，再由 Host 批准。保存电脑会保留用户名、目标、已核对的指纹，并在当前 Windows 用户下为此记录建立独立的 CNG 签名密钥。首次登录未保存时使用临时密钥。TOTP 中的「请求主机记住此设备」默认关闭，仅对能够保留设备身份的连接显示。移除电脑时清理本地信任、相关密码和密钥。若要撤销 Host 侧授权，还需在 Host 管理受信任设备。设备库与 WPF 分开。剪贴板默认为关闭，勾选后本次连接可双向同步文字、HTML、图片，可能覆盖本机内容。请用测试账户验证。
+
+### 密码、接管和登录接续
+
+默认只在内存中使用密码。勾选保存电脑后，可额外选择「登录成功后将输入的密码保存到 Windows」。成功验证后才写入当前用户的 Windows 凭据管理器。再次选择该电脑并留空密码即可使用，编辑框不会回填。单独删除密码可保留设备身份。更换用户名可以临时登录，替换已保存的账号前先删除原密码。凭据不可用时可手动输入，设备 JSON 不保存明文。自动恢复时如发现正在使用的已保存密码或信任已撤销，将终止恢复。
+
+首次主动连接遇到已占用的 Viewer 或 Windows RDP 会话时，会提示接管影响并要求确认。自动重连不请求接管。Host 允许从登录界面接续时，使用其签发的授权、已核对的指纹、相同设备签名密钥及原认证路径。等待用户桌面期间按 Core 规则限时重试。登录界面结束后销毁原生视频子窗口，再创建下一会话的子窗口。
+
+- db36e42a、b9bb9dfa 的隔离测试覆盖临时和持久签名密钥、取消登记、跨主机和账号隔离、凭据轮换与删除、过期写入拒绝，以及设备文件和备份明文检查。仅使用随机测试项。
+- 88d52176 的 B、C 共用回环 TLS 模拟 Host，测试登录画面、连接中断、用户桌面尚未就绪、重新认证、附件权限、输入以及被接管后停止。C 另测从凭据管理器读取模拟密码、仅登录后结束、错误授权拒绝、子窗口换代及退出释放。未操作真实登录界面，未实测服务、UAC、RDP 断开、弹窗确认、真实 TOTP 或 Relay 接续。
 
 ### 可选麦克风
 
@@ -48,7 +57,7 @@ WPF 工具栏与 Avalonia 子窗口测试均通过合成 Windows 会话通知的
 | 1A 共享 | 两端共用 Windows 原生子窗口、输入翻译、指针、媒体读取、保留帧 GPU 输出、控制写入、心跳、乱序及部分恢复策略。WPF 的 ConnectionAttemptRunner、控制循环及部分解码呈现编排仍独立。尚未证明所有反馈次数、抢占及过期回调等价 |
 | 1B 连接 | 合成回环 Host 在 TCP/TLS 和 UDP 下分别通过密码、指纹、设备证明、审批、模拟键盘、切屏期间拒绝输入、恢复输入与断开。TCP 另测拒绝指纹、拒绝审批、等待审批时取消，均未呈现或接受输入。实际双机 LAN、接管后不抢回仍待测 |
 | 1B 图形 | 真实子 HWND、调整大小、销毁、按键路由通过。H.264 GPU 和兼容显示均有冒烟记录。合成会话通过最小化停止呈现和输入、还原后恢复。仍需验证设备丢失、重连快照、旧画面清除、长时资源回收与混合 DPI |
-| 1C 设备 | 本地搜索、历史排序、指纹变化、撤销、过期写入、跨 Relay 目录隔离已有实现，其中信任存储有自动化。TOTP、Relay 激活和设备 ID 查询、自动重连待联机验证。缺少完整 Relay 管理、缩略图、国际化、访客及无人值守接续 |
+| 1C 设备 | 本地搜索、历史排序、指纹变化、撤销、过期写入、跨 Relay 目录隔离已有实现，其中信任存储有自动化。TOTP、Relay 激活和设备 ID 查询、自动重连待联机验证。缺少完整 Relay 管理、缩略图、国际化、访客。无人值守接续仅有合成验证 |
 | 1C 操作 | 已接入切屏、全屏、缩放、画质、文字发送、统计、系统音频和可选剪贴板。组合键菜单复用 15 组 Core 定义，TCP 和 UDP 均已验证切屏后 Alt+Tab 四个模拟输入事件到达。同画布三窗口裁剪、负坐标映射及窗口退出已有合成测试。超大桌面独立视频通道仍缺。未实测物理 IME、负坐标、拖动、音频热插拔、同步和 Windows Shell 双向粘贴 |
 | 1C 发布 | 尚未验证干净安装、升级、卸载、第三方声明及原生依赖完整性。保留现有 WPF 包，退出预览后可直接运行 WPF |
 
@@ -66,6 +75,8 @@ $viewer = 'build/C/RelaxDesk.Viewer.Desktop.dll'
 $fixture = 'src/RelaxDesk.Host/bin/Release/net11.0-windows/RelaxDesk.Host.dll'
 dotnet $viewer --hwnd-contracts
 dotnet $viewer --library-contracts
+dotnet build/B/RelaxDesk.Viewer.dll --signin-handoff-contracts
+dotnet $viewer --signin-handoff-contracts
 dotnet $viewer --file-contracts
 dotnet build/B/RelaxDesk.Viewer.dll --unified-session-contracts $fixture build/wpf-files
 dotnet $viewer --session-contracts $fixture
@@ -89,8 +100,9 @@ $pair = @{
 ./scripts/benchmark-viewer-replay.ps1 @pair -Rounds 3 -OutputDirectory build/replay-new
 ~~~
 
-Quick 运行窗口、输入、信任、文件、TCP 登录契约及单轮固定收帧预算 GPU 场景。Final 额外运行 100 次连接与关闭。Standard 和 Final 增加 UDP 会话与传输恢复、三端三至六轮 GPU 对照以及独立的 B/C 配对回放。每个片段先跑三轮，仅有波动或超界的片段加至六轮。静态不比较 FPS，按应呈现帧数重新计算掉帧率差，阈值为 0.2 个百分点。即使传 Final 也不具备发布资格。检查 report.json、rounds.csv、summary.md 和各轮日志。INCONCLUSIVE 对应脚本退出码 2。回放输出在 replay/replay.csv 和各场景的 comparison JSON。第二条命令可单独执行回放。提交延迟只统计收帧至本地提交，不表示显示器发光或用户输入响应时间。
+Quick 运行窗口、输入、信任、凭据、登录接续、文件、TCP 登录契约及单轮固定收帧预算 GPU 场景。Final 额外运行 100 次连接与关闭。Standard 和 Final 增加 UDP 会话与传输恢复、三端三至六轮 GPU 对照以及独立的 B/C 配对回放。每个片段先跑三轮，仅有波动或超界的片段加至六轮。静态不比较 FPS，按应呈现帧数重新计算掉帧率差，阈值为 0.2 个百分点。即使传 Final 也不具备发布资格。检查 report.json、rounds.csv、summary.md 和各轮日志。INCONCLUSIVE 对应脚本退出码 2。回放输出在 replay/replay.csv 和各场景的 comparison JSON。第二条命令可单独执行回放。提交延迟只统计收帧至本地提交，不表示显示器发光或用户输入响应时间。
 
+- 88d52176 对应 build/abc-handoff-01。Quick 八组契约通过。A/B/C 各收 120 帧，提交 116、116、117 帧，提交 P95 分别为 1.12、1.09、1.25 ms。整帧回读为零。总体 INCONCLUSIVE。
 - 616d8483 对应 build/abc-resume-01。Quick 单轮 A/B/C 各收 120 帧，提交 117、118、118 帧，提交 P95 为 1.05、1.20、1.86 ms。C−B +0.66 ms，需多轮复核。总体 INCONCLUSIVE。另跑 TCP、UDP、恢复契约通过。在 UDP 会话中直接模拟暂停和恢复，验证暂停期间禁止提交、恢复后收到新帧并提交才允许输入。未操作 Windows 安全桌面。
 - 7849b35b 对应 build/abc-route-01。Quick 单轮 A/B/C 各收 120 帧，提交 115、117、118 帧，提交 P95 分别为 1.07、1.11、1.07 ms，整帧回读为零。总体 INCONCLUSIVE。另跑 UDP 契约，确认从 8 Mbps 切至手动 4 Mbps 再恢复自动 8 Mbps，每次等待新一代画面就绪。接入 Core 自动画质、Relay 预算和文件限速，仍需弱网实测。
 - 862677db 对应 build/routes。合成测试仅在首次 UDP 建连注入失败，确认 TCP 提交 139 帧并恢复 QUIC 提交至少 5 帧。WPF GPU 与位图切屏、重连、键盘及输入契约通过。未验证公网 Relay。
