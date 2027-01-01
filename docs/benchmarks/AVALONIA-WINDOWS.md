@@ -39,17 +39,17 @@ WPF 工具栏与 Avalonia 子窗口测试均通过合成 Windows 会话通知的
 - 发送文件或目录时，在本机选择最多 128 个名称不重复的项目。上传全部成功且远端剪贴板版本未改变时，Host 才发布本次选择。请在远端目标目录粘贴。传输过程中可取消。
 - 接收时，先在远端资源管理器复制所需文件或目录，再选「接收远端已复制的文件或文件夹」和本机保存位置。每次新建独立子目录，不合并旧目录。取消时保留已完成的文件。
 - 使用原有 WindowsFileRoot、FileTransferQueue 和按视频码率计算的限速。显式收发不读取本机文件剪贴板，不列举对端任意目录。复制通知不会自动下载。当前临时文件选择不支持断流续传。
-- 隔离管道测试通过真实 FileTransferServer 检查中文目录、空目录、内容一致、重复接收、重名拒绝、剪贴板变动、取消和撤权。TCP/TLS 和 UDP 视频会话均通过合成 Host 附件上传校验，未据此认定文件通道使用 UDP。WPF unified-session 夹具验证了自动双向复制。真实双机资源管理器、并发交互延迟和断流仍未验收。
+- 隔离管道测试通过真实 FileTransferServer 检查中文目录、空目录、内容一致、重复接收、重名拒绝、剪贴板变动、取消和撤权。TCP/TLS 和 UDP 视频会话均通过合成 Host 附件上传校验，UDP 用例另断言视频和文件均为 DirectQuic，控制为 DirectTcp。WPF unified-session 夹具验证了自动双向复制。真实双机资源管理器、并发交互延迟和断流仍未验收。
 
 ## 实现与差距
 
 | 项目 | 当前证据与待办 |
 | --- | --- |
-| 1A 共享 | 两端共用 Windows 原生子窗口、输入翻译、指针、媒体读取、保留帧 GPU 输出、乱序及部分恢复策略。WPF 的 ConnectionAttemptRunner、控制循环及部分解码呈现编排仍独立。尚未证明所有反馈次数、抢占及过期回调等价 |
+| 1A 共享 | 两端共用 Windows 原生子窗口、输入翻译、指针、媒体读取、保留帧 GPU 输出、控制写入、心跳、乱序及部分恢复策略。WPF 的 ConnectionAttemptRunner、控制循环及部分解码呈现编排仍独立。尚未证明所有反馈次数、抢占及过期回调等价 |
 | 1B 连接 | 合成回环 Host 在 TCP/TLS 和 UDP 下分别通过密码、指纹、设备证明、审批、模拟键盘、切屏期间拒绝输入、恢复输入与断开。TCP 另测拒绝指纹、拒绝审批、等待审批时取消，均未呈现或接受输入。实际双机 LAN、接管后不抢回仍待测 |
-| 1B 图形 | 真实子 HWND、调整大小、销毁、按键路由通过。H.264 GPU 和兼容显示均有冒烟记录。仍需验证隐藏恢复、设备丢失、重连快照、旧画面清除、长时资源回收与混合 DPI |
+| 1B 图形 | 真实子 HWND、调整大小、销毁、按键路由通过。H.264 GPU 和兼容显示均有冒烟记录。合成会话通过最小化停止呈现和输入、还原后恢复。仍需验证设备丢失、重连快照、旧画面清除、长时资源回收与混合 DPI |
 | 1C 设备 | 本地搜索、历史排序、指纹变化、撤销、过期写入、跨 Relay 目录隔离已有实现，其中信任存储有自动化。TOTP、Relay 激活和设备 ID 查询、自动重连待联机验证。缺少完整 Relay 管理、缩略图、国际化、访客及无人值守接续 |
-| 1C 操作 | 已接入切屏、全屏、缩放、画质、文字发送、统计、系统音频和可选剪贴板。组合键菜单复用 15 组 Core 定义，TCP 和 UDP 均已验证切屏后 Alt+Tab 四个模拟输入事件到达。独立多屏窗口仍缺。未实测物理 IME、负坐标、拖动、音频热插拔、同步和 Windows Shell 双向粘贴 |
+| 1C 操作 | 已接入切屏、全屏、缩放、画质、文字发送、统计、系统音频和可选剪贴板。组合键菜单复用 15 组 Core 定义，TCP 和 UDP 均已验证切屏后 Alt+Tab 四个模拟输入事件到达。同画布三窗口裁剪、负坐标映射及窗口退出已有合成测试。超大桌面独立视频通道仍缺。未实测物理 IME、负坐标、拖动、音频热插拔、同步和 Windows Shell 双向粘贴 |
 | 1C 发布 | 尚未验证干净安装、升级、卸载、第三方声明及原生依赖完整性。保留现有 WPF 包，退出预览后可直接运行 WPF |
 
 ## 自动化复跑
@@ -70,6 +70,8 @@ dotnet $viewer --file-contracts
 dotnet build/B/RelaxDesk.Viewer.dll --unified-session-contracts $fixture build/wpf-files
 dotnet $viewer --session-contracts $fixture
 dotnet $viewer --session-udp-contracts $fixture
+dotnet $viewer --session-recovery-contracts $fixture
+./scripts/benchmark-viewer-cycles.ps1 -AvaloniaViewer build/C/RelaxDesk.Viewer.Desktop.exe -OutputDirectory build/cycles-new
 ~~~
 
 会话测试只传入本仓库编译的 Host。测试创建临时身份和目录，仅在回环地址启用 test-displays。自动审批只面向该子进程，不向物理桌面注入按键。Core 曾通过 47697 项检查，Android 托管测试、七项比较脚本测试及上列窗口契约通过。未覆盖 Android 真机安装和连接。
@@ -87,8 +89,13 @@ $pair = @{
 ./scripts/benchmark-viewer-replay.ps1 @pair -Rounds 3 -OutputDirectory build/replay-new
 ~~~
 
-Quick 运行窗口、输入、信任、文件、TCP 登录契约及单轮固定收帧预算 GPU 场景。Standard 和 Final 增加 UDP 会话、三端三至六轮 GPU 对照以及独立的 B/C 配对回放。每个片段先跑三轮，仅有波动或超界的片段加至六轮。静态不比较 FPS，按应呈现帧数重新计算掉帧率差，阈值为 0.2 个百分点。即使传 Final 也不具备发布资格。检查 report.json、rounds.csv、summary.md 和各轮日志。INCONCLUSIVE 对应脚本退出码 2。回放输出在 replay/replay.csv 和各场景的 comparison JSON。第二条命令可单独执行回放。提交延迟只统计收帧至本地提交，不表示显示器发光或用户输入响应时间。
+Quick 运行窗口、输入、信任、文件、TCP 登录契约及单轮固定收帧预算 GPU 场景。Final 额外运行 100 次连接与关闭。Standard 和 Final 增加 UDP 会话与传输恢复、三端三至六轮 GPU 对照以及独立的 B/C 配对回放。每个片段先跑三轮，仅有波动或超界的片段加至六轮。静态不比较 FPS，按应呈现帧数重新计算掉帧率差，阈值为 0.2 个百分点。即使传 Final 也不具备发布资格。检查 report.json、rounds.csv、summary.md 和各轮日志。INCONCLUSIVE 对应脚本退出码 2。回放输出在 replay/replay.csv 和各场景的 comparison JSON。第二条命令可单独执行回放。提交延迟只统计收帧至本地提交，不表示显示器发光或用户输入响应时间。
 
+- 616d8483 对应 build/abc-resume-01。Quick 单轮 A/B/C 各收 120 帧，提交 117、118、118 帧，提交 P95 为 1.05、1.20、1.86 ms。C−B +0.66 ms，需多轮复核。总体 INCONCLUSIVE。另跑 TCP、UDP、恢复契约通过。在 UDP 会话中直接模拟暂停和恢复，验证暂停期间禁止提交、恢复后收到新帧并提交才允许输入。未操作 Windows 安全桌面。
+- 7849b35b 对应 build/abc-route-01。Quick 单轮 A/B/C 各收 120 帧，提交 115、117、118 帧，提交 P95 分别为 1.07、1.11、1.07 ms，整帧回读为零。总体 INCONCLUSIVE。另跑 UDP 契约，确认从 8 Mbps 切至手动 4 Mbps 再恢复自动 8 Mbps，每次等待新一代画面就绪。接入 Core 自动画质、Relay 预算和文件限速，仍需弱网实测。
+- 862677db 对应 build/routes。合成测试仅在首次 UDP 建连注入失败，确认 TCP 提交 139 帧并恢复 QUIC 提交至少 5 帧。WPF GPU 与位图切屏、重连、键盘及输入契约通过。未验证公网 Relay。
+- 64281c38 与 862677db 分别对应 build/cycle-100-01、build/cycle-100-02。每轮连接新合成 Host、创建额外窗口、最小化恢复、切屏、上传、断开并关闭。两组各 100 轮，逐轮跟踪的窗口、渲染器、解码器、帧和回调均归零。显式释放测试进程重定向管道后，进程句柄首尾十轮均值差从 +94.2 降至 +12.6，后组 GDI 均值保持 22，专用内存均值仍增加 39.0 MiB。版本间还有传输变更，不能单独归因或排除泄漏。
+- 2776b9bf 对应 build/abc-standard-replay01。Standard 六轮固定预算共 18 次通过，B−A 解码 P95 +0.05 ms，C−B 提交 P95 +0.04 ms。C−B 帧间隔 P95 −0.145 ms，波动未达到判定条件。静态、滚动、动态各三对同码流回放均通过，动态六次均提交 3599/3600 帧。总体 INCONCLUSIVE。此结果早于多窗口和网络调整。
 - 69da044f 对应 build/abc-files-mic，使用扩展编排前的固定预算场景。六轮共 18 次单项通过，C 相对 B 提交 P95 +0.015 ms，解码 P95 +0.04 ms。FPS、CPU、帧间隔无结论。测试期间比较器新增回放分支，固定预算算法未改，本轮仅作诊断。
 - aa4e5965 对应本机 build/abc-session。Standard 扩展到六轮，每轮 A/B/C 顺序轮换，每端收 120 帧，18 次单项均通过。B 相对 A 解码 P95 配对中位差 −0.025 ms，CPU 无结论。C 相对 B 解码 P95 +0.035 ms，提交 P95 +0.025 ms，CPU、FPS 和帧间隔无结论。总体 INCONCLUSIVE。
 - fff25920 对应 build/abc-clipboard。新增统计和可选剪贴板后 Quick 单轮 A/B/C 分别提交 117、117、118 帧，各收 120 帧，整帧回读均为零。未开启剪贴板同步。早期 60 帧试跑 B 仅提交 53 帧，未达 90% 门槛。
