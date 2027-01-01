@@ -1,3 +1,4 @@
+using Avalonia.Controls;
 using RelaxDesk.Core.Input;
 using RelaxDesk.Windows.Transport;
 using System.Diagnostics;
@@ -18,22 +19,65 @@ namespace RelaxDesk.Viewer.Desktop;
 internal static class DesktopSessionContracts
 {
     [DllImport("user32.dll")]
+    private static extern bool IsWindow(nint hwnd);
+    [DllImport("user32.dll")]
     private static extern nint SendMessageW(nint hwnd, int message, nint key, nint flags);
 
-    internal static async Task Run(string hostPath, NativeVideoSurface surface, bool udp)
+    internal static async Task Run(string hostPath, Window window, NativeVideoSurface surface, bool udp)
     {
         if (!udp)
         {
-            await RunCase(hostPath, surface, false, Scenario.RejectFingerprint);
-            await RunCase(hostPath, surface, false, Scenario.Deny);
-            await RunCase(hostPath, surface, false, Scenario.Cancel);
+            await RunCase(hostPath, window, surface, false, Scenario.RejectFingerprint);
+            await RunCase(hostPath, window, surface, false, Scenario.Deny);
+            await RunCase(hostPath, window, surface, false, Scenario.Cancel);
         }
-        await RunCase(hostPath, surface, udp, Scenario.Approve);
+        await RunCase(hostPath, window, surface, udp, Scenario.Approve);
+    }
+
+    [DllImport("user32.dll")]
+    private static extern uint GetGuiResources(nint process, uint kind);
+
+    internal static async Task RunCycles(string hostPath)
+    {
+        using var process = Process.GetCurrentProcess();
+        for (int cycle = 1; cycle <= 100; cycle++)
+        {
+            var video = new VideoHost();
+            var window = new Window { Title = $"RelaxDesk · {cycle}/100", Width = 960, Height = 600, Content = video };
+            bool joined = false;
+            window.Closing += (_, e) => e.Cancel = !joined;
+            window.Show();
+            try
+            {
+                await Task.Delay(100);
+                await RunCase(hostPath, window, video.Surface, false, Scenario.Approve);
+            }
+            finally
+            {
+                joined = true;
+                window.Content = null;
+                window.Close();
+            }
+            await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+            var resources = Windows.Media.GraphicsDiagnostics.Resources();
+            process.Refresh();
+            var record = new
+            {
+                cycle, pid = process.Id, utc = DateTimeOffset.UtcNow, process.PrivateMemorySize64,
+                process.WorkingSet64, process.HandleCount, gdi = GetGuiResources(process.Handle, 0),
+                user = GetGuiResources(process.Handle, 1), resources.Windows, resources.Renderers,
+                resources.Decoders, resources.Frames, resources.Callbacks, resources.Empty
+            };
+            Console.WriteLine("cycle_result " + JsonSerializer.Serialize(record));
+            if (!resources.Empty || video.Surface.Handle != 0)
+                throw new IOException($"Unreleased video resources after cycle {cycle}");
+        }
+        Console.WriteLine("PASS 100 fresh connections, display switch, minimize/restore, disconnect and close cycles");
     }
 
     private enum Scenario { RejectFingerprint, Deny, Cancel, Approve }
 
-    private static async Task RunCase(string hostPath, NativeVideoSurface surface, bool udp, Scenario scenario)
+    private static async Task RunCase(string hostPath, Window window, NativeVideoSurface surface, bool udp, Scenario scenario)
     {
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         var token = deadline.Token;
@@ -67,6 +111,7 @@ internal static class DesktopSessionContracts
         using var attempt = new DesktopAttempt(client, surface, action => Dispatcher.UIThread.Post(action),
             state => displayed.Writer.TryWrite(state!));
         using var cancel = token.Register(attempt.Stop);
+        var windows = new DisplayWindows(window, attempt);
         Task? running = null;
         try
         {
@@ -138,6 +183,42 @@ internal static class DesktopSessionContracts
             if (registered || attempt.Microphone.Capture is not null || attempt.Microphone.Status != "Microphone.Unsupported")
                 throw new IOException("Unexpected status-only microphone result");
             Console.WriteLine("PASS unavailable microphone query without capture");
+            if (first.Selected != "all") throw new IOException("Synthetic fixture requires an all-display canvas");
+            windows.Open(first);
+            if (windows.Count != 3) throw new IOException("Missing shared display windows");
+            while (windows.Presented != 3) await Task.Delay(20, token);
+            var targets = Enumerable.Range(0, 3).Select(windows.Target).ToArray();
+            var handles = targets.Select(target => target.Hwnd).ToArray();
+            var left = targets.Single(target => target.Region.DisplayBounds.X < 0);
+            var topLeft = left.Region.MapNormalizedInput(0, 0);
+            var bottomRight = left.Region.MapNormalizedInput(65535, 65535);
+            if (topLeft != (0, 0) || bottomRight.X >= 32768 || bottomRight.Y >= 65535 ||
+                !attempt.TryWindowInput(left, new("move", X: 65535, Y: 65535)))
+                throw new IOException("Negative-coordinate projection failed");
+            await VerifyInput(first.Generation, 1);
+            if (handles.Any(hwnd => hwnd == 0) || handles.Distinct().Count() != 3)
+                throw new IOException("Unexpected display HWND");
+            windows.CloseAll();
+            if (attempt.TryWindowInput(left, new("key", VirtualKey: 65)))
+                throw new IOException("Closing display accepted input");
+            while (windows.Count > 0) await Task.Delay(20, token);
+            // Avalonia defers native-control disposal after the visual is detached.
+            await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+            if (handles.Any(IsWindow)) throw new IOException($"Retired HWND is still alive, windows={Windows.Media.GraphicsDiagnostics.Resources().Windows}");
+            Console.WriteLine($"PASS three shared display crops and worker retirement bitmap={attempt.BitmapFrames > 0}");
+            window.Activate();
+            await Task.Delay(100, token);
+            window.WindowState = WindowState.Minimized;
+            attempt.SetVisible(false);
+            int hidden = attempt.Submitted;
+            await Task.Delay(150, token);
+            if (attempt.Submitted != hidden || attempt.TryInput(new("key", VirtualKey: 65)))
+                throw new IOException("Hidden target advanced presentation or accepted input");
+            window.WindowState = WindowState.Normal;
+            attempt.SetVisible(true);
+            window.Activate();
+            while (!attempt.InputReady) await Task.Delay(20, token);
+            Console.WriteLine("PASS hidden presentation and input gate, restore");
             var target = first.Allowed.First(id => id != first.Selected);
             surface.FocusInput();
             SendMessageW(surface.Handle, 0x100, 65, 0x1e0001);
@@ -177,6 +258,7 @@ internal static class DesktopSessionContracts
             surface.RenderInvalidated = null;
             attempt.Stop();
             if (running is not null) await running.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            windows.End();
             if (!host.HasExited) { host.Kill(true); await host.WaitForExitAsync(); }
             root.Delete(true);
         }

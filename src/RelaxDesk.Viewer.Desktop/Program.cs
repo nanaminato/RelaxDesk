@@ -27,7 +27,7 @@ internal sealed class Program : Application
     {
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
-            if (desktop.Args is not (["--hwnd-contracts"] or ["--viewer-replay", _, _] or ["--session-contracts" or "--session-udp-contracts", _]))
+            if (desktop.Args is not (["--hwnd-contracts"] or ["--viewer-replay", _, _] or ["--session-contracts" or "--session-udp-contracts" or "--session-cycles", _]))
             {
                 var request = desktop.Args is ["--render-smoke"]
                     ? System.Text.Json.JsonSerializer.Deserialize<SmokeRequest>(Console.ReadLine() ?? "") ?? throw new InvalidDataException()
@@ -81,8 +81,14 @@ internal sealed class Program : Application
                 {
                     try
                     {
-                        if (desktop.Args is [var mode, var host])
-                            await DesktopSessionContracts.Run(host, video.Surface, mode == "--session-udp-contracts");
+                        if (desktop.Args is ["--session-cycles", var cycleHost])
+                        {
+                            window.Content = null;
+                            window.Hide();
+                            await DesktopSessionContracts.RunCycles(cycleHost);
+                        }
+                        else if (desktop.Args is [var mode, var host])
+                            await DesktopSessionContracts.Run(host, window, video.Surface, mode == "--session-udp-contracts");
                         else
                         {
                             await CheckWindow(window, video);

@@ -8,7 +8,19 @@ namespace RelaxDesk.Windows.Viewer;
 internal sealed record DisplayGpuTarget(nint Hwnd, DisplayWindowRegion Region, int FrameWidth, int FrameHeight,
     bool Closing, Action Closed)
 {
-    public bool Matches(MediaFrame frame) => !Closing && Region.Generation == frame.DisplayGeneration &&
+    internal Func<bool>? Attached { get; init; }
+    internal Action? OnFirstPresentation { get; init; }
+    private volatile bool _presented;
+    internal bool HasPresented => _presented;
+
+    internal void Presented(Action<Action> post)
+    {
+        if (_presented || OnFirstPresentation is null) return;
+        _presented = true;
+        post(OnFirstPresentation);
+    }
+
+    public bool Matches(MediaFrame frame) => !Closing && Attached?.Invoke() != false && Region.Generation == frame.DisplayGeneration &&
         FrameWidth == frame.Width && FrameHeight == frame.Height &&
         Region.VideoRegion.Right <= frame.Width && Region.VideoRegion.Bottom <= frame.Height;
 }
@@ -56,7 +68,10 @@ internal sealed class DisplayGpuOutput(Action<Action> post, Action<nint, RenderT
             bool submitted = entry.Renderer.Present(frame.Surface, frame.Frame.Metadata, showPointer: false);
             metrics?.RecordWindow(target.Hwnd, submitted, before, entry.Renderer.Timing);
             if (submitted)
+            {
+                target.Presented(post);
                 observe?.Invoke(target.Hwnd, entry.Renderer.Timing);
+            }
         }
     }
 

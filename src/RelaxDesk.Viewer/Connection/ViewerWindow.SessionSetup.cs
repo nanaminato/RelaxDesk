@@ -112,7 +112,7 @@ public sealed partial class ViewerWindow
         private readonly NetworkDiagnosticRecorder _networkDiagnostics = new();
         private readonly VideoStallRecovery _stall = new();
         private long _lastVideoReceived;
-        private long _inputPackets;
+        private readonly ViewerControlWriter _writer = new();
         private int _lastTimedCpuVideoGeneration = -1;
         private int _lastTimedGpuVideoGeneration = -1;
         private Task? _videoSettingsProbe;
@@ -728,7 +728,7 @@ public sealed partial class ViewerWindow
                 long received = Volatile.Read(ref _receivedFrames);
                 long shown = Interlocked.Read(ref _gpuFrames) + Interlocked.Read(ref _cpuFrames);
                 var decision = _stall.Poll(Environment.TickCount64, enabled, received, shown,
-                    Interlocked.Read(ref _inputPackets), window._sequence + 1);
+                    _writer.InputPackets, window._sequence + 1);
                 if (decision == VideoStallAction.None) return;
                 if (decision != VideoStallAction.Healthy)
                     ViewerSessionLog.Record($"weak_network action={decision} {_stall.Report(received, shown)} transport={_connection.Video.TransportName}",

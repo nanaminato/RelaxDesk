@@ -2,7 +2,6 @@ using RelaxDesk.Core.Clipboard;
 using RelaxDesk.Windows.Clipboard;
 using RelaxDesk.Core.Transport;
 using System.Diagnostics;
-using System.Threading.Channels;
 using RelaxDesk.Core.Connection;
 using RelaxDesk.Core.Audio;
 using RelaxDesk.Windows.Audio;
@@ -21,10 +20,11 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
     private readonly CancellationTokenSource _stop = new();
     private bool _disposed;
     private readonly AutoResetEvent _redraw = new(false);
-    private readonly Channel<Packet> _send = Channel.CreateBounded<Packet>(256);
+    private readonly OutgoingControlQueue _send = new(256);
+    private Packet? _lastQueued;
     private readonly object _order = new();
     private long _sequence;
-    private long _inputCount;
+    private readonly ViewerControlWriter _writer = new();
     private readonly VideoStallRecovery _stall = new();
     internal int ReorderBudget(MediaFrame frame, ViewerReorder policy) =>
         policy.Budget(frame, _settings, Interlocked.Read(ref _lastSubmission), _paused, _recovery);
@@ -34,6 +34,52 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
         return last != 0 && !_paused && _visible && _recovery.IsStalled(Stopwatch.GetElapsedTime(last));
     }
     private readonly PressedRemoteInputs _held = new();
+    private DisplayGpuTarget[] _targets = [];
+    private int _frameWidth, _frameHeight;
+
+    internal DisplayWindowRegion[] Regions(DisplaySessionInfo state)
+    {
+        lock (_order)
+        {
+            if (!_attached || _display is not { Ready: true } display || display.Generation != state.Generation ||
+                _settings is not { Ready: true } settings) return [];
+            return DisplayWindowLayout.Calculate(display.Snapshot, settings.Current.MaximumHeight);
+        }
+    }
+
+    internal DisplayGpuTarget CreateTarget(nint hwnd, DisplayWindowRegion region, Action closed,
+        Func<bool> attached, Action presented)
+    {
+        lock (_order)
+            return new(hwnd, region, _frameWidth, _frameHeight, false, closed)
+                { Attached = attached, OnFirstPresentation = presented };
+    }
+
+    internal void SetTargets(DisplayGpuTarget[] targets)
+    {
+        Volatile.Write(ref _targets, targets);
+        if (!_disposed && !Token.IsCancellationRequested) Redraw();
+    }
+
+    internal bool TryWindowInput(DisplayGpuTarget target, RemoteInput input, bool standaloneMove = false)
+    {
+        lock (_order)
+        {
+            if (!target.HasPresented || target.Closing || target.Attached?.Invoke() != true || _display?.Generation != target.Region.Generation)
+                return false;
+            bool current = false;
+            foreach (var active in Volatile.Read(ref _targets))
+                if (ReferenceEquals(active, target)) { current = true; break; }
+            if (!current) return false;
+            if (input.Kind == "move")
+            {
+                var (x, y) = target.Region.MapNormalizedInput(input.X, input.Y);
+                input = input with { X = x, Y = y };
+            }
+            return TryInput(input, standaloneMove);
+        }
+    }
+
     internal ViewerMicrophone Microphone { get; } = new();
     internal bool CanCapture => _attached && client.SupportsMicrophone;
     internal bool CanQueryMicrophone => _attached && client.MicrophoneUnavailable is not null;
@@ -45,7 +91,7 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
         Microphone.Toggle(client, Token, packet =>
         {
             // MicrophoneControl carries its own monotonically increasing request ID.
-            lock (_order) return !_stopping && !Token.IsCancellationRequested && _send.Writer.TryWrite(packet);
+            lock (_order) return TryQueue(packet);
         }, changed, register, unregister);
     }
 
@@ -112,31 +158,61 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
     internal void Redraw() => _redraw.Set();
     internal void SetVisible(bool visible)
     {
-        if (!visible) Release();
-        _visible = visible;
+        lock (_order)
+        {
+            if (_visible == visible) return;
+            if (!visible)
+            {
+                Release();
+                Volatile.Write(ref _drawnViewport, null);
+            }
+            _visible = visible;
+        }
         Redraw();
+    }
+
+    // Under _order. Adjacent moves may coalesce. The newest packet remains
+    // a reliable drain marker even when earlier pointer samples were replaced.
+    private bool TryQueue(Packet packet)
+    {
+        if (_stopping || _stop.IsCancellationRequested || !_send.TryWrite(packet)) return false;
+        _lastQueued = packet;
+        return true;
     }
 
     private void Queue(Func<long, Packet> create)
     {
         lock (_order)
-            if (!_stopping && !_stop.IsCancellationRequested && !_send.Writer.TryWrite(create(++_sequence))) _stop.Cancel();
+            if (!_stopping && !_stop.IsCancellationRequested && !TryQueue(create(++_sequence))) _stop.Cancel();
     }
+
+    internal Action? PreparePointerModifiers(bool keepHeld)
+    {
+        lock (_order)
+            return RemoteKeyboardKeys.SynchronizePointerModifiers(keepHeld, RemoteKeyboardKeys.IsDown, _held, Input);
+    }
+
+    internal bool InputReady => _attached && !_paused && _visible && !_stop.IsCancellationRequested &&
+        ReferenceEquals(Volatile.Read(ref _drawnViewport), Volatile.Read(ref _viewport)) &&
+        !_stopping && _permissions.InputAuthorized && _display is { Ready: true } && _settings is { Ready: true };
+
+    internal void Move(int x, int y) => TryInput(new("move", X: x, Y: y), standaloneMove: true);
 
     internal void Input(RemoteInput input) => TryInput(input);
 
-    internal bool TryInput(RemoteInput input)
+    internal bool TryInput(RemoteInput input, bool standaloneMove = false)
     {
         if (!_attached || _paused || !_visible || _stop.IsCancellationRequested) return false;
         lock (_order)
         {
-            if (!ReferenceEquals(Volatile.Read(ref _drawnViewport), Volatile.Read(ref _viewport)) ||
-                _stopping || !_permissions.InputAuthorized || _display is not { Ready: true } display ||
-                _settings is not { Ready: true }) return false;
+            if (!InputReady) return false;
+            if (!TryQueue(InputProtocol.Encode(input, ++_sequence, _display!.Generation)))
+            {
+                if (!standaloneMove || input.Kind != "move") _stop.Cancel();
+                return false;
+            }
             _held.Update(input);
-            _inputCount++;
-            Queue(sequence => InputProtocol.Encode(input, sequence, display.Generation));
-            return !_stop.IsCancellationRequested;
+            return true;
         }
     }
 
@@ -178,7 +254,7 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
             if (_stopping) return;
             Release();
             _stopping = true;
-            _send.Writer.TryComplete();
+            if (_lastQueued is null) _drained.TrySetResult();
         }
         if (_attached) await Task.WhenAny(_drained.Task, Task.Delay(250));
         if (!_disposed && !_stop.IsCancellationRequested) _stop.Cancel();
@@ -261,12 +337,15 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
         }
     }
 
-    private async Task Write()
+    private Task Write() => _writer.Run(client, _send, Metrics, Token, sent: packet =>
     {
-        await foreach (var packet in _send.Reader.ReadAllAsync(Token))
-            await client.WriteControl(packet, Token);
-        _drained.TrySetResult();
-    }
+        lock (_order)
+        {
+            if (!ReferenceEquals(packet, _lastQueued)) return;
+            _lastQueued = null;
+            if (_stopping) _drained.TrySetResult();
+        }
+    });
 
     private async Task Read()
     {
@@ -327,7 +406,14 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
                     }
                     if (state.Unavailable) post(() => { if (_display.Generation == state.Generation) ready(state); });
                     break;
-                case "desktop-paused-v2": Release(); _paused = true; break;
+                case "desktop-paused-v2":
+                    lock (_order)
+                    {
+                        Release();
+                        _paused = true;
+                        Volatile.Write(ref _drawnViewport, null);
+                    }
+                    break;
                 case "desktop-resumed-v2": _paused = false; RequestKeyFrame(); break;
                 default:
                     if (packet.Kind.StartsWith("session-", StringComparison.Ordinal)) return;
@@ -357,7 +443,7 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
             }
             lock (_order)
             {
-                switch (_stall.Poll(Environment.TickCount64, enabled, Received, Submitted, _inputCount, _sequence + 1))
+                switch (_stall.Poll(Environment.TickCount64, enabled, Received, Submitted, _writer.InputPackets, _sequence + 1))
                 {
                     case VideoStallAction.Probe:
                         Queue(sequence => new("ping-v2", sequence, QueryVideoQueue: true,
@@ -405,6 +491,9 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
 
         ViewerMediaReader.WaitOptions PrepareWait()
         {
+            // Service retirements even when a hidden or unavailable desktop produces no frames.
+            var targets = Volatile.Read(ref _targets);
+            if (targets.Length != 0 && targets.Any(target => target.Closing)) output.UpdateWindows(targets, false);
             var options = new ViewerMediaReader.WaitOptions(retry, _visible && output.Blocked);
             retry = false;
             return options;
@@ -464,13 +553,17 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
 
         void Draw(bool fresh)
         {
-            if (!_visible || !surface.Matches(hwnd, generation) || Token.IsCancellationRequested) return;
+            if (_paused || !_visible || !surface.Matches(hwnd, generation) || Token.IsCancellationRequested) return;
             var viewport = Volatile.Read(ref _viewport);
             if (bitmapMode)
             {
-                if (bitmap is null || !Accept(bitmap.Frame) || !BitmapOutput.Present(hwnd, bitmap, viewport)) return;
-                Commit(bitmap.Frame, bitmap.Metadata, viewport, bitmapReceived, !bitmapSubmitted);
-                bitmapSubmitted = true;
+                if (bitmap is null || !Accept(bitmap.Frame)) return;
+                foreach (var target in Volatile.Read(ref _targets))
+                    if (target.Matches(bitmap.Frame) && BitmapOutput.Present(target.Hwnd, bitmap, new(), target.Region.VideoRegion))
+                        target.Presented(post);
+                if (!BitmapOutput.Present(hwnd, bitmap, viewport)) return;
+                if (Commit(bitmap.Frame, bitmap.Metadata, viewport, bitmapReceived, !bitmapSubmitted))
+                    bitmapSubmitted = true;
                 return;
             }
             if (output.Retained is not { } retained || !Accept(retained.Frame)) return;
@@ -480,43 +573,43 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
 
         void DrawGpu(DecodedSurface retained, ViewportOptions viewport, bool fresh)
         {
-            var before = output.Renderer!.Timing.Busy;
-            if (!output.Present(viewport, true, out bool first))
+            var result = output.Draw(viewport, true, Volatile.Read(ref _targets), fresh);
+            if (result.Busy)
             {
-                if (output.Renderer.Timing.Busy > before)
-                {
-                    Busy++;
-                    retry = fresh;
-                }
-                return;
+                Busy++;
+                retry = fresh;
             }
-            Commit(retained.Frame, retained.Metadata, viewport, output.ReceivedAt, first);
+            if (result.Shown && !Commit(retained.Frame, retained.Metadata, viewport, output.ReceivedAt, result.First) && result.First)
+                output.DeferFeedback();
         }
 
-        void Commit(MediaFrame frame, CaptureMetadata metadata, ViewportOptions viewport, long receivedAt, bool first)
+        bool Commit(MediaFrame frame, CaptureMetadata metadata, ViewportOptions viewport, long receivedAt, bool first)
         {
-            if (!_visible || !surface.Matches(hwnd, generation) || Token.IsCancellationRequested || !Accept(frame)) return;
-            Volatile.Write(ref _drawnViewport, viewport);
-            if (!first) return;
-            surface.SetVideoSize(frame.Width, frame.Height);
-            surface.SetHostPointer(CaptureMetadataCodec.UsesHostPointer(frame.Metadata), metadata);
-            long now = Stopwatch.GetTimestamp();
-            if (_lastSubmission != 0) Metrics.Add("frame_interval", Stopwatch.GetElapsedTime(_lastSubmission, now).TotalMilliseconds);
-            _lastSubmission = now;
-            if (bitmapMode) BitmapFrames++;
-            Submitted++;
-            Metrics.Frame(frame.Data.Length);
-            Metrics.Add("video_submit_latency", Stopwatch.GetElapsedTime(receivedAt).TotalMilliseconds);
-            client.ReportVideoPresentation(frame);
-            _audio?.VideoPresented(frame.Timestamp100Ns);
             lock (_order)
             {
+                if (_paused || !_visible || !surface.Matches(hwnd, generation) || Token.IsCancellationRequested || !Accept(frame)) return false;
+                Volatile.Write(ref _drawnViewport, viewport);
+                if (!first) return true;
+                surface.SetVideoSize(frame.Width, frame.Height);
+                surface.SetHostPointer(CaptureMetadataCodec.UsesHostPointer(frame.Metadata), metadata);
+                long now = Stopwatch.GetTimestamp();
+                if (_lastSubmission != 0) Metrics.Add("frame_interval", Stopwatch.GetElapsedTime(_lastSubmission, now).TotalMilliseconds);
+                _lastSubmission = now;
+                if (bitmapMode) BitmapFrames++;
+                Submitted++;
+                Metrics.Frame(frame.Data.Length);
+                Metrics.Add("video_submit_latency", Stopwatch.GetElapsedTime(receivedAt).TotalMilliseconds);
+                client.ReportVideoPresentation(frame);
+                _audio?.VideoPresented(frame.Timestamp100Ns);
+                _frameWidth = frame.Width;
+                _frameHeight = frame.Height;
                 _settings!.Presented(frame);
-                if (!_display!.Presented(frame.DisplayGeneration)) return;
+                if (!_display!.Presented(frame.DisplayGeneration)) return true;
                 // No key or pointer packet may overtake this generation's ready acknowledgement.
                 Queue(sequence => new("display-ready-v2", sequence, DisplayGeneration: frame.DisplayGeneration));
                 var state = _display.Snapshot;
                 post(() => { if (_display.Generation == state.Generation) ready(state); });
+                return true;
             }
         }
     }

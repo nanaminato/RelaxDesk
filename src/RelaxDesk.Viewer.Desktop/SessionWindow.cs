@@ -446,6 +446,7 @@ internal sealed partial class SessionWindow : Window
                 OpenDeviceKey = key is null ? null : () => new ECDsaCng(key),
                 RequestTotp = ct => Dispatcher.UIThread.InvokeAsync(() => Totp(ct))
             };
+            DisplayWindows? windows = null;
             using var attempt = active = new DesktopAttempt(client, surface, a => Dispatcher.UIThread.Post(a), Ready, smoke?.Frames ?? 0,
                 syncClipboard: smoke is null && _clipboard.IsChecked == true)
             {
@@ -456,6 +457,7 @@ internal sealed partial class SessionWindow : Window
                     _fileStatus.Text = "远端已复制文件，可通过“文件传输”接收";
                 }
             };
+            windows = new DisplayWindows(this, attempt);
             using var registration = lifetime.Token.Register(attempt.Stop);
             _current = attempt;
             _status.Text = "正在连接，等待身份验证和主机批准…";
@@ -466,6 +468,8 @@ internal sealed partial class SessionWindow : Window
             surface.RenderInvalidated = attempt.Redraw;
             surface.InputBacklogExceeded = attempt.Stop;
             surface.RichInput = attempt.Input;
+            surface.PointerMove = attempt.Move;
+            surface.PreparePointerAction = keepHeld => IsActive ? attempt.PreparePointerModifiers(keepHeld) : null;
             try
             {
                 if (smoke is null)
@@ -526,6 +530,7 @@ internal sealed partial class SessionWindow : Window
             {
                 if (connectedAt != 0 && attempt.Received > 0 && Stopwatch.GetElapsedTime(connectedAt) >= TimeSpan.FromSeconds(30))
                     recovery.Stable();
+                windows.End();
                 _current = null;
                 RefreshMicrophone();
                 _transfer.IsEnabled = true;
@@ -533,6 +538,8 @@ internal sealed partial class SessionWindow : Window
                 _fileStatus.Text = "";
                 _video.IsVisible = false;
                 surface.RichInput = null;
+                surface.PointerMove = null;
+                surface.PreparePointerAction = null;
                 surface.InputBacklogExceeded = surface.InputFocusLost = surface.InputCaptureLost = surface.RenderInvalidated = null;
                 surface.ReleaseInputCapture();
                 surface.SetHostPointer(false);
@@ -544,11 +551,26 @@ internal sealed partial class SessionWindow : Window
                 _status.Text = state.Unavailable ? "显示器不可用，请切换显示器" : active.BitmapFrames > 0 ? "已连接 · 兼容显示" : "已连接 · H.264";
                 _stop.Content = "断开";
                 RefreshMicrophone();
+                windows!.CloseAll();
                 _screens.Children.Clear();
+                if (active.Regions(state).Length > 1)
+                {
+                    var separate = new Button { Content = "分屏窗口" };
+                    separate.Click += (_, _) =>
+                    {
+                        if (_current == active && !active.Token.IsCancellationRequested) windows.Open(state);
+                    };
+                    _screens.Children.Add(separate);
+                }
                 foreach (var id in state.Allowed)
                 {
                     var button = new Button { Content = id, IsEnabled = id != state.Selected };
-                    button.Click += (_, _) => active.Select(id);
+                    button.Click += (_, _) =>
+                    {
+                        if (_current != active || active.Token.IsCancellationRequested) return;
+                        windows.CloseAll();
+                        active.Select(id);
+                    };
                     _screens.Children.Add(button);
                 }
                 if (!state.Unavailable) surface.FocusInput();

@@ -415,18 +415,8 @@ public sealed partial class ViewerWindow
             catch (Exception error) { Failed("cpu-render", "cpu-submit", error); _cancellation.Cancel(); }
         }
 
-        private async Task RunControlWriterAsync()
-        {
-            void ObserveQueue(Packet packet, double elapsed)
-            {
-                bool input = packet.Kind is "input" or "input-v2";
-                if (input) Interlocked.Increment(ref _inputPackets);
-                _metrics.Add(input ? "input_queue" : "control_queue", elapsed);
-            }
-            await foreach (var packet in window._outgoing.Reader.ReadAllAsync(_cancellation.Token, ObserveQueue))
-                if (_connection.SupportsControlFallback) await _connection.WriteControl(packet, _cancellation.Token);
-                else await Wire.Write(_controlTraffic!, packet, _cancellation.Token);
-        }
+        private Task RunControlWriterAsync() =>
+            _writer.Run(_connection, window._outgoing, _metrics, _cancellation.Token, _controlTraffic);
 
         private async Task RunControlReaderAsync()
         {

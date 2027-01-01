@@ -245,8 +245,10 @@ public sealed partial class ViewerWindow
                         var idleViewport = window.CurrentViewport;
                         var retained = output.Retained;
                         bool canDraw = retained is not null && window.AcceptVideoFrame(retained.Frame);
-                        output.UpdateWindows(Volatile.Read(ref window._displayGpuTargets), canDraw);
-                        if (canDraw && output.Present(idleViewport, window._remotePointerVisible, out bool first))
+                        var targets = Volatile.Read(ref window._displayGpuTargets);
+                        if (!canDraw) output.UpdateWindows(targets, false);
+                        else if (output.Draw(idleViewport, window._remotePointerVisible, targets, fresh: false)
+                            is { Shown: true, First: var first })
                         {
                             Interlocked.Increment(ref _idleRepaints);
                             if (first) SubmitRetainedFrame(retained!, idleViewport, output.Renderer!);
@@ -344,17 +346,10 @@ public sealed partial class ViewerWindow
                             var drawnViewport = window.CurrentViewport;
                             bool deferred = window._deferGpuPresentForVerification?.Invoke(frame) == true;
                             var targets = Volatile.Read(ref window._displayGpuTargets);
-                            sharedGpuMetrics?.BeginFrame(surface, receivedAt, targets);
-                            var canvasBefore = sharedGpuMetrics is null ? default : renderer.Timing;
-                            ulong busyBefore = renderer.Timing.Busy;
-                            bool shown = !deferred && output.Present(drawnViewport, window._remotePointerVisible, out _);
-                            retryBusyPresent = !shown && !deferred && allowBusyRetry &&
-                                renderer.Timing.Busy > busyBefore;
-                            if (!deferred) sharedGpuMetrics?.RecordCanvas(shown, canvasBefore, renderer.Timing);
-                            else _repaintSignal.Set();
-
-                            output.UpdateWindows(targets, true, sharedGpuMetrics);
-                            sharedGpuMetrics?.EndFrame();
+                            var result = output.Draw(drawnViewport, window._remotePointerVisible, targets,
+                                fresh: true, deferred: deferred, metrics: sharedGpuMetrics);
+                            retryBusyPresent = result.Busy && allowBusyRetry;
+                            if (deferred) _repaintSignal.Set();
                             if (window._smoke is not null && _receivedFrames == 1) Console.WriteLine("render_environment=" + renderer.Diagnostics());
                             _metrics.Add("decode", surface.DecodeMilliseconds);
                             _metrics.Add("gpu_draw_submit", renderer.Timing.DrawMs);
@@ -362,7 +357,7 @@ public sealed partial class ViewerWindow
                             _metrics.Add("readback", surface.Timing.ReadbackMs);
                             Interlocked.Add(ref _readbackBytes, checked((long)surface.Timing.ReadbackBytes));
                             CollectRenderState();
-                            if (shown) SubmitRetainedFrame(surface, drawnViewport, renderer);
+                            if (result.First) SubmitRetainedFrame(surface, drawnViewport, renderer);
                             else Interlocked.Increment(ref _skipped);
                             BudgetReached();
                             return;

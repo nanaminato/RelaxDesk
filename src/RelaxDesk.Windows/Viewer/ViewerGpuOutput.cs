@@ -63,6 +63,37 @@ internal sealed class ViewerGpuOutput(nint hwnd, bool verticalSync, VideoScaling
         return true;
     }
 
+    // Presentation can race a minimize or detach after the native call.
+    // Keep the retained frame pending until its owner accepts the feedback.
+    internal void DeferFeedback() => Submitted = false;
+
+    internal readonly record struct Submission(bool Shown, bool First, bool Busy);
+
+    // The caller validates session/display generations before entering and before
+    // reporting feedback. Only the primary output advances the frame identity.
+    internal Submission Draw(ViewportOptions viewport, bool showPointer, DisplayGpuTarget[] targets,
+        bool fresh, bool deferred = false, SharedGpuDisplayMetrics? metrics = null)
+    {
+        if (Retained is not { } surface || Renderer is not { } renderer)
+        {
+            UpdateWindows(targets, false);
+            return default;
+        }
+        if (!fresh) UpdateWindows(targets, true);
+        else metrics?.BeginFrame(surface, ReceivedAt, targets);
+        var before = renderer.Timing;
+        bool first = false;
+        bool shown = !deferred && Present(viewport, showPointer, out first);
+        bool busy = !shown && !deferred && renderer.Timing.Busy > before.Busy;
+        if (fresh)
+        {
+            if (!deferred) metrics?.RecordCanvas(shown, before, renderer.Timing);
+            UpdateWindows(targets, true, metrics);
+            metrics?.EndFrame();
+        }
+        return new(shown, first, busy);
+    }
+
     internal void UpdateWindows(DisplayGpuTarget[] targets, bool draw, SharedGpuDisplayMetrics? metrics = null)
         => _windows.Update(targets, draw ? Retained : null, verticalSync, scalingFilter, metrics);
 

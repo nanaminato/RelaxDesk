@@ -14,16 +14,6 @@ public sealed partial class ViewerWindow
     private readonly PressedRemoteInputs _richHeld=new();
     internal Func<int, bool>? LocalKeyDownOverride;
 
-    private static readonly (int VirtualKey, int ScanCode, bool Extended)[] PointerModifiers =
-    [
-        (0xA0, 0x2A, false), // Left Shift
-        (0xA1, 0x36, false), // Right Shift
-        (0xA2, 0x1D, false), // Left Ctrl
-        (0xA3, 0x1D, true),  // Right Ctrl
-        (0xA4, 0x38, false), // Left Alt
-        (0xA5, 0x38, true),  // Right Alt
-    ];
-
     private bool IsLocalKeyDown(int virtualKey) =>
         LocalKeyDownOverride is { } probe ? probe(virtualKey) : (GetAsyncKeyState(virtualKey) & 0x8000) != 0;
 
@@ -36,39 +26,19 @@ public sealed partial class ViewerWindow
             return null;
         if (_displaySession is not null && !_displaySession.Ready)
             return null;
-        List<RemoteInput>? temporaryRich = null;
+        if (_inputVersion == InputProtocol.Version)
+            return RemoteKeyboardKeys.SynchronizePointerModifiers(keepHeld, IsLocalKeyDown, _richHeld, SendRich);
         List<int>? temporaryLegacy = null;
-        foreach (var (vk, scan, extended) in PointerModifiers)
+        foreach (var (vk, _, _) in RemoteKeyboardKeys.PointerModifiers)
         {
-            if (!IsLocalKeyDown(vk)) continue;
-            if (_inputVersion == InputProtocol.Version)
+            if (!IsLocalKeyDown(vk) || _heldInputs.Contains(vk)) continue;
+            Send(vk, false);
+            if (!keepHeld && _heldInputs.Contains(vk))
             {
-                if (_richHeld.IsKeyHeld(vk)) continue;
-                var down = new RemoteInput("key", VirtualKey: vk, ScanCode: scan, Extended: extended, Up: false);
-                SendRich(down);
-                if (!keepHeld && _richHeld.IsKeyHeld(vk))
-                {
-                    temporaryRich ??= [];
-                    temporaryRich.Add(down with { Up = true });
-                }
-            }
-            else
-            {
-                if (_heldInputs.Contains(vk)) continue;
-                Send(vk, false);
-                if (!keepHeld && _heldInputs.Contains(vk))
-                {
-                    temporaryLegacy ??= [];
-                    temporaryLegacy.Add(vk);
-                }
+                temporaryLegacy ??= [];
+                temporaryLegacy.Add(vk);
             }
         }
-        if (temporaryRich is not null)
-            return () =>
-            {
-                for (int i = temporaryRich.Count - 1; i >= 0; i--)
-                    SendRich(temporaryRich[i]);
-            };
         if (temporaryLegacy is not null)
             return () =>
             {
