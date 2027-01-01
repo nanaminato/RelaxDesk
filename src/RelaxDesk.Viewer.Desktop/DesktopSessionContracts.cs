@@ -1,3 +1,5 @@
+using RelaxDesk.Core.Audio;
+using RelaxDesk.Windows.Audio;
 using Avalonia.Controls;
 using RelaxDesk.Core.Input;
 using RelaxDesk.Windows.Transport;
@@ -15,6 +17,20 @@ using RelaxDesk.Core.Transport;
 using RelaxDesk.Windows.Viewer;
 
 namespace RelaxDesk.Viewer.Desktop;
+
+internal sealed class ContractAudioSink : IAudioEndpoint
+{
+    internal int Writes;
+    public bool IsDefaultDevice() => true;
+    public AudioFrame? Read() => throw new InvalidOperationException();
+    public int Write(ReadOnlySpan<byte> samples)
+    {
+        if (!samples.IsEmpty) Interlocked.Increment(ref Writes);
+        return samples.Length;
+    }
+    public void Flush() { }
+    public void Dispose() { }
+}
 
 internal static class DesktopSessionContracts
 {
@@ -36,6 +52,7 @@ internal static class DesktopSessionContracts
             await RunCase(hostPath, window, surface, false, Scenario.Deny);
             await RunCase(hostPath, window, surface, false, Scenario.Cancel);
             await RunCase(hostPath, window, surface, false, Scenario.Bitmap);
+            await RunCase(hostPath, window, surface, false, Scenario.Audio);
         }
         await RunCase(hostPath, window, surface, udp, Scenario.Approve);
     }
@@ -139,7 +156,7 @@ internal static class DesktopSessionContracts
         }
     }
 
-    private enum Scenario { RejectFingerprint, Deny, Cancel, Approve, Recover, Bitmap }
+    private enum Scenario { RejectFingerprint, Deny, Cancel, Approve, Recover, Bitmap, Audio }
 
     private static async Task RunCase(string hostPath, Window window, NativeVideoSurface surface, bool udp, Scenario scenario, int soakSeconds = 0)
     {
@@ -162,7 +179,11 @@ internal static class DesktopSessionContracts
             start.ArgumentList.Add(start.FileName);
             start.FileName = "dotnet";
         }
-        foreach (string arg in new[] { "--shell", "--file-root", root.FullName, "127.0.0.1", port.ToString(), "test-displays" })
+        string cut = Path.Combine(root.FullName, "cut-audio");
+        bool audio = scenario == Scenario.Audio;
+        var sinks = new System.Collections.Concurrent.ConcurrentQueue<ContractAudioSink>();
+        if (audio) start.Environment["RELAXDESK_TEST_AUDIO_CUT_FILE"] = cut;
+        foreach (string arg in new[] { "--shell", "--file-root", root.FullName, "127.0.0.1", port.ToString(), audio ? "test-audio" : "test-displays" })
             start.ArgumentList.Add(arg);
         start.Environment["RELAXDESK_TEST_PASSWORD_VERIFIER"] = JsonSerializer.Serialize(PasswordVerifier.Create(user, password));
         using var host = Process.Start(start) ?? throw new IOException("Synthetic host failed to start");
@@ -177,6 +198,7 @@ internal static class DesktopSessionContracts
         {
             RequestedInitialVideoSettings = udp ? new(30, 8_000_000, 1) : null,
             Network = recover ? NetworkMode.Auto : udp ? NetworkMode.Udp : NetworkMode.Tcp,
+            RequestAudioRecovery = audio,
             RequestQuicRecovery = recover,
             OfferMicrophone = true,
             RequestControlFallback = true,
@@ -195,6 +217,12 @@ internal static class DesktopSessionContracts
         using var attempt = new DesktopAttempt(client, surface, action => Dispatcher.UIThread.Post(action),
             state => displayed.Writer.TryWrite(state!))
         {
+            AudioSinkForVerification = () =>
+            {
+                var sink = new ContractAudioSink();
+                sinks.Enqueue(sink);
+                return sink;
+            },
             SoftwareOnly = scenario == Scenario.Bitmap,
             AutomaticThumbnail = scenario == Scenario.Bitmap,
             ThumbnailReceived = scenario == Scenario.Bitmap ? frame => thumbnails.Writer.TryWrite(frame) : null,
@@ -269,6 +297,20 @@ internal static class DesktopSessionContracts
             surface.RichInput = input => { routed++; if (attempt.TryInput(input)) accepted++; };
             surface.RenderInvalidated = attempt.Redraw;
             running = attempt.Run();
+            if (audio)
+            {
+                if (!client.SupportsAudioRecovery) throw new IOException("Audio recovery unavailable");
+                while (!sinks.TryPeek(out var initial) || Volatile.Read(ref initial.Writes) == 0 || attempt.Submitted == 0)
+                    await Task.Delay(25, token);
+                int before = attempt.Submitted;
+                await File.WriteAllTextAsync(cut, "", token);
+                while (sinks.Count < 2 || Volatile.Read(ref sinks.Last().Writes) == 0 || attempt.Submitted <= before)
+                    await Task.Delay(25, token);
+                await attempt.Disconnect();
+                await running.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+                Console.WriteLine("PASS system audio reattached and video advanced on same session");
+                return;
+            }
             var first = await WaitDisplay();
             if (scenario == Scenario.Bitmap)
             {

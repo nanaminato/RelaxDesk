@@ -235,3 +235,9 @@ dotnet restore src/RelaxDesk.Viewer.Desktop -r win-x64
 主页默认 GPU 显示，也可以手动选择软件解码的兼容显示。缩略图默认关闭。选择壁纸时只请求 Host 授权的壁纸。自动画面模式在每次兼容会话首次提交时最多保存一张，手动模式需要在会话内点“将当前画面设为缩略图”。两者只针对已保存或明确选择保存的设备。纯 GPU、登录授权和锁定桌面不取图。切换来源或关闭时移除旧图。两端共用原 WPF 的 BGRA 缩小算法，尺寸上限沿用 WallpaperThumbnailProtocol 的 480 × 270，Avalonia 本地 JPEG 另限 128 KiB。
 
 build/previews 的 B/C 发布成功。C 的 --session-contracts 在合成 Host 验证软件解码自动一次、手动再次取图、暂停时禁止请求、独立的 GPU 会话及拒绝路径。--library-contracts 覆盖像素独立所有权、跨来源延迟写入和撤销。--signin-handoff-contracts 复测了仅登录批准、错误授权、桌面接续与壁纸。早前的 preview-03 安装包不含这批变化。
+
+### 网络变更与系统音频恢复
+
+3437b37f 统一网络变化订阅和媒体收包统计。Avalonia 在模拟网络变化后收到原会话探测回显，初始 UDP 中断后先提交 TCP 再恢复 QUIC。WPF 弱网验证现在也执行正常的心跳停帧检查。此前 build/network-chart-02 使用旧验证路径，B 档第六轮 Avalonia 恢复段没有提交帧且控制回显中断，保留为失败。更新后 build/network-routes2-01 单对 B 档没有触发中断判据，受损段 WPF / Avalonia 为 11.71 / 8.78 FPS，恢复段为 17.64 / 13.52 FPS。单对结果 INCONCLUSIVE，无法排除间歇性停帧。
+
+Avalonia 按 Host 授权协商音频恢复与数据报。控制循环收到有效恢复通知后独立重连，沿用播放时钟与当前音量，撤销或退出后不再启动新播放设备。build/audio1/C 的 --session-contracts 通过。test-audio 合成 Host 切断 TCP 音频，验证原会话的替换播放端收到采样且视频继续提交。该测试和弱网探针使用模拟播放端，未验证物理设备、Opus 数据报或真实音画同步。

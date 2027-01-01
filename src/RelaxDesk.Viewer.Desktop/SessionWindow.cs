@@ -557,6 +557,8 @@ internal sealed partial class SessionWindow : Window
                 RequestQuicControl = available,
                 RequestQuicFile = startQuic,
                 RequestQuicAttachments = startQuic,
+                RequestAudioRecovery = true,
+                RequestAudioDatagrams = true,
                 SupportsSystemOpus = smoke is null && SystemAudioOpus.IsPackaged,
                 RequestedInitialVideoSettings = smoke is null ? new(defaults.FramesPerSecond, defaults.Bitrate, 1) : null,
                 AudioQuality = defaults.AudioQuality,
@@ -583,6 +585,7 @@ internal sealed partial class SessionWindow : Window
             {
                 SoftwareOnly = smoke is null && _renderMode.SelectedIndex == 1,
                 MarkerProbe = _inputMarkerProbe,
+                AudioSinkForVerification = _weakProbe is null ? null : () => new ContractAudioSink(),
                 FrameForVerification = _weakProbe is null ? null : _weakProbe.Frame,
                 PongForVerification = _weakProbe is null ? null : _weakProbe.Pong,
                 AutomaticCeiling = client.RequestedInitialVideoSettings,

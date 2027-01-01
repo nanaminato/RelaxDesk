@@ -156,7 +156,55 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
                 $"{Strings.Get("Desktop.Files")} {client.FilePath}";
         }
     }
-    private AudioStreamSession? _audio;
+    private volatile AudioStreamSession? _audio;
+    private readonly AudioPlaybackClock _playbackClock = new();
+    private readonly object _audioLock = new();
+    private Task _audioRecovery = Task.CompletedTask;
+    internal Func<IAudioEndpoint>? AudioSinkForVerification { get; init; }
+
+    private void StartAudio(Stream stream)
+    {
+        lock (_audioLock)
+        {
+            if (Token.IsCancellationRequested || !_permissions.Allows(SessionCapabilities.SystemAudio))
+            {
+                stream.Dispose();
+                return;
+            }
+            _audio = new AudioStreamSession(stream, false, AudioSinkForVerification ?? (() => new WindowsAudio(false)
+            {
+                PlaybackQueueMeasured = ms => Metrics.Add("audio_output_queue", ms)
+            }), Token, synchronizeVideo: true, opusBitrate: client.SystemAudioOpusBitrate, datagrams: client.AudioDatagrams,
+                estimatedSkewMeasured: ms => Metrics.Add("audio_video_submit_skew", ms), playbackClock: _playbackClock) { PlaybackMeasured = client.Latency.Audio };
+            _audio.SetVolume(_volume, _volume == 0);
+        }
+    }
+
+    private async Task RecoverAudio(Packet offer)
+    {
+        Stream? replacement = null;
+        try
+        {
+            replacement = await client.ReattachAudio(offer, Token).ConfigureAwait(false);
+            if (replacement is null) return;
+            AudioStreamSession? previous;
+            lock (_audioLock)
+            {
+                previous = _audio;
+                _audio = null;
+            }
+            if (previous is not null) await previous.DisposeAsync().ConfigureAwait(false);
+            StartAudio(replacement);
+            replacement = null;
+        }
+        catch (Exception error) when (error is IOException or System.Security.Authentication.AuthenticationException or
+            System.Net.Sockets.SocketException or OperationCanceledException or ObjectDisposedException)
+        {
+            if (!Token.IsCancellationRequested) Metrics.Add("audio_reattach_failed", 1);
+        }
+        finally { replacement?.Dispose(); }
+    }
+
     private readonly AccessGate _permissions = new();
     private readonly TaskCompletionSource _drained = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private bool _stopping;
@@ -230,8 +278,11 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
 
     internal void SetVolume(double volume)
     {
-        _volume = Math.Clamp(volume, 0, 1);
-        _audio?.SetVolume(_volume, _volume == 0);
+        lock (_audioLock)
+        {
+            _volume = Math.Clamp(volume, 0, 1);
+            _audio?.SetVolume(_volume, _volume == 0);
+        }
     }
     private DisplayViewerSession? _display;
     private ViewerVideoSettings? _settings;
@@ -396,14 +447,7 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
         if (hwnd == 0) throw new InvalidOperationException("Missing video target");
         _permissions.Approve(client.Features, client.InputVersion, client.DisplayVersion, client.VideoVersion);
         if (_permissions.Allows(SessionCapabilities.SystemAudio) && client.AudioData is { } stream)
-        {
-            _audio = new AudioStreamSession(stream, false, () => new WindowsAudio(false)
-            {
-                PlaybackQueueMeasured = ms => Metrics.Add("audio_output_queue", ms)
-            }, Token, synchronizeVideo: true, opusBitrate: client.SystemAudioOpusBitrate, datagrams: client.AudioDatagrams,
-                estimatedSkewMeasured: ms => Metrics.Add("audio_video_submit_skew", ms)) { PlaybackMeasured = client.Latency.Audio };
-            SetVolume(_volume);
-        }
+            StartAudio(stream);
         _filePermissions.Approve(client.Features);
         if (frameLimit == 0 && ClipboardFormats.Granted(_filePermissions).Files && client.Data is { } files)
             Files = new DesktopFiles(files, Token, () => ClipboardFormats.Granted(_filePermissions).Files, _settings.Current.Bitrate);
@@ -447,6 +491,7 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
             try { await Task.WhenAll(tasks); }
             catch (Exception) when (tasks.All(t => t.IsCompleted)) { /* first terminal task above owns the result */ }
             await _probe;
+            await _audioRecovery;
             await Microphone.End();
             if (Files is not null) await Files.DisposeAsync();
             if (_audio is not null) await _audio.DisposeAsync();
@@ -478,11 +523,16 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
             }
             switch (packet.Kind)
             {
+                case AudioRecoveryProtocol.OfferKind:
+                    if (client.SupportsAudioRecovery && _audioRecovery.IsCompleted &&
+                        AudioRecoveryProtocol.IsOffer(packet, 0) && _permissions.Allows(SessionCapabilities.SystemAudio))
+                        _audioRecovery = RecoverAudio(packet);
+                    break;
                 case "component-unavailable-v5" when packet.Features is [var feature] && client.Features.Contains(feature):
                     _permissions.RevokeFeature(feature);
                     _filePermissions.RevokeFeature(feature);
                     if (!ClipboardFormats.Granted(_filePermissions).Files) Files?.Stop();
-                    if (feature == SessionCapabilities.SystemAudio) _audio?.Stop();
+                    if (feature == SessionCapabilities.SystemAudio) lock (_audioLock) _audio?.Stop();
                     if (SessionCapabilities.IsClipboard(feature))
                     {
                         SessionCapabilities.RevokeClipboard(_permissions);
