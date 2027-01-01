@@ -46,6 +46,17 @@ internal sealed class ViewerMediaReader(SessionClient connection, WaitHandle rep
         }
     }
 
+    // Feed both rate controllers identical application-byte and timing units,
+    // including media received while a topology or quality change is pending.
+    internal static int RecordReceipt(MediaFrame frame, PipelineMetrics metrics)
+    {
+        int bytes = MediaProtocol.HeaderSize + frame.Metadata.Length + frame.Data.Length;
+        metrics.Traffic(bytes);
+        metrics.Add("capture", frame.CaptureMicroseconds / 1000d);
+        metrics.Add("encode", frame.EncodeMicroseconds / 1000d);
+        return bytes;
+    }
+
     internal void Validate(MediaFrame frame)
     {
         bool codecNegotiated = frame.Codec switch

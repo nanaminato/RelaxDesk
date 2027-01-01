@@ -298,6 +298,16 @@ internal static class DesktopSessionContracts
                 if (opens < 2 || tcpFrames == 0) throw new IOException("Missing TCP fallback submissions");
                 Console.WriteLine($"PASS synthetic UDP startup interruption, presented TCP={tcpFrames} recovered UDP={udpFrames}");
             }
+            if (scenario == Scenario.Approve && !udp && soakSeconds == 0)
+            {
+                attempt.RouteProbe.Notify();
+                if (!attempt.RouteProbe.ChangePending) throw new IOException("Missing network change");
+                using var routeLimit = CancellationTokenSource.CreateLinkedTokenSource(token);
+                routeLimit.CancelAfter(TimeSpan.FromSeconds(6));
+                while (attempt.RouteProbe.ChangePending) await Task.Delay(25, routeLimit.Token);
+                if (!attempt.InputReady || running.IsCompleted) throw new IOException("Unexpected reconnect after route acknowledgement");
+                Console.WriteLine("PASS network change probe acknowledged on original session");
+            }
             // test-displays never allows capture. Exercise only the status command.
             if (attempt.CanCapture || !attempt.CanQueryMicrophone) throw new IOException("Unexpected microphone grant");
             var status = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);

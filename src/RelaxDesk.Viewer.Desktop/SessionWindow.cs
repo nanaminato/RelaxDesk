@@ -435,7 +435,7 @@ internal sealed partial class SessionWindow : Window
         {
             1 => NetworkMode.Tcp, 2 => NetworkMode.Udp, _ => NetworkMode.Auto
         };
-        bool temporaryTcp = false, requiresTcp = false;
+        bool temporaryTcp = false, requiresTcp = false, routeChanged = false;
         var password = _password.Text ?? "";
         bool savePassword = password.Length != 0 && _remember.IsChecked == true && _savePassword.IsChecked == true;
         bool saveFailed = false;
@@ -461,13 +461,14 @@ internal sealed partial class SessionWindow : Window
                 catch (Exception error) when (smoke is null && !_disconnecting && approved is not null &&
                     !lifetime.IsCancellationRequested)
                 {
+                    _weakProbe?.Interrupted(error);
                     if (endAfterSignIn)
                     {
                         _status.Text = Strings.Get("Desktop.LoginEnded");
                         return 0;
                     }
                     bool signingIn = handoff is not null;
-                    var decision = recovery.Evaluate(error, true, true, signingIn, requiresTcp,
+                    var decision = recovery.Evaluate(error, true, true, signingIn, requiresTcp, routeChanged,
                         relay: signingIn ? handoff!.Relay is not null : route is not null);
                     if (!decision.Allowed) throw;
                     if (decision.Transport.ForceTcp && preferred == NetworkMode.Auto) temporaryTcp = true;
@@ -717,6 +718,7 @@ internal sealed partial class SessionWindow : Window
                 if (connectedAt != 0 && attempt.Received > 0 && Stopwatch.GetElapsedTime(connectedAt) >= TimeSpan.FromSeconds(30))
                     recovery.Stable();
                 requiresTcp = client.RequiresTcpRecovery;
+                routeChanged = attempt.RouteProbe.ChangePending;
                 windows.End();
                 _current = null;
                 _capturePreview.IsVisible = false;

@@ -41,6 +41,7 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
         catch (Exception error) { _probeFault.TrySetResult(error); }
     }
 
+    internal NetworkChangeProbe RouteProbe { get; } = new();
     private readonly VideoStallRecovery _stall = new();
     internal int ReorderBudget(MediaFrame frame, ViewerReorder policy) =>
         policy.Budget(frame, _settings, Interlocked.Read(ref _lastSubmission), _paused, _recovery);
@@ -419,6 +420,7 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
         if (client.SupportsWallpaperThumbnail && WallpaperReceived is not null &&
             client.SignInGrant is null && !client.SupportsLockedConsoleSas)
             Queue(sequence => WallpaperThumbnailProtocol.Request(_wallpaperRequest = sequence));
+        using var networkEvents = frameLimit == 0 ? new ViewerNetworkSubscription(RouteProbe) : null;
         _attached = true;
         Task[] tasks = [
             Task.Run(Write),
@@ -512,7 +514,11 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
                     if (ViewerHeartbeat.Receive(client, packet, _stall, Interlocked.Read(ref _lastVideoReceived),
                         _roundTrip, Metrics, out bool validPong) is { } rtt)
                     {
-                        if (validPong) PongForVerification?.Invoke(rtt);
+                        if (validPong)
+                        {
+                            RouteProbe.Acknowledge(packet.Sequence);
+                            PongForVerification?.Invoke(rtt);
+                        }
                         ObserveLink(rtt);
                         if (client.SupportsMicrophone) post(() => { if (_attached) Microphone.ObserveQuality(rtt); });
                     }
@@ -553,7 +559,23 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
         int ticks = 0;
         while (await timer.WaitForNextTickAsync(Token))
         {
-            if (++ticks * timer.Period >= ViewerHeartbeat.Interval(client))
+            var action = Received == 0 ? NetworkProbeAction.None : RouteProbe.Poll();
+            if (action == NetworkProbeAction.Reconnect)
+                throw new IOException("Host did not respond after the local network changed");
+            if (action == NetworkProbeAction.Ping)
+            {
+                client.NetworkChanged();
+                _stall.CancelProbe();
+                Queue(sequence =>
+                {
+                    RouteProbe.Sent(sequence);
+                    _roundTrip.Sent(sequence);
+                    return new("ping-v2", sequence, QueryVideoQueue: true);
+                });
+                ticks = 0;
+                continue;
+            }
+            if (!RouteProbe.ChangePending && ++ticks * timer.Period >= ViewerHeartbeat.Interval(client))
             {
                 ticks = 0;
                 Queue(sequence =>
@@ -562,7 +584,7 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
                     return new("ping-v2", sequence, QueryVideoQueue: true);
                 });
             }
-            bool enabled = _visible && !_paused && Submitted != 0;
+            bool enabled = _visible && !_paused && Submitted != 0 && !RouteProbe.ChangePending;
             if (enabled)
             {
                 client.PollVideoBootstrap();
@@ -573,11 +595,12 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
                 switch (_stall.Poll(Environment.TickCount64, enabled, Received, Submitted, _writer.InputPackets, _sequence + 1))
                 {
                     case VideoStallAction.Probe:
-                        Queue(sequence => new("ping-v2", sequence, QueryVideoQueue: true,
-                            Text: client.CanRebindVideo ? TcpVideoRebindProtocol.Capability : null));
+                        if (!TryQueue(new("ping-v2", ++_sequence, QueryVideoQueue: true,
+                            Text: client.CanRebindVideo ? TcpVideoRebindProtocol.Capability : null)))
+                            _stall.CancelProbe();
                         break;
                     case VideoStallAction.Refresh:
-                        if (!_recovery.Pending || _recovery.TryRequest()) RequestKeyFrame();
+                        if (!_recovery.Pending || _recovery.TryRequest()) TryQueue(new("keyframe-v2", ++_sequence));
                         break;
                     case VideoStallAction.Rebind:
                         if (client.BeginVideoRebind(_sequence + 1))
@@ -632,9 +655,13 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
             if (!surface.Matches(hwnd, generation)) throw new InvalidOperationException("Video target detached");
             long receivedAt = Stopwatch.GetTimestamp();
             Received++;
-            Metrics.Traffic(frame.Data.Length);
+            ViewerMediaReader.RecordReceipt(frame, Metrics);
+            if (client.ShouldReportRelayProgress())
+            {
+                lock (_order) TryQueue(new(RelayVideoBudget.Progress, ++_sequence, Revision: frame.Sequence));
+            }
             Interlocked.Exchange(ref _lastVideoReceived, frame.Sequence);
-            if (!Accept(frame)) return;
+            if (!Accept(frame)) { Interlocked.Increment(ref _skipped); return; }
             reader.Validate(frame);
             if (frame.Codec is not (MediaCodec.H264 or MediaCodec.DeflateBgra))
                 throw new NotSupportedException("Unsupported desktop preview codec");

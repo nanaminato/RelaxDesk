@@ -108,6 +108,7 @@ public sealed partial class ViewerWindow
         private double _lastFrameTime;
         private DispatcherTimer? _heartbeat;
         private DispatcherTimer? _routeHeartbeat;
+        private ViewerNetworkSubscription? _networkEvents;
         private readonly NetworkChangeProbe _networkProbe = new();
         private readonly NetworkDiagnosticRecorder _networkDiagnostics = new();
         private readonly VideoStallRecovery _stall = new();
@@ -296,6 +297,7 @@ public sealed partial class ViewerWindow
             }
             catch (Exception error)
             {
+                window._weakProbe?.Interrupted(error);
                 _attemptError = error;
                 var stage = window._lastPipelineFailure?.Stage ?? _attemptStage;
                 if (Volatile.Read(ref _firstFrameLogged) == 0)
@@ -689,17 +691,14 @@ public sealed partial class ViewerWindow
             };
             _heartbeat.Start();
 
-            if (window._smoke is null && !App.VerificationMode)
+            if (window._smoke is null && (!App.VerificationMode || window._weakProbe is not null))
             {
                 _routeHeartbeat = new() { Interval = TimeSpan.FromMilliseconds(250) };
                 _routeHeartbeat.Tick += OnRouteHeartbeatTick;
-                NetworkChange.NetworkAddressChanged += NetworkChanged;
-                NetworkChange.NetworkAvailabilityChanged += NetworkChanged;
+                _networkEvents = new ViewerNetworkSubscription(_networkProbe);
                 _routeHeartbeat.Start();
             }
         }
-
-        private void NetworkChanged(object? sender, EventArgs args) => _networkProbe.Notify();
 
         private void OnRouteHeartbeatTick(object? sender, EventArgs args)
         {
@@ -829,8 +828,7 @@ public sealed partial class ViewerWindow
             if (_routeHeartbeat is not null)
             {
                 _routeHeartbeat.Stop();
-                NetworkChange.NetworkAddressChanged -= NetworkChanged;
-                NetworkChange.NetworkAvailabilityChanged -= NetworkChanged;
+                _networkEvents?.Dispose();
             }
             if (window._connectionRun is not null && _established && !lifetime.IsCancellationRequested && window.PipelineAllowsReconnect &&
                 _attemptError is not null && ConnectionRecovery.IsTransient(_attemptError))

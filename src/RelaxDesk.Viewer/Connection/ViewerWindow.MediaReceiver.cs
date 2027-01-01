@@ -282,11 +282,7 @@ public sealed partial class ViewerWindow
                         window._outgoing.TryWrite(new Packet(RelayVideoBudget.Progress, ++window._sequence, Revision: frame.Sequence));
                     Interlocked.Exchange(ref _lastVideoReceived, frame.Sequence);
                     Interlocked.Increment(ref _receivedFrames);
-                    int frameBytes = MediaProtocol.HeaderSize + frame.Metadata.Length + frame.Data.Length;
-                    Interlocked.Add(ref _videoReceivedBytes, frameBytes);
-                    _metrics.Traffic(frameBytes);
-                    _metrics.Add("capture", frame.CaptureMicroseconds / 1000d);
-                    _metrics.Add("encode", frame.EncodeMicroseconds / 1000d);
+                    Interlocked.Add(ref _videoReceivedBytes, ViewerMediaReader.RecordReceipt(frame, _metrics));
                     if (!window.AcceptVideoFrame(frame)) { Interlocked.Increment(ref _skipped); return; }
                     reader.Validate(frame);
                     if (_codecPreference == VideoCodecPreference.Av1 && frame.Codec != MediaCodec.Av1 ||

@@ -1,3 +1,4 @@
+using System.Net.NetworkInformation;
 using System.Globalization;
 using RelaxDesk.Core.Connection;
 using RelaxDesk.Core.Media;
@@ -29,5 +30,32 @@ internal static class ViewerHeartbeat
         client.Latency.Pong(rtt, client.SupportsMediaClock ? packet.VideoQueue?.Clock100Ns : null);
         metrics.Add("control_rtt", rtt);
         return rtt;
+    }
+}
+
+// The OS events are process-wide. Subscribe only for the lifetime of an
+// established attempt. Callbacks only mark the thread-safe Core probe.
+internal sealed class ViewerNetworkSubscription : IDisposable
+{
+    private readonly NetworkChangeProbe _probe;
+
+    internal ViewerNetworkSubscription(NetworkChangeProbe probe)
+    {
+        _probe = probe;
+        NetworkChange.NetworkAddressChanged += Changed;
+        try { NetworkChange.NetworkAvailabilityChanged += Changed; }
+        catch
+        {
+            NetworkChange.NetworkAddressChanged -= Changed;
+            throw;
+        }
+    }
+
+    private void Changed(object? sender, EventArgs args) => _probe.Notify();
+
+    public void Dispose()
+    {
+        NetworkChange.NetworkAddressChanged -= Changed;
+        NetworkChange.NetworkAvailabilityChanged -= Changed;
     }
 }
