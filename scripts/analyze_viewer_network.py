@@ -5,7 +5,7 @@ import sys
 from collections import Counter
 from pathlib import Path
 
-PROFILES = {"B": (250000, 60, .02), "C": (100000, 100, .05), "outage": (250000, 0, 1)}
+PROFILES = {"files": (250000, 60, .02), "B": (250000, 60, .02), "C": (100000, 100, .05), "outage": (250000, 0, 1)}
 PHASES = {"baseline": 12, "impaired": 45, "recovery": 42}
 
 
@@ -37,10 +37,31 @@ def traffic(row):
     return delta
 
 
+def file_evidence(job, begin, end):
+    total = 4 * 1024 * 1024
+    if job["verified"] is not True or job["CompletedBytes"] != total:
+        raise ValueError("Missing receiver file verification")
+    last, previous, completion, moved = begin, 0, None, 0
+    for sample in job["progress"]:
+        ms, value = sample["ms"], sample["CompletedBytes"]
+        if (not 0 < ms - last <= 2500 or not previous <= value <= total or
+                sample["TotalBytes"] != total or sample["Failed"]):
+            raise ValueError("Invalid progress sample")
+        if value > previous and ms <= end:
+            moved += 1
+        if sample["Completed"] == 1 and completion is None:
+            completion = ms - begin
+        last, previous = ms, value
+    if completion is None or moved < 2:
+        raise ValueError("Missing progress during impairment")
+    return dict(completionMs=completion, activeSamples=moved, verifiedBytes=total)
+
+
 def analyze(rows):
     if [r["phase"] for r in rows] != list(PHASES):
         raise ValueError("Missing or unordered phases")
     profile, viewer = rows[0]["networkProfile"], rows[0]["viewerVariant"]
+    chart = rows[0].get("chart", False)
     rate, delay, loss = PROFILES[profile]
     failures, coverage, phases = [], [], {}
     previous = None
@@ -50,7 +71,7 @@ def analyze(rows):
         duration = (end - begin) / 1000
         if (not PHASES[name] - .05 <= duration <= PHASES[name] + 1 or
                 previous is not None and begin != previous or
-                row["networkProfile"] != profile or row["viewerVariant"] != viewer):
+                row.get("chart", False) != chart or row["networkProfile"] != profile or row["viewerVariant"] != viewer):
             raise ValueError("Invalid phase boundary or identity")
         previous = end
         samples = row["samples"]
@@ -104,9 +125,14 @@ def analyze(rows):
                             firstUdpMs=next((f["ms"]-begin for f in frames if f["transport"] == "UDP"), None),
                             keyframes=sum(f["KeyFrame"] for f in frames), mediaBps=sum(paths.values())*8/duration,
                             quality=frames[-1]["quality"] if frames else None, paths=paths, traffic=delta)
-    return dict(viewerVariant=viewer, networkProfile=profile, failures=failures, coverage=coverage, phases=phases)
+    return dict(viewerVariant=viewer, networkProfile=profile, chart=chart, failures=failures, coverage=coverage, phases=phases)
 
 
 if __name__ == "__main__":
     lines = Path(sys.argv[1]).read_text(encoding="utf-8-sig").splitlines()
-    print(json.dumps(analyze([json.loads(s[11:]) for s in lines if s.startswith("weak_phase ")]), allow_nan=False))
+    rows = [json.loads(s[11:]) for s in lines if s.startswith("weak_phase ")]
+    result = analyze(rows)
+    if result["networkProfile"] == "files":
+        job, = [json.loads(s[10:]) for s in lines if s.startswith("weak_file ")]
+        result["file"] = file_evidence(job, rows[1]["begin"], rows[1]["end"])
+    print(json.dumps(result, allow_nan=False))

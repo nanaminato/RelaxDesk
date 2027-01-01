@@ -33,6 +33,7 @@ internal sealed class DesktopFiles : IAsyncDisposable
     internal void ObserveLink(double rtt, long drops) =>
         _client.SetLinkRateCeiling(_budget.Observe(rtt, drops, _client.UploadedBytes + _client.DownloadedBytes));
 
+    internal FileTransferQueue? QueueForVerification => Enabled ? _queue : null;
     internal TransferQueueStatus Status => _queue.Status();
     internal bool Enabled => !_lifetime.IsCancellationRequested && _allowed() && _client.Active && _queue.Enabled;
 

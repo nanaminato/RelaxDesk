@@ -73,7 +73,7 @@ try {
     $report.fixtureBinaries = @(Get-FileHash -LiteralPath $HostPath,$SmokePath)
     $report.revision = git -C $root rev-parse HEAD
     $report.frames = $Frames
-    $report.scripts = @(Get-FileHash -LiteralPath $PSCommandPath,"$PSScriptRoot/benchmark-renderers.ps1","$PSScriptRoot/measure-resources.ps1","$PSScriptRoot/summarize-renderers.py","$PSScriptRoot/compare_viewer_samples.py","$PSScriptRoot/benchmark-viewer-replay.ps1","$PSScriptRoot/benchmark-viewer-soak.ps1","$PSScriptRoot/analyze_viewer_soak.py","$PSScriptRoot/benchmark-viewer-cycles.ps1","$PSScriptRoot/benchmark-viewer-input.ps1","$PSScriptRoot/compare_input_markers.py")
+    $report.scripts = @(Get-FileHash -LiteralPath $PSCommandPath,"$PSScriptRoot/benchmark-renderers.ps1","$PSScriptRoot/measure-resources.ps1","$PSScriptRoot/summarize-renderers.py","$PSScriptRoot/compare_viewer_samples.py","$PSScriptRoot/benchmark-viewer-replay.ps1","$PSScriptRoot/compare-windows-network.ps1","$PSScriptRoot/compare_viewer_network.py","$PSScriptRoot/benchmark-viewer-network.ps1","$PSScriptRoot/analyze_viewer_network.py","$PSScriptRoot/benchmark-viewer-soak.ps1","$PSScriptRoot/analyze_viewer_soak.py","$PSScriptRoot/benchmark-viewer-cycles.ps1","$PSScriptRoot/benchmark-viewer-input.ps1","$PSScriptRoot/compare_input_markers.py")
     $report.contracts = @{}
     Invoke-ViewerContract B keyboard
     Invoke-ViewerContract B input-ui
@@ -130,6 +130,11 @@ try {
         }
     }
     if ($Profile -eq 'Final') {
+        $network = Join-Path $output 'network'
+        & "$PSScriptRoot/compare-windows-network.ps1" -WpfViewer $viewers.B -AvaloniaViewer $viewers.C -HostPath $HostPath -SmokePath $SmokePath -OutputDirectory $network
+        $networkResult = Get-Content "$network/report.json" -Raw | ConvertFrom-Json
+        $report.weakNetwork = $networkResult.status
+        if ($report.weakNetwork -eq 'ERROR') { throw "Network fixture failed $($networkResult.error)" }
         $cycles = Join-Path $output 'cycles'
         & "$PSScriptRoot/benchmark-viewer-cycles.ps1" -AvaloniaViewer $viewers.C -HostPath $HostPath -OutputDirectory $cycles
         $report.cycles = Get-Content "$cycles/cycles.json" -Raw | ConvertFrom-Json
@@ -149,10 +154,12 @@ try {
             else { throw 'Missing two-hour soak evidence' }
         }
     }
-    $report.status = if ($report.stability -eq 'FAIL') { 'FAIL' } else { $report.performance }
+    $report.status = if ('FAIL' -in $report.stability,$report.weakNetwork,$report.performance) { 'FAIL' }
+        elseif ($Profile -eq 'Final' -and $report.mandatoryMissing.Count) { 'INCONCLUSIVE' }
+        else { $report.performance }
 }
 catch {
-    if ($report.performance -eq 'FAIL') { $report.status = 'FAIL' }
+    if ('FAIL' -in $report.stability,$report.weakNetwork,$report.performance) { $report.status = 'FAIL' }
     $report.error = $_.Exception.Message
     Write-Warning $report.error
 }

@@ -26,7 +26,7 @@ public sealed partial class ViewerWindow
                 await window._weakProbe.Run(host, (port, pin, user, password) =>
                     window.RunConnection(new ConnectionTarget("127.0.0.1", port, true, pin, password,
                         SessionCapabilities.All, Network: NetworkMode.Auto, FullControl: true, UserName: user)),
-                    () => window.StopConnection());
+                    () => window.StopConnection(), () => window._fileQueue);
             }
             catch (Exception error)
             {

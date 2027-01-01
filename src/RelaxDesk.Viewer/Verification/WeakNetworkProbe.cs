@@ -10,6 +10,7 @@ using RelaxDesk.Core.Media;
 using RelaxDesk.Core.Transport;
 using RelaxDesk.Smoke.Network;
 using RelaxDesk.Windows.Transport;
+using RelaxDesk.Windows.Transfers;
 
 namespace RelaxDesk.Viewer.Verification;
 
@@ -46,14 +47,15 @@ internal sealed class WeakNetworkProbe(string viewerVariant, string networkProfi
         lock (_gate) _samples.Add(new { ms = _clock.Elapsed.TotalMilliseconds, rtt });
     }
 
-    internal async Task Run(string hostPath, Func<int, string, string, string, Task> connect, Action stop)
+    internal async Task Run(string hostPath, Func<int, string, string, string, Task> connect, Action stop, Func<FileTransferQueue?> files)
     {
+        bool chart = Environment.GetEnvironmentVariable("RELAXDESK_VIEWER_NETWORK_CHART") == "1";
         var (rate, delay, loss) = networkProfile switch
         {
-            "B" => (250_000, 60, .02),
+            "B" or "files" => (250_000, 60, .02),
             "outage" => (250_000, 0, 1d),
             "C" => (100_000, 100, .05),
-            _ => throw new ArgumentException("Expected profile B, C or outage")
+            _ => throw new ArgumentException("Expected profile B, C, files or outage")
         };
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(145));
         var ct = timeout.Token;
@@ -74,8 +76,18 @@ internal sealed class WeakNetworkProbe(string viewerVariant, string networkProfi
             start.FileName = "dotnet";
         }
         var root = Directory.CreateTempSubdirectory("RelaxDesk-Weak-");
-        foreach (string arg in new[] { "--shell", "--file-root", root.FullName, "127.0.0.1", port.ToString(), "test-window-resolution" })
+        var destination = root.CreateSubdirectory("destination");
+        string source = Path.Combine(root.FullName, "network.bin");
+        string received = Path.Combine(destination.FullName, Path.GetFileName(source));
+        if (networkProfile == "files")
+            await File.WriteAllBytesAsync(source, RandomNumberGenerator.GetBytes(4 * 1024 * 1024), ct);
+        foreach (string arg in new[] { "--shell", "--file-root", destination.FullName, "127.0.0.1", port.ToString(), chart ? "test-clipboard-files" : "test-window-resolution" })
             start.ArgumentList.Add(arg);
+        if (chart)
+        {
+            start.Environment["RD_VIDEO_QUALITY"] = "2";
+            start.Environment["RD_VIDEO_FEC"] = "6";
+        }
         start.Environment["RELAXDESK_TEST_PASSWORD_VERIFIER"] = JsonSerializer.Serialize(PasswordVerifier.Create(user, password));
         using var host = Process.Start(start) ?? throw new IOException("Synthetic host failed to start");
         using var events = host.StandardOutput;
@@ -99,19 +111,38 @@ internal sealed class WeakNetworkProbe(string viewerVariant, string networkProfi
             await _first.Task.WaitAsync(TimeSpan.FromSeconds(20), ct);
             link.Tcp = await proxy.Connected(1, ct);
             var results = new List<object>();
+            var progress = new List<object>();
+            FileTransferQueue? transfer = null;
             lock (_gate) _samples.Clear();
             double begin = _clock.Elapsed.TotalMilliseconds;
             foreach (var (phase, seconds) in new[] { ("baseline", 12), ("impaired", 45), ("recovery", 42) })
             {
                 var before = link.Evidence();
                 link.SetImpaired(phase == "impaired");
-                if (await Task.WhenAny(running, Task.Delay(seconds * 1000, ct)) == running)
-                    throw new IOException("Unexpected Viewer disconnect");
+                var deadline = Task.Delay(seconds * 1000, ct);
+                if (phase == "impaired" && networkProfile == "files")
+                {
+                    transfer = files() ?? throw new IOException("No approved file channel");
+                    await transfer.EnqueueUploads([source], "", ct);
+                }
+                while (!deadline.IsCompleted)
+                {
+                    if (transfer is not null)
+                    {
+                        if (!ReferenceEquals(transfer, files())) throw new IOException("File channel replaced");
+                        var status = transfer.Status();
+                        progress.Add(new { ms = _clock.Elapsed.TotalMilliseconds, status.CompletedBytes,
+                            status.TotalBytes, status.Failed, status.Completed });
+                    }
+                    var tick = transfer is null ? deadline : Task.Delay(1000, ct);
+                    if (await Task.WhenAny(running, deadline, tick) == running)
+                        throw new IOException("Unexpected Viewer disconnect");
+                }
                 ct.ThrowIfCancellationRequested();
                 lock (_gate)
                 {
                     double end = _clock.Elapsed.TotalMilliseconds;
-                    results.Add(new { viewerVariant, networkProfile, phase, begin, end, before,
+                    results.Add(new { viewerVariant, networkProfile, chart, phase, begin, end, before,
                         after = link.Evidence(), samples = _samples.ToArray() });
                     begin = end;
                     _samples.Clear();
@@ -119,6 +150,15 @@ internal sealed class WeakNetworkProbe(string viewerVariant, string networkProfi
             }
             foreach (var result in results)
                 Console.WriteLine("weak_phase " + JsonSerializer.Serialize(result));
+            if (networkProfile == "files")
+            {
+                var status = transfer!.Status();
+                bool verified = status.Completed == 1 && File.Exists(received) &&
+                    SHA256.HashData(await File.ReadAllBytesAsync(source, ct)).AsSpan().SequenceEqual(
+                        SHA256.HashData(File.ReadAllBytes(received)));
+                Console.WriteLine("weak_file " + JsonSerializer.Serialize(new { verified, status.CompletedBytes, progress }));
+                if (!verified) throw new IOException("Incomplete upload or content mismatch");
+            }
             Console.Out.Flush();
         }
         finally

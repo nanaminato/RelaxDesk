@@ -1,6 +1,6 @@
 import unittest
 
-from analyze_viewer_network import analyze, PHASES
+from analyze_viewer_network import analyze, PHASES, file_evidence
 
 
 class NetworkEvidence(unittest.TestCase):
@@ -58,6 +58,17 @@ class NetworkEvidence(unittest.TestCase):
         samples = self.rows[0]["samples"]
         samples[2]["Sequence"] = samples[0]["Sequence"]
         self.assertTrue(analyze(self.rows)["failures"])
+
+    def test_file_progress(self):
+        job = dict(verified=True, CompletedBytes=4194304,
+                   progress=[dict(ms=12500, CompletedBytes=0, TotalBytes=4194304, Failed=0, Completed=0),
+                             dict(ms=13500, CompletedBytes=1234, TotalBytes=4194304, Failed=0, Completed=0),
+                             dict(ms=14500, CompletedBytes=4194304, TotalBytes=4194304, Failed=0, Completed=1)])
+        self.assertEqual(file_evidence(job, 12000, 57000)["completionMs"], 2500)
+        with self.assertRaises(ValueError):
+            file_evidence(job | dict(verified=False), 12000, 57000)
+        with self.assertRaises(ValueError):
+            file_evidence(job, 12000, 13000)
 
     def test_missing_recovery(self):
         with self.assertRaises(ValueError):

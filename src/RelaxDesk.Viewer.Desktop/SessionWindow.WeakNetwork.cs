@@ -28,7 +28,7 @@ internal sealed partial class SessionWindow
                     window._password.Text = password;
                     window._network.SelectedIndex = 0;
                     return window.Connect(endpoint.Address, port, null);
-                }, window.Disconnect);
+                }, window.Disconnect, () => window._current?.Files?.QueueForVerification);
                 result = 0;
             }
             catch (Exception error) { Console.Error.WriteLine($"{error} status={window._status.Text}"); }

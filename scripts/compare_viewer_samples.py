@@ -24,16 +24,16 @@ def tolerance(metric, base):
     return 1
 
 
-def compare(metric, pairs):
+def compare(metric, pairs, *, limit=tolerance):
     if not pairs or any(type(x) not in (float, int) or not math.isfinite(x) or x < 0 or
                         (metric == "fps" and x == 0) for pair in pairs for x in pair):
         return {"status": "INCONCLUSIVE", "reason": "missing or invalid samples"}
     bases = [base for base, _ in pairs]
-    limits = [tolerance(metric, b) for b in bases]
+    limits = [limit(metric, b) for b in bases]
     deltas = [(b - c if metric == "fps" else c - b) for b, c in pairs]
     margins = [d - t for d, t in zip(deltas, limits)]
     passed = sum(m <= 0 for m in margins)
-    stable = max(bases) - min(bases) <= tolerance(metric, statistics.median(bases))
+    stable = max(bases) - min(bases) <= limit(metric, statistics.median(bases))
     status = "INCONCLUSIVE"
     if stable and len(pairs) == 3 and passed == 3:
         status = "PASS"
