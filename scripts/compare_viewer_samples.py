@@ -11,6 +11,8 @@ EXTRA = ("video_submit_latency_p95_ms", "frame_interval_p95_ms")
 
 
 def tolerance(metric, base):
+    if metric == "drop_percentage_points":
+        return .2
     if metric == "fps":
         return base * .01
     if metric == "cpu_ms_per_second":
@@ -67,6 +69,51 @@ def load(folder, role):
     return {**values, **data["resources"]["viewer"]}
 
 
+def compare_replay(rows, scene, count):
+    """Validate pair identities and compare one fixed-rate clip in isolation."""
+    expected = {"static": 1800, "scroll": 3600, "motion": 3600}[scene]
+    samples = {}
+    hashes = set()
+    for row in rows:
+        if row["Scene"] != scene:
+            continue
+        key = (int(row["Round"]), row["Client"])
+        digest = row["Hash"]
+        if len(digest) != 64 or any(c not in "0123456789ABCDEF" for c in digest):
+            raise ValueError("invalid replay hash")
+        hashes.add(digest)
+        submitted = int(row["Submitted"])
+        if key in samples or int(row["Expected"]) != expected or not 0 < submitted <= expected:
+            raise ValueError("duplicate or invalid replay sample")
+        values = {metric: float(row[metric]) for metric in
+                  ("decode", "video_submit_latency", "frame_interval", "schedule_late")}
+        if not all(math.isfinite(v) and v >= 0 for v in values.values()):
+            raise ValueError("invalid timing evidence")
+        values["drop_percentage_points"] = 100 * (expected - submitted) / expected
+        if scene != "static":
+            values["fps"] = submitted / 60
+        samples[key] = values
+
+    rounds = range(1, count + 1)
+    if len(hashes) != 1 or set(samples) != {(i, role) for i in rounds for role in ("wpf", "avalonia")}:
+        raise ValueError("mismatched clip or incomplete replay pair")
+    metrics = {}
+    for metric in samples[1, "wpf"]:
+        if metric != "schedule_late":
+            metrics[metric] = compare(metric, [(samples[i, "wpf"][metric], samples[i, "avalonia"][metric])
+                                               for i in rounds])
+    statuses = {result["status"] for result in metrics.values()}
+    status = "FAIL" if "FAIL" in statuses else "PASS" if statuses == {"PASS"} else "INCONCLUSIVE"
+    return dict(scene=scene, hash=hashes.pop(), status=status, rounds=count,
+                retest=count == 3 and status == "INCONCLUSIVE", metrics=metrics)
+
+
+def replay(root, scene, count):
+    with (root / "replay.csv").open(encoding="utf-8-sig", newline="") as stream:
+        result = compare_replay(csv.DictReader(stream), scene, count)
+    (root / f"{scene}-comparison.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
+
+
 def run(root, count):
     samples = [{r: load(root / f"{i}-{r}", r) for r in "ABC"} for i in range(1, count + 1)]
     results = {}
@@ -94,4 +141,7 @@ def run(root, count):
 
 
 if __name__ == "__main__":
-    run(Path(sys.argv[1]), int(sys.argv[2]))
+    if sys.argv[1] == "--replay":
+        replay(Path(sys.argv[2]), sys.argv[3], int(sys.argv[4]))
+    else:
+        run(Path(sys.argv[1]), int(sys.argv[2]))

@@ -72,7 +72,7 @@ dotnet $viewer --session-contracts $fixture
 dotnet $viewer --session-udp-contracts $fixture
 ~~~
 
-会话测试只传入本仓库编译的 Host。测试创建临时身份和目录，仅在回环地址启用 test-displays。自动审批只面向该子进程，不向物理桌面注入按键。Core 曾通过 47697 项检查，Android 托管测试、五项比较脚本测试及上列窗口契约通过。未覆盖 Android 真机安装和连接。
+会话测试只传入本仓库编译的 Host。测试创建临时身份和目录，仅在回环地址启用 test-displays。自动审批只面向该子进程，不向物理桌面注入按键。Core 曾通过 47697 项检查，Android 托管测试、七项比较脚本测试及上列窗口契约通过。未覆盖 Android 真机安装和连接。
 
 ## 性能复跑与结果
 
@@ -87,8 +87,9 @@ $pair = @{
 ./scripts/benchmark-viewer-replay.ps1 @pair -Rounds 3 -OutputDirectory build/replay-new
 ~~~
 
-脚本目前只比较固定收帧预算的合成 GPU 场景。即使传 Final 也不具备发布资格。检查 report.json、rounds.csv、summary.md 和各轮日志。INCONCLUSIVE 对应脚本退出码 2。回放独立执行，结果在 replay.csv。提交延迟只统计收帧至本地提交，不表示显示器发光或用户输入响应时间。
+Quick 运行窗口、输入、信任、文件、TCP 登录契约及单轮固定收帧预算 GPU 场景。Standard 和 Final 增加 UDP 会话、三端三至六轮 GPU 对照以及独立的 B/C 配对回放。每个片段先跑三轮，仅有波动或超界的片段加至六轮。静态不比较 FPS，按应呈现帧数重新计算掉帧率差，阈值为 0.2 个百分点。即使传 Final 也不具备发布资格。检查 report.json、rounds.csv、summary.md 和各轮日志。INCONCLUSIVE 对应脚本退出码 2。回放输出在 replay/replay.csv 和各场景的 comparison JSON。第二条命令可单独执行回放。提交延迟只统计收帧至本地提交，不表示显示器发光或用户输入响应时间。
 
+- 69da044f 对应 build/abc-files-mic，使用扩展编排前的固定预算场景。六轮共 18 次单项通过，C 相对 B 提交 P95 +0.015 ms，解码 P95 +0.04 ms。FPS、CPU、帧间隔无结论。测试期间比较器新增回放分支，固定预算算法未改，本轮仅作诊断。
 - aa4e5965 对应本机 build/abc-session。Standard 扩展到六轮，每轮 A/B/C 顺序轮换，每端收 120 帧，18 次单项均通过。B 相对 A 解码 P95 配对中位差 −0.025 ms，CPU 无结论。C 相对 B 解码 P95 +0.035 ms，提交 P95 +0.025 ms，CPU、FPS 和帧间隔无结论。总体 INCONCLUSIVE。
 - fff25920 对应 build/abc-clipboard。新增统计和可选剪贴板后 Quick 单轮 A/B/C 分别提交 117、117、118 帧，各收 120 帧，整帧回读均为零。未开启剪贴板同步。早期 60 帧试跑 B 仅提交 53 帧，未达 90% 门槛。
 - 较早版本单轮 1080p60 同哈希回放如下。静态及滚动来自 build/fixed-01，动态改用全屏移动色带后重测于 build/fixed-motion-02。仅作可行性记录。最终版本仍需多轮复测。

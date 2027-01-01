@@ -10,7 +10,8 @@ param(
     [string]$SmokePath = "$PSScriptRoot/../src/RelaxDesk.Smoke/bin/Release/net11.0-windows/RelaxDesk.Smoke.dll"
 )
 $ErrorActionPreference = 'Stop'
-# Only the fixed-budget synthetic subset is available. Never grant release eligibility here.
+# Functional and performance subsets cannot confer release eligibility on their own.
+Import-Module "$PSScriptRoot/RelaxDesk.Benchmark.psm1" -Force
 $root = (Resolve-Path "$PSScriptRoot/..").Path
 $output = [IO.Path]::GetFullPath($OutputDirectory, $root)
 if (Test-Path -LiteralPath $output) { throw 'Use a new output directory to retain earlier runs' }
@@ -25,6 +26,25 @@ $report = [ordered]@{
     mandatoryMissing=@('input response','fixed replay','steady state scenarios','functional parity','security','weak network','soak','installation and rollback')
     optionalMissing=@('physical input-to-light','power meter','PresentMon')
 }
+function Invoke-ViewerContract([string]$Role, [string]$Name, [string[]]$Extra = @()) {
+    $app = $viewers[$Role]
+    $options = @("--$Name-contracts") + $Extra
+    if ($app -like '*.dll') { $options = @($app) + $options; $app = 'dotnet' }
+    $arguments = @($options | ForEach-Object { ConvertTo-BenchmarkArgument $_ })
+    $log = Join-Path $output "$Role-$Name.log"
+    $process = Start-Process $app -ArgumentList $arguments -WindowStyle Hidden -PassThru -RedirectStandardOutput $log -RedirectStandardError "$log.err"
+    try {
+        if (!$process.WaitForExit(60000)) {
+            $process.Kill($true)
+            throw "Timeout in $Role $Name"
+        }
+        $lines = @(Get-Content $log | Where-Object { $_.StartsWith('PASS ') })
+        if ($process.ExitCode -ne 0 -or !$lines.Count) { throw "Failed $Role $Name. Inspect $log and $log.err" }
+        $report.contracts["$Role-$Name"] = @{pid=$process.Id; exitCode=$process.ExitCode; checks=$lines}
+    }
+    finally { $process.Dispose() }
+}
+
 try {
     $identities = @{}
     foreach ($role in 'A','B','C') {
@@ -34,9 +54,29 @@ try {
     }
     if ($identities.A.Hash -eq $identities.B.Hash) { throw 'Baseline A and candidate B have identical managed binaries' }
     $report.binaries = $identities
+    $report.packageFiles = @{}
+    foreach ($role in 'A','B','C') {
+        $folder = Split-Path $viewers[$role]
+        $report.packageFiles[$role] = @(Get-ChildItem -LiteralPath $folder -File -Recurse |
+            Where-Object Extension -In '.exe','.dll','.json' | Sort-Object FullName |
+            Get-FileHash | Select-Object @{Name='relativePath';Expression={[IO.Path]::GetRelativePath($folder, $_.Path)}},Hash)
+    }
+    if ($identities.B.Hash -eq $identities.C.Hash) { throw 'Candidate clients cannot be identical' }
+    $report.runtimes = @(dotnet --list-runtimes)
+    $report.fixtureBinaries = @(Get-FileHash -LiteralPath $HostPath,$SmokePath)
     $report.revision = git -C $root rev-parse HEAD
     $report.frames = $Frames
-    $report.scripts = @(Get-FileHash -LiteralPath $PSCommandPath,"$PSScriptRoot/benchmark-renderers.ps1","$PSScriptRoot/measure-resources.ps1","$PSScriptRoot/summarize-renderers.py","$PSScriptRoot/compare_viewer_samples.py")
+    $report.scripts = @(Get-FileHash -LiteralPath $PSCommandPath,"$PSScriptRoot/benchmark-renderers.ps1","$PSScriptRoot/measure-resources.ps1","$PSScriptRoot/summarize-renderers.py","$PSScriptRoot/compare_viewer_samples.py","$PSScriptRoot/benchmark-viewer-replay.ps1")
+    $report.contracts = @{}
+    Invoke-ViewerContract B keyboard
+    Invoke-ViewerContract B input-ui
+    Invoke-ViewerContract C hwnd
+    Invoke-ViewerContract C library
+    Invoke-ViewerContract C file
+    Invoke-ViewerContract C session @((Resolve-Path -LiteralPath $HostPath).Path)
+    if ($Profile -ne 'Quick') {
+        Invoke-ViewerContract C session-udp @((Resolve-Path -LiteralPath $HostPath).Path)
+    }
     $count = if ($Profile -eq 'Quick') { 1 } else { 3 }
     for ($round = 1; $round -le $count; $round++) {
         foreach ($letter in $orders[$round-1].ToCharArray()) {
@@ -55,9 +95,24 @@ try {
         }
     }
     $report.performance = if ($report.fixedBudget.status -eq 'FAIL') { 'FAIL' } else { 'INCONCLUSIVE' }
+    if ($Profile -ne 'Quick') {
+        $report.scope += ' and paired 1080p60 replay'
+        $replay = Join-Path $output 'replay'
+        & "$PSScriptRoot/benchmark-viewer-replay.ps1" -SharedWpfViewer $viewers.B -AvaloniaViewer $viewers.C -OutputDirectory $replay -RetestUnstable
+        $report.replay = @{}
+        foreach ($scene in 'static','scroll','motion') {
+            $result = Get-Content "$replay/$scene-comparison.json" -Raw | ConvertFrom-Json
+            $report.replay[$scene] = $result
+            if ($result.status -eq 'FAIL') { $report.performance = 'FAIL' }
+        }
+        if (@($report.replay.Values | Where-Object status -ne 'PASS').Count -eq 0) {
+            $report.mandatoryMissing = @($report.mandatoryMissing | Where-Object { $_ -ne 'fixed replay' })
+        }
+    }
     $report.status = $report.performance
 }
 catch {
+    if ($report.performance -eq 'FAIL') { $report.status = 'FAIL' }
     $report.error = $_.Exception.Message
     Write-Warning $report.error
 }

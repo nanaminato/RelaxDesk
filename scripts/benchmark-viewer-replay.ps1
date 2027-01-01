@@ -4,7 +4,8 @@ param(
     [Parameter(Mandatory)][string]$AvaloniaViewer,
     [Parameter(Mandatory)][string]$OutputDirectory,
     [ValidateSet('static','scroll','motion')][string[]]$Scenes = @('static','scroll','motion'),
-    [ValidateRange(1,6)][int]$Rounds = 3
+    [ValidateRange(1,6)][int]$Rounds = 3,
+    [switch]$RetestUnstable
 )
 $ErrorActionPreference = 'Stop'
 Import-Module "$PSScriptRoot/RelaxDesk.Benchmark.psm1" -Force
@@ -12,6 +13,8 @@ $root = (Resolve-Path "$PSScriptRoot/..").Path
 $output = [IO.Path]::GetFullPath($OutputDirectory, $root)
 if (Test-Path -LiteralPath $output) { throw 'Choose a new replay directory' }
 $null = New-Item -ItemType Directory -Path $output
+if ($RetestUnstable -and $Rounds -ne 3) { throw 'Automatic replay retests require three initial rounds' }
+if (($Scenes | Select-Object -Unique).Count -ne $Scenes.Count) { throw 'Duplicate replay scene' }
 $clients = @{wpf=(Resolve-Path -LiteralPath $SharedWpfViewer).Path; avalonia=(Resolve-Path -LiteralPath $AvaloniaViewer).Path}
 
 function Invoke-ReplayClient([string]$Client, [string[]]$Options, [string]$Name, [int]$Timeout) {
@@ -45,11 +48,12 @@ foreach ($scene in $Scenes) {
     $file = Join-Path $output "$scene.rdm"
     Invoke-ReplayClient wpf @('--generate-replay', $file, $scene, "$seconds") "generate-$scene" 300
     $hash = (Get-FileHash -LiteralPath $file).Hash
-    for ($round = 1; $round -le $Rounds; $round++) {
+    $count = $Rounds
+    for ($round = 1; $round -le $count; $round++) {
         $order = if ($round % 2) { 'wpf','avalonia' } else { 'avalonia','wpf' }
         foreach ($client in $order) {
             $data = Invoke-ReplayClient $client @('--viewer-replay', $file, $hash) "$scene-$round-$client" ($seconds + 30)
-            if ($data.expected -ne $seconds * 60) { throw "Incorrect replay duration in $scene" }
+            if ($data.warmup -ne 60 -or $data.expected -ne $seconds * 60) { throw "Incorrect replay duration in $scene" }
             $row = [ordered]@{
                 Scene=$scene; Round=$round; Client=$client; Hash=$hash; Expected=$data.expected
                 Submitted=$data.submitted; DropPercent=100 * ($data.expected - $data.submitted) / $data.expected
@@ -61,6 +65,13 @@ foreach ($scene in $Scenes) {
             }
             [pscustomobject]$row | Export-Csv -LiteralPath "$output/replay.csv" -Append
             Write-Output "$scene $round $client submitted=$($data.submitted)/$($data.expected)"
+        }
+        if ($round -eq $count) {
+            python "$PSScriptRoot/compare_viewer_samples.py" --replay $output $scene $count
+            if ($LASTEXITCODE) { throw "Failed to compare $scene replay evidence" }
+            $comparison = Get-Content "$output/$scene-comparison.json" -Raw | ConvertFrom-Json
+            if ($comparison.hash -cne $hash) { throw "Replay evidence does not identify the generated $scene clip" }
+            if ($RetestUnstable -and $comparison.retest) { $count = 6 }
         }
     }
 }
