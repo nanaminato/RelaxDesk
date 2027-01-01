@@ -446,13 +446,11 @@ public sealed partial class ViewerWindow
 
                     case MicrophoneControl.Offer or MicrophoneControl.Status:
                     {
-                        long request = Interlocked.Read(ref window._microphoneReplySequence);
-                        if (!MicrophoneControl.IsReply(packet, request, _connection.SupportsMicrophone,
-                                _connection.MicrophoneUnavailable is not null))
+                        if (!window._microphone.Accepts(packet, _connection))
                             continue;
                         _ = window.Dispatcher.BeginInvoke(() =>
                         {
-                            if (ReferenceEquals(window._microphoneConnection, _connection)) window.HandleMicrophoneReply(packet);
+                            if (ReferenceEquals(window._microphoneConnection, _connection)) window._microphone.HandleReply(packet);
                         });
                         continue;
                     }
@@ -536,7 +534,7 @@ public sealed partial class ViewerWindow
                 {
                     if (!ReferenceEquals(window._session, _cancellation) || _cancellation.IsCancellationRequested) return;
                     if (!_videoSettingsTest && !_videoPaused) window.ObserveAutomaticVideoQuality(quality);
-                    window.ObserveMicrophoneQuality(rtt);
+                    window._microphone.ObserveQuality(rtt);
                 });
             }
         }

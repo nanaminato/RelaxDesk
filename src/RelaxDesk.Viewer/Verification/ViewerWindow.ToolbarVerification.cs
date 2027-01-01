@@ -20,29 +20,29 @@ public sealed partial class ViewerWindow
             foreach (int reason in new[] { 2, 4, 6, 7, 9, 11 })
             {
                 using var pending = new CancellationTokenSource();
-                _microphoneLifetime = pending;
-                _microphoneTerminalStatus = null;
+                _microphone.Lifetime = pending;
+                _microphone.TerminalStatus = null;
                 SendMessageW(notificationWindow, sessionChange, reason, localSession + 1);
                 SendMessageW(notificationWindow, sessionChange, 8, localSession); // Unlock
                 if (pending.IsCancellationRequested) throw new InvalidOperationException("An unrelated session or unlock canceled the microphone");
                 SendMessageW(notificationWindow, sessionChange, reason, localSession);
-                if (!pending.IsCancellationRequested || _microphoneTerminalStatus != "Microphone.LocalDesktopUnavailable")
+                if (!pending.IsCancellationRequested || _microphone.TerminalStatus != "Microphone.LocalDesktopUnavailable")
                     throw new InvalidOperationException($"Session event {reason} did not stop the microphone");
                 SendMessageW(notificationWindow, sessionChange, 8, localSession);
-                if (!ReferenceEquals(_microphoneLifetime, pending) || !pending.IsCancellationRequested)
+                if (!ReferenceEquals(_microphone.Lifetime, pending) || !pending.IsCancellationRequested)
                     throw new InvalidOperationException("Unlock restarted the microphone");
             }
             RemoveMicrophoneSessionNotifications();
             using var afterUnsubscribe = new CancellationTokenSource();
-            _microphoneLifetime = afterUnsubscribe;
+            _microphone.Lifetime = afterUnsubscribe;
             SendMessageW(notificationWindow, sessionChange, 7, localSession);
             if (afterUnsubscribe.IsCancellationRequested) throw new InvalidOperationException("Microphone notification remained subscribed");
             Console.WriteLine("PASS microphone HWND notification cancellation and unlock behavior (synthetic notifications)");
         }
         finally
         {
-            _microphoneLifetime = null;
-            _microphoneTerminalStatus = null;
+            _microphone.Lifetime = null;
+            _microphone.TerminalStatus = null;
             RemoveMicrophoneSessionNotifications();
         }
     }

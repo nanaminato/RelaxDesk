@@ -592,7 +592,7 @@ public sealed partial class ViewerWindow
             window._updateVideoPause = UpdateVideoPause;
             UpdateVideoPause();
             window._sessionSupportsMicrophone = _bitmapProbe is null && _connection.SupportsMicrophone;
-            window._microphoneStatus = window._sessionSupportsMicrophone ? "Microphone.Off" : StatusResource(_connection.MicrophoneUnavailable);
+            window._microphone.Status = window._sessionSupportsMicrophone ? "Microphone.Off" : ViewerMicrophone.StatusResource(_connection.MicrophoneUnavailable);
             window._microphoneConnection = _connection;
             window.RefreshMicrophoneMenu();
 

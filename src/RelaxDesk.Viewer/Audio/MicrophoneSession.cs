@@ -1,12 +1,10 @@
-using System.IO;
+using RelaxDesk.Windows.Viewer;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Interop;
-using RelaxDesk.Core.Audio;
 using RelaxDesk.Core.Connection;
 using RelaxDesk.Core.Protocol;
 using RelaxDesk.Viewer.Diagnostics;
-using RelaxDesk.Windows.Audio;
 using RelaxDesk.Windows.Session;
 
 namespace RelaxDesk.Viewer.Connection;
@@ -14,17 +12,7 @@ namespace RelaxDesk.Viewer.Connection;
 public sealed partial class ViewerWindow
 {
     private SessionClient? _microphoneConnection;
-    private CancellationTokenSource? _microphoneLifetime;
-    private Task _microphoneOperation = Task.CompletedTask;
-    private TaskCompletionSource<Packet>? _microphoneReply;
-    private long _microphoneRequest;
-    private long _microphoneReplySequence;
-    private bool _microphoneStopQueued;
-    private string _microphoneStatus = "Microphone.Unsupported";
-    private string? _microphoneTerminalStatus;
-    private MicrophoneCaptureWorker? _microphoneCapture;
-    private MicrophoneBitrate? _microphoneBitrate;
-    private long _microphoneQueueDrops;
+    private readonly ViewerMicrophone _microphone = new();
     private double _microphoneGain = 1;
     private bool _microphoneMuted;
     private string? _microphoneDeviceId;
@@ -70,25 +58,23 @@ public sealed partial class ViewerWindow
                 break;
             case sessionChange when sessionId.ToInt64() == _microphoneNotificationSession &&
                                     (reason == remoteControlChanged || SessionAgentProtocol.WindowsSessionEventRevokesLease(reason.ToInt64())) &&
-                                    _microphoneLifetime is { IsCancellationRequested: false } pending:
-                _microphoneTerminalStatus = "Microphone.LocalDesktopUnavailable";
-                QueueMicrophoneStop(_microphoneRequest);
-                pending.Cancel();
+                                    _microphone.Lifetime is { IsCancellationRequested: false }:
+                _microphone.Stop(desktopLost: true);
                 break;
         }
         return 0;
     }
 
     private void RefreshMicrophoneMenu() => _sessionToolbar?.SetMicrophoneSupport(_sessionSupportsMicrophone,
-        _microphoneMuted && _microphoneStatus == "Microphone.Active" ? "Microphone.Muted" : _microphoneStatus,
-        ToggleMicrophone, _microphoneLifetime is not null, _microphoneGain, _microphoneMuted, AdjustMicrophone,
-        _microphoneDeviceId, SelectMicrophoneDevice, _microphoneCapture,
+        _microphoneMuted && _microphone.Status == "Microphone.Active" ? "Microphone.Muted" : _microphone.Status,
+        ToggleMicrophone, _microphone.Lifetime is not null, _microphoneGain, _microphoneMuted, AdjustMicrophone,
+        _microphoneDeviceId, SelectMicrophoneDevice, _microphone.Capture,
         _microphoneConnection?.MicrophoneUnavailable is not null);
 
     private void SelectMicrophoneDevice(string? deviceId)
     {
         _microphoneDeviceId = deviceId;
-        _microphoneCapture?.SelectDevice(deviceId);
+        _microphone.Select(deviceId);
         SavePreferences();
         RefreshMicrophoneMenu();
     }
@@ -97,161 +83,31 @@ public sealed partial class ViewerWindow
     {
         _microphoneGain = gain;
         _microphoneMuted = muted;
-        _microphoneCapture?.SetGain(gain, muted);
+        _microphone.Adjust(gain, muted);
         SavePreferences();
         RefreshMicrophoneMenu();
     }
 
     private void ToggleMicrophone()
     {
-        if (_microphoneLifetime is { } pending)
+        if (_microphoneConnection is not { } connection || _session is not { } owner) return;
+        if (_microphone.Lifetime is null)
         {
-            if (_sessionSupportsMicrophone) QueueMicrophoneStop(_microphoneRequest);
-            pending.Cancel();
-            return;
+            _microphone.Select(_microphoneDeviceId);
+            _microphone.Adjust(_microphoneGain, _microphoneMuted);
         }
-        if (_microphoneConnection is not { } connection || _session is not { } owner ||
-            (!connection.SupportsMicrophone && connection.MicrophoneUnavailable is null)) return;
-        _microphoneOperation = StartMicrophone(connection, owner);
-    }
-
-    private async Task StartMicrophone(SessionClient connection, CancellationTokenSource owner)
-    {
-        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(owner.Token);
-        _microphoneLifetime = lifetime;
-        long request = checked(++_microphoneRequest);
-        var reply = new TaskCompletionSource<Packet>(TaskCreationOptions.RunContinuationsAsynchronously);
-        _microphoneReply = reply;
-        Interlocked.Exchange(ref _microphoneReplySequence, request);
-        _microphoneStopQueued = false;
-        _microphoneTerminalStatus = null;
-        string command = connection.SupportsMicrophone ? MicrophoneControl.Start : MicrophoneControl.QueryStatus;
-        bool queued = false;
-        string result = connection.SupportsMicrophone ? "Microphone.Off" : _microphoneStatus;
-        try
-        {
-            lifetime.Token.ThrowIfCancellationRequested();
-            queued = _outgoing.TryWrite(new(command, request));
-            if (!queued) throw new IOException("Microphone request could not be queued");
-            _microphoneStatus = "Microphone.Starting";
-            RefreshMicrophoneMenu();
-            if (connection.SupportsMicrophone) RegisterMicrophoneSessionNotifications();
-            var packet = await reply.Task.WaitAsync(TimeSpan.FromSeconds(30), lifetime.Token);
-            lifetime.Token.ThrowIfCancellationRequested();
-            switch (packet.Kind)
+        _microphone.Toggle(connection, owner.Token, packet => _outgoing.TryWrite(packet), RefreshMicrophoneMenu,
+            RegisterMicrophoneSessionNotifications, RemoveMicrophoneSessionNotifications, (message, error) =>
             {
-                case MicrophoneControl.Offer when connection.SupportsMicrophone:
-                    await MicrophoneCaptureWorker.RunForSession(connection, packet.Text!, _microphoneDeviceId, MicrophoneProtocol.DefaultBitrate,
-                        _microphoneGain, _microphoneMuted, capture =>
-                        {
-                            _microphoneCapture = capture;
-                            _microphoneBitrate = new();
-                            _microphoneQueueDrops = 0;
-                            capture.SelectDevice(_microphoneDeviceId);
-                            capture.SetGain(_microphoneGain, _microphoneMuted);
-                            _microphoneStatus = "Microphone.Active";
-                            RefreshMicrophoneMenu();
-                        }, lifetime.Token);
-                    break;
-                case MicrophoneControl.Status:
-                    result = StatusResource(packet.Text);
-                    break;
-                default:
-                    throw new InvalidDataException("Host offered microphone capture without negotiating support");
-            }
-        }
-        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
-        catch (Exception error)
-        {
-            result = error switch
-            {
-                UnauthorizedAccessException => "Microphone.Permission",
-                WindowsSessionUnavailableException => "Microphone.LocalDesktopUnavailable",
-                MicrophoneDeviceUnavailableException => "Microphone.DeviceUnavailable",
-                COMException { HResult: unchecked((int)0x80070005) } => "Microphone.Permission",
-                TimeoutException => "Microphone.Timeout",
-                _ => "Microphone.Failed"
-            };
-            ViewerSessionLog.Record("microphone-disabled", error);
-        }
-        finally
-        {
-            if (ReferenceEquals(_microphoneLifetime, lifetime))
-            {
-                RemoveMicrophoneSessionNotifications();
-                _microphoneLifetime = null;
-                _microphoneReply = null;
-                Interlocked.Exchange(ref _microphoneReplySequence, 0);
-                if (_microphoneCapture is { } capture)
-                {
-                    var sent = capture.GetSendStatistics();
-                    ViewerSessionLog.Record($"microphone_tx frames={sent.Frames} opus_bytes={sent.OpusBytes} queue_drops={sent.QueueDrops} stale_drops={sent.StaleDrops}");
-                }
-                _microphoneCapture = null;
-                _microphoneBitrate = null;
-                if (ReferenceEquals(_session, owner) && !owner.IsCancellationRequested)
-                {
-                    if (queued && connection.SupportsMicrophone) QueueMicrophoneStop(request);
-                    _microphoneStatus = _microphoneTerminalStatus ?? result;
-                    RefreshMicrophoneMenu();
-                }
-            }
-        }
+                if (error is null) ViewerSessionLog.Record(message);
+                else ViewerSessionLog.Record(message, error);
+            });
     }
 
     private async Task EndMicrophone()
     {
         _microphoneConnection = null;
-        _microphoneLifetime?.Cancel();
-        await _microphoneOperation;
-        _microphoneOperation = Task.CompletedTask;
+        await _microphone.End();
         _sessionSupportsMicrophone = false;
-        _microphoneStatus = "Microphone.Unsupported";
     }
-
-    private void QueueMicrophoneStop(long request)
-    {
-        if (!_microphoneStopQueued && _session is { IsCancellationRequested: false })
-            _microphoneStopQueued = _outgoing.TryWrite(new(MicrophoneControl.Stop, request));
-    }
-
-    private void ObserveMicrophoneQuality(double roundTripMilliseconds)
-    {
-        if (_microphoneCapture is not { } capture || _microphoneBitrate is not { } bitrate) return;
-        int previous = bitrate.Current;
-        long queueDrops = capture.GetSendStatistics().QueueDrops;
-        int next = bitrate.Observe(roundTripMilliseconds, senderBacklog: queueDrops > _microphoneQueueDrops);
-        _microphoneQueueDrops = queueDrops;
-        if (next != previous) capture.SetBitrate(next);
-    }
-
-    private void HandleMicrophoneReply(Packet packet)
-    {
-        if (_microphoneReply is not { } reply) return;
-        if (MicrophoneControl.IsOffer(packet, _microphoneRequest) || MicrophoneControl.IsStatus(packet, _microphoneRequest))
-        {
-            if (!reply.TrySetResult(packet) && packet.Kind == MicrophoneControl.Status)
-            {
-                _microphoneTerminalStatus ??= StatusResource(packet.Text);
-                _microphoneLifetime?.Cancel();
-            }
-        }
-    }
-
-    private static string StatusResource(string? status) => status switch
-    {
-        "stopped" => "Microphone.Off",
-        "denied" => "Microphone.Denied",
-        "busy" => "Microphone.Busy",
-        "timed-out" => "Microphone.Timeout",
-        "driver-missing" => "Microphone.DriverMissing",
-        "driver-failed" => "Microphone.DriverFailed",
-        "driver-not-started" => "Microphone.DriverNotStarted",
-        "driver-conflict" => "Microphone.DriverConflict",
-        "driver-status-unavailable" => "Microphone.DriverStatusUnavailable",
-        "host-platform-unsupported" => "Host.Microphone.PlatformUnsupported",
-        "isolation-unavailable" => "Microphone.IsolationUnavailable",
-        "host-desktop-unavailable" => "Microphone.HostDesktopUnavailable",
-        _ => "Microphone.Unsupported"
-    };
 }
