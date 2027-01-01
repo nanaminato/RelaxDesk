@@ -73,7 +73,7 @@ try {
     $report.fixtureBinaries = @(Get-FileHash -LiteralPath $HostPath,$SmokePath)
     $report.revision = git -C $root rev-parse HEAD
     $report.frames = $Frames
-    $report.scripts = @(Get-FileHash -LiteralPath $PSCommandPath,"$PSScriptRoot/benchmark-renderers.ps1","$PSScriptRoot/measure-resources.ps1","$PSScriptRoot/summarize-renderers.py","$PSScriptRoot/compare_viewer_samples.py","$PSScriptRoot/benchmark-viewer-replay.ps1","$PSScriptRoot/benchmark-viewer-soak.ps1","$PSScriptRoot/benchmark-viewer-cycles.ps1","$PSScriptRoot/benchmark-viewer-input.ps1","$PSScriptRoot/compare_input_markers.py")
+    $report.scripts = @(Get-FileHash -LiteralPath $PSCommandPath,"$PSScriptRoot/benchmark-renderers.ps1","$PSScriptRoot/measure-resources.ps1","$PSScriptRoot/summarize-renderers.py","$PSScriptRoot/compare_viewer_samples.py","$PSScriptRoot/benchmark-viewer-replay.ps1","$PSScriptRoot/benchmark-viewer-soak.ps1","$PSScriptRoot/analyze_viewer_soak.py","$PSScriptRoot/benchmark-viewer-cycles.ps1","$PSScriptRoot/benchmark-viewer-input.ps1","$PSScriptRoot/compare_input_markers.py")
     $report.contracts = @{}
     Invoke-ViewerContract B keyboard
     Invoke-ViewerContract B input-ui
@@ -142,6 +142,9 @@ try {
             if ($report.soak.status -eq 'FAIL') { $report.stability = 'FAIL' }
             elseif ($report.soak.status -eq 'PASS' -and $report.soak.continuous -and $report.soak.elapsed -ge 7200) {
                 $report.mandatoryMissing = @($report.mandatoryMissing | Where-Object { $_ -ne 'soak' }) + 'resource trend review'
+            }
+            elseif ($report.soak.status -eq 'INCONCLUSIVE' -and $report.soak.continuous) {
+                $report.mandatoryMissing += 'resource trend review'
             }
             else { throw 'Missing two-hour soak evidence' }
         }

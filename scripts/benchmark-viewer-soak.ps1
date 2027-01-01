@@ -22,6 +22,7 @@ $report = [ordered]@{
     evidenceValid=$false; wpfDeprecationEligible=$false
     mandatoryMissing=@('resource trend review','Final comparison'); optionalMissing=@('power meter')
     script=(Get-FileHash -LiteralPath $PSCommandPath).Hash
+    analyzer=(Get-FileHash -LiteralPath "$PSScriptRoot/analyze_viewer_soak.py").Hash
 }
 function Get-SoakHashes {
     foreach ($path in $app,$fixture) {
@@ -74,8 +75,13 @@ try {
         if ($stats.Count -ne $rows.Count -or $stats.Minimum -le 0) { throw "Missing $metric" }
         $report.trends[$metric] = @{first=$rows[0].$metric; last=$rows[-1].$metric; peak=$stats.Maximum}
     }
+    $analysis = python "$PSScriptRoot/analyze_viewer_soak.py" $log
+    if ($LASTEXITCODE -ne 0) { throw 'Invalid resource series' }
+    $report.resources = $analysis | ConvertFrom-Json
+    if ($report.resources.sha256 -ne (Get-FileHash -LiteralPath $log).Hash) { throw 'Changed soak log' }
     $report.continuous = $true
-    $report.status = if ($Seconds -ge 7200) { 'PASS' } else { 'INCONCLUSIVE' }
+    $report.status = if ($Seconds -ge 7200 -and $report.resources.sufficientDuration -and
+        !$report.resources.growthReview.Count) { 'PASS' } else { 'INCONCLUSIVE' }
     if ($Seconds -lt 7200) { $report.mandatoryMissing += 'two-hour duration' }
 }
 catch {
