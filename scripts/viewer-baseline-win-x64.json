@@ -1,0 +1,73 @@
+{
+  "runtime": [
+    "Microsoft.AspNetCore.App 9.0.18",
+    "Microsoft.AspNetCore.App 10.0.10",
+    "Microsoft.AspNetCore.App 10.0.11",
+    "Microsoft.AspNetCore.App 11.0.0",
+    "Microsoft.NETCore.App 8.0.14",
+    "Microsoft.NETCore.App 9.0.18",
+    "Microsoft.NETCore.App 10.0.10",
+    "Microsoft.NETCore.App 10.0.11",
+    "Microsoft.NETCore.App 11.0.0",
+    "Microsoft.WindowsDesktop.App 9.0.18",
+    "Microsoft.WindowsDesktop.App 10.0.10",
+    "Microsoft.WindowsDesktop.App 10.0.11",
+    "Microsoft.WindowsDesktop.App 11.0.0"
+  ],
+  "configuration": "Release win-x64 framework-dependent",
+  "commit": "98cec6804e007cb68fb7aa710a7934718a36b1bd",
+  "files": [
+    {
+      "relativePath": "Otp.NET.dll",
+      "Hash": "5C211B2D746267E7830445D2243E7A71C29FD47F9EB3591CF53A5ECB63AA3745"
+    },
+    {
+      "relativePath": "RelaxDesk.Core.dll",
+      "Hash": "BC1FB1A49EA4AEFE3C730B086B909633AE8AF26A6D02041E87688F40FA36657B"
+    },
+    {
+      "relativePath": "RelaxDesk.Core.pdb",
+      "Hash": "2E7A352476C264A9E37C1E5ADA2559FB59B76905BABEAAD71E4E4FD8199DAF8D"
+    },
+    {
+      "relativePath": "RelaxDesk.Native.dll",
+      "Hash": "C51F7E332F0F3EFB35B50808ED1A9E81C8FD993E02218FBA981C3DD84A8A2FA8"
+    },
+    {
+      "relativePath": "RelaxDesk.Viewer.deps.json",
+      "Hash": "C81A8C8A309E250C4672EC237E34B7B9243063DA2859D70A71015D76436ABAB8"
+    },
+    {
+      "relativePath": "RelaxDesk.Viewer.dll",
+      "Hash": "A631A13C9D00DA80EC4CA16C6090AB7290361FA5994F96B279E25B84D4145747"
+    },
+    {
+      "relativePath": "RelaxDesk.Viewer.exe",
+      "Hash": "23033F073681BD66861993548AE94C825400E23C35CD7A147DD4396A5117ED71"
+    },
+    {
+      "relativePath": "RelaxDesk.Viewer.pdb",
+      "Hash": "AA5B87BA6FBECFC3F928D8EE5C368D7B015646EA3D1CDA5A6C31FE36D377B4D4"
+    },
+    {
+      "relativePath": "RelaxDesk.Viewer.runtimeconfig.json",
+      "Hash": "D24B9A2D977B589C3DAAC712951991A6083D9166B50526427BEB131BDEEF204A"
+    },
+    {
+      "relativePath": "RelaxDesk.Windows.dll",
+      "Hash": "39DA3AD4A610C4D346C7302931006A84BB7DEB0E38D7D385CA03543571E1E6AD"
+    },
+    {
+      "relativePath": "RelaxDesk.Windows.pdb",
+      "Hash": "23FCE256185CBF6F415E435C9D5D8458B91EEB99817A0674A863642A35E87AF4"
+    },
+    {
+      "relativePath": "ThirdParty/Otp.NET/LICENSE.txt",
+      "Hash": "0BC32BE0CE13330BA88D208548582A641F95B1F66BB19BE91F5ACC1436C52472"
+    },
+    {
+      "relativePath": "ThirdParty/ProtectedData/THIRD-PARTY-NOTICES.TXT",
+      "Hash": "E3A241A6CF35167D82BF7E081DE9641C59D10D2DBD8824409817BED31980D407"
+    }
+  ]
+}

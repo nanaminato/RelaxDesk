@@ -5,6 +5,7 @@ param(
     [Parameter(Mandatory)][string]$PreviousViewerDirectory,
     [Parameter(Mandatory)][string]$WpfViewerDirectory,
     [Parameter(Mandatory)][string]$IsolatedPackageDirectory,
+    [string]$CandidateViewerDirectory,
     [Parameter(Mandatory)][string]$PreviewPackageDirectory
 )
 $ErrorActionPreference = 'Stop'
@@ -27,10 +28,10 @@ function Read-Setup([string]$folder, [string]$product) {
     $raw = dotnet $cli inspect --package $files[0].FullName
     if ($LASTEXITCODE) { throw 'Setup inspection failed' }
     $result = $raw | ConvertFrom-Json
-    $manifest = $result.manifest
-    if ($manifest.product.id -cne $product -or $manifest.actions.Count -or $manifest.drivers.Count -or
-        $manifest.registry.Count -or $manifest.launchAfterInstall -or $manifest.scope -eq 'machine' -or
-        ($product -eq $id -and ($manifest.registerInstalledApp -or $manifest.shortcuts.Count))) {
+    $manifest = ($raw | ConvertFrom-Json -AsHashtable).manifest
+    if ($manifest.product.id -cne $product -or $manifest['actions'] -or $manifest['drivers'] -or
+        $manifest['registry'] -or $manifest['launchAfterInstall'] -or $manifest['scope'] -eq 'machine' -or
+        ($product -eq $id -and ($manifest['registerInstalledApp'] -or $manifest['shortcuts']))) {
         throw 'Unexpected installation side effects'
     }
     return $result
@@ -75,6 +76,15 @@ try {
     $wpfFiles = @(Get-WpfFiles)
     $preview = Read-Setup $PreviewPackageDirectory 'RelaxDesk.Viewer.Desktop'
     $next = Read-Setup $IsolatedPackageDirectory $id
+    if ($CandidateViewerDirectory) {
+        Import-Module "$PSScriptRoot/ViewerEvidence.psm1"
+        $candidate = (Resolve-Path -LiteralPath "$CandidateViewerDirectory/$entry").Path
+        $expected = @($preview.manifest.files | ForEach-Object {
+            [pscustomobject]@{relativePath=$_.path.Replace('\','/');Hash=$_.sha256.ToUpperInvariant()}
+        })
+        Assert-ViewerPackage $expected @(Get-ViewerPackageFiles $candidate) C
+        $report.candidate = (Get-FileHash -LiteralPath "$CandidateViewerDirectory/RelaxDesk.Viewer.Desktop.dll").Hash
+    }
     $report.preview = $preview.sha256
     $report.isolatedSetup = $next.sha256
     $diff = @(Compare-Object $preview.manifest.files $next.manifest.files -Property path,sha256)

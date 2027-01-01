@@ -7,6 +7,10 @@ param(
     [ValidateSet('Quick','Standard','Final','Soak')][string]$Profile = 'Quick',
     [ValidateRange(15,14400)][int]$SoakSeconds = 7200,
     [ValidateRange(120,1800)][int]$Frames = 120,
+    [string]$RelaxPackSourceDirectory,
+    [string]$PreviousViewerDirectory,
+    [string]$IsolatedPackageDirectory,
+    [string]$PreviewPackageDirectory,
     [string]$HostPath = "$PSScriptRoot/../src/RelaxDesk.Host/bin/Release/net11.0-windows/RelaxDesk.Host.dll",
     [string]$SmokePath = "$PSScriptRoot/../src/RelaxDesk.Smoke/bin/Release/net11.0-windows/RelaxDesk.Smoke.dll"
 )
@@ -19,6 +23,7 @@ if (!$BaselineViewer -or !$SharedWpfViewer) { throw 'Provide both WPF packages f
 if ($SoakSeconds -ne 7200) { throw 'Only standalone Soak supports a diagnostic duration override' }
 # Functional and performance subsets cannot confer release eligibility on their own.
 Import-Module "$PSScriptRoot/RelaxDesk.Benchmark.psm1" -Force
+Import-Module "$PSScriptRoot/ViewerEvidence.psm1" -Force
 $root = (Resolve-Path "$PSScriptRoot/..").Path
 $output = [IO.Path]::GetFullPath($OutputDirectory, $root)
 if (Test-Path -LiteralPath $output) { throw 'Use a new output directory to retain earlier runs' }
@@ -41,13 +46,22 @@ function Invoke-ViewerContract([string]$Role, [string]$Name, [string[]]$Extra = 
     $log = Join-Path $output "$Role-$Name.log"
     $process = Start-Process $app -ArgumentList $arguments -WindowStyle Hidden -PassThru -RedirectStandardOutput $log -RedirectStandardError "$log.err"
     try {
-        if (!$process.WaitForExit(60000)) {
-            $process.Kill($true)
-            throw "Timeout in $Role $Name"
-        }
+        $timedOut = !$process.WaitForExit(60000)
+        if ($timedOut) { $process.Kill($true); $process.WaitForExit() }
         $lines = @(Get-Content $log | Where-Object { $_.StartsWith('PASS ') })
+        $check = @{pid=$process.Id; exitCode=$process.ExitCode; timedOut=$timedOut; checks=$lines; status='ERROR'
+            logHash=(Get-FileHash -LiteralPath $log).Hash; stderrHash=(Get-FileHash -LiteralPath "$log.err").Hash}
+        $report.contracts["$Role-$Name"] = $check
+        # A normal nonzero exit may also mean the fixture itself failed.
+        # Record abnormal Windows exception exits separately from missing checks.
+        if ($timedOut -or $process.ExitCode -lt 0) {
+            $check.status = 'FAIL'
+            $report.functionalParity = 'FAIL'
+            throw "Viewer crashed or timed out in $Role $Name. Inspect $log.err"
+        }
         if ($process.ExitCode -ne 0 -or !$lines.Count) { throw "Failed $Role $Name. Inspect $log and $log.err" }
-        $report.contracts["$Role-$Name"] = @{pid=$process.Id; exitCode=$process.ExitCode; checks=$lines}
+        Assert-ViewerChecks "$Role-$Name" $lines
+        $check.status = 'PASS'
     }
     finally { $process.Dispose() }
 }
@@ -63,18 +77,31 @@ try {
     $report.binaries = $identities
     $report.packageFiles = @{}
     foreach ($role in 'A','B','C') {
-        $folder = Split-Path $viewers[$role]
-        $report.packageFiles[$role] = @(Get-ChildItem -LiteralPath $folder -File -Recurse |
-            Where-Object Extension -In '.exe','.dll','.json' | Sort-Object FullName |
-            Get-FileHash | Select-Object @{Name='relativePath';Expression={[IO.Path]::GetRelativePath($folder, $_.Path)}},Hash)
+        $report.packageFiles[$role] = @(Get-ViewerPackageFiles $viewers[$role])
     }
+    $report.baselineRevision = Assert-ViewerBaseline $viewers.A $report.packageFiles.A
     if ($identities.B.Hash -eq $identities.C.Hash) { throw 'Candidate clients cannot be identical' }
     $report.runtimes = @(dotnet --list-runtimes)
     $report.fixtureBinaries = @(Get-FileHash -LiteralPath $HostPath,$SmokePath)
     $report.revision = git -C $root rev-parse HEAD
     $report.frames = $Frames
-    $report.scripts = @(Get-FileHash -LiteralPath $PSCommandPath,"$PSScriptRoot/benchmark-renderers.ps1","$PSScriptRoot/measure-resources.ps1","$PSScriptRoot/summarize-renderers.py","$PSScriptRoot/compare_viewer_samples.py","$PSScriptRoot/benchmark-viewer-replay.ps1","$PSScriptRoot/compare-windows-network.ps1","$PSScriptRoot/compare_viewer_network.py","$PSScriptRoot/benchmark-viewer-network.ps1","$PSScriptRoot/analyze_viewer_network.py","$PSScriptRoot/benchmark-viewer-soak.ps1","$PSScriptRoot/analyze_viewer_soak.py","$PSScriptRoot/benchmark-viewer-cycles.ps1","$PSScriptRoot/benchmark-viewer-input.ps1","$PSScriptRoot/compare_input_markers.py")
+    $report.scripts = @(Get-FileHash -LiteralPath $PSCommandPath,"$PSScriptRoot/test-desktop-install.ps1","$PSScriptRoot/ViewerEvidence.psm1","$PSScriptRoot/viewer-baseline-win-x64.json","$PSScriptRoot/RelaxDesk.Benchmark.psm1","$PSScriptRoot/benchmark-renderers.ps1","$PSScriptRoot/measure-resources.ps1","$PSScriptRoot/summarize-renderers.py","$PSScriptRoot/compare_viewer_samples.py","$PSScriptRoot/benchmark-viewer-replay.ps1","$PSScriptRoot/compare-windows-network.ps1","$PSScriptRoot/compare_viewer_network.py","$PSScriptRoot/benchmark-viewer-network.ps1","$PSScriptRoot/analyze_viewer_network.py","$PSScriptRoot/benchmark-viewer-soak.ps1","$PSScriptRoot/analyze_viewer_soak.py","$PSScriptRoot/benchmark-viewer-cycles.ps1","$PSScriptRoot/benchmark-viewer-input.ps1","$PSScriptRoot/compare_input_markers.py")
     $report.contracts = @{}
+    if ($Profile -eq 'Final') {
+        $installer = @{
+            RelaxPackSourceDirectory=$RelaxPackSourceDirectory
+            PreviousViewerDirectory=$PreviousViewerDirectory
+            IsolatedPackageDirectory=$IsolatedPackageDirectory
+            PreviewPackageDirectory=$PreviewPackageDirectory
+        }
+        $provided = @($installer.Values | Where-Object { $_ }).Count
+        if ($provided -eq 4) {
+            $report.installation = Invoke-ViewerInstallEvidence -WpfViewer $viewers.B -AvaloniaViewer $viewers.C @installer
+            $report.mandatoryMissing = @($report.mandatoryMissing | Where-Object { $_ -ne 'installation and rollback' }) +
+                'clean account installation and registered shortcuts'
+        }
+        elseif ($provided) { throw 'Supply all four installation paths together' }
+    }
     Invoke-ViewerContract B keyboard
     Invoke-ViewerContract B input-ui
     Invoke-ViewerContract B signin-handoff
@@ -154,12 +181,29 @@ try {
             else { throw 'Missing two-hour soak evidence' }
         }
     }
-    $report.status = if ('FAIL' -in $report.stability,$report.weakNetwork,$report.performance) { 'FAIL' }
+    foreach ($role in 'A','B','C') {
+        Assert-ViewerPackage $report.packageFiles[$role] @(Get-ViewerPackageFiles $viewers[$role]) $role
+    }
+    foreach ($file in @($report.scripts) + @($report.fixtureBinaries)) {
+        if ((Get-FileHash -LiteralPath $file.Path).Hash -cne $file.Hash) { throw "Evidence changed $($file.Path)" }
+    }
+    foreach ($key in $report.contracts.Keys) {
+        $check = $report.contracts[$key]
+        if ((Get-FileHash -LiteralPath "$output/$key.log").Hash -cne $check.logHash -or
+            (Get-FileHash -LiteralPath "$output/$key.log.err").Hash -cne $check.stderrHash) {
+            throw "Contract logs changed for $key"
+        }
+    }
+    if ($report.installation -and (Get-FileHash -LiteralPath $report.installation.path).Hash -ne $report.installation.hash) {
+        throw 'Installation report changed during comparison'
+    }
+    $report.inputsUnchanged = $true
+    $report.status = if ('FAIL' -in $report.functionalParity,$report.stability,$report.weakNetwork,$report.performance) { 'FAIL' }
         elseif ($Profile -eq 'Final' -and $report.mandatoryMissing.Count) { 'INCONCLUSIVE' }
         else { $report.performance }
 }
 catch {
-    if ('FAIL' -in $report.stability,$report.weakNetwork,$report.performance) { $report.status = 'FAIL' }
+    if ('FAIL' -in $report.functionalParity,$report.stability,$report.weakNetwork,$report.performance) { $report.status = 'FAIL' }
     $report.error = $_.Exception.Message
     Write-Warning $report.error
 }
