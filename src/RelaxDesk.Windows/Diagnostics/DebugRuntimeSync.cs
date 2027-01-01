@@ -1,3 +1,4 @@
+using RelaxDesk.Core.Localization;
 using System.IO;
 using System.Runtime.InteropServices;
 
@@ -43,11 +44,11 @@ public static class DebugRuntimeSync
 
             if (!File.Exists(destination))
             {
-                issues.Add($"• 缺少 {fileName}（可运行 {hint}）");
+                issues.Add(Strings.Format("Diagnostics.RuntimeMissing", fileName, hint));
             }
             else if (!NativeLibrary.TryLoad(destination, out nint handle))
             {
-                issues.Add($"• 无法加载 {fileName}（请运行 {hint} 重新编译）");
+                issues.Add(Strings.Format("Diagnostics.RuntimeLoadFailed", fileName, hint));
             }
             else
             {
@@ -65,7 +66,7 @@ public static class DebugRuntimeSync
                 DateTime? newestSrc = LatestNativeSourceWriteUtc(nativeSrc);
                 if (newestSrc is DateTime srcTime && srcTime > dllTime.AddSeconds(2))
                 {
-                    issues.Add("• RelaxDesk.Native.dll 比原生 C++ 源码更旧（建议运行 scripts/build-native.ps1 更新）");
+                    issues.Add(Strings.Get("Diagnostics.RuntimeStale"));
                 }
             }
         }
@@ -76,8 +77,7 @@ public static class DebugRuntimeSync
             return true;
         }
 
-        warningMessage = "Debug 启动模块检查发现以下问题：\n\n" + string.Join("\n", issues) +
-                         "\n\n应用将继续启动，但部分连接或音视频能力可能不可用。";
+        warningMessage = Strings.Format("Diagnostics.RuntimeWarning", string.Join("\n", issues));
         return false;
 #endif
     }

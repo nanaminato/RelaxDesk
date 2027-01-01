@@ -2,6 +2,10 @@
   "code": "fr",
   "displayName": "Français",
   "strings": {
+    "Diagnostics.RuntimeMissing": "• {0} est introuvable. Exécutez {1}.",
+    "Diagnostics.RuntimeLoadFailed": "• Impossible de charger {0}. Recompilez avec {1}.",
+    "Diagnostics.RuntimeStale": "• RelaxDesk.Native.dll est plus ancien que le code C++. Exécutez scripts/build-native.ps1 pour le mettre à jour.",
+    "Diagnostics.RuntimeWarning": "Les contrôles au démarrage en mode débogage ont révélé des problèmes :\n\n{0}\n\nL’application va démarrer, mais certaines fonctions de connexion, audio ou vidéo risquent de ne pas être disponibles.",
     "Diagnostics.LogLevel": "Niveau de journalisation",
     "Diagnostics.LevelOff": "Journalisation sur fichier désactivée",
     "Diagnostics.LevelStandard": "Journalisation sur fichier standard",

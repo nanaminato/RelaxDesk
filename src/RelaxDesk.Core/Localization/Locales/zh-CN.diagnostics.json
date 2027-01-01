@@ -2,6 +2,10 @@
   "code": "zh-CN",
   "displayName": "简体中文",
   "strings": {
+    "Diagnostics.RuntimeMissing": "• 缺少 {0}（可运行 {1}）",
+    "Diagnostics.RuntimeLoadFailed": "• 无法加载 {0}（请运行 {1} 重新编译）",
+    "Diagnostics.RuntimeStale": "• RelaxDesk.Native.dll 比原生 C++ 源码更旧（建议运行 scripts/build-native.ps1 更新）",
+    "Diagnostics.RuntimeWarning": "Debug 启动模块检查发现以下问题：\n\n{0}\n\n应用将继续启动，但部分连接或音视频能力可能不可用。",
     "Diagnostics.LogLevel": "日志级别",
     "Diagnostics.LevelOff": "关闭文件日志",
     "Diagnostics.LevelStandard": "标准文件日志",

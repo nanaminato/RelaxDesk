@@ -333,7 +333,7 @@ def smoke(adb: str, serial: str, aapt: str, apk: str, fixture: tuple[str, str] |
                              any("video_settings_fallback generation=2 request_sequence=0 reason=HardwareFailed" in row
                                  for row in list(host_tail)),
                              "H.264 first presentation and unsolicited Host hardware fallback")
-                    core_locale = locale.parents[3] / "RelaxDesk.Core/Localization/Locales" / f"{language}.json"
+                    core_locale = src / "RelaxDesk.Core/Localization/Locales" / f"{language}.viewer.json"
                     fallback_notice = json.loads(core_locale.read_text(encoding="utf-8"))["strings"]["Viewer.HardwareEncoderFailed"]
                     turn_off_live_metrics()
                     tap(by_id("btn_video"))
@@ -505,8 +505,10 @@ def smoke(adb: str, serial: str, aapt: str, apk: str, fixture: tuple[str, str] |
     launch()
     more = wait_node(lambda n: (n.get("resource-id") or "").endswith("/btn_more_menu"), "More options")
     language = "zh-CN" if more.get("content-desc") in ("更多选项", "设置") else "en"
-    locale = Path(__file__).resolve().parent.parent / "src/RelaxDesk.Android/Assets/Locales" / f"{language}.json"
-    labels = json.loads(locale.read_text(encoding="utf-8"))
+    src = Path(__file__).resolve().parent.parent / "src"
+    labels = {}
+    for part in sorted((src / "RelaxDesk.Android/Assets/Locales").glob(f"{language}.*.json")):
+        labels.update(json.loads(part.read_text(encoding="utf-8")))
     if require_ice_runtime:
         diagnostics()
         check = node(labels["diag_ice_runtime"])

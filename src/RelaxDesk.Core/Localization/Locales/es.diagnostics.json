@@ -2,6 +2,10 @@
   "code": "es",
   "displayName": "Español",
   "strings": {
+    "Diagnostics.RuntimeMissing": "• Falta {0}. Ejecuta {1}.",
+    "Diagnostics.RuntimeLoadFailed": "• No se puede cargar {0}. Vuelve a compilar con {1}.",
+    "Diagnostics.RuntimeStale": "• RelaxDesk.Native.dll es anterior al código C++. Ejecuta scripts/build-native.ps1 para actualizarla.",
+    "Diagnostics.RuntimeWarning": "La comprobación de inicio en modo de depuración detectó problemas:\n\n{0}\n\nLa aplicación se iniciará, pero algunas funciones de conexión, audio o vídeo podrían no estar disponibles.",
     "Diagnostics.LogLevel": "Nivel de registro",
     "Diagnostics.LevelOff": "Registro en archivo desactivado",
     "Diagnostics.LevelStandard": "Registro en archivo estándar",

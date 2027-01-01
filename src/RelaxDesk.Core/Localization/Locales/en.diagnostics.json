@@ -2,6 +2,10 @@
   "code": "en",
   "displayName": "English",
   "strings": {
+    "Diagnostics.RuntimeMissing": "• Missing {0}. Run {1}.",
+    "Diagnostics.RuntimeLoadFailed": "• Cannot load {0}. Rebuild with {1}.",
+    "Diagnostics.RuntimeStale": "• RelaxDesk.Native.dll is older than the C++ source. Run scripts/build-native.ps1 to update it.",
+    "Diagnostics.RuntimeWarning": "Debug startup checks found these issues:\n\n{0}\n\nThe app will start, but some connection, audio or video features may be unavailable.",
     "Diagnostics.LogLevel": "Log level",
     "Diagnostics.LevelOff": "File logging off",
     "Diagnostics.LevelStandard": "Standard file logging",

@@ -1,6 +1,5 @@
 using System.Net;
 using System.Net.Sockets;
-using System.Text.Json;
 using RelaxDesk.Core.Connection;
 using RelaxDesk.Core.Media;
 using RelaxDesk.Core.Protocol;
@@ -48,15 +47,27 @@ internal static class SessionMessageChecks
             "admission-rdp-takeover-failed-v1", "takeover-cancel-v5" })
             Check(new HostAdmissionException(reason));
 
+        var folder = Path.Combine(AppContext.BaseDirectory, "Locales");
+        var files = Directory.GetFiles(folder, "*.json").Select(path => Path.GetFileName(path)).ToArray();
+        HashSet<string>? expectedKeys = null;
         foreach (string language in new[] { "zh-CN", "en", "es", "fr", "ja" })
         {
-            var file = Path.Combine(AppContext.BaseDirectory, "Locales", language + ".json");
-            using var document = JsonDocument.Parse(File.ReadAllText(file));
+            var entries = AndroidLocale.Load(language, files, name => File.OpenRead(Path.Combine(folder, name)));
+            expectedKeys ??= new(entries.Keys);
+            if (!expectedKeys.SetEquals(entries.Keys) || !entries.ContainsKey("Network.PacketLoss") || !entries.ContainsKey("ok"))
+                throw new InvalidDataException($"Incomplete Android locale: {language}");
             foreach (string key in ids)
-                if (!document.RootElement.TryGetProperty(key, out var text) || string.IsNullOrWhiteSpace(text.GetString()) ||
-                    text.GetString() == key || key == "err_timeout_step" && !text.GetString()!.Contains("{0}"))
+                if (!entries.TryGetValue(key, out var text) || text == key || key == "err_timeout_step" && !text.Contains("{0}"))
                     throw new InvalidDataException($"Missing Android translation {language}/{key}");
         }
+
+        try
+        {
+            AndroidLocale.Load("en", ["en.common.json", "en.session.json"],
+                _ => new MemoryStream("""{"key":"duplicate"}"""u8.ToArray()));
+            throw new Exception("Duplicate Android translation key accepted");
+        }
+        catch (InvalidDataException) { }
 
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(8));
         var ct = timeout.Token;

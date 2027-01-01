@@ -2,6 +2,10 @@
   "code": "ja",
   "displayName": "日本語",
   "strings": {
+    "Diagnostics.RuntimeMissing": "• {0} がありません。{1} を実行してください。",
+    "Diagnostics.RuntimeLoadFailed": "• {0} を読み込めません。{1} で再ビルドしてください。",
+    "Diagnostics.RuntimeStale": "• RelaxDesk.Native.dll が C++ ソースより古くなっています。scripts/build-native.ps1 で更新してください。",
+    "Diagnostics.RuntimeWarning": "デバッグ起動時のチェックで問題が見つかりました。\n\n{0}\n\n起動を続行しますが、一部の接続、音声、映像機能を使用できない可能性があります。",
     "Diagnostics.LogLevel": "ログレベル",
     "Diagnostics.LevelOff": "ファイルログを無効",
     "Diagnostics.LevelStandard": "標準ファイルログ",

@@ -52,7 +52,7 @@ for area in areas:
     for path in (root / "src" / area).rglob("*"):
         if path.suffix not in {".cs", ".xaml"} or any(part in path.parts for part in ("obj", "bin", "Verification", "Localization")):
             continue
-        if path.name == "OfficeTextQuality.cs":
+        if path.name in {"OfficeTextQuality.cs", "OfficeTextQuality.Rendering.cs"}:
             continue
         source = path.read_text(encoding="utf-8-sig")
         files += 1
@@ -72,7 +72,7 @@ for suffix in set(re.findall(r'\bText\("([A-Za-z][\w]*)"\)', paste_source)):
 
 # XAML may keep the brand, standard technical abbreviations and units inline.
 # Every other visible literal must come from the resource packs.
-xaml_allowed = {"RelaxDesk", "TCP", "UDP", "CBR"}
+xaml_allowed = {"RelaxDesk", "TCP", "UDP", "CBR", "RTT —"}
 xaml_unit = re.compile(r"^\d+ (?:MiB|KiB)/s$")
 for path in (root / "src").rglob("*.xaml"):
     if any(part in path.parts for part in ("obj", "bin", "Verification")):
@@ -88,14 +88,21 @@ for path in (root / "src").rglob("*.xaml"):
 
 # Android uses the same five independent JSON packs and runtime lookups.
 android = root / "src/RelaxDesk.Android"
-android_packs = {
-    path.stem: json.loads(path.read_text(encoding="utf-8"))
-    for path in (android / "Assets/Locales").glob("*.json")
-}
+android_packs = {}
+android_topics = {}
+for path in sorted((android / "Assets/Locales").glob("*.json")):
+    code, topic = path.stem.split(".", 1)
+    entries = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique_properties)
+    assert topic and entries, path
+    combined = android_packs.setdefault(code, {})
+    assert not combined.keys() & entries.keys(), (path, "duplicate Android translation key")
+    combined.update(entries)
+    android_topics.setdefault(code, {})[topic] = set(entries)
 android_keys = set(android_packs["en"])
 assert set(android_packs) == languages
 for code, entries in android_packs.items():
     assert set(entries) == android_keys, f"Android resource keys differ: {code}"
+    assert android_topics[code] == android_topics["en"], f"Android resource topics differ: {code}"
     for key, text in entries.items():
         assert text.strip(), (code, key)
         slots = lambda value: sorted(re.findall(r"\{\d+(?:,[^:}]+)?(?::[^}]+)?\}", value))
@@ -111,8 +118,14 @@ for path in android.rglob("*.cs"):
         if re.search(r"[\u4e00-\u9fff]", line):
             raise AssertionError(f"Unlocalized Android CJK text: {path.relative_to(root)}:{number}")
         for call in re.finditer(r"AndroidStrings\.(?:Get|Format)\(([^;\n]*?)\)", line):
-            for key in re.findall(r'"([\w.]+)"', call.group(1)):
-                assert key in android_keys, (path.relative_to(root), "missing Android resource", key)
+            # Only the first argument is a key. Later arguments may contain date formats.
+            argument = call.group(1).split(",", 1)[0]
+            for match in re.finditer(r'"([\w.]+)"', argument):
+                key = match.group(1)
+                if argument[match.end():].lstrip().startswith("+"):
+                    assert any(k.startswith(key) for k in android_keys), (path, "missing Android prefix", key)
+                else:
+                    assert key in android_keys, (path.relative_to(root), "missing Android resource", key)
 
 android_literals_allowed = {"RelaxDesk", "⋮", "‹", "1:1", "🔊", "PC"}
 for path in (android / "Resources/layout").glob("*.xml"):
