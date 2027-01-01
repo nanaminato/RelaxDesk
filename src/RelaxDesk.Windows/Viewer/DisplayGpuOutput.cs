@@ -3,7 +3,7 @@ using RelaxDesk.Core.Media;
 using RelaxDesk.Windows.Connection;
 using RelaxDesk.Windows.Media;
 
-namespace RelaxDesk.Viewer.Rendering;
+namespace RelaxDesk.Windows.Viewer;
 
 internal sealed record DisplayGpuTarget(nint Hwnd, DisplayWindowRegion Region, int FrameWidth, int FrameHeight,
     bool Closing, Action Closed)
@@ -21,7 +21,7 @@ internal sealed class DisplayGpuOutput(Action<Action> post, Action<nint, RenderT
     private readonly HashSet<Action> _retirementPosted = [];
     public bool HasBlockedOutput => _renderers.Values.Any(entry => entry.Renderer.OutputBlocked);
 
-    public void Update(DisplayGpuTarget[] targets, DecodedSurface? frame, ViewerPreferences preferences,
+    public void Update(DisplayGpuTarget[] targets, DecodedSurface? frame, bool verticalSync, VideoScalingFilter scalingFilter,
         SharedGpuDisplayMetrics? metrics = null)
     {
         if (_retirementPosted.Count > 0)
@@ -44,7 +44,7 @@ internal sealed class DisplayGpuOutput(Action<Action> post, Action<nint, RenderT
             {
                 var renderer = new D3D11Renderer(frame.Surface, target.Hwnd);
                 _renderers.Add(target.Hwnd, entry = (renderer, source));
-                renderer.SetOptions(preferences.VerticalSync, preferences.ScalingFilter);
+                renderer.SetOptions(verticalSync, scalingFilter);
                 renderer.SetSourceRegion(source);
             }
             else if (entry.Source != source)

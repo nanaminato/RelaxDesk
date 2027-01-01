@@ -1,3 +1,4 @@
+using RelaxDesk.Windows.Viewer;
 using System.Diagnostics;
 using System.IO;
 using System.Runtime.ExceptionServices;
@@ -91,22 +92,16 @@ public sealed partial class ViewerWindow
             }
 
             MediaDecoder decoder = CreateDecoder(window._smoke?.HardwareDecode ?? !_softwareDecode);
-            D3D11Renderer? renderer = null;
             var sharedGpuMetrics = detailedMetrics || window._sharedGpuMetricsForVerification is not null
                 ? new SharedGpuDisplayMetrics(report =>
                 {
                     window._sharedGpuMetricsForVerification?.Invoke(report);
                     if (detailedMetrics) ViewerSessionLog.Record(report, correlationId: _diagnosticId);
                 }) : null;
-            using var gpuOutputs = new DisplayGpuOutput(action => window.Dispatcher.BeginInvoke(action), window._displayGpuOutputForVerification);
-            DecodedSurface? retained = null;
-            Task<MediaFrame>? pendingRead = null;
-            Task? ioNotification = null;
-            bool retainedSubmitted = false;
-            long retainedReceivedAt = 0;
-            string? retainedTransport = null;
-            using var ioReady = new AutoResetEvent(false);
-            WaitHandle[] wake = [ioReady, _repaintSignal, _cancellation.Token.WaitHandle];
+            using var output = new ViewerGpuOutput(_hwnd, _connectionPreferences.VerticalSync,
+                _connectionPreferences.ScalingFilter, action => window.Dispatcher.BeginInvoke(action),
+                window._displayGpuOutputForVerification);
+            var reader = new ViewerMediaReader(_connection, _repaintSignal, _cancellation.Token);
 
             void BudgetReached()
             {
@@ -115,30 +110,29 @@ public sealed partial class ViewerWindow
                 _cancellation.Token.WaitHandle.WaitOne();
             }
 
-            int generation = -1, retries = 0, lastRendererResizes = 0;
+            int retries = 0, lastRendererResizes = 0;
             bool gpu = _preferGpu;
             bool simulatedGap = false;
             bool reportedOcclusion = false;
             string stage = "media-read";
 
-            void SubmitRetainedFrame(DecodedSurface surface, ViewportOptions viewport, D3D11Renderer output)
+            void SubmitRetainedFrame(DecodedSurface surface, ViewportOptions viewport, D3D11Renderer renderer)
             {
-                retainedSubmitted = true;
                 var frame = surface.Frame;
                 if (frame.VideoGeneration > _lastTimedGpuVideoGeneration)
                 {
-                    _metrics.Add("gpu_generation_first_draw", output.Timing.DrawMs);
-                    _metrics.Add("gpu_generation_first_present", output.Timing.PresentMs);
+                    _metrics.Add("gpu_generation_first_draw", renderer.Timing.DrawMs);
+                    _metrics.Add("gpu_generation_first_present", renderer.Timing.PresentMs);
                 }
                 if (!_connection.SupportsPointerSync)
                     window._nativeView!.SetHostPointer(CaptureMetadataCodec.UsesHostPointer(frame.Metadata), surface.Metadata);
-                _metrics.Add("video_submit_latency", Stopwatch.GetElapsedTime(retainedReceivedAt).TotalMilliseconds);
-                Presented(true, frame, surface.DecodeMilliseconds, viewport, retainedTransport, retainedReceivedAt, hardwareDecoded: true);
+                _metrics.Add("video_submit_latency", Stopwatch.GetElapsedTime(output.ReceivedAt).TotalMilliseconds);
+                Presented(true, frame, surface.DecodeMilliseconds, viewport, output.Transport, output.ReceivedAt, hardwareDecoded: true);
             }
 
             void CollectRenderState()
             {
-                if (renderer is null) return;
+                if (output.Renderer is not { } renderer) return;
                 var timing = renderer.Timing;
                 _hiddenPresents += timing.Hidden - _lastHidden;
                 _occludedPresents += timing.Occluded - _lastOccluded;
@@ -161,10 +155,8 @@ public sealed partial class ViewerWindow
 
             void ResetGpuOutput()
             {
-                gpuOutputs.Reset();
+                output.Reset();
                 sharedGpuMetrics?.Flush();
-                retained?.Dispose(); retained = null;
-                renderer?.Dispose(); renderer = null;
             }
 
             void RejectHdr(string reason)
@@ -194,7 +186,6 @@ public sealed partial class ViewerWindow
                 {
                     Diagnostic("GPU device lost; recreating decoder and swapchain");
                     decoder = CreateDecoder(preferHardware: true);
-                    generation = -1;
                     KeyFrame();
                     return;
                 }
@@ -230,20 +221,7 @@ public sealed partial class ViewerWindow
                 bool retryBusyPresent = false;
                 while (!_cancellation.IsCancellationRequested)
                 {
-                    if (pendingRead is null)
-                    {
-                        pendingRead = _connection.Video.Read(_cancellation.Token);
-                        if (pendingRead.IsCompleted)
-                        {
-                            ioReady.Set();
-                            ioNotification = null;
-                        }
-                        else
-                        {
-                            ioNotification = pendingRead.ContinueWith(static (_, state) => ((AutoResetEvent)state!).Set(),
-                                ioReady, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
-                        }
-                    }
+                    reader.BeginRead();
                     if (!hevcRejected && hevcPendingSince != 0 && Stopwatch.GetElapsedTime(hevcPendingSince).TotalSeconds >= 2)
                     {
                         if (hdrActive) RejectHdr("no Main10 output");
@@ -256,25 +234,26 @@ public sealed partial class ViewerWindow
                     }
                     if (!av1Rejected && av1PendingSince != 0 && Stopwatch.GetElapsedTime(av1PendingSince).TotalSeconds >= 2)
                         RejectAv1("no decoded frames");
-                    bool pollOutput = renderer?.OutputBlocked == true || gpuOutputs.HasBlockedOutput ||
+                    bool pollOutput = output.Blocked ||
                         (!hevcRejected && hevcPendingSince != 0) || (!av1Rejected && av1PendingSince != 0);
                     // A recovered pair can finish in one refresh interval. Retry the latest
                     // busy surface once, while the in-flight media read still has priority.
-                    int signal = WaitHandle.WaitAny(wake, retryBusyPresent ? 12 : pollOutput ? 100 : hdrActive ? 1000 : Timeout.Infinite);
+                    bool redraw = reader.WaitForRedraw(retryBusyPresent, pollOutput, hdrActive);
                     retryBusyPresent = false;
-                    if (signal == 2) break;
-                    if (signal is 1 or WaitHandle.WaitTimeout)
+                    if (_cancellation.IsCancellationRequested) break;
+                    if (redraw)
                     {
                         try
                         {
                             stage = "gpu-present";
                             var idleViewport = window.CurrentViewport;
-                            bool canDraw = renderer is not null && retained is not null && window.AcceptVideoFrame(retained.Frame);
-                            gpuOutputs.Update(Volatile.Read(ref window._displayGpuTargets), canDraw ? retained : null, _connectionPreferences);
-                            if (canDraw && renderer!.Present(retained!.Surface, retained.Frame.Metadata, idleViewport, showPointer: window._remotePointerVisible, systemPointer: true))
+                            var retained = output.Retained;
+                            bool canDraw = retained is not null && window.AcceptVideoFrame(retained.Frame);
+                            output.UpdateWindows(Volatile.Read(ref window._displayGpuTargets), canDraw);
+                            if (canDraw && output.Present(idleViewport, window._remotePointerVisible, out bool first))
                             {
                                 Interlocked.Increment(ref _idleRepaints);
-                                if (!retainedSubmitted) SubmitRetainedFrame(retained, idleViewport, renderer);
+                                if (first) SubmitRetainedFrame(retained!, idleViewport, output.Renderer!);
                                 else _ = window.Dispatcher.BeginInvoke(() =>
                                 {
                                     if (ReferenceEquals(window._session, _cancellation) && !_cancellation.IsCancellationRequested)
@@ -289,13 +268,10 @@ public sealed partial class ViewerWindow
                             else RecoverGpu(e);
                         }
                     }
-                    if (!pendingRead.IsCompleted) continue;
+                    if (!reader.Completed) continue;
 
                     stage = "media-read";
-                    var frame = pendingRead.GetAwaiter().GetResult();
-                    ioNotification?.GetAwaiter().GetResult();
-                    pendingRead = null;
-                    ioNotification = null;
+                    var frame = reader.Take();
                     if (window._smoke?.GatewayProbe == true)
                         Console.WriteLine($"gateway_frame utc_ms={DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()} transport={_connection.Video.TransportName} sequence={frame.Sequence} key={frame.KeyFrame} bytes={frame.Data.Length}");
                     string? transport = _autoRecoveryTest ? _connection.Video.TransportName : null;
@@ -360,40 +336,27 @@ public sealed partial class ViewerWindow
                                 _simulatedLosses++;
                                 throw new ExternalException("Simulated device removal for recovery test", unchecked((int)0x887A0005));
                             }
-                            retained?.Dispose(); retained = null;
                             stage = "gpu-decode";
                             window.InjectPipelineFault(stage);
-                            var surface = decoder.DecodeSurface(frame);
+                            var surface = output.Decode(decoder, frame, receivedAt, transport);
                             TrackHevcOutput(frame, surface is not null);
                             if (surface is null) continue;
-                            retained = surface;
                             if (decoder.ReusedFirstFrame) _metrics.Add("decode_h264_generation_reuse", surface.DecodeMilliseconds);
-                            retainedSubmitted = false;
-                            retainedReceivedAt = receivedAt;
-                            retainedTransport = transport;
-                            if (generation != decoder.Generation)
+                            if (output.ResetForGeneration(decoder))
                             {
-                                // A flushed decoder keeps its D3D11 device and the same output geometry.
-                                if (!decoder.ReusedFirstFrame)
-                                {
-                                    gpuOutputs.Reset();
-                                    renderer?.Dispose();
-                                    renderer = null;
-                                    lastRendererResizes = 0;
-                                    _lastHidden = _lastOccluded = _lastBusy = 0;
-                                    reportedOcclusion = false;
-                                }
-                                generation = decoder.Generation;
+                                lastRendererResizes = 0;
+                                _lastHidden = _lastOccluded = _lastBusy = 0;
+                                reportedOcclusion = false;
                             }
                             stage = "gpu-renderer-init";
-                            if (renderer is null)
+                            if (output.Renderer is null)
                             {
                                 long rendererStarted = Stopwatch.GetTimestamp();
-                                renderer = new(surface.Surface, _hwnd);
-                                renderer.SetOptions(_connectionPreferences.VerticalSync, _connectionPreferences.ScalingFilter);
+                                output.Initialize();
                                 _metrics.Add("gpu_renderer_init", Stopwatch.GetElapsedTime(rendererStarted).TotalMilliseconds);
                                 _rendererGenerations++;
                             }
+                            var renderer = output.Renderer!;
                             window._nativeView!.SetVideoSize(frame.Width, frame.Height);
                             stage = "gpu-present";
                             window.InjectPipelineFault(stage);
@@ -403,13 +366,13 @@ public sealed partial class ViewerWindow
                             sharedGpuMetrics?.BeginFrame(surface, receivedAt, targets);
                             var canvasBefore = sharedGpuMetrics is null ? default : renderer.Timing;
                             ulong busyBefore = renderer.Timing.Busy;
-                            bool shown = !deferred && renderer.Present(surface.Surface, frame.Metadata, drawnViewport, showPointer: window._remotePointerVisible, systemPointer: true);
+                            bool shown = !deferred && output.Present(drawnViewport, window._remotePointerVisible, out _);
                             retryBusyPresent = !shown && !deferred && allowBusyRetry &&
                                 renderer.Timing.Busy > busyBefore;
                             if (!deferred) sharedGpuMetrics?.RecordCanvas(shown, canvasBefore, renderer.Timing);
                             else _repaintSignal.Set();
 
-                            gpuOutputs.Update(targets, surface, _connectionPreferences, sharedGpuMetrics);
+                            output.UpdateWindows(targets, true, sharedGpuMetrics);
                             sharedGpuMetrics?.EndFrame();
                             if (window._smoke is not null && _receivedFrames == 1) Console.WriteLine("render_environment=" + renderer.Diagnostics());
                             _metrics.Add("decode", surface.DecodeMilliseconds);
@@ -472,15 +435,12 @@ public sealed partial class ViewerWindow
                 // Close this reader without prematurely aborting the control
                 // socket: it may already carry an explicit Host-end notice.
                 try { _connection.CloseVideo(); } catch (Exception error) { Failed("media", "media-close", error); }
-                if (pendingRead is not null) { try { pendingRead.GetAwaiter().GetResult(); } catch (Exception) { } }
-                if (ioNotification is not null) { try { ioNotification.GetAwaiter().GetResult(); } catch (Exception) { } }
+                reader.Dispose();
                 if (window._smoke is null && !lifetime.IsCancellationRequested && !window._lockedConsoleInput && !_connection.SignInGrant.HasValue &&
-                    retainedSubmitted && retained is not null && renderer is not null &&
+                    output.Submitted && output.Retained is { } snapshot && output.Renderer is { } source &&
                     _pipelineFailures.First is { } failure && ConnectionRecovery.IsTransient(failure.Error))
-                    _reconnectFrame = SnapshotVideo(renderer, retained.Surface, _hwnd);
-                gpuOutputs.Dispose();
-                retained?.Dispose();
-                renderer?.Dispose();
+                    _reconnectFrame = SnapshotVideo(source, snapshot.Surface, _hwnd);
+                output.Dispose();
                 decoder.Dispose();
                 sharedGpuMetrics?.Flush();
             }

@@ -2,7 +2,7 @@ using System.Diagnostics;
 using RelaxDesk.Core.Media;
 using RelaxDesk.Windows.Media;
 
-namespace RelaxDesk.Viewer.Rendering;
+namespace RelaxDesk.Windows.Viewer;
 
 // Decoder-worker metrics. Only fresh decoded frames participate in the comparison.
 internal sealed class SharedGpuDisplayMetrics(Action<string> report)
