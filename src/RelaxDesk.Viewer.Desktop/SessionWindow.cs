@@ -144,12 +144,12 @@ internal sealed partial class SessionWindow : Window
         {
             if (zoom.SelectedIndex >= 0) _current?.SetZoom(new[] { 0, 100, 125, 150 }[zoom.SelectedIndex]);
         };
-        var quality = new ComboBox { PlaceholderText = "画质", ItemsSource = new[] { "30 FPS · 4 Mbps", "60 FPS · 8 Mbps", "60 FPS · 16 Mbps" } };
+        var quality = new ComboBox { PlaceholderText = "画质", ItemsSource = new[] { "30 FPS · 4 Mbps", "60 FPS · 8 Mbps", "60 FPS · 16 Mbps", "自动 · 办公" } };
         quality.SelectionChanged += (_, _) =>
         {
             int i = quality.SelectedIndex;
             if (i < 0 || _current is null) return;
-            if (!_current.RequestQuality(i == 0 ? 30 : 60, 4_000_000 << i))
+            if (!_current.RequestQuality(i == 0 ? 30 : 60, 4_000_000 << i, automatic: i == 3))
             {
                 quality.SelectedIndex = -1;
                 _status.Text = "请等待画面就绪后重试";
@@ -462,6 +462,7 @@ internal sealed partial class SessionWindow : Window
                 RequestQuicFile = startQuic,
                 RequestQuicAttachments = startQuic,
                 SupportsSystemOpus = smoke is null && SystemAudioOpus.IsPackaged,
+                RequestedInitialVideoSettings = smoke is null ? new(defaults.FramesPerSecond, defaults.Bitrate, 1) : null,
                 AudioQuality = defaults.AudioQuality,
                 ControlFallbackCommitted = () => Dispatcher.UIThread.Post(() =>
                 {
@@ -483,6 +484,7 @@ internal sealed partial class SessionWindow : Window
             using var attempt = active = new DesktopAttempt(client, surface, a => Dispatcher.UIThread.Post(a), Ready, smoke?.Frames ?? 0,
                 syncClipboard: smoke is null && _clipboard.IsChecked == true)
             {
+                AutomaticCeiling = client.RequestedInitialVideoSettings,
                 RemoteFilesAvailable = () =>
                 {
                     if (_current != active || active?.Files?.Enabled != true || !_transfer.IsEnabled) return;

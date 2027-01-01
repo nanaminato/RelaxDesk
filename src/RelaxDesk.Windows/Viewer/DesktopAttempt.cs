@@ -144,22 +144,59 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
         surface.SetViewport(viewport);
     }
 
-    internal bool RequestQuality(int fps, int bitrate)
+    internal int? CurrentBitrate => _settings?.Current.Bitrate;
+    internal VideoSettings? AutomaticCeiling { get; init; }
+    private AutomaticVideoQuality? _automatic;
+    private RelayVideoBudget? _relayBudget;
+    private long _skipped;
+
+    private void ObserveLink(double rtt)
+    {
+        var counters = Metrics.ReadCounters();
+        var network = client.ReadVideoNetworkStatistics();
+        var sample = new ConnectionQualitySample(counters.ElapsedSeconds, rtt, Received, counters.ApplicationBytes,
+            Interlocked.Read(ref _skipped), client.VideoTransportRevision, client.HostVideoQueue, network?.HostSend,
+            UsesDatagramVideo: network is not null, Relay: client.ReadSessionPaths().Video is SessionPath.Relay or SessionPath.RelayQuic);
+        Files?.ObserveLink(rtt, sample.ViewerDrops + (sample.HostQueue?.Dropped ?? 0));
+        lock (_order)
+        {
+            if (_automatic is null || AutomaticCeiling is null || _paused || _stopping ||
+                _settings is not { Ready: true } settings) return;
+            var current = settings.Current;
+            var cap = settings.ApplyKnownHostLimits(AutomaticCeiling with { Generation = current.Generation });
+            if (!sample.Relay) _relayBudget = null;
+            var target = sample.Relay
+                ? (_relayBudget ??= new(startup: false)).Observe(sample, current, cap)
+                : _automatic.Observe(sample, current, cap.FramesPerSecond, cap.Bitrate);
+            if (target is not null) ChangeQuality(settings, target.FramesPerSecond, target.Bitrate);
+        }
+    }
+
+    internal bool RequestQuality(int fps, int bitrate, bool automatic = false)
     {
         lock (_order)
         {
             if (_stopping || _settings is not { Ready: true } settings) return false;
-            if (settings.Current.FramesPerSecond == fps && settings.Current.Bitrate == bitrate) return true;
-            Release();
-            var request = settings.Request(fps, bitrate);
-            Queue(sequence =>
-            {
-                settings.BindRequestSequence(sequence);
-                return new(VideoSettingsProtocol.RequestKind, sequence,
-                    VideoVersion: VideoSettingsProtocol.Version, VideoSettings: request);
-            });
+            if (automatic && AutomaticCeiling is null) return false;
+            _automatic = automatic ? new() : null;
+            _relayBudget = null;
+            var target = settings.ApplyKnownHostLimits(automatic ? AutomaticCeiling! : new(fps, bitrate, settings.Current.Generation));
+            ChangeQuality(settings, target.FramesPerSecond, target.Bitrate);
             return true;
         }
+    }
+
+    private void ChangeQuality(ViewerVideoSettings settings, int fps, int bitrate)
+    {
+        if (settings.Current.FramesPerSecond == fps && settings.Current.Bitrate == bitrate) return;
+        Release();
+        var request = settings.Request(fps, bitrate);
+        Queue(sequence =>
+        {
+            settings.BindRequestSequence(sequence);
+            return new(VideoSettingsProtocol.RequestKind, sequence,
+                VideoVersion: VideoSettingsProtocol.Version, VideoSettings: request);
+        });
     }
 
     internal void SetVolume(double volume)
@@ -304,6 +341,7 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
         if (client.InputVersion != InputProtocol.Version || client.DisplayState is null || client.VideoSettings is null)
             throw new InvalidDataException("Unsupported desktop negotiation");
         _display = new(client.DisplayState, client.DisplayVersion == DisplayProtocol.TopologyVersion);
+        _automatic = AutomaticCeiling is null ? null : new();
         _settings = new(client.VideoSettings, initialLimits: client.VideoLimits, allowScaling: client.SupportsVideoScaling);
         surface.SetViewport(_viewport);
         var hwnd = surface.Handle;
@@ -416,8 +454,11 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
                     break;
                 case "pong-v2":
                     if (ViewerHeartbeat.Receive(client, packet, _stall, Interlocked.Read(ref _lastVideoReceived),
-                        _roundTrip, Metrics, out _) is { } rtt && client.SupportsMicrophone)
-                        post(() => { if (_attached) Microphone.ObserveQuality(rtt); });
+                        _roundTrip, Metrics, out _) is { } rtt)
+                    {
+                        ObserveLink(rtt);
+                        if (client.SupportsMicrophone) post(() => { if (_attached) Microphone.ObserveQuality(rtt); });
+                    }
                     break;
                 case "display-state-v2" or "display-topology-v2":
                     if (packet.DisplayState is not { } state || packet != new Packet(packet.Kind, DisplayState: state))
@@ -537,6 +578,7 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
             if (!surface.Matches(hwnd, generation)) throw new InvalidOperationException("Video target detached");
             long receivedAt = Stopwatch.GetTimestamp();
             Received++;
+            Metrics.Traffic(frame.Data.Length);
             Interlocked.Exchange(ref _lastVideoReceived, frame.Sequence);
             if (!Accept(frame)) return;
             reader.Validate(frame);
@@ -550,6 +592,7 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
             }
             if (bitmapMode)
             {
+                if (bitmap is not null && !bitmapSubmitted) Interlocked.Increment(ref _skipped);
                 bitmap?.Dispose();
                 bitmap = decoder.DecodePooled(frame);
                 if (bitmap is null) return;
@@ -563,8 +606,10 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
                 try
                 {
                     frame = reader.DecodePointer(frame);
+                    bool replacing = output.Retained is not null && !output.Submitted;
                     var decoded = output.Decode(decoder, frame, receivedAt, client.Video.TransportName);
                     if (decoded is null) return;
+                    if (replacing) Interlocked.Increment(ref _skipped);
                     Metrics.Add("decode", decoded.DecodeMilliseconds);
                     ReadbackBytes += checked((long)decoded.Timing.ReadbackBytes);
                     output.ResetForGeneration(decoder);
@@ -631,7 +676,7 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
                 _lastSubmission = now;
                 if (bitmapMode) BitmapFrames++;
                 Submitted++;
-                Metrics.Frame(frame.Data.Length);
+                Metrics.Frame(0);
                 Metrics.Add("video_submit_latency", Stopwatch.GetElapsedTime(receivedAt).TotalMilliseconds);
                 client.ReportVideoPresentation(frame);
                 if (SubmissionForVerification is { } verify && client.ReadConfirmedPaths() is { } paths)

@@ -26,8 +26,13 @@ internal sealed class DesktopFiles : IAsyncDisposable
         _queue = new(_client, _lifetime.Token);
     }
 
+    private readonly FileLinkBudget _budget = new();
     internal void SetBitrate(int bitrate) =>
-        _client.SetLinkRateCeiling(FileTransferClient.LinkRateForVideoBitrate(bitrate));
+        _client.SetLinkRateCeiling(_budget.Reset(FileTransferClient.LinkRateForVideoBitrate(bitrate)));
+
+    internal void ObserveLink(double rtt, long drops) =>
+        _client.SetLinkRateCeiling(_budget.Observe(rtt, drops, _client.UploadedBytes + _client.DownloadedBytes));
+
     internal TransferQueueStatus Status => _queue.Status();
     internal bool Enabled => !_lifetime.IsCancellationRequested && _allowed() && _client.Active && _queue.Enabled;
 

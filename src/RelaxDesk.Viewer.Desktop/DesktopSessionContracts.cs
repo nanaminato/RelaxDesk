@@ -124,6 +124,7 @@ internal static class DesktopSessionContracts
         int opens = 0, tcpFrames = 0, udpFrames = 0;
         using var client = new SessionClient
         {
+            RequestedInitialVideoSettings = udp ? new(30, 8_000_000, 1) : null,
             Network = recover ? NetworkMode.Auto : udp ? NetworkMode.Udp : NetworkMode.Tcp,
             RequestQuicRecovery = recover,
             OfferMicrophone = true,
@@ -142,6 +143,7 @@ internal static class DesktopSessionContracts
         using var attempt = new DesktopAttempt(client, surface, action => Dispatcher.UIThread.Post(action),
             state => displayed.Writer.TryWrite(state!))
         {
+            AutomaticCeiling = client.RequestedInitialVideoSettings,
             SubmissionForVerification = !recover ? null : path =>
             {
                 if (path == SessionPath.DirectTcp) Interlocked.Increment(ref tcpFrames);
@@ -299,6 +301,16 @@ internal static class DesktopSessionContracts
                     throw new IOException("Authenticated attachment changed file contents");
             }
             finally { selection.Delete(true); }
+            if (udp)
+            {
+                while (!attempt.RequestQuality(30, 4_000_000)) await Task.Delay(25, token);
+                while (!attempt.InputReady) await Task.Delay(25, token);
+                if (attempt.CurrentBitrate != 4_000_000 || !attempt.RequestQuality(30, 8_000_000, automatic: true))
+                    throw new IOException("Manual quality or return to automatic rejected");
+                while (!attempt.InputReady) await Task.Delay(25, token);
+                if (attempt.CurrentBitrate != 8_000_000) throw new IOException("Automatic ceiling not restored");
+                Console.WriteLine("PASS manual and automatic quality with presented generations");
+            }
             await attempt.Disconnect();
             try { await running; } catch (OperationCanceledException) when (!token.IsCancellationRequested) { }
             Console.WriteLine("PASS password, full fingerprint, approval, synthetic input applied, display switch, shortcut, scoped upload and disconnect");
