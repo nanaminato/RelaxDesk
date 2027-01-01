@@ -38,6 +38,12 @@ internal sealed class Program : Application
     {
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
+            if (desktop.Args is ["--weak-network", var weakHost, var weakProfile])
+            {
+                desktop.MainWindow = SessionWindow.WeakNetwork(desktop, weakHost, weakProfile);
+                base.OnFrameworkInitializationCompleted();
+                return;
+            }
             if (desktop.Args is ["--signin-handoff-contracts" or "--input-marker-contracts"])
             {
                 desktop.MainWindow = SessionWindow.SignInContract(desktop, desktop.Args[0] == "--input-marker-contracts");

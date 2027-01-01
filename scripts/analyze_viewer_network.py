@@ -1,0 +1,112 @@
+"""Inspect real Viewer submissions and loopback impairment evidence per phase."""
+import json
+import math
+import sys
+from collections import Counter
+from pathlib import Path
+
+PROFILES = {"B": (250000, 60, .02), "C": (100000, 100, .05), "outage": (250000, 0, 1)}
+PHASES = {"baseline": 12, "impaired": 45, "recovery": 42}
+
+
+def gaps(begin, end, times):
+    edges = [begin, *times, end]
+    return max(b - a for a, b in zip(edges, edges[1:]))
+
+
+def traffic(row):
+    before, after = row["before"], row["after"]
+    def totals(snapshot):
+        values = Counter()
+        for relay in snapshot["udp"]:
+            for key in ("endpoint", "host"):
+                if not relay[key].startswith("127.0.0.1:"):
+                    raise ValueError("Non-loopback fixture")
+            for key in ("DownstreamBytes", "UpstreamBytes", "ReceivedPackets", "Dropped", "DelayQueueDrops",
+                        "DelayedPackets", "QueueMs", "ChargedBytes"):
+                values[key] += relay[key]
+        values["tcp"] = snapshot["tcp"]["DownstreamBytes"]
+        values["tcpCharged"] = snapshot["tcp"]["ChargedBytes"]
+        values["budget"] = snapshot["ChargedBytes"]
+        values["waitMs"] = snapshot["WaitMs"]
+        return values
+    delta = totals(after)
+    delta.subtract(totals(before))
+    if any(not math.isfinite(x) or x < 0 for x in delta.values()):
+        raise ValueError("Invalid relay counters")
+    return delta
+
+
+def analyze(rows):
+    if [r["phase"] for r in rows] != list(PHASES):
+        raise ValueError("Missing or unordered phases")
+    profile, viewer = rows[0]["networkProfile"], rows[0]["viewerVariant"]
+    rate, delay, loss = PROFILES[profile]
+    failures, coverage, phases = [], [], {}
+    previous = None
+    seen = set()
+    for row in rows:
+        name, begin, end = row["phase"], row["begin"], row["end"]
+        duration = (end - begin) / 1000
+        if (not PHASES[name] - .05 <= duration <= PHASES[name] + 1 or
+                previous is not None and begin != previous or
+                row["networkProfile"] != profile or row["viewerVariant"] != viewer):
+            raise ValueError("Invalid phase boundary or identity")
+        previous = end
+        samples = row["samples"]
+        if (any(not begin <= s["ms"] <= end for s in samples) or
+                any(a["ms"] > b["ms"] for a, b in zip(samples, samples[1:]))):
+            raise ValueError("Sample outside phase")
+        frames = [s for s in samples if "Sequence" in s]
+        pongs = [s for s in samples if "rtt" in s]
+        if len(frames) < 2 or len(pongs) < 2:
+            failures.append(name + " missing presentation or control")
+        if gaps(begin, end, [p["ms"] for p in pongs]) > 11000:
+            failures.append(name + " lost control heartbeat")
+        if gaps(begin, end, [f["ms"] for f in frames]) > 11000:
+            failures.append(name + " stalled presentation")
+        if any(not s["hardware"] or not s["sameSession"] or s["codec"] != "H264" for s in frames):
+            failures.append(name + " hardware or control session changed")
+        paths = Counter()
+        for f in frames:
+            identity = (f["revision"], f["VideoGeneration"], f["Sequence"])
+            if identity in seen:
+                failures.append(name + " repeated submission")
+            seen.add(identity)
+            paths[f["transport"]] += f["bytes"]
+            if not f["quality"] or min(f["Width"], f["Height"], f["bytes"]) <= 0:
+                raise ValueError("Missing frame evidence")
+        delta = traffic(row)
+        if (set(paths) - {"UDP", "TCP/TLS"} or delta["DownstreamBytes"] < .8 * paths["UDP"]
+                or delta["tcp"] < .8 * paths["TCP/TLS"]):
+            coverage.append(name + " unaccounted media")
+        if name == "impaired":
+            packets = delta["ReceivedPackets"]
+            if (not row["after"]["impaired"] or not delta["Dropped"] or packets < 10 or
+                    abs(delta["Dropped"] / packets - loss) > max(.015, 4 * math.sqrt(loss * (1-loss) / packets)) or
+                    delta["DelayQueueDrops"] or delta["budget"] > rate * (duration + .1) or
+                    abs(delta["budget"] - delta["ChargedBytes"] - delta["tcpCharged"]) > 4096 or
+                    delta["waitMs"] <= 0 or delta["tcpCharged"] < .8 * paths["TCP/TLS"] or
+                    delay and (delta["DelayedPackets"] < 100 or delta["ChargedBytes"] < .8 * paths["UDP"]
+                               or delta["QueueMs"] < (delay - 2) * delta["DelayedPackets"])):
+                coverage.append("IMPAIRMENT_NOT_APPLIED")
+            if profile in ("C", "outage") and not paths["TCP/TLS"] and not coverage:
+                failures.append("missing TCP fallback")
+        elif (not paths["UDP"] or sum(f["transport"] == "UDP" for f in frames) < 2 or
+              frames[-1]["transport"] != "UDP"):
+            failures.append(name + " missing QUIC")
+        rtts = sorted(p["rtt"] for p in pongs)
+        if any(not math.isfinite(x) or x < 0 for x in rtts):
+            raise ValueError("Invalid RTT")
+        phases[name] = dict(fps=len(frames)/duration, freezeMs=gaps(begin, end, [f["ms"] for f in frames]),
+                            controlGapMs=gaps(begin, end, [p["ms"] for p in pongs]),
+                            rttP95Ms=rtts[math.ceil(.95 * len(rtts))-1] if rtts else None,
+                            firstUdpMs=next((f["ms"]-begin for f in frames if f["transport"] == "UDP"), None),
+                            keyframes=sum(f["KeyFrame"] for f in frames), mediaBps=sum(paths.values())*8/duration,
+                            quality=frames[-1]["quality"] if frames else None, paths=paths, traffic=delta)
+    return dict(viewerVariant=viewer, networkProfile=profile, failures=failures, coverage=coverage, phases=phases)
+
+
+if __name__ == "__main__":
+    lines = Path(sys.argv[1]).read_text(encoding="utf-8-sig").splitlines()
+    print(json.dumps(analyze([json.loads(s[11:]) for s in lines if s.startswith("weak_phase ")]), allow_nan=False))

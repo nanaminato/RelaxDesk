@@ -7,6 +7,10 @@
     <ApplicationIcon>../RelaxDesk.Viewer/Assets/viewer.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../RelaxDesk.Smoke/Network/MediaLink.cs" Link="Verification/MediaLink.cs" />
+    <Compile Include="../RelaxDesk.Smoke/Network/UdpLossRelay.cs" Link="Verification/UdpLossRelay.cs" />
+    <Compile Include="../RelaxDesk.Smoke/Network/NetworkImpairmentRelay.cs" Link="Verification/NetworkImpairmentRelay.cs" />
+    <Compile Include="../RelaxDesk.Viewer/Verification/WeakNetworkProbe.cs" Link="Verification/WeakNetworkProbe.cs" />
     <Compile Include="../RelaxDesk.Viewer/Verification/SignInHost.cs" Link="Verification/SignInHost.cs" />
     <ProjectReference Include="../RelaxDesk.Windows/RelaxDesk.Windows.csproj" />
     <PackageReference Include="Avalonia.Desktop" Version="12.1.4" />

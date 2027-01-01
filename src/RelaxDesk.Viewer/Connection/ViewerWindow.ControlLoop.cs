@@ -133,6 +133,7 @@ public sealed partial class ViewerWindow
             long presentedAt = Stopwatch.GetTimestamp();
             Interlocked.Exchange(ref _lastPresentation, presentedAt);
             _connection.ReportVideoPresentation(frame);
+            window._weakProbe?.Frame(_connection, frame, gpu && hardwareDecoded, transport, window._videoSettingsSession?.Current);
             _blurTrace?.Presented(frame, presentedAt, _connection.VideoTransportRevision);
             if (gpu) Interlocked.Increment(ref _gpuFrames); else Interlocked.Increment(ref _cpuFrames);
             switch (gpu)
@@ -496,6 +497,7 @@ public sealed partial class ViewerWindow
             if (ViewerHeartbeat.Receive(_connection, packet, _stall, Interlocked.Read(ref _lastVideoReceived),
                 _roundTrip, _metrics, out bool validPong) is { } rtt)
             {
+                if (validPong) window._weakProbe?.Pong(rtt);
                 if (validPong) _networkProbe.Acknowledge(packet.Sequence);
                 Volatile.Write(ref _latestControlRtt, rtt);
                 var counters = _metrics.ReadCounters();

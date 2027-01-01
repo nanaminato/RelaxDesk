@@ -115,6 +115,8 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
     }
 
     internal Verification.InputMarkerProbe? MarkerProbe { get; init; }
+    internal Action<SessionClient, MediaFrame, bool, string?, VideoSettings?>? FrameForVerification { get; init; }
+    internal Action<double>? PongForVerification { get; init; }
     internal Action<SessionPath>? SubmissionForVerification { get; init; }
     internal Action? RemoteFilesAvailable { get; init; }
     internal DesktopFiles? Files { get; private set; }
@@ -486,8 +488,9 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
                     break;
                 case "pong-v2":
                     if (ViewerHeartbeat.Receive(client, packet, _stall, Interlocked.Read(ref _lastVideoReceived),
-                        _roundTrip, Metrics, out _) is { } rtt)
+                        _roundTrip, Metrics, out bool validPong) is { } rtt)
                     {
+                        if (validPong) PongForVerification?.Invoke(rtt);
                         ObserveLink(rtt);
                         if (client.SupportsMicrophone) post(() => { if (_attached) Microphone.ObserveQuality(rtt); });
                     }
@@ -523,12 +526,14 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
     private async Task Heartbeat()
     {
         using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(250));
-        long lastPing = Stopwatch.GetTimestamp();
+        // Count scheduled ticks. Comparing two observed timestamps can miss
+        // every fourth tick by a fraction of a millisecond and postpone pings.
+        int ticks = 0;
         while (await timer.WaitForNextTickAsync(Token))
         {
-            if (Stopwatch.GetElapsedTime(lastPing) >= ViewerHeartbeat.Interval(client))
+            if (++ticks * timer.Period >= ViewerHeartbeat.Interval(client))
             {
-                lastPing = Stopwatch.GetTimestamp();
+                ticks = 0;
                 Queue(sequence =>
                 {
                     _roundTrip.Sent(sequence);
@@ -706,6 +711,7 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
                 Metrics.Frame(0);
                 Metrics.Add("video_submit_latency", Stopwatch.GetElapsedTime(receivedAt).TotalMilliseconds);
                 client.ReportVideoPresentation(frame);
+                FrameForVerification?.Invoke(client, frame, !bitmapMode, output.Transport, _settings?.Current);
                 if (SubmissionForVerification is { } verify && client.ReadConfirmedPaths() is { } paths)
                     verify(paths.Video);
                 _audio?.VideoPresented(frame.Timestamp100Ns);

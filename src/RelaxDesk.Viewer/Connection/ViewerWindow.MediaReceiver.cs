@@ -273,7 +273,7 @@ public sealed partial class ViewerWindow
                 {
                     if (window._smoke?.GatewayProbe == true)
                         Console.WriteLine($"gateway_frame utc_ms={DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()} transport={_connection.Video.TransportName} sequence={frame.Sequence} key={frame.KeyFrame} bytes={frame.Data.Length}");
-                    string? transport = _autoRecoveryTest ? _connection.Video.TransportName : null;
+                    string? transport = _autoRecoveryTest || window._weakProbe is not null ? _connection.Video.TransportName : null;
 
                     stage = "media-validate";
                     long receivedAt = Stopwatch.GetTimestamp();

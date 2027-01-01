@@ -344,6 +344,7 @@ public sealed partial class ViewerWindow
                 }
                 if (_autoRecoveryTest && Interlocked.Increment(ref _quicAttempts) == 1)
                     throw new IOException("Injected initial UDP connection failure");
+                if (window._weakProbe is { } probe) return probe.Connect(endpoint, certificate);
                 return WindowsQuicDatagrams.Connect(endpoint, certificate);
             }
 

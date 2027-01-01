@@ -1,0 +1,68 @@
+import unittest
+
+from analyze_viewer_network import analyze, PHASES
+
+
+class NetworkEvidence(unittest.TestCase):
+    def setUp(self):
+        self.rows = []
+        begin = 0
+        for name, seconds in PHASES.items():
+            fault = name == "impaired"
+            end = begin + seconds * 1000
+            samples = []
+            for ms in range(begin + 200, end, 1000):
+                samples.append(dict(ms=ms, Sequence=ms, VideoGeneration=1, revision=0,
+                                    Width=1280, Height=720, quality={"Bitrate": 1000000}, KeyFrame=False,
+                                    hardware=True, sameSession=True, codec="H264", transport="UDP", bytes=1000))
+                samples.append(dict(ms=ms+20, rtt=60 if fault else 1))
+            def counters(total):
+                charged = total if fault else 0
+                relay = dict(endpoint="127.0.0.1:1", host="127.0.0.1:2", DownstreamBytes=total,
+                             UpstreamBytes=total, ReceivedPackets=total//100, Dropped=charged//5000,
+                             DelayQueueDrops=0, DelayedPackets=charged//100-charged//5000,
+                             QueueMs=(charged//100-charged//5000)*60, ChargedBytes=charged)
+                return dict(udp=[relay], tcp=dict(DownstreamBytes=0, ChargedBytes=0), ChargedBytes=charged,
+                            impaired=fault, WaitMs=charged/100)
+            self.rows.append(dict(begin=begin, end=end, phase=name, viewerVariant="wpf", networkProfile="B",
+                                  samples=samples, before=counters(0), after=counters(seconds*1000)))
+            begin = end
+
+    def test_edges(self):
+        result = analyze(self.rows)
+        self.assertFalse(result["coverage"] or result["failures"])
+        self.rows[-1]["samples"] = self.rows[-1]["samples"][:-6]
+        self.assertEqual(analyze(self.rows)["phases"]["recovery"]["freezeMs"], 3800)
+
+    def test_bypass(self):
+        self.rows[1]["after"]["udp"][0]["DownstreamBytes"] = 0
+        self.assertTrue(analyze(self.rows)["coverage"])
+
+    def test_no_loss(self):
+        self.rows[1]["after"]["udp"][0]["Dropped"] = 0
+        self.assertIn("IMPAIRMENT_NOT_APPLIED", analyze(self.rows)["coverage"])
+
+    def test_control_without_frames(self):
+        self.rows[1]["samples"] = self.rows[1]["samples"][1::2]
+        self.assertTrue(analyze(self.rows)["failures"])
+
+    def test_frames_without_control(self):
+        self.rows[1]["samples"] = self.rows[1]["samples"][::2]
+        self.assertTrue(analyze(self.rows)["failures"])
+
+    def test_control_replacement(self):
+        self.rows[-1]["samples"][0]["sameSession"] = False
+        self.assertTrue(analyze(self.rows)["failures"])
+
+    def test_repeated_frame(self):
+        samples = self.rows[0]["samples"]
+        samples[2]["Sequence"] = samples[0]["Sequence"]
+        self.assertTrue(analyze(self.rows)["failures"])
+
+    def test_missing_recovery(self):
+        with self.assertRaises(ValueError):
+            analyze(self.rows[:2])
+
+
+if __name__ == "__main__":
+    unittest.main()

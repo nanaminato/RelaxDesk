@@ -530,7 +530,7 @@ internal sealed partial class SessionWindow : Window
                 OpenRecoveryIceVideo = handoff is not null || relay is null ? null :
                     (preference, index) => LibjuiceIceVideoPath.TryOpen(preference, stunAttempt: index),
                 Network = guest is not null || temporaryTcp || !available && preferred == NetworkMode.Auto ? NetworkMode.Tcp : preferred,
-                ConnectQuic = available ? WindowsQuicDatagrams.Connect : null,
+                ConnectQuic = !available ? null : _weakProbe is null ? WindowsQuicDatagrams.Connect : _weakProbe.Connect,
                 RequestQuicRecovery = auto || recover,
                 RecoverDirectQuicAfterTcpReconnect = recover,
                 RecoverIceAfterTcpReconnect = handoff is null && recover && relay is not null && LibjuiceIceVideoPath.Available,
@@ -564,6 +564,8 @@ internal sealed partial class SessionWindow : Window
                 syncClipboard: smoke is null && _clipboard.IsChecked == true)
             {
                 MarkerProbe = _inputMarkerProbe,
+                FrameForVerification = _weakProbe is null ? null : _weakProbe.Frame,
+                PongForVerification = _weakProbe is null ? null : _weakProbe.Pong,
                 AutomaticCeiling = client.RequestedInitialVideoSettings,
                 RemoteFilesAvailable = () =>
                 {

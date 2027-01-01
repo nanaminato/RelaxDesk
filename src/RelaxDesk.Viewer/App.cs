@@ -280,6 +280,9 @@ public sealed class App : Application
                         case ["--reconnect-gpu-contracts"]:
                             ViewerWindow.VerifyReconnectGpu(app);
                             break;
+                        case ["--weak-network", var weakHost, var weakProfile]:
+                            ViewerWindow.VerifyWeakNetwork(app, weakHost, weakProfile);
+                            break;
                         case ["--input-marker-contracts"]:
                             ViewerWindow.VerifySignInHandoff(app, inputMarker: true);
                             break;
