@@ -1,6 +1,6 @@
 using System.Runtime.InteropServices;
 
-namespace RelaxDesk.Viewer.Input;
+namespace RelaxDesk.Windows.Viewer;
 
 internal static class RemoteKeyboardKeys
 {
