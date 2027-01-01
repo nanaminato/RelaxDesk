@@ -1,3 +1,4 @@
+using RelaxDesk.Windows.Audio;
 using RelaxDesk.Core.Media;
 using RelaxDesk.Core.Rendezvous;
 using RelaxDesk.Core.Input;
@@ -168,6 +169,7 @@ internal sealed partial class SessionWindow : Window
             finally { input.Text = ""; }
         };
         ConfigureTransfers();
+        ConfigureMicrophone();
         var shortcuts = new MenuFlyout();
         foreach (var (shortcut, label) in new (RemoteShortcut, string)[]
         {
@@ -231,14 +233,14 @@ internal sealed partial class SessionWindow : Window
                 details.Text = "";
             }
         };
-        var controls = new WrapPanel { IsVisible = false, Children = { full, zoom, quality, sendText, sendShortcut, _transfer, _cancelTransfer, audio, statistics, _screens } };
+        var controls = new WrapPanel { IsVisible = false, Children = { full, zoom, quality, sendText, sendShortcut, _transfer, _cancelTransfer, audio, _microphoneButton, _muteMic, _micGain, statistics, _screens } };
         var bar = new StackPanel
         {
             Margin = new Thickness(14, 10),
             Spacing = 8,
             Children =
             { new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10,
-                Children = { _stop, _status } }, controls, details, _fileStatus }
+                Children = { _stop, _status } }, controls, details, _fileStatus, _micStatus }
         };
         DockPanel.SetDock(bar, Dock.Top);
         Content = new DockPanel { Children = { bar, new Grid { Children = { home, _video } } } };
@@ -440,6 +442,7 @@ internal sealed partial class SessionWindow : Window
                 VideoBootstrapStalled = auto ? () => active?.BootstrapStalled() == true : null,
                 ProtectControlOnVideoFallback = auto && route is null,
                 RequestPointerCompression = true,
+                OfferMicrophone = smoke is null && MicrophoneOpusEncoder.IsPackaged,
                 OpenDeviceKey = key is null ? null : () => new ECDsaCng(key),
                 RequestTotp = ct => Dispatcher.UIThread.InvokeAsync(() => Totp(ct))
             };
@@ -524,6 +527,7 @@ internal sealed partial class SessionWindow : Window
                 if (connectedAt != 0 && attempt.Received > 0 && Stopwatch.GetElapsedTime(connectedAt) >= TimeSpan.FromSeconds(30))
                     recovery.Stable();
                 _current = null;
+                RefreshMicrophone();
                 _transfer.IsEnabled = true;
                 _fileStatus.IsVisible = _cancelTransfer.IsVisible = false;
                 _fileStatus.Text = "";
@@ -539,6 +543,7 @@ internal sealed partial class SessionWindow : Window
                 if (active is null || _current != active || active.Token.IsCancellationRequested || state is null) return;
                 _status.Text = state.Unavailable ? "显示器不可用，请切换显示器" : active.BitmapFrames > 0 ? "已连接 · 兼容显示" : "已连接 · H.264";
                 _stop.Content = "断开";
+                RefreshMicrophone();
                 _screens.Children.Clear();
                 foreach (var id in state.Allowed)
                 {

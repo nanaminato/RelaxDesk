@@ -60,6 +60,7 @@ internal static class DesktopSessionContracts
         using var host = Process.Start(start) ?? throw new IOException("Synthetic host failed to start");
         using var key = CngKey.Create(CngAlgorithm.ECDsaP256);
         using var client = new SessionClient { Network = udp ? NetworkMode.Udp : NetworkMode.Tcp,
+            OfferMicrophone = true,
             ConnectQuic = udp ? WindowsQuicDatagrams.Connect : null,
             OpenDeviceKey = () => new ECDsaCng(key) };
         var displayed = Channel.CreateUnbounded<DisplaySessionInfo>();
@@ -125,6 +126,18 @@ internal static class DesktopSessionContracts
             surface.RenderInvalidated = attempt.Redraw;
             running = attempt.Run();
             var first = await WaitDisplay();
+            // test-displays never allows capture. Exercise only the status command.
+            if (attempt.CanCapture || !attempt.CanQueryMicrophone) throw new IOException("Unexpected microphone grant");
+            var status = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            bool registered = false;
+            attempt.ToggleMicrophone(() =>
+            {
+                if (attempt.Microphone.Lifetime is null) status.TrySetResult();
+            }, () => registered = true, () => { });
+            await status.Task.WaitAsync(TimeSpan.FromSeconds(5), token);
+            if (registered || attempt.Microphone.Capture is not null || attempt.Microphone.Status != "Microphone.Unsupported")
+                throw new IOException("Unexpected status-only microphone result");
+            Console.WriteLine("PASS unavailable microphone query without capture");
             var target = first.Allowed.First(id => id != first.Selected);
             surface.FocusInput();
             SendMessageW(surface.Handle, 0x100, 65, 0x1e0001);

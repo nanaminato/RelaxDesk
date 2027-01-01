@@ -111,6 +111,7 @@ internal sealed class Program : Application
     private static async Task CheckWindow(Window window, VideoHost video)
     {
         window.Activate();
+        CheckMicrophoneNotifications(window);
         await Task.Delay(350);
         var surface = video.Surface;
         var hwnd = surface.Handle;
@@ -128,5 +129,37 @@ internal sealed class Program : Application
         window.Content = null;
         await Task.Delay(250);
         if (surface.Handle != 0 || IsWindow(hwnd)) throw new InvalidOperationException("Child still attached");
+    }
+
+    private static void CheckMicrophoneNotifications(Window window)
+    {
+        var monitor = new DesktopMicrophoneMonitor();
+        var microphone = new Windows.Viewer.ViewerMicrophone();
+        var hwnd = window.TryGetPlatformHandle()?.Handle ?? throw new IOException("Missing session HWND");
+        var id = (nint)(Windows.Session.WindowsSessionAccess.Read().SessionId ?? throw new IOException("Missing session"));
+        const int change = 0x02B1;
+        monitor.Start(window, microphone);
+        try
+        {
+            foreach (var reason in new[] { 2, 4, 6, 7, 9, 11 })
+            {
+                using var pending = new CancellationTokenSource();
+                microphone.Lifetime = pending;
+                microphone.TerminalStatus = null;
+                SendMessageW(hwnd, change, reason, id + 1);
+                SendMessageW(hwnd, change, 8, id);
+                if (pending.IsCancellationRequested) throw new IOException("Unrelated notification stopped the microphone");
+                SendMessageW(hwnd, change, reason, id);
+                SendMessageW(hwnd, change, 8, id);
+                if (!pending.IsCancellationRequested || microphone.TerminalStatus != "Microphone.LocalDesktopUnavailable")
+                    throw new IOException("Microphone was not revoked");
+            }
+        }
+        finally { monitor.Stop(); }
+        using var detached = new CancellationTokenSource();
+        microphone.Lifetime = detached;
+        SendMessageW(hwnd, change, 7, id);
+        if (detached.IsCancellationRequested) throw new IOException("Stale microphone hook");
+        Console.WriteLine("PASS Avalonia microphone session revocation, unlock and unsubscription without capture");
     }
 }

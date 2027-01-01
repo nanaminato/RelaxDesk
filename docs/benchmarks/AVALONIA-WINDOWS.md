@@ -18,6 +18,20 @@ dotnet publish src/RelaxDesk.Viewer.Desktop -c Release -r win-x64 --no-self-cont
 
 选择局域网直连，填写 Host 地址、端口和登录信息。用可信渠道核对完整 SHA-256 指纹，再由 Host 批准。保存电脑会保留用户名、目标和已核对的指纹。密码仅在本次连接使用。移除设备可撤销本机保存的信任。设备库与 WPF 分开。剪贴板默认为关闭，勾选后本次连接可双向同步文字、HTML、图片，可能覆盖本机内容。请用测试账户验证。
 
+### 可选麦克风
+
+仅当发布目录有可用的 opus.dll 时才通告麦克风能力。准备好仓库的 Opus 构建产物后可另行发布。保留原始 A/B/C 对照包的依赖组合。
+
+~~~powershell
+$opus = (Resolve-Path build/opus/codec).Path
+dotnet publish src/RelaxDesk.Viewer.Desktop -c Release -r win-x64 --no-self-contained -o build/mic/C "-p:DesktopOpusDirectory=$opus"
+dotnet build/mic/C/RelaxDesk.Viewer.Desktop.dll --hwnd-contracts
+~~~
+
+发布会将 OPUS-COPYING.txt 放入 ThirdParty。麦克风默认关闭，需主动点击「启用麦克风」并取得 Host 授权，使用默认输入端点。可调整增益、静音或停止。每次连接独立，解锁或重连后不会自动重启。WPF 和 Avalonia 共用请求、响应校验、Opus 采集和自适应码率处理。
+
+WPF 工具栏与 Avalonia 子窗口测试均通过合成 Windows 会话通知的撤销、解锁及解绑检查。TCP/TLS 和 UDP 视频会话均在 Host 不可用状态查询后继续完成切屏、模拟输入和上传。未采集真实音频，未验证虚拟驱动、实际授权成功、热插拔、真实锁屏及长时同步。输入设备切换 UI 尚未迁移。
+
 ### 文件传输
 
 连接获批后，选择工具栏的「文件传输」。文件操作需要 Host 同时授予文件传输和文件剪贴板权限，不要求开启自动文字同步。
@@ -35,7 +49,7 @@ dotnet publish src/RelaxDesk.Viewer.Desktop -c Release -r win-x64 --no-self-cont
 | 1B 连接 | 合成回环 Host 在 TCP/TLS 和 UDP 下分别通过密码、指纹、设备证明、审批、模拟键盘、切屏期间拒绝输入、恢复输入与断开。TCP 另测拒绝指纹、拒绝审批、等待审批时取消，均未呈现或接受输入。实际双机 LAN、接管后不抢回仍待测 |
 | 1B 图形 | 真实子 HWND、调整大小、销毁、按键路由通过。H.264 GPU 和兼容显示均有冒烟记录。仍需验证隐藏恢复、设备丢失、重连快照、旧画面清除、长时资源回收与混合 DPI |
 | 1C 设备 | 本地搜索、历史排序、指纹变化、撤销、过期写入、跨 Relay 目录隔离已有实现，其中信任存储有自动化。TOTP、Relay 激活和设备 ID 查询、自动重连待联机验证。缺少完整 Relay 管理、缩略图、国际化、访客及无人值守接续 |
-| 1C 操作 | 已接入切屏、全屏、缩放、画质、文字发送、统计、系统音频和可选剪贴板。组合键菜单复用 15 组 Core 定义，TCP 和 UDP 均已验证切屏后 Alt+Tab 四个模拟输入事件到达。独立多屏窗口、麦克风仍缺。未实测物理 IME、负坐标、拖动、音频热插拔、同步和 Windows Shell 双向粘贴 |
+| 1C 操作 | 已接入切屏、全屏、缩放、画质、文字发送、统计、系统音频和可选剪贴板。组合键菜单复用 15 组 Core 定义，TCP 和 UDP 均已验证切屏后 Alt+Tab 四个模拟输入事件到达。独立多屏窗口仍缺。未实测物理 IME、负坐标、拖动、音频热插拔、同步和 Windows Shell 双向粘贴 |
 | 1C 发布 | 尚未验证干净安装、升级、卸载、第三方声明及原生依赖完整性。保留现有 WPF 包，退出预览后可直接运行 WPF |
 
 ## 自动化复跑

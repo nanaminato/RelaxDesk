@@ -34,6 +34,21 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
         return last != 0 && !_paused && _visible && _recovery.IsStalled(Stopwatch.GetElapsedTime(last));
     }
     private readonly PressedRemoteInputs _held = new();
+    internal ViewerMicrophone Microphone { get; } = new();
+    internal bool CanCapture => _attached && client.SupportsMicrophone;
+    internal bool CanQueryMicrophone => _attached && client.MicrophoneUnavailable is not null;
+    private long _pingSequence, _pingAt;
+
+    internal void ToggleMicrophone(Action changed, Action register, Action unregister)
+    {
+        if (!_attached || Token.IsCancellationRequested) return;
+        Microphone.Toggle(client, Token, packet =>
+        {
+            // MicrophoneControl carries its own monotonically increasing request ID.
+            lock (_order) return !_stopping && !Token.IsCancellationRequested && _send.Writer.TryWrite(packet);
+        }, changed, register, unregister);
+    }
+
     internal Action? RemoteFilesAvailable { get; init; }
     internal DesktopFiles? Files { get; private set; }
     private readonly AccessGate _filePermissions = new();
@@ -213,6 +228,8 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
                 {
                     if (RemoteFilesAvailable is { } notify && Files?.Enabled == true) post(notify);
                 }), _permissions, Token);
+        Microphone.Status = client.SupportsMicrophone ? "Microphone.Off" :
+            ViewerMicrophone.StatusResource(client.MicrophoneUnavailable);
         _attached = true;
         Task[] tasks = [
             Task.Run(Write),
@@ -237,6 +254,7 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
             _stop.Cancel();
             try { await Task.WhenAll(tasks); }
             catch (Exception) when (tasks.All(t => t.IsCompleted)) { /* first terminal task above owns the result */ }
+            await Microphone.End();
             if (Files is not null) await Files.DisposeAsync();
             if (_audio is not null) await _audio.DisposeAsync();
             if (_clipboard is not null) await _clipboard.DisposeAsync();
@@ -277,12 +295,21 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
                     break;
                 case "component-unavailable-v5":
                     throw new InvalidDataException("Invalid component notice");
+                case MicrophoneControl.Offer or MicrophoneControl.Status:
+                    if (Microphone.Accepts(packet, client))
+                        post(() => { if (_attached) Microphone.HandleReply(packet); });
+                    break;
                 case TcpVideoRebindProtocol.Offer:
                     await client.RebindVideo(packet, Token);
                     break;
                 case "pong-v2":
                     _stall.Acknowledge(packet.Sequence, Environment.TickCount64, packet.VideoQueue is { Depth: > 0 });
                     client.ObserveControlPong(packet);
+                    if (packet.Sequence == Interlocked.Read(ref _pingSequence) && client.SupportsMicrophone)
+                    {
+                        double elapsed = Stopwatch.GetElapsedTime(Interlocked.Read(ref _pingAt)).TotalMilliseconds;
+                        post(() => { if (_attached) Microphone.ObserveQuality(elapsed); });
+                    }
                     break;
                 case "display-state-v2" or "display-topology-v2":
                     if (packet.DisplayState is not { } state || packet != new Packet(packet.Kind, DisplayState: state))
@@ -316,7 +343,12 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
         int ticks = 0;
         while (await timer.WaitForNextTickAsync(Token))
         {
-            if (++ticks % 4 == 0) Queue(sequence => new("ping-v2", sequence, QueryVideoQueue: true));
+            if (++ticks % 4 == 0) Queue(sequence =>
+            {
+                Interlocked.Exchange(ref _pingAt, Stopwatch.GetTimestamp());
+                Interlocked.Exchange(ref _pingSequence, sequence);
+                return new("ping-v2", sequence, QueryVideoQueue: true);
+            });
             bool enabled = _visible && !_paused && Submitted != 0;
             if (enabled)
             {
