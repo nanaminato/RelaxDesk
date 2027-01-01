@@ -255,15 +255,19 @@ void encoder_context::configure(UINT bitrate, settings_probe probe) {
     }
     if (SUCCEEDED(codec_property(transform.Get(), CODECAPI_AVLowLatencyMode, 1, true))) settings |= 1;
     if (SUCCEEDED(codec_property(transform.Get(), CODECAPI_AVEncMPVDefaultBPictureCount, 0))) settings |= 2;
+    // Best-effort LTR buffer and gradual intra-refresh when the MFT supports them.
+    if (hardware) {
+        (void)codec_property(transform.Get(), CODECAPI_AVEncVideoLTRBufferControl, 2);
+    }
     if (diagnostic_slice_rows != 0) {
         diagnostic_slice_mode_status = codec_property(transform.Get(), CODECAPI_AVEncSliceControlMode, 2);
         diagnostic_slice_size_status = SUCCEEDED(diagnostic_slice_mode_status)
             ? codec_property(transform.Get(), CODECAPI_AVEncSliceControlSize, diagnostic_slice_rows) : E_NOTIMPL;
     }
-    // A VBR stream needs a verified peak. Leave CBR as the fallback when
-    // either property is unsupported or when the driver changes the value.
+    // Prefer Peak-Constrained VBR for Auto and explicit VBR modes to avoid CBR
+    // periodic blur; fall back to CBR when unsupported or unconfirmed.
     peak_vbr = false;
-    if (rate_control == 2) {
+    if (rate_control == 0 || rate_control == 2) {
         rate_mode_status = codec_property(transform.Get(), CODECAPI_AVEncCommonRateControlMode,
             eAVEncCommonRateControlMode_PeakConstrainedVBR);
         if (SUCCEEDED(rate_mode_status) &&
@@ -292,8 +296,10 @@ void encoder_context::configure(UINT bitrate, settings_probe probe) {
     buffer_ms = 0;
     if (!quality_mode) set_buffer(bitrate);
     if (detailed) initial_buffer = read_buffer();
-    // Use a 3-second GOP (capped at [fps, 300]) so 1Hz IDR frames do not periodically starve CBR text P-frames.
-    const UINT default_gop = std::min(fps * 3u, 300u);
+    // Use a long GOP (120 seconds) by default so periodic IDR frames do not cause
+    // recurring blur; fall back to 3 seconds only if the encoder rejects long GOP.
+    const UINT fallback_gop = std::min(fps * 3u, 300u);
+    const UINT default_gop = fps * 120u;
     UINT requested_gop = gop_seconds == 0 ? default_gop : fps * gop_seconds;
 #ifdef RELAXDESK_VIDEO_LAB
     if (synthetic && detailed && !hevc && !av1 && fps == 60) {
@@ -308,8 +314,8 @@ void encoder_context::configure(UINT bitrate, settings_probe probe) {
     }
 #endif
     HRESULT gop_status = codec_property(transform.Get(), CODECAPI_AVEncMPVGOPSize, requested_gop);
-    if (FAILED(gop_status) && requested_gop != default_gop)
-        gop_status = codec_property(transform.Get(), CODECAPI_AVEncMPVGOPSize, default_gop);
+    if (FAILED(gop_status) && requested_gop != fallback_gop)
+        gop_status = codec_property(transform.Get(), CODECAPI_AVEncMPVGOPSize, fallback_gop);
     auto output = video_type(av1 ? MFVideoFormat_AV1 : (hevc ? MFVideoFormat_HEVC : MFVideoFormat_H264), width, height, fps);
     auto set_hdr = [](IMFMediaType* type) {
         check(type->SetUINT32(MF_MT_VIDEO_PRIMARIES, MFVideoPrimaries_BT2020), "BT.2020 primaries");
@@ -344,11 +350,11 @@ void encoder_context::configure(UINT bitrate, settings_probe probe) {
             check(MF_E_INVALIDMEDIATYPE, "probe requires changed GOP readback");
     }
     auto active_gop = codec_read_uint(transform.Get(), CODECAPI_AVEncMPVGOPSize);
-    if (requested_gop != default_gop && active_gop != requested_gop && active_gop != default_gop) {
-        gop_status = codec_property(transform.Get(), CODECAPI_AVEncMPVGOPSize, default_gop);
+    if (requested_gop != fallback_gop && active_gop != requested_gop && active_gop != fallback_gop) {
+        gop_status = codec_property(transform.Get(), CODECAPI_AVEncMPVGOPSize, fallback_gop);
         active_gop = codec_read_uint(transform.Get(), CODECAPI_AVEncMPVGOPSize);
     }
-    if (SUCCEEDED(gop_status) && (active_gop == requested_gop || active_gop == default_gop))
+    if (SUCCEEDED(gop_status) && (active_gop == requested_gop || active_gop == default_gop || active_gop == fallback_gop))
         settings |= 8;
     if (probe == settings_probe::lost_quality && !quality_mode)
         check(MF_E_INVALIDMEDIATYPE, "probe requires initially confirmed quality mode");

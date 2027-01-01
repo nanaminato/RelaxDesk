@@ -29,16 +29,18 @@ public static class VideoExperiencePresets
             RgbLossless = false,
             H264444 = chroma444,
             EncoderPreference = encoder,
-            VideoGopSeconds = preset is VideoExperiencePreset.LowBandwidth or VideoExperiencePreset.Compatibility
+            VideoGopSeconds = preset == VideoExperiencePreset.Compatibility
                 ? 0 : VideoProfile.MaximumGopSeconds,
-            QsvIntraRefresh = preset is not (VideoExperiencePreset.LowBandwidth or VideoExperiencePreset.Compatibility),
+            QsvIntraRefresh = preset != VideoExperiencePreset.Compatibility,
             VideoQualityQp = 0,
             VideoRateControl = preset switch
             {
-                VideoExperiencePreset.Motion => VideoRateControlPreference.ConstrainedVariableBitrate,
                 VideoExperiencePreset.Compatibility => VideoRateControlPreference.ConstantBitrate,
                 _ => VideoRateControlPreference.Auto
             },
+            AdaptiveVideoReorder = preset != VideoExperiencePreset.Compatibility,
+            PredictionParityBudgetPercent = preset == VideoExperiencePreset.Compatibility ? 0 : 6,
+            HybridTextRefinement = preset is not (VideoExperiencePreset.Motion or VideoExperiencePreset.Compatibility),
             DecodeMode = decode,
             Gpu = gpu,
             Zoom = 100

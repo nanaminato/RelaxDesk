@@ -45,14 +45,14 @@ public sealed record ViewerPreferences
     public bool AutomaticVideoQuality { get; init; }
     public AutomaticQualityPreference AutomaticQualityPreference { get; init; }
     public bool AutomaticResolutionReduction { get; init; } = true;
-    public bool AdaptiveVideoReorder { get; init; }
-    public int PredictionParityBudgetPercent { get; init; }
+    public bool AdaptiveVideoReorder { get; init; } = true;
+    public int PredictionParityBudgetPercent { get; init; } = 6;
     public SystemAudioQuality AudioQuality { get; init; }
     public VideoCodecPreference CodecPreference { get; init; }
     public bool RgbLossless { get; init; }
     public bool H264444 { get; init; }
     public bool Hevc444 { get; init; }
-    public bool HybridTextRefinement { get; init; }
+    public bool HybridTextRefinement { get; init; } = true;
     public ChromaBackendPreference ChromaBackend { get; init; } = ChromaBackendPreference.InProcess;
     public AutoCodecPriority AutoCodecPriority { get; init; } = AutoCodecPriority.Av1HevcH264;
     public string? MicrophoneDeviceId { get; init; }
