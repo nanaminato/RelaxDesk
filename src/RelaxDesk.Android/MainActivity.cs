@@ -375,12 +375,17 @@ public sealed partial class MainActivity : Activity
     View InflatePcCard(LayoutInflater inflater, ViewGroup parent, SavedHostEntry entry, ThemePalette p, int thumbGen)
     {
         var card = inflater.Inflate(Resource.Layout.item_pc_card, parent, false)!;
-        card.Background = AndroidTheme.MakeInteractive(p.CardBackground, Dp(12), p.RippleColor, p.CardStroke, Dp(1));
+        card.Background = AndroidTheme.MakeRounded(p.CardBackground, Dp(8), p.CardStroke, Dp(1));
         card.Elevation = p.IsLight ? Dp(1) : 0f;
 
         var previewFrame = card.FindViewById<FrameLayout>(Resource.Id.card_preview_frame)!;
-        previewFrame.Background = AndroidTheme.MakeRounded(p.AccentSubtleBg, Dp(8), p.CardStroke, Dp(1));
-        previewFrame.ClipToOutline = true;
+        previewFrame.SetBackgroundColor(p.AccentSubtleBg);
+        var tint = new global::Android.Graphics.Drawables.GradientDrawable(
+            global::Android.Graphics.Drawables.GradientDrawable.Orientation.TlBr,
+            [0x22FFFFFF, 0x152563EB]);
+        previewFrame.AddView(new View(this) { Background = tint }, 0, new FrameLayout.LayoutParams(-1, -1));
+        card.Foreground = new global::Android.Graphics.Drawables.RippleDrawable(
+            ColorStateList.ValueOf(p.RippleColor), null, AndroidTheme.MakeRounded(Color.White, Dp(8)));
 
         var badge = card.FindViewById<ImageView>(Resource.Id.card_pc_badge)!;
         badge.ImageTintList = ColorStateList.ValueOf(p.AccentSubtleText);
@@ -415,25 +420,38 @@ public sealed partial class MainActivity : Activity
         nameView.SetTextColor(p.PrimaryText);
 
         var routeView = card.FindViewById<TextView>(Resource.Id.card_pc_route)!;
-        routeView.Text = entry.Relay is { } relay
-            ? AndroidStrings.Format("Directory.RelaySelected", relay.DeviceId)
-            : $"{entry.Host}:{entry.Port}";
+        routeView.Text = entry.Relay?.DeviceId ?? $"{entry.Host}:{entry.Port}";
         routeView.SetTextColor(p.SecondaryText);
+        if (entry.Relay is { } relay)
+            routeView.ContentDescription = AndroidStrings.Format("Directory.RelaySelected", relay.DeviceId);
 
         var detailView = card.FindViewById<TextView>(Resource.Id.card_pc_detail)!;
-        detailView.Text = "";
-        detailView.SetTextColor(p.SecondaryText);
+        detailView.Background = AndroidTheme.MakeRounded(Color.ParseColor("#CC162334"), Dp(14));
+        SetCardStatus(detailView, thumbView, "Devices.Unknown");
         if (presenceScan is { } scan)
-            _ = UpdatePresence(entry, detailView, scan.Token);
+            _ = UpdatePresence(entry, detailView, thumbView, scan.Token);
 
-        var editBtn = card.FindViewById<ImageButton>(Resource.Id.card_btn_edit)!;
-        editBtn.ContentDescription = AndroidStrings.Get("edit");
-        editBtn.ImageTintList = ColorStateList.ValueOf(p.SecondaryText);
-        editBtn.Background = AndroidTheme.MakeInteractive(Color.Transparent, Dp(20), p.RippleColor);
-        editBtn.Click += (_, _) =>
+        var more = card.FindViewById<ImageButton>(Resource.Id.card_btn_edit)!;
+        more.ContentDescription = AndroidStrings.Get("more_options");
+        more.ImageTintList = ColorStateList.ValueOf(p.SecondaryText);
+        more.Background = AndroidTheme.MakeInteractive(Color.Transparent, Dp(24), p.RippleColor);
+        more.Click += (_, _) =>
         {
-            if (entry.Relay is not null) ShowDirectoryDialog(entry);
-            else ShowHostDialog(entry);
+            var menu = new PopupMenu(this, more);
+            menu.DismissEvent += (_, _) => menu.Dispose();
+            var options = menu.Menu!;
+            options.Add(0, 1, 0, AndroidStrings.Get("connect_btn"));
+            options.Add(0, 2, 1, AndroidStrings.Get("edit"));
+            menu.MenuItemClick += (_, args) =>
+            {
+                if (args.Item?.ItemId == 1) LaunchSession(entry);
+                else if (args.Item?.ItemId == 2)
+                {
+                    if (entry.Relay is not null) ShowDirectoryDialog(entry);
+                    else ShowHostDialog(entry);
+                }
+            };
+            menu.Show();
         };
 
         card.Click += (_, _) => LaunchSession(entry);
@@ -472,7 +490,28 @@ public sealed partial class MainActivity : Activity
         badge.Visibility = ViewStates.Gone;
     }
 
-    async Task UpdatePresence(SavedHostEntry entry, TextView detail, CancellationToken cancellation)
+    void SetCardStatus(TextView detail, ImageView preview, string key, TimeSpan? roundTrip = null)
+    {
+        var (label, color) = key switch
+        {
+            "Devices.DirectOnline" or "Devices.Online" => ("Devices.CardOnline", "#90EE90"),
+            "Devices.DirectOffline" or "Devices.Offline" => ("Devices.CardOffline", "#D3D3D3"),
+            "Devices.Unverified" => ("Devices.CardUnverified", "#FFD700"),
+            "Devices.Checking" => (key, "#87CEFA"),
+            _ => (key, "#D3D3D3")
+        };
+        int size = Dp(7);
+        var dot = AndroidTheme.MakeRounded(Color.ParseColor(color), size / 2f);
+        dot.SetBounds(0, 0, size, size);
+        detail.SetCompoundDrawablesRelative(dot, null, null, null);
+        detail.Text = AndroidStrings.Get(label);
+        detail.ContentDescription = AndroidStrings.Get(key) +
+            (roundTrip is { } rtt ? $" · RTT {rtt.TotalMilliseconds:F1} ms" : "");
+        detail.TooltipText = detail.ContentDescription;
+        preview.Alpha = key is "Devices.DirectOffline" or "Devices.Offline" ? 0.6f : 1f;
+    }
+
+    async Task UpdatePresence(SavedHostEntry entry, TextView detail, ImageView preview, CancellationToken cancellation)
     {
         DeviceRelayTarget[] routes = entry.Relay is { } relay &&
             entry.PathPreference is ConnectionPathPreference.Automatic or ConnectionPathPreference.RelayOnly
@@ -488,9 +527,7 @@ public sealed partial class MainActivity : Activity
             RecentDirectAddress(entry) is { } discovered && !endpoints.Contains(discovered))
             endpoints = [discovered, .. endpoints];
         if (routes.Length == 0 && endpoints.Length == 0) return;
-        var palette = AndroidTheme.GetPalette(this);
-        detail.Text = "● " + AndroidStrings.Get("Devices.Checking");
-        detail.SetTextColor(palette.SecondaryText);
+        SetCardStatus(detail, preview, "Devices.Checking");
         try
         {
             TimeSpan? directRoundTrip = null;
@@ -518,18 +555,7 @@ public sealed partial class MainActivity : Activity
                 directResult == "Devices.Unverified" || directoryResult == "Devices.Unverified" ? "Devices.Unverified" :
                 directoryResult ?? directResult ?? "Devices.Unknown";
             if (!cancellation.IsCancellationRequested)
-            {
-                detail.Text = "● " + AndroidStrings.Get(result) +
-                    (result == "Devices.DirectOnline" && directRoundTrip is { } rtt
-                        ? $" · RTT {rtt.TotalMilliseconds:F1} ms" : "");
-                detail.SetTextColor(result switch
-                {
-                    "Devices.DirectOnline" or "Devices.Online" => palette.SuccessSubtleText,
-                    "Devices.Unverified" => palette.WarningSubtleText,
-                    "Devices.DirectOffline" or "Devices.Offline" => palette.DangerSubtleText,
-                    _ => palette.SecondaryText
-                });
-            }
+                SetCardStatus(detail, preview, result, result == "Devices.DirectOnline" ? directRoundTrip : null);
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
 

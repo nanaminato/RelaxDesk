@@ -2,6 +2,10 @@
   "code": "en",
   "displayName": "English",
   "strings": {
+    "Devices.CardOnline": "Online",
+    "Devices.CardOffline": "Offline",
+    "Devices.CardUnverified": "Unverified",
+    "Devices.CardConnect": "Connect",
     "Devices.RememberPromptCredential": "Remember my credentials",
     "Directory.ConnectRelay": "Connect via Relay",
     "Directory.UseDirect": "Use IP or hostname",

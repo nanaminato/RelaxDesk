@@ -1,4 +1,7 @@
 {
+  "Devices.CardOnline": "オンライン",
+  "Devices.CardOffline": "オフライン",
+  "Devices.CardUnverified": "未確認",
   "Devices.AddDirectoryAlias": "別名を追加",
   "Devices.AdditionalAddresses": "追加アドレス（ポート付き、1 行に 1 件）",
   "Devices.AdditionalAddressesInvalid": "ポート付きの異なるアドレスを 15 件まで入力してください。",

@@ -1,4 +1,7 @@
 {
+  "Devices.CardOnline": "En ligne",
+  "Devices.CardOffline": "Hors ligne",
+  "Devices.CardUnverified": "Non vérifié",
   "Devices.AddDirectoryAlias": "Ajouter un alias",
   "Devices.AdditionalAddresses": "Adresses supplémentaires (hôte:port, une par ligne)",
   "Devices.AdditionalAddressesInvalid": "Saisissez jusqu’à 15 adresses distinctes avec leur port.",

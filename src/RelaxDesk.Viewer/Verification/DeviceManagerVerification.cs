@@ -231,7 +231,8 @@ public sealed partial class ComputerManagerWindow
                     "dual-route device can be exported without dropping either route");
 
                 var offline = device with { Id = Guid.NewGuid(), Name = "Offline Workstation", Endpoint = new("127.0.0.1", 1),
-                    Preferences = device.Preferences with { FramesPerSecond = 60, Network = 1, Gpu = false, VideoMaximumHeight = 720 }, Favorite = true };
+                    Preferences = device.Preferences with { FramesPerSecond = 60, Network = 1, Gpu = false, VideoMaximumHeight = 720,
+                        AdaptiveVideoReorder = false, PredictionParityBudgetPercent = 0 }, Favorite = true };
                 await window.Write(() => window._library.Save(offline, password, true));
                 var second = fixtureStore.Load()!.Entries.Single(entry => entry.Id == offline.Id);
                 credentialIds.Add(second.CredentialId!.Value);
@@ -301,7 +302,20 @@ public sealed partial class ComputerManagerWindow
                 Check(window.importConnection.IsEnabled && window.importConnection.IsVisible, "connection file import is available");
                 window._detailId = device.Id;
                 window.UpdateDetails();
+                var example = (Card)window.devices.Items[0];
+                example.Thumbnail = new DrawingImage(new GeometryDrawing(
+                    new LinearGradientBrush(Colors.Teal, Colors.MidnightBlue, 35), null,
+                    new RectangleGeometry(new Rect(0, 0, 320, 240))));
+                example.SetStatus("Online", TimeSpan.FromMilliseconds(12));
+                Check(example.Badge == Strings.Get("Devices.CardOnline") && example.Status.Contains("RTT"),
+                    "compact device status retains detailed latency");
                 Snapshot("cards.png");
+                var previews = Children<DevicePreview>(window.devices).ToArray();
+                Check(previews.Length == 2 && previews.All(p => p.ActualWidth > 0 &&
+                    Math.Abs(p.ActualHeight - p.ActualWidth * 9 / 16) <= 1 && p.Clip is not null),
+                    "device previews are 16:9 with clipped corners");
+                Check(Children<Image>(window.devices).Any(i => i.Source == example.Thumbnail &&
+                    i.Stretch == Stretch.UniformToFill), "thumbnail fills the preview without distortion");
                 var anchor = Children<Button>(window.devices).First(button => button.Style == window.FindResource("DeviceMoreButton"));
                 var flyout = window.ShowDeviceMenu(anchor, System.Windows.Controls.Primitives.PlacementMode.Bottom, keyboard: true)
                     ?? throw new IOException("Device flyout did not open");
@@ -317,6 +331,7 @@ public sealed partial class ComputerManagerWindow
                     "device flyout offers connection file export");
                 flyout.IsOpen = false;
                 window.search.Text = "Office";
+                await Until(() => !window._searchDebounce.IsEnabled);
                 Check(window.devices.Items.Count == 1, "search matches one device");
                 window.search.Clear();
                 window.favorites.IsChecked = true;
@@ -341,7 +356,7 @@ public sealed partial class ComputerManagerWindow
                 {
                     var reorder = (CheckBox)editor.FindName("adaptiveVideoReorder");
                     var parity = (ComboBox)editor.FindName("predictionParityBudget");
-                    Check(reorder.IsChecked == false && Equals(parity.SelectedValue, 0), "UDP options default to off");
+                    Check(reorder.IsChecked == false && Equals(parity.SelectedValue, 0), "editor loads saved disabled UDP options");
                     reorder.IsChecked = true;
                     parity.SelectedValue = 6;
                     ((TextBox)editor.FindName("port")).Text = "2";

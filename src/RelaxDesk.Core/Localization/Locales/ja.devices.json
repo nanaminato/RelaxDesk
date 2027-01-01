@@ -2,6 +2,10 @@
   "code": "ja",
   "displayName": "日本語",
   "strings": {
+    "Devices.CardOnline": "オンライン",
+    "Devices.CardOffline": "オフライン",
+    "Devices.CardUnverified": "未確認",
+    "Devices.CardConnect": "接続",
     "Devices.RememberPromptCredential": "資格情報を保存する",
     "Directory.ConnectRelay": "Relay 経由で接続",
     "Directory.UseDirect": "IP またはホスト名を使用",

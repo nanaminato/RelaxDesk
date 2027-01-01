@@ -2,6 +2,10 @@
   "code": "es",
   "displayName": "Español",
   "strings": {
+    "Devices.CardOnline": "En línea",
+    "Devices.CardOffline": "Sin conexión",
+    "Devices.CardUnverified": "Sin verificar",
+    "Devices.CardConnect": "Conectar",
     "Devices.RememberPromptCredential": "Recordar mis credenciales",
     "Directory.ConnectRelay": "Conectar mediante Relay",
     "Directory.UseDirect": "Usar IP o nombre de host",

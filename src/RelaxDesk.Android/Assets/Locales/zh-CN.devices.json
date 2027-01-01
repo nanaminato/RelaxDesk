@@ -1,4 +1,7 @@
 {
+  "Devices.CardOnline": "在线",
+  "Devices.CardOffline": "离线",
+  "Devices.CardUnverified": "未核实",
   "Devices.AddDirectoryAlias": "添加别名",
   "Devices.AdditionalAddresses": "备用地址（每行一个，需带端口）",
   "Devices.AdditionalAddressesInvalid": "请输入最多 15 个不重复的地址，每个地址都需带端口。",

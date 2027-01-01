@@ -2,6 +2,10 @@
   "code": "fr",
   "displayName": "Français",
   "strings": {
+    "Devices.CardOnline": "En ligne",
+    "Devices.CardOffline": "Hors ligne",
+    "Devices.CardUnverified": "Non vérifié",
+    "Devices.CardConnect": "Se connecter",
     "Devices.RememberPromptCredential": "Mémoriser mes identifiants",
     "Directory.ConnectRelay": "Connexion via Relay",
     "Directory.UseDirect": "Utiliser l’IP ou le nom d’hôte",

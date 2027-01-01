@@ -472,6 +472,7 @@ public sealed partial class ComputerManagerWindow : Window
             AutomaticResolutionReduction = before.AutomaticResolutionReduction != after.AutomaticResolutionReduction ? after.AutomaticResolutionReduction : saved.AutomaticResolutionReduction,
             AutomaticVideoQuality = before.AutomaticVideoQuality != after.AutomaticVideoQuality ? after.AutomaticVideoQuality : saved.AutomaticVideoQuality,
             AdaptiveVideoReorder = before.AdaptiveVideoReorder != after.AdaptiveVideoReorder ? after.AdaptiveVideoReorder : saved.AdaptiveVideoReorder,
+            HybridTextRefinement = before.HybridTextRefinement != after.HybridTextRefinement ? after.HybridTextRefinement : saved.HybridTextRefinement,
             PredictionParityBudgetPercent = before.PredictionParityBudgetPercent != after.PredictionParityBudgetPercent ? after.PredictionParityBudgetPercent : saved.PredictionParityBudgetPercent,
             ClipboardFileLimit = before.ClipboardFileLimit != after.ClipboardFileLimit ? after.ClipboardFileLimit : saved.ClipboardFileLimit,
             Zoom = before.Zoom != after.Zoom ? after.Zoom : saved.Zoom
@@ -832,6 +833,9 @@ public sealed partial class ComputerManagerWindow : Window
         public string FavoriteMark => Device.Favorite ? "\uE735" : "";
         private string _status = "";
         public string Status => _status;
+        public string Badge { get; private set; } = "";
+        public bool IsOffline { get; private set; }
+        public Brush DotBrush { get; private set; } = Brushes.LightGray;
         public Brush StatusColor { get; private set; } = ResolveStatusBrush("");
         private ImageSource? _preview = thumbnail;
         public ImageSource? Thumbnail
@@ -849,6 +853,24 @@ public sealed partial class ComputerManagerWindow : Window
             bool textChanged = _status != text;
             bool colorChanged = !ReferenceEquals(StatusColor, nextColor);
             _status = text;
+            Badge = key switch
+            {
+                "Online" => Strings.Get("Devices.CardOnline"),
+                "Offline" => Strings.Get("Devices.CardOffline"),
+                "Unverified" => Strings.Get("Devices.CardUnverified"),
+                _ => text
+            };
+            DotBrush = key switch
+            {
+                "Online" or "Connected" => Brushes.LightGreen,
+                "Checking" or "Connecting" => Brushes.LightSkyBlue,
+                "Unverified" or "Failed" => Brushes.Gold,
+                _ => Brushes.LightGray
+            };
+            IsOffline = key == "Offline";
+            PropertyChanged?.Invoke(this, new(nameof(Badge)));
+            PropertyChanged?.Invoke(this, new(nameof(DotBrush)));
+            PropertyChanged?.Invoke(this, new(nameof(IsOffline)));
             StatusColor = nextColor;
             if (textChanged) PropertyChanged?.Invoke(this, new(nameof(Status)));
             if (colorChanged) PropertyChanged?.Invoke(this, new(nameof(StatusColor)));

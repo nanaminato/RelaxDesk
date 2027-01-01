@@ -2,6 +2,10 @@
   "code": "zh-CN",
   "displayName": "简体中文",
   "strings": {
+    "Devices.CardOnline": "在线",
+    "Devices.CardOffline": "离线",
+    "Devices.CardUnverified": "未核实",
+    "Devices.CardConnect": "连接",
     "Devices.RememberPromptCredential": "记住我的凭据",
     "Directory.ConnectRelay": "通过 Relay 连接",
     "Directory.UseDirect": "使用 IP 或域名",
