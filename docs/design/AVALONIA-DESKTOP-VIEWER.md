@@ -6,55 +6,57 @@
 
 新增可独立启动的 RelaxDesk.Viewer.Desktop，目标为 Windows x64、Linux x64 和 macOS arm64，其他架构按原生依赖验证结果扩展。保留现有 WPF Viewer 和 Android 客户端的入口、配置、发布包、更新和支持路径。新端显式选择构建和安装，不接管默认启动命令、文件关联、设备身份或已保存的凭据。Host、Relay、线协议和默认编码参数保持不变。本期不迁移 Android UI，不做 iOS 或跨平台 Host。
 
-以 [Windows 使用指南](../guides/VIEWER-UI.md) 为桌面功能基准。首个可运行版本只验证完整连接与呈现链路。每个平台按功能记录“已验证 / 降级 / 未支持 / 未测”和证据，达到第 5 节要求后才标为功能对齐。现有客户端永久可独立构建，不设替换里程碑。
+以 [Windows 使用指南](../guides/VIEWER-UI.md) 为桌面功能基准。首个可运行版本只验证完整连接与呈现链路。每个平台按功能记录“已验证 / 降级 / 未支持 / 未测”和证据，达到第 5 节要求后才标为功能对齐。现有客户端保持可独立构建，不设替换里程碑。
 
-## 2. 从现有代码开始
+## 2. 首个交付只新增一个项目
 
-以下路径相对 src/。先跟踪调用关系和依赖，再提取最小的可测逻辑。
+在 src/RelaxDesk.Viewer.Desktop 使用仓库稳定 .NET 11 工具链和稳定 Avalonia。通用目标 net11.0 引用 RelaxDesk.Core，Windows 构建选 net11.0-windows 并条件引用 RelaxDesk.Windows。平台代码先放项目内目录。非 Windows 在干净环境验证依赖图和发布包不需要 WindowsDesktop、WPF 或 Windows DLL。不要引用 WPF 可执行项目。
 
-| 现有入口 | 实施动作 |
-| --- | --- |
-| RelaxDesk.Core 中的 SessionClient、ConnectionRecovery、AutoFallbackVideoChannel | 直接调用。保留身份验证、候选路径选择、重连、可靠流和数据报协商。不要在 UI 中写第二个连接状态机。 |
-| RelaxDesk.Viewer/Connection/ViewerWindow.SessionSetup.cs、ViewerWindow.MediaReceiver.cs | 以 RunAsync、BuildSessionClient 和收帧循环为入口，标出访问窗口、Dispatcher、计时器和 Win32 的点。先用测试固定行为，只提取两端实际共用的编排，保留原 WPF 回调。 |
-| RelaxDesk.Core/Display/DisplayViewerSession.cs、RelaxDesk.Android.Media/AndroidDisplaySession.cs | 复用前者的显示器授权、拓扑和代次判断，后者仅作生命周期参考。保持 AcceptFrame 与 Presented 的时序。 |
-| RelaxDesk.Windows/Media/MediaDecoder.cs、D3D11Renderer.cs、RelaxDesk.Viewer/Rendering/DisplayGpuOutput.cs | Windows 先复用 DecodeSurface、DecodedSurface 和按 HWND 创建渲染器的流程。检查原生库复制、位数和设备依赖。只复用不依赖 WPF 的部分。 |
-| RelaxDesk.Viewer 下的 Rendering/DisplayInput.cs、Audio/AudioSession.cs、Audio/MicrophoneSession.cs、Transfers/FileSession.cs、Clipboard/RichClipboardInput.cs | 分离消息处理和系统调用，沿用已有授权与会话绑定。保留 WPF 特有窗口操作，避免把 Windows 类型加入通用接口。 |
+1. 先记录 WPF 基线，用现有测试固定拒绝授权、切屏、旧帧、重连、接管与断开行为。跟踪 RelaxDesk.Viewer/Connection 下 ViewerWindow.SessionSetup.cs 的 RunAsync、BuildSessionClient 和 ViewerWindow.MediaReceiver.cs 的收帧循环。标出 Dispatcher、控件、窗口句柄和诊断回调的边界。
+2. 直接使用 Core 的 SessionClient、ConnectionRecovery、AutoFallbackVideoChannel、DisplayViewerSession 和现有画质策略。沿用 KeyFrameRecovery、VideoStallRecovery、乱序等待、冗余保护和恢复节流。每个会话保留一个媒体接收者、一套恢复决策。UI 负责交互和低频状态，禁止复制整份 ViewerWindow 或另写选路、重连、画质状态机。
+3. 无 UI 的通用逻辑按实际调用点移入 Core，Windows 专用部分放 RelaxDesk.Windows。先用窄回调替换确实阻碍复用的窗口访问，WPF 保留原行为。优先公开 API，核对 InternalsVisibleTo 后仅调整必要边界。两个客户端确有共享且不适合放入 Core 的代码时，再评估 Viewer.Core。暂不引入 SDL、插件系统、通用 GPU 资源模型或第二事件循环。
+4. 做到真实 LAN 会话可用。地址输入、完整指纹核对、登录、批准或 TOTP、取消、H.264 硬解首帧、独立光标、键鼠、全屏、切屏与断开均可操作。首次仅在内存保留凭据，禁止静默信任或记录敏感数据。并行验证其他平台媒体与依赖探针，探针失败不阻塞 Windows 对照。
 
-新增项目使用仓库稳定 .NET 11 工具链、稳定 Avalonia 和现有依赖管理方式。共享代码走 net11.0，只有 Windows 构建选择 net11.0-windows 并条件引用 RelaxDesk.Windows。逐 RID 检查依赖图和发布目录，Linux/macOS 不加载 WindowsDesktop、WPF 或 Windows DLL。Windows 若需隔离 WPF 依赖，优先隔离小型适配层。
+## 3. Avalonia 与原生视频区域
 
-通用协议与已有策略继续放在 RelaxDesk.Core。只有在 WPF 和新端均需共享、且不适合放进协议核心的实际逻辑出现时，才增加无 UI 依赖的 RelaxDesk.Viewer.Core。禁止复制整份 ViewerWindow 或强制 Android 迁移。平台代码先按目录组织，不预建插件系统、第二事件循环、SDL 或通用 GPU 抽象。
+共享层只传现有媒体帧、视口和目标变化，接收能力、提交结果与错误。平台持有解码器、纹理、同步对象及呈现器。优先原生直呈，必要时评估 GPU 内复制。只有原生宿主无法满足嵌入要求时才验证 Avalonia GPU 导入、同步与释放成本。CPU 上传为明确记录的兼容路径。
 
-## 3. 首个端到端任务
+### Windows 先复用原有管线
 
-1. 在现有 WPF 上记录同一 Host 的基线。为授权拒绝、切屏期间旧帧、断开及重连增加可重复测试。先检查现有测试与 Smoke 覆盖。
-2. 在新入口实现最小地址输入、指纹核对、登录、批准或 TOTP、取消和错误反馈。沿用现有信任规则。首次只需会话内凭据，平台安全存储可用后才允许持久化。不得静默信任证书或记录密码、令牌和剪贴板内容。
-3. Windows 先做真实 LAN 会话。由 Avalonia NativeControlHost 承载专用子 HWND，创建后绑定原有 D3D11Renderer。保持视频区域与工具栏分区，验证焦点、菜单和弹窗可用。只在确需同层叠加且测得资源互操作可用时尝试合成纹理导入。
-4. 完成 H.264 硬解、首帧显示、独立光标、键鼠回传、全屏、切屏和主动断开。诊断输出包含实际解码器、渲染后端、回读字节、队列深度、丢弃原因、首帧和资源计数。先与 WPF 对照，再扩大 UI 范围。
-5. 同期在 Linux、macOS 各做一次最小原生验证，使用同一段测试码流验证解码到显示，另测真实 SessionClient 的 TLS、QUIC 数据报、ICE 动态库加载。记录缺失符号、后端能力及回退路径，避免到界面完成后才发现平台阻塞。
+- 对照 RelaxDesk.Viewer/Rendering/NativeVideoHost.cs。WPF 保留 HwndHost，Avalonia 使用 NativeControlHost，在创建回调中将父 HWND 交给现有 GraphicsDiagnostics.CreateChildWindow，返回子 HWND 的平台句柄。两个宿主共享子窗口创建、消息处理和清理逻辑。WPF 的 WndProc 不会自动迁移，Avalonia 必须显式接入子窗口消息，销毁前解除挂钩，定义唯一销毁方。按物理像素同步尺寸、DPI、焦点及可见性。
+- 直接调用 RelaxDesk.Windows/Media 下 MediaDecoder.DecodeSurface → DecodedSurface → D3D11Renderer(surface.Surface, childHwnd)。按兼容设备和目标复用渲染器，沿用 DisplayGpuOutput 的多目标管理。保留 NativePointerDecoder 对元数据的顺序处理及系统光标路径。复用 Win32 扫描码、捕获与焦点丢失处理，避免 Avalonia 与 Win32 重复发送。验证形状、热点和静态画面移动。
+- 沿用 MediaReceiver 的 retained、retainedSubmitted、重绘信号、Busy 有界重试、延迟提交、设备恢复和重连快照。窗口变化时重画保留表面，不重复报告首帧。参考现有释放顺序，按解码表面池约束归还旧帧。不得默认新增帧队列、渲染线程或逐帧 Dispatcher 调用。
+- 普通工具栏与视频分区。全屏先测独立 Popup 的遮挡、焦点、快捷键和多屏定位，必要时用独立工具窗。显示重连遮罩前隐藏或解绑视频目标，复用已有快照。菜单开合不得反复重建交换链或改变远端分辨率。
 
-## 4. 视频与资源所有权
+### Linux 与 macOS 各验证一条路径
 
-会话持有连接、取消源和工作任务，窗口只提供显示目标、输入与低频状态。每个会话只有一个接收者和一套恢复策略。沿用 KeyFrameRecovery、VideoStallRecovery 和现有自动画质、乱序等待、冗余保护。保持现有默认 GOP、码率、弱网预算与关键帧节流。UI 线程不做网络等待、解码或逐帧位图绑定。
-
-- 平台后端同时管理解码器和呈现器。输入沿用现有媒体帧与元数据契约，输出只向共享层报告已提交的帧代次、耗时和错误。设备指针、纹理及同步对象留在本后端。异步解码按输出对应的帧标识关联代次，不能使用当前输入帧的代次。
-- 保证解码参考链完整。仅对已解码且可独立显示的结果保留最新一个待呈现帧，另计硬解内部队列和 GPU 在途资源。增量 RGB、光标形状和元数据先按序合并。不可随意丢弃压缩预测帧或增量块。
-- 显示前再次核对连接实例、目标有效性及显示代次。只有当前目标成功提交后才调用 Presented(generation)。隐藏、忙、失败、过期和仅解码均不确认。提交不代表屏幕发光。切屏按 Ready 门控输入，旧连接回调不得触碰新窗口。
-- 每个输出表面有唯一释放责任。覆盖、取消、失败及正常呈现均须回收，GPU 使用中按后端同步机制延迟归还。复用既有资源计数和 FullFrameReadbackBytes。常规硬解路径目标为全帧 CPU 回读 0，不宣称所有平台零拷贝。
-- 目标销毁前阻止新提交，在所属线程解绑并等待相关 GPU 工作安全结束。最小化保留会话并限制积压。恢复、设备丢失、跨 GPU 拖动时重建所需资源，必要时走已有关键帧恢复。断开时停止输入、释放按键、取消并观察工作任务、清空持有帧、释放设备和连接。避免 UI 线程同步等待依赖 Dispatcher 的任务。
-
-| 平台 | 优先验证 | 失败处理 |
+| 平台 | 首先跑通 | 必须验证 |
 | --- | --- | --- |
-| Windows | 现有解码表面与 D3D11Renderer 共用兼容设备，覆盖混合 DPI 和子窗口重建 | 复用已有 CPU 路径，明确记录原因 |
-| Linux | 先验证 X11/XWayland 下 VA-API → dma-buf → EGL，核对格式、modifier、同步与设备。原生 Wayland 单独验证合成、子表面和输入，不能套用 HWND。NVIDIA 另测 NVDEC 互操作 | 导入失败先测 GPU 内复制，再评估有界上传或软件解码。分开报告 X11 与 Wayland |
-| macOS | VideoToolbox → CVPixelBuffer → CVMetalTextureCache → Metal，原生 NSView/CAMetalLayer。核对显示缩放、颜色范围及异步回调寿命 | 禁用失败能力，按现有协商回退或明确报错 |
+| Linux x64 | X11/XWayland 下由 Avalonia 宿主提供原生子窗口，VA-API → dma-buf → EGLImage → OpenGL ES，先测 Intel、AMD | EGL 窗口配置、平面偏移与步幅、modifier、设备一致性、同步及文件描述符归还。原生 Wayland 单独探测宿主、子表面或合成导入、缩放和输入，不假设存在 XID。NVIDIA/NVDEC 后置 |
+| macOS arm64 | 在主线程创建并挂载 NSView/CAMetalLayer，VideoToolbox → CVPixelBuffer → CVMetalTextureCache → Metal | 按 backing scale 设置 drawableSize，核对颜色范围与矩阵。无 drawable 时避免忙等。命令完成前保留像素缓冲和纹理，处理异步回调晚到 |
 
-只声明实际可用的编码档次。按 H.264 4:2:0、HEVC、4:4:4、RGB 无损分别验证，另核对现有 HDR/Main10 条件。HEVC 失败优先沿控制通道请求 H.264 恢复。显式无损或高色度要求不可静默降质。RGB 独立走现有解压与分块更新。新增 FFmpeg 等依赖前检查构建选项、授权、第三方声明和分发体积。
+先用同一测试码流验证实际呈现，再接真实 Host。记录硬解、GPU 复制、CPU 回读及软件回退的实际路径。按现有协商逐项验证 H.264、HEVC、AV1、两种 4:4:4、RGB 无损和 HDR/Main10。区分解码失败与呈现故障，复用 RejectAv1、RejectHevc、RejectHdr 和 RecoverGpu 的决策，禁止因窗口暂时不可见而降级编码。显式无损或高色度不可静默降质。增量 RGB 和光标元数据按序合并后才允许跳过中间显示。
+
+## 4. 正确性与原生依赖
+
+### 帧身份与资源归还
+
+1. 先验证 Windows DecodeGpu 返回表面是否严格对应本次输入。现有 DecodeSurface 用当前输入构造结果，不能直接套用到延迟输出后端。同步契约成立时原样复用。异步后端优先随 API 回传原帧上下文，包含连接实例、解码代次、显示代次、序号、元数据和接收时间。仅无上下文接口时使用经过唯一性验证的有界映射，处理无输出、重复时间戳、取消、冲刷和晚到回调。不得按最近一次输入猜测。
+2. 沿用现有接收路径，在解码前按 DisplayViewerSession.AcceptFrame 校验。输出时再次核对连接、解码实例、目标和显示代次，沿用现有 Ready 输入门控。仅当前有效目标成功提交后调用 Presented(generation)。Busy、隐藏、过期或只完成解码均不确认。目标重建后即使显示代次未变，也须验证当前目标可交互。提交时间不等于发光时间。
+3. 保持压缩参考链，待显示结果只保留最新有效帧，分别统计硬解内部和 GPU 在途资源。覆盖、失败和取消均由唯一所有者回收。异步回调失效后仍要释放其资源。最小化限制积压，恢复时重画或走既有关键帧恢复。
+4. 窗口解绑先撤销目标、阻止新提交，在渲染所属线程停止对旧句柄的访问并确认解绑，再由 UI 宿主销毁一次。关闭前主动发起解绑，意外销毁也要使旧任务失效，防止句柄复用。GPU 在途资源依后端完成信号归还。禁止 UI 与渲染线程相互同步等待。仅换窗口不关闭连接。会话结束时先释放按键和捕获，再取消并观察工作任务，排空回调、释放表面、设备与连接。
+
+### 先排除无法加载的依赖
+
+- RelaxDesk.Core/Audio/OpusNative.cs 当前在 Windows 判断后排除非 Android 平台。补 Linux/macOS 真实版本与编解码探测，保留现有两端行为，失败按协商回退 PCM。
+- RelaxDesk.Core/Transport/LibjuiceIceVideoPath.cs 核对 juice.dll、libjuice.so 和 macOS 实际打包的 dylib 名称、架构及加载路径。复用已有程序集解析器，避免重复注册。用候选收集和实际建链验证。
+- 先审计 MobileQuicDatagrams 与 relaxdesk_quic_client 的 ABI、Android 专用依赖、编译与取消语义。可移植时直接复用，名称不影响选择。分别验证数据报、可靠流和 Relay 的现有实现，不假定移动数据报库提供可靠流。新增原生库前检查授权、第三方声明和分发体积。
 
 ## 5. 后续交付顺序和验收
 
 | 阶段 | 可交付结果 | 退出条件 |
 | --- | --- | --- |
-| A | 第 3 节 Windows 纵向验证及其他平台探针 | 真实 Host 完成授权、首帧、输入、断开。提供 WPF 对照，注明其他平台阻塞。不能只提交空项目 |
+| A | 第 2–4 节 Windows 纵向验证及其他平台探针 | 真实 Host 完成授权、首帧、输入、断开。提供 WPF 对照，注明其他平台阻塞。不能只提交空项目 |
 | B | Linux、macOS 真实会话 | 各自完成 A 的流程，验证分辨率变化、设备重建、键盘布局、鼠标、全屏、DPI、光标热点、YUV 色彩和静态功耗 |
 | C | 完整连接管理 | 主机列表、缩略图、历史、国际化、登录、信任撤销、无人值守接续、访客、Relay 列表与激活、仅设备 ID 连接、候选路径、自动重连与抢占。被接管后不能抢回 |
 | D | 桌面会话功能 | 画质菜单和统计、多屏拓扑与独立窗口、原尺寸及缩放、快捷键、组合键、IME、系统音频、按权限启用的麦克风、剪贴板、文件及文件夹传输逐项对照 |
@@ -72,8 +74,10 @@ B–D 期间主要检查以下边界。
 
 按 [基准指南](../BENCHMARKS.md)、[路线图](../ROADMAP.md) 和 [弱网恢复](WEAK-NETWORK-RECOVERY.md) 保存原始结果。以下是建议门槛，尚无新端实测数据。
 
-1. 无硬件测试覆盖伪呈现器延迟输出、乱序回调、切屏、断线重连、窗口提前销毁、取消与重复释放。断言旧代次不确认、无重复关键帧风暴、已租用表面最终全部归还。沿用 RelaxDesk.Tests 的 Display 和 Transport 用例及 RelaxDesk.Smoke，避免另建测试框架。
+1. 无硬件测试覆盖伪呈现器延迟输出、乱序回调、切屏、断线重连、窗口提前销毁、取消与重复释放。模拟输入 100 无输出、101 返回 100、切屏后旧回调、Busy 后无新帧重绘和同值句柄复用。断言旧代次不确认、无重复关键帧风暴、已租用表面最终全部归还。沿用 RelaxDesk.Tests 的 Display 和 Transport 用例及 RelaxDesk.Smoke，避免另建测试框架。
 2. 同机同 Host、分辨率、编码器、GOP、码率、刷新率和网络条件，对照 WPF 与新端。1080p60 必测，1440p60、4K60 按硬件能力记录。静止文本、连续滚动、拖动窗口及视频各重复至少三次。记录提交帧率、帧间隔 P95/P99、解码与呈现耗时、掉帧、CPU/GPU、内存、显存和回读字节。独立测输入到发光，禁止相加分段 P95。目标为同机输入到发光 P95 增量不超过一个刷新周期。
+   同时记录每帧新增 Dispatcher 调用、托管分配、GPU 在途数量和空闲功耗。常规硬解目标为全帧回读 0、无新增完整像素缓冲分配，结合 FullFrameReadbackBytes 和解码读回统计检查。截图、重连 Snapshot 和诊断读回单列。静态桌面仅移动光标时不应触发完整视频重解码。
+
 3. 以正常 LAN、1 Mbit/s 瓶颈、3% 丢包、100 ms RTT 分别对照，再组合并加入文件传输和 UDP 短时中断。区分链路限速与编码目标。记录控制 RTT、最长冻结、恢复用时、关键帧次数、可读性和实际总流量。重复出现回退或停帧恶化时先定位，禁止提高默认码率掩盖差异。
 4. 反复切屏、最小化、关闭、取消和重连 100 次，连续运行两小时。检查后台任务、句柄、显存和原生资源是否稳定，静态画面不持续无效重绘。分别回测原 WPF 与 Android 对同一 Host 的授权、首帧、输入、文件和弱网恢复。
 5. 每阶段提交实际执行的构建与测试命令、环境、日志摘要、性能对照、已知降级和未测项。缺少硬件时提交可复跑探针及手测步骤，保留未测状态。若出现信任降级、错误代次输入、资源泄漏或旧端回归，停止扩大范围，先修复或回退该次共享提取。新入口应可单独禁用。
