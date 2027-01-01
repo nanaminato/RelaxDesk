@@ -1,15 +1,22 @@
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)][string]$BaselineViewer,
-    [Parameter(Mandatory)][string]$SharedWpfViewer,
+    [string]$BaselineViewer,
+    [string]$SharedWpfViewer,
     [Parameter(Mandatory)][string]$AvaloniaViewer,
     [Parameter(Mandatory)][string]$OutputDirectory,
-    [ValidateSet('Quick','Standard','Final')][string]$Profile = 'Quick',
+    [ValidateSet('Quick','Standard','Final','Soak')][string]$Profile = 'Quick',
+    [ValidateRange(15,14400)][int]$SoakSeconds = 7200,
     [ValidateRange(120,1800)][int]$Frames = 120,
     [string]$HostPath = "$PSScriptRoot/../src/RelaxDesk.Host/bin/Release/net11.0-windows/RelaxDesk.Host.dll",
     [string]$SmokePath = "$PSScriptRoot/../src/RelaxDesk.Smoke/bin/Release/net11.0-windows/RelaxDesk.Smoke.dll"
 )
 $ErrorActionPreference = 'Stop'
+if ($Profile -eq 'Soak') {
+    & "$PSScriptRoot/benchmark-viewer-soak.ps1" -AvaloniaViewer $AvaloniaViewer -HostPath $HostPath -OutputDirectory $OutputDirectory -Seconds $SoakSeconds
+    exit $LASTEXITCODE
+}
+if (!$BaselineViewer -or !$SharedWpfViewer) { throw 'Provide both WPF packages for comparisons' }
+if ($SoakSeconds -ne 7200) { throw 'Only standalone Soak supports a diagnostic duration override' }
 # Functional and performance subsets cannot confer release eligibility on their own.
 Import-Module "$PSScriptRoot/RelaxDesk.Benchmark.psm1" -Force
 $root = (Resolve-Path "$PSScriptRoot/..").Path
@@ -66,7 +73,7 @@ try {
     $report.fixtureBinaries = @(Get-FileHash -LiteralPath $HostPath,$SmokePath)
     $report.revision = git -C $root rev-parse HEAD
     $report.frames = $Frames
-    $report.scripts = @(Get-FileHash -LiteralPath $PSCommandPath,"$PSScriptRoot/benchmark-renderers.ps1","$PSScriptRoot/measure-resources.ps1","$PSScriptRoot/summarize-renderers.py","$PSScriptRoot/compare_viewer_samples.py","$PSScriptRoot/benchmark-viewer-replay.ps1","$PSScriptRoot/benchmark-viewer-cycles.ps1")
+    $report.scripts = @(Get-FileHash -LiteralPath $PSCommandPath,"$PSScriptRoot/benchmark-renderers.ps1","$PSScriptRoot/measure-resources.ps1","$PSScriptRoot/summarize-renderers.py","$PSScriptRoot/compare_viewer_samples.py","$PSScriptRoot/benchmark-viewer-replay.ps1","$PSScriptRoot/benchmark-viewer-soak.ps1","$PSScriptRoot/benchmark-viewer-cycles.ps1","$PSScriptRoot/benchmark-viewer-input.ps1","$PSScriptRoot/compare_input_markers.py")
     $report.contracts = @{}
     Invoke-ViewerContract B keyboard
     Invoke-ViewerContract B input-ui
@@ -102,7 +109,14 @@ try {
     }
     $report.performance = if ($report.fixedBudget.status -eq 'FAIL') { 'FAIL' } else { 'INCONCLUSIVE' }
     if ($Profile -ne 'Quick') {
-        $report.scope += ' and paired 1080p60 replay'
+        $report.scope += ' and paired 1080p60 replay and software input to GPU submission'
+        $inputResults = Join-Path $output 'input'
+        & "$PSScriptRoot/benchmark-viewer-input.ps1" -SharedWpfViewer $viewers.B -AvaloniaViewer $viewers.C -OutputDirectory $inputResults
+        $report.softwareInput = Get-Content "$inputResults/input-comparison.json" -Raw | ConvertFrom-Json
+        if ($report.softwareInput.status -eq 'FAIL') { $report.performance = 'FAIL' }
+        if ($report.softwareInput.status -eq 'PASS') {
+            $report.mandatoryMissing = @($report.mandatoryMissing | Where-Object { $_ -ne 'input response' })
+        }
         $replay = Join-Path $output 'replay'
         & "$PSScriptRoot/benchmark-viewer-replay.ps1" -SharedWpfViewer $viewers.B -AvaloniaViewer $viewers.C -OutputDirectory $replay -RetestUnstable
         $report.replay = @{}
@@ -121,6 +135,16 @@ try {
         $report.cycles = Get-Content "$cycles/cycles.json" -Raw | ConvertFrom-Json
         if ($report.cycles.status -eq 'FAIL') { $report.stability = 'FAIL' }
         elseif ($report.cycles.status -ne 'PASS') { throw 'Missing cycle evidence' }
+        if ($report.cycles.status -eq 'PASS') {
+            $soak = Join-Path $output 'soak'
+            & "$PSScriptRoot/benchmark-viewer-soak.ps1" -AvaloniaViewer $viewers.C -HostPath $HostPath -OutputDirectory $soak
+            $report.soak = Get-Content "$soak/report.json" -Raw | ConvertFrom-Json
+            if ($report.soak.status -eq 'FAIL') { $report.stability = 'FAIL' }
+            elseif ($report.soak.status -eq 'PASS' -and $report.soak.continuous -and $report.soak.elapsed -ge 7200) {
+                $report.mandatoryMissing = @($report.mandatoryMissing | Where-Object { $_ -ne 'soak' }) + 'resource trend review'
+            }
+            else { throw 'Missing two-hour soak evidence' }
+        }
     }
     $report.status = if ($report.stability -eq 'FAIL') { 'FAIL' } else { $report.performance }
 }

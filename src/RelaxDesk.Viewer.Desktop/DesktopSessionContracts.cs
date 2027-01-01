@@ -89,11 +89,60 @@ internal static class DesktopSessionContracts
         Console.WriteLine("PASS 100 fresh connections, display switch, minimize/restore, disconnect and close cycles");
     }
 
+    internal static async Task Soak(string hostPath, Window window, VideoHost video, int seconds)
+    {
+        if (seconds is < 15 or > 14400) throw new ArgumentOutOfRangeException(nameof(seconds));
+        await RunCase(hostPath, window, video.Surface, false, Scenario.Approve, seconds);
+        window.Content = null;
+        await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+        if (video.Surface.Handle != 0 || !Windows.Media.GraphicsDiagnostics.Resources().Empty)
+            throw new IOException("Soak retained native resources");
+        Console.WriteLine($"PASS continuous desktop soak seconds={seconds} resources_empty=true");
+    }
+
+    private static async Task ObserveSoak(DesktopAttempt attempt, Task session, Process host, int seconds,
+        CancellationToken token)
+    {
+        using var process = Process.GetCurrentProcess();
+        var elapsed = Stopwatch.StartNew();
+        int submitted = -1;
+        while (true)
+        {
+            process.Refresh();
+            host.Refresh();
+            var resources = Windows.Media.GraphicsDiagnostics.Resources();
+            var row = new
+            {
+                pid = process.Id, hostPid = host.Id, elapsed = elapsed.Elapsed.TotalSeconds,
+                utc = DateTimeOffset.UtcNow, process.PrivateMemorySize64, process.WorkingSet64,
+                process.HandleCount, threads = process.Threads.Count, cpuMs = process.TotalProcessorTime.TotalMilliseconds,
+                hostPrivate = host.PrivateMemorySize64, hostCpuMs = host.TotalProcessorTime.TotalMilliseconds,
+                gen2 = GC.CollectionCount(2), gdi = GetGuiResources(process.Handle, 0), user = GetGuiResources(process.Handle, 1),
+                resources.Windows, resources.Renderers, resources.Decoders, resources.Frames, resources.Callbacks,
+                attempt.Received, attempt.Submitted, attempt.BitmapFrames, attempt.ReadbackBytes, attempt.Busy
+            };
+            Console.WriteLine("soak_result " + JsonSerializer.Serialize(row));
+            if (row.BitmapFrames != 0 || row.ReadbackBytes != 0 || row.Submitted <= submitted ||
+                row.Windows == 0 || row.Renderers == 0 || row.Decoders == 0)
+                throw new IOException("Missing hardware progress during soak");
+            submitted = row.Submitted;
+            if (row.elapsed >= seconds) break;
+            // Avoid a near-zero last interval when the deadline is close.
+            var delay = TimeSpan.FromSeconds(seconds - row.elapsed <= 12 ? seconds - row.elapsed : 10);
+            if (await Task.WhenAny(session, Task.Delay(delay + TimeSpan.FromMilliseconds(2), token)) == session)
+            {
+                await session;
+                throw new IOException("Desktop ended before soak deadline");
+            }
+            token.ThrowIfCancellationRequested();
+        }
+    }
+
     private enum Scenario { RejectFingerprint, Deny, Cancel, Approve, Recover }
 
-    private static async Task RunCase(string hostPath, Window window, NativeVideoSurface surface, bool udp, Scenario scenario)
+    private static async Task RunCase(string hostPath, Window window, NativeVideoSurface surface, bool udp, Scenario scenario, int soakSeconds = 0)
     {
-        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30 + soakSeconds));
         var token = deadline.Token;
         using var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
@@ -119,6 +168,7 @@ internal static class DesktopSessionContracts
         // Process does not own synchronous redirected streams after a caller retrieves them.
         using var hostEvents = host.StandardOutput;
         using var approvals = host.StandardInput;
+        Task? drain = null;
         using var identity = new DesktopIdentity(null, udp);
         bool recover = scenario == Scenario.Recover;
         int opens = 0, tcpFrames = 0, udpFrames = 0;
@@ -326,6 +376,11 @@ internal static class DesktopSessionContracts
                 if (attempt.CurrentBitrate != 8_000_000) throw new IOException("Automatic ceiling not restored");
                 Console.WriteLine("PASS manual and automatic quality with presented generations");
             }
+            if (soakSeconds > 0)
+            {
+                drain = hostEvents.BaseStream.CopyToAsync(Stream.Null, token);
+                await ObserveSoak(attempt, running, host, soakSeconds, token);
+            }
             await attempt.Disconnect();
             try { await running; } catch (OperationCanceledException) when (!token.IsCancellationRequested) { }
             Console.WriteLine("PASS password, full fingerprint, approval, synthetic input applied, display switch, shortcut, scoped upload and disconnect");
@@ -338,6 +393,7 @@ internal static class DesktopSessionContracts
             if (running is not null) await running.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
             windows.End();
             if (!host.HasExited) { host.Kill(true); await host.WaitForExitAsync(); }
+            if (drain is not null) await drain.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
             root.Delete(true);
         }
 

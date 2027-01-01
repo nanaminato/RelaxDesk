@@ -44,7 +44,7 @@ internal sealed class Program : Application
                 base.OnFrameworkInitializationCompleted();
                 return;
             }
-            if (desktop.Args is not (["--hwnd-contracts"] or ["--viewer-replay", _, _] or ["--session-contracts" or "--session-udp-contracts" or "--session-cycles" or "--session-recovery-contracts", _]))
+            if (desktop.Args is not (["--hwnd-contracts"] or ["--session-soak", _, _] or ["--viewer-replay", _, _] or ["--session-contracts" or "--session-udp-contracts" or "--session-cycles" or "--session-recovery-contracts", _]))
             {
                 var request = desktop.Args is ["--render-smoke"]
                     ? System.Text.Json.JsonSerializer.Deserialize<SmokeRequest>(Console.ReadLine() ?? "") ?? throw new InvalidDataException()
@@ -98,7 +98,9 @@ internal sealed class Program : Application
                 {
                     try
                     {
-                        if (desktop.Args is ["--session-cycles", var cycleHost])
+                        if (desktop.Args is ["--session-soak", var soakHost, var seconds])
+                            await DesktopSessionContracts.Soak(soakHost, window, video, int.Parse(seconds));
+                        else if (desktop.Args is ["--session-cycles", var cycleHost])
                         {
                             window.Content = null;
                             window.Hide();
