@@ -11,6 +11,17 @@ internal sealed class Program : Application
     [STAThread]
     public static int Main(string[] args)
     {
+        if (args is ["--guest-direct-contracts"])
+        {
+            try
+            {
+                if (Environment.GetEnvironmentVariable("RELAXDESK_ICE_LIBRARY") is not null)
+                    throw new InvalidOperationException("Remove the ICE override to test the packaged library");
+                Windows.Verification.GuestDirectChecks.Run().GetAwaiter().GetResult();
+                return 0;
+            }
+            catch (Exception error) { Console.Error.WriteLine(error); return 1; }
+        }
         if (args is ["--file-contracts"]) return DesktopFileContracts.Run().GetAwaiter().GetResult();
         if (args is ["--library-contracts"]) return DesktopLibraryContracts.Run();
         int result = AppBuilder.Configure<Program>().UsePlatformDetect().StartWithClassicDesktopLifetime(args);

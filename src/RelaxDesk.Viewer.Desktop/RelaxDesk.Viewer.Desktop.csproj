@@ -12,6 +12,11 @@
     <PackageReference Include="Avalonia.Desktop" Version="12.1.4" />
     <PackageReference Include="Avalonia.Themes.Fluent" Version="12.1.4" />
   </ItemGroup>
+  <ItemGroup Condition="'$(DesktopIceDirectory)' != ''">
+    <Content Include="$(DesktopIceDirectory)/juice.dll" Link="juice.dll" CopyToPublishDirectory="Always" />
+    <Content Include="$(DesktopIceDirectory)/libjuice-LICENSE" Link="ThirdParty/libjuice-LICENSE" CopyToPublishDirectory="Always" />
+    <Content Include="$(DesktopIceDirectory)/libjuice-build.json" Link="ThirdParty/libjuice-build.json" CopyToPublishDirectory="Always" />
+  </ItemGroup>
   <ItemGroup Condition="'$(DesktopOpusDirectory)' != ''">
     <Content Include="$(DesktopOpusDirectory)/opus.dll" Link="opus.dll" CopyToPublishDirectory="Always" />
     <Content Include="$(DesktopOpusDirectory)/OPUS-COPYING.txt" Link="ThirdParty/OPUS-COPYING.txt" CopyToPublishDirectory="Always" />

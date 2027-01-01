@@ -77,6 +77,9 @@ try {
     Invoke-ViewerContract C file
     Invoke-ViewerContract C session @((Resolve-Path -LiteralPath $HostPath).Path)
     if ($Profile -ne 'Quick') {
+        if ($Profile -eq 'Final' -or (Test-Path (Join-Path (Split-Path $viewers.C) 'juice.dll'))) {
+            Invoke-ViewerContract C guest-direct
+        }
         Invoke-ViewerContract C session-udp @((Resolve-Path -LiteralPath $HostPath).Path)
         Invoke-ViewerContract C session-recovery @((Resolve-Path -LiteralPath $HostPath).Path)
     }

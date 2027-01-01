@@ -479,6 +479,13 @@ internal sealed partial class SessionWindow : Window
         async Task<int> RunAttempt()
         {
             lifetime.Token.ThrowIfCancellationRequested();
+            var preference = handoff?.Preference ?? ConnectionPathPreference.Automatic;
+            var directory = handoff is null ? route : handoff.Relay;
+            using var guest = await ViewerGuestRoute.Open(directory, preference, WindowsDeviceKey.OpenDesktopViewer, lifetime.Token);
+            lifetime.Token.ThrowIfCancellationRequested();
+            var relay = guest is null ? directory : null;
+            var endpoint = new ConnectionEndpoint(host, port);
+            var saved = smoke is null ? _library.Load().SingleOrDefault(item => DesktopLibrary.Matches(item, endpoint, route)) : null;
             long connectedAt = 0;
             _videoSlot.Child = _video;
             _video.IsVisible = true;
@@ -486,31 +493,32 @@ internal sealed partial class SessionWindow : Window
             DesktopAttempt? active = null;
             var defaults = ViewerPreferences.OfficeDefaults;
             var reorder = ViewerReorder.FromEnvironment(defaults.AdaptiveVideoReorder);
-            bool available = preferred != NetworkMode.Tcp && WindowsQuicDatagrams.ReadTlsProvider() is not null;
+            bool available = guest is null && preferred != NetworkMode.Tcp && WindowsQuicDatagrams.ReadTlsProvider() is not null;
             bool startQuic = available && !temporaryTcp;
             bool auto = preferred == NetworkMode.Auto && startQuic;
             bool recover = available && temporaryTcp;
-            var relay = handoff is null ? route : handoff.Relay;
             using var transport = relay is null ? null : new DeviceRelayTransport(relay)
                 { OpenViewerKey = WindowsDeviceKey.OpenDesktopViewer };
             using var client = new SessionClient
             {
                 ClientPlatform = "Windows",
-                Transport = transport,
+                Transport = (ISessionTransport?)guest ?? transport,
+                DeviceProfileId = saved?.Id ?? Guid.Empty,
+                DirectPathCache = guest is null && handoff is null && saved is not null ? ApprovedDirectPathCache.Desktop : null,
                 ResumeSignInGrant = handoff?.Grant,
                 RequiredDirectEndpoint = handoff?.Endpoint,
-                PathPreference = handoff?.Preference ?? ConnectionPathPreference.Automatic,
+                PathPreference = preference,
                 ConnectRelayQuic = startQuic && relay is not null ? WindowsQuicDatagrams.ConnectRelay : null,
                 OpenIceVideo = handoff is not null || relay is null ? null : preference => LibjuiceIceVideoPath.TryOpen(preference),
                 OpenRecoveryIceVideo = handoff is not null || relay is null ? null :
                     (preference, index) => LibjuiceIceVideoPath.TryOpen(preference, stunAttempt: index),
-                Network = temporaryTcp || !available && preferred == NetworkMode.Auto ? NetworkMode.Tcp : preferred,
+                Network = guest is not null || temporaryTcp || !available && preferred == NetworkMode.Auto ? NetworkMode.Tcp : preferred,
                 ConnectQuic = available ? WindowsQuicDatagrams.Connect : null,
                 RequestQuicRecovery = auto || recover,
                 RecoverDirectQuicAfterTcpReconnect = recover,
                 RecoverIceAfterTcpReconnect = handoff is null && recover && relay is not null && LibjuiceIceVideoPath.Available,
                 RequestControlFallback = smoke is null,
-                RequestDirectControlMigration = smoke is null && handoff is null,
+                RequestDirectControlMigration = guest is null && smoke is null && handoff is null,
                 RequestQuicControl = available,
                 RequestQuicFile = startQuic,
                 RequestQuicAttachments = startQuic,
@@ -562,8 +570,6 @@ internal sealed partial class SessionWindow : Window
             {
                 if (smoke is null)
                 {
-                    var endpoint = new ConnectionEndpoint(host, port);
-                    var saved = _library.Load().SingleOrDefault(item => DesktopLibrary.Matches(item, endpoint, route));
                     if (password.Length == 0)
                     {
                         try

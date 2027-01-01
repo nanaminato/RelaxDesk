@@ -123,6 +123,8 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
         get
         {
             if (!_attached) return "";
+            if (client.Transport is GuestDirectTransport)
+                return Files is null ? "访客直连 · ICE / QUIC 可靠流 · 视频、控制" : "访客直连 · ICE / QUIC 可靠流 · 视频、控制、文件";
             var paths = client.ReadSessionPaths();
             return $"视频 {paths.Video} · 控制 {paths.Control} · 文件 {client.FilePath}";
         }

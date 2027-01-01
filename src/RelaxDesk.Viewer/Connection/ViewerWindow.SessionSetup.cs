@@ -162,11 +162,10 @@ public sealed partial class ViewerWindow
                     window._smoke.BitmapProbeSteadyState, window._smoke.BitmapProbeChromaShortGop, window._smoke.BitmapProbeChromaRecovery)
                 : null;
 
-            bool guestOnly = target.Relay is { } route && target.PathPreference == ConnectionPathPreference.Automatic &&
-                await DeviceDirectoryClient.RequiresDirect(route.Directory, WindowsDeviceKey.OpenViewer, cancellation.Token);
-            using var guest = guestOnly
-                ? await GuestDirectTransport.Connect(target.Relay!, cancellation.Token, WindowsQuicDatagrams.Connect) : null;
-            using var relay = guestOnly || target.Relay is null ? null : new DeviceRelayTransport(target.Relay, target.DirectoryAliases) { OpenViewerKey = WindowsDeviceKey.OpenViewer };
+            using var guest = await ViewerGuestRoute.Open(target.Relay, target.PathPreference,
+                WindowsDeviceKey.OpenViewer, cancellation.Token);
+            using var relay = guest is not null || target.Relay is null ? null :
+                new DeviceRelayTransport(target.Relay, target.DirectoryAliases) { OpenViewerKey = WindowsDeviceKey.OpenViewer };
             var initialPrefs = initialPreferences ?? window._preferences;
             bool highChromaAuto = window._smoke is null && !target.RgbLossless && !target.H264444 && !target.Hevc444 &&
                 !target.HybridTextRefinement && initialPrefs.CodecPreference == VideoCodecPreference.Auto &&
