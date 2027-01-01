@@ -241,3 +241,12 @@ build/previews 的 B/C 发布成功。C 的 --session-contracts 在合成 Host �
 3437b37f 统一网络变化订阅和媒体收包统计。Avalonia 在模拟网络变化后收到原会话探测回显，初始 UDP 中断后先提交 TCP 再恢复 QUIC。WPF 弱网验证现在也执行正常的心跳停帧检查。此前 build/network-chart-02 使用旧验证路径，B 档第六轮 Avalonia 恢复段没有提交帧且控制回显中断，保留为失败。更新后 build/network-routes2-01 单对 B 档没有触发中断判据，受损段 WPF / Avalonia 为 11.71 / 8.78 FPS，恢复段为 17.64 / 13.52 FPS。单对结果 INCONCLUSIVE，无法排除间歇性停帧。
 
 Avalonia 按 Host 授权协商音频恢复与数据报。控制循环收到有效恢复通知后独立重连，沿用播放时钟与当前音量，撤销或退出后不再启动新播放设备。build/audio1/C 的 --session-contracts 通过。test-audio 合成 Host 切断 TCP 音频，验证原会话的替换播放端收到采样且视频继续提交。该测试和弱网探针使用模拟播放端，未验证物理设备、Opus 数据报或真实音画同步。
+
+### 阶段一对照结论更新
+
+**保留 WPF 默认入口，不授予废弃资格。** 以下结果来自不同构建，不拼接为 Final。未通过的项目继续保留。所有 build 路径均相对仓库根目录。
+
+- build/soak-50f9d89c-01 的连续合成会话运行 7200.012 秒，收帧 212834、提交 212823、Busy 20、位图和读回均为零，退出 resources_empty=true。末次 Viewer 私有内存约 155 MiB，860 个句柄，GDI 22，USER 45。运行 python scripts/analyze_viewer_soak.py build/soak-50f9d89c-01/soak.log 后，11 个窗口中 Host 私有内存中位数由约 239 MiB 增至 390 MiB，后段有回落，growthReview 列出 hostPrivate。仅连续性 PASS，不能据此判断泄漏或通过稳定性验收。期间另有构建和网络测试，需在相同候选独占环境重新采样，检查 Host 分配与回收。
+- build/network-chart-02/report.json 使用 build/weak7，共四档各六对，整体 FAIL。B 档第六轮中断。C、outage、files 无功能失败，性能均 INCONCLUSIVE。outage 模拟 UDP 中断，TCP 仍可用。25bba875 起分析器另验 stderr 哈希和中断事件进程号，旧日志缺少这些字段，保留原报告。build/weak8 使用更新后两端重跑 B 档，build/network-interrupt-1 到 -3 三对均无中断或覆盖缺失，build/network-interrupt-summary.json 基线三项 PASS，受损段三项、恢复段帧率、停帧和首次 UDP 时间均 INCONCLUSIVE。单对脚本返回 2 表示待定，三轮外层命令非零。旧故障原因尚未确认。
+- 2be519f0 的 build/desktop-packages/preview-04 含系统音频恢复及缩略图，不含其后的弱网测试日志变更。与 isolated-02 配对运行安装验证，build/desktop-lifecycle-5e94600d81494e6397cb88934f31206f 九项通过。隔离目录没有注册真实快捷方式和系统卸载项，干净 Windows 安装与真实设备仍需验证。包未签名。
+- 25bba875 两端 win-x64 Release 发布成功。python -m unittest discover -s scripts -p 'test_*viewer*.py' 通过 25 项。尚缺同版本的功能、安全、弱网、稳定性、安装回退和性能全组有效证据。
