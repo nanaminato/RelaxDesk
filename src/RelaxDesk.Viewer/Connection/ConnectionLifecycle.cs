@@ -27,8 +27,6 @@ public sealed partial class ViewerWindow
         public override string ToString() => "ConnectionTarget [credentials redacted]";
     }
 
-    private sealed record SignInHandoff(Guid Grant, ConnectionEndpoint? Endpoint, DeviceRelayTarget? Relay);
-
     private sealed record AttemptResult(Exception? Error, bool Established, string Pin, string[] Features, bool FullScreen, bool Stable,
         bool RequiresTcpRecovery, bool RouteChanged = false, SignInHandoff? Handoff = null, bool EndAfterSignIn = false);
 
@@ -161,7 +159,7 @@ public sealed partial class ViewerWindow
                     {
                         ResumeSignInGrant = handoff.Grant, Relay = handoff.Relay, AdditionalDirectEndpoints = null,
                         DirectoryAliases = null, RequiredDirectEndpoint = handoff.Endpoint,
-                        PathPreference = handoff.Relay is null ? ConnectionPathPreference.SpecifiedDirect : ConnectionPathPreference.RelayOnly
+                        PathPreference = handoff.Preference
                     };
                     ViewerSessionLog.Record("signin-desktop-wait");
                 }

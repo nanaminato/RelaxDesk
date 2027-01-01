@@ -70,6 +70,8 @@ try {
     $report.contracts = @{}
     Invoke-ViewerContract B keyboard
     Invoke-ViewerContract B input-ui
+    Invoke-ViewerContract B signin-handoff
+    Invoke-ViewerContract C signin-handoff
     Invoke-ViewerContract C hwnd
     Invoke-ViewerContract C library
     Invoke-ViewerContract C file

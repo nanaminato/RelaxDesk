@@ -40,11 +40,11 @@ internal sealed partial class SessionWindow : Window
     private readonly Button _stop = new() { Content = "取消", IsVisible = false };
     private readonly TextBlock _status = new() { Text = "输入受控电脑的地址和 RelaxDesk 登录信息", VerticalAlignment = VerticalAlignment.Center };
     private readonly StackPanel _screens = new() { Orientation = Orientation.Horizontal, Spacing = 6 };
+    private readonly Border _videoSlot = new();
     private readonly VideoHost _video = new() { IsVisible = false };
     private readonly Slider _volume = new() { Minimum = 0, Maximum = 100, Value = 100, Width = 100 };
 
-    private readonly DesktopLibrary _library = new(Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RelaxDesk.Viewer.Desktop"));
+    private readonly DesktopLibrary _library;
     private readonly CheckBox _clipboard = new() { Content = "本次双向同步剪贴板（文字、HTML、图片）" };
     private SavedComputer? _selectedLogin;
     private readonly CheckBox _savePassword = new() { Content = "登录成功后将输入的密码保存到 Windows" };
@@ -57,8 +57,10 @@ internal sealed partial class SessionWindow : Window
     private bool _disconnecting;
     private bool _closing;
 
-    internal SessionWindow(SmokeRequest? smoke)
+    internal SessionWindow(SmokeRequest? smoke, DesktopLibrary? devices = null)
     {
+        _library = devices ?? new(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "RelaxDesk.Viewer.Desktop"));
         Title = "RelaxDesk · Windows 预览";
         Width = 1120;
         Height = 740;
@@ -256,7 +258,7 @@ internal sealed partial class SessionWindow : Window
                 Children = { _stop, _status } }, controls, details, _fileStatus, _micStatus }
         };
         DockPanel.SetDock(bar, Dock.Top);
-        Content = new DockPanel { Children = { bar, new Grid { Children = { home, _video } } } };
+        Content = new DockPanel { Children = { bar, new Grid { Children = { home, _videoSlot } } } };
         _connect.Click += async (_, _) =>
         {
             if (string.IsNullOrWhiteSpace(_user.Text) || string.IsNullOrEmpty(_password.Text) && _selectedLogin?.CredentialId is null)
@@ -397,6 +399,8 @@ internal sealed partial class SessionWindow : Window
         using var lifetime = new CancellationTokenSource();
         DesktopIdentity? identity = null;
         var recovery = new ViewerRecovery();
+        SignInHandoff? handoff = null;
+        bool endAfterSignIn = false;
         var preferred = smoke is not null ? NetworkMode.Tcp : _network.SelectedIndex switch
         {
             1 => NetworkMode.Tcp, 2 => NetworkMode.Udp, _ => NetworkMode.Auto
@@ -427,14 +431,21 @@ internal sealed partial class SessionWindow : Window
                 catch (Exception error) when (smoke is null && !_disconnecting && approved is not null &&
                     !lifetime.IsCancellationRequested)
                 {
-                    var decision = recovery.Evaluate(error, true, true, requiresTcp: requiresTcp, relay: route is not null);
+                    if (endAfterSignIn)
+                    {
+                        _status.Text = "登录会话已结束";
+                        return 0;
+                    }
+                    bool signingIn = handoff is not null;
+                    var decision = recovery.Evaluate(error, true, true, signingIn, requiresTcp,
+                        relay: signingIn ? handoff!.Relay is not null : route is not null);
                     if (!decision.Allowed) throw;
                     if (decision.Transport.ForceTcp && preferred == NetworkMode.Auto) temporaryTcp = true;
-                    var delay = recovery.Schedule(error);
+                    var delay = recovery.Schedule(error, signingIn);
                     var remaining = ConnectionRecovery.RecoveryWindow - recovery.Elapsed;
                     if (delay is null || remaining <= TimeSpan.Zero) throw;
                     lifetime.CancelAfter(remaining);
-                    _status.Text = $"网络中断，正在重连（第 {recovery.Retry} 次）";
+                    _status.Text = signingIn ? $"正在等待用户桌面（第 {recovery.Retry} 次）" : $"网络中断，正在重连（第 {recovery.Retry} 次）";
                     _screens.Children.Clear();
                     await Task.Delay(delay.Value, lifetime.Token);
                 }
@@ -469,6 +480,7 @@ internal sealed partial class SessionWindow : Window
         {
             lifetime.Token.ThrowIfCancellationRequested();
             long connectedAt = 0;
+            _videoSlot.Child = _video;
             _video.IsVisible = true;
             var surface = _video.Surface;
             DesktopAttempt? active = null;
@@ -478,23 +490,27 @@ internal sealed partial class SessionWindow : Window
             bool startQuic = available && !temporaryTcp;
             bool auto = preferred == NetworkMode.Auto && startQuic;
             bool recover = available && temporaryTcp;
-            using var transport = route is null ? null : new DeviceRelayTransport(route)
+            var relay = handoff is null ? route : handoff.Relay;
+            using var transport = relay is null ? null : new DeviceRelayTransport(relay)
                 { OpenViewerKey = WindowsDeviceKey.OpenDesktopViewer };
             using var client = new SessionClient
             {
                 ClientPlatform = "Windows",
                 Transport = transport,
-                ConnectRelayQuic = startQuic && route is not null ? WindowsQuicDatagrams.ConnectRelay : null,
-                OpenIceVideo = route is null ? null : preference => LibjuiceIceVideoPath.TryOpen(preference),
-                OpenRecoveryIceVideo = route is null ? null :
+                ResumeSignInGrant = handoff?.Grant,
+                RequiredDirectEndpoint = handoff?.Endpoint,
+                PathPreference = handoff?.Preference ?? ConnectionPathPreference.Automatic,
+                ConnectRelayQuic = startQuic && relay is not null ? WindowsQuicDatagrams.ConnectRelay : null,
+                OpenIceVideo = handoff is not null || relay is null ? null : preference => LibjuiceIceVideoPath.TryOpen(preference),
+                OpenRecoveryIceVideo = handoff is not null || relay is null ? null :
                     (preference, index) => LibjuiceIceVideoPath.TryOpen(preference, stunAttempt: index),
                 Network = temporaryTcp || !available && preferred == NetworkMode.Auto ? NetworkMode.Tcp : preferred,
                 ConnectQuic = available ? WindowsQuicDatagrams.Connect : null,
                 RequestQuicRecovery = auto || recover,
                 RecoverDirectQuicAfterTcpReconnect = recover,
-                RecoverIceAfterTcpReconnect = recover && route is not null && LibjuiceIceVideoPath.Available,
+                RecoverIceAfterTcpReconnect = handoff is null && recover && relay is not null && LibjuiceIceVideoPath.Available,
                 RequestControlFallback = smoke is null,
-                RequestDirectControlMigration = smoke is null,
+                RequestDirectControlMigration = smoke is null && handoff is null,
                 RequestQuicControl = available,
                 RequestQuicFile = startQuic,
                 RequestQuicAttachments = startQuic,
@@ -511,7 +527,7 @@ internal sealed partial class SessionWindow : Window
                 AdaptiveReorder = reorder.Adaptive,
                 ReorderBudget = reorder.WindowMs == 0 ? null : frame => active?.ReorderBudget(frame, reorder) ?? 0,
                 VideoBootstrapStalled = auto ? () => active?.BootstrapStalled() == true : null,
-                ProtectControlOnVideoFallback = auto && route is null,
+                ProtectControlOnVideoFallback = auto && relay is null,
                 RequestPointerCompression = true,
                 OfferMicrophone = smoke is null && MicrophoneOpusEncoder.IsPackaged,
                 OpenDeviceKey = smoke is null ? () => identity!.Open() : null,
@@ -595,6 +611,8 @@ internal sealed partial class SessionWindow : Window
                     }
                     selectedHost = saved?.Id ?? identity.Id;
                     approved = client.VerifiedFingerprint;
+                    handoff = null;
+                    endAfterSignIn = client.EndAfterSignIn;
                     connectedAt = Stopwatch.GetTimestamp();
                     lifetime.CancelAfter(Timeout.InfiniteTimeSpan);
                 }
@@ -629,6 +647,11 @@ internal sealed partial class SessionWindow : Window
                 _status.Text = saveFailed ? "已断开，密码保存未确认，请检查 Windows 凭据管理器" : "已断开";
                 return 0;
             }
+            catch (Exception error) when (connectedAt != 0 && !endAfterSignIn && ConnectionRecovery.IsTransient(error))
+            {
+                handoff = SignInHandoff.From(client);
+                throw;
+            }
             finally
             {
                 if (connectedAt != 0 && attempt.Received > 0 && Stopwatch.GetElapsedTime(connectedAt) >= TimeSpan.FromSeconds(30))
@@ -647,6 +670,10 @@ internal sealed partial class SessionWindow : Window
                 surface.InputBacklogExceeded = surface.InputFocusLost = surface.InputCaptureLost = surface.RenderInvalidated = null;
                 surface.ReleaseInputCapture();
                 surface.SetHostPointer(false);
+                // The worker has retired. Drop the native child and its last
+                // pixels before a new login can attach to the same window.
+                _videoSlot.Child = null;
+                await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
             }
 
             void Ready(DisplaySessionInfo? state)

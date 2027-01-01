@@ -7,6 +7,7 @@
     <ApplicationIcon>../RelaxDesk.Viewer/Assets/viewer.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../RelaxDesk.Viewer/Verification/SignInHost.cs" Link="Verification/SignInHost.cs" />
     <ProjectReference Include="../RelaxDesk.Windows/RelaxDesk.Windows.csproj" />
     <PackageReference Include="Avalonia.Desktop" Version="12.1.4" />
     <PackageReference Include="Avalonia.Themes.Fluent" Version="12.1.4" />

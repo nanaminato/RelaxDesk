@@ -1,0 +1,95 @@
+using System.Net;
+using System.Net.Sockets;
+using System.Security.Cryptography;
+using Avalonia.Controls.ApplicationLifetimes;
+using RelaxDesk.Core.Connection;
+using RelaxDesk.Core.Transport;
+using RelaxDesk.Viewer.Verification;
+
+namespace RelaxDesk.Viewer.Desktop;
+
+internal sealed partial class SessionWindow
+{
+    internal static SessionWindow SignInContract(IClassicDesktopStyleApplicationLifetime app)
+    {
+        var root = Directory.CreateTempSubdirectory("RelaxDesk-Handoff-");
+        var library = new DesktopLibrary(root.FullName);
+        var window = new SessionWindow(null, library);
+        window._connect.IsEnabled = false;
+        window.Opened += async (_, _) =>
+        {
+            int result = 1;
+            Task<int>? running = null;
+            try
+            {
+                using var listener = new TcpListener(IPAddress.Loopback, 0);
+                listener.Start();
+                var endpoint = ConnectionHistory.Endpoint("127.0.0.1", ((IPEndPoint)listener.LocalEndpoint).Port);
+                using var cert = SessionCertificate.Create();
+                string pin = cert.GetCertHashString(HashAlgorithmName.SHA256);
+                const string user = "fixture";
+                string password = Convert.ToHexString(RandomNumberGenerator.GetBytes(16));
+                var record = library.Remember(endpoint, user, pin, null);
+                library.SetPassword(record, password);
+                window._selectedLogin = library.Load().Single();
+                window._user.Text = user;
+                window._network.SelectedIndex = 1;
+                using var identity = new DesktopIdentity(record, true);
+                using var key = identity.Open();
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(35));
+                var ct = timeout.Token;
+                long loginGeneration = 0;
+                var fixture = new SignInHost(listener, cert, key, user, password, () =>
+                {
+                    if (window._video.Surface.Generation == loginGeneration)
+                        throw new IOException("Sign-in native child reused");
+                    if (window._current?.InputReady == true || window._current?.Submitted != 0)
+                        throw new IOException("Retained sign-in presentation or input");
+                }, (login, move) =>
+                {
+                    var attempt = window._current ?? throw new IOException("Missing desktop");
+                    if ((attempt.Files is null) != login || !attempt.InputReady || !attempt.TryInput(move))
+                        throw new IOException("Incorrect permissions or stale input");
+                    if (login) loginGeneration = window._video.Surface.Generation;
+                    else if (loginGeneration == 0 || loginGeneration == window._video.Surface.Generation) throw new IOException("Missing sign-in desktop");
+                    return Task.CompletedTask;
+                }, ct);
+                async Task StartAndRun(int count, bool endAfterSignIn = false, bool wrongGrant = false)
+                {
+                    running = window.Connect(endpoint.Address, endpoint.Port, null);
+                    for (int i = 1; i <= count; i++)
+                    {
+                        var step = fixture.Desktop(i, endAfterSignIn, wrongGrant && i == 3);
+                        if (await Task.WhenAny(step, running) == running && !step.IsCompleted)
+                            throw new IOException($"Ended early on step {i}: {window._status.Text}");
+                        await step;
+                    }
+                    await running.WaitAsync(ct);
+                    if (listener.Pending() || window._current is not null || window._video.Surface.Handle != 0)
+                        throw new IOException("Unexpected retry or retained native window");
+                }
+
+                await StartAndRun(3);
+                if (window._status.Text != "会话已被其他连接端接管")
+                    throw new IOException("Missing takeover notice");
+                await StartAndRun(1, endAfterSignIn: true);
+                if (window._status.Text != "登录会话已结束") throw new IOException("Failed to honor login-only approval");
+                await StartAndRun(3, wrongGrant: true);
+                if (window._status.Text != "身份验证失败，请核对主机指纹和登录信息") throw new IOException("Wrong grant accepted");
+                Console.WriteLine("PASS login-only termination, wrong grant rejection and native teardown");
+                Console.WriteLine("PASS Avalonia stored login, TLS sign-in EOF, pending desktop, fresh input and terminal takeover");
+                result = 0;
+            }
+            catch (Exception error) { Console.Error.WriteLine($"{error} status={window._status.Text}"); }
+            finally
+            {
+                window.Disconnect();
+                if (running is not null) await running;
+                foreach (var entry in library.Load()) library.Forget(entry);
+                root.Delete(true);
+                app.Shutdown(result);
+            }
+        };
+        return window;
+    }
+}

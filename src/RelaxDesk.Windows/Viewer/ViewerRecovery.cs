@@ -1,7 +1,20 @@
 using System.Diagnostics;
 using RelaxDesk.Core.Connection;
+using RelaxDesk.Core.Rendezvous;
 
 namespace RelaxDesk.Windows.Viewer;
+
+// Only the authenticated control path may carry a Windows sign-in grant.
+internal sealed record SignInHandoff(Guid Grant, ConnectionEndpoint? Endpoint, DeviceRelayTarget? Relay)
+{
+    internal static SignInHandoff? From(SessionClient client) => client.SignInGrant is { } grant
+        ? new(grant, client.DirectControlEndpoint, client.SignInRelay) : null;
+
+    internal ConnectionPathPreference Preference => Relay is null
+        ? ConnectionPathPreference.SpecifiedDirect : ConnectionPathPreference.RelayOnly;
+
+    public override string ToString() => "SignInHandoff [redacted]";
+}
 
 // One outage budget includes all attempts, including handshakes. A transiently
 // successful handshake does not reset the counter until the session stabilizes.

@@ -27,6 +27,12 @@ internal sealed class Program : Application
     {
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
+            if (desktop.Args is ["--signin-handoff-contracts"])
+            {
+                desktop.MainWindow = SessionWindow.SignInContract(desktop);
+                base.OnFrameworkInitializationCompleted();
+                return;
+            }
             if (desktop.Args is not (["--hwnd-contracts"] or ["--viewer-replay", _, _] or ["--session-contracts" or "--session-udp-contracts" or "--session-cycles" or "--session-recovery-contracts", _]))
             {
                 var request = desktop.Args is ["--render-smoke"]

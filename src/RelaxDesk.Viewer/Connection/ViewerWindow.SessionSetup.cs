@@ -313,8 +313,7 @@ public sealed partial class ViewerWindow
             return new(_attemptError, _established, _connection.VerifiedFingerprint, _retryFeatures, _restoreFullScreen,
                 _established && _receivedFrames > 0 && Stopwatch.GetElapsedTime(_connectedAt) >= TimeSpan.FromSeconds(30),
                 _connection.RequiresTcpRecovery, _networkProbe.ChangePending,
-                _connection.SignInGrant is { } grant
-                    ? new SignInHandoff(grant, _connection.DirectControlEndpoint, _connection.SignInRelay) : null,
+                SignInHandoff.From(_connection),
                 _connection.EndAfterSignIn);
         }
 
