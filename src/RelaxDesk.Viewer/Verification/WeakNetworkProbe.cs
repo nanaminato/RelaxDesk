@@ -122,14 +122,26 @@ internal sealed class WeakNetworkProbe(string viewerVariant, string networkProfi
             await approvals.FlushAsync(ct);
             drain = events.ReadToEndAsync();
             await _first.Task.WaitAsync(TimeSpan.FromSeconds(20), ct);
+            var control = await proxy.Connected(0, ct);
             link.Tcp = await proxy.Connected(1, ct);
             var results = new List<object>();
             var progress = new List<object>();
             FileTransferQueue? transfer = null;
-            lock (_gate) _samples.Clear();
-            double begin = _clock.Elapsed.TotalMilliseconds;
+            double begin;
+            lock (_gate)
+            {
+                _samples.Clear();
+                begin = _clock.Elapsed.TotalMilliseconds;
+            }
             foreach (var (phase, seconds) in new[] { ("baseline", 12), ("impaired", 45), ("recovery", 42) })
             {
+                var controlSamples = new List<object>();
+                void SampleControl() => controlSamples.Add(new
+                {
+                    ms = _clock.Elapsed.TotalMilliseconds,
+                    control.UpstreamBytes, control.DownstreamBytes, control.Closed, hostExited = host.HasExited
+                });
+                SampleControl();
                 var before = link.Evidence();
                 link.SetImpaired(phase == "impaired");
                 var deadline = Task.Delay(seconds * 1000, ct);
@@ -147,16 +159,17 @@ internal sealed class WeakNetworkProbe(string viewerVariant, string networkProfi
                         progress.Add(new { ms = _clock.Elapsed.TotalMilliseconds, status.CompletedBytes,
                             status.TotalBytes, status.Failed, status.Completed });
                     }
-                    var tick = transfer is null ? deadline : Task.Delay(1000, ct);
+                    var tick = Task.Delay(1000, ct);
                     if (await Task.WhenAny(running, deadline, tick) == running)
                         throw new IOException("Unexpected Viewer disconnect");
+                    SampleControl();
                 }
                 ct.ThrowIfCancellationRequested();
                 lock (_gate)
                 {
                     double end = _clock.Elapsed.TotalMilliseconds;
                     results.Add(new { viewerVariant, networkProfile, chart, phase, begin, end, before,
-                        after = link.Evidence(), samples = _samples.ToArray() });
+                        after = link.Evidence(), controlSamples, samples = _samples.ToArray() });
                     begin = end;
                     _samples.Clear();
                 }

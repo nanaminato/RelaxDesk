@@ -67,7 +67,14 @@ namespace RelaxDesk.Smoke.Network
                 if (duration < TimeSpan.Zero || duration > TimeSpan.FromSeconds(1)) throw new ArgumentOutOfRangeException(nameof(duration));
                 Interlocked.Exchange(ref _stallUntil, Stopwatch.GetTimestamp() + (long)(duration.TotalSeconds * Stopwatch.Frequency));
             }
-            public void Cut() { peer.Close(); upstream.Close(); }
+            private int _closed;
+            public bool Closed => Volatile.Read(ref _closed) != 0;
+            public void Cut()
+            {
+                Interlocked.Exchange(ref _closed, 1);
+                peer.Close();
+                upstream.Close();
+            }
             public async Task Pump(Stream source, Stream destination, bool downstream, CancellationToken ct)
             {
                 byte[] buffer = new byte[4096];

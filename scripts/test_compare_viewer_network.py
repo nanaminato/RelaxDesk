@@ -5,7 +5,8 @@ from analyze_viewer_network import PHASES
 
 
 def run(viewer, fps):
-    values = {phase: dict(fps=fps, freezeMs=10, firstUdpMs=10, rttP95Ms=10) for phase in PHASES}
+    values = {phase: dict(fps=fps, freezeMs=10, firstUdpMs=10, rttP95Ms=10,
+                          qualitySeconds=[[1280, 720, 30, 8000000]] * PHASES[phase]) for phase in PHASES}
     return dict(networkProfile="B", viewerVariant=viewer, failures=[], coverage=[], phases=values)
 
 
@@ -39,6 +40,22 @@ class PairedNetwork(unittest.TestCase):
         self.assertEqual(evaluate(pairs)["performance"], "INCONCLUSIVE")
         pairs[0][1]["failures"].append("control disconnected")
         self.assertEqual(evaluate(pairs)["performance"], "FAIL")
+
+    def test_mid_phase_downgrade_despite_matching_final_quality(self):
+        pairs = [pair() for _ in range(3)]
+        trace = pairs[0][1]["phases"]["impaired"]["qualitySeconds"]
+        trace[4:16] = [[1280, 720, 22, 6000000]] * 12
+        trace[10] = None
+        result = evaluate(pairs)
+        self.assertEqual(result["performance"], "INCONCLUSIVE")
+        tier = result["quality"][0]["impaired"]["targetBps"]
+        self.assertEqual(tier, dict(comparable=44, lower=11, longest=6))
+
+    def test_missing_file_progress(self):
+        pairs = [pair() for _ in range(3)]
+        for a, b in pairs:
+            a["networkProfile"] = b["networkProfile"] = "files"
+        self.assertEqual(evaluate(pairs)["performance"], "INCONCLUSIVE")
 
     def test_wrong_pair(self):
         with self.assertRaises(ValueError):

@@ -22,7 +22,7 @@ class NetworkEvidence(unittest.TestCase):
             samples = []
             for ms in range(begin + 200, end, 1000):
                 samples.append(dict(ms=ms, Sequence=ms, VideoGeneration=1, revision=0,
-                                    Width=1280, Height=720, quality={"Bitrate": 1000000}, KeyFrame=False,
+                                    Width=1280, Height=720, quality={"Bitrate": 1000000, "FramesPerSecond": 30}, KeyFrame=False,
                                     hardware=True, sameSession=True, codec="H264", transport="UDP", bytes=1000))
                 samples.append(dict(ms=ms+20, rtt=60 if fault else 1))
             def counters(total):
@@ -34,8 +34,24 @@ class NetworkEvidence(unittest.TestCase):
                 return dict(udp=[relay], tcp=dict(DownstreamBytes=0, ChargedBytes=0), ChargedBytes=charged,
                             impaired=fault, WaitMs=charged/100)
             self.rows.append(dict(begin=begin, end=end, phase=name, viewerVariant="wpf", networkProfile="B",
+                                  controlSamples=[dict(ms=t, UpstreamBytes=t, DownstreamBytes=t,
+                                                       Closed=False, hostExited=False)
+                                                  for t in range(begin, end + 1, 1000)],
                                   samples=samples, before=counters(0), after=counters(seconds*1000)))
             begin = end
+
+    def test_control_link_close_is_not_hidden_by_frame_progress(self):
+        self.rows[1]["controlSamples"][-1]["Closed"] = True
+        self.assertTrue(analyze(self.rows)["failures"])
+
+    def test_control_counter_regression(self):
+        self.rows[1]["controlSamples"][-1]["DownstreamBytes"] = 0
+        with self.assertRaises(ValueError):
+            analyze(self.rows)
+
+    def test_control_monitor_gap(self):
+        del self.rows[1]["controlSamples"][2:8]
+        self.assertTrue(analyze(self.rows)["coverage"])
 
     def test_edges(self):
         result = analyze(self.rows)

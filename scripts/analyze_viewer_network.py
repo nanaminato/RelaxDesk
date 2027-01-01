@@ -57,6 +57,45 @@ def file_evidence(job, begin, end):
     return dict(completionMs=completion, activeSamples=moved, verifiedBytes=total)
 
 
+def control_evidence(row, failures, coverage):
+    samples = row.get("controlSamples", [])
+    name = row["phase"]
+    if not samples:
+        coverage.append(name + " missing control proxy samples")
+        return None
+    if any(s["Closed"] or s["hostExited"] for s in samples):
+        failures.append(name + " original TCP control closed or Host exited")
+    times = [s["ms"] for s in samples]
+    if (not all(math.isfinite(t) and row["begin"] <= t <= row["end"] for t in times)
+            or any(b < a for a, b in zip(times, times[1:]))):
+        raise ValueError("Invalid control sample clock")
+    if gaps(row["begin"], row["end"], times) > 2500:
+        coverage.append(name + " sparse control proxy samples")
+    result = {}
+    for key in ("UpstreamBytes", "DownstreamBytes"):
+        values = [s[key] for s in samples]
+        if any(type(v) is not int or v < 0 for v in values) or any(b < a for a, b in zip(values, values[1:])):
+            raise ValueError("Invalid control byte counters")
+        changed = [s["ms"] for previous, s in zip(values, samples[1:]) if s[key] > previous]
+        result[key] = values[-1] - values[0]
+        result[key + "IdleMs"] = gaps(row["begin"], row["end"], changed)
+    return result
+
+
+def quality_seconds(frames, begin, seconds):
+    # Median submitted tier per second, without extrapolating across freezes.
+    buckets = [[] for _ in range(seconds)]
+    for frame in frames:
+        second = int((frame["ms"] - begin) / 1000)
+        if second >= seconds:
+            continue
+        tier = (frame["Width"], frame["Height"], frame["quality"]["FramesPerSecond"], frame["quality"]["Bitrate"])
+        if any(type(value) is not int or value <= 0 for value in tier):
+            raise ValueError("Invalid video tier")
+        buckets[second].append(tier)
+    return [sorted(group)[len(group) // 2] if group else None for group in buckets]
+
+
 def analyze(rows):
     if [r["phase"] for r in rows] != list(PHASES):
         raise ValueError("Missing or unordered phases")
@@ -89,12 +128,16 @@ def analyze(rows):
         if any(not s["hardware"] or not s["sameSession"] or s["codec"] != "H264" for s in frames):
             failures.append(name + " hardware or control session changed")
         paths = Counter()
+        routes = []
         for f in frames:
             identity = (f["revision"], f["VideoGeneration"], f["Sequence"])
             if identity in seen:
                 failures.append(name + " repeated submission")
             seen.add(identity)
             paths[f["transport"]] += f["bytes"]
+            route = dict(video=f["transport"], control=f.get("control"), revision=f["revision"])
+            if not routes or routes[-1]["path"] != route:
+                routes.append(dict(offsetMs=f["ms"] - begin, path=route))
             if not f["quality"] or min(f["Width"], f["Height"], f["bytes"]) <= 0:
                 raise ValueError("Missing frame evidence")
         delta = traffic(row)
@@ -119,7 +162,9 @@ def analyze(rows):
         rtts = sorted(p["rtt"] for p in pongs)
         if any(not math.isfinite(x) or x < 0 for x in rtts):
             raise ValueError("Invalid RTT")
-        phases[name] = dict(fps=len(frames)/duration, freezeMs=gaps(begin, end, [f["ms"] for f in frames]),
+        control = control_evidence(row, failures, coverage)
+        phases[name] = dict(qualitySeconds=quality_seconds(frames, begin, PHASES[name]),
+                            controlProxy=control, routeChanges=routes, fps=len(frames)/duration, freezeMs=gaps(begin, end, [f["ms"] for f in frames]),
                             controlGapMs=gaps(begin, end, [p["ms"] for p in pongs]),
                             rttP95Ms=rtts[math.ceil(.95 * len(rtts))-1] if rtts else None,
                             firstUdpMs=next((f["ms"]-begin for f in frames if f["transport"] == "UDP"), None),
