@@ -173,3 +173,33 @@ Quick 运行窗口、输入、信任、凭据、登录接续、文件、TCP 登�
 ### 弱网代理饱和校验
 
 运行 `dotnet run --project src/RelaxDesk.Smoke -c Release -- --media-link-contracts`。用真实回环套接字并发传输，按 TCP 与 UDP 核对共享计费、等待时间、转发量、主动丢包、队列溢出及撤销后的计费停止。QueueMs 是累计排队时间，包含前序包受限速产生的等待。固定种子 8402 的一次运行中，B 档 1.387 秒计费 349000 字节，UDP 丢弃 1/100，C 档 1.962 秒计费 194000 字节，UDP 丢弃 6/100，两档溢出均为零。仅验证代理，不计入 Viewer 弱网体验通过项。
+
+### 真实 Windows Viewer 弱网对照
+
+使用 PowerShell 7.4 以上，先按前文发布同提交的 WPF、Avalonia 和原生依赖，准备 Host、Smoke 的 Release 输出。以下为两种独立运行方式，选择新目录，禁止把两种运动负载合并计分。
+
+```powershell
+$apps = @{
+    WpfViewer = 'build/B/RelaxDesk.Viewer.exe'
+    AvaloniaViewer = 'build/C/RelaxDesk.Viewer.Desktop.exe'
+}
+./scripts/benchmark-viewer-network.ps1 @apps -NetworkProfile B,C,outage,files -OutputDirectory build/network-small
+./scripts/compare-windows-network.ps1 @apps -OutputDirectory build/network-chart
+python scripts/test_analyze_viewer_network.py
+python scripts/test_compare_viewer_network.py
+```
+
+第一条使用原协议测试的 test-window-resolution 小方块移动源做单轮诊断。加 `-Chart` 选择 test-clipboard-files 已有的滚动图表，使用办公预设对应的 6% 冗余预算。第二条及 Final 使用图表连续运动负载，先跑饱和校验，再依次对 B、C、outage 和 files 做三轮交替配对。仅数值波动或越界时追加三轮。出现功能失败保留结果，缺少覆盖证据则不判通过。调用 `python scripts/compare_viewer_network.py B build/network-chart/B-1 build/network-chart/B-2 build/network-chart/B-3` 可复核同一档位。报告仅对相同产物和脚本、交替顺序与原始日志哈希一致的样本做比较。画质、文件进度及原始 WPF 回归复核仍为单独的门槛。
+
+两端通过各自正常登录入口连接测试 Host，使用临时口令、证书指纹、设备证明和显式测试批准。只允许回环端点。以第一次成功呈现为起点，正常 12 秒、故障 45 秒、恢复 42 秒。B 档 2 Mbit/s、60 ms、2% 丢包，C 档 800 kbit/s、100 ms、5% 丢包。UDP 下行施加延迟和丢包，与 TCP 媒体备用通道共享预算。控制和文件按实际选路记录，不假设所有通道具有相同延迟。outage 在故障段丢弃全部 UDP 下行。files 按 B 档并发上传随机 4 MiB 文件到授权临时目录，每秒取队列进度并在接收端核对 SHA-256。仅测会话队列，不覆盖 Shell 复制粘贴。
+
+每个 weak_phase 记录实际提交的帧序号、传输、分辨率、协商档位、压缩载荷、关键帧、有效心跳及中继前后计数。冻结包含区间两端。mediaBps 只含成功提交帧的压缩数据，原始转发字节另列。覆盖筛查要求媒体转发量和故障计费分别至少覆盖相应提交载荷的 80%，允许跨边界缓冲，非全断场景至少有 100 个延迟包，实测平均排队时间不得低于设定值减 2 ms，主动丢包比例按 1.5 个百分点或四倍二项标准差中较大者检查，队列溢出单列且阻止通过。持续 11 秒无提交或无控制回显标记失败。对照使用设计文档中的弱网相对容差。
+
+#### 首轮诊断记录
+
+下列诊断与旧包的稳定性观察有重叠，部分单项探测也并发执行，不能用于最终授予资格。
+
+- build/network-pair-01 为 ac445eae 对应的小方块单轮。B 档故障段 WPF 和 Avalonia 分别提交 690 和 741 帧，最长冻结 823 和 527 ms。C 档两端都有 UDP 丢包且均未出现 TCP 提交，判 FAIL，控制 RTT P95 分别为 147.59 和 215.06 ms。独立的原协议命令 `dotnet run --project src/RelaxDesk.Smoke -c Release --no-build -- src/RelaxDesk.Host/bin/Release/net11.0-windows/RelaxDesk.Host.dll --quic-adaptive-quality C smoothness --auto` 同样失败，故障段 71 个主动丢包、1067 个 UDP 帧和 0 个 TCP 帧。原始证据在 build/weak5/protocol-c.log 与 .err。
+- 同一配对的全断场景，两端都提交了 TCP 并恢复 QUIC，解除故障至首个 UDP 提交分别 7966 和 7927 ms。不能抵消 C 档失败。
+- build/weak5 的 bf1 和 cf1 为并发上传单项探测，文件均经 DirectQuic，哈希一致。WPF 和 Avalonia 在约 12 和 24 秒观察到完成，存在差距需复测。
+- build/weak6/chart1.log 为 Avalonia 图表 C 档单项探测，故障段成功提交 19 个 UDP 帧、368 个 TCP 帧，恢复段 968 个 UDP 帧。故障段最长冻结 3810 ms，控制 RTT P95 2777 ms，不能据此判定弱网达标。
