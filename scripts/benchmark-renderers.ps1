@@ -1,5 +1,6 @@
 ﻿param([int]$Frames = 120, [string]$OutputDirectory = 'benchmarks/latest-renderers', [string]$PackageRoot = '', [string]$ArtifactsDirectory = '',
       [ValidateSet('deflate','software','hardware-cpu','gpu','desktop-gpu-udp','desktop-gpu-auto-recovery','cpu-idle-long')][string[]]$Modes = @('deflate','software','hardware-cpu','gpu'),
+      [string]$ViewerPath, [string]$HostPath, [string]$SmokePath,
       [string]$CaptureHostAddress, [ValidateRange(1,65535)][int]$CaptureHostPort = 48200, [string]$CaptureHostUser)
 $ErrorActionPreference = 'Stop'
 Import-Module "$PSScriptRoot/RelaxDesk.Benchmark.psm1" -Force
@@ -28,6 +29,11 @@ if ($PackageRoot) {
     $hostDll = Join-Path $root 'Host/RelaxDesk.Host.exe'; $viewerDll = Join-Path $root 'Viewer/RelaxDesk.Viewer.exe'
     $smokeDll = Join-Path $root 'Tools/Smoke/RelaxDesk.Smoke.exe'
 }
+if ($ViewerPath) { $viewerDll = (Resolve-Path -LiteralPath $ViewerPath).Path }
+if ($HostPath) { $hostDll = (Resolve-Path -LiteralPath $HostPath).Path }
+if ($SmokePath) { $smokeDll = (Resolve-Path -LiteralPath $SmokePath).Path }
+$desktop = [IO.Path]::GetFileNameWithoutExtension($viewerDll) -eq 'RelaxDesk.Viewer.Desktop'
+if ($desktop -and @($Modes | Where-Object { $_ -ne 'gpu' }).Count) { throw 'Avalonia supports only synthetic GPU samples at present' }
 $applications = @($viewerDll)
 if ($remoteCount -lt $Modes.Count) { $applications += @($smokeDll,$hostDll) }
 foreach ($application in $applications) { if (!(Test-Path -LiteralPath $application -PathType Leaf)) { throw "Missing benchmark application: $application" } }
@@ -46,7 +52,7 @@ foreach ($mode in $Modes) {
     elseif ($timedSample) { @($smokeDll,$hostDll,'--wpf',$viewerDll,$mode) }
         else { @($smokeDll,$hostDll,'--wpf-budget',$viewerDll,$mode,"$Frames") }
     $executable = 'dotnet'
-    if ($PackageRoot) { $executable = $arguments[0]; $arguments = $arguments[1..($arguments.Count-1)] }
+    if ($arguments[0] -like '*.exe') { $executable = $arguments[0]; $arguments = $arguments[1..($arguments.Count-1)] }
     $quoted = @($arguments | ForEach-Object { ConvertTo-BenchmarkArgument $_ })
     $driver = Start-Process $executable -ArgumentList $quoted -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $directory 'video.txt') -RedirectStandardError (Join-Path $directory 'errors.txt')
     $completed = $false
@@ -66,6 +72,16 @@ foreach ($mode in $Modes) {
         if ($null -eq $driver.ExitCode -or $driver.ExitCode -ne 0) { throw "Renderer benchmark failed or exit code unavailable: $mode; inspect $directory" }
         if ($remote -and !(Select-String -LiteralPath (Join-Path $directory 'video.txt') -Pattern '^PASS WPF ' -Quiet)) {
             throw "Renderer benchmark lacks GPU presentation evidence: $mode; inspect $directory"
+        }
+        if ($desktop) {
+            $data = @(Get-Content (Join-Path $directory 'video.txt') | Where-Object { $_.StartsWith('viewer_result ') })
+            if ($data.Count -ne 1) { throw 'Missing or duplicate viewer result' }
+            $result = $data[0].Substring(14) | ConvertFrom-Json
+            $viewerProcess = $children | Where-Object Role -eq 'viewer'
+            if ($result.client -ne 'avalonia' -or $result.pid -ne $viewerProcess.ProcessId -or $result.scenario -ne $mode -or
+                $result.renderer -ne 'd3d11' -or $result.received -ne $Frames -or $result.submitted -lt $Frames * .9 -or $result.submitted -gt $Frames) {
+                throw 'Invalid Avalonia presentation evidence'
+            }
         }
         $completed = $true
         if ($timedSample) { Write-Output "PASS renderer benchmark mode=$mode timed_sample=true" }

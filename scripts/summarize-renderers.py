@@ -18,7 +18,7 @@ root = pathlib.Path(arguments.root)
 result = {}
 for mode in arguments.modes:
     folder = root / mode
-    lines = (folder / "video.txt").read_text(encoding="utf-8-sig").splitlines()
+    lines = (folder / "video.txt").read_text(encoding="utf-8-sig", errors="replace").splitlines()
 
     def values(prefix):
         line = next(line for line in lines if line.startswith(prefix))
@@ -56,7 +56,11 @@ for mode in arguments.modes:
             for engine in row.get("GpuEngines", []):
                 name = engine["Instance"].split("_engtype_")[-1]
                 engines[name] = max(engines.get(name, 0), engine["UtilizationPercent"])
+        cpu_ms = [row["CpuMsPerSecond"] for row in own if row.get("CpuMsPerSecond") is not None]
+        private = [row["PrivateBytes"] for row in own if row.get("PrivateBytes") is not None]
         resources[role] = {
+            "cpu_ms_per_second": statistics.mean(cpu_ms) if cpu_ms else None,
+            "private_bytes_median": statistics.median(private) if private else None,
             "samples": len(own),
             "cpu_mean_percent": statistics.mean(cpu) if cpu else None,
             "working_set_peak_bytes": max((row["WorkingSetBytes"] for row in own), default=None),
@@ -65,7 +69,7 @@ for mode in arguments.modes:
             "gpu_dedicated_peak_bytes": max((sum(item["DedicatedBytes"] or 0 for item in row["GpuMemory"]) for row in own if row.get("GpuMemory")), default=None),
             "sampling_errors": list({row["GpuError"] for row in own if row.get("GpuError")}),
         }
-    result[mode] = {"viewer": values("PASS WPF"), "host": None if remote else values("media "), "encoder": None if remote else values("encode_stages "), "resources": resources, "terminal_result": "PASS_EXIT_0" if completion else "LEGACY_EXIT_NOT_RECORDED"}
+    result[mode] = {"viewer": values("PASS Avalonia " if any(line.startswith("PASS Avalonia ") for line in lines) else "PASS WPF"), "host": None if remote else values("media "), "encoder": None if remote else values("encode_stages "), "resources": resources, "terminal_result": "PASS_EXIT_0" if completion else "LEGACY_EXIT_NOT_RECORDED"}
     if mode == "desktop-gpu-auto-recovery":
         timing = values("auto_recovery_first_tcp_to_first_udp_frame_ms=")
         result[mode]["viewer"].update(timing)

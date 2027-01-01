@@ -932,6 +932,12 @@ public sealed partial class ViewerWindow
                 bool settingsVerified = (!_videoSettingsTest || _videoSettingsProbePassed) && (_bitmapProbe is null || _bitmapProbe.Report(_keyframeRequests));
                 if (_recoveryFrameIntervalMs is double recoveryMs)
                     Console.WriteLine(FormattableString.Invariant($"auto_recovery_first_tcp_to_first_udp_frame_ms={recoveryMs:F2}"));
+                Console.WriteLine("viewer_result " + System.Text.Json.JsonSerializer.Serialize(new
+                {
+                    client = "wpf", pid = Environment.ProcessId, scenario = window._smoke.Renderer,
+                    renderer = _gpuFrames > 0 && _cpuFrames == 0 ? "d3d11" : "cpu-or-fallback",
+                    received = _receivedFrames, submitted = _gpuFrames + _cpuFrames
+                }));
                 if ((window._smoke.FixedMediaBudget ? _receivedFrames == window._smoke.Frames && window._smokeFrames > 0 : window._smokeFrames >= window._smoke.Frames) && (!window._smoke.RequireGpu || (_gpuFrames > 0 && _readbackBytes == 0 && _cpuFrames == 0)) && resources.Empty && faultsVerified && visibilityVerified && recoveryVerified && settingsVerified && statisticsVerified && (window._smoke.RequireUdp != true || _connection.Video?.TransportName == "UDP"))
                     Console.WriteLine("PASS WPF " + report + $" heartbeat_replies={_heartbeatReplies} recovery_tcp_frames={_recoveryTcpFrames} recovery_udp_frames={_recoveryUdpFrames} native_live_resources=0");
                 else

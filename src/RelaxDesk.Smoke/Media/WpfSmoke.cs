@@ -48,12 +48,32 @@ internal static class WpfSmoke
             viewer = Process.Start(viewerStart) ?? throw new IOException("Viewer launch failed");
             ChildProcess.Report(viewer, "viewer");
             await viewer.StandardInput.WriteLineAsync(JsonSerializer.Serialize(new { Host = "127.0.0.1", Port = port, Fingerprint = approvalOnly ? "" : fingerprint, Token = approvalOnly ? "" : token, ConnectionCode = !approvalOnly && connectionLine.StartsWith("Connection code: ", StringComparison.Ordinal) ? connectionLine[17..] : null, Renderer = gpu ? "gpu" : "cpu", HardwareDecode = mode != "software", Frames = frames, ExerciseWindow = mode == "gpu-window", RequireGpu = gpu && mode is not ("gpu-fallback" or "gpu-device-fallback"), SimulateDeviceLoss = mode == "gpu-device-fallback", SimulateGap = mode == "gpu-recovery", IdleRepaintTest = mode == "gpu-idle", IdleSessionTest = mode == "cpu-idle-long" || desktopSample, DesktopSample = desktopSample, FixedMediaBudget = fixedBudget, CloseWhileStreaming = mode == "gpu-close", RequireUdp = requireUdp, AutoRecoveryTest = autoRecovery, VideoSettingsTest = videoSettings })); await viewer.StandardInput.FlushAsync();
-            string prompt = await host.StandardOutput.ReadLineAsync(timeout.Token) ?? throw new IOException("Missing approval request");
+            var approval = host.StandardOutput.ReadLineAsync(timeout.Token).AsTask();
+            var viewerExit = viewer.WaitForExitAsync(timeout.Token);
+            if (await Task.WhenAny(approval, viewerExit) == viewerExit)
+                throw new IOException($"Viewer exited before approval ({viewer.ExitCode}): {await viewer.StandardError.ReadToEndAsync(timeout.Token)}");
+            string prompt = await approval ?? throw new IOException("Missing approval request");
             if (!prompt.Contains("APPROVE")) throw new IOException("No consent");
             await host.StandardInput.WriteLineAsync("APPROVE"); await host.StandardInput.FlushAsync();
             await viewer.WaitForExitAsync(timeout.Token);
             string output = await viewer.StandardOutput.ReadToEndAsync(timeout.Token); Console.WriteLine(output);
-            if (viewer.ExitCode != 0 || !output.Contains("PASS WPF")) throw new IOException(await viewer.StandardError.ReadToEndAsync(timeout.Token));
+            bool desktop = Path.GetFileNameWithoutExtension(viewerPath) == "RelaxDesk.Viewer.Desktop";
+            if (viewer.ExitCode != 0 || !output.Contains(desktop ? "PASS Avalonia " : "PASS WPF "))
+                throw new IOException(await viewer.StandardError.ReadToEndAsync(timeout.Token));
+            if (desktop || output.Contains("viewer_result ", StringComparison.Ordinal))
+            {
+                string result = output.Split('\n').Single(line => line.StartsWith("viewer_result ", StringComparison.Ordinal));
+                using var document = JsonDocument.Parse(result["viewer_result ".Length..]);
+                var data = document.RootElement;
+                if (data.GetProperty("pid").GetInt32() != viewer.Id ||
+                    data.GetProperty("client").GetString() != (desktop ? "avalonia" : "wpf") ||
+                    data.GetProperty("submitted").GetInt64() <= 0 ||
+                    (mode == "gpu" && (data.GetProperty("scenario").GetString() != mode ||
+                        data.GetProperty("renderer").GetString() != "d3d11" ||
+                        fixedBudget && (data.GetProperty("received").GetInt64() != frames ||
+                            data.GetProperty("submitted").GetInt64() < frames * .9))))
+                    throw new IOException("Viewer result does not match the launched process or requested scenario");
+            }
             if (videoSettings)
             {
                 var sample = output.Split('\n').SingleOrDefault(line => line.StartsWith("video_settings_probe ", StringComparison.Ordinal));

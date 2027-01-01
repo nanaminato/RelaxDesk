@@ -33,13 +33,16 @@ while ($clock.Elapsed.TotalSeconds -lt $Seconds) {
             $now = $clock.Elapsed.TotalSeconds
             $cpu = $process.TotalProcessorTime.TotalSeconds
             $workingSet = $process.WorkingSet64
+            $privateBytes = $process.PrivateMemorySize64
         } catch { continue } finally { $process.Dispose() }
         $utc = [DateTimeOffset]::UtcNow.ToString('O')
         $percent = $null
         $cpuIntervalStart = $null
+        $cpuMs = $null
         if ($previous.ContainsKey($processId)) {
             $before = $previous[$processId]
             if ($before.Started -eq $started -and $cpu -ge $before.Cpu -and $now -gt $before.Time) {
+                $cpuMs = 1000 * ($cpu - $before.Cpu) / ($now - $before.Time)
                 $percent = 100 * ($cpu - $before.Cpu) / ($now - $before.Time) / [Environment]::ProcessorCount
                 $cpuIntervalStart = $before.Utc
             }
@@ -49,7 +52,7 @@ while ($clock.Elapsed.TotalSeconds -lt $Seconds) {
             @{ Instance = $_.Name; UtilizationPercent = $_.UtilizationPercentage }
         })
         $gpuMemory = @($memory | Where-Object { $_.Name -like "pid_${processId}_*" } | ForEach-Object { @{ Instance = $_.Name; DedicatedBytes = $_.DedicatedUsage; SharedBytes = $_.SharedUsage; TotalCommittedBytes = $_.TotalCommitted } })
-        $samples.Add(@{ Utc = $utc; ProcessId = $processId; StartedUtcTicks = $started; CpuPercent = $percent; CpuIntervalStartUtc = $cpuIntervalStart; WorkingSetBytes = $workingSet; GpuEngines = $gpu; GpuMemory = $gpuMemory; GpuError = $gpuError })
+        $samples.Add(@{ Utc = $utc; ProcessId = $processId; StartedUtcTicks = $started; CpuPercent = $percent; CpuMsPerSecond = $cpuMs; PrivateBytes = $privateBytes; CpuIntervalStartUtc = $cpuIntervalStart; WorkingSetBytes = $workingSet; GpuEngines = $gpu; GpuMemory = $gpuMemory; GpuError = $gpuError })
     }
     Start-Sleep -Milliseconds 1000
 }
