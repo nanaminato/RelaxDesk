@@ -144,6 +144,7 @@ internal sealed class Program : Application
     {
         window.Activate();
         CheckMicrophoneNotifications(window);
+        await MicrophoneDevices.Verify();
         await Task.Delay(350);
         var surface = video.Surface;
         var hwnd = surface.Handle;

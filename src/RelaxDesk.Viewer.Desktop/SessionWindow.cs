@@ -255,7 +255,7 @@ internal sealed partial class SessionWindow : Window
                 details.Text = "";
             }
         };
-        var controls = new WrapPanel { IsVisible = false, Children = { full, zoom, quality, sendText, sendShortcut, _transfer, _cancelTransfer, audio, _microphoneButton, _muteMic, _micGain, statistics, _screens } };
+        var controls = new WrapPanel { IsVisible = false, Children = { full, zoom, quality, sendText, sendShortcut, _transfer, _cancelTransfer, audio, _microphoneButton, _micDevices.Button, _muteMic, _micGain, statistics, _screens } };
         var bar = new StackPanel
         {
             Margin = new Thickness(14, 10),
