@@ -37,7 +37,7 @@ try {
             $app = $viewers[$viewer]
             $arguments = @('--weak-network',(ConvertTo-BenchmarkArgument $fixture),$profile)
             if ($app -like '*.dll') { $arguments = @((ConvertTo-BenchmarkArgument $app)) + $arguments; $app = 'dotnet' }
-            $process = Start-Process $app -ArgumentList $arguments -Environment @{ RELAXDESK_VIEWER_NETWORK_CHART = [string][int]$Chart } -PassThru -WindowStyle Hidden -RedirectStandardOutput $log -RedirectStandardError "$log.err"
+            $process = Start-Process $app -ArgumentList $arguments -Environment @{ RELAXDESK_VIEWER_NETWORK_CHART = [string][int][bool]$Chart } -PassThru -WindowStyle Hidden -RedirectStandardOutput $log -RedirectStandardError "$log.err"
             try {
                 if (!$process.WaitForExit(165000)) {
                     $process.Kill($true)
