@@ -557,6 +557,7 @@ internal sealed partial class SessionWindow : Window
                 RequestQuicControl = available,
                 RequestQuicFile = startQuic,
                 RequestQuicAttachments = startQuic,
+                RequestFileRecovery = true,
                 RequestAudioRecovery = true,
                 RequestAudioDatagrams = true,
                 SupportsSystemOpus = smoke is null && SystemAudioOpus.IsPackaged,

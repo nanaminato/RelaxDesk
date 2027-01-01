@@ -9,46 +9,130 @@ namespace RelaxDesk.Windows.Viewer;
 internal sealed class DesktopFiles : IAsyncDisposable
 {
     private readonly CancellationTokenSource _lifetime;
-    private readonly FileTransferClient _client;
-    private readonly FileTransferQueue _queue;
+    private sealed record Channel(FileTransferClient Client, FileTransferQueue Queue);
+    private volatile Channel _channel;
+    private FileTransferClient _client => _channel.Client;
+    private FileTransferQueue _queue => _channel.Queue;
+    private readonly TaskCompletionSource<bool> _rebound = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly bool _recoverable;
+    private long _ceiling;
+    private TransferJobSnapshot[] _finished = [];
+    private bool _upload;
+    private TransferResumeState? _cancelledUpload;
     private readonly Func<bool> _allowed;
     private readonly object _sync = new();
     private Task _operation = Task.CompletedTask;
     private CancellationTokenSource? _selection;
 
-    internal DesktopFiles(Stream stream, CancellationToken token, Func<bool> allowed, int bitrate)
+    internal DesktopFiles(Stream stream, CancellationToken token, Func<bool> allowed, int bitrate, bool recoverable = false)
     {
         _allowed = allowed;
         _lifetime = CancellationTokenSource.CreateLinkedTokenSource(token);
-        // Host clipboard offers are transient and cannot be reopened as resumable files.
-        _client = new(stream, _lifetime.Token, supportsClipboardFiles: true);
+        _recoverable = recoverable;
+        _channel = Open(stream);
         SetBitrate(bitrate);
-        _queue = new(_client, _lifetime.Token);
     }
 
+    private Channel Open(Stream stream)
+    {
+        var client = new FileTransferClient(stream, _lifetime.Token, supportsResume: _recoverable, supportsClipboardFiles: true);
+        return new(client, new(client, _lifetime.Token));
+    }
+
+    // Only the original session can supply a replacement, once. Keep completed
+    // directory entries for the original selection, never replay clipboard offers.
+    internal async Task Rebind(Stream stream)
+    {
+        var old = _channel;
+        old.Client.RetireTransportForRecovery();
+        await using var saved = await old.Queue.DetachForRecovery();
+        await old.Client.DisposeAsync();
+        _lifetime.Token.ThrowIfCancellationRequested();
+        if (!_allowed()) throw new IOException("File permission revoked");
+        CancellationToken selection;
+        bool restore;
+        TransferResumeState? cleanup;
+        lock (_sync)
+        {
+            cleanup = _cancelledUpload;
+            _cancelledUpload = null;
+            selection = _selection?.Token ?? _lifetime.Token;
+            restore = _upload && !_operation.IsCompleted && !selection.IsCancellationRequested;
+            if (restore) _finished = old.Queue.Snapshot().Where(job => job.State == TransferJobState.Completed).ToArray();
+        }
+        var next = Open(stream);
+        try
+        {
+            lock (_budget) next.Client.SetLinkRateCeiling(_ceiling);
+            if (cleanup is not null)
+                await next.Client.Forget(cleanup, _lifetime.Token);
+            else if (!restore && saved.Count > 0)
+                await saved.ForgetRemote(next.Client, _lifetime.Token);
+            if (restore && saved.Count > 0)
+            {
+                try { await next.Queue.Restore(saved, selection); }
+                catch (OperationCanceledException) when (selection.IsCancellationRequested) { next.Queue.CancelAll(); }
+            }
+            _lifetime.Token.ThrowIfCancellationRequested();
+            lock (_sync)
+            {
+                if (restore && (selection.IsCancellationRequested || _operation.IsCompleted)) next.Queue.CancelAll();
+                lock (_budget)
+                {
+                    next.Client.SetLinkRateCeiling(_ceiling);
+                    _channel = next;
+                }
+            }
+            _rebound.TrySetResult(true);
+        }
+        catch
+        {
+            await next.Queue.DisposeAsync();
+            await next.Client.DisposeAsync();
+            throw;
+        }
+    }
+
+    internal void RecoveryFailed() => _rebound.TrySetResult(false);
+
     private readonly FileLinkBudget _budget = new();
-    internal void SetBitrate(int bitrate) =>
-        _client.SetLinkRateCeiling(_budget.Reset(FileTransferClient.LinkRateForVideoBitrate(bitrate)));
+    internal void SetBitrate(int bitrate)
+    {
+        lock (_budget)
+            _client.SetLinkRateCeiling(_ceiling = _budget.Reset(FileTransferClient.LinkRateForVideoBitrate(bitrate)));
+    }
 
-    internal void ObserveLink(double rtt, long drops) =>
-        _client.SetLinkRateCeiling(_budget.Observe(rtt, drops, _client.UploadedBytes + _client.DownloadedBytes));
+    internal void ObserveLink(double rtt, long drops)
+    {
+        lock (_budget)
+            _client.SetLinkRateCeiling(_ceiling = _budget.Observe(rtt, drops, _client.UploadedBytes + _client.DownloadedBytes));
+    }
 
+    internal Task<long> ClipboardVersionForVerification(CancellationToken token) => _client.ClipboardVersion(token);
     internal FileTransferQueue? QueueForVerification => Enabled ? _queue : null;
     internal TransferQueueStatus Status => _queue.Status();
     internal bool Enabled => !_lifetime.IsCancellationRequested && _allowed() && _client.Active && _queue.Enabled;
 
     internal void Cancel()
     {
-        lock (_sync) _selection?.Cancel();
+        lock (_sync)
+        {
+            if (_upload && _recoverable && !_operation.IsCompleted && !_rebound.Task.IsCompleted)
+                _cancelledUpload ??= _queue.PendingUploadCleanup();
+            _selection?.Cancel();
+        }
     }
 
     internal void Stop() => _lifetime.Cancel();
 
-    private Task<string?> Start(Func<CancellationToken, Task<string?>> work)
+    private Task<string?> Start(Func<CancellationToken, Task<string?>> work, bool upload = false)
     {
         lock (_sync)
         {
             if (!Enabled || !_operation.IsCompleted) throw new InvalidOperationException("File transfer unavailable");
+            _cancelledUpload = null;
+            _finished = [];
+            _upload = upload;
             _selection?.Dispose();
             _selection = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
             var token = _selection.Token;
@@ -75,7 +159,7 @@ internal sealed class DesktopFiles : IAsyncDisposable
         Check(token);
         await _client.PrepareClipboard(staged.Files, staged.Version, token);
         return null;
-    });
+    }, upload: true);
 
     internal Task<string?> Receive(string destination) => Start(async token =>
     {
@@ -105,14 +189,26 @@ internal sealed class DesktopFiles : IAsyncDisposable
         {
             while (true)
             {
-                Check(token);
-                var status = Status;
+                token.ThrowIfCancellationRequested();
+                var current = _channel;
+                var status = current.Queue.Status();
+                if (!current.Client.Active || !current.Queue.Enabled)
+                {
+                    if (!_recoverable || !_upload || !_allowed())
+                        throw new IOException("File channel unavailable");
+                    bool recovered = await _rebound.Task.WaitAsync(FileRecoveryProtocol.AttachTimeout + TimeSpan.FromSeconds(4), token);
+                    if (!recovered || current == _channel) throw new IOException("File recovery unavailable");
+                    continue;
+                }
+                if (!_allowed()) throw new IOException("File permission revoked");
                 if (status.Failed != 0 || status.Current?.State == TransferJobState.AwaitingOverwrite)
                     throw new IOException("File transfer failed or encountered a collision");
                 if (status.Pending == 0)
                 {
-                    var jobs = _queue.Snapshot();
-                    if (jobs.Length != ids.Length || jobs.Any(job => job.State != TransferJobState.Completed))
+                    var jobs = _finished.Concat(current.Queue.Snapshot()).ToArray();
+                    if (!current.Client.Active || current != _channel) continue;
+                    if (jobs.Length != ids.Length || !ids.ToHashSet().SetEquals(jobs.Select(job => job.Id)) ||
+                        jobs.Any(job => job.State != TransferJobState.Completed))
                         throw new IOException("Incomplete transfer");
                     return jobs;
                 }
@@ -121,7 +217,12 @@ internal sealed class DesktopFiles : IAsyncDisposable
         }
         catch
         {
-            _queue.CancelAll();
+            lock (_sync)
+            {
+                // Leave interrupted checkpoints owned by DetachForRecovery so
+                // the replacement can explicitly forget cancelled uploads.
+                if (_client.Active || !_recoverable || _rebound.Task.IsCompleted) _queue.CancelAll();
+            }
             while (Enabled && Status.Pending != 0)
                 await Task.Delay(50, _lifetime.Token);
             throw;

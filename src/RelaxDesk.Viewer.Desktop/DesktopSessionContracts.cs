@@ -53,6 +53,8 @@ internal static class DesktopSessionContracts
             await RunCase(hostPath, window, surface, false, Scenario.Cancel);
             await RunCase(hostPath, window, surface, false, Scenario.Bitmap);
             await RunCase(hostPath, window, surface, false, Scenario.Audio);
+            await RunCase(hostPath, window, surface, false, Scenario.Files);
+            await RunCase(hostPath, window, surface, false, Scenario.CancelFiles);
         }
         await RunCase(hostPath, window, surface, udp, Scenario.Approve);
     }
@@ -156,7 +158,7 @@ internal static class DesktopSessionContracts
         }
     }
 
-    private enum Scenario { RejectFingerprint, Deny, Cancel, Approve, Recover, Bitmap, Audio }
+    private enum Scenario { RejectFingerprint, Deny, Cancel, Approve, Recover, Bitmap, Audio, Files, CancelFiles }
 
     private static async Task RunCase(string hostPath, Window window, NativeVideoSurface surface, bool udp, Scenario scenario, int soakSeconds = 0)
     {
@@ -181,9 +183,10 @@ internal static class DesktopSessionContracts
         }
         string cut = Path.Combine(root.FullName, "cut-audio");
         bool audio = scenario == Scenario.Audio;
+        bool fileRecovery = scenario is Scenario.Files or Scenario.CancelFiles;
         var sinks = new System.Collections.Concurrent.ConcurrentQueue<ContractAudioSink>();
         if (audio) start.Environment["RELAXDESK_TEST_AUDIO_CUT_FILE"] = cut;
-        foreach (string arg in new[] { "--shell", "--file-root", root.FullName, "127.0.0.1", port.ToString(), audio ? "test-audio" : "test-displays" })
+        foreach (string arg in new[] { "--shell", "--file-root", root.FullName, "127.0.0.1", port.ToString(), audio ? "test-audio" : fileRecovery ? "test-clipboard-files" : "test-displays" })
             start.ArgumentList.Add(arg);
         start.Environment["RELAXDESK_TEST_PASSWORD_VERIFIER"] = JsonSerializer.Serialize(PasswordVerifier.Create(user, password));
         using var host = Process.Start(start) ?? throw new IOException("Synthetic host failed to start");
@@ -198,6 +201,7 @@ internal static class DesktopSessionContracts
         {
             RequestedInitialVideoSettings = udp ? new(30, 8_000_000, 1) : null,
             Network = recover ? NetworkMode.Auto : udp ? NetworkMode.Udp : NetworkMode.Tcp,
+            RequestFileRecovery = fileRecovery,
             RequestAudioRecovery = audio,
             RequestQuicRecovery = recover,
             OfferMicrophone = true,
@@ -297,6 +301,65 @@ internal static class DesktopSessionContracts
             surface.RichInput = input => { routed++; if (attempt.TryInput(input)) accepted++; };
             surface.RenderInvalidated = attempt.Redraw;
             running = attempt.Run();
+            if (fileRecovery)
+            {
+                if (!client.SupportsFileRecovery || client.Data is not { } original)
+                    throw new IOException("Missing file recovery negotiation");
+                var control = client.Control;
+                var video = client.Video;
+                var folder = Directory.CreateTempSubdirectory("RelaxDesk-Resume-");
+                try
+                {
+                    while (attempt.Files?.Enabled != true || attempt.Submitted == 0) await Task.Delay(20, token);
+                    var files = attempt.Files;
+                    // The synthetic Host deliberately changes its clipboard on its third poll.
+                    // Wait for that notification before taking the upload's version snapshot.
+                    while (await files.ClipboardVersionForVerification(token) < 2) await Task.Delay(25, token);
+                    var queue = files.QueueForVerification!;
+                    var payload = RandomNumberGenerator.GetBytes(2 * 1024 * 1024);
+                    await File.WriteAllBytesAsync(Path.Combine(folder.FullName, "resume.bin"), payload, token);
+                    var upload = files.Send([folder.FullName]);
+                    while (files.Status.CompletedBytes < 128 * 1024)
+                    {
+                        if (upload.IsCompleted) throw new IOException("Upload ended before cut", upload.Exception);
+                        await Task.Delay(20, token);
+                    }
+                    var id = queue.Snapshot().Single(job => job.TotalBytes == payload.Length).Id;
+                    int before = attempt.Submitted;
+                    original.Dispose();
+                    if (scenario == Scenario.CancelFiles)
+                    {
+                        files.Cancel();
+                        try { await upload.WaitAsync(token); throw new IOException("Cancelled upload completed"); }
+                        catch (OperationCanceledException) when (!token.IsCancellationRequested) { }
+                        while (files.QueueForVerification is not { } fresh || ReferenceEquals(queue, fresh))
+                            await Task.Delay(25, token);
+                        if (files.Status.Pending != 0 || Directory.EnumerateFiles(root.FullName, "resume.bin", SearchOption.AllDirectories).Any())
+                            throw new IOException("Cancelled upload was replayed");
+                        if (Directory.EnumerateFiles(root.FullName, "*.partial", SearchOption.AllDirectories).Any())
+                            throw new IOException("Cancelled upload checkpoint retained");
+                        await File.WriteAllTextAsync(Path.Combine(folder.FullName, "next.txt"), "next", token);
+                        await files.Send([Path.Combine(folder.FullName, "next.txt")]).WaitAsync(token);
+                        Console.WriteLine("PASS cancelled interrupted upload not replayed, next selection succeeded");
+                    }
+                    else
+                    {
+                        await upload.WaitAsync(token);
+                        var resumed = files.QueueForVerification!.Snapshot().Single(job => job.Id == id);
+                        var received = Directory.EnumerateFiles(root.FullName, "resume.bin", SearchOption.AllDirectories).Single();
+                        if (resumed.ResumedFrom <= 0 || resumed.ResumedFrom >= payload.Length ||
+                            !SHA256.HashData(await File.ReadAllBytesAsync(received, token)).SequenceEqual(SHA256.HashData(payload)) ||
+                            ReferenceEquals(original, client.Data) || !ReferenceEquals(control, client.Control) ||
+                            !ReferenceEquals(video, client.Video) || attempt.Submitted <= before)
+                            throw new IOException("File recovery did not preserve content or session");
+                        Console.WriteLine($"PASS upload resumed at {resumed.ResumedFrom}, same job, video and control, SHA256 matched");
+                    }
+                }
+                finally { folder.Delete(true); }
+                await attempt.Disconnect();
+                await running.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+                return;
+            }
             if (audio)
             {
                 if (!client.SupportsAudioRecovery) throw new IOException("Audio recovery unavailable");
@@ -466,6 +529,16 @@ internal static class DesktopSessionContracts
             attempt.Stop();
             if (running is not null) await running.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
             windows.End();
+            if (fileRecovery && !host.HasExited)
+            {
+                try
+                {
+                    await approvals.WriteLineAsync("STOP");
+                    await approvals.FlushAsync();
+                    await host.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(3));
+                }
+                catch (Exception error) when (error is IOException or TimeoutException) { }
+            }
             if (!host.HasExited) { host.Kill(true); await host.WaitForExitAsync(); }
             if (drain is not null) await drain.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
             root.Delete(true);

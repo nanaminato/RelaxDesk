@@ -181,6 +181,19 @@ public sealed class FileTransferQueue : IAsyncDisposable
         }
         CancelSources(sources); Changed?.Invoke();
     }
+    // Abort can race a broken socket and dispose the job's resume state
+    // before the replacement stream is ready. Retain only the forget token.
+    internal TransferResumeState? PendingUploadCleanup()
+    {
+        lock (_sync)
+        {
+            foreach (var job in _jobs)
+                if (!job.Download && job.Resume?.Token is { } token)
+                    return new TransferResumeState { Token = token };
+            return null;
+        }
+    }
+
     public void CancelAll() { CancellationTokenSource[] sources; lock (_sync) sources = _jobs.Where(Active).Select(job => { job.UserCancelled = true; job.EligibleForRecovery = false; return job.Stop; }).ToArray(); CancelSources(sources); Changed?.Invoke(); }
     public void ChooseCollision(Guid id, FileCollisionChoice choice) { lock (_sync) _jobs.FirstOrDefault(job => job.Id == id)?.Collision?.TrySetResult(choice); }
     public Guid Retry(Guid id)

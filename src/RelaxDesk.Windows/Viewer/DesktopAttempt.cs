@@ -1,3 +1,4 @@
+using RelaxDesk.Core.Transfers;
 using RelaxDesk.Core.Localization;
 using RelaxDesk.Core.Clipboard;
 using RelaxDesk.Windows.Clipboard;
@@ -139,6 +140,24 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
     internal Action<SessionPath>? SubmissionForVerification { get; init; }
     internal Action? RemoteFilesAvailable { get; init; }
     internal DesktopFiles? Files { get; private set; }
+    private Task? _fileRecovery;
+
+    private async Task RecoverFiles(Packet offer, DesktopFiles files)
+    {
+        try
+        {
+            var stream = await client.ReattachFile(offer, Token).ConfigureAwait(false);
+            await files.Rebind(stream).ConfigureAwait(false);
+        }
+        catch (Exception error) when (error is IOException or System.Security.Authentication.AuthenticationException or
+            System.Net.Sockets.SocketException or OperationCanceledException or ObjectDisposedException or UnauthorizedAccessException)
+        {
+            files.RecoveryFailed();
+            files.Stop();
+            if (!Token.IsCancellationRequested) Metrics.Add("file_reattach_failed", 1);
+        }
+    }
+
     private readonly AccessGate _filePermissions = new();
     private ClipboardContentSession? _clipboard;
     internal bool ClipboardActive => _clipboard is { Completion.IsCompleted: false } && ClipboardFormats.Granted(_permissions).Any;
@@ -450,7 +469,8 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
             StartAudio(stream);
         _filePermissions.Approve(client.Features);
         if (frameLimit == 0 && ClipboardFormats.Granted(_filePermissions).Files && client.Data is { } files)
-            Files = new DesktopFiles(files, Token, () => ClipboardFormats.Granted(_filePermissions).Files, _settings.Current.Bitrate);
+            Files = new DesktopFiles(files, Token, () => ClipboardFormats.Granted(_filePermissions).Files, _settings.Current.Bitrate,
+                client.SupportsFileRecovery && client.SupportsFileResume);
         if (syncClipboard && ClipboardFormats.Granted(_permissions).Any && client.ClipboardData is { } data)
             // Consume remote file notifications without taking ownership of the local clipboard.
             // No local file source is registered. Only an explicit picker action may upload files.
@@ -492,6 +512,7 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
             catch (Exception) when (tasks.All(t => t.IsCompleted)) { /* first terminal task above owns the result */ }
             await _probe;
             await _audioRecovery;
+            if (_fileRecovery is not null) await _fileRecovery;
             await Microphone.End();
             if (Files is not null) await Files.DisposeAsync();
             if (_audio is not null) await _audio.DisposeAsync();
@@ -523,6 +544,12 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
             }
             switch (packet.Kind)
             {
+                case FileRecoveryProtocol.OfferKind:
+                    if (!client.SupportsFileRecovery || !FileRecoveryProtocol.IsOffer(packet) || _fileRecovery is not null)
+                        throw new InvalidDataException("Unexpected file recovery offer");
+                    if (Files is { } files && ClipboardFormats.Granted(_filePermissions).Files)
+                        _fileRecovery = RecoverFiles(packet, files);
+                    break;
                 case AudioRecoveryProtocol.OfferKind:
                     if (client.SupportsAudioRecovery && _audioRecovery.IsCompleted &&
                         AudioRecoveryProtocol.IsOffer(packet, 0) && _permissions.Allows(SessionCapabilities.SystemAudio))

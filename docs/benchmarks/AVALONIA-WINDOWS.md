@@ -258,3 +258,9 @@ Avalonia 按 Host 授权协商音频恢复与数据报。控制循环收到有�
 build/weak9 两端交替先后顺序，图表 B 档六轮日志在 build/trace-b-1 至 build/trace-b-6，汇总 build/trace-b-6.json。十二次运行均无原始 TCP 关闭、控制回显失活或提交停顿判据触发。恢复段 Avalonia 相对 WPF 目标码率最长连续较低秒数依次为 6、6、42、0、0、0。第三轮结束时两端分别为 4.22 和 5.63 Mbit/s，恢复段实际 14.2 和 17.5 FPS。后三轮反向，WPF 结束档位更低。六轮 WPF 恢复段约 11.1–17.5 FPS，Avalonia 约 13.3–17.1 FPS。基准波动，整体 INCONCLUSIVE。不能据此消除旧 B-6 失败，旧日志没有原始连接采样。Release 两端发布、Smoke 构建及 30 个 Viewer 分析测试通过。
 
 复核命令为 python scripts/compare_viewer_network.py B build/trace-b-1 build/trace-b-2 build/trace-b-3 build/trace-b-4 build/trace-b-5 build/trace-b-6 。
+
+### 文件通道断流与取消
+
+Avalonia 在 Host 协商恢复能力后接受一次同会话文件通道更换。沿用 SessionClient 的绑定校验、队列的源文件身份检查、断点与拥塞限速。显式上传保留已完成的目录项、原作业 ID 及原剪贴板版本，版本冲突拒绝发布。取消时通过新通道请求清除旧检查点。未授权、已撤权、不同会话和临时剪贴板下载均不重放。整会话重连恢复、真实 Shell 复制粘贴和 Relay 路径断流尚未覆盖。
+
+build/files5 的 win-x64 Release 回环验证通过。C 的 --session-contracts 使用 test-clipboard-files 合成 Host，等待夹具主动变更剪贴板，再选取含 2 MiB 随机文件的目录，完成至少 128 KiB 后关闭文件流。观察到从 500000 字节恢复，任务 ID 不变，接收端 SHA-256 一致，原控制、视频实例继续工作。另一会话切断后立即取消，验证没有成品、没有遗留 .partial 且新选择成功。C 的 --file-contracts 覆盖 Unicode、空目录、反复接收、剪贴板冲突、取消和撤权。--session-udp-contracts 复测 QUIC 文件传输。B 的 --file-reattach-contracts 从 524288 字节恢复并通过哈希校验。偏移是实测样本，不是固定要求。
