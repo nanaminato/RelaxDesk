@@ -49,7 +49,7 @@ internal sealed class WeakNetworkProbe(string viewerVariant, string networkProfi
         Console.Error.WriteLine(JsonSerializer.Serialize(new
         {
             viewerVariant, networkProfile, ms = _clock.Elapsed.TotalMilliseconds,
-            failure = error.GetType().Name, cause = error.GetBaseException().GetType().Name,
+            pid = Environment.ProcessId, failure = error.GetType().Name, cause = error.GetBaseException().GetType().Name,
             stack = error.GetBaseException().StackTrace
         }));
         Console.Error.Flush();

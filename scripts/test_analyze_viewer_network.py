@@ -1,9 +1,18 @@
 import unittest
+import json
 
-from analyze_viewer_network import analyze, PHASES, file_evidence
+from analyze_viewer_network import analyze, check_interruptions, PHASES, file_evidence
 
 
 class NetworkEvidence(unittest.TestCase):
+    def test_interruption_survives_successful_reconnect(self):
+        result = dict(viewerVariant="avalonia", networkProfile="B", failures=[])
+        event = json.dumps(dict(result, pid=42, failure="IOException")).encode()
+        check_interruptions(result, event, 42)
+        self.assertEqual(result["failures"], ["session interrupted: IOException"])
+        with self.assertRaises(ValueError):
+            check_interruptions(result, event, 43)
+
     def setUp(self):
         self.rows = []
         begin = 0

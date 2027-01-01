@@ -128,11 +128,31 @@ def analyze(rows):
     return dict(viewerVariant=viewer, networkProfile=profile, chart=chart, failures=failures, coverage=coverage, phases=phases)
 
 
-if __name__ == "__main__":
-    lines = Path(sys.argv[1]).read_text(encoding="utf-8-sig").splitlines()
+def check_interruptions(result, stderr, pid):
+    for line in stderr.decode("utf-8-sig").splitlines():
+        if not line.startswith("{"):
+            continue
+        event = json.loads(line)
+        if "failure" not in event:
+            continue
+        if (event.get("pid") != pid or event.get("viewerVariant") != result["viewerVariant"]
+                or event.get("networkProfile") != result["networkProfile"]):
+            raise ValueError("Wrong interruption identity")
+        result["failures"].append("session interrupted: " + event["failure"])
+
+
+def analyze_logs(raw, stderr, pid):
+    lines = raw.decode("utf-8-sig").splitlines()
     rows = [json.loads(s[11:]) for s in lines if s.startswith("weak_phase ")]
     result = analyze(rows)
+    check_interruptions(result, stderr, pid)
     if result["networkProfile"] == "files":
         job, = [json.loads(s[10:]) for s in lines if s.startswith("weak_file ")]
         result["file"] = file_evidence(job, rows[1]["begin"], rows[1]["end"])
-    print(json.dumps(result, allow_nan=False))
+    return result
+
+
+if __name__ == "__main__":
+    raw = Path(sys.argv[1]).read_bytes()
+    stderr = Path(sys.argv[1] + ".err").read_bytes()
+    print(json.dumps(analyze_logs(raw, stderr, int(sys.argv[2])), allow_nan=False))

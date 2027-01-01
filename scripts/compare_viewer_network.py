@@ -4,7 +4,7 @@ import json
 import sys
 from pathlib import Path
 
-from analyze_viewer_network import PHASES, analyze, file_evidence
+from analyze_viewer_network import PHASES, analyze_logs
 from compare_viewer_samples import compare
 
 
@@ -65,13 +65,10 @@ def read_pairs(folders, profile):
             raw = (folder / f"{profile}-{viewer}.log").read_bytes()
             if hashlib.sha256(raw).hexdigest().upper() != sample["log"]:
                 raise ValueError("Log hash mismatch")
-            rows = [json.loads(line[11:]) for line in raw.decode("utf-8-sig").splitlines()
-                    if line.startswith("weak_phase ")]
-            pair[viewer] = analyze(rows)
-            if profile == "files":
-                job, = [json.loads(line[10:]) for line in raw.decode("utf-8-sig").splitlines()
-                        if line.startswith("weak_file ")]
-                pair[viewer]["file"] = file_evidence(job, rows[1]["begin"], rows[1]["end"])
+            stderr = (folder / f"{profile}-{viewer}.log.err").read_bytes()
+            if hashlib.sha256(stderr).hexdigest().upper() != sample["stderr"]:
+                raise ValueError("Diagnostic hash mismatch")
+            pair[viewer] = analyze_logs(raw, stderr, sample["pid"])
             if pair[viewer]["networkProfile"] != profile:
                 raise ValueError("Wrong profile")
         pairs.append((pair["wpf"], pair["avalonia"]))

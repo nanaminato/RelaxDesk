@@ -48,11 +48,11 @@ try {
                     $report.status = 'FAIL'
                     throw "Viewer failed $log.err"
                 }
-                $json = python $analyzer $log
+                $json = python $analyzer $log $process.Id
                 if ($LASTEXITCODE -ne 0) { throw "Invalid phase evidence $log" }
                 $result = $json | ConvertFrom-Json
                 if ($result.chart -ne [bool]$Chart -or $result.viewerVariant -cne $viewer -or $result.networkProfile -cne $profile) { throw 'Wrong benchmark identity' }
-                $report.samples += @{ result=$result; log=(Get-FileHash -LiteralPath $log).Hash; pid=$process.Id }
+                $report.samples += @{ result=$result; log=(Get-FileHash -LiteralPath $log).Hash; stderr=(Get-FileHash -LiteralPath "$log.err").Hash; pid=$process.Id }
                 if ($result.failures.Count) { $report.status = 'FAIL' }
                 Write-Output "$profile $viewer failures=$($result.failures) coverage=$($result.coverage)"
             }
