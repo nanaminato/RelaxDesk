@@ -1,0 +1,81 @@
+using System.Runtime.InteropServices;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Controls.ApplicationLifetimes;
+using Avalonia.Themes.Fluent;
+
+namespace RelaxDesk.Viewer.Desktop;
+
+internal sealed class Program : Application
+{
+    [STAThread]
+    public static int Main(string[] args)
+    {
+        int result = AppBuilder.Configure<Program>().UsePlatformDetect().StartWithClassicDesktopLifetime(args);
+        return args is ["--render-smoke"] ? Environment.ExitCode : result;
+    }
+
+    public override void Initialize() => Styles.Add(new FluentTheme());
+
+    public override void OnFrameworkInitializationCompleted()
+    {
+        if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
+        {
+            if (desktop.Args is not ["--hwnd-contracts"])
+            {
+                var request = desktop.Args is ["--render-smoke"]
+                    ? System.Text.Json.JsonSerializer.Deserialize<SmokeRequest>(Console.ReadLine() ?? "") ?? throw new InvalidDataException()
+                    : null;
+                desktop.MainWindow = new SessionWindow(request);
+                base.OnFrameworkInitializationCompleted();
+                return;
+            }
+            var video = new VideoHost();
+            var window = new Window { Title = "RelaxDesk · Avalonia", Width = 960, Height = 600, Content = video };
+            desktop.MainWindow = window;
+            if (desktop.Args is ["--hwnd-contracts"])
+                window.Opened += async (_, _) =>
+                {
+                    try
+                    {
+                        await CheckWindow(window, video);
+                        Console.WriteLine("PASS Avalonia HWND, key routing, resize and destruction");
+                        desktop.Shutdown(0);
+                    }
+                    catch (Exception error)
+                    {
+                        Console.Error.WriteLine(error);
+                        desktop.Shutdown(1);
+                    }
+                };
+        }
+        base.OnFrameworkInitializationCompleted();
+    }
+
+    [DllImport("user32.dll")]
+    private static extern nint SendMessageW(nint hwnd, int message, nint key, nint flags);
+    [DllImport("user32.dll")]
+    private static extern bool IsWindow(nint hwnd);
+
+    private static async Task CheckWindow(Window window, VideoHost video)
+    {
+        window.Activate();
+        await Task.Delay(350);
+        var surface = video.Surface;
+        var hwnd = surface.Handle;
+        if (!IsWindow(hwnd)) throw new InvalidOperationException("Missing child HWND");
+        var width = Windows.Viewer.NativeVideoSurface.ClientSize(hwnd).Width;
+        List<(int Key, bool Up)> keys = [];
+        surface.Input = (key, up, _, _) => keys.Add((key, up));
+        surface.FocusInput();
+        SendMessageW(hwnd, 0x100, 65, 0x1e0001);
+        SendMessageW(hwnd, 0x101, 65, unchecked((int)0xc01e0001));
+        if (!keys.SequenceEqual([(65, false), (65, true)])) throw new InvalidOperationException($"Key events {keys.Count}");
+        window.Width -= 120;
+        await Task.Delay(250);
+        if (Windows.Viewer.NativeVideoSurface.ClientSize(hwnd).Width >= width) throw new InvalidOperationException("Resize failed");
+        window.Content = null;
+        await Task.Delay(250);
+        if (surface.Handle != 0 || IsWindow(hwnd)) throw new InvalidOperationException("Child still attached");
+    }
+}
