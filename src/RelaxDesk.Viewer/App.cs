@@ -170,6 +170,42 @@ public sealed class App : Application
             DesktopAppearance.Initialize(app, "Viewer");
             switch (args)
             {
+                case ["--generate-replay", var replayFile, var scene, var seconds]:
+                    Task.Run(() => global::RelaxDesk.Windows.Verification.ViewerReplay.Generate(replayFile, scene, int.Parse(seconds))).GetAwaiter().GetResult();
+                    break;
+                case ["--viewer-replay", var input, var hash]:
+                {
+                    using var video = new NativeVideoHost();
+                    using var stop = new CancellationTokenSource();
+                    var window = new Window
+                    {
+                        Content = video, WindowStyle = WindowStyle.None, WindowState = WindowState.Maximized
+                    };
+                    bool finished = false;
+                    window.Closing += (_, e) =>
+                    {
+                        if (finished) return;
+                        e.Cancel = true;
+                        stop.Cancel();
+                    };
+                    window.ContentRendered += async (_, _) =>
+                    {
+                        try
+                        {
+                            var hwnd = video.Handle;
+                            await Task.Factory.StartNew(() => global::RelaxDesk.Windows.Verification.ViewerReplay.Play(input, hash, hwnd, "wpf", stop.Token),
+                                stop.Token, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+                        }
+                        catch (Exception error)
+                        {
+                            Console.Error.WriteLine(error);
+                            Environment.ExitCode = 1;
+                        }
+                        finally { finished = true; window.Close(); }
+                    };
+                    app.Run(window);
+                    break;
+                }
                 case ["--desktop-input-probe"] or ["--elevated-key-probe"] or ["--elevated-mouse-probe"]:
                 {
                     WindowsSessionAccess.EnsureAllowed();

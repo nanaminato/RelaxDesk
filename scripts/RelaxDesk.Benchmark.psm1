@@ -41,7 +41,7 @@ function Get-BenchmarkProcesses {
 
 function Write-BenchmarkManifest {
     param([string]$Output, [int]$Frames, [string[]]$Modes, [string[]]$Applications,
-          [ValidateSet('synthetic-loopback','remote-host','mixed')][string]$Source = 'synthetic-loopback')
+          [ValidateSet('synthetic-loopback','remote-host','mixed','synthetic-replay')][string]$Source = 'synthetic-loopback')
     $graphics = @(); $graphicsError = $null
     try { $graphics = @(Get-CimInstance Win32_VideoController -OperationTimeoutSec 2 | Select-Object Name,DriverVersion,CurrentHorizontalResolution,CurrentVerticalResolution,CurrentRefreshRate) }
     catch { $graphicsError = $_.Exception.Message }
