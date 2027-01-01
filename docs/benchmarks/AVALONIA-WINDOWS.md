@@ -250,3 +250,11 @@ Avalonia 按 Host 授权协商音频恢复与数据报。控制循环收到有�
 - build/network-chart-02/report.json 使用 build/weak7，共四档各六对，整体 FAIL。B 档第六轮中断。C、outage、files 无功能失败，性能均 INCONCLUSIVE。outage 模拟 UDP 中断，TCP 仍可用。25bba875 起分析器另验 stderr 哈希和中断事件进程号，旧日志缺少这些字段，保留原报告。build/weak8 使用更新后两端重跑 B 档，build/network-interrupt-1 到 -3 三对均无中断或覆盖缺失，build/network-interrupt-summary.json 基线三项 PASS，受损段三项、恢复段帧率、停帧和首次 UDP 时间均 INCONCLUSIVE。单对脚本返回 2 表示待定，三轮外层命令非零。旧故障原因尚未确认。
 - 2be519f0 的 build/desktop-packages/preview-04 含系统音频恢复及缩略图，不含其后的弱网测试日志变更。与 isolated-02 配对运行安装验证，build/desktop-lifecycle-5e94600d81494e6397cb88934f31206f 九项通过。隔离目录没有注册真实快捷方式和系统卸载项，干净 Windows 安装与真实设备仍需验证。包未签名。
 - 25bba875 两端 win-x64 Release 发布成功。python -m unittest discover -s scripts -p 'test_*viewer*.py' 通过 25 项。尚缺同版本的功能、安全、弱网、稳定性、安装回退和性能全组有效证据。
+
+### 原始控制连接与整段画质复测
+
+8a7c6060 在测试代理约每秒记录一次首个 TCP 连接上下行累计字节、关闭状态与 Host 进程状态。控制可走 QUIC，TCP 空闲不等于控制失活，需同时看应用层回显和提交时确认的控制路径。计数倒退为无效数据，采样间隔超过 2.5 秒时证据不足。测试不更改生产选路。画质按各阶段相对秒对齐，取该秒提交的分辨率、目标 FPS、目标码率组合的排序中位样本，不跨无帧区间填值。报告 lower 为低于 WPF 的可比较秒数，longest 为最长连续秒数。任一降档都留待人工复核，不自动认定为产品退化。文件场景额外保留两端受损期进度与校验完成时间。
+
+build/weak9 两端交替先后顺序，图表 B 档六轮日志在 build/trace-b-1 至 build/trace-b-6，汇总 build/trace-b-6.json。十二次运行均无原始 TCP 关闭、控制回显失活或提交停顿判据触发。恢复段 Avalonia 相对 WPF 目标码率最长连续较低秒数依次为 6、6、42、0、0、0。第三轮结束时两端分别为 4.22 和 5.63 Mbit/s，恢复段实际 14.2 和 17.5 FPS。后三轮反向，WPF 结束档位更低。六轮 WPF 恢复段约 11.1–17.5 FPS，Avalonia 约 13.3–17.1 FPS。基准波动，整体 INCONCLUSIVE。不能据此消除旧 B-6 失败，旧日志没有原始连接采样。Release 两端发布、Smoke 构建及 30 个 Viewer 分析测试通过。
+
+复核命令为 python scripts/compare_viewer_network.py B build/trace-b-1 build/trace-b-2 build/trace-b-3 build/trace-b-4 build/trace-b-5 build/trace-b-6 。
