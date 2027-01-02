@@ -41,6 +41,27 @@ internal sealed class DesktopFiles : IAsyncDisposable
         SetBitrate(bitrate);
     }
 
+    internal ClipboardFilePull CreatePull(RelaxDesk.Core.Protocol.AccessGate gate, Action<string> diagnostic, string? staging = null) =>
+        new(_client, gate, _lifetime.Token, diagnostic, staging, maxEntries: () => _clipboardLimit);
+
+    internal static async Task ServePull(Stream stream, ClipboardFileSources sources,
+        RelaxDesk.Core.Protocol.AccessGate gate, CancellationToken token, Task clipboardCompletion)
+    {
+        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(token);
+        using var close = lifetime.Token.Register(stream.Dispose);
+        try
+        {
+            // No writable root. Only the scoped selections can be listed and read.
+            var serving = new FileTransferServer(null, gate, fileSources: sources).Run(stream, lifetime.Token);
+            if (await Task.WhenAny(serving, clipboardCompletion) == clipboardCompletion)
+                lifetime.Cancel();
+            await serving;
+        }
+        catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException
+            or OperationCanceledException or ObjectDisposedException) { }
+        finally { sources.Clear(); }
+    }
+
     private Channel Open(Stream stream)
     {
         var client = new FileTransferClient(stream, _lifetime.Token, _maximumRate, supportsResume: _recoverable, supportsClipboardFiles: true);
@@ -173,10 +194,20 @@ internal sealed class DesktopFiles : IAsyncDisposable
     {
         Check(token);
         long prior = publishTo is null ? 0 : await publishTo.ClipboardVersion(token);
-        var offer = await _client.LatestClipboardOffer(token, waitForChannel: true);
+        ClipboardFiles? selection = null;
+        if (publishTo is WindowsTextClipboard { UsesVirtualFiles: true } clipboard)
+        {
+            if (await clipboard.ReadVirtualFileSelection(token) is not { } current ||
+                !ClipboardFilePull.ValidOffer(current.Files, _clipboardLimit)) return null;
+            (selection, prior) = current;
+        }
+        var offer = selection is null ? await _client.LatestClipboardOffer(token, waitForChannel: true)
+            : selection.Paths[0].Split('/')[0];
         if (offer is null) return null;
         var entries = await _client.ListClipboardOffer(offer, token);
         Check(token);
+        if (selection is not null && !selection.Paths.ToHashSet(StringComparer.Ordinal).SetEquals(entries.Select(e => e.Path)))
+            throw new TransferRejectedException("clipboard-changed");
         if (entries.Length > _clipboardLimit) throw new InvalidDataException("Clipboard file limit exceeded");
         // Never merge into an existing local tree, including on a repeated paste.
         var root = new WindowsFileRoot(destination);

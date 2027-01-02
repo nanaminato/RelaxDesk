@@ -49,6 +49,7 @@ internal sealed partial class SessionWindow : Window
     private readonly Slider _volume = new() { Minimum = 0, Maximum = 100, Value = 100, Width = 100 };
 
     private readonly DesktopLibrary _library;
+    private readonly CheckBox _clipboardFiles = new() { Content = Strings.Get("Desktop.ClipboardFiles"), IsEnabled = false };
     private readonly CheckBox _clipboard = new() { Content = Strings.Get("Desktop.Clipboard") };
     private SavedComputer? _selectedLogin;
     private readonly CheckBox _savePassword = new() { Content = Strings.Get("Desktop.SavePassword") };
@@ -89,10 +90,15 @@ internal sealed partial class SessionWindow : Window
         _host.Width = _port.Width = _user.Width = _password.Width = double.NaN;
         _connect.MinWidth = 96;
         ToolTip.SetTip(_host, Strings.Get("Desktop.Example"));
-        foreach (var option in new[] { _remember, _savePassword, _clipboard })
+        foreach (var option in new[] { _remember, _savePassword, _clipboard, _clipboardFiles })
             option.Content = new TextBlock { Text = option.Content as string, TextWrapping = TextWrapping.Wrap };
         _connect.HorizontalContentAlignment = HorizontalAlignment.Center;
         _connect.Classes.Add("accent");
+        _clipboard.IsCheckedChanged += (_, _) =>
+        {
+            _clipboardFiles.IsEnabled = _clipboard.IsChecked == true;
+            if (!_clipboardFiles.IsEnabled) _clipboardFiles.IsChecked = false;
+        };
         var address = new Grid { ColumnDefinitions = new("*,12,106") };
         _remember.IsCheckedChanged += (_, _) =>
         {
@@ -665,6 +671,7 @@ internal sealed partial class SessionWindow : Window
                 ProtectControlOnVideoFallback = auto && relay is null,
                 RequestWallpaperThumbnail = requestWallpaper,
                 RequestTextInjectionPolicy = smoke is null,
+                RequestClipboardPull = smoke is null && _clipboard.IsChecked == true && _clipboardFiles.IsChecked == true,
                 RequestClipboardTextWrite = smoke is null && _clipboard.IsChecked == true,
                 RequestPointerSync = smoke is null,
                 RequestPointerCompression = true,

@@ -471,6 +471,15 @@ internal sealed partial class SessionWindow
             if (EditorClientSize(new PixelSize(1920, 1040), 1) != new Size(608, 641) ||
                 EditorClientSize(new PixelSize(1366, 728), 1.5) != new Size(608, 446))
                 throw new IOException("Editor does not fit the scaled work area");
+            if (editor._clipboardFiles.IsEnabled || editor._clipboardFiles.IsChecked == true)
+                throw new IOException("Clipboard files must start disabled");
+            editor._clipboard.IsChecked = true;
+            if (!editor._clipboardFiles.IsEnabled || editor._clipboardFiles.IsChecked == true)
+                throw new IOException("Text sync must not opt into file sync");
+            editor._clipboardFiles.IsChecked = true;
+            editor._clipboard.IsChecked = false;
+            if (editor._clipboardFiles.IsEnabled || editor._clipboardFiles.IsChecked == true)
+                throw new IOException("Disabling clipboard retained file sync");
             var originalSize = new Size(editor.Width, editor.Height);
             var originalCaption = editor._connect.Content;
             editor.Width = editor.MinWidth;

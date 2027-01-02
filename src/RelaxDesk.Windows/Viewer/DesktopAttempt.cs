@@ -1,3 +1,4 @@
+using RelaxDesk.Windows.Transfers;
 using RelaxDesk.Core.Transfers;
 using RelaxDesk.Core.Localization;
 using RelaxDesk.Core.Clipboard;
@@ -168,6 +169,7 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
     private readonly AccessGate _filePermissions = new();
     internal Func<IContentClipboard>? ClipboardForVerification { get; init; }
     private ClipboardContentSession? _clipboard;
+    private Task _servePull = Task.CompletedTask;
     private volatile ILocalFileClipboard? _localFiles;
     internal ILocalFileClipboard? LocalFiles => ClipboardActive && ClipboardFormats.Granted(_permissions).Files &&
         Files?.Enabled == true ? _localFiles : null;
@@ -576,11 +578,18 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
                 client.SupportsFileRecovery && client.SupportsFileResume, FileRate, ClipboardFileLimit);
         if (syncClipboard && ClipboardFormats.Granted(_permissions).Any && client.ClipboardData is { } data)
         {
-            // Remote offers notify only. Publishing files requires the explicit prepare command.
+            ClipboardFilePull? pull = null;
+            ClipboardFileSources? sources = null;
+            if (client.RequestClipboardPull && client.ClipboardPullData is not null &&
+                Files is { } transfers && ClipboardFormats.Granted(_permissions).Files)
+            {
+                sources = new ClipboardFileSources(() => ClipboardFileLimit);
+                pull = transfers.CreatePull(_permissions, _ => Metrics.Add("clipboard_pull_diagnostic", 1));
+            }
             IContentClipboard CreateClipboard()
             {
                 var clipboard = ClipboardForVerification?.Invoke() ?? new WindowsTextClipboard(
-                    maxClipboardFiles: () => ClipboardFileLimit,
+                    fileSources: sources, remoteFilePull: pull, maxClipboardFiles: () => ClipboardFileLimit,
                     remoteFilesReceived: (_, _) =>
                     {
                         if (RemoteFilesAvailable is { } notify && Files?.Enabled == true) post(notify);
@@ -589,7 +598,10 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
                 return clipboard;
             }
             _clipboard = new ClipboardContentSession(data, CreateClipboard, _permissions, Token,
+                pollMilliseconds: pull is null ? 250 : 20,
                 textWrites: client.SupportsClipboardTextWrite ? ClipboardWriteRole.Viewer : ClipboardWriteRole.Disabled);
+            if (sources is not null && client.ClipboardPullData is { } reverse)
+                _servePull = DesktopFiles.ServePull(reverse, sources, _permissions, Token, _clipboard.Completion);
         }
         Microphone.Status = client.SupportsMicrophone ? "Microphone.Off" :
             ViewerMicrophone.StatusResource(client.MicrophoneUnavailable);
@@ -625,6 +637,7 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
             await _audioRecovery;
             if (_fileRecovery is not null) await _fileRecovery;
             await Microphone.End();
+            await _servePull;
             if (Files is not null) await Files.DisposeAsync();
             if (_audio is not null) await _audio.DisposeAsync();
             if (_clipboard is not null) await _clipboard.DisposeAsync();

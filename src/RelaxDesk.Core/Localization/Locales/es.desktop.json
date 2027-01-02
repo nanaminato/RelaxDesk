@@ -14,6 +14,7 @@
     "Desktop.Password": "Contraseña",
     "Desktop.Connect": "Conectar",
     "Desktop.Welcome": "Introduce la dirección del host y tus credenciales de RelaxDesk",
+    "Desktop.ClipboardFiles": "Sincronizar archivos en ambos sentidos durante esta sesión (transferir al pegar)",
     "Desktop.Clipboard": "Sincronizar texto, HTML e imágenes en ambos sentidos durante esta sesión",
     "Desktop.SavePassword": "Guardar esta contraseña en Windows al iniciar sesión",
     "Desktop.Remember": "Guardar el equipo, su huella y la identidad local",

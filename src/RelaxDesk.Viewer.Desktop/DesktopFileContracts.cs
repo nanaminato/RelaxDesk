@@ -40,6 +40,48 @@ internal static class DesktopFileContracts
         }
     }
 
+    private static async Task CheckPull(string source, string destination, byte[] bytes, CancellationToken token)
+    {
+        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(token);
+        var gate = new AccessGate();
+        gate.Approve([SessionCapabilities.ClipboardFiles, SessionCapabilities.FileTransfer]);
+        var sources = new ClipboardFileSources();
+        var offer = sources.Describe([source]);
+        var name = "RelaxDesk-Pull-" + Guid.NewGuid().ToString("N");
+        using var server = new NamedPipeServerStream(name, PipeDirection.InOut, 1, PipeTransmissionMode.Byte,
+            PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+        using var client = new NamedPipeClientStream(".", name, PipeDirection.InOut, PipeOptions.Asynchronous);
+        await Task.WhenAll(server.WaitForConnectionAsync(token), client.ConnectAsync(token));
+        var clipboard = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var serving = DesktopFiles.ServePull(server, sources, gate, lifetime.Token, clipboard.Task);
+        try
+        {
+            await using var files = new DesktopFiles(client, lifetime.Token, () => ClipboardFormats.Granted(gate).Files, 32_000_000);
+            int events = 0;
+            var pull = files.CreatePull(gate, _ => Interlocked.Increment(ref events), destination);
+            var manifest = await pull.Describe(offer);
+            if (events != 0 || Directory.EnumerateFileSystemEntries(destination).Any())
+                throw new IOException("Clipboard listing transferred content");
+            var item = manifest.Single(i => !i.Entry.Directory);
+            var spool = pull.Open(item);
+            var copy = new byte[bytes.Length];
+            if (await Task.Run(() => spool.Read(0, copy, copy.Length)).WaitAsync(token) != bytes.Length ||
+                !copy.SequenceEqual(bytes)) throw new IOException("Pull content mismatch");
+            gate.RevokeFeature(SessionCapabilities.ClipboardFiles);
+            try { await pull.Describe(offer); throw new InvalidOperationException("Revoked offer still accessible"); }
+            catch (IOException) { }
+            clipboard.SetResult();
+            await serving.WaitAsync(token);
+        }
+        finally
+        {
+            lifetime.Cancel();
+            await serving.WaitAsync(token);
+        }
+        if (sources.Latest().Length != 0) throw new IOException("Clipboard selection survived disconnect");
+        Console.WriteLine("PASS desktop clipboard pull metadata, on-demand read, revocation and disconnect");
+    }
+
     internal static async Task<int> Run()
     {
         var temp = Directory.CreateTempSubdirectory("RelaxDesk-Files-");
@@ -53,6 +95,7 @@ internal static class DesktopFileContracts
             new Random(24).NextBytes(bytes);
             await File.WriteAllBytesAsync(Path.Combine(source, "内容.bin"), bytes, token);
             string destination = temp.CreateSubdirectory("received").FullName;
+            await CheckPull(source, destination, bytes, token);
             var root = new WindowsFileRoot(temp.CreateSubdirectory("host").FullName);
             var sources = new ClipboardFileSources();
             var publisher = new Publisher(root, sources);

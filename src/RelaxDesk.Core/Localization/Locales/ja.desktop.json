@@ -14,6 +14,7 @@
     "Desktop.Password": "パスワード",
     "Desktop.Connect": "接続",
     "Desktop.Welcome": "ホストのアドレスと RelaxDesk のログイン情報を入力してください",
+    "Desktop.ClipboardFiles": "今回のみクリップボードのファイルを双方向で同期（貼り付け時に転送）",
     "Desktop.Clipboard": "今回のみテキスト、HTML、画像を双方向で同期",
     "Desktop.SavePassword": "ログイン成功後にパスワードを Windows に保存",
     "Desktop.Remember": "この PC、指紋、ローカル端末の識別情報を保存",

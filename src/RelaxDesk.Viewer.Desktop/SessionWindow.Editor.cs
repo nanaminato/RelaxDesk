@@ -259,7 +259,7 @@ internal sealed partial class SessionWindow
         ScrollViewer.SetVerticalScrollBarVisibility(_additional, Avalonia.Controls.Primitives.ScrollBarVisibility.Auto);
         _routes.Content = new StackPanel { Spacing = 10, Children = { Field(_additional, Label("AdditionalAddresses")), _recentDirect, required } };
         _savePassword.IsCheckedChanged += (_, _) => UpdatePendingHint();
-        _credentials.Content = new StackPanel { Spacing = 8, Children = { credentials, _remember, _savePassword, _pendingHint, _clipboard,
+        _credentials.Content = new StackPanel { Spacing = 8, Children = { credentials, _remember, _savePassword, _pendingHint, _clipboard, _clipboardFiles,
             Option(_audioQuality, "AudioQuality") } };
         _credentials.IsExpanded = true;
         foreach (var field in new Control[] { Field(_computerName, Label("Name")),
