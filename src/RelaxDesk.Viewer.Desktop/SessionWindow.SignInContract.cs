@@ -192,7 +192,7 @@ internal sealed partial class SessionWindow
                 var firstLogin = StartAndRun(3, fromEditor: true);
                 await AnswerFingerprint(firstLogin, true);
                 await firstLogin;
-                if (manager._sessions[record.Id] != window || window._selectedLogin?.Id != record.Id ||
+                if (window._connectionFailed || manager._sessions[record.Id] != window || window._selectedLogin?.Id != record.Id ||
                     window._selectedLogin.Name != "Edited fixture" || !window.IsVisible ||
                     window.Title != Label("Edit") || window._editorSubtitle.Text != "Edited fixture")
                     throw new IOException("Editor lost the saved login after terminal takeover");

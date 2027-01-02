@@ -468,6 +468,11 @@ internal sealed partial class SessionWindow
         var id = entry?.Id ?? Guid.Empty;
         if (_sessions.TryGetValue(id, out var existing))
         {
+            if (edit && existing._connectionFailed)
+            {
+                existing.ReopenFailedDevice(true);
+                return;
+            }
             if (existing.WindowState == WindowState.Minimized) existing.WindowState = WindowState.Normal;
             existing.Activate();
             return;
@@ -548,7 +553,8 @@ internal sealed partial class SessionWindow
             var latency = _presence.RoundTrip(entry);
             var state = _presence.State(entry);
             var session = _sessions.GetValueOrDefault(entry.Id);
-            string key = session?._current?.InputReady == true ? "Connected" :
+            string key = session?._connectionFailed == true ? "Failed" :
+                session?._current?.InputReady == true ? "Connected" :
                 session?._lifetime is not null ? "Connecting" :
                 !_list && state is ComputerReachability.Online or ComputerReachability.Offline or ComputerReachability.Unverified
                     ? "Card" + state : state.ToString();

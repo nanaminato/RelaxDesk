@@ -60,6 +60,7 @@ internal sealed partial class SessionWindow : Window
     private CancellationTokenSource? _lifetime;
     private bool _disconnecting;
     private bool _closing;
+    private bool _terminalNotice;
 
     internal SessionWindow(SmokeRequest? smoke, DesktopLibrary? devices = null, bool manager = false)
     {
@@ -277,7 +278,7 @@ internal sealed partial class SessionWindow : Window
             audio.IsVisible = true;
             var session = Connect(endpoint?.Address ?? "", endpoint?.Port ?? 48200, null);
             _managerOwner?.UpdateBadges();
-            await session;
+            var outcome = await session;
             _managerOwner?.UpdateBadges();
             _savePassword.IsChecked = false;
             _clipboard.IsChecked = false;
@@ -297,6 +298,8 @@ internal sealed partial class SessionWindow : Window
             full.Content = Glyph("\uE740");
             _screens.Children.Clear();
             if (_closing) Close();
+            else if (outcome != 0 && !_terminalNotice && _managerOwner is not null && _selectedLogin is { } failed)
+                ShowConnectionFailure(failed);
         };
         _stop.Click += (_, _) => Disconnect();
         Closing += (_, e) =>
@@ -475,6 +478,7 @@ internal sealed partial class SessionWindow : Window
         string? approved = null;
         _lifetime = lifetime;
         _disconnecting = false;
+        _terminalNotice = false;
         try
         {
             initial.Validate();
@@ -534,10 +538,11 @@ internal sealed partial class SessionWindow : Window
         {
             log?.Record(SessionEvent.Cancelled);
             _status.Text = lifetime.IsCancellationRequested && !_disconnecting ? Strings.Get("Desktop.RecoveryTimeout") : Strings.Get("Desktop.Disconnected");
-            return smoke is null ? 0 : 1;
+            return smoke is null && (!lifetime.IsCancellationRequested || _disconnecting) ? 0 : 1;
         }
         catch (Exception error)
         {
+            _terminalNotice = error is RemoteSessionEndedException;
             log?.Record(SessionEvent.Failed, error);
             _status.Text = error switch
             {

@@ -222,6 +222,57 @@ internal sealed partial class SessionWindow
         Console.WriteLine("PASS isolated diagnostic levels, session counters and exception privacy");
     }
 
+    private static async Task VerifyFailedConnection(SessionWindow manager, DesktopLibrary library)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        using var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((System.Net.IPEndPoint)listener.LocalEndpoint).Port;
+        var saved = library.SaveProfile(null, new SavedComputer(Guid.NewGuid(), "Failure fixture",
+            new("127.0.0.1", port), null, "viewer", ViewerPreferences.OfficeDefaults, null, false, DateTimeOffset.UtcNow));
+        manager._managerPage = Page.All;
+        manager._search.Text = "";
+        manager.RefreshDevices();
+        manager.OpenDevice(saved);
+        async Task Fail(string action)
+        {
+            var child = manager._sessions[saved.Id];
+            child._network.SelectedIndex = 1;
+            child._password.Text = Guid.NewGuid().ToString("N");
+            child._connect.RaiseEvent(new(Button.ClickEvent));
+            using (var peer = await listener.AcceptTcpClientAsync(timeout.Token))
+                await peer.GetStream().ReadExactlyAsync(new byte[5], timeout.Token);
+            while (!child._connectionFailed) await Task.Delay(25, timeout.Token);
+            await Task.Delay(100, timeout.Token);
+            var controls = child.GetVisualDescendants().OfType<Button>().ToArray();
+            if (child._current is not null || child._lifetime is not null || child._video.Surface.Handle != 0 ||
+                manager._badges.Single(pair => pair.Key.Id == saved.Id).Value.Text != Label("Failed") ||
+                !child.GetVisualDescendants().OfType<TextBlock>().Any(text => text.Text == child._status.Text) ||
+                !new[] { "Retry", "Edit", "Close" }.All(key => controls.Any(button => Equals(button.Content, Label(key)))))
+                throw new IOException("Missing failed connection feedback or retained session");
+            if (action == "Retry") library.UpdateLabel(saved, "Updated fixture", false);
+            if (action == "Forget") library.Forget(saved);
+            controls.Single(button => Equals(button.Content, Label(action == "Forget" ? "Retry" : action)))
+                .RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            if (child.IsVisible) throw new IOException("Old failure window retained");
+        }
+        await Fail("Retry");
+        saved = library.Load().Single(item => item.Id == saved.Id);
+        if (manager._sessions[saved.Id]._selectedLogin?.Name != "Updated fixture")
+            throw new IOException("Retry reused stale profile");
+        await Fail("Edit");
+        var editor = manager._sessions[saved.Id];
+        if (!editor._editing || editor.Owner != manager) throw new IOException("Missing failure editor");
+        editor.Close();
+        manager.OpenDevice(saved);
+        await Fail("Close");
+        manager.OpenDevice(saved);
+        await Fail("Forget");
+        if (manager._sessions.ContainsKey(saved.Id) || listener.Pending())
+            throw new IOException("Retry recreated a removed profile");
+        Console.WriteLine("PASS failure page, badge, fresh retry, edit, close and removal");
+    }
+
     private static async Task VerifyManagerShutdown(SessionWindow manager, DesktopLibrary library)
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(12));
@@ -541,6 +592,7 @@ internal sealed partial class SessionWindow
                 throw new IOException("Save did not update the record and return to the manager");
             Console.WriteLine("PASS existing profile cancel, reopen, save and manager reactivation");
             Console.WriteLine("PASS desktop profile save, direct routes, stale edits and toolbar");
+            await VerifyFailedConnection(manager, library);
             await VerifyManagerShutdown(manager, library);
             Console.WriteLine("PASS desktop manager cards, search, compact list, favorites and window lifetime");
         }
