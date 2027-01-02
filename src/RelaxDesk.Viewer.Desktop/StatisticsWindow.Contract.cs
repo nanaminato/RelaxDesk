@@ -16,7 +16,11 @@ internal sealed partial class StatisticsWindow
             _tabs.Items.Count != 4 || _values[0].Text == "—" || FullReport?.Contains(address) != true ||
             string.IsNullOrWhiteSpace(ShareReport) || !ShareReport.Contains("P95"))
             throw new IOException("Incomplete statistics sample");
-        bool Sensitive(string text) => new[] { address, password, pin, _id }.Any(text.Contains);
+        const string encoderName = "fixture-private-encoder";
+        if (!FullReport.Contains(encoderName) || sample.PresentedVideo is not { Sequence: 1, Encoder.FrameRateLimit: 30,
+                CaptureSize: { Width: 320, Height: 180 } } || sample.PresentationSize is not { Width: > 0, Height: > 0 })
+            throw new IOException("Late encoder status did not match the submitted frame");
+        bool Sensitive(string text) => new[] { address, password, pin, _id, encoderName }.Any(text.Contains);
         if (Sensitive(ShareReport) || FullReport.Contains(password) || FullReport.Contains(pin))
             throw new IOException("Sensitive diagnostic text");
         Width = 430;
@@ -53,6 +57,9 @@ internal sealed partial class StatisticsWindow
             var text = await reader.ReadToEndAsync(token);
             using var document = JsonDocument.Parse(text);
             if (Sensitive(text)) throw new IOException("Sensitive diagnostic bundle");
+            if (name == "session.json" && document.RootElement.GetProperty("presentedVideo")
+                .GetProperty("encoder").GetProperty("frameRateLimit").GetInt32() != 30)
+                throw new IOException("Structured encoder statistics missing from diagnostic bundle");
             if (name == "viewer-events.json" && !text.Contains("Connected"))
                 throw new IOException("Missing correlated session events");
         }

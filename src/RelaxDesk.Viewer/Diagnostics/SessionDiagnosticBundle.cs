@@ -21,7 +21,22 @@ internal sealed record VideoPixelSize(int Width, int Height);
 
 internal sealed record PresentedVideoDiagnostic(long Sequence, int Generation, MediaCodec Codec, int Width, int Height,
     bool HardwareEncoded, bool? HardwareDecoded, bool Gpu, EncoderFallbackReason RuntimeFallback, PresentedEncoderDiagnostic? Encoder,
-    VideoPixelSize? CaptureSize = null);
+    VideoPixelSize? CaptureSize = null)
+{
+    internal static PresentedVideoDiagnostic From(RelaxDesk.Windows.Diagnostics.PresentedVideoPath.Snapshot snapshot)
+    {
+        var (frame, status) = snapshot;
+        var encoder = status is { } info
+            ? new PresentedEncoderDiagnostic(info.FrameRateLimit, info.TargetBitrate, info.RateMode, info.GopFrames,
+                info.QualityQp, info.Fallback, info.Policy, info.RateControlAdjusted, info.GopAdjusted,
+                info.QualityBudgetExceeded, info.SoftwarePacingLimited, info.BitratePacingLimited)
+            : null;
+        return new(frame.Sequence, frame.Generation, frame.Codec, frame.Width, frame.Height, frame.Hardware,
+            frame.Codec == MediaCodec.H264444 ? false : frame.HardwareDecoded, frame.Gpu, frame.RuntimeFallback, encoder,
+            status is { CaptureWidth: > 0, CaptureHeight: > 0 } source
+                ? new(source.CaptureWidth, source.CaptureHeight) : null);
+    }
+}
 
 // Encoder names come from the remote endpoint. Share the reported settings without copying remote text.
 internal sealed record PresentedEncoderDiagnostic(int FrameRateLimit, int? TargetBitrate, EncoderRateMode RateMode,

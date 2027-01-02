@@ -227,6 +227,7 @@ internal static class DesktopSessionContracts
             RequestTextInjectionPolicy = scenario == Scenario.Approve && soakSeconds == 0,
             RequestPointerSync = udp || pointer,
             RequestPointerCompression = pointer,
+            RequestEncoderStatus = soakSeconds == 0,
             RequestVideoScaling = udp,
             RequestedInitialVideoSettings = udp ? new(30, 8_000_000, 1) : null,
             Network = recover ? NetworkMode.Auto : udp ? NetworkMode.Udp : NetworkMode.Tcp,
@@ -448,6 +449,9 @@ internal static class DesktopSessionContracts
                 try
                 {
                     while (dialog.Updates < 2) await Task.Delay(25, token);
+                    if (dialog.Sample is not { PresentedVideo: { Sequence: > 0, Generation: > 0, Encoder.FrameRateLimit: > 0,
+                            CaptureSize: { Width: > 0, Height: > 0 } }, PresentationSize: { Width: > 0, Height: > 0 } })
+                        throw new IOException($"Missing presented video information: {dialog.Sample?.PresentedVideo} / {dialog.Sample?.PresentationSize}");
                     if (dialog.Sample is not { Pipeline.Frames: > 0 } sample || dialog.FullReport is not { } report ||
                         (audio && !report.Contains(client.SystemAudioOpusBitrate == 0 ? "PCM" : "Opus")) ||
                         (udp && sample.Network is null) || dialog.ShareReport?.Contains("127.0.0.1") != false)

@@ -642,6 +642,7 @@ internal sealed partial class SessionWindow : Window
                 RequestAudioRecovery = true,
                 RequestAudioDatagrams = true,
                 SupportsSystemOpus = smoke is null && SystemAudioOpus.IsPackaged,
+                RequestEncoderStatus = smoke is null,
                 RequestVideoScaling = smoke is null,
                 RequestedVideoProfile = smoke is null ? DesktopVideoOptions.Profile(initial) : null,
                 RequestedInitialVideoSettings = smoke is null ? DesktopVideoOptions.Settings(requested) : null,
@@ -688,6 +689,7 @@ internal sealed partial class SessionWindow : Window
                     if (_current != active || active is null || active.Token.IsCancellationRequested) return;
                     SetFrameSize(width, height);
                 },
+                RequestedH264444 = initial.H264444,
                 Chroma = h264Chroma, HevcChroma = hevcChroma,
                 QualityPreference = initial.AutomaticQualityPreference,
                 VerticalSync = initial.VerticalSync, ScalingFilter = initial.ScalingFilter, FileRate = initial.FileRate,

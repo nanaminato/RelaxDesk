@@ -1,3 +1,4 @@
+using RelaxDesk.Windows.Diagnostics;
 using RelaxDesk.SharedUI;
 using System.Runtime.InteropServices;
 using System.Windows;
@@ -38,142 +39,35 @@ internal sealed partial class SessionToolbar : Window, IDisposable
     private readonly Action? _releaseInput;
     private string _mediaPath = "";
 
-    private readonly record struct PresentedEncoderFrame(long Sequence, int Generation, MediaCodec Codec, bool Hardware,
-        int Width, int Height, bool Gpu, string? Fallback, bool? HardwareDecoded, EncoderFallbackReason RuntimeFallback, bool HevcHdr);
-
-    private readonly List<(long Sequence, VideoEncoderStatus Status)> _encoderHistory = new(8);
-    private PresentedEncoderFrame? _lastEncoderFrame;
-
-    private (MediaCodec Codec, bool Hardware, bool Gpu, string? Fallback, bool? HardwareDecoded, VideoEncoderStatus? Status,
-        EncoderFallbackReason RuntimeFallback, bool HevcHdr)? _lastMediaPath;
+    private readonly PresentedVideoPath _videoPath = new();
+    private PresentedVideoPath.Snapshot? _lastMediaPath;
     internal string MediaPathText => _mediaPath;
-    internal PresentedVideoDiagnostic? PresentedVideoForDiagnostics
-    {
-        get
-        {
-            if (_lastEncoderFrame is not { } frame) return null;
-            var status = _lastMediaPath?.Status;
-            var encoder = status is { } info
-                ? new PresentedEncoderDiagnostic(info.FrameRateLimit, info.TargetBitrate, info.RateMode, info.GopFrames,
-                    info.QualityQp, info.Fallback, info.Policy, info.RateControlAdjusted, info.GopAdjusted,
-                    info.QualityBudgetExceeded, info.SoftwarePacingLimited, info.BitratePacingLimited)
-                : null;
-            return new(frame.Sequence, frame.Generation, frame.Codec, frame.Width, frame.Height, frame.Hardware,
-                frame.Codec == MediaCodec.H264444 ? false : frame.HardwareDecoded, frame.Gpu, frame.RuntimeFallback, encoder,
-                status is { CaptureWidth: > 0, CaptureHeight: > 0 } source
-                    ? new(source.CaptureWidth, source.CaptureHeight) : null);
-        }
-    }
+    internal PresentedVideoDiagnostic? PresentedVideoForDiagnostics =>
+        _lastMediaPath is { } snapshot ? PresentedVideoDiagnostic.From(snapshot) : null;
     internal int CpuLimitedHeight(int generation) =>
         _lastMediaPath?.Status is { SoftwarePacingLimited: true } status && status.VideoGeneration == generation ? status.Height : 0;
+
     public void SetMediaPath(MediaFrame frame, bool gpu, string? fallback = null, bool? hardwareDecoded = null,
         EncoderFallbackReason runtimeFallback = EncoderFallbackReason.None)
     {
-        _lastEncoderFrame = new(frame.Sequence, frame.VideoGeneration, frame.Codec,
-            frame.HardwareEncoded, frame.Width, frame.Height, gpu, fallback,
-            MediaProtocol.IsStandardVideo(frame.Codec) ? hardwareDecoded : null, runtimeFallback, frame.HevcHdr);
-        RefreshMediaPath(_lastEncoderFrame.Value);
+        _videoPath.Present(frame, gpu, fallback, hardwareDecoded, runtimeFallback);
+        RefreshMediaPath();
     }
 
     public void SetEncoderStatus(long frameSequence, VideoEncoderStatus status)
     {
-        switch (_encoderHistory.Count)
-        {
-            case > 0 when frameSequence <= _encoderHistory[^1].Sequence:
-                return;
-            case 8:
-                _encoderHistory.RemoveAt(0);
-                break;
-        }
-
-        _encoderHistory.Add((frameSequence, status));
-        if (_lastEncoderFrame is { } presented && frameSequence <= presented.Sequence) RefreshMediaPath(presented);
+        _videoPath.Receive(frameSequence, status);
+        if (_lastMediaPath is { } current && frameSequence <= current.Frame.Sequence) RefreshMediaPath();
     }
 
-    private void RefreshMediaPath(PresentedEncoderFrame frame)
+    private void RefreshMediaPath()
     {
-        var codec = VideoEncoderStatusProtocol.BaseCodec(frame.Codec);
-        VideoEncoderStatus? details = null;
-        for (int i = _encoderHistory.Count - 1; i >= 0; i--)
-        {
-            var entry = _encoderHistory[i];
-            if (entry.Sequence > frame.Sequence) continue;
-            var status = entry.Status;
-            if (status.VideoGeneration == frame.Generation && status.Codec == codec && status.Hardware == frame.Hardware &&
-                status.Width == frame.Width && status.Height == frame.Height)
-                details = status;
-            break;
-        }
-        var current = (codec, frame.Hardware, frame.Gpu, frame.Fallback, frame.HardwareDecoded, details, frame.RuntimeFallback, frame.HevcHdr);
-        if (_lastMediaPath == current) return;
+        if (_videoPath.Read() is not { } current) return;
+        var previous = _lastMediaPath;
         _lastMediaPath = current;
-        string encoding = codec == MediaCodec.DeflateBgra
-            ? Strings.Get("Viewer.PictureLossless")
-            : (codec == MediaCodec.Av1 ? "AV1 4:2:0 · " : frame.HevcHdr ? "H.265 Main10 HDR 4:2:0 · " : codec == MediaCodec.Hevc ? "H.265 4:2:0 · " : codec == MediaCodec.Hevc444 ? "H.265 4:4:4 · " : codec == MediaCodec.H264444 ? "H.264 4:4:4 · " : "H.264 4:2:0 · ") + Strings.Get(frame.Hardware ? "Ui.SessionToolbar.Text393" : "Ui.SessionToolbar.Text469");
-        _mediaPath = encoding + " · " + (frame.Gpu ? Strings.Get("Viewer.DisplayModeGpu") : Strings.Get("Ui.SessionToolbar.Text022"));
-        if (frame.HardwareDecoded is bool hardwareDecoded)
-            _mediaPath += " · " + Strings.Get(hardwareDecoded ? "Viewer.HardwareDecodingActive" : "Viewer.SoftwareDecodingActive");
-        string? encoderFallback = null;
-        string? formatFallback = frame.Fallback;
-        if (details is { } info)
-        {
-            var items = new List<string> { info.Name, $"{info.Width}×{info.Height}", $"{info.FrameRateLimit} FPS" };
-            if (info.TargetBitrate is int target)
-            {
-                string bitrateLabel = info.RateMode == EncoderRateMode.ConstantQuality
-                    ? "Viewer.QualityBitrateBudget" : "Viewer.VideoBitrate";
-                items.Add($"{Strings.Get(bitrateLabel)}: {target / 1_000_000d:0.##} Mbps");
-            }
-            string? rateLabel = info.RateMode switch
-            {
-                EncoderRateMode.ConstantBitrate => "CBR",
-                EncoderRateMode.ConstrainedVariableBitrate => Strings.Get("Viewer.PeakVbr"),
-                EncoderRateMode.ConstantQuality => info.Codec == MediaCodec.H264444 ? "CRF" : Strings.Get("Viewer.ConstantQuality"),
-                _ => null
-            };
-            if (rateLabel is not null) items.Add(rateLabel);
-            if (info.QualityQp is int qp) items.Add($"QP {qp}");
-            if (info.GopFrames is int gop) items.Add($"GOP {gop}");
-            _mediaPath += Environment.NewLine + string.Join(" · ", items);
-            encoderFallback = info.Fallback switch
-            {
-                EncoderFallbackReason.HardwareUnavailable => "Viewer.HardwareEncoderUnavailable",
-                EncoderFallbackReason.SoftwareUnavailable => "Viewer.SoftwareEncoderUnavailable",
-                _ => null
-            };
-            if (info.QualityBudgetExceeded) _mediaPath += Environment.NewLine + Strings.Get("Viewer.QualityBudgetExceeded");
-            else if (info.RateControlAdjusted) _mediaPath += Environment.NewLine + Strings.Get("Viewer.RateControlAdjusted");
-            if (info.GopAdjusted)
-                _mediaPath += Environment.NewLine + Strings.Get("Viewer.VideoGopAdjusted");
-            if (info.SoftwarePacingLimited)
-                _mediaPath += Environment.NewLine + Strings.Get("Viewer.SoftwareEncodePacingLimited");
-            if (info.BitratePacingLimited)
-                _mediaPath += Environment.NewLine + Strings.Get("Viewer.BitratePacingLimited");
-            if (info.Policy.HasFlag(EncoderPolicyApplied.SoftwareOnly))
-                encoderFallback = "Viewer.HostRequiresSoftwareEncoder";
-            if (info.Policy.HasFlag(EncoderPolicyApplied.StandardChroma))
-                formatFallback = "Viewer.HostDisallowsH264444";
-        }
-        switch (frame.RuntimeFallback)
-        {
-            case EncoderFallbackReason.HardwareFailed:
-                encoderFallback = "Viewer.HardwareEncoderFailed";
-                break;
-            case EncoderFallbackReason.HighChromaFailed:
-                formatFallback = "Viewer.Picture444RuntimeFallback";
-                break;
-            case EncoderFallbackReason.QualityBudgetExceeded:
-            {
-                if (!MediaProtocol.IsStandardVideo(frame.Codec))
-                    encoderFallback = "Viewer.SoftwareEncoderUnavailable";
-                else if (details?.QualityBudgetExceeded != true)
-                    _mediaPath += Environment.NewLine + Strings.Get("Viewer.QualityBudgetExceeded");
-                break;
-            }
-        }
-
-        if (formatFallback is not null) _mediaPath += Environment.NewLine + Strings.Get(formatFallback);
-        if (encoderFallback is not null) _mediaPath += Environment.NewLine + Strings.Get(encoderFallback);
+        if (previous is { } last && last.Status == current.Status &&
+            last.Frame with { Sequence = current.Frame.Sequence } == current.Frame) return;
+        _mediaPath = current.Format();
         ToolTip = _mediaPath;
     }
 
@@ -408,20 +302,7 @@ internal sealed partial class SessionToolbar : Window, IDisposable
         else RefreshConnectionInfo();
     }
 
-    private string CompactCodecLabel()
-    {
-        if (_lastEncoderFrame is not { } frame) return "";
-        var codec = VideoEncoderStatusProtocol.BaseCodec(frame.Codec);
-        return codec switch
-        {
-            MediaCodec.DeflateBgra => "RGB",
-            MediaCodec.Av1 => "AV1",
-            MediaCodec.Hevc => frame.HevcHdr ? "H.265 HDR" : "H.265",
-            MediaCodec.Hevc444 => "H.265 4:4:4",
-            MediaCodec.H264444 => "H.264 4:4:4",
-            _ => "H.264"
-        };
-    }
+    private string CompactCodecLabel() => _lastMediaPath?.CompactLabel() ?? "";
 
     private void RefreshConnectionInfo()
     {
@@ -686,7 +567,7 @@ internal sealed partial class SessionToolbar : Window, IDisposable
 
     public void SetSession(string address, bool fullScreen)
     {
-        _encoderHistory.Clear(); _lastEncoderFrame = null; _lastMediaPath = null; _mediaPath = Strings.Get("Ui.SessionToolbar.Text410"); ToolTip = null;
+        _videoPath.Reset(); _lastMediaPath = null; _mediaPath = Strings.Get("Ui.SessionToolbar.Text410"); ToolTip = null;
         SetEndpoint(address);
         SetFullScreen(fullScreen);
         _timer.Start();

@@ -435,3 +435,11 @@ Avalonia 沿用 WPF 的 15 项快捷键顺序和翻译。打开菜单时释放�
 - `--signin-handoff-contracts` 在本机 TLS 会话核对重复打开、四页切换、窄窗口、连续采样和会话结束清理。导出临时 ZIP，解析四份 JSON，验证关联事件，并检查包和分享文本不含测试地址、密码、指纹或活动 ID。
 - `--session-contracts` 验证音频统计以及关闭窗口后音频链路恢复。`--session-udp-contracts` 验证 UDP 网络样本。原 WPF `--statistics-contracts` 本地合成 Host 回归通过。
 - 未触碰系统剪贴板，未手测文件选择器。窄窗口下用合成路径检查直连合并、全中继、P2P 视频与中继控制、直连双通道的拓扑线数及中继节点。编码器细节、跨 DPI 布局仍待对齐。以上为功能检查，未进行性能对比。
+
+## 阶段一 · 编码器详情和视频尺寸
+
+两个 Viewer 共用 Windows 层的 PresentedVideoPath。每次连接单独保留最近八条编码状态，只匹配不晚于已提交帧且代次、基础编解码器、硬件标记和尺寸一致的最新状态。统计详情和工具栏提示使用本地化描述，包含实际编码方式、解码和显示路径、码率控制、GOP、QP 及回退原因。主机没有上报时不推测编码设置。采集、传输和本地视频窗口尺寸分开显示。仅本地详情和完整复制内容包含主机提供的编码器名。
+
+- Avalonia `--session-contracts` 和 `--session-udp-contracts` 在合成 Host 上验证实际收到的编码器状态、采集尺寸、显示尺寸和提交代次。
+- `--signin-handoff-contracts` 在画面就绪后补发状态，核对完整详情、分享文本和 ZIP。ZIP 含结构化帧率限制，不含测试编码器名称。两个 Viewer 均通过登录接续。
+- WPF `--toolbar-contracts` 和 `--statistics-contracts` 通过。尚未在多种物理显卡上逐项核对 QP、GOP 调整和硬件回退。

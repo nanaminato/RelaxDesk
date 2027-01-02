@@ -78,6 +78,12 @@ internal sealed partial class SessionWindow
         _endpoint.Cursor = new Cursor(StandardCursorType.SizeWestEast);
         ToolTip.SetTip(_endpoint, Strings.Get("Ui.SessionToolbar.Text190"));
         double? origin = null;
+        _endpoint.PointerEntered += (_, _) =>
+        {
+            string hint = Strings.Get("Ui.SessionToolbar.Text190");
+            if (_current?.VideoPath.Read() is { } video) hint += Environment.NewLine + video.Format();
+            ToolTip.SetTip(_endpoint, hint);
+        };
         _endpoint.PointerPressed += (_, e) =>
         {
             if (!_floating.IsOpen || !e.GetCurrentPoint(_endpoint).Properties.IsLeftButtonPressed) return;

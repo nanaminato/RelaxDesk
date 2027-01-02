@@ -256,6 +256,11 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
     private AutomaticVideoQuality? _automatic;
     private RelayVideoBudget? _relayBudget;
     private long _skipped;
+    internal Diagnostics.PresentedVideoPath VideoPath { get; } = new();
+    internal bool RequestedH264444 { get; init; }
+    private int _keyframeRequests;
+    internal int KeyframeRequests => Volatile.Read(ref _keyframeRequests);
+    internal (int Width, int Height) PresentationSize => NativeVideoSurface.ClientSize(surface.Handle);
     private long _droppedMoves;
     private int _renderers;
     internal long DroppedMoves => Interlocked.Read(ref _droppedMoves);
@@ -380,6 +385,7 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
     private bool TryQueue(Packet packet)
     {
         if (_stopping || _stop.IsCancellationRequested || !_send.TryWrite(packet)) return false;
+        if (packet.Kind == "keyframe-v2") Interlocked.Increment(ref _keyframeRequests);
         _lastQueued = packet;
         return true;
     }
@@ -703,6 +709,11 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
             }
             switch (packet.Kind)
             {
+                case VideoEncoderStatusProtocol.Kind:
+                    if (!VideoEncoderStatusProtocol.Valid(packet))
+                        throw new InvalidDataException("Invalid video encoder status");
+                    VideoPath.Receive(packet.Sequence, packet.EncoderStatus!.Value);
+                    break;
                 case FileRecoveryProtocol.OfferKind:
                     if (!client.SupportsFileRecovery || !FileRecoveryProtocol.IsOffer(packet) || _fileRecovery is not null)
                         throw new InvalidDataException("Unexpected file recovery offer");
@@ -1097,6 +1108,16 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
                 _frameWidth = frame.Width;
                 _frameHeight = frame.Height;
                 _settings!.Presented(frame);
+                if (client.RequestEncoderStatus)
+                {
+                    string? fallback = RequestedH264444 && frame.Codec != MediaCodec.H264444
+                        ? Chroma is null ? "Viewer.Picture444LocalFallback"
+                        : client.Capabilities.Contains("h264-444") || client.Capabilities.Contains(MediaProtocol.Hevc444)
+                            ? "Viewer.Picture444RuntimeFallback" : "Viewer.Picture444HostFallback"
+                        : null;
+                    VideoPath.Present(frame, !bitmapMode, fallback, !bitmapMode || bitmap!.HardwareDecoded,
+                        _settings.PresentedRuntimeFallback);
+                }
                 if (!_display!.Presented(frame.DisplayGeneration)) return true;
                 // No key or pointer packet may overtake this generation's ready acknowledgement.
                 Queue(sequence => new("display-ready-v2", sequence, DisplayGeneration: frame.DisplayGeneration));

@@ -34,9 +34,14 @@ internal sealed partial class StatisticsWindow
         var network = client.ReadVideoNetworkStatistics();
         var queue = client.HostVideoQueue;
         var missing = Strings.Get("Ui.SessionStatistics.Text328");
-        int width = attempt.FrameWidth, height = attempt.FrameHeight;
+        var presented = attempt.VideoPath.Read();
+        var diagnostic = presented is { } frame ? PresentedVideoDiagnostic.From(frame) : null;
+        var (clientWidth, clientHeight) = attempt.PresentationSize;
+        VideoPixelSize? presentation = clientWidth > 0 && clientHeight > 0 ? new(clientWidth, clientHeight) : null;
+        int width = diagnostic?.Width ?? attempt.FrameWidth, height = diagnostic?.Height ?? attempt.FrameHeight;
         var size = width == 0 ? "—" : $"{width} × {height}";
-        _summary.Text = $"{active.CompactActivePaths()}  ·  {size}";
+        _summary.Text = $"{active.CompactActivePaths()}  ·  {size}" +
+            (presented is { } info ? "  ·  " + info.CompactLabel() : "");
         _values[0].Text = rate is null ? "—" : $"{rate.FramesPerSecond:F1}";
         _values[1].Text = rate is null ? "—" : $"{rate.ApplicationMegabitsPerSecond:F2} Mbps";
         _values[2].Text = LatencyReading.Ms(rtt);
@@ -98,6 +103,9 @@ internal sealed partial class StatisticsWindow
         var videoDetails = Strings.Format("Ui.SessionStatistics.Text384", size, client.InputVersion, client.DisplayVersion, client.VideoVersion) +
             Strings.Format("Ui.SessionStatistics.Text130", string.Join(", ", client.Features)) +
             Strings.Get(attempt.ClipboardActive ? "Desktop.ClipboardOn" : "Desktop.ClipboardOff");
+        string FormatSize(VideoPixelSize? value) => value is null ? missing : $"{value.Width} × {value.Height}";
+        var sizes = Strings.Format("Viewer.VideoPipelineSizes", FormatSize(diagnostic?.CaptureSize), size, FormatSize(presentation));
+        videoDetails += "\n" + presented?.Format() + "\n" + sizes;
         _details.Text = Strings.Format("Ui.SessionStatistics.Text499", DateTimeOffset.UtcNow, connected.UtcDateTime) +
             Strings.Format("Ui.SessionStatistics.Text374", _id, BuildIdentity.Display, RuntimeInformation.ProcessArchitecture, RuntimeInformation.OSDescription) +
             media + Strings.Format("Ui.SessionStatistics.Text477", endpoint, Strings.Get("Viewer.AuthModePassword")) + videoDetails;
@@ -122,7 +130,8 @@ internal sealed partial class StatisticsWindow
             Mean("video_submit_latency"), Mean("control_rtt"), Mean("audio_output_queue")) +
             $"\n{Strings.Get("Desktop.Submit")} P50 / P95 · {Stage("video_submit_latency")}";
         FullReport = _details.Text + "\n\n" + _performance.Text + "\n\n" + routing + trace;
-        ShareReport = media + _performance.Text;
-        Sample = new(pipeline, attempt.Received, gpu, cpu, attempt.ReadbackBytes, width, height, paths, queue, network, rtt);
+        ShareReport = media + presented?.Format(includeEncoderName: false) + "\n" + sizes + "\n" + _performance.Text;
+        Sample = new(pipeline, attempt.Received, gpu, cpu, attempt.ReadbackBytes, width, height, paths, queue, network, rtt,
+            diagnostic, attempt.KeyframeRequests, presentation);
     }
 }

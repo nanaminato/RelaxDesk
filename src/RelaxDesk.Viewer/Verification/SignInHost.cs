@@ -122,6 +122,14 @@ internal sealed class SignInHost(TcpListener listener, System.Security.Cryptogra
             if (command.Kind == "display-ready-v2") break;
             Check(command.Input is null or { Kind: "release" }, "Input before presentation");
         }
+        // Deliberately send metadata after presentation to exercise the delayed control path.
+        if (hello.RequestEncoderStatus && probe is null)
+        {
+            var status = new VideoEncoderStatus(MediaCodec.DeflateBgra, false, "fixture-private-encoder", width, height,
+                1, 30, null, EncoderRateMode.Unknown, null, EncoderFallbackReason.None,
+                CaptureWidth: width, CaptureHeight: height);
+            await Wire.Write(control, new(VideoEncoderStatusProtocol.Kind, 1, EncoderStatus: status), ct);
+        }
         var move = new RemoteInput("move", X: 20 + attempt, Y: 13);
         await sendInput(login, move);
         while (true)
