@@ -261,6 +261,10 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
         surface.SetViewport(viewport);
     }
 
+    internal VideoSettings? CurrentQuality => _settings?.Current;
+    internal bool QualityReady => _settings?.Ready == true;
+    internal bool QualityPending => _settings?.Pending == true;
+    internal VideoPolicyLimits QualityLimits => _settings?.Limits ?? VideoPolicyLimits.None;
     internal int? CurrentBitrate => _settings?.Current.Bitrate;
     internal VideoSettings? AutomaticCeiling { get; set; }
     internal int? CurrentMaximumHeight => _settings?.Current.MaximumHeight;
@@ -301,6 +305,18 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
                 ? (_relayBudget ??= new(startup: false)).Observe(sample, current, cap)
                 : _automatic.Observe(sample, current, cap.FramesPerSecond, cap.Bitrate);
             if (target is not null) ChangeQuality(settings, target.FramesPerSecond, target.Bitrate, current.MaximumHeight);
+        }
+    }
+
+    internal bool RequestWindowHeight(int? height)
+    {
+        lock (_order)
+        {
+            if (_stopping || !client.SupportsVideoScaling || _settings is not { Ready: true } settings) return false;
+            var current = settings.Current;
+            var target = settings.ApplyKnownHostLimits(current with { MaximumHeight = height });
+            ChangeQuality(settings, current.FramesPerSecond, current.Bitrate, target.MaximumHeight);
+            return true;
         }
     }
 

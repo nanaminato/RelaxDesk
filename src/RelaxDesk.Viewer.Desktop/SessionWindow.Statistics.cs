@@ -33,6 +33,7 @@ internal sealed partial class SessionWindow
         void Refresh(object? sender, EventArgs args)
         {
             if (_current != attempt || attempt.Token.IsCancellationRequested) return;
+            if (_sessionMenu.IsOpen && !_qualityMenu.IsOpen) _refreshQuality?.Invoke();
             var counters = attempt.Metrics.ReadCounters();
             var nextRevision = client.VideoTransportRevision;
             var nextTransport = client.Video.TransportName;

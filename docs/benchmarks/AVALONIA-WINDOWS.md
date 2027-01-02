@@ -485,3 +485,9 @@ Release win-x64、--saved-editor-contracts、--file-contracts 和五语言检查
 开启本次剪贴板同步后协商通道恢复与延迟图片，控制循环校验恢复票据，仅保留最新通知，复用 SessionClient 的认证重连和 ClipboardContentSession 的重试期限。回环 test-displays 场景复用测试显示器附件路由器，正式 Host 仍使用原附件路由器。
 
 Release Host 与 Viewer 构建通过。--session-contracts 在 TCP/TLS 会话中关闭原剪贴板发送方向，验证重新绑定、新文本写入确认和同会话画面继续更新。--session-udp-contracts 验证 UDP 会话兼容性，未模拟 UDP 下剪贴板中断。dotnet run --project src/RelaxDesk.Tests -c Release --no-restore -- --clipboard-content 通过 149 项检查，包含内存提供程序的按需图片与恢复。五语言审计通过。未验证真实双机系统剪贴板。
+
+### 阶段一 · 会话视频设置菜单
+
+工具栏按 WPF 顺序提供帧率、码率、视频分辨率、自动画质与体验预设。根据当前已呈现编码、主机缩放能力和设置确认状态控制选项，提示主机限制和重连要求。跟随窗口使用原生客户区像素和画面宽高比，窗口变化后等待 400 ms，受设备指定高度限制，不保存临时窗口尺寸。手选固定分辨率退出跟随模式。
+
+Release win-x64 发布、五语言检查通过。TLS 登录与重连契约触发帧率菜单并核对设备保存值与缩放。--session-udp-contracts 验证手动及自动画质、低带宽 720p、按宽高比选择上限、请求 1080p 后自动偏好不变。尚未在混合 DPI 多屏环境下逐项点击和拖动比对。

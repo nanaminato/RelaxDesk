@@ -120,6 +120,18 @@ internal sealed partial class SessionWindow
                         if (verifiedStatistics != window._statisticsWindow || verifiedStatistics.Owner != window)
                             throw new IOException("Duplicate or unowned statistics window");
                         await verifiedStatistics.Verify(root.FullName, endpoint.Address, password, pin, ct);
+                        window._refreshQuality?.Invoke();
+                        if (!window._qualityButton.IsEnabled || window._qualityMenu.Items[0] is not MenuItem fps ||
+                            fps.Items.Count != 5 || window._qualityMenu.Items.Last() is not MenuItem presets ||
+                            presets.Items.Count != Enum.GetValues<VideoExperiencePreset>().Length)
+                            throw new IOException("Missing live quality menu");
+                        int targetFps = attempt.CurrentQuality?.FramesPerSecond == 15 ? 30 : 15;
+                        var choice = (MenuItem)fps.Items[targetFps == 15 ? 0 : 1]!;
+                        choice.RaiseEvent(new(MenuItem.ClickEvent));
+                        var updated = library.Load().Single().Preferences;
+                        if (updated.FramesPerSecond != targetFps || updated.AutomaticVideoQuality || updated.Zoom != 137)
+                            throw new IOException("Manual FPS not saved independently of zoom");
+                        Console.WriteLine("PASS live FPS menu, presets and device persistence");
                         if (window._hud.Text?.Contains("— FPS") != false)
                             throw new IOException("Toolbar rates did not refresh");
                     }

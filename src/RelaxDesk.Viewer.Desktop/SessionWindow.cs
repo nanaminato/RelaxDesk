@@ -27,7 +27,6 @@ internal sealed record SmokeRequest(string Host, int Port, string Fingerprint, s
 
 internal sealed partial class SessionWindow : Window
 {
-    private Action<int>? _changeQuality;
     private RemoteTextWindow? _textWindow;
     private string _textMode = TextInjectionProtocol.ModeAuto;
     private readonly Button _secureAttention = new() { Content = Strings.Get("Viewer.SecureAttentionShortcut"), IsVisible = false };
@@ -131,14 +130,7 @@ internal sealed partial class SessionWindow : Window
         };
         _volume.ValueChanged += (_, _) => _current?.SetVolume(_volume.Value / 100);
         var zoom = BuildZoomMenu();
-        var quality = new ComboBox { PlaceholderText = Strings.Get("Desktop.Quality"), ItemsSource = DesktopVideoOptions.Labels() };
-        quality.SelectionChanged += (_, _) =>
-        {
-            if (quality.SelectedIndex < 0) return;
-            int index = quality.SelectedIndex;
-            quality.SelectedIndex = -1;
-            _changeQuality?.Invoke(index);
-        };
+        var quality = BuildQualityMenu();
         var refresh = new Button { Content = Strings.Get("Viewer.RefreshRemoteScreen") };
         refresh.Click += (_, _) =>
         {
@@ -254,7 +246,6 @@ internal sealed partial class SessionWindow : Window
                 }
                 if (_startFull.IsChecked == true) WindowState = WindowState.FullScreen;
                 ShowZoom(_draft.Zoom);
-                quality.SelectedIndex = -1;
                 SetToolbar(true);
                 audio.IsVisible = true;
             }
@@ -826,11 +817,12 @@ internal sealed partial class SessionWindow : Window
                         ApplyZoom(percent);
                         SaveSelection();
                     };
-                    _changeQuality = index =>
+                    _preferredHeight = () => requested.VideoMaximumHeight;
+                    _refreshQuality = () => RefreshQuality(attempt, requested, initial, client.SupportsVideoScaling);
+                    _changeQuality = (next, target) =>
                     {
                         if (_current != attempt || attempt.Token.IsCancellationRequested) return;
-                        var next = DesktopVideoOptions.Select(requested, index);
-                        if (!attempt.RequestQuality(DesktopVideoOptions.Settings(next), next.AutomaticVideoQuality))
+                        if (!attempt.RequestQuality(target, next.AutomaticVideoQuality))
                         {
                             _status.Text = Strings.Get("Desktop.NotReady");
                             return;
@@ -838,7 +830,7 @@ internal sealed partial class SessionWindow : Window
                         if (requested.Zoom != next.Zoom) ApplyZoom(next.Zoom);
                         requested = next;
                         LoadDraft(next);
-                        _status.Text = next.Gpu != initial.Gpu || DesktopVideoOptions.Profile(next) != DesktopVideoOptions.Profile(initial)
+                        _status.Text = RequiresReconnect(next, initial)
                             ? Strings.Get("Viewer.PresetReconnectNotice") : Strings.Get("Desktop.QualityRequested");
                         SaveSelection();
                     };
@@ -925,6 +917,12 @@ internal sealed partial class SessionWindow : Window
                 _remoteShortcuts.Hide();
                 _sessionMenu.Hide();
                 _changeQuality = null;
+                _resizeQuality.Stop();
+                _followWindow = false;
+                _windowHeight = null;
+                _preferredHeight = null;
+                _refreshQuality = null;
+                _qualityMenu.Items.Clear();
                 _changeZoom = null;
                 _current = null;
                 SetFrameSize(0, 0);

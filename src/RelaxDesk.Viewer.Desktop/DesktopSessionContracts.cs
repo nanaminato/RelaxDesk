@@ -732,6 +732,16 @@ internal static class DesktopSessionContracts
                 if (attempt.CurrentMaximumHeight != 720 || attempt.CurrentBitrate != 2_000_000)
                     throw new IOException("Low-bandwidth tier not presented");
                 Console.WriteLine("PASS live low-bandwidth preset and negotiated 720p ceiling");
+                if (SessionWindow.WindowQualityHeight(1280, 1200, 1920, 1080) != 720 ||
+                    SessionWindow.WindowQualityHeight(2560, 1440, 1920, 1080) != 1440 ||
+                    SessionWindow.WindowQualityHeight(5120, 2880, 1920, 1080) != null)
+                    throw new IOException("Window quality did not account for aspect ratio");
+                var ceiling = attempt.AutomaticCeiling;
+                while (!attempt.RequestWindowHeight(1080)) await Task.Delay(25, token);
+                while (!attempt.QualityReady) await Task.Delay(25, token);
+                if (attempt.CurrentMaximumHeight != 1080 || attempt.AutomaticCeiling != ceiling)
+                    throw new IOException("Window resolution overwrote automatic preferences");
+                Console.WriteLine("PASS aspect-aware window resolution and independent automatic quality");
             }
             if (soakSeconds > 0)
             {
