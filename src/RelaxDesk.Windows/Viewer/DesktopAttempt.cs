@@ -166,6 +166,7 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
     }
 
     private readonly AccessGate _filePermissions = new();
+    internal Func<IContentClipboard>? ClipboardForVerification { get; init; }
     private ClipboardContentSession? _clipboard;
     internal bool ClipboardActive => _clipboard is { Completion.IsCompleted: false } && ClipboardFormats.Granted(_permissions).Any;
     internal string TransportName => _attached ? client.Video.TransportName : "";
@@ -409,6 +410,27 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
         }
     }
 
+    internal bool TextModes => client.SupportsTextInjectionPolicy;
+    internal Action<long, string>? TextStatus { get; init; }
+
+    internal long SendText(string text, string mode)
+    {
+        lock (_order)
+        {
+            if (!InputProtocol.TextValid(text) || !TextInjectionProtocol.IsValidMode(mode)) return 0;
+            return TryInput(new("text", Text: text, TextMode: TextModes ? mode : null)) ? _sequence : 0;
+        }
+    }
+
+    internal bool CanWriteClipboardText => InputReady && _clipboard?.CanWriteText == true;
+
+    internal async Task<ClipboardWriteResult> WriteClipboardText(string text)
+    {
+        if (!CanWriteClipboardText || _clipboard is not { } clipboard) return ClipboardWriteResult.Rejected;
+        var result = await clipboard.WriteTextAsync(text);
+        return _attached && !_stopping && ReferenceEquals(_clipboard, clipboard) ? result : ClipboardWriteResult.Unknown;
+    }
+
     internal bool CanSendSecureAttention => client.SupportsLockedConsoleSas && InputReady;
 
     internal bool SendSecureAttention()
@@ -526,11 +548,12 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
         if (syncClipboard && ClipboardFormats.Granted(_permissions).Any && client.ClipboardData is { } data)
             // Consume remote file notifications without taking ownership of the local clipboard.
             // No local file source is registered. Only an explicit picker action may upload files.
-            _clipboard = new ClipboardContentSession(data, () => new WindowsTextClipboard(
+            _clipboard = new ClipboardContentSession(data, ClipboardForVerification ?? (() => new WindowsTextClipboard(
                 remoteFilesReceived: (_, _) =>
                 {
                     if (RemoteFilesAvailable is { } notify && Files?.Enabled == true) post(notify);
-                }), _permissions, Token);
+                })), _permissions, Token,
+                textWrites: client.SupportsClipboardTextWrite ? ClipboardWriteRole.Viewer : ClipboardWriteRole.Disabled);
         Microphone.Status = client.SupportsMicrophone ? "Microphone.Off" :
             ViewerMicrophone.StatusResource(client.MicrophoneUnavailable);
         if (client.SupportsWallpaperThumbnail && WallpaperReceived is not null &&
@@ -718,6 +741,11 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
                         ObserveLink(rtt);
                         if (client.SupportsMicrophone) post(() => { if (_attached) Microphone.ObserveQuality(rtt); });
                     }
+                    break;
+                case TextInjectionProtocol.StatusKind when TextModes:
+                    if (!TextInjectionProtocol.ValidStatusPacket(packet, client.SupportsTextInjectionResults))
+                        throw new InvalidDataException("Invalid text injection status");
+                    post(() => { if (_attached && !_stopping) TextStatus?.Invoke(packet.Sequence, packet.Text!); });
                     break;
                 case HostResolutionMenu.Failed:
                     if (packet.DisplayGeneration <= 0 || packet != new Packet(packet.Kind, DisplayGeneration: packet.DisplayGeneration))

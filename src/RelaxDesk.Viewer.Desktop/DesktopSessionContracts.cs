@@ -1,3 +1,4 @@
+using RelaxDesk.Core.Clipboard;
 using RelaxDesk.Core.Audio;
 using RelaxDesk.Windows.Audio;
 using Avalonia.Controls;
@@ -160,6 +161,24 @@ internal static class DesktopSessionContracts
         }
     }
 
+    private sealed class MemoryClipboard : IContentClipboard
+    {
+        private ClipboardContentSnapshot _snapshot = new(1, null);
+        public bool TryRead(ClipboardFormats formats, out ClipboardContentSnapshot snapshot)
+        {
+            snapshot = _snapshot;
+            return true;
+        }
+        public bool TryWrite(ClipboardContent content, long expectedVersion, out long writtenVersion)
+        {
+            writtenVersion = _snapshot.Version;
+            if (writtenVersion != expectedVersion) return false;
+            _snapshot = new(++writtenVersion, content);
+            return true;
+        }
+        public void Dispose() { }
+    }
+
     private enum Scenario { RejectFingerprint, Deny, Cancel, Approve, Recover, Bitmap, Audio, Files, CancelFiles, Pointer, Resolution }
 
     private static async Task RunCase(string hostPath, Window window, NativeVideoSurface surface, bool udp, Scenario scenario, int soakSeconds = 0)
@@ -204,6 +223,8 @@ internal static class DesktopSessionContracts
         int opens = 0, tcpFrames = 0, udpFrames = 0;
         using var client = new SessionClient
         {
+            RequestClipboardTextWrite = scenario == Scenario.Bitmap,
+            RequestTextInjectionPolicy = scenario == Scenario.Approve && soakSeconds == 0,
             RequestPointerSync = udp || pointer,
             RequestPointerCompression = pointer,
             RequestVideoScaling = udp,
@@ -227,10 +248,13 @@ internal static class DesktopSessionContracts
         var thumbnails = Channel.CreateUnbounded<Windows.Media.BitmapThumbnail>();
         var cursors = new List<RemoteCursorMode>();
         int keyframes = 0;
+        var textResults = Channel.CreateUnbounded<(long Sequence, string Status)>();
         var displayed = Channel.CreateUnbounded<DisplaySessionInfo>();
         using var attempt = new DesktopAttempt(client, surface, action => Dispatcher.UIThread.Post(action),
-            state => displayed.Writer.TryWrite(state!))
+            state => displayed.Writer.TryWrite(state!), syncClipboard: scenario == Scenario.Bitmap)
         {
+            ClipboardForVerification = () => new MemoryClipboard(),
+            TextStatus = (sequence, status) => textResults.Writer.TryWrite((sequence, status)),
             CursorForVerification = pointer ? mode =>
             {
                 if ((mode == RemoteCursorMode.Shape) != (surface.ActiveCursorHandleForTest != 0))
@@ -460,6 +484,10 @@ internal static class DesktopSessionContracts
             }
             if (scenario == Scenario.Bitmap)
             {
+                if (!attempt.CanWriteClipboardText ||
+                    await attempt.WriteClipboardText("Clipboard \u4e2d\u6587") != ClipboardWriteResult.Written)
+                    throw new IOException("Synthetic clipboard write was not acknowledged");
+                Console.WriteLine("PASS isolated remote clipboard text write");
                 var automatic = await thumbnails.Reader.ReadAsync(token);
                 if (automatic.Width > 480 || automatic.Height > 270 || attempt.BitmapFrames == 0 ||
                     attempt.ReadbackBytes != 0) throw new IOException("Missing software-only preview");
@@ -566,6 +594,20 @@ internal static class DesktopSessionContracts
             }
             if (scenario == Scenario.Approve && soakSeconds == 0)
             {
+                if (!attempt.TextModes || !client.SupportsTextInjectionResults || attempt.CanWriteClipboardText ||
+                    attempt.SendText("", TextInjectionProtocol.ModeAuto) != 0 || attempt.SendText("x", "unsupported") != 0)
+                    throw new IOException("Text policy negotiation or validation failed");
+                foreach (string mode in new[] { TextInjectionProtocol.ModeAuto, TextInjectionProtocol.ModeScancodePreferred,
+                    TextInjectionProtocol.ModeUnicode })
+                {
+                    long sequence = attempt.SendText("\u4e2d\u6587\n\t\U0001F642", mode);
+                    if (sequence <= 0) throw new IOException("Committed text rejected");
+                    var response = await textResults.Reader.ReadAsync(token);
+                    if (response != (sequence, TextInjectionProtocol.StatusUnknown))
+                        throw new IOException("Missing or incorrect synthetic text acknowledgement");
+                    await VerifyInput(first.Generation, 1);
+                }
+                Console.WriteLine("PASS negotiated text modes, matching remote status and clipboard opt-out");
                 attempt.SetViewport(new(400, 1, 1));
                 while (!attempt.InputReady) await Task.Delay(15, token);
                 var (width, height) = NativeVideoSurface.ClientSize(surface.Handle);

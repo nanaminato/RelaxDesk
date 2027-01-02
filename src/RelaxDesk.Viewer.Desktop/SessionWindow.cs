@@ -28,6 +28,8 @@ internal sealed record SmokeRequest(string Host, int Port, string Fingerprint, s
 internal sealed partial class SessionWindow : Window
 {
     private Action<int>? _changeQuality;
+    private RemoteTextWindow? _textWindow;
+    private string _textMode = TextInjectionProtocol.ModeAuto;
     private readonly Button _secureAttention = new() { Content = Strings.Get("Viewer.SecureAttentionShortcut"), IsVisible = false };
     private readonly MenuFlyout _remoteShortcuts = new();
     private readonly ComboBox _network = new()
@@ -138,23 +140,18 @@ internal sealed partial class SessionWindow : Window
             if (IsActive) _video.Surface.FocusInput();
         };
         var sendText = new Button { Content = Strings.Get("Ui.SessionToolbar.Text334") };
-        sendText.Click += async (_, _) =>
+        sendText.Click += (_, _) =>
         {
             if (_current is not { InputReady: true } attempt) return;
             _sessionMenu.Hide();
             attempt.Release();
-            var input = new TextBox { MaxLength = InputProtocol.MaximumTextUnits, AcceptsReturn = true, MinHeight = 90 };
-            try
-            {
-                if (await Prompt(Strings.Get("Desktop.Compose"), "", input, attempt.Token, Strings.Get("Desktop.Send")) && _current == attempt)
-                {
-                    if (!InputProtocol.TextValid(input.Text) || !attempt.TryInput(new("text", Text: input.Text)))
-                        _status.Text = Strings.Get("Desktop.SendFailed");
-                    else _video.Surface.FocusInput();
-                }
-            }
-            catch (OperationCanceledException) { }
-            finally { input.Text = ""; }
+            if (_textWindow is not null) { _textWindow.Activate(); return; }
+            var window = new RemoteTextWindow(attempt.TextModes, _textMode, mode => _textMode = mode,
+                (text, mode) => _current == attempt ? attempt.SendText(text, mode) : 0,
+                attempt.CanWriteClipboardText ? attempt.WriteClipboardText : null);
+            _textWindow = window;
+            window.Closed += (_, _) => { if (_textWindow == window) _textWindow = null; };
+            window.Show(this);
         };
         ConfigureTransfers();
         ConfigureMicrophone();
@@ -673,6 +670,8 @@ internal sealed partial class SessionWindow : Window
                 VideoBootstrapStalled = auto ? () => active?.BootstrapStalled() == true : null,
                 ProtectControlOnVideoFallback = auto && relay is null,
                 RequestWallpaperThumbnail = requestWallpaper,
+                RequestTextInjectionPolicy = smoke is null,
+                RequestClipboardTextWrite = smoke is null && _clipboard.IsChecked == true,
                 RequestPointerSync = smoke is null,
                 RequestPointerCompression = true,
                 OfferMicrophone = smoke is null && MicrophoneOpusEncoder.IsPackaged,
@@ -698,6 +697,10 @@ internal sealed partial class SessionWindow : Window
                 FrameForVerification = _weakProbe is null ? null : _weakProbe.Frame,
                 PongForVerification = _weakProbe is null ? null : _weakProbe.Pong,
                 AutomaticCeiling = requested.AutomaticVideoQuality ? client.RequestedInitialVideoSettings : null,
+                TextStatus = (sequence, status) =>
+                {
+                    if (_current == active) _textWindow?.Report(sequence, status);
+                },
                 ResolutionFailed = () =>
                 {
                     if (_current == active && active is not null) _ = ResolutionDialog(this, null, active.Token);
@@ -887,6 +890,7 @@ internal sealed partial class SessionWindow : Window
                 requiresTcp = client.RequiresTcpRecovery;
                 routeChanged = attempt.RouteProbe.ChangePending;
                 windows.End();
+                _textWindow?.Close();
                 _secureAttention.IsVisible = false;
                 _remoteShortcuts.Hide();
                 _sessionMenu.Hide();
@@ -936,6 +940,7 @@ internal sealed partial class SessionWindow : Window
                 RefreshMicrophone();
                 if (smoke is null && !state.Unavailable && (_view.PanX != 0 || _view.PanY != 0))
                     UpdateViewport(_view with { PanX = 0, PanY = 0 });
+                _textWindow?.Close();
                 windows!.CountChanged = null;
                 windows.CloseAll();
                 _screens.Children.Clear();
@@ -965,6 +970,7 @@ internal sealed partial class SessionWindow : Window
                             return;
                         }
                         if (!active.Select(id, state.Generation)) return;
+                        _textWindow?.Close();
                         selection?.Requested(state, id);
                         windows.CloseAll();
                         _screens.Children.Clear();

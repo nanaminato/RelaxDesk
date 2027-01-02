@@ -228,6 +228,7 @@ internal sealed partial class SessionWindow
         {
             manager.Show();
             if (manager.DirectoryRows(() => { }).Children.Count != 3) throw new IOException("Missing empty directory view");
+            await RemoteTextWindow.Verify(manager);
             await VerifyResolutionDialog(manager);
             await VerifyLogging(manager, library);
             await RelayEditor.Verify(manager, library);

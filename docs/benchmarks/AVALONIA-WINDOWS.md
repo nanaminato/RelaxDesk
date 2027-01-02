@@ -380,3 +380,9 @@ Avalonia 沿用 WPF 的 15 项快捷键顺序和翻译。打开菜单时释放�
 - Avalonia --saved-editor-contracts 通过菜单顺序、按键配对、视口及 WPF 真实记录回填检查。--signin-handoff-contracts 验证普通会话拒绝安全注意序列、模拟锁屏授权后按钮可见且回环端收到当前显示代次请求、登录接续及撤销。
 - WPF --input-ui-contracts 通过 113 项非注入式检查，--signin-handoff-contracts 通过本地 TLS 登录接续。
 - 未触发实际 Windows 安全注意序列，未验证物理键盘、真实锁屏桌面、系统保留组合键拦截或输入法上屏。
+
+## 阶段一 · 远程文本窗口与写入回执
+
+- `--saved-editor-contracts` 复测本机一条 WPF 连接副本，原文件逐字节不变。文本窗口验证预编辑隔离、已提交多行文本、重复点击、乱序回执及旧主机兼容。
+- `--session-contracts` 和 `--session-udp-contracts` 均验证三种输入模式与请求序号。模拟主机返回结果未知，不能据此判断目标应用已经收到文字。TCP 另验证双端内存剪贴板写入成功，未访问系统剪贴板。
+- 手测仍需在获准的 Windows 主机上切换输入法，检查候选词未提交时无法发送、提交后仅上屏一次，以及剪贴板授权和撤销后的实际行为。
