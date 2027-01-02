@@ -304,6 +304,12 @@ $results = foreach ($inputRole in $verified) {
     $updateBroker = $StandardLayout -and $role -eq 'Host' -and !$inputRole.Driver -and
         $metadata.PSObject.Properties['update_installed_service'] -and $metadata.update_installed_service -eq $true
     if ($updateBroker) {
+        $project.installerCatalogs = @(
+            @{ language = 'en-US'; messages = @{ runningPostInstall = 'Checking and updating the RelaxDesk service if installed…' } }
+            @{ language = 'zh-CN'; messages = @{ runningPostInstall = '正在检查并更新已安装的 RelaxDesk 服务…' } }
+            @{ language = 'zh-TW'; messages = @{ runningPostInstall = '正在檢查並更新已安裝的 RelaxDesk 服務…' } }
+            @{ language = 'ja-JP'; messages = @{ runningPostInstall = 'RelaxDesk サービスを確認し、インストール済みの場合は更新しています…' } }
+        )
         $project.actions = @(@{
             phase = 'postInstall'
             executable = 'Service/RelaxDesk.Service.exe'
@@ -379,6 +385,12 @@ $results = foreach ($inputRole in $verified) {
     Write-Host "== Inspect compiled $role installer at $exe =="
     $inspection = Invoke-RelaxPack inspect --package $exe | ConvertFrom-Json
     if ($updateBroker) {
+        foreach ($translation in $project.installerCatalogs) {
+            $catalog = @($inspection.manifest.installerCatalogs | Where-Object language -CEQ $translation.language)
+            if ($catalog.Count -ne 1 -or $catalog[0].messages.runningPostInstall -cne $translation.messages.runningPostInstall) {
+                throw "Missing service progress message for $($translation.language)."
+            }
+        }
         $actions = @($inspection.manifest.actions)
         if ($actions.Count -ne 1 -or $actions[0].phase -cne 'postInstall' -or
             $actions[0].executable -cne 'Service/RelaxDesk.Service.exe' -or
