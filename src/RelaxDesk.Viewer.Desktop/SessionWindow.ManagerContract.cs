@@ -1,3 +1,5 @@
+using RelaxDesk.Windows.Clipboard;
+using Phase = RelaxDesk.Windows.Clipboard.ClipboardPasteProgress.Phase;
 using RelaxDesk.Core.Localization;
 using Avalonia.VisualTree;
 using Avalonia;
@@ -10,6 +12,49 @@ internal sealed partial class SessionWindow
 {
     [System.Runtime.InteropServices.DllImport("user32.dll")]
     private static extern bool IsWindowEnabled(nint hwnd);
+
+    private sealed partial class PasteWindow
+    {
+        internal static async Task Verify(SessionWindow owner)
+        {
+            using var stop = new CancellationTokenSource();
+            var sending = new ClipboardPasteProgress("sample.bin", 10485760);
+            sending.Report(5242880, 1048576);
+            var window = new PasteWindow(owner, sending, true, stop.Token);
+            window.Show(owner);
+            await Task.Delay(160);
+            if (window.Owner != owner || window.ShowActivated || window.IsActive || window.ShowInTaskbar ||
+                window.Title != LabelFor("Sending") || window._bar.Value != 50 || window._percent.Text != "50%" ||
+                window._detail.Text?.Contains("00:00:05") != true || window._cancel.Bounds.Height <= 0)
+                throw new IOException("Paste window layout, activation or progress");
+            window._cancel.RaiseEvent(new(Button.ClickEvent));
+            if (!sending.Current.Cancelling || window._cancel.IsEnabled || window._detail.Text != LabelFor("Cancelling"))
+                throw new IOException("Paste cancellation not propagated");
+            sending.Finish(Phase.Cancelled);
+            window.Refresh();
+            if (window._detail.Text != LabelFor("Cancelled")) throw new IOException("Missing cancelled state");
+            var receiving = new ClipboardPasteProgress("empty.bin", 0);
+            var incoming = new PasteWindow(owner, receiving, false, stop.Token);
+            incoming.Show(owner);
+            receiving.Finish(Phase.Verifying);
+            incoming.Refresh();
+            if (incoming.Title != LabelFor("Receiving") || !incoming._bar.IsIndeterminate || incoming._cancel.IsEnabled)
+                throw new IOException("Paste verification state");
+            receiving.Finish(Phase.Ready);
+            incoming.Refresh();
+            if (incoming._percent.Text != "100%" || incoming._detail.Text != LabelFor("Ready"))
+                throw new IOException("Paste completion state");
+            await Task.Delay(1650);
+            if (window.IsVisible || incoming.IsVisible || window._timer.IsEnabled || incoming._timer.IsEnabled)
+                throw new IOException("Finished paste windows retained");
+            var interrupted = new PasteWindow(owner, new ClipboardPasteProgress("pending", 1), true, stop.Token);
+            interrupted.Show(owner);
+            stop.Cancel();
+            await Task.Delay(250);
+            if (interrupted.IsVisible || interrupted._timer.IsEnabled) throw new IOException("Disconnected paste retained");
+            Console.WriteLine("PASS paste progress, no activation, cancel, verify, completion and disconnect");
+        }
+    }
 
     internal static async Task CheckSavedEditor()
     {
@@ -519,6 +564,7 @@ internal sealed partial class SessionWindow
                 throw new IOException("Stale direct path hint");
             Console.WriteLine("PASS identity-bound IPv6 direct path hint and unverified draft isolation");
             await CheckNumericFields(editor);
+            await PasteWindow.Verify(editor);
             await CheckPictureModes(editor);
             editor._preset.SelectedIndex = (int)VideoExperiencePreset.LowBandwidth;
             if (editor.ReadDraft() is not { FramesPerSecond: 15, Bitrate: 2_000_000, VideoMaximumHeight: 720 })

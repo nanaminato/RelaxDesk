@@ -53,12 +53,15 @@ internal static class DesktopFileContracts
         using var client = new NamedPipeClientStream(".", name, PipeDirection.InOut, PipeOptions.Asynchronous);
         await Task.WhenAll(server.WaitForConnectionAsync(token), client.ConnectAsync(token));
         var clipboard = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var serving = DesktopFiles.ServePull(server, sources, gate, lifetime.Token, clipboard.Task);
+        var sent = new TaskCompletionSource<ClipboardPasteProgress>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var received = new TaskCompletionSource<ClipboardPasteProgress>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var serving = DesktopFiles.ServePull(server, sources, gate, lifetime.Token, clipboard.Task,
+            paste => sent.TrySetResult(paste));
         try
         {
             await using var files = new DesktopFiles(client, lifetime.Token, () => ClipboardFormats.Granted(gate).Files, 32_000_000);
             int events = 0;
-            var pull = files.CreatePull(gate, _ => Interlocked.Increment(ref events), destination);
+            var pull = files.CreatePull(gate, _ => Interlocked.Increment(ref events), destination, paste => received.TrySetResult(paste));
             var manifest = await pull.Describe(offer);
             if (events != 0 || Directory.EnumerateFileSystemEntries(destination).Any())
                 throw new IOException("Clipboard listing transferred content");
@@ -67,6 +70,15 @@ internal static class DesktopFileContracts
             var copy = new byte[bytes.Length];
             if (await Task.Run(() => spool.Read(0, copy, copy.Length)).WaitAsync(token) != bytes.Length ||
                 !copy.SequenceEqual(bytes)) throw new IOException("Pull content mismatch");
+            foreach (var started in new[] { sent, received })
+            {
+                var progress = await started.Task.WaitAsync(token);
+                while (progress.Current.State is ClipboardPasteProgress.Phase.Transferring or ClipboardPasteProgress.Phase.Verifying)
+                    await Task.Delay(10, token);
+                if (progress.Current.State != ClipboardPasteProgress.Phase.Ready || progress.TotalBytes != bytes.Length)
+                    throw new IOException("Clipboard paste progress mismatch");
+            }
+            Console.WriteLine("PASS sender and receiver paste progress");
             gate.RevokeFeature(SessionCapabilities.ClipboardFiles);
             try { await pull.Describe(offer); throw new InvalidOperationException("Revoked offer still accessible"); }
             catch (IOException) { }

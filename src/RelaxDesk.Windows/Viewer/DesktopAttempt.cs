@@ -146,6 +146,7 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
     internal Action<SessionClient, MediaFrame, bool, string?, VideoSettings?>? FrameForVerification { get; init; }
     internal Action<double>? PongForVerification { get; init; }
     internal Action<SessionPath>? SubmissionForVerification { get; init; }
+    internal Action<ClipboardPasteProgress, bool>? PasteStarted { get; init; }
     internal Action? RemoteFilesAvailable { get; init; }
     internal DesktopFiles? Files { get; private set; }
     private Task? _fileRecovery;
@@ -584,7 +585,8 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
                 Files is { } transfers && ClipboardFormats.Granted(_permissions).Files)
             {
                 sources = new ClipboardFileSources(() => ClipboardFileLimit);
-                pull = transfers.CreatePull(_permissions, _ => Metrics.Add("clipboard_pull_diagnostic", 1));
+                pull = transfers.CreatePull(_permissions, _ => Metrics.Add("clipboard_pull_diagnostic", 1),
+                    pasteStarted: paste => post(() => PasteStarted?.Invoke(paste, false)));
             }
             IContentClipboard CreateClipboard()
             {
@@ -601,7 +603,8 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
                 pollMilliseconds: pull is null ? 250 : 20,
                 textWrites: client.SupportsClipboardTextWrite ? ClipboardWriteRole.Viewer : ClipboardWriteRole.Disabled);
             if (sources is not null && client.ClipboardPullData is { } reverse)
-                _servePull = DesktopFiles.ServePull(reverse, sources, _permissions, Token, _clipboard.Completion);
+                _servePull = DesktopFiles.ServePull(reverse, sources, _permissions, Token, _clipboard.Completion,
+                    paste => post(() => PasteStarted?.Invoke(paste, true)));
         }
         Microphone.Status = client.SupportsMicrophone ? "Microphone.Off" :
             ViewerMicrophone.StatusResource(client.MicrophoneUnavailable);

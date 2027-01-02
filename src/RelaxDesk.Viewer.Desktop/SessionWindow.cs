@@ -712,6 +712,11 @@ internal sealed partial class SessionWindow : Window
                 {
                     if (_current == active && active is not null) _ = ResolutionDialog(this, null, active.Token);
                 },
+                PasteStarted = (paste, sending) =>
+                {
+                    if (active is not null && _current == active && IsVisible && !active.Token.IsCancellationRequested)
+                        new PasteWindow(this, paste, sending, active.Token).Show(this);
+                },
                 RemoteFilesAvailable = () =>
                 {
                     if (_current != active || active?.Files?.Enabled != true || !_transfer.IsEnabled) return;

@@ -41,18 +41,20 @@ internal sealed class DesktopFiles : IAsyncDisposable
         SetBitrate(bitrate);
     }
 
-    internal ClipboardFilePull CreatePull(RelaxDesk.Core.Protocol.AccessGate gate, Action<string> diagnostic, string? staging = null) =>
-        new(_client, gate, _lifetime.Token, diagnostic, staging, maxEntries: () => _clipboardLimit);
+    internal ClipboardFilePull CreatePull(RelaxDesk.Core.Protocol.AccessGate gate, Action<string> diagnostic, string? staging = null,
+        Action<ClipboardPasteProgress>? pasteStarted = null) =>
+        new(_client, gate, _lifetime.Token, diagnostic, staging, pasteStarted, maxEntries: () => _clipboardLimit);
 
     internal static async Task ServePull(Stream stream, ClipboardFileSources sources,
-        RelaxDesk.Core.Protocol.AccessGate gate, CancellationToken token, Task clipboardCompletion)
+        RelaxDesk.Core.Protocol.AccessGate gate, CancellationToken token, Task clipboardCompletion,
+        Action<ClipboardPasteProgress>? pasteStarted = null)
     {
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(token);
         using var close = lifetime.Token.Register(stream.Dispose);
         try
         {
             // No writable root. Only the scoped selections can be listed and read.
-            var serving = new FileTransferServer(null, gate, fileSources: sources).Run(stream, lifetime.Token);
+            var serving = new FileTransferServer(null, gate, fileSources: sources, pasteStarted: pasteStarted).Run(stream, lifetime.Token);
             if (await Task.WhenAny(serving, clipboardCompletion) == clipboardCompletion)
                 lifetime.Cancel();
             await serving;
