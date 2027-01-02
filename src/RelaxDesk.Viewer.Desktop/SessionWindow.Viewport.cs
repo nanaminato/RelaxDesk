@@ -83,6 +83,11 @@ internal sealed partial class SessionWindow
         _canvas.Children.Add(_videoSlot);
         _reconnect.PlacementTarget = _canvas;
         _canvas.Children.Add(_reconnect);
+        var anchor = new Border { Height = 1, VerticalAlignment = VerticalAlignment.Bottom,
+            Margin = new(0, 0, 0, 35), IsHitTestVisible = false };
+        _canvas.Children.Add(anchor);
+        _refreshPopup.PlacementTarget = anchor;
+        _canvas.Children.Add(_refreshPopup);
         _canvas.SizeChanged += (_, _) => SizeReconnect();
         _canvas.Children.Add(_panX);
         _canvas.Children.Add(_panY);

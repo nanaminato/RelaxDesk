@@ -126,6 +126,23 @@ internal sealed partial class SessionWindow
                         if (verifiedStatistics != window._statisticsWindow || verifiedStatistics.Owner != window)
                             throw new IOException("Duplicate or unowned statistics window");
                         await verifiedStatistics.Verify(root.FullName, endpoint.Address, password, pin, ct);
+                        for (int i = 0; i <= 12; i++)
+                            attempt.ObserveRefresh(new(i, 240, i * 30, i * 100_000, 0, 99));
+                        window.UpdateRefreshOffer(attempt);
+                        if (window._refreshPopup.IsOpen || attempt.RefreshOffer.HasValue)
+                            throw new IOException("Deflate session received a GOP recommendation");
+                        // Exercise the native overlay independently of the fixture's lossless stream.
+                        window.ShowRefreshOffer(attempt, Core.Media.NetworkRefresh.Weak);
+                        if (!window._refreshPopup.IsOpen || window._refreshPopup.Child is not Border { Child: DockPanel suggestion } ||
+                            suggestion.Children[0] is not Button dismiss || suggestion.Children[1] is not Button apply ||
+                            suggestion.Children[2] is not TextBlock { Text: { } text } || text != Strings.Get("Viewer.RefreshWeak"))
+                            throw new IOException("Missing network refresh suggestion");
+                        var before = attempt.CurrentQuality;
+                        dismiss.RaiseEvent(new(Button.ClickEvent));
+                        apply.RaiseEvent(new(Button.ClickEvent));
+                        if (window._refreshPopup.IsOpen || attempt.RefreshOffer.HasValue || attempt.CurrentQuality != before || !attempt.QualityReady)
+                            throw new IOException("Dismissed suggestion changed video settings");
+                        Console.WriteLine("PASS lossless stream exclusion, simulated refresh popup, dismissal and stale apply");
                         window._refreshQuality?.Invoke();
                         if (!window._qualityButton.IsEnabled || window._qualityMenu.Items[0] is not MenuItem fps ||
                             fps.Items.Count != 5 || window._qualityMenu.Items.Last() is not MenuItem presets ||

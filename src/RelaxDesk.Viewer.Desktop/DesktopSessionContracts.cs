@@ -376,6 +376,7 @@ internal static class DesktopSessionContracts
             {
                 if (frame.KeyFrame) Interlocked.Increment(ref keyframes);
             },
+            RecommendationGop = udp ? 120 : null,
             BitmapDisplay = scenario == Scenario.IndependentHardware,
             SoftwareOnly = scenario is Scenario.Bitmap or Scenario.IndependentSoftware,
             BeforeDisplayDecodeForVerification = scenario != Scenario.IndependentFallback ? null : (id, path) =>
@@ -987,6 +988,25 @@ internal static class DesktopSessionContracts
                 Console.WriteLine("PASS manual and automatic quality with presented generations");
                 var requested = new VideoSettings(30, 8_000_000, 1);
                 if (!attempt.RequestQuality(requested, false, allowReduction: false)) throw new IOException("Manual ceiling rejected");
+                for (int i = 0; i <= 12; i++)
+                    attempt.ObserveRefresh(new(i, 240, i * 30, i * 100_000, 0, 99));
+                if (attempt.RefreshOffer != NetworkRefresh.Weak || attempt.ResolveRefresh(NetworkRefresh.Stable, true) ||
+                    !attempt.ResolveRefresh(NetworkRefresh.Weak, true) || attempt.ResolveRefresh(NetworkRefresh.Weak, true))
+                    throw new IOException("Refresh suggestion was missing, stale or applied twice");
+                while (!attempt.QualityReady) await Task.Delay(25, token);
+                if (attempt.CurrentQuality is not { Refresh: NetworkRefresh.Weak, FramesPerSecond: 30,
+                    Bitrate: 8_000_000, MaximumHeight: null })
+                    throw new IOException("Host did not confirm session-only refresh change");
+                var confirmed = attempt.CurrentQuality;
+                for (int i = 100; i <= 130; i++)
+                    attempt.ObserveRefresh(new(i, 25, i * 30, i * 100_000, 0, 100));
+                if (!attempt.ResolveRefresh(NetworkRefresh.Stable, false) || attempt.RefreshOffer.HasValue ||
+                    attempt.CurrentQuality != confirmed || !attempt.QualityReady)
+                    throw new IOException("Dismissing stable suggestion changed the confirmed GOP");
+                for (int i = 131; i <= 180; i++)
+                    attempt.ObserveRefresh(new(i, 25, i * 30, i * 100_000, 0, 100));
+                if (attempt.RefreshOffer.HasValue) throw new IOException("Dismissed suggestion returned during cooldown");
+                Console.WriteLine("PASS weak network offer, stale rejection, confirmed GOP-only change and stable dismissal cooldown");
                 async Task LossPair()
                 {
                     attempt.LargeFrameLost();

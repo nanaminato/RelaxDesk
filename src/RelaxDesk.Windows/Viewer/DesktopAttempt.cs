@@ -323,6 +323,40 @@ internal sealed partial class DesktopAttempt(SessionClient client, NativeVideoSu
         }
     }
 
+    internal int? RecommendationGop { get; init; }
+    private readonly NetworkRefreshAdvisor _refreshAdvisor = new();
+
+    private bool CanRecommend => RecommendationGop.HasValue && !_paused && _visible && !_stopping &&
+        _attached && MediaProtocol.IsStandardVideo(_presentedCodec);
+
+    internal NetworkRefresh? RefreshOffer
+    {
+        get
+        {
+            lock (_order)
+                return CanRecommend && _settings is { Ready: true } ? _refreshAdvisor.Offer : null;
+        }
+    }
+
+    internal void ObserveRefresh(ConnectionQualitySample sample)
+    {
+        lock (_order)
+            if (CanRecommend && _settings is { } settings)
+                _refreshAdvisor.Observe(sample, settings.Current.GopSeconds(RecommendationGop.GetValueOrDefault()));
+    }
+
+    internal bool ResolveRefresh(NetworkRefresh expected, bool apply)
+    {
+        lock (_order)
+        {
+            if (RefreshOffer != expected || _settings is not { } settings) return false;
+            var current = settings.Current;
+            if (apply) ChangeQuality(settings, current.FramesPerSecond, current.Bitrate, current.MaximumHeight, expected);
+            _refreshAdvisor.Dismiss();
+            return true;
+        }
+    }
+
     private void ObserveLink(double rtt)
     {
         var counters = Metrics.ReadCounters();
@@ -334,6 +368,7 @@ internal sealed partial class DesktopAttempt(SessionClient client, NativeVideoSu
         lock (_order)
         {
             if (_paused || !_visible || _stopping || _settings is not { } settings || _qualityGoal is null) return;
+            ObserveRefresh(sample);
             _lossProtection.ObservePath(sample.TransportRevision);
             var current = settings.Current;
             var cap = settings.ApplyKnownHostLimits(_qualityGoal with { Generation = current.Generation });
@@ -408,11 +443,12 @@ internal sealed partial class DesktopAttempt(SessionClient client, NativeVideoSu
         }
     }
 
-    private void ChangeQuality(ViewerVideoSettings settings, int fps, int bitrate, int? height)
+    private void ChangeQuality(ViewerVideoSettings settings, int fps, int bitrate, int? height, NetworkRefresh? refresh = null)
     {
-        if (settings.Current.FramesPerSecond == fps && settings.Current.Bitrate == bitrate && settings.Current.MaximumHeight == height) return;
+        if (settings.Current.FramesPerSecond == fps && settings.Current.Bitrate == bitrate && settings.Current.MaximumHeight == height &&
+            (refresh is null || settings.Current.Refresh == refresh)) return;
         Release();
-        var request = settings.Request(fps, bitrate, height);
+        var request = settings.Request(fps, bitrate, height, refresh);
         Queue(sequence =>
         {
             settings.BindRequestSequence(sequence);

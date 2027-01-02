@@ -691,6 +691,7 @@ internal sealed partial class SessionWindow : Window
                 SoftwareOnly = smoke is null && initial.DecodeMode == VideoDecodeMode.Software,
                 BitmapDisplay = smoke is null && !initial.Gpu,
                 CodecPreference = codec,
+                RecommendationGop = smoke is null && initial.NetworkRecommendations ? initial.VideoGopSeconds : null,
                 VideoSizeChanged = smoke is not null ? null : (width, height) =>
                 {
                     if (_current != active || active is null || active.Token.IsCancellationRequested) return;
@@ -949,6 +950,7 @@ internal sealed partial class SessionWindow : Window
                 _refreshQuality = null;
                 _qualityMenu.Items.Clear();
                 _changeZoom = null;
+                HideRefreshOffer();
                 _current = null;
                 SetFrameSize(0, 0);
                 _capturePreview.IsVisible = false;
