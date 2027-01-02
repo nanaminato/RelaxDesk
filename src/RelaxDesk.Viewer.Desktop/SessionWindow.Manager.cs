@@ -445,6 +445,8 @@ internal sealed partial class SessionWindow
         child._credentials.IsExpanded = !child._editing;
         if (child._editing)
         {
+            child._save.IsDefault = true;
+            child.Opened += (_, _) => child._computerName.Focus();
             child._connect.Content = Label("SaveConnect");
             child._remember.IsChecked = true;
             child._remember.IsVisible = false;
@@ -461,8 +463,7 @@ internal sealed partial class SessionWindow
             {
                 if (!edit && entry.CredentialId.HasValue)
                     child._connect.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
-                else if (edit) child._computerName.Focus();
-                else child._password.Focus();
+                else if (!edit) child._password.Focus();
             };
         }
         child.Closed += (_, _) =>

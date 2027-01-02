@@ -181,6 +181,21 @@ internal static class DesktopLibraryContracts
             if (first.ReadPassword(changed, changed, "viewer") is not null ||
                 second.Load().Single().CredentialId is not null) throw new IOException("Credential removal failed");
             first.SetPassword(second.Load().Single(), password);
+            var withPassword = second.Load().Single();
+            ExpectConflict(() => first.SaveProfile(saved, saved, forgetPassword: true));
+            var retained = first.SaveProfile(withPassword, withPassword with { Name = "Updated" });
+            if (second.ReadPassword(retained, retained, "viewer") != password)
+                throw new IOException("Profile edit lost credential");
+            var switched = first.SaveProfile(retained, retained with { UserName = "other" }, forgetPassword: true);
+            if (switched.CredentialId.HasValue || second.ReadPassword(retained, retained, "viewer") is not null)
+                throw new IOException("Account switch retained credential");
+            first.SetPassword(switched, updated);
+            var replaced = second.Load().Single();
+            var cleared = first.SaveProfile(replaced, replaced, forgetPassword: true);
+            if (cleared.CredentialId.HasValue || second.ReadPassword(replaced, replaced, "other") is not null)
+                throw new IOException("Unchecked remember retained credential");
+            first.SetPassword(first.SaveProfile(cleared, cleared with { UserName = "viewer" }), password);
+            Console.WriteLine("PASS editor credential retention, opt-out, account switch and stale write protection");
             var last = second.Load().Single();
             first.Forget(last);
             if (second.ReadPassword(last, last, "viewer") is not null) throw new IOException("Credential retained after removal");

@@ -204,7 +204,7 @@ internal sealed partial class DesktopLibrary(string directory)
     private static bool SamePreferences(ViewerPreferences current, ViewerPreferences previous) =>
         current with { LoginNames = previous.LoginNames } == previous && current.LoginNames.SequenceEqual(previous.LoginNames);
 
-    internal SavedComputer SaveProfile(SavedComputer? previous, SavedComputer edited, bool resetTrust = false)
+    internal SavedComputer SaveProfile(SavedComputer? previous, SavedComputer edited, bool resetTrust = false, bool forgetPassword = false)
     {
         if (resetTrust && previous is null) throw new InvalidDataException("Missing previous profile");
         Guid id = resetTrust ? Guid.NewGuid() : edited.Id;
@@ -220,7 +220,7 @@ internal sealed partial class DesktopLibrary(string directory)
                 existing.RequiredDirectEndpoint != previous.RequiredDirectEndpoint ||
                 !(existing.AdditionalEndpoints ?? []).SequenceEqual(previous.AdditionalEndpoints ?? []) ||
                 !(existing.AdditionalDirectoryAliases ?? []).SequenceEqual(previous.AdditionalDirectoryAliases ?? []) ||
-                !SameLogin(existing, previous) || !resetTrust && existing.CredentialId.HasValue && existing.UserName != edited.UserName)
+                !SameLogin(existing, previous) || !resetTrust && !forgetPassword && existing.CredentialId.HasValue && existing.UserName != edited.UserName)
                 throw new IOException("Saved configuration changed or identity mismatch");
             if (current.Entries.Any(item => item.Id != edited.Id && item.TrustKey == edited.TrustKey))
                 throw new InvalidDataException("Duplicate saved computer");
@@ -233,18 +233,20 @@ internal sealed partial class DesktopLibrary(string directory)
                 edited.UserName, edited.Preferences, null, previous?.Favorite ?? false, DateTimeOffset.UtcNow);
             entry = entry with
             {
+                CredentialId = forgetPassword ? null : entry.CredentialId,
                 Name = edited.Name, UserName = edited.UserName, Preferences = ApplyLimit(current, edited.Preferences), Endpoint = edited.Endpoint,
                 PathPreference = edited.PathPreference, AddressPreference = edited.AddressPreference,
                 AdditionalDirectoryAliases = resetTrust ? null : edited.AdditionalDirectoryAliases,
                 AdditionalEndpoints = edited.AdditionalEndpoints, RequiredDirectEndpoint = edited.RequiredDirectEndpoint
             };
             return current with { Entries = [entry, .. current.Entries.Where(item => item.Id != edited.Id)] };
-        }, replaceBackup: resetTrust);
+        }, replaceBackup: resetTrust || forgetPassword);
         if (resetTrust)
         {
             try { RemovePassword(previous!); }
             finally { WindowsDeviceKey.ForgetDesktopHost(previous!.Id); }
         }
+        else if (forgetPassword && previous is not null) RemovePassword(previous);
         return result.Entries.Single(item => item.Id == id);
     }
 

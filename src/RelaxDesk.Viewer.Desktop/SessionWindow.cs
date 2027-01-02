@@ -240,6 +240,7 @@ internal sealed partial class SessionWindow : Window
         Content = new DockPanel { Children = { bar, new Grid { Children = { home, _videoSlot } } } };
         _connect.Click += async (_, _) =>
         {
+            if (_editing && !await SaveEditor()) return;
             ConnectionEndpoint? endpoint = null;
             if (_draftRelay is null && (!int.TryParse(_port.Text, out int port) ||
                 !ConnectionHistory.TryEndpoint(_host.Text?.Trim(), port, out endpoint)))
@@ -247,8 +248,6 @@ internal sealed partial class SessionWindow : Window
                 _status.Text = Strings.Get("Desktop.InvalidAddress");
                 return;
             }
-            if (_editing && !await SaveEditor()) return;
-            if (_draftRelay is not null) endpoint = null;
             if (string.IsNullOrWhiteSpace(_user.Text) || string.IsNullOrEmpty(_password.Text) && _selectedLogin?.CredentialId is null)
             {
                 _editorTabs.SelectedIndex = 0;
@@ -425,7 +424,7 @@ internal sealed partial class SessionWindow : Window
         }
         _selectedLogin = entry;
         LoadDraft(entry.Preferences);
-        _savePassword.IsChecked = false;
+        _savePassword.IsChecked = _editing && entry.CredentialId.HasValue;
         _password.PlaceholderText = entry.CredentialId is null ? Strings.Get("Desktop.Password") : Strings.Get("Desktop.SavedHint");
         _user.Text = entry.UserName;
         _password.Text = "";

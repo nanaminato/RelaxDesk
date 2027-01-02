@@ -22,7 +22,7 @@ internal sealed partial class SessionWindow
     private readonly Button _save = new() { Content = Label("Save"), IsVisible = false };
     private readonly TextBox _computerName = new() { MaxLength = 96 };
     private readonly TextBox _additional = new() { AcceptsReturn = true, MinHeight = 68, MaxLength = DirectEndpointList.MaximumTextLength };
-    private readonly TextBox _required = new();
+    private readonly TextBox _required = new() { MaxLength = 264 };
     private readonly ComboBox _family = new()
     {
         ItemsSource = Enum.GetNames<AddressFamilyPreference>().Select(Label).ToArray(), SelectedIndex = 0
@@ -169,6 +169,8 @@ internal sealed partial class SessionWindow
         var port = Field(_port, Strings.Get("Common.Port"));
         Grid.SetColumn(port, 2);
         address.Children.Add(port);
+        _user.MaxLength = PasswordVerifier.MaximumUserNameLength;
+        _password.MaxLength = PasswordVerifier.MaximumPasswordLength;
         var password = Field(_password, Strings.Get("Viewer.Password"));
         Grid.SetColumn(password, 2);
         var credentials = new Grid { ColumnDefinitions = new("*,12,*"), Children =
@@ -196,14 +198,14 @@ internal sealed partial class SessionWindow
         choose.Click += async (_, _) =>
         {
             if (await ChooseRelay() is not { } target) return;
+            EndpointChanged();
             SetRelay(target);
             if (string.IsNullOrWhiteSpace(_computerName.Text)) _computerName.Text = target.DeviceId;
-            _password.Text = "";
         };
         _clearRelay.Click += (_, _) =>
         {
+            EndpointChanged();
             SetRelay(null);
-            _password.Text = "";
             if (_path.SelectedIndex == (int)ConnectionPathPreference.RelayOnly) _path.SelectedIndex = 0;
         };
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Children = { choose, _clearRelay } };
@@ -245,6 +247,7 @@ internal sealed partial class SessionWindow
                 VerticalAlignment = VerticalAlignment.Center, Children = { _editorTitle, _editorSubtitle } } } } };
         DockPanel.SetDock(header, Dock.Top);
         var cancel = new Button { Content = Strings.Get("Common.Cancel"), MinWidth = 82, HorizontalContentAlignment = HorizontalAlignment.Center };
+        cancel.IsCancel = true;
         cancel.Click += (_, _) => Close();
         _save.Click += async (_, _) =>
         {
@@ -281,9 +284,23 @@ internal sealed partial class SessionWindow
         _relayName.FontSize = 14;
         _host.BorderBrush = _port.BorderBrush = _computerName.BorderBrush = Brush.Parse(_palette.Border);
         _resetPin.Margin = new(0, 14, 0, 0);
-        _host.TextChanging += (_, _) => _password.Text = "";
-        _port.TextChanging += (_, _) => _password.Text = "";
-        _user.TextChanging += (_, _) => _password.Text = "";
+        void EndpointChanged()
+        {
+            _password.Text = "";
+            if (!_pendingReset) return;
+            _pendingReset = false;
+            _resetPin.IsEnabled = _selectedLogin?.VerifiedHostFingerprint is not null;
+            _status.Text = "";
+        }
+        _host.TextChanging += (_, _) => EndpointChanged();
+        _port.TextChanging += (_, _) => EndpointChanged();
+        _user.TextChanging += (_, _) =>
+        {
+            _password.Text = "";
+            if (!_editing || _selectedLogin?.CredentialId is null) return;
+            bool same = _selectedLogin.UserName == _user.Text?.Trim() && !_pendingReset;
+            _password.PlaceholderText = Strings.Get(same ? "Desktop.SavedHint" : "Desktop.Password");
+        };
         _editorSubtitle.Foreground = Brush.Parse(_palette.Secondary);
         DockPanel.SetDock(footer, Dock.Bottom);
         return new DockPanel { Background = Brush.Parse(_palette.Layer), Children = { header, footer, scroll } };
@@ -301,45 +318,64 @@ internal sealed partial class SessionWindow
 
     private async Task<bool> SaveEditor()
     {
+        bool Reject(string message, Control field, Expander? section = null)
+        {
+            _status.Text = message;
+            _editorTabs.SelectedIndex = 0;
+            if (section is not null) section.IsExpanded = true;
+            Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+            {
+                if (!IsVisible) return;
+                field.Focus();
+                field.BringIntoView();
+            });
+            return false;
+        }
+
         _save.IsEnabled = _connect.IsEnabled = _editorOptions.IsEnabled = false;
         try
         {
+            string name = _computerName.Text?.Trim() ?? "";
+            if (name.Length == 0) return Reject(Label("NameRequired"), _computerName);
             ConnectionEndpoint? endpoint = null;
             if ((!string.IsNullOrWhiteSpace(_host.Text) || _draftRelay is null) && (!int.TryParse(_port.Text, out int port) ||
                 !ConnectionHistory.TryEndpoint(_host.Text?.Trim(), port, out endpoint)))
             {
-                _status.Text = Strings.Get("Desktop.InvalidAddress");
-                return false;
+                bool missing = string.IsNullOrWhiteSpace(_host.Text);
+                return Reject(Strings.Get(missing ? "Directory.ChooseConnectionMethod" : "Ui.ConnectionLifecycle.Text461"),
+                    !missing && (!int.TryParse(_port.Text, out int value) || value is < 1 or > 65535) ? _port : _host);
             }
+            string user = _user.Text?.Trim() ?? "";
+            bool invalidUser = !PasswordVerifier.ValidUserName(user);
+            int length = _password.Text?.Length ?? 0;
+            if (user.Length > 0 && invalidUser || length > 0 && (invalidUser || !PasswordVerifier.ValidPasswordLength(length)))
+                return Reject(Strings.Format("Ui.ConnectionLifecycle.Text462", PasswordVerifier.MinimumPasswordLength,
+                    PasswordVerifier.MaximumPasswordLength), invalidUser ? _user : _password, _credentials);
+            if (!DirectEndpointList.TryParse(_additional.Text ?? "", endpoint, out var additional))
+                return Reject(Label("AdditionalAddressesInvalid"), _additional, _routes);
+            var family = (AddressFamilyPreference)_family.SelectedIndex;
             var path = (ConnectionPathPreference)_path.SelectedIndex;
             ConnectionEndpoint? required = null;
-            if (path == ConnectionPathPreference.SpecifiedDirect &&
-                !DirectEndpointList.TryParseSingle(_required.Text ?? "", out required))
+            if (path == ConnectionPathPreference.SpecifiedDirect)
             {
-                _status.Text = Label("RequiredEndpointInvalid");
-                return false;
-            }
-            if (!DirectEndpointList.TryParse(_additional.Text ?? "", endpoint, out var additional))
-            {
-                _status.Text = Label("AdditionalAddressesInvalid");
-                return false;
+                if (!DirectEndpointList.TryParseSingle(_required.Text ?? "", out required))
+                    return Reject(Label("RequiredEndpointInvalid"), _required, _routes);
+                if (System.Net.IPAddress.TryParse(required?.Address, out var ip) && !family.Allows(ip))
+                    return Reject(Label("FamilyInvalid"), _required, _routes);
             }
             if (path == ConnectionPathPreference.DirectOnly && endpoint is null && additional.Length == 0 ||
                 path == ConnectionPathPreference.RelayOnly && _draftRelay is null)
             {
-                _status.Text = Label("RequiredPathUnavailable");
-                return false;
+                return Reject(Label("RequiredPathUnavailable"), _path);
             }
             var previous = _selectedLogin;
             var route = _draftRelay;
             if (!IsVisible) return false;
-            string name = _computerName.Text?.Trim() ?? "";
-            if (name.Length == 0) name = route?.DeviceId ?? endpoint!.Address;
             var edited = new SavedComputer(previous?.Id ?? Guid.NewGuid(), name, endpoint, route,
-                _user.Text?.Trim() ?? "", ReadDraft(), null, false, DateTimeOffset.UtcNow)
+                user, ReadDraft(), null, false, DateTimeOffset.UtcNow)
             {
                 AdditionalDirectoryAliases = _aliases.Count == 0 ? null : _aliases.ToArray(),
-                PathPreference = path, AddressPreference = (AddressFamilyPreference)_family.SelectedIndex,
+                PathPreference = path, AddressPreference = family,
                 RequiredDirectEndpoint = required, AdditionalEndpoints = additional.Length == 0 ? null : additional
             };
             if (previous is not null && !_pendingReset && (previous.TrustKey != edited.TrustKey ||
@@ -351,7 +387,10 @@ internal sealed partial class SessionWindow
                 _pendingReset = true;
                 _password.Text = "";
             }
-            _selectedLogin = _library.SaveProfile(previous, edited, _pendingReset);
+            bool forgetPassword = previous?.CredentialId is not null &&
+                (_savePassword.IsChecked != true || previous.UserName != user);
+            _selectedLogin = _library.SaveProfile(previous, edited, _pendingReset, forgetPassword);
+            if (forgetPassword || _pendingReset) _password.PlaceholderText = Strings.Get("Desktop.Password");
             if (_pendingReset)
             {
                 _aliases.Clear();

@@ -1,3 +1,4 @@
+using RelaxDesk.Core.Localization;
 using Avalonia.VisualTree;
 using Avalonia;
 using Avalonia.Controls;
@@ -164,15 +165,51 @@ internal sealed partial class SessionWindow
             if (editor.ReadDraft().ExperiencePreset != VideoExperiencePreset.Custom ||
                 editor._preset.SelectedIndex != (int)VideoExperiencePreset.Custom)
                 throw new InvalidOperationException("Custom settings were overwritten");
+            async Task RejectEdit(Control expected, string error)
+            {
+                editor._editorTabs.SelectedIndex = 2;
+                if (await editor.SaveEditor() || editor._editorTabs.SelectedIndex != 0 ||
+                    editor._status.Text != error || library.Load().Length != 1)
+                    throw new IOException("Invalid profile changed storage or incorrect feedback");
+                await Task.Delay(100);
+                if (!expected.IsKeyboardFocusWithin) throw new IOException("Incorrect editor focus: " + error);
+            }
+            if (!editor._save.IsDefault) throw new IOException("Save must be the default action");
+            editor._computerName.Text = "   ";
+            await RejectEdit(editor._computerName, Label("NameRequired"));
             editor._computerName.Text = "Test";
+            await RejectEdit(editor._host, Strings.Get("Directory.ChooseConnectionMethod"));
             editor._host.Text = "127.0.0.2";
+            editor._port.Text = "65536";
+            await RejectEdit(editor._port, Strings.Get("Ui.ConnectionLifecycle.Text461"));
+            editor._port.Text = "48200";
+            editor._user.Text = "";
+            editor._password.Text = "temporary-password";
+            string invalidLogin = Strings.Format("Ui.ConnectionLifecycle.Text462",
+                Core.Connection.PasswordVerifier.MinimumPasswordLength, Core.Connection.PasswordVerifier.MaximumPasswordLength);
+            await RejectEdit(editor._user, invalidLogin);
+            editor._user.Text = "viewer";
+            if (!string.IsNullOrEmpty(editor._password.Text)) throw new IOException("Password survived account change");
+            editor._password.Text = "short";
+            await RejectEdit(editor._password, invalidLogin);
+            editor._password.Text = "";
+            editor._additional.Text = "127.0.0.3:65536";
+            await RejectEdit(editor._additional, Label("AdditionalAddressesInvalid"));
             editor._additional.Text = "127.0.0.3:48200";
             editor._family.SelectedIndex = 1;
             editor._pictureMode.SelectedIndex = 1;
             editor._audioQuality.SelectedIndex = 4;
             editor._path.SelectedIndex = 3;
             editor._required.Text = "bad";
-            if (await editor.SaveEditor()) throw new InvalidOperationException("Invalid direct route accepted");
+            await RejectEdit(editor._required, Label("RequiredEndpointInvalid"));
+            editor._family.SelectedIndex = 3;
+            editor._required.Text = "[::1]:48200";
+            await RejectEdit(editor._required, Label("FamilyInvalid"));
+            editor._family.SelectedIndex = 2;
+            editor._required.Text = "127.0.0.2:48200";
+            await RejectEdit(editor._required, Label("FamilyInvalid"));
+            editor._family.SelectedIndex = 1;
+            Console.WriteLine("PASS editor name, credentials, port, route families, validation focus and unchanged library");
             editor._required.Text = "127.0.0.2:48200";
             if (!await editor.SaveEditor()) throw new InvalidOperationException("Profile save failed");
             var original = library.Load().Single(item => item.Name == "Test");
