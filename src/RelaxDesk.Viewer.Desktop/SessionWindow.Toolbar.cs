@@ -74,6 +74,37 @@ internal sealed partial class SessionWindow
         return 0;
     }
 
+    private static Flyout SessionSubmenu(Control content) => new()
+    {
+        Placement = PlacementMode.RightEdgeAlignedTop,
+        Content = new ScrollViewer { Content = content, MaxHeight = 420, Width = 272 }
+    };
+
+    private static Button SessionItem(Button button, string icon)
+    {
+        button.Background = Brushes.Transparent;
+        button.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+        button.Padding = new(8, 4);
+        if (button.Flyout is PopupFlyoutBase popup) popup.Placement = PlacementMode.RightEdgeAlignedTop;
+        button.ContentTemplate = new Avalonia.Controls.Templates.FuncDataTemplate<string>((label, _) =>
+        {
+            var row = new DockPanel();
+            var symbol = Glyph(icon, 16);
+            symbol.Margin = new(0, 0, 12, 0);
+            row.Children.Add(symbol);
+            if (button.Flyout is not null)
+            {
+                var arrow = Glyph("\uE76C", 10);
+                DockPanel.SetDock(arrow, Dock.Right);
+                row.Children.Add(arrow);
+            }
+            row.Children.Add(new TextBlock { Text = label, TextWrapping = TextWrapping.Wrap,
+                VerticalAlignment = VerticalAlignment.Center });
+            return row;
+        });
+        return button;
+    }
+
     private Control BuildToolbar(Button full, StackPanel controls)
     {
         static void Caption(Button button, string icon, string key)
@@ -91,8 +122,8 @@ internal sealed partial class SessionWindow
         enterFull.Click += (_, _) => { _sessionMenu.Hide(); _video.ToggleFullscreen?.Invoke(); };
         var disconnect = new Button { Content = Strings.Get("Viewer.Disconnect") };
         disconnect.Click += (_, _) => { _sessionMenu.Hide(); Disconnect(); };
-        controls.Children.Insert(0, enterFull);
-        controls.Children.Add(disconnect);
+        controls.Children.Insert(0, SessionItem(enterFull, "\uE740"));
+        controls.Children.Add(SessionItem(disconnect, "\uE8BB"));
         _sessionMenu.Opened += (_, _) => enterFull.IsVisible = disconnect.IsVisible = !_floating.IsOpen;
         foreach (var control in controls.Children) control.HorizontalAlignment = HorizontalAlignment.Stretch;
         _sessionMenu.Content = new ScrollViewer { MaxHeight = 470, Width = 310, Content = controls,
@@ -130,7 +161,12 @@ internal sealed partial class SessionWindow
             if (_chrome.Height < ToolbarHeight) _reveal.Start();
         };
         _chrome.PointerExited += (_, _) => { _reveal.Stop(); ScheduleCollapse(); };
-        _sessionMenu.Closed += (_, _) => ScheduleCollapse();
+        _sessionMenu.Closed += (_, _) =>
+        {
+            foreach (var button in controls.Children.OfType<Button>())
+                if (button.Flyout is { IsOpen: true } submenu) submenu.Hide();
+            ScheduleCollapse();
+        };
         _video.FocusToolbar = () =>
         {
             if (!_toolbarActive || !_chrome.IsEnabled || _sessionMenu.IsOpen || !IsVisible) return;

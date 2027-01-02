@@ -9,6 +9,7 @@ namespace RelaxDesk.Viewer.Desktop;
 
 internal sealed partial class SessionWindow
 {
+    private readonly Button _prepareCopy = new() { Content = Strings.Get("Viewer.PrepareProtectedFolderCopy"), IsVisible = false };
     private readonly Button _transfer = new() { Content = Strings.Get("Desktop.Transfer") };
     private readonly Button _cancelTransfer = new() { Content = Strings.Get("Desktop.CancelTransfer"), IsVisible = false };
     private readonly TextBlock _fileStatus = new() { IsVisible = false, TextWrapping = Avalonia.Media.TextWrapping.Wrap };
@@ -18,18 +19,27 @@ internal sealed partial class SessionWindow
     {
         var menu = new MenuFlyout();
         _transfer.Flyout = menu;
+        _prepareCopy.Click += async (_, _) =>
+        {
+            if (!_transfer.IsEnabled || _current?.LocalFiles is null) return;
+            _sessionMenu.Hide();
+            await Transfer(FileAction.Prepare);
+        };
+        _sessionMenu.Opened += (_, _) =>
+        {
+            _transfer.IsVisible = _current?.Files?.Enabled == true;
+            _prepareCopy.IsVisible = _transfer.IsVisible && _current?.LocalFiles is not null;
+            _prepareCopy.IsEnabled = _transfer.IsEnabled;
+        };
         _cancelTransfer.Click += (_, _) => _current?.Files?.Cancel();
         foreach (var (mode, label) in new (FileAction, string)[]
         {
             (FileAction.SendFiles, Strings.Get("Desktop.SendFiles")),
             (FileAction.SendFolder, Strings.Get("Desktop.SendFolder")),
             (FileAction.Receive, Strings.Get("Desktop.Receive")),
-            (FileAction.Prepare, Strings.Get("Viewer.PrepareProtectedFolderCopy"))
         })
         {
             var item = new MenuItem { Header = label };
-            if (mode == FileAction.Prepare)
-                menu.Opening += (_, _) => item.IsVisible = _current?.LocalFiles is not null;
             item.Click += async (_, _) => await Transfer(mode);
             menu.Items.Add(item);
         }

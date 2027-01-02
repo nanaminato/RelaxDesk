@@ -126,6 +126,7 @@ internal sealed partial class SessionWindow : Window
         refresh.Click += (_, _) =>
         {
             if (_current is not { } attempt) return;
+            _sessionMenu.Hide();
             attempt.RefreshScreen();
             if (IsActive) _video.Surface.FocusInput();
         };
@@ -191,10 +192,21 @@ internal sealed partial class SessionWindow : Window
             _sessionMenu.Hide();
             _openStatistics?.Invoke();
         };
-        var controls = new StackPanel { Spacing = 6, Children =
+        var displays = new Button { Content = Strings.Get("Ui.SessionToolbar.Text299"), Flyout = SessionSubmenu(_screens) };
+        _sessionMenu.Opened += (_, _) => displays.IsEnabled = _screens.Children.Count != 0;
+        var controls = new StackPanel { Spacing = 1, Children =
         {
-            sendShortcut, _secureAttention, sendText, _screens, zoom, quality, refresh, _capturePreview,
-            _transfer, _cancelTransfer, audio, _microphoneButton, _micLevel, _micDevices.Button, _micGain, _statistics, _showHud
+            SessionItem(sendShortcut, "\uE765"), SessionItem(_secureAttention, "\uE72E"),
+            SessionItem(sendText, "\uE8D2"), SessionItem(_prepareCopy, "\uE8C8"),
+            SessionItem(_transfer, "\uE8B7"), SessionItem(_cancelTransfer, "\uE711"),
+            new Separator(),
+            SessionItem(displays, "\uE7F4"), SessionItem(zoom, "\uE71E"), SessionItem(quality, "\uE714"),
+            SessionItem(refresh, "\uE72C"), SessionItem(_capturePreview, "\uE722"),
+            new Separator(),
+            SessionItem(audio, "\uE767"), SessionItem(_microphoneButton, "\uE720"),
+            _micLevel, _micDevices.Button, _micGain,
+            new Separator(),
+            SessionItem(_statistics, "\uE9D9"), _showHud
         }};
         var bar = BuildToolbar(full, controls);
         DockPanel.SetDock(bar, Dock.Top);

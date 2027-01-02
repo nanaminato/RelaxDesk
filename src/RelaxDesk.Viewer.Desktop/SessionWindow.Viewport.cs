@@ -11,7 +11,7 @@ namespace RelaxDesk.Viewer.Desktop;
 internal sealed partial class SessionWindow
 {
     private static readonly int[] ZoomSteps = [0, 50, 75, 100, 125, 150, 200, 300, 400];
-    private readonly Expander _zoomMenu = new() { HorizontalAlignment = HorizontalAlignment.Stretch };
+    private readonly Button _zoomMenu = new() { HorizontalAlignment = HorizontalAlignment.Stretch };
     private readonly TextBox _customZoom = new() { MaxLength = 3, Width = 60 };
     private readonly Button _applyZoom = new() { Content = Strings.Get("Ui.SessionToolbar.Text228") };
     private readonly Dictionary<int, RadioButton> _zoomChoices = [];
@@ -23,7 +23,7 @@ internal sealed partial class SessionWindow
     private int _sourceWidth, _sourceHeight;
     private bool _settingBars;
 
-    private Control BuildZoomMenu()
+    private Button BuildZoomMenu()
     {
         var items = new StackPanel { Spacing = 2 };
         void Choose(int percent)
@@ -57,13 +57,13 @@ internal sealed partial class SessionWindow
                 _customZoom.SelectAll();
             }
         };
-        _zoomMenu.Content = items;
+        _zoomMenu.Flyout = SessionSubmenu(items);
         return _zoomMenu;
     }
 
     private void ShowZoom(int percent)
     {
-        _zoomMenu.Header = percent == 0 ? Strings.Get("Ui.SessionToolbar.Text389") :
+        _zoomMenu.Content = percent == 0 ? Strings.Get("Ui.SessionToolbar.Text389") :
             Strings.Format("Ui.SessionToolbar.Text388", percent);
         foreach (var (value, item) in _zoomChoices) item.IsChecked = value == percent;
         _customZoom.Text = (percent == 0 ? 100 : percent).ToString();

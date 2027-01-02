@@ -907,6 +907,24 @@ internal sealed partial class SessionWindow
             editor._video.FocusToolbar?.Invoke();
             await Task.Delay(100);
             if (!editor._sessionMenu.IsOpen) throw new InvalidOperationException("Session menu failed");
+            var menuRows = (StackPanel)((ScrollViewer)editor._sessionMenu.Content!).Content!;
+            if (menuRows.Children.OfType<Separator>().Count() != 3 ||
+                editor._prepareCopy.IsVisible || editor._transfer.IsVisible ||
+                menuRows.Children.IndexOf(editor._prepareCopy) >= menuRows.Children.IndexOf(editor._zoomMenu) ||
+                menuRows.Children.IndexOf(editor._audioButton) >= menuRows.Children.IndexOf(editor._statistics))
+                throw new IOException("Incorrect session menu groups or unavailable transfer actions");
+            editor._zoomMenu.Flyout!.ShowAt(editor._zoomMenu);
+            await Task.Delay(150);
+            if (!editor._sessionMenu.IsOpen || !editor._zoomMenu.Flyout.IsOpen ||
+                editor._customZoom.Bounds.Width < 1 || !editor._customZoom.IsEffectivelyVisible)
+                throw new IOException("Zoom submenu lost its parent or custom zoom input");
+            editor._sessionMenu.Hide();
+            await Task.Delay(150);
+            if (editor._zoomMenu.Flyout.IsOpen || editor._sessionMenu.IsOpen)
+                throw new IOException("Zoom submenu survived session menu dismissal");
+            editor._video.FocusToolbar?.Invoke();
+            await Task.Delay(100);
+            Console.WriteLine("PASS session groups, unavailable file actions and nested zoom controls");
             var keys = editor._remoteShortcuts.Items.OfType<MenuItem>().Select(item => item.Tag).ToArray();
             if (!keys.SequenceEqual(Enum.GetValues<Core.Input.RemoteShortcut>().Cast<object>()) ||
                 editor._secureAttention.IsVisible)
