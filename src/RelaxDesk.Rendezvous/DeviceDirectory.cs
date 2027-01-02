@@ -12,7 +12,7 @@ internal sealed class DeviceDirectory(DeviceRegistry registry, TimeProvider time
 
     private sealed record Pending(DeviceDirectoryChallengeRequest Request, long Created);
 
-    private sealed record Lease(DeviceDirectoryEntry Entry, long Renewed);
+    private sealed record Lease(DeviceDirectoryEntry Entry, long Renewed, bool PinBound);
 
     private readonly Lock _sync = new();
     private readonly Dictionary<string, Pending> _challenges = new(StringComparer.Ordinal);
@@ -39,8 +39,9 @@ internal sealed class DeviceDirectory(DeviceRegistry registry, TimeProvider time
         }
     }
 
-    public DeviceDirectoryRegistration? Complete(DeviceDirectoryProof proof)
+    public DeviceDirectoryRegistration? Complete(DeviceDirectoryProof proof, out bool fingerprintConflict)
     {
+        fingerprintConflict = false;
         if (!DeviceDirectoryProtocol.IsHash(proof.Nonce) || proof.Signature is not { Length: 64 }) return null;
         Pending? pending;
         lock (_sync)
@@ -61,16 +62,35 @@ internal sealed class DeviceDirectory(DeviceRegistry registry, TimeProvider time
             long now = time.GetTimestamp();
             if (time.GetElapsedTime(pending.Created, now) >= ChallengeLifetime) return null;
             Sweep(now);
+            var previous = registry.FindActive(request.PublicKey);
             var entry = request.Operation == DeviceDirectoryOperation.Register
                 ? registry.Register(request.PublicKey, request.HostFingerprint!)
-                : registry.FindActive(request.PublicKey);
+                : previous;
             if (entry is null || proof.Delegation is { } delegation && entry.HostFingerprint != delegation.Pin) return null;
+            var live = FindLive(entry.DeviceId, now);
+            bool renewal = request.Operation is DeviceDirectoryOperation.Heartbeat or DeviceDirectoryOperation.RelayHost;
+            if (renewal && (request.HostFingerprint is { } pin
+                ? pin != entry.HostFingerprint : proof.Delegation is null && live?.PinBound == true))
+            {
+                fingerprintConflict = true;
+                return null;
+            }
 
+            // An expired lease can still have a live WSS bridge or outstanding grants.
+            // Retire both before making the new certificate visible to lookups.
+            if (previous is not null && previous.HostFingerprint != entry.HostFingerprint)
+                relay.Revoke(entry.DeviceId);
+
+            // Once a publisher has proved the pin, do not let a legacy bridge
+            // take over the live lease with only the shared directory key.
+            bool bound = renewal && request.HostFingerprint is not null ||
+                live is { PinBound: true } && live.Entry.HostFingerprint == entry.HostFingerprint;
             switch (request.Operation)
             {
                 case DeviceDirectoryOperation.RelayHost:
-                    return FindLive(entry.DeviceId, now) is not null && relay.Authorize(entry.DeviceId) is { } token
-                        ? new(entry.DeviceId, token) : null;
+                    if (live is null || relay.Authorize(entry.DeviceId) is not { } token) return null;
+                    if (bound && !live.PinBound) _leases[entry.DeviceId] = live with { PinBound = true };
+                    return new(entry.DeviceId, token, entry.HostFingerprint);
                 case DeviceDirectoryOperation.Revoke:
                     registry.Revoke(request.PublicKey);
                     _leases.Remove(entry.DeviceId);
@@ -78,14 +98,14 @@ internal sealed class DeviceDirectory(DeviceRegistry registry, TimeProvider time
                     break;
                 default:
                 {
-                    if (request.Operation == DeviceDirectoryOperation.Heartbeat && proof.Delegation is null && FindLive(entry.DeviceId, now) is null)
+                    if (request.Operation == DeviceDirectoryOperation.Heartbeat && proof.Delegation is null && live is null)
                         return null;
-                    _leases[entry.DeviceId] = new(entry, now);
+                    _leases[entry.DeviceId] = new(entry, now, bound);
                     break;
                 }
             }
 
-            return new(entry.DeviceId);
+            return new(entry.DeviceId, HostFingerprint: entry.HostFingerprint);
         }
     }
 

@@ -24,10 +24,17 @@ public static class DeviceDirectoryPresence
                 try
                 {
                     using var key = openKey();
-                    var result = online ? await client.Heartbeat(key, cancellation) : null;
+                    // A transient failure must not turn an old publisher into a fresh
+                    // registration that overwrites a newer certificate.
+                    var result = deviceId is not null && client.PublishedFingerprint is not null
+                        ? await client.Heartbeat(key, cancellation) : null;
                     result ??= await client.Register(key, fingerprint, cancellation);
                     online = result is not null;
-                    if (result is not null) deviceId = result.DeviceId;
+                    if (result is not null)
+                    {
+                        deviceId = result.DeviceId;
+                        client.PublishedFingerprint = result.HostFingerprint;
+                    }
                 }
                 catch (Exception error) when (!cancellation.IsCancellationRequested &&
                     error is (HttpRequestException or IOException or InvalidDataException or AuthenticationException or

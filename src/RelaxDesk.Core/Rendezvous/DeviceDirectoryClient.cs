@@ -114,6 +114,8 @@ public sealed class DeviceDirectoryClient : IDisposable
     private readonly Uri _server;
     private readonly Guid _expectedServerId;
     public DirectoryDelegation? SignInDelegation { get; init; }
+    // Only a publishing client sets this, after the server echoes the registered pin.
+    internal volatile string? PublishedFingerprint;
     private readonly HttpClient _http;
 
     public DeviceDirectoryClient(DeviceDirectorySettings settings) :
@@ -195,13 +197,13 @@ public sealed class DeviceDirectoryClient : IDisposable
         Prove(key, new(DeviceDirectoryOperation.Register, DeviceIdentity.Export(key), hostFingerprint), cancellation);
 
     public Task<DeviceDirectoryRegistration?> Heartbeat(ECDsa key, CancellationToken cancellation) =>
-        Prove(key, new(DeviceDirectoryOperation.Heartbeat, DeviceIdentity.Export(key)), cancellation);
+        Prove(key, new(DeviceDirectoryOperation.Heartbeat, DeviceIdentity.Export(key), PublishedFingerprint), cancellation);
 
     public Task<DeviceDirectoryRegistration?> Revoke(ECDsa key, CancellationToken cancellation) =>
         Prove(key, new(DeviceDirectoryOperation.Revoke, DeviceIdentity.Export(key)), cancellation);
 
     internal Task<DeviceDirectoryRegistration?> AuthorizeRelayHost(ECDsa key, CancellationToken cancellation) =>
-        Prove(key, new(DeviceDirectoryOperation.RelayHost, DeviceIdentity.Export(key)), cancellation);
+        Prove(key, new(DeviceDirectoryOperation.RelayHost, DeviceIdentity.Export(key), PublishedFingerprint), cancellation);
 
     public async Task<DeviceDirectoryEntry?> Lookup(string deviceId, CancellationToken cancellation)
     {
@@ -239,6 +241,9 @@ public sealed class DeviceDirectoryClient : IDisposable
         var registration = await Send<DeviceDirectoryRegistration>("v1/directory/proof", proof, HttpStatusCode.Unauthorized, cancellation);
         if (registration is not null && !DeviceDirectoryProtocol.IsDeviceId(registration.DeviceId))
             throw new InvalidDataException("Invalid directory registration response");
+        if (registration?.HostFingerprint is { } reported &&
+            (!DeviceDirectoryProtocol.IsHash(reported) || request.HostFingerprint is { } expected && reported != expected))
+            throw new AuthenticationException("Directory returned a different Host certificate");
         return registration;
     }
 

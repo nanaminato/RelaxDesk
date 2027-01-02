@@ -65,9 +65,11 @@ internal sealed partial class HostWindow
             try
             {
                 Task? guest = null;
+                var registered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                 Task presence = DeviceDirectoryPresence.Run(client, WindowsDeviceKey.OpenDirectoryHost, fingerprint, state =>
                 {
                     if (_directoryRun != cancellation || cancellation.IsCancellationRequested) return;
+                    if (state.Online) registered.TrySetResult();
                     if (state.Online && state.DeviceId is { } deviceId && guest is null &&
                         Environment.GetEnvironmentVariable("RELAXDESK_ACCEPT_GUEST_P2P") == "1")
                     {
@@ -78,8 +80,14 @@ internal sealed partial class HostWindow
                     ShowDirectoryState(state.Online ? "Directory.Online" : "Directory.Unavailable",
                         state.Online ? state.DeviceId : null);
                 }, cancellation.Token);
-                Task relay = DeviceRelayHost.Run(client, settings, endpoint, WindowsDeviceKey.OpenDirectoryHost, cancellation.Token,
-                    sockets: null, process: Host.RelayProcess());
+                async Task StartRelay()
+                {
+                    try { await registered.Task.WaitAsync(cancellation.Token); }
+                    catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { return; }
+                    await DeviceRelayHost.Run(client, settings, endpoint, WindowsDeviceKey.OpenDirectoryHost, cancellation.Token,
+                        sockets: null, process: Host.RelayProcess());
+                }
+                Task relay = StartRelay();
                 await Task.WhenAny(presence, relay);
                 await cancellation.CancelAsync();
                 try { await Task.WhenAll(presence, relay); }
