@@ -44,8 +44,40 @@ internal static class DesktopSessionContracts
     [DllImport("user32.dll")]
     private static extern nint SendMessageW(nint hwnd, int message, nint key, nint flags);
 
+    private static void VerifyHdrPlayback()
+    {
+        // Same generated Main10 SPS and IDR header as MediaChecks.
+        var pq = Convert.FromHexString("00000142010102200000030090000003000003001EA0142061365959A4932BC05A848804820000030002000003000210000001280180");
+        int requests = 0;
+        bool supported = true;
+        DesktopHdrPlayback Create() => new(() => requests++, _ => supported);
+        var hdr = Create();
+        if (!hdr.Accept(true, false, true, pq)) throw new IOException("Main10 PQ rejected");
+        long second = Stopwatch.Frequency;
+        hdr.Decoded(0, false);
+        hdr.CheckOutput(second, 0);
+        hdr.Decoded(second, true);
+        hdr.CheckOutput(3 * second, 0);
+        if (!hdr.Active || hdr.Pending || requests != 0) throw new IOException("Premature HDR fallback");
+        hdr.Decoded(3 * second, false);
+        hdr.Decoded(4 * second, false);
+        hdr.CheckOutput(5 * second, 0);
+        hdr.Reject();
+        if (requests != 1 || hdr.Active || hdr.Pending || hdr.Accept(true, false, true, pq) ||
+            !hdr.Accept(false, false, true, [])) throw new IOException("HDR timeout or late frame");
+        hdr = Create();
+        supported = false;
+        hdr.Accept(true, false, true, pq);
+        hdr.CheckOutput(second, 0);
+        if (requests != 2 || Create().Accept(true, true, true, pq) ||
+            Create().Accept(true, false, true, pq.AsSpan(0, 24)) || requests != 4)
+            throw new IOException("HDR output loss, bitmap or malformed key frame");
+        Console.WriteLine("PASS HDR playback state, timeout, output loss and one-shot SDR fallback (synthetic)");
+    }
+
     internal static async Task Run(string hostPath, Window window, NativeVideoSurface surface, bool udp, bool recovery)
     {
+        VerifyHdrPlayback();
         if (recovery)
         {
             await RunCase(hostPath, window, surface, false, Scenario.Recover);

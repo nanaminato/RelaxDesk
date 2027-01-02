@@ -438,7 +438,7 @@ internal sealed partial class SessionWindow : Window
         };
         var initial = ReadDraft();
         bool gpu = initial.Gpu && initial.DecodeMode != VideoDecodeMode.Software;
-        bool offerHevc = false, offerAv1 = false;
+        bool offerHevc = false, offerAv1 = false, offerHdr = false;
         H264444Codec? h264Chroma = null;
         Hevc444Codec? hevcChroma = null;
         var requested = initial;
@@ -469,6 +469,9 @@ internal sealed partial class SessionWindow : Window
             {
                 if (initial.CodecPreference is VideoCodecPreference.Auto or VideoCodecPreference.Hevc)
                     offerHevc = await Task.Run(H264Decoder.CanDecodeHevc, lifetime.Token);
+                offerHdr = offerHevc && !initial.HybridTextRefinement &&
+                    H264Decoder.HasHdrOutput(this.TryGetPlatformHandle()?.Handle ?? 0) &&
+                    await Task.Run(H264Decoder.CanDecodeHdr, lifetime.Token);
                 if (initial.CodecPreference is VideoCodecPreference.Auto or VideoCodecPreference.Av1)
                     offerAv1 = await Task.Run(H264Decoder.CanDecodeAv1, lifetime.Token);
             }
@@ -640,6 +643,7 @@ internal sealed partial class SessionWindow : Window
                 RequestedInitialVideoSettings = smoke is null ? DesktopVideoOptions.Settings(requested) : null,
                 AudioQuality = defaults.AudioQuality,
                 OfferHevc = offerHevc,
+                OfferHevcHdr = offerHdr,
                 OfferAv1 = offerAv1,
                 DeflateOnly = initial.RgbLossless,
                 OfferH264444 = h264Chroma is not null,

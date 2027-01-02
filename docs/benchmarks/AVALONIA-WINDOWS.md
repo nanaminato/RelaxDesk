@@ -584,3 +584,9 @@ Release win-x64 框架依赖发布、五语言检查、`--session-contracts` 与
 
 Release 发布及 `--session-udp-contracts` 通过。测试在本机 UDP 会话直接调用丢帧回调，关闭选项时保持原上限，开启后两次独立丢帧触发 1080p、5 Mbit/s 限制，随后请求 2160p 仍受限，手动切换 720p 生效。该测试未制造真实网络丢包，实际弱网恢复和 Relay 路径切换仍需联机验证。
 再次运行 --saved-editor-contracts 通过，1 条真实 WPF 连接在隔离副本中保存重开，原库字节未变。RelaxDesk.Tests 在沙箱外通过 51,319 项协议、访问、TLS 和本地化集成检查。
+
+### HEVC HDR 协商与 SDR 回退
+
+Windows Avalonia 在 GPU、HEVC、窗口所在显示器 HDR 输出和 Main10 解码探测通过且未启用混合文本增强时才请求 HDR。播放期间每秒复查输出，异常关键帧、失去 HDR 输出、GPU 异常或连续两秒无解码输出时清空保留帧并请求一次 SDR 关键帧，忽略本次连接后续的 HDR 帧。
+
+Release 发布、`--session-udp-contracts`、`--reconnect-gpu-contracts` 和五语言审计通过。HDR 状态测试使用生成的 Main10 PQ 参数集、模拟时钟和输出能力，验证超时、正常恢复、输出丢失、位图模式、截断参数集和迟到帧。回环会话仅验证 SDR 回归。真实 HDR Host 协商、10 位显示、跨屏切换及实际 SDR 回退仍需 HDR 硬件联机验证。

@@ -1111,6 +1111,11 @@ internal sealed partial class DesktopAttempt(SessionClient client, NativeVideoSu
         using var output = new ViewerGpuOutput(hwnd, VerticalSync, ScalingFilter, post) { MarkerProbe = MarkerProbe };
         using var reader = new ViewerMediaReader(client, _redraw, Token);
         Func<Packet, bool> enqueueControl = EnqueueControl;
+        var hdr = new DesktopHdrPlayback(() =>
+        {
+            output.Reset();
+            Queue(sequence => new("keyframe-v2", sequence, HevcHdr: true));
+        }, H264Decoder.HasHdrOutput);
         bool retry = false;
         try { reader.Run(PrepareWait, () => Draw(false), ProcessFrame, frameLimit: frameLimit, pollMarker: MarkerProbe is null ? null : output.PollMarker); }
         finally
@@ -1159,7 +1164,8 @@ internal sealed partial class DesktopAttempt(SessionClient client, NativeVideoSu
             // Service retirements even when a hidden or unavailable desktop produces no frames.
             var targets = Volatile.Read(ref _targets);
             if (targets.Length != 0 && targets.Any(target => target.Closing)) output.UpdateWindows(targets, false);
-            var options = new ViewerMediaReader.WaitOptions(retry, _visible && output.Blocked);
+            hdr.CheckOutput(Stopwatch.GetTimestamp(), hwnd);
+            var options = new ViewerMediaReader.WaitOptions(retry, _visible && output.Blocked || hdr.Pending, hdr.Active);
             retry = false;
             return options;
         }
@@ -1178,6 +1184,7 @@ internal sealed partial class DesktopAttempt(SessionClient client, NativeVideoSu
             if (!Accept(frame)) { Interlocked.Increment(ref _skipped); return; }
             reader.Validate(frame);
             reader.ConfirmPath(frame, enqueueControl);
+            if (!hdr.Accept(frame.HevcHdr, bitmapMode, frame.KeyFrame, frame.Data)) return;
             if (!bitmapMode && frame.Codec is MediaCodec.H264444 or MediaCodec.Hevc444 or
                 MediaCodec.DeflateBgra or MediaCodec.DeflateBgraTiles or MediaCodec.DeflateBgraDelta)
             {
@@ -1202,6 +1209,7 @@ internal sealed partial class DesktopAttempt(SessionClient client, NativeVideoSu
                     frame = reader.DecodePointer(frame);
                     bool replacing = output.Retained is not null && !output.Submitted;
                     var decoded = output.Decode(decoder, frame, receivedAt, client.Video.TransportName);
+                    hdr.Decoded(receivedAt, decoded is not null);
                     if (decoded is null) return;
                     if (replacing) Interlocked.Increment(ref _skipped);
                     Metrics.Add("decode", decoded.DecodeMilliseconds);
@@ -1211,6 +1219,8 @@ internal sealed partial class DesktopAttempt(SessionClient client, NativeVideoSu
                     output.Initialize();
                     if (creatingRenderer) Interlocked.Increment(ref _renderers);
                 }
+                catch (Exception error) when (hdr.Active && error is System.Runtime.InteropServices.ExternalException or NotSupportedException)
+                { hdr.Reject(); return; }
                 catch (System.Runtime.InteropServices.ExternalException) { Recover(); return; }
             }
             Draw(true);
@@ -1249,6 +1259,8 @@ internal sealed partial class DesktopAttempt(SessionClient client, NativeVideoSu
             }
             if (output.Retained is not { } retained || output.ReceivedAt < Interlocked.Read(ref _resumeAt) || !Accept(retained.Frame)) return;
             try { DrawGpu(retained, viewport, fresh); }
+            catch (Exception error) when (hdr.Active && error is System.Runtime.InteropServices.ExternalException or NotSupportedException)
+            { hdr.Reject(); return; }
             catch (System.Runtime.InteropServices.ExternalException) { Recover(); }
         }
 
