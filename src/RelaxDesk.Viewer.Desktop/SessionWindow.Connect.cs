@@ -39,6 +39,7 @@ internal sealed partial class SessionWindow
         await using var log = smoke is null ? new DesktopSessionLog(_library) : null;
         DesktopIdentity? identity = null;
         var recovery = new ViewerRecovery();
+        string failureStage = "connect";
         DesktopAttempt.Still? still = null;
         Dictionary<string, DisplayWindows.Layout>? splitLayout = null;
         SignInHandoff? handoff = null;
@@ -144,7 +145,7 @@ internal sealed partial class SessionWindow
         {
             _terminalNotice = error is RemoteSessionEndedException;
             if (!_terminalNotice)
-                _lastErrorDetails = ConnectionErrorDetails.Capture(error, relayMismatch is null ? "connect" : "authenticating", log?.ActivityId);
+                _lastErrorDetails = ConnectionErrorDetails.Capture(error, relayMismatch is null ? failureStage : "authenticating", log?.ActivityId);
             log?.Record(SessionEvent.Failed, error);
             _status.Text = relayMismatch ?? DescribeConnectionError(error);
             if (smoke is not null) Console.Error.WriteLine(error.GetType().Name + " " + error.StackTrace);
@@ -170,6 +171,7 @@ internal sealed partial class SessionWindow
 
         async Task<int> RunAttempt()
         {
+            failureStage = "connect";
             lifetime.Token.ThrowIfCancellationRequested();
 
             var directory = handoff is null ? route : handoff.Relay;
@@ -541,7 +543,12 @@ internal sealed partial class SessionWindow
                     authorized = null;
                 }
                 await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
-                await attempt.Run();
+                try { await attempt.Run(); }
+                catch
+                {
+                    failureStage = attempt.FailureStage;
+                    throw;
+                }
                 if (smoke is not null)
                 {
                     Content = null;

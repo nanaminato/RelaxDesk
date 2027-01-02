@@ -11,6 +11,45 @@ internal static class H264444FilterProbe
 {
     public enum Comparison { FilterThreads, OutputFormat, OutputPipe }
 
+    public static void VerifyCompatibility()
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var codec = H264444Codec.Probe(true, deadline.Token);
+        if (codec is not { IsInProcess: true }) throw new IOException("Bundled libx264rgb required");
+        const int size = 128;
+        byte[] pixels = new byte[size * size * 4];
+        byte[] metadata = CaptureMetadataCodec.Encode(new(0, 1, [], [], 0, 0, false, 0, 0, 0, 0, 0, 0, []));
+        foreach (bool predicted in new[] { false, true })
+        {
+            // Exercise a legacy predicted stream with an ordinary Viewer, without the test GOP capability.
+            using var encoder = codec.CreateEncoder(shortGop: predicted);
+            int requests = 0;
+            using var decoder = new MediaDecoder(() => requests++, highChroma: codec, cancellation: deadline.Token);
+            for (int i = 1; i <= 32; i++)
+            {
+                int channel = i % 2 * 2;
+                for (int j = 0; j < pixels.Length; j += 4)
+                {
+                    pixels[j + channel] = 255;
+                    pixels[j + 2 - channel] = 0;
+                }
+                var unit = encoder.EncodeAccessUnit(pixels, size, size, i == 1, deadline.Token);
+                if ((!predicted && !unit.KeyFrame) || (predicted && i == 2 && unit.KeyFrame))
+                    throw new IOException($"Unexpected 4:4:4 key frame flag at {i}");
+                if (predicted && i == 4) continue;
+                var frame = new MediaFrame(MediaCodec.H264444, i, i, size, size, unit.KeyFrame, false, 0, 0, metadata, unit.Data);
+                using var image = decoder.DecodePooled(frame);
+                if (predicted && i is >= 5 and < 16)
+                {
+                    if (image is not null || requests != 1) throw new IOException("Missing reference was not discarded");
+                }
+                else if (image is null || image.Pixels[channel] < 220 || image.Pixels[2 - channel] > 35)
+                    throw new IOException($"Incorrect decoded pixels at {i}");
+            }
+        }
+        Console.WriteLine("PASS H.264 4:4:4 all-intra, legacy prediction and gap recovery");
+    }
+
     public static void VerifyShortGop()
     {
         const int width = 128, height = 128;

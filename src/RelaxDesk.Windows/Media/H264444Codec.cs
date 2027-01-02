@@ -62,6 +62,7 @@ public sealed partial class H264444Codec
             for (int i = 0; i < probe.Length; i += 4)
                 (probe[i], probe[i + 2]) = (probe[i + 2], probe[i]);
             var (next, nextKey) = encoder.EncodeAccessUnit(probe, 32, 32, forceKeyFrame: false, cancellation);
+            if (!encodedKey || !nextKey) return false;
             if (decode)
             {
                 using var decoder = codec.CreateDecoder();
@@ -136,10 +137,9 @@ public sealed partial class H264444Codec
                 {
                     _native?.Dispose();
                     int threads = CodecThreadCount(frameWidth * frameHeight, _allowSixThreads);
-                    int gop = _shortGop ? 15 : 30;
                     _native = AvCodecNative.InProcessEncoder.TryCreate(
                         "libx264rgb", AvCodecNative.AvPixFmtBgr24, frameWidth, frameHeight,
-                        _shortGop ? 30 : 60, gop, _maxBitrate, threads,
+                        _shortGop ? 30 : 60, GopFrames, _maxBitrate, threads,
                         new Dictionary<string, string>
                         {
                             ["preset"] = _shortGop ? "veryfast" : "superfast",
@@ -151,7 +151,10 @@ public sealed partial class H264444Codec
                     _width = frameWidth;
                     _height = frameHeight;
                 }
-                return _native.EncodeBgra(bgra, forceKeyFrame);
+                var unit = _native.EncodeBgra(bgra, forceKeyFrame);
+                if (!_shortGop && !unit.KeyFrame)
+                    throw new InvalidDataException("Expected an independent H.264 4:4:4 frame");
+                return unit;
             }
 
             bool newStream = _process is null || resized || _shortGop && forceKeyFrame;

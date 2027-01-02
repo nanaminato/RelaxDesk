@@ -213,10 +213,12 @@ public sealed class MediaDecoder : IDisposable
         {
             if (frame.Codec == MediaCodec.H264444)
             {
-                if (_chroma444 is null || (!frame.KeyFrame && !_chromaShortGop))
+                if (_chroma444 is null)
                     throw new InvalidDataException("H.264 4:4:4 decoder unavailable");
+                // Older in-process Hosts emitted predicted frames even in all-intra sessions.
+                // Prepare has already checked sequence continuity, generation and source.
                 try { _chroma444.DecodeInto(frame.Data, frame.Width, frame.Height, pixels, _cancellation, frame.KeyFrame); }
-                catch (IOException error) when (_chromaShortGop && !frame.KeyFrame && !_cancellation.IsCancellationRequested)
+                catch (IOException error) when (!frame.KeyFrame && !_cancellation.IsCancellationRequested)
                 {
                     _diagnostic($"H.264 4:4:4 reference lost: {error.Message}");
                     WaitForKeyFrame();
