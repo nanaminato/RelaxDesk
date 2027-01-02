@@ -211,6 +211,9 @@ internal sealed partial class SessionWindow
             editor._family.SelectedIndex = 1;
             Console.WriteLine("PASS editor name, credentials, port, route families, validation focus and unchanged library");
             editor._required.Text = "127.0.0.2:48200";
+            string pending = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(16));
+            editor._password.Text = pending;
+            editor._savePassword.IsChecked = true;
             if (!await editor.SaveEditor()) throw new InvalidOperationException("Profile save failed");
             var original = library.Load().Single(item => item.Name == "Test");
             if (original.Preferences.ClipboardFileLimit != 512 || original.Preferences.CodecPreference != VideoCodecPreference.Av1 ||
@@ -218,6 +221,22 @@ internal sealed partial class SessionWindow
                 original.VerifiedHostFingerprint is not null || original.CredentialId.HasValue ||
                 original.AdditionalEndpoints?.Length != 1 || original.RequiredDirectEndpoint != original.Endpoint ||
                 (int)original.AddressPreference != 1) throw new InvalidOperationException("Incorrect profile");
+            if (!string.IsNullOrEmpty(editor._password.Text) || library.PendingPassword(original, original, "viewer") != pending ||
+                new DesktopLibrary(directory.FullName).HasPassword(original) ||
+                library.PendingPassword(original, original, "different") is not null)
+                throw new IOException("Pending login was lost or crossed accounts");
+            editor.SelectDevice(original);
+            if (!editor._pendingHint.IsVisible || editor._savePassword.IsChecked != true || !string.IsNullOrEmpty(editor._password.Text))
+                throw new IOException("Unexpected credential field state");
+            editor._savePassword.IsChecked = false;
+            if (!await editor.SaveEditor() || library.HasPassword(original))
+                throw new IOException("Unchecked pending password retained");
+            library.StagePassword(original, pending);
+            editor._user.Text = "changed";
+            editor._savePassword.IsChecked = true;
+            if (!await editor.SaveEditor() || library.HasPassword(original))
+                throw new IOException("Pending password survived account change");
+            Console.WriteLine("PASS pending editor password isolation, reopening, opt-out and account switch");
             editor._computerName.Text = "Updated";
             if (!await editor.SaveEditor()) throw new InvalidOperationException("Profile edit failed");
             try
@@ -243,6 +262,14 @@ internal sealed partial class SessionWindow
             if (replacement.Id == verified.Id || replacement.VerifiedHostFingerprint is not null ||
                 replacement.CredentialId is not null || destination.Load().Length != 1)
                 throw new IOException("Trust reset retained the old identity");
+            var staged = destination.SaveProfile(replacement, replacement with { UserName = "viewer" });
+            destination.StagePassword(staged, pending);
+            var moved = destination.SaveProfile(staged, staged with { Endpoint = new("127.0.0.5", 48200) }, resetTrust: true);
+            if (destination.HasPassword(moved) || destination.HasPassword(staged))
+                throw new IOException("Pending credential survived target replacement");
+            destination.StagePassword(moved, pending);
+            destination.Forget(moved);
+            if (destination.HasPassword(moved)) throw new IOException("Pending credential survived removal");
             editor.SetToolbar(true);
             await Task.Delay(100);
             if (editor._chrome.Bounds.Height != 40) throw new InvalidOperationException("Toolbar layout failed");

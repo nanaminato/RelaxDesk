@@ -50,6 +50,7 @@
     "Desktop.InvalidLogin": "Vérifiez l’adresse, le port, le nom et le mot de passe",
     "Desktop.InvalidAddress": "Saisissez une adresse d’hôte valide",
     "Desktop.LibraryError": "Liste indisponible. Vérifiez le dossier de données utilisateur.",
+    "Desktop.PendingHint": "Le mot de passe reste en mémoire jusqu’à la fermeture. Il est enregistré dans Windows après une connexion réussie.",
     "Desktop.SavedHint": "Laissez vide pour utiliser le mot de passe enregistré",
     "Desktop.Remove": "Retirer",
     "Desktop.Revoke": "Retirer le PC et révoquer la confiance locale dans son empreinte",

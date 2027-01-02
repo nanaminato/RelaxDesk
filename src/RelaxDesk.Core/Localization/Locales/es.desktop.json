@@ -50,6 +50,7 @@
     "Desktop.InvalidLogin": "Comprueba la dirección, el puerto, el usuario y la contraseña",
     "Desktop.InvalidAddress": "Introduce una dirección válida",
     "Desktop.LibraryError": "Lista no disponible. Comprueba la carpeta de datos del usuario.",
+    "Desktop.PendingHint": "La contraseña se mantiene en memoria hasta salir. Solo se guarda en Windows tras iniciar sesión correctamente.",
     "Desktop.SavedHint": "Deja en blanco para usar la contraseña guardada",
     "Desktop.Remove": "Quitar",
     "Desktop.Revoke": "Quitar el equipo y dejar de confiar en su huella localmente",

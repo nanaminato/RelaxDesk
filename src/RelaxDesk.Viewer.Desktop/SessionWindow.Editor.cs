@@ -13,6 +13,14 @@ internal sealed partial class SessionWindow
 {
     private bool _editing;
     private bool _pendingReset;
+    private readonly TextBlock _pendingHint = new()
+    {
+        Text = Strings.Get("Desktop.PendingHint"), TextWrapping = TextWrapping.Wrap, IsVisible = false, FontSize = 12.5
+    };
+
+    private void UpdatePendingHint() => _pendingHint.IsVisible = _savePassword.IsChecked == true &&
+        (_selectedLogin?.VerifiedHostFingerprint is null || _pendingReset);
+
     private readonly Button _resetPin = new() { Content = Strings.Get("Viewer.ResetPin"), IsEnabled = false };
     private readonly TabControl _editorTabs = new();
     private readonly TextBlock _editorTitle = new() { Text = "RelaxDesk", FontSize = 22, FontWeight = FontWeight.SemiBold };
@@ -160,6 +168,7 @@ internal sealed partial class SessionWindow
                 selected.Address + Environment.NewLine + Strings.Get("Ui.ViewerWindow.Text376"), null, CancellationToken.None,
                 Strings.Get("Ui.ViewerWindow.Text378"))) return;
             _pendingReset = true;
+            UpdatePendingHint();
             _resetPin.IsEnabled = false;
             _password.Text = "";
             _password.PlaceholderText = Strings.Get("Desktop.Password");
@@ -218,7 +227,8 @@ internal sealed partial class SessionWindow
         _relaySummary.Foreground = help.Foreground = Brush.Parse(_palette.Secondary);
         SetRelay(null);
         _routes.Content = new StackPanel { Spacing = 10, Children = { Field(_additional, Label("AdditionalAddresses")), required } };
-        _credentials.Content = new StackPanel { Spacing = 8, Children = { credentials, _remember, _savePassword, _clipboard,
+        _savePassword.IsCheckedChanged += (_, _) => UpdatePendingHint();
+        _credentials.Content = new StackPanel { Spacing = 8, Children = { credentials, _remember, _savePassword, _pendingHint, _clipboard,
             Option(_audioQuality, "AudioQuality") } };
         _credentials.IsExpanded = true;
         foreach (var field in new Control[] { Field(_computerName, Label("Name")),
@@ -289,6 +299,7 @@ internal sealed partial class SessionWindow
             _password.Text = "";
             if (!_pendingReset) return;
             _pendingReset = false;
+            UpdatePendingHint();
             _resetPin.IsEnabled = _selectedLogin?.VerifiedHostFingerprint is not null;
             _status.Text = "";
         }
@@ -297,7 +308,7 @@ internal sealed partial class SessionWindow
         _user.TextChanging += (_, _) =>
         {
             _password.Text = "";
-            if (!_editing || _selectedLogin?.CredentialId is null) return;
+            if (!_editing || _selectedLogin is null || !_library.HasPassword(_selectedLogin)) return;
             bool same = _selectedLogin.UserName == _user.Text?.Trim() && !_pendingReset;
             _password.PlaceholderText = Strings.Get(same ? "Desktop.SavedHint" : "Desktop.Password");
         };
@@ -387,10 +398,16 @@ internal sealed partial class SessionWindow
                 _pendingReset = true;
                 _password.Text = "";
             }
-            bool forgetPassword = previous?.CredentialId is not null &&
+            bool forgetPassword = previous is not null && _library.HasPassword(previous) &&
                 (_savePassword.IsChecked != true || previous.UserName != user);
             _selectedLogin = _library.SaveProfile(previous, edited, _pendingReset, forgetPassword);
-            if (forgetPassword || _pendingReset) _password.PlaceholderText = Strings.Get("Desktop.Password");
+            if (!_pendingReset && _selectedLogin.VerifiedHostFingerprint is null &&
+                _savePassword.IsChecked == true && !string.IsNullOrEmpty(_password.Text))
+            {
+                _library.StagePassword(_selectedLogin, _password.Text);
+                _password.Text = "";
+            }
+            _password.PlaceholderText = Strings.Get(_library.HasPassword(_selectedLogin) ? "Desktop.SavedHint" : "Desktop.Password");
             if (_pendingReset)
             {
                 _aliases.Clear();
@@ -398,6 +415,7 @@ internal sealed partial class SessionWindow
                 _aliasPanel.IsVisible = false;
             }
             _pendingReset = false;
+            UpdatePendingHint();
             SetRelay(route);
             _draft = _selectedLogin.Preferences;
             _status.Text = Label("Saved");

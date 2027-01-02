@@ -1,3 +1,6 @@
+using Avalonia.Controls;
+using Avalonia.VisualTree;
+using RelaxDesk.Windows.Connection;
 using RelaxDesk.Windows.Viewer;
 using RelaxDesk.Core.Localization;
 using RelaxDesk.Windows.Verification;
@@ -47,10 +50,19 @@ internal sealed partial class SessionWindow
                     library.SetWallpapers(true);
                     window.RefreshDevices();
                 }
-                var record = library.Remember(endpoint, user, pin, null);
-                library.SetPassword(record, password);
-                window._selectedLogin = library.Load().Single();
-                window._user.Text = user;
+                var record = inputMarker ? library.Remember(endpoint, user, pin, null) :
+                    library.SaveProfile(null, new SavedComputer(Guid.NewGuid(), "Fixture", endpoint, null, user,
+                        ViewerPreferences.OfficeDefaults, null, false, DateTimeOffset.UtcNow));
+                if (inputMarker) library.SetPassword(record, password);
+                else
+                {
+                    library.StagePassword(record, password);
+                    if (library.ReadPassword(record, record, user) is not null ||
+                        new DesktopLibrary(root.FullName).HasPassword(record) ||
+                        root.GetFiles("devices.json*").Any(file => File.ReadAllText(file.FullName).Contains(password)))
+                        throw new IOException("Unverified password persisted");
+                }
+                window.SelectDevice(library.Load().Single());
                 window._network.SelectedIndex = 1;
                 using var identity = new DesktopIdentity(record, true);
                 using var key = identity.Open();
@@ -97,7 +109,43 @@ internal sealed partial class SessionWindow
                     result = 0;
                     return;
                 }
-                await StartAndRun(3);
+                async Task AnswerFingerprint(Task login, bool accept)
+                {
+                    Window? prompt;
+                    while ((prompt = app.Windows.SingleOrDefault(item => item.Owner == window &&
+                        item.Title == Strings.Get("Desktop.VerifyPin"))) is null)
+                    {
+                        if (login.IsCompleted) throw new IOException("First sign-in skipped fingerprint prompt");
+                        await Task.Delay(20, ct);
+                    }
+                    if (prompt.GetVisualDescendants().OfType<SelectableTextBlock>().Single().Text != pin ||
+                        library.Load().Single() is not { VerifiedHostFingerprint: null, CredentialId: null })
+                        throw new IOException("Unexpected first-contact trust");
+                    prompt.GetVisualDescendants().OfType<Button>().Single(item =>
+                        Equals(item.Content, Strings.Get(accept ? "Desktop.ConfirmPin" : "Common.Cancel")))
+                        .RaiseEvent(new(Button.ClickEvent));
+                }
+                running = window.Connect(endpoint.Address, endpoint.Port, null);
+                using (var rejected = await listener.AcceptTcpClientAsync(ct))
+                await using (var tls = new System.Net.Security.SslStream(rejected.GetStream()))
+                {
+                    await tls.AuthenticateAsServerAsync(new System.Net.Security.SslServerAuthenticationOptions
+                        { ServerCertificate = cert }, ct);
+                    await AnswerFingerprint(running, false);
+                    if (await tls.ReadAsync(new byte[1], ct) != 0 || await running.WaitAsync(ct) == 0 ||
+                        library.Load().Single() is not { VerifiedHostFingerprint: null, CredentialId: null })
+                        throw new IOException("Rejected fingerprint resulted in login data or stored trust");
+                }
+                Console.WriteLine("PASS first-contact rejection sends no login bytes and stores no trust");
+                var firstLogin = StartAndRun(3);
+                await AnswerFingerprint(firstLogin, true);
+                await firstLogin;
+                var enrolled = library.Load().Single();
+                if (enrolled.VerifiedHostFingerprint != pin || library.ReadPassword(enrolled, enrolled, user) != password ||
+                    library.PendingPassword(record, record, user) is not null)
+                    throw new IOException("First login did not transition to pinned credentials");
+                window._selectedLogin = enrolled;
+                Console.WriteLine("PASS memory-only password, full fingerprint confirmation and verified vault enrollment");
                 if (window._status.Text != Strings.Get("Desktop.Replaced"))
                     throw new IOException("Missing takeover notice");
                 if (library.ReadWallpaper(record.Id)?.SequenceEqual(fixture.Wallpaper!) != true)

@@ -461,7 +461,7 @@ internal sealed partial class SessionWindow
             if (!edit) child.Title = entry.Name + " — RelaxDesk";
             child.Opened += (_, _) =>
             {
-                if (!edit && entry.CredentialId.HasValue)
+                if (!edit && _library.HasPassword(entry))
                     child._connect.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
                 else if (!edit) child._password.Focus();
             };

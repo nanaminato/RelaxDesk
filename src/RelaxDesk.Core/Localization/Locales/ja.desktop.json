@@ -50,6 +50,7 @@
     "Desktop.InvalidLogin": "アドレス、ポート、ユーザー名、パスワードを確認してください",
     "Desktop.InvalidAddress": "有効なホストアドレスを入力してください",
     "Desktop.LibraryError": "PC 一覧を開けません。ユーザーデータのフォルダーを確認してください",
+    "Desktop.PendingHint": "パスワードは終了までメモリにのみ保持し、ログイン成功後に Windows に保存します。",
     "Desktop.SavedHint": "空欄で保存済みパスワードを使用",
     "Desktop.Remove": "削除",
     "Desktop.Revoke": "PC を削除して指紋の信頼を解除",

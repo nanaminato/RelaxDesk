@@ -248,7 +248,7 @@ internal sealed partial class SessionWindow : Window
                 _status.Text = Strings.Get("Desktop.InvalidAddress");
                 return;
             }
-            if (string.IsNullOrWhiteSpace(_user.Text) || string.IsNullOrEmpty(_password.Text) && _selectedLogin?.CredentialId is null)
+            if (string.IsNullOrWhiteSpace(_user.Text) || string.IsNullOrEmpty(_password.Text) && (_selectedLogin is null || !_library.HasPassword(_selectedLogin)))
             {
                 _editorTabs.SelectedIndex = 0;
                 _credentials.IsExpanded = true;
@@ -382,7 +382,7 @@ internal sealed partial class SessionWindow : Window
                 { _status.Text = Strings.Get("Desktop.RevokeError"); }
                 RefreshDevices();
             };
-            if (entry.CredentialId is not null)
+            if (_library.HasPassword(entry))
             {
                 var forget = new MenuItem { Header = Strings.Get("Desktop.Forget") };
                 forget.Click += async (_, _) =>
@@ -424,8 +424,9 @@ internal sealed partial class SessionWindow : Window
         }
         _selectedLogin = entry;
         LoadDraft(entry.Preferences);
-        _savePassword.IsChecked = _editing && entry.CredentialId.HasValue;
-        _password.PlaceholderText = entry.CredentialId is null ? Strings.Get("Desktop.Password") : Strings.Get("Desktop.SavedHint");
+        _savePassword.IsChecked = _library.HasPassword(entry) && (_editing || !entry.CredentialId.HasValue);
+        UpdatePendingHint();
+        _password.PlaceholderText = _library.HasPassword(entry) ? Strings.Get("Desktop.SavedHint") : Strings.Get("Desktop.Password");
         _user.Text = entry.UserName;
         _password.Text = "";
         _remember.IsChecked = true;
@@ -712,11 +713,14 @@ internal sealed partial class SessionWindow : Window
             {
                 if (smoke is null)
                 {
+                    bool usingPending = false;
                     if (password.Length == 0)
                     {
                         try
                         {
-                            password = _library.ReadPassword(saved, _selectedLogin, user) ?? "";
+                            var pending = _savePassword.IsChecked == true ? _library.PendingPassword(saved, _selectedLogin, user) : null;
+                            password = pending ?? _library.ReadPassword(saved, _selectedLogin, user) ?? "";
+                            usingPending = savePassword = pending is not null;
                             usedCredential = saved?.CredentialId;
                         }
                         catch (Exception error) when (CredentialError(error)) { password = ""; }
@@ -736,13 +740,18 @@ internal sealed partial class SessionWindow : Window
                     var pin = approved ?? saved?.VerifiedHostFingerprint ?? "";
                     if (route is not null && pin.Length != 0 && !route.MatchesFingerprint(pin))
                         throw new System.Security.Authentication.AuthenticationException("Relay identity changed");
+                    bool StillSelected() => !usingPending ||
+                        _library.PendingPassword(LoadLogin(), _selectedLogin, user) == password;
+                    async Task<bool> ConfirmFirstContact(string presented, CancellationToken ct) =>
+                        await Confirm(presented, ct) && StillSelected();
                     await client.ConnectWithPassword(host, port, pin, user, password,
                         (presented, ct) => route is not null && !route.MatchesFingerprint(presented)
-                            ? Task.FromResult(false) : Dispatcher.UIThread.InvokeAsync(() => Confirm(presented, ct)),
+                            ? Task.FromResult(false) : Dispatcher.UIThread.InvokeAsync(() => ConfirmFirstContact(presented, ct)),
                         attempt.Token, reconnectOnly: approved is not null,
                         confirmTakeover: approved is not null ? null : ct => ConfirmTakeover(attempt, false, ct),
                         confirmRdpTakeover: approved is not null ? null : ct => ConfirmTakeover(attempt, true, ct));
                     attempt.Token.ThrowIfCancellationRequested();
+                    if (!StillSelected()) throw new System.Security.Authentication.AuthenticationException("Pending login revoked");
                     if (client.SignInGrant is null &&
                         (initial.CodecPreference == VideoCodecPreference.Hevc && !client.Capabilities.Contains(MediaProtocol.Hevc) ||
                          initial.CodecPreference == VideoCodecPreference.Av1 && !client.Capabilities.Contains(MediaProtocol.Av1) ||
@@ -757,8 +766,8 @@ internal sealed partial class SessionWindow : Window
                         {
                             try
                             {
-                                _library.SetPassword(record, password);
-                                preferencesOwner = _library.Load().SingleOrDefault(item => item.Id == record.Id);
+                                usedCredential = _library.SetPassword(record, password);
+                                preferencesOwner = record with { CredentialId = usedCredential };
                             }
                             catch (Exception error) when (CredentialError(error)) { saveFailed = true; }
                         }

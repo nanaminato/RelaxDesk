@@ -50,6 +50,7 @@
     "Desktop.InvalidLogin": "Check the address, port, username and password",
     "Desktop.InvalidAddress": "Enter a valid host address",
     "Desktop.LibraryError": "PC list unavailable. Check the user data folder.",
+    "Desktop.PendingHint": "The password stays in memory until you exit. Windows saves it only after successful sign-in.",
     "Desktop.SavedHint": "Leave blank to use the saved password",
     "Desktop.Remove": "Remove",
     "Desktop.Revoke": "Remove PC and revoke local fingerprint trust",

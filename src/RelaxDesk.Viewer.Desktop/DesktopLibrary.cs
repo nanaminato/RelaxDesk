@@ -25,6 +25,41 @@ internal sealed partial class DesktopLibrary(string directory)
         lock (WriteGate) return _store.Update(change, replaceBackup);
     }
 
+    // Manager and child windows share one library. Unverified credentials
+    // never enter the profile, backup or Windows vault.
+    private readonly Dictionary<Guid, (SavedComputer Owner, string Password)> _pending = [];
+
+    internal void StagePassword(SavedComputer owner, string password)
+    {
+        lock (WriteGate)
+        {
+            if (owner.VerifiedHostFingerprint is not null || owner.CredentialId.HasValue ||
+                !PasswordVerifier.ValidUserName(owner.UserName) || !PasswordVerifier.ValidPasswordLength(password.Length) ||
+                !SameLogin(Load().SingleOrDefault(entry => entry.Id == owner.Id), owner))
+                throw new IOException("Invalid or stale pending login");
+            _pending[owner.Id] = (owner, password);
+        }
+    }
+
+    internal string? PendingPassword(SavedComputer? current, SavedComputer? selected, string user)
+    {
+        lock (WriteGate)
+        {
+            if (current is null || !SameLogin(current, selected) || current.UserName != user ||
+                !_pending.TryGetValue(current.Id, out var item) || !SameLogin(current, item.Owner) ||
+                current.Relay?.HostFingerprint != item.Owner.Relay?.HostFingerprint) return null;
+            return item.Password;
+        }
+    }
+
+    internal bool HasPassword(SavedComputer entry) => entry.CredentialId.HasValue ||
+        PendingPassword(entry, entry, entry.UserName) is not null;
+
+    private void ClearPending(Guid id)
+    {
+        lock (WriteGate) _pending.Remove(id);
+    }
+
     private readonly ViewerCredentialStore _vault = new("RelaxDesk.Viewer.Desktop.Password");
 
     // Do not populate an editable password field. Resolve only the selected
@@ -45,9 +80,14 @@ internal sealed partial class DesktopLibrary(string directory)
         return secret?.UserName == user ? secret.Password : null;
     }
 
-    internal void SetPassword(SavedComputer selected, string? password)
+    internal Guid? SetPassword(SavedComputer selected, string? password)
     {
-        if (selected.VerifiedHostFingerprint is null) throw new IOException("Host has not been verified");
+        if (selected.VerifiedHostFingerprint is null)
+        {
+            if (password is not null) throw new IOException("Host has not been verified");
+            ClearPending(selected.Id);
+            return null;
+        }
         Guid? next = password is null ? null : Guid.NewGuid();
         if (next is Guid id) _vault.Save(Target(selected, id), selected.UserName, password!);
         try
@@ -68,6 +108,7 @@ internal sealed partial class DesktopLibrary(string directory)
             throw;
         }
         RemovePassword(selected);
+        return next;
     }
 
     private void RemovePassword(SavedComputer entry)
@@ -198,6 +239,7 @@ internal sealed partial class DesktopLibrary(string directory)
             entry = entry with { LastConnectedAt = now, UserName = user, VerifiedHostFingerprint = pin };
             return current with { Entries = [entry, .. current.Entries.Where(item => item.Id != entry.Id)] };
         });
+        if (previous is not null) ClearPending(previous.Id);
         return result.Entries.Single(e => Matches(e, endpoint, relay));
     }
 
@@ -241,6 +283,8 @@ internal sealed partial class DesktopLibrary(string directory)
             };
             return current with { Entries = [entry, .. current.Entries.Where(item => item.Id != edited.Id)] };
         }, replaceBackup: resetTrust || forgetPassword);
+        if (previous is not null && (resetTrust || forgetPassword || previous.UserName != edited.UserName))
+            ClearPending(previous.Id);
         if (resetTrust)
         {
             try { RemovePassword(previous!); }
@@ -283,6 +327,7 @@ internal sealed partial class DesktopLibrary(string directory)
             DeleteWallpaper(selected.Id);
             return current with { Entries = current.Entries.Where(item => item.Id != selected.Id).ToArray() };
         }, replaceBackup: true);
+        ClearPending(selected.Id);
         try { RemovePassword(selected); }
         finally { WindowsDeviceKey.ForgetDesktopHost(selected.Id); }
     }

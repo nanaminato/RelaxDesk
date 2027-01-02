@@ -50,6 +50,7 @@
     "Desktop.InvalidLogin": "请检查地址、端口、用户名和密码",
     "Desktop.InvalidAddress": "请输入有效的主机地址",
     "Desktop.LibraryError": "设备库不可用，请检查当前用户的数据目录",
+    "Desktop.PendingHint": "密码仅暂存于本次运行，首次登录成功后才会保存到 Windows。",
     "Desktop.SavedHint": "留空使用此电脑的已保存密码",
     "Desktop.Remove": "移除",
     "Desktop.Revoke": "移除电脑并撤销本地指纹信任",
