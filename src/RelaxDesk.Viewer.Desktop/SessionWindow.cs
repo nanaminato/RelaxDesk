@@ -47,8 +47,9 @@ internal sealed partial class SessionWindow : Window
     private readonly VideoHost _video = new() { IsVisible = false };
 
     private readonly DesktopLibrary _library;
-    private readonly CheckBox _clipboardFiles = new() { Content = Strings.Get("Desktop.ClipboardFiles"), IsEnabled = false };
-    private readonly CheckBox _clipboard = new() { Content = Strings.Get("Desktop.Clipboard") };
+    private readonly CheckBox _clipboardFiles = new() { Content = Strings.Get("Desktop.ClipboardFiles"), IsEnabled = true, IsChecked = true };
+    private readonly CheckBox _clipboard = new() { Content = Strings.Get("Desktop.Clipboard"), IsChecked = true };
+    private readonly Border _displayUnavailable = new() { IsVisible = false };
     private SavedComputer? _selectedLogin;
     private readonly CheckBox _savePassword = new() { Content = Strings.Get("Desktop.SavePassword") };
     private readonly CheckBox _remember = new() { Content = Strings.Get("Desktop.Remember") };
@@ -209,7 +210,24 @@ internal sealed partial class SessionWindow : Window
         }};
         var bar = BuildToolbar(full, controls);
         DockPanel.SetDock(bar, Dock.Top);
-        var workspace = new DockPanel { Children = { bar, new Grid { Children = { home, BuildViewport() } } } };
+        _displayUnavailable.HorizontalAlignment = HorizontalAlignment.Center;
+        _displayUnavailable.VerticalAlignment = VerticalAlignment.Center;
+        _displayUnavailable.MaxWidth = 420;
+        _displayUnavailable.CornerRadius = new(10);
+        _displayUnavailable.Padding = new(24, 20);
+        _displayUnavailable.Background = Brush.Parse(_palette.Surface);
+        _displayUnavailable.BorderBrush = Brush.Parse(_palette.Border);
+        _displayUnavailable.BorderThickness = new(1);
+        _displayUnavailable.Child = new StackPanel
+        {
+            Spacing = 8,
+            Children =
+            {
+                new TextBlock { Text = Strings.Get("Viewer.DisplayUnavailableTitle"), FontSize = 16, FontWeight = FontWeight.SemiBold, TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap },
+                new TextBlock { Text = Strings.Get("Viewer.DisplayUnavailableBody"), Foreground = Brush.Parse(_palette.Secondary), TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap }
+            }
+        };
+        var workspace = new DockPanel { Children = { bar, new Grid { Children = { home, BuildViewport(), _displayUnavailable } } } };
         Content = workspace;
         _connect.Click += async (_, _) =>
         {
@@ -269,7 +287,6 @@ internal sealed partial class SessionWindow : Window
             var outcome = await session;
             _managerOwner?.UpdateBadges();
             _savePassword.IsChecked = false;
-            _clipboard.IsChecked = false;
             if (_managerOwner is not null && _disconnecting) _closing = true;
             if (!_closing)
             {
@@ -457,6 +474,7 @@ internal sealed partial class SessionWindow : Window
         _lifetime = lifetime;
         _disconnecting = false;
         _terminalNotice = false;
+        _lastErrorDetails = null;
         try
         {
             initial.Validate();
@@ -510,9 +528,12 @@ internal sealed partial class SessionWindow : Window
                     if (delay is null || remaining <= TimeSpan.Zero) throw;
                     log?.Record(SessionEvent.Retrying, error);
                     lifetime.CancelAfter(remaining);
-                    _status.Text = signingIn ? Strings.Format("Desktop.WaitLogin", recovery.Retry) : Strings.Format("Desktop.Reconnect", recovery.Retry);
+                    var retryDetail = signingIn
+                        ? Strings.Format("Desktop.WaitLogin", recovery.Retry)
+                        : Strings.Format("Ui.ConnectionLifecycle.Text486", Math.Max(1, (int)Math.Ceiling(delay.Value.TotalSeconds)), recovery.Retry, ConnectionRecovery.MaximumRetries);
+                    _status.Text = retryDetail;
                     _screens.Children.Clear();
-                    BeginReconnect(signingIn, still);
+                    BeginReconnect(signingIn, still, retryDetail);
                     still = null;
                     await Task.Delay(delay.Value, lifetime.Token);
                 }
@@ -527,21 +548,10 @@ internal sealed partial class SessionWindow : Window
         catch (Exception error)
         {
             _terminalNotice = error is RemoteSessionEndedException;
+            if (!_terminalNotice)
+                _lastErrorDetails = ConnectionErrorDetails.Capture(error, "connect", log?.ActivityId);
             log?.Record(SessionEvent.Failed, error);
-            _status.Text = error switch
-            {
-                RemoteSessionEndedException { Reason: SessionEndReason.ReplacedByViewer } => Strings.Get("Desktop.Replaced"),
-                RemoteSessionEndedException => Strings.Get("Desktop.Ended"),
-                NotSupportedException unsupported when unsupported.Message == Strings.Get("Viewer.CodecUnavailable") => unsupported.Message,
-                UdpMediaUnavailableException => Strings.Get("Desktop.UdpError"),
-                HostAdmissionException { Reason: "takeover-cancel-v5" } => Strings.Get("Desktop.TakeoverCancelled"),
-                HostAdmissionException { Reason: "admission-busy-v5" or "admission-pending-v5" } => Strings.Get("Desktop.Busy"),
-                HostAdmissionException { Reason: "admission-rdp-takeover-failed-v1" } => Strings.Get("Desktop.RdpError"),
-                HostAdmissionException { Reason: "admission-stale-v5" } => Strings.Get("Desktop.Stale"),
-                HostConsentRejectedException => Strings.Get("Desktop.Denied"),
-                System.Security.Authentication.AuthenticationException => Strings.Get("Desktop.AuthFailed"),
-                _ => Strings.Format("Desktop.ConnectFailed", error.GetType().Name)
-            };
+            _status.Text = DescribeConnectionError(error);
             if (smoke is not null) Console.Error.WriteLine(error.GetType().Name + " " + error.StackTrace);
             return 1;
         }
@@ -642,7 +652,12 @@ internal sealed partial class SessionWindow : Window
                 RequestVideoScaling = smoke is null,
                 RequestVideoPause = smoke is null,
                 RequestedVideoProfile = smoke is null ? DesktopVideoOptions.Profile(initial) : null,
-                RequestedInitialVideoSettings = smoke is null ? DesktopVideoOptions.Settings(requested) : null,
+                RequestedInitialVideoSettings = smoke is null
+                    ? (requested.AutomaticVideoQuality
+                        ? AutomaticVideoQuality.Initial(requested.FramesPerSecond, requested.Bitrate, 1,
+                            requested.AutomaticResolutionReduction, requested.AutomaticQualityPreference)
+                        : DesktopVideoOptions.Settings(requested))
+                    : null,
                 AudioQuality = defaults.AudioQuality,
                 OfferHevc = offerHevc,
                 OfferHevcHdr = offerHdr,
@@ -685,6 +700,18 @@ internal sealed partial class SessionWindow : Window
             var networkDiagnostics = new Core.Diagnostics.NetworkDiagnosticRecorder();
             client.ConnectionStepChanged += networkDiagnostics.RecordConnectionStep;
             client.IceRecoveryDiagnostic += networkDiagnostics.RecordIceDiagnostic;
+            client.PhaseChanged += phase => Dispatcher.UIThread.Post(() =>
+            {
+                if (_current != active || active is null || active.Token.IsCancellationRequested) return;
+                _status.Text = phase switch
+                {
+                    ConnectionPhase.Connecting => Strings.Get("Viewer.StatusConnecting"),
+                    ConnectionPhase.Authenticating => Strings.Get("Viewer.StatusAuthenticating"),
+                    ConnectionPhase.AwaitingApproval => Strings.Get("Viewer.StatusAwaitingApproval"),
+                    ConnectionPhase.Negotiating => Strings.Get("Viewer.StatusNegotiating"),
+                    _ => _status.Text
+                };
+            });
             using var attempt = active = new DesktopAttempt(client, surface, a => Dispatcher.UIThread.Post(a), Ready, smoke?.Frames ?? 0,
                 syncClipboard: smoke is null && _clipboard.IsChecked == true)
             {
@@ -735,7 +762,9 @@ internal sealed partial class SessionWindow : Window
                     _fileStatus.Text = Strings.Get("Desktop.FilesAvailable");
                 }
             };
-            windows = new DisplayWindows(this, attempt);
+            windows = new DisplayWindows(this, attempt,
+                remoteShortcuts: () => _shortcuts.SelectedIndex == (int)WindowsShortcutMode.Remote,
+                focusToolbar: () => _video.FocusToolbar?.Invoke());
             windows.TrackVisibility();
             using var registration = lifetime.Token.Register(attempt.Stop);
             _current = attempt;
@@ -792,12 +821,21 @@ internal sealed partial class SessionWindow : Window
                         _library.PendingPassword(LoadLogin(), _selectedLogin, user) == password;
                     async Task<bool> ConfirmFirstContact(string presented, CancellationToken ct) =>
                         await Confirm(presented, ct) && StillSelected();
+                    string? deviceCredential = null;
+                    try { deviceCredential = PasswordLoginSettings.ReadDeviceCredential(endpoint.ToString()); }
+                    catch (Exception error) when (CredentialError(error)) { }
                     await client.ConnectWithPassword(host, port, pin, user, password,
                         (presented, ct) => route is not null && !route.MatchesFingerprint(presented)
                             ? Task.FromResult(false) : Dispatcher.UIThread.InvokeAsync(() => ConfirmFirstContact(presented, ct)),
                         attempt.Token, reconnectOnly: approved is not null,
                         confirmTakeover: approved is not null ? null : ct => ConfirmTakeover(attempt, false, ct),
-                        confirmRdpTakeover: approved is not null ? null : ct => ConfirmTakeover(attempt, true, ct));
+                        confirmRdpTakeover: approved is not null ? null : ct => ConfirmTakeover(attempt, true, ct),
+                        deviceCredential: deviceCredential);
+                    if (client.IssuedDeviceCredential is { Length: > 0 } issued)
+                    {
+                        try { PasswordLoginSettings.SaveDeviceCredential(endpoint.ToString(), issued); }
+                        catch (Exception error) when (CredentialError(error)) { }
+                    }
                     attempt.Token.ThrowIfCancellationRequested();
                     if (!StillSelected()) throw new System.Security.Authentication.AuthenticationException("Pending login revoked");
                     if (client.SignInGrant is null &&
@@ -847,11 +885,16 @@ internal sealed partial class SessionWindow : Window
                     _changeQuality = (next, target) =>
                     {
                         if (_current != attempt || attempt.Token.IsCancellationRequested) return;
-                        if (!attempt.RequestQuality(target, next.AutomaticVideoQuality, next.AutomaticResolutionReduction))
+                        var applied = next.AutomaticVideoQuality
+                            ? AutomaticVideoQuality.Initial(target.FramesPerSecond, target.Bitrate, target.Generation,
+                                next.AutomaticResolutionReduction, next.AutomaticQualityPreference)
+                            : target;
+                        if (!attempt.RequestQuality(applied, next.AutomaticVideoQuality, next.AutomaticResolutionReduction, next.AutomaticQualityPreference))
                         {
                             _status.Text = Strings.Get("Desktop.NotReady");
                             return;
                         }
+                        if (next.AutomaticVideoQuality) attempt.AutomaticCeiling = target;
                         if (requested.Zoom != next.Zoom) ApplyZoom(next.Zoom);
                         requested = next;
                         LoadDraft(next);
@@ -866,7 +909,7 @@ internal sealed partial class SessionWindow : Window
                         attempt.WallpaperReceived = (jpeg, digest) =>
                             pendingWallpaper = StoreWallpaper(wallpaperId, fingerprint, jpeg, digest);
                     }
-                    if (preview is ThumbnailSourceMode.Automatic or ThumbnailSourceMode.Manual &&
+                    if (preview != ThumbnailSourceMode.Off &&
                         !differentUser && selectedHost is Guid desktopId && !client.SignInGrant.HasValue &&
                         !client.SupportsLockedConsoleSas && !client.EndAfterSignIn)
                     {
@@ -959,6 +1002,7 @@ internal sealed partial class SessionWindow : Window
                 _fileStatus.IsVisible = _cancelTransfer.IsVisible = false;
                 _fileStatus.Text = "";
                 _video.IsVisible = false;
+                _displayUnavailable.IsVisible = false;
                 surface.RichInput = null;
                 surface.PointerMove = null;
                 surface.PreparePointerAction = null;
@@ -994,6 +1038,8 @@ internal sealed partial class SessionWindow : Window
                     active.InputBlockedForReconnect = false;
                     if (IsActive) _video.Surface.FocusInput();
                 }
+                _displayUnavailable.IsVisible = state.Unavailable;
+                _video.IsVisible = !state.Unavailable;
                 _status.Text = state.Unavailable ? Strings.Get("Desktop.DisplayMissing") : active.BitmapFrames > 0 ? Strings.Get("Desktop.Bitmap") : Strings.Get("Desktop.Connected");
                 if (saveFailed) _status.Text += Strings.Get("Desktop.SaveWarning");
                 _capturePreview.IsVisible = active.ThumbnailReceived is not null && active.BitmapFrames > 0;
@@ -1149,12 +1195,73 @@ internal sealed partial class SessionWindow : Window
     private async Task<bool> Confirm(string pin, CancellationToken ct) =>
         await Prompt(Strings.Get("Desktop.VerifyPin"), pin, null, ct);
 
+    private static string DescribeConnectionError(Exception error) => error switch
+    {
+        RemoteSessionEndedException { Reason: SessionEndReason.ReplacedByViewer } => Strings.Get("Desktop.Replaced"),
+        RemoteSessionEndedException { Reason: SessionEndReason.WindowsLocked } => Strings.Get("Viewer.SessionEndedLocked"),
+        RemoteSessionEndedException { Reason: SessionEndReason.WindowsSessionChanged } => Strings.Get("Viewer.SessionEndedSessionChanged"),
+        RemoteSessionEndedException { Reason: SessionEndReason.MaximumDuration } => Strings.Get("Viewer.SessionEndedMaxDuration"),
+        RemoteSessionEndedException { Reason: SessionEndReason.InputIdleTimeout } => Strings.Get("Viewer.SessionEndedIdle"),
+        RemoteSessionEndedException => Strings.Get("Desktop.Ended"),
+        NotSupportedException unsupported when unsupported.Message == Strings.Get("Viewer.CodecUnavailable") => unsupported.Message,
+        UdpMediaUnavailableException => Strings.Get("Desktop.UdpError"),
+        HostAdmissionException { Reason: "takeover-cancel-v5" } => Strings.Get("Desktop.TakeoverCancelled"),
+        HostAdmissionException { Reason: "admission-busy-v5" or "admission-pending-v5" } => Strings.Get("Desktop.Busy"),
+        HostAdmissionException { Reason: "admission-rdp-takeover-failed-v1" } => Strings.Get("Desktop.RdpError"),
+        HostAdmissionException { Reason: "admission-rdp-taken-over-v1" } => Strings.Get("Viewer.RdpTakenOver"),
+        HostAdmissionException { Reason: "admission-stale-v5" } => Strings.Get("Desktop.Stale"),
+        HostAdmissionException { Reason: "admission-rate-limited-v5" } => Strings.Get("Viewer.RateLimited"),
+        HostAdmissionException { Reason: "admission-desktop-unavailable-v5" } => Strings.Get("Viewer.DesktopUnavailable"),
+        HostAdmissionException { Reason: "locked-console-unsupported-v1" } => Strings.Get("Viewer.LockedConsoleUnsupported"),
+        HostAdmissionException { Reason: "locked-console-occupied-v1" } => Strings.Get("Viewer.LockedConsoleOccupied"),
+        HostConsentRejectedException => Strings.Get("Desktop.Denied"),
+        FullControlInputUnavailableException => Strings.Get("Viewer.FullControlUnavailable"),
+        DirectAddressFamilyUnavailableException => Strings.Get("Viewer.AddressFamilyUnavailable"),
+        RequiredConnectionPathUnavailableException => Strings.Get("Viewer.RequiredPathUnavailable"),
+        System.Security.Authentication.AuthenticationException => Strings.Get("Desktop.AuthFailed"),
+        _ => Strings.Format("Desktop.ConnectFailed", error.GetType().Name)
+    };
+
     private async Task<TotpAnswer?> Totp(CancellationToken ct, bool persistent)
     {
+        ct.ThrowIfCancellationRequested();
         var code = new TextBox { MaxLength = 6, PasswordChar = '●' };
+        var errorText = new TextBlock { Foreground = Brushes.IndianRed, FontSize = 12, IsVisible = false };
         var remember = new CheckBox { Content = Strings.Get("Desktop.RememberOtp"), IsVisible = persistent };
-        var form = new StackPanel { Spacing = 8, Children = { code, remember } };
-        return await Prompt(Strings.Get("Desktop.Otp"), "", form, ct) ? new(code.Text ?? "", persistent && remember.IsChecked == true) : null;
+        var yes = new Button { Content = Strings.Get("Desktop.Verify"), IsDefault = true };
+        var no = new Button { Content = Strings.Get("Common.Cancel"), IsCancel = true };
+        var panel = new StackPanel
+        {
+            Margin = new Thickness(20), Spacing = 12,
+            Children =
+            {
+                new TextBlock { Text = Strings.Get("Desktop.Otp"), FontWeight = FontWeight.SemiBold, TextWrapping = TextWrapping.Wrap },
+                new TextBlock { Text = Strings.Get("Admission.EnterTotp"), TextWrapping = TextWrapping.Wrap },
+                code, errorText, remember,
+                new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Spacing = 12, Children = { no, yes } }
+            }
+        };
+        var dialog = new Window
+        {
+            Title = Strings.Get("Desktop.Otp"), Width = 420, SizeToContent = SizeToContent.Height,
+            CanResize = false, WindowStartupLocation = WindowStartupLocation.CenterOwner, Content = panel
+        };
+        yes.Click += (_, _) =>
+        {
+            if (!TotpExchange.IsCode(code.Text ?? ""))
+            {
+                errorText.Text = Strings.Get("Admission.InvalidTotp");
+                errorText.IsVisible = true;
+                code.Focus();
+                return;
+            }
+            dialog.Close(true);
+        };
+        no.Click += (_, _) => dialog.Close(false);
+        dialog.Opened += (_, _) => code.Focus();
+        using var registration = ct.Register(() => Dispatcher.UIThread.Post(() => { if (dialog.IsVisible) dialog.Close(false); }));
+        return await dialog.ShowDialog<bool>(this) && !ct.IsCancellationRequested
+            ? new(code.Text ?? "", persistent && remember.IsChecked == true) : null;
     }
 
     private async Task<bool> Prompt(string title, string text, Control? field, CancellationToken ct, string? accept = null, Window? owner = null)

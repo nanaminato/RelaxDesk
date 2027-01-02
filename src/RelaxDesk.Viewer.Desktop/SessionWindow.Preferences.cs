@@ -106,6 +106,7 @@ internal sealed partial class SessionWindow
         "50 MiB/s", "100 MiB/s", "250 MiB/s", Strings.Get("Viewer.FileRateUnlimited"));
     private readonly CheckBox _reorder = Check("AdaptiveVideoReorder");
     private readonly Numbers _parity = new([0, 3, 6], value => Strings.Get("Viewer.PredictionParity" + (value == 0 ? "Off" : value.ToString())));
+    private readonly Numbers _clipboardLimitChoice = new([128, 256, 512, 1024], value => value.ToString());
     private ViewerPreferences _draft = ViewerPreferences.OfficeDefaults;
     private bool _loadingDraft;
 
@@ -127,7 +128,7 @@ internal sealed partial class SessionWindow
         _priority.SelectionChanged += (_, _) => UpdateMode();
         foreach (var input in new ComboBox[] { _pictureMode, _resolution, _priority, _chroma, _fps, _bitrate,
             _adaptivePreference, _encoder, _filter, _shortcuts, _decoder, _rate, _qp, _gop, _network, _fileRate,
-            _parity, _audioQuality, _preset })
+            _parity, _clipboardLimitChoice, _audioQuality, _preset })
         {
             input.Background = Brush.Parse(_palette.Surface);
             input.BorderBrush = Brush.Parse(_palette.Surface == "#FFFFFF" ? "#D6D6D6" : _palette.Border);
@@ -174,7 +175,7 @@ internal sealed partial class SessionWindow
     private Control[] AdvancedOptions() => [
         Pair(Option(_rate, "VideoRateControl"), Option(_qp, "VideoQualityQp")), Option(_gop, "VideoGop"), _qsv,
         Pair(Option(_network, "MediaTransport"), Option(_fileRate, "FileRateLimit")), _reorder,
-        Option(_parity, "PredictionParityBudget"), _resetPin
+        Pair(Option(_parity, "PredictionParityBudget"), Option(_clipboardLimitChoice, "ClipboardFileLimit")), _resetPin
     ];
 
     private void LoadDraft(ViewerPreferences value)
@@ -212,6 +213,7 @@ internal sealed partial class SessionWindow
             _fileRate.SelectedIndex = value.FileRate;
             _reorder.IsChecked = value.AdaptiveVideoReorder;
             _parity.Value = value.PredictionParityBudgetPercent;
+            _clipboardLimitChoice.Value = value.ClipboardFileLimit;
         }
         finally { _loadingDraft = false; }
     }
@@ -238,6 +240,6 @@ internal sealed partial class SessionWindow
         DecodeMode = (VideoDecodeMode)_decoder.SelectedIndex, VideoRateControl = (VideoRateControlPreference)_rate.SelectedIndex,
         VideoQualityQp = _qp.IsEnabled ? _qp.Value : 0, VideoGopSeconds = _gop.Value, QsvIntraRefresh = _qsv.IsChecked == true,
         Network = _network.SelectedIndex, FileRate = _fileRate.SelectedIndex, AdaptiveVideoReorder = _reorder.IsChecked == true,
-        PredictionParityBudgetPercent = _parity.Value
+        PredictionParityBudgetPercent = _parity.Value, ClipboardFileLimit = _clipboardLimitChoice.Value
     });
 }

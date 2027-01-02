@@ -1,7 +1,9 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Input.Platform;
 using Avalonia.Layout;
 using Avalonia.Media;
+using RelaxDesk.Core.Connection;
 using RelaxDesk.Core.Localization;
 using RelaxDesk.Windows.Connection;
 using Avalonia.Threading;
@@ -11,6 +13,7 @@ namespace RelaxDesk.Viewer.Desktop;
 internal sealed partial class SessionWindow
 {
     private bool _connectionFailed;
+    private ConnectionErrorDetails? _lastErrorDetails;
 
     private void ReopenFailedDevice(bool edit)
     {
@@ -39,19 +42,22 @@ internal sealed partial class SessionWindow
             Stretch = Stretch.UniformToFill, Opacity = .42, Effect = new BlurEffect { Radius = 22 },
             RenderTransform = new ScaleTransform(1.08, 1.08)
         };
-        var icon = Glyph("\uE7F4", 26);
-        icon.Foreground = Brush.Parse(_palette.Accent);
+        bool dark = RequestedThemeVariant == Avalonia.Styling.ThemeVariant.Dark;
+        var dangerText = Brush.Parse(dark ? "#FF99A4" : "#C42B1C");
+        var dangerSurface = Brush.Parse(dark ? "#442726" : "#FDE7E9");
+        var icon = Glyph(connecting ? "\uE7F4" : "\uEA39", 26);
+        icon.Foreground = connecting ? Brush.Parse(_palette.Accent) : dangerText;
         icon.HorizontalAlignment = HorizontalAlignment.Center;
         icon.VerticalAlignment = VerticalAlignment.Center;
         var secondary = Brush.Parse(_palette.Secondary);
         var message = new TextBlock
         {
             Text = _status.Text, TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap,
-            Foreground = secondary, FontSize = 13
+            Foreground = connecting ? secondary : dangerText, FontSize = 13
         };
         var indicator = new Grid { Width = 74, Height = 74, HorizontalAlignment = HorizontalAlignment.Center };
         indicator.Children.Add(new Border { Width = 62, Height = 62, CornerRadius = new(31), Child = icon,
-            Background = Brush.Parse(_palette.Selection) });
+            Background = connecting ? Brush.Parse(_palette.Selection) : dangerSurface });
         if (connecting)
         {
             var rotation = new RotateTransform();
@@ -66,22 +72,58 @@ internal sealed partial class SessionWindow
             ring.DetachedFromVisualTree += (_, _) => timer.Stop();
             indicator.Children.Add(ring);
         }
+        var cardContent = new StackPanel { Children =
+        {
+            indicator,
+            new TextBlock { Text = device.Name, TextAlignment = TextAlignment.Center, FontSize = 20,
+                FontWeight = FontWeight.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new(0, 14, 0, 2) },
+            new TextBlock { Text = device.Endpoint?.ToString() ?? device.Relay?.DeviceId,
+                Foreground = secondary, FontSize = 12.5, TextAlignment = TextAlignment.Center,
+                TextTrimming = TextTrimming.CharacterEllipsis, Margin = new(0, 0, 0, 16) },
+            new ProgressBar { Width = 220, Height = 4, IsIndeterminate = connecting, IsVisible = connecting,
+                HorizontalAlignment = HorizontalAlignment.Center, Margin = new(0, 0, 0, 12) },
+            message
+        }};
+        if (!connecting && _lastErrorDetails is { } details)
+        {
+            var report = details.Report();
+            var copyFeedback = new TextBlock { FontSize = 11.5, Foreground = secondary, VerticalAlignment = VerticalAlignment.Center };
+            var copy = new Button { Content = Strings.Get("Viewer.CopyErrorDetails") };
+            copy.Click += async (_, _) =>
+            {
+                if (TopLevel.GetTopLevel(this)?.Clipboard is { } clipboard)
+                {
+                    var text = report.Length > 2048 ? report[..2048] : report;
+                    await clipboard.SetTextAsync(text);
+                    copyFeedback.Text = Strings.Get("Common.Copied");
+                }
+            };
+            var reportBox = new TextBox
+            {
+                Text = report, IsReadOnly = true, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap,
+                MaxHeight = 140, FontFamily = new FontFamily("Consolas, Cascadia Mono, monospace"), FontSize = 11.5
+            };
+            var expander = new Expander
+            {
+                Header = Strings.Get("Viewer.ErrorDetails"), Margin = new(0, 14, 0, 0),
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                Content = new StackPanel
+                {
+                    Spacing = 8,
+                    Children =
+                    {
+                        reportBox,
+                        new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { copy, copyFeedback } }
+                    }
+                }
+            };
+            cardContent.Children.Add(expander);
+        }
         var card = new Border
         {
             MaxWidth = 420, Margin = new(24, 16), CornerRadius = new(12), Padding = new(32, 22),
             HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
-            Child = new StackPanel { Children =
-            {
-                indicator,
-                new TextBlock { Text = device.Name, TextAlignment = TextAlignment.Center, FontSize = 20,
-                    FontWeight = FontWeight.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new(0, 14, 0, 2) },
-                new TextBlock { Text = device.Endpoint?.ToString() ?? device.Relay?.DeviceId,
-                    Foreground = secondary, FontSize = 12.5, TextAlignment = TextAlignment.Center,
-                    TextTrimming = TextTrimming.CharacterEllipsis, Margin = new(0, 0, 0, 16) },
-                new ProgressBar { Width = 220, Height = 4, IsIndeterminate = connecting, IsVisible = connecting,
-                    HorizontalAlignment = HorizontalAlignment.Center, Margin = new(0, 0, 0, 12) },
-                message
-            }}
+            Child = cardContent
         };
         backdrop.PropertyChanged += (_, e) =>
         {

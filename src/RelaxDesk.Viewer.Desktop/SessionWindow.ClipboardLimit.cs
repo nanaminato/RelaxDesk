@@ -63,7 +63,7 @@ internal sealed partial class SessionWindow
             {
                 if (!_close.IsPointerOver && e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) BeginMoveDrag(e);
             };
-            if (owner.Screens.ScreenFromWindow(owner) is { } screen)
+            if ((owner.Screens.ScreenFromWindow(owner) ?? owner.Screens.Primary) is { } screen)
             {
                 WindowStartupLocation = WindowStartupLocation.Manual;
                 var area = screen.WorkingArea;

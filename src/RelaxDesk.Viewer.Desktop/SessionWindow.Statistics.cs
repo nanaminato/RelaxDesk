@@ -33,6 +33,8 @@ internal sealed partial class SessionWindow
         void Refresh(object? sender, EventArgs args)
         {
             if (_current != attempt || attempt.Token.IsCancellationRequested) return;
+            var paths = client.ReadConfirmedPaths() ?? client.ReadSessionPaths();
+            RefreshToolbarPath(paths.Describe(), paths.Describe(includeTransport: true));
             UpdateRefreshOffer(attempt);
             if (_sessionMenu.IsOpen && !_qualityMenu.IsOpen) _refreshQuality?.Invoke();
             var counters = attempt.Metrics.ReadCounters();
@@ -50,12 +52,11 @@ internal sealed partial class SessionWindow
             var codec = attempt.VideoPath.Read()?.CompactLabel();
             var suffix = string.IsNullOrEmpty(codec) ? "" : $"   ·   {codec}";
             _hud.Text = $"{media}   ·   {timing}{suffix}\n{client.Latency.Hud(Strings.Get)}";
-            var paths = client.ReadConfirmedPaths() ?? client.ReadSessionPaths();
             ToolTip.SetTip(_statistics, $"{paths.Describe(includeTransport: true)}\n{media}{suffix}\n{timing}");
             ToolTip.SetTip(_hud, _hud.Text);
         }
         Refresh(null, EventArgs.Empty);
-        _hudTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+        _hudTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
         _hudTimer.Tick += Refresh;
         _hudTimer.Start();
         _openStatistics = () =>

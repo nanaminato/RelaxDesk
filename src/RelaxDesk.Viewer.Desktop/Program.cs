@@ -12,6 +12,16 @@ internal sealed class Program : Application
     [STAThread]
     public static int Main(string[] args)
     {
+        AppDomain.CurrentDomain.UnhandledException += (_, e) =>
+        {
+            try
+            {
+                var dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RelaxDesk.Viewer.Desktop");
+                Directory.CreateDirectory(dir);
+                File.AppendAllText(Path.Combine(dir, "viewer-crash.log"), $"[{DateTimeOffset.Now:O}] {e.ExceptionObject}{Environment.NewLine}");
+            }
+            catch { }
+        };
         if (args is ["--language", var code, .. var remaining])
         {
             if (!LocalizationManager.Current.SetLanguage(code, persist: false))

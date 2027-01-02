@@ -108,7 +108,7 @@ internal sealed partial class DesktopAttempt(SessionClient client, NativeVideoSu
     internal Action<BitmapThumbnail>? ThumbnailReceived { get; set; }
     internal H264444Codec? Chroma { get; init; }
     internal Hevc444Codec? HevcChroma { get; init; }
-    internal AutomaticQualityPreference QualityPreference { get; init; }
+    internal AutomaticQualityPreference QualityPreference { get; set; }
     internal int ClipboardFileLimit { get; init; } = RelaxDesk.Core.Clipboard.ClipboardFiles.DefaultMaximumEntries;
     internal int FileRate { get; init; }
     internal bool VerticalSync { get; init; }
@@ -361,9 +361,12 @@ internal sealed partial class DesktopAttempt(SessionClient client, NativeVideoSu
     {
         var counters = Metrics.ReadCounters();
         var network = client.ReadVideoNetworkStatistics();
+        int cpuLimitedHeight = VideoPath.Read()?.Status is { SoftwarePacingLimited: true }
+            ? CurrentMaximumHeight ?? (FrameHeight > 0 ? FrameHeight : 0) : 0;
         var sample = new ConnectionQualitySample(counters.ElapsedSeconds, rtt, Received, counters.ApplicationBytes,
             Interlocked.Read(ref _skipped), client.VideoTransportRevision, client.HostVideoQueue, network?.HostSend,
-            UsesDatagramVideo: network is not null, Relay: client.ReadSessionPaths().Video is SessionPath.Relay or SessionPath.RelayQuic);
+            UsesDatagramVideo: network is not null, Relay: client.ReadSessionPaths().Video is SessionPath.Relay or SessionPath.RelayQuic,
+            CpuLimitedHeight: cpuLimitedHeight);
         Files?.ObserveLink(rtt, sample.ViewerDrops + (sample.HostQueue?.Dropped ?? 0));
         lock (_order)
         {
@@ -424,13 +427,15 @@ internal sealed partial class DesktopAttempt(SessionClient client, NativeVideoSu
     internal bool RequestQuality(int fps, int bitrate, bool automatic = false) =>
         RequestQuality(automatic ? AutomaticCeiling : new(fps, bitrate, 1, CurrentMaximumHeight), automatic);
 
-    internal bool RequestQuality(VideoSettings? desired, bool automatic, bool? allowReduction = null)
+    internal bool RequestQuality(VideoSettings? desired, bool automatic, bool? allowReduction = null,
+        AutomaticQualityPreference? preference = null)
     {
         lock (_order)
         {
             if (_stopping || _settings is not { Ready: true } settings) return false;
             if (desired is null || desired.MaximumHeight is not null && !client.SupportsVideoScaling) return false;
             if (allowReduction.HasValue) AllowResolutionReduction = allowReduction.Value;
+            if (preference.HasValue) QualityPreference = preference.Value;
             _lossProtection = new();
             _adaptiveHeight = null;
             _qualityGoal = desired;
@@ -1120,6 +1125,19 @@ internal sealed partial class DesktopAttempt(SessionClient client, NativeVideoSu
                     case VideoStallAction.Rebind:
                         if (client.BeginVideoRebind(_sequence + 1))
                             Queue(sequence => new("keyframe-v2", sequence, Text: TcpVideoRebindProtocol.Capability));
+                        break;
+                    case VideoStallAction.SlowReply:
+                        if (_settings is { Ready: true } stallSettings && MediaProtocol.IsStandardVideo(_presentedCodec))
+                        {
+                            var current = stallSettings.Current;
+                            var lowered = current with
+                            {
+                                FramesPerSecond = Math.Min(current.FramesPerSecond, 30),
+                                Bitrate = Math.Max(1_000_000, current.Bitrate / 2)
+                            };
+                            if (lowered != current)
+                                ChangeQuality(stallSettings, lowered.FramesPerSecond, lowered.Bitrate, lowered.MaximumHeight);
+                        }
                         break;
                     case VideoStallAction.Reconnect:
                         throw new VideoStallException();

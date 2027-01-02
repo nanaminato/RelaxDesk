@@ -202,6 +202,14 @@ internal sealed partial class SessionWindow
             try { await _presence.Refresh(_entries.Where(entry => _sessions.GetValueOrDefault(entry.Id)?._current?.InputReady != true).ToArray(), UpdateBadges, cancellation); }
             catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
         }
+        void OnNetworkChanged(object? sender, EventArgs e) => Avalonia.Threading.Dispatcher.UIThread.Post(() => _ = Scan());
+        System.Net.NetworkInformation.NetworkChange.NetworkAddressChanged += OnNetworkChanged;
+        System.Net.NetworkInformation.NetworkChange.NetworkAvailabilityChanged += OnNetworkChanged;
+        Closed += (_, _) =>
+        {
+            System.Net.NetworkInformation.NetworkChange.NetworkAddressChanged -= OnNetworkChanged;
+            System.Net.NetworkInformation.NetworkChange.NetworkAvailabilityChanged -= OnNetworkChanged;
+        };
         var buttons = new Dictionary<string, Button>();
         Button ActionButton(string label, Action action)
         {
@@ -623,6 +631,7 @@ internal sealed partial class SessionWindow
             };
             ToolTip.SetTip(badge.Panel, text);
             AutomationProperties.SetHelpText(badge.Tile, text);
+            badge.Tile.Opacity = key == "Offline" ? 0.6 : 1.0;
         }
         UpdateDetails();
     }
@@ -791,10 +800,18 @@ internal sealed partial class SessionWindow
         {
             if (entry is not null)
             {
-                var bytes = ComputerConnectionFile.From(entry, null).Encode();
+                string? fallbackPin = null;
+                if (entry.VerifiedHostFingerprint is null)
+                {
+                    try { fallbackPin = PasswordLoginSettings.ReadServerPin(entry.TrustKey); }
+                    catch (Exception error) when (CredentialError(error)) { }
+                }
+                var bytes = ComputerConnectionFile.From(entry, fallbackPin).Encode();
+                var safeName = string.Concat(entry.Name.Select(ch => Path.GetInvalidFileNameChars().Contains(ch) ? '_' : ch)).Trim();
+                if (string.IsNullOrWhiteSpace(safeName)) safeName = "RelaxDesk";
                 using var target = await StorageProvider.SaveFilePickerAsync(new()
                 {
-                    Title = Label("ExportConnection"), FileTypeChoices = [type], SuggestedFileName = "RelaxDesk.relaxdesk.json"
+                    Title = Label("ExportConnection"), FileTypeChoices = [type], SuggestedFileName = safeName + ".relaxdesk.json"
                 });
                 if (target is null) return;
                 await using var output = await target.OpenWriteAsync();

@@ -53,6 +53,8 @@ internal sealed partial class SessionWindow
         private readonly TranslateTransform _slide = new();
         private readonly TranslateTransform _float = new();
         private readonly Border _card;
+        private readonly TextBlock _icon;
+        private readonly Border _badge;
         private long _opened;
         private long? _finished;
 
@@ -66,10 +68,10 @@ internal sealed partial class SessionWindow
             var colors = owner._palette;
             Title = LabelFor(sending ? "Sending" : "Receiving");
             Width = 412;
-            var icon = Glyph(sending ? "\uE898" : "\uE896", 15);
+            var icon = _icon = Glyph(sending ? "\uE898" : "\uE896", 15);
             icon.Foreground = _percent.Foreground = Brush.Parse(colors.Accent);
             icon.RenderTransform = _float;
-            var badge = new Border { Width = 34, Height = 34, CornerRadius = new(17),
+            var badge = _badge = new Border { Width = 34, Height = 34, CornerRadius = new(17),
                 Margin = new(0, 0, 12, 0), Background = Brush.Parse(colors.Selection), Child = icon };
             _detail.Foreground = Brush.Parse(colors.Secondary);
             _bar.Foreground = Brush.Parse(colors.Accent);
@@ -96,7 +98,11 @@ internal sealed partial class SessionWindow
             _cancel.Click += (_, _) => { paste.Cancel(); Refresh(); };
             _timer.Tick += (_, _) => Refresh();
             Opened += (_, _) => { _opened = Environment.TickCount64; _timer.Start(); Refresh(); };
-            Closed += (_, _) => _timer.Stop();
+            Closed += (_, _) =>
+            {
+                _timer.Stop();
+                if (_paste.Current.State is Phase.Transferring or Phase.Verifying) _paste.Cancel();
+            };
         }
 
         private void Refresh()
@@ -133,7 +139,11 @@ internal sealed partial class SessionWindow
             _float.Y = transferring ? Math.Sin(elapsed / 180d) * 2 : 0;
             _slide.Y = 16 * Math.Max(0, 1 - elapsed / 200d);
             if (transferring || _bar.IsIndeterminate) return;
-            _bar.Foreground = state.State == Phase.Ready ? Brushes.SeaGreen : Brushes.IndianRed;
+            bool ok = state.State == Phase.Ready;
+            _bar.Foreground = ok ? Brushes.SeaGreen : Brushes.IndianRed;
+            _icon.Text = state.State switch { Phase.Ready => "\uE73E", Phase.Cancelled => "\uE711", _ => "\uE783" };
+            _icon.Foreground = ok ? Brushes.SeaGreen : Brushes.IndianRed;
+            _badge.Background = ok ? Brush.Parse("#DFF6DD") : Brush.Parse("#FDE7E9");
             _finished ??= now;
             var exit = now - _finished.Value - (state.State == Phase.Failed ? 4000 : 1200);
             if (exit >= 150) Close();

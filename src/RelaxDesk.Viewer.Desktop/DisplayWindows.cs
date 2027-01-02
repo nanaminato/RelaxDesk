@@ -10,7 +10,8 @@ using RelaxDesk.Windows.Viewer;
 namespace RelaxDesk.Viewer.Desktop;
 
 // A shared canvas has one decoder. Each window owns only an HWND and a crop.
-internal sealed class DisplayWindows(Window owner, DesktopAttempt attempt, bool interactive = true)
+internal sealed class DisplayWindows(Window owner, DesktopAttempt attempt, bool interactive = true,
+    Func<bool>? remoteShortcuts = null, Action? focusToolbar = null)
 {
     internal sealed record Layout(PixelPoint Position, Size Size, WindowState State);
 
@@ -162,7 +163,7 @@ internal sealed class DisplayWindows(Window owner, DesktopAttempt attempt, bool 
         var region = view.Region;
         attempt.AddCursorTarget(surface);
         surface.SetVideoSize(region.VideoRegion.Width, region.VideoRegion.Height);
-        surface.LetWindowsHandleKey = new ShortcutRouting(() => false).IsLocal;
+        surface.LetWindowsHandleKey = new ShortcutRouting(remoteShortcuts ?? (() => false)).IsLocal;
         surface.InputFocusLost = attempt.Release;
         surface.InputCaptureLost = attempt.ReleaseButtons;
         surface.RenderInvalidated = attempt.Redraw;
@@ -172,7 +173,12 @@ internal sealed class DisplayWindows(Window owner, DesktopAttempt attempt, bool 
             if (!view.Retired && view.Ready)
                 view.Window.WindowState = view.Window.WindowState == WindowState.FullScreen ? WindowState.Normal : WindowState.FullScreen;
         };
-        view.Video.FocusToolbar = () => { if (!_ended) owner.Activate(); };
+        view.Video.FocusToolbar = () =>
+        {
+            if (_ended) return;
+            owner.Activate();
+            focusToolbar?.Invoke();
+        };
         view.Window.Deactivated += (_, _) =>
         {
             if (!view.Ready || view.Retired) return;

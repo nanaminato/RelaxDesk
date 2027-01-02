@@ -14,6 +14,11 @@ namespace RelaxDesk.Viewer.Desktop;
 internal sealed partial class SessionWindow
 {
     private readonly Popup _reconnect = new() { Placement = PlacementMode.Center, IsLightDismissEnabled = false };
+    private readonly TextBlock _reconnectDetail = new()
+    {
+        TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap, FontSize = 12.5,
+        Margin = new(0, 6, 0, 0)
+    };
     private Bitmap? _still;
 
     private void SizeReconnect()
@@ -23,9 +28,12 @@ internal sealed partial class SessionWindow
         _reconnect.Height = Math.Max(1, _canvas.Bounds.Height);
     }
 
-    private void BeginReconnect(bool signingIn, DesktopAttempt.Still? frame)
+    private void BeginReconnect(bool signingIn, DesktopAttempt.Still? frame, string? detail = null)
     {
         if (!_toolbarActive || !IsVisible || _closing) return;
+        _reconnectDetail.Foreground = Brush.Parse(_palette.Secondary);
+        _reconnectDetail.Text = detail ?? "";
+        _reconnectDetail.IsVisible = !string.IsNullOrEmpty(detail);
         if (_reconnect.Child is not null)
         {
             _reconnect.IsOpen = true;
@@ -60,6 +68,7 @@ internal sealed partial class SessionWindow
                 new TextBlock { Text = Strings.Get(signingIn ? "Viewer.WaitingForDesktop" : "Viewer.Reconnecting"),
                     TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap, FontSize = 16,
                     FontWeight = FontWeight.SemiBold, Foreground = Brush.Parse(_palette.Text) },
+                _reconnectDetail,
                 new ProgressBar { IsIndeterminate = true, Height = 4, Margin = new(0, 15, 0, 18) },
                 cancel
             }}

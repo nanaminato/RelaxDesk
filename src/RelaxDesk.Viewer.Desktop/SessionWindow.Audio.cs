@@ -31,9 +31,17 @@ internal sealed partial class SessionWindow
                     !capture.HasSentCurrentCapture ? "Microphone.Starting" :
                     mic!.Muted ? "Microphone.Muted" : mic.Status);
         }
-        timer.Tick += (_, _) => Refresh();
-        _sessionMenu.Opening += (_, _) => { Refresh(); timer.Start(); };
-        _sessionMenu.Closed += (_, _) => timer.Stop();
+        timer.Tick += (_, _) =>
+        {
+            Refresh();
+            if (!_sessionMenu.IsOpen && _current?.Microphone?.Capture is null) timer.Stop();
+        };
+        _sessionMenu.Opening += (_, _) => { timer.Interval = TimeSpan.FromMilliseconds(100); Refresh(); timer.Start(); };
+        _sessionMenu.Closed += (_, _) =>
+        {
+            if (_current?.Microphone?.Capture is not null) timer.Interval = TimeSpan.FromMilliseconds(250);
+            else timer.Stop();
+        };
         Closed += (_, _) => timer.Stop();
         return _audioButton;
     }
@@ -58,6 +66,7 @@ internal sealed partial class SessionWindow
             _volume = volume;
             _audioMuted = muted;
             _current?.SetVolume(volume, muted);
+            _sessionMenu.Hide();
             RebuildAudioMenu();
         });
     }

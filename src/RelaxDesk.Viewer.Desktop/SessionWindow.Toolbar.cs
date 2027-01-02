@@ -20,7 +20,9 @@ internal sealed partial class SessionWindow
         AutomationProperties.SetName(button, text);
     }
 
-    private readonly ToggleButton _pin = new() { IsChecked = true };
+    private static bool _savedPin = true;
+    private static double _savedToolbarPosition = .5;
+    private readonly ToggleButton _pin = new() { IsChecked = _savedPin };
     private readonly Border _chrome = new();
     private readonly TextBlock _endpoint = new() { FontWeight = FontWeight.SemiBold,
         VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
@@ -31,8 +33,10 @@ internal sealed partial class SessionWindow
     private readonly DispatcherTimer _collapse = new() { Interval = TimeSpan.FromSeconds(1) };
     private readonly DispatcherTimer _reveal = new() { Interval = TimeSpan.FromMilliseconds(200) };
     private double ToolbarHeight => _hud.IsVisible ? 82 : 40;
-    private double _toolbarPosition = .5;
+    private double _toolbarPosition = _savedToolbarPosition;
     private bool _toolbarActive;
+    private string _baseEndpoint = "";
+    private Button? _minimizeButton;
 
     // WM_SYSCOMMAND reserves the low four bits and values from 0xF000 up.
     private const int SessionCommand = 0x1D00;
@@ -129,8 +133,8 @@ internal sealed partial class SessionWindow
         _sessionMenu.Content = new ScrollViewer { MaxHeight = 470, Width = 310, Content = controls,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Auto };
         var menu = new Button { Flyout = _sessionMenu };
-        var minimize = new Button();
-        Caption(_pin, "\uE840", "Ui.SessionToolbar.Text147");
+        var minimize = _minimizeButton = new Button();
+        Caption(_pin, _savedPin ? "\uE840" : "\uE718", _savedPin ? "Ui.SessionToolbar.Text147" : "Ui.SessionToolbar.Text157");
         Caption(menu, "\uE712", "Ui.SessionToolbar.Text091");
         Caption(minimize, "\uE921", "Ui.SessionToolbar.Text306");
         Caption(full, "\uE740", "Ui.SessionToolbar.Text116");
@@ -138,21 +142,22 @@ internal sealed partial class SessionWindow
         minimize.Click += (_, _) => WindowState = WindowState.Minimized;
         _pin.IsCheckedChanged += (_, _) =>
         {
-            _pin.Content = Glyph(_pin.IsChecked == true ? "\uE840" : "\uE718", 15);
-            ToolbarLabel(_pin, _pin.IsChecked == true ? "Ui.SessionToolbar.Text147" : "Ui.SessionToolbar.Text157");
-            _chrome.Height = ToolbarHeight;
+            _savedPin = _pin.IsChecked == true;
+            _pin.Content = Glyph(_savedPin ? "\uE840" : "\uE718", 15);
+            ToolbarLabel(_pin, _savedPin ? "Ui.SessionToolbar.Text147" : "Ui.SessionToolbar.Text157");
+            ExpandToolbar();
             ScheduleCollapse();
         };
         _collapse.Tick += (_, _) =>
         {
             _collapse.Stop();
             if (CanCollapseToolbar && !_sessionMenu.IsOpen && !_chrome.IsPointerOver)
-                _chrome.Height = 5;
+                CollapseToolbar();
         };
         _reveal.Tick += (_, _) =>
         {
             _reveal.Stop();
-            if (_chrome.IsPointerOver) _chrome.Height = ToolbarHeight;
+            if (_chrome.IsPointerOver) ExpandToolbar();
         };
         _chrome.PointerEntered += (_, _) =>
         {
@@ -161,6 +166,18 @@ internal sealed partial class SessionWindow
             if (_chrome.Height < ToolbarHeight) _reveal.Start();
         };
         _chrome.PointerExited += (_, _) => { _reveal.Stop(); ScheduleCollapse(); };
+        _video.Surface.LocalPointerOverlay = (_, _) => _toolbarActive &&
+            (_chrome.IsPointerOver || _sessionMenu.IsOpen || _reconnect.IsOpen);
+        Deactivated += (_, _) =>
+        {
+            if (!_toolbarActive) return;
+            _sessionMenu.Hide();
+            if (_floating.IsOpen) _floating.IsOpen = false;
+        };
+        Activated += (_, _) =>
+        {
+            if (_toolbarActive && WindowState == WindowState.FullScreen) PlaceToolbar();
+        };
         _sessionMenu.Closed += (_, _) =>
         {
             foreach (var button in controls.Children.OfType<Button>())
@@ -206,7 +223,7 @@ internal sealed partial class SessionWindow
             if (origin is not double initial || !_floating.IsOpen) return;
             var available = Bounds.Width - _floating.Width;
             if (available <= 0) return;
-            _toolbarPosition = Math.Clamp((_floating.HorizontalOffset + e.GetPosition(region).X - initial) / available, 0, 1);
+            _toolbarPosition = _savedToolbarPosition = Math.Clamp((_floating.HorizontalOffset + e.GetPosition(region).X - initial) / available, 0, 1);
             PositionToolbar();
         };
         region.PointerReleased += (_, e) =>
@@ -259,14 +276,37 @@ internal sealed partial class SessionWindow
         return new StackPanel { Children = { _toolbarSlot, _floating, _status, _fileStatus, _micStatus } };
     }
 
+    private void ExpandToolbar()
+    {
+        _chrome.Height = ToolbarHeight;
+        _chrome.Background = Brush.Parse(_palette.Surface);
+        if (_chrome.Child is { } child) child.Opacity = 1;
+    }
+
+    private void CollapseToolbar()
+    {
+        _chrome.Height = 2;
+        _chrome.Background = Brush.Parse(_palette.Accent);
+        if (_chrome.Child is { } child) child.Opacity = 0;
+    }
+
     private void SetToolbar(bool active)
     {
         _toolbarActive = active;
         UpdateSessionCommand(active);
-        _chrome.Height = ToolbarHeight;
-        _endpoint.Text = _selectedLogin?.Name ?? (_draftRelay is not null ? Strings.Get("Desktop.Relay") : _host.Text);
+        ExpandToolbar();
+        _baseEndpoint = _selectedLogin?.Name ?? (_draftRelay is not null ? Strings.Get("Desktop.Relay") : _host.Text ?? "");
+        RefreshToolbarPath();
         if (!active) _sessionMenu.Hide();
         PlaceToolbar();
+    }
+
+    private void RefreshToolbarPath(string? prefix = null, string? detail = null)
+    {
+        if (!_toolbarActive) return;
+        _endpoint.Text = string.IsNullOrEmpty(prefix) ? _baseEndpoint : $"{prefix} · {_baseEndpoint}";
+        var tip = string.IsNullOrEmpty(detail) ? _baseEndpoint : $"{_baseEndpoint}{Environment.NewLine}{detail}";
+        ToolTip.SetTip(_endpoint, tip);
     }
 
     private bool CanCollapseToolbar => _floating.IsOpen && _pin.IsChecked != true && !_hud.IsVisible;
@@ -294,7 +334,10 @@ internal sealed partial class SessionWindow
 
     private void UpdateToolbarVisibility()
     {
-        _chrome.IsVisible = _toolbarActive && (WindowState == WindowState.FullScreen || _hud.IsVisible || _systemMenu == 0);
+        bool fullscreen = WindowState == WindowState.FullScreen;
+        _pin.IsVisible = fullscreen;
+        if (_minimizeButton is not null) _minimizeButton.IsVisible = fullscreen;
+        _chrome.IsVisible = _toolbarActive && (fullscreen || _hud.IsVisible || _systemMenu == 0);
     }
 
     private void PlaceToolbar()
