@@ -1,3 +1,4 @@
+using Avalonia.Automation;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using RelaxDesk.Windows.Diagnostics;
@@ -29,7 +30,14 @@ internal sealed partial class SessionWindow
     private bool _managerClosing;
     private bool AutomaticPresence { get; init; } = true;
     private readonly ComputerPresence _presence = new(desktop: true);
-    private readonly Dictionary<SavedComputer, TextBlock> _badges = [];
+    private sealed record DeviceBadge(Button Tile, DockPanel Panel, Avalonia.Controls.Shapes.Ellipse Dot, TextBlock Caption);
+    private readonly Dictionary<SavedComputer, DeviceBadge> _badges = [];
+    private readonly TextBlock _detailStatus = new() { FontSize = 12.5, Margin = new(0, 6, 0, 10), TextWrapping = TextWrapping.Wrap };
+    private readonly TextBlock _detailName = new() { FontSize = 17, FontWeight = FontWeight.SemiBold, TextWrapping = TextWrapping.Wrap };
+    private readonly TextBlock _detailAddress = new() { FontSize = 12.5, Margin = new(0, 2, 0, 0), TextWrapping = TextWrapping.Wrap };
+    private readonly TextBlock _detailProfile = new() { FontSize = 12.5, Margin = new(0, 0, 0, 14), TextWrapping = TextWrapping.Wrap };
+    private SavedComputer? _detailDevice;
+    private Action? _translateDetails;
     private readonly ComboBox _sort = new();
     private readonly TextBlock _empty = new() { TextWrapping = TextWrapping.Wrap };
     private readonly ScrollViewer _viewport = new();
@@ -191,7 +199,7 @@ internal sealed partial class SessionWindow
         }
         async Task RefreshPresence()
         {
-            try { await _presence.Refresh(_entries, UpdateBadges, cancellation); }
+            try { await _presence.Refresh(_entries.Where(entry => _sessions.GetValueOrDefault(entry.Id)?._current?.InputReady != true).ToArray(), UpdateBadges, cancellation); }
             catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
         }
         var buttons = new Dictionary<string, Button>();
@@ -338,6 +346,7 @@ internal sealed partial class SessionWindow
             translating = true;
             try
             {
+                _translateDetails?.Invoke();
                 languageCaption.Text = Strings.Get("Common.Language");
                 appearanceCaption.Text = Strings.Get("Appearance.Title");
                 logCaption.Text = Strings.Get("Diagnostics.LogLevel");
@@ -587,53 +596,89 @@ internal sealed partial class SessionWindow
         UpdateBadges();
     }
 
+    private (string Key, string Text) DeviceStatus(SavedComputer entry)
+    {
+        var session = _sessions.GetValueOrDefault(entry.Id);
+        string key = session?._connectionFailed == true ? "Failed" :
+            session?._current?.InputReady == true ? "Connected" :
+            session?._lifetime is not null ? "Connecting" : _presence.State(entry).ToString();
+        string text = Label(key);
+        if (key == "Online" && _presence.RoundTrip(entry) is { } latency)
+            text += $" · RTT {latency.TotalMilliseconds:F1} ms";
+        return (key, text);
+    }
+
     private void UpdateBadges()
     {
         foreach (var (entry, badge) in _badges)
         {
-            var latency = _presence.RoundTrip(entry);
-            var state = _presence.State(entry);
-            var session = _sessions.GetValueOrDefault(entry.Id);
-            string key = session?._connectionFailed == true ? "Failed" :
-                session?._current?.InputReady == true ? "Connected" :
-                session?._lifetime is not null ? "Connecting" :
-                !_list && state is ComputerReachability.Online or ComputerReachability.Offline or ComputerReachability.Unverified
-                    ? "Card" + state : state.ToString();
-            badge.Text = Label(key) +
-                (latency.HasValue ? $"  {latency.Value.TotalMilliseconds:0} ms" : "");
+            var (key, text) = DeviceStatus(entry);
+            badge.Caption.Text = !_list && key is "Online" or "Offline" or "Unverified" ? Label("Card" + key) : text;
+            badge.Dot.Fill = key switch
+            {
+                "Online" or "Connected" => _list ? Brush.Parse("#16A34A") : Brushes.LightGreen,
+                "Checking" or "Connecting" => _list ? Brush.Parse("#2563EB") : Brushes.LightSkyBlue,
+                "Unverified" or "Failed" => _list ? Brush.Parse("#D97706") : Brushes.Gold,
+                _ => _list ? Brush.Parse("#94A3B8") : Brushes.LightGray
+            };
+            ToolTip.SetTip(badge.Panel, text);
+            AutomationProperties.SetHelpText(badge.Tile, text);
         }
         UpdateDetails();
     }
 
-    private void UpdateDetails()
+    private void BuildDetails()
     {
-        var entry = _badges.Keys.FirstOrDefault(item => item.Id == _detailId);
-        _details.IsVisible = Bounds.Width >= 900 && entry is not null;
-        if (!_details.IsVisible || entry is null) { _details.Child = null; return; }
-        var close = new Button { Content = Glyph("\uE8BB", 10) };
-        ToolTip.SetTip(close, Label("Close"));
+        var close = new Button { Content = Glyph("\uE8BB", 10), Width = 28, Height = 28, MinHeight = 28,
+            Padding = new(0), HorizontalContentAlignment = HorizontalAlignment.Center };
         close.Click += (_, _) => { _detailId = null; UpdateDetails(); };
         DockPanel.SetDock(close, Dock.Right);
-        var connect = new Button { Content = Label("CardConnect") };
+        var connect = new Button { Margin = new(0, 0, 0, 8),
+            HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Center };
         connect.Classes.Add("accent");
-        connect.Click += (_, _) => OpenDevice(entry);
-        var edit = new Button { Content = Label("Edit") };
-        edit.Click += (_, _) => OpenDevice(entry, true);
+        connect.Click += (_, _) => { if (_detailDevice is { } device) OpenDevice(device); };
+        var edit = new Button { HorizontalAlignment = HorizontalAlignment.Stretch,
+            HorizontalContentAlignment = HorizontalAlignment.Center };
+        edit.Click += (_, _) => { if (_detailDevice is { } device) OpenDevice(device, true); };
+        var title = new TextBlock { VerticalAlignment = VerticalAlignment.Center, FontWeight = FontWeight.SemiBold };
+        _translateDetails = () =>
+        {
+            ToolTip.SetTip(close, Label("Close"));
+            AutomationProperties.SetName(close, Label("Close"));
+            title.Text = Label("Details");
+            connect.Content = Strings.Get("Viewer.Connect");
+            edit.Content = Label("Edit");
+            _detailDevice = null;
+        };
+        _translateDetails();
+        _details.Child = new ScrollViewer { Content = new StackPanel { Children =
+        {
+            new DockPanel { Margin = new(0, 0, 0, 12), Children = { close, title } },
+            _detailName, _detailAddress, _detailStatus, _detailProfile, connect, edit
+        }}};
+    }
+
+    private void UpdateDetails()
+    {
+        var entry = _entries.FirstOrDefault(item => item.Id == _detailId);
+        _details.IsVisible = _managerPage != Page.Settings && Bounds.Width >= 900 && entry is not null;
+        if (!_details.IsVisible || entry is null) { _detailDevice = null; return; }
+        if (_details.Child is null) BuildDetails();
+        _detailStatus.Text = DeviceStatus(entry).Text;
+        _detailAddress.Foreground = _detailProfile.Foreground = Brush.Parse(_palette.Secondary);
+        if (ReferenceEquals(entry, _detailDevice)) return;
+        _detailDevice = entry;
+        ((ScrollViewer)_details.Child!).ScrollToHome();
+        _detailName.Text = entry.Name;
+        _detailAddress.Text = entry.Address;
         var options = entry.Preferences;
         string automatic = Strings.Get("Common.Automatic");
         string transport = options.Network == 1 ? "TCP" : options.Network == 2 && entry.Relay is null ? "UDP" : automatic;
         string resolution = options.VideoMaximumHeight is int height ? $"{height}p" : automatic;
-        _details.Child = new ScrollViewer { Content = new StackPanel { Spacing = 10, Children =
-        {
-            new DockPanel { Children = { close, new TextBlock { Text = Label("Details"), FontWeight = FontWeight.SemiBold } } },
-            new TextBlock { Text = entry.Name, FontSize = 17, TextWrapping = TextWrapping.Wrap, FontWeight = FontWeight.SemiBold },
-            new TextBlock { Text = entry.Address, TextWrapping = TextWrapping.Wrap },
-            new TextBlock { Text = _badges[entry].Text, TextWrapping = TextWrapping.Wrap },
-            new TextBlock { FontSize = 12.5, TextWrapping = TextWrapping.Wrap,
-                Text = $"{Strings.Get("Viewer.MediaTransport")} · {transport}\n{Label("Resolution")} · {resolution}\n" +
-                    $"{Strings.Get("Viewer.FrameRateLimit")} · {options.FramesPerSecond} FPS" },
-            connect, edit
-        }}};
+        static string FieldLabel(string key) => Strings.Get(key).TrimEnd(' ', ':', '\uFF1A');
+        _detailProfile.Text = $"{FieldLabel("Viewer.MediaTransport")} · {transport}\n" +
+            $"{FieldLabel("Devices.Resolution")} · {resolution}\n" +
+            $"{FieldLabel("Viewer.FrameRateLimit")} · {options.FramesPerSecond} FPS";
     }
 
     private void AddTile(SavedComputer entry, MenuItem rename, MenuItem favorite, MenuItem? forget, MenuItem remove)
@@ -673,7 +718,11 @@ internal sealed partial class SessionWindow
             keyboard = false;
         };
         var badge = new TextBlock { FontSize = 12, Foreground = _list ? Brush.Parse(_palette.Secondary) : Brushes.White };
-        _badges.Add(entry, badge);
+        badge.TextTrimming = TextTrimming.CharacterEllipsis;
+        if (!_list) badge.FontWeight = FontWeight.SemiBold;
+        var dot = new Avalonia.Controls.Shapes.Ellipse { Width = 7, Height = 7, Margin = new(0, 0, 6, 0),
+            VerticalAlignment = VerticalAlignment.Center };
+        var status = new DockPanel { Children = { dot, badge } };
         var stack = new StackPanel();
         var overlay = new Border { Background = Brush.Parse("#55162334"), IsVisible = false,
             Child = new Border { Background = Brushes.White, CornerRadius = new(5), Padding = new(15, 6),
@@ -689,23 +738,35 @@ internal sealed partial class SessionWindow
             glyph.Foreground = Brush.Parse("#50779F");
             art.Children.Add(glyph);
             art.Children.Add(image);
-            art.Children.Add(new Border { Background = Brush.Parse("#CC162334"), Padding = new(8, 4), Margin = new(8),
-                CornerRadius = new(5), HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top, Child = badge });
+            art.Children.Add(new Border { Background = Brush.Parse("#CC162334"), Padding = new(9, 4), Margin = new(9),
+                CornerRadius = new(14), HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top, Child = status });
             art.Children.Add(overlay);
             art.SizeChanged += (_, e) => art.Height = Math.Round(e.NewSize.Width * 9 / 16);
             stack.Children.Add(art);
         }
-        var info = new StackPanel { Margin = new(12, 9, 46, 11), Spacing = 3, Children =
+        var star = Glyph("\uE735", 13);
+        star.IsVisible = entry.Favorite;
+        star.Foreground = Brush.Parse("#D97706");
+        DockPanel.SetDock(star, Dock.Right);
+        var name = new TextBlock { Text = entry.Name, FontSize = 15, FontWeight = FontWeight.SemiBold,
+            TextTrimming = TextTrimming.CharacterEllipsis };
+        var address = new TextBlock { Text = entry.Address, FontSize = 12.5, Foreground = Brush.Parse(_palette.Secondary),
+            TextTrimming = TextTrimming.CharacterEllipsis, Margin = new(0, 3, 0, 0) };
+        ToolTip.SetTip(address, entry.Address);
+        var info = new StackPanel { Margin = new(12, 9, 46, 11),
+            Children = { new DockPanel { Children = { star, name } }, address } };
+        if (_list)
         {
-            new TextBlock { Text = (entry.Favorite ? "★ " : "") + entry.Name, FontSize = 15, FontWeight = FontWeight.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis },
-            new TextBlock { Text = entry.Address, FontSize = 12.5, Foreground = Brush.Parse(_palette.Secondary), TextTrimming = TextTrimming.CharacterEllipsis }
-        }};
-        if (_list) info.Children.Add(badge);
+            status.Margin = new(0, 6, 0, 0);
+            info.Children.Add(status);
+        }
         stack.Children.Add(info);
         var tile = new Button { Background = Brush.Parse(_palette.Surface), Padding = new(0), BorderBrush = Brush.Parse(_palette.Border),
             HorizontalAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Stretch,
             CornerRadius = new(8), HorizontalContentAlignment = HorizontalAlignment.Stretch,
             Content = stack, ContextFlyout = actions, ClipToBounds = true };
+        _badges.Add(entry, new(tile, status, dot, badge));
+        AutomationProperties.SetName(tile, entry.Name);
         tile.PointerEntered += (_, _) => overlay.IsVisible = true;
         tile.PointerExited += (_, _) => overlay.IsVisible = false;
         tile.Click += (_, _) => OpenDevice(entry);

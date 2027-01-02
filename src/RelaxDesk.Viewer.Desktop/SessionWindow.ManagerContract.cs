@@ -439,7 +439,7 @@ internal sealed partial class SessionWindow
                 throw new IOException("Failure card retained the previous preview or lost its own");
             var controls = child.GetVisualDescendants().OfType<Button>().ToArray();
             if (child._current is not null || child._lifetime is not null || child._video.Surface.Handle != 0 ||
-                manager._badges.Single(pair => pair.Key.Id == saved.Id).Value.Text != Label("Failed") ||
+                manager._badges.Single(pair => pair.Key.Id == saved.Id).Value.Caption.Text != Label("Failed") ||
                 !child.GetVisualDescendants().OfType<TextBlock>().Any(text => text.Text == child._status.Text) ||
                 !new[] { "Retry", "Edit", "Close" }.All(key => controls.Any(button => Equals(button.Content, Label(key)))))
                 throw new IOException("Missing failed connection feedback or retained session");
@@ -560,6 +560,29 @@ internal sealed partial class SessionWindow
                 target.RaiseEvent(args);
                 if (!args.Handled) throw new IOException($"Manager ignored {key}");
             }
+            await Task.Delay(120);
+            var detailPanel = manager._details.Child;
+            var detailEdit = manager._details.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, Label("Edit")));
+            var badge = manager._badges.Single().Value;
+            if (badge.Dot.Fill is null || Avalonia.Automation.AutomationProperties.GetName(badge.Tile) != "Office" ||
+                Avalonia.Automation.AutomationProperties.GetHelpText(badge.Tile) != manager._detailStatus.Text ||
+                manager._detailAddress.Text != entry.Address || manager._detailProfile.Text?.Contains("FPS") != true)
+                throw new IOException("Missing detail or accessible device status");
+            detailEdit.Focus();
+            manager.UpdateBadges();
+            if (!detailEdit.IsFocused || manager._details.Child != detailPanel)
+                throw new IOException("Status update rebuilt the focused detail controls");
+            manager._search.Text = "no-such-device";
+            await Task.Delay(120);
+            if (manager._devices.Children.Count != 0 || !manager._details.IsVisible ||
+                manager._detailDevice?.Id != entry.Id || manager._detailName.Text != "Office")
+                throw new IOException("Filtering lost the selected device");
+            manager._managerPage = Page.Settings;
+            manager.UpdateDetails();
+            if (manager._details.IsVisible) throw new IOException("Details leaked into settings");
+            manager._managerPage = Page.All;
+            manager.UpdateDetails();
+            Console.WriteLine("PASS card accessibility, stable detail focus, filter and settings visibility");
             manager._search.Text = "office";
             Press(manager, Key.F, KeyModifiers.Control);
             if (manager._search.SelectedText != "office") throw new IOException("Search not selected");
