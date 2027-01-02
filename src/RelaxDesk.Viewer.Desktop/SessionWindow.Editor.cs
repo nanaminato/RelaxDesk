@@ -1,5 +1,7 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
+using Avalonia.Styling;
 using Avalonia.Layout;
 using Avalonia.Media;
 using RelaxDesk.Core.Connection;
@@ -11,6 +13,27 @@ namespace RelaxDesk.Viewer.Desktop;
 
 internal sealed partial class SessionWindow
 {
+    private static void StyleEditorScroll(ScrollViewer scroll)
+    {
+        // Only the outer form. Multiline addresses and combo popups keep their own scrollbars.
+        Selector Bar(Selector? x) => x.OfType<ScrollViewer>().Class("editorForm").Template()
+            .OfType<ScrollBar>().Name("PART_VerticalScrollBar");
+        scroll.Classes.Add("editorForm");
+        foreach (string name in new[] { "PART_LineUpButton", "PART_LineDownButton" })
+            scroll.Styles.Add(new Style(x => Bar(x).Template().OfType<RepeatButton>().Name(name))
+            {
+                Setters = { new Setter(IsVisibleProperty, false) }
+            });
+        scroll.Styles.Add(new Style(x => Bar(x).Template().OfType<Avalonia.Controls.Shapes.Rectangle>().Name("TrackRect"))
+        {
+            Setters = { new Setter(OpacityProperty, 0d) }
+        });
+        scroll.Styles.Add(new Style(x => Bar(x).Template().OfType<Thumb>().Template().OfType<Border>())
+        {
+            Setters = { new Setter(MarginProperty, new Thickness(2)), new Setter(Border.CornerRadiusProperty, new CornerRadius(3)) }
+        });
+    }
+
     private bool _editing;
     private bool _pendingReset;
     private readonly TextBlock _pendingHint = new()
@@ -232,7 +255,7 @@ internal sealed partial class SessionWindow
             if (display)
                 foreach (var control in fields.Take(4)) control.Margin = new(0, 0, 0, 16);
             foreach (var field in fields) form.Children.Add(field);
-            return new TabItem { Header = new TextBlock { Text = title, FontSize = 13 }, Padding = new(15, 6), Content = form };
+            return new TabItem { Header = new TextBlock { Text = title, FontSize = 13 }, Padding = new(15, 3, 15, 9), Content = form };
         }
         var choose = new Button { Content = Strings.Get("Directory.ViewerEntry") };
         choose.Click += async (_, _) =>
@@ -278,6 +301,7 @@ internal sealed partial class SessionWindow
             Padding = new(4), Background = Brush.Parse(_palette.Surface), BorderBrush = Brush.Parse(_palette.Border), Child = _editorTabs };
         var scroll = new ScrollViewer { Content = card, AllowAutoHide = false };
         scroll.Resources["ScrollBarSize"] = 10d;
+        StyleEditorScroll(scroll);
         var header = new Border { Height = 78, Background = Brush.Parse(_palette.Surface),
             BorderBrush = Brush.Parse(_palette.Border), BorderThickness = new(0, 0, 0, 1), Padding = new(24, 0),
             Child = new DockPanel { Children = { _logo, new StackPanel { Margin = new(12, 0, 0, 0),
@@ -298,7 +322,7 @@ internal sealed partial class SessionWindow
         foreach (var button in new[] { cancel, _save, _resetPin, choose, _clearRelay })
         {
             button.Background = Brush.Parse(_palette.Button);
-            button.BorderBrush = Brush.Parse(_palette.Border);
+            button.BorderBrush = Brush.Parse(_palette.Surface == "#FFFFFF" ? "#D6D6D6" : _palette.Border);
             button.Padding = new(13, 5);
             button.HorizontalContentAlignment = HorizontalAlignment.Center;
         }
@@ -333,7 +357,18 @@ internal sealed partial class SessionWindow
         };
         UpdateTabLayout();
         _editorOptions.Spacing = 9;
-        var inputBorder = Brush.Parse(_palette.Surface == "#FFFFFF" ? "#D6D6D6" : _palette.Border);
+        var inputBorder = new SolidColorBrush(Color.Parse(_palette.Surface == "#FFFFFF" ? "#D6D6D6" : _palette.Border));
+        var accent = Color.Parse(_palette.Accent);
+        var focus = new LinearGradientBrush
+        {
+            StartPoint = RelativePoint.TopLeft, EndPoint = new(0, 1, RelativeUnit.Relative),
+            GradientStops = { new(inputBorder.Color, 0.9375), new(accent, 0.9375) }
+        };
+        card.Styles.Add(new Style(x => x.OfType<TextBox>().Class(":focus").Template().OfType<Border>().Name("PART_BorderElement"))
+        {
+            Setters = { new Setter(Border.BorderThicknessProperty, new Thickness(1, 1, 1, 2)),
+                new Setter(Border.BorderBrushProperty, focus) }
+        });
         card.Resources["ComboBoxBackgroundDisabled"] = Brush.Parse(_palette.Surface);
         card.Resources["ComboBoxBorderBrushDisabled"] = inputBorder;
         card.Resources["ButtonBorderBrushDisabled"] = inputBorder;
@@ -342,12 +377,14 @@ internal sealed partial class SessionWindow
         _path.FontWeight = _family.FontWeight = FontWeight.Bold;
         _relaySummary.FontWeight = FontWeight.Bold;
         _computerName.FontWeight = _port.FontWeight = FontWeight.SemiBold;
-        _relayCard.Margin = new(0, 0, 0, 2);
+        _computerName.Padding = _port.Padding = _host.Padding = new(12, 6, 8, 5);
+        relayHeader.Margin = new(0, 3, 0, -3);
+        _relayCard.Margin = new(0, 0, 0, 3);
         _clearRelay.Margin = new(4, 0, 0, 0);
         _connect.FontWeight = FontWeight.Bold;
         _connect.MinHeight = cancel.MinHeight = _save.MinHeight = choose.MinHeight = _clearRelay.MinHeight = _resetPin.MinHeight = 32;
         _connect.MinWidth = 99;
-        _relayName.FontSize = 14;
+        _relayName.FontSize = 13;
         _host.BorderBrush = _port.BorderBrush = _computerName.BorderBrush = inputBorder;
         _resetPin.Margin = new(0, 14, 0, 0);
         _host.TextChanging += (_, _) => EndpointChanged();
@@ -361,7 +398,9 @@ internal sealed partial class SessionWindow
         };
         _editorSubtitle.Foreground = Brush.Parse(_palette.Secondary);
         DockPanel.SetDock(footerBar, Dock.Bottom);
-        return new DockPanel { Background = Brush.Parse(_palette.Background), Children = { header, footerBar, scroll } };
+        var editor = new DockPanel { Background = Brush.Parse(_palette.Background), Children = { header, footerBar, scroll } };
+        TextOptions.SetTextRenderingMode(editor, TextRenderingMode.Antialias);
+        return editor;
     }
 
     private bool FinishSave()

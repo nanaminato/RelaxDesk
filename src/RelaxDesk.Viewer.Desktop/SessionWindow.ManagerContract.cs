@@ -675,6 +675,11 @@ internal sealed partial class SessionWindow
             }
             editor._editorTabs.SelectedIndex = 2;
             await CheckEditorViewport(true);
+            var track = viewport.GetVisualDescendants().OfType<Avalonia.Controls.Primitives.Track>()
+                .Single(t => t.IsEffectivelyVisible && t.FindAncestorOfType<ScrollViewer>() == viewport &&
+                    t.Orientation == Avalonia.Layout.Orientation.Vertical);
+            if (Math.Abs(track.Bounds.Height - viewport.Bounds.Height) > 1 || track.Thumb is not { IsEffectivelyVisible: true })
+                throw new IOException("Editor scrollbar track does not span the viewport");
             viewport.ScrollToEnd();
             await Task.Delay(100);
             var last = editor._resetPin.TranslatePoint(default, viewport);
