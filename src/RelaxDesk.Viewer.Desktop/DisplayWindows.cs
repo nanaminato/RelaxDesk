@@ -1,6 +1,7 @@
 using Avalonia;
 using Avalonia.Controls;
 using RelaxDesk.Core.Display;
+using RelaxDesk.Core.Input;
 using RelaxDesk.Core.Localization;
 using RelaxDesk.Windows.Viewer;
 
@@ -29,7 +30,7 @@ internal sealed class DisplayWindows(Window owner, DesktopAttempt attempt, bool 
     }
 
     internal Dictionary<string, Layout> SaveLayout() => _views
-        .Where(view => !view.Retired && view.Target is { Closing: false })
+        .Where(view => !view.Retired && (view.Target is { Closing: false } || view.Stream is { IsCancellationRequested: false }))
         .ToDictionary(view => view.Region.DisplayId,
             view => new Layout(view.Position, view.Size, view.Window.WindowState));
 
@@ -39,6 +40,9 @@ internal sealed class DisplayWindows(Window owner, DesktopAttempt attempt, bool 
         internal readonly VideoHost Video = video;
         internal readonly DisplayWindowRegion Region = region;
         internal DisplayGpuTarget? Target;
+        internal CancellationTokenSource? Stream;
+        internal Task? Worker;
+        internal Func<RemoteInput, bool>? Send;
         internal bool Ready;
         internal bool Retired;
         internal PixelPoint Position = window.Position;
@@ -55,6 +59,7 @@ internal sealed class DisplayWindows(Window owner, DesktopAttempt attempt, bool 
     private bool _ended;
     internal Action? CountChanged { get; set; }
     internal int Count => _views.Count;
+    internal Func<RemoteInput, bool>? IndependentInput(int index) => _views[index].Send;
     internal int Presented => _views.Count(view => view.Ready);
     internal DisplayGpuTarget Target(int index) =>
         _views[index].Target ?? throw new InvalidOperationException("Window not attached");
@@ -63,6 +68,7 @@ internal sealed class DisplayWindows(Window owner, DesktopAttempt attempt, bool 
     {
         if (_ended) return;
         var regions = attempt.Regions(state);
+        bool independent = attempt.IsIndependentLayout(state);
         if (regions.Length < 2) return;
         var screen = owner.Screens.ScreenFromWindow(owner) ?? owner.Screens.Primary;
         for (int index = 0; index < regions.Length; index++)
@@ -102,14 +108,14 @@ internal sealed class DisplayWindows(Window owner, DesktopAttempt attempt, bool 
                 e.Cancel = true;
                 Retire(view);
             };
-            window.Opened += (_, _) => Attach(view);
+            window.Opened += (_, _) => Attach(view, independent ? state : null);
             window.Show(owner);
             view.RememberBounds();
             if (layout is not null) window.WindowState = layout.State;
         }
     }
 
-    private void Attach(View view)
+    private void Attach(View view, DisplaySessionInfo? independent)
     {
         if (_ended || view.Retired) return;
         var surface = view.Video.Surface;
@@ -126,7 +132,7 @@ internal sealed class DisplayWindows(Window owner, DesktopAttempt attempt, bool 
         surface.InputBacklogExceeded = attempt.Stop;
         view.Video.ToggleFullscreen = () =>
         {
-            if (!view.Retired && view.Target is { Closing: false })
+            if (!view.Retired && view.Ready)
                 view.Window.WindowState = view.Window.WindowState == WindowState.FullScreen ? WindowState.Normal : WindowState.FullScreen;
         };
         view.Video.FocusToolbar = () => { if (!_ended) owner.Activate(); };
@@ -136,6 +142,12 @@ internal sealed class DisplayWindows(Window owner, DesktopAttempt attempt, bool 
             surface.ReleaseInputCapture();
             attempt.Release();
         };
+        if (independent is not null)
+        {
+            view.Stream = new();
+            view.Worker = RunIndependent(view, independent, hwnd, generation, view.Stream);
+            return;
+        }
         view.Target = attempt.CreateTarget(hwnd, region, () => Finish(view), () => surface.Matches(hwnd, generation),
             () =>
             {
@@ -161,6 +173,49 @@ internal sealed class DisplayWindows(Window owner, DesktopAttempt attempt, bool 
         Publish();
     }
 
+    private async Task RunIndependent(View view, DisplaySessionInfo state, nint hwnd, long generation,
+        CancellationTokenSource stop)
+    {
+        var surface = view.Video.Surface;
+        using var redraw = new SemaphoreSlim(0, 1);
+        surface.RenderInvalidated = () => { if (redraw.CurrentCount == 0) redraw.Release(); };
+        try
+        {
+            await attempt.RenderDisplay(state, view.Region, hwnd, () => surface.Matches(hwnd, generation),
+                redraw, send =>
+                {
+                    if (view.Retired || stop.IsCancellationRequested || !surface.Matches(hwnd, generation)) return;
+                    view.Ready = true;
+                    view.Send = send;
+                    if (!interactive) return;
+                    surface.PreparePointerAction = keepHeld => view.Ready && view.Window.IsActive ?
+                        attempt.PreparePointerModifiers(keepHeld) : null;
+                    surface.RichInput = input =>
+                    {
+                        if (view.Ready && view.Window.IsActive) send(input);
+                    };
+                    surface.PointerMove = (x, y) => surface.RichInput?.Invoke(new("move", X: x, Y: y));
+                }, stop.Token);
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception error)
+        {
+            LastStreamError = error;
+        }
+        finally
+        {
+            surface.RenderInvalidated = null;
+            if (view.Ready) attempt.Release();
+            view.Send = null;
+            view.Ready = false;
+            view.Stream = null;
+            stop.Dispose();
+            Finish(view);
+        }
+    }
+
+    internal Exception? LastStreamError { get; private set; }
+
     private void Publish()
     {
         if (!_ended) attempt.SetTargets(_views.Select(view => view.Target).OfType<DisplayGpuTarget>().ToArray());
@@ -177,6 +232,12 @@ internal sealed class DisplayWindows(Window owner, DesktopAttempt attempt, bool 
         surface.InputFocusLost = surface.InputCaptureLost = surface.InputBacklogExceeded = surface.RenderInvalidated = null;
         surface.ReleaseInputCapture();
         attempt.Release();
+        if (view.Stream is { } stream)
+        {
+            view.Window.Hide();
+            stream.Cancel();
+            return;
+        }
         if (view.Target is null) { Finish(view); return; }
         view.Target = view.Target with { Closing = true };
         view.Window.Hide();
@@ -201,12 +262,13 @@ internal sealed class DisplayWindows(Window owner, DesktopAttempt attempt, bool 
     }
 
     // Called only once the session worker has joined and disposed all outputs.
-    internal void End()
+    internal async Task End()
     {
         _ended = true;
         foreach (var view in _views.ToArray())
         {
             Retire(view);
+            if (view.Worker is { } worker) await worker;
             Finish(view);
         }
     }

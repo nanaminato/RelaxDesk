@@ -925,7 +925,7 @@ internal sealed partial class SessionWindow : Window
                 routeChanged = attempt.RouteProbe.ChangePending;
                 _limitNotice?.Close();
                 DisableStatistics();
-                windows.End();
+                await windows.End();
                 _textWindow?.Close();
                 _secureAttention.IsVisible = false;
                 _remoteShortcuts.Hide();

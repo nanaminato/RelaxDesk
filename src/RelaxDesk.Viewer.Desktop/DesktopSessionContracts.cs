@@ -55,6 +55,7 @@ internal static class DesktopSessionContracts
             await RunCase(hostPath, window, surface, false, Scenario.Deny);
             await RunCase(hostPath, window, surface, false, Scenario.Cancel);
             await RunCase(hostPath, window, surface, false, Scenario.Resolution);
+            await RunCase(hostPath, window, surface, false, Scenario.Independent);
             if (!DesktopAttempt.RequiresBitmap(["h264", MediaProtocol.HybridTextRefinement]) ||
                 !DesktopAttempt.RequiresBitmap(["h264", MediaProtocol.Hevc444]) ||
                 !DesktopAttempt.RequiresBitmap(["h264", "h264-444"]) ||
@@ -188,7 +189,7 @@ internal static class DesktopSessionContracts
         public void Dispose() { }
     }
 
-    private enum Scenario { RejectFingerprint, Deny, Cancel, Approve, Recover, Bitmap, Rgb, Hybrid, Audio, Files, CancelFiles, Pointer, Resolution }
+    private enum Scenario { RejectFingerprint, Deny, Cancel, Approve, Recover, Bitmap, Rgb, Hybrid, Audio, Files, CancelFiles, Pointer, Resolution, Independent }
 
     private static async Task RunCase(string hostPath, Window window, NativeVideoSurface surface, bool udp, Scenario scenario, int soakSeconds = 0)
     {
@@ -216,6 +217,7 @@ internal static class DesktopSessionContracts
         bool audio = scenario == Scenario.Audio;
         bool fileRecovery = scenario is Scenario.Files or Scenario.CancelFiles;
         var sinks = new System.Collections.Concurrent.ConcurrentQueue<ContractAudioSink>();
+        if (scenario == Scenario.Independent) start.Environment["RELAXDESK_TEST_INDEPENDENT_DISPLAYS"] = "4k";
         if (scenario == Scenario.Bitmap) start.Environment["RELAXDESK_TEST_INDEPENDENT_DISPLAYS"] = "1";
         if (scenario == Scenario.Resolution)
             start.Environment["RELAXDESK_TEST_INDEPENDENT_DISPLAYS"] = "host-resolution";
@@ -518,6 +520,37 @@ internal static class DesktopSessionContracts
                 return;
             }
             var first = await WaitDisplay();
+            if (scenario == Scenario.Independent)
+            {
+                if (!attempt.IsIndependentLayout(first)) throw new IOException("Missing oversized display topology");
+                windows.Open(first);
+                while (windows.Presented != 2)
+                {
+                    if (windows.LastStreamError is { } failure) throw new IOException("Independent display failed", failure);
+                    if (windows.Count != 2) throw new IOException("Lost independent display");
+                    await Task.Delay(30, token);
+                }
+                var independent = windows.SaveLayout();
+                if (independent.Count != 2) throw new IOException("Missing independent display bounds");
+                var send = windows.IndependentInput(0)!;
+                for (int index = 0; index < 2; index++)
+                {
+                    if (!windows.IndependentInput(index)!(new("move", X: 123, Y: 321)))
+                        throw new IOException("Independent input rejected");
+                    string? line;
+                    do { line = await hostEvents.ReadLineAsync(token); }
+                    while (line != null && !line.StartsWith("test_independent_display_input ", StringComparison.Ordinal));
+                    if (line?.Split(' ').ElementAtOrDefault(1) != "display=" + independent.Keys.ElementAt(index))
+                        throw new IOException($"Expected {independent.Keys.ElementAt(index)}, received {line ?? "EOF"}");
+                }
+                windows.CloseAll();
+                if (send(new("move", X: 0, Y: 0))) throw new IOException("Retired display retained input");
+                while (windows.Count > 0) await Task.Delay(20, token);
+                await attempt.Disconnect();
+                await running.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+                Console.WriteLine("PASS two independent display attachments, GPU presentation, targeted input and teardown");
+                return;
+            }
             if (udp && scenario == Scenario.Approve && soakSeconds == 0) await VerifyStatistics();
             if (scenario == Scenario.Resolution)
             {
@@ -810,7 +843,7 @@ internal static class DesktopSessionContracts
             surface.RenderInvalidated = null;
             attempt.Stop();
             if (running is not null) await running.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
-            windows.End();
+            await Dispatcher.UIThread.InvokeAsync(windows.End);
             if (fileRecovery && !host.HasExited)
             {
                 try

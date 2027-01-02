@@ -18,7 +18,7 @@ using RelaxDesk.Windows.Media;
 
 namespace RelaxDesk.Windows.Viewer;
 
-internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface surface, Action<Action> post,
+internal sealed partial class DesktopAttempt(SessionClient client, NativeVideoSurface surface, Action<Action> post,
     Action<DisplaySessionInfo?> ready, int frameLimit = 0, bool syncClipboard = false) : IDisposable
 {
     private readonly CancellationTokenSource _stop = new();
@@ -63,7 +63,10 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
         {
             if (!_attached || _display is not { Ready: true } display || display.Generation != state.Generation ||
                 _settings is not { Ready: true } settings) return [];
-            return DisplayWindowLayout.Calculate(display.Snapshot, settings.Current.MaximumHeight);
+            var snapshot = display.Snapshot;
+            if (IsIndependentLayout(snapshot))
+                return DisplayWindowLayout.CalculateIndependent(snapshot, settings.Current.MaximumHeight).Take(2).ToArray();
+            return DisplayWindowLayout.Calculate(snapshot, settings.Current.MaximumHeight);
         }
     }
 
@@ -448,13 +451,16 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
 
     internal void Input(RemoteInput input) => TryInput(input);
 
-    internal bool TryInput(RemoteInput input, bool standaloneMove = false)
+    internal bool TryInput(RemoteInput input, bool standaloneMove = false) =>
+        QueueInput(input, standaloneMove, null);
+
+    private bool QueueInput(RemoteInput input, bool standaloneMove, string? displayId)
     {
         if (!_attached || _paused || !_visible || _stop.IsCancellationRequested) return false;
         lock (_order)
         {
             if (!InputReady || input.Kind == "sas" && !client.SupportsLockedConsoleSas) return false;
-            if (!TryQueue(InputProtocol.Encode(input, ++_sequence, _display!.Generation)))
+            if (!TryQueue(InputProtocol.Encode(input, ++_sequence, _display!.Generation, displayId)))
             {
                 if (!standaloneMove || input.Kind != "move") _stop.Cancel();
                 else Interlocked.Increment(ref _droppedMoves);
@@ -777,6 +783,11 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
             }
             switch (packet.Kind)
             {
+                case DisplayVideoChannel.OfferKind:
+                case DisplayVideoChannel.UnavailableKind:
+                    lock (_order)
+                        if (_displayOffers.TryGetValue(packet.Sequence, out var pending)) pending.TrySetResult(packet);
+                    break;
                 case VideoEncoderStatusProtocol.Kind:
                     if (!VideoEncoderStatusProtocol.Valid(packet))
                         throw new InvalidDataException("Invalid video encoder status");

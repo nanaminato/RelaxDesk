@@ -551,3 +551,9 @@ Release win-x64 框架依赖发布、`--saved-editor-contracts` 和 `--signin-ha
 共享画布的附属窗口采用 WPF 本地化标题、非激活显示、36 DIP 级联偏移。按 640×480 外框估算 624×441 客户区，工作区不足时缩小尺寸及偏移。已保存的窗口位置优先，原屏幕消失时重新排列。
 
 Release win-x64 框架依赖发布、五语言检查、`--session-contracts` 和 `--session-udp-contracts` 通过。回环三屏共享画布验证负坐标映射、窗口释放及按显示器 ID 恢复。TCP/TLS 全通道 DirectTcp，UDP 测试视频和文件 DirectQuic、控制 DirectTcp。150% 和 200% 使用合成工作区计算，尚未实测物理屏幕切换、系统边框差异。共享裁剪不覆盖 WPF 的逐屏独立视频流。
+
+### 超大拓扑独立视频通道
+
+Windows 直连且无合并画布、授权屏幕至少两块、合并尺寸超限时，逐屏窗口按 WPF 上限取两路。复用 SessionClient.AttachDisplayVideo 的证书校验和票据绑定，每路独立接收 H.264、硬解码和 D3D11 提交。首帧后才开放带显示器 ID 的输入，按布局代次、画质代次与窗口存活状态检查。关闭先取消、等待工作线程退出再销毁窗口。
+
+Release win-x64 框架依赖发布和五语言检查通过。`--session-contracts` 在回环 test-displays 的 4k 模拟双屏下验证两路实际 GPU 提交、分别收到两个目标 ID 对应的 Host 输入回执、关闭后旧回调拒绝输入和窗口释放。`--session-udp-contracts` 通过共享三屏回归，独立附加流仅验证直连 TCP/TLS。未覆盖实体双屏、独立流软件回退、首帧超时恢复、画质变更重绑及流中断恢复。此处没有性能比较。
