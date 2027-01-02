@@ -478,7 +478,8 @@ internal sealed partial class SessionWindow
             _pendingReset = false;
             ShowRecentDirect(_selectedLogin, Core.Transport.ApprovedDirectPathCache.Desktop.Find);
             UpdatePendingHint();
-            SetRelay(route);
+            // Directory settings may have changed while the editor was open.
+            SetRelay(_selectedLogin.Relay);
             _draft = _selectedLogin.Preferences;
             _editorTitle.Text = Title = Label("Edit");
             _editorSubtitle.Text = _selectedLogin.Name;

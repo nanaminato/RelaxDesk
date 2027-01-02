@@ -11,6 +11,8 @@ namespace RelaxDesk.Viewer.Desktop;
 // The Windows viewer's device database and credential targets remain untouched.
 internal sealed partial class DesktopLibrary(string directory)
 {
+    internal Action<Guid> ForgetDirectPath { get; init; } = id => Core.Transport.ApprovedDirectPathCache.Desktop.Forget(id);
+
     internal DiagnosticLogSetting Logging { get; } = new(Path.Combine(directory, "diagnostic-logging"));
     internal string LogPath { get; } = Path.Combine(directory, "logs", "viewer.log");
 
@@ -287,7 +289,8 @@ internal sealed partial class DesktopLibrary(string directory)
             ClearPending(previous.Id);
         if (resetTrust)
         {
-            try { RemovePassword(previous!); }
+            ForgetDirectPath(previous!.Id);
+            try { RemovePassword(previous); }
             finally { WindowsDeviceKey.ForgetDesktopHost(previous!.Id); }
         }
         else if (forgetPassword && previous is not null) RemovePassword(previous);
@@ -345,6 +348,7 @@ internal sealed partial class DesktopLibrary(string directory)
             return current with { Entries = current.Entries.Where(item => item.Id != selected.Id).ToArray() };
         }, replaceBackup: true);
         ClearPending(selected.Id);
+        ForgetDirectPath(selected.Id);
         try { RemovePassword(selected); }
         finally { WindowsDeviceKey.ForgetDesktopHost(selected.Id); }
     }

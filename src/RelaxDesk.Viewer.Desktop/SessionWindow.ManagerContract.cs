@@ -141,6 +141,15 @@ internal sealed partial class SessionWindow
                         throw new IOException("WPF editor changed saved values");
                     if (actual.Relay is { } relay)
                     {
+                        var server = library.Directories().Single(item =>
+                            item.ServerId == relay.Directory.ServerId && item.Origin == relay.Directory.Origin);
+                        var changed = server with { DisplayName = "Updated directory", UseSystemProxy = !server.UseSystemProxy };
+                        library.RememberDirectory(changed, server);
+                        if (!await editor.SaveEditor() || editor._draftRelay?.Directory != changed ||
+                            editor._relayName.Text != changed.DisplayName)
+                            throw new IOException("Editor retained stale Relay settings after save");
+                        library.RememberDirectory(server, changed);
+                        editor.ApplyRelaySelection(relay);
                         var temporary = Guid.NewGuid().ToString("N");
                         editor._password.Text = temporary;
                         editor.ApplyRelaySelection(relay with { Directory = relay.Directory with { } });
@@ -803,7 +812,11 @@ internal sealed partial class SessionWindow
             }
             catch (IOException) { }
             var exported = ComputerConnectionFile.Decode(ComputerConnectionFile.From(entry, null).Encode());
-            var destination = new DesktopLibrary(Path.Combine(directory.FullName, "import"));
+            var forgottenPaths = new List<Guid>();
+            var destination = new DesktopLibrary(Path.Combine(directory.FullName, "import"))
+            {
+                ForgetDirectPath = forgottenPaths.Add
+            };
             try
             {
                 destination.Import(exported, new string('B', 64));
@@ -819,6 +832,12 @@ internal sealed partial class SessionWindow
             if (replacement.Id == verified.Id || replacement.VerifiedHostFingerprint is not null ||
                 replacement.CredentialId is not null || destination.Load().Length != 1)
                 throw new IOException("Trust reset retained the old identity");
+            try
+            {
+                destination.SaveProfile(verified, verified, resetTrust: true);
+                throw new InvalidOperationException("Stale reset accepted");
+            }
+            catch (IOException) { }
             var staged = destination.SaveProfile(replacement, replacement with { UserName = "viewer" });
             destination.StagePassword(staged, pending);
             var moved = destination.SaveProfile(staged, staged with { Endpoint = new("127.0.0.5", 48200) }, resetTrust: true);
@@ -827,6 +846,9 @@ internal sealed partial class SessionWindow
             destination.StagePassword(moved, pending);
             destination.Forget(moved);
             if (destination.HasPassword(moved)) throw new IOException("Pending credential survived removal");
+            if (!forgottenPaths.SequenceEqual(new[] { verified.Id, staged.Id, moved.Id }))
+                throw new IOException("Direct path invalidation did not match committed resets and removal");
+            Console.WriteLine("PASS direct path invalidation on reset and removal, stale edit isolation");
             editor.DetachEditorForSession();
             await Task.Delay(150);
             if (!IsWindowEnabled(managerHandle) || !editor.IsVisible || editor.Owner is not null || !editor.ShowInTaskbar ||
