@@ -1,3 +1,4 @@
+using RelaxDesk.Windows.Diagnostics;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
@@ -16,6 +17,7 @@ namespace RelaxDesk.Viewer.Desktop;
 
 internal sealed partial class SessionWindow
 {
+    private readonly ComboBox _logging = new() { HorizontalAlignment = HorizontalAlignment.Stretch };
     private readonly ComboBox _clipboardLimit = new() { HorizontalAlignment = HorizontalAlignment.Stretch };
     private enum Page { All, Recent, Favorites, Settings }
     private Page? _managerPage;
@@ -72,6 +74,8 @@ internal sealed partial class SessionWindow
         var language = new ComboBox { ItemsSource = available.Select(item => item.DisplayName).ToArray(),
             SelectedIndex = Array.FindIndex(available, item => item.Code == languages.CurrentLanguageCode) };
         var appearance = new ComboBox { SelectedIndex = -1 };
+        var logCaption = new TextBlock { FontWeight = FontWeight.SemiBold };
+        var level = _library.Logging.Level;
         var limitCaption = new TextBlock { FontWeight = FontWeight.SemiBold };
         int limit = 128;
         try { limit = _library.ClipboardLimit; }
@@ -92,12 +96,35 @@ internal sealed partial class SessionWindow
         var thumbnailCaption = new TextBlock { FontWeight = FontWeight.SemiBold };
         var note = new TextBlock { TextWrapping = TextWrapping.Wrap };
         language.HorizontalAlignment = appearance.HorizontalAlignment = HorizontalAlignment.Stretch;
+        var dividers = new List<Border>();
+        Border Divider()
+        {
+            var line = new Border { Height = 1, Margin = new(0, 14) };
+            dividers.Add(line);
+            return line;
+        }
+        foreach (var selector in new[] { language, appearance, _logging, _clipboardLimit })
+            selector.Margin = new(0, 6, 0, 0);
+        directories.Padding = new(16, 7);
+        directories.HorizontalAlignment = clear.HorizontalAlignment = importWpf.HorizontalAlignment = HorizontalAlignment.Left;
+        _previewMode.Margin = new(0, 8);
+        _previewMode.HorizontalAlignment = HorizontalAlignment.Stretch;
+        note.FontSize = 12.5;
+        note.Margin = new(0, 0, 0, 12);
         var card = new Border { Padding = new(20), CornerRadius = new(8), BorderThickness = new(1),
-            Child = new StackPanel { Spacing = 10, Children =
+            MaxWidth = 540, VerticalAlignment = VerticalAlignment.Top, HorizontalAlignment = HorizontalAlignment.Left,
+            Child = new StackPanel { Children =
             {
-                languageCaption, language, appearanceCaption, appearance, limitCaption, _clipboardLimit, directories, thumbnailCaption, _previewMode, note, clear, importWpf
+                languageCaption, language, Divider(), appearanceCaption, appearance, Divider(),
+                logCaption, _logging, Divider(), limitCaption, _clipboardLimit, Divider(),
+                directories, Divider(), thumbnailCaption, _previewMode, note, clear, Divider(), importWpf
             }} };
         var settings = new ScrollViewer { Content = card };
+        settings.PropertyChanged += (_, change) =>
+        {
+            if (change.Property == ScrollViewer.ViewportProperty && settings.Viewport.Width > 0)
+                card.Width = Math.Min(540, settings.Viewport.Width);
+        };
         var back = new Button { Content = Glyph("\uE72B"), IsVisible = false, Margin = new(0, 0, 10, 16) };
         DockPanel.SetDock(back, Dock.Left);
         var titleBar = new DockPanel { Children = { back, heading } };
@@ -226,6 +253,7 @@ internal sealed partial class SessionWindow
             RequestedThemeVariant = theme == AppearanceTheme.Dark ? ThemeVariant.Dark : ThemeVariant.Light;
             Background = Brush.Parse(_palette.Background);
             Foreground = Brush.Parse(_palette.Text);
+            foreach (var line in dividers) line.Background = Brush.Parse(_palette.Border);
             card.Background = _details.Background = Brush.Parse(_palette.Surface);
             card.BorderBrush = _details.BorderBrush = surface.BorderBrush = Brush.Parse(_palette.Border);
             surface.Background = Brush.Parse(_palette.Layer);
@@ -233,6 +261,27 @@ internal sealed partial class SessionWindow
             foreach (var item in nav.Values) item.Indicator.Background = Brush.Parse(_palette.Accent);
         }
         bool translating = false;
+        _logging.DropDownOpened += (_, _) =>
+        {
+            level = _library.Logging.Level;
+            _logging.SelectedIndex = (int)level;
+        };
+        _logging.SelectionChanged += (_, _) =>
+        {
+            if (translating || _logging.SelectedIndex < 0 || _logging.SelectedIndex == (int)level) return;
+            try
+            {
+                var selected = (DiagnosticLogLevel)_logging.SelectedIndex;
+                _library.Logging.SetLevel(selected);
+                level = selected;
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+            {
+                level = _library.Logging.Level;
+                _logging.SelectedIndex = (int)level;
+                _status.Text = Strings.Get("Diagnostics.LoggingSaveFailed");
+            }
+        };
         _clipboardLimit.SelectionChanged += (_, _) =>
         {
             int index = _clipboardLimit.SelectedIndex;
@@ -256,6 +305,10 @@ internal sealed partial class SessionWindow
             {
                 languageCaption.Text = Strings.Get("Common.Language");
                 appearanceCaption.Text = Strings.Get("Appearance.Title");
+                logCaption.Text = Strings.Get("Diagnostics.LogLevel");
+                Avalonia.Automation.AutomationProperties.SetName(_logging, Strings.Get("Diagnostics.EnableLogging"));
+                _logging.ItemsSource = Enum.GetNames<DiagnosticLogLevel>().Select(name => Strings.Get("Diagnostics.Level" + name)).ToArray();
+                _logging.SelectedIndex = (int)level;
                 limitCaption.Text = Strings.Get("Viewer.ClipboardFileLimit");
                 _clipboardLimit.ItemsSource = limits.Select(value => value == 128
                     ? Strings.Get("Viewer.ClipboardFileLimitDefault") : value.ToString()).ToArray();

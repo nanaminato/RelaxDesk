@@ -43,6 +43,7 @@ internal sealed partial class SessionWindow
                 string password = Convert.ToHexString(RandomNumberGenerator.GetBytes(16));
                 if (!inputMarker)
                 {
+                    library.Logging.SetLevel(Windows.Diagnostics.DiagnosticLogLevel.Detailed);
                     library.SetWallpapers(true);
                     window.RefreshDevices();
                 }
@@ -142,6 +143,11 @@ internal sealed partial class SessionWindow
                 }
                 if (library.Load().Length != 0 || library.ReadWallpaper(record.Id) is not null)
                     throw new IOException("Revoked host was recreated");
+                var diagnostics = await File.ReadAllTextAsync(library.LogPath, ct);
+                if (new[] { user, password, pin, endpoint.Address }.Any(value => diagnostics.Contains(value, StringComparison.OrdinalIgnoreCase)) ||
+                    new[] { "Connecting", "Connected", "Retrying", "Finished", "frames" }.Any(name => !diagnostics.Contains("operation=" + name)))
+                    throw new IOException("Missing session diagnostics or sensitive information logged");
+                Console.WriteLine("PASS diagnostic lifecycle, reconnect and login privacy");
                 Console.WriteLine("PASS saved password removal and trust revocation both blocked recovery before TLS");
                 Console.WriteLine("PASS login-only termination, wrong grant rejection and native teardown");
                 Console.WriteLine("PASS Avalonia stored login, TLS sign-in EOF, pending desktop, fresh input and terminal takeover");

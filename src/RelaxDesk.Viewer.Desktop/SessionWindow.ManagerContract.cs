@@ -1,3 +1,4 @@
+using Avalonia.VisualTree;
 using Avalonia;
 using Avalonia.Controls;
 using RelaxDesk.Windows.Connection;
@@ -68,6 +69,48 @@ internal sealed partial class SessionWindow
         editor._editorTabs.SelectedIndex = 0;
     }
 
+    private static async Task VerifyLogging(SessionWindow manager, DesktopLibrary library)
+    {
+        void NavigateTo(Page page)
+        {
+            var button = manager.GetVisualDescendants().OfType<Button>().Single(item =>
+                Equals(ToolTip.GetTip(item), Label(page.ToString())));
+            button.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        }
+        await Task.Delay(120);
+        NavigateTo(Page.Settings);
+        await Task.Delay(120);
+        var card = manager._logging.GetVisualAncestors().OfType<Border>().First(item => item.MaxWidth == 540);
+        if (!manager._logging.IsEffectivelyVisible || Math.Abs(card.Bounds.Width - 540) > 1 ||
+            manager._clipboardLimit.Bounds.Y <= manager._logging.Bounds.Y)
+            throw new IOException("Incorrect settings layout");
+        manager.Width = 540;
+        await Task.Delay(180);
+        if (card.Bounds.Width >= 540 || manager._logging.Bounds.Width < 250 ||
+            manager._logging.Bounds.Width > card.Bounds.Width - 39)
+            throw new IOException("Incorrect narrow settings layout");
+        manager.Width = 1060;
+        await Task.Delay(120);
+        NavigateTo(Page.All);
+        await using (var log = new DesktopSessionLog(library))
+        {
+            if (manager._logging.SelectedIndex != 0) throw new IOException("Logging enabled by default");
+            log.Record(SessionEvent.Connecting);
+            manager._logging.SelectedIndex = 1;
+            log.Record(SessionEvent.Failed, new IOException("private-token"));
+            log.Frames(10, 9, 1, 0);
+            manager._logging.SelectedIndex = 2;
+            log.Frames(20, 19, 2, 1);
+            manager._logging.SelectedIndex = 0;
+            log.Record(SessionEvent.Finished);
+        }
+        var lines = await File.ReadAllLinesAsync(library.LogPath);
+        if (library.Logging.Enabled || lines.Length != 2 || !lines[0].Contains("error_type=IOException") ||
+            lines.Any(line => line.Contains("private-token")) || !lines[1].Contains("received=20 submitted=19"))
+            throw new IOException("Unexpected diagnostic data");
+        Console.WriteLine("PASS isolated diagnostic levels, session counters and exception privacy");
+    }
+
     internal static async Task CheckManager()
     {
         var directory = Directory.CreateTempSubdirectory("RelaxDesk-Manager-");
@@ -77,6 +120,7 @@ internal sealed partial class SessionWindow
         {
             manager.Show();
             if (manager.DirectoryRows(() => { }).Children.Count != 3) throw new IOException("Missing empty directory view");
+            await VerifyLogging(manager, library);
             await RelayEditor.Verify(manager, library);
             var entry = library.Remember(new("127.0.0.1", 48200), "viewer", new string('A', 64), null);
             manager._clipboardLimit.SelectedIndex = 2;

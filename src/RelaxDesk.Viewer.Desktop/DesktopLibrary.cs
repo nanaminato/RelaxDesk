@@ -1,3 +1,4 @@
+using RelaxDesk.Windows.Diagnostics;
 using RelaxDesk.Core.Presentation;
 using RelaxDesk.Core.Clipboard;
 using RelaxDesk.Core.Rendezvous;
@@ -10,6 +11,9 @@ namespace RelaxDesk.Viewer.Desktop;
 // The Windows viewer's device database and credential targets remain untouched.
 internal sealed partial class DesktopLibrary(string directory)
 {
+    internal DiagnosticLogSetting Logging { get; } = new(Path.Combine(directory, "diagnostic-logging"));
+    internal string LogPath { get; } = Path.Combine(directory, "logs", "viewer.log");
+
     private readonly SavedComputerStore _store = new(Path.Combine(directory, "devices.json"));
 
     // The interprocess file lock fails immediately on contention. Coordinate

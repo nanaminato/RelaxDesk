@@ -443,6 +443,7 @@ internal sealed partial class SessionWindow : Window
     private async Task<int> Connect(string host, int port, SmokeRequest? smoke)
     {
         using var lifetime = new CancellationTokenSource();
+        await using var log = smoke is null ? new DesktopSessionLog(_library) : null;
         DesktopIdentity? identity = null;
         var recovery = new ViewerRecovery();
         SignInHandoff? handoff = null;
@@ -498,6 +499,7 @@ internal sealed partial class SessionWindow : Window
             }
             while (true)
             {
+                log?.Record(SessionEvent.Connecting);
                 try { return await RunAttempt(); }
                 catch (Exception error) when (smoke is null && !_disconnecting && approved is not null &&
                     !lifetime.IsCancellationRequested)
@@ -516,6 +518,7 @@ internal sealed partial class SessionWindow : Window
                     var delay = recovery.Schedule(error, signingIn);
                     var remaining = ConnectionRecovery.RecoveryWindow - recovery.Elapsed;
                     if (delay is null || remaining <= TimeSpan.Zero) throw;
+                    log?.Record(SessionEvent.Retrying, error);
                     lifetime.CancelAfter(remaining);
                     _status.Text = signingIn ? Strings.Format("Desktop.WaitLogin", recovery.Retry) : Strings.Format("Desktop.Reconnect", recovery.Retry);
                     _screens.Children.Clear();
@@ -525,11 +528,13 @@ internal sealed partial class SessionWindow : Window
         }
         catch (OperationCanceledException)
         {
+            log?.Record(SessionEvent.Cancelled);
             _status.Text = lifetime.IsCancellationRequested && !_disconnecting ? Strings.Get("Desktop.RecoveryTimeout") : Strings.Get("Desktop.Disconnected");
             return smoke is null ? 0 : 1;
         }
         catch (Exception error)
         {
+            log?.Record(SessionEvent.Failed, error);
             _status.Text = error switch
             {
                 RemoteSessionEndedException { Reason: SessionEndReason.ReplacedByViewer } => Strings.Get("Desktop.Replaced"),
@@ -547,7 +552,7 @@ internal sealed partial class SessionWindow : Window
             if (smoke is not null) Console.Error.WriteLine(error.GetType().Name + " " + error.StackTrace);
             return 1;
         }
-        finally { _lifetime = null; identity?.Dispose(); }
+        finally { _lifetime = null; identity?.Dispose(); log?.Record(SessionEvent.Finished); }
 
         void SaveSelection()
         {
@@ -797,6 +802,7 @@ internal sealed partial class SessionWindow : Window
                     handoff = null;
                     endAfterSignIn = client.EndAfterSignIn;
                     connectedAt = Stopwatch.GetTimestamp();
+                    log?.Record(SessionEvent.Connected);
                     lifetime.CancelAfter(Timeout.InfiniteTimeSpan);
                 }
                 else
@@ -837,6 +843,7 @@ internal sealed partial class SessionWindow : Window
             }
             finally
             {
+                log?.Frames(attempt.Received, attempt.Submitted, attempt.BitmapFrames, attempt.Busy);
                 if (connectedAt != 0 && attempt.Received > 0 && Stopwatch.GetElapsedTime(connectedAt) >= TimeSpan.FromSeconds(30))
                     recovery.Stable();
                 requiresTcp = client.RequiresTcpRecovery;
