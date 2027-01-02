@@ -648,7 +648,8 @@ internal sealed partial class SessionWindow : Window
                 OfferChromaFfmpegBackend = initial.ChromaBackend == ChromaBackendPreference.FfmpegSubprocess,
                 OfferLosslessRgbTiles = smoke is null && (initial.RgbLossless || initial.HybridTextRefinement),
                 OfferHybridTextRefinement = smoke is null && initial.HybridTextRefinement && h264Chroma is null && hevcChroma is null,
-                AllowRelayResolutionReduction = initial.AutomaticVideoQuality && initial.AutomaticResolutionReduction,
+                AdaptRelayVideo = smoke is null && !initial.RgbLossless && h264Chroma is null && hevcChroma is null,
+                AllowRelayResolutionReduction = requested.AutomaticVideoQuality && requested.AutomaticResolutionReduction,
                 ControlFallbackCommitted = () => Dispatcher.UIThread.Post(() =>
                 {
                     if (active is not null && _current == active) active.Release();
@@ -658,6 +659,8 @@ internal sealed partial class SessionWindow : Window
                 RequestPredictionParityBudgetPercent = available ? defaults.PredictionParityBudgetPercent : 0,
                 AdaptiveReorder = reorder.Adaptive,
                 ReorderBudget = reorder.WindowMs == 0 ? null : frame => active?.ReorderBudget(frame, reorder) ?? 0,
+                LargeVideoFrameLost = smoke is null && preferred == NetworkMode.Auto && !initial.RgbLossless &&
+                    h264Chroma is null && hevcChroma is null ? () => active?.LargeFrameLost() : null,
                 VideoBootstrapStalled = auto ? () => active?.BootstrapStalled() == true : null,
                 ProtectControlOnVideoFallback = auto && relay is null,
                 RequestWallpaperThumbnail = requestWallpaper,
@@ -696,6 +699,7 @@ internal sealed partial class SessionWindow : Window
                 AudioSinkForVerification = _weakProbe is null ? null : () => new ContractAudioSink(),
                 FrameForVerification = _weakProbe is null ? null : _weakProbe.Frame,
                 PongForVerification = _weakProbe is null ? null : _weakProbe.Pong,
+                AllowResolutionReduction = requested.AutomaticResolutionReduction,
                 AutomaticCeiling = requested.AutomaticVideoQuality ? client.RequestedInitialVideoSettings : null,
                 TextStatus = (sequence, status) =>
                 {
@@ -834,7 +838,7 @@ internal sealed partial class SessionWindow : Window
                     _changeQuality = (next, target) =>
                     {
                         if (_current != attempt || attempt.Token.IsCancellationRequested) return;
-                        if (!attempt.RequestQuality(target, next.AutomaticVideoQuality))
+                        if (!attempt.RequestQuality(target, next.AutomaticVideoQuality, next.AutomaticResolutionReduction))
                         {
                             _status.Text = Strings.Get("Desktop.NotReady");
                             return;

@@ -915,6 +915,25 @@ internal static class DesktopSessionContracts
                 while (!attempt.InputReady) await Task.Delay(25, token);
                 if (attempt.CurrentBitrate != 8_000_000) throw new IOException("Automatic ceiling not restored");
                 Console.WriteLine("PASS manual and automatic quality with presented generations");
+                var requested = new VideoSettings(30, 8_000_000, 1);
+                if (!attempt.RequestQuality(requested, false, allowReduction: false)) throw new IOException("Manual ceiling rejected");
+                async Task LossPair()
+                {
+                    attempt.LargeFrameLost();
+                    await Task.Delay(850, token);
+                    attempt.LargeFrameLost();
+                }
+                await LossPair();
+                if (!attempt.QualityReady || attempt.CurrentMaximumHeight is not null ||
+                    !attempt.RequestQuality(requested, false, allowReduction: true))
+                    throw new IOException("Large frame loss ignored scaling opt-out");
+                await LossPair();
+                while (!attempt.QualityReady) await Task.Delay(25, token);
+                if (attempt.CurrentMaximumHeight != 1080 || attempt.CurrentBitrate != 5_000_000)
+                    throw new IOException("Large frame loss failed to protect the video stream");
+                if (!attempt.RequestWindowHeight(2160) || attempt.CurrentMaximumHeight != 1080 || !attempt.QualityReady)
+                    throw new IOException("Window resize bypassed temporary protection");
+                Console.WriteLine("PASS injected large-frame losses, scaling opt-out, 1080p protection and window ceiling");
                 var low = DesktopVideoOptions.Select(RelaxDesk.Windows.Connection.ViewerPreferences.OfficeDefaults, 2);
                 while (!attempt.RequestQuality(DesktopVideoOptions.Settings(low), low.AutomaticVideoQuality))
                 {

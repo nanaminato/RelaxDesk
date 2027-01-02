@@ -272,6 +272,11 @@ internal sealed partial class DesktopAttempt(SessionClient client, NativeVideoSu
     internal int? CurrentBitrate => _settings?.Current.Bitrate;
     internal VideoSettings? AutomaticCeiling { get; set; }
     internal int? CurrentMaximumHeight => _settings?.Current.MaximumHeight;
+    internal bool AllowResolutionReduction { get; set; }
+    private VideoSettings? _qualityGoal;
+    private MediaCodec? _presentedCodec;
+    private int? _adaptiveHeight;
+    private VideoQualityRecovery _lossProtection = new();
     private AutomaticVideoQuality? _automatic;
     private RelayVideoBudget? _relayBudget;
     private long _skipped;
@@ -290,6 +295,31 @@ internal sealed partial class DesktopAttempt(SessionClient client, NativeVideoSu
     internal int FrameHeight => Volatile.Read(ref _frameHeight);
     internal PipelineSnapshot ReadStatistics() => Metrics.Snapshot(Interlocked.Read(ref _skipped), 0);
 
+    private static int? LowerLimit(int? first, int? second) =>
+        first is null ? second : second is null ? first : Math.Min(first.Value, second.Value);
+
+    private void ApplyAdaptiveTarget(ViewerVideoSettings settings, VideoSettings? target)
+    {
+        if (target is null || !settings.Ready) return;
+        var desired = settings.ApplyKnownHostLimits(target with
+        {
+            MaximumHeight = LowerLimit(_qualityGoal?.MaximumHeight, target.MaximumHeight)
+        });
+        ChangeQuality(settings, desired.FramesPerSecond, desired.Bitrate, desired.MaximumHeight);
+    }
+
+    internal void LargeFrameLost()
+    {
+        lock (_order)
+        {
+            if (!AllowResolutionReduction || !client.SupportsVideoScaling || !MediaProtocol.IsStandardVideo(_presentedCodec) ||
+                !_attached || _paused || !_visible ||
+                _stopping || _settings is not { } settings || _qualityGoal is null) return;
+            _lossProtection.ObservePath(client.VideoTransportRevision);
+            ApplyAdaptiveTarget(settings, _lossProtection.OnLargeFrameLoss(settings, Metrics.ReadCounters().ElapsedSeconds));
+        }
+    }
+
     private void ObserveLink(double rtt)
     {
         var counters = Metrics.ReadCounters();
@@ -300,15 +330,41 @@ internal sealed partial class DesktopAttempt(SessionClient client, NativeVideoSu
         Files?.ObserveLink(rtt, sample.ViewerDrops + (sample.HostQueue?.Dropped ?? 0));
         lock (_order)
         {
-            if (_automatic is null || AutomaticCeiling is null || _paused || !_visible || _stopping ||
-                _settings is not { Ready: true } settings) return;
+            if (_paused || !_visible || _stopping || _settings is not { } settings || _qualityGoal is null) return;
+            _lossProtection.ObservePath(sample.TransportRevision);
             var current = settings.Current;
-            var cap = settings.ApplyKnownHostLimits(AutomaticCeiling with { Generation = current.Generation });
-            if (!sample.Relay) _relayBudget = null;
-            var target = sample.Relay
-                ? (_relayBudget ??= new(startup: false)).Observe(sample, current, cap)
-                : _automatic.Observe(sample, current, cap.FramesPerSecond, cap.Bitrate);
-            if (target is not null) ChangeQuality(settings, target.FramesPerSecond, target.Bitrate, current.MaximumHeight);
+            var cap = settings.ApplyKnownHostLimits(_qualityGoal with { Generation = current.Generation });
+            if (!MediaProtocol.IsStandardVideo(_presentedCodec)) return;
+            if (sample.Relay && client.SupportsVideoScaling)
+            {
+                if (!settings.Ready) return;
+                var budget = _relayBudget ??= new(startup: false);
+                var targetRelay = budget.RestoreQuality(current, cap) ??
+                    budget.Observe(sample, current, cap, _automatic is not null && AllowResolutionReduction);
+                ApplyAdaptiveTarget(settings, targetRelay);
+                return;
+            }
+            if (_relayBudget is not null && settings.Ready)
+            {
+                _relayBudget = null;
+                _adaptiveHeight = null;
+                _lossProtection = new();
+                ApplyAdaptiveTarget(settings, cap);
+                return;
+            }
+            if (_lossProtection.Active && !sample.Relay)
+            {
+                var goal = cap with { MaximumHeight = LowerLimit(cap.MaximumHeight, _adaptiveHeight) };
+                var recovery = _lossProtection.Observe(settings, sample) ?? _lossProtection.Pump(settings, sample.Seconds, goal);
+                ApplyAdaptiveTarget(settings, recovery);
+                if (!_lossProtection.Active && _automatic is not null) _automatic = new(QualityPreference);
+                return;
+            }
+            if (_automatic is null || !settings.Ready) return;
+            var target = _automatic.Observe(sample, current with { MaximumHeight = _adaptiveHeight },
+                cap.FramesPerSecond, cap.Bitrate, AllowResolutionReduction && client.SupportsVideoScaling);
+            if (target is not null) _adaptiveHeight = target.MaximumHeight;
+            ApplyAdaptiveTarget(settings, target);
         }
     }
 
@@ -318,6 +374,9 @@ internal sealed partial class DesktopAttempt(SessionClient client, NativeVideoSu
         {
             if (_stopping || !client.SupportsVideoScaling || _settings is not { Ready: true } settings) return false;
             var current = settings.Current;
+            _qualityGoal = (_qualityGoal ?? current) with { MaximumHeight = height };
+            height = LowerLimit(height, _adaptiveHeight);
+            if (_lossProtection.Active) height = LowerLimit(height, current.MaximumHeight);
             var target = settings.ApplyKnownHostLimits(current with { MaximumHeight = height });
             ChangeQuality(settings, current.FramesPerSecond, current.Bitrate, target.MaximumHeight);
             return true;
@@ -327,12 +386,16 @@ internal sealed partial class DesktopAttempt(SessionClient client, NativeVideoSu
     internal bool RequestQuality(int fps, int bitrate, bool automatic = false) =>
         RequestQuality(automatic ? AutomaticCeiling : new(fps, bitrate, 1, CurrentMaximumHeight), automatic);
 
-    internal bool RequestQuality(VideoSettings? desired, bool automatic)
+    internal bool RequestQuality(VideoSettings? desired, bool automatic, bool? allowReduction = null)
     {
         lock (_order)
         {
             if (_stopping || _settings is not { Ready: true } settings) return false;
             if (desired is null || desired.MaximumHeight is not null && !client.SupportsVideoScaling) return false;
+            if (allowReduction.HasValue) AllowResolutionReduction = allowReduction.Value;
+            _lossProtection = new();
+            _adaptiveHeight = null;
+            _qualityGoal = desired;
             if (automatic) AutomaticCeiling = desired;
             _automatic = automatic ? new(QualityPreference) : null;
             _relayBudget = null;
@@ -622,6 +685,8 @@ internal sealed partial class DesktopAttempt(SessionClient client, NativeVideoSu
         if (client.InputVersion != InputProtocol.Version || client.DisplayState is null || client.VideoSettings is null)
             throw new InvalidDataException("Unsupported desktop negotiation");
         _display = new(client.DisplayState, client.DisplayVersion == DisplayProtocol.TopologyVersion);
+        _qualityGoal = AutomaticCeiling ?? client.RequestedInitialVideoSettings ?? client.VideoSettings;
+        _relayBudget = client.RelayBootstrap && client.SupportsVideoScaling ? new() : null;
         _automatic = AutomaticCeiling is null ? null : new(QualityPreference);
         _settings = new(client.VideoSettings, initialLimits: client.VideoLimits, allowScaling: client.SupportsVideoScaling);
         AddCursorTarget(surface);
@@ -1240,6 +1305,7 @@ internal sealed partial class DesktopAttempt(SessionClient client, NativeVideoSu
                 _frameWidth = frame.Width;
                 _frameHeight = frame.Height;
                 _settings!.Presented(frame);
+                _presentedCodec = frame.Codec;
                 if (client.RequestEncoderStatus)
                 {
                     string? fallback = hybridFallback ? "Desktop.HybridFallback" : RequestedH264444 && frame.Codec != MediaCodec.H264444
