@@ -169,8 +169,10 @@ internal sealed class DesktopFiles : IAsyncDisposable
         return null;
     }, upload: true);
 
-    internal Task<string?> Receive(string destination) => Start(async token =>
+    internal Task<string?> Receive(string destination, ILocalFileClipboard? publishTo = null) => Start(async token =>
     {
+        Check(token);
+        long prior = publishTo is null ? 0 : await publishTo.ClipboardVersion(token);
         var offer = await _client.LatestClipboardOffer(token, waitForChannel: true);
         if (offer is null) return null;
         var entries = await _client.ListClipboardOffer(offer, token);
@@ -182,7 +184,20 @@ internal sealed class DesktopFiles : IAsyncDisposable
         root.CreateDirectory(name, requireNew: true);
         string folder = Path.Combine(destination, name);
         var ids = await _queue.EnqueueDownloads(entries, folder, token, _clipboardLimit);
-        await Complete(ids, token);
+        var completed = await Complete(ids, token);
+        if (publishTo is not null)
+        {
+            var tops = entries.Select(entry => entry.Path).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var paths = completed.Where(job => tops.Contains(job.RemotePath))
+                .Select(job => Path.Combine(folder, job.LocalRelativePath!.Replace('/', Path.DirectorySeparatorChar)))
+                .ToArray();
+            if (paths.Length != entries.Length || tops.Count != entries.Length)
+                throw new InvalidDataException("Incomplete clipboard selection");
+            _ = new WindowsFileRoot(folder).DescribeClipboard(paths);
+            Check(token);
+            if (!await publishTo.PublishFiles(paths, prior, token))
+                throw new TransferRejectedException("local-clipboard-changed");
+        }
         return folder;
     });
 

@@ -168,6 +168,9 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
     private readonly AccessGate _filePermissions = new();
     internal Func<IContentClipboard>? ClipboardForVerification { get; init; }
     private ClipboardContentSession? _clipboard;
+    private volatile ILocalFileClipboard? _localFiles;
+    internal ILocalFileClipboard? LocalFiles => ClipboardActive && ClipboardFormats.Granted(_permissions).Files &&
+        Files?.Enabled == true ? _localFiles : null;
     internal bool ClipboardActive => _clipboard is { Completion.IsCompleted: false } && ClipboardFormats.Granted(_permissions).Any;
     internal string TransportName => _attached ? client.Video.TransportName : "";
     internal string Paths
@@ -572,14 +575,22 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
             Files = new DesktopFiles(files, Token, () => ClipboardFormats.Granted(_filePermissions).Files, _settings.Current.Bitrate,
                 client.SupportsFileRecovery && client.SupportsFileResume, FileRate, ClipboardFileLimit);
         if (syncClipboard && ClipboardFormats.Granted(_permissions).Any && client.ClipboardData is { } data)
-            // Consume remote file notifications without taking ownership of the local clipboard.
-            // No local file source is registered. Only an explicit picker action may upload files.
-            _clipboard = new ClipboardContentSession(data, ClipboardForVerification ?? (() => new WindowsTextClipboard(
-                remoteFilesReceived: (_, _) =>
-                {
-                    if (RemoteFilesAvailable is { } notify && Files?.Enabled == true) post(notify);
-                })), _permissions, Token,
+        {
+            // Remote offers notify only. Publishing files requires the explicit prepare command.
+            IContentClipboard CreateClipboard()
+            {
+                var clipboard = ClipboardForVerification?.Invoke() ?? new WindowsTextClipboard(
+                    maxClipboardFiles: () => ClipboardFileLimit,
+                    remoteFilesReceived: (_, _) =>
+                    {
+                        if (RemoteFilesAvailable is { } notify && Files?.Enabled == true) post(notify);
+                    });
+                _localFiles = clipboard as ILocalFileClipboard;
+                return clipboard;
+            }
+            _clipboard = new ClipboardContentSession(data, CreateClipboard, _permissions, Token,
                 textWrites: client.SupportsClipboardTextWrite ? ClipboardWriteRole.Viewer : ClipboardWriteRole.Disabled);
+        }
         Microphone.Status = client.SupportsMicrophone ? "Microphone.Off" :
             ViewerMicrophone.StatusResource(client.MicrophoneUnavailable);
         if (client.SupportsWallpaperThumbnail && WallpaperReceived is not null &&

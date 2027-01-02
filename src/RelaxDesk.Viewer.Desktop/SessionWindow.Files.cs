@@ -12,7 +12,7 @@ internal sealed partial class SessionWindow
     private readonly Button _transfer = new() { Content = Strings.Get("Desktop.Transfer") };
     private readonly Button _cancelTransfer = new() { Content = Strings.Get("Desktop.CancelTransfer"), IsVisible = false };
     private readonly TextBlock _fileStatus = new() { IsVisible = false, TextWrapping = Avalonia.Media.TextWrapping.Wrap };
-    private enum FileAction { SendFiles, SendFolder, Receive }
+    private enum FileAction { SendFiles, SendFolder, Receive, Prepare }
 
     private void ConfigureTransfers()
     {
@@ -23,10 +23,13 @@ internal sealed partial class SessionWindow
         {
             (FileAction.SendFiles, Strings.Get("Desktop.SendFiles")),
             (FileAction.SendFolder, Strings.Get("Desktop.SendFolder")),
-            (FileAction.Receive, Strings.Get("Desktop.Receive"))
+            (FileAction.Receive, Strings.Get("Desktop.Receive")),
+            (FileAction.Prepare, Strings.Get("Viewer.PrepareProtectedFolderCopy"))
         })
         {
             var item = new MenuItem { Header = label };
+            if (mode == FileAction.Prepare)
+                menu.Opening += (_, _) => item.IsVisible = _current?.LocalFiles is not null;
             item.Click += async (_, _) => await Transfer(mode);
             menu.Items.Add(item);
         }
@@ -41,7 +44,7 @@ internal sealed partial class SessionWindow
             return;
         }
         bool Current() => _current == attempt && !attempt.Token.IsCancellationRequested;
-        bool receive = mode == FileAction.Receive;
+        bool receive = mode is FileAction.Receive or FileAction.Prepare;
         _transfer.IsEnabled = false;
         var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) };
         timer.Tick += (_, _) =>
@@ -53,24 +56,36 @@ internal sealed partial class SessionWindow
         };
         try
         {
-            IReadOnlyList<IStorageItem> selected = mode == FileAction.SendFiles
-                ? await StorageProvider.OpenFilePickerAsync(new() { Title = Strings.Get("Desktop.PickFiles"), AllowMultiple = true })
-                : await StorageProvider.OpenFolderPickerAsync(new()
-                {
-                    Title = receive ? Strings.Get("Desktop.Destination") : Strings.Get("Desktop.PickFolder"),
-                    AllowMultiple = false
-                });
-            if (selected.Count == 0) return;
+            var local = mode == FileAction.Prepare ? attempt.LocalFiles : null;
             string[] paths;
-            try { paths = selected.Select(entry => entry.TryGetLocalPath() ?? throw new IOException()).ToArray(); }
-            finally { foreach (var item in selected) item.Dispose(); }
+            if (mode == FileAction.Prepare)
+            {
+                if (local is null) return;
+                var staging = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                    "RelaxDesk", "Clipboard");
+                paths = [Directory.CreateDirectory(staging).FullName];
+            }
+            else
+            {
+                IReadOnlyList<IStorageItem> selected = mode == FileAction.SendFiles
+                    ? await StorageProvider.OpenFilePickerAsync(new() { Title = Strings.Get("Desktop.PickFiles"), AllowMultiple = true })
+                    : await StorageProvider.OpenFolderPickerAsync(new()
+                    {
+                        Title = receive ? Strings.Get("Desktop.Destination") : Strings.Get("Desktop.PickFolder"),
+                        AllowMultiple = false
+                    });
+                if (selected.Count == 0) return;
+                try { paths = selected.Select(entry => entry.TryGetLocalPath() ?? throw new IOException()).ToArray(); }
+                finally { foreach (var item in selected) item.Dispose(); }
+            }
             if (!Current()) return;
             _fileStatus.IsVisible = _cancelTransfer.IsVisible = true;
             _fileStatus.Text = Strings.Get("Desktop.Preparing");
             timer.Start();
-            var result = await (receive ? files.Receive(paths.Single()) : files.Send(paths));
+            var result = await (receive ? files.Receive(paths.Single(), local) : files.Send(paths));
             if (Current()) _fileStatus.Text = !receive ? Strings.Get("Desktop.Sent") :
-                result is null ? Strings.Get("Desktop.CopyFirst") : Strings.Format("Desktop.SavedTo", result);
+                result is null ? Strings.Get("Desktop.CopyFirst") :
+                local is not null ? Strings.Get("Ui.FileClipboardInput.Text266") : Strings.Format("Desktop.SavedTo", result);
         }
         catch (Exception error)
         {
@@ -80,6 +95,7 @@ internal sealed partial class SessionWindow
             {
                 OperationCanceledException => Strings.Get("Desktop.Cancelled"),
                 InvalidDataException => Strings.Get("Desktop.InvalidFiles"),
+                TransferRejectedException { Code: "local-clipboard-changed" } => Strings.Get("Ui.FileClipboardTransfer.Text332"),
                 TransferRejectedException { Code: "clipboard-changed" } => Strings.Get("Desktop.ClipboardChanged"),
                 _ => Strings.Get("Desktop.TransferError")
             };

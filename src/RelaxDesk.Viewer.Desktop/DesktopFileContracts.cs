@@ -25,6 +25,21 @@ internal static class DesktopFileContracts
         }
     }
 
+    private sealed class LocalClipboard : ILocalFileClipboard
+    {
+        public bool Changed;
+        public string[] Published = [];
+        public Task<long> ClipboardVersion(CancellationToken ct) => Task.FromResult(73L);
+        public Task<LocalClipboardFiles?> ReadFiles(CancellationToken ct) => throw new InvalidOperationException();
+        public Task<bool> PublishFiles(string[] paths, long expectedVersion, CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (Changed || expectedVersion != 73) return Task.FromResult(false);
+            Published = paths;
+            return Task.FromResult(true);
+        }
+    }
+
     internal static async Task<int> Run()
     {
         var temp = Directory.CreateTempSubdirectory("RelaxDesk-Files-");
@@ -73,6 +88,15 @@ internal static class DesktopFileContracts
                         throw new IOException("Tree or content changed");
                     previous = saved;
                 }
+                var local = new LocalClipboard();
+                var staged = await files.Receive(destination, local) ?? throw new IOException("No file staging");
+                if (local.Published.Single() != Path.Combine(staged, "资料") ||
+                    !File.Exists(Path.Combine(local.Published.Single(), "内容.bin")))
+                    throw new IOException("Wrong clipboard selection");
+                local.Changed = true;
+                try { await files.Receive(destination, local); throw new IOException("New clipboard overwritten"); }
+                catch (TransferRejectedException error) when (error.Code == "local-clipboard-changed") { }
+                Console.WriteLine("PASS protected folder staging, top-level selection and local clipboard race");
                 await files.Send(batch[..129]);
                 if (publisher.Publications != 2 || publisher.PublishedCount != 129)
                     throw new IOException("Custom clipboard limit not honored");
