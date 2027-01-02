@@ -81,6 +81,9 @@ internal sealed partial class SessionWindow
         Grid.SetRow(_panX, 1);
         Grid.SetColumn(_panY, 1);
         _canvas.Children.Add(_videoSlot);
+        _reconnect.PlacementTarget = _canvas;
+        _canvas.Children.Add(_reconnect);
+        _canvas.SizeChanged += (_, _) => SizeReconnect();
         _canvas.Children.Add(_panX);
         _canvas.Children.Add(_panY);
         _panX.ValueChanged += (_, _) => Pan();

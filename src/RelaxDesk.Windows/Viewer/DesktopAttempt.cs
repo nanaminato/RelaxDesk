@@ -234,7 +234,7 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
 
     private readonly AccessGate _permissions = new();
     private readonly TaskCompletionSource _drained = new(TaskCreationOptions.RunContinuationsAsynchronously);
-    private bool _stopping;
+    private volatile bool _stopping;
     private double _volume = 1;
     private ViewportOptions _viewport = new();
     private ViewportOptions? _drawnViewport;
@@ -386,7 +386,16 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
             return RemoteKeyboardKeys.SynchronizePointerModifiers(keepHeld, RemoteKeyboardKeys.IsDown, _held, Input);
     }
 
-    internal bool InputReady => _attached && !_paused && _visible && !_stop.IsCancellationRequested &&
+    internal volatile bool CaptureReconnectFrame;
+    internal sealed record Still(int Width, int Height, byte[] Pixels);
+    internal Still? ReconnectFrame { get; private set; }
+    internal volatile bool InputBlockedForReconnect;
+    internal static Still? SnapshotGpu(D3D11Renderer renderer, GpuVideoFrame surface, nint hwnd)
+    {
+        var (width, height) = NativeVideoSurface.ClientSize(hwnd);
+        return renderer.Snapshot(surface, width, height) is { } pixels ? new(width, height, pixels) : null;
+    }
+    internal bool InputReady => !InputBlockedForReconnect && _attached && !_paused && _visible && !_stop.IsCancellationRequested &&
         ReferenceEquals(Volatile.Read(ref _drawnViewport), Volatile.Read(ref _viewport)) &&
         !_stopping && _permissions.InputAuthorized && _display is { Ready: true } && _settings is { Ready: true };
 
@@ -890,9 +899,39 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
             try { client.CloseVideo(); }
             finally
             {
-                bitmap?.Dispose();
-                output.Reset();
-                decoder.Dispose();
+                try { SaveReconnectFrame(); }
+                finally
+                {
+                    bitmap?.Dispose();
+                    output.Reset();
+                    decoder.Dispose();
+                }
+            }
+        }
+
+        void SaveReconnectFrame()
+        {
+            // Only during teardown, while the media thread still owns the retained surface.
+            if (!CaptureReconnectFrame || _stopping || !_visible || _paused || client.SignInGrant.HasValue ||
+                client.SupportsLockedConsoleSas || client.EndAfterSignIn || !surface.Matches(hwnd, generation)) return;
+            try
+            {
+                if (bitmapMode && bitmapSubmitted && bitmap is not null && Accept(bitmap.Frame))
+                {
+                    var frame = bitmap.Frame;
+                    if ((long)frame.Width * frame.Height <= 16_777_216)
+                        ReconnectFrame = new(frame.Width, frame.Height, bitmap.Pixels.AsSpan(0, checked(frame.Width * frame.Height * 4)).ToArray());
+                }
+                else if (!bitmapMode && output.Submitted && output.Renderer is { } renderer &&
+                    output.Retained is { } retained && Accept(retained.Frame))
+                {
+                    ReconnectFrame = SnapshotGpu(renderer, retained.Surface, hwnd);
+                }
+            }
+            catch (Exception error) when (error is System.Runtime.InteropServices.ExternalException or
+                ArgumentException or InvalidOperationException or EntryPointNotFoundException)
+            {
+                // Snapshot failure must not replace the transport's terminal result.
             }
         }
 
@@ -1047,6 +1086,7 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
     public void Dispose()
     {
         _disposed = true;
+        ReconnectFrame = null;
         foreach (var target in _cursorTargets) target.ClearDesktopCursor();
         _cursorTargets.Clear();
         _stop.Dispose();

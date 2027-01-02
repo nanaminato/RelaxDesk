@@ -75,13 +75,26 @@ internal sealed partial class SessionWindow
                 Action? beforeDisconnect = null;
                 var fixture = new SignInHost(listener, cert, key, user, password, () =>
                 {
+                    if (window._toolbarActive && (!window._reconnect.IsOpen || window._chrome.IsEnabled ||
+                        (window._still is not null) != desktopReconnect || window._current?.InputBlockedForReconnect != true))
+                        throw new IOException($"Incorrect recovery cover: open={window._reconnect.IsOpen} still={window._still is not null} desktop={desktopReconnect}");
                     if (window._video.Surface.Generation == loginGeneration)
                         throw new IOException("Sign-in native child reused");
                     if (window._current?.InputReady == true || window._current?.Submitted != 0)
                         throw new IOException("Retained sign-in presentation or input");
-                }, (login, move) =>
+                }, async (login, move) =>
                 {
                     var attempt = window._current ?? throw new IOException("Missing desktop");
+                    // The renderer queues display-ready before it posts Ready to the UI dispatcher.
+                    if (attempt.InputBlockedForReconnect)
+                    {
+                        if (!window._reconnect.IsOpen || attempt.InputReady || attempt.TryInput(move))
+                            throw new IOException("Input escaped while the reconnect cover was visible");
+                        await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() => { },
+                            Avalonia.Threading.DispatcherPriority.Background, ct);
+                    }
+                    if (window._reconnect.IsOpen || window._still is not null || !window._chrome.IsEnabled)
+                        throw new IOException("Reconnect overlay survived presentation");
                     if ((attempt.Files is null) != login || !attempt.InputReady || !attempt.TryInput(move))
                         throw new IOException($"Incorrect permissions or stale input: login={login} files={attempt.Files is not null} ready={attempt.InputReady}");
                     if (login || desktopReconnect && loginGeneration == 0) loginGeneration = window._video.Surface.Generation;
@@ -114,7 +127,6 @@ internal sealed partial class SessionWindow
                     else if (attempt.CanSendSecureAttention || attempt.SendSecureAttention() || attempt.TryInput(new("sas")))
                         throw new IOException("Unnegotiated secure attention accepted");
                     beforeDisconnect?.Invoke();
-                    return Task.CompletedTask;
                 }, ct) { Wallpaper = inputMarker ? null : DesktopLibraryContracts.WallpaperSample() };
                 async Task SaveAndConnect()
                 {
@@ -124,7 +136,8 @@ internal sealed partial class SessionWindow
                         library.Load().Single() is not { Name: "Edited fixture", CredentialId: null, VerifiedHostFingerprint: null } edited ||
                         edited.Id != record.Id || edited.Endpoint != endpoint || edited.UserName != user)
                         throw new IOException("Save and connect did not hand off the saved profile");
-                    while (window._lifetime is not null) await Task.Delay(20, ct);
+                    // Connect disposes its async log before the button handler restores the form.
+                    while (window._lifetime is not null || window._toolbarActive) await Task.Delay(20, ct);
                 }
 
                 async Task StartAndRun(int count, bool endAfterSignIn = false, bool wrongGrant = false, bool fromEditor = false)
@@ -223,7 +236,10 @@ internal sealed partial class SessionWindow
                 if (window._status.Text != Strings.Get("Desktop.AuthFailed")) throw new IOException("Wrong grant accepted");
                 desktopReconnect = true;
                 loginGeneration = 0;
+                window.SetToolbar(true);
                 await StartAndRun(2);
+                window.SetToolbar(false);
+                Console.WriteLine("PASS sign-in cover without pixels, desktop still, input gate and fresh presentation");
                 if (window._status.Text != Strings.Get("Desktop.Replaced"))
                     throw new IOException("Lost delayed takeover notice after media EOF");
                 Console.WriteLine("PASS ordinary TLS desktop reconnect-only, fresh input and delayed terminal takeover");

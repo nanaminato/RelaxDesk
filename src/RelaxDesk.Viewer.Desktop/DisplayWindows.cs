@@ -1,3 +1,4 @@
+using Avalonia;
 using Avalonia.Controls;
 using RelaxDesk.Core.Display;
 using RelaxDesk.Windows.Viewer;
@@ -7,6 +8,13 @@ namespace RelaxDesk.Viewer.Desktop;
 // A shared canvas has one decoder. Each window owns only an HWND and a crop.
 internal sealed class DisplayWindows(Window owner, DesktopAttempt attempt, bool interactive = true)
 {
+    internal sealed record Layout(PixelPoint Position, Size Size, WindowState State);
+
+    internal Dictionary<string, Layout> SaveLayout() => _views
+        .Where(view => !view.Retired && view.Target is { Closing: false })
+        .ToDictionary(view => view.Region.DisplayId,
+            view => new Layout(view.Position, view.Size, view.Window.WindowState));
+
     private sealed class View(Window window, VideoHost video, DisplayWindowRegion region)
     {
         internal readonly Window Window = window;
@@ -15,6 +23,14 @@ internal sealed class DisplayWindows(Window owner, DesktopAttempt attempt, bool 
         internal DisplayGpuTarget? Target;
         internal bool Ready;
         internal bool Retired;
+        internal PixelPoint Position = window.Position;
+        internal Size Size = new(window.Width, window.Height);
+        internal void RememberBounds()
+        {
+            if (Window.WindowState != WindowState.Normal || !Window.IsVisible) return;
+            Position = Window.Position;
+            Size = Window.ClientSize;
+        }
     }
 
     private readonly List<View> _views = [];
@@ -25,13 +41,15 @@ internal sealed class DisplayWindows(Window owner, DesktopAttempt attempt, bool 
     internal DisplayGpuTarget Target(int index) =>
         _views[index].Target ?? throw new InvalidOperationException("Window not attached");
 
-    internal void Open(DisplaySessionInfo state)
+    internal void Open(DisplaySessionInfo state, IReadOnlyDictionary<string, Layout>? restore = null)
     {
         if (_ended) return;
         var regions = attempt.Regions(state);
         if (regions.Length < 2) return;
         foreach (var region in regions)
         {
+            var layout = restore?.GetValueOrDefault(region.DisplayId);
+            if (restore is not null && layout is null) continue;
             var existing = _views.Find(view => view.Region == region);
             if (existing is not null)
             {
@@ -48,7 +66,17 @@ internal sealed class DisplayWindows(Window owner, DesktopAttempt attempt, bool 
                 Height = Math.Clamp(bounds.Height * .65, 240, 768),
                 MinWidth = 180, MinHeight = 120
             };
+            if (layout is not null)
+            {
+                window.Width = layout.Size.Width;
+                window.Height = layout.Size.Height;
+                if (owner.Screens.ScreenFromPoint(layout.Position) is not null)
+                    window.Position = layout.Position;
+                else window.WindowStartupLocation = WindowStartupLocation.CenterOwner;
+            }
             var view = new View(window, video, region);
+            window.PositionChanged += (_, _) => view.RememberBounds();
+            window.SizeChanged += (_, _) => view.RememberBounds();
             _views.Add(view);
             CountChanged?.Invoke();
             window.Closing += (_, e) =>
@@ -59,6 +87,8 @@ internal sealed class DisplayWindows(Window owner, DesktopAttempt attempt, bool 
             };
             window.Opened += (_, _) => Attach(view);
             window.Show(owner);
+            view.RememberBounds();
+            if (layout is not null) window.WindowState = layout.State;
         }
     }
 

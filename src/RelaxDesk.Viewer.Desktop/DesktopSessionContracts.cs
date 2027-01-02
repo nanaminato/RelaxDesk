@@ -546,6 +546,7 @@ internal static class DesktopSessionContracts
             windows.Open(first);
             if (windows.Count != 3) throw new IOException("Missing shared display windows");
             while (windows.Presented != 3) await Task.Delay(20, token);
+            var layout = windows.SaveLayout();
             var targets = Enumerable.Range(0, 3).Select(windows.Target).ToArray();
             var handles = targets.Select(target => target.Hwnd).ToArray();
             var left = targets.Single(target => target.Region.DisplayBounds.X < 0);
@@ -564,6 +565,19 @@ internal static class DesktopSessionContracts
             // Avalonia defers native-control disposal after the visual is detached.
             await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
             if (handles.Any(IsWindow)) throw new IOException($"Retired HWND is still alive, windows={Windows.Media.GraphicsDiagnostics.Resources().Windows}");
+            layout.Remove(left.Region.DisplayId);
+            windows.Open(first, layout);
+            if (windows.Count != 2) throw new IOException("Reopened a closed display");
+            while (windows.Presented != 2) await Task.Delay(20, token);
+            var restoredLayout = windows.SaveLayout();
+            if (layout.Any(pair => !restoredLayout.TryGetValue(pair.Key, out var bounds) ||
+                bounds.State != pair.Value.State || Math.Abs(bounds.Position.X - pair.Value.Position.X) > 1 ||
+                Math.Abs(bounds.Position.Y - pair.Value.Position.Y) > 1 || Math.Abs(bounds.Size.Width - pair.Value.Size.Width) > 1 ||
+                Math.Abs(bounds.Size.Height - pair.Value.Size.Height) > 1))
+                throw new IOException("Display restore lost monitor identity or dimensions");
+            windows.CloseAll();
+            while (windows.Count > 0) await Task.Delay(20, token);
+            Console.WriteLine("PASS shared display layout restore by identity without reopening closed display");
             Console.WriteLine($"PASS three shared display crops and worker retirement bitmap={attempt.BitmapFrames > 0}");
             window.Activate();
             await Task.Delay(100, token);

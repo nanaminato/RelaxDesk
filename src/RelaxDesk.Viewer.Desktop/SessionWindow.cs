@@ -467,6 +467,8 @@ internal sealed partial class SessionWindow : Window
         await using var log = smoke is null ? new DesktopSessionLog(_library) : null;
         DesktopIdentity? identity = null;
         var recovery = new ViewerRecovery();
+        DesktopAttempt.Still? still = null;
+        Dictionary<string, DisplayWindows.Layout>? splitLayout = null;
         SignInHandoff? handoff = null;
         bool endAfterSignIn = false;
         var preferred = smoke is not null ? NetworkMode.Tcp : _network.SelectedIndex switch
@@ -544,6 +546,8 @@ internal sealed partial class SessionWindow : Window
                     lifetime.CancelAfter(remaining);
                     _status.Text = signingIn ? Strings.Format("Desktop.WaitLogin", recovery.Retry) : Strings.Format("Desktop.Reconnect", recovery.Retry);
                     _screens.Children.Clear();
+                    BeginReconnect(signingIn, still);
+                    still = null;
                     await Task.Delay(delay.Value, lifetime.Token);
                 }
             }
@@ -575,7 +579,7 @@ internal sealed partial class SessionWindow : Window
             if (smoke is not null) Console.Error.WriteLine(error.GetType().Name + " " + error.StackTrace);
             return 1;
         }
-        finally { _lifetime = null; identity?.Dispose(); log?.Record(SessionEvent.Finished); }
+        finally { EndReconnect(); _lifetime = null; identity?.Dispose(); log?.Record(SessionEvent.Finished); }
 
         void SaveSelection()
         {
@@ -716,6 +720,8 @@ internal sealed partial class SessionWindow : Window
                 VerticalSync = initial.VerticalSync, ScalingFilter = initial.ScalingFilter, FileRate = initial.FileRate,
                 ClipboardFileLimit = saved?.Preferences.ClipboardFileLimit ?? (smoke is null ? _library.ClipboardLimit : initial.ClipboardFileLimit),
                 MarkerProbe = _inputMarkerProbe,
+                CaptureReconnectFrame = smoke is null && _toolbarActive && _reconnect.Child is null,
+                InputBlockedForReconnect = _reconnect.Child is not null,
                 AudioSinkForVerification = _weakProbe is null ? null : () => new ContractAudioSink(),
                 FrameForVerification = _weakProbe is null ? null : _weakProbe.Frame,
                 PongForVerification = _weakProbe is null ? null : _weakProbe.Pong,
@@ -909,6 +915,8 @@ internal sealed partial class SessionWindow : Window
             catch (Exception error) when (connectedAt != 0 && !endAfterSignIn && ConnectionRecovery.IsTransient(error))
             {
                 handoff = SignInHandoff.From(client);
+                still = attempt.ReconnectFrame;
+                if (windows.Count > 0 && handoff is null) splitLayout = windows.SaveLayout();
                 throw;
             }
             finally
@@ -961,6 +969,13 @@ internal sealed partial class SessionWindow : Window
             void Ready(DisplaySessionInfo? state)
             {
                 if (active is null || _current != active || active.Token.IsCancellationRequested || state is null) return;
+                if (_reconnect.Child is not null)
+                {
+                    EndReconnect();
+                    active.CaptureReconnectFrame = true;
+                    active.InputBlockedForReconnect = false;
+                    if (IsActive) _video.Surface.FocusInput();
+                }
                 _status.Text = state.Unavailable ? Strings.Get("Desktop.DisplayMissing") : active.BitmapFrames > 0 ? Strings.Get("Desktop.Bitmap") : Strings.Get("Desktop.Connected");
                 if (saveFailed) _status.Text += Strings.Get("Desktop.SaveWarning");
                 _capturePreview.IsVisible = active.ThumbnailReceived is not null && active.BitmapFrames > 0;
@@ -1031,6 +1046,11 @@ internal sealed partial class SessionWindow : Window
                     if (resolution is not null) resolution.IsEnabled = windows.Count == 0;
                 }
                 windows.CountChanged = UpdateSplit;
+                if (splitLayout is not null && !state.Unavailable)
+                {
+                    windows.Open(state, splitLayout);
+                    splitLayout = null;
+                }
                 UpdateSplit();
                 if (!state.Unavailable) surface.FocusInput();
             }

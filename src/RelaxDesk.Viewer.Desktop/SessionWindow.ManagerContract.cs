@@ -380,7 +380,7 @@ internal sealed partial class SessionWindow
         Console.WriteLine("PASS repeated manager close drains two pending TLS logins and two presence probes");
     }
 
-    internal static async Task CheckManager()
+    internal static async Task CheckManager(bool reconnectGpu = false)
     {
         var directory = Directory.CreateTempSubdirectory("RelaxDesk-Manager-");
         var library = new DesktopLibrary(directory.FullName);
@@ -612,6 +612,7 @@ internal sealed partial class SessionWindow
                 throw new IOException("Remote shortcut split across desktops");
             Console.WriteLine("PASS shortcut menu order and local/remote repeat and release pairing");
             editor._sessionMenu.Hide();
+            await editor.CheckReconnectCover(reconnectGpu);
             editor.WindowState = WindowState.Normal;
             await Task.Delay(150);
             if (editor._floating.IsOpen || TopLevel.GetTopLevel(editor._chrome) != editor)
