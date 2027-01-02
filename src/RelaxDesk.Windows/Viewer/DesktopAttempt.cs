@@ -637,6 +637,23 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
         }
     }
 
+    private long? _lastManualRefresh;
+
+    internal bool RefreshScreen()
+    {
+        lock (_order)
+        {
+            if (!_attached || _paused || !_visible || _stopping || Token.IsCancellationRequested ||
+                _display is not { Ready: true } || _settings is not { Ready: true }) return false;
+            long now = Stopwatch.GetTimestamp();
+            if (_lastManualRefresh is long last && Stopwatch.GetElapsedTime(last, now) < TimeSpan.FromSeconds(1))
+                return false;
+            if (!TryQueue(new("keyframe-v2", ++_sequence))) return false;
+            _lastManualRefresh = now;
+            return true;
+        }
+    }
+
     private void RequestKeyFrame() => Queue(sequence => new("keyframe-v2", sequence));
     private async Task Heartbeat()
     {

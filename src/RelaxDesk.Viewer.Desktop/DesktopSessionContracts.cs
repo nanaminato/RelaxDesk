@@ -217,6 +217,7 @@ internal static class DesktopSessionContracts
             } : null,
             OpenDeviceKey = identity.Open };
         var thumbnails = Channel.CreateUnbounded<Windows.Media.BitmapThumbnail>();
+        int keyframes = 0;
         var displayed = Channel.CreateUnbounded<DisplaySessionInfo>();
         using var attempt = new DesktopAttempt(client, surface, action => Dispatcher.UIThread.Post(action),
             state => displayed.Writer.TryWrite(state!))
@@ -226,6 +227,10 @@ internal static class DesktopSessionContracts
                 var sink = new ContractAudioSink();
                 sinks.Enqueue(sink);
                 return sink;
+            },
+            FrameForVerification = scenario != Scenario.Approve || soakSeconds > 0 ? null : (_, frame, _, _, _) =>
+            {
+                if (frame.KeyFrame) Interlocked.Increment(ref keyframes);
             },
             SoftwareOnly = scenario == Scenario.Bitmap,
             AutomaticThumbnail = scenario == Scenario.Bitmap,
@@ -405,6 +410,12 @@ internal static class DesktopSessionContracts
             }
             if (scenario == Scenario.Approve && !udp && soakSeconds == 0)
             {
+                int beforeRefresh = Volatile.Read(ref keyframes);
+                var bitrate = attempt.CurrentBitrate;
+                if (!attempt.RefreshScreen() || attempt.RefreshScreen()) throw new IOException("Refresh throttling failed");
+                while (Volatile.Read(ref keyframes) == beforeRefresh) await Task.Delay(25, token);
+                if (attempt.CurrentBitrate != bitrate || !attempt.InputReady) throw new IOException("Refresh changed quality or input");
+                Console.WriteLine("PASS manual refresh, key frame submission and one-second throttle");
                 attempt.RouteProbe.Notify();
                 if (!attempt.RouteProbe.ChangePending) throw new IOException("Missing network change");
                 using var routeLimit = CancellationTokenSource.CreateLinkedTokenSource(token);
@@ -452,6 +463,7 @@ internal static class DesktopSessionContracts
             await Task.Delay(100, token);
             window.WindowState = WindowState.Minimized;
             attempt.SetVisible(false);
+            if (attempt.RefreshScreen()) throw new IOException("Hidden refresh accepted");
             int hidden = attempt.Submitted;
             await Task.Delay(150, token);
             if (attempt.Submitted != hidden || attempt.TryInput(new("key", VirtualKey: 65)))

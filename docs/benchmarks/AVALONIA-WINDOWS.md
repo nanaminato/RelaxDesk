@@ -270,3 +270,11 @@ build/files5 的 win-x64 Release 回环验证通过。C 的 --session-contracts 
 build/takeover3 的 B/C win-x64 Release 发布与 --signin-handoff-contracts 通过。C 增加普通授权桌面传输 EOF 后的真实 TLS 重连。回环夹具验证原设备签名、ReconnectOnly、无登录接续令牌、未请求 RDP 抢占、新窗口首帧前无旧输入。第二次连接先关闭视频流，250 ms 后从原控制通道发出 ReplacedByViewer。C 显示被接管，结束连接且监听器无待接入客户端。恢复探测的瞬时异常也沿用 Core 的终止通知等待策略。该分支用任务模拟竞争，未注入真实 QUIC 探测错误。
 
 同一测试以独立 DesktopLibrary 实例分别删除保存的密码和忘记主机。当前会话 EOF 后验证没有新 TLS 连接，已移除的主机和壁纸未重建。Relay 恢复在访客路径发现前后均检查已批准的身份与使用的凭据。C --guest-direct-contracts 通过本机 ICE、QUIC、签名绑定、独立附件和数据报。尚未在真实 Relay 发现过程中撤销信任，也未做双物理 Viewer 抢占。preview-05 基于 fe1e8539，不含本次修复。
+
+### preview-06 中期对照与功能优先级
+
+893b03f8 的 build/abc-final06 使用 build/final06/B 和 build/desktop-packages/preview-06 的 C。三轮同码流 1080p60 回放均 PASS。WPF / Avalonia 的收帧至 GPU 提交 P95 三轮中位数，静态 0.8723 / 0.8808 ms，滚动 0.8828 / 0.8780 ms，动态 0.8922 / 0.8959 ms。软件输入至提交 P95 为 21.1486 / 21.4109 ms，不含物理输入和屏幕发光。六轮固定帧数对照中 B / C 的 CPU 为 353.34 / 277.65 ms/s，私有内存 200.53 / 185.59 MiB，提交延迟 P95 为 1.045 / 1.135 ms，整体 INCONCLUSIVE。弱网 B-3 Avalonia 与 C-5 WPF 均发生 AutoFallbackVideoChannel.ReadStandbyStart 超时，保留 FAIL。100 次生命周期通过。长测仍在运行，后半段与其他开发活动并行。
+
+后续优先补齐功能，日常资源诊断使用 -Profile Soak -SoakSeconds 300。短测只检查快速增长，不能排除慢速泄漏。Final 已接入隔离安装对照，需同时传入 -RelaxPackSourceDirectory、-PreviousViewerDirectory、-IsolatedPackageDirectory 和 -PreviewPackageDirectory。参测 C 所在目录须和预览安装包逐文件匹配。运行 ./scripts/test-viewer-evidence.ps1 复核基线替换及缺失检查的负例。
+
+build/parity1/C 新增设备更多操作中的重命名、收藏与取消收藏，继续按名称或地址搜索。--library-contracts 验证过期编辑不会覆盖新名称，身份、地址与指纹不变。会话工具栏新增手动刷新，沿用每秒最多一次的规则。--session-contracts 验证刷新后关键帧提交、重复请求抑制、画质不变、隐藏时拒绝。尚未在物理屏幕上验收菜单和焦点。preview-06 不含这组界面修改。

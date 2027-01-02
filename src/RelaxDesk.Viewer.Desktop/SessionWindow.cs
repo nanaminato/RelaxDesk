@@ -178,6 +178,13 @@ internal sealed partial class SessionWindow : Window
             }
             else _status.Text = Strings.Get("Desktop.QualityRequested");
         };
+        var refresh = new Button { Content = Strings.Get("Viewer.RefreshRemoteScreen") };
+        refresh.Click += (_, _) =>
+        {
+            if (_current is not { } attempt) return;
+            attempt.RefreshScreen();
+            if (IsActive) _video.Surface.FocusInput();
+        };
         var sendText = new Button { Content = Strings.Get("Desktop.Text") };
         sendText.Click += async (_, _) =>
         {
@@ -260,7 +267,7 @@ internal sealed partial class SessionWindow : Window
                 details.Text = "";
             }
         };
-        var controls = new WrapPanel { IsVisible = false, Children = { full, zoom, quality, sendText, sendShortcut, _capturePreview, _transfer, _cancelTransfer, audio, _microphoneButton, _micDevices.Button, _muteMic, _micGain, statistics, _screens } };
+        var controls = new WrapPanel { IsVisible = false, Children = { full, zoom, quality, refresh, sendText, sendShortcut, _capturePreview, _transfer, _cancelTransfer, audio, _microphoneButton, _micDevices.Button, _muteMic, _micGain, statistics, _screens } };
         _status.TextWrapping = _micStatus.TextWrapping = details.TextWrapping = TextWrapping.Wrap;
         DockPanel.SetDock(_stop, Dock.Left);
         _stop.Margin = new Thickness(0, 0, 10, 0);
@@ -362,7 +369,8 @@ internal sealed partial class SessionWindow : Window
         {
             if (!entry.Address.Contains(query, StringComparison.OrdinalIgnoreCase) &&
                 !entry.Name.Contains(query, StringComparison.OrdinalIgnoreCase)) continue;
-            var label = entry.Relay is { } route ? $"{route.DeviceId} · {route.Directory.Origin.Host}" : entry.Address;
+            var address = entry.Relay is { } route ? $"{route.DeviceId} · {route.Directory.Origin.Host}" : entry.Address;
+            var label = (entry.Favorite ? "★ " : "") + (entry.Name == address ? address : $"{entry.Name} · {address}");
             var select = new Button
             {
                 Content = new TextBlock { Text = label, TextTrimming = TextTrimming.CharacterEllipsis },
@@ -387,7 +395,26 @@ internal sealed partial class SessionWindow : Window
                 _remember.IsChecked = true;
                 _password.Focus();
             };
-            var remove = new Button { Content = Strings.Get("Desktop.Remove") };
+            void UpdateLabel(string name, bool favorite)
+            {
+                try { _library.UpdateLabel(entry, name, favorite); }
+                catch (InvalidDataException) { _status.Text = Strings.Get("Devices.NameRequired"); }
+                catch (Exception error) when (CredentialError(error)) { _status.Text = Strings.Get("Devices.StorageError"); }
+                RefreshDevices();
+            }
+            var actions = new MenuFlyout();
+            var rename = new MenuItem { Header = Strings.Get("Devices.Rename") };
+            rename.Click += async (_, _) =>
+            {
+                var name = new TextBox { Text = entry.Name, MaxLength = 96, PlaceholderText = Strings.Get("Devices.Name") };
+                if (await Prompt(Strings.Get("Devices.Rename"), "", name, CancellationToken.None, Strings.Get("Devices.Save")))
+                    UpdateLabel(name.Text ?? "", entry.Favorite);
+            };
+            var favorite = new MenuItem { Header = Strings.Get(entry.Favorite ? "Devices.Unfavorite" : "Devices.Favorite") };
+            favorite.Click += (_, _) => UpdateLabel(entry.Name, !entry.Favorite);
+            actions.Items.Add(rename);
+            actions.Items.Add(favorite);
+            var remove = new MenuItem { Header = Strings.Get("Desktop.Remove") };
             remove.Click += async (_, _) =>
             {
                 if (!await Prompt(Strings.Get("Desktop.Revoke"), entry.Address, null, CancellationToken.None, Strings.Get("Desktop.Remove"))) return;
@@ -396,12 +423,12 @@ internal sealed partial class SessionWindow : Window
                 { _status.Text = Strings.Get("Desktop.RevokeError"); }
                 RefreshDevices();
             };
-            DockPanel.SetDock(remove, Dock.Right);
-            remove.Margin = new Thickness(8, 0, 0, 0);
-            _devices.Children.Add(new DockPanel { Children = { remove, select } });
+            var more = new Button { Content = Strings.Get("Devices.More"), Flyout = actions, Margin = new Thickness(8, 0, 0, 0) };
+            DockPanel.SetDock(more, Dock.Right);
+            _devices.Children.Add(new DockPanel { Children = { more, select } });
             if (entry.CredentialId is not null)
             {
-                var forget = new Button { Content = Strings.Get("Desktop.Forget") };
+                var forget = new MenuItem { Header = Strings.Get("Desktop.Forget") };
                 forget.Click += async (_, _) =>
                 {
                     if (!await Prompt(Strings.Get("Desktop.ForgetHint"), label, null, CancellationToken.None, Strings.Get("Desktop.DeletePassword"))) return;
@@ -409,8 +436,9 @@ internal sealed partial class SessionWindow : Window
                     catch (Exception e) when (CredentialError(e)) { _status.Text = Strings.Get("Desktop.ForgetError"); }
                     RefreshDevices();
                 };
-                _devices.Children.Add(forget);
+                actions.Items.Add(forget);
             }
+            actions.Items.Add(remove);
         }
         if (_devices.Children.Count == 0)
             _devices.Children.Add(new TextBlock { Text = _entries.Length == 0 ? Strings.Get("Desktop.Empty") : Strings.Get("Desktop.NoMatch") });

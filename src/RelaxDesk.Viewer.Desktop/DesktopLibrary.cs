@@ -92,6 +92,21 @@ internal sealed partial class DesktopLibrary(string directory)
         return result.Entries.Single(e => Matches(e, endpoint, relay));
     }
 
+    internal void UpdateLabel(SavedComputer selected, string name, bool favorite)
+    {
+        name = name.Trim();
+        if (name.Length is 0 or > 96 || name.Any(char.IsControl))
+            throw new InvalidDataException("Invalid computer name");
+        _store.Update(current =>
+        {
+            var entry = current?.Entries.SingleOrDefault(item => item.Id == selected.Id);
+            if (entry is null || !SameLogin(entry, selected) || entry.Name != selected.Name || entry.Favorite != selected.Favorite)
+                throw new IOException("Device changed before editing");
+            var updated = entry with { Name = name, Favorite = favorite };
+            return current! with { Entries = current.Entries.Select(item => item.Id == entry.Id ? updated : item).ToArray() };
+        });
+    }
+
     internal void Forget(SavedComputer selected)
     {
         _store.Update(current =>

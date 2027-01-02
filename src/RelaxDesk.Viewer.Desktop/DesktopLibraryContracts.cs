@@ -28,6 +28,15 @@ internal static class DesktopLibraryContracts
                 throw new InvalidDataException("Unexpected stored identity");
             ExpectConflict(() => first.Remember(endpoint, "viewer", new string('B', 64), existing));
             ExpectConflict(() => first.Remember(endpoint, "viewer", pin, null));
+            first.UpdateLabel(existing, "  \u5de5\u4f5c\u7535\u8111  ", true);
+            ExpectConflict(() => second.UpdateLabel(existing, "stale", false));
+            var changed = second.Load().Single();
+            if (!changed.Favorite || changed.Name != "\u5de5\u4f5c\u7535\u8111" || changed.VerifiedHostFingerprint != pin ||
+                changed.Endpoint != existing.Endpoint || changed.Id != existing.Id)
+                throw new IOException("Device edit changed identity or failed to persist");
+            second.UpdateLabel(changed, changed.Name, false);
+            if (first.Load().Single().Favorite) throw new IOException("Favorite not removed");
+            Console.WriteLine("PASS rename, favorite and concurrent edit protection");
             first.Forget(existing);
             ExpectConflict(() => second.Remember(endpoint, "viewer", pin, existing));
             if (second.Load().Length != 0) throw new InvalidDataException("Revoked entry returned");
