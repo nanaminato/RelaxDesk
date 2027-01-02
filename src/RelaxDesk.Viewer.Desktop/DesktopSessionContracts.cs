@@ -56,6 +56,8 @@ internal static class DesktopSessionContracts
             await RunCase(hostPath, window, surface, false, Scenario.Cancel);
             await RunCase(hostPath, window, surface, false, Scenario.Resolution);
             await RunCase(hostPath, window, surface, false, Scenario.Independent);
+            await RunCase(hostPath, window, surface, false, Scenario.IndependentDrop);
+            await RunCase(hostPath, window, surface, false, Scenario.IndependentStall);
             if (!DesktopAttempt.RequiresBitmap(["h264", MediaProtocol.HybridTextRefinement]) ||
                 !DesktopAttempt.RequiresBitmap(["h264", MediaProtocol.Hevc444]) ||
                 !DesktopAttempt.RequiresBitmap(["h264", "h264-444"]) ||
@@ -189,7 +191,7 @@ internal static class DesktopSessionContracts
         public void Dispose() { }
     }
 
-    private enum Scenario { RejectFingerprint, Deny, Cancel, Approve, Recover, Bitmap, Rgb, Hybrid, Audio, Files, CancelFiles, Pointer, Resolution, Independent }
+    private enum Scenario { RejectFingerprint, Deny, Cancel, Approve, Recover, Bitmap, Rgb, Hybrid, Audio, Files, CancelFiles, Pointer, Resolution, Independent, IndependentDrop, IndependentStall }
 
     private static async Task RunCase(string hostPath, Window window, NativeVideoSurface surface, bool udp, Scenario scenario, int soakSeconds = 0)
     {
@@ -217,7 +219,14 @@ internal static class DesktopSessionContracts
         bool audio = scenario == Scenario.Audio;
         bool fileRecovery = scenario is Scenario.Files or Scenario.CancelFiles;
         var sinks = new System.Collections.Concurrent.ConcurrentQueue<ContractAudioSink>();
-        if (scenario == Scenario.Independent) start.Environment["RELAXDESK_TEST_INDEPENDENT_DISPLAYS"] = "4k";
+        string? independentMode = scenario switch
+        {
+            Scenario.Independent => "4k",
+            Scenario.IndependentDrop => "4k-recovery",
+            Scenario.IndependentStall => "4k-first-frame-stall",
+            _ => null
+        };
+        if (independentMode is not null) start.Environment["RELAXDESK_TEST_INDEPENDENT_DISPLAYS"] = independentMode;
         if (scenario == Scenario.Bitmap) start.Environment["RELAXDESK_TEST_INDEPENDENT_DISPLAYS"] = "1";
         if (scenario == Scenario.Resolution)
             start.Environment["RELAXDESK_TEST_INDEPENDENT_DISPLAYS"] = "host-resolution";
@@ -241,11 +250,11 @@ internal static class DesktopSessionContracts
             RequestClipboardRecovery = scenario == Scenario.Bitmap,
             RequestClipboardTextWrite = scenario == Scenario.Bitmap,
             RequestTextInjectionPolicy = scenario == Scenario.Approve && soakSeconds == 0,
-            RequestPointerSync = udp || pointer,
+            RequestPointerSync = udp || pointer || independentMode is not null,
             RequestPointerCompression = pointer,
             RequestEncoderStatus = soakSeconds == 0,
-            RequestVideoScaling = udp,
-            RequestedInitialVideoSettings = udp ? new(30, 8_000_000, 1) : null,
+            RequestVideoScaling = udp || independentMode is not null,
+            RequestedInitialVideoSettings = udp || independentMode is not null ? new(30, 8_000_000, 1) : null,
             Network = recover ? NetworkMode.Auto : udp ? NetworkMode.Udp : NetworkMode.Tcp,
             RequestFileRecovery = fileRecovery,
             RequestAudioRecovery = audio,
@@ -520,7 +529,7 @@ internal static class DesktopSessionContracts
                 return;
             }
             var first = await WaitDisplay();
-            if (scenario == Scenario.Independent)
+            if (independentMode is not null)
             {
                 if (!attempt.IsIndependentLayout(first)) throw new IOException("Missing oversized display topology");
                 windows.Open(first);
@@ -532,6 +541,40 @@ internal static class DesktopSessionContracts
                 }
                 var independent = windows.SaveLayout();
                 if (independent.Count != 2) throw new IOException("Missing independent display bounds");
+                if (scenario == Scenario.IndependentDrop)
+                {
+                    int leftIndex = Array.IndexOf(independent.Keys.ToArray(), "test-left");
+                    var retired = windows.IndependentInput(leftIndex)!;
+                    var sibling = windows.IndependentInput(1 - leftIndex)!;
+                    while (windows.Presented != 2 || windows.IndependentInput(leftIndex) == retired)
+                    {
+                        if (windows.LastStreamError is { } error) throw new IOException("Display recovery failed", error);
+                        if (windows.IndependentInput(1 - leftIndex) != sibling)
+                            throw new IOException("Independent stream failure disturbed its sibling");
+                        await Task.Delay(20, token);
+                    }
+                    if (retired(new("move", X: 5, Y: 7))) throw new IOException("Stale display input survived reconnect");
+                }
+                if (windows.RecoveryAttempts != (scenario == Scenario.Independent ? 0 : 1))
+                    throw new IOException("Unexpected number of independent display recoveries");
+                if (scenario == Scenario.Independent)
+                {
+                    var oldBindings = Enumerable.Range(0, 2).Select(windows.IndependentInput).ToArray();
+                    var low = DesktopVideoOptions.Select(RelaxDesk.Windows.Connection.ViewerPreferences.OfficeDefaults, 2);
+                    if (!attempt.RequestQuality(DesktopVideoOptions.Settings(low), false))
+                        throw new IOException("Independent display quality request failed");
+                    while (!attempt.QualityReady || windows.Presented != 2 ||
+                        Enumerable.Range(0, 2).Any(i => oldBindings[i] == windows.IndependentInput(i)))
+                    {
+                        if (windows.LastStreamError is { } failure) throw new IOException("Independent rebind failed", failure);
+                        if (windows.Count != 2) throw new IOException("Independent display lost during quality change");
+                        await Task.Delay(25, token);
+                    }
+                    if (attempt.CurrentMaximumHeight != 720 || windows.RecoveryAttempts != 0 ||
+                        oldBindings.Any(sendOld => sendOld!(new("move", X: 1, Y: 2))))
+                        throw new IOException("Independent display quality generation mismatch");
+                    Console.WriteLine("PASS two independent streams rebound at 720p, previous input bindings rejected");
+                }
                 var send = windows.IndependentInput(0)!;
                 for (int index = 0; index < 2; index++)
                 {
@@ -548,7 +591,7 @@ internal static class DesktopSessionContracts
                 while (windows.Count > 0) await Task.Delay(20, token);
                 await attempt.Disconnect();
                 await running.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
-                Console.WriteLine("PASS two independent display attachments, GPU presentation, targeted input and teardown");
+                Console.WriteLine($"PASS {independentMode} two independent display attachments, GPU presentation, targeted input and teardown");
                 return;
             }
             if (udp && scenario == Scenario.Approve && soakSeconds == 0) await VerifyStatistics();

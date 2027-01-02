@@ -1,3 +1,5 @@
+using System.Diagnostics;
+using RelaxDesk.Core.Connection;
 using Avalonia;
 using Avalonia.Controls;
 using RelaxDesk.Core.Display;
@@ -38,7 +40,7 @@ internal sealed class DisplayWindows(Window owner, DesktopAttempt attempt, bool 
     {
         internal readonly Window Window = window;
         internal readonly VideoHost Video = video;
-        internal readonly DisplayWindowRegion Region = region;
+        internal DisplayWindowRegion Region = region;
         internal DisplayGpuTarget? Target;
         internal CancellationTokenSource? Stream;
         internal Task? Worker;
@@ -181,23 +183,77 @@ internal sealed class DisplayWindows(Window owner, DesktopAttempt attempt, bool 
         surface.RenderInvalidated = () => { if (redraw.CurrentCount == 0) redraw.Release(); };
         try
         {
-            await attempt.RenderDisplay(state, view.Region, hwnd, () => surface.Matches(hwnd, generation),
-                redraw, send =>
+            using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(stop.Token, attempt.Token);
+            var token = lifetime.Token;
+            var recoveryWindow = TimeSpan.FromSeconds(5);
+            bool retried = false;
+            while (!token.IsCancellationRequested && surface.Matches(hwnd, generation))
+            {
+                var quality = attempt.CurrentQuality?.Generation;
+                Exception? interrupted = null;
+                long firstPresentation = 0;
+                using var binding = CancellationTokenSource.CreateLinkedTokenSource(token);
+                try
                 {
-                    if (view.Retired || stop.IsCancellationRequested || !surface.Matches(hwnd, generation)) return;
-                    view.Ready = true;
-                    view.Send = send;
-                    if (!interactive) return;
-                    surface.PreparePointerAction = keepHeld => view.Ready && view.Window.IsActive ?
-                        attempt.PreparePointerModifiers(keepHeld) : null;
-                    surface.RichInput = input =>
-                    {
-                        if (view.Ready && view.Window.IsActive) send(input);
-                    };
-                    surface.PointerMove = (x, y) => surface.RichInput?.Invoke(new("move", X: x, Y: y));
-                }, stop.Token);
+                    await attempt.RenderDisplay(state, view.Region, hwnd, () => surface.Matches(hwnd, generation),
+                        redraw, send =>
+                        {
+                            if (view.Retired || binding.IsCancellationRequested || !surface.Matches(hwnd, generation)) return;
+                            firstPresentation = Stopwatch.GetTimestamp();
+                            view.Ready = true;
+                            view.Send = send;
+                            if (!interactive) return;
+                            surface.PreparePointerAction = keepHeld => view.Ready && view.Window.IsActive ?
+                                attempt.PreparePointerModifiers(keepHeld) : null;
+                            surface.RichInput = input =>
+                            {
+                                if (view.Ready && view.Window.IsActive) send(input);
+                            };
+                            surface.PointerMove = (x, y) => surface.RichInput?.Invoke(new("move", X: x, Y: y));
+                        }, binding.Token);
+                }
+                catch (Exception error) when (!token.IsCancellationRequested &&
+                    (ConnectionRecovery.IsTransient(error) || error is TimeoutException or OperationCanceledException))
+                {
+                    interrupted = error;
+                }
+                finally
+                {
+                    binding.Cancel();
+                    if (view.Ready && view.Window.IsActive) attempt.Release();
+                    view.Ready = false;
+                    view.Send = null;
+                    surface.RichInput = null;
+                    surface.PointerMove = null;
+                    surface.PreparePointerAction = null;
+                    surface.ReleaseInputCapture();
+                }
+                if (!surface.Matches(hwnd, generation) || !attempt.IsPresented(state.Generation)) break;
+                // The Host retires its streams when it applies new settings. Its EOF can
+                // arrive before the main decoder submits the first frame at the new size.
+                var waiting = Stopwatch.GetTimestamp();
+                await Task.Delay(250, token);
+                while (!attempt.QualityReady && Stopwatch.GetElapsedTime(waiting) < recoveryWindow)
+                    await Task.Delay(40, token);
+                if (!attempt.IsPresented(state.Generation) || !attempt.QualityReady) break;
+                if (quality != attempt.CurrentQuality?.Generation)
+                {
+                    var next = attempt.Regions(state).FirstOrDefault(item => item.DisplayId == view.Region.DisplayId);
+                    if (next is null) break;
+                    view.Region = next;
+                    surface.SetVideoSize(next.VideoRegion.Width, next.VideoRegion.Height);
+                    retried = false;
+                    continue;
+                }
+                if (interrupted is null) break;
+                // A stable replacement earns a new recovery window.
+                if (retried && (firstPresentation == 0 || Stopwatch.GetElapsedTime(firstPresentation) < recoveryWindow))
+                    throw new IOException("Independent display recovery exhausted", interrupted);
+                retried = true;
+                RecoveryAttempts++;
+            }
         }
-        catch (OperationCanceledException) { }
+        catch (Exception) when (stop.IsCancellationRequested || attempt.Token.IsCancellationRequested) { }
         catch (Exception error)
         {
             LastStreamError = error;
@@ -205,15 +261,13 @@ internal sealed class DisplayWindows(Window owner, DesktopAttempt attempt, bool 
         finally
         {
             surface.RenderInvalidated = null;
-            if (view.Ready) attempt.Release();
-            view.Send = null;
-            view.Ready = false;
             view.Stream = null;
             stop.Dispose();
             Finish(view);
         }
     }
 
+    internal int RecoveryAttempts { get; private set; }
     internal Exception? LastStreamError { get; private set; }
 
     private void Publish()
