@@ -1,3 +1,4 @@
+using Avalonia;
 using Avalonia.Controls;
 using RelaxDesk.Windows.Connection;
 
@@ -79,10 +80,32 @@ internal sealed partial class SessionWindow
             editor.SetToolbar(true);
             await Task.Delay(100);
             if (editor._chrome.Bounds.Height != 40) throw new InvalidOperationException("Toolbar layout failed");
+            editor._videoSlot.Child = editor._video;
+            editor._video.IsVisible = true;
+            editor.WindowState = WindowState.FullScreen;
+            await Task.Delay(300);
+            if (!editor._floating.IsOpen || TopLevel.GetTopLevel(editor._chrome) == editor ||
+                editor._video.Surface.Handle == 0 || editor._chrome.Bounds.Width != 480)
+                throw new InvalidOperationException("Fullscreen toolbar is not above the native surface");
+            editor._toolbarPosition = 1;
+            editor.PositionToolbar();
+            await Task.Delay(100);
+            if (Math.Abs(editor._floating.HorizontalOffset + 480 - editor.Bounds.Width) > 1)
+                throw new InvalidOperationException("Incorrect toolbar offset");
+            var corner = editor._chrome.PointToScreen(new Point(editor._chrome.Bounds.Width, 0));
+            var right = editor.PointToScreen(new Point(editor.Bounds.Width, 0));
+            if (Math.Abs(corner.X - right.X) > 2 || Math.Abs(corner.Y - right.Y) > 2)
+                throw new InvalidOperationException($"Overlay outside top edge {corner} vs {right}");
             editor._sessionMenu.ShowAt(editor._chrome);
             await Task.Delay(100);
             if (!editor._sessionMenu.IsOpen) throw new InvalidOperationException("Session menu failed");
+            editor._sessionMenu.Hide();
+            editor.WindowState = WindowState.Normal;
+            await Task.Delay(150);
+            if (editor._floating.IsOpen || TopLevel.GetTopLevel(editor._chrome) != editor)
+                throw new InvalidOperationException("Toolbar not restored");
             editor.SetToolbar(false);
+            editor._videoSlot.Child = null;
             editor.Close();
             Console.WriteLine("PASS desktop profile save, direct routes, stale edits and toolbar");
             Console.WriteLine("PASS desktop manager cards, search, compact list, favorites and window lifetime");

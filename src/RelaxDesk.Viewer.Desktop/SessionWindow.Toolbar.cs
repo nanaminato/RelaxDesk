@@ -2,6 +2,8 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Layout;
+using Avalonia.Input;
+using Avalonia.Threading;
 using Avalonia.Media;
 using RelaxDesk.Core.Localization;
 
@@ -14,6 +16,13 @@ internal sealed partial class SessionWindow
     private readonly TextBlock _endpoint = new() { FontWeight = FontWeight.SemiBold,
         VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
     private readonly Flyout _sessionMenu = new();
+
+    private readonly Border _toolbarSlot = new();
+    private readonly Popup _floating = new() { Placement = PlacementMode.BottomEdgeAlignedLeft, IsLightDismissEnabled = false };
+    private readonly DispatcherTimer _collapse = new() { Interval = TimeSpan.FromSeconds(1) };
+    private readonly DispatcherTimer _reveal = new() { Interval = TimeSpan.FromMilliseconds(200) };
+    private double _toolbarPosition = .5;
+    private bool _toolbarActive;
 
     private Control BuildToolbar(Button full, StackPanel controls, TextBlock details)
     {
@@ -33,7 +42,7 @@ internal sealed partial class SessionWindow
             HorizontalScrollBarVisibility = ScrollBarVisibility.Auto };
         var menu = new Button { Flyout = _sessionMenu };
         var minimize = new Button();
-        Caption(_pin, "\uE718", "Ui.SessionToolbar.Text147");
+        Caption(_pin, "\uE840", "Ui.SessionToolbar.Text147");
         Caption(menu, "\uE712", "Ui.SessionToolbar.Text091");
         Caption(minimize, "\uE921", "Ui.SessionToolbar.Text306");
         Caption(full, "\uE740", "Ui.SessionToolbar.Text128");
@@ -41,22 +50,62 @@ internal sealed partial class SessionWindow
         minimize.Click += (_, _) => WindowState = WindowState.Minimized;
         _pin.IsCheckedChanged += (_, _) =>
         {
+            _pin.Content = Glyph(_pin.IsChecked == true ? "\uE840" : "\uE718", 15);
             ToolTip.SetTip(_pin, Strings.Get(_pin.IsChecked == true ? "Ui.SessionToolbar.Text147" : "Ui.SessionToolbar.Text157"));
-            if (_pin.IsChecked == true) _chrome.Height = 40;
+            _chrome.Height = 40;
+            ScheduleCollapse();
         };
-        _chrome.PointerEntered += (_, _) => _chrome.Height = 40;
-        _chrome.PointerExited += (_, _) =>
+        _collapse.Tick += (_, _) =>
         {
-            if (_pin.IsChecked != true && !_sessionMenu.IsOpen && !_chrome.IsKeyboardFocusWithin) _chrome.Height = 5;
+            _collapse.Stop();
+            if (_floating.IsOpen && _pin.IsChecked != true && !_sessionMenu.IsOpen && !_chrome.IsPointerOver)
+                _chrome.Height = 5;
         };
-        _video.FocusToolbar = () => { _chrome.Height = 40; menu.Focus(); };
+        _reveal.Tick += (_, _) =>
+        {
+            _reveal.Stop();
+            if (_chrome.IsPointerOver) _chrome.Height = 40;
+        };
+        _chrome.PointerEntered += (_, _) =>
+        {
+            _collapse.Stop();
+            _current?.Release();
+            if (_chrome.Height < 40) _reveal.Start();
+        };
+        _chrome.PointerExited += (_, _) => { _reveal.Stop(); ScheduleCollapse(); };
+        _sessionMenu.Closed += (_, _) => ScheduleCollapse();
+        _video.FocusToolbar = () => { _collapse.Stop(); _chrome.Height = 40; menu.Focus(); };
+        _endpoint.Cursor = new Cursor(StandardCursorType.SizeWestEast);
+        ToolTip.SetTip(_endpoint, Strings.Get("Ui.SessionToolbar.Text190"));
+        double? origin = null;
+        _endpoint.PointerPressed += (_, e) =>
+        {
+            if (!_floating.IsOpen || !e.GetCurrentPoint(_endpoint).Properties.IsLeftButtonPressed) return;
+            origin = e.GetPosition(_endpoint).X;
+            e.Pointer.Capture(_endpoint);
+            e.Handled = true;
+        };
+        _endpoint.PointerMoved += (_, e) =>
+        {
+            if (origin is not double initial || !_floating.IsOpen) return;
+            var available = Bounds.Width - _floating.Width;
+            if (available <= 0) return;
+            _toolbarPosition = Math.Clamp((_floating.HorizontalOffset + e.GetPosition(_endpoint).X - initial) / available, 0, 1);
+            PositionToolbar();
+        };
+        _endpoint.PointerReleased += (_, e) =>
+        {
+            if (origin is not null) e.Pointer.Capture(null);
+            origin = null;
+        };
+        _endpoint.PointerCaptureLost += (_, _) => origin = null;
         var commands = new StackPanel { Orientation = Orientation.Horizontal, Children = { menu, minimize, full, _stop } };
         DockPanel.SetDock(commands, Dock.Right);
         DockPanel.SetDock(_pin, Dock.Left);
         _chrome.Child = new DockPanel { Children = { _pin, commands, _endpoint } };
         _chrome.ClipToBounds = true;
         _chrome.Height = 40;
-        _chrome.MaxWidth = 660;
+        _chrome.MaxWidth = 480;
         _chrome.Background = Brush.Parse(_palette.Surface);
         _chrome.CornerRadius = new(0, 0, 8, 8);
         _chrome.BorderThickness = new(1, 0, 1, 1);
@@ -64,14 +113,62 @@ internal sealed partial class SessionWindow
         _chrome.IsVisible = false;
         _status.Margin = new(12, 4);
         _status.TextWrapping = _micStatus.TextWrapping = details.TextWrapping = TextWrapping.Wrap;
-        return new StackPanel { Children = { _chrome, _status, details, _fileStatus, _micStatus } };
+        _floating.PlacementTarget = _toolbarSlot;
+        _toolbarSlot.Child = _chrome;
+        SizeChanged += (_, _) => PositionToolbar();
+        PropertyChanged += (_, e) =>
+        {
+            if (e.Property == WindowStateProperty && _toolbarActive) PlaceToolbar();
+        };
+        Closed += (_, _) => SetToolbar(false);
+        return new StackPanel { Children = { _toolbarSlot, _floating, _status, details, _fileStatus, _micStatus } };
     }
 
     private void SetToolbar(bool active)
     {
+        _toolbarActive = active;
         _chrome.IsVisible = active;
         _chrome.Height = 40;
         _endpoint.Text = _selectedLogin?.Name ?? (_relay.IsVisible ? Strings.Get("Desktop.Relay") : _host.Text);
         if (!active) _sessionMenu.Hide();
+        PlaceToolbar();
+    }
+
+    private void ScheduleCollapse()
+    {
+        _collapse.Stop();
+        if (_floating.IsOpen && _pin.IsChecked != true) _collapse.Start();
+    }
+
+    private void PositionToolbar()
+    {
+        if (!_toolbarActive || WindowState != WindowState.FullScreen) return;
+        _floating.Width = Math.Min(Bounds.Width, 480);
+        _floating.HorizontalOffset = Math.Round((Bounds.Width - _floating.Width) * _toolbarPosition);
+    }
+
+    private void PlaceToolbar()
+    {
+        _collapse.Stop();
+        _reveal.Stop();
+        _chrome.Height = 40;
+        bool overlay = _toolbarActive && WindowState == WindowState.FullScreen;
+        _status.IsVisible = !overlay;
+        if (overlay == _floating.IsOpen) return;
+        _sessionMenu.Hide();
+        if (overlay)
+        {
+            _toolbarSlot.Child = null;
+            _floating.Child = _chrome;
+            PositionToolbar();
+            _floating.IsOpen = true;
+            ScheduleCollapse();
+        }
+        else
+        {
+            _floating.IsOpen = false;
+            _floating.Child = null;
+            _toolbarSlot.Child = _chrome;
+        }
     }
 }
