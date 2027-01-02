@@ -65,7 +65,7 @@ internal sealed class Program : Application
                 var request = desktop.Args is ["--render-smoke"]
                     ? System.Text.Json.JsonSerializer.Deserialize<SmokeRequest>(Console.ReadLine() ?? "") ?? throw new InvalidDataException()
                     : null;
-                desktop.MainWindow = new SessionWindow(request);
+                desktop.MainWindow = new SessionWindow(request, manager: request is null);
                 base.OnFrameworkInitializationCompleted();
                 return;
             }
@@ -156,6 +156,8 @@ internal sealed class Program : Application
         CheckMicrophoneNotifications(window);
         await MicrophoneDevices.Verify();
         SessionWindow.CheckTranslations();
+        await SessionWindow.CheckManager();
+        window.Activate();
         await Task.Delay(350);
         var surface = video.Surface;
         var hwnd = surface.Handle;

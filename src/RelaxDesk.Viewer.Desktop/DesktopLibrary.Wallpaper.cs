@@ -18,7 +18,7 @@ internal sealed partial class DesktopLibrary
     internal void SetThumbnailMode(ThumbnailSourceMode mode)
     {
         if (!Enum.IsDefined(mode)) throw new ArgumentOutOfRangeException(nameof(mode));
-        _store.Update(collection =>
+        Update(collection =>
         {
             collection ??= new(SavedComputerStore.CurrentFormat, []);
             if (mode == ThumbnailSourceMode.Off || mode != collection.EffectiveThumbnailMode)
@@ -29,6 +29,15 @@ internal sealed partial class DesktopLibrary
                 ThumbnailMode = mode
             };
         }, replaceBackup: true);
+    }
+
+    internal void ClearThumbnails()
+    {
+        lock (WriteGate)
+        {
+            using var locked = _store.AcquireWriteLock();
+            foreach (var entry in Load()) DeleteWallpaper(entry.Id);
+        }
     }
 
     private string WallpaperPath(Guid id)
@@ -84,6 +93,11 @@ internal sealed partial class DesktopLibrary
     }
 
     private bool SavePreview(Guid id, string pin, ThumbnailSourceMode mode, byte[] bytes)
+    {
+        lock (WriteGate) return WritePreview(id, pin, mode, bytes);
+    }
+
+    private bool WritePreview(Guid id, string pin, ThumbnailSourceMode mode, byte[] bytes)
     {
         // Serialize the permission check and rename with opt-out and removal in
         // other instances. Never restore a file from a late session callback.

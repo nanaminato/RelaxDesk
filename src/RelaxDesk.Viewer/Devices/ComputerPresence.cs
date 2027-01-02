@@ -11,8 +11,11 @@ namespace RelaxDesk.Viewer.Devices;
 
 internal enum ComputerReachability { Unknown, Checking, Online, Offline, Unverified }
 
-internal sealed class ComputerPresence
+internal sealed class ComputerPresence(bool desktop = false)
 {
+    private static bool StorageError(Exception error) => error is IOException or InvalidDataException or UnauthorizedAccessException or
+        System.Security.SecurityException or System.ComponentModel.Win32Exception or System.Text.Json.JsonException or NotSupportedException;
+
     private readonly Dictionary<Guid, (SavedComputer Device, ComputerReachability State, int Failures, TimeSpan? RoundTrip)> _states = [];
     private readonly SemaphoreSlim _scan = new(1, 1);
     private long _generation;
@@ -62,7 +65,7 @@ internal sealed class ComputerPresence
                     if (_generation != observedGeneration) return;
                     TimeSpan? roundTrip = null;
                     var result = await Task.Run(() => Probe(device, cancellation, networkSlots,
-                        measured => roundTrip = measured), cancellation);
+                        measured => roundTrip = measured, desktop), cancellation);
                     if (cancellation.IsCancellationRequested || _generation != observedGeneration) return;
                     var previous = _states.GetValueOrDefault(device.Id);
                     int failures = result == ComputerReachability.Offline ? Math.Min(previous.Failures + 1, 2) : 0;
@@ -78,13 +81,13 @@ internal sealed class ComputerPresence
     }
 
     internal static async Task<ComputerReachability> Probe(SavedComputer device, CancellationToken cancellation,
-        SemaphoreSlim? networkSlots = null, Action<TimeSpan>? observeRoundTrip = null)
+        SemaphoreSlim? networkSlots = null, Action<TimeSpan>? observeRoundTrip = null, bool desktop = false)
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
         deadline.CancelAfter(TimeSpan.FromSeconds(3));
         string? pin;
-        try { pin = device.VerifiedHostFingerprint ?? PasswordLoginSettings.ReadServerPin(device.TrustKey); }
-        catch (Exception error) when (ComputerLibrary.StorageError(error)) { return ComputerReachability.Unverified; }
+        try { pin = device.VerifiedHostFingerprint ?? (desktop ? null : PasswordLoginSettings.ReadServerPin(device.TrustKey)); }
+        catch (Exception error) when (StorageError(error)) { return ComputerReachability.Unverified; }
         if (device.PathPreference == ConnectionPathPreference.SpecifiedDirect)
             return device.RequiredDirectEndpoint is { } required &&
                 (DeviceDirectoryProtocol.IsHash(pin) || required == device.Endpoint)
@@ -119,7 +122,7 @@ internal sealed class ComputerPresence
                 if (deadline.IsCancellationRequested) return Best(result, ComputerReachability.Unknown);
                 var status = await ProbeNetwork(async token =>
                 {
-                    using var directory = new DeviceDirectoryClient(route.Directory) { OpenViewerKey = () => WindowsDeviceKey.OpenViewer(route.Directory) };
+                    using var directory = new DeviceDirectoryClient(route.Directory) { OpenViewerKey = () => desktop ? WindowsDeviceKey.OpenDesktopViewer(route.Directory) : WindowsDeviceKey.OpenViewer(route.Directory) };
                     var entry = await directory.Lookup(route.DeviceId, token);
                     return entry is null ? ComputerReachability.Offline :
                         route.MatchesFingerprint(entry.HostFingerprint) ? ComputerReachability.Online : ComputerReachability.Unverified;
@@ -163,7 +166,7 @@ internal sealed class ComputerPresence
             catch (HttpRequestException error) when (DeviceDirectoryClient.IsAuthenticationFailure(error))
             { return ComputerReachability.Unverified; }
             catch (Exception error) when (error is HttpRequestException or IOException or SocketException) { return unavailable; }
-            catch (Exception error) when (error is AuthenticationException || ComputerLibrary.StorageError(error)) { return ComputerReachability.Unverified; }
+            catch (Exception error) when (error is AuthenticationException || StorageError(error)) { return ComputerReachability.Unverified; }
         }
     }
 

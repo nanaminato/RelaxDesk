@@ -1,0 +1,506 @@
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Layout;
+using Avalonia.Media;
+using Avalonia.Media.Imaging;
+using Avalonia.Platform;
+using Avalonia.Platform.Storage;
+using RelaxDesk.Core.Localization;
+using RelaxDesk.Viewer.Devices;
+using RelaxDesk.Core.Presentation;
+using RelaxDesk.Core.Media;
+using Avalonia.Styling;
+using RelaxDesk.Windows.Connection;
+
+namespace RelaxDesk.Viewer.Desktop;
+
+internal sealed partial class SessionWindow
+{
+    private enum Page { All, Recent, Favorites, Settings }
+    private Page? _managerPage;
+    private SessionWindow? _managerOwner;
+    private Guid _managerId;
+    private readonly Dictionary<Guid, SessionWindow> _sessions = [];
+    private readonly ComputerPresence _presence = new(desktop: true);
+    private readonly Dictionary<SavedComputer, TextBlock> _badges = [];
+    private readonly ComboBox _sort = new();
+    private readonly TextBlock _empty = new() { TextWrapping = TextWrapping.Wrap };
+    private readonly ScrollViewer _viewport = new();
+    private bool _list;
+    private readonly Image _logo = new() { Width = 40, Height = 40 };
+    private readonly Border _details = new() { Width = 236, Padding = new(16), Margin = new(12, 0, 0, 0),
+        CornerRadius = new(8), BorderThickness = new(1), IsVisible = false };
+    private Guid? _detailId;
+    private AppearancePalette _palette = AppearancePalette.For(AppearanceTheme.Light);
+    private static string Label(string key) => Strings.Get("Devices." + key);
+    private static TextBlock Glyph(string code, int size = 17) => new()
+    {
+        FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"), Text = code,
+        FontSize = size, VerticalAlignment = VerticalAlignment.Center
+    };
+
+    private void BuildManager()
+    {
+        Title = "RelaxDesk";
+        Width = 1060;
+        Height = 720;
+        MinWidth = 520;
+        MinHeight = 400;
+        WindowStartupLocation = WindowStartupLocation.CenterScreen;
+        FontFamily = new FontFamily("Segoe UI Variable Text, Segoe UI");
+        FontSize = 14;
+        var theme = _library.ReadAppearance();
+        _palette = AppearancePalette.For(theme);
+        const string assets = "avares://RelaxDesk.Viewer.Desktop/Assets/";
+        using var logoStream = AssetLoader.Open(new Uri(assets + "viewer-logo.png"));
+        using var iconStream = AssetLoader.Open(new Uri(assets + "viewer.ico"));
+        Icon = new WindowIcon(iconStream);
+        var logo = new Bitmap(logoStream);
+        _logo.Source = logo;
+        var brand = new TextBlock { Text = Title, FontSize = 17, FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center };
+        var sidebar = new StackPanel { Spacing = 4 };
+        sidebar.Children.Add(new StackPanel
+        {
+            Orientation = Orientation.Horizontal, Spacing = 10, Margin = new(9, 0, 0, 20),
+            Children = { new Image { Source = logo, Width = 30, Height = 30 }, brand }
+        });
+        var heading = new TextBlock { FontSize = 26, FontWeight = FontWeight.SemiBold, Margin = new(0, 0, 0, 16) };
+        var actions = new WrapPanel();
+        var languages = LocalizationManager.Current;
+        var available = languages.AvailableLanguages.ToArray();
+        var language = new ComboBox { ItemsSource = available.Select(item => item.DisplayName).ToArray(),
+            SelectedIndex = Array.FindIndex(available, item => item.Code == languages.CurrentLanguageCode) };
+        var appearance = new ComboBox { SelectedIndex = -1 };
+        var clear = new Button();
+        clear.Click += (_, _) =>
+        {
+            try { _library.ClearThumbnails(); ShowDevices(); }
+            catch (Exception error) when (CredentialError(error)) { _status.Text = Label("StorageError"); }
+        };
+        var languageCaption = new TextBlock { FontWeight = FontWeight.SemiBold };
+        var appearanceCaption = new TextBlock { FontWeight = FontWeight.SemiBold };
+        var thumbnailCaption = new TextBlock { FontWeight = FontWeight.SemiBold };
+        var note = new TextBlock { TextWrapping = TextWrapping.Wrap };
+        language.HorizontalAlignment = appearance.HorizontalAlignment = HorizontalAlignment.Stretch;
+        var card = new Border { Padding = new(20), CornerRadius = new(8), BorderThickness = new(1),
+            Child = new StackPanel { Spacing = 10, Children =
+            {
+                languageCaption, language, appearanceCaption, appearance, thumbnailCaption, _previewMode, note, clear
+            }} };
+        var settings = new ScrollViewer { Content = card };
+        ConfigurePreviews();
+        var nav = new Dictionary<Page, (Button Button, TextBlock Caption, Border Indicator)>();
+        void Navigate(Page page)
+        {
+            _managerPage = page;
+            heading.Text = Label(page.ToString());
+            settings.IsVisible = page == Page.Settings;
+            actions.IsVisible = _viewport.IsVisible = !settings.IsVisible;
+            foreach (var (key, item) in nav)
+            {
+                item.Indicator.IsVisible = key == page;
+                item.Button.Background = key == page ? Brush.Parse(_palette.Selection) : Brushes.Transparent;
+            }
+            ShowDevices();
+        }
+        foreach (var (page, symbol) in new[] { (Page.All, "\uE7F4"), (Page.Recent, "\uE823"), (Page.Favorites, "\uE734"), (Page.Settings, "\uE713") })
+        {
+            if (page == Page.Settings) sidebar.Children.Add(new Border { Height = 1, Background = Brush.Parse("#DDD"), Margin = new(6, 9) });
+            var caption = new TextBlock { Text = Label(page.ToString()), VerticalAlignment = VerticalAlignment.Center };
+            var indicator = new Border { Background = Brush.Parse(_palette.Accent), Width = 3, Height = 16, CornerRadius = new(2) };
+            var button = new Button
+            {
+                Height = 38, Padding = new(0), BorderThickness = new(0), CornerRadius = new(5),
+                HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Left,
+                Content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12, Children =
+                    { new Grid { Width = 3, Children = { indicator } }, Glyph(symbol), caption } }
+            };
+            ToolTip.SetTip(button, caption.Text);
+            button.Click += (_, _) => Navigate(page);
+            nav.Add(page, (button, caption, indicator));
+            sidebar.Children.Add(button);
+        }
+        var lifetime = new CancellationTokenSource();
+        async Task Scan()
+        {
+            try { await _presence.Refresh(_entries, UpdateBadges, lifetime.Token); }
+            catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        }
+        var buttons = new Dictionary<string, Button>();
+        Button ActionButton(string label, Action action)
+        {
+            var button = new Button { Content = Label(label) };
+            button.Click += (_, _) => action();
+            buttons.Add(label, button);
+            actions.Children.Add(button);
+            return button;
+        }
+        ActionButton("Add", () => OpenDevice(null)).Classes.Add("accent");
+        ActionButton("ImportConnection", () => ConnectionFile(null));
+        ActionButton("Refresh", async () => { RefreshDevices(); await Scan(); });
+        _search.Width = 200;
+        var searchIcon = Glyph("\uE721", 12);
+        searchIcon.Margin = new(10, 0, 0, 0);
+        _search.InnerLeftContent = searchIcon;
+        _search.PlaceholderText = Label("Search");
+        _search.TextChanged += (_, _) => ShowDevices();
+        actions.Children.Add(_search);
+        _sort.ItemsSource = new[] { Label("SortName"), Label("Recent") };
+        _sort.SelectedIndex = 0;
+        _sort.SelectionChanged += (_, _) => ShowDevices();
+        actions.Children.Add(_sort);
+        var toggle = ActionButton("List", () =>
+        {
+            try { _library.ToggleList(); RefreshDevices(); }
+            catch (Exception error) when (CredentialError(error)) { _status.Text = Label("StorageError"); }
+        });
+        foreach (var control in actions.Children) control.Margin = new(0, 0, 8, 12);
+        _empty.HorizontalAlignment = HorizontalAlignment.Center;
+        _empty.VerticalAlignment = VerticalAlignment.Center;
+        var emptyIcon = Glyph("\uE7F4", 40);
+        emptyIcon.HorizontalAlignment = HorizontalAlignment.Center;
+        var emptyState = new StackPanel { Spacing = 14, VerticalAlignment = VerticalAlignment.Center, Children = { emptyIcon, _empty } };
+        _empty.PropertyChanged += (_, e) =>
+        {
+            if (e.Property == IsVisibleProperty) emptyState.IsVisible = _empty.IsVisible;
+        };
+        _viewport.Content = new Grid { Children = { _devices, emptyState } };
+        DockPanel.SetDock(_details, Dock.Right);
+        _viewport.SizeChanged += (_, _) => UpdateManagerLayout();
+        _status.Text = "";
+        _status.TextWrapping = TextWrapping.Wrap;
+        DockPanel.SetDock(heading, Dock.Top);
+        DockPanel.SetDock(actions, Dock.Top);
+        DockPanel.SetDock(_status, Dock.Bottom);
+        var body = new DockPanel { Children = { heading, actions, _status, new DockPanel { Children = { _details, new Grid { Children = { settings, _viewport } } } } } };
+        var surface = new Border { Background = Brush.Parse("#FAFAFA"), BorderBrush = Brush.Parse("#DDD"),
+            BorderThickness = new(1, 1, 0, 0), CornerRadius = new(8, 0, 0, 0), Margin = new(0, 6, 0, 0), Child = body };
+        var rail = new Border { Child = sidebar };
+        DockPanel.SetDock(rail, Dock.Left);
+        Content = new DockPanel { Children = { rail, surface } };
+        void Layout(double width)
+        {
+            bool compact = width < 760;
+            rail.Width = compact ? 60 : 212;
+            rail.Padding = compact ? new(6, 18) : new(10, 18, 10, 14);
+            brand.IsVisible = !compact;
+            foreach (var item in nav.Values) item.Caption.IsVisible = !compact;
+            surface.Padding = compact ? new(16, 14, 14, 12) : new(26, 22, 22, 16);
+            toggle.Content = Label(_list ? "Cards" : "List");
+            UpdateDetails();
+        }
+        toggle.Click += (_, _) => Layout(Bounds.Width);
+        SizeChanged += (_, _) => Layout(Bounds.Width);
+        void Paint()
+        {
+            RequestedThemeVariant = theme == AppearanceTheme.Dark ? ThemeVariant.Dark : ThemeVariant.Light;
+            Background = Brush.Parse(_palette.Background);
+            Foreground = Brush.Parse(_palette.Text);
+            card.Background = _details.Background = Brush.Parse(_palette.Surface);
+            card.BorderBrush = _details.BorderBrush = surface.BorderBrush = Brush.Parse(_palette.Border);
+            surface.Background = Brush.Parse(_palette.Layer);
+            emptyIcon.Foreground = Brush.Parse(_palette.AccentText);
+            foreach (var item in nav.Values) item.Indicator.Background = Brush.Parse(_palette.Accent);
+        }
+        bool translating = false;
+        void Translate()
+        {
+            translating = true;
+            try
+            {
+                languageCaption.Text = Strings.Get("Common.Language");
+                appearanceCaption.Text = Strings.Get("Appearance.Title");
+                thumbnailCaption.Text = Label("DesktopThumbnails");
+                note.Text = Label("ThumbnailNote");
+                clear.Content = Label("ClearThumbnails");
+                appearance.ItemsSource = Enum.GetNames<AppearanceTheme>().Select(name => Strings.Get("Appearance." + name)).ToArray();
+                appearance.SelectedIndex = (int)theme;
+                int index = _sort.SelectedIndex;
+                _sort.ItemsSource = new[] { Label("SortName"), Label("Recent") };
+                _sort.SelectedIndex = index;
+                _search.PlaceholderText = Label("Search");
+                _loadingMode = true;
+                int mode = _previewMode.SelectedIndex;
+                _previewMode.ItemsSource = Enum.GetNames<ThumbnailSourceMode>().Select(name => Label("ThumbnailMode." + name)).ToArray();
+                _previewMode.SelectedIndex = mode;
+                foreach (var (key, item) in nav)
+                {
+                    item.Caption.Text = Label(key.ToString());
+                    ToolTip.SetTip(item.Button, item.Caption.Text);
+                }
+                foreach (var (key, button) in buttons) button.Content = Label(key);
+                toggle.Content = Label(_list ? "Cards" : "List");
+            }
+            finally { _loadingMode = translating = false; }
+        }
+        Paint();
+        Translate();
+        language.SelectionChanged += (_, _) =>
+        {
+            if (language.SelectedIndex < 0 || !languages.SetLanguage(available[language.SelectedIndex].Code)) return;
+            Translate();
+            Navigate(Page.Settings);
+        };
+        appearance.SelectionChanged += (_, _) =>
+        {
+            if (translating || appearance.SelectedIndex < 0) return;
+            try
+            {
+                var selected = (AppearanceTheme)appearance.SelectedIndex;
+                if (selected == theme) return;
+                _library.SaveAppearance(selected);
+                theme = selected;
+                _palette = AppearancePalette.For(theme);
+                Paint();
+                Navigate(Page.Settings);
+            }
+            catch (Exception error) when (CredentialError(error))
+            {
+                appearance.SelectedIndex = (int)theme;
+                _status.Text = Label("StorageError");
+            }
+        };
+        Navigate(Page.All);
+        RefreshDevices();
+        Layout(Width);
+        Opened += async (_, _) =>
+        {
+            using var timer = new PeriodicTimer(TimeSpan.FromSeconds(15));
+            try
+            {
+                do { await Scan(); } while (await timer.WaitForNextTickAsync(lifetime.Token));
+            }
+            catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+            finally { lifetime.Dispose(); }
+        };
+        Closed += (_, _) =>
+        {
+            lifetime.Cancel();
+            foreach (var child in _sessions.Values.ToArray()) child.Close();
+            ClearWallpapers();
+            logo.Dispose();
+        };
+    }
+
+    private IEnumerable<SavedComputer> VisibleDevices(string query)
+    {
+        var filtered = _entries.Where(e => (_managerPage switch
+        {
+            Page.Favorites => e.Favorite,
+            Page.Recent => e.LastConnectedAt.HasValue || e.LegacyHistoryOrder.HasValue,
+            Page.Settings => false,
+            _ => true
+        }) && (e.Name.Contains(query, StringComparison.CurrentCultureIgnoreCase) ||
+               e.Address.Contains(query, StringComparison.OrdinalIgnoreCase)));
+        return _managerPage == Page.Recent || _sort.SelectedIndex == 1
+            ? filtered.OrderByDescending(e => e.LastConnectedAt).ThenBy(e => e.LegacyHistoryOrder ?? int.MaxValue)
+            : filtered.OrderBy(e => e.Name, StringComparer.CurrentCultureIgnoreCase);
+    }
+
+    private void OpenDevice(SavedComputer? entry, bool edit = false)
+    {
+        var id = entry?.Id ?? Guid.Empty;
+        if (_sessions.TryGetValue(id, out var existing))
+        {
+            if (existing.WindowState == WindowState.Minimized) existing.WindowState = WindowState.Normal;
+            existing.Activate();
+            return;
+        }
+        var child = new SessionWindow(null, _library) { _managerOwner = this, Icon = Icon };
+        child._logo.Source = _logo.Source;
+        child._editorTitle.Text = Label(entry is null ? "Add" : edit ? "Edit" : "CardConnect");
+        child._editorSubtitle.Text = entry?.Name;
+        child._editorSubtitle.IsVisible = entry is not null;
+        child._status.Text = "";
+        child._editorOptions.IsVisible = edit || entry is null;
+        child._editing = edit || entry is null;
+        child._save.IsVisible = child._editing;
+        if (child._editing)
+        {
+            child._connect.Content = Label("SaveConnect");
+            child._remember.IsChecked = true;
+            child._remember.IsVisible = false;
+            child.Title = Label(edit ? "Edit" : "Add");
+        }
+        child._managerId = id;
+        _sessions.Add(id, child);
+        if (entry is not null)
+        {
+            child.SelectDevice(entry);
+            if (!edit) child.Title = entry.Name + " — RelaxDesk";
+            child.Opened += (_, _) =>
+            {
+                if (!edit && entry.CredentialId.HasValue)
+                    child._connect.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+                else child._password.Focus();
+            };
+        }
+        child.Closed += (_, _) =>
+        {
+            _sessions.Remove(child._managerId);
+            if (IsVisible) RefreshDevices();
+        };
+        child.Show();
+    }
+
+    private void UpdateManagerLayout()
+    {
+        var width = Math.Max(200, _viewport.Bounds.Width - 16);
+        var columns = Math.Max(1, Math.Floor((width + 12) / 248));
+        foreach (var tile in _devices.Children)
+            tile.Width = _list ? width : Math.Clamp(Math.Floor(width / columns) - 12, 200, 320);
+        _empty.IsVisible = _devices.Children.Count == 0;
+        _empty.Text = Label(!string.IsNullOrWhiteSpace(_search.Text) ? "NoMatches" :
+            _managerPage == Page.Recent ? "NoRecent" : _managerPage == Page.Favorites ? "NoFavorites" : "Empty");
+        UpdateBadges();
+    }
+
+    private void UpdateBadges()
+    {
+        foreach (var (entry, badge) in _badges)
+        {
+            var latency = _presence.RoundTrip(entry);
+            var state = _presence.State(entry);
+            var session = _sessions.GetValueOrDefault(entry.Id);
+            string key = session?._current?.InputReady == true ? "Connected" :
+                session?._lifetime is not null ? "Connecting" :
+                !_list && state is ComputerReachability.Online or ComputerReachability.Offline or ComputerReachability.Unverified
+                    ? "Card" + state : state.ToString();
+            badge.Text = Label(key) +
+                (latency.HasValue ? $"  {latency.Value.TotalMilliseconds:0} ms" : "");
+        }
+        UpdateDetails();
+    }
+
+    private void UpdateDetails()
+    {
+        var entry = _badges.Keys.FirstOrDefault(item => item.Id == _detailId);
+        _details.IsVisible = Bounds.Width >= 900 && entry is not null;
+        if (!_details.IsVisible || entry is null) { _details.Child = null; return; }
+        var close = new Button { Content = Glyph("\uE8BB", 10) };
+        ToolTip.SetTip(close, Label("Close"));
+        close.Click += (_, _) => { _detailId = null; UpdateDetails(); };
+        DockPanel.SetDock(close, Dock.Right);
+        var connect = new Button { Content = Label("CardConnect") };
+        connect.Classes.Add("accent");
+        connect.Click += (_, _) => OpenDevice(entry);
+        var edit = new Button { Content = Label("Edit") };
+        edit.Click += (_, _) => OpenDevice(entry, true);
+        var options = entry.Preferences;
+        string automatic = Strings.Get("Common.Automatic");
+        string transport = options.Network == 1 ? "TCP" : options.Network == 2 && entry.Relay is null ? "UDP" : automatic;
+        string resolution = options.VideoMaximumHeight is int height ? $"{height}p" : automatic;
+        _details.Child = new ScrollViewer { Content = new StackPanel { Spacing = 10, Children =
+        {
+            new DockPanel { Children = { close, new TextBlock { Text = Label("Details"), FontWeight = FontWeight.SemiBold } } },
+            new TextBlock { Text = entry.Name, FontSize = 17, TextWrapping = TextWrapping.Wrap, FontWeight = FontWeight.SemiBold },
+            new TextBlock { Text = entry.Address, TextWrapping = TextWrapping.Wrap },
+            new TextBlock { Text = _badges[entry].Text, TextWrapping = TextWrapping.Wrap },
+            new TextBlock { FontSize = 12.5, TextWrapping = TextWrapping.Wrap,
+                Text = $"{Strings.Get("Viewer.MediaTransport")} · {transport}\n{Label("Resolution")} · {resolution}\n" +
+                    $"{Strings.Get("Viewer.FrameRateLimit")} · {options.FramesPerSecond} FPS" },
+            connect, edit
+        }}};
+    }
+
+    private void AddTile(SavedComputer entry, MenuFlyout actions)
+    {
+        void Insert(string key, Action callback)
+        {
+            var item = new MenuItem { Header = Label(key) };
+            if (key == "Details") actions.Opening += (_, _) => item.IsVisible = Bounds.Width >= 900;
+            item.Click += (_, _) => callback();
+            actions.Items.Insert(0, item);
+        }
+        Insert("Details", () => { _detailId = entry.Id; UpdateDetails(); });
+        Insert("ExportConnection", () => ConnectionFile(entry));
+        Insert("Edit", () => OpenDevice(entry, true));
+        Insert("CardConnect", () => OpenDevice(entry));
+        var badge = new TextBlock { FontSize = 12, Foreground = _list ? Brush.Parse(_palette.Secondary) : Brushes.White };
+        _badges.Add(entry, badge);
+        var stack = new StackPanel();
+        var overlay = new Border { Background = Brush.Parse("#55162334"), IsVisible = false,
+            Child = new Border { Background = Brushes.White, CornerRadius = new(5), Padding = new(15, 6),
+                HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
+                Child = new TextBlock { Text = Label("CardConnect"), Foreground = Brushes.Black } } };
+        if (!_list)
+        {
+            var image = new Image { Stretch = Stretch.UniformToFill };
+            AddWallpaper(image, entry.Id);
+            var art = new Grid { Background = Brush.Parse("#DFEBF8"), ClipToBounds = true };
+            var glyph = Glyph("\uE7F4", 42);
+            glyph.HorizontalAlignment = HorizontalAlignment.Center;
+            glyph.Foreground = Brush.Parse("#50779F");
+            art.Children.Add(glyph);
+            art.Children.Add(image);
+            art.Children.Add(new Border { Background = Brush.Parse("#CC162334"), Padding = new(8, 4), Margin = new(8),
+                CornerRadius = new(5), HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top, Child = badge });
+            art.Children.Add(overlay);
+            art.SizeChanged += (_, e) => art.Height = Math.Round(e.NewSize.Width * 9 / 16);
+            stack.Children.Add(art);
+        }
+        var info = new StackPanel { Margin = new(12, 9, 46, 11), Spacing = 3, Children =
+        {
+            new TextBlock { Text = (entry.Favorite ? "★ " : "") + entry.Name, FontSize = 15, FontWeight = FontWeight.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis },
+            new TextBlock { Text = entry.Address, FontSize = 12.5, Foreground = Brush.Parse(_palette.Secondary), TextTrimming = TextTrimming.CharacterEllipsis }
+        }};
+        if (_list) info.Children.Add(badge);
+        stack.Children.Add(info);
+        var tile = new Button { Background = Brush.Parse(_palette.Surface), Padding = new(0), BorderBrush = Brush.Parse(_palette.Border),
+            HorizontalAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Stretch,
+            CornerRadius = new(8), HorizontalContentAlignment = HorizontalAlignment.Stretch,
+            Content = stack, ContextFlyout = actions, ClipToBounds = true };
+        tile.PointerEntered += (_, _) => overlay.IsVisible = true;
+        tile.PointerExited += (_, _) => overlay.IsVisible = false;
+        tile.Click += (_, _) => OpenDevice(entry);
+        var more = new Button { Content = Glyph("\uE712"), Flyout = actions, Background = Brushes.Transparent,
+            HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom, Margin = new(6, 13) };
+        ToolTip.SetTip(more, Label("More"));
+        _devices.Children.Add(new Grid { Margin = new(0, 0, 12, 12), Children = { tile, more } });
+    }
+
+    private async void ConnectionFile(SavedComputer? entry)
+    {
+        var type = new FilePickerFileType(Label("ConnectionFile")) { Patterns = ["*.relaxdesk.json"] };
+        try
+        {
+            if (entry is not null)
+            {
+                var bytes = ComputerConnectionFile.From(entry, null).Encode();
+                using var target = await StorageProvider.SaveFilePickerAsync(new()
+                {
+                    Title = Label("ExportConnection"), FileTypeChoices = [type], SuggestedFileName = "RelaxDesk.relaxdesk.json"
+                });
+                if (target is null) return;
+                await using var output = await target.OpenWriteAsync();
+                output.SetLength(0);
+                await output.WriteAsync(bytes);
+                return;
+            }
+            var files = await StorageProvider.OpenFilePickerAsync(new() { Title = Label("ImportConnection"), FileTypeFilter = [type] });
+            using var source = files.SingleOrDefault();
+            if (source is null) return;
+            await using var input = await source.OpenReadAsync();
+            var buffer = new byte[ComputerConnectionFile.MaximumBytes + 1];
+            int count = await input.ReadAtLeastAsync(buffer, buffer.Length, throwOnEndOfStream: false);
+            var file = ComputerConnectionFile.Decode(buffer.AsSpan(0, count));
+            var pin = new TextBox { PlaceholderText = "SHA-256", MaxLength = 128 };
+            if (!await Prompt(Label("ConnectionFileConfirm"),
+                $"{file.Name}\n{file.Endpoint} {file.Directory?.DeviceId}\n{Label("ConnectionFileFingerprint")}\n{file.HostFingerprint}",
+                pin, CancellationToken.None, Label("ImportConnection"))) return;
+            string confirmed = pin.Text?.Trim().ToUpperInvariant() ?? "";
+            if (!RelaxDesk.Core.Rendezvous.DeviceDirectoryProtocol.IsHash(confirmed) ||
+                file.HostFingerprint is { } expected && expected != confirmed)
+            {
+                _status.Text = Label("ConnectionFileMismatch");
+                return;
+            }
+            _library.Import(file, confirmed);
+            _status.Text = Label("ConnectionFileImported");
+            RefreshDevices();
+        }
+        catch (InvalidDataException) { _status.Text = Label("ConnectionFileInvalid"); }
+        catch (Exception error) when (CredentialError(error) || error is ArgumentException or FormatException)
+        { _status.Text = Label("StorageError"); }
+    }
+}

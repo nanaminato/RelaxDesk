@@ -69,25 +69,15 @@ internal sealed partial class SessionWindow
         _images.Clear();
     }
 
-    private void AddWallpaper(Button select, Guid id, string label)
+    private void AddWallpaper(Image image, Guid id)
     {
+        if (PreviewMode == ThumbnailSourceMode.Off) return;
         int revision = _wallpaperRevision;
-        var image = new Image { Width = 58, Height = 34, Stretch = Stretch.UniformToFill };
-        select.Content = new StackPanel
-        {
-            Orientation = Orientation.Horizontal, Spacing = 8,
-            Children =
-            {
-                image, new TextBlock { Text = label, MaxWidth = 134, VerticalAlignment = VerticalAlignment.Center,
-                    TextTrimming = TextTrimming.CharacterEllipsis }
-            }
-        };
-        ToolTip.SetTip(select, label);
         bool loaded = false;
         image.EffectiveViewportChanged += async (_, args) =>
         {
             if (loaded || revision != _wallpaperRevision ||
-                !args.EffectiveViewport.Intersects(new Rect(0, 0, 58, 34))) return;
+                !args.EffectiveViewport.Intersects(new Rect(image.Bounds.Size))) return;
             loaded = true;
             try
             {
@@ -95,7 +85,7 @@ internal sealed partial class SessionWindow
                 {
                     if (_library.ReadWallpaper(id) is not { } bytes) return null;
                     using var data = new MemoryStream(bytes, writable: false);
-                    return Bitmap.DecodeToWidth(data, 116);
+                    return Bitmap.DecodeToWidth(data, 480);
                 });
                 if (bitmap is null) return;
                 if (revision != _wallpaperRevision) { bitmap.Dispose(); return; }

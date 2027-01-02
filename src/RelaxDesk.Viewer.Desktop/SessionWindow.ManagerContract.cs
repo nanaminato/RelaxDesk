@@ -1,0 +1,96 @@
+using Avalonia.Controls;
+using RelaxDesk.Windows.Connection;
+
+namespace RelaxDesk.Viewer.Desktop;
+
+internal sealed partial class SessionWindow
+{
+    internal static async Task CheckManager()
+    {
+        var directory = Directory.CreateTempSubdirectory("RelaxDesk-Manager-");
+        var library = new DesktopLibrary(directory.FullName);
+        var manager = new SessionWindow(null, library, manager: true);
+        try
+        {
+            manager.Show();
+            var entry = library.Remember(new("127.0.0.1", 48200), "viewer", new string('A', 64), null);
+            library.UpdateLabel(entry, "Office", true);
+            manager.RefreshDevices();
+            await Task.Delay(160);
+            if (manager._devices.Children.Count != 1 || manager._devices.Children[0].Bounds.Height < 130 ||
+                manager.VisibleDevices("office").Count() != 1 || manager.VisibleDevices("other").Any())
+                throw new InvalidOperationException("Device card or search failed");
+            var cell = (Grid)manager._devices.Children[0];
+            if (cell.Children[0].Bounds.Width < cell.Bounds.Width - 1) throw new InvalidOperationException("Card did not stretch");
+            manager._detailId = entry.Id;
+            manager.UpdateDetails();
+            if (!manager._details.IsVisible) throw new InvalidOperationException("Details missing");
+            await Task.Delay(100);
+            manager.Width = 560;
+            library.ToggleList();
+            manager._managerPage = Page.Favorites;
+            manager.RefreshDevices();
+            await Task.Delay(160);
+            if (manager._details.IsVisible || !manager._list || manager._devices.Children.Count != 1 || manager._viewport.Bounds.Width < 400)
+                throw new InvalidOperationException("Compact favorites failed");
+            manager.OpenDevice(manager._entries.Single());
+            manager.OpenDevice(manager._entries.Single());
+            var session = manager._sessions.Single().Value;
+            if (session._selectedLogin?.Id != entry.Id || session._user.Text != "viewer")
+                throw new InvalidOperationException("Incorrect saved login");
+            session.Close();
+            if (manager._sessions.Count != 0 || !manager.IsVisible)
+                throw new InvalidOperationException("Manager lifetime failed");
+            manager.OpenDevice(null);
+            var editor = manager._sessions.Single().Value;
+            editor._computerName.Text = "Test";
+            editor._host.Text = "127.0.0.2";
+            editor._additional.Text = "127.0.0.3:48200";
+            editor._family.SelectedIndex = 1;
+            editor._path.SelectedIndex = 3;
+            editor._required.Text = "bad";
+            if (await editor.SaveEditor()) throw new InvalidOperationException("Invalid direct route accepted");
+            editor._required.Text = "127.0.0.2:48200";
+            if (!await editor.SaveEditor()) throw new InvalidOperationException("Profile save failed");
+            var original = library.Load().Single(item => item.Name == "Test");
+            if (original.VerifiedHostFingerprint is not null || original.CredentialId.HasValue ||
+                original.AdditionalEndpoints?.Length != 1 || original.RequiredDirectEndpoint != original.Endpoint ||
+                (int)original.AddressPreference != 1) throw new InvalidOperationException("Incorrect profile");
+            editor._computerName.Text = "Updated";
+            if (!await editor.SaveEditor()) throw new InvalidOperationException("Profile edit failed");
+            try
+            {
+                library.SaveProfile(original, original);
+                throw new InvalidOperationException("Stale edit accepted");
+            }
+            catch (IOException) { }
+            var exported = ComputerConnectionFile.Decode(ComputerConnectionFile.From(entry, null).Encode());
+            var destination = new DesktopLibrary(Path.Combine(directory.FullName, "import"));
+            try
+            {
+                destination.Import(exported, new string('B', 64));
+                throw new InvalidOperationException("Unconfirmed import accepted");
+            }
+            catch (InvalidDataException) { }
+            destination.Import(exported, entry.VerifiedHostFingerprint!);
+            if (destination.Load().Single().VerifiedHostFingerprint != entry.VerifiedHostFingerprint)
+                throw new InvalidOperationException("Connection file identity lost");
+            await Task.Delay(100);
+            editor.SetToolbar(true);
+            await Task.Delay(100);
+            if (editor._chrome.Bounds.Height != 40) throw new InvalidOperationException("Toolbar layout failed");
+            editor._sessionMenu.ShowAt(editor._chrome);
+            await Task.Delay(100);
+            if (!editor._sessionMenu.IsOpen) throw new InvalidOperationException("Session menu failed");
+            editor.SetToolbar(false);
+            editor.Close();
+            Console.WriteLine("PASS desktop profile save, direct routes, stale edits and toolbar");
+            Console.WriteLine("PASS desktop manager cards, search, compact list, favorites and window lifetime");
+        }
+        finally
+        {
+            manager.Close();
+            directory.Delete(recursive: true);
+        }
+    }
+}

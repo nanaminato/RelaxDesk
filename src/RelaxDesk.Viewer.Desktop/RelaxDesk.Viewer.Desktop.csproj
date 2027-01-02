@@ -7,6 +7,9 @@
     <ApplicationIcon>../RelaxDesk.Viewer/Assets/viewer.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup>
+    <AvaloniaResource Include="../RelaxDesk.Viewer/Assets/viewer-logo.png" Link="Assets/viewer-logo.png" />
+    <AvaloniaResource Include="../RelaxDesk.Viewer/Assets/viewer.ico" Link="Assets/viewer.ico" />
+    <Compile Include="../RelaxDesk.Viewer/Devices/ComputerPresence.cs" Link="Devices/ComputerPresence.cs" />
     <Compile Include="../RelaxDesk.Smoke/Network/MediaLink.cs" Link="Verification/MediaLink.cs" />
     <Compile Include="../RelaxDesk.Smoke/Network/UdpLossRelay.cs" Link="Verification/UdpLossRelay.cs" />
     <Compile Include="../RelaxDesk.Smoke/Network/NetworkImpairmentRelay.cs" Link="Verification/NetworkImpairmentRelay.cs" />

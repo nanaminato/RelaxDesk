@@ -273,8 +273,29 @@ build/takeover3 的 B/C win-x64 Release 发布与 --signin-handoff-contracts 通
 
 ### preview-06 中期对照与功能优先级
 
-893b03f8 的 build/abc-final06 使用 build/final06/B 和 build/desktop-packages/preview-06 的 C。三轮同码流 1080p60 回放均 PASS。WPF / Avalonia 的收帧至 GPU 提交 P95 三轮中位数，静态 0.8723 / 0.8808 ms，滚动 0.8828 / 0.8780 ms，动态 0.8922 / 0.8959 ms。软件输入至提交 P95 为 21.1486 / 21.4109 ms，不含物理输入和屏幕发光。六轮固定帧数对照中 B / C 的 CPU 为 353.34 / 277.65 ms/s，私有内存 200.53 / 185.59 MiB，提交延迟 P95 为 1.045 / 1.135 ms，整体 INCONCLUSIVE。弱网 B-3 Avalonia 与 C-5 WPF 均发生 AutoFallbackVideoChannel.ReadStandbyStart 超时，保留 FAIL。100 次生命周期通过。长测仍在运行，后半段与其他开发活动并行。
+893b03f8 的 build/abc-final06 使用 build/final06/B 和 build/desktop-packages/preview-06 的 C。三轮同码流 1080p60 回放均 PASS。WPF / Avalonia 的收帧至 GPU 提交 P95 三轮中位数，静态 0.8723 / 0.8808 ms，滚动 0.8828 / 0.8780 ms，动态 0.8922 / 0.8959 ms。软件输入至提交 P95 为 21.1486 / 21.4109 ms，不含物理输入和屏幕发光。六轮固定帧数对照中 B / C 的 CPU 为 353.34 / 277.65 ms/s，私有内存 200.53 / 185.59 MiB，提交延迟 P95 为 1.045 / 1.135 ms，整体 INCONCLUSIVE。弱网 B-3 Avalonia 与 C-5 WPF 均发生 AutoFallbackVideoChannel.ReadStandbyStart 超时，保留 FAIL。100 次生命周期通过。本轮长测在约 64 分钟时按用户要求主动停止，退出阶段的中断记录不计为通过。
 
 后续优先补齐功能，日常资源诊断使用 -Profile Soak -SoakSeconds 300。短测只检查快速增长，不能排除慢速泄漏。Final 已接入隔离安装对照，需同时传入 -RelaxPackSourceDirectory、-PreviousViewerDirectory、-IsolatedPackageDirectory 和 -PreviewPackageDirectory。参测 C 所在目录须和预览安装包逐文件匹配。运行 ./scripts/test-viewer-evidence.ps1 复核基线替换及缺失检查的负例。
 
 build/parity1/C 新增设备更多操作中的重命名、收藏与取消收藏，继续按名称或地址搜索。--library-contracts 验证过期编辑不会覆盖新名称，身份、地址与指纹不变。会话工具栏新增手动刷新，沿用每秒最多一次的规则。--session-contracts 验证刷新后关键帧提交、重复请求抑制、画质不变、隐藏时拒绝。尚未在物理屏幕上验收菜单和焦点。preview-06 不含这组界面修改。
+
+
+### 阶段 1C · Windows 设备管理与会话窗口
+
+当前按 WPF 功能和界面优先的顺序验收，暂停新一轮性能对照。运行独立的 RelaxDesk.Viewer.Desktop.exe 打开设备管理器。WPF 仍是默认入口。请勿将旧预览安装包当作本次界面变更的验证对象。
+
+- 设备管理器使用 WPF 图标和配色，支持紧凑侧栏、最近连接、收藏、名称或地址搜索、排序、卡片和列表、详情以及定时探测。会话在独立窗口打开。同一设备再次打开时激活已有窗口。
+- 添加或编辑窗口按连接、显示、高级分组。仅保存配置不会保存新密码或确认 Host 身份。连接文件按 32 KiB 上限读取，导入时要求独立输入 Host 指纹。WPF 与 Avalonia 的设备库、密码和设备密钥仍分开。语言沿用 RelaxDesk 通用偏好，外观保存在独立设备库目录。
+- 会话栏提供固定、菜单、最小化、全屏及断开。菜单含缩放、画质、显示器、输入、音频、文件和统计等操作。当前为停靠栏，尚未实现 WPF 可拖动的悬浮栏。设置页仍缺少完整 Relay 管理、日志和剪贴板文件上限。已保存设备不支持直接修改信任目标，切换 Host 请单独添加。尚未逐项验收编码、系统剪贴板文件和混合 DPI 等行为。
+
+在框架依赖发布目录运行以下命令。会话测试需要本机带合成测试模式的 Host，替换命令中的 Host 路径。窗口测试使用临时设备库，不读取真实设备凭据。
+
+```powershell
+dotnet RelaxDesk.Viewer.Desktop.dll --hwnd-contracts
+dotnet RelaxDesk.Viewer.Desktop.dll --library-contracts
+dotnet RelaxDesk.Viewer.Desktop.dll --signin-handoff-contracts
+dotnet RelaxDesk.Viewer.Desktop.dll --session-contracts "E:\RelaxDesk\src\RelaxDesk.Host\bin\Release\net11.0-windows\RelaxDesk.Host.dll"
+dotnet RelaxDesk.Viewer.Desktop.dll --session-udp-contracts "E:\RelaxDesk\src\RelaxDesk.Host\bin\Release\net11.0-windows\RelaxDesk.Host.dll"
+```
+
+窗口测试覆盖卡片宽度、筛选、收藏、详情、窄窗口、窗口复用、保存与并发编辑保护、连接文件指纹及菜单打开。切屏测试仅让脚本注入的按键进入主窗口回执序列，副窗口通过显式投影坐标测试。真实鼠标和键盘操作、系统文件选择器、不同缩放下的 WPF 逐屏外观对照仍需单独验收。

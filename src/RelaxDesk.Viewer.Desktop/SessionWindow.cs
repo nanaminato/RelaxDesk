@@ -57,7 +57,7 @@ internal sealed partial class SessionWindow : Window
     private SavedComputer? _selectedLogin;
     private readonly CheckBox _savePassword = new() { Content = Strings.Get("Desktop.SavePassword") };
     private readonly CheckBox _remember = new() { Content = Strings.Get("Desktop.Remember") };
-    private readonly StackPanel _devices = new() { Spacing = 8 };
+    private readonly WrapPanel _devices = new();
     private readonly TextBox _search = new() { PlaceholderText = Strings.Get("Desktop.Search") };
     private SavedComputer[] _entries = [];
     private DesktopAttempt? _current;
@@ -65,22 +65,35 @@ internal sealed partial class SessionWindow : Window
     private bool _disconnecting;
     private bool _closing;
 
-    internal SessionWindow(SmokeRequest? smoke, DesktopLibrary? devices = null)
+    internal SessionWindow(SmokeRequest? smoke, DesktopLibrary? devices = null, bool manager = false)
     {
         _library = devices ?? new(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "RelaxDesk.Viewer.Desktop"));
+        if (manager)
+        {
+            BuildManager();
+            return;
+        }
         Title = Strings.Get("Desktop.Title");
-        Width = 1120;
-        Height = 740;
-        MinWidth = 880;
-        Background = new SolidColorBrush(Color.Parse("#F2F5F9"));
-        _user.Width = _password.Width = _connect.Width = 344;
+        Width = 624;
+        Height = 680;
+        MinWidth = 490;
+        MinHeight = 390;
+        WindowStartupLocation = WindowStartupLocation.CenterScreen;
+        var theme = _library.ReadAppearance();
+        _palette = RelaxDesk.Core.Presentation.AppearancePalette.For(theme);
+        RequestedThemeVariant = theme == RelaxDesk.Core.Presentation.AppearanceTheme.Dark
+            ? Avalonia.Styling.ThemeVariant.Dark : Avalonia.Styling.ThemeVariant.Light;
+        Background = Brush.Parse(_palette.Background);
+        Foreground = Brush.Parse(_palette.Text);
+        _host.Width = _port.Width = _user.Width = _password.Width = double.NaN;
+        _connect.MinWidth = 96;
         ToolTip.SetTip(_host, Strings.Get("Desktop.Example"));
         foreach (var option in new[] { _remember, _savePassword, _clipboard })
             option.Content = new TextBlock { Text = option.Content as string, TextWrapping = TextWrapping.Wrap };
         _connect.HorizontalContentAlignment = HorizontalAlignment.Center;
         _connect.Classes.Add("accent");
-        var address = new Grid { ColumnDefinitions = new("*,12,82") };
+        var address = new Grid { ColumnDefinitions = new("*,12,106") };
         address.Children.Add(_host);
         Grid.SetColumn(_port, 2);
         address.Children.Add(_port);
@@ -102,64 +115,19 @@ internal sealed partial class SessionWindow : Window
         };
         ToolTip.SetTip(_initialQuality, Strings.Get("Viewer.ExperiencePreset"));
         _savePassword.IsVisible = false;
-        var login = new Border
-        {
-            Background = Brushes.White,
-            CornerRadius = new CornerRadius(14),
-            Padding = new Thickness(32),
-            VerticalAlignment = VerticalAlignment.Center,
-            HorizontalAlignment = HorizontalAlignment.Center,
-            Child = new StackPanel
-            {
-                Width = 344,
-                Spacing = 14,
-                Children =
-            {
-                new TextBlock { Text = "RelaxDesk", FontSize = 26, FontWeight = FontWeight.SemiBold },
-                _route, address, _relay, _network, _initialQuality, _renderMode, _user, _password, _remember, _savePassword, _clipboard, _connect,
-                new TextBlock { Text = Strings.Get("Desktop.TrustHint"), FontSize = 12, TextWrapping = TextWrapping.Wrap }
-            }
-            }
-        };
-        var library = new StackPanel
-        {
-            Width = 320,
-            MaxHeight = 490,
-            VerticalAlignment = VerticalAlignment.Center,
-            Spacing = 16,
-            Children =
-            {
-                new TextBlock { Text = Strings.Get("Desktop.Saved"), FontSize = 20, FontWeight = FontWeight.SemiBold },
-                _previewMode,
-                new TextBlock { Text = Strings.Get("Devices.ThumbnailNote"), TextWrapping = TextWrapping.Wrap, FontSize = 12 },
-                _search, new ScrollViewer { MaxHeight = 280, Content = _devices }
-            }
-        };
-        var home = new ScrollViewer
-        {
-            Content = new StackPanel
-            {
-                Orientation = Orientation.Horizontal,
-                HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center,
-                Spacing = 40,
-                Children = { library, login }
-            }
-        };
+        var home = BuildEditor(address);
         ConfigurePreviews();
-        Closed += (_, _) => ClearWallpapers();
-        _search.TextChanged += (_, _) => ShowDevices();
         if (smoke is null) RefreshDevices();
         var full = new Button { Content = Strings.Get("Ui.SessionToolbar.Text116"), IsVisible = false };
         full.Click += (_, _) => ToggleFull();
         _video.ToggleFullscreen = ToggleFull;
-        _video.FocusToolbar = () => _stop.Focus();
+
         _video.Surface.LetWindowsHandleKey = (key, flags, _) => RemoteKeyboardKeys.IsLocalWindowsShortcut(key, flags);
         void ToggleFull()
         {
             if (_current is null) return;
             WindowState = WindowState == WindowState.FullScreen ? WindowState.Normal : WindowState.FullScreen;
-            full.Content = WindowState == WindowState.FullScreen ? Strings.Get("Desktop.ExitFull") : Strings.Get("Ui.SessionToolbar.Text116");
+            full.Content = Glyph(WindowState == WindowState.FullScreen ? "\uE73F" : "\uE740");
         }
         var audio = new StackPanel
         {
@@ -271,17 +239,12 @@ internal sealed partial class SessionWindow : Window
                 details.Text = "";
             }
         };
-        var controls = new WrapPanel { IsVisible = false, Children = { full, zoom, quality, refresh, sendText, sendShortcut, _capturePreview, _transfer, _cancelTransfer, audio, _microphoneButton, _micDevices.Button, _muteMic, _micGain, statistics, _screens } };
-        _status.TextWrapping = _micStatus.TextWrapping = details.TextWrapping = TextWrapping.Wrap;
-        DockPanel.SetDock(_stop, Dock.Left);
-        _stop.Margin = new Thickness(0, 0, 10, 0);
-        var bar = new StackPanel
+        var controls = new StackPanel { Spacing = 6, Children =
         {
-            Margin = new Thickness(14, 10),
-            Spacing = 8,
-            Children =
-            { new DockPanel { Children = { _stop, _status } }, controls, details, _fileStatus, _micStatus }
-        };
+            sendShortcut, sendText, _screens, zoom, quality, refresh, _capturePreview,
+            _transfer, _cancelTransfer, audio, _microphoneButton, _micDevices.Button, _muteMic, _micGain, statistics
+        }};
+        var bar = BuildToolbar(full, controls, details);
         DockPanel.SetDock(bar, Dock.Top);
         Content = new DockPanel { Children = { bar, new Grid { Children = { home, _videoSlot } } } };
         _connect.Click += async (_, _) =>
@@ -298,20 +261,37 @@ internal sealed partial class SessionWindow : Window
                 _status.Text = Strings.Get("Desktop.InvalidAddress");
                 return;
             }
+            if (_editing && !await SaveEditor()) return;
             ClearWallpapers();
+            if (WindowState == WindowState.Normal && Width < 880)
+            {
+                Width = 1120;
+                Height = 740;
+            }
             home.IsVisible = false;
             zoom.SelectedIndex = 0;
             quality.SelectedIndex = -1;
-            _stop.IsVisible = controls.IsVisible = full.IsVisible = audio.IsVisible = true;
-            await Connect(endpoint?.Address ?? "", endpoint?.Port ?? 48200, null);
+            SetToolbar(true);
+            audio.IsVisible = true;
+            var session = Connect(endpoint?.Address ?? "", endpoint?.Port ?? 48200, null);
+            _managerOwner?.UpdateBadges();
+            await session;
+            _managerOwner?.UpdateBadges();
             _savePassword.IsChecked = false;
             _clipboard.IsChecked = false;
             statistics.IsChecked = false;
-            RefreshDevices();
+            if (_managerOwner is not null && _disconnecting) _closing = true;
+            if (!_closing)
+            {
+                var selected = _selectedLogin?.Id;
+                RefreshDevices();
+                if (_entries.SingleOrDefault(item => item.Id == selected) is { } current) SelectDevice(current);
+            }
             home.IsVisible = true;
-            _stop.IsVisible = controls.IsVisible = full.IsVisible = audio.IsVisible = false;
+            SetToolbar(false);
+            audio.IsVisible = false;
             if (WindowState == WindowState.FullScreen) WindowState = WindowState.Normal;
-            full.Content = Strings.Get("Ui.SessionToolbar.Text116");
+            full.Content = Glyph("\uE740");
             _screens.Children.Clear();
             if (_closing) Close();
         };
@@ -352,6 +332,7 @@ internal sealed partial class SessionWindow : Window
         try
         {
             _entries = _library.Load();
+            if (_managerPage is not null) _list = _library.ListView;
             _loadingMode = true;
             try { _previewMode.SelectedIndex = (int)_library.ThumbnailMode; }
             finally { _loadingMode = false; }
@@ -361,47 +342,18 @@ internal sealed partial class SessionWindow : Window
             _entries = [];
             _status.Text = Strings.Get("Desktop.LibraryError");
         }
-        ShowDevices();
+        if (_managerPage is not null) ShowDevices();
     }
 
     private void ShowDevices()
     {
         ClearWallpapers();
         _devices.Children.Clear();
+        _badges.Clear();
         var query = _search.Text?.Trim() ?? "";
-        foreach (var entry in _entries)
+        foreach (var entry in VisibleDevices(query))
         {
-            if (!entry.Address.Contains(query, StringComparison.OrdinalIgnoreCase) &&
-                !entry.Name.Contains(query, StringComparison.OrdinalIgnoreCase)) continue;
-            var address = entry.Relay is { } route ? $"{route.DeviceId} · {route.Directory.Origin.Host}" : entry.Address;
-            var label = (entry.Favorite ? "★ " : "") + (entry.Name == address ? address : $"{entry.Name} · {address}");
-            var select = new Button
-            {
-                Content = new TextBlock { Text = label, TextTrimming = TextTrimming.CharacterEllipsis },
-                HorizontalAlignment = HorizontalAlignment.Stretch
-            };
-            ToolTip.SetTip(select, label);
-            if (PreviewMode != ThumbnailSourceMode.Off) AddWallpaper(select, entry.Id, label);
-            select.Click += (_, _) =>
-            {
-                _route.SelectedIndex = entry.Relay is null ? 0 : 1;
-                if (entry.Relay is { } target) _relay.Select(target);
-                if (entry.Endpoint is { } endpoint)
-                {
-                    _host.Text = endpoint.Address;
-                    _port.Text = endpoint.Port.ToString();
-                }
-                _selectedLogin = entry;
-                _network.SelectedIndex = entry.Preferences.Network;
-                _initialQuality.SelectedIndex = DesktopVideoOptions.Index(entry.Preferences);
-                _renderMode.SelectedIndex = entry.Preferences.Gpu ? 0 : 1;
-                _savePassword.IsChecked = false;
-                _password.PlaceholderText = entry.CredentialId is null ? Strings.Get("Desktop.Password") : Strings.Get("Desktop.SavedHint");
-                _user.Text = entry.UserName;
-                _password.Text = "";
-                _remember.IsChecked = true;
-                _password.Focus();
-            };
+            var label = entry.Address;
             void UpdateLabel(string name, bool favorite)
             {
                 try { _library.UpdateLabel(entry, name, favorite); }
@@ -430,9 +382,6 @@ internal sealed partial class SessionWindow : Window
                 { _status.Text = Strings.Get("Desktop.RevokeError"); }
                 RefreshDevices();
             };
-            var more = new Button { Content = Strings.Get("Devices.More"), Flyout = actions, Margin = new Thickness(8, 0, 0, 0) };
-            DockPanel.SetDock(more, Dock.Right);
-            _devices.Children.Add(new DockPanel { Children = { more, select } });
             if (entry.CredentialId is not null)
             {
                 var forget = new MenuItem { Header = Strings.Get("Desktop.Forget") };
@@ -446,9 +395,34 @@ internal sealed partial class SessionWindow : Window
                 actions.Items.Add(forget);
             }
             actions.Items.Add(remove);
+            AddTile(entry, actions);
         }
-        if (_devices.Children.Count == 0)
-            _devices.Children.Add(new TextBlock { Text = _entries.Length == 0 ? Strings.Get("Desktop.Empty") : Strings.Get("Desktop.NoMatch") });
+        UpdateManagerLayout();
+    }
+
+    private void SelectDevice(SavedComputer entry)
+    {
+        _computerName.Text = entry.Name;
+        _family.SelectedIndex = (int)entry.AddressPreference;
+        _path.SelectedIndex = (int)entry.PathPreference;
+        _additional.Text = string.Join(Environment.NewLine, (entry.AdditionalEndpoints ?? []).Select(e => e.ToString()));
+        _required.Text = entry.RequiredDirectEndpoint?.ToString();
+        _route.SelectedIndex = entry.Relay is null ? 0 : 1;
+        if (entry.Relay is { } target) _relay.Select(target);
+        if (entry.Endpoint is { } endpoint)
+        {
+            _host.Text = endpoint.Address;
+            _port.Text = endpoint.Port.ToString();
+        }
+        _selectedLogin = entry;
+        _network.SelectedIndex = entry.Preferences.Network;
+        _initialQuality.SelectedIndex = DesktopVideoOptions.Index(entry.Preferences);
+        _renderMode.SelectedIndex = entry.Preferences.Gpu ? 0 : 1;
+        _savePassword.IsChecked = false;
+        _password.PlaceholderText = entry.CredentialId is null ? Strings.Get("Desktop.Password") : Strings.Get("Desktop.SavedHint");
+        _user.Text = entry.UserName;
+        _password.Text = "";
+        _remember.IsChecked = true;
     }
 
     private void Disconnect()
@@ -566,7 +540,7 @@ internal sealed partial class SessionWindow : Window
         async Task<int> RunAttempt()
         {
             lifetime.Token.ThrowIfCancellationRequested();
-            var preference = handoff?.Preference ?? ConnectionPathPreference.Automatic;
+
             var directory = handoff is null ? route : handoff.Relay;
             var endpoint = new ConnectionEndpoint(host, port);
             SavedComputer? LoadLogin()
@@ -580,7 +554,8 @@ internal sealed partial class SessionWindow : Window
             }
             // Guest route discovery may start ICE before the desktop handshake.
             // Check revocation before contacting the directory and again after discovery.
-            if (approved is not null && directory is not null) _ = LoadLogin();
+            var profile = LoadLogin();
+            var preference = handoff?.Preference ?? profile?.PathPreference ?? ConnectionPathPreference.Automatic;
             using var guest = await ViewerGuestRoute.Open(directory, preference, WindowsDeviceKey.OpenDesktopViewer, lifetime.Token);
             lifetime.Token.ThrowIfCancellationRequested();
             var relay = guest is null ? directory : null;
@@ -609,7 +584,9 @@ internal sealed partial class SessionWindow : Window
                 DeviceProfileId = saved?.Id ?? Guid.Empty,
                 DirectPathCache = guest is null && handoff is null && saved is not null ? ApprovedDirectPathCache.Desktop : null,
                 ResumeSignInGrant = handoff?.Grant,
-                RequiredDirectEndpoint = handoff?.Endpoint,
+                RequiredDirectEndpoint = handoff is null ? profile?.RequiredDirectEndpoint : handoff.Endpoint,
+                AddressPreference = guest is null ? profile?.AddressPreference ?? default : default,
+                AdditionalDirectEndpoints = guest is null && handoff is null ? profile?.AdditionalEndpoints : null,
                 PathPreference = preference,
                 ConnectRelayQuic = startQuic && relay is not null ? WindowsQuicDatagrams.ConnectRelay : null,
                 OpenIceVideo = handoff is not null || relay is null ? null : preference => LibjuiceIceVideoPath.TryOpen(preference),
@@ -672,7 +649,7 @@ internal sealed partial class SessionWindow : Window
             using var registration = lifetime.Token.Register(attempt.Stop);
             _current = attempt;
             _status.Text = Strings.Get("Desktop.Connecting");
-            _stop.Content = Strings.Get("Common.Cancel");
+            ToolTip.SetTip(_stop, Strings.Get("Common.Cancel"));
             attempt.SetVolume(_volume.Value / 100);
             surface.InputFocusLost = attempt.Release;
             surface.InputCaptureLost = attempt.ReleaseButtons;
@@ -843,7 +820,8 @@ internal sealed partial class SessionWindow : Window
                 _status.Text = state.Unavailable ? Strings.Get("Desktop.DisplayMissing") : active.BitmapFrames > 0 ? Strings.Get("Desktop.Bitmap") : Strings.Get("Desktop.Connected");
                 if (saveFailed) _status.Text += Strings.Get("Desktop.SaveWarning");
                 _capturePreview.IsVisible = active.ThumbnailReceived is not null && active.BitmapFrames > 0;
-                _stop.Content = Strings.Get("Desktop.Disconnect");
+                _managerOwner?.UpdateBadges();
+                ToolTip.SetTip(_stop, Strings.Get("Desktop.Disconnect"));
                 RefreshMicrophone();
                 windows!.CloseAll();
                 _screens.Children.Clear();
@@ -906,8 +884,8 @@ internal sealed partial class SessionWindow : Window
             Content = panel
         };
         panel.Children.Add(new TextBlock { Text = title, FontWeight = FontWeight.SemiBold, TextWrapping = TextWrapping.Wrap });
-        if (field is null) panel.Children.Add(new SelectableTextBlock { Text = text, TextWrapping = Avalonia.Media.TextWrapping.Wrap });
-        else panel.Children.Add(field);
+        if (text.Length > 0) panel.Children.Add(new SelectableTextBlock { Text = text, TextWrapping = Avalonia.Media.TextWrapping.Wrap });
+        if (field is not null) panel.Children.Add(field);
         var yes = new Button { Content = accept ?? (field is null ? Strings.Get("Desktop.ConfirmPin") : Strings.Get("Desktop.Verify")) };
         var no = new Button { Content = Strings.Get("Common.Cancel") };
         yes.Click += (_, _) => dialog.Close(true);
