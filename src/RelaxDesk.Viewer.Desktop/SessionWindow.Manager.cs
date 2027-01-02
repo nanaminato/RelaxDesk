@@ -24,6 +24,7 @@ internal sealed partial class SessionWindow
     private SessionWindow? _managerOwner;
     private Guid _managerId;
     private readonly Dictionary<Guid, SessionWindow> _sessions = [];
+    private bool _managerClosing;
     private bool AutomaticPresence { get; init; } = true;
     private readonly ComputerPresence _presence = new(desktop: true);
     private readonly Dictionary<SavedComputer, TextBlock> _badges = [];
@@ -179,10 +180,17 @@ internal sealed partial class SessionWindow
             sidebar.Children.Add(button);
         }
         var lifetime = new CancellationTokenSource();
-        async Task Scan()
+        var cancellation = lifetime.Token;
+        Task activeScan = Task.CompletedTask;
+        Task Scan()
         {
-            try { await _presence.Refresh(_entries, UpdateBadges, lifetime.Token); }
-            catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+            if (_managerClosing || !activeScan.IsCompleted) return activeScan;
+            return activeScan = RefreshPresence();
+        }
+        async Task RefreshPresence()
+        {
+            try { await _presence.Refresh(_entries, UpdateBadges, cancellation); }
+            catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
         }
         var buttons = new Dictionary<string, Button>();
         Button ActionButton(string label, Action action)
@@ -370,7 +378,9 @@ internal sealed partial class SessionWindow
         Navigate(Page.All);
         RefreshDevices();
         Layout(Width);
-        Opened += async (_, _) =>
+        Task refreshLoop = Task.CompletedTask;
+        Opened += (_, _) => refreshLoop = RefreshPeriodically();
+        async Task RefreshPeriodically()
         {
             using var timer = new PeriodicTimer(TimeSpan.FromSeconds(15));
             try
@@ -378,14 +388,38 @@ internal sealed partial class SessionWindow
                 do
                 {
                     if (AutomaticPresence) await Scan();
-                } while (await timer.WaitForNextTickAsync(lifetime.Token));
+                } while (await timer.WaitForNextTickAsync(cancellation));
             }
-            catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
-            finally { lifetime.Dispose(); }
+            catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
+        }
+
+        bool readyToClose = false;
+        Closing += async (_, args) =>
+        {
+            if (readyToClose || args.CloseReason is WindowCloseReason.OSShutdown or WindowCloseReason.ApplicationShutdown) return;
+            args.Cancel = true;
+            if (_managerClosing) return;
+            _managerClosing = true;
+            IsEnabled = false;
+            lifetime.Cancel();
+            var children = _sessions.Values.ToArray();
+            var closed = children.Select(child =>
+            {
+                var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                child.Closed += (_, _) => completion.TrySetResult();
+                return completion.Task;
+            }).ToArray();
+            foreach (var child in children) child.Close();
+            await Task.WhenAll(closed);
+            await Task.WhenAll(refreshLoop, activeScan);
+            readyToClose = true;
+            Avalonia.Threading.Dispatcher.UIThread.Post(() => { if (IsVisible) Close(); });
         };
         Closed += (_, _) =>
         {
+            _managerClosing = true;
             lifetime.Cancel();
+            lifetime.Dispose();
             foreach (var child in _sessions.Values.ToArray()) child.Close();
             ClearWallpapers();
             logo.Dispose();
@@ -430,6 +464,7 @@ internal sealed partial class SessionWindow
 
     private void OpenDevice(SavedComputer? entry, bool edit = false, SavedComputer? draft = null)
     {
+        if (_managerClosing) return;
         var id = entry?.Id ?? Guid.Empty;
         if (_sessions.TryGetValue(id, out var existing))
         {
@@ -473,7 +508,7 @@ internal sealed partial class SessionWindow
         child.Closed += (_, _) =>
         {
             _sessions.Remove(child._managerId);
-            if (IsVisible) RefreshDevices();
+            if (IsVisible && !_managerClosing) RefreshDevices();
         };
         if (child._editing)
         {

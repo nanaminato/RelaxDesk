@@ -222,11 +222,70 @@ internal sealed partial class SessionWindow
         Console.WriteLine("PASS isolated diagnostic levels, session counters and exception privacy");
     }
 
+    private static async Task VerifyManagerShutdown(SessionWindow manager, DesktopLibrary library)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(12));
+        using var first = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+        using var second = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+        async Task<System.Net.Sockets.TcpClient> StartLogin(System.Net.Sockets.TcpListener listener)
+        {
+            listener.Start();
+            var port = ((System.Net.IPEndPoint)listener.LocalEndpoint).Port;
+            var record = library.SaveProfile(null, new SavedComputer(Guid.NewGuid(), "Shutdown fixture",
+                new("127.0.0.1", port), null, "viewer", ViewerPreferences.OfficeDefaults, null, false, DateTimeOffset.UtcNow));
+            manager.OpenDevice(record);
+            var child = manager._sessions[record.Id];
+            child._network.SelectedIndex = 1;
+            child._password.Text = Guid.NewGuid().ToString("N");
+            child._connect.RaiseEvent(new(Button.ClickEvent));
+            return await listener.AcceptTcpClientAsync(timeout.Token);
+        }
+
+        using var a = await StartLogin(first);
+        using var b = await StartLogin(second);
+        manager.GetVisualDescendants().OfType<Button>().Single(item => Equals(item.Content, Label("Refresh")))
+            .RaiseEvent(new(Button.ClickEvent));
+        using var probeA = await first.AcceptTcpClientAsync(timeout.Token);
+        using var probeB = await second.AcceptTcpClientAsync(timeout.Token);
+        var peers = new[] { a, b, probeA, probeB };
+        foreach (var peer in peers)
+        {
+            var header = new byte[5];
+            await peer.GetStream().ReadExactlyAsync(header, timeout.Token);
+            if (header[0] != 22 || header[1] != 3)
+                throw new IOException("Expected pending TLS handshakes for login and presence");
+        }
+        var children = manager._sessions.Values.ToArray();
+        if (children.Length != 2 || children.Any(child => child._lifetime is null))
+            throw new IOException("Expected two concurrent login attempts");
+        var closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        bool drained = false;
+        manager.Closed += (_, _) =>
+        {
+            drained = manager._sessions.Count == 0 && children.All(child => !child.IsVisible &&
+                child._current is null && child._lifetime is null && child._video.Surface.Handle == 0);
+            closed.TrySetResult();
+        };
+        manager.Close();
+        manager.Close();
+        manager.OpenDevice(null);
+        await closed.Task.WaitAsync(timeout.Token);
+        if (!drained || manager.IsVisible || manager._sessions.Count != 0)
+            throw new IOException("Manager closed before pending logins were released");
+        foreach (var peer in peers)
+        {
+            try { await peer.GetStream().CopyToAsync(Stream.Null, timeout.Token); }
+            catch (IOException error) when (error.InnerException is System.Net.Sockets.SocketException
+                { SocketErrorCode: System.Net.Sockets.SocketError.ConnectionReset }) { }
+        }
+        Console.WriteLine("PASS repeated manager close drains two pending TLS logins and two presence probes");
+    }
+
     internal static async Task CheckManager()
     {
         var directory = Directory.CreateTempSubdirectory("RelaxDesk-Manager-");
         var library = new DesktopLibrary(directory.FullName);
-        var manager = new SessionWindow(null, library, manager: true);
+        var manager = new SessionWindow(null, library, manager: true) { AutomaticPresence = false };
         try
         {
             manager.Show();
@@ -482,11 +541,12 @@ internal sealed partial class SessionWindow
                 throw new IOException("Save did not update the record and return to the manager");
             Console.WriteLine("PASS existing profile cancel, reopen, save and manager reactivation");
             Console.WriteLine("PASS desktop profile save, direct routes, stale edits and toolbar");
+            await VerifyManagerShutdown(manager, library);
             Console.WriteLine("PASS desktop manager cards, search, compact list, favorites and window lifetime");
         }
         finally
         {
-            manager.Close();
+            if (manager.IsVisible) manager.Close();
             directory.Delete(recursive: true);
         }
     }
