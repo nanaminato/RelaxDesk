@@ -73,63 +73,6 @@ internal sealed partial class SessionWindow
 
     private Task<DeviceRelayTarget?> ChooseRelay() => OpenDirectories(true);
 
-    private readonly Dictionary<(Uri, Guid), ViewerAccessState?> _observedAccess = [];
-
-    private StackPanel DirectoryRows(Action refresh)
-    {
-        var rows = new StackPanel { Spacing = 10 };
-        rows.Children.Add(new TextBlock { Text = Strings.Get("Directory.SavedServers"), FontWeight = FontWeight.Bold });
-        var servers = _library.Directories();
-        if (servers.Length == 0)
-            rows.Children.Add(new TextBlock { Text = Strings.Get("Directory.NoServers"), TextWrapping = TextWrapping.Wrap });
-        foreach (var server in servers)
-        {
-            bool named = !string.IsNullOrWhiteSpace(server.DisplayName);
-            var labels = new StackPanel { Spacing = 2 };
-            labels.Children.Add(new TextBlock { Text = named ? server.DisplayName : server.Origin.AbsoluteUri,
-                FontWeight = FontWeight.Bold, TextWrapping = TextWrapping.Wrap });
-            if (named) labels.Children.Add(new TextBlock { Text = server.Origin.AbsoluteUri, FontSize = 12, TextWrapping = TextWrapping.Wrap });
-            string access = !_observedAccess.TryGetValue((server.Origin, server.ServerId), out var state)
-                ? "AccessUnchecked" : "Access" + (state?.ToString() ?? "Unknown");
-            labels.Children.Add(new TextBlock { Text = Strings.Get("Directory." + access), FontSize = 12,
-                Foreground = Brush.Parse(_palette.Secondary) });
-            var arrow = Glyph("\uE76C", 12);
-            DockPanel.SetDock(arrow, Dock.Right);
-            var row = new Button { Content = new DockPanel { Children = { arrow, labels } }, Padding = new(12, 10),
-                Background = Brush.Parse(_palette.Button), BorderBrush = Brush.Parse(_palette.Border),
-                HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch };
-            row.Click += async (_, _) => { await OpenDirectories(false, server); if (IsVisible) refresh(); };
-            rows.Children.Add(row);
-        }
-        var add = new Button { Content = Strings.Get("Directory.AddServer") };
-        add.Classes.Add("accent");
-        add.Click += async (_, _) => { await OpenDirectories(false); if (IsVisible) refresh(); };
-        rows.Children.Add(add);
-        return rows;
-    }
-
-    private async Task<DeviceRelayTarget?> OpenDirectories(bool lookup, DeviceDirectorySettings? server = null)
-    {
-        try
-        {
-            var dialog = new RelayEditor(_library, lookup, _draftRelay,
-                (title, body, accept, owner, ct) => Prompt(title, body, null, ct, accept, owner))
-            {
-                Icon = Icon, RequestedThemeVariant = RequestedThemeVariant,
-                AccessObserved = (item, state) => _observedAccess[(item.Origin, item.ServerId)] = state
-            };
-            if (!lookup) dialog.Manage(server);
-            var selected = await dialog.ShowDialog<DeviceRelayTarget?>(this);
-            if (_managerPage.HasValue && IsVisible) RefreshDevices();
-            return selected;
-        }
-        catch (Exception error) when (CredentialError(error) || error is NotSupportedException)
-        {
-            _status.Text = Label("StorageError");
-            return null;
-        }
-    }
-
     private void ConfigureAliases()
     {
         var actions = new WrapPanel { ItemSpacing = 8, LineSpacing = 6, Children = { _addAlias, _removeAlias } };

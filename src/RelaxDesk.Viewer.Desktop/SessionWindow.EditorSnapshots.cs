@@ -93,6 +93,58 @@ internal sealed partial class SessionWindow
             RenderControl(first.FindAncestorOfType<MenuFlyoutPresenter>()!, "device-keyboard.png");
             menu.Hide();
 
+            relay = relay with { DisplayName = null };
+            manager._library.RememberDirectory(relay);
+            var settingsButton = manager.GetVisualDescendants().OfType<Button>().Single(button =>
+                button.Content is StackPanel panel && panel.Children.OfType<TextBlock>().Any(label => label.Text == Label("Settings")));
+            void Click(Button button) => button.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            Click(settingsButton);
+            await Task.Delay(120);
+            Click(manager.GetVisualDescendants().OfType<Button>().Single(button =>
+                Equals(button.Content, RelaxDesk.Core.Localization.Strings.Get("Directory.ManageServers"))));
+            await Task.Delay(200);
+            Render(manager, "relay-list.png");
+            foreach (var mode in new[] { "add", "details", "inactive", "picker" })
+            {
+                bool picker = mode == "picker";
+                var dialog = new RelayEditor(manager._library, picker, picker ? draft.Relay : null,
+                    (_, _, _, _, _) => Task.FromResult(false))
+                {
+                    ManageServers = manager.ManageRelayServers,
+                    QueryAccess = (_, _) => Task.FromResult(mode == "inactive" ? ViewerAccessState.Inactive : ViewerAccessState.Active)
+                };
+                if (!picker) dialog.Manage(mode == "add" ? null : relay);
+                dialog.Show(manager);
+                await Task.Delay(260);
+                RenderControl((Control)dialog.Content!, $"relay-{mode}.png");
+                if (picker)
+                {
+                    Click(dialog.GetVisualDescendants().OfType<Button>().Single(button =>
+                        Equals(button.Content, RelaxDesk.Core.Localization.Strings.Get("Directory.ManageServers"))));
+                    await Task.Delay(200);
+                    var servers = dialog.OwnedWindows.Single();
+                    RenderControl((Control)servers.Content!, "relay-manager.png");
+                    Click(servers.GetVisualDescendants().OfType<Button>().Single(button =>
+                        Equals(button.Content, RelaxDesk.Core.Localization.Strings.Get("Directory.AddServer"))));
+                    await Task.Delay(150);
+                    servers.OwnedWindows.OfType<RelayEditor>().Single().Close();
+                    await Task.Delay(100);
+                    servers.Close();
+                    await Task.Delay(100);
+                    if (!dialog.GetVisualDescendants().OfType<TextBox>().Any(box => box.Text == draft.Relay!.DeviceId))
+                        throw new IOException("The server manager discarded the pending device ID");
+                }
+                dialog.Close();
+            }
+
+            var certificate = ConfirmDialog.ForRelay(RelaxDesk.Core.Localization.Strings.Get("Directory.CertificateTitle"),
+                RelaxDesk.Core.Localization.Strings.Format("Directory.CertificatePrompt", relay.Origin.AbsoluteUri,
+                    new string('A', 64), "2027/1/1", "2028/1/1"), "OK", manager._palette);
+            certificate.Show(manager);
+            await Task.Delay(160);
+            RenderControl((Control)certificate.Content!, "relay-certificate.png");
+            certificate.Close();
+
             void Render(SessionWindow window, string name) => RenderControl((Control)window.Content!, name);
 
             void RenderControl(Control content, string name)
