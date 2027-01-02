@@ -530,7 +530,7 @@ internal sealed partial class SessionWindow
         child._editorSubtitle.Text = entry?.Name;
         child._editorSubtitle.IsVisible = entry is not null;
         child._status.Text = "";
-        child._editorOptions.IsVisible = edit || entry is null;
+        child._routes.IsVisible = child._editorOptions.IsVisible = edit || entry is null;
         child._editing = edit || entry is null;
         child._save.IsVisible = child._editing;
         child._credentials.IsExpanded = !child._editing;

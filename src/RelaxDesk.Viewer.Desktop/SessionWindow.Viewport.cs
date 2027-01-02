@@ -14,7 +14,7 @@ internal sealed partial class SessionWindow
     private readonly Button _zoomMenu = new() { HorizontalAlignment = HorizontalAlignment.Stretch };
     private readonly TextBox _customZoom = new() { MaxLength = 3, Width = 60 };
     private readonly Button _applyZoom = new() { Content = Strings.Get("Ui.SessionToolbar.Text228") };
-    private readonly Dictionary<int, RadioButton> _zoomChoices = [];
+    private readonly Dictionary<int, ToggleButton> _zoomChoices = [];
     private Action<int>? _changeZoom;
     private readonly Grid _canvas = new() { ColumnDefinitions = new("*,Auto"), RowDefinitions = new("*,Auto") };
     private readonly ScrollBar _panX = new() { Orientation = Orientation.Horizontal, Height = 12, AllowAutoHide = false, Visibility = ScrollBarVisibility.Hidden, IsVisible = false };
@@ -25,7 +25,7 @@ internal sealed partial class SessionWindow
 
     private Button BuildZoomMenu()
     {
-        var items = new StackPanel { Spacing = 2 };
+        var items = new StackPanel();
         void Choose(int percent)
         {
             _sessionMenu.Hide();
@@ -39,14 +39,27 @@ internal sealed partial class SessionWindow
                 100 => Strings.Get("Ui.SessionToolbar.Text021"),
                 _ => $"{percent}%"
             };
-            var item = new RadioButton { Content = label };
+            var item = new ToggleButton { Content = label };
+            SessionItem(item, "");
             item.Click += (_, _) => Choose(percent);
             _zoomChoices.Add(percent, item);
             items.Children.Add(item);
         }
-        items.Children.Add(new TextBlock { Text = Strings.Get("Ui.SessionToolbar.Text435"), TextWrapping = TextWrapping.Wrap });
-        items.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6,
-            Children = { _customZoom, _applyZoom } });
+        items.Children.Add(new Separator { Height = 1, Margin = new(0, 4) });
+        _customZoom.MinHeight = _applyZoom.MinHeight = 28;
+        _customZoom.MinWidth = 60;
+        _customZoom.Padding = new(8, 3);
+        _applyZoom.Padding = new(10, 3);
+        _applyZoom.Classes.Add("accent");
+        items.Children.Add(new StackPanel
+        {
+            Orientation = Orientation.Horizontal, Spacing = 6, Margin = new(41, 8, 14, 8),
+            Children =
+            {
+                new TextBlock { Text = Strings.Get("Ui.SessionToolbar.Text435"), VerticalAlignment = VerticalAlignment.Center },
+                _customZoom, _applyZoom
+            }
+        });
         _applyZoom.Click += (_, _) =>
         {
             if (int.TryParse(_customZoom.Text, out int value) && value is >= 25 and <= 400) Choose(value);

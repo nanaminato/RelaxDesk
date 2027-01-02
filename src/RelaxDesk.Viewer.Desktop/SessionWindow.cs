@@ -15,6 +15,7 @@ using Avalonia.Media;
 using Avalonia.Threading;
 using RelaxDesk.Core.Connection;
 using RelaxDesk.Core.Display;
+using RelaxDesk.Core.Protocol;
 using RelaxDesk.Core.Transport;
 using RelaxDesk.Windows.Viewer;
 using RelaxDesk.Windows.Media;
@@ -42,7 +43,7 @@ internal sealed partial class SessionWindow : Window
     private readonly Button _connect = new() { Content = Strings.Get("Desktop.Connect") };
     private readonly Button _stop = new() { Content = Strings.Get("Common.Cancel"), IsVisible = false };
     private readonly TextBlock _status = new() { Text = Strings.Get("Desktop.Welcome"), VerticalAlignment = VerticalAlignment.Center };
-    private readonly StackPanel _screens = new() { Spacing = 3 };
+    private readonly StackPanel _screens = new();
     private readonly Border _videoSlot = new();
     private readonly VideoHost _video = new() { IsVisible = false };
 
@@ -132,10 +133,19 @@ internal sealed partial class SessionWindow : Window
             if (_current is not { InputReady: true } attempt) return;
             _sessionMenu.Hide();
             attempt.Release();
-            if (_textWindow is not null) { _textWindow.Activate(); return; }
+            if (_textWindow is { } existing)
+            {
+                if (existing.WindowState == WindowState.Minimized) existing.WindowState = WindowState.Normal;
+                existing.Activate();
+                return;
+            }
             var window = new RemoteTextWindow(attempt.TextModes, _textMode, mode => _textMode = mode,
                 (text, mode) => _current == attempt ? attempt.SendText(text, mode) : 0,
-                attempt.CanWriteClipboardText ? attempt.WriteClipboardText : null);
+                attempt.CanWriteClipboardText ? attempt.WriteClipboardText : null, _palette)
+            {
+                RequestedThemeVariant = RequestedThemeVariant,
+                Icon = Icon
+            };
             _textWindow = window;
             window.Closed += (_, _) => { if (_textWindow == window) _textWindow = null; };
             window.Show(this);
@@ -188,9 +198,15 @@ internal sealed partial class SessionWindow : Window
             _sessionMenu.Hide();
             _openStatistics?.Invoke();
         };
-        var displays = new Button { Content = Strings.Get("Ui.SessionToolbar.Text299"), Flyout = SessionSubmenu(_screens) };
-        _sessionMenu.Opened += (_, _) => displays.IsEnabled = _screens.Children.Count != 0;
-        var controls = new StackPanel { Spacing = 1, Children =
+        var displayMenu = SessionSubmenu(_screens);
+        ConfigureSessionNavigation(_screens, displayMenu, nested: true);
+        var displays = new Button { Content = Strings.Get("Ui.SessionToolbar.Text299"), Flyout = displayMenu };
+        _sessionMenu.Opened += (_, _) =>
+        {
+            displays.IsEnabled = _screens.Children.Count != 0;
+            displays.Content = Strings.Get(displays.IsEnabled ? "Ui.SessionToolbar.Text298" : "Ui.SessionToolbar.Text299");
+        };
+        var controls = new StackPanel { Children =
         {
             SessionItem(sendShortcut, "\uE765"), SessionItem(_secureAttention, "\uE72E"),
             SessionItem(sendText, "\uE8D2"), SessionItem(_prepareCopy, "\uE8C8"),
@@ -201,7 +217,7 @@ internal sealed partial class SessionWindow : Window
             new Separator(),
             SessionItem(audio, "\uE767"), SessionItem(_microphoneButton, "\uE720"),
             new Separator(),
-            SessionItem(_statistics, "\uE9D9"), _showHud
+            SessionItem(_statistics, "\uE9D9"), SessionItem(_showHud, "\uE9D2")
         }};
         var bar = BuildToolbar(full, controls);
         DockPanel.SetDock(bar, Dock.Top);
@@ -691,10 +707,11 @@ internal sealed partial class SessionWindow : Window
                 if (_current != active || active is null || active.Token.IsCancellationRequested) return;
                 _status.Text = phase switch
                 {
-                    ConnectionPhase.Connecting => Strings.Get("Viewer.StatusConnecting"),
-                    ConnectionPhase.Authenticating => Strings.Get("Viewer.StatusAuthenticating"),
-                    ConnectionPhase.AwaitingApproval => Strings.Get("Viewer.StatusAwaitingApproval"),
-                    ConnectionPhase.Negotiating => Strings.Get("Viewer.StatusNegotiating"),
+                    ConnectionPhase.Connecting => Strings.Get("Ui.ConnectionLifecycle.Text367"),
+                    ConnectionPhase.Authenticating => Strings.Get("Ui.ConnectionLifecycle.Text369"),
+                    ConnectionPhase.AwaitingApproval => Strings.Get("Ui.ConnectionLifecycle.Text508"),
+                    ConnectionPhase.Negotiating => Strings.Get("Ui.ConnectionLifecycle.Text356"),
+                    ConnectionPhase.Connected => Strings.Get("Viewer.StatusAuthorized"),
                     _ => _status.Text
                 };
             });
@@ -744,7 +761,7 @@ internal sealed partial class SessionWindow : Window
                 RemoteFilesAvailable = () =>
                 {
                     if (_current != active || active?.Files?.Enabled != true || !_transfer.IsEnabled) return;
-                    _fileStatus.IsVisible = true;
+
                     _fileStatus.Text = Strings.Get("Desktop.FilesAvailable");
                 }
             };
@@ -985,7 +1002,9 @@ internal sealed partial class SessionWindow : Window
                 _capturePreview.IsVisible = false;
                 RefreshMicrophone();
                 _transfer.IsEnabled = true;
-                _fileStatus.IsVisible = _cancelTransfer.IsVisible = false;
+                _cancelTransfer.IsVisible = false;
+                _activeTransfer?.Close();
+                _activeTransfer = null;
                 _fileStatus.Text = "";
                 _video.IsVisible = false;
                 _displayUnavailable.IsVisible = false;
@@ -1045,12 +1064,7 @@ internal sealed partial class SessionWindow : Window
                 {
                     var label = id == "all" ? Strings.Get("Ui.SessionToolbar.Text119") :
                         state.Displays.Single(display => display.Id == id).ToString();
-                    var button = new Button
-                    {
-                        Content = new TextBlock { Text = (id == state.Selected ? "✓  " : "    ") + label,
-                            TextWrapping = TextWrapping.Wrap, MaxWidth = 252 },
-                        HorizontalAlignment = HorizontalAlignment.Stretch
-                    };
+                    var button = SessionItem(new Button { Content = label }, id == state.Selected ? "\uE73E" : "");
                     if (id == "all" && mixed) ToolTip.SetTip(button, Strings.Get("Viewer.MixedDisplayLayout"));
                     button.Click += (_, _) =>
                     {
@@ -1072,7 +1086,11 @@ internal sealed partial class SessionWindow : Window
                     _screens.Children.Add(button);
                 }
                 var resolution = ResolutionOptions(state, active, windows);
-                if (resolution is not null) _screens.Children.Add(resolution);
+                if (resolution is not null)
+                {
+                    _screens.Children.Add(new Separator { Height = 1, Margin = new(0, 4) });
+                    _screens.Children.Add(resolution);
+                }
                 var separate = new Avalonia.Controls.Primitives.ToggleButton
                 {
                     Content = Strings.Get("Viewer.SeparateDisplayWindows"),
@@ -1088,7 +1106,7 @@ internal sealed partial class SessionWindow : Window
                         if (windows.Count > 0) windows.CloseAll();
                         else windows.Open(state);
                     };
-                    _screens.Children.Add(separate);
+                    _screens.Children.Add(SessionItem(separate, ""));
                 }
                 void UpdateSplit()
                 {
@@ -1110,19 +1128,18 @@ internal sealed partial class SessionWindow : Window
 
     private void RefreshSecureAttention() => _secureAttention.IsVisible = _current?.CanSendSecureAttention == true;
 
-    private Expander? ResolutionOptions(DisplaySessionInfo state, DesktopAttempt attempt, DisplayWindows windows)
+    private Button? ResolutionOptions(DisplaySessionInfo state, DesktopAttempt attempt, DisplayWindows windows)
     {
         if (state.Resolution is not { } menu || HostResolutionMenu.Target(state) is not { } target) return null;
         var current = new DesktopSize(target.Bounds.Width, target.Bounds.Height);
-        var options = new StackPanel { Spacing = 3 };
+        var options = new MenuFlyout();
         foreach (var mode in menu.Modes)
         {
-            var button = new Button
+            var item = new MenuItem
             {
-                Content = mode == menu.Original ? Strings.Format("Viewer.RestoreResolution", mode) : mode.ToString(),
-                HorizontalAlignment = HorizontalAlignment.Stretch
+                Header = mode == menu.Original ? Strings.Format("Viewer.RestoreResolution", mode) : mode.ToString()
             };
-            button.Click += async (_, _) =>
+            item.Click += async (_, _) =>
             {
                 if (_current != attempt || !attempt.InputReady || !attempt.IsPresented(state.Generation) ||
                     windows.Count != 0) return;
@@ -1133,13 +1150,13 @@ internal sealed partial class SessionWindow : Window
                 if (windows.Count != 0 || !attempt.ChangeResolution(state.Generation, mode))
                     await ResolutionDialog(this, null, attempt.Token);
             };
-            options.Children.Add(button);
+            options.Items.Add(item);
         }
-        return new Expander
+        return SessionItem(new Button
         {
-            Header = $"{Strings.Get("Viewer.HostResolution")} · {current}",
-            HorizontalAlignment = HorizontalAlignment.Stretch, Content = options
-        };
+            Content = $"{Strings.Get("Viewer.HostResolution")} · {current}",
+            Flyout = options
+        }, "");
     }
 
     internal static async Task<bool> ResolutionDialog(Window owner, string? confirmation, CancellationToken token)
@@ -1168,28 +1185,41 @@ internal sealed partial class SessionWindow : Window
 
     private static string DescribeConnectionError(Exception error) => error switch
     {
-        RemoteSessionEndedException { Reason: SessionEndReason.ReplacedByViewer } => Strings.Get("Desktop.Replaced"),
-        RemoteSessionEndedException { Reason: SessionEndReason.WindowsLocked } => Strings.Get("Viewer.SessionEndedLocked"),
-        RemoteSessionEndedException { Reason: SessionEndReason.WindowsSessionChanged } => Strings.Get("Viewer.SessionEndedSessionChanged"),
-        RemoteSessionEndedException { Reason: SessionEndReason.MaximumDuration } => Strings.Get("Viewer.SessionEndedMaxDuration"),
-        RemoteSessionEndedException { Reason: SessionEndReason.InputIdleTimeout } => Strings.Get("Viewer.SessionEndedIdle"),
-        RemoteSessionEndedException => Strings.Get("Desktop.Ended"),
+        RemoteSessionEndedException { Reason: SessionEndReason.ReplacedByViewer } => Strings.Get("Admission.Replaced"),
+        RemoteSessionEndedException { Reason: SessionEndReason.WindowsLocked } => Strings.Get("Ui.ConnectionLifecycle.Text031"),
+        RemoteSessionEndedException { Reason: SessionEndReason.WindowsSessionChanged } => Strings.Get("Ui.ConnectionLifecycle.Text027"),
+        RemoteSessionEndedException { Reason: SessionEndReason.WindowsDesktopUnavailable } => Strings.Get("Ui.ConnectionLifecycle.Text038"),
+        RemoteSessionEndedException { Reason: SessionEndReason.InputWorkerUnavailable } => Strings.Get("Ui.ConnectionLifecycle.Text037"),
+        RemoteSessionEndedException { Reason: SessionEndReason.WindowsSessionUnavailable } => Strings.Get("Ui.ConnectionLifecycle.Text035"),
+        RemoteSessionEndedException { Reason: SessionEndReason.WindowsSessionDisconnected or SessionEndReason.ExternalRdpTookOver } => Strings.Get("Host.DesktopTemporarilyUnavailable"),
+        RemoteSessionEndedException { Reason: SessionEndReason.MaximumDuration } => Strings.Get("Session.MaximumDurationReached"),
+        RemoteSessionEndedException { Reason: SessionEndReason.InputIdleTimeout } => Strings.Get("Session.InputIdleTimeoutReached"),
+        RemoteSessionEndedException => Strings.Get("Ui.ConnectionLifecycle.Text029"),
         NotSupportedException unsupported when unsupported.Message == Strings.Get("Viewer.CodecUnavailable") => unsupported.Message,
-        UdpMediaUnavailableException => Strings.Get("Desktop.UdpError"),
-        HostAdmissionException { Reason: "takeover-cancel-v5" } => Strings.Get("Desktop.TakeoverCancelled"),
-        HostAdmissionException { Reason: "admission-busy-v5" or "admission-pending-v5" } => Strings.Get("Desktop.Busy"),
+        UdpMediaUnavailableException { Reason: UdpMediaFailure.LocalUnavailable } => Strings.Get("Ui.ConnectionLifecycle.Text333"),
+        UdpMediaUnavailableException { Reason: UdpMediaFailure.HostUnavailable } => Strings.Get("Ui.ConnectionLifecycle.Text034"),
+        UdpMediaUnavailableException => Strings.Get("Ui.ConnectionLifecycle.Text286"),
+        HostAdmissionException { Reason: "takeover-cancel-v5" } => Strings.Get("Admission.Cancelled"),
+        HostAdmissionException { Reason: "admission-busy-v5" } => Strings.Get("Admission.Busy"),
+        HostAdmissionException { Reason: "admission-pending-v5" } => Strings.Get("Admission.Pending"),
         HostAdmissionException { Reason: "admission-rdp-takeover-failed-v1" } => Strings.Get("Desktop.RdpError"),
-        HostAdmissionException { Reason: "admission-rdp-taken-over-v1" } => Strings.Get("Viewer.RdpTakenOver"),
-        HostAdmissionException { Reason: "admission-stale-v5" } => Strings.Get("Desktop.Stale"),
-        HostAdmissionException { Reason: "admission-rate-limited-v5" } => Strings.Get("Viewer.RateLimited"),
-        HostAdmissionException { Reason: "admission-desktop-unavailable-v5" } => Strings.Get("Viewer.DesktopUnavailable"),
-        HostAdmissionException { Reason: "locked-console-unsupported-v1" } => Strings.Get("Viewer.LockedConsoleUnsupported"),
-        HostAdmissionException { Reason: "locked-console-occupied-v1" } => Strings.Get("Viewer.LockedConsoleOccupied"),
-        HostConsentRejectedException => Strings.Get("Desktop.Denied"),
-        FullControlInputUnavailableException => Strings.Get("Viewer.FullControlUnavailable"),
-        DirectAddressFamilyUnavailableException => Strings.Get("Viewer.AddressFamilyUnavailable"),
-        RequiredConnectionPathUnavailableException => Strings.Get("Viewer.RequiredPathUnavailable"),
-        System.Security.Authentication.AuthenticationException => Strings.Get("Desktop.AuthFailed"),
+        HostAdmissionException { Reason: "admission-rdp-taken-over-v1" } => Strings.Get("Host.DesktopTemporarilyUnavailable"),
+        HostAdmissionException { Reason: "admission-stale-v5" } => Strings.Get("Admission.Stale"),
+        HostAdmissionException { Reason: "admission-rate-limited-v5" } => Strings.Get("Admission.RateLimited"),
+        HostAdmissionException { Reason: "admission-desktop-unavailable-v5" } => Strings.Get("Host.DesktopTemporarilyUnavailable"),
+        HostAdmissionException { Reason: FullControlProtocol.LockedConsoleUnsupported } => Strings.Get("Host.ConsoleAttachUnsupported"),
+        HostAdmissionException { Reason: FullControlProtocol.LockedConsoleOccupied } => Strings.Get("Host.ConsoleOccupied"),
+        HostAdmissionException { Reason: TotpExchange.Cancelled } => Strings.Get("Admission.Cancelled"),
+        HostAdmissionException { Reason: TotpExchange.Rejected } => Strings.Get("Admission.TotpRejected"),
+        HostAdmissionException { Reason: FullControlProtocol.InvalidAddressPolicy } => Strings.Get("Devices.FamilyInvalid"),
+        HostAdmissionException { Reason: FullControlProtocol.UpdateRequired } => Strings.Get("Admission.UpdateRequired"),
+        HostAdmissionException { Reason: VideoSettingsProtocol.PolicyUnavailableKind } => Strings.Get("Admission.VideoPolicyUnavailable"),
+        HostConsentRejectedException => Strings.Get("Ui.ConnectionLifecycle.Text028"),
+        PasswordLoginRejectedException => Strings.Get("Ui.ConnectionLifecycle.Text150"),
+        FullControlInputUnavailableException => Strings.Get("Ui.ConnectionLifecycle.Text036"),
+        DirectAddressFamilyUnavailableException => Strings.Get("Devices.FamilyUnavailable"),
+        RequiredConnectionPathUnavailableException => Strings.Get("Devices.RequiredPathUnavailable"),
+        System.Security.Authentication.AuthenticationException => Strings.Get("Ui.ConnectionLifecycle.Text296"),
         _ => Strings.Format("Desktop.ConnectFailed", error.GetType().Name)
     };
 
@@ -1208,7 +1238,7 @@ internal sealed partial class SessionWindow : Window
             {
                 if (TotpExchange.IsCode(code.Text ?? "")) return null;
                 code.Focus();
-                return Strings.Get("Admission.InvalidTotp");
+                return Strings.Get("Admission.TotpRejected");
             },
             onOpened: () => code.Focus());
         return await dialog.ShowAsync(this, ct)

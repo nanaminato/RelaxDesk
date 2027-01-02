@@ -58,16 +58,15 @@ internal sealed partial class StatisticsWindow
             void Node(double x, double y, double w, string glyph, string key, string? detail, IBrush border)
             {
                 var content = new StackPanel { Spacing = 3, VerticalAlignment = VerticalAlignment.Center };
-                content.Children.Add(new TextBlock
+                var title = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, Spacing = 5 };
+                title.Children.Add(new TextBlock
                 {
-                    FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"), FontSize = 14,
-                    Text = glyph, TextAlignment = TextAlignment.Center
+                    FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"), FontSize = 12,
+                    Text = glyph, VerticalAlignment = VerticalAlignment.Center
                 });
-                content.Children.Add(new TextBlock
-                {
-                    Text = Strings.Get(key), FontWeight = FontWeight.SemiBold, TextAlignment = TextAlignment.Center,
-                    FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis
-                });
+                title.Children.Add(new TextBlock { Text = Strings.Get(key), FontWeight = FontWeight.SemiBold,
+                    MaxWidth = w - 26, FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis });
+                content.Children.Add(title);
                 if (detail is not null) content.Children.Add(new TextBlock
                 {
                     Text = detail, Foreground = Brush.Parse(_palette.Secondary), FontSize = 11,

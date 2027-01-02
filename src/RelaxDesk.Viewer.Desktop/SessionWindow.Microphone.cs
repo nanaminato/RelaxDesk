@@ -18,13 +18,15 @@ internal sealed partial class SessionWindow
 
     private void ConfigureMicrophone()
     {
-        var menu = SessionSubmenu(new StackPanel
+        var choices = new StackPanel
         {
-            Spacing = 3, Children = { _micPower, _micLevel, SessionItem(_micDevices.Button, "\uE7F4"), _micLevels }
-        });
-        _micDevices.Button.HorizontalAlignment = HorizontalAlignment.Stretch;
+            Children = { SessionItem(_micPower, ""), _micLevel, SessionItem(_micDevices.Button, ""), _micLevels }
+        };
+        var menu = SessionSubmenu(choices);
+        ConfigureSessionNavigation(choices, menu, nested: true);
+        _micLevels.PointerEntered += (_, _) => _micDevices.Button.Flyout?.Hide();
         _microphoneButton.Flyout = menu;
-        menu.Closed += (_, _) => _micDevices.Button.Flyout?.Hide();
+
         _micPower.Click += (_, _) =>
         {
             if (_current is not { } attempt || attempt.Microphone != _micOwner ||
@@ -32,7 +34,11 @@ internal sealed partial class SessionWindow
             _sessionMenu.Hide();
             attempt.ToggleMicrophone(RefreshMicrophone, () => _monitor.Start(this, attempt.Microphone), _monitor.Stop);
         };
-        _micDevices.SelectionChanged = () => _saveMic?.Invoke();
+        _micDevices.SelectionChanged = () =>
+        {
+            _sessionMenu.Hide();
+            _saveMic?.Invoke();
+        };
         _sessionMenu.Opening += (_, _) => RefreshMicrophone();
     }
 
@@ -63,7 +69,7 @@ internal sealed partial class SessionWindow
 
         void Add(string label, double? gain)
         {
-            var option = new CheckBox { Content = label, IsChecked = gain is double value
+            var option = new Avalonia.Controls.Primitives.ToggleButton { Content = label, IsChecked = gain is double value
                 ? Math.Abs(mic.Gain - value) < .001 : mic.Muted };
             option.Click += (_, _) =>
             {
@@ -73,7 +79,7 @@ internal sealed partial class SessionWindow
                 _sessionMenu.Hide();
                 UpdateMicrophoneMenu(mic, capture, query, stillAuthorized);
             };
-            _micLevels.Children.Add(option);
+            _micLevels.Children.Add(SessionItem(option, ""));
         }
         Add(Strings.Get("Ui.SessionToolbar.Text504"), null);
         foreach (int percent in new[] { 0, 25, 50, 75, 100 })

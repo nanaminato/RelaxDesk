@@ -3,6 +3,8 @@ using Avalonia.Controls;
 using Avalonia.Controls.Presenters;
 using Avalonia.Input;
 using Avalonia.VisualTree;
+using Avalonia.Media;
+using RelaxDesk.Core.Presentation;
 using RelaxDesk.Core.Clipboard;
 using RelaxDesk.Core.Input;
 using RelaxDesk.Core.Localization;
@@ -22,9 +24,21 @@ internal sealed partial class RemoteTextWindow : Window
     private static string Label(string key) => Strings.Get("Ui.TextInputWindow." + key);
 
     internal RemoteTextWindow(bool policy, string initial, Action<string> changeMode,
-        Func<string, string, long> send, Func<string, Task<ClipboardWriteResult>>? write)
+        Func<string, string, long> send, Func<string, Task<ClipboardWriteResult>>? write,
+        AppearancePalette? palette = null)
     {
         InitializeComponent();
+        palette ??= AppearancePalette.For(AppearanceTheme.Light);
+        TextOptions.SetTextRenderingMode(this, TextRenderingMode.Antialias);
+        Background = Brush.Parse(palette.Background);
+        Foreground = Brush.Parse(palette.Text);
+        Resources["InputAccent"] = Brush.Parse(palette.Accent);
+        Resources["InputSurface"] = Brush.Parse(palette.Surface);
+        SizeChanged += (_, _) => _body.Margin = new(Bounds.Width < 440 || Bounds.Height < 330 ? 12 : 20);
+        _hint.Foreground = _modeLabel.Foreground = _clipboardHint.Foreground = Brush.Parse(palette.Secondary);
+        _editor.Background = _mode.Background = Brush.Parse(palette.Surface);
+        _editor.Foreground = _mode.Foreground = Brush.Parse(palette.Text);
+        InputMethod.SetIsInputMethodEnabled(_editor, true);
         Title = Label("Text144");
         _hint.Text = Label("Text095");
         _modeLabel.Text = Label("ModeLabel");
@@ -75,7 +89,13 @@ internal sealed partial class RemoteTextWindow : Window
             });
             Refresh();
         };
-        KeyDown += (_, e) => { if (e.Key == Key.Escape && !Composing) { e.Handled = true; Close(); } };
+        KeyDown += (_, e) =>
+        {
+            if (e.Key != Key.Escape || Composing) return;
+            e.Handled = true;
+            if (_mode.IsDropDownOpen) _mode.IsDropDownOpen = false;
+            else Close();
+        };
         Opened += (_, _) => _editor.Focus();
         Closed += (_, _) =>
         {

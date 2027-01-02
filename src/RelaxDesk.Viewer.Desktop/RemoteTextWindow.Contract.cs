@@ -1,4 +1,5 @@
 using Avalonia.Controls;
+using Avalonia.Input;
 using RelaxDesk.Core.Clipboard;
 using RelaxDesk.Core.Input;
 
@@ -21,12 +22,22 @@ internal sealed partial class RemoteTextWindow
             await Task.Delay(120);
             if (dialog._presenter is null || dialog._submit.IsEnabled || !dialog._mode.IsEffectivelyVisible)
                 throw new IOException($"Text presenter={dialog._presenter is not null} submit={dialog._submit.IsEnabled} mode={dialog._mode.IsEffectivelyVisible}");
+            if (!InputMethod.GetIsInputMethodEnabled(dialog._editor) || !dialog._editor.AcceptsReturn ||
+                !dialog._editor.AcceptsTab || dialog._clipboard.IsEnabled || dialog._mode.ItemCount != 3)
+                throw new IOException("Incorrect local IME or input mode configuration");
+            dialog._mode.IsDropDownOpen = true;
+            await Task.Delay(80);
+            dialog.RaiseEvent(new KeyEventArgs { RoutedEvent = KeyDownEvent, Key = Key.Escape });
+            if (!dialog.IsVisible || dialog._mode.IsDropDownOpen) throw new IOException("Escape did not dismiss the mode list");
+            dialog._editor.Focus();
             dialog._editor.Text = sample;
             dialog._mode.SelectedIndex = 2;
             await Task.Delay(50);
             if (!dialog._submit.IsEnabled || selected != TextInjectionProtocol.ModeUnicode || sent.Count > 0)
                 throw new IOException("Unexpected text staging");
             dialog._presenter.PreeditText = "pin";
+            dialog.RaiseEvent(new KeyEventArgs { RoutedEvent = KeyDownEvent, Key = Key.Escape });
+            if (!dialog.IsVisible) throw new IOException("Escape closed the editor during IME composition");
             dialog._submit.RaiseEvent(new(Button.ClickEvent));
             dialog._clipboard.RaiseEvent(new(Button.ClickEvent));
             if (dialog._submit.IsEnabled || dialog._clipboard.IsEnabled || sent.Count != 0 || writes != 0)
@@ -49,8 +60,16 @@ internal sealed partial class RemoteTextWindow
             dialog.Report(2, TextInjectionProtocol.StatusPartial);
             if (dialog._hint.Text != Label("StatusPartial")) throw new IOException("Partial input status lost");
             dialog._editor.Text = "discard";
+            dialog.Width = dialog.MinWidth;
+            dialog.Height = dialog.MinHeight;
+            await Task.Delay(100);
+            if (dialog._editor.Bounds.Height < 54 || dialog._submit.Bounds.Width < 104 ||
+                dialog._clipboard.Bounds.Width < 120)
+                throw new IOException("Text window clipped at minimum size");
+            dialog.RaiseEvent(new KeyEventArgs { RoutedEvent = KeyDownEvent, Key = Key.Escape });
+            if (dialog.IsVisible) throw new IOException("Escape did not close the editor");
         }
-        finally { dialog.Close(); }
+        finally { if (dialog.IsVisible) dialog.Close(); }
         if (!string.IsNullOrEmpty(dialog._editor.Text)) throw new IOException("Text retained after close");
         var legacy = new RemoteTextWindow(false, selected!, _ => { }, (_, _) => 0, null);
         try

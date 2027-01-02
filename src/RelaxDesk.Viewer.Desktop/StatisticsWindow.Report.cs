@@ -1,3 +1,4 @@
+using Avalonia.Media;
 using RelaxDesk.Core.Audio;
 using RelaxDesk.Windows.Audio;
 using System.Runtime.InteropServices;
@@ -29,8 +30,8 @@ internal sealed partial class StatisticsWindow
         var paths = client.ReadConfirmedPaths();
         var active = paths ?? client.ReadSessionPaths();
         var latency = client.Latency;
-        var rtt = latency.Read(LatencyStage.Rtt).Current;
-        var video = latency.Read(LatencyStage.Video).Current;
+        var rtt = latency.Read(LatencyStage.Rtt, currentOnly: true).Current;
+        var video = latency.Read(LatencyStage.Video, currentOnly: true).Current;
         var network = client.ReadVideoNetworkStatistics();
         var queue = client.HostVideoQueue;
         var missing = Strings.Get("Ui.SessionStatistics.Text328");
@@ -40,12 +41,21 @@ internal sealed partial class StatisticsWindow
         VideoPixelSize? presentation = clientWidth > 0 && clientHeight > 0 ? new(clientWidth, clientHeight) : null;
         int width = diagnostic?.Width ?? attempt.FrameWidth, height = diagnostic?.Height ?? attempt.FrameHeight;
         var size = width == 0 ? "—" : $"{width} × {height}";
-        _summary.Text = $"{active.CompactActivePaths()}  ·  {size}" +
-            (presented is { } info ? "  ·  " + info.CompactLabel() : "");
+        var codec = presented?.CompactLabel();
+        var compact = active.CompactActivePaths();
+        _path.Text = string.IsNullOrEmpty(codec) ? compact : $"{compact} · {codec}";
+        var lastRtt = rtt is null ? Strings.Get("Ui.SessionStatistics.Text406") :
+            rtt < 1 ? Strings.Get("Ui.SessionStatistics.Text182") : $"{rtt:F1} ms";
+        _summary.Text = Strings.Format("Ui.SessionStatistics.Text057", active.Describe(includeTransport: true), lastRtt);
         _values[0].Text = rate is null ? "—" : $"{rate.FramesPerSecond:F1}";
-        _values[1].Text = rate is null ? "—" : $"{rate.ApplicationMegabitsPerSecond:F2} Mbps";
-        _values[2].Text = LatencyReading.Ms(rtt);
+        _values[1].Text = rate is null ? "—" : $"{rate.ApplicationMegabitsPerSecond:F2} Mb/s";
+        _values[2].Text = rtt is null ? "—" : lastRtt;
         _values[3].Text = LatencyReading.Ms(video, true);
+        _notes[0].Text = string.IsNullOrEmpty(codec) ? size : $"{size} · {codec}";
+        _notes[1].Text = compact;
+        _notes[2].Text = transport;
+        _notes[3].Text = Strings.Get("Latency.Audio") + " " + LatencyReading.Ms(latency.Read(LatencyStage.Audio, currentOnly: true).Current, true);
+        _networkRate.Text = $"RTT {_values[2].Text} · {PacketLossDisplay.Format(client.PacketLossPercent, Strings.Get)}";
         _latency.Add(rtt, video);
         _throughput.Add(rate?.FramesPerSecond, rate?.ApplicationMegabitsPerSecond);
         for (int i = 0; i < _readings.GetLength(0); i++)
@@ -91,14 +101,34 @@ internal sealed partial class StatisticsWindow
         var current = client.ReadSessionPaths();
         var diag = recorder.Snapshot(current, paths, client.VideoFallback);
         _topology.ShowPaths(active);
-        _health.Text = Strings.Get("NetworkDiag.Tone" + diag.EvaluateTone(rtt ?? double.NaN, network));
+        var tone = diag.EvaluateTone(rtt ?? double.NaN, network);
+        _health.Text = Strings.Get("NetworkDiag.Tone" + tone);
+        var color = tone switch
+        {
+            NetworkHealthTone.Optimal => "#0BA84A",
+            NetworkHealthTone.Good => "#2885D9",
+            NetworkHealthTone.Degraded => "#D98500",
+            _ => "#8795A8"
+        };
+        _dot.Background = Brush.Parse(color);
+        _halo.Background = Brush.Parse("#20" + color[1..]);
+        _probeCounts.Text = $"{diag.ProbeCount} / {diag.QueryCount}";
+        bool[] approved = [diag.DirectRecoveryApproved, diag.IceRecoveryApproved, diag.RelayRecoveryApproved, diag.ControlRecoveryApproved];
+        for (int i = 0; i < approved.Length; i++)
+        {
+            var (chip, dot) = _chips[i];
+            chip.BorderBrush = approved[i] ? Brush.Parse("#0BA84A") : _header.BorderBrush;
+            chip.Background = approved[i] ? Brush.Parse("#100BA84A") : _diagram.Background;
+            dot.Background = Brush.Parse(approved[i] ? "#0BA84A" : "#94A3B8");
+        }
         static string Enabled(bool value) => Strings.Get(value ? "NetworkDiag.Enabled" : "NetworkDiag.Disabled");
         var routing = Strings.Format("NetworkDiag.RouteSummary", current.Control, paths?.Video.ToString() ?? Strings.Get("NetworkDiag.Unconfirmed"),
             current.Video, diag.ProbeCount, diag.QueryCount, diag.ControlSelectionReason ?? missing) + "\n" +
             Strings.Format("NetworkDiag.RecoverySummary", Enabled(diag.DirectRecoveryApproved), Enabled(diag.IceRecoveryApproved),
                 Enabled(diag.RelayRecoveryApproved), Enabled(diag.ControlRecoveryApproved), diag.RecoveryAttempts) + "\n";
         var trace = diag.FormatTimeline();
-        _network.Text = media + extras + routing + "\n" + Strings.Get("NetworkDiag.Timeline") + "\n" +
+        _network.Text = media + extras + routing;
+        _timeline.Text =
             (string.IsNullOrWhiteSpace(trace) ? Strings.Get("Stats.NoNetworkDiag") : trace);
         var videoDetails = Strings.Format("Ui.SessionStatistics.Text384", size, client.InputVersion, client.DisplayVersion, client.VideoVersion) +
             Strings.Format("Ui.SessionStatistics.Text130", string.Join(", ", client.Features)) +
@@ -116,7 +146,13 @@ internal sealed partial class StatisticsWindow
         }
         var total = (double)pipeline.Frames + pipeline.Dropped;
         long cpu = attempt.BitmapFrames, gpu = Math.Max(0, attempt.Submitted - cpu);
-        _performance.Text = Strings.Format("Ui.SessionStatistics.Text177", extras, attempt.Received, pipeline.Frames,
+        var stages = new[] { LatencyStage.Capture, LatencyStage.Encode, LatencyStage.Transit, LatencyStage.Render, LatencyStage.AudioQueue };
+        var timings = stages.Select(stage => latency.Row(stage, Strings.Get))
+            .Select(row => $"{row[0]}   {row[2]} / {row[3]}");
+        _performance.Text = $"{Strings.Get("Latency.Stages")} · {Strings.Get("Latency.Mean")} / P95\n" +
+            string.Join("\n", timings) + "\n\n" +
+            Strings.Format("Viewer.PerformanceRecovery", attempt.KeyframeRequests, Stage("video_submit_latency")) +
+            "\n\n" + Strings.Format("Ui.SessionStatistics.Text177", extras, attempt.Received, pipeline.Frames,
             gpu, cpu, attempt.ControlDepth, attempt.CoalescedMoves, attempt.DroppedMoves, pipeline.Dropped, pipeline.QueueDepth,
             total > 0 ? $"{pipeline.Dropped * 100d / total:F1}%" : missing, attempt.ReadbackBytes / 1048576d, attempt.RendererCount,
             pipeline.CpuPercent is { } load ? $"{load:F1}%" : missing,
@@ -126,9 +162,9 @@ internal sealed partial class StatisticsWindow
             Stage("decode_to_render_submit"), Stage("frame_interval"), PipelineMetrics.SampleLimit, pipeline.InvalidSamples);
         string Mean(string name) => pipeline.Stages.FirstOrDefault(stage => stage.Name == name)?.RecentMeanMilliseconds
             is double ms ? $"{ms:F1} ms" : missing;
-        _performance.Text += "\n\n" + Strings.Format("Viewer.ConnectionAverageLatencies",
-            Mean("video_submit_latency"), Mean("control_rtt"), Mean("audio_output_queue")) +
-            $"\n{Strings.Get("Desktop.Submit")} P50 / P95 · {Stage("video_submit_latency")}";
+        _averages.Text = Strings.Format("Viewer.ConnectionAverageLatencies",
+            Mean("video_submit_latency"), Mean("control_rtt"), Mean("audio_output_queue"));
+        _performance.Text += "\n\n" + _averages.Text;
         FullReport = _details.Text + "\n\n" + _performance.Text + "\n\n" + routing + trace;
         ShareReport = media + presented?.Format(includeEncoderName: false) + "\n" + sizes + "\n" + _performance.Text;
         Sample = new(pipeline, attempt.Received, gpu, cpu, attempt.ReadbackBytes, width, height, paths, queue, network, rtt,

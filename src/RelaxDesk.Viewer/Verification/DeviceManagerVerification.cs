@@ -122,6 +122,7 @@ public sealed partial class ComputerManagerWindow
 
                 var created = Editor(null, editor =>
                 {
+                    Snapshot("editor-add.png", editor);
                     var hostField = (TextBox)editor.FindName("host");
                     Check(hostField.IsVisible && hostField.Text.Length == 0,
                         "new computer shows optional direct address fields without a mode switch");
@@ -159,7 +160,10 @@ public sealed partial class ComputerManagerWindow
                     "proxy policy persists on matching aliases while retaining the directory certificate pin");
                 Editor(updated.Entries.Single(), editor =>
                 {
-                    var field = Children<Label>(editor).Single(label => Equals(label.Content, Strings.Get("Devices.DirectoryAliases")));
+                    var routes = Children<Expander>(editor).Single(panel => Equals(panel.Header, Strings.Get("Directory.AdvancedRoutes")));
+                    routes.IsExpanded = true;
+                    editor.UpdateLayout();
+                    var field = Children<Label>(routes).Single(label => Equals(label.Content, Strings.Get("Devices.DirectoryAliases")));
                     var list = (ListBox)field.Target;
                     var remove = Children<Button>(editor).Single(button => Equals(button.Content, Strings.Get("Devices.RemoveDirectoryAlias")));
                     var add = Children<Button>(editor).Single(button => Equals(button.Content, Strings.Get("Devices.AddDirectoryAlias")));
@@ -172,10 +176,9 @@ public sealed partial class ComputerManagerWindow
                         Check(remove.IsEnabled, "selected alias enables removal");
                         remove.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                     }
-                    Check(list.Visibility == Visibility.Collapsed && add.IsEnabled && !remove.IsEnabled &&
-                        Children<TextBlock>((StackPanel)field.Parent).Any(text => text.Visibility == Visibility.Visible &&
-                            text.Text == Strings.Get("Devices.NoDirectoryAliases")),
-                        "removing the last alias reveals the empty message and keeps adding available");
+                    Check(list.Visibility == Visibility.Collapsed && add.IsEnabled && remove.Visibility == Visibility.Collapsed &&
+                        !Children<TextBlock>(routes).Any(text => text.Text == Strings.Get("Devices.NoDirectoryAliases")),
+                        "empty alias section keeps only the add action");
                     editor.Close();
                 });
                 await window.ChangeDevice(device.Id, entry => entry with { AdditionalDirectoryAliases = null, VerifiedHostFingerprint = null });

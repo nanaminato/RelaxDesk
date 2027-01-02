@@ -1,66 +1,155 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         x:Class="RelaxDesk.Viewer.Desktop.StatisticsWindow"
-        Width="660"
-        Height="620"
+        Width="644"
+        Height="582"
         MinWidth="420"
         MinHeight="420"
         FontSize="13.5"
         ShowInTaskbar="False"
         WindowStartupLocation="CenterOwner">
+  <Window.Styles>
+    <Style Selector="TabItem">
+      <Setter Property="MinHeight" Value="32" />
+      <Setter Property="Height" Value="32" />
+      <Setter Property="Foreground" Value="{DynamicResource StatsText}" />
+      <Setter Property="FontSize" Value="13" />
+      <Setter Property="Margin" Value="2,0" />
+      <Setter Property="Template">
+        <ControlTemplate>
+          <Border Name="Panel" CornerRadius="4" Background="Transparent" Height="32">
+            <Grid>
+              <Border Name="Marker" Width="3" Height="14" CornerRadius="2" HorizontalAlignment="Left" />
+              <ContentPresenter Content="{TemplateBinding Header}" VerticalAlignment="Center" Margin="10,0,4,0" />
+            </Grid>
+          </Border>
+        </ControlTemplate>
+      </Setter>
+    </Style>
+    <Style Selector="TabItem:pointerover /template/ Border#Panel">
+      <Setter Property="Background" Value="{DynamicResource StatsHover}" />
+    </Style>
+    <Style Selector="TabItem:selected">
+      <Setter Property="FontWeight" Value="SemiBold" />
+    </Style>
+    <Style Selector="TabItem:selected /template/ Border#Panel">
+      <Setter Property="Background" Value="{DynamicResource StatsSelection}" />
+    </Style>
+    <Style Selector="TabItem:selected /template/ Border#Marker">
+      <Setter Property="Background" Value="{DynamicResource StatsAccent}" />
+    </Style>
+    <Style Selector="Button">
+      <Setter Property="Height" Value="35" />
+      <Setter Property="Padding" Value="13,5" />
+      <Setter Property="CornerRadius" Value="5" />
+      <Setter Property="FontSize" Value="13" />
+      <Setter Property="Margin" Value="4,0" />
+    </Style>
+    <Style Selector="SelectableTextBlock">
+      <Setter Property="LineHeight" Value="14" />
+      <Setter Property="FontFamily" Value="Consolas, Microsoft YaHei UI, Segoe UI" />
+      <Setter Property="FontSize" Value="12" />
+    </Style>
+  </Window.Styles>
   <DockPanel Margin="16">
-    <TextBlock x:Name="_summary" DockPanel.Dock="Top" FontWeight="SemiBold" />
-
-    <StackPanel DockPanel.Dock="Bottom">
-      <TextBlock x:Name="_feedback" TextWrapping="Wrap" />
-      <WrapPanel HorizontalAlignment="Right">
-        <Button x:Name="_copy" Margin="3" />
-        <Button x:Name="_share" Margin="3" />
-        <Button x:Name="_export" Margin="3" IsEnabled="False" />
-        <Button x:Name="_close" Margin="3" IsCancel="True" />
+    <Border DockPanel.Dock="Top" x:Name="_header" CornerRadius="8" Padding="14,11" BorderThickness="1" Margin="0,0,0,10">
+      <DockPanel>
+        <Border x:Name="_badge" DockPanel.Dock="Right" VerticalAlignment="Center" Margin="12,0,0,0"
+                Background="{DynamicResource StatsSelection}" CornerRadius="6" Padding="10,4">
+          <TextBlock x:Name="_path" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource StatsAccentText}" />
+        </Border>
+        <StackPanel Spacing="3">
+          <TextBlock x:Name="_address" FontSize="15.5" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+          <TextBlock x:Name="_summary" FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource StatsSecondary}" />
+        </StackPanel>
+      </DockPanel>
+    </Border>
+    <DockPanel x:Name="_footer" DockPanel.Dock="Bottom" Margin="0,14,0,0">
+      <WrapPanel x:Name="_actions" DockPanel.Dock="Right" HorizontalAlignment="Right">
+        <Button x:Name="_copy" />
+        <Button x:Name="_share" />
+        <Button x:Name="_export" IsEnabled="False" />
+        <Button x:Name="_close" Classes="accent" MinWidth="82" IsCancel="True" FontWeight="SemiBold" Margin="4,0,0,0" />
       </WrapPanel>
-    </StackPanel>
-
+      <TextBlock x:Name="_feedback" VerticalAlignment="Center" FontSize="12" TextWrapping="Wrap"
+                 Foreground="{DynamicResource StatsSecondary}" />
+    </DockPanel>
     <TabControl x:Name="_tabs">
+      <TabControl.ItemsPanel>
+        <ItemsPanelTemplate><UniformGrid Columns="4" /></ItemsPanelTemplate>
+      </TabControl.ItemsPanel>
+      <TabControl.Template>
+        <ControlTemplate>
+          <DockPanel>
+            <Border DockPanel.Dock="Top" Padding="2,4" Height="42" Margin="0,0,0,7" CornerRadius="8" BorderThickness="1"
+                    Background="{DynamicResource StatsLayer}" BorderBrush="{DynamicResource StatsBorder}">
+              <ItemsPresenter Name="PART_ItemsPresenter" ItemsPanel="{TemplateBinding ItemsPanel}" />
+            </Border>
+            <ContentPresenter Name="PART_SelectedContentHost" Content="{TemplateBinding SelectedContent}"
+                              ContentTemplate="{TemplateBinding SelectedContentTemplate}" />
+          </DockPanel>
+        </ControlTemplate>
+      </TabControl.Template>
       <TabItem x:Name="_overviewTab">
-        <ScrollViewer Padding="3,10">
+        <ScrollViewer Padding="0,0,7,0">
           <StackPanel>
             <UniformGrid x:Name="_metricsGrid" Columns="4" />
             <UniformGrid x:Name="_chartsGrid" Columns="2" />
-            <Border x:Name="_tableCard" BorderThickness="1" CornerRadius="8" Padding="11,9" Margin="3">
-              <StackPanel x:Name="_table" Spacing="5" />
+            <Border x:Name="_tableCard" BorderThickness="1" CornerRadius="8" Padding="14,12" Margin="0,3,3,7">
+              <StackPanel x:Name="_table" Spacing="7" />
             </Border>
           </StackPanel>
         </ScrollViewer>
       </TabItem>
 
       <TabItem x:Name="_networkTab">
-        <ScrollViewer Padding="3,10">
+        <ScrollViewer Padding="0,0,7,0">
           <StackPanel>
-            <Border x:Name="_topologyCard" BorderThickness="1" CornerRadius="8" Padding="11,9" Margin="3">
+            <Border x:Name="_topologyCard" BorderThickness="1" CornerRadius="8" Padding="14,12" Margin="0,3,3,7">
               <StackPanel x:Name="_topologyHost" Spacing="12">
-                <TextBlock x:Name="_health" FontWeight="SemiBold" TextWrapping="Wrap" />
+                <DockPanel>
+                  <Border DockPanel.Dock="Right" CornerRadius="6" Padding="8,3" Background="{DynamicResource StatsLayer}">
+                    <TextBlock x:Name="_networkRate" FontSize="12" />
+                  </Border>
+                  <Border DockPanel.Dock="Left" Width="18" Height="18" CornerRadius="9" Margin="0,0,8,0" x:Name="_halo">
+                    <Border Width="8" Height="8" CornerRadius="4" x:Name="_dot" />
+                  </Border>
+                  <TextBlock x:Name="_health" FontWeight="SemiBold" TextWrapping="Wrap" VerticalAlignment="Center" />
+                </DockPanel>
+                <Border x:Name="_diagram" Padding="18,0" Background="{DynamicResource StatsLayer}" CornerRadius="8"
+                        BorderThickness="1" BorderBrush="{DynamicResource StatsBorder}" />
+                <WrapPanel x:Name="_capabilities" />
               </StackPanel>
             </Border>
-            <Border x:Name="_networkCard" BorderThickness="1" CornerRadius="8" Padding="11,9" Margin="3">
-              <SelectableTextBlock x:Name="_network" TextWrapping="Wrap" FontSize="13" />
+            <Border x:Name="_networkCard" BorderThickness="1" CornerRadius="8" Padding="14,12" Margin="0,3,3,7">
+              <StackPanel Spacing="7">
+                <DockPanel>
+                  <TextBlock x:Name="_probeCounts" DockPanel.Dock="Right" FontSize="11" />
+                  <TextBlock x:Name="_timelineTitle" FontWeight="SemiBold" />
+                </DockPanel>
+                <SelectableTextBlock x:Name="_timeline" TextWrapping="Wrap" />
+                <SelectableTextBlock x:Name="_network" TextWrapping="Wrap" />
+              </StackPanel>
             </Border>
           </StackPanel>
         </ScrollViewer>
       </TabItem>
 
       <TabItem x:Name="_detailsTab">
-        <ScrollViewer Padding="3,10">
-          <Border x:Name="_detailsCard" BorderThickness="1" CornerRadius="8" Padding="11,9" Margin="3">
-            <SelectableTextBlock x:Name="_details" TextWrapping="Wrap" FontSize="13" />
+        <ScrollViewer Padding="0,0,7,0">
+          <Border x:Name="_detailsCard" BorderThickness="1" CornerRadius="8" Padding="14,12" Margin="0,3,3,7">
+            <StackPanel Spacing="7">
+              <TextBlock x:Name="_hint" TextWrapping="Wrap" FontSize="12" Foreground="{DynamicResource StatsSecondary}" />
+              <SelectableTextBlock x:Name="_details" TextWrapping="Wrap" />
+            </StackPanel>
           </Border>
         </ScrollViewer>
       </TabItem>
 
       <TabItem x:Name="_performanceTab">
-        <ScrollViewer Padding="3,10">
-          <Border x:Name="_performanceCard" BorderThickness="1" CornerRadius="8" Padding="11,9" Margin="3">
-            <SelectableTextBlock x:Name="_performance" TextWrapping="Wrap" FontSize="13" />
+        <ScrollViewer Padding="0,0,7,0">
+          <Border x:Name="_performanceCard" BorderThickness="1" CornerRadius="8" Padding="14,12" Margin="0,3,3,7">
+            <SelectableTextBlock x:Name="_performance" TextWrapping="Wrap" />
           </Border>
         </ScrollViewer>
       </TabItem>

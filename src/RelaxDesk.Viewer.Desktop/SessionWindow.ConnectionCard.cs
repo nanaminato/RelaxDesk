@@ -88,14 +88,14 @@ internal sealed partial class SessionWindow
         {
             var report = details.Report();
             var copyFeedback = new TextBlock { FontSize = 11.5, Foreground = secondary, VerticalAlignment = VerticalAlignment.Center };
-            var copy = new Button { Content = Strings.Get("Viewer.CopyErrorDetails") };
+            var copy = new Button { Content = Strings.Get("Viewer.CopyDiagnostics") };
             copy.Click += async (_, _) =>
             {
                 if (TopLevel.GetTopLevel(this)?.Clipboard is { } clipboard)
                 {
                     var text = report.Length > 2048 ? report[..2048] : report;
                     await clipboard.SetTextAsync(text);
-                    copyFeedback.Text = Strings.Get("Common.Copied");
+                    copyFeedback.Text = Strings.Get("Ui.ConnectionErrorPanel.Text215");
                 }
             };
             var reportBox = new TextBox

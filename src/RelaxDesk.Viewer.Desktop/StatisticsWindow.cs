@@ -21,8 +21,11 @@ internal sealed partial class StatisticsWindow : Window
 {
     private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromSeconds(1) };
     private readonly Topology _topology;
+    private readonly List<(Border Chip, Border Dot)> _chips = [];
+    private readonly TextBlock[] _notes = new TextBlock[4];
     private readonly TextBlock[] _values = new TextBlock[4];
-    private readonly TextBlock[,] _readings = new TextBlock[Enum.GetValues<LatencyStage>().Length, 4];
+    private readonly TextBlock _averages = new() { FontSize = 12, TextWrapping = TextWrapping.Wrap };
+    private readonly TextBlock[,] _readings = new TextBlock[4, 4];
     private readonly Trend _latency = new(20, " ms");
     private readonly Trend _throughput = new(60, "");
     private readonly string _id, _logPath;
@@ -41,6 +44,19 @@ internal sealed partial class StatisticsWindow : Window
         NetworkDiagnosticRecorder network, string endpoint, DateTimeOffset connected, string id, string logPath)
     {
         InitializeComponent();
+        TextOptions.SetTextRenderingMode(this, TextRenderingMode.Antialias);
+        Resources["StatsSelection"] = Brush.Parse(palette.Selection);
+        Resources["StatsHover"] = Brush.Parse(palette.Hover);
+        Resources["StatsLayer"] = Brush.Parse(palette.Layer);
+        Resources["StatsBorder"] = Brush.Parse(palette.Border);
+        Resources["StatsAccent"] = Brush.Parse(palette.Accent);
+        Resources["StatsAccentText"] = Brush.Parse(palette.AccentText);
+        Resources["StatsText"] = Brush.Parse(palette.Text);
+        Resources["StatsSecondary"] = Brush.Parse(palette.Secondary);
+        _address.Text = endpoint;
+        _feedback.Text = Strings.Get("Ui.SessionStatisticsWindow.Text023");
+        _timelineTitle.Text = Strings.Get("NetworkDiag.Timeline");
+        _hint.Text = Strings.Get("Latency.Hint");
         _topology = new(palette, endpoint);
         _id = id;
         _logPath = logPath;
@@ -53,7 +69,7 @@ internal sealed partial class StatisticsWindow : Window
         Icon = owner.Icon;
         var surface = Brush.Parse(palette.Surface);
         var border = Brush.Parse(palette.Border);
-        foreach (var card in new[] { _tableCard, _topologyCard, _networkCard, _detailsCard, _performanceCard })
+        foreach (var card in new[] { _header, _tableCard, _topologyCard, _networkCard, _detailsCard, _performanceCard })
         {
             card.Background = surface;
             card.BorderBrush = border;
@@ -61,48 +77,72 @@ internal sealed partial class StatisticsWindow : Window
         Border Card(Control content) => new()
         {
             Background = surface, BorderBrush = border,
-            BorderThickness = new(1), CornerRadius = new(8), Padding = new(11, 9), Margin = new(3), Child = content
+            BorderThickness = new(1), CornerRadius = new(8), Padding = new(11, 9), Margin = new(0, 3, 7, 8), Child = content
         };
         var labels = new[] { "Stats.KpiFps", "Stats.KpiBitrate", "Stats.KpiRtt", "Stats.KpiVideoLatency" };
         for (int i = 0; i < labels.Length; i++)
         {
             _values[i] = new TextBlock { Text = "—", FontSize = 19, FontWeight = FontWeight.SemiBold };
-            _metricsGrid.Children.Add(Card(new StackPanel { Spacing = 3, Children = { Caption(labels[i]), _values[i] } }));
+            _notes[i] = new TextBlock { FontSize = 11, Foreground = Brush.Parse(palette.Secondary),
+                TextTrimming = TextTrimming.CharacterEllipsis };
+            _metricsGrid.Children.Add(Card(new StackPanel { Spacing = 2, Children = { Caption(labels[i]), _values[i], _notes[i] } }));
         }
         Border Chart(Trend trend, string title, string first, string second)
         {
-            var a = Caption(first);
-            var b = Caption(second);
-            a.Foreground = trend.First;
-            b.Foreground = trend.Second;
-            return Card(new StackPanel { Spacing = 5, Children =
+            TextBlock Legend(string key, IBrush color) => new()
             {
-                new DockPanel { Children = { trend.Maximum, Caption(title) } }, trend, new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12, Children = { a, b } }
+                Text = "● " + Strings.Get(key), FontSize = 11, Foreground = color
+            };
+            var legends = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8,
+                Children = { Legend(first, trend.First), Legend(second, trend.Second) } };
+            DockPanel.SetDock(legends, Dock.Right);
+            var heading = Caption(title);
+            heading.FontWeight = FontWeight.SemiBold;
+            return Card(new StackPanel { Spacing = 3, Children =
+            {
+                new DockPanel { Children = { legends, heading } }, trend.Maximum, trend
             }});
         }
         _chartsGrid.Children.Add(Chart(_latency, "Stats.ChartLatency", "Stats.LegendRtt", "Stats.LegendVideo"));
         _chartsGrid.Children.Add(Chart(_throughput, "Stats.ChartThroughput", "Stats.LegendFps", "Stats.LegendBitrate"));
         for (int i = 0; i <= _readings.GetLength(0); i++)
         {
-            var row = new Grid { ColumnDefinitions = new("2*,*,*,*") };
+            var row = new Grid { ColumnDefinitions = new("1.5*,*,*,*") };
             var header = new[] { Strings.Get("Latency.Title"), Strings.Get("Latency.Current"), Strings.Get("Latency.Mean"), "P95" };
             for (int column = 0; column < 4; column++)
             {
                 var field = new TextBlock { Text = i == 0 ? header[column] : "—", FontSize = 12, TextWrapping = TextWrapping.Wrap };
+                if (column > 0) field.TextAlignment = TextAlignment.Right;
+                if (i == 0) field.FontWeight = FontWeight.SemiBold;
                 Grid.SetColumn(field, column);
                 row.Children.Add(field);
                 if (i > 0) _readings[i - 1, column] = field;
             }
             _table.Children.Add(row);
         }
-        _table.Children.Add(Caption("Latency.Hint"));
-        _topologyHost.Children.Add(_topology);
+        _averages.Foreground = Brush.Parse(palette.Secondary);
+        _table.Children.Add(_averages);
+        _diagram.Child = _topology;
+        foreach (var key in new[] { "CapDirectQuic", "CapIceP2p", "CapRelayQuic", "CapControlRecovery" })
+        {
+            var label = Caption("NetworkDiag." + key);
+            var dot = new Border { Width = 6, Height = 6, CornerRadius = new(3), Margin = new(0, 0, 5, 0) };
+            var chip = new Border
+            {
+                Margin = new(0, 0, 6, 2), Padding = new(9, 3), CornerRadius = new(13), BorderThickness = new(1),
+                Child = new StackPanel { Orientation = Orientation.Horizontal, Children = { dot, label } }
+            };
+            _capabilities.Children.Add(chip);
+            _chips.Add((chip, dot));
+        }
         _overviewTab.Header = Strings.Get("Stats.TabOverview");
         _networkTab.Header = Strings.Get("Stats.TabNetwork");
         _detailsTab.Header = Strings.Get("Stats.TabDetails");
         _performanceTab.Header = Strings.Get("Stats.TabPerformance");
         SizeChanged += (_, _) =>
         {
+            _badge.IsVisible = Bounds.Width >= 565;
+            DockPanel.SetDock(_actions, Bounds.Width < 600 ? Dock.Bottom : Dock.Right);
             _metricsGrid.Columns = Bounds.Width < 565 ? 2 : 4;
             _chartsGrid.Columns = Bounds.Width < 565 ? 1 : 2;
         };
@@ -116,6 +156,12 @@ internal sealed partial class StatisticsWindow : Window
         _export.Click += async (_, _) => await Export();
         KeyDown += async (_, e) =>
         {
+            if (e.Key == Key.Escape)
+            {
+                e.Handled = true;
+                Close();
+                return;
+            }
             if (e.Key != Key.C || e.KeyModifiers != KeyModifiers.Control) return;
             e.Handled = true;
             await Copy(false);
@@ -201,8 +247,10 @@ internal sealed partial class StatisticsWindow : Window
             _minimum = minimum;
             _top = minimum;
             _unit = unit;
-            Height = 88;
-            DockPanel.SetDock(Maximum, Dock.Right);
+            Height = 54;
+            Maximum.HorizontalAlignment = HorizontalAlignment.Right;
+            if (unit.Length == 0) Second = Brush.Parse("#E57900");
+            ClipToBounds = true;
         }
 
         internal void Add(double? a, double? b)
@@ -217,7 +265,7 @@ internal sealed partial class StatisticsWindow : Window
 
         public override void Render(DrawingContext context)
         {
-            var grid = new Pen(Brush.Parse("#28828B95"));
+            var grid = new Pen(Brush.Parse("#28828B95"), 1, DashStyle.Dash);
             for (int i = 0; i <= 4; i++)
                 context.DrawLine(grid, new(0, Bounds.Height * i / 4), new(Bounds.Width, Bounds.Height * i / 4));
             void Line(IEnumerable<double?> values, IBrush brush)

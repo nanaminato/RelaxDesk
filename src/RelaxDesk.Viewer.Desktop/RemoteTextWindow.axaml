@@ -1,26 +1,61 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         x:Class="RelaxDesk.Viewer.Desktop.RemoteTextWindow"
-        Width="500"
-        Height="380"
-        MinWidth="380"
-        MinHeight="340"
+        Width="484"
+        Height="341"
+        MinWidth="364"
+        MinHeight="301"
+        FontFamily="Segoe UI Variable Text, Segoe UI, Microsoft YaHei UI"
+        FontSize="13.5"
         ShowInTaskbar="False"
         WindowStartupLocation="CenterOwner">
-  <DockPanel Margin="20">
+  <Window.Styles>
+    <Style Selector="ComboBox, TextBox, Button, ComboBoxItem">
+      <Setter Property="FontSize" Value="13.5" />
+    </Style>
+    <Style Selector="ComboBox /template/ Popup">
+      <Setter Property="VerticalOffset" Value="4" />
+    </Style>
+    <Style Selector="ComboBox /template/ Popup > Border">
+      <Setter Property="Background" Value="{DynamicResource InputSurface}" />
+    </Style>
+    <Style Selector="ComboBoxItem">
+      <Setter Property="MinHeight" Value="35" />
+    </Style>
+    <Style Selector="ComboBoxItem:selected">
+      <Setter Property="FontWeight" Value="SemiBold" />
+    </Style>
+    <Style Selector="Button#_submit /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource InputAccent}" />
+      <Setter Property="Foreground" Value="White" />
+      <Setter Property="BorderThickness" Value="0" />
+    </Style>
+    <Style Selector="Button#_submit:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Opacity" Value="0.9" />
+    </Style>
+    <Style Selector="Button#_submit:pressed /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Opacity" Value="0.8" />
+    </Style>
+    <Style Selector="Button#_submit:disabled /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource InputAccent}" />
+      <Setter Property="Foreground" Value="White" />
+      <Setter Property="Opacity" Value="0.45" />
+    </Style>
+  </Window.Styles>
+  <DockPanel x:Name="_body" Margin="20">
     <StackPanel DockPanel.Dock="Top" Margin="0,0,0,10">
-      <TextBlock x:Name="_hint" TextWrapping="Wrap" />
+      <TextBlock x:Name="_hint" TextWrapping="Wrap" LineHeight="19" />
       <DockPanel x:Name="_modePanel" Margin="0,10,0,0">
-        <TextBlock x:Name="_modeLabel" DockPanel.Dock="Left" Margin="0,0,10,0" VerticalAlignment="Center" />
-        <ComboBox x:Name="_mode" HorizontalAlignment="Stretch" />
+        <TextBlock x:Name="_modeLabel" DockPanel.Dock="Left" Margin="0,0,12,0" VerticalAlignment="Center" />
+        <ComboBox x:Name="_mode" Height="33" MinWidth="160" HorizontalAlignment="Stretch" />
       </DockPanel>
     </StackPanel>
 
-    <StackPanel DockPanel.Dock="Bottom">
-      <TextBlock x:Name="_clipboardHint" TextWrapping="Wrap" />
+    <StackPanel DockPanel.Dock="Bottom" Margin="0,0,0,1">
+      <TextBlock x:Name="_clipboardHint" TextWrapping="Wrap" MinHeight="20" LineHeight="19" />
       <WrapPanel Margin="0,12,0,0" HorizontalAlignment="Right">
-        <Button x:Name="_clipboard" MinWidth="120" Margin="0,0,8,0" HorizontalContentAlignment="Center" />
-        <Button x:Name="_submit" Classes="accent" MinWidth="104" HorizontalContentAlignment="Center" />
+        <Button x:Name="_clipboard" MinWidth="142" Height="42" Padding="14,6" Margin="0,0,12,0" HorizontalContentAlignment="Center" />
+        <Button x:Name="_submit" Classes="accent" FontWeight="SemiBold" MinWidth="150" Height="35" Margin="0,0,4,0" Padding="16,5" VerticalAlignment="Center" HorizontalContentAlignment="Center" />
       </WrapPanel>
     </StackPanel>
 
@@ -29,6 +64,8 @@
              AcceptsTab="True"
              TextWrapping="Wrap"
              VerticalContentAlignment="Top"
-             MinHeight="90" />
+             Padding="12,6" LineHeight="19"
+             ScrollViewer.VerticalScrollBarVisibility="Auto"
+             MinHeight="54" />
   </DockPanel>
 </Window>

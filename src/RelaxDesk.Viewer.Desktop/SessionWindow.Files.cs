@@ -1,7 +1,8 @@
 using RelaxDesk.Core.Localization;
 using Avalonia.Controls;
 using Avalonia.Platform.Storage;
-using Avalonia.Threading;
+using RelaxDesk.Windows.Clipboard;
+using Phase = RelaxDesk.Windows.Clipboard.ClipboardPasteProgress.Phase;
 using RelaxDesk.Core.Transfers;
 using RelaxDesk.Windows.Viewer;
 
@@ -12,7 +13,8 @@ internal sealed partial class SessionWindow
     private readonly Button _prepareCopy = new() { Content = Strings.Get("Viewer.PrepareProtectedFolderCopy"), IsVisible = false };
     private readonly Button _transfer = new() { Content = Strings.Get("Desktop.Transfer") };
     private readonly Button _cancelTransfer = new() { Content = Strings.Get("Desktop.CancelTransfer"), IsVisible = false };
-    private readonly TextBlock _fileStatus = new() { IsVisible = false, TextWrapping = Avalonia.Media.TextWrapping.Wrap };
+    private readonly TextBlock _fileStatus = new() { MaxWidth = 320, TextWrapping = Avalonia.Media.TextWrapping.Wrap };
+    private PasteWindow? _activeTransfer;
     private enum FileAction { SendFiles, SendFolder, Receive, Prepare }
 
     private void ConfigureTransfers()
@@ -31,7 +33,11 @@ internal sealed partial class SessionWindow
             _prepareCopy.IsVisible = _transfer.IsVisible && _current?.LocalFiles is not null;
             _prepareCopy.IsEnabled = _transfer.IsEnabled;
         };
-        _cancelTransfer.Click += (_, _) => _current?.Files?.Cancel();
+        _cancelTransfer.Click += (_, _) =>
+        {
+            _sessionMenu.Hide();
+            _activeTransfer?.RequestCancel();
+        };
         foreach (var (mode, label) in new (FileAction, string)[]
         {
             (FileAction.SendFiles, Strings.Get("Desktop.SendFiles")),
@@ -40,13 +46,21 @@ internal sealed partial class SessionWindow
         })
         {
             var item = new MenuItem { Header = label };
-            item.Click += async (_, _) => await Transfer(mode);
+            item.Click += async (_, _) =>
+            {
+                _sessionMenu.Hide();
+                await Transfer(mode);
+            };
             menu.Items.Add(item);
         }
+        var status = new MenuItem { Header = _fileStatus, IsEnabled = false };
+        menu.Items.Add(status);
+        menu.Opening += (_, _) => status.IsVisible = !string.IsNullOrEmpty(_fileStatus.Text);
     }
 
     private async Task Transfer(FileAction mode)
     {
+        if (!_transfer.IsEnabled) return;
         var attempt = _current;
         if (attempt?.Files is not { Enabled: true } files)
         {
@@ -56,14 +70,7 @@ internal sealed partial class SessionWindow
         bool Current() => _current == attempt && !attempt.Token.IsCancellationRequested;
         bool receive = mode is FileAction.Receive or FileAction.Prepare;
         _transfer.IsEnabled = false;
-        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) };
-        timer.Tick += (_, _) =>
-        {
-            if (!Current()) return;
-            var state = files.Status;
-            if (state.Pending > 0)
-                _fileStatus.Text = Strings.Format("Desktop.Progress", state.Completed, state.Count, state.CompletedBytes / 1048576d, state.TotalBytes / 1048576d);
-        };
+        PasteWindow? progress = null;
         try
         {
             var local = mode == FileAction.Prepare ? attempt.LocalFiles : null;
@@ -89,30 +96,39 @@ internal sealed partial class SessionWindow
                 finally { foreach (var item in selected) item.Dispose(); }
             }
             if (!Current()) return;
-            _fileStatus.IsVisible = _cancelTransfer.IsVisible = true;
-            _fileStatus.Text = Strings.Get("Desktop.Preparing");
-            timer.Start();
+            var name = !receive && paths.Length == 1 ? Path.GetFileName(Path.TrimEndingDirectorySeparator(paths[0])) :
+                Strings.Get(receive ? "Desktop.Receive" : "Desktop.SendFiles");
+            progress = new PasteWindow(this, new ClipboardPasteProgress(name, 0), !receive, attempt.Token);
+            _activeTransfer = progress;
+            progress.Track(files);
+            _cancelTransfer.IsVisible = true;
+            _fileStatus.Text = null;
+            progress.Show(this);
             var result = await (receive ? files.Receive(paths.Single(), local) : files.Send(paths));
-            if (Current()) _fileStatus.Text = !receive ? Strings.Get("Desktop.Sent") :
+            if (!Current()) return;
+            _fileStatus.Text = !receive ? Strings.Get("Desktop.Sent") :
                 result is null ? Strings.Get("Desktop.CopyFirst") :
                 local is not null ? Strings.Get("Ui.FileClipboardInput.Text266") : Strings.Format("Desktop.SavedTo", result);
+            progress.Complete(receive && result is null ? Phase.Failed : Phase.Ready, _fileStatus.Text);
         }
         catch (Exception error)
         {
             if (!Current()) return;
-            _fileStatus.IsVisible = true;
+
             _fileStatus.Text = error switch
             {
-                OperationCanceledException => Strings.Get("Desktop.Cancelled"),
+                OperationCanceledException or TransferRejectedException { Code: "cancelled" } => Strings.Get("Desktop.Cancelled"),
                 InvalidDataException => Strings.Get("Desktop.InvalidFiles"),
                 TransferRejectedException { Code: "local-clipboard-changed" } => Strings.Get("Ui.FileClipboardTransfer.Text332"),
                 TransferRejectedException { Code: "clipboard-changed" } => Strings.Get("Desktop.ClipboardChanged"),
                 _ => Strings.Get("Desktop.TransferError")
             };
+            var cancelled = error is OperationCanceledException or TransferRejectedException { Code: "cancelled" };
+            progress?.Complete(cancelled ? Phase.Cancelled : Phase.Failed, _fileStatus.Text);
         }
         finally
         {
-            timer.Stop();
+            if (_activeTransfer == progress) _activeTransfer = null;
             if (Current())
             {
                 _transfer.IsEnabled = true;

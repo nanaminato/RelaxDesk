@@ -11,6 +11,83 @@ namespace RelaxDesk.Viewer.Desktop;
 
 internal sealed partial class SessionWindow
 {
+    internal static async Task CheckSessionFullscreen()
+    {
+        var root = Directory.CreateTempSubdirectory("RelaxDesk-Fullscreen-");
+        var window = new SessionWindow(null, new DesktopLibrary(root.FullName));
+        try
+        {
+            window.Show();
+            await Task.Delay(180);
+            var original = window.Bounds.Size;
+            window.SetToolbar(true);
+            var handle = window.TryGetPlatformHandle()!.Handle;
+            void CheckFull()
+            {
+                var screen = window.Screens.ScreenFromWindow(window)!.Bounds;
+                var client = new PixelRect(window.PointToScreen(default), PixelSize.FromSize(window.Bounds.Size, window.RenderScaling));
+                if (client != screen) throw new IOException($"Fullscreen client {client} does not cover monitor {screen}");
+                if (window.WindowState != WindowState.FullScreen || !window._floating.IsOpen ||
+                    window._toolbarSlot.Child != null)
+                    throw new IOException($"Expected overlay fullscreen, got {window.WindowState}, popup={window._floating.IsOpen}");
+            }
+            async Task Restore()
+            {
+                window.WindowState = WindowState.Normal;
+                await Task.Delay(250);
+                if (window.WindowState != WindowState.Normal || window._floating.IsOpen ||
+                    window.Bounds.Size != original)
+                    throw new IOException($"Window restore failed: {original} -> {window.Bounds.Size}, {window.WindowState}");
+            }
+            SendWindowCommand(handle, 0x0112, 0xF030, 0);
+            await Task.Delay(350);
+            CheckFull();
+            await Restore();
+            // WM_NCLBUTTONDBLCLK on HTCAPTION.
+            SendWindowCommand(handle, 0x00A3, 2, 0);
+            await Task.Delay(350);
+            CheckFull();
+            await Restore();
+            window.WindowState = WindowState.Maximized;
+            await Task.Delay(450);
+            CheckFull();
+            window.WindowState = WindowState.Minimized;
+            await Task.Delay(250);
+            SendWindowCommand(handle, 0x0112, 0xF120, 0);
+            await Task.Delay(400);
+            CheckFull();
+            await Restore();
+            window.SetToolbar(false);
+            window.WindowState = WindowState.Maximized;
+            await Task.Delay(250);
+            if (window.WindowState != WindowState.Maximized) throw new IOException("Editor fullscreen interception");
+            Console.WriteLine("PASS session maximize, fullscreen overlay, minimize, restore bounds and editor isolation");
+        }
+        finally
+        {
+            window.Close();
+            root.Delete(true);
+        }
+    }
+
+    internal static async Task CheckFileWindows()
+    {
+        var root = Directory.CreateTempSubdirectory("RelaxDesk-FileUi-");
+        var owner = new SessionWindow(null, new DesktopLibrary(root.FullName));
+        try
+        {
+            owner.Show();
+            await Task.Delay(140);
+            await LimitNotice.Verify(owner);
+            await PasteWindow.Verify(owner);
+        }
+        finally
+        {
+            owner.Close();
+            root.Delete(true);
+        }
+    }
+
     [System.Runtime.InteropServices.DllImport("user32.dll")]
     private static extern bool IsWindowEnabled(nint hwnd);
 
@@ -743,7 +820,7 @@ internal sealed partial class SessionWindow
             var microphone = new Windows.Viewer.ViewerMicrophone { Status = "Microphone.Off" };
             bool granted = true;
             editor.UpdateMicrophoneMenu(microphone, true, false, () => granted);
-            CheckBox MicOption(int index) => (CheckBox)editor._micLevels.Children[index];
+            Avalonia.Controls.Primitives.ToggleButton MicOption(int index) => (Avalonia.Controls.Primitives.ToggleButton)editor._micLevels.Children[index];
             if (!editor._micDevices.Button.IsVisible || editor._micLevels.Children.Count != 6 ||
                 MicOption(5).IsChecked != true || editor._micLevel.IsVisible ||
                 !Equals(editor._micPower.Content, Strings.Get("Microphone.Enable")))
@@ -921,6 +998,8 @@ internal sealed partial class SessionWindow
                 editor._video.Surface.Handle == 0 || editor._chrome.Bounds.Width != 480)
                 throw new InvalidOperationException("Fullscreen toolbar is not above the native surface");
             var captions = editor._chrome.GetVisualDescendants().OfType<Button>().ToArray();
+            if (captions.Length != 5 || captions.Any(button => button.Bounds.Size != new Size(38, 32)))
+                throw new IOException("Unexpected session toolbar button count or size");
             var fullscreenButton = captions.Single(button =>
                 Avalonia.Automation.AutomationProperties.GetName(button) == Strings.Get("Ui.SessionToolbar.Text473"));
             if (captions.Any(button => string.IsNullOrWhiteSpace(Avalonia.Automation.AutomationProperties.GetName(button))))
@@ -946,16 +1025,26 @@ internal sealed partial class SessionWindow
             await Task.Delay(100);
             if (!editor._sessionMenu.IsOpen) throw new InvalidOperationException("Session menu failed");
             var menuRows = (StackPanel)((ScrollViewer)editor._sessionMenu.Content!).Content!;
+            if (menuRows.Bounds.Width < 280 || editor._zoomMenu.Bounds.Height < 32 ||
+                editor._zoomMenu.FontSize != 13)
+                throw new IOException("Unexpected session menu dimensions or type size");
             if (menuRows.Children.OfType<Separator>().Count() != 3 ||
                 editor._prepareCopy.IsVisible || editor._transfer.IsVisible ||
                 menuRows.Children.IndexOf(editor._prepareCopy) >= menuRows.Children.IndexOf(editor._zoomMenu) ||
                 menuRows.Children.IndexOf(editor._audioButton) >= menuRows.Children.IndexOf(editor._statistics))
                 throw new IOException("Incorrect session menu groups or unavailable transfer actions");
-            editor._zoomMenu.Flyout!.ShowAt(editor._zoomMenu);
+            Press(editor._zoomMenu, Key.Right);
             await Task.Delay(150);
-            if (!editor._sessionMenu.IsOpen || !editor._zoomMenu.Flyout.IsOpen ||
+            if (!editor._sessionMenu.IsOpen || !editor._zoomMenu.Flyout!.IsOpen ||
                 editor._customZoom.Bounds.Width < 1 || !editor._customZoom.IsEffectivelyVisible)
                 throw new IOException("Zoom submenu lost its parent or custom zoom input");
+            Press(editor._zoomChoices[100], Key.Left);
+            await Task.Delay(120);
+            if (!editor._sessionMenu.IsOpen || editor._zoomMenu.Flyout.IsOpen)
+                throw new IOException("Left arrow did not return to the parent session menu");
+            Press(editor._zoomMenu, Key.Right);
+            await Task.Delay(120);
+            if (!editor._zoomMenu.Flyout.IsOpen) throw new IOException("Cannot reopen zoom submenu");
             editor._sessionMenu.Hide();
             await Task.Delay(150);
             if (editor._zoomMenu.Flyout.IsOpen || editor._sessionMenu.IsOpen)

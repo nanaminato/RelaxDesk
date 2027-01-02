@@ -27,13 +27,15 @@
                    FontWeight="SemiBold"
                    VerticalAlignment="Center"
                    Margin="10,0,0,0" />
-        <StackPanel>
+        <StackPanel VerticalAlignment="Center">
           <TextBlock x:Name="_title" FontSize="11.5" FontWeight="SemiBold" />
-          <TextBlock x:Name="_name" FontSize="14" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+          <TextBlock x:Name="_name" Margin="0,1,0,0" FontSize="14" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
         </StackPanel>
       </DockPanel>
-      <ProgressBar x:Name="_bar" Height="6" Maximum="100" Margin="0,12,0,10" />
-      <TextBlock x:Name="_detail" FontSize="12" TextWrapping="Wrap" />
+      <Border x:Name="_track" Height="6" CornerRadius="3" Margin="0,13,0,10" ClipToBounds="True">
+        <ProgressBar x:Name="_bar" Height="6" Maximum="100" Background="Transparent" />
+      </Border>
+      <TextBlock x:Name="_detail" FontSize="12" LineHeight="16" TextWrapping="Wrap" />
       <Button x:Name="_cancel"
               MinWidth="88"
               Height="30"

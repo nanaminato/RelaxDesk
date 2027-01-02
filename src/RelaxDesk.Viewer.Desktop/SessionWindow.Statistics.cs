@@ -11,11 +11,11 @@ namespace RelaxDesk.Viewer.Desktop;
 
 internal sealed partial class SessionWindow
 {
-    private readonly Button _statistics = new() { Content = Strings.Get("Desktop.Stats"), IsEnabled = false };
-    private readonly CheckBox _showHud = new() { Content = Strings.Get("Viewer.ShowStatisticsHud"), IsEnabled = false };
+    private readonly Button _statistics = new() { Content = Strings.Get("Ui.SessionToolbar.Text489"), IsEnabled = false };
+    private readonly Avalonia.Controls.Primitives.ToggleButton _showHud = new() { Content = Strings.Get("Viewer.ShowStatisticsHud"), IsEnabled = false };
     private readonly TextBlock _hud = new()
     {
-        IsVisible = false, Height = 42, Padding = new(10, 5, 10, 0), FontSize = 11,
+        IsVisible = false, Height = 42, Padding = new(10, 5, 10, 0), FontSize = 11, LineHeight = 14,
         FontFamily = new("Consolas, Segoe UI, Microsoft YaHei UI"),
         TextAlignment = TextAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis
     };
@@ -34,7 +34,8 @@ internal sealed partial class SessionWindow
         {
             if (_current != attempt || attempt.Token.IsCancellationRequested) return;
             var paths = client.ReadConfirmedPaths() ?? client.ReadSessionPaths();
-            RefreshToolbarPath(paths.Describe(), paths.Describe(includeTransport: true));
+            var caption = paths with { VideoFamily = null, ControlFamily = null };
+            RefreshToolbarPath(caption.Describe(), paths.Describe(includeTransport: true));
             UpdateRefreshOffer(attempt);
             if (_sessionMenu.IsOpen && !_qualityMenu.IsOpen) _refreshQuality?.Invoke();
             var counters = attempt.Metrics.ReadCounters();
@@ -47,12 +48,19 @@ internal sealed partial class SessionWindow
             var media = rate is null ? "— FPS   ·   — Mbit/s" :
                 $"{rate.FramesPerSecond:F1} FPS   ·   {rate.ApplicationMegabitsPerSecond:F2} Mbit/s";
             var loss = PacketLossDisplay.Format(client.PacketLossPercent, Strings.Get);
-            var rtt = LatencyReading.Ms(client.Latency.Read(LatencyStage.Rtt).Current);
+            var rtt = client.Latency.Read(LatencyStage.Rtt, currentOnly: true).Current is double ms ? $"{ms:F1} ms" : "—";
             var timing = $"{transport}   ·   {loss}   ·   RTT {rtt}";
             var codec = attempt.VideoPath.Read()?.CompactLabel();
             var suffix = string.IsNullOrEmpty(codec) ? "" : $"   ·   {codec}";
-            _hud.Text = $"{media}   ·   {timing}{suffix}\n{client.Latency.Hud(Strings.Get)}";
             ToolTip.SetTip(_statistics, $"{paths.Describe(includeTransport: true)}\n{media}{suffix}\n{timing}");
+            var line = $"{media}   ·   {timing}{suffix}";
+            if (_hud.IsVisible)
+            {
+                var measured = new FormattedText(line, System.Globalization.CultureInfo.CurrentUICulture,
+                    FlowDirection.LeftToRight, new Typeface(_hud.FontFamily), _hud.FontSize, _hud.Foreground);
+                if (measured.Width > 456) line = line.Replace("   ·   ", " · ");
+            }
+            _hud.Text = $"{line}\n{client.Latency.Hud(Strings.Get)}";
             ToolTip.SetTip(_hud, _hud.Text);
         }
         Refresh(null, EventArgs.Empty);
@@ -77,7 +85,7 @@ internal sealed partial class SessionWindow
                 _statisticsWindow = null;
                 if (_current == attempt && attempt.InputReady && IsActive) _video.Surface.FocusInput();
             };
-            dialog.Show(this);
+            _ = dialog.ShowDialog(this);
         };
     }
 
@@ -89,6 +97,8 @@ internal sealed partial class SessionWindow
         ToolTip.SetTip(_hud, null);
         ToolTip.SetTip(_statistics, null);
         _showHud.IsChecked = false;
+        _hud.IsVisible = false;
+        _showHud.Content = Strings.Get("Viewer.ShowStatisticsHud");
         _statistics.IsEnabled = _showHud.IsEnabled = false;
         _openStatistics = null;
         _statisticsWindow?.Close();

@@ -134,6 +134,7 @@ internal sealed class DisplayWindows(Window owner, DesktopAttempt attempt, bool 
             };
             if (layout is not null) window.Position = layout.Position;
             var view = new View(window, video, region);
+            SessionWindow.ConfigureSessionPresentation(window, () => !_ended && !view.Retired);
             window.PropertyChanged += VisibilityChanged;
             window.PositionChanged += (_, _) => view.RememberBounds();
             window.SizeChanged += (_, _) => view.RememberBounds();

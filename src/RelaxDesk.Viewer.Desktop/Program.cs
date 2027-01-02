@@ -66,7 +66,7 @@ internal sealed partial class Program : Application
                 base.OnFrameworkInitializationCompleted();
                 return;
             }
-            if (desktop.Args is not (["--hwnd-contracts" or "--saved-editor-contracts" or "--reconnect-gpu-contracts"] or ["--session-soak", _, _] or ["--viewer-replay", _, _] or ["--editor-snapshots", _] or ["--session-contracts" or "--session-udp-contracts" or "--session-cycles" or "--session-recovery-contracts", _]))
+            if (desktop.Args is not (["--hwnd-contracts" or "--fullscreen-ui-contracts" or "--file-ui-contracts" or "--input-ui-contracts" or "--saved-editor-contracts" or "--reconnect-gpu-contracts"] or ["--session-soak", _, _] or ["--viewer-replay", _, _] or ["--editor-snapshots", _] or ["--session-contracts" or "--session-udp-contracts" or "--session-cycles" or "--session-recovery-contracts", _]))
             {
                 var request = desktop.Args is ["--render-smoke"]
                     ? System.Text.Json.JsonSerializer.Deserialize<SmokeRequest>(Console.ReadLine() ?? "") ?? throw new InvalidDataException()
@@ -122,6 +122,12 @@ internal sealed partial class Program : Application
                     {
                         if (desktop.Args is ["--session-soak", var soakHost, var seconds])
                             await DesktopSessionContracts.Soak(soakHost, window, video, int.Parse(seconds));
+                        else if (desktop.Args is ["--fullscreen-ui-contracts"])
+                            await SessionWindow.CheckSessionFullscreen();
+                        else if (desktop.Args is ["--file-ui-contracts"])
+                            await SessionWindow.CheckFileWindows();
+                        else if (desktop.Args is ["--input-ui-contracts"])
+                            await RemoteTextWindow.Verify(window);
                         else if (desktop.Args is ["--reconnect-gpu-contracts"])
                             await SessionWindow.CheckManager(reconnectGpu: true);
                         else if (desktop.Args is ["--session-cycles", var cycleHost])

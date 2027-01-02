@@ -5,6 +5,7 @@ using Avalonia.Media;
 using Avalonia.Threading;
 using RelaxDesk.Core.Clipboard;
 using RelaxDesk.Core.Localization;
+using RelaxDesk.Core.Presentation;
 
 namespace RelaxDesk.Viewer.Desktop;
 
@@ -36,6 +37,10 @@ internal sealed partial class SessionWindow
             Width = 420;
             Title = Strings.Get("Viewer.ClipboardFileLimitExceededTitle");
             var colors = owner._palette;
+            var semantic = SemanticPalette.For(owner.RequestedThemeVariant == Avalonia.Styling.ThemeVariant.Dark
+                ? AppearanceTheme.Dark : AppearanceTheme.Light);
+            _view._badge.Background = Brush.Parse(semantic.StatusWarningHalo);
+            _view._warning.Foreground = Brush.Parse(semantic.WarningText);
             _view._title.Text = Title;
             _view._title.Foreground = Brush.Parse(colors.Text);
             _view._body.Foreground = Brush.Parse(colors.Secondary);

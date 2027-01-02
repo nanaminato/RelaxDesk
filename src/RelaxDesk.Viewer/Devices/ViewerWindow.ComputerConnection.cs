@@ -115,8 +115,12 @@ public sealed partial class ViewerWindow
         connect.Visibility = Visibility.Collapsed;
         connect.IsDefault = false;
         var buttons = (Panel)connect.Parent;
-        var save = LocalizedText.Bind(new Button(), "Content", "Devices.Save");
+        var save = LocalizedText.Bind(new Button { MinWidth = 82 }, "Content", "Devices.Save");
         var saveConnect = LocalizedText.Bind(new Button { Style = (Style)FindResource("ConnectAction") }, "Content", "Devices.SaveConnect");
+        if (buttons.Parent is DockPanel footer) footer.Margin = new Thickness(24, 14, 24, 8);
+        cancelConnection.Margin = save.Margin = new Thickness(0, 0, 8, 0);
+        saveConnect.Margin = new Thickness(0);
+        saveConnect.MinWidth = 99;
         buttons.Children.Add(save);
         buttons.Children.Add(saveConnect);
         cancelConnection.IsCancel = true;
@@ -251,6 +255,12 @@ public sealed partial class ViewerWindow
         var titleArea = ((Grid)windowToolbar.Child).Children.OfType<StackPanel>().Single();
         var titles = titleArea.Children.OfType<TextBlock>().ToArray();
         LocalizedText.Bind(titles[0], "Text", device is null ? "Devices.Add" : "Devices.Edit");
+        windowToolbar.Height = 66;
+        var header = (Grid)windowToolbar.Child;
+        header.ColumnDefinitions[0].Width = new GridLength(46);
+        var logo = header.Children.OfType<Image>().Single();
+        logo.Width = logo.Height = 34;
+        titles[0].FontSize = 20;
         titles[1].Text = device?.Name ?? "";
         titles[1].Visibility = device is null ? Visibility.Collapsed : Visibility.Visible;
         titles[1].TextTrimming = TextTrimming.CharacterEllipsis;
@@ -259,19 +269,21 @@ public sealed partial class ViewerWindow
         Width = 624;
         Height = Math.Min(680, SystemParameters.WorkArea.Height);
         var form = signInForm;
+        form.Margin = new Thickness(16, 18, 16, 10);
+        port.FontWeight = path.FontWeight = family.FontWeight = FontWeights.Normal;
         var displayTab = (TabItem)connectionOptions.Items[1];
         var advancedTab = (TabItem)connectionOptions.Items[2];
         var display = new StackPanel { Margin = new Thickness(16, 13, 16, 10) };
         var advanced = new StackPanel { Margin = display.Margin };
 
-        var direct = Pair(Field(host, "Devices.HostAddress"), Field(port, "Common.Port"), new GridLength(106));
+        var direct = Pair(Field(host, "Directory.DirectRouteTitle"), Field(port, "Common.Port"), new GridLength(106));
         var credentials = new StackPanel { Margin = new Thickness(3, 8, 3, 4) };
         credentials.Children.Add(Pair(Field(loginName, "Viewer.UserName"), Field(token, "Viewer.Password"), new GridLength(1, GridUnitType.Star)));
         rememberCredentials.Margin = new Thickness(0, 0, 0, 4);
         Move(rememberCredentials, credentials);
         var credentialPanel = LocalizedText.Bind(new Expander
         {
-            Content = credentials, Margin = new Thickness(0, 12, 0, 0)
+            Content = credentials, FontWeight = FontWeights.Normal, Margin = new Thickness(0, 4, 0, 0)
         }, "Header", "Devices.Credentials");
         token.MaxLength = PasswordVerifier.MaximumPasswordLength;
         var chooseDirectory = LocalizedText.Bind(new Button(), "Content", "Directory.ViewerEntry");
@@ -282,7 +294,7 @@ public sealed partial class ViewerWindow
         routeButtons.Children.Add(clearRelay);
         var connectionHint = LocalizedText.Bind(new TextBlock
         {
-            TextWrapping = TextWrapping.Wrap, FontSize = 12.5, FontWeight = FontWeights.Normal,
+            TextWrapping = TextWrapping.Wrap, FontSize = 12, LineHeight = 18, FontWeight = FontWeights.Normal,
             Margin = new Thickness(0, 0, 0, 10)
         }, "Text", "Directory.DualRouteHint");
         connectionHint.SetResourceReference(TextBlock.ForegroundProperty, "ControlTextSecondary");
@@ -299,7 +311,7 @@ public sealed partial class ViewerWindow
             FontSize = 14, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap,
             Margin = new Thickness(0, 0, 0, 2)
         };
-        var summary = new TextBlock { TextWrapping = TextWrapping.Wrap, FontSize = 12.5, LineHeight = 19 };
+        var summary = new TextBlock { FontWeight = FontWeights.Normal, TextWrapping = TextWrapping.Wrap, FontSize = 12.5, LineHeight = 19 };
         summary.SetResourceReference(TextBlock.ForegroundProperty, "ControlTextSecondary");
         var summaryBody = new StackPanel();
         summaryBody.Children.Add(relayName);
@@ -311,17 +323,11 @@ public sealed partial class ViewerWindow
         };
         summaryCard.SetResourceReference(Border.BackgroundProperty, "ControlSurface");
         summaryCard.SetResourceReference(Border.BorderBrushProperty, "CardBorder");
-        var directTitle = LocalizedText.Bind(new TextBlock
-        {
-            FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 6)
-        }, nameof(TextBlock.Text), "Directory.DirectRouteTitle");
-
         form.Children.Clear();
-        form.Children.Add(Field(name, "Devices.Name"));
-        form.Children.Add(connectionHint);
-        form.Children.Add(relayHeader);
-        form.Children.Add(summaryCard);
-        form.Children.Add(directTitle);
+        var nameField = Field(name, "Devices.Name");
+        nameField.Margin = new Thickness(0, 0, 0, 16);
+        form.Children.Add(nameField);
+        direct.Margin = new Thickness(0, 0, 0, 6);
         form.Children.Add(direct);
         var advancedRoutes = new StackPanel();
         advancedRoutes.Children.Add(Field(additionalAddresses, "Devices.AdditionalAddresses"));
@@ -335,16 +341,24 @@ public sealed partial class ViewerWindow
             advancedRoutes.Children.Add(observed);
         }
         var pathField = Field(path, "Devices.PathPreference");
-        form.Children.Add(pathField);
-        form.Children.Add(Field(family, "Devices.AddressPreference"));
-        var familyHelp = new TextBlock { TextWrapping = TextWrapping.Wrap, FontSize = 12.5, LineHeight = 19 };
+        var familyField = Field(family, "Devices.AddressPreference");
+        pathField.Margin = familyField.Margin = new Thickness(0, 0, 0, 6);
+        form.Children.Add(Pair(pathField, familyField, new GridLength(1, GridUnitType.Star)));
+        var familyHelp = new TextBlock { FontWeight = FontWeights.Normal, TextWrapping = TextWrapping.Wrap, FontSize = 12, LineHeight = 18 };
         familyHelp.SetResourceReference(TextBlock.ForegroundProperty, "ControlTextSecondary");
         form.Children.Add(familyHelp);
+        var divider = new Border { Height = 1, Margin = new Thickness(0, 16, 0, 16) };
+        divider.SetResourceReference(Border.BackgroundProperty, "CardBorder");
+        form.Children.Add(divider);
+        form.Children.Add(relayHeader);
+        form.Children.Add(summaryCard);
+        form.Children.Add(connectionHint);
+        form.Children.Add(credentialPanel);
         var requiredAddressField = Field(requiredAddress, "Devices.RequiredEndpoint");
         advancedRoutes.Children.Add(requiredAddressField);
         var advancedRoutesPanel = LocalizedText.Bind(new Expander
         {
-            Content = advancedRoutes, Margin = new Thickness(0, 12, 0, 0),
+            Content = advancedRoutes, FontWeight = FontWeights.Normal, Margin = new Thickness(0, 18, 0, 0),
             IsExpanded = device is { PathPreference: not ConnectionPathPreference.Automatic } ||
                 !string.IsNullOrWhiteSpace(additionalAddresses.Text)
         }, "Header", "Directory.AdvancedRoutes");
@@ -361,29 +375,40 @@ public sealed partial class ViewerWindow
         }
         path.SelectionChanged += (_, _) => UpdateRequiredAddress();
         UpdateRequiredAddress();
-        form.Children.Add(credentialPanel);
 
         var choices = directories.ToList();
         var draftDirectory = _relayTarget?.Directory;
         if (device?.VerifiedHostFingerprint is { } pin)
         {
             var list = new ListBox { MaxHeight = 104 };
-            var noAliases = LocalizedText.Bind(new TextBlock { TextWrapping = TextWrapping.Wrap }, "Text", "Devices.NoDirectoryAliases");
-            noAliases.SetResourceReference(TextBlock.ForegroundProperty, "ControlTextSecondary");
             var addAlias = LocalizedText.Bind(new Button(), "Content", "Devices.AddDirectoryAlias");
             var removeAlias = LocalizedText.Bind(new Button(), "Content", "Devices.RemoveDirectoryAlias");
             var aliasButtons = new WrapPanel();
             aliasButtons.Children.Add(addAlias);
             aliasButtons.Children.Add(removeAlias);
-            var aliasField = Field(list, "Devices.DirectoryAliases");
-            aliasField.Children.Add(noAliases);
-            form.Children.Add(aliasField);
-            form.Children.Add(aliasButtons);
+            removeAlias.Margin = new Thickness(8, 0, 0, 0);
+            var aliasHeader = new DockPanel { Margin = new Thickness(0, 8, 0, 6) };
+            DockPanel.SetDock(aliasButtons, Dock.Right);
+            aliasHeader.Children.Add(aliasButtons);
+            aliasHeader.Children.Add(LocalizedText.Bind(new Label
+            {
+                Target = list, Padding = new Thickness(0), FontWeight = FontWeights.SemiBold,
+                VerticalAlignment = VerticalAlignment.Center
+            }, "Content", "Devices.DirectoryAliases"));
+            var aliasDivider = new Border { Height = 1 };
+            aliasDivider.SetResourceReference(Border.BackgroundProperty, "CardBorder");
+            advancedRoutes.Children.Add(aliasDivider);
+            advancedRoutes.Children.Add(aliasHeader);
+            advancedRoutes.Children.Add(list);
+            ScrollViewer.SetHorizontalScrollBarVisibility(list, ScrollBarVisibility.Disabled);
             void RefreshAliases()
             {
-                list.ItemsSource = aliases.Select(alias => $"{alias.DeviceId} · {alias.Directory.Origin.AbsoluteUri} · {alias.Directory.ServerId:D}").ToArray();
-                list.Visibility = aliases.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
-                noAliases.Visibility = aliases.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+                list.ItemsSource = aliases.Select(alias => new TextBlock
+                {
+                    Text = $"{alias.DeviceId} · {alias.Directory.Origin.AbsoluteUri}{Environment.NewLine}{alias.Directory.ServerId:D}",
+                    TextWrapping = TextWrapping.Wrap, FontSize = 12, LineHeight = 18
+                }).ToArray();
+                removeAlias.Visibility = list.Visibility = aliases.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
                 addAlias.IsEnabled = aliases.Count < 15;
                 removeAlias.IsEnabled = false;
             }

@@ -46,10 +46,10 @@ internal sealed partial class SessionWindow
 
     private readonly Button _resetPin = new() { Content = Strings.Get("Viewer.ResetPin"), IsEnabled = false };
     private readonly TabControl _editorTabs = new();
-    private readonly TextBlock _editorTitle = new() { Text = "RelaxDesk", FontSize = 22, FontWeight = FontWeight.Bold };
+    private readonly TextBlock _editorTitle = new() { Text = "RelaxDesk", FontSize = 20, FontWeight = FontWeight.SemiBold };
     private readonly TextBlock _editorSubtitle = new() { Text = Strings.Get("Viewer.WindowTitle"), FontSize = 11.5,
         TextTrimming = TextTrimming.CharacterEllipsis };
-    private readonly StackPanel _editorOptions = new() { Spacing = 12 };
+    private readonly StackPanel _editorOptions = new() { Spacing = 16 };
     private readonly Button _save = new() { Content = Label("Save"), IsVisible = false };
     private readonly TextBox _computerName = new() { MaxLength = 96 };
     private readonly TextBox _additional = new() { AcceptsReturn = true, MinLines = 2, MaxLines = 4, MaxLength = DirectEndpointList.MaximumTextLength };
@@ -68,7 +68,6 @@ internal sealed partial class SessionWindow
     private readonly List<DeviceRelayTarget> _aliases = [];
     private readonly StackPanel _aliasPanel = new() { IsVisible = false, Spacing = 8 };
     private readonly ListBox _aliasList = new() { MaxHeight = 104 };
-    private readonly TextBlock _noAliases = new() { Text = Label("NoDirectoryAliases") };
     private readonly Button _addAlias = new() { Content = Label("AddDirectoryAlias") };
     private readonly Button _removeAlias = new() { Content = Label("RemoveDirectoryAlias") };
 
@@ -133,9 +132,15 @@ internal sealed partial class SessionWindow
 
     private void ConfigureAliases()
     {
-        _aliasPanel.Children.Add(Field(_aliasList, Label("DirectoryAliases")));
-        _aliasPanel.Children.Add(_noAliases);
-        _aliasPanel.Children.Add(new WrapPanel { Children = { _addAlias, _removeAlias } });
+        var actions = new WrapPanel { ItemSpacing = 8, LineSpacing = 6, Children = { _addAlias, _removeAlias } };
+        DockPanel.SetDock(actions, Dock.Right);
+        _aliasPanel.Children.Add(new Border { Height = 1, Background = Brush.Parse(_palette.Border) });
+        _aliasPanel.Children.Add(new DockPanel { Children =
+        {
+            actions, new TextBlock { Text = Label("DirectoryAliases"), FontWeight = FontWeight.SemiBold,
+                TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center }
+        } });
+        _aliasPanel.Children.Add(_aliasList);
         _aliasList.SelectionChanged += (_, _) => _removeAlias.IsEnabled = _aliasList.SelectedIndex >= 0;
         _removeAlias.Click += (_, _) =>
         {
@@ -158,9 +163,13 @@ internal sealed partial class SessionWindow
     private void RefreshAliases()
     {
         _aliasList.ItemsSource = _aliases.Select(alias =>
-            $"{alias.DeviceId} · {alias.Directory.Origin.AbsoluteUri} · {alias.Directory.ServerId:D}").ToArray();
+            new TextBlock
+            {
+                Text = $"{alias.DeviceId} · {alias.Directory.Origin.AbsoluteUri}{Environment.NewLine}{alias.Directory.ServerId:D}",
+                TextWrapping = TextWrapping.Wrap, FontSize = 12, LineHeight = 18
+            }).ToArray();
         _aliasList.IsVisible = _aliases.Count != 0;
-        _noAliases.IsVisible = !_aliasList.IsVisible;
+        _removeAlias.IsVisible = _aliasList.IsVisible;
         _addAlias.IsEnabled = _aliases.Count < 15;
         _removeAlias.IsEnabled = false;
     }
@@ -228,11 +237,11 @@ internal sealed partial class SessionWindow
             _password.PlaceholderText = Strings.Get("Desktop.Password");
             _status.Text = Label("PendingTrustReset");
         };
-        address.Children.Add(Field(_host, Label("HostAddress")));
+        address.Children.Add(Field(_host, Strings.Get("Directory.DirectRouteTitle")));
         var port = Field(_port, Strings.Get("Common.Port"));
         Grid.SetColumn(port, 2);
         address.Children.Add(port);
-        _port.FontWeight = FontWeight.Normal;
+        _host.PlaceholderText = Label("HostAddress");
         _user.MaxLength = PasswordVerifier.MaximumUserNameLength;
         _password.MaxLength = PasswordVerifier.MaximumPasswordLength;
         _user.PlaceholderText = null;
@@ -244,7 +253,7 @@ internal sealed partial class SessionWindow
             { Field(_user, Plain(Strings.Get("Viewer.UserName"))), password } };
         var required = Field(_required, Label("RequiredEndpoint"));
         required.IsVisible = false;
-        var help = new TextBlock { Text = Label("AddressHelp"), FontSize = 12.5, TextWrapping = TextWrapping.Wrap };
+        var help = new TextBlock { Text = Label("AddressHelp"), FontSize = 12, LineHeight = 18, TextWrapping = TextWrapping.Wrap };
         _path.SelectionChanged += (_, _) =>
         {
             required.IsVisible = _path.SelectedIndex == (int)ConnectionPathPreference.SpecifiedDirect;
@@ -255,7 +264,7 @@ internal sealed partial class SessionWindow
         static TabItem Tab(string title, params Control[] fields)
         {
             bool connection = title == Label("ConnectionTab");
-            var form = new StackPanel { Spacing = connection ? 6 : 10, Margin = new(4, 2, 4, 10) };
+            var form = new StackPanel { Spacing = connection ? 0 : 12, Margin = new(4, 8, 4, connection ? 4 : 12) };
 
             foreach (var field in fields) form.Children.Add(field);
             return new TabItem { Header = new TextBlock { Text = title, FontSize = 13 }, Padding = new(17, 3, 13, 9), Content = form };
@@ -276,7 +285,7 @@ internal sealed partial class SessionWindow
         var buttons = new WrapPanel { ItemSpacing = 6, LineSpacing = 4, Children = { choose, _clearRelay } };
         DockPanel.SetDock(buttons, Dock.Right);
         var relayHeader = new DockPanel { Children = { buttons, new TextBlock { Text = Strings.Get("Directory.RelayDevice"), TextWrapping = TextWrapping.Wrap,
-            VerticalAlignment = VerticalAlignment.Center, FontWeight = FontWeight.Bold } } };
+            VerticalAlignment = VerticalAlignment.Center, FontWeight = FontWeight.SemiBold } } };
         _relayCard.Background = Brush.Parse(_palette.Button);
         _relayCard.BorderBrush = Brush.Parse(_palette.Border);
         _relayCard.Child = new StackPanel { Spacing = 3, Children = { _relayName, _relaySummary } };
@@ -286,28 +295,36 @@ internal sealed partial class SessionWindow
         _routes.Background = _credentials.Background = Brushes.Transparent;
         _routes.BorderThickness = _credentials.BorderThickness = new(0);
         _routes.Padding = _credentials.Padding = new(0, 6, 0, 4);
-        _routes.Content = new StackPanel { Spacing = 10, Children = { Field(_additional, Label("AdditionalAddresses")), _recentDirect, required } };
+        _credentials.Margin = new(0, 8, 0, 0);
+        _routes.Content = new StackPanel { Spacing = 10, Children = { Field(_additional, Label("AdditionalAddresses")), _recentDirect, required, _aliasPanel } };
         _savePassword.Content = new TextBlock { Text = Plain(Strings.Get("Viewer.RememberCredentials")), TextWrapping = TextWrapping.Wrap };
         _savePassword.IsCheckedChanged += (_, _) => UpdatePendingHint();
         _credentials.Content = new StackPanel { Spacing = 8, Children = { credentials, _remember, _savePassword, _pendingHint } };
         _credentials.IsExpanded = true;
-        foreach (var field in new Control[] { Field(_computerName, Label("Name")),
-            new TextBlock { Text = Strings.Get("Directory.DualRouteHint"), TextWrapping = TextWrapping.Wrap,
-                FontSize = 12.5, Foreground = Brush.Parse(_palette.Secondary) },
+        var family = Field(_family, Label("AddressPreference"));
+        Grid.SetColumn(family, 2);
+        var preferences = new Grid { ColumnDefinitions = new("*,12,*"), Children =
+            { Field(_path, Label("PathPreference")), family } };
+        var relay = new StackPanel { Spacing = 6, Children =
+        {
             relayHeader, _relayCard,
-            new TextBlock { Text = Strings.Get("Directory.DirectRouteTitle"), FontWeight = FontWeight.Bold },
-            address, Field(_path, Label("PathPreference")), Field(_family, Label("AddressPreference")), help, _routes })
+            new TextBlock { Text = Strings.Get("Directory.DualRouteHint"), TextWrapping = TextWrapping.Wrap,
+                FontSize = 12, LineHeight = 18, Foreground = Brush.Parse(_palette.Secondary) }
+        } };
+        var routing = new StackPanel { Spacing = 6, Children = { preferences, help } };
+        foreach (var field in new Control[] { Field(_computerName, Label("Name")), address, routing,
+            new Border { Height = 1, Background = Brush.Parse(_palette.Border) }, relay })
             _editorOptions.Children.Add(field);
         ConfigureAliases();
-        _editorTabs.Items.Add(Tab(Label("ConnectionTab"), _editorOptions, _credentials, _aliasPanel));
+        _editorTabs.Items.Add(Tab(Label("ConnectionTab"), _editorOptions, _credentials, _routes));
         _editorTabs.Items.Add(Tab(Strings.Get("Viewer.TabDisplay"), DisplayOptions()));
         _editorTabs.Items.Add(Tab(Strings.Get("Viewer.TabAdvanced"), AdvancedOptions()));
-        var card = new Border { CornerRadius = new(8), BorderThickness = new(1), Margin = new(20, 14, 20, 8),
+        var card = new Border { CornerRadius = new(8), BorderThickness = new(1), Margin = new(20, 14, 20, 14),
             Padding = new(4), Background = Brush.Parse(_palette.Surface), BorderBrush = Brush.Parse(_palette.Border), Child = _editorTabs };
-        var scroll = new ScrollViewer { Content = card, AllowAutoHide = false };
+        var scroll = new ScrollViewer { Content = card, AllowAutoHide = true };
         scroll.Resources["ScrollBarSize"] = 10d;
         StyleEditorScroll(scroll);
-        var header = new Border { Height = 78, Background = Brush.Parse(_palette.Surface),
+        var header = new Border { Height = 66, Background = Brush.Parse(_palette.Surface),
             BorderBrush = Brush.Parse(_palette.Border), BorderThickness = new(0, 0, 0, 1), Padding = new(24, 0),
             Child = new DockPanel { Children = { _logo, new StackPanel { Margin = new(12, 0, 0, 0),
                 VerticalAlignment = VerticalAlignment.Center, Children = { _editorTitle, _editorSubtitle } } } } };
@@ -322,7 +339,7 @@ internal sealed partial class SessionWindow
         };
         var footer = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right, ItemSpacing = 8, LineSpacing = 4,
             Children = { cancel, _save, _connect } };
-        var footerBar = new Border { Padding = new(24, 12, 24, 30), BorderThickness = new(0, 1, 0, 0),
+        var footerBar = new Border { Padding = new(24, 14), BorderThickness = new(0, 1, 0, 0),
             BorderBrush = Brush.Parse(_palette.Border), Background = Brush.Parse(_palette.Layer), Child = footer };
         foreach (var button in new[] { cancel, _save, _resetPin, choose, _clearRelay })
         {
@@ -330,7 +347,7 @@ internal sealed partial class SessionWindow
             button.HorizontalContentAlignment = HorizontalAlignment.Center;
         }
         _connect.Padding = new(15, 5);
-        _save.MinWidth = 56;
+        _save.MinWidth = cancel.MinWidth = 82;
         _editorTabs.FontSize = 13;
         void UpdateTabLayout()
         {
@@ -359,7 +376,7 @@ internal sealed partial class SessionWindow
             });
         };
         UpdateTabLayout();
-        _editorOptions.Spacing = 9;
+        _logo.Width = _logo.Height = 34;
         var inputBorder = new SolidColorBrush(Color.Parse(_palette.Surface == "#FFFFFF" ? "#D6D6D6" : _palette.Border));
         var accent = Color.Parse(_palette.Accent);
         var focus = new LinearGradientBrush
@@ -393,13 +410,10 @@ internal sealed partial class SessionWindow
         card.Resources["ButtonBorderBrushDisabled"] = inputBorder;
         card.Resources["ButtonBackgroundDisabled"] = Brush.Parse(_palette.Surface);
         _path.BorderBrush = _family.BorderBrush = inputBorder;
-        _path.FontWeight = _family.FontWeight = FontWeight.Bold;
-        _relaySummary.FontWeight = FontWeight.Bold;
-        _computerName.FontWeight = _port.FontWeight = FontWeight.SemiBold;
+        _path.FontWeight = _family.FontWeight = FontWeight.Normal;
+        _relaySummary.FontWeight = FontWeight.Normal;
+        _computerName.FontWeight = _port.FontWeight = FontWeight.Normal;
         _computerName.Padding = _port.Padding = _host.Padding = new(12, 6, 8, 5);
-        relayHeader.Margin = new(0, 3, 0, -3);
-        _relayCard.Margin = new(0, 0, 0, 3);
-        _clearRelay.Margin = new(4, 0, 0, 0);
         _connect.FontWeight = FontWeight.Bold;
         _connect.MinHeight = cancel.MinHeight = _save.MinHeight = choose.MinHeight = _clearRelay.MinHeight = _resetPin.MinHeight = 32;
         _connect.MinWidth = 99;
@@ -461,7 +475,7 @@ internal sealed partial class SessionWindow
             return false;
         }
 
-        _save.IsEnabled = _connect.IsEnabled = _editorOptions.IsEnabled = false;
+        _save.IsEnabled = _connect.IsEnabled = _routes.IsEnabled = _editorOptions.IsEnabled = false;
         try
         {
             string name = _computerName.Text?.Trim() ?? "";
@@ -561,6 +575,6 @@ internal sealed partial class SessionWindow
             _status.Text = Label("StorageError");
             return false;
         }
-        finally { _save.IsEnabled = _connect.IsEnabled = _editorOptions.IsEnabled = true; }
+        finally { _save.IsEnabled = _connect.IsEnabled = _routes.IsEnabled = _editorOptions.IsEnabled = true; }
     }
 }

@@ -26,7 +26,7 @@ internal sealed partial class SessionWindow
     private readonly Border _chrome = new();
     private readonly TextBlock _endpoint = new() { FontWeight = FontWeight.SemiBold,
         VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
-    private readonly Flyout _sessionMenu = new();
+    private readonly Flyout _sessionMenu = new() { Placement = PlacementMode.BottomEdgeAlignedLeft, FlyoutPresenterClasses = { "sessionMenu" } };
 
     private readonly Border _toolbarSlot = new();
     private readonly Popup _floating = new() { Placement = PlacementMode.BottomEdgeAlignedLeft, IsLightDismissEnabled = false };
@@ -70,7 +70,17 @@ internal sealed partial class SessionWindow
 
     private nint SessionCommandMessage(nint hwnd, uint message, nint command, nint data, ref bool handled)
     {
-        if (message == 0x0112 && (command & 0xFFF0) == SessionCommand)
+        // Handle caption double-click and the maximize button before Windows changes the restore bounds.
+        if (message == 0x0112 && (command & 0xFFF0) == 0xF030 && _toolbarActive && WindowState == WindowState.Normal)
+        {
+            handled = true;
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (_toolbarActive && IsVisible && WindowState == WindowState.Normal)
+                    WindowState = WindowState.FullScreen;
+            });
+        }
+        else if (message == 0x0112 && (command & 0xFFF0) == SessionCommand)
         {
             handled = true;
             Dispatcher.UIThread.Post(() => _video.FocusToolbar?.Invoke());
@@ -81,24 +91,40 @@ internal sealed partial class SessionWindow
     private static Flyout SessionSubmenu(Control content) => new()
     {
         Placement = PlacementMode.RightEdgeAlignedTop,
-        Content = new ScrollViewer { Content = content, MaxHeight = 420, Width = 272 }
+        FlyoutPresenterClasses = { "sessionMenu" },
+        Content = new ScrollViewer { Content = content, MaxHeight = 500, MinWidth = 198, MaxWidth = 400,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled }
     };
 
     private static Button SessionItem(Button button, string icon)
     {
         button.Background = Brushes.Transparent;
+        button.BorderThickness = new(0);
+        button.HorizontalAlignment = HorizontalAlignment.Stretch;
+        if (button is ToggleButton) button.Classes.Add("sessionCheck");
         button.HorizontalContentAlignment = HorizontalAlignment.Stretch;
-        button.Padding = new(8, 4);
+        button.Padding = new(11, 4, 9, 4);
+        button.Margin = new(4, 1);
+        button.MinHeight = 32;
+        button.CornerRadius = new(4);
+        button.FontSize = 13;
+        button.VerticalContentAlignment = VerticalAlignment.Center;
         if (button.Flyout is PopupFlyoutBase popup) popup.Placement = PlacementMode.RightEdgeAlignedTop;
         button.ContentTemplate = new Avalonia.Controls.Templates.FuncDataTemplate<string>((label, _) =>
         {
             var row = new DockPanel();
-            var symbol = Glyph(icon, 16);
-            symbol.Margin = new(0, 0, 12, 0);
+            var symbol = Glyph(icon, icon is "" or "\uE73E" ? 12 : 16);
+            symbol.Width = 16;
+            symbol.Margin = new(0, 0, 10, 0);
+            if (button is ToggleButton toggle)
+                symbol.Bind(TextBlock.TextProperty, toggle.GetObservable(ToggleButton.IsCheckedProperty,
+                    value => value == true ? "\uE73E" : icon));
             row.Children.Add(symbol);
             if (button.Flyout is not null)
             {
                 var arrow = Glyph("\uE76C", 10);
+                arrow.Opacity = .9;
+                arrow.Margin = new(8, 0, 0, 0);
                 DockPanel.SetDock(arrow, Dock.Right);
                 row.Children.Add(arrow);
             }
@@ -109,14 +135,146 @@ internal sealed partial class SessionWindow
         return button;
     }
 
+    private static void ConfigureSessionNavigation(StackPanel controls, Flyout parent, bool nested = false)
+    {
+        var hover = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
+        Button? pending = null;
+        void SwitchTo(Button row, bool pointer = false)
+        {
+            foreach (var other in controls.Children.OfType<Button>())
+                if (other != row && other.Flyout is { IsOpen: true } current) current.Hide();
+            if (row.IsEffectivelyEnabled && row.Flyout is PopupFlyoutBase { IsOpen: false } next)
+            {
+                next.ShowMode = pointer ? FlyoutShowMode.Transient : FlyoutShowMode.Standard;
+                next.ShowAt(row);
+            }
+        }
+        hover.Tick += (_, _) =>
+        {
+            hover.Stop();
+            if (!parent.IsOpen || pending is not { IsPointerOver: true } row) return;
+            SwitchTo(row, pointer: true);
+        };
+        parent.Closed += (_, _) =>
+        {
+            hover.Stop();
+            pending = null;
+            foreach (var row in controls.Children.OfType<Button>()) row.Flyout?.Hide();
+        };
+        foreach (var row in controls.Children.OfType<Button>()) Register(row);
+        controls.Children.CollectionChanged += (_, e) =>
+        {
+            if (e.NewItems is not null)
+                foreach (var row in e.NewItems.OfType<Button>()) Register(row);
+        };
+
+        void Register(Button row)
+        {
+            row.PointerEntered += (_, _) =>
+            {
+                hover.Stop();
+                pending = row;
+                hover.Start();
+            };
+            row.PointerExited += (_, _) =>
+            {
+                if (pending != row) return;
+                hover.Stop();
+                pending = null;
+            };
+            row.KeyDown += (_, e) =>
+            {
+                hover.Stop();
+                if (e.Key == Key.Right && row.Flyout is not null)
+                {
+                    SwitchTo(row);
+                    e.Handled = true;
+                }
+                else if (e.Key is Key.Up or Key.Down)
+                {
+                    var enabled = controls.Children.OfType<Button>()
+                        .Where(item => item.IsVisible && item.IsEffectivelyEnabled).ToList();
+                    if (enabled.Count == 0) return;
+                    int step = e.Key == Key.Down ? 1 : -1;
+                    var next = enabled[(enabled.IndexOf(row) + step + enabled.Count) % enabled.Count];
+                    row.Flyout?.Hide();
+                    next.Focus(NavigationMethod.Directional);
+                    e.Handled = true;
+                }
+            };
+            if (row.Flyout is not PopupFlyoutBase popup) return;
+            row.DetachedFromVisualTree += (_, _) => popup.Hide();
+            TextOptions.SetTextRenderingMode(row, TextRenderingMode.Antialias);
+            popup.HorizontalOffset = -7;
+            popup.VerticalOffset = popup is MenuFlyout && !nested ? -6 : -5;
+            popup.OverlayInputPassThroughElement = controls;
+            popup.Opened += (_, _) => row.Classes.Set("submenuOpen", true);
+            popup.Closed += (_, _) =>
+            {
+                popup.ShowMode = FlyoutShowMode.Standard;
+                row.Classes.Set("submenuOpen", false);
+            };
+            if (popup is MenuFlyout menu)
+            {
+                menu.FlyoutPresenterClasses.Add("sessionChoices");
+                if (nested)
+                {
+                    menu.FlyoutPresenterClasses.Add("sessionNested");
+                    void ReturnToParent(object? sender, KeyEventArgs e)
+                    {
+                        if (e.Key is not (Key.Left or Key.Escape)) return;
+                        menu.Hide();
+                        row.Focus(NavigationMethod.Directional);
+                        e.Handled = true;
+                    }
+                    foreach (var item in menu.Items.OfType<MenuItem>()) item.KeyDown += ReturnToParent;
+                    // Device enumeration can add entries after the flyout has opened.
+                    menu.Items.CollectionChanged += (_, change) =>
+                    {
+                        if (change.NewItems is null) return;
+                        foreach (var item in change.NewItems.OfType<MenuItem>()) item.KeyDown += ReturnToParent;
+                    };
+                }
+                menu.Opening += (_, _) =>
+                {
+                    foreach (var item in menu.Items.OfType<MenuItem>())
+                    {
+                        TextOptions.SetTextRenderingMode(item, TextRenderingMode.Antialias);
+                        foreach (var choice in item.Items.OfType<MenuItem>())
+                            TextOptions.SetTextRenderingMode(choice, TextRenderingMode.Antialias);
+                        if (item.ToggleType == MenuItemToggleType.None)
+                            item.Icon ??= new Border { Width = 16 };
+                    }
+                };
+            }
+            else if (popup is Flyout { Content: Control content })
+            {
+                TextOptions.SetTextRenderingMode(content, TextRenderingMode.Antialias);
+                content.KeyDown += (_, e) =>
+                {
+                    if (e.Key != Key.Escape && (e.Key != Key.Left || e.Source is TextBox)) return;
+                    popup.Hide();
+                    row.Focus(NavigationMethod.Directional);
+                    e.Handled = true;
+                };
+            }
+
+        }
+    }
     private Control BuildToolbar(Button full, StackPanel controls)
     {
-        static void Caption(Button button, string icon, string key)
+        void Caption(Button button, string icon, string key, int size = 14)
         {
-            button.Content = Glyph(icon, 15);
-            button.Width = 40;
-            button.Height = 36;
+            button.Content = Glyph(icon, size);
+            button.Width = 38;
+            button.Margin = new(1, 0);
+            button.CornerRadius = new(4);
+            button.Focusable = false;
+            button.VerticalAlignment = VerticalAlignment.Center;
+            button.Height = 32;
+            button.Padding = new(0);
             button.Background = Brushes.Transparent;
+            button.BorderThickness = new(0);
             button.HorizontalContentAlignment = HorizontalAlignment.Center;
             button.VerticalContentAlignment = VerticalAlignment.Center;
             button.IsVisible = true;
@@ -129,21 +287,37 @@ internal sealed partial class SessionWindow
         controls.Children.Insert(0, SessionItem(enterFull, "\uE740"));
         controls.Children.Add(SessionItem(disconnect, "\uE8BB"));
         _sessionMenu.Opened += (_, _) => enterFull.IsVisible = disconnect.IsVisible = !_floating.IsOpen;
-        foreach (var control in controls.Children) control.HorizontalAlignment = HorizontalAlignment.Stretch;
-        _sessionMenu.Content = new ScrollViewer { MaxHeight = 470, Width = 310, Content = controls,
-            HorizontalScrollBarVisibility = ScrollBarVisibility.Auto };
+        foreach (var control in controls.Children)
+        {
+            control.HorizontalAlignment = HorizontalAlignment.Stretch;
+            if (control is Separator separatorRow)
+            {
+                separatorRow.Height = 1;
+                separatorRow.Margin = new(0, 4);
+                separatorRow.Background = Brush.Parse(_palette.Border);
+            }
+        }
+        _sessionMenu.Content = new ScrollViewer { MaxHeight = 560, MinWidth = 280, MaxWidth = 360, Content = controls,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
+        TextOptions.SetTextRenderingMode(controls, TextRenderingMode.Antialias);
+        TextOptions.SetTextRenderingMode(_chrome, TextRenderingMode.Antialias);
+        _endpoint.FontSize = 12;
+        _sessionMenu.Opening += (_, _) => _sessionMenu.VerticalOffset = _floating.IsOpen ? 4 : 0;
         var menu = new Button { Flyout = _sessionMenu };
         var minimize = _minimizeButton = new Button();
         Caption(_pin, _savedPin ? "\uE840" : "\uE718", _savedPin ? "Ui.SessionToolbar.Text147" : "Ui.SessionToolbar.Text157");
+        _pin.Classes.Add("sessionPin");
+        ConfigureSessionNavigation(controls, _sessionMenu);
         Caption(menu, "\uE712", "Ui.SessionToolbar.Text091");
-        Caption(minimize, "\uE921", "Ui.SessionToolbar.Text306");
+        Caption(minimize, "\uE921", "Ui.SessionToolbar.Text306", 10);
         Caption(full, "\uE740", "Ui.SessionToolbar.Text116");
-        Caption(_stop, "\uE8BB", "Viewer.Disconnect");
+        Caption(_stop, "\uE8BB", "Viewer.Disconnect", 10);
+        _stop.Classes.Add("sessionDisconnect");
         minimize.Click += (_, _) => WindowState = WindowState.Minimized;
         _pin.IsCheckedChanged += (_, _) =>
         {
             _savedPin = _pin.IsChecked == true;
-            _pin.Content = Glyph(_savedPin ? "\uE840" : "\uE718", 15);
+            _pin.Content = Glyph(_savedPin ? "\uE840" : "\uE718", 14);
             ToolbarLabel(_pin, _savedPin ? "Ui.SessionToolbar.Text147" : "Ui.SessionToolbar.Text157");
             ExpandToolbar();
             ScheduleCollapse();
@@ -178,12 +352,7 @@ internal sealed partial class SessionWindow
         {
             if (_toolbarActive && WindowState == WindowState.FullScreen) PlaceToolbar();
         };
-        _sessionMenu.Closed += (_, _) =>
-        {
-            foreach (var button in controls.Children.OfType<Button>())
-                if (button.Flyout is { IsOpen: true } submenu) submenu.Hide();
-            ScheduleCollapse();
-        };
+        _sessionMenu.Closed += (_, _) => ScheduleCollapse();
         _video.FocusToolbar = () =>
         {
             if (!_toolbarActive || !_chrome.IsEnabled || _sessionMenu.IsOpen || !IsVisible) return;
@@ -192,11 +361,12 @@ internal sealed partial class SessionWindow
             _chrome.Height = ToolbarHeight;
             _sessionMenu.ShowAt(_floating.IsOpen ? menu : _toolbarSlot);
         };
-        Border Divider() => new() { Width = 1, Height = 18, Margin = new(3, 0), Background = Brush.Parse(_palette.Border) };
-        var commands = new StackPanel { Orientation = Orientation.Horizontal, Children = { Divider(), menu, minimize, full, _stop } };
+        Border Divider() => new() { Width = 1, Height = 16, Margin = new(4, 0), Background = Brush.Parse(_palette.Border) };
+        var commands = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Children = { Divider(), menu, minimize, full, _stop } };
         Grid.SetColumn(_endpoint, 1);
         var device = new Grid { ColumnDefinitions = new("Auto,*"), HorizontalAlignment = HorizontalAlignment.Center,
-            MaxWidth = 240, Children = { new Border { Width = 7, Height = 7, CornerRadius = new(4),
+            VerticalAlignment = VerticalAlignment.Center, Margin = new(8, 0),
+            MaxWidth = 260, Children = { new Border { Width = 7, Height = 7, CornerRadius = new(4),
                 Background = Brush.Parse("#0F8A45"), Margin = new(0, 1, 8, 0), VerticalAlignment = VerticalAlignment.Center }, _endpoint } };
         _endpoint.TextAlignment = TextAlignment.Center;
         var region = new Border { Background = Brushes.Transparent, ClipToBounds = true, Child = device };
@@ -240,18 +410,28 @@ internal sealed partial class SessionWindow
         };
         _showHud.IsCheckedChanged += (_, _) =>
         {
-            _hud.IsVisible = _showHud.IsChecked == true;
+            bool enabled = _showHud.IsChecked == true;
+            _hud.IsVisible = enabled;
+            _hud.Background = Brush.Parse(_palette.Layer);
+            _hud.Foreground = Brush.Parse(_palette.Secondary);
+            _sessionMenu.Hide();
             UpdateToolbarVisibility();
-            _chrome.Height = ToolbarHeight;
+            ExpandToolbar();
             ScheduleCollapse();
         };
         _chrome.ClipToBounds = true;
         _chrome.Height = ToolbarHeight;
         _chrome.MaxWidth = 480;
         _chrome.Background = Brush.Parse(_palette.Surface);
+        Resources["SessionSurface"] = Brush.Parse(_palette.Surface);
+        Resources["SessionBorder"] = Brush.Parse(_palette.Border);
+        Resources["SessionText"] = Brush.Parse(_palette.Text);
+        Resources["SessionHover"] = Brush.Parse(_palette.Hover);
+        Resources["SessionAccent"] = Brush.Parse(_palette.AccentText);
         _chrome.CornerRadius = new(0, 0, 8, 8);
         _chrome.BorderThickness = new(1, 0, 1, 1);
         _chrome.BorderBrush = Brush.Parse(_palette.Border);
+        _chrome.BoxShadow = BoxShadows.Parse("0 4 16 0 #28000000");
         _chrome.IsVisible = false;
         _status.Margin = new(12, 4);
         _status.IsVisible = !string.IsNullOrWhiteSpace(_status.Text);
@@ -263,17 +443,19 @@ internal sealed partial class SessionWindow
         _floating.PlacementTarget = _toolbarSlot;
         _toolbarSlot.Child = _chrome;
         SizeChanged += (_, _) => PositionToolbar();
+        ConfigureSessionPresentation(this, () => _toolbarActive);
         PropertyChanged += (_, e) =>
         {
             if (e.Property != WindowStateProperty) return;
+
             bool fullscreen = WindowState == WindowState.FullScreen;
             region.Cursor = fullscreen ? resize : null;
-            full.Content = Glyph(fullscreen ? "\uE73F" : "\uE740", 15);
+            full.Content = Glyph(fullscreen ? "\uE73F" : "\uE740", 14);
             ToolbarLabel(full, fullscreen ? "Ui.SessionToolbar.Text473" : "Ui.SessionToolbar.Text116");
             if (_toolbarActive) PlaceToolbar();
         };
         Closed += (_, _) => SetToolbar(false);
-        return new StackPanel { Children = { _toolbarSlot, _floating, _status, _fileStatus, _micStatus } };
+        return new StackPanel { Children = { _toolbarSlot, _floating, _status } };
     }
 
     private void ExpandToolbar()
@@ -290,9 +472,43 @@ internal sealed partial class SessionWindow
         if (_chrome.Child is { } child) child.Opacity = 0;
     }
 
+    internal static void ConfigureSessionPresentation(Window window, Func<bool> active)
+    {
+        bool restoreFullScreen = false;
+        window.PropertyChanged += (_, e) =>
+        {
+            if (e.Property != WindowStateProperty) return;
+            var state = window.WindowState;
+            if (state == WindowState.Minimized)
+            {
+                restoreFullScreen = active() && (restoreFullScreen || e.OldValue is WindowState.FullScreen);
+                return;
+            }
+            // Shell maximization may bypass WM_SYSCOMMAND. Let the native resize finish first.
+            bool promote = state == WindowState.Maximized || (restoreFullScreen && state == WindowState.Normal);
+            // Win32 may briefly report Normal while entering Minimized.
+            if (!promote || !active())
+            {
+                restoreFullScreen = false;
+                return;
+            }
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (!active() || !window.IsVisible || window.WindowState != state) return;
+                if (state == WindowState.Maximized) window.WindowState = WindowState.Normal;
+                window.WindowState = WindowState.FullScreen;
+            });
+        };
+    }
+
     private void SetToolbar(bool active)
     {
         _toolbarActive = active;
+        if (active && WindowState == WindowState.Maximized)
+        {
+            WindowState = WindowState.Normal;
+            WindowState = WindowState.FullScreen;
+        }
         UpdateSessionCommand(active);
         ExpandToolbar();
         _baseEndpoint = _selectedLogin?.Name ?? (_draftRelay is not null ? Strings.Get("Desktop.Relay") : _host.Text ?? "");
@@ -326,10 +542,7 @@ internal sealed partial class SessionWindow
 
     private void UpdateStatusVisibility()
     {
-        var text = _status.Text;
-        bool normal = text == Strings.Get("Desktop.Connected") || text == Strings.Get("Desktop.Bitmap");
-        _status.IsVisible = !string.IsNullOrWhiteSpace(text) && (!_toolbarActive ||
-            (WindowState != WindowState.FullScreen && !normal));
+        _status.IsVisible = !_toolbarActive && !string.IsNullOrWhiteSpace(_status.Text);
     }
 
     private void UpdateToolbarVisibility()
@@ -337,7 +550,7 @@ internal sealed partial class SessionWindow
         bool fullscreen = WindowState == WindowState.FullScreen;
         _pin.IsVisible = fullscreen;
         if (_minimizeButton is not null) _minimizeButton.IsVisible = fullscreen;
-        _chrome.IsVisible = _toolbarActive && (fullscreen || _hud.IsVisible || _systemMenu == 0);
+        _chrome.IsVisible = _toolbarActive && (fullscreen || _hud.IsVisible);
     }
 
     private void PlaceToolbar()

@@ -1,4 +1,5 @@
 using Avalonia.Controls;
+using Avalonia.Media;
 using Avalonia.Interactivity;
 using RelaxDesk.Core.Localization;
 using RelaxDesk.Windows.Audio;
@@ -62,8 +63,10 @@ internal sealed class MicrophoneDevices
             var item = new MenuItem
             {
                 Header = new TextBlock { Text = name },
-                Icon = id == owner.DeviceId ? new TextBlock { Text = "✓" } : null
+                ToggleType = MenuItemToggleType.CheckBox,
+                IsChecked = id == owner.DeviceId
             };
+            TextOptions.SetTextRenderingMode(item, TextRenderingMode.Antialias);
             item.Click += (_, _) =>
             {
                 if (generation != _generation || !ReferenceEquals(owner, _owner)) return;

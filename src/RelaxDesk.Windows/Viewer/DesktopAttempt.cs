@@ -1381,6 +1381,7 @@ internal sealed partial class DesktopAttempt(SessionClient client, NativeVideoSu
                 Submitted++;
                 Metrics.Frame(0);
                 Metrics.Add("video_submit_latency", Stopwatch.GetElapsedTime(receivedAt).TotalMilliseconds);
+                client.Latency.Presented(frame, receivedAt);
                 client.ReportVideoPresentation(frame);
                 FrameForVerification?.Invoke(client, frame, !bitmapMode, output.Transport, _settings?.Current);
                 if (SubmissionForVerification is { } verify && client.ReadConfirmedPaths() is { } paths)

@@ -16,6 +16,10 @@ internal sealed partial class StatisticsWindow
             _tabs.Items.Count != 4 || _values[0].Text == "—" || FullReport?.Contains(address) != true ||
             string.IsNullOrWhiteSpace(ShareReport) || !ShareReport.Contains("P95"))
             throw new IOException("Incomplete statistics sample");
+        if (_address.Text?.Contains(address) != true || string.IsNullOrWhiteSpace(_path.Text) ||
+            _notes.Any(note => string.IsNullOrWhiteSpace(note.Text)) || _chips.Count != 4 ||
+            _performance.Text?.Contains(Strings.Get("Latency.Stages")) != true)
+            throw new IOException("Incomplete statistics header, metrics or latency stages");
         const string encoderName = "fixture-private-encoder";
         if (!FullReport.Contains(encoderName) || sample.PresentedVideo is not { Sequence: 1, Encoder.FrameRateLimit: 30,
                 CaptureSize: { Width: 320, Height: 180 } } || sample.PresentationSize is not { Width: > 0, Height: > 0 })
@@ -45,7 +49,9 @@ internal sealed partial class StatisticsWindow
                 CheckPath(new(SessionPath.DirectQuic, SessionPath.DirectTcp), 2, false);
                 if (sample.Paths.HasValue) _topology.ShowPaths(sample.Paths.Value);
             }
-            if (_tabs.SelectedIndex != i || _tabs.Bounds.Height < 100) throw new IOException("Statistics tab layout failed");
+            if (_tabs.SelectedIndex != i || _tabs.Bounds.Height < 100 ||
+                _close.Bounds.Width < 1 || _actions.Bounds.Width > Bounds.Width ||
+                _tabs.Items.OfType<TabItem>().Any(tab => tab.Bounds.Width < 1)) throw new IOException("Statistics tab layout failed");
         }
         var path = Path.Combine(directory, "statistics.zip");
         await SaveBundle(path, sample);

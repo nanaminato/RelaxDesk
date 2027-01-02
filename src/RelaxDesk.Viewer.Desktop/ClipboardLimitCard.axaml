@@ -8,17 +8,17 @@
           Padding="16,14,14,14"
           BoxShadow="0 4 18 0 #38000000">
     <DockPanel>
-      <Border DockPanel.Dock="Left"
+      <Border x:Name="_badge" DockPanel.Dock="Left"
               Width="34"
               Height="34"
               CornerRadius="17"
               Margin="0,0,12,0"
               Background="#FFF1CC"
               VerticalAlignment="Top">
-        <TextBlock Text="&#xE7BA;"
+        <TextBlock x:Name="_warning" Text="&#xE7BA;"
                    FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
                    FontSize="15"
-                   Foreground="#A15C00"
+
                    HorizontalAlignment="Center"
                    VerticalAlignment="Center" />
       </Border>
@@ -38,8 +38,8 @@
                    HorizontalAlignment="Center"
                    VerticalAlignment="Center" />
       </Button>
-      <StackPanel>
-        <TextBlock x:Name="_title" FontWeight="SemiBold" TextWrapping="Wrap" />
+      <StackPanel VerticalAlignment="Center">
+        <TextBlock x:Name="_title" FontSize="13.5" FontWeight="SemiBold" TextWrapping="Wrap" />
         <TextBlock x:Name="_body" FontSize="12" TextWrapping="Wrap" Margin="0,4,0,0" />
       </StackPanel>
     </DockPanel>
