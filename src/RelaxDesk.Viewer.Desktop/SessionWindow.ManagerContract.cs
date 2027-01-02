@@ -14,6 +14,12 @@ internal sealed partial class SessionWindow
     [System.Runtime.InteropServices.DllImport("user32.dll")]
     private static extern bool IsWindowEnabled(nint hwnd);
 
+    [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "SendMessageW")]
+    private static extern nint SendWindowCommand(nint hwnd, uint message, nint command, nint data);
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern uint GetMenuState(nint menu, uint id, uint flags);
+
     private sealed partial class LimitNotice
     {
         internal static async Task Verify(SessionWindow owner)
@@ -858,7 +864,17 @@ internal sealed partial class SessionWindow
             await VerifyViewport(editor);
             editor.SetToolbar(true);
             await Task.Delay(100);
-            if (editor._chrome.Bounds.Height != 40) throw new InvalidOperationException("Toolbar layout failed");
+            var systemMenu = editor._systemMenu;
+            editor._status.Text = Strings.Get("Desktop.Connected");
+            if (systemMenu == 0 || GetMenuState(systemMenu, SessionCommand, 0) == uint.MaxValue ||
+                editor._chrome.IsVisible || editor._status.IsVisible || editor._toolbarSlot.Bounds.Height > 0)
+                throw new IOException("Windowed desktop lost the system menu or retained the toolbar");
+            SendWindowCommand(editor.TryGetPlatformHandle()!.Handle, 0x0112, SessionCommand, 0);
+            await Task.Delay(200);
+            if (!editor._sessionMenu.IsOpen) throw new IOException("Window menu did not open the session commands");
+            editor._sessionMenu.Hide();
+            editor._status.Text = Strings.Get("Desktop.DisplayMissing");
+            if (!editor._status.IsVisible) throw new IOException("Windowed display warning hidden");
             editor._videoSlot.Child = editor._video;
             editor._video.IsVisible = true;
             editor.WindowState = WindowState.FullScreen;
@@ -888,7 +904,7 @@ internal sealed partial class SessionWindow
             var right = editor.PointToScreen(new Point(editor.Bounds.Width, 0));
             if (Math.Abs(corner.X - right.X) > 2 || Math.Abs(corner.Y - right.Y) > 2)
                 throw new InvalidOperationException($"Overlay outside top edge {corner} vs {right}");
-            editor._sessionMenu.ShowAt(editor._chrome);
+            editor._video.FocusToolbar?.Invoke();
             await Task.Delay(100);
             if (!editor._sessionMenu.IsOpen) throw new InvalidOperationException("Session menu failed");
             var keys = editor._remoteShortcuts.Items.OfType<MenuItem>().Select(item => item.Tag).ToArray();
@@ -916,6 +932,9 @@ internal sealed partial class SessionWindow
             if (editor._floating.IsOpen || TopLevel.GetTopLevel(editor._chrome) != editor)
                 throw new InvalidOperationException("Toolbar not restored");
             editor.SetToolbar(false);
+            if (GetMenuState(systemMenu, SessionCommand, 0) != uint.MaxValue)
+                throw new IOException("Session command remained after disconnect");
+            Console.WriteLine("PASS windowed session system menu, warnings, fullscreen shortcut and command removal");
             editor._videoSlot.Child = null;
             editor.Close();
             var saved = library.Load().Single(item => item.Id == original.Id);

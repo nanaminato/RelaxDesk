@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
@@ -33,6 +34,46 @@ internal sealed partial class SessionWindow
     private double _toolbarPosition = .5;
     private bool _toolbarActive;
 
+    // WM_SYSCOMMAND reserves the low four bits and values from 0xF000 up.
+    private const int SessionCommand = 0x1D00;
+    private nint _systemMenu;
+
+    [DllImport("user32.dll")]
+    private static extern nint GetSystemMenu(nint hwnd, bool revert);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern bool AppendMenuW(nint menu, uint flags, nuint id, string label);
+
+    [DllImport("user32.dll")]
+    private static extern bool RemoveMenu(nint menu, uint position, uint flags);
+
+    private void UpdateSessionCommand(bool active)
+    {
+        if (active == (_systemMenu != 0)) return;
+        if (!active)
+        {
+            Win32Properties.RemoveWndProcHookCallback(this, SessionCommandMessage);
+            RemoveMenu(_systemMenu, SessionCommand, 0);
+            _systemMenu = 0;
+            return;
+        }
+        if (TryGetPlatformHandle()?.Handle is not { } hwnd || hwnd == 0) return;
+        var menu = GetSystemMenu(hwnd, false);
+        if (menu == 0 || !AppendMenuW(menu, 0, SessionCommand, Strings.Get("Ui.SessionToolbar.Text091") + "\tCtrl+Alt+Home")) return;
+        _systemMenu = menu;
+        Win32Properties.AddWndProcHookCallback(this, SessionCommandMessage);
+    }
+
+    private nint SessionCommandMessage(nint hwnd, uint message, nint command, nint data, ref bool handled)
+    {
+        if (message == 0x0112 && (command & 0xFFF0) == SessionCommand)
+        {
+            handled = true;
+            Dispatcher.UIThread.Post(() => _video.FocusToolbar?.Invoke());
+        }
+        return 0;
+    }
+
     private Control BuildToolbar(Button full, StackPanel controls)
     {
         static void Caption(Button button, string icon, string key)
@@ -46,6 +87,13 @@ internal sealed partial class SessionWindow
             button.IsVisible = true;
             ToolbarLabel(button, key);
         }
+        var enterFull = new Button { Content = Strings.Get("Ui.SessionToolbar.Text116") };
+        enterFull.Click += (_, _) => { _sessionMenu.Hide(); _video.ToggleFullscreen?.Invoke(); };
+        var disconnect = new Button { Content = Strings.Get("Viewer.Disconnect") };
+        disconnect.Click += (_, _) => { _sessionMenu.Hide(); Disconnect(); };
+        controls.Children.Insert(0, enterFull);
+        controls.Children.Add(disconnect);
+        _sessionMenu.Opened += (_, _) => enterFull.IsVisible = disconnect.IsVisible = !_floating.IsOpen;
         foreach (var control in controls.Children) control.HorizontalAlignment = HorizontalAlignment.Stretch;
         _sessionMenu.Content = new ScrollViewer { MaxHeight = 470, Width = 310, Content = controls,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Auto };
@@ -83,7 +131,14 @@ internal sealed partial class SessionWindow
         };
         _chrome.PointerExited += (_, _) => { _reveal.Stop(); ScheduleCollapse(); };
         _sessionMenu.Closed += (_, _) => ScheduleCollapse();
-        _video.FocusToolbar = () => { _collapse.Stop(); _chrome.Height = ToolbarHeight; menu.Focus(); };
+        _video.FocusToolbar = () =>
+        {
+            if (!_toolbarActive || !_chrome.IsEnabled || _sessionMenu.IsOpen || !IsVisible) return;
+            _current?.Release();
+            _collapse.Stop();
+            _chrome.Height = ToolbarHeight;
+            _sessionMenu.ShowAt(_floating.IsOpen ? menu : _toolbarSlot);
+        };
         Border Divider() => new() { Width = 1, Height = 18, Margin = new(3, 0), Background = Brush.Parse(_palette.Border) };
         var commands = new StackPanel { Orientation = Orientation.Horizontal, Children = { Divider(), menu, minimize, full, _stop } };
         Grid.SetColumn(_endpoint, 1);
@@ -133,6 +188,7 @@ internal sealed partial class SessionWindow
         _showHud.IsCheckedChanged += (_, _) =>
         {
             _hud.IsVisible = _showHud.IsChecked == true;
+            UpdateToolbarVisibility();
             _chrome.Height = ToolbarHeight;
             ScheduleCollapse();
         };
@@ -148,7 +204,7 @@ internal sealed partial class SessionWindow
         _status.IsVisible = !string.IsNullOrWhiteSpace(_status.Text);
         _status.PropertyChanged += (_, e) =>
         {
-            if (e.Property == TextBlock.TextProperty) _status.IsVisible = !_floating.IsOpen && !string.IsNullOrWhiteSpace(_status.Text);
+            if (e.Property == TextBlock.TextProperty) UpdateStatusVisibility();
         };
         _status.TextWrapping = _micStatus.TextWrapping = TextWrapping.Wrap;
         _floating.PlacementTarget = _toolbarSlot;
@@ -170,7 +226,7 @@ internal sealed partial class SessionWindow
     private void SetToolbar(bool active)
     {
         _toolbarActive = active;
-        _chrome.IsVisible = active;
+        UpdateSessionCommand(active);
         _chrome.Height = ToolbarHeight;
         _endpoint.Text = _selectedLogin?.Name ?? (_draftRelay is not null ? Strings.Get("Desktop.Relay") : _host.Text);
         if (!active) _sessionMenu.Hide();
@@ -192,13 +248,27 @@ internal sealed partial class SessionWindow
         _floating.HorizontalOffset = Math.Round((Bounds.Width - _floating.Width) * _toolbarPosition);
     }
 
+    private void UpdateStatusVisibility()
+    {
+        var text = _status.Text;
+        bool normal = text == Strings.Get("Desktop.Connected") || text == Strings.Get("Desktop.Bitmap");
+        _status.IsVisible = !string.IsNullOrWhiteSpace(text) && (!_toolbarActive ||
+            (WindowState != WindowState.FullScreen && !normal));
+    }
+
+    private void UpdateToolbarVisibility()
+    {
+        _chrome.IsVisible = _toolbarActive && (WindowState == WindowState.FullScreen || _hud.IsVisible || _systemMenu == 0);
+    }
+
     private void PlaceToolbar()
     {
         _collapse.Stop();
         _reveal.Stop();
         _chrome.Height = ToolbarHeight;
+        UpdateToolbarVisibility();
         bool overlay = _toolbarActive && WindowState == WindowState.FullScreen;
-        _status.IsVisible = !overlay;
+        UpdateStatusVisibility();
         if (overlay == _floating.IsOpen) return;
         _sessionMenu.Hide();
         if (overlay)
