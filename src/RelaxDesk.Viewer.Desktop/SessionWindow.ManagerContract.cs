@@ -76,6 +76,8 @@ internal sealed partial class SessionWindow
         try
         {
             manager.Show();
+            if (manager.DirectoryRows(() => { }).Children.Count != 3) throw new IOException("Missing empty directory view");
+            await RelayEditor.Verify(manager, library);
             var entry = library.Remember(new("127.0.0.1", 48200), "viewer", new string('A', 64), null);
             library.UpdateLabel(entry, "Office", true);
             manager.RefreshDevices();

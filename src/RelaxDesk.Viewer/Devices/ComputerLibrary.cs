@@ -40,13 +40,7 @@ internal sealed class ComputerLibrary(string directory)
     }
 
     private static DeviceDirectorySettings[] MergeDirectories(SavedComputers collection,
-        DeviceDirectorySettings? legacy = null) =>
-        DeviceDirectoryCatalog.Merge((collection.DirectoryServers ?? []).Cast<DeviceDirectorySettings?>()
-            .Concat(collection.Entries.SelectMany(entry =>
-                (entry.Relay is { } relay ? new[] { relay.Directory } : []).Concat(
-                    entry.AdditionalDirectoryAliases?.Select(alias => alias.Directory) ?? [])))
-            .Concat(legacy is null ? [] : [legacy]))
-            .Take(100).ToArray();
+        DeviceDirectorySettings? legacy = null) => SavedDirectories.MergeDirectories(collection, legacy);
 
     public ViewerPreferences DefaultPreferences()
     {
@@ -132,49 +126,13 @@ internal sealed class ComputerLibrary(string directory)
         MergeDirectories(collection, legacy);
 
     public static bool DirectoryInUse(SavedComputers collection, DeviceDirectorySettings server) =>
-        collection.Entries.Any(entry =>
-            entry.Relay is { } relay && DeviceDirectoryCatalog.Same(relay.Directory, server) ||
-            entry.AdditionalDirectoryAliases?.Any(alias => DeviceDirectoryCatalog.Same(alias.Directory, server)) == true);
+        SavedDirectories.DirectoryInUse(collection, server);
 
-    public Task<SavedComputers> RememberDirectory(DeviceDirectorySettings server) => Change(current =>
-    {
-        if (!DeviceDirectoryCatalog.IsValid(server)) throw new InvalidDataException("Invalid directory server");
-        var previous = MergeDirectories(current).FirstOrDefault(item => DeviceDirectoryCatalog.Same(item, server));
-        if (previous?.CertificateSha256 is not null && server.CertificateSha256 is null)
-            server = server with { CertificateSha256 = previous.CertificateSha256 };
-        DeviceRelayTarget UpdateProxy(DeviceRelayTarget alias) =>
-            alias.Directory.Origin == server.Origin && alias.Directory.ServerId == server.ServerId
-                ? alias with
-                {
-                    Directory = alias.Directory with
-                    {
-                        UseSystemProxy = server.UseSystemProxy,
-                        DisplayName = server.DisplayName,
-                        CertificateSha256 = server.CertificateSha256 ?? alias.Directory.CertificateSha256
-                    }
-                }
-                : alias;
-        return current with
-        {
-            Entries = current.Entries.Select(entry => entry with
-            {
-                Relay = entry.Relay is { } relay ? UpdateProxy(relay) : null,
-                AdditionalDirectoryAliases = entry.AdditionalDirectoryAliases?.Select(UpdateProxy).ToArray()
-            }).ToArray(),
-            DirectoryServers = DeviceDirectoryCatalog.Merge(new DeviceDirectorySettings?[] { server }
-                .Concat(MergeDirectories(current))).Take(100).ToArray()
-        };
-    });
+    public Task<SavedComputers> RememberDirectory(DeviceDirectorySettings server) =>
+        Change(current => SavedDirectories.RememberDirectory(current, server));
 
-    public Task<SavedComputers> ForgetDirectory(DeviceDirectorySettings server) => Change(current =>
-    {
-        if (DirectoryInUse(current, server)) throw new InvalidDataException("Directory server is still used");
-        return current with
-        {
-            DirectoryServers = (current.DirectoryServers ?? [])
-                .Where(item => !DeviceDirectoryCatalog.Same(item, server)).ToArray()
-        };
-    });
+    public Task<SavedComputers> ForgetDirectory(DeviceDirectorySettings server) =>
+        Change(current => SavedDirectories.ForgetDirectory(current, server));
 
     public async Task<SavedComputers> Delete(Guid id)
     {

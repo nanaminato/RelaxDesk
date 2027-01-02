@@ -102,6 +102,27 @@ internal sealed partial class DesktopLibrary(string directory)
             Preferences = source.Preferences with { LoginNames = [] }
         }).ToArray();
 
+    internal DeviceDirectorySettings[] Directories() =>
+        _store.Load() is { } data ? SavedDirectories.MergeDirectories(data) : [];
+
+    internal void RememberDirectory(DeviceDirectorySettings server, DeviceDirectorySettings? expected = null) =>
+        Update(current =>
+        {
+            current ??= new(SavedComputerStore.CurrentFormat, []);
+            var servers = SavedDirectories.MergeDirectories(current);
+            var found = servers.FirstOrDefault(item => DeviceDirectoryCatalog.Same(item, server));
+            if (found != expected || found is null && servers.Length >= 100)
+                throw new IOException("Relay directory changed or limit reached");
+            return SavedDirectories.RememberDirectory(current, server);
+        });
+
+    internal void ForgetDirectory(DeviceDirectorySettings server) => Update(current =>
+    {
+        if (current is null || !SavedDirectories.MergeDirectories(current).Contains(server))
+            throw new IOException("Relay directory changed");
+        return SavedDirectories.ForgetDirectory(current, server);
+    });
+
     internal bool ListView => _store.Load()?.ListView == true;
 
     internal void ToggleList() => Update(current =>

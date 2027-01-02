@@ -72,6 +72,26 @@ internal static class DesktopLibraryContracts
             var saved = first.Load();
             if (saved.Length != 3 || saved.Single(item => DesktopLibrary.Matches(item, endpoint, route)).VerifiedHostFingerprint != pin)
                 throw new InvalidDataException("Relay identities overlapped");
+            var pinned = directory with { CertificateSha256 = new string('D', 64), UseSystemProxy = false, DisplayName = "Main" };
+            first.RememberDirectory(pinned, directory);
+            ExpectConflict(() => second.RememberDirectory(directory, directory));
+            second.RememberDirectory(pinned with { CertificateSha256 = null, DisplayName = "Renamed" }, pinned);
+            var updated = first.Directories().Single(item => item.ServerId == pinned.ServerId);
+            if (updated.CertificateSha256 != pinned.CertificateSha256 || updated.UseSystemProxy ||
+                updated.DisplayName != "Renamed" || first.Load().Single(item => item.Relay?.DeviceId == route.DeviceId &&
+                    item.Relay.Directory.ServerId == directory.ServerId).Relay?.Directory != updated)
+                throw new IOException("Relay settings or certificate not propagated");
+            try
+            {
+                second.ForgetDirectory(updated);
+                throw new IOException("Removed a server used by a saved profile");
+            }
+            catch (InvalidDataException) { }
+            var unused = directory with { ServerId = Guid.NewGuid() };
+            first.RememberDirectory(unused);
+            second.ForgetDirectory(unused);
+            if (first.Directories().Length != 2) throw new IOException("Wrong server removed");
+            Console.WriteLine("PASS Relay catalog, pinned proxy propagation, stale edits and removal guard");
             Console.WriteLine("PASS independent desktop library, fingerprint change, revocation and stale writers");
             return 0;
         }

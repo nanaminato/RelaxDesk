@@ -574,6 +574,8 @@ internal sealed partial class SessionWindow : Window
             SavedComputer? LoadLogin()
             {
                 var current = smoke is null ? _library.Load().SingleOrDefault(item => DesktopLibrary.Matches(item, endpoint, route)) : null;
+                if (current?.Relay is { } known && known.Directory != route?.Directory)
+                    throw new System.Security.Authentication.AuthenticationException("Relay settings changed");
                 if (usedCredential is not null && current?.CredentialId != usedCredential)
                     throw new System.Security.Authentication.AuthenticationException("Saved password changed");
                 if (approved is not null && (selectedHost != current?.Id || current is not null && current.VerifiedHostFingerprint != approved))
@@ -917,7 +919,7 @@ internal sealed partial class SessionWindow : Window
         return await Prompt(Strings.Get("Desktop.Otp"), "", form, ct) ? new(code.Text ?? "", persistent && remember.IsChecked == true) : null;
     }
 
-    private async Task<bool> Prompt(string title, string text, Control? field, CancellationToken ct, string? accept = null)
+    private async Task<bool> Prompt(string title, string text, Control? field, CancellationToken ct, string? accept = null, Window? owner = null)
     {
         ct.ThrowIfCancellationRequested();
         var panel = new StackPanel { Margin = new Thickness(20), Spacing = 14 };
@@ -938,6 +940,6 @@ internal sealed partial class SessionWindow : Window
         no.Click += (_, _) => dialog.Close(false);
         panel.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12, Children = { no, yes } });
         using var registration = ct.Register(() => Dispatcher.UIThread.Post(() => { if (dialog.IsVisible) dialog.Close(false); }));
-        return await dialog.ShowDialog<bool>(this) && !ct.IsCancellationRequested;
+        return await dialog.ShowDialog<bool>(owner ?? this) && !ct.IsCancellationRequested;
     }
 }

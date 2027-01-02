@@ -71,6 +71,8 @@ internal sealed partial class SessionWindow
         var language = new ComboBox { ItemsSource = available.Select(item => item.DisplayName).ToArray(),
             SelectedIndex = Array.FindIndex(available, item => item.Code == languages.CurrentLanguageCode) };
         var appearance = new ComboBox { SelectedIndex = -1 };
+        var directories = new Button();
+
         var importWpf = new Button();
         importWpf.Click += async (_, _) => await ChooseWpfDraft();
         var clear = new Button();
@@ -87,13 +89,33 @@ internal sealed partial class SessionWindow
         var card = new Border { Padding = new(20), CornerRadius = new(8), BorderThickness = new(1),
             Child = new StackPanel { Spacing = 10, Children =
             {
-                languageCaption, language, appearanceCaption, appearance, thumbnailCaption, _previewMode, note, clear, importWpf
+                languageCaption, language, appearanceCaption, appearance, directories, thumbnailCaption, _previewMode, note, clear, importWpf
             }} };
         var settings = new ScrollViewer { Content = card };
+        var back = new Button { Content = Glyph("\uE72B"), IsVisible = false, Margin = new(0, 0, 10, 16) };
+        DockPanel.SetDock(back, Dock.Left);
+        var titleBar = new DockPanel { Children = { back, heading } };
+        void Servers()
+        {
+            try
+            {
+                var rows = DirectoryRows(Servers);
+                heading.Text = Strings.Get("Directory.ServerManagerTitle");
+                back.IsVisible = true;
+                settings.Content = new Border { Background = card.Background, BorderBrush = card.BorderBrush,
+                    BorderThickness = card.BorderThickness, CornerRadius = card.CornerRadius, Padding = card.Padding, Child = rows };
+                settings.ScrollToHome();
+            }
+            catch (Exception error) when (CredentialError(error)) { _status.Text = Label("StorageError"); }
+        }
+        directories.Click += (_, _) => Servers();
         ConfigurePreviews();
         var nav = new Dictionary<Page, (Button Button, TextBlock Caption, Border Indicator)>();
+        back.Click += (_, _) => Navigate(Page.Settings);
         void Navigate(Page page)
         {
+            back.IsVisible = false;
+            if (settings.Content != card) settings.Content = card;
             _managerPage = page;
             heading.Text = Label(page.ToString());
             settings.IsVisible = page == Page.Settings;
@@ -171,10 +193,10 @@ internal sealed partial class SessionWindow
         _viewport.SizeChanged += (_, _) => UpdateManagerLayout();
         _status.Text = "";
         _status.TextWrapping = TextWrapping.Wrap;
-        DockPanel.SetDock(heading, Dock.Top);
+        DockPanel.SetDock(titleBar, Dock.Top);
         DockPanel.SetDock(actions, Dock.Top);
         DockPanel.SetDock(_status, Dock.Bottom);
-        var body = new DockPanel { Children = { heading, actions, _status, new DockPanel { Children = { _details, new Grid { Children = { settings, _viewport } } } } } };
+        var body = new DockPanel { Children = { titleBar, actions, _status, new DockPanel { Children = { _details, new Grid { Children = { settings, _viewport } } } } } };
         var surface = new Border { Background = Brush.Parse("#FAFAFA"), BorderBrush = Brush.Parse("#DDD"),
             BorderThickness = new(1, 1, 0, 0), CornerRadius = new(8, 0, 0, 0), Margin = new(0, 6, 0, 0), Child = body };
         var rail = new Border { Child = sidebar };
@@ -215,6 +237,8 @@ internal sealed partial class SessionWindow
                 thumbnailCaption.Text = Label("DesktopThumbnails");
                 note.Text = Label("ThumbnailNote");
                 clear.Content = Label("ClearThumbnails");
+                directories.Content = Strings.Get("Directory.ManageServers");
+                ToolTip.SetTip(back, Strings.Get("Directory.BackToSettings"));
                 importWpf.Content = Strings.Get("Desktop.WpfCopy");
                 appearance.ItemsSource = Enum.GetNames<AppearanceTheme>().Select(name => Strings.Get("Appearance." + name)).ToArray();
                 appearance.SelectedIndex = (int)theme;
