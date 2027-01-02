@@ -29,7 +29,7 @@ internal sealed partial class SessionWindow
     private readonly StackPanel _editorOptions = new() { Spacing = 12 };
     private readonly Button _save = new() { Content = Label("Save"), IsVisible = false };
     private readonly TextBox _computerName = new() { MaxLength = 96 };
-    private readonly TextBox _additional = new() { AcceptsReturn = true, MinHeight = 68, MaxLength = DirectEndpointList.MaximumTextLength };
+    private readonly TextBox _additional = new() { AcceptsReturn = true, MinLines = 2, MaxLines = 4, MaxLength = DirectEndpointList.MaximumTextLength };
     private readonly TextBox _required = new() { MaxLength = 264 };
     private readonly ComboBox _family = new()
     {
@@ -240,6 +240,7 @@ internal sealed partial class SessionWindow
         _relayCard.Child = new StackPanel { Spacing = 2, Children = { _relayName, _relaySummary } };
         _recentDirect.Foreground = _relaySummary.Foreground = help.Foreground = Brush.Parse(_palette.Secondary);
         SetRelay(null);
+        ScrollViewer.SetVerticalScrollBarVisibility(_additional, Avalonia.Controls.Primitives.ScrollBarVisibility.Auto);
         _routes.Content = new StackPanel { Spacing = 10, Children = { Field(_additional, Label("AdditionalAddresses")), _recentDirect, required } };
         _savePassword.IsCheckedChanged += (_, _) => UpdatePendingHint();
         _credentials.Content = new StackPanel { Spacing = 8, Children = { credentials, _remember, _savePassword, _pendingHint, _clipboard,

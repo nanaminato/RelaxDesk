@@ -261,6 +261,7 @@ internal sealed partial class SessionWindow : Window
                 _status.Text = Strings.Get("Desktop.InvalidLogin");
                 return;
             }
+            DetachEditorForSession();
             ClearWallpapers();
             if (WindowState == WindowState.Normal && Width < 880)
             {

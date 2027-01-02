@@ -471,7 +471,23 @@ internal sealed partial class SessionWindow
             _sessions.Remove(child._managerId);
             if (IsVisible) RefreshDevices();
         };
-        child.Show();
+        if (child._editing)
+        {
+            child.ShowInTaskbar = false;
+            child.WindowStartupLocation = WindowStartupLocation.CenterOwner;
+            _ = child.ShowDialog(this);
+        }
+        else child.Show();
+    }
+
+    private void DetachEditorForSession()
+    {
+        if (!_editing || _managerOwner is null || Owner != _managerOwner) return;
+        // Keep the validated draft and credential state on the same window.
+        Hide();
+        ShowInTaskbar = true;
+        WindowStartupLocation = WindowStartupLocation.CenterScreen;
+        Show();
     }
 
     private void UpdateManagerLayout()

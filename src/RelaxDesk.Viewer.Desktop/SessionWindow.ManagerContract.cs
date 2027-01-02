@@ -8,6 +8,9 @@ namespace RelaxDesk.Viewer.Desktop;
 
 internal sealed partial class SessionWindow
 {
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern bool IsWindowEnabled(nint hwnd);
+
     internal static async Task CheckSavedEditor()
     {
         var file = DesktopLibrary.WpfFile;
@@ -266,6 +269,19 @@ internal sealed partial class SessionWindow
                 throw new InvalidOperationException("Manager lifetime failed");
             manager.OpenDevice(null);
             var editor = manager._sessions.Single().Value;
+            var managerHandle = manager.TryGetPlatformHandle()?.Handle ?? throw new IOException("Missing manager HWND");
+            if (IsWindowEnabled(managerHandle) || editor.Owner != manager || editor.ShowInTaskbar || editor.WindowStartupLocation != WindowStartupLocation.CenterOwner)
+                throw new IOException("Editor must open as an owned dialog");
+            editor._routes.IsExpanded = true;
+            editor._additional.Text = string.Join(Environment.NewLine, Enumerable.Repeat("192.0.2.1", 4));
+            await Task.Delay(300);
+            var fourLines = editor._additional.Bounds.Height;
+            editor._additional.Text = string.Join(Environment.NewLine, Enumerable.Repeat("192.0.2.1", 10));
+            await Task.Delay(150);
+            if (fourLines <= 0 || editor._additional.Bounds.Height > fourLines + 1 || editor._additional.Text.Split('\n').Length != 10)
+                throw new IOException($"Additional address viewport {fourLines} -> {editor._additional.Bounds.Height}");
+            editor._additional.Text = "";
+            editor._routes.IsExpanded = false;
             var pinned = entry with { VerifiedHostFingerprint = new string('a', 64) };
             var observed = new Core.Connection.ConnectionEndpoint("2001:db8::7", 48200);
             editor.ShowRecentDirect(pinned, (id, pin) =>
@@ -393,6 +409,12 @@ internal sealed partial class SessionWindow
             destination.StagePassword(moved, pending);
             destination.Forget(moved);
             if (destination.HasPassword(moved)) throw new IOException("Pending credential survived removal");
+            editor.DetachEditorForSession();
+            await Task.Delay(150);
+            if (!IsWindowEnabled(managerHandle) || !editor.IsVisible || editor.Owner is not null || !editor.ShowInTaskbar ||
+                manager._sessions.Values.Single() != editor || editor._computerName.Text != "Updated")
+                throw new IOException("Editor did not detach as an independent session");
+            Console.WriteLine("PASS owned editor, bounded route list and independent session window");
             await VerifyViewport(editor);
             editor.SetToolbar(true);
             await Task.Delay(100);
@@ -439,6 +461,26 @@ internal sealed partial class SessionWindow
             editor.SetToolbar(false);
             editor._videoSlot.Child = null;
             editor.Close();
+            var saved = library.Load().Single(item => item.Id == original.Id);
+            manager.OpenDevice(saved, edit: true);
+            var canceled = manager._sessions[saved.Id];
+            await Task.Delay(150);
+            canceled._computerName.Text = "Discard";
+            canceled.GetVisualDescendants().OfType<Button>().Single(button => button.IsCancel)
+                .RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            if (!IsWindowEnabled(managerHandle) || manager._sessions.Count != 0 ||
+                library.Load().Single(item => item.Id == saved.Id).Name != saved.Name)
+                throw new IOException("Cancel changed the profile or left the manager disabled");
+            manager.OpenDevice(saved, edit: true);
+            var reopened = manager._sessions[saved.Id];
+            await Task.Delay(150);
+            reopened._computerName.Text = "Saved edit";
+            reopened._save.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            await Task.Delay(150);
+            if (!IsWindowEnabled(managerHandle) || manager._sessions.Count != 0 ||
+                library.Load().Single(item => item.Id == saved.Id).Name != "Saved edit")
+                throw new IOException("Save did not update the record and return to the manager");
+            Console.WriteLine("PASS existing profile cancel, reopen, save and manager reactivation");
             Console.WriteLine("PASS desktop profile save, direct routes, stale edits and toolbar");
             Console.WriteLine("PASS desktop manager cards, search, compact list, favorites and window lifetime");
         }
