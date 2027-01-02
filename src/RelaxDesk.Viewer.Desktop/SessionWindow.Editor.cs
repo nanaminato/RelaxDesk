@@ -37,7 +37,8 @@ internal sealed partial class SessionWindow
     };
     private readonly ComboBox _path = new()
     {
-        ItemsSource = new[] { Strings.Get("Common.Automatic"), Label("DirectOnly"), Label("RelayOnly"), Label("SpecifiedDirect") },
+        ItemsSource = new[] { Strings.Get("Common.Automatic"), Label("DirectOnly"), Label("RelayOnly"), Label("SpecifiedDirect") }
+            .Select(text => new ComboBoxItem { Content = text }).ToArray(),
         SelectedIndex = 0
     };
 
@@ -152,6 +153,8 @@ internal sealed partial class SessionWindow
     private void SetRelay(DeviceRelayTarget? target)
     {
         _draftRelay = target;
+        if (_path.Items[(int)ConnectionPathPreference.RelayOnly] is ComboBoxItem relayOnly)
+            relayOnly.IsEnabled = target is not null;
         _clearRelay.IsVisible = _relayCard.IsVisible = target is not null;
         if (target is null) return;
         _relayName.Text = target.Directory.DisplayName?.Trim();
@@ -216,6 +219,7 @@ internal sealed partial class SessionWindow
             EndpointChanged();
             SetRelay(null);
             if (_path.SelectedIndex == (int)ConnectionPathPreference.RelayOnly) _path.SelectedIndex = 0;
+            _host.Focus();
         };
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Children = { choose, _clearRelay } };
         DockPanel.SetDock(buttons, Dock.Right);

@@ -70,6 +70,51 @@ internal sealed partial class SessionWindow
         editor._editorTabs.SelectedIndex = 0;
     }
 
+    private static async Task CheckPictureModes(SessionWindow editor)
+    {
+        var original = editor.ReadDraft();
+        editor._editorTabs.SelectedIndex = 1;
+        await Task.Delay(100);
+        for (int mode = 0; mode < 8; mode++)
+        {
+            editor._pictureMode.SelectedIndex = mode;
+            foreach (var priority in Enum.GetValues<Core.Media.AutoCodecPriority>())
+            {
+                editor._priority.SelectedIndex = (int)priority;
+                bool highChroma = priority == Core.Media.AutoCodecPriority.HighChromaFirst;
+                if (editor._priority.IsEffectivelyVisible != (mode is 0 or 7) ||
+                    editor._chroma.IsEffectivelyVisible != (mode is 5 or 6 || mode == 0 && highChroma) ||
+                    editor._encoder.IsEffectivelyVisible != (mode is not (4 or 5 or 6)))
+                    throw new IOException($"Incorrect picture fields for mode {mode} and {priority}");
+                var profile = editor.ReadDraft();
+                profile.Validate();
+                editor.LoadDraft(profile);
+                if (editor._pictureMode.SelectedIndex != mode || editor.ReadDraft() != profile)
+                    throw new IOException($"Picture mode {mode} changed during reload");
+            }
+        }
+        foreach (var preset in Enum.GetValues<VideoExperiencePreset>().Skip(1))
+        {
+            editor._pictureMode.SelectedIndex = 6;
+            editor._preset.SelectedIndex = (int)preset;
+            var profile = editor.ReadDraft();
+            int expected = preset switch
+            {
+                VideoExperiencePreset.TextClarity => 5,
+                VideoExperiencePreset.Office or VideoExperiencePreset.LowBandwidth => 7,
+                _ => 0
+            };
+            if (editor._pictureMode.SelectedIndex != expected || profile.Hevc444 ||
+                profile.ExperiencePreset != preset || profile.HybridTextRefinement != (expected == 7))
+                throw new IOException($"Preset lost or retained previous codec: {preset}");
+            editor.LoadDraft(profile);
+            if (profile != editor.ReadDraft()) throw new IOException("Preset changed during reload");
+        }
+        editor.LoadDraft(original);
+        editor._editorTabs.SelectedIndex = 0;
+        Console.WriteLine("PASS eight picture modes, auto codec priorities, field visibility and five preset round trips");
+    }
+
     private static async Task VerifyLogging(SessionWindow manager, DesktopLibrary library)
     {
         void NavigateTo(Page page)
@@ -158,6 +203,7 @@ internal sealed partial class SessionWindow
             manager.OpenDevice(null);
             var editor = manager._sessions.Single().Value;
             await CheckNumericFields(editor);
+            await CheckPictureModes(editor);
             editor._preset.SelectedIndex = (int)VideoExperiencePreset.LowBandwidth;
             if (editor.ReadDraft() is not { FramesPerSecond: 15, Bitrate: 2_000_000, VideoMaximumHeight: 720 })
                 throw new InvalidOperationException("Preset controls were not updated");

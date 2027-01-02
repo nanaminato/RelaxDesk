@@ -43,12 +43,13 @@ public sealed partial class ViewerWindow
                     await window._preferencesOperation;
                     Check(store.Load().CodecPreference == codec);
                 }
+                window.pictureMode.SelectedIndex = 6;
                 window.experiencePreset.SelectedValue = VideoExperiencePreset.TextClarity;
                 Check(window._preferences.CodecPreference == VideoCodecPreference.Auto && window.pictureMode.SelectedIndex == 5);
-                Check(window._preferences is { H264444: true, Bitrate: 16_000_000, Zoom: 100 });
+                Check(window._preferences is { ExperiencePreset: VideoExperiencePreset.TextClarity, H264444: true, Hevc444: false, HybridTextRefinement: false, Bitrate: 16_000_000, Zoom: 100 });
                 window.experiencePreset.SelectedValue = VideoExperiencePreset.Motion;
                 Check(window._preferences is { H264444: false, FramesPerSecond: 60, Bitrate: 30_000_000,
-                    EncoderPreference: VideoEncoderPreference.HardwarePreferred, VideoRateControl: VideoRateControlPreference.ConstrainedVariableBitrate });
+                    EncoderPreference: VideoEncoderPreference.HardwarePreferred, VideoRateControl: VideoRateControlPreference.Auto });
                 window.experiencePreset.SelectedValue = VideoExperiencePreset.Compatibility;
                 Check(window._preferences is { Gpu: false, DecodeMode: VideoDecodeMode.Software,
                     EncoderPreference: VideoEncoderPreference.SoftwareOnly, VideoMaximumHeight: 1080 });
@@ -65,7 +66,7 @@ public sealed partial class ViewerWindow
                 window.experiencePreset.SelectedValue = VideoExperiencePreset.LowBandwidth;
                 await window._preferencesOperation;
                 Check(store.Load() is { ExperiencePreset: VideoExperiencePreset.LowBandwidth, FramesPerSecond: 15,
-                    Bitrate: 2_000_000, VideoMaximumHeight: 720, VideoGopSeconds: 0, AutomaticVideoQuality: true });
+                    Bitrate: 2_000_000, VideoMaximumHeight: 720, VideoGopSeconds: 120, QsvIntraRefresh: true, HybridTextRefinement: true, AutomaticVideoQuality: true });
                 window.experiencePreset.SelectedValue = VideoExperiencePreset.Office;
                 window.SetOptionsExpanded(true); window.connectionOptions.SelectedIndex = 2;
                 window.videoFrameRate.SelectedValue = 144; window.videoBitrate.SelectedValue = 100_000_000;

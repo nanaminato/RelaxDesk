@@ -100,12 +100,14 @@ internal sealed partial class SessionWindow
     {
         var priority = Option(_priority, "AutoCodecPriority");
         var chroma = Option(_chroma, "ChromaBackend");
+        var encoder = Option(_encoder, "EncoderPreference");
         void UpdateMode()
         {
-            priority.IsVisible = _pictureMode.SelectedIndex is 0 or 7;
-            chroma.IsVisible = _pictureMode.SelectedIndex is 5 or 6;
+            (priority.IsVisible, chroma.IsVisible, encoder.IsVisible) = VideoExperiencePresets.PictureFields(
+                _pictureMode.SelectedIndex, (AutoCodecPriority)_priority.SelectedIndex);
         }
         _pictureMode.SelectionChanged += (_, _) => UpdateMode();
+        _priority.SelectionChanged += (_, _) => UpdateMode();
         foreach (var input in new ComboBox[] { _pictureMode, _resolution, _priority, _chroma, _fps, _bitrate,
             _adaptivePreference, _encoder, _filter, _shortcuts, _decoder, _rate, _qp, _gop, _network, _fileRate,
             _parity, _audioQuality, _preset })
@@ -142,7 +144,7 @@ internal sealed partial class SessionWindow
             priority, chroma,
             Pair(Option(_fps, "FrameRateLimit"), Option(_bitrate, "VideoBitrate")),
             _automatic, Option(_adaptivePreference, "AutomaticQualityPreference"), _reduce, _recommend,
-            _startFull, _gpu, Option(_encoder, "EncoderPreference"), _vsync, Option(_filter, "ScalingFilter"),
+            _startFull, _gpu, encoder, _vsync, Option(_filter, "ScalingFilter"),
             Option(_shortcuts, "WindowsShortcuts"), Option(_decoder, "DecodeMode")
         ];
     }
@@ -158,13 +160,10 @@ internal sealed partial class SessionWindow
         _loadingDraft = true;
         try
         {
+            value = VideoExperiencePresets.WithMatchingPreset(value);
             _draft = value;
             _preset.SelectedIndex = (int)value.ExperiencePreset;
-            _pictureMode.SelectedIndex = value.RgbLossless ? 4 : value.H264444 ? 5 : value.Hevc444 ? 6 :
-                value.HybridTextRefinement ? 7 : value.CodecPreference switch
-                {
-                    VideoCodecPreference.Av1 => 1, VideoCodecPreference.Hevc => 2, VideoCodecPreference.H264 => 3, _ => 0
-                };
+            _pictureMode.SelectedIndex = VideoExperiencePresets.PictureMode(value);
             _audioQuality.SelectedIndex = (int)value.AudioQuality;
             _resolution.Value = value.VideoMaximumHeight ?? 0;
             _priority.SelectedIndex = (int)value.AutoCodecPriority;

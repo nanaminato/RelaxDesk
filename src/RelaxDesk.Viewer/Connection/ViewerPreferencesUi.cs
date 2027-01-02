@@ -99,17 +99,7 @@ public sealed partial class ViewerWindow
             videoScalingFilter.SelectedIndex = (int)_preferences.ScalingFilter;
             videoDecodeMode.SelectedIndex = (int)_preferences.DecodeMode;
             audioQuality.SelectedIndex = (int)_preferences.AudioQuality;
-            pictureMode.SelectedIndex = _preferences.HybridTextRefinement ? 7
-                : _preferences.Hevc444 ? 6
-                : _preferences.H264444 ? 5
-                : _preferences.RgbLossless ? 4
-                : _preferences.CodecPreference switch
-                {
-                    VideoCodecPreference.Av1 => 1,
-                    VideoCodecPreference.Hevc => 2,
-                    VideoCodecPreference.H264 => 3,
-                    _ => 0
-                };
+            pictureMode.SelectedIndex = VideoExperiencePresets.PictureMode(_preferences);
             chromaBackend.SelectedIndex = (int)_preferences.ChromaBackend;
             autoCodecPriority.SelectedIndex = (int)_preferences.AutoCodecPriority;
             UpdatePictureModeFieldVisibility();
@@ -248,11 +238,8 @@ public sealed partial class ViewerWindow
 
     private void UpdatePictureModeFieldVisibility()
     {
-        int mode = pictureMode.SelectedIndex;
-        bool showAutoPriority = mode is 0 or 7;
-        bool showChromaBackend = mode is 5 or 6 ||
-            (mode == 0 && autoCodecPriority.SelectedIndex == (int)AutoCodecPriority.HighChromaFirst);
-        bool showEncoder = mode is not (4 or 5 or 6);
+        var (showAutoPriority, showChromaBackend, showEncoder) = VideoExperiencePresets.PictureFields(
+            pictureMode.SelectedIndex, (AutoCodecPriority)autoCodecPriority.SelectedIndex);
 
         (_autoCodecPriorityContainer ?? autoCodecPrioritySection).Visibility =
             showAutoPriority ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed;

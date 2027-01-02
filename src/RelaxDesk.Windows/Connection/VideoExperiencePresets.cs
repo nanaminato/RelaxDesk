@@ -6,6 +6,23 @@ public enum VideoExperiencePreset { Custom, Office, TextClarity, Motion, LowBand
 
 public static class VideoExperiencePresets
 {
+    // Legacy profiles may have more than one flag. Resolve them in the
+    // same order as the WPF editor before saving a single picture mode.
+    public static int PictureMode(ViewerPreferences value) =>
+        value.HybridTextRefinement ? 7 : value.Hevc444 ? 6 : value.H264444 ? 5 :
+        value.RgbLossless ? 4 : value.CodecPreference switch
+        {
+            VideoCodecPreference.Av1 => 1,
+            VideoCodecPreference.Hevc => 2,
+            VideoCodecPreference.H264 => 3,
+            _ => 0
+        };
+
+    public static (bool Priority, bool Chroma, bool Encoder) PictureFields(int mode, AutoCodecPriority priority) =>
+        (mode is 0 or 7,
+         mode is 5 or 6 || mode == 0 && priority == AutoCodecPriority.HighChromaFirst,
+         mode is not (4 or 5 or 6));
+
     public static ViewerPreferences Apply(ViewerPreferences current, VideoExperiencePreset preset)
     {
         if (preset == VideoExperiencePreset.Custom) return current with { ExperiencePreset = preset };
@@ -28,6 +45,7 @@ public static class VideoExperiencePresets
             CodecPreference = VideoCodecPreference.Auto,
             RgbLossless = false,
             H264444 = chroma444,
+            Hevc444 = false,
             EncoderPreference = encoder,
             VideoGopSeconds = preset == VideoExperiencePreset.Compatibility
                 ? 0 : VideoProfile.MaximumGopSeconds,
@@ -40,7 +58,7 @@ public static class VideoExperiencePresets
             },
             AdaptiveVideoReorder = preset != VideoExperiencePreset.Compatibility,
             PredictionParityBudgetPercent = preset == VideoExperiencePreset.Compatibility ? 0 : 6,
-            HybridTextRefinement = preset is not (VideoExperiencePreset.Motion or VideoExperiencePreset.Compatibility),
+            HybridTextRefinement = preset is VideoExperiencePreset.Office or VideoExperiencePreset.LowBandwidth,
             DecodeMode = decode,
             Gpu = gpu,
             Zoom = 100
