@@ -24,10 +24,10 @@ internal sealed partial class SessionWindow
             UpdateAudio(_current?.Playback is not null);
             var mic = _current?.Microphone;
             var capture = mic?.Capture;
-            _micLevel.IsVisible = capture is not null;
+            _micLevel.IsVisible = capture is not null && _current?.CanCapture == true;
             _micMeter.Value = capture?.Peak ?? 0;
             if (capture is not null)
-                _micStatus.Text = Strings.Get(capture.Recovering ? "Microphone.Recovering" :
+                _microphoneButton.Content = _micStatus.Text = Strings.Get(capture.Recovering ? "Microphone.Recovering" :
                     !capture.HasSentCurrentCapture ? "Microphone.Starting" :
                     mic!.Muted ? "Microphone.Muted" : mic.Status);
         }

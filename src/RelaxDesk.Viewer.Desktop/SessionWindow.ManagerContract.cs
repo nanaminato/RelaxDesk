@@ -727,6 +727,31 @@ internal sealed partial class SessionWindow
             if (editor._audioButton.IsEnabled || editor._audioMenu.Items.Count > 0)
                 throw new IOException("Unavailable audio still adjustable");
             Console.WriteLine("PASS independent audio mute and volume presets");
+            var microphone = new Windows.Viewer.ViewerMicrophone { Status = "Microphone.Off" };
+            bool granted = true;
+            editor.UpdateMicrophoneMenu(microphone, true, false, () => granted);
+            CheckBox MicOption(int index) => (CheckBox)editor._micLevels.Children[index];
+            if (!editor._micDevices.Button.IsVisible || editor._micLevels.Children.Count != 6 ||
+                MicOption(5).IsChecked != true || editor._micLevel.IsVisible ||
+                !Equals(editor._micPower.Content, Strings.Get("Microphone.Enable")))
+                throw new IOException("Incorrect microphone submenu");
+            MicOption(0).RaiseEvent(new(Button.ClickEvent));
+            MicOption(2).RaiseEvent(new(Button.ClickEvent));
+            if (microphone is not { Gain: .25, Muted: true, Capture: null } ||
+                MicOption(0).IsChecked != true || MicOption(2).IsChecked != true)
+                throw new IOException("Microphone preset changed mute or started capture");
+            var staleLevel = MicOption(4);
+            granted = false;
+            staleLevel.RaiseEvent(new(Button.ClickEvent));
+            editor.UpdateMicrophoneMenu(microphone, false, true, () => false);
+            granted = true;
+            staleLevel.RaiseEvent(new(Button.ClickEvent));
+            if (microphone.Gain != .25 || editor._micLevels.Children.Count != 0 || editor._micDevices.Button.IsVisible ||
+                !editor._microphoneButton.IsEnabled || !Equals(editor._micPower.Content, Strings.Get("Microphone.RefreshStatus")))
+                throw new IOException("Query-only microphone retained capture controls");
+            editor.RefreshMicrophone();
+            if (editor._microphoneButton.IsEnabled) throw new IOException("Disconnected microphone still enabled");
+            Console.WriteLine("PASS microphone submenu presets, mute, stale actions and query-only state without capture");
             await LimitNotice.Verify(editor);
             await PasteWindow.Verify(editor);
             await CheckPictureModes(editor);

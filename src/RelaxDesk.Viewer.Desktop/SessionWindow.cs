@@ -204,7 +204,6 @@ internal sealed partial class SessionWindow : Window
             SessionItem(refresh, "\uE72C"), SessionItem(_capturePreview, "\uE722"),
             new Separator(),
             SessionItem(audio, "\uE767"), SessionItem(_microphoneButton, "\uE720"),
-            _micLevel, _micDevices.Button, _micGain,
             new Separator(),
             SessionItem(_statistics, "\uE9D9"), _showHud
         }};
