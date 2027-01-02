@@ -1,0 +1,49 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="RelaxDesk.Viewer.Desktop.ConfirmDialog"
+        Width="440"
+        SizeToContent="Height"
+        CanResize="False"
+        CanMinimize="False"
+        CanMaximize="False"
+        WindowStartupLocation="CenterOwner">
+  <DockPanel>
+    <Border DockPanel.Dock="Bottom"
+            BorderThickness="0,1,0,0"
+            BorderBrush="#E5E5E5"
+            Background="#F9F9F9"
+            Padding="20,12">
+      <StackPanel Orientation="Horizontal"
+                  HorizontalAlignment="Right"
+                  Spacing="8">
+        <Button x:Name="_cancel"
+                MinWidth="96"
+                Height="32"
+                HorizontalContentAlignment="Center"
+                IsCancel="True" />
+        <Button x:Name="_accept"
+                Classes="accent"
+                MinWidth="96"
+                Height="32"
+                HorizontalContentAlignment="Center"
+                IsDefault="True" />
+      </StackPanel>
+    </Border>
+
+    <StackPanel Margin="20,18,20,16" Spacing="12">
+      <TextBlock x:Name="_heading"
+                 FontSize="15"
+                 FontWeight="SemiBold"
+                 TextWrapping="Wrap" />
+      <SelectableTextBlock x:Name="_message"
+                           TextWrapping="Wrap"
+                           IsVisible="False" />
+      <ContentControl x:Name="_body" IsVisible="False" />
+      <TextBlock x:Name="_error"
+                 Foreground="IndianRed"
+                 FontSize="12"
+                 TextWrapping="Wrap"
+                 IsVisible="False" />
+    </StackPanel>
+  </DockPanel>
+</Window>

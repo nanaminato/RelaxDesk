@@ -23,7 +23,7 @@ internal sealed partial class SessionWindow
     private static CheckBox Check(string key) => new()
     {
         MinHeight = 20, Margin = new(0, 0, 0, 1),
-        Content = new TextBlock { Text = Strings.Get("Viewer." + key), FontWeight = FontWeight.Bold, TextWrapping = TextWrapping.Wrap }
+        Content = new TextBlock { Text = Strings.Get("Viewer." + key), TextWrapping = TextWrapping.Wrap }
     };
 
     private static Grid Pair(Control left, Control right)
@@ -47,7 +47,7 @@ internal sealed partial class SessionWindow
             choice.LostFocus += (_, _) => underline.IsVisible = false;
             control = new Grid { Children = { choice, underline } };
         }
-        return new StackPanel { Spacing = 4, Children = { new TextBlock { Text = text, FontWeight = FontWeight.Bold, TextWrapping = TextWrapping.Wrap }, control } };
+        return new StackPanel { Spacing = 4, Children = { new TextBlock { Text = text, FontWeight = FontWeight.SemiBold, TextWrapping = TextWrapping.Wrap }, control } };
     }
 
     private static StackPanel Option(Control control, string key) => Field(control, Strings.Get("Viewer." + key));
@@ -130,9 +130,7 @@ internal sealed partial class SessionWindow
             _adaptivePreference, _encoder, _filter, _shortcuts, _decoder, _rate, _qp, _gop, _network, _fileRate,
             _parity, _clipboardLimitChoice, _audioQuality, _preset })
         {
-            input.Background = Brush.Parse(_palette.Surface);
-            input.BorderBrush = Brush.Parse(_palette.Surface == "#FFFFFF" ? "#D6D6D6" : _palette.Border);
-            input.FontWeight = FontWeight.Bold;
+            input.FontWeight = FontWeight.Normal;
         }
         _rate.SelectionChanged += (_, _) => _qp.IsEnabled = _rate.SelectedIndex == (int)VideoRateControlPreference.ConstantQuality;
         _preset.SelectionChanged += (_, _) =>

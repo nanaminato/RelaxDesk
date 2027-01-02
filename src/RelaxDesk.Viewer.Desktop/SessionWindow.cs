@@ -1145,28 +1145,13 @@ internal sealed partial class SessionWindow : Window
     internal static async Task<bool> ResolutionDialog(Window owner, string? confirmation, CancellationToken token)
     {
         if (!owner.IsVisible || token.IsCancellationRequested) return false;
-        var cancel = new Button { Content = Strings.Get(confirmation is null ? "Common.Close" : "Admission.Cancel"),
-            IsCancel = true, IsDefault = true };
-        var apply = new Button { Content = Strings.Get("Ui.SessionToolbar.Text228"), IsVisible = confirmation is not null };
-        var dialog = new Window
-        {
-            Title = Strings.Get("Viewer.HostResolution"), Width = 480, SizeToContent = SizeToContent.Height,
-            CanResize = false, WindowStartupLocation = WindowStartupLocation.CenterOwner,
-            Content = new StackPanel { Margin = new(22), Spacing = 18, Children =
-            {
-                new TextBlock { Text = confirmation ?? Strings.Get("Viewer.ResolutionFailed"), TextWrapping = TextWrapping.Wrap },
-                new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right,
-                    Spacing = 8, Children = { cancel, apply } }
-            }}
-        };
-        cancel.Click += (_, _) => dialog.Close(false);
-        apply.Click += (_, _) => dialog.Close(true);
-        dialog.Opened += (_, _) => cancel.Focus();
-        using var registration = token.Register(() => Dispatcher.UIThread.Post(() =>
-        {
-            if (dialog.IsVisible) dialog.Close(false);
-        }));
-        return await dialog.ShowDialog<bool>(owner) && !token.IsCancellationRequested && confirmation is not null;
+        var dialog = new ConfirmDialog(
+            Strings.Get("Viewer.HostResolution"),
+            confirmation ?? Strings.Get("Viewer.ResolutionFailed"),
+            null,
+            Strings.Get(confirmation is null ? "Common.Close" : "Admission.Cancel"),
+            confirmation is null ? null : Strings.Get("Ui.SessionToolbar.Text228"));
+        return await dialog.ShowAsync(owner, token) && confirmation is not null;
     }
 
     private Task<bool> ConfirmTakeover(DesktopAttempt attempt, bool rdp, CancellationToken ct) =>
@@ -1210,70 +1195,34 @@ internal sealed partial class SessionWindow : Window
 
     private async Task<TotpAnswer?> Totp(CancellationToken ct, bool persistent)
     {
-        ct.ThrowIfCancellationRequested();
         var code = new TextBox { MaxLength = 6, PasswordChar = '●' };
-        var errorText = new TextBlock { Foreground = Brushes.IndianRed, FontSize = 12, IsVisible = false };
         var remember = new CheckBox { Content = Strings.Get("Desktop.RememberOtp"), IsVisible = persistent };
-        var yes = new Button { Content = Strings.Get("Desktop.Verify"), IsDefault = true, MinWidth = 96, Height = 32, HorizontalContentAlignment = HorizontalAlignment.Center };
-        yes.Classes.Add("accent");
-        var no = new Button { Content = Strings.Get("Common.Cancel"), IsCancel = true, MinWidth = 96, Height = 32, HorizontalContentAlignment = HorizontalAlignment.Center };
-        var panel = new StackPanel
-        {
-            Margin = new Thickness(20), Spacing = 12,
-            Children =
+        var form = new StackPanel { Spacing = 8, Children = { code, remember } };
+        var dialog = new ConfirmDialog(
+            Strings.Get("Desktop.Otp"),
+            Strings.Get("Admission.EnterTotp"),
+            form,
+            Strings.Get("Common.Cancel"),
+            Strings.Get("Desktop.Verify"),
+            validate: () =>
             {
-                new TextBlock { Text = Strings.Get("Desktop.Otp"), FontWeight = FontWeight.SemiBold, TextWrapping = TextWrapping.Wrap },
-                new TextBlock { Text = Strings.Get("Admission.EnterTotp"), TextWrapping = TextWrapping.Wrap },
-                code, errorText, remember,
-                new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Spacing = 8, Children = { no, yes } }
-            }
-        };
-        var dialog = new Window
-        {
-            Title = Strings.Get("Desktop.Otp"), Width = 440, SizeToContent = SizeToContent.Height,
-            CanResize = false, WindowStartupLocation = WindowStartupLocation.CenterOwner, Content = panel
-        };
-        yes.Click += (_, _) =>
-        {
-            if (!TotpExchange.IsCode(code.Text ?? ""))
-            {
-                errorText.Text = Strings.Get("Admission.InvalidTotp");
-                errorText.IsVisible = true;
+                if (TotpExchange.IsCode(code.Text ?? "")) return null;
                 code.Focus();
-                return;
-            }
-            dialog.Close(true);
-        };
-        no.Click += (_, _) => dialog.Close(false);
-        dialog.Opened += (_, _) => code.Focus();
-        using var registration = ct.Register(() => Dispatcher.UIThread.Post(() => { if (dialog.IsVisible) dialog.Close(false); }));
-        return await dialog.ShowDialog<bool>(this) && !ct.IsCancellationRequested
+                return Strings.Get("Admission.InvalidTotp");
+            },
+            onOpened: () => code.Focus());
+        return await dialog.ShowAsync(this, ct)
             ? new(code.Text ?? "", persistent && remember.IsChecked == true) : null;
     }
 
     private async Task<bool> Prompt(string title, string text, Control? field, CancellationToken ct, string? accept = null, Window? owner = null)
     {
-        ct.ThrowIfCancellationRequested();
-        var panel = new StackPanel { Margin = new Thickness(20), Spacing = 14 };
-        var dialog = new Window
-        {
-            Title = title,
-            Width = 440,
-            SizeToContent = SizeToContent.Height,
-            CanResize = false,
-            WindowStartupLocation = WindowStartupLocation.CenterOwner,
-            Content = panel
-        };
-        panel.Children.Add(new TextBlock { Text = title, FontWeight = FontWeight.SemiBold, TextWrapping = TextWrapping.Wrap });
-        if (text.Length > 0) panel.Children.Add(new SelectableTextBlock { Text = text, TextWrapping = Avalonia.Media.TextWrapping.Wrap });
-        if (field is not null) panel.Children.Add(field);
-        var yes = new Button { Content = accept ?? (field is null ? Strings.Get("Desktop.ConfirmPin") : Strings.Get("Desktop.Verify")), MinWidth = 96, Height = 32, HorizontalContentAlignment = HorizontalAlignment.Center, IsDefault = true };
-        yes.Classes.Add("accent");
-        var no = new Button { Content = Strings.Get("Common.Cancel"), MinWidth = 96, Height = 32, HorizontalContentAlignment = HorizontalAlignment.Center, IsCancel = true };
-        yes.Click += (_, _) => dialog.Close(true);
-        no.Click += (_, _) => dialog.Close(false);
-        panel.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Spacing = 8, Children = { no, yes } });
-        using var registration = ct.Register(() => Dispatcher.UIThread.Post(() => { if (dialog.IsVisible) dialog.Close(false); }));
-        return await dialog.ShowDialog<bool>(owner ?? this) && !ct.IsCancellationRequested;
+        var dialog = new ConfirmDialog(
+            title,
+            text,
+            field,
+            Strings.Get("Common.Cancel"),
+            accept ?? (field is null ? Strings.Get("Desktop.ConfirmPin") : Strings.Get("Desktop.Verify")));
+        return await dialog.ShowAsync(owner ?? this, ct);
     }
 }

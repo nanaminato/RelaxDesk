@@ -1,0 +1,47 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="RelaxDesk.Viewer.Desktop.ClipboardLimitCard">
+  <Border x:Name="_card"
+          Margin="12"
+          CornerRadius="10"
+          BorderThickness="1"
+          Padding="16,14,14,14"
+          BoxShadow="0 4 18 0 #38000000">
+    <DockPanel>
+      <Border DockPanel.Dock="Left"
+              Width="34"
+              Height="34"
+              CornerRadius="17"
+              Margin="0,0,12,0"
+              Background="#FFF1CC"
+              VerticalAlignment="Top">
+        <TextBlock Text="&#xE7BA;"
+                   FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                   FontSize="15"
+                   Foreground="#A15C00"
+                   HorizontalAlignment="Center"
+                   VerticalAlignment="Center" />
+      </Border>
+      <Button x:Name="_close"
+              DockPanel.Dock="Right"
+              Width="26"
+              Height="26"
+              Padding="0"
+              Margin="8,0,0,0"
+              Background="Transparent"
+              BorderThickness="0"
+              VerticalAlignment="Top"
+              HorizontalContentAlignment="Center">
+        <TextBlock Text="&#xE8BB;"
+                   FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                   FontSize="10"
+                   HorizontalAlignment="Center"
+                   VerticalAlignment="Center" />
+      </Button>
+      <StackPanel>
+        <TextBlock x:Name="_title" FontWeight="SemiBold" TextWrapping="Wrap" />
+        <TextBlock x:Name="_body" FontSize="12" TextWrapping="Wrap" Margin="0,4,0,0" />
+      </StackPanel>
+    </DockPanel>
+  </Border>
+</UserControl>

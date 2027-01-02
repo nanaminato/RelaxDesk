@@ -1,0 +1,46 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="RelaxDesk.Viewer.Desktop.ClipboardPasteCard">
+  <Border x:Name="_card"
+          Margin="12"
+          CornerRadius="10"
+          BorderThickness="1"
+          Padding="18,16"
+          BoxShadow="0 4 18 0 #38000000">
+    <StackPanel>
+      <DockPanel>
+        <Border x:Name="_badge"
+                DockPanel.Dock="Left"
+                Width="34"
+                Height="34"
+                CornerRadius="17"
+                Margin="0,0,12,0">
+          <TextBlock x:Name="_icon"
+                     FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                     FontSize="15"
+                     HorizontalAlignment="Center"
+                     VerticalAlignment="Center" />
+        </Border>
+        <TextBlock x:Name="_percent"
+                   DockPanel.Dock="Right"
+                   FontSize="12"
+                   FontWeight="SemiBold"
+                   VerticalAlignment="Center"
+                   Margin="10,0,0,0" />
+        <StackPanel>
+          <TextBlock x:Name="_title" FontSize="11.5" FontWeight="SemiBold" />
+          <TextBlock x:Name="_name" FontSize="14" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+        </StackPanel>
+      </DockPanel>
+      <ProgressBar x:Name="_bar" Height="6" Maximum="100" Margin="0,12,0,10" />
+      <TextBlock x:Name="_detail" FontSize="12" TextWrapping="Wrap" />
+      <Button x:Name="_cancel"
+              MinWidth="88"
+              Height="30"
+              Padding="14,0"
+              HorizontalAlignment="Right"
+              HorizontalContentAlignment="Center"
+              Margin="0,12,0,0" />
+    </StackPanel>
+  </Border>
+</UserControl>
