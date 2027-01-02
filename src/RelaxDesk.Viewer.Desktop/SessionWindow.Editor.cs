@@ -23,7 +23,7 @@ internal sealed partial class SessionWindow
 
     private readonly Button _resetPin = new() { Content = Strings.Get("Viewer.ResetPin"), IsEnabled = false };
     private readonly TabControl _editorTabs = new();
-    private readonly TextBlock _editorTitle = new() { Text = "RelaxDesk", FontSize = 22, FontWeight = FontWeight.SemiBold };
+    private readonly TextBlock _editorTitle = new() { Text = "RelaxDesk", FontSize = 22, FontWeight = FontWeight.Bold };
     private readonly TextBlock _editorSubtitle = new() { Text = Strings.Get("Viewer.WindowTitle"), FontSize = 11.5,
         TextTrimming = TextTrimming.CharacterEllipsis };
     private readonly StackPanel _editorOptions = new() { Spacing = 12 };
@@ -56,7 +56,7 @@ internal sealed partial class SessionWindow
     private StackPanel DirectoryRows(Action refresh)
     {
         var rows = new StackPanel { Spacing = 10 };
-        rows.Children.Add(new TextBlock { Text = Strings.Get("Directory.SavedServers"), FontWeight = FontWeight.SemiBold });
+        rows.Children.Add(new TextBlock { Text = Strings.Get("Directory.SavedServers"), FontWeight = FontWeight.Bold });
         var servers = _library.Directories();
         if (servers.Length == 0)
             rows.Children.Add(new TextBlock { Text = Strings.Get("Directory.NoServers"), TextWrapping = TextWrapping.Wrap });
@@ -65,7 +65,7 @@ internal sealed partial class SessionWindow
             bool named = !string.IsNullOrWhiteSpace(server.DisplayName);
             var labels = new StackPanel { Spacing = 2 };
             labels.Children.Add(new TextBlock { Text = named ? server.DisplayName : server.Origin.AbsoluteUri,
-                FontWeight = FontWeight.SemiBold, TextWrapping = TextWrapping.Wrap });
+                FontWeight = FontWeight.Bold, TextWrapping = TextWrapping.Wrap });
             if (named) labels.Children.Add(new TextBlock { Text = server.Origin.AbsoluteUri, FontSize = 12, TextWrapping = TextWrapping.Wrap });
             string access = !_observedAccess.TryGetValue((server.Origin, server.ServerId), out var state)
                 ? "AccessUnchecked" : "Access" + (state?.ToString() ?? "Unknown");
@@ -143,7 +143,7 @@ internal sealed partial class SessionWindow
     }
 
     private DeviceRelayTarget? _draftRelay;
-    private readonly TextBlock _relayName = new() { FontWeight = FontWeight.SemiBold, TextWrapping = TextWrapping.Wrap };
+    private readonly TextBlock _relayName = new() { FontWeight = FontWeight.Bold, TextWrapping = TextWrapping.Wrap };
     private readonly TextBlock _relaySummary = new() { TextWrapping = TextWrapping.Wrap, FontSize = 12.5, LineHeight = 19 };
     private readonly Border _relayCard = new() { Padding = new(12, 10), CornerRadius = new(6), BorderThickness = new(1) };
     private readonly Button _clearRelay = new() { Content = Strings.Get("Directory.ClearRelay") };
@@ -228,9 +228,9 @@ internal sealed partial class SessionWindow
         static TabItem Tab(string title, params Control[] fields)
         {
             bool display = title == Strings.Get("Viewer.TabDisplay");
-            var form = new StackPanel { Spacing = 6, Margin = new(4, 1, 4, 10) };
+            var form = new StackPanel { Spacing = 6, Margin = new(4, 2, 4, 10) };
             if (display)
-                foreach (var control in fields.Take(4)) control.Margin = new(0, 0, 0, 15);
+                foreach (var control in fields.Take(4)) control.Margin = new(0, 0, 0, 16);
             foreach (var field in fields) form.Children.Add(field);
             return new TabItem { Header = new TextBlock { Text = title, FontSize = 13 }, Padding = new(15, 6), Content = form };
         }
@@ -250,10 +250,10 @@ internal sealed partial class SessionWindow
         var buttons = new WrapPanel { ItemSpacing = 6, LineSpacing = 4, Children = { choose, _clearRelay } };
         DockPanel.SetDock(buttons, Dock.Right);
         var relayHeader = new DockPanel { Children = { buttons, new TextBlock { Text = Strings.Get("Directory.RelayDevice"), TextWrapping = TextWrapping.Wrap,
-            VerticalAlignment = VerticalAlignment.Center, FontWeight = FontWeight.SemiBold } } };
-        _relayCard.Background = Brush.Parse(_palette.Surface);
+            VerticalAlignment = VerticalAlignment.Center, FontWeight = FontWeight.Bold } } };
+        _relayCard.Background = Brush.Parse(_palette.Button);
         _relayCard.BorderBrush = Brush.Parse(_palette.Border);
-        _relayCard.Child = new StackPanel { Spacing = 2, Children = { _relayName, _relaySummary } };
+        _relayCard.Child = new StackPanel { Spacing = 3, Children = { _relayName, _relaySummary } };
         _recentDirect.Foreground = _relaySummary.Foreground = help.Foreground = Brush.Parse(_palette.Secondary);
         SetRelay(null);
         ScrollViewer.SetVerticalScrollBarVisibility(_additional, Avalonia.Controls.Primitives.ScrollBarVisibility.Auto);
@@ -266,7 +266,7 @@ internal sealed partial class SessionWindow
             new TextBlock { Text = Strings.Get("Directory.DualRouteHint"), TextWrapping = TextWrapping.Wrap,
                 FontSize = 12.5, Foreground = Brush.Parse(_palette.Secondary) },
             relayHeader, _relayCard,
-            new TextBlock { Text = Strings.Get("Directory.DirectRouteTitle"), FontWeight = FontWeight.SemiBold },
+            new TextBlock { Text = Strings.Get("Directory.DirectRouteTitle"), FontWeight = FontWeight.Bold },
             address, Field(_path, Label("PathPreference")), Field(_family, Label("AddressPreference")), help, _routes })
             _editorOptions.Children.Add(field);
         ConfigureAliases();
@@ -277,11 +277,6 @@ internal sealed partial class SessionWindow
         var card = new Border { CornerRadius = new(8), BorderThickness = new(1), Margin = new(20, 14, 20, 8),
             Padding = new(4), Background = Brush.Parse(_palette.Surface), BorderBrush = Brush.Parse(_palette.Border), Child = _editorTabs };
         var scroll = new ScrollViewer { Content = card };
-        _editorTabs.SelectionChanged += (_, e) =>
-        {
-            if (e.Source == _editorTabs) scroll.ScrollToHome();
-        };
-        _editorTabs.SelectedIndex = 0;
         var header = new Border { Height = 78, Background = Brush.Parse(_palette.Surface),
             BorderBrush = Brush.Parse(_palette.Border), BorderThickness = new(0, 0, 0, 1), Padding = new(24, 0),
             Child = new DockPanel { Children = { _logo, new StackPanel { Margin = new(12, 0, 0, 0),
@@ -296,7 +291,9 @@ internal sealed partial class SessionWindow
             FinishSave();
         };
         var footer = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right, ItemSpacing = 8, LineSpacing = 4,
-            Margin = new(24, 12, 24, 31), Children = { cancel, _save, _connect } };
+            Children = { cancel, _save, _connect } };
+        var footerBar = new Border { Padding = new(24, 12, 24, 30), BorderThickness = new(0, 1, 0, 0),
+            BorderBrush = Brush.Parse(_palette.Border), Background = Brush.Parse(_palette.Layer), Child = footer };
         foreach (var button in new[] { cancel, _save, _resetPin, choose, _clearRelay })
         {
             button.Background = Brush.Parse(_palette.Button);
@@ -306,17 +303,35 @@ internal sealed partial class SessionWindow
         }
         _connect.Padding = new(15, 5);
         _save.MinWidth = 56;
-        _editorTabs.SelectionChanged += (_, e) =>
-        {
-            if (e.Source != _editorTabs) return;
-            card.Margin = new(20, 14, _editorTabs.SelectedIndex < 2 ? 30 : 20, 8);
-        };
-        card.Margin = new(20, 14, 30, 8);
         _editorTabs.FontSize = 13;
-        _editorTabs.FontWeight = FontWeight.SemiBold;
-        _editorOptions.Spacing = 8;
+        void UpdateTabLayout()
+        {
+            scroll.ScrollToHome();
+            card.Margin = new(20, 14, _editorTabs.SelectedIndex < 2 ? 30 : 20, 8);
+            for (int index = 0; index < _editorTabs.Items.Count; index++)
+            {
+                if (_editorTabs.Items[index] is not TabItem { Header: TextBlock label }) continue;
+                bool selected = index == _editorTabs.SelectedIndex;
+                label.FontWeight = selected ? FontWeight.Bold : FontWeight.Normal;
+                label.Foreground = Brush.Parse(selected ? _palette.Text : _palette.Secondary);
+            }
+        }
+        _editorTabs.SelectedIndex = 0;
+        _editorTabs.SelectionChanged += (_, e) => { if (e.Source == _editorTabs) UpdateTabLayout(); };
+        UpdateTabLayout();
+        _editorOptions.Spacing = 9;
+        var inputBorder = Brush.Parse(_palette.Surface == "#FFFFFF" ? "#D6D6D6" : _palette.Border);
+        _path.BorderBrush = _family.BorderBrush = inputBorder;
+        _path.FontWeight = _family.FontWeight = FontWeight.Bold;
+        _relaySummary.FontWeight = FontWeight.Bold;
+        _computerName.FontWeight = _port.FontWeight = FontWeight.SemiBold;
+        _relayCard.Margin = new(0, 0, 0, 2);
+        _clearRelay.Margin = new(4, 0, 0, 0);
+        _connect.FontWeight = FontWeight.Bold;
+        _connect.MinHeight = cancel.MinHeight = _save.MinHeight = choose.MinHeight = _clearRelay.MinHeight = _resetPin.MinHeight = 32;
+        _connect.MinWidth = 99;
         _relayName.FontSize = 14;
-        _host.BorderBrush = _port.BorderBrush = _computerName.BorderBrush = Brush.Parse(_palette.Border);
+        _host.BorderBrush = _port.BorderBrush = _computerName.BorderBrush = inputBorder;
         _resetPin.Margin = new(0, 14, 0, 0);
         _host.TextChanging += (_, _) => EndpointChanged();
         _port.TextChanging += (_, _) => EndpointChanged();
@@ -328,8 +343,8 @@ internal sealed partial class SessionWindow
             _password.PlaceholderText = Strings.Get(same ? "Desktop.SavedHint" : "Desktop.Password");
         };
         _editorSubtitle.Foreground = Brush.Parse(_palette.Secondary);
-        DockPanel.SetDock(footer, Dock.Bottom);
-        return new DockPanel { Background = Brush.Parse(_palette.Layer), Children = { header, footer, scroll } };
+        DockPanel.SetDock(footerBar, Dock.Bottom);
+        return new DockPanel { Background = Brush.Parse(_palette.Background), Children = { header, footerBar, scroll } };
     }
 
     private bool FinishSave()

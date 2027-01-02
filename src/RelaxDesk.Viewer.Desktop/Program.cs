@@ -60,7 +60,7 @@ internal sealed class Program : Application
                 base.OnFrameworkInitializationCompleted();
                 return;
             }
-            if (desktop.Args is not (["--hwnd-contracts" or "--saved-editor-contracts" or "--reconnect-gpu-contracts"] or ["--session-soak", _, _] or ["--viewer-replay", _, _] or ["--session-contracts" or "--session-udp-contracts" or "--session-cycles" or "--session-recovery-contracts", _]))
+            if (desktop.Args is not (["--hwnd-contracts" or "--saved-editor-contracts" or "--reconnect-gpu-contracts"] or ["--session-soak", _, _] or ["--viewer-replay", _, _] or ["--editor-snapshots", _] or ["--session-contracts" or "--session-udp-contracts" or "--session-cycles" or "--session-recovery-contracts", _]))
             {
                 var request = desktop.Args is ["--render-smoke"]
                     ? System.Text.Json.JsonSerializer.Deserialize<SmokeRequest>(Console.ReadLine() ?? "") ?? throw new InvalidDataException()
@@ -124,6 +124,8 @@ internal sealed class Program : Application
                             window.Hide();
                             await DesktopSessionContracts.RunCycles(cycleHost);
                         }
+                        else if (desktop.Args is ["--editor-snapshots", var directory])
+                            await SessionWindow.RenderEditor(directory);
                         else if (desktop.Args is [var mode, var host])
                             await DesktopSessionContracts.Run(host, window, video.Surface, mode == "--session-udp-contracts",
                                 mode == "--session-recovery-contracts");
