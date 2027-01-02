@@ -31,10 +31,11 @@ internal sealed partial class SessionWindow
                 window._video.Surface.FocusInput();
                 return window._video.Surface.Handle;
             });
-        window.Opened += async (_, _) =>
+        var main = window;
+        main.Opened += async (_, _) =>
         {
             int result = 1;
-            Task<int>? running = null;
+            Task? running = null;
             try
             {
                 using var listener = new TcpListener(IPAddress.Loopback, 0);
@@ -112,14 +113,28 @@ internal sealed partial class SessionWindow
                     beforeDisconnect?.Invoke();
                     return Task.CompletedTask;
                 }, ct) { Wallpaper = inputMarker ? null : DesktopLibraryContracts.WallpaperSample() };
-                async Task StartAndRun(int count, bool endAfterSignIn = false, bool wrongGrant = false)
+                async Task SaveAndConnect()
                 {
-                    running = window.Connect(endpoint.Address, endpoint.Port, null);
+                    window._connect.RaiseEvent(new(Button.ClickEvent));
+                    if (window.Title != "Edited fixture — RelaxDesk" || window._lifetime is null || window.Owner is not null || !window.ShowInTaskbar ||
+                        window._managerOwner is not { } manager || !IsWindowEnabled(manager.TryGetPlatformHandle()!.Handle) ||
+                        library.Load().Single() is not { Name: "Edited fixture", CredentialId: null, VerifiedHostFingerprint: null } edited ||
+                        edited.Id != record.Id || edited.Endpoint != endpoint || edited.UserName != user)
+                        throw new IOException("Save and connect did not hand off the saved profile");
+                    while (window._lifetime is not null) await Task.Delay(20, ct);
+                }
+
+                async Task StartAndRun(int count, bool endAfterSignIn = false, bool wrongGrant = false, bool fromEditor = false)
+                {
+                    running = fromEditor ? SaveAndConnect() : window.Connect(endpoint.Address, endpoint.Port, null);
                     for (int i = 1; i <= count; i++)
                     {
                         var step = fixture.Desktop(i, endAfterSignIn, wrongGrant && i == 3, window._inputMarkerProbe, desktopReconnect, secureAttention);
                         if (await Task.WhenAny(step, running) == running && !step.IsCompleted)
+                        {
+                            await running;
                             throw new IOException($"Ended early on step {i}: {window._status.Text}");
+                        }
                         await step;
                     }
                     await running.WaitAsync(ct);
@@ -140,7 +155,7 @@ internal sealed partial class SessionWindow
                     while ((prompt = app.Windows.SingleOrDefault(item => item.Owner == window &&
                         item.Title == Strings.Get("Desktop.VerifyPin"))) is null)
                     {
-                        if (login.IsCompleted) throw new IOException("First sign-in skipped fingerprint prompt");
+                        if (login.IsCompleted) { await login; throw new IOException("First sign-in skipped fingerprint prompt"); }
                         await Task.Delay(20, ct);
                     }
                     if (prompt.GetVisualDescendants().OfType<SelectableTextBlock>().Single().Text != pin ||
@@ -150,21 +165,38 @@ internal sealed partial class SessionWindow
                         Equals(item.Content, Strings.Get(accept ? "Desktop.ConfirmPin" : "Common.Cancel")))
                         .RaiseEvent(new(Button.ClickEvent));
                 }
-                running = window.Connect(endpoint.Address, endpoint.Port, null);
+                var rejectedLogin = window.Connect(endpoint.Address, endpoint.Port, null);
+                running = rejectedLogin;
                 using (var rejected = await listener.AcceptTcpClientAsync(ct))
                 await using (var tls = new System.Net.Security.SslStream(rejected.GetStream()))
                 {
                     await tls.AuthenticateAsServerAsync(new System.Net.Security.SslServerAuthenticationOptions
                         { ServerCertificate = cert }, ct);
                     await AnswerFingerprint(running, false);
-                    if (await tls.ReadAsync(new byte[1], ct) != 0 || await running.WaitAsync(ct) == 0 ||
+                    if (await tls.ReadAsync(new byte[1], ct) != 0 || await rejectedLogin.WaitAsync(ct) == 0 ||
                         library.Load().Single() is not { VerifiedHostFingerprint: null, CredentialId: null })
                         throw new IOException("Rejected fingerprint resulted in login data or stored trust");
                 }
                 Console.WriteLine("PASS first-contact rejection sends no login bytes and stores no trust");
-                var firstLogin = StartAndRun(3);
+                // The scripted TLS listener accepts only the login and its media attachments.
+                var manager = new SessionWindow(null, library, manager: true) { AutomaticPresence = false };
+                manager.Show();
+                main.Hide();
+                manager.OpenDevice(library.Load().Single(), edit: true);
+                window = manager._sessions[record.Id];
+                await Task.Delay(100, ct);
+                if (window.Owner != manager || !window._pendingHint.IsVisible || !string.IsNullOrEmpty(window._password.Text))
+                    throw new IOException("Editor did not reopen the pending login");
+                window._computerName.Text = "Edited fixture";
+                window._network.SelectedIndex = 1;
+                var firstLogin = StartAndRun(3, fromEditor: true);
                 await AnswerFingerprint(firstLogin, true);
                 await firstLogin;
+                if (manager._sessions[record.Id] != window || window._selectedLogin?.Id != record.Id ||
+                    window._selectedLogin.Name != "Edited fixture" || !window.IsVisible ||
+                    window.Title != Label("Edit") || window._editorSubtitle.Text != "Edited fixture")
+                    throw new IOException("Editor lost the saved login after terminal takeover");
+                Console.WriteLine("PASS editor save and connect button, TLS login, desktop handoff and manager reactivation");
                 if (!zoomRestored) throw new IOException("No zoom restoration observed");
                 Console.WriteLine("PASS live custom zoom persistence and desktop handoff");
                 var enrolled = library.Load().Single();
@@ -236,12 +268,16 @@ internal sealed partial class SessionWindow
             finally
             {
                 window.Disconnect();
-                if (running is not null) await running;
+                if (running is not null)
+                {
+                    try { await running; }
+                    catch (Exception error) { Console.Error.WriteLine(error); result = 1; }
+                }
                 foreach (var entry in library.Load()) library.Forget(entry);
                 root.Delete(true);
                 app.Shutdown(result);
             }
         };
-        return window;
+        return main;
     }
 }

@@ -412,7 +412,7 @@ internal sealed partial class SessionWindow
                     previous.Address + " → " + edited.Address + Environment.NewLine + Strings.Get("Ui.ViewerWindow.Text376"),
                     null, CancellationToken.None, Strings.Get("Ui.ViewerWindow.Text378"))) return false;
                 _pendingReset = true;
-            ShowRecentDirect(null, Core.Transport.ApprovedDirectPathCache.Desktop.Find);
+                ShowRecentDirect(null, Core.Transport.ApprovedDirectPathCache.Desktop.Find);
                 _password.Text = "";
             }
             bool forgetPassword = previous is not null && _library.HasPassword(previous) &&
@@ -436,6 +436,9 @@ internal sealed partial class SessionWindow
             UpdatePendingHint();
             SetRelay(route);
             _draft = _selectedLogin.Preferences;
+            _editorTitle.Text = Title = Label("Edit");
+            _editorSubtitle.Text = _selectedLogin.Name;
+            _editorSubtitle.IsVisible = true;
             _status.Text = Label("Saved");
             if (_managerOwner is { } owner)
             {

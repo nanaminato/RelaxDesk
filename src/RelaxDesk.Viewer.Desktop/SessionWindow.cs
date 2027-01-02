@@ -261,6 +261,7 @@ internal sealed partial class SessionWindow : Window
                 _status.Text = Strings.Get("Desktop.InvalidLogin");
                 return;
             }
+            if (_editing && _selectedLogin is { } profile) Title = profile.Name + " — RelaxDesk";
             DetachEditorForSession();
             ClearWallpapers();
             if (WindowState == WindowState.Normal && Width < 880)
@@ -288,6 +289,7 @@ internal sealed partial class SessionWindow : Window
                 RefreshDevices();
                 if (_entries.SingleOrDefault(item => item.Id == selected) is { } current) SelectDevice(current);
             }
+            if (_editing) Title = Label("Edit");
             home.IsVisible = true;
             SetToolbar(false);
             audio.IsVisible = false;

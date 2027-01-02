@@ -24,6 +24,7 @@ internal sealed partial class SessionWindow
     private SessionWindow? _managerOwner;
     private Guid _managerId;
     private readonly Dictionary<Guid, SessionWindow> _sessions = [];
+    private bool AutomaticPresence { get; init; } = true;
     private readonly ComputerPresence _presence = new(desktop: true);
     private readonly Dictionary<SavedComputer, TextBlock> _badges = [];
     private readonly ComboBox _sort = new();
@@ -374,7 +375,10 @@ internal sealed partial class SessionWindow
             using var timer = new PeriodicTimer(TimeSpan.FromSeconds(15));
             try
             {
-                do { await Scan(); } while (await timer.WaitForNextTickAsync(lifetime.Token));
+                do
+                {
+                    if (AutomaticPresence) await Scan();
+                } while (await timer.WaitForNextTickAsync(lifetime.Token));
             }
             catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
             finally { lifetime.Dispose(); }
