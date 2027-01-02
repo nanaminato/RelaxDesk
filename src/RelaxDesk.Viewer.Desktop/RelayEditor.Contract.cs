@@ -56,7 +56,7 @@ internal sealed partial class RelayEditor
                 return Task.FromResult(trustServer);
             }
             throw new IOException("Confirmation missing the directory identity");
-        });
+        }) { QueryAccess = (_, _) => Task.FromResult(ViewerAccessState.Active) };
         manager.Manage(null);
         manager.Show(owner);
         var discover = Task.Run(ServeDiscovery, token);
@@ -85,13 +85,35 @@ internal sealed partial class RelayEditor
             await discover.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
             if (discover.IsFaulted) Console.Error.WriteLine(discover.Exception);
         }
-        var picker = new RelayEditor(library, true, new(saved, device, result.HostFingerprint),
-            (_, message, _, _, _) => Task.FromResult(message.Contains(result.HostFingerprint, StringComparison.Ordinal)))
+        var serving = Task.Run(Serve, token);
+        var detail = new RelayEditor(library, false, null, (_, _, _, _, _) => Task.FromResult(false))
         {
             OpenKey = _ => ECDsa.Create(key.ExportParameters(true))
         };
+        detail.Manage(saved);
+        detail.Show(owner);
+        try
+        {
+            while (detail._accessQuery is not null) await Task.Delay(15, token);
+            if (!detail._activation.IsVisible || !detail._lastConfirmed.IsVisible || detail._headerPanel.IsVisible ||
+                !detail._serverId.IsReadOnly || detail._serverId.Text != id.ToString("D"))
+                throw new IOException("Details must show identity and automatically check activation");
+            detail._invite.Text = invitation;
+            await detail.ActivateViewer(token);
+            if (!detail._reactivate.IsVisible || detail._invite.Text != "" || detail._activation.IsVisible)
+                throw new IOException("Activation was not confirmed");
+            detail.ApplyAccess(ViewerAccessState.Revoked);
+            if (detail._reactivate.IsVisible || detail._activation.IsVisible) throw new IOException("Revoked access offered activation");
+        }
+        finally { detail.Close(); }
+        var delayed = new TaskCompletionSource<ViewerAccessState>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var picker = new RelayEditor(library, true, new(saved, device, result.HostFingerprint),
+            (_, message, _, _, _) => Task.FromResult(message.Contains(result.HostFingerprint, StringComparison.Ordinal)))
+        {
+            OpenKey = _ => ECDsa.Create(key.ExportParameters(true)),
+            QueryAccess = (server, _) => server == extra ? delayed.Task : Task.FromResult(ViewerAccessState.Active)
+        };
         var dialog = picker.ShowDialog<DeviceRelayTarget?>(owner);
-        var serving = Task.Run(Serve, token);
         try
         {
             picker._invite.Text = invitation;
@@ -99,20 +121,27 @@ internal sealed partial class RelayEditor
             if (picker._invite.Text != "" || picker._device.Text != "" || picker._activation.IsVisible)
                 throw new IOException("Previous server state retained");
             picker._servers.SelectedIndex = 0;
+            delayed.SetResult(ViewerAccessState.Inactive);
+            await Task.Delay(25, token);
+            if (picker._access.Text != D("AccessActive") || picker._lastConfirmed.IsVisible)
+                throw new IOException("A stale access check replaced the selected server status");
             picker._device.Text = "bad";
             await picker.Lookup(token);
             if (picker._status.Text != D("InvalidId")) throw new IOException("Invalid device ID reached lookup");
-            await picker.RefreshAccess(token);
-            if (!picker._activation.IsVisible) throw new IOException("Missing invitation field");
-            picker._invite.Text = invitation;
-            await picker.ActivateViewer(token);
-            if (!picker._reactivate.IsVisible || picker._invite.Text != "" || picker._activation.IsVisible)
-                throw new IOException("Activation was not confirmed");
-            picker.ApplyAccess(ViewerAccessState.Revoked);
-            if (picker._reactivate.IsVisible || picker._activation.IsVisible) throw new IOException("Revoked access offered activation");
+            if (picker._settingsCard.IsVisible || picker._adminCard.IsVisible || !picker._manageButton.IsVisible)
+                throw new IOException("Device selection exposed server editing controls");
+            picker._device.Text = device;
+            await picker.Lookup(token);
+            picker._device.Text = "";
+            if (picker._useDevice.IsEnabled || picker._lookupResult.IsVisible)
+                throw new IOException("Edited device ID retained the previous lookup");
             picker._device.Text = device;
             await picker.Lookup(token);
             await serving;
+            if (dialog.IsCompleted || !picker._useDevice.IsEnabled ||
+                picker._lookupResult.Text?.Contains(result.HostFingerprint, StringComparison.Ordinal) != true)
+                throw new IOException("Lookup must show the fingerprint and wait for selection");
+            picker._useDevice.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
             if (await dialog.WaitAsync(token) is not { } target || target.Directory != saved ||
                 target.DeviceId != device || !target.MatchesFingerprint(result.HostFingerprint))
                 throw new IOException("Relay target mismatch");
@@ -161,7 +190,7 @@ internal sealed partial class RelayEditor
 
         async Task Serve()
         {
-            for (int step = 0; step < 5; step++)
+            for (int step = 0; step < 6; step++)
             {
                 using var socket = await listener.AcceptTcpClientAsync(token);
                 await using var stream = new SslStream(socket.GetStream());
@@ -185,7 +214,7 @@ internal sealed partial class RelayEditor
                     }
                     await reader.ReadLineAsync(token);
                 }
-                string expected = step switch { 1 or 2 => ViewerAccess.RedeemPath, 4 => ViewerAccess.LookupPath, _ => ViewerAccess.StatusPath };
+                string expected = step switch { 1 or 2 => ViewerAccess.RedeemPath, 4 or 5 => ViewerAccess.LookupPath, _ => ViewerAccess.StatusPath };
                 if (path != expected) throw new IOException("Unexpected Relay operation");
                 string status = "200 OK", challenge = "", json = "";
                 if (step == 1)
@@ -204,7 +233,7 @@ internal sealed partial class RelayEditor
                         throw new IOException("Invalid invitation proof");
                     status = "204 No Content";
                 }
-                else if (step == 4) json = JsonSerializer.Serialize(new DeviceDirectoryLookupResult(id, result));
+                else if (step is 4 or 5) json = JsonSerializer.Serialize(new DeviceDirectoryLookupResult(id, result));
                 else json = JsonSerializer.Serialize(new ViewerStatusResult(id, step == 0 ? "inactive" : "active"));
                 await stream.WriteAsync(Encoding.ASCII.GetBytes($"HTTP/1.1 {status}\r\n{challenge}Connection: close\r\nContent-Type: application/json\r\nContent-Length: {json.Length}\r\n\r\n{json}"), token);
 

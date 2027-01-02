@@ -34,9 +34,9 @@ internal sealed partial class SessionWindow
         _connectionFailed = !connecting;
         Title = device.Name + " — RelaxDesk";
         MinWidth = 420;
-        Width = 544;
+        Width = connecting ? 544 : 640;
         MinHeight = 360;
-        Height = MinHeight;
+        Height = connecting ? MinHeight : 480;
         var backdrop = new Image
         {
             Stretch = Stretch.UniformToFill, Opacity = .42, Effect = new BlurEffect { Radius = 22 },
@@ -89,6 +89,7 @@ internal sealed partial class SessionWindow
             var report = details.Report();
             var copyFeedback = new TextBlock { FontSize = 11.5, Foreground = secondary, VerticalAlignment = VerticalAlignment.Center };
             var copy = new Button { Content = Strings.Get("Viewer.CopyDiagnostics") };
+            var clear = new Button { Content = Strings.Get("Viewer.ClearDetails") };
             copy.Click += async (_, _) =>
             {
                 if (TopLevel.GetTopLevel(this)?.Clipboard is { } clipboard)
@@ -101,7 +102,7 @@ internal sealed partial class SessionWindow
             var reportBox = new TextBox
             {
                 Text = report, IsReadOnly = true, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap,
-                MaxHeight = 140, FontFamily = new FontFamily("Consolas, Cascadia Mono, monospace"), FontSize = 11.5
+                MaxHeight = 190, FontFamily = new FontFamily("Consolas, Cascadia Mono, monospace"), FontSize = 11.5
             };
             var expander = new Expander
             {
@@ -113,16 +114,22 @@ internal sealed partial class SessionWindow
                     Children =
                     {
                         reportBox,
-                        new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { copy, copyFeedback } }
+                        new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { copy, clear } },
+                        copyFeedback
                     }
                 }
+            };
+            clear.Click += (_, _) =>
+            {
+                _lastErrorDetails = null;
+                cardContent.Children.Remove(expander);
             };
             cardContent.Children.Add(expander);
         }
         var card = new Border
         {
-            MaxWidth = 420, Margin = new(24, 16), CornerRadius = new(12), Padding = new(32, 22),
-            HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
+            MaxWidth = connecting ? 420 : 580, Margin = new(24, 16), CornerRadius = new(12), Padding = new(24, 16),
+            HorizontalAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Center,
             Child = cardContent
         };
         backdrop.PropertyChanged += (_, e) =>

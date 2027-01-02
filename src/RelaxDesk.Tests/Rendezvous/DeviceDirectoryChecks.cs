@@ -380,8 +380,34 @@ internal static class DeviceDirectoryChecks
             var revoke = new DeviceDirectoryChallengeRequest(DeviceDirectoryOperation.Revoke, hostPublicKey);
             var forgedRevoke = await Challenge(revoke);
             Check(await Prove(forgedRevoke, otherKey, revoke) == HttpStatusCode.Unauthorized, "Different key cannot revoke device");
+            var rotationBroker = server.Services.GetRequiredService<RelayBroker>();
+            using var oldPublisher = new DeviceDirectoryClient(https, serverId, TrustedHandler()) { PublishedFingerprint = fingerprint };
+            var oldBridge = rotationBroker.Join((await oldPublisher.AuthorizeRelayHost(hostKey, ct))!.RelayToken!)!;
+            var unusedGrant = (await oldPublisher.AuthorizeRelayHost(hostKey, ct))!.RelayToken!;
+            var viewerProof = DeviceIdentity.Export(viewerIdentity);
+            var oldSession = rotationBroker.StartSession(hostId, viewerProof)!;
+            var oldTunnel = rotationBroker.StartTunnel(oldSession, SessionStreamKind.Control, 1,
+                DeviceRelayProtocol.SignViewer(viewerIdentity, oldSession, SessionStreamKind.Control, 1), out _)!;
+            Check(oldBridge.Offers.Reader.TryRead(out _), "Original bridge received the control offer");
+            Check((await directory.Register(hostKey, fingerprint, ct))?.HostFingerprint == fingerprint &&
+                !oldTunnel.Group.Lifetime.IsCancellationRequested, "Same certificate registration preserves the Relay");
+            var unboundRelay = new DeviceDirectoryChallengeRequest(DeviceDirectoryOperation.RelayHost, hostPublicKey);
+            Check(await Prove(await Challenge(unboundRelay), hostKey, unboundRelay) == HttpStatusCode.Conflict,
+                "A legacy bridge cannot displace a certificate-bound Relay");
             Check((await directory.Register(hostKey, updatedFingerprint, ct))?.DeviceId == hostId &&
                   (await directory.Lookup(hostId, ct))?.HostFingerprint == updatedFingerprint, "Owner can rotate TLS pin without changing ID");
+            Check(oldTunnel.Group.Lifetime.IsCancellationRequested && oldBridge.Offers.Reader.Completion.IsCompleted &&
+                rotationBroker.Join(unusedGrant) is null && rotationBroker.StartSession(hostId, viewerProof) is null,
+                "Changing the directory certificate retires old Relay sessions and unspent grants");
+            foreach (var operation in new[] { DeviceDirectoryOperation.Heartbeat, DeviceDirectoryOperation.RelayHost })
+            {
+                var staleRequest = new DeviceDirectoryChallengeRequest(operation, hostPublicKey, fingerprint);
+                Check(await Prove(await Challenge(staleRequest), hostKey, staleRequest) == HttpStatusCode.Conflict,
+                    "A previous certificate cannot renew or reclaim the new registration");
+            }
+            Check(await bootDirectory.AuthorizeRelayHost(agentKey, ct) is null &&
+                (await directory.Lookup(hostId, ct))?.HostFingerprint == updatedFingerprint,
+                "Stale sign-in delegation cannot reclaim the Relay after certificate rotation");
             var pendingBeforeRevoke = await Challenge(register);
             Check((await directory.Revoke(hostKey, ct))?.DeviceId == hostId &&
                   await directory.Lookup(hostId, ct) is null, "Revocation removes online entry");
@@ -449,7 +475,7 @@ internal static class DeviceDirectoryChecks
                 () => ECDsa.Create(otherKey.ExportParameters(includePrivateParameters: true)), updatedFingerprint,
                 presence.Add, async (interval, token) =>
                 {
-                    Check(interval == TimeSpan.FromSeconds(30), "Online heartbeat runs every 30 seconds");
+                    Check(interval == TimeSpan.FromSeconds(delayCount < 3 ? 30 : 15), "Presence retry interval");
                     switch (++delayCount)
                     {
                         case 1: time.Advance(interval); break;
@@ -458,10 +484,20 @@ internal static class DeviceDirectoryChecks
                                 "A heartbeat preserves the active registration");
                             time.Advance(DeviceDirectory.LeaseLifetime);
                             break;
-                        default: presenceStop.Cancel(); break;
+                        case 3:
+                            using (var replacement = new DeviceDirectoryClient(https, serverId, TrustedHandler()))
+                                await replacement.Register(otherKey, fingerprint, token);
+                            break;
+                        case 4: break;
+                        default:
+                            Check((await directory.Lookup(otherId, token))?.HostFingerprint == fingerprint,
+                                "Repeated stale heartbeats cannot overwrite the replacement certificate");
+                            presenceStop.Cancel();
+                            break;
                     }
                 }, presenceStop.Token);
-            Check(presence.SequenceEqual(Enumerable.Repeat(new DeviceDirectoryPresenceState(otherId, true), 3)),
+            Check(presence.SequenceEqual(Enumerable.Repeat(new DeviceDirectoryPresenceState(otherId, true), 3)
+                .Concat(Enumerable.Repeat(new DeviceDirectoryPresenceState(otherId, false), 2))),
                 "Host automatically registers, heartbeats and re-registers after expiry using a stable ID");
             time.Advance(DeviceDirectory.LeaseLifetime);
             Check(await directory.Lookup(otherId, ct) is null, "Stopping publication allows the lease to expire");

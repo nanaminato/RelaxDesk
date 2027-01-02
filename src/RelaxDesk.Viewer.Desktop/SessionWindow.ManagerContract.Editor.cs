@@ -178,6 +178,26 @@ internal sealed partial class SessionWindow
 
     private static async Task VerifyViewport(SessionWindow editor)
     {
+        foreach (bool reduce in new[] { true, false })
+        {
+            var saved = VideoExperiencePresets.Apply(new() { AutomaticResolutionReduction = reduce },
+                VideoExperiencePreset.TextClarity);
+            ViewerPreferences? selected = null;
+            editor._changeQuality = (next, _) => selected = next;
+            editor.PopulateQuality(DesktopVideoOptions.Settings(saved), saved, saved, scaling: true, standard: true);
+            var presets = (MenuItem)editor._qualityMenu.Items.Last()!;
+            ((MenuItem)presets.Items[(int)VideoExperiencePreset.Office]!).RaiseEvent(new(MenuItem.ClickEvent));
+            editor._qualityMenu.Items.Clear();
+            editor._changeQuality = null;
+            if (selected?.ExperiencePreset != VideoExperiencePreset.Office ||
+                selected.AutomaticResolutionReduction != reduce || selected.Zoom != (reduce ? 0 : 100))
+                throw new IOException("Office did not respect adaptive resolution and viewport settings");
+            editor.ApplyZoom(selected.Zoom);
+            var office = Core.Display.VideoViewport.Calculate(2560, 1440, reduce ? 1920 : 2560, reduce ? 1080 : 1440, editor._view);
+            if (office.DestinationWidth != 2560 || office.DestinationHeight != 1440)
+                throw new IOException("Office left the remote desktop smaller than the viewport");
+        }
+        Console.WriteLine("PASS Office preset fits adaptive frames and keeps native resolution at 100%");
         editor._changeZoom = editor.ApplyZoom;
         editor.SetFrameSize(3840, 2160);
         foreach (int zoom in new[] { 0, 50, 75, 100, 125, 150, 200, 300, 400 })

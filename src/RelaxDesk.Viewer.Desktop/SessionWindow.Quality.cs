@@ -163,6 +163,9 @@ internal sealed partial class SessionWindow
         foreach (var preset in Enum.GetValues<VideoExperiencePreset>())
         {
             var next = VideoExperiencePresets.Apply(saved, preset);
+            // At 1:1 an adaptive 1080p stream occupies only part of a larger desktop.
+            if (preset == VideoExperiencePreset.Office && (saved.Zoom == 0 || scaling && next.AutomaticResolutionReduction))
+                next = next with { Zoom = 0 };
             string label = Strings.Get($"Viewer.Preset.{preset}");
             if (RequiresReconnect(next, initial)) label = Strings.Format("Viewer.PresetReconnectOption", label);
             presets.Items.Add(Choice(label, saved.ExperiencePreset == preset, () => Apply(next)));

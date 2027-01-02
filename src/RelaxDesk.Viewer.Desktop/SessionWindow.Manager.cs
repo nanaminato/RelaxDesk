@@ -135,19 +135,30 @@ internal sealed partial class SessionWindow
         settings.PropertyChanged += (_, change) =>
         {
             if (change.Property == ScrollViewer.ViewportProperty && settings.Viewport.Width > 0)
+            {
                 card.Width = Math.Min(540, settings.Viewport.Width);
+                if (settings.Content is Border current && current != card)
+                    current.Width = Math.Min(640, settings.Viewport.Width);
+            }
         };
-        var back = new Button { Content = Glyph("\uE72B"), IsVisible = false, Margin = new(0, 0, 10, 16) };
-        DockPanel.SetDock(back, Dock.Left);
-        var titleBar = new DockPanel { Children = { back, heading } };
+        var back = new Button { FontSize = 26, FontWeight = FontWeight.SemiBold, Padding = new(0),
+            BorderThickness = new(0), Background = Brushes.Transparent, VerticalContentAlignment = VerticalAlignment.Center };
+        var separator = Glyph("\uE76C", 12);
+        separator.Margin = new(10, 0);
+        var breadcrumb = new StackPanel { IsVisible = false, Orientation = Orientation.Horizontal,
+            Margin = new(0, 0, 0, 16), Children = { back, separator } };
+        DockPanel.SetDock(breadcrumb, Dock.Left);
+        var titleBar = new DockPanel { Children = { breadcrumb, heading } };
         void Servers()
         {
             try
             {
                 var rows = DirectoryRows(Servers);
                 heading.Text = Strings.Get("Directory.ServerManagerTitle");
-                back.IsVisible = true;
-                settings.Content = new Border { Background = card.Background, BorderBrush = card.BorderBrush,
+                breadcrumb.IsVisible = true;
+                heading.FontWeight = FontWeight.SemiBold;
+                settings.Content = new Border { MaxWidth = 640, HorizontalAlignment = HorizontalAlignment.Left,
+                    Width = Math.Min(640, settings.Viewport.Width), Background = card.Background, BorderBrush = card.BorderBrush,
                     BorderThickness = card.BorderThickness, CornerRadius = card.CornerRadius, Padding = card.Padding, Child = rows };
                 settings.ScrollToHome();
             }
@@ -156,10 +167,11 @@ internal sealed partial class SessionWindow
         directories.Click += (_, _) => Servers();
         ConfigurePreviews();
         var nav = new Dictionary<Page, (Button Button, TextBlock Caption, Border Indicator)>();
-        back.Click += (_, _) => Navigate(Page.Settings);
+        back.Click += (_, _) => { Navigate(Page.Settings); directories.Focus(); };
         void Navigate(Page page)
         {
-            back.IsVisible = false;
+            breadcrumb.IsVisible = false;
+            heading.FontWeight = FontWeight.Bold;
             if (settings.Content != card) settings.Content = card;
             _managerPage = page;
             heading.Text = Label(page.ToString());
@@ -168,7 +180,7 @@ internal sealed partial class SessionWindow
             foreach (var (key, item) in nav)
             {
                 item.Indicator.IsVisible = key == page;
-                item.Button.Background = key == page ? Brush.Parse(_palette.Selection) : Brushes.Transparent;
+                item.Button.Background = key == page ? Brush.Parse(theme == AppearanceTheme.Light ? "#EAEAEA" : _palette.Selection) : Brushes.Transparent;
             }
             ShowDevices();
         }
@@ -309,7 +321,7 @@ internal sealed partial class SessionWindow
             Resources["DeviceSurface"] = Brush.Parse(_palette.Surface);
             Resources["DeviceDanger"] = Brush.Parse(SemanticPalette.For(theme).DangerText);
             RequestedThemeVariant = theme == AppearanceTheme.Dark ? ThemeVariant.Dark : ThemeVariant.Light;
-            Background = Brush.Parse(_palette.Background);
+            rail.Background = Background = Brush.Parse(_palette.Background);
             Foreground = Brush.Parse(_palette.Text);
             foreach (var line in dividers) line.Background = Brush.Parse(_palette.Border);
             card.Background = _details.Background = Brush.Parse(_palette.Surface);
@@ -376,6 +388,7 @@ internal sealed partial class SessionWindow
                 note.Text = Label("ThumbnailNote");
                 clear.Content = Label("ClearThumbnails");
                 directories.Content = Strings.Get("Directory.ManageServers");
+                back.Content = Label("Settings");
                 ToolTip.SetTip(back, Strings.Get("Directory.BackToSettings"));
                 importWpf.Content = Strings.Get("Desktop.WpfCopy");
                 appearance.ItemsSource = Enum.GetNames<AppearanceTheme>().Select(name => Strings.Get("Appearance." + name)).ToArray();

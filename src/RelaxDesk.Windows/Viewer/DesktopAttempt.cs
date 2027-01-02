@@ -723,6 +723,9 @@ internal sealed partial class DesktopAttempt(SessionClient client, NativeVideoSu
         }
     }
 
+    internal string FailureStage { get; private set; } = "session-setup";
+    private string _mediaFailureStage = "media-read";
+
     internal async Task Run()
     {
         Token.ThrowIfCancellationRequested();
@@ -812,6 +815,8 @@ internal sealed partial class DesktopAttempt(SessionClient client, NativeVideoSu
         try
         {
             Task terminal = await Task.WhenAny(tasks.Append(_probeFault.Task));
+            FailureStage = terminal == tasks[3] ? _mediaFailureStage
+                : terminal == tasks[1] || terminal == _probeFault.Task ? "control-read" : "control-write";
             if (terminal != tasks[1])
             {
                 var error = terminal == _probeFault.Task ? await _probeFault.Task : terminal.Exception?.GetBaseException();
@@ -1259,6 +1264,11 @@ internal sealed partial class DesktopAttempt(SessionClient client, NativeVideoSu
                 bitmap?.Dispose();
                 bitmap = null;
                 try { bitmap = decoder.DecodePooled(frame); }
+                catch (InvalidDataException)
+                {
+                    _mediaFailureStage = "cpu-decode";
+                    throw;
+                }
                 catch (System.Runtime.InteropServices.ExternalException) when (frame.Codec is MediaCodec.Hevc or MediaCodec.Av1)
                 {
                     codecs.Reject(frame.Codec);

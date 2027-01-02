@@ -94,6 +94,7 @@
     "Desktop.ViewerWarning": "La reprise déconnectera le client RelaxDesk qui contrôle ce PC.",
     "Desktop.Takeover": "Reprendre la session en cours ?",
     "Desktop.ConfirmTakeover": "Déconnecter et reprendre",
+    "Desktop.RelayPinMismatch": "Les empreintes SHA-256 diffèrent. Connexion interrompue. Vérifiez l’empreinte sur l’hôte, enregistrez à nouveau l’appareil et relancez la recherche.\nAnnuaire  {0}\nHôte  {1}",
     "Desktop.VerifyPin": "Vérifiez chaque caractère de l’empreinte SHA-256 de l’hôte via un canal fiable",
     "Desktop.RememberOtp": "Demander à l’hôte de mémoriser cet appareil",
     "Desktop.Otp": "Saisissez le code à usage unique",

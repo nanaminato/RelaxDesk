@@ -94,6 +94,7 @@
     "Desktop.ViewerWarning": "引き継ぐと現在この PC を操作している RelaxDesk クライアントが切断されます。",
     "Desktop.Takeover": "既存のセッションを引き継ぎますか？",
     "Desktop.ConfirmTakeover": "現在の接続を切断して引き継ぐ",
+    "Desktop.RelayPinMismatch": "ディレクトリとホストの SHA-256 指紋が異なるため接続を停止しました。ホストで指紋を確認し、デバイスを再登録してから再検索してください。\nディレクトリ  {0}\nホスト  {1}",
     "Desktop.VerifyPin": "信頼できる経路でホストの SHA-256 指紋を一文字ずつ照合してください",
     "Desktop.RememberOtp": "ホストにこの端末の記憶を依頼",
     "Desktop.Otp": "ワンタイムコードを入力",

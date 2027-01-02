@@ -94,6 +94,7 @@
     "Desktop.ViewerWarning": "Taking over disconnects the RelaxDesk client currently controlling this PC.",
     "Desktop.Takeover": "Take over the existing session?",
     "Desktop.ConfirmTakeover": "Disconnect and take over",
+    "Desktop.RelayPinMismatch": "The directory and host SHA-256 fingerprints differ. Connection stopped. Verify the fingerprint on the host, register the device again, then repeat the lookup.\nDirectory  {0}\nHost  {1}",
     "Desktop.VerifyPin": "Check every character of the host SHA-256 fingerprint via a trusted channel",
     "Desktop.RememberOtp": "Ask the host to remember this device",
     "Desktop.Otp": "Enter your one-time code",

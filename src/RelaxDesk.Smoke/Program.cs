@@ -147,6 +147,8 @@ switch (args)
         DesktopCaptureCadenceProbe.Run(); return;
     case ["--desktop-capture-cadence", "--fps", "30" or "60"]:
         DesktopCaptureCadenceProbe.Run(args[2] == "60" ? 60 : 30); return;
+    case ["--h264-444-compat"]:
+        H264444FilterProbe.VerifyCompatibility(); return;
     case ["--h264-444-filter-threads"]:
         H264444FilterProbe.Run(); return;
     case ["--h264-444-encode-workload"]:

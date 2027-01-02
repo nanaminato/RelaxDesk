@@ -39,7 +39,7 @@ public sealed record DirectoryDelegation(string Owner, string Agent, string Pin,
         catch (Exception e) when (e is FormatException or CryptographicException or ArgumentException) { return false; }
     }
 }
-public sealed record DeviceDirectoryRegistration(string DeviceId, string? RelayToken = null);
+public sealed record DeviceDirectoryRegistration(string DeviceId, string? RelayToken = null, string? HostFingerprint = null);
 public sealed record DeviceDirectoryLookup(string DeviceId);
 public sealed record DeviceDirectoryEntry(string DeviceId, string PublicKey, string HostFingerprint);
 public sealed record DeviceDirectoryLookupResult(Guid ServerId, DeviceDirectoryEntry? Entry);
@@ -55,7 +55,13 @@ public static class DeviceDirectoryProtocol
 
     public static bool IsChallengeRequest(DeviceDirectoryChallengeRequest request) =>
         request.PublicKey is { Length: > 0 and <= 160 } && Enum.IsDefined(request.Operation) &&
-        (request.Operation == DeviceDirectoryOperation.Register ? IsHash(request.HostFingerprint) : request.HostFingerprint is null);
+        (request.Operation switch
+        {
+            DeviceDirectoryOperation.Register => IsHash(request.HostFingerprint),
+            DeviceDirectoryOperation.Heartbeat or DeviceDirectoryOperation.RelayHost =>
+                request.HostFingerprint is null || IsHash(request.HostFingerprint),
+            _ => request.HostFingerprint is null
+        });
 
     public static byte[] Sign(ECDsa key, DeviceDirectoryChallenge challenge, DeviceDirectoryChallengeRequest request) =>
         key.SignData(Transcript(challenge, request), HashAlgorithmName.SHA256, DSASignatureFormat.IeeeP1363FixedFieldConcatenation);

@@ -8,12 +8,12 @@
         CanMaximize="False"
         WindowStartupLocation="CenterOwner">
   <DockPanel>
-    <Border DockPanel.Dock="Bottom"
+    <Border x:Name="_footer" DockPanel.Dock="Bottom"
             BorderThickness="0,1,0,0"
             BorderBrush="#E5E5E5"
             Background="#F9F9F9"
             Padding="20,12">
-      <StackPanel Orientation="Horizontal"
+      <StackPanel x:Name="_actions" Orientation="Horizontal"
                   HorizontalAlignment="Right"
                   Spacing="8">
         <Button x:Name="_cancel"
@@ -30,7 +30,7 @@
       </StackPanel>
     </Border>
 
-    <StackPanel Margin="20,18,20,16" Spacing="12">
+    <StackPanel x:Name="_panel" Margin="20,18,20,16" Spacing="12">
       <TextBlock x:Name="_heading"
                  FontSize="15"
                  FontWeight="SemiBold"

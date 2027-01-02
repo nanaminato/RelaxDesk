@@ -525,14 +525,17 @@ internal sealed partial class SessionWindow
             if (systemMenu == 0 || GetMenuState(systemMenu, SessionCommand, 0) == uint.MaxValue ||
                 editor._chrome.IsVisible || editor._status.IsVisible || editor._toolbarSlot.Bounds.Height > 0)
                 throw new IOException("Windowed desktop lost the system menu or retained the toolbar");
+            editor._videoSlot.Child = editor._video;
+            editor._video.IsVisible = true;
             SendWindowCommand(editor.TryGetPlatformHandle()!.Handle, 0x0112, SessionCommand, 0);
             await Task.Delay(200);
             if (!editor._sessionMenu.IsOpen) throw new IOException("Window menu did not open the session commands");
-            editor._sessionMenu.Hide();
+            SendWindowCommand(editor._video.Surface.Handle, 0x204, 2, 0x640064);
+            SendWindowCommand(editor._video.Surface.Handle, 0x205, 0, 0x640064);
+            await Task.Delay(120);
+            if (editor._sessionMenu.IsOpen) throw new IOException("Native right click left window menu open");
             editor._status.Text = Strings.Get("Desktop.DisplayMissing");
             if (!editor._status.IsVisible) throw new IOException("Windowed display warning hidden");
-            editor._videoSlot.Child = editor._video;
-            editor._video.IsVisible = true;
             editor.WindowState = WindowState.FullScreen;
             await Task.Delay(300);
             if (!editor._floating.IsOpen || TopLevel.GetTopLevel(editor._chrome) == editor ||
@@ -586,7 +589,10 @@ internal sealed partial class SessionWindow
             Press(editor._zoomMenu, Key.Right);
             await Task.Delay(120);
             if (!editor._zoomMenu.Flyout.IsOpen) throw new IOException("Cannot reopen zoom submenu");
-            editor._sessionMenu.Hide();
+            SendWindowCommand(editor._video.Surface.Handle, 0x200, 0, 0x640064);
+            if (!editor._zoomMenu.Flyout.IsOpen) throw new IOException("Pointer movement dismissed the submenu");
+            SendWindowCommand(editor._video.Surface.Handle, 0x201, 1, 0x640064);
+            SendWindowCommand(editor._video.Surface.Handle, 0x202, 0, 0x640064);
             await Task.Delay(150);
             if (editor._zoomMenu.Flyout.IsOpen || editor._sessionMenu.IsOpen)
                 throw new IOException("Zoom submenu survived session menu dismissal");

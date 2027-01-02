@@ -107,7 +107,8 @@ namespace RelaxDesk.Rendezvous
             app.MapPost("/v1/directory/challenge", (DeviceDirectoryChallengeRequest request, DeviceDirectory directory) =>
                 directory.Challenge(request) is { } challenge ? Results.Ok(challenge) : Results.BadRequest());
             app.MapPost("/v1/directory/proof", (DeviceDirectoryProof request, DeviceDirectory directory) =>
-                directory.Complete(request) is { } registration ? Results.Ok(registration) : Results.Unauthorized());
+                directory.Complete(request, out bool conflict) is { } registration ? Results.Ok(registration) :
+                    conflict ? Results.Conflict() : Results.Unauthorized());
             app.MapPost(ViewerAccess.RedeemPath, (ViewerRedemption request, HttpContext context,
                 DeviceDirectory directory, ViewerAccessStore access) =>
                 request.Code is not null && access.Authorize(context, directory.ServerId, ViewerAccess.RedeemPath, request.Code)
