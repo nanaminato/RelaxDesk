@@ -560,6 +560,14 @@ internal static class DesktopSessionContracts
                 }
                 var independent = windows.SaveLayout();
                 if (independent.Count != 2) throw new IOException("Missing independent display bounds");
+                async Task VerifyTarget(int index)
+                {
+                    string? line;
+                    do { line = await hostEvents.ReadLineAsync(token); }
+                    while (line != null && !line.StartsWith("test_independent_display_input ", StringComparison.Ordinal));
+                    if (line?.Split(' ').ElementAtOrDefault(1) != "display=" + independent.Keys.ElementAt(index))
+                        throw new IOException($"Expected {independent.Keys.ElementAt(index)}, received {line ?? "EOF"}");
+                }
                 if (scenario == Scenario.IndependentDrop)
                 {
                     int leftIndex = Array.IndexOf(independent.Keys.ToArray(), "test-left");
@@ -586,6 +594,14 @@ internal static class DesktopSessionContracts
                     var child = windows.DisplayWindow(0);
                     child.WindowState = WindowState.Minimized;
                     await VerifyPause(true, independent.Keys.First(), first.Generation);
+                    if (windows.IndependentInput(0)!(new("move", X: 100, Y: 100)))
+                        throw new IOException("Minimized display still accepted input");
+                    var cleanup = attempt.PreparePointerModifiers(false, windows.IndependentInput(1), key => key == 0xA3);
+                    if (cleanup is null) throw new IOException("Right Ctrl was not synchronized on sibling");
+                    await VerifyTarget(1);
+                    cleanup();
+                    await VerifyTarget(1);
+                    Console.WriteLine("PASS minimized display rejects input while sibling receives temporary right Ctrl pair");
                     child.WindowState = WindowState.Normal;
                     await VerifyPause(false, independent.Keys.First(), first.Generation);
                     Console.WriteLine("PASS independent minimize and restore acknowledged by display ID");
@@ -610,11 +626,7 @@ internal static class DesktopSessionContracts
                 {
                     if (!windows.IndependentInput(index)!(new("move", X: 123, Y: 321)))
                         throw new IOException("Independent input rejected");
-                    string? line;
-                    do { line = await hostEvents.ReadLineAsync(token); }
-                    while (line != null && !line.StartsWith("test_independent_display_input ", StringComparison.Ordinal));
-                    if (line?.Split(' ').ElementAtOrDefault(1) != "display=" + independent.Keys.ElementAt(index))
-                        throw new IOException($"Expected {independent.Keys.ElementAt(index)}, received {line ?? "EOF"}");
+                    await VerifyTarget(index);
                 }
                 windows.CloseAll();
                 if (send(new("move", X: 0, Y: 0))) throw new IOException("Retired display retained input");
@@ -780,6 +792,19 @@ internal static class DesktopSessionContracts
                 Math.Abs(bounds.Position.Y - pair.Value.Position.Y) > 1 || Math.Abs(bounds.Size.Width - pair.Value.Size.Width) > 1 ||
                 Math.Abs(bounds.Size.Height - pair.Value.Size.Height) > 1))
                 throw new IOException("Display restore lost monitor identity or dimensions");
+            window.WindowState = WindowState.Minimized;
+            await Task.Delay(150, token);
+            if (pauses.Reader.TryPeek(out _)) throw new IOException("Shared video paused with visible crops");
+            windows.DisplayWindow(0).WindowState = WindowState.Minimized;
+            await Task.Delay(100, token);
+            if (pauses.Reader.TryPeek(out _)) throw new IOException("Shared video paused before last crop minimized");
+            windows.DisplayWindow(1).WindowState = WindowState.Minimized;
+            await VerifyPause(true);
+            windows.DisplayWindow(0).WindowState = WindowState.Normal;
+            await VerifyPause(false);
+            window.WindowState = WindowState.Normal;
+            while (!attempt.InputReady) await Task.Delay(20, token);
+            Console.WriteLine("PASS shared canvas pause follows the last visible crop, restore resumes once");
             windows.CloseAll();
             while (windows.Count > 0) await Task.Delay(20, token);
             Console.WriteLine("PASS shared display layout restore by identity without reopening closed display");

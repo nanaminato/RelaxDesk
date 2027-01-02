@@ -46,6 +46,8 @@ internal sealed class DisplayWindows(Window owner, DesktopAttempt attempt, bool 
         internal Task? Worker;
         internal Func<RemoteInput, bool>? Send;
         internal DisplayDecodePath Path;
+        internal bool AcceptsInput => Ready && !Retired && !Paused && Window.IsVisible &&
+            Window.WindowState != WindowState.Minimized;
         internal bool Paused;
         internal bool Ready;
         internal bool Retired;
@@ -194,16 +196,16 @@ internal sealed class DisplayWindows(Window owner, DesktopAttempt attempt, bool 
             Publish();
             return;
         }
-        surface.PreparePointerAction = keepHeld => view.Ready && view.Window.IsActive ?
+        surface.PreparePointerAction = keepHeld => view.AcceptsInput && view.Window.IsActive ?
             attempt.PreparePointerModifiers(keepHeld) : null;
         surface.PointerMove = (x, y) =>
         {
-            if (view.Ready && view.Target is { Closing: false } target)
+            if (view.AcceptsInput && view.Window.IsActive && view.Target is { Closing: false } target)
                 attempt.TryWindowInput(target, new("move", X: x, Y: y), standaloneMove: true);
         };
         surface.RichInput = input =>
         {
-            if (view.Ready && view.Target is { Closing: false } target) attempt.TryWindowInput(target, input);
+            if (view.AcceptsInput && view.Window.IsActive && view.Target is { Closing: false } target) attempt.TryWindowInput(target, input);
         };
         Publish();
     }
@@ -236,16 +238,15 @@ internal sealed class DisplayWindows(Window owner, DesktopAttempt attempt, bool 
                             if (view.Retired || binding.IsCancellationRequested || !surface.Matches(hwnd, generation)) return;
                             firstPresentation = Stopwatch.GetTimestamp();
                             view.Ready = true;
-                            view.Send = send;
+                            bool Route(RemoteInput input) => view.AcceptsInput && !binding.IsCancellationRequested &&
+                                (!interactive || view.Window.IsActive) && send(input);
+                            view.Send = Route;
                             UpdateVisibility();
                             if (!interactive) return;
-                            surface.PreparePointerAction = keepHeld => view.Ready && view.Window.IsActive ?
-                                attempt.PreparePointerModifiers(keepHeld) : null;
-                            surface.RichInput = input =>
-                            {
-                                if (view.Ready && view.Window.IsActive) send(input);
-                            };
-                            surface.PointerMove = (x, y) => surface.RichInput?.Invoke(new("move", X: x, Y: y));
+                            surface.PreparePointerAction = keepHeld => view.AcceptsInput && view.Window.IsActive ?
+                                attempt.PreparePointerModifiers(keepHeld, Route) : null;
+                            surface.RichInput = input => Route(input);
+                            surface.PointerMove = (x, y) => Route(new("move", X: x, Y: y));
                         }, binding.Token);
                 }
                 catch (Exception error) when (!token.IsCancellationRequested && view.Path != DisplayDecodePath.SoftwareBitmap &&

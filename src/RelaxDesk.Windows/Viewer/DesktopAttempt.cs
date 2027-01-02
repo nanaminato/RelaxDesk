@@ -452,10 +452,16 @@ internal sealed partial class DesktopAttempt(SessionClient client, NativeVideoSu
             if (!_stopping && !_stop.IsCancellationRequested && !TryQueue(create(++_sequence))) _stop.Cancel();
     }
 
-    internal Action? PreparePointerModifiers(bool keepHeld)
+    internal Action? PreparePointerModifiers(bool keepHeld, Func<RemoteInput, bool>? target = null,
+        Func<int, bool>? localDown = null)
     {
+        void Send(RemoteInput input)
+        {
+            if (target is null) Input(input);
+            else if (!target(input) && input.Up) Release();
+        }
         lock (_order)
-            return RemoteKeyboardKeys.SynchronizePointerModifiers(keepHeld, RemoteKeyboardKeys.IsDown, _held, Input);
+            return RemoteKeyboardKeys.SynchronizePointerModifiers(keepHeld, localDown ?? RemoteKeyboardKeys.IsDown, _held, Send);
     }
 
     internal volatile bool CaptureReconnectFrame;
