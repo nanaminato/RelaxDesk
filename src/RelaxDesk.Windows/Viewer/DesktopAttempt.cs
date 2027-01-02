@@ -241,7 +241,8 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
     }
 
     internal int? CurrentBitrate => _settings?.Current.Bitrate;
-    internal VideoSettings? AutomaticCeiling { get; init; }
+    internal VideoSettings? AutomaticCeiling { get; set; }
+    internal int? CurrentMaximumHeight => _settings?.Current.MaximumHeight;
     private AutomaticVideoQuality? _automatic;
     private RelayVideoBudget? _relayBudget;
     private long _skipped;
@@ -264,29 +265,33 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
             var target = sample.Relay
                 ? (_relayBudget ??= new(startup: false)).Observe(sample, current, cap)
                 : _automatic.Observe(sample, current, cap.FramesPerSecond, cap.Bitrate);
-            if (target is not null) ChangeQuality(settings, target.FramesPerSecond, target.Bitrate);
+            if (target is not null) ChangeQuality(settings, target.FramesPerSecond, target.Bitrate, current.MaximumHeight);
         }
     }
 
-    internal bool RequestQuality(int fps, int bitrate, bool automatic = false)
+    internal bool RequestQuality(int fps, int bitrate, bool automatic = false) =>
+        RequestQuality(automatic ? AutomaticCeiling : new(fps, bitrate, 1, CurrentMaximumHeight), automatic);
+
+    internal bool RequestQuality(VideoSettings? desired, bool automatic)
     {
         lock (_order)
         {
             if (_stopping || _settings is not { Ready: true } settings) return false;
-            if (automatic && AutomaticCeiling is null) return false;
+            if (desired is null || desired.MaximumHeight is not null && !client.SupportsVideoScaling) return false;
+            if (automatic) AutomaticCeiling = desired;
             _automatic = automatic ? new() : null;
             _relayBudget = null;
-            var target = settings.ApplyKnownHostLimits(automatic ? AutomaticCeiling! : new(fps, bitrate, settings.Current.Generation));
-            ChangeQuality(settings, target.FramesPerSecond, target.Bitrate);
+            var target = settings.ApplyKnownHostLimits(desired with { Generation = settings.Current.Generation });
+            ChangeQuality(settings, target.FramesPerSecond, target.Bitrate, target.MaximumHeight);
             return true;
         }
     }
 
-    private void ChangeQuality(ViewerVideoSettings settings, int fps, int bitrate)
+    private void ChangeQuality(ViewerVideoSettings settings, int fps, int bitrate, int? height)
     {
-        if (settings.Current.FramesPerSecond == fps && settings.Current.Bitrate == bitrate) return;
+        if (settings.Current.FramesPerSecond == fps && settings.Current.Bitrate == bitrate && settings.Current.MaximumHeight == height) return;
         Release();
-        var request = settings.Request(fps, bitrate);
+        var request = settings.Request(fps, bitrate, height);
         Queue(sequence =>
         {
             settings.BindRequestSequence(sequence);
@@ -460,6 +465,7 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
         _display = new(client.DisplayState, client.DisplayVersion == DisplayProtocol.TopologyVersion);
         _automatic = AutomaticCeiling is null ? null : new();
         _settings = new(client.VideoSettings, initialLimits: client.VideoLimits, allowScaling: client.SupportsVideoScaling);
+        AddCursorTarget(surface);
         surface.SetViewport(_viewport);
         var hwnd = surface.Handle;
         long generation = surface.Generation;
@@ -540,6 +546,60 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
         System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(error);
     }
 
+    private readonly HashSet<NativeVideoSurface> _cursorTargets = [];
+    private RemoteCursorMode _cursorMode;
+    private CaptureMetadata? _cursorShape;
+    internal Action<RemoteCursorMode>? CursorForVerification { get; init; }
+
+    internal void AddCursorTarget(NativeVideoSurface target)
+    {
+        if (!client.SupportsPointerSync) return;
+        _cursorTargets.Add(target);
+        ApplyCursor(target);
+    }
+
+    internal void RemoveCursorTarget(NativeVideoSurface target)
+    {
+        if (_cursorTargets.Remove(target)) target.ClearDesktopCursor();
+    }
+
+    private void ApplyCursor(NativeVideoSurface target)
+    {
+        var state = _display!.Snapshot;
+        var screen = state.Displays.FirstOrDefault(item => item.Id == state.Selected)
+            ?? state.Displays.FirstOrDefault(item => item.Primary) ?? state.Displays.FirstOrDefault();
+        target.ApplyDesktopCursor(_cursorMode, _cursorShape, screen?.DpiX > 0 ? screen.DpiX : 96,
+            screen?.DpiY > 0 ? screen.DpiY : 96);
+    }
+
+    private void ReceiveCursor(Packet packet)
+    {
+        bool display = client.DisplayVersion != 0;
+        if (!client.SupportsPointerSync || !PointerProtocol.ValidPacket(packet, display))
+            throw new InvalidDataException("Unnegotiated or invalid pointer update");
+        var update = packet.Pointer!;
+        CaptureMetadata? shape = null;
+        if (update.Mode == RemoteCursorMode.Shape)
+        {
+            try
+            {
+                var raw = PointerProtocol.ExpandShape(update, display);
+                shape = new(0, 0, [], [], 0, 0, true, update.PointerType, (uint)update.Width, (uint)update.Height,
+                    (uint)update.Pitch, update.HotspotX, update.HotspotY, raw);
+            }
+            catch (InvalidDataException) { update = new(RemoteCursorMode.Default, DisplayGeneration: update.DisplayGeneration); }
+        }
+        post(() =>
+        {
+            if (!_attached || _disposed || Token.IsCancellationRequested ||
+                update.DisplayGeneration != 0 && update.DisplayGeneration != _display!.Generation) return;
+            _cursorMode = _paused || _display!.Snapshot.Unavailable ? RemoteCursorMode.Default : update.Mode;
+            _cursorShape = _cursorMode == RemoteCursorMode.Shape ? shape : null;
+            foreach (var target in _cursorTargets) ApplyCursor(target);
+            CursorForVerification?.Invoke(surface.ActiveCursorModeForTest);
+        });
+    }
+
     private async Task Read()
     {
         while (!Token.IsCancellationRequested)
@@ -596,6 +656,9 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
                     break;
                 case TcpVideoRebindProtocol.Offer:
                     await client.RebindVideo(packet, Token);
+                    break;
+                case PointerProtocol.UpdateKind:
+                    ReceiveCursor(packet);
                     break;
                 case "pong-v2":
                     if (ViewerHeartbeat.Receive(client, packet, _stall, Interlocked.Read(ref _lastVideoReceived),
@@ -862,7 +925,7 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
                 }
                 if (!first) return true;
                 surface.SetVideoSize(frame.Width, frame.Height);
-                surface.SetHostPointer(CaptureMetadataCodec.UsesHostPointer(frame.Metadata), metadata);
+                if (!client.SupportsPointerSync) surface.SetHostPointer(CaptureMetadataCodec.UsesHostPointer(frame.Metadata), metadata);
                 long now = Stopwatch.GetTimestamp();
                 if (_lastSubmission != 0) Metrics.Add("frame_interval", Stopwatch.GetElapsedTime(_lastSubmission, now).TotalMilliseconds);
                 _lastSubmission = now;
@@ -891,6 +954,8 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
     public void Dispose()
     {
         _disposed = true;
+        foreach (var target in _cursorTargets) target.ClearDesktopCursor();
+        _cursorTargets.Clear();
         _stop.Dispose();
         _redraw.Dispose();
     }

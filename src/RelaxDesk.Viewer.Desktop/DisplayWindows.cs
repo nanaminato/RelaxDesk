@@ -68,6 +68,7 @@ internal sealed class DisplayWindows(Window owner, DesktopAttempt attempt)
         if (hwnd == 0) { Finish(view); return; }
         long generation = surface.Generation;
         var region = view.Region;
+        attempt.AddCursorTarget(surface);
         surface.SetVideoSize(region.VideoRegion.Width, region.VideoRegion.Height);
         surface.LetWindowsHandleKey = (key, flags, _) => RemoteKeyboardKeys.IsLocalWindowsShortcut(key, flags);
         surface.InputFocusLost = attempt.Release;
@@ -132,6 +133,7 @@ internal sealed class DisplayWindows(Window owner, DesktopAttempt attempt)
     {
         if (view.Retired) return;
         view.Retired = true;
+        attempt.RemoveCursorTarget(view.Video.Surface);
         _views.Remove(view);
         Publish();
         view.Window.Content = null;

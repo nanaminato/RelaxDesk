@@ -53,6 +53,7 @@ internal static class DesktopSessionContracts
             await RunCase(hostPath, window, surface, false, Scenario.Cancel);
             await RunCase(hostPath, window, surface, false, Scenario.Bitmap);
             await RunCase(hostPath, window, surface, false, Scenario.Audio);
+            await RunCase(hostPath, window, surface, false, Scenario.Pointer);
             await RunCase(hostPath, window, surface, false, Scenario.Files);
             await RunCase(hostPath, window, surface, false, Scenario.CancelFiles);
         }
@@ -158,7 +159,7 @@ internal static class DesktopSessionContracts
         }
     }
 
-    private enum Scenario { RejectFingerprint, Deny, Cancel, Approve, Recover, Bitmap, Audio, Files, CancelFiles }
+    private enum Scenario { RejectFingerprint, Deny, Cancel, Approve, Recover, Bitmap, Audio, Files, CancelFiles, Pointer }
 
     private static async Task RunCase(string hostPath, Window window, NativeVideoSurface surface, bool udp, Scenario scenario, int soakSeconds = 0)
     {
@@ -182,11 +183,12 @@ internal static class DesktopSessionContracts
             start.FileName = "dotnet";
         }
         string cut = Path.Combine(root.FullName, "cut-audio");
+        bool pointer = scenario == Scenario.Pointer;
         bool audio = scenario == Scenario.Audio;
         bool fileRecovery = scenario is Scenario.Files or Scenario.CancelFiles;
         var sinks = new System.Collections.Concurrent.ConcurrentQueue<ContractAudioSink>();
         if (audio) start.Environment["RELAXDESK_TEST_AUDIO_CUT_FILE"] = cut;
-        foreach (string arg in new[] { "--shell", "--file-root", root.FullName, "127.0.0.1", port.ToString(), audio ? "test-audio" : fileRecovery ? "test-clipboard-files" : "test-displays" })
+        foreach (string arg in new[] { "--shell", "--file-root", root.FullName, "127.0.0.1", port.ToString(), pointer ? "test-pointer-sync" : audio ? "test-audio" : fileRecovery ? "test-clipboard-files" : "test-displays" })
             start.ArgumentList.Add(arg);
         start.Environment["RELAXDESK_TEST_PASSWORD_VERIFIER"] = JsonSerializer.Serialize(PasswordVerifier.Create(user, password));
         using var host = Process.Start(start) ?? throw new IOException("Synthetic host failed to start");
@@ -199,6 +201,9 @@ internal static class DesktopSessionContracts
         int opens = 0, tcpFrames = 0, udpFrames = 0;
         using var client = new SessionClient
         {
+            RequestPointerSync = udp || pointer,
+            RequestPointerCompression = pointer,
+            RequestVideoScaling = udp,
             RequestedInitialVideoSettings = udp ? new(30, 8_000_000, 1) : null,
             Network = recover ? NetworkMode.Auto : udp ? NetworkMode.Udp : NetworkMode.Tcp,
             RequestFileRecovery = fileRecovery,
@@ -217,11 +222,18 @@ internal static class DesktopSessionContracts
             } : null,
             OpenDeviceKey = identity.Open };
         var thumbnails = Channel.CreateUnbounded<Windows.Media.BitmapThumbnail>();
+        var cursors = new List<RemoteCursorMode>();
         int keyframes = 0;
         var displayed = Channel.CreateUnbounded<DisplaySessionInfo>();
         using var attempt = new DesktopAttempt(client, surface, action => Dispatcher.UIThread.Post(action),
             state => displayed.Writer.TryWrite(state!))
         {
+            CursorForVerification = pointer ? mode =>
+            {
+                if ((mode == RemoteCursorMode.Shape) != (surface.ActiveCursorHandleForTest != 0))
+                    throw new IOException("Inconsistent native cursor ownership");
+                cursors.Add(mode);
+            } : null,
             AudioSinkForVerification = () =>
             {
                 var sink = new ContractAudioSink();
@@ -306,6 +318,22 @@ internal static class DesktopSessionContracts
             surface.RichInput = input => { routed++; if (attempt.TryInput(input)) accepted++; };
             surface.RenderInvalidated = attempt.Redraw;
             running = attempt.Run();
+            if (pointer)
+            {
+                while (cursors.Count < 10 || attempt.Submitted < 1)
+                {
+                    if (running.IsCompleted) throw new IOException("Pointer session ended", running.Exception);
+                    await Task.Delay(25, token);
+                }
+                if (attempt.Received != 1 || attempt.Submitted != 1 ||
+                    !cursors.SequenceEqual(Enumerable.Repeat(RemoteCursorMode.Shape, 7)
+                        .Concat([RemoteCursorMode.Hidden, RemoteCursorMode.Shape, RemoteCursorMode.Default])))
+                    throw new IOException($"Unexpected cursor transitions {string.Join(',', cursors)} frames={attempt.Received}");
+                await attempt.Disconnect();
+                await running.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+                Console.WriteLine("PASS ten native cursor transitions, hidden and default fallback on one static video frame");
+                return;
+            }
             if (fileRecovery)
             {
                 if (!client.SupportsFileRecovery || client.Data is not { } original)
@@ -488,10 +516,11 @@ internal static class DesktopSessionContracts
             }
             var target = first.Allowed.First(id => id != first.Selected);
             surface.FocusInput();
+            int beforeKeys = accepted;
             SendMessageW(surface.Handle, 0x100, 65, 0x1e0001);
             SendMessageW(surface.Handle, 0x101, 65, unchecked((int)0xc01e0001));
             Console.WriteLine($"ready generation={first.Generation} focus={surface.OwnsKeyboard} routed={routed} queued={accepted}");
-            if (accepted != 2) throw new IOException("Expected one key down and one key up");
+            if (accepted - beforeKeys != 2) throw new IOException("Expected one key down and one key up");
             await VerifyInput(first.Generation);
             attempt.Select(target);
             if (attempt.TryInput(new("key", VirtualKey: 65))) throw new IOException("Input accepted during display switch");
@@ -524,6 +553,16 @@ internal static class DesktopSessionContracts
                 while (!attempt.InputReady) await Task.Delay(25, token);
                 if (attempt.CurrentBitrate != 8_000_000) throw new IOException("Automatic ceiling not restored");
                 Console.WriteLine("PASS manual and automatic quality with presented generations");
+                var low = DesktopVideoOptions.Select(RelaxDesk.Windows.Connection.ViewerPreferences.OfficeDefaults, 2);
+                while (!attempt.RequestQuality(DesktopVideoOptions.Settings(low), low.AutomaticVideoQuality))
+                {
+                    if (!client.SupportsVideoScaling) throw new IOException("Missing scaling negotiation");
+                    await Task.Delay(25, token);
+                }
+                while (!attempt.InputReady) await Task.Delay(25, token);
+                if (attempt.CurrentMaximumHeight != 720 || attempt.CurrentBitrate != 2_000_000)
+                    throw new IOException("Low-bandwidth tier not presented");
+                Console.WriteLine("PASS live low-bandwidth preset and negotiated 720p ceiling");
             }
             if (soakSeconds > 0)
             {

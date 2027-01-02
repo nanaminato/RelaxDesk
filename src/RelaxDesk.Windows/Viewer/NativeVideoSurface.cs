@@ -36,6 +36,40 @@ internal sealed class NativeVideoSurface(Action<Action> post, Action focusHost, 
     private nint _syncedCursorHandle;
     private bool _usingSyncedCursor;
     private NativeSystemCursor? _systemCursor;
+    private NativeSystemCursor? _desktopCursor;
+
+    [DllImport("user32.dll")]
+    private static extern uint GetDpiForWindow(nint hwnd);
+
+    internal void ApplyDesktopCursor(RemoteCursorMode mode, CaptureMetadata? metadata, int remoteX, int remoteY)
+    {
+        if (Handle == 0) return;
+        NativeSystemCursor? next = null;
+        if (metadata is not null)
+        {
+            double dpi = GetDpiForWindow(Handle);
+            if (dpi <= 0) dpi = 96;
+            try
+            {
+                next = new NativeSystemCursor(metadata, Math.Clamp(dpi / remoteX, .25, 4), Math.Clamp(dpi / remoteY, .25, 4));
+            }
+            catch (Exception error) when (error is IOException or InvalidDataException or ArgumentException or OverflowException)
+            {
+                cursorError(error);
+                mode = RemoteCursorMode.Default;
+            }
+        }
+        SetSyncedCursor(true, mode, next?.Handle ?? 0);
+        _desktopCursor?.Dispose();
+        _desktopCursor = next;
+    }
+
+    internal void ClearDesktopCursor()
+    {
+        SetSyncedCursor(false);
+        _desktopCursor?.Dispose();
+        _desktopCursor = null;
+    }
     private CaptureMetadata? _systemCursorShape;
     private bool _systemCursorVisible;
     private CaptureMetadata? _cursorMetadata;
@@ -108,6 +142,7 @@ internal sealed class NativeVideoSurface(Action<Action> post, Action focusHost, 
         _pointerButtons.Clear();
         _mouseTracking = false;
         if (_usingSyncedCursor && _syncedCursorHandle != 0 && GetCursor() == _syncedCursorHandle) SetCursor(ArrowCursor);
+        _desktopCursor?.Dispose(); _desktopCursor = null;
         _usingSyncedCursor = false; _syncedCursorMode = RemoteCursorMode.Default; _syncedCursorHandle = 0;
         ClearSystemCursor(); _systemCursorShape = null; _cursorMetadata = null; _systemCursorVisible = false; _hostPointer = false;
         _keyboardOwned = false;

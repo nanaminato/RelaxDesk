@@ -37,7 +37,26 @@ internal static class DesktopLibraryContracts
             second.UpdateLabel(changed, changed.Name, false);
             if (first.Load().Single().Favorite) throw new IOException("Favorite not removed");
             Console.WriteLine("PASS rename, favorite and concurrent edit protection");
-            first.Forget(existing);
+            var original = first.Load().Single();
+            var low = first.SaveVideo(original, 2, 1, true);
+            ExpectConflict(() => second.SaveVideo(original, 0, 2, false));
+            if (low.Preferences is not { FramesPerSecond: 15, Bitrate: 2_000_000, VideoMaximumHeight: 720,
+                AutomaticVideoQuality: true, Network: 1, Gpu: true } || low.Name != original.Name)
+                throw new IOException("Lost low-bandwidth preference or device name");
+            foreach (var index in Enumerable.Range(0, DesktopVideoOptions.Labels().Length))
+            {
+                var selected = DesktopVideoOptions.Select(low.Preferences, index);
+                selected.Validate();
+                if (DesktopVideoOptions.Index(selected) != index || !DesktopVideoOptions.Profile(selected).IsValid)
+                    throw new IOException("Preset did not round trip");
+            }
+            var compat = second.SaveVideo(low, 3, 2, false);
+            if (first.Load().Single().Preferences is not { Network: 2, Gpu: false, VideoMaximumHeight: 1080,
+                EncoderPreference: VideoEncoderPreference.SoftwareOnly })
+                throw new IOException("Lost compatibility settings");
+            Console.WriteLine("PASS device network, display and quality persistence, stale preference rejection");
+            first.Forget(compat);
+            ExpectConflict(() => second.SaveVideo(compat, 0, 0, true));
             ExpectConflict(() => second.Remember(endpoint, "viewer", pin, existing));
             if (second.Load().Length != 0) throw new InvalidDataException("Revoked entry returned");
             first.Remember(endpoint, "viewer", new string('B', 64), null);

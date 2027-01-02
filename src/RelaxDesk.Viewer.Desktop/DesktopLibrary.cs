@@ -92,6 +92,27 @@ internal sealed partial class DesktopLibrary(string directory)
         return result.Entries.Single(e => Matches(e, endpoint, relay));
     }
 
+    internal SavedComputer SaveVideo(SavedComputer selected, int index, int network, bool gpu)
+    {
+        var result = _store.Update(current =>
+        {
+            var entry = current?.Entries.SingleOrDefault(item => item.Id == selected.Id);
+            if (entry is null || !SameLogin(entry, selected) ||
+                entry.Preferences.Network != selected.Preferences.Network ||
+                entry.Preferences.Gpu != selected.Preferences.Gpu ||
+                DesktopVideoOptions.Index(entry.Preferences) != DesktopVideoOptions.Index(selected.Preferences))
+                throw new IOException("Saved video settings changed");
+            var preferences = DesktopVideoOptions.Select(entry.Preferences, index) with
+            {
+                Network = network, Gpu = gpu, DecodeMode = gpu ? VideoDecodeMode.Auto : VideoDecodeMode.Software
+            };
+            preferences.Validate();
+            var updated = entry with { Preferences = preferences };
+            return current! with { Entries = current.Entries.Select(item => item.Id == entry.Id ? updated : item).ToArray() };
+        });
+        return result.Entries.Single(item => item.Id == selected.Id);
+    }
+
     internal void UpdateLabel(SavedComputer selected, string name, bool favorite)
     {
         name = name.Trim();

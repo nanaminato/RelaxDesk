@@ -28,6 +28,8 @@ internal sealed record SmokeRequest(string Host, int Port, string Fingerprint, s
 internal sealed partial class SessionWindow : Window
 {
     private readonly RelayEditor _relay = new() { IsVisible = false };
+    private readonly ComboBox _initialQuality = new() { ItemsSource = DesktopVideoOptions.Labels(), SelectedIndex = 0 };
+    private Action<int>? _changeQuality;
     private readonly ComboBox _renderMode = new()
     {
         ItemsSource = new[] { Strings.Get("Viewer.DisplayModeGpu"), Strings.Get("Viewer.DisplayModeCompat") },
@@ -93,6 +95,12 @@ internal sealed partial class SessionWindow : Window
             _savePassword.IsVisible = _remember.IsChecked == true;
             if (!_savePassword.IsVisible) _savePassword.IsChecked = false;
         };
+        _initialQuality.SelectionChanged += (_, _) =>
+        {
+            if (_initialQuality.SelectedIndex is >= 0 and < 4)
+                _renderMode.SelectedIndex = _initialQuality.SelectedIndex == 3 ? 1 : 0;
+        };
+        ToolTip.SetTip(_initialQuality, Strings.Get("Viewer.ExperiencePreset"));
         _savePassword.IsVisible = false;
         var login = new Border
         {
@@ -108,7 +116,7 @@ internal sealed partial class SessionWindow : Window
                 Children =
             {
                 new TextBlock { Text = "RelaxDesk", FontSize = 26, FontWeight = FontWeight.SemiBold },
-                _route, address, _relay, _network, _renderMode, _user, _password, _remember, _savePassword, _clipboard, _connect,
+                _route, address, _relay, _network, _initialQuality, _renderMode, _user, _password, _remember, _savePassword, _clipboard, _connect,
                 new TextBlock { Text = Strings.Get("Desktop.TrustHint"), FontSize = 12, TextWrapping = TextWrapping.Wrap }
             }
             }
@@ -166,17 +174,13 @@ internal sealed partial class SessionWindow : Window
         {
             if (zoom.SelectedIndex >= 0) _current?.SetZoom(new[] { 0, 100, 125, 150 }[zoom.SelectedIndex]);
         };
-        var quality = new ComboBox { PlaceholderText = Strings.Get("Desktop.Quality"), ItemsSource = new[] { "30 FPS · 4 Mbps", "60 FPS · 8 Mbps", "60 FPS · 16 Mbps", Strings.Get("Desktop.Office") } };
+        var quality = new ComboBox { PlaceholderText = Strings.Get("Desktop.Quality"), ItemsSource = DesktopVideoOptions.Labels() };
         quality.SelectionChanged += (_, _) =>
         {
-            int i = quality.SelectedIndex;
-            if (i < 0 || _current is null) return;
-            if (!_current.RequestQuality(i == 0 ? 30 : 60, 4_000_000 << i, automatic: i == 3))
-            {
-                quality.SelectedIndex = -1;
-                _status.Text = Strings.Get("Desktop.NotReady");
-            }
-            else _status.Text = Strings.Get("Desktop.QualityRequested");
+            if (quality.SelectedIndex < 0) return;
+            int index = quality.SelectedIndex;
+            quality.SelectedIndex = -1;
+            _changeQuality?.Invoke(index);
         };
         var refresh = new Button { Content = Strings.Get("Viewer.RefreshRemoteScreen") };
         refresh.Click += (_, _) =>
@@ -388,6 +392,9 @@ internal sealed partial class SessionWindow : Window
                     _port.Text = endpoint.Port.ToString();
                 }
                 _selectedLogin = entry;
+                _network.SelectedIndex = entry.Preferences.Network;
+                _initialQuality.SelectedIndex = DesktopVideoOptions.Index(entry.Preferences);
+                _renderMode.SelectedIndex = entry.Preferences.Gpu ? 0 : 1;
                 _savePassword.IsChecked = false;
                 _password.PlaceholderText = entry.CredentialId is null ? Strings.Get("Desktop.Password") : Strings.Get("Desktop.SavedHint");
                 _user.Text = entry.UserName;
@@ -463,6 +470,12 @@ internal sealed partial class SessionWindow : Window
         {
             1 => NetworkMode.Tcp, 2 => NetworkMode.Udp, _ => NetworkMode.Auto
         };
+        int qualityIndex = Math.Max(0, _initialQuality.SelectedIndex);
+        int networkIndex = Math.Max(0, _network.SelectedIndex);
+        bool gpu = _renderMode.SelectedIndex != 1;
+        var initial = DesktopVideoOptions.Select(ViewerPreferences.OfficeDefaults, qualityIndex) with { Gpu = gpu };
+        var requested = initial;
+        SavedComputer? preferencesOwner = null;
         bool temporaryTcp = false, requiresTcp = false, routeChanged = false;
         var password = _password.Text ?? "";
         bool savePassword = password.Length != 0 && _remember.IsChecked == true && _savePassword.IsChecked == true;
@@ -535,6 +548,21 @@ internal sealed partial class SessionWindow : Window
         }
         finally { _lifetime = null; identity?.Dispose(); }
 
+        void SaveSelection()
+        {
+            if (preferencesOwner is null) return;
+            try
+            {
+                preferencesOwner = _library.SaveVideo(preferencesOwner, qualityIndex, networkIndex, requested.Gpu);
+            }
+            catch (Exception error) when (CredentialError(error))
+            {
+                preferencesOwner = null;
+                saveFailed = true;
+                _status.Text = Strings.Get("Devices.StorageError");
+            }
+        }
+
         async Task<int> RunAttempt()
         {
             lifetime.Token.ThrowIfCancellationRequested();
@@ -566,7 +594,7 @@ internal sealed partial class SessionWindow : Window
             _video.IsVisible = true;
             var surface = _video.Surface;
             DesktopAttempt? active = null;
-            var defaults = ViewerPreferences.OfficeDefaults;
+            var defaults = initial;
             var reorder = ViewerReorder.FromEnvironment(defaults.AdaptiveVideoReorder);
             bool available = guest is null && preferred != NetworkMode.Tcp && WindowsQuicDatagrams.ReadTlsProvider() is not null;
             bool startQuic = available && !temporaryTcp;
@@ -601,7 +629,9 @@ internal sealed partial class SessionWindow : Window
                 RequestAudioRecovery = true,
                 RequestAudioDatagrams = true,
                 SupportsSystemOpus = smoke is null && SystemAudioOpus.IsPackaged,
-                RequestedInitialVideoSettings = smoke is null ? new(defaults.FramesPerSecond, defaults.Bitrate, 1) : null,
+                RequestVideoScaling = smoke is null,
+                RequestedVideoProfile = smoke is null ? DesktopVideoOptions.Profile(initial) : null,
+                RequestedInitialVideoSettings = smoke is null ? DesktopVideoOptions.Settings(requested) : null,
                 AudioQuality = defaults.AudioQuality,
                 ControlFallbackCommitted = () => Dispatcher.UIThread.Post(() =>
                 {
@@ -615,6 +645,7 @@ internal sealed partial class SessionWindow : Window
                 VideoBootstrapStalled = auto ? () => active?.BootstrapStalled() == true : null,
                 ProtectControlOnVideoFallback = auto && relay is null,
                 RequestWallpaperThumbnail = requestWallpaper,
+                RequestPointerSync = smoke is null,
                 RequestPointerCompression = true,
                 OfferMicrophone = smoke is null && MicrophoneOpusEncoder.IsPackaged,
                 OpenDeviceKey = smoke is null ? () => identity!.Open() : null,
@@ -624,12 +655,12 @@ internal sealed partial class SessionWindow : Window
             using var attempt = active = new DesktopAttempt(client, surface, a => Dispatcher.UIThread.Post(a), Ready, smoke?.Frames ?? 0,
                 syncClipboard: smoke is null && _clipboard.IsChecked == true)
             {
-                SoftwareOnly = smoke is null && _renderMode.SelectedIndex == 1,
+                SoftwareOnly = smoke is null && !initial.Gpu,
                 MarkerProbe = _inputMarkerProbe,
                 AudioSinkForVerification = _weakProbe is null ? null : () => new ContractAudioSink(),
                 FrameForVerification = _weakProbe is null ? null : _weakProbe.Frame,
                 PongForVerification = _weakProbe is null ? null : _weakProbe.Pong,
-                AutomaticCeiling = client.RequestedInitialVideoSettings,
+                AutomaticCeiling = requested.AutomaticVideoQuality ? client.RequestedInitialVideoSettings : null,
                 RemoteFilesAvailable = () =>
                 {
                     if (_current != active || active?.Files?.Enabled != true || !_transfer.IsEnabled) return;
@@ -689,12 +720,37 @@ internal sealed partial class SessionWindow : Window
                     {
                         var record = _library.Remember(endpoint, user, client.VerifiedFingerprint, saved, route, identity.Id);
                         identity.Committed();
+                        preferencesOwner = record;
                         if (savePassword)
                         {
-                            try { _library.SetPassword(record, password); }
+                            try
+                            {
+                                _library.SetPassword(record, password);
+                                preferencesOwner = _library.Load().SingleOrDefault(item => item.Id == record.Id);
+                            }
                             catch (Exception error) when (CredentialError(error)) { saveFailed = true; }
                         }
+                        if (_selectedLogin is { } selected && selected.Id == record.Id)
+                            preferencesOwner = preferencesOwner is null ? null : preferencesOwner with { Preferences = selected.Preferences };
+                        SaveSelection();
                     }
+                    _changeQuality = index =>
+                    {
+                        if (_current != attempt || attempt.Token.IsCancellationRequested) return;
+                        var next = DesktopVideoOptions.Select(requested, index);
+                        if (!attempt.RequestQuality(DesktopVideoOptions.Settings(next), next.AutomaticVideoQuality))
+                        {
+                            _status.Text = Strings.Get("Desktop.NotReady");
+                            return;
+                        }
+                        requested = next;
+                        qualityIndex = index;
+                        _initialQuality.SelectedIndex = index;
+                        _renderMode.SelectedIndex = next.Gpu ? 0 : 1;
+                        _status.Text = next.Gpu != initial.Gpu || DesktopVideoOptions.Profile(next) != DesktopVideoOptions.Profile(initial)
+                            ? Strings.Get("Viewer.PresetReconnectNotice") : Strings.Get("Desktop.QualityRequested");
+                        SaveSelection();
+                    };
                     selectedHost = saved?.Id ?? identity.Id;
                     if (requestWallpaper && !differentUser && selectedHost is Guid wallpaperId)
                     {
@@ -760,6 +816,7 @@ internal sealed partial class SessionWindow : Window
                 requiresTcp = client.RequiresTcpRecovery;
                 routeChanged = attempt.RouteProbe.ChangePending;
                 windows.End();
+                _changeQuality = null;
                 _current = null;
                 _capturePreview.IsVisible = false;
                 RefreshMicrophone();
