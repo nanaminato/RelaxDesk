@@ -479,3 +479,9 @@ Release win-x64、--file-contracts、--saved-editor-contracts、--session-contra
 Windows 剪贴板报告文件数量超过上限时，在会话顶部显示可拖动的非激活窗口。沿用 WPF 的两套文案，区分可调整的配置与最大上限。新提示替换旧提示，可手动关闭，五秒自动关闭，断开会话时清理。
 
 Release win-x64、--saved-editor-contracts、--file-contracts 和五语言检查通过。窗口测试直接传入超限数量，验证两种提示、替换、不抢焦点与定时器清理。文件测试独立验证 129 项通过和 130 项超限。未操作真实系统剪贴板，双机触发及混合 DPI 位置仍需实测。
+
+### 阶段一 · 剪贴板独立恢复与图片按需传输
+
+开启本次剪贴板同步后协商通道恢复与延迟图片，控制循环校验恢复票据，仅保留最新通知，复用 SessionClient 的认证重连和 ClipboardContentSession 的重试期限。回环 test-displays 场景复用测试显示器附件路由器，正式 Host 仍使用原附件路由器。
+
+Release Host 与 Viewer 构建通过。--session-contracts 在 TCP/TLS 会话中关闭原剪贴板发送方向，验证重新绑定、新文本写入确认和同会话画面继续更新。--session-udp-contracts 验证 UDP 会话兼容性，未模拟 UDP 下剪贴板中断。dotnet run --project src/RelaxDesk.Tests -c Release --no-restore -- --clipboard-content 通过 149 项检查，包含内存提供程序的按需图片与恢复。五语言审计通过。未验证真实双机系统剪贴板。

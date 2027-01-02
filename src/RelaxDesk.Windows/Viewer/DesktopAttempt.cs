@@ -1,3 +1,4 @@
+using System.Threading.Channels;
 using RelaxDesk.Windows.Transfers;
 using RelaxDesk.Core.Transfers;
 using RelaxDesk.Core.Localization;
@@ -171,6 +172,9 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
     private readonly AccessGate _filePermissions = new();
     internal Func<IContentClipboard>? ClipboardForVerification { get; init; }
     private ClipboardContentSession? _clipboard;
+    private ChannelWriter<Packet>? _clipboardOffers;
+    private int _clipboardReattachments;
+    internal int ClipboardReattachments => Volatile.Read(ref _clipboardReattachments);
     private Task _servePull = Task.CompletedTask;
     private volatile ILocalFileClipboard? _localFiles;
     internal ILocalFileClipboard? LocalFiles => ClipboardActive && ClipboardFormats.Granted(_permissions).Files &&
@@ -601,7 +605,24 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
                 _localFiles = clipboard as ILocalFileClipboard;
                 return clipboard;
             }
+            // The control loop must not wait for clipboard I/O. A newer ticket supersedes the previous one.
+            var offers = Channel.CreateBounded<Packet>(new BoundedChannelOptions(1)
+            {
+                FullMode = BoundedChannelFullMode.DropOldest, SingleReader = true, SingleWriter = true
+            });
+            if (client.SupportsClipboardRecovery) _clipboardOffers = offers.Writer;
+            async Task<Stream?> Reattach(CancellationToken token)
+            {
+                var offer = await offers.Reader.ReadAsync(token);
+                if (!ClipboardFormats.Granted(_permissions).Any) return null;
+                var replacement = await client.ReattachClipboard(offer, token);
+                Interlocked.Increment(ref _clipboardReattachments);
+                Metrics.Add("clipboard_reattached", 1);
+                return replacement;
+            }
             _clipboard = new ClipboardContentSession(data, CreateClipboard, _permissions, Token,
+                reattach: client.SupportsClipboardRecovery ? Reattach : null,
+                delayedImages: client.SupportsClipboardImagePull,
                 pollMilliseconds: pull is null ? 250 : 20,
                 textWrites: client.SupportsClipboardTextWrite ? ClipboardWriteRole.Viewer : ClipboardWriteRole.Disabled);
             if (sources is not null && client.ClipboardPullData is { } reverse)
@@ -742,6 +763,11 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
                     if (!VideoEncoderStatusProtocol.Valid(packet))
                         throw new InvalidDataException("Invalid video encoder status");
                     VideoPath.Receive(packet.Sequence, packet.EncoderStatus!.Value);
+                    break;
+                case ClipboardRecoveryProtocol.OfferKind:
+                    if (!client.AcceptClipboardRecoveryOffer(packet))
+                        throw new InvalidDataException("Unexpected clipboard recovery offer");
+                    if (ClipboardActive) _clipboardOffers?.TryWrite(packet);
                     break;
                 case FileRecoveryProtocol.OfferKind:
                     if (!client.SupportsFileRecovery || !FileRecoveryProtocol.IsOffer(packet) || _fileRecovery is not null)

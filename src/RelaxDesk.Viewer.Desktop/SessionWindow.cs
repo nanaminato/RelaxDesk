@@ -672,6 +672,8 @@ internal sealed partial class SessionWindow : Window
                 RequestWallpaperThumbnail = requestWallpaper,
                 RequestTextInjectionPolicy = smoke is null,
                 RequestClipboardPull = smoke is null && _clipboard.IsChecked == true && _clipboardFiles.IsChecked == true,
+                RequestClipboardRecovery = smoke is null && _clipboard.IsChecked == true,
+                RequestClipboardImagePull = smoke is null && _clipboard.IsChecked == true,
                 RequestClipboardTextWrite = smoke is null && _clipboard.IsChecked == true,
                 RequestPointerSync = smoke is null,
                 RequestPointerCompression = true,

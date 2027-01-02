@@ -478,7 +478,7 @@ internal static partial class VideoHostSession
 
             _delayedClipboardImages = hello.ClipboardImagePull == true && _clipboardTicket is not null &&
                 _features.Contains(SessionCapabilities.ClipboardImage) && !_synthetic && !_lockedConsole;
-            _clipboardRecovery = hello.ClipboardRecovery == true && _clipboardTicket is not null && attachments is not null;
+            _clipboardRecovery = hello.ClipboardRecovery == true && _clipboardTicket is not null && (attachments is not null || _fixtureDisplays);
             _pointerSync = hello.PointerSync == true;
             bool configuredVideo = hello.VideoVersion == VideoSettingsProtocol.Version;
             if (hello.Hevc && !_lockedConsole && !_synthetic && _highChroma is null && capabilityList.Contains("h264") &&

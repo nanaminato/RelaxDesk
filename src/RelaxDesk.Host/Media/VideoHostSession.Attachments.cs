@@ -329,7 +329,7 @@ internal static partial class VideoHostSession
             if (!ClipboardFormats.Granted(_gate).Any) return null;
             long attempt = checked(++_clipboardAttempt);
             var freshTicket = new SessionTicket(DateTimeOffset.UtcNow + ClipboardRecoveryProtocol.AttachTimeout);
-            using var slot = attachments!.Register(ClipboardRecoveryProtocol.BindKind, freshTicket);
+            using var slot = (attachments ?? _displayRouter)!.Register(ClipboardRecoveryProtocol.BindKind, freshTicket);
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
             deadline.CancelAfter(ClipboardRecoveryProtocol.AttachTimeout);
             await WriteControlAsync(new(ClipboardRecoveryProtocol.OfferKind, attempt, Text: freshTicket.Value));

@@ -207,6 +207,7 @@ internal static class DesktopSessionContracts
         bool audio = scenario == Scenario.Audio;
         bool fileRecovery = scenario is Scenario.Files or Scenario.CancelFiles;
         var sinks = new System.Collections.Concurrent.ConcurrentQueue<ContractAudioSink>();
+        if (scenario == Scenario.Bitmap) start.Environment["RELAXDESK_TEST_INDEPENDENT_DISPLAYS"] = "1";
         if (scenario == Scenario.Resolution)
             start.Environment["RELAXDESK_TEST_INDEPENDENT_DISPLAYS"] = "host-resolution";
         if (audio) start.Environment["RELAXDESK_TEST_AUDIO_CUT_FILE"] = cut;
@@ -223,6 +224,7 @@ internal static class DesktopSessionContracts
         int opens = 0, tcpFrames = 0, udpFrames = 0;
         using var client = new SessionClient
         {
+            RequestClipboardRecovery = scenario == Scenario.Bitmap,
             RequestClipboardTextWrite = scenario == Scenario.Bitmap,
             RequestTextInjectionPolicy = scenario == Scenario.Approve && soakSeconds == 0,
             RequestPointerSync = udp || pointer,
@@ -510,6 +512,19 @@ internal static class DesktopSessionContracts
                     await attempt.WriteClipboardText("Clipboard \u4e2d\u6587") != ClipboardWriteResult.Written)
                     throw new IOException("Synthetic clipboard write was not acknowledged");
                 Console.WriteLine("PASS isolated remote clipboard text write");
+                if (!client.SupportsClipboardRecovery || client.ClipboardData is not { } clipboard)
+                    throw new IOException("Clipboard recovery unavailable");
+                int before = attempt.Submitted;
+                await clipboard.ShutdownAsync();
+                while (attempt.ClipboardReattachments == 0 || !attempt.CanWriteClipboardText || attempt.Submitted <= before)
+                {
+                    if (running.IsCompleted) throw new IOException("Clipboard interruption ended session");
+                    if (!attempt.ClipboardActive) throw new IOException("Clipboard interruption ended sync");
+                    await Task.Delay(25, token);
+                }
+                if (await attempt.WriteClipboardText("After recovery") != ClipboardWriteResult.Written)
+                    throw new IOException("Reattached clipboard write was not acknowledged");
+                Console.WriteLine("PASS clipboard reattached, fresh write acknowledged and video advanced on same session");
                 var automatic = await thumbnails.Reader.ReadAsync(token);
                 if (automatic.Width > 480 || automatic.Height > 270 || attempt.BitmapFrames == 0 ||
                     attempt.ReadbackBytes != 0) throw new IOException("Missing software-only preview");
