@@ -866,6 +866,19 @@ internal sealed partial class SessionWindow
             if (!editor._floating.IsOpen || TopLevel.GetTopLevel(editor._chrome) == editor ||
                 editor._video.Surface.Handle == 0 || editor._chrome.Bounds.Width != 480)
                 throw new InvalidOperationException("Fullscreen toolbar is not above the native surface");
+            var captions = editor._chrome.GetVisualDescendants().OfType<Button>().ToArray();
+            var fullscreenButton = captions.Single(button =>
+                Avalonia.Automation.AutomationProperties.GetName(button) == Strings.Get("Ui.SessionToolbar.Text473"));
+            if (captions.Any(button => string.IsNullOrWhiteSpace(Avalonia.Automation.AutomationProperties.GetName(button))))
+                throw new IOException("Missing toolbar accessibility name");
+            editor._pin.IsChecked = false;
+            editor._showHud.IsChecked = true;
+            if (editor._collapse.IsEnabled || editor._chrome.Height != 82)
+                throw new IOException("Statistics HUD allowed the unpinned toolbar to collapse");
+            editor._showHud.IsChecked = false;
+            if (!editor._collapse.IsEnabled || editor._chrome.Height != 40)
+                throw new IOException("Toolbar did not resume automatic collapse");
+            editor._pin.IsChecked = true;
             editor._toolbarPosition = 1;
             editor.PositionToolbar();
             await Task.Delay(100);
@@ -896,6 +909,9 @@ internal sealed partial class SessionWindow
             editor._sessionMenu.Hide();
             await editor.CheckReconnectCover(reconnectGpu);
             editor.WindowState = WindowState.Normal;
+            if (Avalonia.Automation.AutomationProperties.GetName(fullscreenButton) != Strings.Get("Ui.SessionToolbar.Text116"))
+                throw new IOException("Stale fullscreen command after returning to the window");
+            Console.WriteLine("PASS toolbar accessible commands and HUD auto-hide interlock");
             await Task.Delay(150);
             if (editor._floating.IsOpen || TopLevel.GetTopLevel(editor._chrome) != editor)
                 throw new InvalidOperationException("Toolbar not restored");

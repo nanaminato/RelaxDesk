@@ -1,4 +1,5 @@
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Layout;
@@ -11,6 +12,13 @@ namespace RelaxDesk.Viewer.Desktop;
 
 internal sealed partial class SessionWindow
 {
+    private static void ToolbarLabel(Button button, string key)
+    {
+        var text = Strings.Get(key);
+        ToolTip.SetTip(button, text);
+        AutomationProperties.SetName(button, text);
+    }
+
     private readonly ToggleButton _pin = new() { IsChecked = true };
     private readonly Border _chrome = new();
     private readonly TextBlock _endpoint = new() { FontWeight = FontWeight.SemiBold,
@@ -36,7 +44,7 @@ internal sealed partial class SessionWindow
             button.HorizontalContentAlignment = HorizontalAlignment.Center;
             button.VerticalContentAlignment = VerticalAlignment.Center;
             button.IsVisible = true;
-            ToolTip.SetTip(button, Strings.Get(key));
+            ToolbarLabel(button, key);
         }
         foreach (var control in controls.Children) control.HorizontalAlignment = HorizontalAlignment.Stretch;
         _sessionMenu.Content = new ScrollViewer { MaxHeight = 470, Width = 310, Content = controls,
@@ -46,20 +54,20 @@ internal sealed partial class SessionWindow
         Caption(_pin, "\uE840", "Ui.SessionToolbar.Text147");
         Caption(menu, "\uE712", "Ui.SessionToolbar.Text091");
         Caption(minimize, "\uE921", "Ui.SessionToolbar.Text306");
-        Caption(full, "\uE740", "Ui.SessionToolbar.Text128");
+        Caption(full, "\uE740", "Ui.SessionToolbar.Text116");
         Caption(_stop, "\uE8BB", "Viewer.Disconnect");
         minimize.Click += (_, _) => WindowState = WindowState.Minimized;
         _pin.IsCheckedChanged += (_, _) =>
         {
             _pin.Content = Glyph(_pin.IsChecked == true ? "\uE840" : "\uE718", 15);
-            ToolTip.SetTip(_pin, Strings.Get(_pin.IsChecked == true ? "Ui.SessionToolbar.Text147" : "Ui.SessionToolbar.Text157"));
+            ToolbarLabel(_pin, _pin.IsChecked == true ? "Ui.SessionToolbar.Text147" : "Ui.SessionToolbar.Text157");
             _chrome.Height = ToolbarHeight;
             ScheduleCollapse();
         };
         _collapse.Tick += (_, _) =>
         {
             _collapse.Stop();
-            if (_floating.IsOpen && _pin.IsChecked != true && !_sessionMenu.IsOpen && !_chrome.IsPointerOver)
+            if (CanCollapseToolbar && !_sessionMenu.IsOpen && !_chrome.IsPointerOver)
                 _chrome.Height = 5;
         };
         _reveal.Tick += (_, _) =>
@@ -76,42 +84,51 @@ internal sealed partial class SessionWindow
         _chrome.PointerExited += (_, _) => { _reveal.Stop(); ScheduleCollapse(); };
         _sessionMenu.Closed += (_, _) => ScheduleCollapse();
         _video.FocusToolbar = () => { _collapse.Stop(); _chrome.Height = ToolbarHeight; menu.Focus(); };
-        _endpoint.Cursor = new Cursor(StandardCursorType.SizeWestEast);
-        ToolTip.SetTip(_endpoint, Strings.Get("Ui.SessionToolbar.Text190"));
+        Border Divider() => new() { Width = 1, Height = 18, Margin = new(3, 0), Background = Brush.Parse(_palette.Border) };
+        var commands = new StackPanel { Orientation = Orientation.Horizontal, Children = { Divider(), menu, minimize, full, _stop } };
+        Grid.SetColumn(_endpoint, 1);
+        var device = new Grid { ColumnDefinitions = new("Auto,*"), HorizontalAlignment = HorizontalAlignment.Center,
+            MaxWidth = 240, Children = { new Border { Width = 7, Height = 7, CornerRadius = new(4),
+                Background = Brush.Parse("#0F8A45"), Margin = new(0, 1, 8, 0), VerticalAlignment = VerticalAlignment.Center }, _endpoint } };
+        _endpoint.TextAlignment = TextAlignment.Center;
+        var region = new Border { Background = Brushes.Transparent, ClipToBounds = true, Child = device };
+        var resize = new Cursor(StandardCursorType.SizeWestEast);
+        var separator = Divider();
+        DockPanel.SetDock(separator, Dock.Left);
+        ToolTip.SetTip(region, Strings.Get("Ui.SessionToolbar.Text190"));
         double? origin = null;
-        _endpoint.PointerEntered += (_, _) =>
+        region.PointerEntered += (_, _) =>
         {
             string hint = Strings.Get("Ui.SessionToolbar.Text190");
             if (_current?.VideoPath.Read() is { } video) hint += Environment.NewLine + video.Format();
-            ToolTip.SetTip(_endpoint, hint);
+            ToolTip.SetTip(region, hint);
         };
-        _endpoint.PointerPressed += (_, e) =>
+        region.PointerPressed += (_, e) =>
         {
-            if (!_floating.IsOpen || !e.GetCurrentPoint(_endpoint).Properties.IsLeftButtonPressed) return;
-            origin = e.GetPosition(_endpoint).X;
-            e.Pointer.Capture(_endpoint);
+            if (!_floating.IsOpen || !e.GetCurrentPoint(region).Properties.IsLeftButtonPressed) return;
+            origin = e.GetPosition(region).X;
+            e.Pointer.Capture(region);
             e.Handled = true;
         };
-        _endpoint.PointerMoved += (_, e) =>
+        region.PointerMoved += (_, e) =>
         {
             if (origin is not double initial || !_floating.IsOpen) return;
             var available = Bounds.Width - _floating.Width;
             if (available <= 0) return;
-            _toolbarPosition = Math.Clamp((_floating.HorizontalOffset + e.GetPosition(_endpoint).X - initial) / available, 0, 1);
+            _toolbarPosition = Math.Clamp((_floating.HorizontalOffset + e.GetPosition(region).X - initial) / available, 0, 1);
             PositionToolbar();
         };
-        _endpoint.PointerReleased += (_, e) =>
+        region.PointerReleased += (_, e) =>
         {
             if (origin is not null) e.Pointer.Capture(null);
             origin = null;
         };
-        _endpoint.PointerCaptureLost += (_, _) => origin = null;
-        var commands = new StackPanel { Orientation = Orientation.Horizontal, Children = { menu, minimize, full, _stop } };
+        region.PointerCaptureLost += (_, _) => origin = null;
         DockPanel.SetDock(commands, Dock.Right);
         DockPanel.SetDock(_pin, Dock.Left);
         _chrome.Child = new StackPanel
         {
-            Children = { new DockPanel { Height = 39, Children = { _pin, commands, _endpoint } }, _hud }
+            Children = { new DockPanel { Height = 39, Margin = new(3, 0), Children = { _pin, commands, separator, region } }, _hud }
         };
         _showHud.IsCheckedChanged += (_, _) =>
         {
@@ -139,7 +156,12 @@ internal sealed partial class SessionWindow
         SizeChanged += (_, _) => PositionToolbar();
         PropertyChanged += (_, e) =>
         {
-            if (e.Property == WindowStateProperty && _toolbarActive) PlaceToolbar();
+            if (e.Property != WindowStateProperty) return;
+            bool fullscreen = WindowState == WindowState.FullScreen;
+            region.Cursor = fullscreen ? resize : null;
+            full.Content = Glyph(fullscreen ? "\uE73F" : "\uE740", 15);
+            ToolbarLabel(full, fullscreen ? "Ui.SessionToolbar.Text473" : "Ui.SessionToolbar.Text116");
+            if (_toolbarActive) PlaceToolbar();
         };
         Closed += (_, _) => SetToolbar(false);
         return new StackPanel { Children = { _toolbarSlot, _floating, _status, _fileStatus, _micStatus } };
@@ -155,10 +177,12 @@ internal sealed partial class SessionWindow
         PlaceToolbar();
     }
 
+    private bool CanCollapseToolbar => _floating.IsOpen && _pin.IsChecked != true && !_hud.IsVisible;
+
     private void ScheduleCollapse()
     {
         _collapse.Stop();
-        if (_floating.IsOpen && _pin.IsChecked != true) _collapse.Start();
+        if (CanCollapseToolbar) _collapse.Start();
     }
 
     private void PositionToolbar()

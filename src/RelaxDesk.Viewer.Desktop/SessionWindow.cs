@@ -118,7 +118,6 @@ internal sealed partial class SessionWindow : Window
         {
             if (_current is null) return;
             WindowState = WindowState == WindowState.FullScreen ? WindowState.Normal : WindowState.FullScreen;
-            full.Content = Glyph(WindowState == WindowState.FullScreen ? "\uE73F" : "\uE740");
         }
         var audio = BuildAudioMenu();
         var zoom = BuildZoomMenu();
@@ -272,7 +271,6 @@ internal sealed partial class SessionWindow : Window
             SetToolbar(false);
             audio.IsVisible = false;
             if (WindowState == WindowState.FullScreen) WindowState = WindowState.Normal;
-            full.Content = Glyph("\uE740");
             _screens.Children.Clear();
             if (_closing) Close();
             else if (outcome != 0 && !_terminalNotice && _managerOwner is not null && _selectedLogin is { } failed)
