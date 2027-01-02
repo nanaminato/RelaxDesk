@@ -404,14 +404,10 @@ internal sealed partial class SessionWindow : Window
         _aliases.AddRange(entry.AdditionalDirectoryAliases ?? []);
         _aliasPanel.IsVisible = _editing && entry.VerifiedHostFingerprint is not null;
         RefreshAliases();
-        _host.Text = "";
         _routes.IsExpanded = entry.PathPreference != ConnectionPathPreference.Automatic || entry.AdditionalEndpoints is { Length: > 0 };
         _credentials.IsExpanded = !_editing;
-        if (entry.Endpoint is { } endpoint)
-        {
-            _host.Text = endpoint.Address;
-            _port.Text = endpoint.Port.ToString();
-        }
+        _host.Text = entry.Endpoint?.Address ?? "";
+        _port.Text = (entry.Endpoint?.Port ?? 48200).ToString();
         _selectedLogin = entry;
         ShowRecentDirect(entry, ApprovedDirectPathCache.Desktop.Find);
         LoadDraft(entry.Preferences);

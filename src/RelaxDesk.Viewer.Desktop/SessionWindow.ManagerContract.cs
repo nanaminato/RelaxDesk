@@ -28,7 +28,10 @@ internal sealed partial class SessionWindow
                 try
                 {
                     var count = library.Load().Length;
+                    editor._port.Text = "49321";
                     editor.FillDraft(draft);
+                    if (editor._port.Text != (source.Endpoint?.Port ?? 48200).ToString())
+                        throw new IOException("Editor retained a previous port");
                     if (editor._selectedLogin is not null || library.Load().Length != count || draft.CredentialId.HasValue ||
                         draft.VerifiedHostFingerprint is not null || draft.Id == source.Id)
                         throw new IOException("Unexpected draft identity or write");
@@ -48,6 +51,27 @@ internal sealed partial class SessionWindow
                         Json(actual.Preferences) != Json(source.Preferences with { LoginNames = [] }) || actual.CredentialId.HasValue ||
                         actual.VerifiedHostFingerprint is not null || actual.Id == source.Id)
                         throw new IOException("WPF editor changed saved values");
+                    if (actual.Relay is { } relay)
+                    {
+                        var temporary = Guid.NewGuid().ToString("N");
+                        editor._password.Text = temporary;
+                        editor.ApplyRelaySelection(relay with { Directory = relay.Directory with { } });
+                        if (editor._password.Text != temporary)
+                            throw new IOException("Same Relay selection discarded pending credentials");
+                        editor.ApplyRelaySelection(relay with { DeviceId = relay.DeviceId + "1" });
+                        if (!string.IsNullOrEmpty(editor._password.Text))
+                            throw new IOException("Relay selection retained another device's credentials");
+                        editor.ApplyRelaySelection(relay);
+                        editor._password.Text = temporary;
+                        editor._clearRelay.RaiseEvent(new(Button.ClickEvent));
+                        if (editor._draftRelay != null || editor._relayCard.IsVisible ||
+                            !string.IsNullOrEmpty(editor._password.Text) || !editor._family.IsEnabled)
+                            throw new IOException("Clearing Relay did not restore direct editing");
+                    }
+                    editor._password.Text = Guid.NewGuid().ToString("N");
+                    editor._host.Text = actual.Endpoint?.Address == "192.0.2.12" ? "192.0.2.13" : "192.0.2.12";
+                    if (!string.IsNullOrEmpty(editor._password.Text) || library.Load().Single(x => x.Id == actual.Id).Endpoint != actual.Endpoint)
+                        throw new IOException("Unsaved IP edit retained a password or changed the library");
                 }
                 finally { editor.Close(); }
             }

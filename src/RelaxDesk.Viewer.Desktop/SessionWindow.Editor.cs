@@ -172,6 +172,24 @@ internal sealed partial class SessionWindow
             target.Directory.Origin.AbsoluteUri, target.Directory.ServerId.ToString("D"));
     }
 
+    private void EndpointChanged()
+    {
+        _password.Text = "";
+        if (!_pendingReset) return;
+        _pendingReset = false;
+        ShowRecentDirect(_selectedLogin, Core.Transport.ApprovedDirectPathCache.Desktop.Find);
+        UpdatePendingHint();
+        _resetPin.IsEnabled = _selectedLogin?.VerifiedHostFingerprint is not null;
+        _status.Text = "";
+    }
+
+    private void ApplyRelaySelection(DeviceRelayTarget target)
+    {
+        if (target != _draftRelay) EndpointChanged();
+        SetRelay(target);
+        if (string.IsNullOrWhiteSpace(_computerName.Text)) _computerName.Text = target.DeviceId;
+    }
+
     private Control BuildEditor(Grid address)
     {
         _resetPin.Click += async (_, _) =>
@@ -220,9 +238,7 @@ internal sealed partial class SessionWindow
         choose.Click += async (_, _) =>
         {
             if (await ChooseRelay() is not { } target) return;
-            EndpointChanged();
-            SetRelay(target);
-            if (string.IsNullOrWhiteSpace(_computerName.Text)) _computerName.Text = target.DeviceId;
+            ApplyRelaySelection(target);
         };
         _clearRelay.Click += (_, _) =>
         {
@@ -309,16 +325,6 @@ internal sealed partial class SessionWindow
         _relayName.FontSize = 14;
         _host.BorderBrush = _port.BorderBrush = _computerName.BorderBrush = Brush.Parse(_palette.Border);
         _resetPin.Margin = new(0, 14, 0, 0);
-        void EndpointChanged()
-        {
-            _password.Text = "";
-            if (!_pendingReset) return;
-            _pendingReset = false;
-            ShowRecentDirect(_selectedLogin, Core.Transport.ApprovedDirectPathCache.Desktop.Find);
-            UpdatePendingHint();
-            _resetPin.IsEnabled = _selectedLogin?.VerifiedHostFingerprint is not null;
-            _status.Text = "";
-        }
         _host.TextChanging += (_, _) => EndpointChanged();
         _port.TextChanging += (_, _) => EndpointChanged();
         _user.TextChanging += (_, _) =>
