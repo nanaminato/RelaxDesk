@@ -6,7 +6,7 @@ namespace RelaxDesk.Viewer.Desktop;
 internal sealed partial class ConfirmDialog : Window
 {
     internal ConfirmDialog(string title, string? message, Control? body, string cancelText, string? acceptText,
-        Func<string?>? validate = null, Action? onOpened = null)
+        Func<string?>? validate = null, Action? onOpened = null, bool defaultToCancel = false)
     {
         InitializeComponent();
         Title = title;
@@ -31,6 +31,8 @@ internal sealed partial class ConfirmDialog : Window
         else
         {
             _accept.Content = acceptText;
+            _accept.IsDefault = !defaultToCancel;
+            _cancel.IsDefault = defaultToCancel;
             _accept.Click += (_, _) =>
             {
                 if (validate?.Invoke() is { } error)
@@ -45,7 +47,7 @@ internal sealed partial class ConfirmDialog : Window
         Opened += (_, _) =>
         {
             if (onOpened is not null) onOpened();
-            else if (acceptText is null) _cancel.Focus();
+            else if (acceptText is null || defaultToCancel) _cancel.Focus();
         };
     }
 

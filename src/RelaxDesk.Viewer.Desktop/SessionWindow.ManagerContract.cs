@@ -268,8 +268,9 @@ internal sealed partial class SessionWindow
             if (EditorClientSize(new PixelSize(1920, 1040), 1) != new Size(608, 641) ||
                 EditorClientSize(new PixelSize(1366, 728), 1.5) != new Size(608, 446))
                 throw new IOException("Editor does not fit the scaled work area");
-            if (editor._clipboardFiles.IsEnabled || editor._clipboardFiles.IsChecked == true)
-                throw new IOException("Clipboard files must start disabled");
+            if (editor._clipboard.IsChecked != true || !editor._clipboardFiles.IsEnabled || editor._clipboardFiles.IsChecked != true)
+                throw new IOException("New editor clipboard defaults differ from the desktop profile");
+            editor._clipboard.IsChecked = false;
             editor._clipboard.IsChecked = true;
             if (!editor._clipboardFiles.IsEnabled || editor._clipboardFiles.IsChecked == true)
                 throw new IOException("Text sync must not opt into file sync");
@@ -295,7 +296,7 @@ internal sealed partial class SessionWindow
                 await Task.Delay(200);
                 bool overflow = viewport.Extent.Height > viewport.Viewport.Height + 1;
                 var gutter = viewport.Bounds.Width - viewport.Viewport.Width;
-                if ((requireOverflow && !overflow) || Math.Abs(gutter - (overflow ? 10 : 0)) > 1)
+                if ((requireOverflow && !overflow) || !viewport.AllowAutoHide || Math.Abs(gutter) > 1)
                     throw new IOException($"Editor scroll gutter {gutter} does not match overflow {overflow}");
             }
             editor._editorTabs.SelectedIndex = 2;

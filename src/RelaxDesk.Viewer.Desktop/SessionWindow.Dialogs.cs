@@ -64,7 +64,7 @@ internal sealed partial class SessionWindow
             confirmation ?? Strings.Get("Viewer.ResolutionFailed"),
             null,
             Strings.Get(confirmation is null ? "Common.Close" : "Admission.Cancel"),
-            confirmation is null ? null : Strings.Get("Ui.SessionToolbar.Text228"));
+            confirmation is null ? null : Strings.Get("Ui.SessionToolbar.Text228"), defaultToCancel: true);
         return await dialog.ShowAsync(owner, token) && confirmation is not null;
     }
 

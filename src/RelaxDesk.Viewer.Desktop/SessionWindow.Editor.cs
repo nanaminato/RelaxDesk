@@ -52,7 +52,7 @@ internal sealed partial class SessionWindow
     private readonly StackPanel _editorOptions = new() { Spacing = 16 };
     private readonly Button _save = new() { Content = Label("Save"), IsVisible = false };
     private readonly TextBox _computerName = new() { MaxLength = 96 };
-    private readonly TextBox _additional = new() { AcceptsReturn = true, MinLines = 2, MaxLines = 4, MaxLength = DirectEndpointList.MaximumTextLength };
+    private readonly TextBox _additional = new() { AcceptsReturn = true, MinLines = 2, MaxLines = 4, LineHeight = 20, Padding = new(8, 5), BorderThickness = new(1), MaxHeight = 4 * 20 + 12, MaxLength = DirectEndpointList.MaximumTextLength };
     private readonly TextBox _required = new() { MaxLength = 264 };
     private readonly ComboBox _family = new()
     {

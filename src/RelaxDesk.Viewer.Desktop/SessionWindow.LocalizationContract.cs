@@ -1,3 +1,4 @@
+using Avalonia.Controls;
 using RelaxDesk.Core.Localization;
 
 namespace RelaxDesk.Viewer.Desktop;
@@ -20,7 +21,9 @@ internal sealed partial class SessionWindow
                 {
                     if (window.Title != Strings.Get("Desktop.Title") ||
                         window._connect.Content as string != Strings.Get("Desktop.Connect") ||
-                        window._password.PlaceholderText != Strings.Get("Desktop.Password") ||
+                        window._password.Parent is not StackPanel passwordField ||
+                        passwordField.Children[0] is not TextBlock label ||
+                        label.Text != Strings.Get("Viewer.Password").Replace("_", "") ||
                         !Strings.Format("Desktop.Progress", 1, 2, 3.25, 4.50).Contains("1/2", StringComparison.Ordinal))
                         throw new IOException("Invalid session resources for " + code);
                 }

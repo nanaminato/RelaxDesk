@@ -542,7 +542,8 @@ internal sealed partial class SessionWindow
 
     private void UpdateStatusVisibility()
     {
-        _status.IsVisible = !_toolbarActive && !string.IsNullOrWhiteSpace(_status.Text);
+        _status.IsVisible = !string.IsNullOrWhiteSpace(_status.Text) &&
+            (!_toolbarActive || (WindowState != WindowState.FullScreen && _status.Text == Strings.Get("Desktop.DisplayMissing")));
     }
 
     private void UpdateToolbarVisibility()

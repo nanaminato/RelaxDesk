@@ -277,7 +277,7 @@ internal sealed partial class SessionWindow
                     throw new IOException("First login did not transition to pinned credentials");
                 window._selectedLogin = enrolled;
                 Console.WriteLine("PASS memory-only password, full fingerprint confirmation and verified vault enrollment");
-                if (window._status.Text != Strings.Get("Desktop.Replaced"))
+                if (window._status.Text != Strings.Get("Admission.Replaced"))
                     throw new IOException("Missing takeover notice");
                 if (library.ReadWallpaper(record.Id)?.SequenceEqual(fixture.Wallpaper!) != true)
                     throw new IOException("Missing negotiated desktop wallpaper");
@@ -289,14 +289,14 @@ internal sealed partial class SessionWindow
                 await StartAndRun(1, endAfterSignIn: true);
                 if (window._status.Text != Strings.Get("Desktop.LoginEnded")) throw new IOException("Failed to honor login-only approval");
                 await StartAndRun(3, wrongGrant: true);
-                if (window._status.Text != Strings.Get("Desktop.AuthFailed")) throw new IOException("Wrong grant accepted");
+                if (window._status.Text != Strings.Get("Ui.ConnectionLifecycle.Text296")) throw new IOException("Wrong grant accepted");
                 desktopReconnect = true;
                 loginGeneration = 0;
                 window.SetToolbar(true);
                 await StartAndRun(2);
                 window.SetToolbar(false);
                 Console.WriteLine("PASS sign-in cover without pixels, desktop still, input gate and fresh presentation");
-                if (window._status.Text != Strings.Get("Desktop.Replaced"))
+                if (window._status.Text != Strings.Get("Admission.Replaced"))
                     throw new IOException("Lost delayed takeover notice after media EOF");
                 Console.WriteLine("PASS ordinary TLS desktop reconnect-only, fresh input and delayed terminal takeover");
 
@@ -319,7 +319,7 @@ internal sealed partial class SessionWindow
                         else other.SetPassword(saved, null);
                     };
                     await StartAndRun(1);
-                    if (window._status.Text != Strings.Get("Desktop.AuthFailed"))
+                    if (window._status.Text != Strings.Get("Ui.ConnectionLifecycle.Text296"))
                         throw new IOException("Revoked login was reused for automatic recovery");
                     if (!forget)
                     {
