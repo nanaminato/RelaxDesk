@@ -1,5 +1,8 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.VisualTree;
+using Avalonia.Input;
+using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using RelaxDesk.Core.Rendezvous;
 using RelaxDesk.Windows.Connection;
@@ -30,6 +33,9 @@ internal sealed partial class SessionWindow
             var empty = manager._sessions[Guid.Empty];
             await Task.Delay(300);
             Render(empty, "editor-add.png");
+            empty.Width = 1100;
+            await Task.Delay(350);
+            Render(empty, "editor-wide.png");
             empty.Close();
             manager.OpenDevice(null, true, draft);
             var editor = manager._sessions[Guid.Empty];
@@ -55,9 +61,42 @@ internal sealed partial class SessionWindow
             Render(editor, "editor-alias.png");
             editor.Close();
 
-            void Render(SessionWindow window, string name)
+            manager._library.SaveProfile(null, new SavedComputer(Guid.NewGuid(), "Office PC",
+                new("127.0.0.1", 48200), null, "viewer", prefs, null, false, DateTimeOffset.UtcNow));
+            manager.RefreshDevices();
+            await Task.Delay(300);
+            var tile = (Grid)manager._devices.Children[0];
+            var more = (Button)tile.Children[1];
+            var badge = manager._badges.Single().Value;
+            using var thumbnail = new RenderTargetBitmap(new PixelSize(320, 240));
+            var art = new Border { Background = new LinearGradientBrush { EndPoint = RelativePoint.BottomRight,
+                GradientStops = { new(Colors.Teal, 0), new(Colors.MidnightBlue, 1) } } };
+            art.Measure(new Size(320, 240));
+            art.Arrange(new Rect(0, 0, 320, 240));
+            thumbnail.Render(art);
+            badge.Preview!.Source = thumbnail;
+            badge.Caption.Text = Label("CardOnline");
+            badge.Dot.Fill = Brushes.LightGreen;
+            await Task.Delay(120);
+            RenderControl(tile, "device-card.png");
+            more.Flyout!.ShowAt(more);
+            await Task.Delay(300);
+            var menu = (MenuFlyout)more.Flyout;
+            var first = (MenuItem)menu.Items[0]!;
+            RenderControl(first.FindAncestorOfType<MenuFlyoutPresenter>()!, "device-menu.png");
+            menu.Hide();
+            await Task.Delay(200);
+            more.RaiseEvent(new KeyEventArgs { RoutedEvent = KeyDownEvent, Key = Key.F10, KeyModifiers = KeyModifiers.Shift });
+            await Task.Delay(240);
+            if (!menu.IsOpen || !first.IsFocused || more.Bounds.Size != new Size(32, 30))
+                throw new IOException("Device menu button or keyboard focus mismatch");
+            RenderControl(first.FindAncestorOfType<MenuFlyoutPresenter>()!, "device-keyboard.png");
+            menu.Hide();
+
+            void Render(SessionWindow window, string name) => RenderControl((Control)window.Content!, name);
+
+            void RenderControl(Control content, string name)
             {
-                var content = (Control)window.Content!;
                 var size = PixelSize.FromSize(content.Bounds.Size, 1);
                 using var bitmap = new RenderTargetBitmap(size, new Vector(96, 96));
                 bitmap.Render(content);

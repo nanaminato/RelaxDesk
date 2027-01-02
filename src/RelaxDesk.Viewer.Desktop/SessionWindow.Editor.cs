@@ -319,7 +319,7 @@ internal sealed partial class SessionWindow
         _editorTabs.Items.Add(Tab(Label("ConnectionTab"), _editorOptions, _credentials, _routes));
         _editorTabs.Items.Add(Tab(Strings.Get("Viewer.TabDisplay"), DisplayOptions()));
         _editorTabs.Items.Add(Tab(Strings.Get("Viewer.TabAdvanced"), AdvancedOptions()));
-        var card = new Border { CornerRadius = new(8), BorderThickness = new(1), Margin = new(20, 14, 20, 14),
+        var card = new Border { MaxWidth = 760, CornerRadius = new(8), BorderThickness = new(1), Margin = new(20, 14, 20, 14),
             Padding = new(4), Background = Brush.Parse(_palette.Surface), BorderBrush = Brush.Parse(_palette.Border), Child = _editorTabs };
         var scroll = new ScrollViewer { Content = card, AllowAutoHide = true };
         scroll.Resources["ScrollBarSize"] = 10d;

@@ -266,6 +266,7 @@ public sealed partial class ViewerWindow
         titles[1].TextTrimming = TextTrimming.CharacterEllipsis;
 
         SetOptionsExpanded(true);
+        connectionCard.MaxWidth = 760;
         Width = 624;
         Height = Math.Min(680, SystemParameters.WorkArea.Height);
         var form = signInForm;

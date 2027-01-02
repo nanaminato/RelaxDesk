@@ -48,7 +48,11 @@ public sealed partial class ComputerManagerWindow
         {
             source ??= window;
             source.UpdateLayout();
-            var content = (FrameworkElement)source.Content;
+            Render(name, (FrameworkElement)source.Content);
+        }
+
+        void Render(string name, FrameworkElement content)
+        {
             var bitmap = new RenderTargetBitmap((int)content.ActualWidth, (int)content.ActualHeight, 96, 96, PixelFormats.Pbgra32);
             bitmap.Render(content);
             var encoder = new PngBitmapEncoder();
@@ -123,6 +127,13 @@ public sealed partial class ComputerManagerWindow
                 var created = Editor(null, editor =>
                 {
                     Snapshot("editor-add.png", editor);
+                    double initialWidth = editor.Width;
+                    editor.Width += 1100 - ((FrameworkElement)editor.Content).ActualWidth;
+                    editor.Dispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
+                    Snapshot("editor-wide.png", editor);
+                    var card = (Border)editor.FindName("connectionCard");
+                    Check(Math.Abs(card.ActualWidth - 760) < 1, "wide editor card is capped at 760 DIP");
+                    editor.Width = initialWidth;
                     var hostField = (TextBox)editor.FindName("host");
                     Check(hostField.IsVisible && hostField.Text.Length == 0,
                         "new computer shows optional direct address fields without a mode switch");
@@ -320,6 +331,7 @@ public sealed partial class ComputerManagerWindow
                 Check(Children<Image>(window.devices).Any(i => i.Source == example.Thumbnail &&
                     i.Stretch == Stretch.UniformToFill), "thumbnail fills the preview without distortion");
                 var anchor = Children<Button>(window.devices).First(button => button.Style == window.FindResource("DeviceMoreButton"));
+                Render("device-card.png", (FrameworkElement)anchor.Parent);
                 var flyout = window.ShowDeviceMenu(anchor, System.Windows.Controls.Primitives.PlacementMode.Bottom, keyboard: true)
                     ?? throw new IOException("Device flyout did not open");
                 await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
@@ -327,6 +339,7 @@ public sealed partial class ComputerManagerWindow
                 Check(flyout.Template.FindName("FlyoutBorder", flyout) is Border border &&
                     border.IsVisible && border.CornerRadius == new CornerRadius(8),
                     "device flyout displays the 8-DIP rounded border");
+                Render("device-menu.png", flyout);
                 var menuActions = flyout.Items.OfType<MenuItem>().ToArray();
                 Check(menuActions.Length > 0 && menuActions.All(item => item.Icon is TextBlock { Text.Length: > 0 }),
                     "device flyout actions have icon glyphs");

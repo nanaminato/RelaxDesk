@@ -379,7 +379,7 @@ internal sealed partial class SessionWindow : Window
             var favorite = new MenuItem { Header = Strings.Get(entry.Favorite ? "Devices.Unfavorite" : "Devices.Favorite"), Icon = Glyph(entry.Favorite ? "\uE735" : "\uE734", 15) };
             favorite.Click += (_, _) => UpdateLabel(entry.Name, !entry.Favorite);
             MenuItem? forget = null;
-            var remove = new MenuItem { Header = Label("Delete"), Icon = Glyph("\uE74D", 15), Foreground = Brushes.IndianRed };
+            var remove = new MenuItem { Header = Label("Delete"), Icon = Glyph("\uE74D", 15) };
             remove.Click += async (_, _) =>
             {
                 if (!await Prompt(Strings.Get("Desktop.Revoke"), entry.Address, null, CancellationToken.None, Strings.Get("Desktop.Remove"))) return;
