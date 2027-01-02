@@ -128,11 +128,7 @@ internal sealed partial class SessionWindow : Window
             Children = { new TextBlock { Text = Strings.Get("Desktop.Volume"), VerticalAlignment = VerticalAlignment.Center }, _volume }
         };
         _volume.ValueChanged += (_, _) => _current?.SetVolume(_volume.Value / 100);
-        var zoom = new ComboBox { ItemsSource = new[] { Strings.Get("Desktop.Fit"), Strings.Get("Desktop.Actual"), "125%", "150%" }, SelectedIndex = 0 };
-        zoom.SelectionChanged += (_, _) =>
-        {
-            if (zoom.SelectedIndex >= 0) _current?.SetZoom(new[] { 0, 100, 125, 150 }[zoom.SelectedIndex]);
-        };
+        var zoom = BuildZoomMenu();
         var quality = new ComboBox { PlaceholderText = Strings.Get("Desktop.Quality"), ItemsSource = DesktopVideoOptions.Labels() };
         quality.SelectionChanged += (_, _) =>
         {
@@ -237,7 +233,7 @@ internal sealed partial class SessionWindow : Window
         }};
         var bar = BuildToolbar(full, controls, details);
         DockPanel.SetDock(bar, Dock.Top);
-        Content = new DockPanel { Children = { bar, new Grid { Children = { home, _videoSlot } } } };
+        Content = new DockPanel { Children = { bar, new Grid { Children = { home, BuildViewport() } } } };
         _connect.Click += async (_, _) =>
         {
             if (_editing && !await SaveEditor()) return;
@@ -269,7 +265,7 @@ internal sealed partial class SessionWindow : Window
             }
             home.IsVisible = false;
             if (_startFull.IsChecked == true) WindowState = WindowState.FullScreen;
-            zoom.SelectedIndex = _draft.Zoom switch { 100 => 1, 125 => 2, 150 => 3, _ => 0 };
+            ShowZoom(_draft.Zoom);
             quality.SelectedIndex = -1;
             SetToolbar(true);
             audio.IsVisible = true;
@@ -681,6 +677,11 @@ internal sealed partial class SessionWindow : Window
                 syncClipboard: smoke is null && _clipboard.IsChecked == true)
             {
                 SoftwareOnly = smoke is null && !gpu,
+                VideoSizeChanged = smoke is not null ? null : (width, height) =>
+                {
+                    if (_current != active || active is null || active.Token.IsCancellationRequested) return;
+                    SetFrameSize(width, height);
+                },
                 Chroma = h264Chroma, HevcChroma = hevcChroma,
                 QualityPreference = initial.AutomaticQualityPreference,
                 VerticalSync = initial.VerticalSync, ScalingFilter = initial.ScalingFilter, FileRate = initial.FileRate,
@@ -706,7 +707,12 @@ internal sealed partial class SessionWindow : Window
             _current = attempt;
             _status.Text = Strings.Get("Desktop.Connecting");
             ToolTip.SetTip(_stop, Strings.Get("Common.Cancel"));
-            if (smoke is null) attempt.SetZoom(initial.Zoom);
+            if (smoke is null)
+            {
+                _view = new(requested.Zoom, 0, 0);
+                ShowZoom(requested.Zoom);
+                attempt.SetViewport(_view);
+            }
             attempt.SetVolume(_volume.Value / 100);
             surface.InputFocusLost = attempt.Release;
             surface.InputCaptureLost = attempt.ReleaseButtons;
@@ -783,6 +789,14 @@ internal sealed partial class SessionWindow : Window
                     }
                     displayOwner = differentUser ? null : approved is null ? preferencesOwner : saved;
                     selection = new DisplaySelection(displayOwner?.PreferredDisplay);
+                    _changeZoom = percent =>
+                    {
+                        if (_current != attempt || attempt.Token.IsCancellationRequested) return;
+                        requested = VideoExperiencePresets.WithMatchingPreset(requested with { Zoom = percent });
+                        LoadDraft(requested);
+                        ApplyZoom(percent);
+                        SaveSelection();
+                    };
                     _changeQuality = index =>
                     {
                         if (_current != attempt || attempt.Token.IsCancellationRequested) return;
@@ -792,6 +806,7 @@ internal sealed partial class SessionWindow : Window
                             _status.Text = Strings.Get("Desktop.NotReady");
                             return;
                         }
+                        if (requested.Zoom != next.Zoom) ApplyZoom(next.Zoom);
                         requested = next;
                         LoadDraft(next);
                         _status.Text = next.Gpu != initial.Gpu || DesktopVideoOptions.Profile(next) != DesktopVideoOptions.Profile(initial)
@@ -866,7 +881,9 @@ internal sealed partial class SessionWindow : Window
                 routeChanged = attempt.RouteProbe.ChangePending;
                 windows.End();
                 _changeQuality = null;
+                _changeZoom = null;
                 _current = null;
+                SetFrameSize(0, 0);
                 _capturePreview.IsVisible = false;
                 RefreshMicrophone();
                 _transfer.IsEnabled = true;
@@ -907,6 +924,8 @@ internal sealed partial class SessionWindow : Window
                 _managerOwner?.UpdateBadges();
                 ToolTip.SetTip(_stop, Strings.Get("Desktop.Disconnect"));
                 RefreshMicrophone();
+                if (smoke is null && !state.Unavailable && (_view.PanX != 0 || _view.PanY != 0))
+                    UpdateViewport(_view with { PanX = 0, PanY = 0 });
                 windows!.CountChanged = null;
                 windows.CloseAll();
                 _screens.Children.Clear();

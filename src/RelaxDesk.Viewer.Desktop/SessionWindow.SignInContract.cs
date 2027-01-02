@@ -69,7 +69,7 @@ internal sealed partial class SessionWindow
                 using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(35));
                 var ct = timeout.Token;
                 long loginGeneration = 0;
-                bool desktopReconnect = false;
+                bool desktopReconnect = false, zoomChanged = false, zoomRestored = false;
                 Action? beforeDisconnect = null;
                 var fixture = new SignInHost(listener, cert, key, user, password, () =>
                 {
@@ -84,6 +84,20 @@ internal sealed partial class SessionWindow
                         throw new IOException("Incorrect permissions or stale input");
                     if (login || desktopReconnect && loginGeneration == 0) loginGeneration = window._video.Surface.Generation;
                     else if (loginGeneration == 0 || loginGeneration == window._video.Surface.Generation) throw new IOException("Missing sign-in desktop");
+                    if (!inputMarker && !zoomChanged)
+                    {
+                        window._customZoom.Text = "137";
+                        window._applyZoom.RaiseEvent(new(Button.ClickEvent));
+                        if (library.Load().Single().Preferences.Zoom != 137 || window._view.Zoom != 137)
+                            throw new IOException("Live zoom was not saved");
+                        zoomChanged = true;
+                    }
+                    else if (!inputMarker && !login && zoomChanged)
+                    {
+                        if (window._view.Zoom != 137 || window._customZoom.Text != "137")
+                            throw new IOException("Custom zoom was lost on reconnect");
+                        zoomRestored = true;
+                    }
                     beforeDisconnect?.Invoke();
                     return Task.CompletedTask;
                 }, ct) { Wallpaper = inputMarker ? null : DesktopLibraryContracts.WallpaperSample() };
@@ -140,6 +154,8 @@ internal sealed partial class SessionWindow
                 var firstLogin = StartAndRun(3);
                 await AnswerFingerprint(firstLogin, true);
                 await firstLogin;
+                if (!zoomRestored) throw new IOException("No zoom restoration observed");
+                Console.WriteLine("PASS live custom zoom persistence and desktop handoff");
                 var enrolled = library.Load().Single();
                 if (enrolled.VerifiedHostFingerprint != pin || library.ReadPassword(enrolled, enrolled, user) != password ||
                     library.PendingPassword(record, record, user) is not null)

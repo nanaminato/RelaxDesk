@@ -115,6 +115,45 @@ internal sealed partial class SessionWindow
         Console.WriteLine("PASS eight picture modes, auto codec priorities, field visibility and five preset round trips");
     }
 
+    private static async Task VerifyViewport(SessionWindow editor)
+    {
+        editor._changeZoom = editor.ApplyZoom;
+        editor.SetFrameSize(3840, 2160);
+        foreach (int zoom in new[] { 0, 50, 75, 100, 125, 150, 200, 300, 400 })
+        {
+            editor._zoomChoices[zoom].RaiseEvent(new(Button.ClickEvent));
+            if (editor._view.Zoom != zoom || editor._zoomChoices[zoom].IsChecked != true)
+                throw new IOException("Zoom choice unavailable");
+        }
+        foreach (int zoom in new[] { 25, 400, 137, 24, 401 })
+        {
+            editor._customZoom.Text = zoom.ToString();
+            editor._applyZoom.RaiseEvent(new(Button.ClickEvent));
+            if (editor._view.Zoom != (zoom is 24 or 401 ? 137 : zoom))
+                throw new IOException("Wrong custom zoom boundary");
+        }
+        await Task.Delay(120);
+        if (!editor._panX.IsVisible || !editor._panY.IsVisible ||
+            editor._zoomChoices.Values.Any(item => item.IsChecked == true))
+            throw new IOException("Custom zoom not reflected in controls");
+        editor._panX.Value = editor._panX.Maximum;
+        editor._panY.Value = editor._panY.Maximum;
+        var layout = Core.Display.VideoViewport.Calculate(
+            (int)Math.Round(editor._videoSlot.Bounds.Width * editor.RenderScaling),
+            (int)Math.Round(editor._videoSlot.Bounds.Height * editor.RenderScaling),
+            3840, 2160, editor._view);
+        if (layout.SourceX + layout.SourceWidth != 3840 || layout.SourceY + layout.SourceHeight != 2160 ||
+            !layout.TryNormalize(layout.DestinationWidth - 1, layout.DestinationHeight - 1, false, out int x, out int y) ||
+            x != 65535 || y != 65535)
+            throw new IOException("Panned viewport cannot reach final remote pixel");
+        editor.ApplyZoom(0);
+        if (editor._panX.IsVisible || editor._panY.IsVisible)
+            throw new IOException("Fit still scrolls");
+        editor.SetFrameSize(0, 0);
+        editor._changeZoom = null;
+        Console.WriteLine("PASS zoom presets, custom range, two-axis pan, final pixel and fit");
+    }
+
     private static async Task VerifyResolutionDialog(SessionWindow owner)
     {
         foreach (var action in new[] { "cancel", "apply", "disconnected", "failure" })
@@ -340,6 +379,7 @@ internal sealed partial class SessionWindow
             destination.StagePassword(moved, pending);
             destination.Forget(moved);
             if (destination.HasPassword(moved)) throw new IOException("Pending credential survived removal");
+            await VerifyViewport(editor);
             editor.SetToolbar(true);
             await Task.Delay(100);
             if (editor._chrome.Bounds.Height != 40) throw new InvalidOperationException("Toolbar layout failed");

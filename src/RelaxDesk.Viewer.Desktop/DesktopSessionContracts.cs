@@ -564,6 +564,21 @@ internal static class DesktopSessionContracts
                 if (attempt.Submitted <= frozen) throw new IOException("Stale frame unlocked input");
                 Console.WriteLine("PASS simulated desktop pause, fresh presentation before input");
             }
+            if (scenario == Scenario.Approve && soakSeconds == 0)
+            {
+                attempt.SetViewport(new(400, 1, 1));
+                while (!attempt.InputReady) await Task.Delay(15, token);
+                var (width, height) = NativeVideoSurface.ClientSize(surface.Handle);
+                if (!surface.TryPosition(width - 1, height - 1, width, height, false, out int x, out int y) ||
+                    x != 65535 || y != 65535)
+                    throw new IOException("Native input did not follow panned video");
+                attempt.SetViewport(new());
+                while (!attempt.InputReady) await Task.Delay(15, token);
+                if (!surface.TryPosition(width / 2, height / 2, width, height, false, out x, out y) ||
+                    Math.Abs(x - 32768) > 256 || Math.Abs(y - 32768) > 256)
+                    throw new IOException("Native input did not return to fit");
+                Console.WriteLine("PASS native input map after zoom, bottom-right pan and fit redraw");
+            }
             var target = first.Allowed.First(id => id != first.Selected);
             surface.FocusInput();
             SendTestKeys();

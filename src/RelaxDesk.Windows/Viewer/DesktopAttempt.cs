@@ -238,11 +238,12 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
     private ViewportOptions _viewport = new();
     private ViewportOptions? _drawnViewport;
 
-    internal void SetZoom(int zoom)
+    internal Action<int, int>? VideoSizeChanged { get; init; }
+
+    internal void SetViewport(ViewportOptions viewport)
     {
+        if (!viewport.Valid) throw new ArgumentOutOfRangeException(nameof(viewport));
         Release();
-        var viewport = new ViewportOptions(zoom);
-        if (!viewport.Valid) throw new ArgumentOutOfRangeException(nameof(zoom));
         Volatile.Write(ref _viewport, viewport);
         surface.SetViewport(viewport);
     }
@@ -985,6 +986,11 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
                 if (SubmissionForVerification is { } verify && client.ReadConfirmedPaths() is { } paths)
                     verify(paths.Video);
                 _audio?.VideoPresented(frame.Timestamp100Ns);
+                if ((_frameWidth != frame.Width || _frameHeight != frame.Height) && VideoSizeChanged is { } changed)
+                {
+                    int width = frame.Width, height = frame.Height;
+                    post(() => { if (_attached && !_stopping) changed(width, height); });
+                }
                 _frameWidth = frame.Width;
                 _frameHeight = frame.Height;
                 _settings!.Presented(frame);
