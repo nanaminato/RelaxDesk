@@ -25,8 +25,11 @@ internal sealed class RelayEditor : StackPanel
             FontSize = 12, TextWrapping = Avalonia.Media.TextWrapping.Wrap });
     }
 
+    private DeviceDirectorySettings? _selectedDirectory;
+
     internal void Select(DeviceRelayTarget target)
     {
+        _selectedDirectory = target.Directory;
         _origin.Text = target.Directory.Origin.AbsoluteUri;
         _server.Text = target.Directory.ServerId.ToString();
         _device.Text = target.DeviceId;
@@ -37,6 +40,8 @@ internal sealed class RelayEditor : StackPanel
     {
         var settings = DeviceDirectorySettings.Parse(_origin.Text ?? "", _server.Text ?? "")
             ?? throw new ArgumentException("Invalid Relay origin or server ID");
+        if (_selectedDirectory is { } saved && saved.Origin == settings.Origin && saved.ServerId == settings.ServerId)
+            settings = saved;
         string id = _device.Text?.Trim() ?? "";
         if (!DeviceDirectoryProtocol.IsDeviceId(id)) throw new ArgumentException("Invalid device ID");
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);

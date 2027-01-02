@@ -2,6 +2,8 @@
   "code": "ja",
   "displayName": "日本語",
   "strings": {
+    "Desktop.WpfCopy": "WPF 接続のコピーを開く",
+    "Desktop.WpfCopyHint": "接続を選択して設定を確認します。保存するとパスワードやホストの信頼情報を除いたコピーが作成されます。登録済みの接続先ではローカル設定が開きます。",
     "Desktop.AutoTransport": "通信方式を自動選択",
     "Desktop.TcpOnly": "TCP のみ",
     "Desktop.UdpOnly": "UDP 映像のみ",

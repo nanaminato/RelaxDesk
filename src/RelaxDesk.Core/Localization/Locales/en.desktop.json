@@ -2,6 +2,8 @@
   "code": "en",
   "displayName": "English",
   "strings": {
+    "Desktop.WpfCopy": "Open a copy of a WPF connection",
+    "Desktop.WpfCopyHint": "Choose a connection to review. Saving creates a local copy without passwords or host trust. If the target already exists here, its local settings will open.",
     "Desktop.AutoTransport": "Automatic transport",
     "Desktop.TcpOnly": "TCP only",
     "Desktop.UdpOnly": "UDP video only",

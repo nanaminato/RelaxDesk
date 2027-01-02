@@ -71,6 +71,8 @@ internal sealed partial class SessionWindow
         var language = new ComboBox { ItemsSource = available.Select(item => item.DisplayName).ToArray(),
             SelectedIndex = Array.FindIndex(available, item => item.Code == languages.CurrentLanguageCode) };
         var appearance = new ComboBox { SelectedIndex = -1 };
+        var importWpf = new Button();
+        importWpf.Click += async (_, _) => await ChooseWpfDraft();
         var clear = new Button();
         clear.Click += (_, _) =>
         {
@@ -85,7 +87,7 @@ internal sealed partial class SessionWindow
         var card = new Border { Padding = new(20), CornerRadius = new(8), BorderThickness = new(1),
             Child = new StackPanel { Spacing = 10, Children =
             {
-                languageCaption, language, appearanceCaption, appearance, thumbnailCaption, _previewMode, note, clear
+                languageCaption, language, appearanceCaption, appearance, thumbnailCaption, _previewMode, note, clear, importWpf
             }} };
         var settings = new ScrollViewer { Content = card };
         ConfigurePreviews();
@@ -213,6 +215,7 @@ internal sealed partial class SessionWindow
                 thumbnailCaption.Text = Label("DesktopThumbnails");
                 note.Text = Label("ThumbnailNote");
                 clear.Content = Label("ClearThumbnails");
+                importWpf.Content = Strings.Get("Desktop.WpfCopy");
                 appearance.ItemsSource = Enum.GetNames<AppearanceTheme>().Select(name => Strings.Get("Appearance." + name)).ToArray();
                 appearance.SelectedIndex = (int)theme;
                 int index = _sort.SelectedIndex;
@@ -297,7 +300,28 @@ internal sealed partial class SessionWindow
             : filtered.OrderBy(e => e.Name, StringComparer.CurrentCultureIgnoreCase);
     }
 
-    private void OpenDevice(SavedComputer? entry, bool edit = false)
+    private async Task ChooseWpfDraft()
+    {
+        try
+        {
+            var drafts = DesktopLibrary.WpfDrafts();
+            if (drafts.Length == 0) { _status.Text = Label("Empty"); return; }
+            var list = new ListBox
+            {
+                ItemsSource = drafts.Select(device => $"{device.Name} · {device.Address}").ToArray(),
+                SelectedIndex = 0, MaxHeight = 300
+            };
+            if (!await Prompt(Strings.Get("Desktop.WpfCopy"), Strings.Get("Desktop.WpfCopyHint"), list,
+                CancellationToken.None, Label("Edit")) || list.SelectedIndex < 0) return;
+            var draft = drafts[list.SelectedIndex];
+            var existing = _library.Load().FirstOrDefault(item => item.TrustKey == draft.TrustKey);
+            OpenDevice(existing, edit: true, draft: existing is null ? draft : null);
+        }
+        catch (Exception error) when (CredentialError(error) || error is NotSupportedException)
+        { _status.Text = Label("StorageError"); }
+    }
+
+    private void OpenDevice(SavedComputer? entry, bool edit = false, SavedComputer? draft = null)
     {
         var id = entry?.Id ?? Guid.Empty;
         if (_sessions.TryGetValue(id, out var existing))
@@ -315,6 +339,7 @@ internal sealed partial class SessionWindow
         child._editorOptions.IsVisible = edit || entry is null;
         child._editing = edit || entry is null;
         child._save.IsVisible = child._editing;
+        child._credentials.IsExpanded = !child._editing;
         if (child._editing)
         {
             child._connect.Content = Label("SaveConnect");
@@ -324,6 +349,7 @@ internal sealed partial class SessionWindow
         }
         child._managerId = id;
         _sessions.Add(id, child);
+        if (draft is not null) child.FillDraft(draft);
         if (entry is not null)
         {
             child.SelectDevice(entry);
@@ -332,6 +358,7 @@ internal sealed partial class SessionWindow
             {
                 if (!edit && entry.CredentialId.HasValue)
                     child._connect.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+                else if (edit) child._computerName.Focus();
                 else child._password.Focus();
             };
         }

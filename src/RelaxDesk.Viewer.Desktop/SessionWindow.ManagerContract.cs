@@ -6,6 +6,68 @@ namespace RelaxDesk.Viewer.Desktop;
 
 internal sealed partial class SessionWindow
 {
+    internal static async Task CheckSavedEditor()
+    {
+        var file = DesktopLibrary.WpfFile;
+        var drafts = DesktopLibrary.WpfDrafts();
+        if (drafts.Length == 0) throw new IOException("Empty WPF library");
+        var before = await File.ReadAllBytesAsync(file);
+        var records = new SavedComputerStore(file).ReadOnlySnapshot()!;
+        var root = Directory.CreateTempSubdirectory("RelaxDesk-Profile-");
+        try
+        {
+            var library = new DesktopLibrary(root.FullName);
+            foreach (var (source, draft) in records.Entries.Zip(drafts))
+            {
+                var editor = new SessionWindow(null, library) { _editing = true };
+                try
+                {
+                    var count = library.Load().Length;
+                    editor.FillDraft(draft);
+                    if (editor._selectedLogin is not null || library.Load().Length != count || draft.CredentialId.HasValue ||
+                        draft.VerifiedHostFingerprint is not null || draft.Id == source.Id)
+                        throw new IOException("Unexpected draft identity or write");
+                    editor.Show();
+                    await Task.Delay(100);
+                    await CheckNumericFields(editor);
+                    if (editor._relayCard.IsVisible != (source.Relay is not null) ||
+                        editor._host.Text != (source.Endpoint?.Address ?? "") ||
+                        editor._password.Text != "" || !await editor.SaveEditor())
+                        throw new IOException("WPF profile not restored");
+                    var actual = library.Load().Single(item => item.TrustKey == source.TrustKey);
+                    static string Json(object? value) => System.Text.Json.JsonSerializer.Serialize(value);
+                    if (actual.Name != source.Name || actual.UserName != source.UserName ||
+                        actual.Endpoint != source.Endpoint || actual.PathPreference != source.PathPreference ||
+                        actual.AddressPreference != source.AddressPreference || actual.RequiredDirectEndpoint != source.RequiredDirectEndpoint ||
+                        Json(actual.Relay) != Json(source.Relay) || Json(actual.AdditionalEndpoints) != Json(source.AdditionalEndpoints) ||
+                        Json(actual.Preferences) != Json(source.Preferences with { LoginNames = [] }) || actual.CredentialId.HasValue ||
+                        actual.VerifiedHostFingerprint is not null || actual.Id == source.Id)
+                        throw new IOException("WPF editor changed saved values");
+                }
+                finally { editor.Close(); }
+            }
+            var after = await File.ReadAllBytesAsync(file);
+            if (!before.SequenceEqual(after)) throw new IOException("Original library changed");
+            Console.WriteLine($"PASS {records.Entries.Length} isolated WPF editor round trip, original bytes unchanged");
+        }
+        finally { root.Delete(true); }
+    }
+
+    private static async Task CheckNumericFields(SessionWindow editor)
+    {
+        for (int index = 1; index <= 2; index++)
+        {
+            editor._editorTabs.SelectedIndex = index;
+            await Task.Delay(100);
+            Numbers[] fields = index == 1 ? [editor._resolution, editor._fps, editor._bitrate] :
+                [editor._qp, editor._gop, editor._parity];
+            if (fields.Any(field => field.Bounds.Height < 24 || field.Bounds.Width < 80 ||
+                field.SelectedItem is not ComboBoxItem { Content: string { Length: > 0 } }))
+                throw new InvalidOperationException("Numeric preference has no visible template or selected value");
+        }
+        editor._editorTabs.SelectedIndex = 0;
+    }
+
     internal static async Task CheckManager()
     {
         var directory = Directory.CreateTempSubdirectory("RelaxDesk-Manager-");
@@ -44,11 +106,19 @@ internal sealed partial class SessionWindow
                 throw new InvalidOperationException("Manager lifetime failed");
             manager.OpenDevice(null);
             var editor = manager._sessions.Single().Value;
+            await CheckNumericFields(editor);
+            editor._preset.SelectedIndex = (int)VideoExperiencePreset.LowBandwidth;
+            if (editor.ReadDraft() is not { FramesPerSecond: 15, Bitrate: 2_000_000, VideoMaximumHeight: 720 })
+                throw new InvalidOperationException("Preset controls were not updated");
+            editor._fps.Value = 60;
+            if (editor.ReadDraft().ExperiencePreset != VideoExperiencePreset.Custom ||
+                editor._preset.SelectedIndex != (int)VideoExperiencePreset.Custom)
+                throw new InvalidOperationException("Custom settings were overwritten");
             editor._computerName.Text = "Test";
             editor._host.Text = "127.0.0.2";
             editor._additional.Text = "127.0.0.3:48200";
             editor._family.SelectedIndex = 1;
-            editor._pictureMode.SelectedIndex = 3;
+            editor._pictureMode.SelectedIndex = 1;
             editor._audioQuality.SelectedIndex = 4;
             editor._path.SelectedIndex = 3;
             editor._required.Text = "bad";
@@ -81,6 +151,11 @@ internal sealed partial class SessionWindow
             if (destination.Load().Single().VerifiedHostFingerprint != entry.VerifiedHostFingerprint)
                 throw new InvalidOperationException("Connection file identity lost");
             await Task.Delay(100);
+            var verified = destination.Load().Single();
+            var replacement = destination.SaveProfile(verified, verified with { Endpoint = new("127.0.0.4", 48200) }, resetTrust: true);
+            if (replacement.Id == verified.Id || replacement.VerifiedHostFingerprint is not null ||
+                replacement.CredentialId is not null || destination.Load().Length != 1)
+                throw new IOException("Trust reset retained the old identity");
             editor.SetToolbar(true);
             await Task.Delay(100);
             if (editor._chrome.Bounds.Height != 40) throw new InvalidOperationException("Toolbar layout failed");

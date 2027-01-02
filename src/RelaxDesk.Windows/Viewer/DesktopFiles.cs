@@ -15,6 +15,7 @@ internal sealed class DesktopFiles : IAsyncDisposable
     private FileTransferQueue _queue => _channel.Queue;
     private readonly TaskCompletionSource<bool> _rebound = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly bool _recoverable;
+    private readonly long _maximumRate;
     private long _ceiling;
     private TransferJobSnapshot[] _finished = [];
     private bool _upload;
@@ -24,8 +25,12 @@ internal sealed class DesktopFiles : IAsyncDisposable
     private Task _operation = Task.CompletedTask;
     private CancellationTokenSource? _selection;
 
-    internal DesktopFiles(Stream stream, CancellationToken token, Func<bool> allowed, int bitrate, bool recoverable = false)
+    internal DesktopFiles(Stream stream, CancellationToken token, Func<bool> allowed, int bitrate, bool recoverable = false, int fileRate = 0)
     {
+        _maximumRate = 1024L * (fileRate switch
+        {
+            1 => 4096, 2 => 1024, 3 => 256, 4 => 50 * 1024, 5 => 100 * 1024, 6 => 250 * 1024, 7 => 0, _ => 20 * 1024
+        });
         _allowed = allowed;
         _lifetime = CancellationTokenSource.CreateLinkedTokenSource(token);
         _recoverable = recoverable;
@@ -35,7 +40,7 @@ internal sealed class DesktopFiles : IAsyncDisposable
 
     private Channel Open(Stream stream)
     {
-        var client = new FileTransferClient(stream, _lifetime.Token, supportsResume: _recoverable, supportsClipboardFiles: true);
+        var client = new FileTransferClient(stream, _lifetime.Token, _maximumRate, supportsResume: _recoverable, supportsClipboardFiles: true);
         return new(client, new(client, _lifetime.Token));
     }
 

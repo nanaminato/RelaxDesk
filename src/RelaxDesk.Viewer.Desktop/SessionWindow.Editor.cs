@@ -3,7 +3,7 @@ using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
 using RelaxDesk.Core.Connection;
-using RelaxDesk.Core.Audio;
+using RelaxDesk.Core.Rendezvous;
 using RelaxDesk.Core.Localization;
 using RelaxDesk.Windows.Connection;
 
@@ -12,32 +12,14 @@ namespace RelaxDesk.Viewer.Desktop;
 internal sealed partial class SessionWindow
 {
     private bool _editing;
+    private bool _pendingReset;
+    private readonly Button _resetPin = new() { Content = Strings.Get("Viewer.ResetPin"), IsEnabled = false };
+    private readonly TabControl _editorTabs = new();
     private readonly TextBlock _editorTitle = new() { Text = "RelaxDesk", FontSize = 22, FontWeight = FontWeight.SemiBold };
     private readonly TextBlock _editorSubtitle = new() { Text = Strings.Get("Viewer.WindowTitle"), FontSize = 11.5,
         TextTrimming = TextTrimming.CharacterEllipsis };
     private readonly StackPanel _editorOptions = new() { Spacing = 12 };
     private readonly Button _save = new() { Content = Label("Save"), IsVisible = false };
-    private readonly ComboBox _pictureMode = new()
-    {
-        ItemsSource = new[] { Strings.Get("Viewer.PictureStandard"), Strings.Get("Viewer.PictureHevc"),
-            Strings.Get("Viewer.PictureH264"), Strings.Get("Viewer.PictureAv1"), Strings.Get("Viewer.PictureLossless") },
-        SelectedIndex = 0
-    };
-    private readonly ComboBox _audioQuality = new()
-    {
-        ItemsSource = new[] { Strings.Get("Viewer.AudioQualityAutomatic"), Strings.Get("Viewer.AudioQualitySaver"),
-            Strings.Get("Viewer.AudioQualityStandard"), Strings.Get("Viewer.AudioQualityHigh"), Strings.Get("Viewer.AudioQualityLossless") },
-        SelectedIndex = 0
-    };
-
-    private ViewerPreferences MediaPreferences(ViewerPreferences options) => options with
-    {
-        CodecPreference = _pictureMode.SelectedIndex is >= 0 and < 4
-            ? (VideoCodecPreference)_pictureMode.SelectedIndex : VideoCodecPreference.Auto,
-        RgbLossless = _pictureMode.SelectedIndex == 4,
-        AudioQuality = (SystemAudioQuality)Math.Max(0, _audioQuality.SelectedIndex)
-    };
-
     private readonly TextBox _computerName = new() { MaxLength = 96 };
     private readonly TextBox _additional = new() { AcceptsReturn = true, MinHeight = 68, MaxLength = DirectEndpointList.MaximumTextLength };
     private readonly TextBox _required = new();
@@ -51,14 +33,109 @@ internal sealed partial class SessionWindow
         SelectedIndex = 0
     };
 
+    private readonly List<DeviceRelayTarget> _aliases = [];
+    private readonly StackPanel _aliasPanel = new() { IsVisible = false, Spacing = 8 };
+    private readonly ListBox _aliasList = new() { MaxHeight = 104 };
+    private readonly TextBlock _noAliases = new() { Text = Label("NoDirectoryAliases") };
+    private readonly Button _addAlias = new() { Content = Label("AddDirectoryAlias") };
+    private readonly Button _removeAlias = new() { Content = Label("RemoveDirectoryAlias") };
+
+    private async Task<DeviceRelayTarget?> ChooseRelay()
+    {
+        var picker = new RelayEditor();
+        if (_draftRelay is not null) picker.Select(_draftRelay);
+        if (!await Prompt(Strings.Get("Directory.ViewerEntry"), "", picker, CancellationToken.None,
+            Strings.Get("Directory.ViewerEntry"))) return null;
+        _editorTabs.IsEnabled = _save.IsEnabled = _connect.IsEnabled = false;
+        using var cancel = new CancellationTokenSource();
+        void OnClosed(object? sender, EventArgs args) => cancel.Cancel();
+        Closed += OnClosed;
+        try
+        {
+            _status.Text = Strings.Get("Desktop.Resolve");
+            var target = await picker.Resolve(cancel.Token);
+            _status.Text = "";
+            return cancel.IsCancellationRequested ? null : target;
+        }
+        catch (Exception error) when (CredentialError(error) || error is ArgumentException or HttpRequestException or
+            OperationCanceledException or System.Security.Authentication.AuthenticationException)
+        {
+            _status.Text = Strings.Get("Directory.NotOnline");
+            return null;
+        }
+        finally
+        {
+            Closed -= OnClosed;
+            _editorTabs.IsEnabled = _save.IsEnabled = _connect.IsEnabled = true;
+        }
+    }
+
+    private void ConfigureAliases()
+    {
+        _aliasPanel.Children.Add(Field(_aliasList, Label("DirectoryAliases")));
+        _aliasPanel.Children.Add(_noAliases);
+        _aliasPanel.Children.Add(new WrapPanel { Children = { _addAlias, _removeAlias } });
+        _aliasList.SelectionChanged += (_, _) => _removeAlias.IsEnabled = _aliasList.SelectedIndex >= 0;
+        _removeAlias.Click += (_, _) =>
+        {
+            if (_aliasList.SelectedIndex < 0) return;
+            _aliases.RemoveAt(_aliasList.SelectedIndex);
+            RefreshAliases();
+        };
+        _addAlias.Click += async (_, _) =>
+        {
+            if (_selectedLogin?.VerifiedHostFingerprint is not { } pin || await ChooseRelay() is not { } alias) return;
+            if (!alias.MatchesFingerprint(pin)) { _status.Text = Label("DirectoryAliasMismatch"); return; }
+            bool Same(DeviceRelayTarget target) => target.DeviceId == alias.DeviceId &&
+                target.Directory.Origin == alias.Directory.Origin && target.Directory.ServerId == alias.Directory.ServerId;
+            if (_draftRelay is not null && Same(_draftRelay) || _aliases.Any(Same) || _aliases.Count >= 15) return;
+            _aliases.Add(alias);
+            RefreshAliases();
+        };
+    }
+
+    private void RefreshAliases()
+    {
+        _aliasList.ItemsSource = _aliases.Select(alias =>
+            $"{alias.DeviceId} · {alias.Directory.Origin.AbsoluteUri} · {alias.Directory.ServerId:D}").ToArray();
+        _aliasList.IsVisible = _aliases.Count != 0;
+        _noAliases.IsVisible = !_aliasList.IsVisible;
+        _addAlias.IsEnabled = _aliases.Count < 15;
+        _removeAlias.IsEnabled = false;
+    }
+
+    private DeviceRelayTarget? _draftRelay;
+    private readonly TextBlock _relayName = new() { FontWeight = FontWeight.SemiBold, TextWrapping = TextWrapping.Wrap };
+    private readonly TextBlock _relaySummary = new() { TextWrapping = TextWrapping.Wrap, FontSize = 12.5, LineHeight = 19 };
+    private readonly Border _relayCard = new() { Padding = new(12, 10), CornerRadius = new(6), BorderThickness = new(1) };
+    private readonly Button _clearRelay = new() { Content = Strings.Get("Directory.ClearRelay") };
+    private readonly Expander _routes = new() { Header = Strings.Get("Directory.AdvancedRoutes"), HorizontalAlignment = HorizontalAlignment.Stretch };
+    private readonly Expander _credentials = new() { Header = Label("Credentials"), HorizontalAlignment = HorizontalAlignment.Stretch };
+
+    private void SetRelay(DeviceRelayTarget? target)
+    {
+        _draftRelay = target;
+        _clearRelay.IsVisible = _relayCard.IsVisible = target is not null;
+        if (target is null) return;
+        _relayName.Text = target.Directory.DisplayName?.Trim();
+        _relayName.IsVisible = !string.IsNullOrEmpty(_relayName.Text);
+        _relaySummary.Text = Strings.Format("Directory.RouteSummary", target.DeviceId,
+            target.Directory.Origin.AbsoluteUri, target.Directory.ServerId.ToString("D"));
+    }
+
     private Control BuildEditor(Grid address)
     {
-        static StackPanel Field(Control control, string text)
+        _resetPin.Click += async (_, _) =>
         {
-            control.HorizontalAlignment = HorizontalAlignment.Stretch;
-            return new StackPanel { Spacing = 4, Children = { new TextBlock { Text = text }, control } };
-        }
-        address.Children.Clear();
+            if (_selectedLogin is not { } selected || !await Prompt(Strings.Get("Ui.ViewerWindow.Text378"),
+                selected.Address + Environment.NewLine + Strings.Get("Ui.ViewerWindow.Text376"), null, CancellationToken.None,
+                Strings.Get("Ui.ViewerWindow.Text378"))) return;
+            _pendingReset = true;
+            _resetPin.IsEnabled = false;
+            _password.Text = "";
+            _password.PlaceholderText = Strings.Get("Desktop.Password");
+            _status.Text = Label("PendingTrustReset");
+        };
         address.Children.Add(Field(_host, Label("HostAddress")));
         var port = Field(_port, Strings.Get("Common.Port"));
         Grid.SetColumn(port, 2);
@@ -73,30 +150,66 @@ internal sealed partial class SessionWindow
         _path.SelectionChanged += (_, _) =>
         {
             required.IsVisible = _path.SelectedIndex == (int)ConnectionPathPreference.SpecifiedDirect;
+            if (required.IsVisible) _routes.IsExpanded = true;
             _family.IsEnabled = _path.SelectedIndex != (int)ConnectionPathPreference.RelayOnly;
             help.Text = Label(_family.IsEnabled ? "AddressHelp" : "AddressRelay");
         };
         static TabItem Tab(string title, params Control[] fields)
         {
-            var form = new StackPanel { Spacing = 12, Margin = new(6, 14, 12, 14) };
+            bool display = title == Strings.Get("Viewer.TabDisplay");
+            var form = new StackPanel { Spacing = 6, Margin = new(4, 1, 4, 10) };
+            if (display)
+                foreach (var control in fields.Take(4)) control.Margin = new(0, 0, 0, 15);
             foreach (var field in fields) form.Children.Add(field);
-            return new TabItem { Header = new TextBlock { Text = title, FontSize = 14 }, Content = new ScrollViewer { Content = form } };
+            return new TabItem { Header = new TextBlock { Text = title, FontSize = 13 }, Padding = new(15, 6), Content = form };
         }
-        _route.HorizontalAlignment = HorizontalAlignment.Stretch;
-        foreach (var field in new Control[] { Field(_computerName, Label("Name")), _route, address, _relay,
-            Field(_path, Label("PathPreference")), Field(_family, Label("AddressPreference")), help, required })
-            _editorOptions.Children.Add(field);
-        var tabs = new TabControl { Margin = new(20, 0), Items =
+        var choose = new Button { Content = Strings.Get("Directory.ViewerEntry") };
+        choose.Click += async (_, _) =>
         {
-            Tab(Label("ConnectionTab"), _editorOptions, credentials, _remember, _savePassword,
-                new TextBlock { Text = Strings.Get("Desktop.TrustHint"), TextWrapping = TextWrapping.Wrap, FontSize = 12 }),
-            Tab(Strings.Get("Viewer.TabDisplay"), Field(_initialQuality, Strings.Get("Viewer.ExperiencePreset")),
-                Field(_pictureMode, Strings.Get("Viewer.PictureMode")),
-                Field(_renderMode, Strings.Get("Viewer.GpuRendering"))),
-            Tab(Strings.Get("Viewer.TabAdvanced"), Field(_network, Strings.Get("Viewer.MediaTransport")),
-                Field(_audioQuality, Strings.Get("Viewer.AudioQuality")),
-                Field(_additional, Label("AdditionalAddresses")), _clipboard)
-        }};
+            if (await ChooseRelay() is not { } target) return;
+            SetRelay(target);
+            if (string.IsNullOrWhiteSpace(_computerName.Text)) _computerName.Text = target.DeviceId;
+            _password.Text = "";
+        };
+        _clearRelay.Click += (_, _) =>
+        {
+            SetRelay(null);
+            _password.Text = "";
+            if (_path.SelectedIndex == (int)ConnectionPathPreference.RelayOnly) _path.SelectedIndex = 0;
+        };
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Children = { choose, _clearRelay } };
+        DockPanel.SetDock(buttons, Dock.Right);
+        var relayHeader = new DockPanel { Children = { buttons, new TextBlock { Text = Strings.Get("Directory.RelayDevice"),
+            VerticalAlignment = VerticalAlignment.Center, FontWeight = FontWeight.SemiBold } } };
+        _relayCard.Background = Brush.Parse(_palette.Surface);
+        _relayCard.BorderBrush = Brush.Parse(_palette.Border);
+        _relayCard.Child = new StackPanel { Spacing = 2, Children = { _relayName, _relaySummary } };
+        _relaySummary.Foreground = help.Foreground = Brush.Parse(_palette.Secondary);
+        SetRelay(null);
+        _routes.Content = new StackPanel { Spacing = 10, Children = { Field(_additional, Label("AdditionalAddresses")), required } };
+        _credentials.Content = new StackPanel { Spacing = 8, Children = { credentials, _remember, _savePassword, _clipboard,
+            Option(_audioQuality, "AudioQuality") } };
+        _credentials.IsExpanded = true;
+        foreach (var field in new Control[] { Field(_computerName, Label("Name")),
+            new TextBlock { Text = Strings.Get("Directory.DualRouteHint"), TextWrapping = TextWrapping.Wrap,
+                FontSize = 12.5, Foreground = Brush.Parse(_palette.Secondary) },
+            relayHeader, _relayCard,
+            new TextBlock { Text = Strings.Get("Directory.DirectRouteTitle"), FontWeight = FontWeight.SemiBold },
+            address, Field(_path, Label("PathPreference")), Field(_family, Label("AddressPreference")), help, _routes })
+            _editorOptions.Children.Add(field);
+        ConfigureAliases();
+        _editorTabs.Items.Add(Tab(Label("ConnectionTab"), _editorOptions, _credentials, _aliasPanel,
+            new TextBlock { Text = Strings.Get("Desktop.TrustHint"), TextWrapping = TextWrapping.Wrap, FontSize = 12 }));
+        _editorTabs.Items.Add(Tab(Strings.Get("Viewer.TabDisplay"), DisplayOptions()));
+        _editorTabs.Items.Add(Tab(Strings.Get("Viewer.TabAdvanced"), AdvancedOptions()));
+        var card = new Border { CornerRadius = new(8), BorderThickness = new(1), Margin = new(20, 14, 20, 8),
+            Padding = new(4), Background = Brush.Parse(_palette.Surface), BorderBrush = Brush.Parse(_palette.Border), Child = _editorTabs };
+        var scroll = new ScrollViewer { Content = card };
+        _editorTabs.SelectionChanged += (_, e) =>
+        {
+            if (e.Source == _editorTabs) scroll.ScrollToHome();
+        };
+        _editorTabs.SelectedIndex = 0;
         var header = new Border { Height = 78, Background = Brush.Parse(_palette.Surface),
             BorderBrush = Brush.Parse(_palette.Border), BorderThickness = new(0, 0, 0, 1), Padding = new(24, 0),
             Child = new DockPanel { Children = { _logo, new StackPanel { Margin = new(12, 0, 0, 0),
@@ -104,11 +217,57 @@ internal sealed partial class SessionWindow
         DockPanel.SetDock(header, Dock.Top);
         var cancel = new Button { Content = Strings.Get("Common.Cancel"), MinWidth = 82, HorizontalContentAlignment = HorizontalAlignment.Center };
         cancel.Click += (_, _) => Close();
-        _save.Click += async (_, _) => { if (await SaveEditor()) Close(); };
+        _save.Click += async (_, _) =>
+        {
+            if (!await SaveEditor()) return;
+            if (_selectedLogin is { VerifiedHostFingerprint: not null } selected &&
+                _savePassword.IsChecked == true && !string.IsNullOrEmpty(_password.Text))
+            {
+                try { _library.SetPassword(selected, _password.Text); }
+                catch (Exception error) when (CredentialError(error)) { _status.Text = Strings.Get("Desktop.SaveUnconfirmed"); return; }
+            }
+            _password.Text = "";
+            Close();
+        };
         var footer = new StackPanel { HorizontalAlignment = HorizontalAlignment.Right, Orientation = Orientation.Horizontal,
-            Margin = new(20, 12), Spacing = 8, Children = { _save, _connect, cancel } };
+            Margin = new(24, 12, 24, 31), Spacing = 8, Children = { cancel, _save, _connect } };
+        foreach (var button in new[] { cancel, _save, _resetPin, choose, _clearRelay })
+        {
+            button.Background = Brush.Parse(_palette.Button);
+            button.BorderBrush = Brush.Parse(_palette.Border);
+            button.Padding = new(13, 5);
+            button.HorizontalContentAlignment = HorizontalAlignment.Center;
+        }
+        _connect.Padding = new(15, 5);
+        _save.MinWidth = 56;
+        _editorTabs.SelectionChanged += (_, e) =>
+        {
+            if (e.Source != _editorTabs) return;
+            card.Margin = new(20, 14, _editorTabs.SelectedIndex < 2 ? 30 : 20, 8);
+        };
+        card.Margin = new(20, 14, 30, 8);
+        _editorTabs.FontSize = 13;
+        _editorTabs.FontWeight = FontWeight.SemiBold;
+        _editorOptions.Spacing = 8;
+        _relayName.FontSize = 14;
+        _host.BorderBrush = _port.BorderBrush = _computerName.BorderBrush = Brush.Parse(_palette.Border);
+        _resetPin.Margin = new(0, 14, 0, 0);
+        _host.TextChanging += (_, _) => _password.Text = "";
+        _port.TextChanging += (_, _) => _password.Text = "";
+        _user.TextChanging += (_, _) => _password.Text = "";
+        _editorSubtitle.Foreground = Brush.Parse(_palette.Secondary);
         DockPanel.SetDock(footer, Dock.Bottom);
-        return new DockPanel { Background = Brush.Parse(_palette.Layer), Children = { header, footer, tabs } };
+        return new DockPanel { Background = Brush.Parse(_palette.Layer), Children = { header, footer, scroll } };
+    }
+
+    private void FillDraft(SavedComputer draft)
+    {
+        SelectDevice(draft);
+        _selectedLogin = null;
+        _editorTitle.Text = Label("Edit");
+        _editorSubtitle.Text = draft.Name;
+        _editorSubtitle.IsVisible = true;
+        Title = Label("Edit");
     }
 
     private async Task<bool> SaveEditor()
@@ -117,7 +276,7 @@ internal sealed partial class SessionWindow
         try
         {
             ConnectionEndpoint? endpoint = null;
-            if (!_relay.IsVisible && (!int.TryParse(_port.Text, out int port) ||
+            if ((!string.IsNullOrWhiteSpace(_host.Text) || _draftRelay is null) && (!int.TryParse(_port.Text, out int port) ||
                 !ConnectionHistory.TryEndpoint(_host.Text?.Trim(), port, out endpoint)))
             {
                 _status.Text = Strings.Get("Desktop.InvalidAddress");
@@ -136,26 +295,47 @@ internal sealed partial class SessionWindow
                 _status.Text = Label("AdditionalAddressesInvalid");
                 return false;
             }
+            if (path == ConnectionPathPreference.DirectOnly && endpoint is null && additional.Length == 0 ||
+                path == ConnectionPathPreference.RelayOnly && _draftRelay is null)
+            {
+                _status.Text = Label("RequiredPathUnavailable");
+                return false;
+            }
             var previous = _selectedLogin;
-            var route = _relay.IsVisible ? await _relay.Resolve(CancellationToken.None) : null;
+            var route = _draftRelay;
             if (!IsVisible) return false;
             string name = _computerName.Text?.Trim() ?? "";
             if (name.Length == 0) name = route?.DeviceId ?? endpoint!.Address;
-            var gpu = _renderMode.SelectedIndex == 0;
-            var preferences = DesktopVideoOptions.Select(previous?.Preferences ?? ViewerPreferences.OfficeDefaults,
-                _initialQuality.SelectedIndex) with { Network = _network.SelectedIndex, Gpu = gpu,
-                    DecodeMode = gpu ? VideoDecodeMode.Auto : VideoDecodeMode.Software };
             var edited = new SavedComputer(previous?.Id ?? Guid.NewGuid(), name, endpoint, route,
-                _user.Text?.Trim() ?? "", MediaPreferences(preferences), null, false, DateTimeOffset.UtcNow)
+                _user.Text?.Trim() ?? "", ReadDraft(), null, false, DateTimeOffset.UtcNow)
             {
+                AdditionalDirectoryAliases = _aliases.Count == 0 ? null : _aliases.ToArray(),
                 PathPreference = path, AddressPreference = (AddressFamilyPreference)_family.SelectedIndex,
-                RequiredDirectEndpoint = required, AdditionalEndpoints = additional
+                RequiredDirectEndpoint = required, AdditionalEndpoints = additional.Length == 0 ? null : additional
             };
-            _selectedLogin = _library.SaveProfile(previous, edited);
+            if (previous is not null && !_pendingReset && (previous.TrustKey != edited.TrustKey ||
+                previous.Relay?.HostFingerprint != edited.Relay?.HostFingerprint))
+            {
+                if (!await Prompt(Strings.Get("Ui.ViewerWindow.Text378"),
+                    previous.Address + " → " + edited.Address + Environment.NewLine + Strings.Get("Ui.ViewerWindow.Text376"),
+                    null, CancellationToken.None, Strings.Get("Ui.ViewerWindow.Text378"))) return false;
+                _pendingReset = true;
+                _password.Text = "";
+            }
+            _selectedLogin = _library.SaveProfile(previous, edited, _pendingReset);
+            if (_pendingReset)
+            {
+                _aliases.Clear();
+                RefreshAliases();
+                _aliasPanel.IsVisible = false;
+            }
+            _pendingReset = false;
+            SetRelay(route);
+            _draft = _selectedLogin.Preferences;
             _status.Text = Label("Saved");
             if (_managerOwner is { } owner)
             {
-                if (_managerId == Guid.Empty)
+                if (_managerId != _selectedLogin.Id)
                 {
                     owner._sessions.Remove(_managerId);
                     _managerId = _selectedLogin.Id;

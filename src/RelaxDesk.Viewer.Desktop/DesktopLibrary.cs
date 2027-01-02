@@ -1,4 +1,3 @@
-using System.Text.Json;
 using RelaxDesk.Core.Presentation;
 using RelaxDesk.Core.Rendezvous;
 using RelaxDesk.Core.Connection;
@@ -92,6 +91,17 @@ internal sealed partial class DesktopLibrary(string directory)
         File.WriteAllText(_appearance, theme.ToString());
     }
 
+    internal static string WpfFile => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "RelaxDesk", "preferences", "devices.json");
+
+    internal static SavedComputer[] WpfDrafts() =>
+        (new SavedComputerStore(WpfFile).ReadOnlySnapshot()?.Entries ?? []).Select(source => source with
+        {
+            Id = Guid.NewGuid(), CredentialId = null, VerifiedHostFingerprint = null,
+            PreferredDisplay = null, AdditionalDirectoryAliases = null, LastConnectedAt = null, LegacyHistoryOrder = null,
+            Preferences = source.Preferences with { LoginNames = [] }
+        }).ToArray();
+
     internal bool ListView => _store.Load()?.ListView == true;
 
     internal void ToggleList() => Update(current =>
@@ -143,60 +153,60 @@ internal sealed partial class DesktopLibrary(string directory)
         return result.Entries.Single(e => Matches(e, endpoint, relay));
     }
 
-    internal SavedComputer SaveProfile(SavedComputer? previous, SavedComputer edited)
+    private static bool SamePreferences(ViewerPreferences current, ViewerPreferences previous) =>
+        current with { LoginNames = previous.LoginNames } == previous && current.LoginNames.SequenceEqual(previous.LoginNames);
+
+    internal SavedComputer SaveProfile(SavedComputer? previous, SavedComputer edited, bool resetTrust = false)
     {
+        if (resetTrust && previous is null) throw new InvalidDataException("Missing previous profile");
+        Guid id = resetTrust ? Guid.NewGuid() : edited.Id;
         var result = Update(current =>
         {
             current ??= new(SavedComputerStore.CurrentFormat, []);
             var existing = current.Entries.SingleOrDefault(item => item.Id == edited.Id);
             if (previous is null ? existing is not null :
-                existing is null || previous.Id != edited.Id || existing.TrustKey != edited.TrustKey ||
-                existing.Name != previous.Name || JsonSerializer.Serialize(existing.Preferences) != JsonSerializer.Serialize(previous.Preferences) ||
+                existing is null || previous.Id != edited.Id || !resetTrust && existing.TrustKey != edited.TrustKey ||
+                existing.Endpoint != previous.Endpoint || !resetTrust && existing.Relay?.HostFingerprint != edited.Relay?.HostFingerprint ||
+                existing.Name != previous.Name || !SamePreferences(existing.Preferences, previous.Preferences) ||
                 existing.PathPreference != previous.PathPreference || existing.AddressPreference != previous.AddressPreference ||
                 existing.RequiredDirectEndpoint != previous.RequiredDirectEndpoint ||
                 !(existing.AdditionalEndpoints ?? []).SequenceEqual(previous.AdditionalEndpoints ?? []) ||
-                !SameLogin(existing, previous) || existing.CredentialId.HasValue && existing.UserName != edited.UserName)
+                !(existing.AdditionalDirectoryAliases ?? []).SequenceEqual(previous.AdditionalDirectoryAliases ?? []) ||
+                !SameLogin(existing, previous) || !resetTrust && existing.CredentialId.HasValue && existing.UserName != edited.UserName)
                 throw new IOException("Saved configuration changed or identity mismatch");
             if (current.Entries.Any(item => item.Id != edited.Id && item.TrustKey == edited.TrustKey))
                 throw new InvalidDataException("Duplicate saved computer");
-            var entry = existing ?? new SavedComputer(edited.Id, edited.Name, edited.Endpoint, edited.Relay,
-                edited.UserName, edited.Preferences, null, false, DateTimeOffset.UtcNow);
+            if (resetTrust)
+            {
+                DeleteWallpaper(edited.Id);
+                existing = null;
+            }
+            var entry = existing ?? new SavedComputer(id, edited.Name, edited.Endpoint, edited.Relay,
+                edited.UserName, edited.Preferences, null, previous?.Favorite ?? false, DateTimeOffset.UtcNow);
             entry = entry with
             {
-                Name = edited.Name, UserName = edited.UserName, Preferences = edited.Preferences,
+                Name = edited.Name, UserName = edited.UserName, Preferences = edited.Preferences, Endpoint = edited.Endpoint,
                 PathPreference = edited.PathPreference, AddressPreference = edited.AddressPreference,
+                AdditionalDirectoryAliases = resetTrust ? null : edited.AdditionalDirectoryAliases,
                 AdditionalEndpoints = edited.AdditionalEndpoints, RequiredDirectEndpoint = edited.RequiredDirectEndpoint
             };
-            return current with { Entries = [entry, .. current.Entries.Where(item => item.Id != entry.Id)] };
-        });
-        return result.Entries.Single(item => item.Id == edited.Id);
+            return current with { Entries = [entry, .. current.Entries.Where(item => item.Id != edited.Id)] };
+        }, replaceBackup: resetTrust);
+        if (resetTrust)
+        {
+            try { RemovePassword(previous!); }
+            finally { WindowsDeviceKey.ForgetDesktopHost(previous!.Id); }
+        }
+        return result.Entries.Single(item => item.Id == id);
     }
 
-    internal SavedComputer SaveVideo(SavedComputer selected, int index, int network, bool gpu, ViewerPreferences? media = null)
+    internal SavedComputer SaveVideo(SavedComputer selected, int index, int network, bool gpu)
     {
-        var result = Update(current =>
+        var preferences = DesktopVideoOptions.Select(selected.Preferences, index) with
         {
-            var entry = current?.Entries.SingleOrDefault(item => item.Id == selected.Id);
-            if (entry is null || !SameLogin(entry, selected) ||
-                entry.Preferences.Network != selected.Preferences.Network ||
-                entry.Preferences.Gpu != selected.Preferences.Gpu ||
-                entry.Preferences.AudioQuality != selected.Preferences.AudioQuality ||
-                entry.Preferences.CodecPreference != selected.Preferences.CodecPreference ||
-                entry.Preferences.RgbLossless != selected.Preferences.RgbLossless ||
-                DesktopVideoOptions.Index(entry.Preferences) != DesktopVideoOptions.Index(selected.Preferences))
-                throw new IOException("Saved video settings changed");
-            var preferences = DesktopVideoOptions.Select(entry.Preferences, index) with
-            {
-                AudioQuality = (media ?? entry.Preferences).AudioQuality,
-                CodecPreference = (media ?? entry.Preferences).CodecPreference,
-                RgbLossless = (media ?? entry.Preferences).RgbLossless,
-                Network = network, Gpu = gpu, DecodeMode = gpu ? VideoDecodeMode.Auto : VideoDecodeMode.Software
-            };
-            preferences.Validate();
-            var updated = entry with { Preferences = preferences };
-            return current! with { Entries = current.Entries.Select(item => item.Id == entry.Id ? updated : item).ToArray() };
-        });
-        return result.Entries.Single(item => item.Id == selected.Id);
+            Network = network, Gpu = gpu, DecodeMode = gpu ? VideoDecodeMode.Auto : VideoDecodeMode.Software
+        };
+        return SaveProfile(selected, selected with { Preferences = preferences });
     }
 
     internal void UpdateLabel(SavedComputer selected, string name, bool favorite)

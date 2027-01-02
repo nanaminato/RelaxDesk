@@ -2,6 +2,8 @@
   "code": "es",
   "displayName": "Español",
   "strings": {
+    "Desktop.WpfCopy": "Abrir una copia de una conexión WPF",
+    "Desktop.WpfCopyHint": "Elija una conexión para revisarla. Al guardar se crea una copia local sin contraseñas ni confianza del host. Si el destino ya existe, se abrirá su configuración local.",
     "Desktop.AutoTransport": "Transporte automático",
     "Desktop.TcpOnly": "Solo TCP",
     "Desktop.UdpOnly": "Vídeo solo por UDP",

@@ -2,6 +2,8 @@
   "code": "zh-CN",
   "displayName": "简体中文",
   "strings": {
+    "Desktop.WpfCopy": "打开 WPF 连接副本",
+    "Desktop.WpfCopyHint": "选择已有连接，在编辑器中查看配置。保存后写入本连接端，不复制密码或主机信任。如果本地已有相同目标，将打开本地配置。",
     "Desktop.AutoTransport": "自动选择传输",
     "Desktop.TcpOnly": "仅 TCP",
     "Desktop.UdpOnly": "仅 UDP 视频",

@@ -2,6 +2,8 @@
   "code": "fr",
   "displayName": "Français",
   "strings": {
+    "Desktop.WpfCopy": "Ouvrir une copie d’une connexion WPF",
+    "Desktop.WpfCopyHint": "Sélectionnez une connexion. L’enregistrement crée une copie locale sans mot de passe ni approbation de l’hôte. Si la cible existe déjà, ses paramètres locaux s’ouvrent.",
     "Desktop.AutoTransport": "Transport automatique",
     "Desktop.TcpOnly": "TCP uniquement",
     "Desktop.UdpOnly": "Vidéo UDP uniquement",

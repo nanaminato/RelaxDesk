@@ -100,6 +100,12 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
 
     internal ViewerMicrophone Microphone { get; } = new();
     internal Action<BitmapThumbnail>? ThumbnailReceived { get; set; }
+    internal H264444Codec? Chroma { get; init; }
+    internal Hevc444Codec? HevcChroma { get; init; }
+    internal AutomaticQualityPreference QualityPreference { get; init; }
+    internal int FileRate { get; init; }
+    internal bool VerticalSync { get; init; }
+    internal VideoScalingFilter ScalingFilter { get; init; }
     internal bool SoftwareOnly { get; init; }
     internal bool AutomaticThumbnail { get; set; }
     private bool _manualThumbnail;
@@ -279,7 +285,7 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
             if (_stopping || _settings is not { Ready: true } settings) return false;
             if (desired is null || desired.MaximumHeight is not null && !client.SupportsVideoScaling) return false;
             if (automatic) AutomaticCeiling = desired;
-            _automatic = automatic ? new() : null;
+            _automatic = automatic ? new(QualityPreference) : null;
             _relayBudget = null;
             var target = settings.ApplyKnownHostLimits(desired with { Generation = settings.Current.Generation });
             ChangeQuality(settings, target.FramesPerSecond, target.Bitrate, target.MaximumHeight);
@@ -463,7 +469,7 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
         if (client.InputVersion != InputProtocol.Version || client.DisplayState is null || client.VideoSettings is null)
             throw new InvalidDataException("Unsupported desktop negotiation");
         _display = new(client.DisplayState, client.DisplayVersion == DisplayProtocol.TopologyVersion);
-        _automatic = AutomaticCeiling is null ? null : new();
+        _automatic = AutomaticCeiling is null ? null : new(QualityPreference);
         _settings = new(client.VideoSettings, initialLimits: client.VideoLimits, allowScaling: client.SupportsVideoScaling);
         AddCursorTarget(surface);
         surface.SetViewport(_viewport);
@@ -476,7 +482,7 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
         _filePermissions.Approve(client.Features);
         if (frameLimit == 0 && ClipboardFormats.Granted(_filePermissions).Files && client.Data is { } files)
             Files = new DesktopFiles(files, Token, () => ClipboardFormats.Granted(_filePermissions).Files, _settings.Current.Bitrate,
-                client.SupportsFileRecovery && client.SupportsFileResume);
+                client.SupportsFileRecovery && client.SupportsFileResume, FileRate);
         if (syncClipboard && ClipboardFormats.Granted(_permissions).Any && client.ClipboardData is { } data)
             // Consume remote file notifications without taking ownership of the local clipboard.
             // No local file source is registered. Only an explicit picker action may upload files.
@@ -784,14 +790,15 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
 
     private void Receive(nint hwnd, long generation)
     {
-        MediaDecoder CreateDecoder(bool hardware) => new(RequestKeyFrame, preferHardware: hardware, cancellation: Token)
+        MediaDecoder CreateDecoder(bool hardware) => new(RequestKeyFrame, preferHardware: hardware, cancellation: Token,
+            highChroma: Chroma, hevc444: HevcChroma, losslessRgbDelta: client.SupportsLosslessRgbDelta)
             { Recovery = _recovery };
         var decoder = CreateDecoder(!SoftwareOnly);
         DecodedMedia? bitmap = null;
         long bitmapReceived = 0;
         bool bitmapMode = SoftwareOnly, bitmapSubmitted = false;
         int recoveries = 0;
-        using var output = new ViewerGpuOutput(hwnd, false, VideoScalingFilter.Automatic, post) { MarkerProbe = MarkerProbe };
+        using var output = new ViewerGpuOutput(hwnd, VerticalSync, ScalingFilter, post) { MarkerProbe = MarkerProbe };
         using var reader = new ViewerMediaReader(client, _redraw, Token);
         Func<Packet, bool> enqueueControl = EnqueueControl;
         bool retry = false;
@@ -830,10 +837,9 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
             Interlocked.Exchange(ref _lastVideoReceived, frame.Sequence);
             if (!Accept(frame)) { Interlocked.Increment(ref _skipped); return; }
             reader.Validate(frame);
-            if (frame.Codec is not (MediaCodec.H264 or MediaCodec.Hevc or MediaCodec.Av1 or MediaCodec.DeflateBgra))
-                throw new NotSupportedException("Unsupported desktop preview codec");
             reader.ConfirmPath(frame, enqueueControl);
-            if (frame.Codec == MediaCodec.DeflateBgra && !bitmapMode)
+            if (!bitmapMode && frame.Codec is MediaCodec.H264444 or MediaCodec.Hevc444 or
+                MediaCodec.DeflateBgra or MediaCodec.DeflateBgraTiles or MediaCodec.DeflateBgraDelta)
             {
                 output.Reset();
                 bitmapMode = true;

@@ -155,6 +155,9 @@ public sealed class SavedComputerStore(string file)
         return fallback;
     }
 
+    // Reading another viewer's settings must never trigger migration or backup writes.
+    internal SavedComputers? ReadOnlySnapshot() => Read(_path);
+
     public SavedComputers? Load()
     {
         var result = ReadCurrent(out _);

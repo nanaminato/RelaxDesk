@@ -112,6 +112,11 @@ internal sealed partial class SessionWindow
         _chrome.BorderBrush = Brush.Parse(_palette.Border);
         _chrome.IsVisible = false;
         _status.Margin = new(12, 4);
+        _status.IsVisible = !string.IsNullOrWhiteSpace(_status.Text);
+        _status.PropertyChanged += (_, e) =>
+        {
+            if (e.Property == TextBlock.TextProperty) _status.IsVisible = !_floating.IsOpen && !string.IsNullOrWhiteSpace(_status.Text);
+        };
         _status.TextWrapping = _micStatus.TextWrapping = details.TextWrapping = TextWrapping.Wrap;
         _floating.PlacementTarget = _toolbarSlot;
         _toolbarSlot.Child = _chrome;
@@ -129,7 +134,7 @@ internal sealed partial class SessionWindow
         _toolbarActive = active;
         _chrome.IsVisible = active;
         _chrome.Height = 40;
-        _endpoint.Text = _selectedLogin?.Name ?? (_relay.IsVisible ? Strings.Get("Desktop.Relay") : _host.Text);
+        _endpoint.Text = _selectedLogin?.Name ?? (_draftRelay is not null ? Strings.Get("Desktop.Relay") : _host.Text);
         if (!active) _sessionMenu.Hide();
         PlaceToolbar();
     }
