@@ -440,11 +440,28 @@ internal static class DesktopSessionContracts
                 await running.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
                 return;
             }
+            async Task VerifyStatistics()
+            {
+                var dialog = new StatisticsWindow(window, Core.Presentation.AppearancePalette.For(Core.Presentation.AppearanceTheme.Light),
+                    client, attempt, new(), "127.0.0.1", DateTimeOffset.UtcNow, Guid.NewGuid().ToString("N"), Path.Combine(root.FullName, "stats.log"));
+                dialog.Show(window);
+                try
+                {
+                    while (dialog.Updates < 2) await Task.Delay(25, token);
+                    if (dialog.Sample is not { Pipeline.Frames: > 0 } sample || dialog.FullReport is not { } report ||
+                        (audio && !report.Contains(client.SystemAudioOpusBitrate == 0 ? "PCM" : "Opus")) ||
+                        (udp && sample.Network is null) || dialog.ShareReport?.Contains("127.0.0.1") != false)
+                        throw new IOException("Missing live transport statistics or private endpoint exposed");
+                }
+                finally { dialog.Close(); }
+                Console.WriteLine($"PASS live statistics with audio={audio} udp={udp}");
+            }
             if (audio)
             {
                 if (!client.SupportsAudioRecovery) throw new IOException("Audio recovery unavailable");
                 while (!sinks.TryPeek(out var initial) || Volatile.Read(ref initial.Writes) == 0 || attempt.Submitted == 0)
                     await Task.Delay(25, token);
+                await VerifyStatistics();
                 int before = attempt.Submitted;
                 await File.WriteAllTextAsync(cut, "", token);
                 while (sinks.Count < 2 || Volatile.Read(ref sinks.Last().Writes) == 0 || attempt.Submitted <= before)
@@ -455,6 +472,7 @@ internal static class DesktopSessionContracts
                 return;
             }
             var first = await WaitDisplay();
+            if (udp && scenario == Scenario.Approve && soakSeconds == 0) await VerifyStatistics();
             if (scenario == Scenario.Resolution)
             {
                 var small = new DesktopSize(512, 320);

@@ -184,6 +184,7 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
         }
     }
     private volatile AudioStreamSession? _audio;
+    internal AudioStreamSession? Playback => _audio is { Completion.IsCompleted: false } sound ? sound : null;
     private readonly AudioPlaybackClock _playbackClock = new();
     private readonly object _audioLock = new();
     private Task _audioRecovery = Task.CompletedTask;
@@ -255,6 +256,15 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
     private AutomaticVideoQuality? _automatic;
     private RelayVideoBudget? _relayBudget;
     private long _skipped;
+    private long _droppedMoves;
+    private int _renderers;
+    internal long DroppedMoves => Interlocked.Read(ref _droppedMoves);
+    internal int ControlDepth => _send.Depth;
+    internal long CoalescedMoves => _send.CoalescedMoves;
+    internal int RendererCount => Volatile.Read(ref _renderers);
+    internal int FrameWidth => Volatile.Read(ref _frameWidth);
+    internal int FrameHeight => Volatile.Read(ref _frameHeight);
+    internal PipelineSnapshot ReadStatistics() => Metrics.Snapshot(Interlocked.Read(ref _skipped), 0);
 
     private void ObserveLink(double rtt)
     {
@@ -412,6 +422,7 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
             if (!TryQueue(InputProtocol.Encode(input, ++_sequence, _display!.Generation)))
             {
                 if (!standaloneMove || input.Kind != "move") _stop.Cancel();
+                else Interlocked.Increment(ref _droppedMoves);
                 return false;
             }
             _held.Update(input);
@@ -988,7 +999,9 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
                     Metrics.Add("decode", decoded.DecodeMilliseconds);
                     ReadbackBytes += checked((long)decoded.Timing.ReadbackBytes);
                     output.ResetForGeneration(decoder);
+                    bool creatingRenderer = output.Renderer is null;
                     output.Initialize();
+                    if (creatingRenderer) Interlocked.Increment(ref _renderers);
                 }
                 catch (System.Runtime.InteropServices.ExternalException) { Recover(); return; }
             }
@@ -1015,7 +1028,13 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
                 foreach (var target in Volatile.Read(ref _targets))
                     if (target.Matches(bitmap.Frame) && BitmapOutput.Present(target.Hwnd, bitmap, new(), target.Region.VideoRegion))
                         target.Presented(post);
+                long start = Stopwatch.GetTimestamp();
                 if (!BitmapOutput.Present(hwnd, bitmap, viewport)) return;
+                if (!bitmapSubmitted)
+                {
+                    Metrics.Add("render_submit", Stopwatch.GetElapsedTime(start).TotalMilliseconds);
+                    Metrics.Add("decode_to_render_submit", Stopwatch.GetElapsedTime(bitmap.DecodedAt).TotalMilliseconds);
+                }
                 if (Commit(bitmap.Frame, bitmap.Metadata, viewport, bitmapReceived, !bitmapSubmitted))
                     bitmapSubmitted = true;
                 return;
@@ -1028,6 +1047,11 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
         void DrawGpu(DecodedSurface retained, ViewportOptions viewport, bool fresh)
         {
             var result = output.Draw(viewport, true, Volatile.Read(ref _targets), fresh);
+            if (result.First && result.Shown && output.Renderer is { } renderer)
+            {
+                Metrics.Add("gpu_draw_submit", renderer.Timing.DrawMs);
+                Metrics.Add("present_call", renderer.Timing.PresentMs);
+            }
             if (result.Busy)
             {
                 Busy++;

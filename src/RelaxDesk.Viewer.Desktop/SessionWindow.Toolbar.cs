@@ -24,7 +24,7 @@ internal sealed partial class SessionWindow
     private double _toolbarPosition = .5;
     private bool _toolbarActive;
 
-    private Control BuildToolbar(Button full, StackPanel controls, TextBlock details)
+    private Control BuildToolbar(Button full, StackPanel controls)
     {
         static void Caption(Button button, string icon, string key)
         {
@@ -117,7 +117,7 @@ internal sealed partial class SessionWindow
         {
             if (e.Property == TextBlock.TextProperty) _status.IsVisible = !_floating.IsOpen && !string.IsNullOrWhiteSpace(_status.Text);
         };
-        _status.TextWrapping = _micStatus.TextWrapping = details.TextWrapping = TextWrapping.Wrap;
+        _status.TextWrapping = _micStatus.TextWrapping = TextWrapping.Wrap;
         _floating.PlacementTarget = _toolbarSlot;
         _toolbarSlot.Child = _chrome;
         SizeChanged += (_, _) => PositionToolbar();
@@ -126,7 +126,7 @@ internal sealed partial class SessionWindow
             if (e.Property == WindowStateProperty && _toolbarActive) PlaceToolbar();
         };
         Closed += (_, _) => SetToolbar(false);
-        return new StackPanel { Children = { _toolbarSlot, _floating, _status, details, _fileStatus, _micStatus } };
+        return new StackPanel { Children = { _toolbarSlot, _floating, _status, _fileStatus, _micStatus } };
     }
 
     private void SetToolbar(bool active)

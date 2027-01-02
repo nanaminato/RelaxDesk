@@ -197,46 +197,17 @@ internal sealed partial class SessionWindow : Window
             sendShortcut.IsEnabled = sendText.IsEnabled = _current?.InputReady == true;
             RefreshSecureAttention();
         };
-        var statistics = new CheckBox { Content = Strings.Get("Desktop.Stats") };
-        var details = new TextBlock { IsVisible = false, TextWrapping = TextWrapping.Wrap };
-        var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
-        DesktopAttempt? measured = null;
-        PipelineCounters previous = default;
-        timer.Tick += (_, _) =>
+        _statistics.Click += (_, _) =>
         {
-            if (_current is not { } attempt || attempt.Submitted == 0)
-            {
-                details.Text = Strings.Get("Desktop.Waiting");
-                measured = null;
-                return;
-            }
-            var counters = attempt.Metrics.ReadCounters();
-            var rate = PipelineRate.BetweenCounters(measured == attempt ? previous : default, counters);
-            measured = attempt;
-            previous = counters;
-            var stages = attempt.Metrics.Snapshot(0, 0).Stages;
-            string P95(string name) => stages.FirstOrDefault(stage => stage.Name == name)?.P95Milliseconds.ToString("F2") ?? "—";
-            details.Text = $"{attempt.Paths} · {rate.FramesPerSecond:F1} FPS · {rate.ApplicationMegabitsPerSecond:F2} Mbps" +
-                $" · {Strings.Get("Desktop.Decode")} P95 {P95("decode")} ms · {Strings.Get("Desktop.Submit")} P95 {P95("video_submit_latency")} ms" +
-                " · " + Strings.Get(attempt.ClipboardActive ? "Desktop.ClipboardOn" : "Desktop.ClipboardOff");
-        };
-        statistics.IsCheckedChanged += (_, _) =>
-        {
-            details.IsVisible = statistics.IsChecked == true;
-            if (details.IsVisible) timer.Start();
-            else
-            {
-                timer.Stop();
-                measured = null;
-                details.Text = "";
-            }
+            _sessionMenu.Hide();
+            _openStatistics?.Invoke();
         };
         var controls = new StackPanel { Spacing = 6, Children =
         {
             sendShortcut, _secureAttention, sendText, _screens, zoom, quality, refresh, _capturePreview,
-            _transfer, _cancelTransfer, audio, _microphoneButton, _micDevices.Button, _muteMic, _micGain, statistics
+            _transfer, _cancelTransfer, audio, _microphoneButton, _micDevices.Button, _muteMic, _micGain, _statistics
         }};
-        var bar = BuildToolbar(full, controls, details);
+        var bar = BuildToolbar(full, controls);
         DockPanel.SetDock(bar, Dock.Top);
         var workspace = new DockPanel { Children = { bar, new Grid { Children = { home, BuildViewport() } } } };
         Content = workspace;
@@ -295,7 +266,6 @@ internal sealed partial class SessionWindow : Window
             _managerOwner?.UpdateBadges();
             _savePassword.IsChecked = false;
             _clipboard.IsChecked = false;
-            statistics.IsChecked = false;
             if (_managerOwner is not null && _disconnecting) _closing = true;
             if (!_closing)
             {
@@ -706,6 +676,9 @@ internal sealed partial class SessionWindow : Window
                 RequestTotp = ct => Dispatcher.UIThread.InvokeAsync(() => Totp(ct, identity?.Id is not null))
             };
             DisplayWindows? windows = null;
+            var networkDiagnostics = new Core.Diagnostics.NetworkDiagnosticRecorder();
+            client.ConnectionStepChanged += networkDiagnostics.RecordConnectionStep;
+            client.IceRecoveryDiagnostic += networkDiagnostics.RecordIceDiagnostic;
             using var attempt = active = new DesktopAttempt(client, surface, a => Dispatcher.UIThread.Post(a), Ready, smoke?.Frames ?? 0,
                 syncClipboard: smoke is null && _clipboard.IsChecked == true)
             {
@@ -873,6 +846,7 @@ internal sealed partial class SessionWindow : Window
                     endAfterSignIn = client.EndAfterSignIn;
                     connectedAt = Stopwatch.GetTimestamp();
                     log?.Record(SessionEvent.Connected);
+                    EnableStatistics(attempt, client, log!.ActivityId, networkDiagnostics);
                     lifetime.CancelAfter(Timeout.InfiniteTimeSpan);
                 }
                 else
@@ -926,6 +900,7 @@ internal sealed partial class SessionWindow : Window
                     recovery.Stable();
                 requiresTcp = client.RequiresTcpRecovery;
                 routeChanged = attempt.RouteProbe.ChangePending;
+                DisableStatistics();
                 windows.End();
                 _textWindow?.Close();
                 _secureAttention.IsVisible = false;

@@ -49,10 +49,11 @@ internal static partial class SessionDiagnosticBundle
         "connect-start", "connection-error", "first-frame", "first-frame-failure", "pipeline-failure",
         "pipeline-failure-signaled", "media-decode-render-end", "control-write-end", "control-read-end",
         "adaptive_path", "channel_traffic", "gpu-recovery", "gpu-occluded", "reconnect-wait",
-        "statistics-unavailable", "microphone-disabled", "audio-attach-disabled"
+        "statistics-unavailable", "microphone-disabled", "audio-attach-disabled",
+        "Connecting", "Connected", "Retrying", "Failed", "Cancelled", "Finished"
     };
 
-    [GeneratedRegex(@"^logger_dropped=\d+ logger_file_failures=\d+ \S+ correlation_id=([0-9a-fA-F]{32}) operation=([a-z0-9_-]+)(?:[^\r\n]*) hresult=0x([0-9a-fA-F]{8})$", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^logger_dropped=\d+ logger_file_failures=\d+ \S+ correlation_id=([0-9a-fA-F]{32}) operation=([a-zA-Z0-9_-]+)(?:[^\r\n]*) hresult=0x([0-9a-fA-F]{8})$", RegexOptions.CultureInvariant)]
     private static partial Regex EventPattern();
 
     public static void Write(string destination, SessionDiagnosticSample sample, string activityId, string logPath,

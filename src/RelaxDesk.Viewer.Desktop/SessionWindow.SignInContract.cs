@@ -73,6 +73,7 @@ internal sealed partial class SessionWindow
                 bool secureAttention = false;
                 bool desktopReconnect = false, zoomChanged = false, zoomRestored = false;
                 Action? beforeDisconnect = null;
+                StatisticsWindow? verifiedStatistics = null;
                 var fixture = new SignInHost(listener, cert, key, user, password, () =>
                 {
                     if (window._toolbarActive && (!window._reconnect.IsOpen || window._chrome.IsEnabled ||
@@ -109,6 +110,12 @@ internal sealed partial class SessionWindow
                         if (library.Load().Single().Preferences.Zoom != 137 || window._view.Zoom != 137)
                             throw new IOException("Live zoom was not saved");
                         zoomChanged = true;
+                        window._statistics.RaiseEvent(new(Button.ClickEvent));
+                        verifiedStatistics = window._statisticsWindow ?? throw new IOException("Missing statistics");
+                        window._statistics.RaiseEvent(new(Button.ClickEvent));
+                        if (verifiedStatistics != window._statisticsWindow || verifiedStatistics.Owner != window)
+                            throw new IOException("Duplicate or unowned statistics window");
+                        await verifiedStatistics.Verify(root.FullName, endpoint.Address, password, pin, ct);
                     }
                     else if (!inputMarker && !login && zoomChanged)
                     {
@@ -213,6 +220,10 @@ internal sealed partial class SessionWindow
                     window.Title != Label("Edit") || window._editorSubtitle.Text != "Edited fixture")
                     throw new IOException("Editor lost the saved login after terminal takeover");
                 Console.WriteLine("PASS editor save and connect button, TLS login, desktop handoff and manager reactivation");
+                if (verifiedStatistics is not { IsVisible: false, Sample: null, FullReport: null, ShareReport: null } ||
+                    window._statisticsWindow is not null || window._statistics.IsEnabled)
+                    throw new IOException("Statistics survived the end of a session");
+                Console.WriteLine("PASS statistics window lifetime, live samples, four tabs and private diagnostic export");
                 if (!zoomRestored) throw new IOException("No zoom restoration observed");
                 Console.WriteLine("PASS live custom zoom persistence and desktop handoff");
                 var enrolled = library.Load().Single();

@@ -9,6 +9,7 @@ internal enum SessionEvent { Connecting, Connected, Retrying, Failed, Cancelled,
 internal sealed class DesktopSessionLog(DesktopLibrary library) : IAsyncDisposable
 {
     private readonly Guid _id = Guid.NewGuid();
+    internal string ActivityId => _id.ToString("N");
     private DiagnosticFileLog? _writer;
 
     private void Write(string fields) =>

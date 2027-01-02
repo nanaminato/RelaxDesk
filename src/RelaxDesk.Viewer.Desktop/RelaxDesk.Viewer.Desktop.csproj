@@ -9,6 +9,7 @@
   <ItemGroup>
     <AvaloniaResource Include="../RelaxDesk.Viewer/Assets/viewer-logo.png" Link="Assets/viewer-logo.png" />
     <AvaloniaResource Include="../RelaxDesk.Viewer/Assets/viewer.ico" Link="Assets/viewer.ico" />
+    <Compile Include="../RelaxDesk.Viewer/Diagnostics/SessionDiagnosticBundle.cs" Link="Diagnostics/SessionDiagnosticBundle.cs" />
     <Compile Include="../RelaxDesk.Viewer/Session/VideoBitrateChoices.cs" Link="Session/VideoBitrateChoices.cs" />
     <Compile Include="../RelaxDesk.Viewer/Devices/ComputerPresence.cs" Link="Devices/ComputerPresence.cs" />
     <Compile Include="../RelaxDesk.Smoke/Network/MediaLink.cs" Link="Verification/MediaLink.cs" />
