@@ -58,6 +58,8 @@ internal static class DesktopSessionContracts
             await RunCase(hostPath, window, surface, false, Scenario.Independent);
             await RunCase(hostPath, window, surface, false, Scenario.IndependentDrop);
             await RunCase(hostPath, window, surface, false, Scenario.IndependentStall);
+            await RunCase(hostPath, window, surface, false, Scenario.IndependentSoftware);
+            await RunCase(hostPath, window, surface, false, Scenario.IndependentFallback);
             if (!DesktopAttempt.RequiresBitmap(["h264", MediaProtocol.HybridTextRefinement]) ||
                 !DesktopAttempt.RequiresBitmap(["h264", MediaProtocol.Hevc444]) ||
                 !DesktopAttempt.RequiresBitmap(["h264", "h264-444"]) ||
@@ -191,7 +193,7 @@ internal static class DesktopSessionContracts
         public void Dispose() { }
     }
 
-    private enum Scenario { RejectFingerprint, Deny, Cancel, Approve, Recover, Bitmap, Rgb, Hybrid, Audio, Files, CancelFiles, Pointer, Resolution, Independent, IndependentDrop, IndependentStall }
+    private enum Scenario { RejectFingerprint, Deny, Cancel, Approve, Recover, Bitmap, Rgb, Hybrid, Audio, Files, CancelFiles, Pointer, Resolution, Independent, IndependentDrop, IndependentStall, IndependentSoftware, IndependentFallback }
 
     private static async Task RunCase(string hostPath, Window window, NativeVideoSurface surface, bool udp, Scenario scenario, int soakSeconds = 0)
     {
@@ -221,7 +223,7 @@ internal static class DesktopSessionContracts
         var sinks = new System.Collections.Concurrent.ConcurrentQueue<ContractAudioSink>();
         string? independentMode = scenario switch
         {
-            Scenario.Independent => "4k",
+            Scenario.Independent or Scenario.IndependentSoftware or Scenario.IndependentFallback => "4k",
             Scenario.IndependentDrop => "4k-recovery",
             Scenario.IndependentStall => "4k-first-frame-stall",
             _ => null
@@ -297,7 +299,12 @@ internal static class DesktopSessionContracts
             {
                 if (frame.KeyFrame) Interlocked.Increment(ref keyframes);
             },
-            SoftwareOnly = scenario == Scenario.Bitmap,
+            SoftwareOnly = scenario is Scenario.Bitmap or Scenario.IndependentSoftware,
+            BeforeDisplayDecodeForVerification = scenario != Scenario.IndependentFallback ? null : (id, path) =>
+            {
+                if (path == DisplayDecodePath.Gpu || id == "test-left" && path == DisplayDecodePath.HardwareBitmap)
+                    throw new System.Runtime.InteropServices.ExternalException("Synthetic display decode failure");
+            },
             AutomaticThumbnail = scenario == Scenario.Bitmap,
             ThumbnailReceived = scenario == Scenario.Bitmap ? frame => thumbnails.Writer.TryWrite(frame) : null,
             AutomaticCeiling = client.RequestedInitialVideoSettings,
@@ -555,7 +562,12 @@ internal static class DesktopSessionContracts
                     }
                     if (retired(new("move", X: 5, Y: 7))) throw new IOException("Stale display input survived reconnect");
                 }
-                if (windows.RecoveryAttempts != (scenario == Scenario.Independent ? 0 : 1))
+                if (scenario == Scenario.IndependentSoftware && windows.PresentedOn(DisplayDecodePath.SoftwareBitmap) != 2)
+                    throw new IOException("Independent streams ignored software decode preference");
+                if (scenario == Scenario.IndependentFallback && (windows.PresentedOn(DisplayDecodePath.HardwareBitmap) != 1 ||
+                    windows.PresentedOn(DisplayDecodePath.SoftwareBitmap) != 1))
+                    throw new IOException("Independent bitmap fallback leaked across displays");
+                if (windows.RecoveryAttempts != (scenario is Scenario.IndependentDrop or Scenario.IndependentStall ? 1 : 0))
                     throw new IOException("Unexpected number of independent display recoveries");
                 if (scenario == Scenario.Independent)
                 {
@@ -591,7 +603,7 @@ internal static class DesktopSessionContracts
                 while (windows.Count > 0) await Task.Delay(20, token);
                 await attempt.Disconnect();
                 await running.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
-                Console.WriteLine($"PASS {independentMode} two independent display attachments, GPU presentation, targeted input and teardown");
+                Console.WriteLine($"PASS {scenario} two independent display attachments, presentation, targeted input and teardown");
                 return;
             }
             if (udp && scenario == Scenario.Approve && soakSeconds == 0) await VerifyStatistics();

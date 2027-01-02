@@ -45,6 +45,7 @@ internal sealed class DisplayWindows(Window owner, DesktopAttempt attempt, bool 
         internal CancellationTokenSource? Stream;
         internal Task? Worker;
         internal Func<RemoteInput, bool>? Send;
+        internal DisplayDecodePath Path;
         internal bool Ready;
         internal bool Retired;
         internal PixelPoint Position = window.Position;
@@ -62,6 +63,7 @@ internal sealed class DisplayWindows(Window owner, DesktopAttempt attempt, bool 
     internal Action? CountChanged { get; set; }
     internal int Count => _views.Count;
     internal Func<RemoteInput, bool>? IndependentInput(int index) => _views[index].Send;
+    internal int PresentedOn(DisplayDecodePath path) => _views.Count(view => view.Ready && view.Path == path);
     internal int Presented => _views.Count(view => view.Ready);
     internal DisplayGpuTarget Target(int index) =>
         _views[index].Target ?? throw new InvalidOperationException("Window not attached");
@@ -187,15 +189,17 @@ internal sealed class DisplayWindows(Window owner, DesktopAttempt attempt, bool 
             var token = lifetime.Token;
             var recoveryWindow = TimeSpan.FromSeconds(5);
             bool retried = false;
+            view.Path = attempt.SoftwareOnly ? DisplayDecodePath.SoftwareBitmap : DisplayDecodePath.Gpu;
             while (!token.IsCancellationRequested && surface.Matches(hwnd, generation))
             {
                 var quality = attempt.CurrentQuality?.Generation;
                 Exception? interrupted = null;
+                bool fallback = false;
                 long firstPresentation = 0;
                 using var binding = CancellationTokenSource.CreateLinkedTokenSource(token);
                 try
                 {
-                    await attempt.RenderDisplay(state, view.Region, hwnd, () => surface.Matches(hwnd, generation),
+                    await attempt.RenderDisplay(state, view.Region, hwnd, view.Path, () => surface.Matches(hwnd, generation),
                         redraw, send =>
                         {
                             if (view.Retired || binding.IsCancellationRequested || !surface.Matches(hwnd, generation)) return;
@@ -211,6 +215,15 @@ internal sealed class DisplayWindows(Window owner, DesktopAttempt attempt, bool 
                             };
                             surface.PointerMove = (x, y) => surface.RichInput?.Invoke(new("move", X: x, Y: y));
                         }, binding.Token);
+                }
+                catch (Exception error) when (!token.IsCancellationRequested && view.Path != DisplayDecodePath.SoftwareBitmap &&
+                    error is System.Runtime.InteropServices.ExternalException or NotSupportedException or
+                        DllNotFoundException or EntryPointNotFoundException)
+                {
+                    // Retire the old decoder and request a new keyframe on a fresh attachment.
+                    view.Path = view.Path == DisplayDecodePath.Gpu ?
+                        DisplayDecodePath.HardwareBitmap : DisplayDecodePath.SoftwareBitmap;
+                    fallback = true;
                 }
                 catch (Exception error) when (!token.IsCancellationRequested &&
                     (ConnectionRecovery.IsTransient(error) || error is TimeoutException or OperationCanceledException))
@@ -245,6 +258,7 @@ internal sealed class DisplayWindows(Window owner, DesktopAttempt attempt, bool 
                     retried = false;
                     continue;
                 }
+                if (fallback) continue;
                 if (interrupted is null) break;
                 // A stable replacement earns a new recovery window.
                 if (retried && (firstPresentation == 0 || Stopwatch.GetElapsedTime(firstPresentation) < recoveryWindow))

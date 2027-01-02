@@ -7,8 +7,11 @@ using RelaxDesk.Windows.Media;
 
 namespace RelaxDesk.Windows.Viewer;
 
+internal enum DisplayDecodePath { Gpu, HardwareBitmap, SoftwareBitmap }
+
 internal sealed partial class DesktopAttempt
 {
+    internal Action<string, DisplayDecodePath>? BeforeDisplayDecodeForVerification { get; init; }
     private readonly Dictionary<long, TaskCompletionSource<Packet>> _displayOffers = [];
 
     internal bool IsIndependentLayout(DisplaySessionInfo state) =>
@@ -16,7 +19,7 @@ internal sealed partial class DesktopAttempt
         !state.Allowed.Contains("all") && !DisplayTopology.FitsFrame(DisplayTopology.Union(state.Displays));
 
     internal async Task RenderDisplay(DisplaySessionInfo state, DisplayWindowRegion region, nint hwnd,
-        Func<bool> attached, SemaphoreSlim redraw, Action<Func<RemoteInput, bool>> presented, CancellationToken close)
+        DisplayDecodePath path, Func<bool> attached, SemaphoreSlim redraw, Action<Func<RemoteInput, bool>> presented, CancellationToken close)
     {
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(Token, close);
         var token = stop.Token;
@@ -46,7 +49,10 @@ internal sealed partial class DesktopAttempt
         stop.CancelAfter(TimeSpan.FromSeconds(5));
         await Task.Run(() =>
         {
-            using var decoder = new H264Decoder(region.VideoRegion.Width, region.VideoRegion.Height, hardware: true);
+            using var decoder = new H264Decoder(region.VideoRegion.Width, region.VideoRegion.Height, hardware: path != DisplayDecodePath.SoftwareBitmap);
+            byte[]? pixels = path == DisplayDecodePath.Gpu ? null :
+                new byte[checked(region.VideoRegion.Width * region.VideoRegion.Height * 4)];
+            MediaFrame? bitmap = null;
             D3D11Renderer? renderer = null;
             GpuVideoFrame? retained = null;
             var read = attachment.Channel.Read(token);
@@ -64,20 +70,42 @@ internal sealed partial class DesktopAttempt
                         var frame = read.GetAwaiter().GetResult();
                         if (frame.VideoGeneration != generation || frame.Codec != MediaCodec.H264)
                             throw new InvalidDataException("Unexpected independent video format");
-                        var decoded = decoder.DecodeGpu(frame.Data, frame.Timestamp100Ns);
+                        BeforeDisplayDecodeForVerification?.Invoke(region.DisplayId, path);
+                        bool produced;
+                        if (pixels is null)
+                        {
+                            var decoded = decoder.DecodeGpu(frame.Data, frame.Timestamp100Ns);
+                            produced = decoded is not null;
+                            if (decoded is not null)
+                            {
+                                retained?.Dispose();
+                                retained = decoded;
+                            }
+                        }
+                        else
+                        {
+                            produced = decoder.DecodeInto(frame.Data, frame.Timestamp100Ns, pixels);
+                            if (produced) bitmap = frame;
+                        }
                         read = attachment.Channel.Read(token);
-                        if (decoded is null) continue;
-                        retained?.Dispose();
-                        retained = decoded;
+                        if (!produced) continue;
                     }
                     else paint = redraw.WaitAsync(token);
-                    if (retained is null) continue;
-                    if (renderer is null)
+                    if (pixels is not null)
                     {
-                        renderer = new(retained, hwnd);
-                        renderer.SetOptions(VerticalSync, ScalingFilter);
+                        if (bitmap is null || !BitmapOutput.Present(hwnd, bitmap, pixels, new())) continue;
                     }
-                    if (!renderer.Present(retained, [], showPointer: false) || ready) continue;
+                    else
+                    {
+                        if (retained is null) continue;
+                        if (renderer is null)
+                        {
+                            renderer = new(retained, hwnd);
+                            renderer.SetOptions(VerticalSync, ScalingFilter);
+                        }
+                        if (!renderer.Present(retained, [], showPointer: false)) continue;
+                    }
+                    if (ready) continue;
                     stop.CancelAfter(Timeout.InfiniteTimeSpan);
                     ready = true;
                     post(() => presented(input =>

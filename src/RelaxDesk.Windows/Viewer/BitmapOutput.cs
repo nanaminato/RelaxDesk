@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using RelaxDesk.Core.Display;
+using RelaxDesk.Core.Media;
 using RelaxDesk.Windows.Media;
 
 namespace RelaxDesk.Windows.Viewer;
@@ -31,19 +32,21 @@ internal static class BitmapOutput
     private static extern int StretchDIBits(nint dc, int x, int y, int width, int height,
         int sourceX, int sourceY, int sourceWidth, int sourceHeight, byte[] bits, ref Header info, uint usage, uint operation);
 
-    internal static bool Present(nint hwnd, DecodedMedia decoded, ViewportOptions viewport, DisplayBounds? region = null)
+    internal static bool Present(nint hwnd, DecodedMedia decoded, ViewportOptions viewport, DisplayBounds? region = null) =>
+        Present(hwnd, decoded.Frame, decoded.Pixels, viewport, region);
+
+    internal static bool Present(nint hwnd, MediaFrame frame, byte[] pixels, ViewportOptions viewport, DisplayBounds? region = null)
     {
         if (hwnd == 0 || !IsWindowVisible(hwnd)) return false;
         var (width, height) = NativeVideoSurface.ClientSize(hwnd);
         if (width <= 0 || height <= 0) return false;
-        var frame = decoded.Frame;
         var rect = VideoViewport.Calculate(width, height, region?.Width ?? frame.Width, region?.Height ?? frame.Height, viewport);
         int sourceX = checked((region?.X ?? 0) + rect.SourceX);
         int sourceY = checked((region?.Y ?? 0) + rect.SourceY);
         if (sourceX < 0 || sourceY < 0 || (long)sourceX + rect.SourceWidth > frame.Width ||
             (long)sourceY + rect.SourceHeight > frame.Height) return false;
         var info = new Header { Size = (uint)Marshal.SizeOf<Header>(), Width = frame.Width, Height = -frame.Height, Planes = 1, Bits = 32 };
-        if (decoded.Pixels.Length < checked(frame.Width * frame.Height * 4)) throw new InvalidDataException("Truncated BGRA frame");
+        if (pixels.Length < checked(frame.Width * frame.Height * 4)) throw new InvalidDataException("Truncated BGRA frame");
         var dc = GetDC(hwnd);
         if (dc == 0) return false;
         try
@@ -55,7 +58,7 @@ internal static class BitmapOutput
             if (rect.DestinationY > 0) PatBlt(dc, 0, 0, width, rect.DestinationY, black);
             if (bottom < height) PatBlt(dc, 0, bottom, width, height - bottom, black);
             return StretchDIBits(dc, rect.DestinationX, rect.DestinationY, rect.DestinationWidth, rect.DestinationHeight,
-                sourceX, sourceY, rect.SourceWidth, rect.SourceHeight, decoded.Pixels, ref info, 0, copy) > 0;
+                sourceX, sourceY, rect.SourceWidth, rect.SourceHeight, pixels, ref info, 0, copy) > 0;
         }
         finally { ReleaseDC(hwnd, dc); }
     }
