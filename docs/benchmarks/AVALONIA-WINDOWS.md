@@ -523,3 +523,5 @@ Release win-x64、--saved-editor-contracts 与五语言审计通过。测试覆�
 Release win-x64 框架依赖发布、`--saved-editor-contracts` 和 `--signin-handoff-contracts` 通过。真实 WPF 库 1 条 Relay 配置只在临时库往返，源文件字节未变。直连地址使用测试数据，登录使用回环测试端。未连接真实设备。
 
 后续复核已调整禁用的组合框、按钮和组合框焦点下划线。切页后定位到首个选项，保留标签头的键盘导航焦点。重新发布并运行 `--saved-editor-contracts`，检查活动窗口中显示页和高级页首项焦点及校验失败后的错误定位，通过。重新渲染三页，未验证不同系统主题下的视觉一致性。
+
+编辑器滚动条改为内容溢出时占用 10 DIP，取消按标签序号预留宽度。Release win-x64 框架依赖发布及 `--saved-editor-contracts` 通过。最小窗口下验证高级页可滚至末项且底栏不遮挡，恢复尺寸及切页后检查留白与滚动偏移。608×641 连接页截图中字段右缘与 WPF 一致，Fluent 滚动条仍带箭头，滑块外形与 WPF 不同。未实测跨 DPI 切屏。

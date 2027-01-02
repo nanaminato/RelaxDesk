@@ -276,7 +276,8 @@ internal sealed partial class SessionWindow
         _editorTabs.Items.Add(Tab(Strings.Get("Viewer.TabAdvanced"), AdvancedOptions()));
         var card = new Border { CornerRadius = new(8), BorderThickness = new(1), Margin = new(20, 14, 20, 8),
             Padding = new(4), Background = Brush.Parse(_palette.Surface), BorderBrush = Brush.Parse(_palette.Border), Child = _editorTabs };
-        var scroll = new ScrollViewer { Content = card };
+        var scroll = new ScrollViewer { Content = card, AllowAutoHide = false };
+        scroll.Resources["ScrollBarSize"] = 10d;
         var header = new Border { Height = 78, Background = Brush.Parse(_palette.Surface),
             BorderBrush = Brush.Parse(_palette.Border), BorderThickness = new(0, 0, 0, 1), Padding = new(24, 0),
             Child = new DockPanel { Children = { _logo, new StackPanel { Margin = new(12, 0, 0, 0),
@@ -307,7 +308,6 @@ internal sealed partial class SessionWindow
         void UpdateTabLayout()
         {
             scroll.ScrollToHome();
-            card.Margin = new(20, 14, _editorTabs.SelectedIndex < 2 ? 30 : 20, 8);
             for (int index = 0; index < _editorTabs.Items.Count; index++)
             {
                 if (_editorTabs.Items[index] is not TabItem { Header: TextBlock label }) continue;

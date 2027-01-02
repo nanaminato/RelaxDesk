@@ -649,9 +649,30 @@ internal sealed partial class SessionWindow
                 connect.Value.Y <= save.Value.Y || connect.Value.X + editor._connect.Bounds.Width > editor.Bounds.Width ||
                 connect.Value.Y + editor._connect.Bounds.Height > editor.Bounds.Height)
                 throw new IOException("Editor footer clipped at minimum window size");
+            var viewport = editor._editorTabs.FindAncestorOfType<ScrollViewer>()!;
+            async Task CheckEditorViewport(bool requireOverflow)
+            {
+                await Task.Delay(200);
+                bool overflow = viewport.Extent.Height > viewport.Viewport.Height + 1;
+                var gutter = viewport.Bounds.Width - viewport.Viewport.Width;
+                if ((requireOverflow && !overflow) || Math.Abs(gutter - (overflow ? 10 : 0)) > 1)
+                    throw new IOException($"Editor scroll gutter {gutter} does not match overflow {overflow}");
+            }
+            editor._editorTabs.SelectedIndex = 2;
+            await CheckEditorViewport(true);
+            viewport.ScrollToEnd();
+            await Task.Delay(100);
+            var last = editor._resetPin.TranslatePoint(default, viewport);
+            if (last is null || last.Value.Y < 0 || last.Value.Y + editor._resetPin.Bounds.Height > viewport.Bounds.Height + 1)
+                throw new IOException("Last advanced action cannot scroll above editor footer");
             editor._connect.Content = originalCaption;
             editor.Width = originalSize.Width;
             editor.Height = originalSize.Height;
+            await CheckEditorViewport(false);
+            editor._editorTabs.SelectedIndex = 0;
+            await CheckEditorViewport(false);
+            if (viewport.Offset.Y > 1) throw new IOException("Editor retained previous tab scroll offset");
+            Console.WriteLine("PASS editor scrollbar gutter, last action and scroll reset across resize");
             editor._routes.IsExpanded = true;
             editor._additional.Text = string.Join(Environment.NewLine, Enumerable.Repeat("192.0.2.1", 4));
             await Task.Delay(300);
