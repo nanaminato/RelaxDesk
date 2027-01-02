@@ -48,13 +48,17 @@ internal sealed partial class SessionWindow
             editor._host.Text = "127.0.0.2";
             editor._additional.Text = "127.0.0.3:48200";
             editor._family.SelectedIndex = 1;
+            editor._pictureMode.SelectedIndex = 3;
+            editor._audioQuality.SelectedIndex = 4;
             editor._path.SelectedIndex = 3;
             editor._required.Text = "bad";
             if (await editor.SaveEditor()) throw new InvalidOperationException("Invalid direct route accepted");
             editor._required.Text = "127.0.0.2:48200";
             if (!await editor.SaveEditor()) throw new InvalidOperationException("Profile save failed");
             var original = library.Load().Single(item => item.Name == "Test");
-            if (original.VerifiedHostFingerprint is not null || original.CredentialId.HasValue ||
+            if (original.Preferences.CodecPreference != VideoCodecPreference.Av1 ||
+                original.Preferences.AudioQuality != RelaxDesk.Core.Audio.SystemAudioQuality.Lossless ||
+                original.VerifiedHostFingerprint is not null || original.CredentialId.HasValue ||
                 original.AdditionalEndpoints?.Length != 1 || original.RequiredDirectEndpoint != original.Endpoint ||
                 (int)original.AddressPreference != 1) throw new InvalidOperationException("Incorrect profile");
             editor._computerName.Text = "Updated";

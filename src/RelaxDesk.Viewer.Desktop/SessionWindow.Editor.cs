@@ -3,6 +3,7 @@ using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
 using RelaxDesk.Core.Connection;
+using RelaxDesk.Core.Audio;
 using RelaxDesk.Core.Localization;
 using RelaxDesk.Windows.Connection;
 
@@ -16,6 +17,27 @@ internal sealed partial class SessionWindow
         TextTrimming = TextTrimming.CharacterEllipsis };
     private readonly StackPanel _editorOptions = new() { Spacing = 12 };
     private readonly Button _save = new() { Content = Label("Save"), IsVisible = false };
+    private readonly ComboBox _pictureMode = new()
+    {
+        ItemsSource = new[] { Strings.Get("Viewer.PictureStandard"), Strings.Get("Viewer.PictureHevc"),
+            Strings.Get("Viewer.PictureH264"), Strings.Get("Viewer.PictureAv1"), Strings.Get("Viewer.PictureLossless") },
+        SelectedIndex = 0
+    };
+    private readonly ComboBox _audioQuality = new()
+    {
+        ItemsSource = new[] { Strings.Get("Viewer.AudioQualityAutomatic"), Strings.Get("Viewer.AudioQualitySaver"),
+            Strings.Get("Viewer.AudioQualityStandard"), Strings.Get("Viewer.AudioQualityHigh"), Strings.Get("Viewer.AudioQualityLossless") },
+        SelectedIndex = 0
+    };
+
+    private ViewerPreferences MediaPreferences(ViewerPreferences options) => options with
+    {
+        CodecPreference = _pictureMode.SelectedIndex is >= 0 and < 4
+            ? (VideoCodecPreference)_pictureMode.SelectedIndex : VideoCodecPreference.Auto,
+        RgbLossless = _pictureMode.SelectedIndex == 4,
+        AudioQuality = (SystemAudioQuality)Math.Max(0, _audioQuality.SelectedIndex)
+    };
+
     private readonly TextBox _computerName = new() { MaxLength = 96 };
     private readonly TextBox _additional = new() { AcceptsReturn = true, MinHeight = 68, MaxLength = DirectEndpointList.MaximumTextLength };
     private readonly TextBox _required = new();
@@ -69,8 +91,10 @@ internal sealed partial class SessionWindow
             Tab(Label("ConnectionTab"), _editorOptions, credentials, _remember, _savePassword,
                 new TextBlock { Text = Strings.Get("Desktop.TrustHint"), TextWrapping = TextWrapping.Wrap, FontSize = 12 }),
             Tab(Strings.Get("Viewer.TabDisplay"), Field(_initialQuality, Strings.Get("Viewer.ExperiencePreset")),
+                Field(_pictureMode, Strings.Get("Viewer.PictureMode")),
                 Field(_renderMode, Strings.Get("Viewer.GpuRendering"))),
             Tab(Strings.Get("Viewer.TabAdvanced"), Field(_network, Strings.Get("Viewer.MediaTransport")),
+                Field(_audioQuality, Strings.Get("Viewer.AudioQuality")),
                 Field(_additional, Label("AdditionalAddresses")), _clipboard)
         }};
         var header = new Border { Height = 78, Background = Brush.Parse(_palette.Surface),
@@ -122,7 +146,7 @@ internal sealed partial class SessionWindow
                 _initialQuality.SelectedIndex) with { Network = _network.SelectedIndex, Gpu = gpu,
                     DecodeMode = gpu ? VideoDecodeMode.Auto : VideoDecodeMode.Software };
             var edited = new SavedComputer(previous?.Id ?? Guid.NewGuid(), name, endpoint, route,
-                _user.Text?.Trim() ?? "", preferences, null, false, DateTimeOffset.UtcNow)
+                _user.Text?.Trim() ?? "", MediaPreferences(preferences), null, false, DateTimeOffset.UtcNow)
             {
                 PathPreference = path, AddressPreference = (AddressFamilyPreference)_family.SelectedIndex,
                 RequiredDirectEndpoint = required, AdditionalEndpoints = additional

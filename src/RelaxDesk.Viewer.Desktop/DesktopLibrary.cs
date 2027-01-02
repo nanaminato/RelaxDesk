@@ -172,7 +172,7 @@ internal sealed partial class DesktopLibrary(string directory)
         return result.Entries.Single(item => item.Id == edited.Id);
     }
 
-    internal SavedComputer SaveVideo(SavedComputer selected, int index, int network, bool gpu)
+    internal SavedComputer SaveVideo(SavedComputer selected, int index, int network, bool gpu, ViewerPreferences? media = null)
     {
         var result = Update(current =>
         {
@@ -180,10 +180,16 @@ internal sealed partial class DesktopLibrary(string directory)
             if (entry is null || !SameLogin(entry, selected) ||
                 entry.Preferences.Network != selected.Preferences.Network ||
                 entry.Preferences.Gpu != selected.Preferences.Gpu ||
+                entry.Preferences.AudioQuality != selected.Preferences.AudioQuality ||
+                entry.Preferences.CodecPreference != selected.Preferences.CodecPreference ||
+                entry.Preferences.RgbLossless != selected.Preferences.RgbLossless ||
                 DesktopVideoOptions.Index(entry.Preferences) != DesktopVideoOptions.Index(selected.Preferences))
                 throw new IOException("Saved video settings changed");
             var preferences = DesktopVideoOptions.Select(entry.Preferences, index) with
             {
+                AudioQuality = (media ?? entry.Preferences).AudioQuality,
+                CodecPreference = (media ?? entry.Preferences).CodecPreference,
+                RgbLossless = (media ?? entry.Preferences).RgbLossless,
                 Network = network, Gpu = gpu, DecodeMode = gpu ? VideoDecodeMode.Auto : VideoDecodeMode.Software
             };
             preferences.Validate();

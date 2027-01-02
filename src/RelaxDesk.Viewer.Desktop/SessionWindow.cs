@@ -415,6 +415,8 @@ internal sealed partial class SessionWindow : Window
             _port.Text = endpoint.Port.ToString();
         }
         _selectedLogin = entry;
+        _pictureMode.SelectedIndex = entry.Preferences.RgbLossless ? 4 : (int)entry.Preferences.CodecPreference;
+        _audioQuality.SelectedIndex = (int)entry.Preferences.AudioQuality;
         _network.SelectedIndex = entry.Preferences.Network;
         _initialQuality.SelectedIndex = DesktopVideoOptions.Index(entry.Preferences);
         _renderMode.SelectedIndex = entry.Preferences.Gpu ? 0 : 1;
@@ -447,7 +449,8 @@ internal sealed partial class SessionWindow : Window
         int qualityIndex = Math.Max(0, _initialQuality.SelectedIndex);
         int networkIndex = Math.Max(0, _network.SelectedIndex);
         bool gpu = _renderMode.SelectedIndex != 1;
-        var initial = DesktopVideoOptions.Select(ViewerPreferences.OfficeDefaults, qualityIndex) with { Gpu = gpu };
+        var initial = MediaPreferences(DesktopVideoOptions.Select(ViewerPreferences.OfficeDefaults, qualityIndex)) with { Gpu = gpu };
+        bool offerHevc = false, offerAv1 = false;
         var requested = initial;
         SavedComputer? preferencesOwner = null;
         bool temporaryTcp = false, requiresTcp = false, routeChanged = false;
@@ -464,6 +467,17 @@ internal sealed partial class SessionWindow : Window
         _disconnecting = false;
         try
         {
+            if (smoke is null && gpu && !initial.RgbLossless && initial.EncoderPreference != VideoEncoderPreference.SoftwareOnly)
+            {
+                if (initial.CodecPreference is VideoCodecPreference.Auto or VideoCodecPreference.Hevc)
+                    offerHevc = await Task.Run(H264Decoder.CanDecodeHevc, lifetime.Token);
+                if (initial.CodecPreference is VideoCodecPreference.Auto or VideoCodecPreference.Av1)
+                    offerAv1 = await Task.Run(H264Decoder.CanDecodeAv1, lifetime.Token);
+            }
+            lifetime.Token.ThrowIfCancellationRequested();
+            if (initial.CodecPreference == VideoCodecPreference.Hevc && !offerHevc ||
+                initial.CodecPreference == VideoCodecPreference.Av1 && !offerAv1)
+                throw new NotSupportedException(Strings.Get("Viewer.CodecUnavailable"));
             if (smoke is null && host.Length == 0)
             {
                 _status.Text = Strings.Get("Desktop.Resolve");
@@ -508,6 +522,7 @@ internal sealed partial class SessionWindow : Window
             {
                 RemoteSessionEndedException { Reason: SessionEndReason.ReplacedByViewer } => Strings.Get("Desktop.Replaced"),
                 RemoteSessionEndedException => Strings.Get("Desktop.Ended"),
+                NotSupportedException unsupported when unsupported.Message == Strings.Get("Viewer.CodecUnavailable") => unsupported.Message,
                 UdpMediaUnavailableException => Strings.Get("Desktop.UdpError"),
                 HostAdmissionException { Reason: "takeover-cancel-v5" } => Strings.Get("Desktop.TakeoverCancelled"),
                 HostAdmissionException { Reason: "admission-busy-v5" or "admission-pending-v5" } => Strings.Get("Desktop.Busy"),
@@ -527,7 +542,7 @@ internal sealed partial class SessionWindow : Window
             if (preferencesOwner is null) return;
             try
             {
-                preferencesOwner = _library.SaveVideo(preferencesOwner, qualityIndex, networkIndex, requested.Gpu);
+                preferencesOwner = _library.SaveVideo(preferencesOwner, qualityIndex, networkIndex, requested.Gpu, initial);
             }
             catch (Exception error) when (CredentialError(error))
             {
@@ -610,6 +625,9 @@ internal sealed partial class SessionWindow : Window
                 RequestedVideoProfile = smoke is null ? DesktopVideoOptions.Profile(initial) : null,
                 RequestedInitialVideoSettings = smoke is null ? DesktopVideoOptions.Settings(requested) : null,
                 AudioQuality = defaults.AudioQuality,
+                OfferHevc = offerHevc,
+                OfferAv1 = offerAv1,
+                DeflateOnly = initial.RgbLossless,
                 ControlFallbackCommitted = () => Dispatcher.UIThread.Post(() =>
                 {
                     if (active is not null && _current == active) active.Release();
@@ -693,6 +711,11 @@ internal sealed partial class SessionWindow : Window
                         confirmTakeover: approved is not null ? null : ct => ConfirmTakeover(attempt, false, ct),
                         confirmRdpTakeover: approved is not null ? null : ct => ConfirmTakeover(attempt, true, ct));
                     attempt.Token.ThrowIfCancellationRequested();
+                    if (client.SignInGrant is null &&
+                        (initial.CodecPreference == VideoCodecPreference.Hevc && !client.Capabilities.Contains(MediaProtocol.Hevc) ||
+                         initial.CodecPreference == VideoCodecPreference.Av1 && !client.Capabilities.Contains(MediaProtocol.Av1) ||
+                         initial.CodecPreference == VideoCodecPreference.H264 && !client.Capabilities.Contains("h264")))
+                        throw new NotSupportedException(Strings.Get("Viewer.CodecUnavailable"));
                     if (approved is null && !differentUser && (saved is not null || _remember.IsChecked == true))
                     {
                         var record = _library.Remember(endpoint, user, client.VerifiedFingerprint, saved, route, identity.Id);

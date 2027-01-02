@@ -830,7 +830,7 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
             Interlocked.Exchange(ref _lastVideoReceived, frame.Sequence);
             if (!Accept(frame)) { Interlocked.Increment(ref _skipped); return; }
             reader.Validate(frame);
-            if (frame.Codec is not (MediaCodec.H264 or MediaCodec.DeflateBgra))
+            if (frame.Codec is not (MediaCodec.H264 or MediaCodec.Hevc or MediaCodec.Av1 or MediaCodec.DeflateBgra))
                 throw new NotSupportedException("Unsupported desktop preview codec");
             reader.ConfirmPath(frame, enqueueControl);
             if (frame.Codec == MediaCodec.DeflateBgra && !bitmapMode)
