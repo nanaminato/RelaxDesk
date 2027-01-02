@@ -7,8 +7,9 @@ internal sealed partial class SessionWindow
 {
     private readonly MicrophoneDevices _micDevices = new();
     private readonly Button _microphoneButton = new() { Content = Strings.Get("Desktop.MicUnavailable"), IsEnabled = false };
-    private readonly CheckBox _muteMic = new() { Content = Strings.Get("Desktop.MicMute"), IsVisible = false };
-    private readonly Slider _micGain = new() { Minimum = 0, Maximum = 1, Value = 1, Width = 90, IsVisible = false };
+    private readonly MenuFlyout _gainMenu = new();
+    private readonly Button _micGain = new() { IsVisible = false };
+    private Action? _saveMic;
     private readonly TextBlock _micStatus = new() { IsVisible = false };
     private readonly DesktopMicrophoneMonitor _monitor = new();
 
@@ -19,14 +20,20 @@ internal sealed partial class SessionWindow
             if (_current is not { } attempt) return;
             attempt.ToggleMicrophone(RefreshMicrophone, () => _monitor.Start(this, attempt.Microphone), _monitor.Stop);
         };
-        _muteMic.IsCheckedChanged += (_, _) => Adjust();
-        _micGain.ValueChanged += (_, _) => Adjust();
-
-        void Adjust()
+        _micDevices.SelectionChanged = () => _saveMic?.Invoke();
+        _micGain.Flyout = _gainMenu;
+        _gainMenu.Opening += (_, _) =>
         {
-            _current?.Microphone.Adjust(_micGain.Value, _muteMic.IsChecked == true);
-            RefreshMicrophone();
-        }
+            if (_current is not { CanCapture: true } attempt) return;
+            var mic = attempt.Microphone;
+            PopulateLevels(_gainMenu, mic.Gain, mic.Muted, (gain, muted) =>
+            {
+                if (_current != attempt || !attempt.CanCapture) return;
+                mic.Adjust(gain, muted);
+                _saveMic?.Invoke();
+                RefreshMicrophone();
+            });
+        };
     }
 
     private void RefreshMicrophone()
@@ -40,14 +47,17 @@ internal sealed partial class SessionWindow
         _microphoneButton.IsEnabled = capture || query;
         _microphoneButton.Content = pending ? (capture ? Strings.Get("Microphone.Disable") : Strings.Get("Desktop.CancelQuery")) : capture ? Strings.Get("Microphone.Enable") :
             query ? Strings.Get("Desktop.MicQuery") : Strings.Get("Desktop.MicUnavailable");
-        _muteMic.IsVisible = _micGain.IsVisible = capture && pending;
+        _micGain.IsVisible = capture;
+        if (mic is not null)
+            _micGain.Content = mic.Muted ? Strings.Get("Microphone.Muted") :
+                Strings.Get("Microphone.InputLevel") + " · " + Strings.Format("Ui.SessionToolbar.Text505", mic.Gain * 100);
         _micStatus.IsVisible = mic is not null && (pending || query || mic.Status is not ("Microphone.Off" or "Microphone.Unsupported"));
         _micStatus.Text = mic is null ? "" : Strings.Get(mic.Muted && mic.Status == "Microphone.Active" ?
             "Microphone.Muted" : mic.Status);
         if (mic is null)
         {
-            _muteMic.IsChecked = false;
-            _micGain.Value = 1;
+            _gainMenu.Items.Clear();
+            _micLevel.IsVisible = false;
         }
     }
 

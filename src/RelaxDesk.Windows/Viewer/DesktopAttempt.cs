@@ -215,7 +215,7 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
                 PlaybackQueueMeasured = ms => Metrics.Add("audio_output_queue", ms)
             }), Token, synchronizeVideo: true, opusBitrate: client.SystemAudioOpusBitrate, datagrams: client.AudioDatagrams,
                 estimatedSkewMeasured: ms => Metrics.Add("audio_video_submit_skew", ms), playbackClock: _playbackClock) { PlaybackMeasured = client.Latency.Audio };
-            _audio.SetVolume(_volume, _volume == 0);
+            _audio.SetVolume(_volume, _audioMuted);
         }
     }
 
@@ -248,6 +248,7 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
     private readonly TaskCompletionSource _drained = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private volatile bool _stopping;
     private double _volume = 1;
+    private bool _audioMuted;
     private ViewportOptions _viewport = new();
     private ViewportOptions? _drawnViewport;
 
@@ -351,12 +352,13 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
         });
     }
 
-    internal void SetVolume(double volume)
+    internal void SetVolume(double volume, bool muted)
     {
         lock (_audioLock)
         {
             _volume = Math.Clamp(volume, 0, 1);
-            _audio?.SetVolume(_volume, _volume == 0);
+            _audioMuted = muted;
+            _audio?.SetVolume(_volume, _audioMuted);
         }
     }
     private DisplayViewerSession? _display;

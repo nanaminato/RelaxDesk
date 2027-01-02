@@ -592,6 +592,21 @@ internal sealed partial class SessionWindow
                 throw new IOException("Stale direct path hint");
             Console.WriteLine("PASS identity-bound IPv6 direct path hint and unverified draft isolation");
             await CheckNumericFields(editor);
+            editor.UpdateAudio(true);
+            void AudioClick(int index) => ((MenuItem)editor._audioMenu.Items[index]!).RaiseEvent(new(MenuItem.ClickEvent));
+            AudioClick(0);
+            AudioClick(3);
+            if (!editor._audioMuted || editor._volume != .5 || editor._audioMenu.Items.Count != 6 ||
+                editor._audioMenu.Items[3] is not MenuItem { IsChecked: true })
+                throw new IOException("Mute was lost while changing volume");
+            AudioClick(0);
+            if (editor._audioMuted || editor._volume != .5) throw new IOException("Unmute reset volume");
+            AudioClick(1);
+            if (editor._audioMuted || editor._volume != 0) throw new IOException("Zero volume forced mute");
+            editor.UpdateAudio(false);
+            if (editor._audioButton.IsEnabled || editor._audioMenu.Items.Count > 0)
+                throw new IOException("Unavailable audio still adjustable");
+            Console.WriteLine("PASS independent audio mute and volume presets");
             await LimitNotice.Verify(editor);
             await PasteWindow.Verify(editor);
             await CheckPictureModes(editor);

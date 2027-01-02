@@ -14,6 +14,7 @@ internal sealed class MicrophoneDevices
     private ViewerMicrophone? _owner;
     private int _generation;
 
+    internal Action? SelectionChanged { get; set; }
     internal Button Button { get; } = new() { Content = Strings.Get("Microphone.Devices"), IsVisible = false };
 
     internal MicrophoneDevices(Func<Task<IReadOnlyList<MicrophoneDevice>>>? list = null)
@@ -65,7 +66,9 @@ internal sealed class MicrophoneDevices
             };
             item.Click += (_, _) =>
             {
-                if (generation == _generation && ReferenceEquals(owner, _owner)) owner.Select(id);
+                if (generation != _generation || !ReferenceEquals(owner, _owner)) return;
+                owner.Select(id);
+                SelectionChanged?.Invoke();
             };
             _menu.Items.Add(item);
         }

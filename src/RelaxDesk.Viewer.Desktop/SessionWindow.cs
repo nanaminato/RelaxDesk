@@ -45,7 +45,6 @@ internal sealed partial class SessionWindow : Window
     private readonly StackPanel _screens = new() { Spacing = 3 };
     private readonly Border _videoSlot = new();
     private readonly VideoHost _video = new() { IsVisible = false };
-    private readonly Slider _volume = new() { Minimum = 0, Maximum = 100, Value = 100, Width = 100 };
 
     private readonly DesktopLibrary _library;
     private readonly CheckBox _clipboardFiles = new() { Content = Strings.Get("Desktop.ClipboardFiles"), IsEnabled = false };
@@ -121,14 +120,7 @@ internal sealed partial class SessionWindow : Window
             WindowState = WindowState == WindowState.FullScreen ? WindowState.Normal : WindowState.FullScreen;
             full.Content = Glyph(WindowState == WindowState.FullScreen ? "\uE73F" : "\uE740");
         }
-        var audio = new StackPanel
-        {
-            IsVisible = false,
-            Orientation = Orientation.Horizontal,
-            Spacing = 6,
-            Children = { new TextBlock { Text = Strings.Get("Desktop.Volume"), VerticalAlignment = VerticalAlignment.Center }, _volume }
-        };
-        _volume.ValueChanged += (_, _) => _current?.SetVolume(_volume.Value / 100);
+        var audio = BuildAudioMenu();
         var zoom = BuildZoomMenu();
         var quality = BuildQualityMenu();
         var refresh = new Button { Content = Strings.Get("Viewer.RefreshRemoteScreen") };
@@ -203,7 +195,7 @@ internal sealed partial class SessionWindow : Window
         var controls = new StackPanel { Spacing = 6, Children =
         {
             sendShortcut, _secureAttention, sendText, _screens, zoom, quality, refresh, _capturePreview,
-            _transfer, _cancelTransfer, audio, _microphoneButton, _micDevices.Button, _muteMic, _micGain, _statistics, _showHud
+            _transfer, _cancelTransfer, audio, _microphoneButton, _micLevel, _micDevices.Button, _micGain, _statistics, _showHud
         }};
         var bar = BuildToolbar(full, controls);
         DockPanel.SetDock(bar, Dock.Top);
@@ -733,7 +725,9 @@ internal sealed partial class SessionWindow : Window
                 ShowZoom(requested.Zoom);
                 attempt.SetViewport(_view);
             }
-            attempt.SetVolume(_volume.Value / 100);
+            attempt.SetVolume(_volume, _audioMuted);
+            attempt.Microphone.Select(requested.MicrophoneDeviceId);
+            attempt.Microphone.Adjust(requested.MicrophoneGain, requested.MicrophoneMuted);
             surface.InputFocusLost = attempt.Release;
             surface.InputCaptureLost = attempt.ReleaseButtons;
             surface.RenderInvalidated = attempt.Redraw;
@@ -815,6 +809,15 @@ internal sealed partial class SessionWindow : Window
                         requested = VideoExperiencePresets.WithMatchingPreset(requested with { Zoom = percent });
                         LoadDraft(requested);
                         ApplyZoom(percent);
+                        SaveSelection();
+                    };
+                    _saveMic = () =>
+                    {
+                        if (_current != attempt || attempt.Token.IsCancellationRequested) return;
+                        var mic = attempt.Microphone;
+                        requested = requested with { MicrophoneDeviceId = mic.DeviceId,
+                            MicrophoneGain = mic.Gain, MicrophoneMuted = mic.Muted };
+                        _draft = requested;
                         SaveSelection();
                     };
                     _preferredHeight = () => requested.VideoMaximumHeight;
@@ -916,6 +919,7 @@ internal sealed partial class SessionWindow : Window
                 _secureAttention.IsVisible = false;
                 _remoteShortcuts.Hide();
                 _sessionMenu.Hide();
+                _saveMic = null;
                 _changeQuality = null;
                 _resizeQuality.Stop();
                 _followWindow = false;

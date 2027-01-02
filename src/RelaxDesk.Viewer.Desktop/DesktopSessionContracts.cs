@@ -469,12 +469,18 @@ internal static class DesktopSessionContracts
                     await Task.Delay(25, token);
                 await VerifyStatistics();
                 int before = attempt.Submitted;
+                attempt.SetVolume(.5, true);
                 await File.WriteAllTextAsync(cut, "", token);
-                while (sinks.Count < 2 || Volatile.Read(ref sinks.Last().Writes) == 0 || attempt.Submitted <= before)
+                while (sinks.Count < 2 || attempt.Submitted <= before) await Task.Delay(25, token);
+                var replacement = sinks.Last();
+                await Task.Delay(350, token);
+                if (Volatile.Read(ref replacement.Writes) != 0) throw new IOException("Audio recovery lost mute");
+                attempt.SetVolume(.5, false);
+                while (Volatile.Read(ref replacement.Writes) == 0 || attempt.Submitted <= before)
                     await Task.Delay(25, token);
                 await attempt.Disconnect();
                 await running.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
-                Console.WriteLine("PASS system audio reattached and video advanced on same session");
+                Console.WriteLine("PASS system audio reattached muted, resumed after unmute and video advanced");
                 return;
             }
             var first = await WaitDisplay();

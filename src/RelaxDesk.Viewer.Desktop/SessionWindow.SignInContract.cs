@@ -110,6 +110,12 @@ internal sealed partial class SessionWindow
                         if (library.Load().Single().Preferences.Zoom != 137 || window._view.Zoom != 137)
                             throw new IOException("Live zoom was not saved");
                         zoomChanged = true;
+                        attempt.Microphone.Select("synthetic-input");
+                        attempt.Microphone.Adjust(.25, true);
+                        window._saveMic?.Invoke();
+                        if (library.Load().Single().Preferences is not
+                            { MicrophoneGain: .25, MicrophoneMuted: true, MicrophoneDeviceId: "synthetic-input" })
+                            throw new IOException("Microphone preferences were not saved");
                         window._showHud.IsChecked = true;
                         if (!window._showHud.IsEnabled || !window._hud.IsVisible || window._chrome.Height != 82 ||
                             window._hud.Text?.Contains("RTT") != true)
@@ -139,6 +145,8 @@ internal sealed partial class SessionWindow
                     {
                         if (window._view.Zoom != 137 || window._customZoom.Text != "137")
                             throw new IOException("Custom zoom was lost on reconnect");
+                        if (attempt.Microphone is not { Gain: .25, Muted: true, DeviceId: "synthetic-input", Capture: null })
+                            throw new IOException("Microphone settings or opt-in changed during reconnect");
                         zoomRestored = true;
                     }
                     window.RefreshSecureAttention();
@@ -244,6 +252,7 @@ internal sealed partial class SessionWindow
                     throw new IOException("Statistics survived the end of a session");
                 Console.WriteLine("PASS statistics window lifetime, live samples, four tabs and private diagnostic export");
                 if (!zoomRestored) throw new IOException("No zoom restoration observed");
+                Console.WriteLine("PASS microphone device, gain and mute restored without capture");
                 Console.WriteLine("PASS live custom zoom persistence and desktop handoff");
                 var enrolled = library.Load().Single();
                 if (enrolled.VerifiedHostFingerprint != pin || library.ReadPassword(enrolled, enrolled, user) != password ||
