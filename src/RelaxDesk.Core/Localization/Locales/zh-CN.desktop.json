@@ -15,6 +15,7 @@
     "Desktop.Connect": "连接",
     "Desktop.Welcome": "输入受控电脑的地址和 RelaxDesk 登录信息",
     "Desktop.ClipboardFiles": "本次双向同步剪贴板文件（粘贴时传输）",
+    "Desktop.HybridFallback": "本次连接未协商启用智能文字精修，正在使用兼容格式。",
     "Desktop.Clipboard": "本次双向同步剪贴板（文字、HTML、图片）",
     "Desktop.SavePassword": "登录成功后将输入的密码保存到 Windows",
     "Desktop.Remember": "保存此电脑、指纹和本机设备身份",

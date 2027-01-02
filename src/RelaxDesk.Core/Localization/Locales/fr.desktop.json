@@ -15,6 +15,7 @@
     "Desktop.Connect": "Se connecter",
     "Desktop.Welcome": "Saisissez l’adresse de l’hôte et vos identifiants RelaxDesk",
     "Desktop.ClipboardFiles": "Synchroniser les fichiers dans les deux sens pour cette session (transfert au collage)",
+    "Desktop.HybridFallback": "La retouche intelligente du texte n’a pas été négociée pour cette session. Un format compatible est utilisé.",
     "Desktop.Clipboard": "Synchroniser le texte, le HTML et les images dans les deux sens pour cette session",
     "Desktop.SavePassword": "Enregistrer ce mot de passe dans Windows après connexion",
     "Desktop.Remember": "Enregistrer ce PC, son empreinte et l’identité locale",

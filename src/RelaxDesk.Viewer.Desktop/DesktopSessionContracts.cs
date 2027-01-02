@@ -1,3 +1,4 @@
+using RelaxDesk.Core.Media;
 using RelaxDesk.Core.Clipboard;
 using RelaxDesk.Core.Audio;
 using RelaxDesk.Windows.Audio;
@@ -53,6 +54,13 @@ internal static class DesktopSessionContracts
             await RunCase(hostPath, window, surface, false, Scenario.Deny);
             await RunCase(hostPath, window, surface, false, Scenario.Cancel);
             await RunCase(hostPath, window, surface, false, Scenario.Resolution);
+            if (!DesktopAttempt.RequiresBitmap(["h264", MediaProtocol.HybridTextRefinement]) ||
+                !DesktopAttempt.RequiresBitmap(["h264", MediaProtocol.Hevc444]) ||
+                !DesktopAttempt.RequiresBitmap(["h264", "h264-444"]) ||
+                DesktopAttempt.RequiresBitmap(["h264", "deflate"]))
+                throw new IOException("Unexpected presentation mode for negotiated codecs");
+            await RunCase(hostPath, window, surface, false, Scenario.Rgb);
+            await RunCase(hostPath, window, surface, false, Scenario.Hybrid);
             await RunCase(hostPath, window, surface, false, Scenario.Bitmap);
             await RunCase(hostPath, window, surface, false, Scenario.Audio);
             await RunCase(hostPath, window, surface, false, Scenario.Pointer);
@@ -179,7 +187,7 @@ internal static class DesktopSessionContracts
         public void Dispose() { }
     }
 
-    private enum Scenario { RejectFingerprint, Deny, Cancel, Approve, Recover, Bitmap, Audio, Files, CancelFiles, Pointer, Resolution }
+    private enum Scenario { RejectFingerprint, Deny, Cancel, Approve, Recover, Bitmap, Rgb, Hybrid, Audio, Files, CancelFiles, Pointer, Resolution }
 
     private static async Task RunCase(string hostPath, Window window, NativeVideoSurface surface, bool udp, Scenario scenario, int soakSeconds = 0)
     {
@@ -224,6 +232,9 @@ internal static class DesktopSessionContracts
         int opens = 0, tcpFrames = 0, udpFrames = 0;
         using var client = new SessionClient
         {
+            DeflateOnly = scenario == Scenario.Rgb,
+            OfferLosslessRgbTiles = scenario is Scenario.Rgb or Scenario.Hybrid,
+            OfferHybridTextRefinement = scenario == Scenario.Hybrid,
             RequestClipboardRecovery = scenario == Scenario.Bitmap,
             RequestClipboardTextWrite = scenario == Scenario.Bitmap,
             RequestTextInjectionPolicy = scenario == Scenario.Approve && soakSeconds == 0,
@@ -368,6 +379,28 @@ internal static class DesktopSessionContracts
             }
             surface.RenderInvalidated = attempt.Redraw;
             running = attempt.Run();
+            if (scenario is Scenario.Rgb or Scenario.Hybrid)
+            {
+                while (attempt.Submitted < 3 || !attempt.InputReady)
+                {
+                    if (running.IsCompleted) throw new IOException("Picture mode session ended", running.Exception);
+                    await Task.Delay(25, token);
+                }
+                var path = attempt.VideoPath.Read() ?? throw new IOException("Missing picture mode diagnostics");
+                bool bitmap = DesktopAttempt.RequiresBitmap(client.Capabilities);
+                if (bitmap != (attempt.BitmapFrames > 0) || scenario == Scenario.Rgb &&
+                    (!client.SupportsLosslessRgbTiles || !bitmap || path.Frame.Codec is not
+                        (MediaCodec.DeflateBgra or MediaCodec.DeflateBgraTiles or MediaCodec.DeflateBgraDelta)))
+                    throw new IOException("Negotiated picture mode does not match presentation");
+                bool expectedFallback = scenario == Scenario.Hybrid && !client.Capabilities.Contains(MediaProtocol.HybridTextRefinement);
+                if ((path.Frame.Fallback == "Desktop.HybridFallback") != expectedFallback ||
+                    expectedFallback && !path.Format().Contains(Core.Localization.Strings.Get("Desktop.HybridFallback")))
+                    throw new IOException("Incorrect hybrid fallback diagnostics");
+                Console.WriteLine($"PASS {scenario} request, hybrid={client.Capabilities.Contains(MediaProtocol.HybridTextRefinement)} presented={path.Frame.Codec} bitmap={bitmap}");
+                await attempt.Disconnect();
+                await running.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+                return;
+            }
             if (pointer)
             {
                 while (cursors.Count < 10 || attempt.Submitted < 1)

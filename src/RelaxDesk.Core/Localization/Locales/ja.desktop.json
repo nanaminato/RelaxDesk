@@ -15,6 +15,7 @@
     "Desktop.Connect": "接続",
     "Desktop.Welcome": "ホストのアドレスと RelaxDesk のログイン情報を入力してください",
     "Desktop.ClipboardFiles": "今回のみクリップボードのファイルを双方向で同期（貼り付け時に転送）",
+    "Desktop.HybridFallback": "この接続では文字の自動補正が有効にならなかったため、互換形式を使用しています。",
     "Desktop.Clipboard": "今回のみテキスト、HTML、画像を双方向で同期",
     "Desktop.SavePassword": "ログイン成功後にパスワードを Windows に保存",
     "Desktop.Remember": "この PC、指紋、ローカル端末の識別情報を保存",

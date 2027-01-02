@@ -636,6 +636,7 @@ internal sealed partial class SessionWindow : Window
                 OfferAv1 = offerAv1,
                 DeflateOnly = initial.RgbLossless,
                 OfferH264444 = h264Chroma is not null,
+                OfferH264444SixThreads = H264444Codec.CanUseSixThreads,
                 OfferHevc444 = hevcChroma is not null,
                 OfferChromaFfmpegBackend = initial.ChromaBackend == ChromaBackendPreference.FfmpegSubprocess,
                 OfferLosslessRgbTiles = smoke is null && (initial.RgbLossless || initial.HybridTextRefinement),

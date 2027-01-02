@@ -974,15 +974,22 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
 
     private bool Accept(MediaFrame frame) => _settings!.Accept(frame, out var height) && _display!.AcceptFrame(frame, height);
 
+    internal static bool RequiresBitmap(IReadOnlyCollection<string> capabilities) =>
+        !capabilities.Contains("h264") || capabilities.Contains("h264-444") ||
+        capabilities.Contains(MediaProtocol.Hevc444) || capabilities.Contains(MediaProtocol.HybridTextRefinement);
+
     private void Receive(nint hwnd, long generation)
     {
         MediaDecoder CreateDecoder(bool hardware) => new(RequestKeyFrame, preferHardware: hardware, cancellation: Token,
-            highChroma: Chroma, hevc444: HevcChroma, losslessRgbDelta: client.SupportsLosslessRgbDelta)
+            highChroma: Chroma, hevc444: HevcChroma, losslessRgbDelta: client.SupportsLosslessRgbDelta,
+            allowChromaSixThreads: client.SupportsH264444SixThreads, chromaShortGop: client.SupportsH264444ShortGop)
             { Recovery = _recovery };
         var decoder = CreateDecoder(!SoftwareOnly);
         DecodedMedia? bitmap = null;
         long bitmapReceived = 0;
-        bool bitmapMode = SoftwareOnly, bitmapSubmitted = false;
+        // Keep one presentation path for the base video and its lossless refinements.
+        bool bitmapMode = SoftwareOnly || RequiresBitmap(client.Capabilities), bitmapSubmitted = false;
+        bool hybridFallback = client.OfferHybridTextRefinement && !client.Capabilities.Contains(MediaProtocol.HybridTextRefinement);
         int recoveries = 0;
         using var output = new ViewerGpuOutput(hwnd, VerticalSync, ScalingFilter, post) { MarkerProbe = MarkerProbe };
         using var reader = new ViewerMediaReader(client, _redraw, Token);
@@ -1183,7 +1190,7 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
                 _settings!.Presented(frame);
                 if (client.RequestEncoderStatus)
                 {
-                    string? fallback = RequestedH264444 && frame.Codec != MediaCodec.H264444
+                    string? fallback = hybridFallback ? "Desktop.HybridFallback" : RequestedH264444 && frame.Codec != MediaCodec.H264444
                         ? Chroma is null ? "Viewer.Picture444LocalFallback"
                         : client.Capabilities.Contains("h264-444") || client.Capabilities.Contains(MediaProtocol.Hevc444)
                             ? "Viewer.Picture444RuntimeFallback" : "Viewer.Picture444HostFallback"

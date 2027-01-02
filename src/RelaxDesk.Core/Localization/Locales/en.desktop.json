@@ -15,6 +15,7 @@
     "Desktop.Connect": "Connect",
     "Desktop.Welcome": "Enter the host address and your RelaxDesk credentials",
     "Desktop.ClipboardFiles": "Sync clipboard files both ways this session (transfer on paste)",
+    "Desktop.HybridFallback": "Smart text refinement was not negotiated for this session. A compatible format is in use.",
     "Desktop.Clipboard": "Sync text, HTML and images both ways this session",
     "Desktop.SavePassword": "Save this password in Windows after sign-in",
     "Desktop.Remember": "Save this PC, its fingerprint and local device identity",
