@@ -1,5 +1,7 @@
 RelaxDesk Viewer (Windows x64, experimental)
 
+This package contains only the Avalonia viewer. WPF devices and credentials are not imported.
+
 1. Extract the whole ZIP into a new local folder and double-click "Start-RelaxDesk-Viewer.cmd". The default package requires the .NET 11 Desktop Runtime (x64). Self-contained release packages include the runtime. Keep the complete directory.
 2. In Remote computers, choose Add computer. Enter a name, network address and port, or choose a device from the existing directory. Enter the Host username and password, then choose Save or Save and connect.
 3. Select a saved computer to connect. Verify the Host TLS fingerprint on first connection and complete the Host authorization. When Remember my credentials is selected, the password is stored by Windows Credential Manager for the current Windows user. Clear the checkbox and save to remove that device's saved password.

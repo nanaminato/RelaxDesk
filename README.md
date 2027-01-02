@@ -68,6 +68,8 @@
 ./build.ps1
 ```
 
+Windows 默认连接端为 Avalonia。桌面构建、Viewer ZIP 和安装包只分发 Avalonia，不迁移 WPF 设备库或凭据。需要回退时可从源码单独运行 WPF。
+
 打开 `build/desktop/`，双击 `Start-RelaxDesk-Host.cmd` 或 `Start-RelaxDesk-Viewer.cmd`。请保留同目录中的全部组件。
 
 用 `./build.ps1 -Check` 检查环境，`-Full` 加入 ICE、Opus 与 FFmpeg，`-Test` 构建完整解决方案并测试（需 Node.js 和 npm）。发布 ZIP、安装器或 Android APK 见[统一构建指南](docs/guides/BUILD.md)。

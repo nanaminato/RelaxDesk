@@ -2,6 +2,9 @@ param([Parameter(Mandatory)][string]$HostArchive,[Parameter(Mandatory)][string]$
 $ErrorActionPreference='Stop'
 if ($VerifyAdaptiveIce -and !$TestsApplication) { throw 'Adaptive ICE verification requires -TestsApplication built with RelaxDeskIceTests=true.' }
 if ($VerifyFirstFrameDiagnostics -and !$TestsApplication) { throw 'First-frame verification requires -TestsApplication.' }
+if ($VerifyFirstFrameDiagnostics -or $VerifyPhysicalMotion -or $VerifyPhysicalEncoderPaths -or $VerifySessionLimits -or $VerifyMstscVideo) {
+    throw 'The requested verification uses WPF-only commands and cannot verify the Avalonia package.'
+}
 $repository=Split-Path $PSScriptRoot -Parent
 $output=[IO.Path]::GetFullPath($OutputDirectory)
 if(!$output.StartsWith((Join-Path $repository 'build')+'\',[StringComparison]::OrdinalIgnoreCase) -or (Test-Path -LiteralPath $output)){throw 'Use a fresh verification directory under repository/build'}
@@ -64,7 +67,7 @@ try {
         $null=Invoke-App ($package.metadata.role+'-manifest') $SmokeApplication @('--collect-package',$package.root,'--verify-only')
     }
     Confirm (!(Test-Path (Join-Path $hostPackage.root 'Viewer')) -and !(Test-Path (Join-Path $viewerPackage.root 'Host')) -and !(Test-Path (Join-Path $viewerPackage.root 'HostUi')) -and !(Test-Path (Join-Path $viewerPackage.root 'Service')) -and !(Test-Path (Join-Path $viewerPackage.root 'ElevatedInput'))) 'Cross-role payload found'
-    Confirm (@($hostPackage.metadata.components).Count -eq 4 -and $hostPackage.metadata.components -contains 'RelaxDesk.ElevatedInput' -and @($viewerPackage.metadata.components).Count -eq 1) 'Unexpected role components'
+    Confirm (@($hostPackage.metadata.components).Count -eq 4 -and $hostPackage.metadata.components -contains 'RelaxDesk.ElevatedInput' -and @($viewerPackage.metadata.components).Count -eq 1 -and $viewerPackage.metadata.components -contains 'RelaxDesk.Viewer.Desktop') 'Unexpected role components'
     Confirm (Test-Path -LiteralPath (Join-Path $hostPackage.root 'ElevatedInput/RelaxDesk.ElevatedInput.exe') -PathType Leaf) 'Administrator input worker missing from Host package'
     $hostDriver = Join-Path $hostPackage.root 'VirtualMicrophoneDriver'
     Confirm (!(Test-Path -LiteralPath (Join-Path $viewerPackage.root 'VirtualMicrophoneDriver'))) 'Host microphone driver found in Viewer package'
@@ -101,7 +104,9 @@ try {
         Confirm (!$hostPackage.metadata.microphone_driver_version -and !$hostPackage.metadata.microphone_driver_catalog_sha256 -and
             !$hostPackage.metadata.microphone_driver_member_sha256) 'Host metadata declares an absent microphone driver'
     }
-    $hostExe=Join-Path $hostPackage.root 'Host/RelaxDesk.Host.exe';$shellExe=Join-Path $hostPackage.root 'HostUi/RelaxDesk.HostShell.exe';$serviceExe=Join-Path $hostPackage.root 'Service/RelaxDesk.Service.exe';$viewerExe=Join-Path $viewerPackage.root 'Viewer/RelaxDesk.Viewer.exe'
+    $hostExe=Join-Path $hostPackage.root 'Host/RelaxDesk.Host.exe';$shellExe=Join-Path $hostPackage.root 'HostUi/RelaxDesk.HostShell.exe';$serviceExe=Join-Path $hostPackage.root 'Service/RelaxDesk.Service.exe';$viewerExe=Join-Path $viewerPackage.root 'Viewer/RelaxDesk.Viewer.Desktop.exe'
+    Confirm (!(Test-Path -LiteralPath (Join-Path $viewerPackage.root 'Viewer/RelaxDesk.Viewer.exe'))) 'Unexpected WPF Viewer'
+    Confirm ((Get-FileHash $viewerExe).Hash -eq (Get-FileHash (Join-Path $viewerPackage.root 'Viewer/rdesk.exe')).Hash) 'Viewer alias mismatch'
     $native=@((Join-Path $hostPackage.root 'Host/RelaxDesk.Native.dll'),(Join-Path $hostPackage.root 'HostUi/RelaxDesk.Native.dll'),(Join-Path $viewerPackage.root 'Viewer/RelaxDesk.Native.dll')) | ForEach-Object {(Get-FileHash -LiteralPath $_ -Algorithm SHA256).Hash}
     Confirm (@($native | Select-Object -Unique).Count -eq 1) 'Native DLL mismatch'
     $iceVersion=$hostPackage.metadata.ice_version
@@ -385,15 +390,10 @@ try {
     }
     $ui=Invoke-App 'host-one-click-ui' $shellExe @('--service-setup-ui-contracts',$hostExe,(Join-Path $output 'ui-fixtures'))
     Confirm ($ui -match 'PASS ([0-9]+) actual WPF service setup UI contracts:' -and [int]$Matches[1] -ge 54) 'One-click UI acceptance marker missing'
-    $inputUi = Invoke-App 'packaged-viewer-input' $viewerExe @('--input-ui-contracts')
-    Confirm ($inputUi.Contains('standalone motion drops without cancelling and a rejected click position prevents button submission')) 'Packaged Viewer control queue overflow evidence missing'
-    foreach($mode in @('deflate','approval-fallback-cpu','udp-cpu','auto-recovery-cpu')){
-        $session=Invoke-App ('cross-role-'+$mode) $SmokeApplication @($hostExe,'--wpf',$viewerExe,$mode)
-        Confirm ($session.Contains('PASS WPF') -and $session.Contains('native_live_resources=0')) 'Cross-role synthetic session/cleanup evidence missing'
-        if($mode -eq 'auto-recovery-cpu'){
-            Confirm ($session -match 'recovery_tcp_frames=[1-9][0-9]* recovery_udp_frames=[1-9][0-9]*') 'Packaged Viewer Auto transport switch missing'
-        }
-    }
+    $window = Invoke-App 'avalonia-window' $viewerExe @('--hwnd-contracts') 120
+    Confirm ($window.Contains('PASS Avalonia HWND')) 'Avalonia window verification failed'
+    $session = Invoke-App 'avalonia-session' $viewerExe @('--session-contracts', $hostExe) 180
+    Confirm ($session.Contains('PASS password, full fingerprint, approval')) 'Avalonia session verification failed'
     if ($VerifyDirectQuicReconnect) {
         $upgraded = Invoke-App 'packaged-direct-quic-reconnect' $SmokeApplication @($hostExe, '--direct-quic-reconnect', 'upgrade')
         Confirm ($upgraded.Contains('PASS Direct TCP reconnect presents a first frame and upgrades video to QUIC on the original TCP control flow')) 'Packaged Host direct QUIC recovery evidence missing'
@@ -427,30 +427,14 @@ try {
     $udpFiles = Invoke-App 'packaged-udp-files' $SmokeApplication @($hostExe, '--file-transfer-udp', (Join-Path $output 'udp-file-fixtures')) 150
     Confirm ($udpFiles -match '(?m)^PASS shared downstream cap=[1-9][0-9]* B/s: active download video_transport=UDP, video_forwarded_bytes=[1-9][0-9]*, file_tls_bytes=[1-9][0-9]*' -and
         $udpFiles.Contains('PASS concurrent video and files with UDP media capped')) 'Packaged Host shared UDP video and TLS file bandwidth evidence missing'
-    $clipboardCopy = Invoke-App 'packaged-file-copy' $viewerExe @('--unified-session-contracts', $hostExe, (Join-Path $output 'file-copy-fixtures')) 150
-    Confirm ($clipboardCopy.Contains('PASS single session approval: automatic remote/local file clipboard copy')) 'Packaged automatic file copy evidence missing'
-    $fileReattach = Invoke-App 'packaged-file-reattach' $viewerExe @('--file-reattach-contracts', $hostExe, (Join-Path $output 'file-reattach-fixtures')) 90
-    Confirm ($fileReattach -match 'PASS WPF kept the same upload job, resumed at byte [1-9][0-9]*, and matched SHA-256.*with live video and original control') 'Packaged file reattachment and upload queue evidence missing'
-    $controlFallback = Invoke-App 'packaged-control-fallback' $viewerExe @('--control-fallback-contracts', $hostExe, (Join-Path $output 'control-fallback-fixtures')) 90
-    Confirm ($controlFallback -match 'PASS WPF replaced failed QUIC control with original TLS.*while UDP video and file attachment continued') 'Packaged QUIC control handoff evidence missing'
-    if ([Net.Sockets.Socket]::OSSupportsIPv6) {
-        $ipv6Files = Invoke-App 'packaged-ipv6-file-reattach' $viewerExe @('--file-reattach-contracts', $hostExe, (Join-Path $output 'ipv6-file-fixtures'), 'ipv6')
-        Confirm ($ipv6Files.Contains('PASS WPF IPv6 loopback session retained TCP video and control during file reattachment')) 'Packaged IPv6 TCP recovery evidence missing'
-        $ipv6Control = Invoke-App 'packaged-ipv6-control-fallback' $viewerExe @('--control-fallback-contracts', $hostExe, (Join-Path $output 'ipv6-control-fixtures'), 'ipv6')
-        Confirm ($ipv6Control.Contains('PASS WPF IPv6 loopback session retained UDP video after control fallback')) 'Packaged IPv6 QUIC fallback evidence missing'
-    } else {
-        $steps.Add([pscustomobject]@{name='packaged-ipv6-sessions';status='NOT_TESTED';reason='IPv6 is unavailable on this OS'})
-    }
+    $files = Invoke-App 'avalonia-files' $viewerExe @('--file-contracts')
+    Confirm ($files.Contains('PASS scoped file queue')) 'Avalonia file checks failed'
+    $udp = Invoke-App 'avalonia-udp' $viewerExe @('--session-udp-contracts', $hostExe) 180
+    Confirm ($udp.Contains('PASS')) 'Avalonia UDP checks failed'
     $ticketCheck = Invoke-App 'packaged-direct-control-ticket' $hostExe @('--direct-control-ticket-contract')
     Confirm ($ticketCheck.Contains('PASS pinned TLS direct control attachment rejects malformed, wrong-channel and replayed bindings')) 'Packaged direct control ticket isolation evidence missing'
     if ($TestsApplication) {
-        $directControl = Invoke-App 'packaged-direct-control-migration' $TestsApplication @('--relay-direct-control-migration', $hostExe, $viewerExe)
-        Confirm ($directControl -match '(?m)^PASS WPF Relay direct control returned to the same Relay session .*with video still presenting') 'Packaged Relay to direct control migration evidence missing'
-        $reconnectedControl = Invoke-App 'packaged-direct-control-reconnect' $TestsApplication @('--relay-direct-control-wpf-reconnect', $hostExe, $viewerExe)
-        Confirm ($reconnectedControl.Contains('PASS WPF automatically recovered video and control on pinned Relay after both control paths closed')) 'Packaged dual-path control recovery evidence missing'
-        $reattachedFile = Invoke-App 'packaged-direct-control-file-reattach' $TestsApplication @('--relay-direct-control-wpf-file-reattach', $hostExe, $viewerExe)
-        Confirm ($reattachedFile.Contains('while direct control and video remained active') -and
-            $reattachedFile.Contains('PASS WPF reattached upload matches the original SHA-256')) 'Packaged file recovery with direct control evidence missing'
+        $steps.Add([pscustomobject]@{name='wpf-direct-control';status='NOT_TESTED';reason='WPF-only fixtures are not part of the Avalonia package'})
         $rollbackControl = Invoke-App 'packaged-direct-control-rollback' $TestsApplication @('--relay-direct-control-disabled', $hostExe)
         Confirm ($rollbackControl.Contains('PASS Host rollback keeps authorized Relay control and direct TCP video')) 'Packaged direct control rollback evidence missing'
     }
@@ -472,8 +456,8 @@ try {
         Confirm ($deniedFrame.Contains('operation=first-frame-failure stage=awaiting-approval reconnect=False error_type=HostConsentRejectedException')) 'Packaged Viewer rejection diagnostic evidence missing'
     }
 
-    $fallbackStatistics = Invoke-App 'packaged-viewer-fallback-statistics' $viewerExe @('--statistics-contracts', $hostExe, (Join-Path $output 'fallback-statistics-fixtures'), 'oversized') 150
-    Confirm ($fallbackStatistics.Contains('PASS WPF shows the authenticated oversized UDP frame fallback reason')) 'Packaged Viewer fallback statistics evidence missing'
+    $handoff = Invoke-App 'avalonia-handoff' $viewerExe @('--signin-handoff-contracts') 120
+    Confirm ($handoff.Contains('PASS Avalonia stored login')) 'Avalonia sign-in and recovery checks failed'
     $sessionEnd = Invoke-App 'packaged-host-session-end' $SmokeApplication @($hostExe, '--session-unavailable')
     foreach ($reason in @('WindowsSessionUnavailable','WindowsLocked','WindowsSessionChanged','WindowsDesktopUnavailable')) {
         Confirm ($sessionEnd.Contains("PASS actual Host/TLS synthetic $reason")) "Packaged Host session termination evidence missing for $reason"

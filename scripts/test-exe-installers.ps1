@@ -138,7 +138,7 @@ try {
     foreach($item in $installers){
         $role=if($item.role -eq 'host'){'Host'}elseif($item.role -eq 'viewer'){'Viewer'}else{throw 'Unknown installer role'}
         $title=if($role -eq 'Host'){'RelaxDesk Host'}else{'RelaxDesk Viewer'}
-        $entry=if($role -eq 'Host'){'HostUi\RelaxDesk.HostShell.exe'}else{'Viewer\RelaxDesk.Viewer.exe'}
+        $entry=if($role -eq 'Host'){'HostUi\RelaxDesk.HostShell.exe'}else{'Viewer\RelaxDesk.Viewer.Desktop.exe'}
         $key='HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\RelaxDesk.'+$role+'_is1'
         $registration='HKCU:\Software\RelaxDesk\Installations\'+$role
         $desktop=Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) ($title+'.lnk')

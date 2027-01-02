@@ -45,7 +45,9 @@ try {
     Copy-Item -LiteralPath $native,$probe -Destination $nativeFolder
     $scripts = Join-Path $output 'scripts'; [IO.Directory]::CreateDirectory($scripts) | Out-Null
     foreach ($name in @('accept-home.ps1','verify.ps1','benchmark-renderers.ps1','benchmark-video.ps1','RelaxDesk.Benchmark.psm1','measure-resources.ps1','summarize-renderers.py','RelaxDesk.Setup.psm1','Install-RelaxDesk.ps1','Uninstall-RelaxDesk.ps1')) { Copy-Item -LiteralPath "$PSScriptRoot/$name" -Destination $scripts }
-    Copy-Item -LiteralPath "$root/packaging/Collect-Logs.cmd","$root/packaging/Collect-Logs.ps1","$root/packaging/RUN-ME.zh-CN.md","$root/packaging/Start-Host.cmd","$root/packaging/Start-Viewer.cmd","$root/packaging/Test-Office.cmd" -Destination $output
+    # This separate Office diagnostics fixture exercises WPF-specific commands.
+    '@echo off', 'start "" "%~dp0Viewer\RelaxDesk.Viewer.exe"' | Set-Content "$output/Start-Viewer.cmd" -Encoding ascii
+    Copy-Item -LiteralPath "$root/packaging/Collect-Logs.cmd","$root/packaging/Collect-Logs.ps1","$root/packaging/RUN-ME.zh-CN.md","$root/packaging/Start-Host.cmd","$root/packaging/Test-Office.cmd" -Destination $output
     Copy-Item -LiteralPath "$root/packaging/Install-RelaxDesk.cmd" -Destination $output
     # Offline contracts and dated evidence; never sweep build fixtures or logs
     # into a package. Only repository-tracked documentation is eligible.

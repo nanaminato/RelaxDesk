@@ -1,2 +1,2 @@
 @echo off
-start "" "%~dp0Viewer\RelaxDesk.Viewer.exe"
+start "" "%~dp0Viewer\RelaxDesk.Viewer.Desktop.exe"

@@ -163,7 +163,7 @@ function Get-RoleApplications($inputRole) {
             'ElevatedInput/RelaxDesk.ElevatedInput.exe' = 'self-contained'
         }
     } else {
-        [ordered]@{ 'Viewer/RelaxDesk.Viewer.exe' = $expected }
+        [ordered]@{ 'Viewer/RelaxDesk.Viewer.Desktop.exe' = $expected }
     }
     $payload = Join-Path $output $inputRole.Name
     foreach ($entry in $applications.Keys) {
@@ -300,7 +300,7 @@ $results = foreach ($inputRole in $verified) {
         product = @{ id = "RelaxDesk.$role"; name = "RelaxDesk $role"; version = $metadata.file_version; publisher = 'RelaxDesk' }
         sources = @(@{ directory = $inputRole.Name })
     }
-    $entry = if ($role -eq 'Host') { 'HostUi/RelaxDesk.HostShell.exe' } else { 'Viewer/RelaxDesk.Viewer.exe' }
+    $entry = if ($role -eq 'Host') { 'HostUi/RelaxDesk.HostShell.exe' } else { 'Viewer/RelaxDesk.Viewer.Desktop.exe' }
     $updateBroker = $StandardLayout -and $role -eq 'Host' -and !$inputRole.Driver -and
         $metadata.PSObject.Properties['update_installed_service'] -and $metadata.update_installed_service -eq $true
     if ($updateBroker) {

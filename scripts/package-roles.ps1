@@ -128,7 +128,7 @@ try {
     $artifacts=Join-Path $root ('build/package-roles-artifacts-'+$stamp)
     $roles=[ordered]@{
         Host=[ordered]@{Name='RelaxDesk-Host-win-x64';Projects=[ordered]@{'RelaxDesk.Host'='Host';'RelaxDesk.HostShell'='HostUi';'RelaxDesk.Service'='Service';'RelaxDesk.ElevatedInput'='ElevatedInput'};Launcher='Start-Host.cmd';Entry='Start-RelaxDesk-Host.cmd';Guide='HOST.md';LocalizedGuide='HOST.zh-CN.md'}
-        Viewer=[ordered]@{Name='RelaxDesk-Viewer-win-x64';Projects=[ordered]@{'RelaxDesk.Viewer'='Viewer'};Launcher='Start-Viewer.cmd';Entry='Start-RelaxDesk-Viewer.cmd';Guide='VIEWER.md';LocalizedGuide='VIEWER.zh-CN.md'}
+        Viewer=[ordered]@{Name='RelaxDesk-Viewer-win-x64';Projects=[ordered]@{'RelaxDesk.Viewer.Desktop'='Viewer'};Launcher='Start-Viewer.cmd';Entry='Start-RelaxDesk-Viewer.cmd';Guide='VIEWER.md';LocalizedGuide='VIEWER.zh-CN.md'}
     }
     $ffmpeg = Resolve-RelaxDeskFFmpeg $DependencyCacheDirectory $FfmpegArchive
     $ffmpegVersion = $ffmpeg.Version
@@ -140,9 +140,9 @@ try {
             Assert-PackageRevision
             $bundleRuntime = $SelfContained.IsPresent -or $project -in @("RelaxDesk.Service", "RelaxDesk.ElevatedInput")
             Write-Host "== Publish $role project $project (win-x64) =="
-            dotnet publish "src/$project/$project.csproj" --artifacts-path $artifacts -c Release -r win-x64 --self-contained ($bundleRuntime.ToString().ToLowerInvariant()) -p:PublishSingleFile=false -p:PublishTrimmed=false "-p:InformationalVersion=$version" "-p:FileVersion=$fileVersion" -p:IncludeSourceRevisionInInformationalVersion=false "-p:RelaxDeskNativePath=$native" -o (Join-Path $package $definition.Projects[$project])
+            dotnet publish -p:UsedAvaloniaProducts= "src/$project/$project.csproj" --artifacts-path $artifacts -c Release -r win-x64 --self-contained ($bundleRuntime.ToString().ToLowerInvariant()) -p:PublishSingleFile=false -p:PublishTrimmed=false "-p:InformationalVersion=$version" "-p:FileVersion=$fileVersion" -p:IncludeSourceRevisionInInformationalVersion=false "-p:RelaxDeskNativePath=$native" -o (Join-Path $package $definition.Projects[$project])
             if($LASTEXITCODE){throw "Publish failed for $role project $project (exit $LASTEXITCODE). Check the dotnet publish output above and build artifacts at $artifacts."}
-            if ($project -in @('RelaxDesk.Host', 'RelaxDesk.Viewer')) {
+            if ($project -in @('RelaxDesk.Host', 'RelaxDesk.Viewer.Desktop')) {
                 $runtime = Join-Path (Join-Path $package $definition.Projects[$project]) 'msquic.dll'
                 if($quicAssets){Copy-Item -LiteralPath (Join-Path $quicAssets 'msquic.dll') -Destination $runtime -Force}
                 $quicVersion = if (Test-Path -LiteralPath $runtime -PathType Leaf) {
@@ -186,7 +186,7 @@ try {
         # App Paths is registered under the executable's own name. The .NET
         # apphost embeds the managed DLL name, so this copy opens the same Viewer.
         if($role -eq 'Viewer'){
-            Copy-Item -LiteralPath (Join-Path $package 'Viewer/RelaxDesk.Viewer.exe') -Destination (Join-Path $package 'Viewer/rdesk.exe')
+            Copy-Item -LiteralPath (Join-Path $package 'Viewer/RelaxDesk.Viewer.Desktop.exe') -Destination (Join-Path $package 'Viewer/rdesk.exe')
         }
         $msquicNotices = Join-Path $package 'ThirdParty/MsQuic-2.5.12'
         [void][IO.Directory]::CreateDirectory($msquicNotices)

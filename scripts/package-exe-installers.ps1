@@ -46,8 +46,8 @@ try {
         $lines.Add((Get-FileHash -LiteralPath $license -Algorithm SHA256).Hash.ToLowerInvariant()+"`t"+'receipts\'+$release+'\InnoSetup-LICENSE.txt')
         $receipt=Join-Path $work ($release+'.hashes');[IO.File]::WriteAllLines($receipt,$lines,[Text.UTF8Encoding]::new($true))
         $title=if($role -eq 'Host'){'RelaxDesk Host'}else{'RelaxDesk Viewer'}
-        $entryExe=if($role -eq 'Host'){'HostUi\RelaxDesk.HostShell.exe'}else{'Viewer\RelaxDesk.Viewer.exe'}
-        $query=if($role -eq 'Host'){'SELECT ExecutablePath FROM Win32_Process WHERE Name=''RelaxDesk.HostShell.exe'' OR Name=''RelaxDesk.Host.exe'''}else{'SELECT ExecutablePath FROM Win32_Process WHERE Name=''RelaxDesk.Viewer.exe'' OR Name=''rdesk.exe'''}
+        $entryExe=if($role -eq 'Host'){'HostUi\RelaxDesk.HostShell.exe'}else{'Viewer\RelaxDesk.Viewer.Desktop.exe'}
+        $query=if($role -eq 'Host'){'SELECT ExecutablePath FROM Win32_Process WHERE Name=''RelaxDesk.HostShell.exe'' OR Name=''RelaxDesk.Host.exe'''}else{'SELECT ExecutablePath FROM Win32_Process WHERE Name=''RelaxDesk.Viewer.Desktop.exe'' OR Name=''rdesk.exe'''}
         $query=$query.Replace("'","''")
         $compilerOptions = @('--quiet')
         if($CheckOnly){$compilerOptions += '--output=no'}

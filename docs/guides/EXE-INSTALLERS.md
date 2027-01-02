@@ -52,6 +52,8 @@ RelaxPack 安装向导提供英语、简体中文、繁体中文和日语。桌�
 
 ### 分阶段构建
 
+Windows 标准 Viewer 仅发布 Avalonia，快捷方式指向 `Viewer/RelaxDesk.Viewer.Desktop.exe`，`rdesk.exe` 来自同一应用。不迁移 WPF 设备库和凭据。
+
 `scripts/package-roles.ps1` 负责发布应用、生成角色清单与 ZIP 校验文件。`scripts/package-installers.ps1` 调用 RelaxPack 校验输入、编译并检查交付文件。需要单独重做安装器时，下面的命令复用已有 ZIP 和准备好的 RelaxPack 源码。将 `$id` 改为已有的角色包编号。
 
 ```powershell

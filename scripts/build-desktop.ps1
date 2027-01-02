@@ -8,7 +8,7 @@ $desktop = Join-Path $root 'build/desktop'
 $staging = Join-Path $root ('build/desktop-' + [guid]::NewGuid().ToString('N'))
 $native = Join-Path $root 'build/native/Release/RelaxDesk.Native.dll'
 $artifacts = Join-Path $root 'build/artifacts/desktop'
-$projects = [ordered]@{ Host = 'Host'; HostUi = 'HostShell'; Viewer = 'Viewer'; Service = 'Service'; ElevatedInput = 'ElevatedInput' }
+$projects = [ordered]@{ Host = 'Host'; HostUi = 'HostShell'; Viewer = 'Viewer.Desktop'; Service = 'Service'; ElevatedInput = 'ElevatedInput' }
 
 # Only replace a generated tree. Preserve unrelated files and never follow directory links.
 function Assert-DesktopOutput([string]$Path) {
@@ -49,7 +49,7 @@ foreach ($entry in $projects.GetEnumerator()) {
     $project = "RelaxDesk.$($entry.Value)"
     $destination = Join-Path $staging $entry.Key
     Write-Host "== Publish $project =="
-    dotnet publish "$root/src/$project/$project.csproj" -c Release -r win-x64 --self-contained false --artifacts-path $artifacts -o $destination "-p:RelaxDeskNativePath=$native" -v quiet 2>&1 | Out-Host
+    dotnet publish -p:UsedAvaloniaProducts= "$root/src/$project/$project.csproj" -c Release -r win-x64 --self-contained false --artifacts-path $artifacts -o $destination "-p:RelaxDeskNativePath=$native" -v quiet 2>&1 | Out-Host
     if ($LASTEXITCODE) { throw "Publish failed for $project ($LASTEXITCODE)." }
     if (!(Test-Path -LiteralPath "$destination/$project.exe")) { throw "Missing $project.exe" }
 }
@@ -92,5 +92,5 @@ if (Test-Path -LiteralPath $previous) {
     Remove-Item -LiteralPath $previous -Recurse -Force
 }
 Write-Host "Host   $desktop/HostUi/RelaxDesk.HostShell.exe"
-Write-Host "Viewer $desktop/Viewer/RelaxDesk.Viewer.exe"
+Write-Host "Viewer $desktop/Viewer/RelaxDesk.Viewer.Desktop.exe"
 if (!$OpusDirectory) { Write-Host 'Optional components omitted: ICE, Opus, FFmpeg shared. Use ./build.ps1 -Full to include them.' }

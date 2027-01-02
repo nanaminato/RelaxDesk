@@ -6,7 +6,7 @@ $root = Split-Path $PSScriptRoot -Parent
 $desktop = "$root/build/desktop"
 $hostExe = [IO.Path]::GetFullPath("$desktop/HostUi/../Host/RelaxDesk.Host.exe")
 $shell = "$desktop/HostUi/RelaxDesk.HostShell.exe"
-$viewer = "$desktop/Viewer/RelaxDesk.Viewer.exe"
+$viewer = "$desktop/Viewer/RelaxDesk.Viewer.Desktop.exe"
 $fixtures = "$root/build/artifacts/desktop-tests"
 
 function Test-DesktopProgram([string]$Path, [string[]]$Options, [string]$Expected) {
@@ -32,6 +32,6 @@ if ($Full) {
         Test-DesktopProgram $exe @('--ice-runtime-check') 'PASS libjuice loopback gathering'
     }
 }
-# Existing WPF fixtures only connect over loopback, using a synthetic desktop and isolated test trust.
+# Use isolated fixtures without touching saved devices.
 Test-DesktopProgram $shell @('--password-login-contracts', $hostExe, $fixtures) 'PASS password TLS'
-Test-DesktopProgram $viewer @('--statistics-contracts', $hostExe, $fixtures) 'PASS actual WPF statistics/Host/TLS'
+Test-DesktopProgram $viewer @('--file-contracts') 'PASS scoped file queue'

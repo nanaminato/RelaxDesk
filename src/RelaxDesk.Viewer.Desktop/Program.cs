@@ -12,6 +12,18 @@ internal sealed partial class Program : Application
     [STAThread]
     public static int Main(string[] args)
     {
+        switch (args)
+        {
+            case ["--version"]:
+                Console.WriteLine(Core.BuildIdentity.Version);
+                return 0;
+            case ["--ice-runtime-check"]:
+                Core.Transport.LibjuiceIceVideoPath.VerifyRuntime().GetAwaiter().GetResult();
+                Console.WriteLine("PASS libjuice loopback gathering");
+                return 0;
+            case ["--h264-444-probe"]:
+                return Windows.Media.H264444Codec.Probe(decode: true, CancellationToken.None) is null ? 1 : 0;
+        }
         AppDomain.CurrentDomain.UnhandledException += (_, e) =>
         {
             try

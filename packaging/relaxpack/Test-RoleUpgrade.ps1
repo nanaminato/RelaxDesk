@@ -319,7 +319,7 @@ $results = foreach ($case in $roleCases) {
     $applicationVersions = [ordered]@{}
     $executables = if ($role -eq 'host') {
         'Host/RelaxDesk.Host.exe', 'HostUi/RelaxDesk.HostShell.exe'
-    } else { 'Viewer/RelaxDesk.Viewer.exe' }
+    } else { 'Viewer/RelaxDesk.Viewer.Desktop.exe' }
     foreach ($relative in $executables) {
         $applicationVersions[$relative] = Confirm-ApplicationProbe (Join-Path $target $relative) '--version' @($after.Version, "v$($after.Version)")
     }
@@ -339,7 +339,7 @@ $results = foreach ($case in $roleCases) {
     $verifiedLinks = @()
     if ($VerifyShortcuts) {
         if (Test-Path -LiteralPath $flatLink) { throw "Obsolete flat Start menu link remains: $flatLink" }
-        $entry = if ($role -eq 'host') { 'HostUi/RelaxDesk.HostShell.exe' } else { 'Viewer/RelaxDesk.Viewer.exe' }
+        $entry = if ($role -eq 'host') { 'HostUi/RelaxDesk.HostShell.exe' } else { 'Viewer/RelaxDesk.Viewer.Desktop.exe' }
         $expectedTarget = [IO.Path]::GetFullPath((Join-Path $target $entry))
         $verifiedLinks = @(Get-RoleShortcutPaths $role)
         if ($after.OptionalDesktop -and !$SelectDesktopShortcut) {
@@ -469,7 +469,7 @@ if ($VerifyRoleIsolation) {
         }
         foreach ($pair in @(@{ Remove = $hostCase; Keep = $viewerCase }, @{ Remove = $viewerCase; Keep = $hostCase })) {
             $keep = $pair.Keep
-            $entry = if ($keep.Role -eq 'host') { 'HostUi/RelaxDesk.HostShell.exe' } else { 'Viewer/RelaxDesk.Viewer.exe' }
+            $entry = if ($keep.Role -eq 'host') { 'HostUi/RelaxDesk.HostShell.exe' } else { 'Viewer/RelaxDesk.Viewer.Desktop.exe' }
             $entryPath = Join-Path $keep.Target $entry
             $beforeHash = (Get-FileHash -LiteralPath $entryPath).Hash
             $null = Invoke-Setup $pair.Remove.After.File $pair.Remove.Target 0 @('--uninstall')
