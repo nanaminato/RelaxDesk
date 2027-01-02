@@ -318,6 +318,23 @@ internal sealed partial class DesktopLibrary(string directory)
         });
     }
 
+    internal SavedComputer RememberDisplay(SavedComputer selected, string identity)
+    {
+        var updated = Update(current =>
+        {
+            var entry = current?.Entries.SingleOrDefault(item => item.Id == selected.Id);
+            if (entry?.VerifiedHostFingerprint is null || !SameLogin(entry, selected) ||
+                selected.PreferredDisplay != entry.PreferredDisplay)
+                throw new IOException("Display owner or preference changed");
+            return current! with
+            {
+                Entries = current.Entries.Select(item => item.Id == entry.Id
+                    ? item with { PreferredDisplay = identity } : item).ToArray()
+            };
+        });
+        return updated.Entries.Single(item => item.Id == selected.Id);
+    }
+
     internal void Forget(SavedComputer selected)
     {
         Update(current =>

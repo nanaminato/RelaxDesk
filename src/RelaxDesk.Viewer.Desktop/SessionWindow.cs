@@ -39,7 +39,7 @@ internal sealed partial class SessionWindow : Window
     private readonly Button _connect = new() { Content = Strings.Get("Desktop.Connect") };
     private readonly Button _stop = new() { Content = Strings.Get("Common.Cancel"), IsVisible = false };
     private readonly TextBlock _status = new() { Text = Strings.Get("Desktop.Welcome"), VerticalAlignment = VerticalAlignment.Center };
-    private readonly StackPanel _screens = new() { Orientation = Orientation.Horizontal, Spacing = 6 };
+    private readonly StackPanel _screens = new() { Spacing = 3 };
     private readonly Border _videoSlot = new();
     private readonly VideoHost _video = new() { IsVisible = false };
     private readonly Slider _volume = new() { Minimum = 0, Maximum = 100, Value = 100, Width = 100 };
@@ -604,6 +604,8 @@ internal sealed partial class SessionWindow : Window
             _video.IsVisible = true;
             var surface = _video.Surface;
             DesktopAttempt? active = null;
+            DisplaySelection? selection = null;
+            SavedComputer? displayOwner = null;
             var defaults = initial;
             var reorder = ViewerReorder.FromEnvironment(defaults.AdaptiveVideoReorder);
             bool available = guest is null && preferred != NetworkMode.Tcp && WindowsQuicDatagrams.ReadTlsProvider() is not null;
@@ -775,6 +777,8 @@ internal sealed partial class SessionWindow : Window
                             preferencesOwner = preferencesOwner is null ? null : preferencesOwner with { Preferences = selected.Preferences };
                         SaveSelection();
                     }
+                    displayOwner = differentUser ? null : approved is null ? preferencesOwner : saved;
+                    selection = new DisplaySelection(displayOwner?.PreferredDisplay);
                     _changeQuality = index =>
                     {
                         if (_current != attempt || attempt.Token.IsCancellationRequested) return;
@@ -878,6 +882,18 @@ internal sealed partial class SessionWindow : Window
                 await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
             }
 
+            void RememberDisplay(string identity)
+            {
+                if (displayOwner is null || displayOwner.VerifiedHostFingerprint != approved ||
+                    displayOwner.PreferredDisplay == identity) return;
+                try { displayOwner = _library.RememberDisplay(displayOwner, identity); }
+                catch (Exception error) when (CredentialError(error))
+                {
+                    saveFailed = true;
+                    _status.Text = Strings.Get("Desktop.SaveUnconfirmed");
+                }
+            }
+
             void Ready(DisplaySessionInfo? state)
             {
                 if (active is null || _current != active || active.Token.IsCancellationRequested || state is null) return;
@@ -889,6 +905,8 @@ internal sealed partial class SessionWindow : Window
                 RefreshMicrophone();
                 windows!.CloseAll();
                 _screens.Children.Clear();
+                if (selection?.Presented(state, RememberDisplay) is { } restore &&
+                    active.Select(restore, state.Generation)) return;
                 if (active.Regions(state).Length > 1)
                 {
                     var separate = new Button { Content = Strings.Get("Desktop.Separate") };
@@ -898,14 +916,33 @@ internal sealed partial class SessionWindow : Window
                     };
                     _screens.Children.Add(separate);
                 }
+                bool mixed = state.Displays.Select(item => (item.DpiX, item.DpiY, item.Rotation)).Distinct().Skip(1).Any();
                 foreach (var id in state.Allowed)
                 {
-                    var button = new Button { Content = id, IsEnabled = id != state.Selected };
+                    var label = id == "all" ? Strings.Get("Ui.SessionToolbar.Text119") :
+                        state.Displays.Single(display => display.Id == id).ToString();
+                    var button = new Button
+                    {
+                        Content = new TextBlock { Text = (id == state.Selected ? "✓  " : "    ") + label,
+                            TextWrapping = TextWrapping.Wrap, MaxWidth = 252 },
+                        HorizontalAlignment = HorizontalAlignment.Stretch
+                    };
+                    if (id == "all" && mixed) ToolTip.SetTip(button, Strings.Get("Viewer.MixedDisplayLayout"));
                     button.Click += (_, _) =>
                     {
                         if (_current != active || active.Token.IsCancellationRequested) return;
+                        _sessionMenu.Hide();
+                        if (id == state.Selected && !state.Unavailable)
+                        {
+                            if (!active.IsPresented(state.Generation)) return;
+                            selection?.Requested(state, id);
+                            selection?.Presented(state, RememberDisplay);
+                            return;
+                        }
+                        if (!active.Select(id, state.Generation)) return;
+                        selection?.Requested(state, id);
                         windows.CloseAll();
-                        active.Select(id);
+                        _screens.Children.Clear();
                     };
                     _screens.Children.Add(button);
                 }

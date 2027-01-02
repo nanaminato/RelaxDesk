@@ -539,11 +539,26 @@ internal static class DesktopSessionContracts
             SendTestKeys();
             Console.WriteLine($"ready generation={first.Generation} focus={surface.OwnsKeyboard} routed={routed} queued={accepted}");
             await VerifyInput(first.Generation);
-            attempt.Select(target);
+            if (attempt.Select(target, first.Generation - 1) || !attempt.Select(target, first.Generation))
+                throw new IOException("Display generation guard failed");
+            var screens = new DisplaySelection(null);
+            screens.Requested(first, target);
             if (attempt.TryInput(new("key", VirtualKey: 65))) throw new IOException("Input accepted during display switch");
             var next = await WaitDisplay();
             if (next.Selected != target || next.Generation != first.Generation + 1)
                 throw new IOException("Display switch was not presented");
+            string? remembered = null;
+            screens.Presented(next, value => remembered = value);
+            if (remembered is null || !attempt.Select("all", next.Generation))
+                throw new IOException("Could not return to all displays");
+            var all = await WaitDisplay();
+            var restore = new DisplaySelection(remembered).Presented(all, _ => throw new IOException());
+            if (all.Selected != "all" || restore != target || !attempt.Select(restore, all.Generation))
+                throw new IOException("Presented display cannot be restored");
+            next = await WaitDisplay();
+            if (next.Selected != target || next.Generation != all.Generation + 1)
+                throw new IOException("Restored display was not presented");
+            Console.WriteLine("PASS presented display identity and stale switch rejection");
             SendTestKeys();
             await VerifyInput(next.Generation);
             if (!attempt.SendShortcut(RemoteShortcut.SwitchWindow)) throw new IOException("Shortcut rejected");

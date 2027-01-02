@@ -1,3 +1,4 @@
+using RelaxDesk.Core.Display;
 using RelaxDesk.Core.Media;
 using RelaxDesk.Windows.Media;
 using System.Security.Cryptography;
@@ -55,7 +56,9 @@ internal static class DesktopLibraryContracts
                 EncoderPreference: VideoEncoderPreference.SoftwareOnly })
                 throw new IOException("Lost compatibility settings");
             Console.WriteLine("PASS device network, display and quality persistence, stale preference rejection");
+            VerifyDisplay(first, second, compat);
             first.Forget(compat);
+            ExpectConflict(() => second.RememberDisplay(compat, "all"));
             ExpectConflict(() => second.SaveVideo(compat, 0, 0, true));
             ExpectConflict(() => second.Remember(endpoint, "viewer", pin, existing));
             if (second.Load().Length != 0) throw new InvalidDataException("Revoked entry returned");
@@ -145,6 +148,38 @@ internal static class DesktopLibraryContracts
         if (first.ReadWallpaper(saved.Id) is not null || Save()) throw new IOException("Wallpaper retained after revocation");
         first.SetWallpapers(false);
         Console.WriteLine("PASS wallpaper opt-in, dimensions, digest, cleanup and late writers");
+    }
+
+    private static void VerifyDisplay(DesktopLibrary first, DesktopLibrary second, SavedComputer owner)
+    {
+        string identity = new('B', 64);
+        var screen = new DisplayInfo("left", new(-640, 0, 640, 360), 0, 144, 144, false, false, identity);
+        var state = new DisplaySessionInfo([screen], ["left", "all"], "all", 1);
+        var selection = new DisplaySelection(null);
+        selection.Requested(state, "left");
+        void Unexpected(string _) => throw new IOException("Unexpected display preference write");
+        selection.Presented(state with { Unavailable = true }, Unexpected);
+        selection.Presented(state with { Generation = 2, Selected = "left" },
+            value => first.RememberDisplay(owner, value));
+        var stored = second.Load().Single();
+        if (stored.PreferredDisplay != identity) throw new IOException("Physical display identity lost");
+        ExpectConflict(() => first.RememberDisplay(owner, "all"));
+        ExpectConflict(() => second.RememberDisplay(stored with { VerifiedHostFingerprint = new string('C', 64) }, "all"));
+        var renamed = state with { Displays = [screen with { Id = "new" }], Allowed = ["all", "new"] };
+        var reconnect = new DisplaySelection(stored.PreferredDisplay);
+        if (reconnect.Presented(renamed, Unexpected) != "new" || reconnect.Presented(renamed, Unexpected) != null ||
+            DisplayPreference.Resolve(state with { Allowed = ["all"] }, identity) != null ||
+            DisplayPreference.Resolve(state with { Unavailable = true }, identity) != null ||
+            DisplayPreference.Resolve(state with { Displays = [screen, screen with { Id = "copy" }],
+                Allowed = ["left", "copy"] }, identity) != null)
+            throw new IOException("Display restoration ignored scope, ambiguity or retry limit");
+        selection.Requested(state, "left");
+        selection.Presented(state with { Generation = 3 }, Unexpected);
+        selection.Presented(state with { Generation = 4, Selected = "left" }, Unexpected);
+        selection.Requested(state, "all");
+        selection.Presented(state, value => second.RememberDisplay(stored, value));
+        if (first.Load().Single().PreferredDisplay != "all") throw new IOException("All-display choice lost");
+        Console.WriteLine("PASS remembered display identity, reconnect, scope, ambiguity and stale writes");
     }
 
     private static void VerifyCredentials(DirectoryInfo root, DesktopLibrary first, DesktopLibrary second,

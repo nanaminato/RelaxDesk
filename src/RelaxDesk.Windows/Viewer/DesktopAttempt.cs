@@ -452,15 +452,24 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
         if (!_disposed && !_stop.IsCancellationRequested) _stop.Cancel();
     }
     internal void Stop() => _stop.Cancel();
-    internal void Select(string id)
+    internal bool IsPresented(long generation)
+    {
+        lock (_order)
+            return !_stopping && !_stop.IsCancellationRequested && _display is { Ready: true } display &&
+                display.Generation == generation;
+    }
+
+    internal bool Select(string id, long generation)
     {
         lock (_order)
         {
-            if (_display is not { CanSelect: true } display || display.Snapshot.Selected == id ||
-                !display.Snapshot.Allowed.Contains(id)) return;
+            if (_stopping || _stop.IsCancellationRequested || _display is not { CanSelect: true } display ||
+                display.Generation != generation || display.Snapshot.Selected == id ||
+                !display.Snapshot.Allowed.Contains(id)) return false;
             Release();
-            long generation = display.Begin(id);
+            display.Begin(id);
             Queue(sequence => new("display-select-v2", sequence, DisplayId: id, DisplayGeneration: generation));
+            return !_stop.IsCancellationRequested;
         }
     }
 

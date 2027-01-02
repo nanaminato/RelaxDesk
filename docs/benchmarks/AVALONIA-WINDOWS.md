@@ -349,3 +349,11 @@ dotnet RelaxDesk.Viewer.Desktop.dll --session-udp-contracts "E:\RelaxDesk\src\Re
 
 - WPF 原有自动画质测试第 7 项先复现文字清晰冲突。修复后，按 54a39c5f 的现行默认值同步运动模式自动码控和低带宽 120 秒 GOP 测试预期。重新运行 --automatic-quality-contracts 通过 64 项检查，--device-manager-contracts 使用本机模拟 Host 通过。
 - Avalonia --saved-editor-contracts 通过 8 种画面模式与全部自动编码优先级的字段显隐、从 HEVC 4:4:4 切换到 5 个预设及重新加载测试。本机 WPF 记录在隔离库往返，源文件逐字节不变。上述结果仅验证配置和 UI，不代表实际硬件编解码性能。
+
+### 显示器选择、记忆和恢复
+
+两个 Windows 客户端共用物理显示器标识和授权列表匹配规则。Avalonia 菜单显示分辨率、缩放、主屏标记和选中状态，混合布局在全部屏幕项提供提示。只有经过验证的设备在目标画面呈现后才更新偏好。重连后首次可用画面触发一次恢复，找不到唯一且获授权的目标时保留当前画面。拒绝旧显示拓扑中的切换请求。
+
+- WPF --display-session-contracts 使用本机合成 Host 验证切屏、独立窗口和输入坐标。
+- Avalonia --library-contracts 验证跨库读取、编号变化、无权限、不可用、重复标识、全部屏幕及过期写入保护。
+- Avalonia --session-contracts 和 --session-udp-contracts 均已通过。合成 Host 上从全部屏幕切换到单屏，再返回全部屏幕，按已呈现的身份恢复单屏并验证新一代输入。此处在同一连接内重新建立选择状态，未完成物理多屏热插拔、跨机重连和混合 DPI 人工验收。

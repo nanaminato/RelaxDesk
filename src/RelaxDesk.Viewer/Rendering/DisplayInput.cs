@@ -1,3 +1,4 @@
+using RelaxDesk.Windows.Connection;
 using RelaxDesk.SharedUI;
 using System.Windows;
 using System.Windows.Controls;
@@ -133,14 +134,10 @@ public sealed partial class ViewerWindow
     }
 
     private static string? DisplayPreferenceIdentity(DisplaySessionInfo state, string id) =>
-        id == "all" ? id : state.Displays.FirstOrDefault(item => item.Id == id)?.Identity?.ToUpperInvariant();
+        DisplayPreference.Identity(state, id);
 
-    internal static string? ResolveRememberedDisplay(DisplaySessionInfo state, string? preferred)
-    {
-        if (preferred is null || state.Unavailable) return null;
-        var matches = state.Allowed.Where(id => DisplayPreferenceIdentity(state, id) == preferred).Take(2).ToArray();
-        return matches.Length == 1 ? matches[0] : null;
-    }
+    internal static string? ResolveRememberedDisplay(DisplaySessionInfo state, string? preferred) =>
+        DisplayPreference.Resolve(state, preferred);
 
     private void EndDisplaySession(){_displayDeadline?.Stop();_displayDeadline=null;_displaySession=null;CloseDisplayWindows(clearFrame: true);_displayToRestore=_displayToRemember=null;displayUnavailable.Visibility=Visibility.Collapsed;_sessionToolbar?.SetDisplays(null,false,null);_sessionToolbar?.SetRemoteInputReady(false);_sessionToolbar?.SetTextInput(null);_sessionToolbar?.SetSecureAttention(null);}
 }
