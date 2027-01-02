@@ -296,10 +296,6 @@ internal sealed partial class SessionWindow : Window
             _closing = true;
             Disconnect();
         };
-        PropertyChanged += (_, e) =>
-        {
-            if (e.Property == WindowStateProperty) _current?.SetVisible(WindowState != WindowState.Minimized);
-        };
         if (smoke is not null)
         {
             home.IsVisible = bar.IsVisible = false;
@@ -639,6 +635,7 @@ internal sealed partial class SessionWindow : Window
                 SupportsSystemOpus = smoke is null && SystemAudioOpus.IsPackaged,
                 RequestEncoderStatus = smoke is null,
                 RequestVideoScaling = smoke is null,
+                RequestVideoPause = smoke is null,
                 RequestedVideoProfile = smoke is null ? DesktopVideoOptions.Profile(initial) : null,
                 RequestedInitialVideoSettings = smoke is null ? DesktopVideoOptions.Settings(requested) : null,
                 AudioQuality = defaults.AudioQuality,
@@ -726,6 +723,7 @@ internal sealed partial class SessionWindow : Window
                 }
             };
             windows = new DisplayWindows(this, attempt);
+            windows.TrackVisibility();
             using var registration = lifetime.Token.Register(attempt.Stop);
             _current = attempt;
             _status.Text = Strings.Get("Desktop.Connecting");

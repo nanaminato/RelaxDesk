@@ -396,6 +396,29 @@ internal sealed partial class DesktopAttempt(SessionClient client, NativeVideoSu
     internal PipelineMetrics Metrics { get; } = new();
     internal CancellationToken Token => _stop.Token;
     internal void Redraw() => _redraw.Set();
+    private long _pauseRevision;
+    private long _pauseAcknowledged;
+    internal Action<Packet>? PauseAcknowledgedForVerification { get; init; }
+
+    internal void SetDisplayPaused(DisplayWindowRegion region, bool paused)
+    {
+        lock (_order)
+        {
+            if (!client.SupportsVideoPause || !_attached || _stopping ||
+                _display?.Generation != region.Generation) return;
+            Queue(_ => VideoPauseProtocol.Change(++_pauseRevision, paused, region.DisplayId, region.Generation));
+        }
+    }
+
+    private void SyncVideoPause()
+    {
+        if (!client.SupportsVideoPause || !_attached || _stopping) return;
+        _playbackClock.SetVideoPaused(!_visible);
+        if (!_visible) Interlocked.Exchange(ref _lastSubmission, 0);
+        else Interlocked.Exchange(ref _resumeAt, Stopwatch.GetTimestamp());
+        Queue(_ => VideoPauseProtocol.Change(++_pauseRevision, !_visible));
+    }
+
     internal void SetVisible(bool visible)
     {
         lock (_order)
@@ -408,6 +431,7 @@ internal sealed partial class DesktopAttempt(SessionClient client, NativeVideoSu
             }
             _manualThumbnail = false;
             _visible = visible;
+            SyncVideoPause();
         }
         Redraw();
     }
@@ -659,7 +683,11 @@ internal sealed partial class DesktopAttempt(SessionClient client, NativeVideoSu
             client.SignInGrant is null && !client.SupportsLockedConsoleSas)
             Queue(sequence => WallpaperThumbnailProtocol.Request(_wallpaperRequest = sequence));
         using var networkEvents = frameLimit == 0 ? new ViewerNetworkSubscription(RouteProbe) : null;
-        _attached = true;
+        lock (_order)
+        {
+            _attached = true;
+            if (!_visible) SyncVideoPause();
+        }
         Task[] tasks = [
             Task.Run(Write),
             Task.Run(Read),
@@ -783,6 +811,13 @@ internal sealed partial class DesktopAttempt(SessionClient client, NativeVideoSu
             }
             switch (packet.Kind)
             {
+                case VideoPauseProtocol.Acknowledgement when client.SupportsVideoPause:
+                    if (!VideoPauseProtocol.ValidResponse(packet) || packet.Sequence <= _pauseAcknowledged ||
+                        packet.Sequence > Volatile.Read(ref _pauseRevision))
+                        throw new InvalidDataException("Invalid video pause acknowledgement");
+                    _pauseAcknowledged = packet.Sequence;
+                    PauseAcknowledgedForVerification?.Invoke(packet);
+                    break;
                 case DisplayVideoChannel.OfferKind:
                 case DisplayVideoChannel.UnavailableKind:
                     lock (_order)

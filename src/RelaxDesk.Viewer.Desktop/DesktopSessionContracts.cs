@@ -40,6 +40,8 @@ internal static class DesktopSessionContracts
     [DllImport("user32.dll")]
     private static extern bool IsWindow(nint hwnd);
     [DllImport("user32.dll")]
+    private static extern nint GetForegroundWindow();
+    [DllImport("user32.dll")]
     private static extern nint SendMessageW(nint hwnd, int message, nint key, nint flags);
 
     internal static async Task Run(string hostPath, Window window, NativeVideoSurface surface, bool udp, bool recovery)
@@ -255,6 +257,7 @@ internal static class DesktopSessionContracts
             RequestPointerSync = udp || pointer || independentMode is not null,
             RequestPointerCompression = pointer,
             RequestEncoderStatus = soakSeconds == 0,
+            RequestVideoPause = true,
             RequestVideoScaling = udp || independentMode is not null,
             RequestedInitialVideoSettings = udp || independentMode is not null ? new(30, 8_000_000, 1) : null,
             Network = recover ? NetworkMode.Auto : udp ? NetworkMode.Udp : NetworkMode.Tcp,
@@ -278,9 +281,17 @@ internal static class DesktopSessionContracts
         int keyframes = 0;
         var textResults = Channel.CreateUnbounded<(long Sequence, string Status)>();
         var displayed = Channel.CreateUnbounded<DisplaySessionInfo>();
+        var pauses = Channel.CreateUnbounded<Core.Protocol.Packet>();
+        async Task VerifyPause(bool paused, string? id = null, long generation = 0)
+        {
+            var ack = await pauses.Reader.ReadAsync(token).AsTask().WaitAsync(TimeSpan.FromSeconds(3), token);
+            if (ack != VideoPauseProtocol.Response(VideoPauseProtocol.Change(ack.Sequence, paused, id, generation)))
+                throw new IOException("Video pause acknowledgement targeted the wrong stream");
+        }
         using var attempt = new DesktopAttempt(client, surface, action => Dispatcher.UIThread.Post(action),
             state => displayed.Writer.TryWrite(state!), syncClipboard: scenario == Scenario.Bitmap)
         {
+            PauseAcknowledgedForVerification = packet => pauses.Writer.TryWrite(packet),
             ClipboardForVerification = () => new MemoryClipboard(),
             TextStatus = (sequence, status) => textResults.Writer.TryWrite((sequence, status)),
             CursorForVerification = pointer ? mode =>
@@ -316,6 +327,7 @@ internal static class DesktopSessionContracts
         };
         using var cancel = token.Register(attempt.Stop);
         var windows = new DisplayWindows(window, attempt, interactive: false);
+        windows.TrackVisibility();
         Task? running = null;
         try
         {
@@ -386,7 +398,7 @@ internal static class DesktopSessionContracts
             };
             void SendTestKeys()
             {
-                int beforeKeys = accepted;
+                int beforeKeys = accepted, beforeRouted = routed;
                 injecting = true;
                 try
                 {
@@ -394,7 +406,7 @@ internal static class DesktopSessionContracts
                     SendMessageW(surface.Handle, 0x101, 65, unchecked((int)0xc01e0001));
                 }
                 finally { injecting = false; }
-                if (accepted - beforeKeys != 2) throw new IOException("Expected one key down and one key up");
+                if (accepted - beforeKeys != 2) throw new IOException($"Expected one key down and one key up, foreground={GetForegroundWindow() == window.TryGetPlatformHandle()?.Handle} listener={surface.RichInput != null} active={window.IsActive} focus={surface.OwnsKeyboard} ready={attempt.InputReady} routed={routed - beforeRouted} accepted={accepted - beforeKeys}");
             }
             surface.RenderInvalidated = attempt.Redraw;
             running = attempt.Run();
@@ -571,6 +583,12 @@ internal static class DesktopSessionContracts
                     throw new IOException("Unexpected number of independent display recoveries");
                 if (scenario == Scenario.Independent)
                 {
+                    var child = windows.DisplayWindow(0);
+                    child.WindowState = WindowState.Minimized;
+                    await VerifyPause(true, independent.Keys.First(), first.Generation);
+                    child.WindowState = WindowState.Normal;
+                    await VerifyPause(false, independent.Keys.First(), first.Generation);
+                    Console.WriteLine("PASS independent minimize and restore acknowledged by display ID");
                     var oldBindings = Enumerable.Range(0, 2).Select(windows.IndependentInput).ToArray();
                     var low = DesktopVideoOptions.Select(RelaxDesk.Windows.Connection.ViewerPreferences.OfficeDefaults, 2);
                     if (!attempt.RequestQuality(DesktopVideoOptions.Settings(low), false))
@@ -626,6 +644,16 @@ internal static class DesktopSessionContracts
                 if (restored.Generation != changed.Generation + 1 || restored.Resolution?.Original is not null ||
                     HostResolutionMenu.Target(restored)?.Bounds is not { Width: 640, Height: 360 })
                     throw new IOException("Original resolution was not presented");
+                if (GetForegroundWindow() != window.TryGetPlatformHandle()?.Handle)
+                {
+                    window.WindowState = WindowState.Minimized;
+                    await VerifyPause(true);
+                    window.WindowState = WindowState.Normal;
+                    await VerifyPause(false);
+                    while (!attempt.InputReady) await Task.Delay(20, token);
+                }
+                window.Activate();
+                await Task.Delay(100, token);
                 surface.FocusInput();
                 SendTestKeys();
                 await VerifyInput(restored.Generation);
@@ -759,17 +787,17 @@ internal static class DesktopSessionContracts
             window.Activate();
             await Task.Delay(100, token);
             window.WindowState = WindowState.Minimized;
-            attempt.SetVisible(false);
+            await VerifyPause(true);
             if (attempt.RefreshScreen()) throw new IOException("Hidden refresh accepted");
             int hidden = attempt.Submitted;
             await Task.Delay(150, token);
             if (attempt.Submitted != hidden || attempt.TryInput(new("key", VirtualKey: 65)))
                 throw new IOException("Hidden target advanced presentation or accepted input");
             window.WindowState = WindowState.Normal;
-            attempt.SetVisible(true);
+            await VerifyPause(false);
             window.Activate();
             while (!attempt.InputReady) await Task.Delay(20, token);
-            Console.WriteLine("PASS hidden presentation and input gate, restore");
+            Console.WriteLine("PASS Host video pause and resume acknowledgements, hidden presentation and input gate, restore");
             if (udp)
             {
                 attempt.SetDesktopPaused(true);

@@ -46,6 +46,7 @@ internal sealed class DisplayWindows(Window owner, DesktopAttempt attempt, bool 
         internal Task? Worker;
         internal Func<RemoteInput, bool>? Send;
         internal DisplayDecodePath Path;
+        internal bool Paused;
         internal bool Ready;
         internal bool Retired;
         internal PixelPoint Position = window.Position;
@@ -67,6 +68,34 @@ internal sealed class DisplayWindows(Window owner, DesktopAttempt attempt, bool 
     internal int Presented => _views.Count(view => view.Ready);
     internal DisplayGpuTarget Target(int index) =>
         _views[index].Target ?? throw new InvalidOperationException("Window not attached");
+
+    internal void TrackVisibility()
+    {
+        owner.PropertyChanged += VisibilityChanged;
+        UpdateVisibility();
+    }
+
+    private void VisibilityChanged(object? sender, AvaloniaPropertyChangedEventArgs e)
+    {
+        if (e.Property == Window.WindowStateProperty) UpdateVisibility();
+    }
+
+    private void UpdateVisibility()
+    {
+        if (_ended) return;
+        bool visible = owner.WindowState != WindowState.Minimized;
+        foreach (var view in _views)
+        {
+            bool minimized = view.Window.WindowState == WindowState.Minimized;
+            if (view.Target is { Closing: false } && view.Window.IsVisible && !minimized) visible = true;
+            if (view.Stream is not { IsCancellationRequested: false } || !view.Ready || minimized == view.Paused) continue;
+            view.Paused = minimized;
+            attempt.SetDisplayPaused(view.Region, minimized);
+        }
+        attempt.SetVisible(visible);
+    }
+
+    internal Window DisplayWindow(int index) => _views[index].Window;
 
     internal void Open(DisplaySessionInfo state, IReadOnlyDictionary<string, Layout>? restore = null)
     {
@@ -102,6 +131,7 @@ internal sealed class DisplayWindows(Window owner, DesktopAttempt attempt, bool 
             };
             if (layout is not null) window.Position = layout.Position;
             var view = new View(window, video, region);
+            window.PropertyChanged += VisibilityChanged;
             window.PositionChanged += (_, _) => view.RememberBounds();
             window.SizeChanged += (_, _) => view.RememberBounds();
             _views.Add(view);
@@ -116,6 +146,7 @@ internal sealed class DisplayWindows(Window owner, DesktopAttempt attempt, bool 
             window.Show(owner);
             view.RememberBounds();
             if (layout is not null) window.WindowState = layout.State;
+            UpdateVisibility();
         }
     }
 
@@ -206,6 +237,7 @@ internal sealed class DisplayWindows(Window owner, DesktopAttempt attempt, bool 
                             firstPresentation = Stopwatch.GetTimestamp();
                             view.Ready = true;
                             view.Send = send;
+                            UpdateVisibility();
                             if (!interactive) return;
                             surface.PreparePointerAction = keepHeld => view.Ready && view.Window.IsActive ?
                                 attempt.PreparePointerModifiers(keepHeld) : null;
@@ -235,6 +267,7 @@ internal sealed class DisplayWindows(Window owner, DesktopAttempt attempt, bool 
                     binding.Cancel();
                     if (view.Ready && view.Window.IsActive) attempt.Release();
                     view.Ready = false;
+                    view.Paused = false;
                     view.Send = null;
                     surface.RichInput = null;
                     surface.PointerMove = null;
@@ -317,7 +350,9 @@ internal sealed class DisplayWindows(Window owner, DesktopAttempt attempt, bool 
         if (view.Retired) return;
         view.Retired = true;
         attempt.RemoveCursorTarget(view.Video.Surface);
+        view.Window.PropertyChanged -= VisibilityChanged;
         _views.Remove(view);
+        UpdateVisibility();
         CountChanged?.Invoke();
         Publish();
         view.Window.Content = null;
@@ -333,6 +368,7 @@ internal sealed class DisplayWindows(Window owner, DesktopAttempt attempt, bool 
     internal async Task End()
     {
         _ended = true;
+        owner.PropertyChanged -= VisibilityChanged;
         foreach (var view in _views.ToArray())
         {
             Retire(view);
