@@ -21,6 +21,7 @@ internal sealed partial class SessionWindow
     private readonly Popup _floating = new() { Placement = PlacementMode.BottomEdgeAlignedLeft, IsLightDismissEnabled = false };
     private readonly DispatcherTimer _collapse = new() { Interval = TimeSpan.FromSeconds(1) };
     private readonly DispatcherTimer _reveal = new() { Interval = TimeSpan.FromMilliseconds(200) };
+    private double ToolbarHeight => _hud.IsVisible ? 82 : 40;
     private double _toolbarPosition = .5;
     private bool _toolbarActive;
 
@@ -52,7 +53,7 @@ internal sealed partial class SessionWindow
         {
             _pin.Content = Glyph(_pin.IsChecked == true ? "\uE840" : "\uE718", 15);
             ToolTip.SetTip(_pin, Strings.Get(_pin.IsChecked == true ? "Ui.SessionToolbar.Text147" : "Ui.SessionToolbar.Text157"));
-            _chrome.Height = 40;
+            _chrome.Height = ToolbarHeight;
             ScheduleCollapse();
         };
         _collapse.Tick += (_, _) =>
@@ -64,17 +65,17 @@ internal sealed partial class SessionWindow
         _reveal.Tick += (_, _) =>
         {
             _reveal.Stop();
-            if (_chrome.IsPointerOver) _chrome.Height = 40;
+            if (_chrome.IsPointerOver) _chrome.Height = ToolbarHeight;
         };
         _chrome.PointerEntered += (_, _) =>
         {
             _collapse.Stop();
             _current?.Release();
-            if (_chrome.Height < 40) _reveal.Start();
+            if (_chrome.Height < ToolbarHeight) _reveal.Start();
         };
         _chrome.PointerExited += (_, _) => { _reveal.Stop(); ScheduleCollapse(); };
         _sessionMenu.Closed += (_, _) => ScheduleCollapse();
-        _video.FocusToolbar = () => { _collapse.Stop(); _chrome.Height = 40; menu.Focus(); };
+        _video.FocusToolbar = () => { _collapse.Stop(); _chrome.Height = ToolbarHeight; menu.Focus(); };
         _endpoint.Cursor = new Cursor(StandardCursorType.SizeWestEast);
         ToolTip.SetTip(_endpoint, Strings.Get("Ui.SessionToolbar.Text190"));
         double? origin = null;
@@ -108,9 +109,18 @@ internal sealed partial class SessionWindow
         var commands = new StackPanel { Orientation = Orientation.Horizontal, Children = { menu, minimize, full, _stop } };
         DockPanel.SetDock(commands, Dock.Right);
         DockPanel.SetDock(_pin, Dock.Left);
-        _chrome.Child = new DockPanel { Children = { _pin, commands, _endpoint } };
+        _chrome.Child = new StackPanel
+        {
+            Children = { new DockPanel { Height = 39, Children = { _pin, commands, _endpoint } }, _hud }
+        };
+        _showHud.IsCheckedChanged += (_, _) =>
+        {
+            _hud.IsVisible = _showHud.IsChecked == true;
+            _chrome.Height = ToolbarHeight;
+            ScheduleCollapse();
+        };
         _chrome.ClipToBounds = true;
-        _chrome.Height = 40;
+        _chrome.Height = ToolbarHeight;
         _chrome.MaxWidth = 480;
         _chrome.Background = Brush.Parse(_palette.Surface);
         _chrome.CornerRadius = new(0, 0, 8, 8);
@@ -139,7 +149,7 @@ internal sealed partial class SessionWindow
     {
         _toolbarActive = active;
         _chrome.IsVisible = active;
-        _chrome.Height = 40;
+        _chrome.Height = ToolbarHeight;
         _endpoint.Text = _selectedLogin?.Name ?? (_draftRelay is not null ? Strings.Get("Desktop.Relay") : _host.Text);
         if (!active) _sessionMenu.Hide();
         PlaceToolbar();
@@ -162,7 +172,7 @@ internal sealed partial class SessionWindow
     {
         _collapse.Stop();
         _reveal.Stop();
-        _chrome.Height = 40;
+        _chrome.Height = ToolbarHeight;
         bool overlay = _toolbarActive && WindowState == WindowState.FullScreen;
         _status.IsVisible = !overlay;
         if (overlay == _floating.IsOpen) return;

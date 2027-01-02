@@ -205,7 +205,7 @@ internal sealed partial class SessionWindow : Window
         var controls = new StackPanel { Spacing = 6, Children =
         {
             sendShortcut, _secureAttention, sendText, _screens, zoom, quality, refresh, _capturePreview,
-            _transfer, _cancelTransfer, audio, _microphoneButton, _micDevices.Button, _muteMic, _micGain, _statistics
+            _transfer, _cancelTransfer, audio, _microphoneButton, _micDevices.Button, _muteMic, _micGain, _statistics, _showHud
         }};
         var bar = BuildToolbar(full, controls);
         DockPanel.SetDock(bar, Dock.Top);
