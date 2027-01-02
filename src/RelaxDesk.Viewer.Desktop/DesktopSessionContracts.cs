@@ -1,3 +1,4 @@
+using Avalonia;
 using RelaxDesk.Core.Media;
 using RelaxDesk.Core.Clipboard;
 using RelaxDesk.Core.Audio;
@@ -619,9 +620,21 @@ internal static class DesktopSessionContracts
                 throw new IOException("Unexpected status-only microphone result");
             Console.WriteLine("PASS unavailable microphone query without capture");
             if (first.Selected != "all") throw new IOException("Synthetic fixture requires an all-display canvas");
+            var area = new PixelRect(-1920, -120, 1920, 1040);
+            var cascade = Enumerable.Range(0, 3).Select(i =>
+                DisplayWindows.InitialLayout(new(-1850, -80), area, 1.5, i, 3)).ToArray();
+            if (cascade[0].Position != new PixelPoint(-1796, -26) ||
+                cascade[2].Position != new PixelPoint(-1688, 82) || cascade[0].Size != new Size(624, 441))
+                throw new IOException("Mixed DPI display cascade changed");
+            var compact = DisplayWindows.InitialLayout(new(3000, 2000), new(-800, 0, 800, 600), 2, 2, 3);
+            if (compact.Position != new PixelPoint(-800, 0) || compact.Size != new Size(384, 261))
+                throw new IOException("Display window escaped compact work area");
+            var ownerActive = window.IsActive;
             windows.Open(first);
             if (windows.Count != 3) throw new IOException("Missing shared display windows");
             while (windows.Presented != 3) await Task.Delay(20, token);
+            if (ownerActive && !window.IsActive) throw new IOException("Display windows stole keyboard focus");
+            Console.WriteLine("PASS display cascade at 150% and compact 200% with negative origins");
             var layout = windows.SaveLayout();
             var targets = Enumerable.Range(0, 3).Select(windows.Target).ToArray();
             var handles = targets.Select(target => target.Hwnd).ToArray();

@@ -1,6 +1,7 @@
 using Avalonia;
 using Avalonia.Controls;
 using RelaxDesk.Core.Display;
+using RelaxDesk.Core.Localization;
 using RelaxDesk.Windows.Viewer;
 
 namespace RelaxDesk.Viewer.Desktop;
@@ -9,6 +10,23 @@ namespace RelaxDesk.Viewer.Desktop;
 internal sealed class DisplayWindows(Window owner, DesktopAttempt attempt, bool interactive = true)
 {
     internal sealed record Layout(PixelPoint Position, Size Size, WindowState State);
+
+    internal static Layout InitialLayout(PixelPoint origin, PixelRect area, double scale, int index, int count)
+    {
+        // WPF requests a 640 x 480 outer window. Avalonia sizes the client area.
+        var size = new Size(Math.Clamp(Math.Floor(area.Width / scale) - 16, 144, 624),
+            Math.Clamp(Math.Floor(area.Height / scale) - 39, 81, 441));
+        int spareX = Math.Max(0, area.Width - (int)Math.Ceiling((size.Width + 16) * scale));
+        int spareY = Math.Max(0, area.Height - (int)Math.Ceiling((size.Height + 39) * scale));
+        int offset = (int)Math.Round(36 * scale);
+        int Place(int start, int minimum, int spare)
+        {
+            int step = Math.Min(offset, spare / Math.Max(1, count - 1));
+            return Math.Clamp(start + offset, minimum, minimum + spare - step * (count - 1)) + step * index;
+        }
+        return new Layout(new PixelPoint(Place(origin.X, area.X, spareX), Place(origin.Y, area.Y, spareY)),
+            size, WindowState.Normal);
+    }
 
     internal Dictionary<string, Layout> SaveLayout() => _views
         .Where(view => !view.Retired && view.Target is { Closing: false })
@@ -46,8 +64,10 @@ internal sealed class DisplayWindows(Window owner, DesktopAttempt attempt, bool 
         if (_ended) return;
         var regions = attempt.Regions(state);
         if (regions.Length < 2) return;
-        foreach (var region in regions)
+        var screen = owner.Screens.ScreenFromWindow(owner) ?? owner.Screens.Primary;
+        for (int index = 0; index < regions.Length; index++)
         {
+            var region = regions[index];
             var layout = restore?.GetValueOrDefault(region.DisplayId);
             if (restore is not null && layout is null) continue;
             var existing = _views.Find(view => view.Region == region);
@@ -57,23 +77,20 @@ internal sealed class DisplayWindows(Window owner, DesktopAttempt attempt, bool 
                 continue;
             }
             var video = new VideoHost();
-            var bounds = region.DisplayBounds;
+            if (screen is not null && (layout is null || owner.Screens.ScreenFromPoint(layout.Position) is null))
+            {
+                var initial = InitialLayout(owner.Position, screen.WorkingArea, screen.Scaling, index, regions.Length);
+                layout = layout is null ? initial : layout with { Position = initial.Position };
+            }
             var window = new Window
             {
-                Title = $"RelaxDesk · {region.DisplayId}",
-                Content = video,
-                Width = Math.Clamp(bounds.Width * .65, 300, 1024),
-                Height = Math.Clamp(bounds.Height * .65, 240, 768),
-                MinWidth = 180, MinHeight = 120
+                Title = Strings.Format("Viewer.DisplayWindowTitle", region.DisplayId),
+                Content = video, ShowActivated = false,
+                Width = layout?.Size.Width ?? 624, Height = layout?.Size.Height ?? 441,
+                MinWidth = 144, MinHeight = 81,
+                WindowStartupLocation = layout is null ? WindowStartupLocation.CenterOwner : WindowStartupLocation.Manual
             };
-            if (layout is not null)
-            {
-                window.Width = layout.Size.Width;
-                window.Height = layout.Size.Height;
-                if (owner.Screens.ScreenFromPoint(layout.Position) is not null)
-                    window.Position = layout.Position;
-                else window.WindowStartupLocation = WindowStartupLocation.CenterOwner;
-            }
+            if (layout is not null) window.Position = layout.Position;
             var view = new View(window, video, region);
             window.PositionChanged += (_, _) => view.RememberBounds();
             window.SizeChanged += (_, _) => view.RememberBounds();
