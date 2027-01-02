@@ -76,6 +76,7 @@
             <TextBlock x:Name="_deviceIdLabel" FontWeight="SemiBold" />
             <TextBox x:Name="_device" MaxLength="9" />
             <Button x:Name="_lookupButton" HorizontalAlignment="Right" />
+            <SelectableTextBlock x:Name="_lookupResult" TextWrapping="Wrap" IsVisible="False" />
           </StackPanel>
 
           <Expander x:Name="_settingsExpander" HorizontalAlignment="Stretch">

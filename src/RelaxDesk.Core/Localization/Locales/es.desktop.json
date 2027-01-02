@@ -94,6 +94,7 @@
     "Desktop.ViewerWarning": "Tomar el control desconectará al cliente RelaxDesk que controla este equipo.",
     "Desktop.Takeover": "¿Tomar el control de la sesión actual?",
     "Desktop.ConfirmTakeover": "Desconectar y tomar el control",
+    "Desktop.RelayPinMismatch": "Las huellas SHA-256 del directorio y del host no coinciden. Se detuvo la conexión. Verifica la huella en el host, registra el dispositivo de nuevo y repite la búsqueda.\nDirectorio  {0}\nHost  {1}",
     "Desktop.VerifyPin": "Verifica cada carácter de la huella SHA-256 del host por un canal de confianza",
     "Desktop.RememberOtp": "Pedir al host que recuerde este dispositivo",
     "Desktop.Otp": "Introduce el código de un solo uso",

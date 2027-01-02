@@ -20,6 +20,7 @@ internal sealed partial class RelayEditor : Window
     private readonly Func<string, string, string, Window, CancellationToken, Task<bool>> _confirm;
     private readonly CancellationTokenSource _lifetime = new();
     private DeviceDirectorySettings? _draft;
+    private DeviceRelayTarget? _resolved;
     private DeviceDirectorySettings[] _saved = [];
     private DeviceDirectorySettings[] _choices = [];
     private bool _busy;
@@ -42,7 +43,12 @@ internal sealed partial class RelayEditor : Window
         _closeButton.Content = Strings.Get("Common.Cancel");
         _closeButton.Click += (_, _) => Close();
         _useDevice.IsVisible = _footerSave.IsVisible = lookup;
-        WireAction(_useDevice, "UseDevice", Lookup);
+        _useDevice.Content = D("UseDevice");
+        _useDevice.Click += (_, _) => UseDevice();
+        _device.TextChanging += (_, _) => ResetLookup();
+        _proxy.IsCheckedChanged += (_, _) => ResetLookup();
+        ResetLookup();
+        _saveButton.IsVisible = !lookup;
         WireAction(_footerSave, "Save", Save);
         _savedServersLabel.Text = D("SavedServers");
         _addButton.Content = D("AddServer");
@@ -106,6 +112,7 @@ internal sealed partial class RelayEditor : Window
             if (_busy) return;
             _busy = true;
             _form.IsEnabled = false;
+            _footerSave.IsEnabled = _useDevice.IsEnabled = false;
             _status.Text = "";
             try { await action(_lifetime.Token); }
             catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
@@ -122,7 +129,11 @@ internal sealed partial class RelayEditor : Window
             {
                 _busy = false;
                 if (_lifetime.IsCancellationRequested) _lifetime.Dispose();
-                else _form.IsEnabled = true;
+                else
+                {
+                    _form.IsEnabled = _footerSave.IsEnabled = true;
+                    _useDevice.IsEnabled = _resolved is not null;
+                }
             }
         };
     }
@@ -141,6 +152,7 @@ internal sealed partial class RelayEditor : Window
 
     private void ShowAdd(bool adding)
     {
+        ResetLookup();
         _adding = adding;
         _form.Children[0].IsVisible = !adding;
         _add.IsVisible = adding;
@@ -151,6 +163,7 @@ internal sealed partial class RelayEditor : Window
 
     private void SelectServer()
     {
+        ResetLookup();
         _customAdmin.IsChecked = false;
         _admin.Text = "";
         _device.Text = _invite.Text = _status.Text = "";
@@ -268,8 +281,22 @@ internal sealed partial class RelayEditor : Window
         await RefreshAccess(token);
     }
 
+    private void ResetLookup()
+    {
+        _resolved = null;
+        _lookupResult.Text = "";
+        _lookupResult.IsVisible = _useDevice.IsEnabled = false;
+    }
+
+    private void UseDevice()
+    {
+        if (!_busy && _resolved is { } target && target.Directory == Selected &&
+            target.DeviceId == _device.Text?.Trim()) Close(target);
+    }
+
     private async Task Lookup(CancellationToken token)
     {
+        ResetLookup();
         if (Selected is not { } server) return;
         string id = _device.Text?.Trim() ?? "";
         if (!DeviceDirectoryProtocol.IsDeviceId(id)) { _status.Text = D("InvalidId"); return; }
@@ -278,10 +305,12 @@ internal sealed partial class RelayEditor : Window
         var result = await client.Lookup(id, token);
         token.ThrowIfCancellationRequested();
         if (result is null) { _status.Text = D("NotOnline"); return; }
-        if (!await _confirm(D("Lookup"), $"{D("LookupFound")}\n{result.DeviceId}\n{result.HostFingerprint}",
-            D("UseDevice"), this, token)) { _status.Text = ""; return; }
-        token.ThrowIfCancellationRequested();
-        Close(new DeviceRelayTarget(server, result.DeviceId, result.HostFingerprint));
+        if (server != Selected || id != _device.Text?.Trim()) return;
+        _status.Text = "";
+        _resolved = new(server, result.DeviceId, result.HostFingerprint);
+        _lookupResult.Text = $"{D("LookupFound")}\n{result.DeviceId}\n{result.HostFingerprint}";
+        _lookupResult.IsVisible = true;
+        _useDevice.IsEnabled = !_busy;
     }
 
     private async Task Save(CancellationToken token)

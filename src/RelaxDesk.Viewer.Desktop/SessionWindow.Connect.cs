@@ -64,6 +64,7 @@ internal sealed partial class SessionWindow
         _password.Text = "";
         var user = _user.Text?.Trim() ?? "";
         DeviceRelayTarget? route = null;
+        string? relayMismatch = null;
         string? approved = null;
         _lifetime = lifetime;
         _disconnecting = false;
@@ -143,9 +144,9 @@ internal sealed partial class SessionWindow
         {
             _terminalNotice = error is RemoteSessionEndedException;
             if (!_terminalNotice)
-                _lastErrorDetails = ConnectionErrorDetails.Capture(error, "connect", log?.ActivityId);
+                _lastErrorDetails = ConnectionErrorDetails.Capture(error, relayMismatch is null ? "connect" : "authenticating", log?.ActivityId);
             log?.Record(SessionEvent.Failed, error);
-            _status.Text = DescribeConnectionError(error);
+            _status.Text = relayMismatch ?? DescribeConnectionError(error);
             if (smoke is not null) Console.Error.WriteLine(error.GetType().Name + " " + error.StackTrace);
             return 1;
         }
@@ -414,14 +415,20 @@ internal sealed partial class SessionWindow
                         throw new System.Security.Authentication.AuthenticationException("Relay identity changed");
                     bool StillSelected() => !usingPending ||
                         _library.PendingPassword(LoadLogin(), _selectedLogin, user) == password;
-                    async Task<bool> ConfirmFirstContact(string presented, CancellationToken ct) =>
-                        await Confirm(presented, ct) && StillSelected();
+                    async Task<bool> ConfirmFirstContact(string presented, CancellationToken ct)
+                    {
+                        if (route is not null && !route.MatchesFingerprint(presented))
+                        {
+                            relayMismatch = Strings.Format("Desktop.RelayPinMismatch", route.HostFingerprint, presented);
+                            return false;
+                        }
+                        return await Confirm(presented, ct) && StillSelected();
+                    }
                     string? deviceCredential = null;
                     try { deviceCredential = PasswordLoginSettings.ReadDeviceCredential(endpoint.ToString()); }
                     catch (Exception error) when (CredentialError(error)) { }
                     await client.ConnectWithPassword(host, port, pin, user, password,
-                        (presented, ct) => route is not null && !route.MatchesFingerprint(presented)
-                            ? Task.FromResult(false) : Dispatcher.UIThread.InvokeAsync(() => ConfirmFirstContact(presented, ct)),
+                        (presented, ct) => Dispatcher.UIThread.InvokeAsync(() => ConfirmFirstContact(presented, ct)),
                         attempt.Token, reconnectOnly: approved is not null,
                         confirmTakeover: approved is not null ? null : ct => ConfirmTakeover(attempt, false, ct),
                         confirmRdpTakeover: approved is not null ? null : ct => ConfirmTakeover(attempt, true, ct),

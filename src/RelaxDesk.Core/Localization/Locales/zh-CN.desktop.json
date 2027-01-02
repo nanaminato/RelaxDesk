@@ -94,6 +94,7 @@
     "Desktop.ViewerWarning": "接管将断开当前正在控制这台电脑的 RelaxDesk 客户端。",
     "Desktop.Takeover": "是否接管已有会话？",
     "Desktop.ConfirmTakeover": "断开现有连接并接管",
+    "Desktop.RelayPinMismatch": "目录记录与 Host 实际出示的 SHA-256 指纹不一致，已停止连接。请在被控端核对指纹并重新发布设备，再查询设备 ID。\n目录  {0}\nHost  {1}",
     "Desktop.VerifyPin": "请通过可信渠道逐字核对主机 SHA-256 指纹",
     "Desktop.RememberOtp": "请求主机记住此设备",
     "Desktop.Otp": "输入动态验证码",
