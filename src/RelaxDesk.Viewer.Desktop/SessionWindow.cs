@@ -238,7 +238,8 @@ internal sealed partial class SessionWindow : Window
         }};
         var bar = BuildToolbar(full, controls, details);
         DockPanel.SetDock(bar, Dock.Top);
-        Content = new DockPanel { Children = { bar, new Grid { Children = { home, BuildViewport() } } } };
+        var workspace = new DockPanel { Children = { bar, new Grid { Children = { home, BuildViewport() } } } };
+        Content = workspace;
         _connect.Click += async (_, _) =>
         {
             if (_editing && !await SaveEditor()) return;
@@ -265,18 +266,30 @@ internal sealed partial class SessionWindow : Window
             if (_editing && _selectedLogin is { } profile) Title = profile.Name + " — RelaxDesk";
             DetachEditorForSession();
             ClearWallpapers();
-            if (WindowState == WindowState.Normal && Width < 880)
+            void ShowDesktop()
             {
-                Width = 1120;
-                Height = 740;
+                home.IsVisible = false;
+                Content = workspace;
+                if (WindowState == WindowState.Normal && Width < 880)
+                {
+                    Width = 1120;
+                    Height = 740;
+                }
+                if (_startFull.IsChecked == true) WindowState = WindowState.FullScreen;
+                ShowZoom(_draft.Zoom);
+                quality.SelectedIndex = -1;
+                SetToolbar(true);
+                audio.IsVisible = true;
             }
-            home.IsVisible = false;
-            if (_startFull.IsChecked == true) WindowState = WindowState.FullScreen;
-            ShowZoom(_draft.Zoom);
-            quality.SelectedIndex = -1;
-            SetToolbar(true);
-            audio.IsVisible = true;
-            var session = Connect(endpoint?.Address ?? "", endpoint?.Port ?? 48200, null);
+            Action? authorized = null;
+            if (_managerOwner is not null && _selectedLogin is { } device)
+            {
+                _status.Text = Strings.Get("Viewer.StatusConnecting");
+                ShowConnectionCard(device, connecting: true);
+                authorized = ShowDesktop;
+            }
+            else ShowDesktop();
+            var session = Connect(endpoint?.Address ?? "", endpoint?.Port ?? 48200, null, authorized);
             _managerOwner?.UpdateBadges();
             var outcome = await session;
             _managerOwner?.UpdateBadges();
@@ -299,7 +312,8 @@ internal sealed partial class SessionWindow : Window
             _screens.Children.Clear();
             if (_closing) Close();
             else if (outcome != 0 && !_terminalNotice && _managerOwner is not null && _selectedLogin is { } failed)
-                ShowConnectionFailure(failed);
+                ShowConnectionCard(failed, connecting: false);
+            else Content = workspace;
         };
         _stop.Click += (_, _) => Disconnect();
         Closing += (_, e) =>
@@ -447,7 +461,7 @@ internal sealed partial class SessionWindow : Window
         else _lifetime?.Cancel();
     }
 
-    private async Task<int> Connect(string host, int port, SmokeRequest? smoke)
+    private async Task<int> Connect(string host, int port, SmokeRequest? smoke, Action? authorized = null)
     {
         using var lifetime = new CancellationTokenSource();
         await using var log = smoke is null ? new DesktopSessionLog(_library) : null;
@@ -860,6 +874,12 @@ internal sealed partial class SessionWindow : Window
                     if (host != "127.0.0.1" || smoke.Frames is < 1 or > 1800 ||
                         string.IsNullOrEmpty(smoke.Fingerprint) || string.IsNullOrEmpty(smoke.Token)) throw new InvalidDataException();
                     await client.Connect(host, port, smoke.Fingerprint, smoke.Token, attempt.Token);
+                }
+                if (authorized is not null)
+                {
+                    attempt.Token.ThrowIfCancellationRequested();
+                    authorized();
+                    authorized = null;
                 }
                 await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
                 await attempt.Run();

@@ -88,6 +88,9 @@ internal sealed partial class SessionWindow
                     else if (loginGeneration == 0 || loginGeneration == window._video.Surface.Generation) throw new IOException("Missing sign-in desktop");
                     if (!inputMarker && !zoomChanged)
                     {
+                        if (!window._toolbarActive || window._video.Surface.Handle == 0 ||
+                            window.GetVisualDescendants().OfType<ProgressBar>().Any(bar => bar.IsEffectivelyVisible))
+                            throw new IOException("Login card did not transition to the authorized desktop");
                         window._customZoom.Text = "137";
                         window._applyZoom.RaiseEvent(new(Button.ClickEvent));
                         if (library.Load().Single().Preferences.Zoom != 137 || window._view.Zoom != 137)

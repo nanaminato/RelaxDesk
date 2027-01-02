@@ -228,11 +228,51 @@ internal sealed partial class SessionWindow
         using var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
         listener.Start();
         var port = ((System.Net.IPEndPoint)listener.LocalEndpoint).Port;
-        var saved = library.SaveProfile(null, new SavedComputer(Guid.NewGuid(), "Failure fixture",
-            new("127.0.0.1", port), null, "viewer", ViewerPreferences.OfficeDefaults, null, false, DateTimeOffset.UtcNow));
+        var pin = new string('B', 64);
+        var saved = library.Remember(new("127.0.0.1", port), "viewer", pin, null);
+        var sample = DesktopLibraryContracts.WallpaperSample();
+        library.SetWallpapers(true);
+        if (!library.SaveWallpaper(saved.Id, pin, sample, Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(sample))))
+            throw new IOException("Unable to stage test preview");
         manager._managerPage = Page.All;
         manager._search.Text = "";
         manager.RefreshDevices();
+        manager.OpenDevice(saved);
+        async Task CancelPendingLogin()
+        {
+            var child = manager._sessions[saved.Id];
+            child._network.SelectedIndex = 1;
+            child._startFull.IsChecked = true;
+            child._password.Text = Guid.NewGuid().ToString("N");
+            child._connect.RaiseEvent(new(Button.ClickEvent));
+            using var peer = await listener.AcceptTcpClientAsync(timeout.Token);
+            await peer.GetStream().ReadExactlyAsync(new byte[5], timeout.Token);
+            await Task.Delay(150, timeout.Token);
+            var controls = child.GetVisualDescendants().ToArray();
+            var cancel = controls.OfType<Button>().Single(button => button.IsEffectivelyVisible);
+            var ring = controls.OfType<Avalonia.Controls.Shapes.Arc>().Single();
+            var rotation = (Avalonia.Media.RotateTransform)ring.RenderTransform!;
+            var text = controls.OfType<TextBlock>().Select(item => item.Text).ToArray();
+            if (child.WindowState == WindowState.FullScreen || child._toolbarActive ||
+                child._video.Surface.Handle != 0 || child._current?.InputReady != false ||
+                !cancel.IsCancel || !Equals(cancel.Content, Strings.Get("Common.Cancel")) ||
+                !text.Contains(saved.Name) || !text.Contains(saved.Endpoint!.ToString()) || !text.Contains(child._status.Text) ||
+                !controls.OfType<ProgressBar>().Any(bar => bar.IsEffectivelyVisible && bar.IsIndeterminate))
+                throw new IOException("Incorrect pending login card or early remote controls");
+            while (child._images.Count == 0) await Task.Delay(20, timeout.Token);
+            var initial = rotation.Angle;
+            await Task.Delay(120, timeout.Token);
+            if (rotation.Angle == initial) throw new IOException("Connection indicator did not animate");
+            cancel.RaiseEvent(new(Button.ClickEvent));
+            while (child.IsVisible) await Task.Delay(25, timeout.Token);
+            var stopped = rotation.Angle;
+            await Task.Delay(120, timeout.Token);
+            if (rotation.Angle != stopped || child._images.Count != 0 || manager._sessions.ContainsKey(saved.Id) || child._lifetime is not null ||
+                child._current is not null || child._connectionFailed)
+                throw new IOException("Cancel retained a login, animation or failure window");
+            Console.WriteLine("PASS pending card, delayed fullscreen and video, cancel and animation teardown");
+        }
+        await CancelPendingLogin();
         manager.OpenDevice(saved);
         async Task Fail(string action)
         {
@@ -240,10 +280,18 @@ internal sealed partial class SessionWindow
             child._network.SelectedIndex = 1;
             child._password.Text = Guid.NewGuid().ToString("N");
             child._connect.RaiseEvent(new(Button.ClickEvent));
+            Image previous;
             using (var peer = await listener.AcceptTcpClientAsync(timeout.Token))
+            {
                 await peer.GetStream().ReadExactlyAsync(new byte[5], timeout.Token);
+                while (child._images.Count == 0) await Task.Delay(20, timeout.Token);
+                previous = child._images.Single().Target;
+            }
             while (!child._connectionFailed) await Task.Delay(25, timeout.Token);
             await Task.Delay(100, timeout.Token);
+            while (child._images.Count == 0) await Task.Delay(20, timeout.Token);
+            if (previous.Source is not null || child._images.Single().Target.Source is null)
+                throw new IOException("Failure card retained the previous preview or lost its own");
             var controls = child.GetVisualDescendants().OfType<Button>().ToArray();
             if (child._current is not null || child._lifetime is not null || child._video.Surface.Handle != 0 ||
                 manager._badges.Single(pair => pair.Key.Id == saved.Id).Value.Text != Label("Failed") ||
@@ -254,7 +302,7 @@ internal sealed partial class SessionWindow
             if (action == "Forget") library.Forget(saved);
             controls.Single(button => Equals(button.Content, Label(action == "Forget" ? "Retry" : action)))
                 .RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
-            if (child.IsVisible) throw new IOException("Old failure window retained");
+            if (child.IsVisible || child._images.Count != 0) throw new IOException("Old failure window retained");
         }
         await Fail("Retry");
         saved = library.Load().Single(item => item.Id == saved.Id);
