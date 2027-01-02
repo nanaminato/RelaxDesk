@@ -503,3 +503,9 @@ Release win-x64、--saved-editor-contracts、--session-contracts、登录重连�
 按 WPF 的协商结果选择首帧呈现路径，纯 Deflate、4:4:4 和已协商的智能文字精修使用位图呈现。H.264 4:4:4 按本机能力协商六线程，解码器使用协商结果。请求智能文字精修但未协商成功时在已呈现画面诊断中提示回退。
 
 Release win-x64、五语言和 TCP/TLS --session-contracts 通过。回环合成 Host 实测纯无损呈现 DeflateBgraDelta，精修请求呈现普通 H264 且诊断正确。VideoHostSession.Handshake.cs 仅在纯 deflate 列表加入 LosslessRgbTiles，后续精修要求同时存在 h264 与该标记，当前条件互斥。此次未改变共享 Host 或 WPF 默认协商。精修成功路径仅检查模拟能力列表的呈现选择，未验证真实精修帧或物理 4:4:4 编解码。
+
+### 阶段一 · 设备菜单与会话中编辑
+
+管理器支持 Ctrl+F 选中搜索内容、Esc 先清搜索再关详情、F5 刷新及 Shift+F10 或菜单键打开设备菜单。设备菜单按 WPF 顺序排列，按会话状态显示取消连接或断开连接，保留单独删除凭据入口。已有连接时编辑窗口单独归属管理器，取消编辑保持原会话，保存并连接复用已有会话。
+
+Release win-x64、--saved-editor-contracts、五语言审计通过。真实 WPF 条目只在隔离库回填，源文件字节不变。快捷键测试覆盖 Ctrl+F、Esc 和 Shift+F10。回环 TLS 等待期间从设备菜单打开编辑，核对地址端口、临时密码隔离、取消、保存并连接未另建连接与管理器取消清理。真实双机会话与实体菜单键未人工验证。

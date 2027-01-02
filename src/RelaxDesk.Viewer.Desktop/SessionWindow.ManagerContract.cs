@@ -1,3 +1,4 @@
+using Avalonia.Input;
 using RelaxDesk.Windows.Clipboard;
 using Phase = RelaxDesk.Windows.Clipboard.ClipboardPasteProgress.Phase;
 using RelaxDesk.Core.Localization;
@@ -349,7 +350,7 @@ internal sealed partial class SessionWindow
         manager._search.Text = "";
         manager.RefreshDevices();
         manager.OpenDevice(saved);
-        async Task CancelPendingLogin()
+        async Task CancelPendingLogin(bool fromMenu = false)
         {
             var child = manager._sessions[saved.Id];
             child._network.SelectedIndex = 1;
@@ -374,7 +375,38 @@ internal sealed partial class SessionWindow
             var initial = rotation.Angle;
             await Task.Delay(120, timeout.Token);
             if (rotation.Angle == initial) throw new IOException("Connection indicator did not animate");
-            cancel.RaiseEvent(new(Button.ClickEvent));
+            if (fromMenu)
+            {
+                var card = manager._devices.Children.Cast<Grid>().Select(grid => (Button)grid.Children[0])
+                    .Single(button => button.GetVisualDescendants().OfType<TextBlock>().Any(text => text.Text == saved.Name));
+                var menu = (MenuFlyout)card.ContextFlyout!;
+                menu.ShowAt(card);
+                await Task.Delay(100, timeout.Token);
+                if (menu.Items[1] is not MenuItem { IsVisible: true } stop || !Equals(stop.Header, Strings.Get("Viewer.CancelConnection")))
+                    throw new IOException("Missing manager cancel action");
+                ((MenuItem)menu.Items[2]!).RaiseEvent(new(MenuItem.ClickEvent));
+                menu.Hide();
+                await Task.Delay(120, timeout.Token);
+                var editor = manager._sessions[Guid.Empty];
+                if (editor.Owner != manager || editor._computerName.Text != saved.Name ||
+                    editor._host.Text != saved.Endpoint!.Address || editor._port.Text != port.ToString() ||
+                    !string.IsNullOrEmpty(editor._password.Text) || manager._sessions[saved.Id] != child)
+                    throw new IOException("Editing a pending device replaced its session or copied a password");
+                editor._computerName.Text = "Unsaved";
+                editor.Close();
+                if (manager._sessions.ContainsKey(Guid.Empty) || child._lifetime is null || !child.IsVisible ||
+                    library.Load().Single(item => item.Id == saved.Id).Name != saved.Name)
+                    throw new IOException("Cancelling the editor disturbed the pending session");
+                manager.OpenDevice(saved, true);
+                editor = manager._sessions[Guid.Empty];
+                editor._connect.RaiseEvent(new(Button.ClickEvent));
+                while (editor.IsVisible) await Task.Delay(25, timeout.Token);
+                if (manager._sessions[saved.Id] != child || child._lifetime is null || listener.Pending())
+                    throw new IOException("Save and connect duplicated an active session");
+                Console.WriteLine("PASS concurrent device editor cancel and save/connect without replacing TLS session");
+                stop.RaiseEvent(new(MenuItem.ClickEvent));
+            }
+            else cancel.RaiseEvent(new(Button.ClickEvent));
             while (child.IsVisible) await Task.Delay(25, timeout.Token);
             var stopped = rotation.Angle;
             await Task.Delay(120, timeout.Token);
@@ -384,6 +416,8 @@ internal sealed partial class SessionWindow
             Console.WriteLine("PASS pending card, delayed fullscreen and video, cancel and animation teardown");
         }
         await CancelPendingLogin();
+        manager.OpenDevice(saved);
+        await CancelPendingLogin(true);
         manager.OpenDevice(saved);
         async Task Fail(string action)
         {
@@ -520,6 +554,30 @@ internal sealed partial class SessionWindow
             manager._detailId = entry.Id;
             manager.UpdateDetails();
             if (!manager._details.IsVisible) throw new InvalidOperationException("Details missing");
+            static void Press(InputElement target, Key key, KeyModifiers modifiers = KeyModifiers.None)
+            {
+                var args = new KeyEventArgs { RoutedEvent = KeyDownEvent, Key = key, KeyModifiers = modifiers };
+                target.RaiseEvent(args);
+                if (!args.Handled) throw new IOException($"Manager ignored {key}");
+            }
+            manager._search.Text = "office";
+            Press(manager, Key.F, KeyModifiers.Control);
+            if (manager._search.SelectedText != "office") throw new IOException("Search not selected");
+            Press(manager._search, Key.Escape);
+            if (manager._search.Text != "" || !manager._details.IsVisible) throw new IOException("Escape skipped search");
+            Press(manager._search, Key.Escape);
+            if (manager._detailId is not null) throw new IOException("Escape retained details");
+            await Task.Delay(100);
+            var card = (Button)((Grid)manager._devices.Children[0]).Children[0];
+            Press(card, Key.F10, KeyModifiers.Shift);
+            await Task.Delay(150);
+            var actions = (MenuFlyout)card.ContextFlyout!;
+            if (!actions.IsOpen || actions.Items[1] is not MenuItem { IsVisible: false } ||
+                actions.Items[0] is not MenuItem { IsFocused: true } ||
+                actions.Items[2] is not MenuItem editItem || !Equals(editItem.Header, Label("Edit")))
+                throw new IOException("Keyboard device menu or action order failed");
+            actions.Hide();
+            Console.WriteLine("PASS manager search, Escape priority and keyboard device menu");
             await Task.Delay(100);
             manager.Width = 560;
             library.ToggleList();

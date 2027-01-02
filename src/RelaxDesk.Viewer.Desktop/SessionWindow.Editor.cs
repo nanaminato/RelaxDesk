@@ -293,14 +293,7 @@ internal sealed partial class SessionWindow
         _save.Click += async (_, _) =>
         {
             if (!await SaveEditor()) return;
-            if (_selectedLogin is { VerifiedHostFingerprint: not null } selected &&
-                _savePassword.IsChecked == true && !string.IsNullOrEmpty(_password.Text))
-            {
-                try { _library.SetPassword(selected, _password.Text); }
-                catch (Exception error) when (CredentialError(error)) { _status.Text = Strings.Get("Desktop.SaveUnconfirmed"); return; }
-            }
-            _password.Text = "";
-            Close();
+            FinishSave();
         };
         var footer = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right, ItemSpacing = 8, LineSpacing = 4,
             Margin = new(24, 12, 24, 31), Children = { cancel, _save, _connect } };
@@ -337,6 +330,19 @@ internal sealed partial class SessionWindow
         _editorSubtitle.Foreground = Brush.Parse(_palette.Secondary);
         DockPanel.SetDock(footer, Dock.Bottom);
         return new DockPanel { Background = Brush.Parse(_palette.Layer), Children = { header, footer, scroll } };
+    }
+
+    private bool FinishSave()
+    {
+        if (_selectedLogin is { VerifiedHostFingerprint: not null } selected &&
+            _savePassword.IsChecked == true && !string.IsNullOrEmpty(_password.Text))
+        {
+            try { _library.SetPassword(selected, _password.Text); }
+            catch (Exception error) when (CredentialError(error)) { _status.Text = Strings.Get("Desktop.SaveUnconfirmed"); return false; }
+        }
+        _password.Text = "";
+        Close();
+        return true;
     }
 
     private void FillDraft(SavedComputer draft)
@@ -448,7 +454,7 @@ internal sealed partial class SessionWindow
             _status.Text = Label("Saved");
             if (_managerOwner is { } owner)
             {
-                if (_managerId != _selectedLogin.Id)
+                if (_managerId != _selectedLogin.Id && !owner._sessions.ContainsKey(_selectedLogin.Id))
                 {
                     owner._sessions.Remove(_managerId);
                     _managerId = _selectedLogin.Id;

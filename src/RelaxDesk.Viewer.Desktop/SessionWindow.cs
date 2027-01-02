@@ -204,6 +204,11 @@ internal sealed partial class SessionWindow : Window
         _connect.Click += async (_, _) =>
         {
             if (_editing && !await SaveEditor()) return;
+            if (_editing && _managerOwner is { } manager && _selectedLogin is { } edited && _managerId != edited.Id)
+            {
+                if (FinishSave()) manager.OpenDevice(edited);
+                return;
+            }
             ConnectionEndpoint? endpoint = null;
             if (_draftRelay is null && (!int.TryParse(_port.Text, out int port) ||
                 !ConnectionHistory.TryEndpoint(_host.Text?.Trim(), port, out endpoint)))
@@ -340,19 +345,17 @@ internal sealed partial class SessionWindow : Window
                 catch (Exception error) when (CredentialError(error)) { _status.Text = Strings.Get("Devices.StorageError"); }
                 RefreshDevices();
             }
-            var actions = new MenuFlyout();
-            var rename = new MenuItem { Header = Strings.Get("Devices.Rename") };
+            var rename = new MenuItem { Header = Strings.Get("Devices.Rename"), Icon = Glyph("\uE8AC", 15) };
             rename.Click += async (_, _) =>
             {
                 var name = new TextBox { Text = entry.Name, MaxLength = 96, PlaceholderText = Strings.Get("Devices.Name") };
                 if (await Prompt(Strings.Get("Devices.Rename"), "", name, CancellationToken.None, Strings.Get("Devices.Save")))
                     UpdateLabel(name.Text ?? "", entry.Favorite);
             };
-            var favorite = new MenuItem { Header = Strings.Get(entry.Favorite ? "Devices.Unfavorite" : "Devices.Favorite") };
+            var favorite = new MenuItem { Header = Strings.Get(entry.Favorite ? "Devices.Unfavorite" : "Devices.Favorite"), Icon = Glyph(entry.Favorite ? "\uE735" : "\uE734", 15) };
             favorite.Click += (_, _) => UpdateLabel(entry.Name, !entry.Favorite);
-            actions.Items.Add(rename);
-            actions.Items.Add(favorite);
-            var remove = new MenuItem { Header = Strings.Get("Desktop.Remove") };
+            MenuItem? forget = null;
+            var remove = new MenuItem { Header = Label("Delete"), Icon = Glyph("\uE74D", 15), Foreground = Brushes.IndianRed };
             remove.Click += async (_, _) =>
             {
                 if (!await Prompt(Strings.Get("Desktop.Revoke"), entry.Address, null, CancellationToken.None, Strings.Get("Desktop.Remove"))) return;
@@ -363,7 +366,7 @@ internal sealed partial class SessionWindow : Window
             };
             if (_library.HasPassword(entry))
             {
-                var forget = new MenuItem { Header = Strings.Get("Desktop.Forget") };
+                forget = new MenuItem { Header = Strings.Get("Desktop.Forget"), Icon = Glyph("\uE72E", 15) };
                 forget.Click += async (_, _) =>
                 {
                     if (!await Prompt(Strings.Get("Desktop.ForgetHint"), label, null, CancellationToken.None, Strings.Get("Desktop.DeletePassword"))) return;
@@ -371,10 +374,8 @@ internal sealed partial class SessionWindow : Window
                     catch (Exception e) when (CredentialError(e)) { _status.Text = Strings.Get("Desktop.ForgetError"); }
                     RefreshDevices();
                 };
-                actions.Items.Add(forget);
             }
-            actions.Items.Add(remove);
-            AddTile(entry, actions);
+            AddTile(entry, rename, favorite, forget, remove);
         }
         UpdateManagerLayout();
     }

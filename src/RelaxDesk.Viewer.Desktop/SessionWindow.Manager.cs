@@ -1,3 +1,5 @@
+using Avalonia.Input;
+using Avalonia.Interactivity;
 using RelaxDesk.Windows.Diagnostics;
 using Avalonia;
 using Avalonia.Controls;
@@ -203,7 +205,31 @@ internal sealed partial class SessionWindow
         }
         ActionButton("Add", () => OpenDevice(null)).Classes.Add("accent");
         ActionButton("ImportConnection", () => ConnectionFile(null));
-        ActionButton("Refresh", async () => { RefreshDevices(); await Scan(); });
+        var refresh = ActionButton("Refresh", async () => { RefreshDevices(); await Scan(); });
+        AddHandler(KeyDownEvent, (_, e) =>
+        {
+            bool devices = _managerPage != Page.Settings;
+            switch (e.Key, e.KeyModifiers)
+            {
+                case (Key.F, KeyModifiers.Control) when devices && _search.IsEffectivelyVisible:
+                    _search.Focus();
+                    _search.SelectAll();
+                    break;
+                case (Key.Escape, KeyModifiers.None) when devices && !string.IsNullOrEmpty(_search.Text):
+                    _search.Text = "";
+                    break;
+                case (Key.Escape, KeyModifiers.None) when _detailId is not null:
+                    _detailId = null;
+                    UpdateDetails();
+                    break;
+                case (Key.F5, KeyModifiers.None) when devices:
+                    refresh.RaiseEvent(new(Button.ClickEvent));
+                    break;
+                default:
+                    return;
+            }
+            e.Handled = true;
+        }, RoutingStrategies.Tunnel);
         _search.Width = 200;
         var searchIcon = Glyph("\uE721", 12);
         searchIcon.Margin = new(10, 0, 0, 0);
@@ -466,6 +492,10 @@ internal sealed partial class SessionWindow
     {
         if (_managerClosing) return;
         var id = entry?.Id ?? Guid.Empty;
+        // A modal editor can coexist with the session it edits. Keep the session keyed by
+        // device and use the temporary editor slot until the session ends or the editor closes.
+        if (edit && entry is not null && _sessions.GetValueOrDefault(id) is
+            { _lifetime: not null, _connectionFailed: false }) id = Guid.Empty;
         if (_sessions.TryGetValue(id, out var existing))
         {
             if (edit && existing._connectionFailed)
@@ -606,19 +636,42 @@ internal sealed partial class SessionWindow
         }}};
     }
 
-    private void AddTile(SavedComputer entry, MenuFlyout actions)
+    private void AddTile(SavedComputer entry, MenuItem rename, MenuItem favorite, MenuItem? forget, MenuItem remove)
     {
-        void Insert(string key, Action callback)
+        var actions = new MenuFlyout();
+        MenuItem AddAction(string key, string glyph, Action callback)
         {
-            var item = new MenuItem { Header = Label(key) };
-            if (key == "Details") actions.Opening += (_, _) => item.IsVisible = Bounds.Width >= 900;
+            var item = new MenuItem { Header = Label(key), Icon = Glyph(glyph, 15) };
             item.Click += (_, _) => callback();
-            actions.Items.Insert(0, item);
+            actions.Items.Add(item);
+            return item;
         }
-        Insert("Details", () => { _detailId = entry.Id; UpdateDetails(); });
-        Insert("ExportConnection", () => ConnectionFile(entry));
-        Insert("Edit", () => OpenDevice(entry, true));
-        Insert("CardConnect", () => OpenDevice(entry));
+        var connect = AddAction("CardConnect", "\uE7F4", () => OpenDevice(entry));
+        var disconnect = AddAction("Disconnect", "\uE711", () =>
+        {
+            if (_sessions.TryGetValue(entry.Id, out var active) && active._lifetime is not null) active.Close();
+        });
+        AddAction("Edit", "\uE713", () => OpenDevice(entry, true));
+        actions.Items.Add(rename);
+        AddAction("ExportConnection", "\uE74E", () => ConnectionFile(entry));
+        actions.Items.Add(favorite);
+        var details = AddAction("Details", "\uE946", () => { _detailId = entry.Id; UpdateDetails(); });
+        if (forget is not null) actions.Items.Add(forget);
+        actions.Items.Add(new Separator());
+        actions.Items.Add(remove);
+        bool keyboard = false;
+        actions.Opening += (_, _) =>
+        {
+            var active = _sessions.GetValueOrDefault(entry.Id);
+            disconnect.IsVisible = active?._lifetime is not null && !active._connectionFailed;
+            disconnect.Header = active?._current?.InputReady == true ? Label("Disconnect") : Strings.Get("Viewer.CancelConnection");
+            details.IsVisible = Bounds.Width >= 900;
+        };
+        actions.Opened += (_, _) =>
+        {
+            if (keyboard) connect.Focus(NavigationMethod.Tab);
+            keyboard = false;
+        };
         var badge = new TextBlock { FontSize = 12, Foreground = _list ? Brush.Parse(_palette.Secondary) : Brushes.White };
         _badges.Add(entry, badge);
         var stack = new StackPanel();
@@ -659,6 +712,14 @@ internal sealed partial class SessionWindow
         var more = new Button { Content = Glyph("\uE712"), Flyout = actions, Background = Brushes.Transparent,
             HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom, Margin = new(6, 13) };
         ToolTip.SetTip(more, Label("More"));
+        foreach (var target in new[] { tile, more })
+            target.AddHandler(KeyDownEvent, (_, e) =>
+            {
+                if (e.Key != Key.Apps && !(e.Key == Key.F10 && e.KeyModifiers.HasFlag(KeyModifiers.Shift))) return;
+                e.Handled = true;
+                keyboard = true;
+                actions.ShowAt(target);
+            }, RoutingStrategies.Tunnel);
         _devices.Children.Add(new Grid { Margin = new(0, 0, 12, 12), Children = { tile, more } });
     }
 
