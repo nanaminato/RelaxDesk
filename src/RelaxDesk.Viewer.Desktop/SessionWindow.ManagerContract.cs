@@ -38,6 +38,20 @@ internal sealed partial class SessionWindow
                     editor.Show();
                     await Task.Delay(100);
                     await CheckNumericFields(editor);
+                    editor.Width = editor.MinWidth;
+                    editor.Height = editor.MinHeight;
+                    await Task.Delay(180);
+                    foreach (Control field in new Control[] { editor._host, editor._port, editor._relayCard,
+                        editor._relaySummary, editor._clearRelay, editor._path, editor._family })
+                    {
+                        if (!field.IsEffectivelyVisible) continue;
+                        field.BringIntoView();
+                        await Task.Delay(80);
+                        var point = field.TranslatePoint(default, editor);
+                        if (point is null || field.Bounds.Width < 1 || point.Value.X < 0 ||
+                            point.Value.X + field.Bounds.Width > editor.Bounds.Width)
+                            throw new IOException($"Narrow editor clipped {field.GetType().Name}");
+                    }
                     if (editor._recentDirect.IsVisible || editor._relayCard.IsVisible != (source.Relay is not null) ||
                         editor._host.Text != (source.Endpoint?.Address ?? "") ||
                         editor._password.Text != "" || !await editor.SaveEditor())
@@ -454,6 +468,24 @@ internal sealed partial class SessionWindow
             var managerHandle = manager.TryGetPlatformHandle()?.Handle ?? throw new IOException("Missing manager HWND");
             if (IsWindowEnabled(managerHandle) || editor.Owner != manager || editor.ShowInTaskbar || editor.WindowStartupLocation != WindowStartupLocation.CenterOwner)
                 throw new IOException("Editor must open as an owned dialog");
+            if (EditorClientSize(new PixelSize(1920, 1040), 1) != new Size(608, 641) ||
+                EditorClientSize(new PixelSize(1366, 728), 1.5) != new Size(608, 446))
+                throw new IOException("Editor does not fit the scaled work area");
+            var originalSize = new Size(editor.Width, editor.Height);
+            var originalCaption = editor._connect.Content;
+            editor.Width = editor.MinWidth;
+            editor.Height = editor.MinHeight;
+            editor._connect.Content = new Border { Width = 310, Height = 18 };
+            await Task.Delay(200);
+            var save = editor._save.TranslatePoint(default, editor);
+            var connect = editor._connect.TranslatePoint(default, editor);
+            if (save is null || connect is null || save.Value.X < 0 || connect.Value.X < 0 ||
+                connect.Value.Y <= save.Value.Y || connect.Value.X + editor._connect.Bounds.Width > editor.Bounds.Width ||
+                connect.Value.Y + editor._connect.Bounds.Height > editor.Bounds.Height)
+                throw new IOException("Editor footer clipped at minimum window size");
+            editor._connect.Content = originalCaption;
+            editor.Width = originalSize.Width;
+            editor.Height = originalSize.Height;
             editor._routes.IsExpanded = true;
             editor._additional.Text = string.Join(Environment.NewLine, Enumerable.Repeat("192.0.2.1", 4));
             await Task.Delay(300);

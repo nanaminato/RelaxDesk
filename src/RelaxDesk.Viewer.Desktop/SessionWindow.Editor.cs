@@ -247,9 +247,9 @@ internal sealed partial class SessionWindow
             if (_path.SelectedIndex == (int)ConnectionPathPreference.RelayOnly) _path.SelectedIndex = 0;
             _host.Focus();
         };
-        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Children = { choose, _clearRelay } };
+        var buttons = new WrapPanel { ItemSpacing = 6, LineSpacing = 4, Children = { choose, _clearRelay } };
         DockPanel.SetDock(buttons, Dock.Right);
-        var relayHeader = new DockPanel { Children = { buttons, new TextBlock { Text = Strings.Get("Directory.RelayDevice"),
+        var relayHeader = new DockPanel { Children = { buttons, new TextBlock { Text = Strings.Get("Directory.RelayDevice"), TextWrapping = TextWrapping.Wrap,
             VerticalAlignment = VerticalAlignment.Center, FontWeight = FontWeight.SemiBold } } };
         _relayCard.Background = Brush.Parse(_palette.Surface);
         _relayCard.BorderBrush = Brush.Parse(_palette.Border);
@@ -302,8 +302,8 @@ internal sealed partial class SessionWindow
             _password.Text = "";
             Close();
         };
-        var footer = new StackPanel { HorizontalAlignment = HorizontalAlignment.Right, Orientation = Orientation.Horizontal,
-            Margin = new(24, 12, 24, 31), Spacing = 8, Children = { cancel, _save, _connect } };
+        var footer = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right, ItemSpacing = 8, LineSpacing = 4,
+            Margin = new(24, 12, 24, 31), Children = { cancel, _save, _connect } };
         foreach (var button in new[] { cancel, _save, _resetPin, choose, _clearRelay })
         {
             button.Background = Brush.Parse(_palette.Button);

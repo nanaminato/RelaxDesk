@@ -517,12 +517,23 @@ internal sealed partial class SessionWindow
         };
         if (child._editing)
         {
+            if (Screens.ScreenFromWindow(this) is { } screen)
+            {
+                var size = EditorClientSize(screen.WorkingArea.Size, screen.Scaling);
+                child.Width = size.Width;
+                child.Height = size.Height;
+            }
             child.ShowInTaskbar = false;
             child.WindowStartupLocation = WindowStartupLocation.CenterOwner;
             _ = child.ShowDialog(this);
         }
         else child.Show();
     }
+
+    // WPF sizes the outer window to 624 × 680 DIP. Avalonia sizes the client area.
+    private static Size EditorClientSize(PixelSize workArea, double scaling) =>
+        new(Math.Clamp(Math.Floor(workArea.Width / scaling) - 16, 490, 608),
+            Math.Clamp(Math.Floor(workArea.Height / scaling) - 39, 390, 641));
 
     private void DetachEditorForSession()
     {
