@@ -690,6 +690,10 @@ internal sealed partial class SessionWindow : Window
                 FrameForVerification = _weakProbe is null ? null : _weakProbe.Frame,
                 PongForVerification = _weakProbe is null ? null : _weakProbe.Pong,
                 AutomaticCeiling = requested.AutomaticVideoQuality ? client.RequestedInitialVideoSettings : null,
+                ResolutionFailed = () =>
+                {
+                    if (_current == active && active is not null) _ = ResolutionDialog(this, null, active.Token);
+                },
                 RemoteFilesAvailable = () =>
                 {
                     if (_current != active || active?.Files?.Enabled != true || !_transfer.IsEnabled) return;
@@ -903,19 +907,11 @@ internal sealed partial class SessionWindow : Window
                 _managerOwner?.UpdateBadges();
                 ToolTip.SetTip(_stop, Strings.Get("Desktop.Disconnect"));
                 RefreshMicrophone();
-                windows!.CloseAll();
+                windows!.CountChanged = null;
+                windows.CloseAll();
                 _screens.Children.Clear();
                 if (selection?.Presented(state, RememberDisplay) is { } restore &&
                     active.Select(restore, state.Generation)) return;
-                if (active.Regions(state).Length > 1)
-                {
-                    var separate = new Button { Content = Strings.Get("Desktop.Separate") };
-                    separate.Click += (_, _) =>
-                    {
-                        if (_current == active && !active.Token.IsCancellationRequested) windows.Open(state);
-                    };
-                    _screens.Children.Add(separate);
-                }
                 bool mixed = state.Displays.Select(item => (item.DpiX, item.DpiY, item.Rotation)).Distinct().Skip(1).Any();
                 foreach (var id in state.Allowed)
                 {
@@ -946,10 +942,95 @@ internal sealed partial class SessionWindow : Window
                     };
                     _screens.Children.Add(button);
                 }
+                var resolution = ResolutionOptions(state, active, windows);
+                if (resolution is not null) _screens.Children.Add(resolution);
+                var separate = new Avalonia.Controls.Primitives.ToggleButton
+                {
+                    Content = Strings.Get("Viewer.SeparateDisplayWindows"),
+                    HorizontalAlignment = HorizontalAlignment.Stretch
+                };
+                if (active.Regions(state).Length > 1)
+                {
+                    ToolTip.SetTip(separate, Strings.Get("Viewer.SeparateDisplayWindowsTip"));
+                    separate.Click += (_, _) =>
+                    {
+                        if (_current != active || !active.IsPresented(state.Generation)) return;
+                        _sessionMenu.Hide();
+                        if (windows.Count > 0) windows.CloseAll();
+                        else windows.Open(state);
+                    };
+                    _screens.Children.Add(separate);
+                }
+                void UpdateSplit()
+                {
+                    separate.IsChecked = windows.Count != 0;
+                    if (resolution is not null) resolution.IsEnabled = windows.Count == 0;
+                }
+                windows.CountChanged = UpdateSplit;
+                UpdateSplit();
                 if (!state.Unavailable) surface.FocusInput();
             }
         }
 
+    }
+
+    private Expander? ResolutionOptions(DisplaySessionInfo state, DesktopAttempt attempt, DisplayWindows windows)
+    {
+        if (state.Resolution is not { } menu || HostResolutionMenu.Target(state) is not { } target) return null;
+        var current = new DesktopSize(target.Bounds.Width, target.Bounds.Height);
+        var options = new StackPanel { Spacing = 3 };
+        foreach (var mode in menu.Modes)
+        {
+            var button = new Button
+            {
+                Content = mode == menu.Original ? Strings.Format("Viewer.RestoreResolution", mode) : mode.ToString(),
+                HorizontalAlignment = HorizontalAlignment.Stretch
+            };
+            button.Click += async (_, _) =>
+            {
+                if (_current != attempt || !attempt.InputReady || !attempt.IsPresented(state.Generation) ||
+                    windows.Count != 0) return;
+                _sessionMenu.Hide();
+                string message = Strings.Format("Viewer.ConfirmResolution", target.Id, current, mode);
+                if (!await ResolutionDialog(this, message, attempt.Token)) return;
+                if (_current != attempt || attempt.Token.IsCancellationRequested) return;
+                if (windows.Count != 0 || !attempt.ChangeResolution(state.Generation, mode))
+                    await ResolutionDialog(this, null, attempt.Token);
+            };
+            options.Children.Add(button);
+        }
+        return new Expander
+        {
+            Header = $"{Strings.Get("Viewer.HostResolution")} · {current}",
+            HorizontalAlignment = HorizontalAlignment.Stretch, Content = options
+        };
+    }
+
+    internal static async Task<bool> ResolutionDialog(Window owner, string? confirmation, CancellationToken token)
+    {
+        if (!owner.IsVisible || token.IsCancellationRequested) return false;
+        var cancel = new Button { Content = Strings.Get(confirmation is null ? "Common.Close" : "Admission.Cancel"),
+            IsCancel = true, IsDefault = true };
+        var apply = new Button { Content = Strings.Get("Ui.SessionToolbar.Text228"), IsVisible = confirmation is not null };
+        var dialog = new Window
+        {
+            Title = Strings.Get("Viewer.HostResolution"), Width = 480, SizeToContent = SizeToContent.Height,
+            CanResize = false, WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Content = new StackPanel { Margin = new(22), Spacing = 18, Children =
+            {
+                new TextBlock { Text = confirmation ?? Strings.Get("Viewer.ResolutionFailed"), TextWrapping = TextWrapping.Wrap },
+                new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right,
+                    Spacing = 8, Children = { cancel, apply } }
+            }}
+        };
+        cancel.Click += (_, _) => dialog.Close(false);
+        apply.Click += (_, _) => dialog.Close(true);
+        dialog.Opened += (_, _) => cancel.Focus();
+        using var registration = token.Register(() => Dispatcher.UIThread.Post(() =>
+        {
+            if (dialog.IsVisible) dialog.Close(false);
+        }));
+        return await dialog.ShowDialog<bool>(owner) && !token.IsCancellationRequested && confirmation is not null;
     }
 
     private Task<bool> ConfirmTakeover(DesktopAttempt attempt, bool rdp, CancellationToken ct) =>

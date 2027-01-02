@@ -19,6 +19,7 @@ internal sealed class DisplayWindows(Window owner, DesktopAttempt attempt, bool 
 
     private readonly List<View> _views = [];
     private bool _ended;
+    internal Action? CountChanged { get; set; }
     internal int Count => _views.Count;
     internal int Presented => _views.Count(view => view.Ready);
     internal DisplayGpuTarget Target(int index) =>
@@ -49,6 +50,7 @@ internal sealed class DisplayWindows(Window owner, DesktopAttempt attempt, bool 
             };
             var view = new View(window, video, region);
             _views.Add(view);
+            CountChanged?.Invoke();
             window.Closing += (_, e) =>
             {
                 if (view.Retired) return;
@@ -140,6 +142,7 @@ internal sealed class DisplayWindows(Window owner, DesktopAttempt attempt, bool 
         view.Retired = true;
         attempt.RemoveCursorTarget(view.Video.Surface);
         _views.Remove(view);
+        CountChanged?.Invoke();
         Publish();
         view.Window.Content = null;
         view.Window.Close();

@@ -357,3 +357,11 @@ dotnet RelaxDesk.Viewer.Desktop.dll --session-udp-contracts "E:\RelaxDesk\src\Re
 - WPF --display-session-contracts 使用本机合成 Host 验证切屏、独立窗口和输入坐标。
 - Avalonia --library-contracts 验证跨库读取、编号变化、无权限、不可用、重复标识、全部屏幕及过期写入保护。
 - Avalonia --session-contracts 和 --session-udp-contracts 均已通过。合成 Host 上从全部屏幕切换到单屏，再返回全部屏幕，按已呈现的身份恢复单屏并验证新一代输入。此处在同一连接内重新建立选择状态，未完成物理多屏热插拔、跨机重连和混合 DPI 人工验收。
+
+### 主机分辨率和独立显示器窗口
+
+Avalonia 会话菜单根据主机已发布的显示器和可用模式显示临时分辨率与恢复原始分辨率选项。打开独立显示器窗口时禁用修改，再次点击独立窗口开关可关闭这些窗口。确认框默认取消，确认后再次检查会话、输入权限、显示代次与可选模式。发送前释放按键，等待拓扑变化或对应失败回复期间拒绝重复提交和切屏。失败通过对话框提示。
+
+- --saved-editor-contracts 通过默认取消、明确接受、断开取消和失败提示的窗口检查，WPF 原配置不变。
+- --session-contracts 使用 test-displays 的 host-resolution 合成接口，在 TCP/TLS 会话验证 640 × 360 → 512 × 320 → 640 × 360、过期代次、未提供的模式、重复请求及恢复后的输入回执。没有修改真实显示设置。
+- 尚需在获准的实体主机上检查窗口移动、显示驱动拒绝、拔插和断开时自动还原。此处未验证真实主机失败回复到弹窗的完整链路。

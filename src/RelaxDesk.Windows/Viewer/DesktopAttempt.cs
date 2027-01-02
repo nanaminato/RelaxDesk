@@ -452,6 +452,22 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
         if (!_disposed && !_stop.IsCancellationRequested) _stop.Cancel();
     }
     internal void Stop() => _stop.Cancel();
+    private long? _resolutionGeneration;
+    internal Action? ResolutionFailed { get; init; }
+
+    internal bool ChangeResolution(long generation, DesktopSize mode)
+    {
+        lock (_order)
+        {
+            if (!InputReady || _resolutionGeneration.HasValue || _display?.Snapshot is not { Resolution: { } menu } state ||
+                state.Generation != generation || !menu.Modes.Contains(mode)) return false;
+            Release();
+            _resolutionGeneration = generation;
+            Queue(sequence => menu.Change(mode, generation, sequence));
+            return !_stop.IsCancellationRequested;
+        }
+    }
+
     internal bool IsPresented(long generation)
     {
         lock (_order)
@@ -463,7 +479,8 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
     {
         lock (_order)
         {
-            if (_stopping || _stop.IsCancellationRequested || _display is not { CanSelect: true } display ||
+            if (_stopping || _stop.IsCancellationRequested || _resolutionGeneration.HasValue ||
+                _display is not { CanSelect: true } display ||
                 display.Generation != generation || display.Snapshot.Selected == id ||
                 !display.Snapshot.Allowed.Contains(id)) return false;
             Release();
@@ -689,6 +706,19 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
                         if (client.SupportsMicrophone) post(() => { if (_attached) Microphone.ObserveQuality(rtt); });
                     }
                     break;
+                case HostResolutionMenu.Failed:
+                    if (packet.DisplayGeneration <= 0 || packet != new Packet(packet.Kind, DisplayGeneration: packet.DisplayGeneration))
+                        throw new InvalidDataException("Malformed host resolution result");
+                    post(() =>
+                    {
+                        lock (_order)
+                        {
+                            if (!_attached || _stopping || _resolutionGeneration != packet.DisplayGeneration) return;
+                            _resolutionGeneration = null;
+                        }
+                        ResolutionFailed?.Invoke();
+                    });
+                    break;
                 case "display-state-v2" or "display-topology-v2":
                     if (packet.DisplayState is not { } state || packet != new Packet(packet.Kind, DisplayState: state))
                         throw new InvalidDataException("Malformed display update");
@@ -697,6 +727,7 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
                         Release();
                         if (packet.Kind == "display-state-v2") _display!.Receive(state);
                         else _display!.ReceiveTopology(state);
+                        _resolutionGeneration = null;
                         if (!state.Unavailable && client.DisplayVersion == DisplayProtocol.TopologyVersion)
                         {
                             Queue(sequence => new("display-configured-v2", sequence, DisplayGeneration: state.Generation));

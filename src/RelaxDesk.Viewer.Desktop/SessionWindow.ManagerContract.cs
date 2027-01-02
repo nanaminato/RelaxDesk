@@ -115,6 +115,29 @@ internal sealed partial class SessionWindow
         Console.WriteLine("PASS eight picture modes, auto codec priorities, field visibility and five preset round trips");
     }
 
+    private static async Task VerifyResolutionDialog(SessionWindow owner)
+    {
+        foreach (var action in new[] { "cancel", "apply", "disconnected", "failure" })
+        {
+            using var lifetime = new CancellationTokenSource(TimeSpan.FromSeconds(4));
+            var message = action == "failure" ? null : Strings.Format("Viewer.ConfirmResolution", "test",
+                new Core.Display.DesktopSize(640, 360), new Core.Display.DesktopSize(512, 320));
+            var response = ResolutionDialog(owner, message, lifetime.Token);
+            await Task.Delay(100);
+            var dialog = owner.OwnedWindows.Single(item => item.Title == Strings.Get("Viewer.HostResolution"));
+            var buttons = dialog.GetVisualDescendants().OfType<Button>().Where(item => item.IsEffectivelyVisible).ToArray();
+            if (!buttons.Any(item => item.IsDefault && item.IsCancel) ||
+                buttons.Length != (message is null ? 1 : 2) ||
+                !dialog.GetVisualDescendants().OfType<TextBlock>().Any(item =>
+                    item.Text == (message ?? Strings.Get("Viewer.ResolutionFailed"))))
+                throw new IOException("Resolution confirmation or failure notice mismatch");
+            if (action == "disconnected") lifetime.Cancel();
+            else buttons.Single(item => item.IsCancel == (action != "apply")).RaiseEvent(new(Button.ClickEvent));
+            if (await response != (action == "apply")) throw new IOException("Unexpected resolution approval");
+        }
+        Console.WriteLine("PASS resolution dialog defaults to cancel, explicit approval, disconnect and failure notice");
+    }
+
     private static async Task VerifyLogging(SessionWindow manager, DesktopLibrary library)
     {
         void NavigateTo(Page page)
@@ -166,6 +189,7 @@ internal sealed partial class SessionWindow
         {
             manager.Show();
             if (manager.DirectoryRows(() => { }).Children.Count != 3) throw new IOException("Missing empty directory view");
+            await VerifyResolutionDialog(manager);
             await VerifyLogging(manager, library);
             await RelayEditor.Verify(manager, library);
             var entry = library.Remember(new("127.0.0.1", 48200), "viewer", new string('A', 64), null);

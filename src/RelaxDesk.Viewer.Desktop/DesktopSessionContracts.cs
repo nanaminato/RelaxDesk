@@ -51,6 +51,7 @@ internal static class DesktopSessionContracts
             await RunCase(hostPath, window, surface, false, Scenario.RejectFingerprint);
             await RunCase(hostPath, window, surface, false, Scenario.Deny);
             await RunCase(hostPath, window, surface, false, Scenario.Cancel);
+            await RunCase(hostPath, window, surface, false, Scenario.Resolution);
             await RunCase(hostPath, window, surface, false, Scenario.Bitmap);
             await RunCase(hostPath, window, surface, false, Scenario.Audio);
             await RunCase(hostPath, window, surface, false, Scenario.Pointer);
@@ -159,7 +160,7 @@ internal static class DesktopSessionContracts
         }
     }
 
-    private enum Scenario { RejectFingerprint, Deny, Cancel, Approve, Recover, Bitmap, Audio, Files, CancelFiles, Pointer }
+    private enum Scenario { RejectFingerprint, Deny, Cancel, Approve, Recover, Bitmap, Audio, Files, CancelFiles, Pointer, Resolution }
 
     private static async Task RunCase(string hostPath, Window window, NativeVideoSurface surface, bool udp, Scenario scenario, int soakSeconds = 0)
     {
@@ -187,6 +188,8 @@ internal static class DesktopSessionContracts
         bool audio = scenario == Scenario.Audio;
         bool fileRecovery = scenario is Scenario.Files or Scenario.CancelFiles;
         var sinks = new System.Collections.Concurrent.ConcurrentQueue<ContractAudioSink>();
+        if (scenario == Scenario.Resolution)
+            start.Environment["RELAXDESK_TEST_INDEPENDENT_DISPLAYS"] = "host-resolution";
         if (audio) start.Environment["RELAXDESK_TEST_AUDIO_CUT_FILE"] = cut;
         foreach (string arg in new[] { "--shell", "--file-root", root.FullName, "127.0.0.1", port.ToString(), pointer ? "test-pointer-sync" : audio ? "test-audio" : fileRecovery ? "test-clipboard-files" : "test-displays" })
             start.ArgumentList.Add(arg);
@@ -428,6 +431,33 @@ internal static class DesktopSessionContracts
                 return;
             }
             var first = await WaitDisplay();
+            if (scenario == Scenario.Resolution)
+            {
+                var small = new DesktopSize(512, 320);
+                var original = new DesktopSize(640, 360);
+                if (first.Resolution is null || attempt.ChangeResolution(first.Generation - 1, small) ||
+                    attempt.ChangeResolution(first.Generation, new(3840, 2160)) ||
+                    !attempt.ChangeResolution(first.Generation, small) || attempt.ChangeResolution(first.Generation, small))
+                    throw new IOException("Resolution offer or authorization mismatch");
+                var changed = await WaitDisplay();
+                if (changed.Generation != first.Generation + 1 || changed.Resolution?.Original != original ||
+                    HostResolutionMenu.Target(changed)?.Bounds is not { Width: 512, Height: 320 })
+                    throw new IOException("Missing resized display or restoration menu");
+                await Task.Delay(1100, token);
+                if (!attempt.ChangeResolution(changed.Generation, original))
+                    throw new IOException("Restore rejected");
+                var restored = await WaitDisplay();
+                if (restored.Generation != changed.Generation + 1 || restored.Resolution?.Original is not null ||
+                    HostResolutionMenu.Target(restored)?.Bounds is not { Width: 640, Height: 360 })
+                    throw new IOException("Original resolution was not presented");
+                surface.FocusInput();
+                SendTestKeys();
+                await VerifyInput(restored.Generation);
+                await attempt.Disconnect();
+                await running.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+                Console.WriteLine("PASS synthetic host resolution, stale and unoffered rejection, restore and fresh input");
+                return;
+            }
             if (scenario == Scenario.Bitmap)
             {
                 var automatic = await thumbnails.Reader.ReadAsync(token);
