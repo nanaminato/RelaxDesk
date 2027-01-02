@@ -712,6 +712,11 @@ internal sealed partial class SessionWindow : Window
                 {
                     if (_current == active && active is not null) _ = ResolutionDialog(this, null, active.Token);
                 },
+                ClipboardLimitExceeded = (count, limit) =>
+                {
+                    if (active is not null && _current == active && IsVisible && !active.Token.IsCancellationRequested)
+                        ShowClipboardLimit(count, limit);
+                },
                 PasteStarted = (paste, sending) =>
                 {
                     if (active is not null && _current == active && IsVisible && !active.Token.IsCancellationRequested)
@@ -910,6 +915,7 @@ internal sealed partial class SessionWindow : Window
                     recovery.Stable();
                 requiresTcp = client.RequiresTcpRecovery;
                 routeChanged = attempt.RouteProbe.ChangePending;
+                _limitNotice?.Close();
                 DisableStatistics();
                 windows.End();
                 _textWindow?.Close();

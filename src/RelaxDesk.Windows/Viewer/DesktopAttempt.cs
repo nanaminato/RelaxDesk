@@ -146,6 +146,7 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
     internal Action<SessionClient, MediaFrame, bool, string?, VideoSettings?>? FrameForVerification { get; init; }
     internal Action<double>? PongForVerification { get; init; }
     internal Action<SessionPath>? SubmissionForVerification { get; init; }
+    internal Action<int, int>? ClipboardLimitExceeded { get; init; }
     internal Action<ClipboardPasteProgress, bool>? PasteStarted { get; init; }
     internal Action? RemoteFilesAvailable { get; init; }
     internal DesktopFiles? Files { get; private set; }
@@ -592,6 +593,7 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
             {
                 var clipboard = ClipboardForVerification?.Invoke() ?? new WindowsTextClipboard(
                     fileSources: sources, remoteFilePull: pull, maxClipboardFiles: () => ClipboardFileLimit,
+                    clipboardFileLimitExceeded: (count, limit) => post(() => ClipboardLimitExceeded?.Invoke(count, limit)),
                     remoteFilesReceived: (_, _) =>
                     {
                         if (RemoteFilesAvailable is { } notify && Files?.Enabled == true) post(notify);

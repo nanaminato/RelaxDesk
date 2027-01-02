@@ -11,7 +11,33 @@ namespace RelaxDesk.Viewer.Desktop;
 
 internal sealed partial class SessionWindow
 {
-    private sealed partial class PasteWindow : Window
+    private abstract class ClipboardWindow : Window
+    {
+        protected ClipboardWindow(SessionWindow owner)
+        {
+            RequestedThemeVariant = owner.RequestedThemeVariant;
+            FontFamily = owner.FontFamily;
+            FontSize = 13;
+            ShowActivated = ShowInTaskbar = CanResize = false;
+            Topmost = true;
+            WindowDecorations = WindowDecorations.None;
+            TransparencyLevelHint = [WindowTransparencyLevel.Transparent];
+            Background = Brushes.Transparent;
+            WindowStartupLocation = WindowStartupLocation.CenterOwner;
+            SizeToContent = SizeToContent.Height;
+            Win32Properties.AddWndProcHookCallback(this, PreventActivation);
+        }
+
+        private static nint PreventActivation(nint hwnd, uint message, nint wParam, nint lParam, ref bool handled)
+        {
+            if (message != 0x0021) return 0; // WM_MOUSEACTIVATE
+            handled = true;
+            return 3; // MA_NOACTIVATE
+        }
+
+    }
+
+    private sealed partial class PasteWindow : ClipboardWindow
     {
         private readonly ClipboardPasteProgress _paste;
         private readonly bool _sending;
@@ -32,23 +58,13 @@ internal sealed partial class SessionWindow
 
         private static string LabelFor(string key) => Strings.Get("Ui.ClipboardPaste." + key);
 
-        internal PasteWindow(SessionWindow owner, ClipboardPasteProgress paste, bool sending, CancellationToken session)
+        internal PasteWindow(SessionWindow owner, ClipboardPasteProgress paste, bool sending, CancellationToken session) : base(owner)
         {
             _paste = paste;
             _sending = sending;
             _session = session;
             var colors = owner._palette;
-            RequestedThemeVariant = owner.RequestedThemeVariant;
-            FontFamily = owner.FontFamily;
-            FontSize = 13;
             Title = LabelFor(sending ? "Sending" : "Receiving");
-            ShowActivated = ShowInTaskbar = CanResize = false;
-            Topmost = true;
-            WindowDecorations = WindowDecorations.None;
-            TransparencyLevelHint = [WindowTransparencyLevel.Transparent];
-            Background = Brushes.Transparent;
-            WindowStartupLocation = WindowStartupLocation.CenterOwner;
-            SizeToContent = SizeToContent.Height;
             Width = 412;
             var icon = Glyph(sending ? "\uE898" : "\uE896", 15);
             icon.Foreground = _percent.Foreground = Brush.Parse(colors.Accent);
@@ -78,17 +94,9 @@ internal sealed partial class SessionWindow
                 if (!_cancel.IsPointerOver && e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) BeginMoveDrag(e);
             };
             _cancel.Click += (_, _) => { paste.Cancel(); Refresh(); };
-            Win32Properties.AddWndProcHookCallback(this, PreventActivation);
             _timer.Tick += (_, _) => Refresh();
             Opened += (_, _) => { _opened = Environment.TickCount64; _timer.Start(); Refresh(); };
             Closed += (_, _) => _timer.Stop();
-        }
-
-        private static nint PreventActivation(nint hwnd, uint message, nint wParam, nint lParam, ref bool handled)
-        {
-            if (message != 0x0021) return 0; // WM_MOUSEACTIVATE
-            handled = true;
-            return 3; // MA_NOACTIVATE
         }
 
         private void Refresh()

@@ -13,6 +13,34 @@ internal sealed partial class SessionWindow
     [System.Runtime.InteropServices.DllImport("user32.dll")]
     private static extern bool IsWindowEnabled(nint hwnd);
 
+    private sealed partial class LimitNotice
+    {
+        internal static async Task Verify(SessionWindow owner)
+        {
+            owner.ShowClipboardLimit(129, 128);
+            var first = owner._limitNotice ?? throw new IOException("Missing file limit notice");
+            await Task.Delay(120);
+            if (first.Owner != owner || first.IsActive || first.ShowActivated || first.ShowInTaskbar ||
+                first._body.Text != Strings.Format("Viewer.ClipboardFileLimitExceededHint", 129, 128) ||
+                first._body.Bounds.Height <= 0 || !first._timeout.IsEnabled)
+                throw new IOException("Invalid clipboard file limit message");
+            const int max = Core.Clipboard.ClipboardFiles.MaximumEntries;
+            owner.ShowClipboardLimit(max + 1, max);
+            var next = owner._limitNotice ?? throw new IOException("Missing replacement notice");
+            if (first.IsVisible || first._timeout.IsEnabled || next == first ||
+                next._body.Text != Strings.Format("Viewer.ClipboardFileLimitExceededMaxHint", max + 1, max))
+                throw new IOException("Clipboard maximum or replacement incorrect");
+            next._close.RaiseEvent(new(Button.ClickEvent));
+            if (owner._limitNotice is not null || next._timeout.IsEnabled) throw new IOException("Notice close failed");
+            owner.ShowClipboardLimit(130, 128);
+            var last = owner._limitNotice ?? throw new IOException("Missing timed notice");
+            await Task.Delay(5300);
+            if (owner._limitNotice is not null || last.IsVisible || last._timeout.IsEnabled)
+                throw new IOException("File limit notice failed to expire");
+            Console.WriteLine("PASS clipboard limit hints, replacement, activation, close and five-second timeout");
+        }
+    }
+
     private sealed partial class PasteWindow
     {
         internal static async Task Verify(SessionWindow owner)
@@ -564,6 +592,7 @@ internal sealed partial class SessionWindow
                 throw new IOException("Stale direct path hint");
             Console.WriteLine("PASS identity-bound IPv6 direct path hint and unverified draft isolation");
             await CheckNumericFields(editor);
+            await LimitNotice.Verify(editor);
             await PasteWindow.Verify(editor);
             await CheckPictureModes(editor);
             editor._preset.SelectedIndex = (int)VideoExperiencePreset.LowBandwidth;
