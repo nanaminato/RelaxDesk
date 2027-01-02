@@ -5,7 +5,7 @@ using RelaxDesk.Windows.Viewer;
 namespace RelaxDesk.Viewer.Desktop;
 
 // A shared canvas has one decoder. Each window owns only an HWND and a crop.
-internal sealed class DisplayWindows(Window owner, DesktopAttempt attempt)
+internal sealed class DisplayWindows(Window owner, DesktopAttempt attempt, bool interactive = true)
 {
     private sealed class View(Window window, VideoHost video, DisplayWindowRegion region)
     {
@@ -93,6 +93,11 @@ internal sealed class DisplayWindows(Window owner, DesktopAttempt attempt)
                 if (!view.Retired && view.Target is { Closing: false } && surface.Matches(hwnd, generation))
                     view.Ready = true;
             });
+        if (!interactive)
+        {
+            Publish();
+            return;
+        }
         surface.PreparePointerAction = keepHeld => view.Ready && view.Window.IsActive ?
             attempt.PreparePointerModifiers(keepHeld) : null;
         surface.PointerMove = (x, y) =>

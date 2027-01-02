@@ -255,7 +255,7 @@ internal static class DesktopSessionContracts
             }
         };
         using var cancel = token.Register(attempt.Stop);
-        var windows = new DisplayWindows(window, attempt);
+        var windows = new DisplayWindows(window, attempt, interactive: false);
         Task? running = null;
         try
         {
@@ -315,7 +315,27 @@ internal static class DesktopSessionContracts
                 client.FilePath != SessionPath.DirectQuic))
                 throw new IOException("Expected both UDP video and a reliable QUIC file stream");
             int accepted = 0, routed = 0;
-            surface.RichInput = input => { routed++; if (attempt.TryInput(input)) accepted++; };
+            // Only scripted keyboard messages belong to the acknowledgement
+            // sequence. Resizing HWNDs can generate unsolicited WM_MOUSEMOVE.
+            bool injecting = false;
+            surface.RichInput = input =>
+            {
+                if (!injecting || input.Kind != "key") return;
+                routed++;
+                if (attempt.TryInput(input)) accepted++;
+            };
+            void SendTestKeys()
+            {
+                int beforeKeys = accepted;
+                injecting = true;
+                try
+                {
+                    SendMessageW(surface.Handle, 0x100, 65, 0x1e0001);
+                    SendMessageW(surface.Handle, 0x101, 65, unchecked((int)0xc01e0001));
+                }
+                finally { injecting = false; }
+                if (accepted - beforeKeys != 2) throw new IOException("Expected one key down and one key up");
+            }
             surface.RenderInvalidated = attempt.Redraw;
             running = attempt.Run();
             if (pointer)
@@ -516,19 +536,15 @@ internal static class DesktopSessionContracts
             }
             var target = first.Allowed.First(id => id != first.Selected);
             surface.FocusInput();
-            int beforeKeys = accepted;
-            SendMessageW(surface.Handle, 0x100, 65, 0x1e0001);
-            SendMessageW(surface.Handle, 0x101, 65, unchecked((int)0xc01e0001));
+            SendTestKeys();
             Console.WriteLine($"ready generation={first.Generation} focus={surface.OwnsKeyboard} routed={routed} queued={accepted}");
-            if (accepted - beforeKeys != 2) throw new IOException("Expected one key down and one key up");
             await VerifyInput(first.Generation);
             attempt.Select(target);
             if (attempt.TryInput(new("key", VirtualKey: 65))) throw new IOException("Input accepted during display switch");
             var next = await WaitDisplay();
             if (next.Selected != target || next.Generation != first.Generation + 1)
                 throw new IOException("Display switch was not presented");
-            SendMessageW(surface.Handle, 0x100, 65, 0x1e0001);
-            SendMessageW(surface.Handle, 0x101, 65, unchecked((int)0xc01e0001));
+            SendTestKeys();
             await VerifyInput(next.Generation);
             if (!attempt.SendShortcut(RemoteShortcut.SwitchWindow)) throw new IOException("Shortcut rejected");
             await VerifyInput(next.Generation, 4);
