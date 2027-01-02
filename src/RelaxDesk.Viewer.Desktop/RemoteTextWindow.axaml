@@ -1,0 +1,34 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="RelaxDesk.Viewer.Desktop.RemoteTextWindow"
+        Width="500"
+        Height="380"
+        MinWidth="380"
+        MinHeight="340"
+        ShowInTaskbar="False"
+        WindowStartupLocation="CenterOwner">
+  <DockPanel Margin="20">
+    <StackPanel DockPanel.Dock="Top" Margin="0,0,0,10">
+      <TextBlock x:Name="_hint" TextWrapping="Wrap" />
+      <DockPanel x:Name="_modePanel" Margin="0,10,0,0">
+        <TextBlock x:Name="_modeLabel" DockPanel.Dock="Left" Margin="0,0,10,0" VerticalAlignment="Center" />
+        <ComboBox x:Name="_mode" HorizontalAlignment="Stretch" />
+      </DockPanel>
+    </StackPanel>
+
+    <StackPanel DockPanel.Dock="Bottom">
+      <TextBlock x:Name="_clipboardHint" TextWrapping="Wrap" />
+      <WrapPanel Margin="0,12,0,0" HorizontalAlignment="Right">
+        <Button x:Name="_clipboard" MinWidth="120" Margin="0,0,8,0" HorizontalContentAlignment="Center" />
+        <Button x:Name="_submit" Classes="accent" MinWidth="104" HorizontalContentAlignment="Center" />
+      </WrapPanel>
+    </StackPanel>
+
+    <TextBox x:Name="_editor"
+             AcceptsReturn="True"
+             AcceptsTab="True"
+             TextWrapping="Wrap"
+             VerticalContentAlignment="Top"
+             MinHeight="90" />
+  </DockPanel>
+</Window>

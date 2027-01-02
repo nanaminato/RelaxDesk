@@ -1,0 +1,69 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="RelaxDesk.Viewer.Desktop.StatisticsWindow"
+        Width="660"
+        Height="620"
+        MinWidth="420"
+        MinHeight="420"
+        FontSize="13.5"
+        ShowInTaskbar="False"
+        WindowStartupLocation="CenterOwner">
+  <DockPanel Margin="16">
+    <TextBlock x:Name="_summary" DockPanel.Dock="Top" FontWeight="SemiBold" />
+
+    <StackPanel DockPanel.Dock="Bottom">
+      <TextBlock x:Name="_feedback" TextWrapping="Wrap" />
+      <WrapPanel HorizontalAlignment="Right">
+        <Button x:Name="_copy" Margin="3" />
+        <Button x:Name="_share" Margin="3" />
+        <Button x:Name="_export" Margin="3" IsEnabled="False" />
+        <Button x:Name="_close" Margin="3" IsCancel="True" />
+      </WrapPanel>
+    </StackPanel>
+
+    <TabControl x:Name="_tabs">
+      <TabItem x:Name="_overviewTab">
+        <ScrollViewer Padding="3,10">
+          <StackPanel>
+            <UniformGrid x:Name="_metricsGrid" Columns="4" />
+            <UniformGrid x:Name="_chartsGrid" Columns="2" />
+            <Border x:Name="_tableCard" BorderThickness="1" CornerRadius="8" Padding="11,9" Margin="3">
+              <StackPanel x:Name="_table" Spacing="5" />
+            </Border>
+          </StackPanel>
+        </ScrollViewer>
+      </TabItem>
+
+      <TabItem x:Name="_networkTab">
+        <ScrollViewer Padding="3,10">
+          <StackPanel>
+            <Border x:Name="_topologyCard" BorderThickness="1" CornerRadius="8" Padding="11,9" Margin="3">
+              <StackPanel x:Name="_topologyHost" Spacing="12">
+                <TextBlock x:Name="_health" FontWeight="SemiBold" TextWrapping="Wrap" />
+              </StackPanel>
+            </Border>
+            <Border x:Name="_networkCard" BorderThickness="1" CornerRadius="8" Padding="11,9" Margin="3">
+              <SelectableTextBlock x:Name="_network" TextWrapping="Wrap" FontSize="13" />
+            </Border>
+          </StackPanel>
+        </ScrollViewer>
+      </TabItem>
+
+      <TabItem x:Name="_detailsTab">
+        <ScrollViewer Padding="3,10">
+          <Border x:Name="_detailsCard" BorderThickness="1" CornerRadius="8" Padding="11,9" Margin="3">
+            <SelectableTextBlock x:Name="_details" TextWrapping="Wrap" FontSize="13" />
+          </Border>
+        </ScrollViewer>
+      </TabItem>
+
+      <TabItem x:Name="_performanceTab">
+        <ScrollViewer Padding="3,10">
+          <Border x:Name="_performanceCard" BorderThickness="1" CornerRadius="8" Padding="11,9" Margin="3">
+            <SelectableTextBlock x:Name="_performance" TextWrapping="Wrap" FontSize="13" />
+          </Border>
+        </ScrollViewer>
+      </TabItem>
+    </TabControl>
+  </DockPanel>
+</Window>

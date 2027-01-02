@@ -232,12 +232,16 @@ internal sealed partial class SessionWindow
         var port = Field(_port, Strings.Get("Common.Port"));
         Grid.SetColumn(port, 2);
         address.Children.Add(port);
+        _port.FontWeight = FontWeight.Normal;
         _user.MaxLength = PasswordVerifier.MaximumUserNameLength;
         _password.MaxLength = PasswordVerifier.MaximumPasswordLength;
-        var password = Field(_password, Strings.Get("Viewer.Password"));
+        _user.PlaceholderText = null;
+        _password.PlaceholderText = null;
+        static string Plain(string text) => text.Replace("_", "");
+        var password = Field(_password, Plain(Strings.Get("Viewer.Password")));
         Grid.SetColumn(password, 2);
         var credentials = new Grid { ColumnDefinitions = new("*,12,*"), Children =
-            { Field(_user, Strings.Get("Viewer.UserName")), password } };
+            { Field(_user, Plain(Strings.Get("Viewer.UserName"))), password } };
         var required = Field(_required, Label("RequiredEndpoint"));
         required.IsVisible = false;
         var help = new TextBlock { Text = Label("AddressHelp"), FontSize = 12.5, TextWrapping = TextWrapping.Wrap };
@@ -279,10 +283,13 @@ internal sealed partial class SessionWindow
         _recentDirect.Foreground = _relaySummary.Foreground = help.Foreground = Brush.Parse(_palette.Secondary);
         SetRelay(null);
         ScrollViewer.SetVerticalScrollBarVisibility(_additional, Avalonia.Controls.Primitives.ScrollBarVisibility.Auto);
+        _routes.Background = _credentials.Background = Brushes.Transparent;
+        _routes.BorderThickness = _credentials.BorderThickness = new(0);
+        _routes.Padding = _credentials.Padding = new(0, 6, 0, 4);
         _routes.Content = new StackPanel { Spacing = 10, Children = { Field(_additional, Label("AdditionalAddresses")), _recentDirect, required } };
+        _savePassword.Content = new TextBlock { Text = Plain(Strings.Get("Viewer.RememberCredentials")), TextWrapping = TextWrapping.Wrap };
         _savePassword.IsCheckedChanged += (_, _) => UpdatePendingHint();
-        _credentials.Content = new StackPanel { Spacing = 8, Children = { credentials, _remember, _savePassword, _pendingHint, _clipboard, _clipboardFiles,
-            Option(_audioQuality, "AudioQuality") } };
+        _credentials.Content = new StackPanel { Spacing = 8, Children = { credentials, _remember, _savePassword, _pendingHint } };
         _credentials.IsExpanded = true;
         foreach (var field in new Control[] { Field(_computerName, Label("Name")),
             new TextBlock { Text = Strings.Get("Directory.DualRouteHint"), TextWrapping = TextWrapping.Wrap,
@@ -292,8 +299,7 @@ internal sealed partial class SessionWindow
             address, Field(_path, Label("PathPreference")), Field(_family, Label("AddressPreference")), help, _routes })
             _editorOptions.Children.Add(field);
         ConfigureAliases();
-        _editorTabs.Items.Add(Tab(Label("ConnectionTab"), _editorOptions, _credentials, _aliasPanel,
-            new TextBlock { Text = Strings.Get("Desktop.TrustHint"), TextWrapping = TextWrapping.Wrap, FontSize = 12 }));
+        _editorTabs.Items.Add(Tab(Label("ConnectionTab"), _editorOptions, _credentials, _aliasPanel));
         _editorTabs.Items.Add(Tab(Strings.Get("Viewer.TabDisplay"), DisplayOptions()));
         _editorTabs.Items.Add(Tab(Strings.Get("Viewer.TabAdvanced"), AdvancedOptions()));
         var card = new Border { CornerRadius = new(8), BorderThickness = new(1), Margin = new(20, 14, 20, 8),
@@ -320,8 +326,6 @@ internal sealed partial class SessionWindow
             BorderBrush = Brush.Parse(_palette.Border), Background = Brush.Parse(_palette.Layer), Child = footer };
         foreach (var button in new[] { cancel, _save, _resetPin, choose, _clearRelay })
         {
-            button.Background = Brush.Parse(_palette.Button);
-            button.BorderBrush = Brush.Parse(_palette.Surface == "#FFFFFF" ? "#D6D6D6" : _palette.Border);
             button.Padding = new(13, 5);
             button.HorizontalContentAlignment = HorizontalAlignment.Center;
         }

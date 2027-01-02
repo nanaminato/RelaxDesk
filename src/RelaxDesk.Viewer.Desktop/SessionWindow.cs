@@ -49,7 +49,6 @@ internal sealed partial class SessionWindow : Window
     private readonly DesktopLibrary _library;
     private readonly CheckBox _clipboardFiles = new() { Content = Strings.Get("Desktop.ClipboardFiles"), IsEnabled = true, IsChecked = true };
     private readonly CheckBox _clipboard = new() { Content = Strings.Get("Desktop.Clipboard"), IsChecked = true };
-    private readonly Border _displayUnavailable = new() { IsVisible = false };
     private SavedComputer? _selectedLogin;
     private readonly CheckBox _savePassword = new() { Content = Strings.Get("Desktop.SavePassword") };
     private readonly CheckBox _remember = new() { Content = Strings.Get("Desktop.Remember") };
@@ -64,6 +63,7 @@ internal sealed partial class SessionWindow : Window
 
     internal SessionWindow(SmokeRequest? smoke, DesktopLibrary? devices = null, bool manager = false)
     {
+        InitializeComponent();
         _library = devices ?? new(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "RelaxDesk.Viewer.Desktop"));
         if (manager)
@@ -72,11 +72,6 @@ internal sealed partial class SessionWindow : Window
             return;
         }
         Title = Strings.Get("Desktop.Title");
-        Width = 608;
-        Height = 641;
-        MinWidth = 490;
-        MinHeight = 390;
-        WindowStartupLocation = WindowStartupLocation.CenterScreen;
         var theme = _library.ReadAppearance();
         _palette = RelaxDesk.Core.Presentation.AppearancePalette.For(theme);
         RequestedThemeVariant = theme == RelaxDesk.Core.Presentation.AppearanceTheme.Dark
@@ -210,23 +205,12 @@ internal sealed partial class SessionWindow : Window
         }};
         var bar = BuildToolbar(full, controls);
         DockPanel.SetDock(bar, Dock.Top);
-        _displayUnavailable.HorizontalAlignment = HorizontalAlignment.Center;
-        _displayUnavailable.VerticalAlignment = VerticalAlignment.Center;
-        _displayUnavailable.MaxWidth = 420;
-        _displayUnavailable.CornerRadius = new(10);
-        _displayUnavailable.Padding = new(24, 20);
+        _rootHost.Children.Remove(_displayUnavailable);
         _displayUnavailable.Background = Brush.Parse(_palette.Surface);
         _displayUnavailable.BorderBrush = Brush.Parse(_palette.Border);
-        _displayUnavailable.BorderThickness = new(1);
-        _displayUnavailable.Child = new StackPanel
-        {
-            Spacing = 8,
-            Children =
-            {
-                new TextBlock { Text = Strings.Get("Viewer.DisplayUnavailableTitle"), FontSize = 16, FontWeight = FontWeight.SemiBold, TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap },
-                new TextBlock { Text = Strings.Get("Viewer.DisplayUnavailableBody"), Foreground = Brush.Parse(_palette.Secondary), TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap }
-            }
-        };
+        _displayUnavailableTitle.Text = Strings.Get("Viewer.DisplayUnavailableTitle");
+        _displayUnavailableBody.Text = Strings.Get("Viewer.DisplayUnavailableBody");
+        _displayUnavailableBody.Foreground = Brush.Parse(_palette.Secondary);
         var workspace = new DockPanel { Children = { bar, new Grid { Children = { home, BuildViewport(), _displayUnavailable } } } };
         Content = workspace;
         _connect.Click += async (_, _) =>
@@ -266,8 +250,10 @@ internal sealed partial class SessionWindow : Window
                 Content = workspace;
                 if (WindowState == WindowState.Normal && Width < 880)
                 {
-                    Width = 1120;
-                    Height = 740;
+                    MinWidth = 680;
+                    MinHeight = 480;
+                    Width = 1100;
+                    Height = 720;
                 }
                 if (_startFull.IsChecked == true) WindowState = WindowState.FullScreen;
                 ShowZoom(_draft.Zoom);
@@ -334,7 +320,7 @@ internal sealed partial class SessionWindow : Window
     private void RefreshDevices()
     {
         _selectedLogin = null;
-        _password.PlaceholderText = Strings.Get("Desktop.Password");
+        _password.PlaceholderText = null;
         try
         {
             _entries = _library.Load();
@@ -425,7 +411,7 @@ internal sealed partial class SessionWindow : Window
         LoadDraft(entry.Preferences);
         _savePassword.IsChecked = _library.HasPassword(entry) && (_editing || !entry.CredentialId.HasValue);
         UpdatePendingHint();
-        _password.PlaceholderText = _library.HasPassword(entry) ? Strings.Get("Desktop.SavedHint") : Strings.Get("Desktop.Password");
+        _password.PlaceholderText = _library.HasPassword(entry) ? Strings.Get("Desktop.SavedHint") : null;
         _user.Text = entry.UserName;
         _password.Text = "";
         _remember.IsChecked = true;
@@ -1228,8 +1214,9 @@ internal sealed partial class SessionWindow : Window
         var code = new TextBox { MaxLength = 6, PasswordChar = '●' };
         var errorText = new TextBlock { Foreground = Brushes.IndianRed, FontSize = 12, IsVisible = false };
         var remember = new CheckBox { Content = Strings.Get("Desktop.RememberOtp"), IsVisible = persistent };
-        var yes = new Button { Content = Strings.Get("Desktop.Verify"), IsDefault = true };
-        var no = new Button { Content = Strings.Get("Common.Cancel"), IsCancel = true };
+        var yes = new Button { Content = Strings.Get("Desktop.Verify"), IsDefault = true, MinWidth = 96, Height = 32, HorizontalContentAlignment = HorizontalAlignment.Center };
+        yes.Classes.Add("accent");
+        var no = new Button { Content = Strings.Get("Common.Cancel"), IsCancel = true, MinWidth = 96, Height = 32, HorizontalContentAlignment = HorizontalAlignment.Center };
         var panel = new StackPanel
         {
             Margin = new Thickness(20), Spacing = 12,
@@ -1238,12 +1225,12 @@ internal sealed partial class SessionWindow : Window
                 new TextBlock { Text = Strings.Get("Desktop.Otp"), FontWeight = FontWeight.SemiBold, TextWrapping = TextWrapping.Wrap },
                 new TextBlock { Text = Strings.Get("Admission.EnterTotp"), TextWrapping = TextWrapping.Wrap },
                 code, errorText, remember,
-                new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Spacing = 12, Children = { no, yes } }
+                new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Spacing = 8, Children = { no, yes } }
             }
         };
         var dialog = new Window
         {
-            Title = Strings.Get("Desktop.Otp"), Width = 420, SizeToContent = SizeToContent.Height,
+            Title = Strings.Get("Desktop.Otp"), Width = 440, SizeToContent = SizeToContent.Height,
             CanResize = false, WindowStartupLocation = WindowStartupLocation.CenterOwner, Content = panel
         };
         yes.Click += (_, _) =>
@@ -1271,19 +1258,21 @@ internal sealed partial class SessionWindow : Window
         var dialog = new Window
         {
             Title = title,
-            Width = 680,
+            Width = 440,
             SizeToContent = SizeToContent.Height,
+            CanResize = false,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
             Content = panel
         };
         panel.Children.Add(new TextBlock { Text = title, FontWeight = FontWeight.SemiBold, TextWrapping = TextWrapping.Wrap });
         if (text.Length > 0) panel.Children.Add(new SelectableTextBlock { Text = text, TextWrapping = Avalonia.Media.TextWrapping.Wrap });
         if (field is not null) panel.Children.Add(field);
-        var yes = new Button { Content = accept ?? (field is null ? Strings.Get("Desktop.ConfirmPin") : Strings.Get("Desktop.Verify")) };
-        var no = new Button { Content = Strings.Get("Common.Cancel") };
+        var yes = new Button { Content = accept ?? (field is null ? Strings.Get("Desktop.ConfirmPin") : Strings.Get("Desktop.Verify")), MinWidth = 96, Height = 32, HorizontalContentAlignment = HorizontalAlignment.Center, IsDefault = true };
+        yes.Classes.Add("accent");
+        var no = new Button { Content = Strings.Get("Common.Cancel"), MinWidth = 96, Height = 32, HorizontalContentAlignment = HorizontalAlignment.Center, IsCancel = true };
         yes.Click += (_, _) => dialog.Close(true);
         no.Click += (_, _) => dialog.Close(false);
-        panel.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12, Children = { no, yes } });
+        panel.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Spacing = 8, Children = { no, yes } });
         using var registration = ct.Register(() => Dispatcher.UIThread.Post(() => { if (dialog.IsVisible) dialog.Close(false); }));
         return await dialog.ShowDialog<bool>(owner ?? this) && !ct.IsCancellationRequested;
     }

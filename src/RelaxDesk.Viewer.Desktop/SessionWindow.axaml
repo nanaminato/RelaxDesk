@@ -1,0 +1,30 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="RelaxDesk.Viewer.Desktop.SessionWindow"
+        Width="624"
+        Height="641"
+        MinWidth="540"
+        MinHeight="450"
+        WindowStartupLocation="CenterScreen">
+  <Grid x:Name="_rootHost">
+    <Border x:Name="_displayUnavailable"
+            IsVisible="False"
+            HorizontalAlignment="Center"
+            VerticalAlignment="Center"
+            MaxWidth="420"
+            CornerRadius="10"
+            Padding="24,20"
+            BorderThickness="1">
+      <StackPanel Spacing="8">
+        <TextBlock x:Name="_displayUnavailableTitle"
+                   FontSize="16"
+                   FontWeight="SemiBold"
+                   TextAlignment="Center"
+                   TextWrapping="Wrap" />
+        <TextBlock x:Name="_displayUnavailableBody"
+                   TextAlignment="Center"
+                   TextWrapping="Wrap" />
+      </StackPanel>
+    </Border>
+  </Grid>
+</Window>

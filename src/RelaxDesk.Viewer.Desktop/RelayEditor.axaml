@@ -1,0 +1,96 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="RelaxDesk.Viewer.Desktop.RelayEditor"
+        SizeToContent="Height"
+        MaxHeight="680"
+        CanResize="False"
+        CanMinimize="False"
+        CanMaximize="False"
+        WindowStartupLocation="CenterOwner">
+  <DockPanel>
+    <Border DockPanel.Dock="Bottom"
+            BorderThickness="0,1,0,0"
+            BorderBrush="#E5E5E5"
+            Background="#F9F9F9"
+            Padding="20,12">
+      <StackPanel Spacing="8">
+        <TextBlock x:Name="_status" TextWrapping="Wrap" />
+        <StackPanel x:Name="_footerButtons"
+                    Orientation="Horizontal"
+                    HorizontalAlignment="Right"
+                    Spacing="8">
+          <Button x:Name="_useDevice" Classes="accent" MinWidth="96" Height="32" HorizontalContentAlignment="Center" IsVisible="False" />
+          <Button x:Name="_footerSave" MinWidth="76" Height="32" HorizontalContentAlignment="Center" IsVisible="False" />
+          <Button x:Name="_closeButton" MinWidth="76" Height="32" HorizontalContentAlignment="Center" IsCancel="True" />
+        </StackPanel>
+      </StackPanel>
+    </Border>
+
+    <ScrollViewer Margin="24,18,24,14">
+      <StackPanel x:Name="_form" Spacing="10">
+        <StackPanel x:Name="_headerPanel" Spacing="8">
+          <DockPanel>
+            <Button x:Name="_addButton" DockPanel.Dock="Right" />
+            <TextBlock x:Name="_savedServersLabel" FontWeight="SemiBold" VerticalAlignment="Center" />
+          </DockPanel>
+          <ComboBox x:Name="_servers" HorizontalAlignment="Stretch" />
+        </StackPanel>
+
+        <StackPanel x:Name="_add" Spacing="10">
+          <Button x:Name="_backButton" HorizontalAlignment="Left" />
+          <TextBlock x:Name="_originLabel" FontWeight="SemiBold" />
+          <TextBox x:Name="_origin" PlaceholderText="https://relay.example.org" />
+          <TextBlock x:Name="_autoIdText" TextWrapping="Wrap" />
+          <CheckBox x:Name="_newProxy" IsChecked="True" />
+          <Button x:Name="_addAction" Classes="accent" HorizontalAlignment="Left" />
+        </StackPanel>
+
+        <StackPanel x:Name="_details" Spacing="10">
+          <SelectableTextBlock x:Name="_identity" TextWrapping="Wrap" />
+          <DockPanel>
+            <Button x:Name="_refreshAccessButton" DockPanel.Dock="Right" />
+            <TextBlock x:Name="_access" TextWrapping="Wrap" VerticalAlignment="Center" />
+          </DockPanel>
+          <Button x:Name="_reactivate" HorizontalAlignment="Left" />
+
+          <StackPanel x:Name="_activation" Spacing="8" IsVisible="False">
+            <TextBlock x:Name="_inviteLabel" FontWeight="SemiBold" />
+            <TextBox x:Name="_invite" PasswordChar="●" MaxLength="32" />
+            <Button x:Name="_activateButton" Classes="accent" HorizontalAlignment="Left" />
+          </StackPanel>
+
+          <Expander x:Name="_adminExpander" HorizontalAlignment="Stretch">
+            <StackPanel Spacing="8">
+              <CheckBox x:Name="_customAdmin" />
+              <TextBox x:Name="_admin" IsVisible="False" />
+              <WrapPanel>
+                <Button x:Name="_adminOpenButton" Margin="0,0,8,0" />
+                <Button x:Name="_adminApproveButton" />
+              </WrapPanel>
+            </StackPanel>
+          </Expander>
+
+          <SelectableTextBlock x:Name="_fingerprint" TextWrapping="Wrap" IsVisible="False" />
+
+          <StackPanel x:Name="_search" Spacing="8">
+            <TextBlock x:Name="_deviceIdLabel" FontWeight="SemiBold" />
+            <TextBox x:Name="_device" MaxLength="9" />
+            <Button x:Name="_lookupButton" HorizontalAlignment="Right" />
+          </StackPanel>
+
+          <Expander x:Name="_settingsExpander" HorizontalAlignment="Stretch">
+            <StackPanel Spacing="8">
+              <TextBlock x:Name="_displayNameLabel" FontWeight="SemiBold" />
+              <TextBox x:Name="_name" MaxLength="96" />
+              <CheckBox x:Name="_proxy" IsChecked="True" />
+              <WrapPanel>
+                <Button x:Name="_saveButton" Margin="0,0,8,0" />
+                <Button x:Name="_removeButton" />
+              </WrapPanel>
+            </StackPanel>
+          </Expander>
+        </StackPanel>
+      </StackPanel>
+    </ScrollViewer>
+  </DockPanel>
+</Window>

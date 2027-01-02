@@ -9,6 +9,7 @@
   <ItemGroup>
     <AvaloniaResource Include="../RelaxDesk.Viewer/Assets/viewer-logo.png" Link="Assets/viewer-logo.png" />
     <AvaloniaResource Include="../RelaxDesk.Viewer/Assets/viewer.ico" Link="Assets/viewer.ico" />
+    <AvaloniaResource Include="Themes/AppTheme.axaml" />
     <Compile Include="../RelaxDesk.Viewer/Diagnostics/SessionDiagnosticBundle.cs" Link="Diagnostics/SessionDiagnosticBundle.cs" />
     <Compile Include="../RelaxDesk.Viewer/Session/VideoBitrateChoices.cs" Link="Session/VideoBitrateChoices.cs" />
     <Compile Include="../RelaxDesk.Viewer/Devices/ComputerPresence.cs" Link="Devices/ComputerPresence.cs" />
@@ -17,6 +18,7 @@
     <Compile Include="../RelaxDesk.Smoke/Network/NetworkImpairmentRelay.cs" Link="Verification/NetworkImpairmentRelay.cs" />
     <Compile Include="../RelaxDesk.Viewer/Verification/WeakNetworkProbe.cs" Link="Verification/WeakNetworkProbe.cs" />
     <Compile Include="../RelaxDesk.Viewer/Verification/SignInHost.cs" Link="Verification/SignInHost.cs" />
+    <PackageReference Include="FluentAvaloniaUI" Version="3.1.0" />
     <ProjectReference Include="../RelaxDesk.Windows/RelaxDesk.Windows.csproj" />
     <PackageReference Include="Avalonia.Desktop" Version="12.1.4" />
     <PackageReference Include="Avalonia.Themes.Fluent" Version="12.1.4" />

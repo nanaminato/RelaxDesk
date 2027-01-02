@@ -19,25 +19,6 @@ internal sealed partial class RelayEditor : Window
     private Func<DeviceDirectorySettings, ECDsa> OpenKey { get; init; } = WindowsDeviceKey.OpenDesktopViewer;
     private readonly Func<string, string, string, Window, CancellationToken, Task<bool>> _confirm;
     private readonly CancellationTokenSource _lifetime = new();
-    private readonly ComboBox _servers = new() { HorizontalAlignment = HorizontalAlignment.Stretch };
-    private readonly TextBox _origin = new() { PlaceholderText = "https://relay.example.org" };
-    private readonly TextBox _name = new() { MaxLength = 96 };
-    private readonly CheckBox _proxy = new() { Content = D("UseSystemProxy"), IsChecked = true };
-    private readonly TextBox _device = new() { MaxLength = 9 };
-    private readonly TextBox _invite = new() { PasswordChar = '●', MaxLength = 32 };
-    private readonly CheckBox _customAdmin = new() { Content = D("CustomAdmin") };
-    private readonly TextBox _admin = new() { PlaceholderText = D("AdminOrigin"), IsVisible = false };
-    private readonly SelectableTextBlock _fingerprint = new() { TextWrapping = TextWrapping.Wrap, IsVisible = false };
-    private readonly TextBlock _status = new() { TextWrapping = TextWrapping.Wrap };
-    private readonly Button _reactivate;
-    private readonly TextBlock _access = new() { TextWrapping = TextWrapping.Wrap };
-    private readonly SelectableTextBlock _identity = new() { TextWrapping = TextWrapping.Wrap };
-    private readonly StackPanel _form = new() { Spacing = 10 };
-    private readonly StackPanel _add = new() { Spacing = 10 };
-    private readonly StackPanel _details = new() { Spacing = 10 };
-    private readonly StackPanel _activation = new() { Spacing = 8, IsVisible = false };
-    private readonly StackPanel _search = new() { Spacing = 8 };
-    private readonly CheckBox _newProxy = new() { Content = D("UseSystemProxy"), IsChecked = true };
     private DeviceDirectorySettings? _draft;
     private DeviceDirectorySettings[] _saved = [];
     private DeviceDirectorySettings[] _choices = [];
@@ -51,70 +32,49 @@ internal sealed partial class RelayEditor : Window
     internal RelayEditor(DesktopLibrary library, bool lookup, DeviceRelayTarget? draft,
         Func<string, string, string, Window, CancellationToken, Task<bool>> confirm)
     {
+        InitializeComponent();
         _library = library;
         _confirm = confirm;
         _lookup = lookup;
         _draft = draft?.Directory;
-        Title = D(lookup ? "ViewerEntry" : "ServerManagerTitle");
-        WindowStartupLocation = WindowStartupLocation.CenterOwner;
-        Width = 560;
-        Height = 680;
-        MinWidth = 430;
-        MinHeight = 370;
-        var heading = new TextBlock { Text = Title, FontWeight = FontWeight.SemiBold, FontSize = 22, Margin = new(0, 0, 0, 16) };
-        var close = new Button { Content = Strings.Get("Common.Cancel"), HorizontalAlignment = HorizontalAlignment.Right };
-        close.Click += (_, _) => Close();
-        var footer = new StackPanel { Spacing = 8, Margin = new(0, 10, 0, 0), Children = { _status, close } };
-        DockPanel.SetDock(heading, Dock.Top);
-        DockPanel.SetDock(footer, Dock.Bottom);
-        Content = new DockPanel { Margin = new(24, 18), Children =
-            { heading, footer, new ScrollViewer { Content = _form } } };
-        var add = new Button { Content = D("AddServer") };
-        add.Click += (_, _) => ShowAdd(true);
-        var back = new Button { Content = D("BackToServers") };
-        back.Click += (_, _) => ShowAdd(false);
-        var header = new StackPanel { Spacing = 8, Children = { Caption("SavedServers"), _servers, add } };
-        _form.Children.Add(header);
-        _form.Children.Add(_add);
-        _form.Children.Add(_details);
-        _add.Children.Add(back);
-        _add.Children.Add(Caption("Origin"));
-        _add.Children.Add(_origin);
-        _add.Children.Add(new TextBlock { Text = D("AutoId"), TextWrapping = TextWrapping.Wrap });
-        _add.Children.Add(_newProxy);
-        _add.Children.Add(ActionButton("AddServerAction", Discover));
-        _details.Children.Add(_identity);
-        _details.Children.Add(_access);
-        _details.Children.Add(ActionButton("RefreshAccess", RefreshAccess));
-        _details.Children.Add(_reactivate = ActionButton("Reactivate", async token =>
+        Title = D(lookup ? "Title" : "ServerManagerTitle");
+        Width = lookup ? 510 : 560;
+        _closeButton.Content = Strings.Get("Common.Cancel");
+        _closeButton.Click += (_, _) => Close();
+        _useDevice.IsVisible = _footerSave.IsVisible = lookup;
+        WireAction(_useDevice, "UseDevice", Lookup);
+        WireAction(_footerSave, "Save", Save);
+        _savedServersLabel.Text = D("SavedServers");
+        _addButton.Content = D("AddServer");
+        _addButton.Click += (_, _) => ShowAdd(true);
+        _backButton.Content = D("BackToServers");
+        _backButton.Click += (_, _) => ShowAdd(false);
+        _originLabel.Text = D("Origin");
+        _autoIdText.Text = D("AutoId");
+        _newProxy.Content = D("UseSystemProxy");
+        WireAction(_addAction, "AddServerAction", Discover);
+        WireAction(_refreshAccessButton, "RefreshAccess", RefreshAccess);
+        WireAction(_reactivate, "Reactivate", async token =>
         {
             await RefreshAccess(token);
-            if (_reactivate?.IsVisible == true) _status.Text = D("AlreadyActive");
-        }));
-        _activation.Children.Add(Caption("Invite"));
-        _activation.Children.Add(_invite);
-        _activation.Children.Add(ActionButton("Activate", ActivateViewer));
-        _details.Children.Add(_activation);
+            if (_reactivate.IsVisible) _status.Text = D("AlreadyActive");
+        });
+        _inviteLabel.Text = D("Invite");
+        WireAction(_activateButton, "Activate", ActivateViewer);
+        _customAdmin.Content = D("CustomAdmin");
+        _admin.PlaceholderText = D("AdminOrigin");
         _customAdmin.IsCheckedChanged += (_, _) => _admin.IsVisible = _customAdmin.IsChecked == true;
-        var management = new StackPanel { Spacing = 8, Children =
-        {
-            _customAdmin, _admin,
-            new WrapPanel { Children = { ActionButton("AdminOpen", OpenAdmin), ActionButton("AdminApprove", Approve) } }
-        }};
-        _details.Children.Add(new Expander { Header = D("AdminTitle"), Content = management,
-            HorizontalAlignment = HorizontalAlignment.Stretch });
-        _details.Children.Add(_fingerprint);
-        _search.Children.Add(Caption("DeviceId"));
-        _search.Children.Add(_device);
-        _search.Children.Add(ActionButton("Lookup", Lookup));
-        _details.Children.Add(_search);
-        var settings = new StackPanel { Spacing = 8, Children =
-        {
-            Caption("DisplayName"), _name, _proxy,
-            new WrapPanel { Children = { ActionButton("Save", Save), ActionButton("RemoveServer", Remove) } }
-        }};
-        _details.Children.Add(new Expander { Header = D("Title"), HorizontalAlignment = HorizontalAlignment.Stretch,
-            IsExpanded = !lookup, Content = settings });
+        _adminExpander.Header = D("AdminTitle");
+        WireAction(_adminOpenButton, "AdminOpen", OpenAdmin);
+        WireAction(_adminApproveButton, "AdminApprove", Approve);
+        _deviceIdLabel.Text = D("DeviceId");
+        WireAction(_lookupButton, "Lookup", Lookup);
+        _settingsExpander.Header = D("Title");
+        _settingsExpander.IsExpanded = !lookup;
+        _displayNameLabel.Text = D("DisplayName");
+        _proxy.Content = D("UseSystemProxy");
+        WireAction(_saveButton, "Save", Save);
+        WireAction(_removeButton, "RemoveServer", Remove);
         _servers.SelectionChanged += (_, _) => SelectServer();
         Reload(_draft);
         if (draft is not null) _device.Text = draft.DeviceId;
@@ -138,12 +98,9 @@ internal sealed partial class RelayEditor : Window
             throw new IOException("Server was removed");
     }
 
-    private static TextBlock Caption(string key) => new() { Text = D(key), FontWeight = FontWeight.SemiBold };
-
-    private Button ActionButton(string key, Func<CancellationToken, Task> action)
+    private void WireAction(Button button, string key, Func<CancellationToken, Task> action)
     {
-        var button = new Button { Content = D(key), Margin = new(0, 0, 8, 0) };
-        if (key is "Lookup" or "AddServerAction" or "Activate") button.Classes.Add("accent");
+        button.Content = D(key);
         button.Click += async (_, _) =>
         {
             if (_busy) return;
@@ -168,7 +125,6 @@ internal sealed partial class RelayEditor : Window
                 else _form.IsEnabled = true;
             }
         };
-        return button;
     }
 
     private void Reload(DeviceDirectorySettings? selected)

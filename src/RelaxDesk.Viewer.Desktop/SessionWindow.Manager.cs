@@ -79,7 +79,7 @@ internal sealed partial class SessionWindow
             Orientation = Orientation.Horizontal, Spacing = 10, Margin = new(9, 0, 0, 20),
             Children = { new Image { Source = logo, Width = 30, Height = 30 }, brand }
         });
-        var heading = new TextBlock { FontSize = 26, FontWeight = FontWeight.SemiBold, Margin = new(0, 0, 0, 16) };
+        var heading = new TextBlock { FontSize = 26, FontWeight = FontWeight.Bold, Margin = new(0, 0, 0, 16) };
         var actions = new WrapPanel();
         var languages = LocalizationManager.Current;
         var available = languages.AvailableLanguages.ToArray();
@@ -213,7 +213,7 @@ internal sealed partial class SessionWindow
         var buttons = new Dictionary<string, Button>();
         Button ActionButton(string label, Action action)
         {
-            var button = new Button { Content = Label(label) };
+            var button = new Button { Content = Label(label), Padding = new(14, 6) };
             button.Click += (_, _) => action();
             buttons.Add(label, button);
             actions.Children.Add(button);

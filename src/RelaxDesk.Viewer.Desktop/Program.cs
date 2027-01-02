@@ -3,11 +3,11 @@ using System.Runtime.InteropServices;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
-using Avalonia.Themes.Fluent;
+using Avalonia.Markup.Xaml;
 
 namespace RelaxDesk.Viewer.Desktop;
 
-internal sealed class Program : Application
+internal sealed partial class Program : Application
 {
     [STAThread]
     public static int Main(string[] args)
@@ -48,11 +48,7 @@ internal sealed class Program : Application
         return args is ["--render-smoke"] ? Environment.ExitCode : result;
     }
 
-    public override void Initialize()
-    {
-        RequestedThemeVariant = Avalonia.Styling.ThemeVariant.Light;
-        Styles.Add(new FluentTheme());
-    }
+    public override void Initialize() => AvaloniaXamlLoader.Load(this);
 
     public override void OnFrameworkInitializationCompleted()
     {

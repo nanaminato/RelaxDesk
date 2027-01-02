@@ -174,8 +174,9 @@ internal sealed partial class SessionWindow
 
     private Control[] AdvancedOptions() => [
         Pair(Option(_rate, "VideoRateControl"), Option(_qp, "VideoQualityQp")), Option(_gop, "VideoGop"), _qsv,
+        Option(_audioQuality, "AudioQuality"),
         Pair(Option(_network, "MediaTransport"), Option(_fileRate, "FileRateLimit")), _reorder,
-        Pair(Option(_parity, "PredictionParityBudget"), Option(_clipboardLimitChoice, "ClipboardFileLimit")), _resetPin
+        Option(_parity, "PredictionParityBudget"), Option(_clipboardLimitChoice, "ClipboardFileLimit"), _resetPin
     ];
 
     private void LoadDraft(ViewerPreferences value)

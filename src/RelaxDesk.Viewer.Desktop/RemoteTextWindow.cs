@@ -2,8 +2,6 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Presenters;
 using Avalonia.Input;
-using Avalonia.Layout;
-using Avalonia.Media;
 using Avalonia.VisualTree;
 using RelaxDesk.Core.Clipboard;
 using RelaxDesk.Core.Input;
@@ -15,17 +13,7 @@ internal sealed partial class RemoteTextWindow : Window
 {
     private static readonly string[] Modes = [TextInjectionProtocol.ModeAuto,
         TextInjectionProtocol.ModeScancodePreferred, TextInjectionProtocol.ModeUnicode];
-    private readonly TextBox _editor = new()
-    {
-        AcceptsReturn = true, AcceptsTab = true, TextWrapping = TextWrapping.Wrap,
-        VerticalContentAlignment = VerticalAlignment.Top, MinHeight = 90, MaxLength = InputProtocol.MaximumTextUnits
-    };
-    private readonly TextBlock _hint = new() { TextWrapping = TextWrapping.Wrap, Text = Label("Text095") };
-    private readonly TextBlock _clipboardHint = new() { TextWrapping = TextWrapping.Wrap };
-    private readonly Button _submit = new() { Content = Label("Text143"), MinWidth = 104 };
-    private readonly Button _clipboard = new() { Content = Label("SendClipboard"), MinWidth = 120, Margin = new(0, 0, 8, 0) };
-    private readonly ComboBox _mode = new() { ItemsSource = new[] { Label("ModeAuto"), Label("ModeScancode"),
-        Label("ModeUnicode") }, HorizontalAlignment = HorizontalAlignment.Stretch };
+
     private long _expected;
     private bool _writing, _closed;
     private TextPresenter? _presenter;
@@ -36,28 +24,19 @@ internal sealed partial class RemoteTextWindow : Window
     internal RemoteTextWindow(bool policy, string initial, Action<string> changeMode,
         Func<string, string, long> send, Func<string, Task<ClipboardWriteResult>>? write)
     {
+        InitializeComponent();
         Title = Label("Text144");
-        Width = 500;
-        Height = 380;
-        MinWidth = 380;
-        MinHeight = 340;
-        ShowInTaskbar = false;
-        WindowStartupLocation = WindowStartupLocation.CenterOwner;
+        _hint.Text = Label("Text095");
+        _modeLabel.Text = Label("ModeLabel");
+        _modePanel.IsVisible = policy;
+        _mode.ItemsSource = new[] { Label("ModeAuto"), Label("ModeScancode"), Label("ModeUnicode") };
         _mode.SelectedIndex = Math.Max(0, Array.IndexOf(Modes, initial));
         _mode.SelectionChanged += (_, _) => { if (_mode.SelectedIndex >= 0) changeMode(Modes[_mode.SelectedIndex]); };
+        _clipboard.Content = Label("SendClipboard");
         _clipboard.IsVisible = write is not null;
-        _submit.Classes.Add("accent");
-        var selector = new DockPanel { IsVisible = policy, Margin = new(0, 10, 0, 0), Children =
-        {
-            new TextBlock { Text = Label("ModeLabel"), Margin = new(0, 0, 10, 0), VerticalAlignment = VerticalAlignment.Center }, _mode
-        }};
-        var header = new StackPanel { Margin = new(0, 0, 0, 10), Children = { _hint, selector } };
-        var footer = new StackPanel { Children = { _clipboardHint,
-            new WrapPanel { Margin = new(0, 12, 0, 0), HorizontalAlignment = HorizontalAlignment.Right,
-                Children = { _clipboard, _submit } } } };
-        DockPanel.SetDock(header, Dock.Top);
-        DockPanel.SetDock(footer, Dock.Bottom);
-        Content = new DockPanel { Margin = new(20), Children = { header, footer, _editor } };
+        _submit.Content = Label("Text143");
+        _editor.MaxLength = InputProtocol.MaximumTextUnits;
+
         _editor.TemplateApplied += (_, args) =>
         {
             if (_presenter is not null) _presenter.PropertyChanged -= CompositionChanged;
