@@ -12,13 +12,14 @@ internal static class DesktopFileContracts
 {
     private sealed class Publisher(WindowsFileRoot root, ClipboardFileSources sources) : IFileClipboardPublisher
     {
-        public int Publications;
+        public int Publications, PublishedCount;
         public bool Changed;
         public Task<long> ClipboardVersion(CancellationToken ct) => Task.FromResult(42L);
         public Task<bool> PrepareFiles(ClipboardFiles files, long expectedVersion, CancellationToken ct)
         {
             if (Changed || expectedVersion != 42) return Task.FromResult(false);
             sources.Describe(root.ResolveClipboard(files));
+            PublishedCount = files.Paths.Length;
             Publications++;
             return Task.FromResult(true);
         }
@@ -52,7 +53,12 @@ internal static class DesktopFileContracts
             Task serving = host.Run(server, token);
             try
             {
-                await using var files = new DesktopFiles(client, token, () => ClipboardFormats.Granted(gate).Files, 32_000_000);
+                await using var files = new DesktopFiles(client, token, () => ClipboardFormats.Granted(gate).Files, 32_000_000, clipboardLimit: 129);
+                var batch = Enumerable.Range(0, 130).Select(i => Path.Combine(temp.FullName, $"{i}.txt")).ToArray();
+                foreach (var path in batch) File.WriteAllText(path, "test");
+                try { await files.Send(batch); throw new IOException("Limit ignored"); }
+                catch (InvalidDataException) { }
+                if (publisher.Publications != 0) throw new IOException("Over-limit batch published");
                 if (await files.Receive(destination) is not null) throw new IOException("Unexpected initial offer");
                 try { await files.Send([source, source]); throw new IOException("Duplicate names accepted"); }
                 catch (InvalidDataException) { }
@@ -67,6 +73,12 @@ internal static class DesktopFileContracts
                         throw new IOException("Tree or content changed");
                     previous = saved;
                 }
+                await files.Send(batch[..129]);
+                if (publisher.Publications != 2 || publisher.PublishedCount != 129)
+                    throw new IOException("Custom clipboard limit not honored");
+                var folder = await files.Receive(destination) ?? throw new IOException("Missing batch");
+                if (Directory.GetFiles(folder).Length != 129) throw new IOException("Incomplete batch");
+                Console.WriteLine("PASS clipboard limit, 129 files published and 130 rejected");
                 publisher.Changed = true;
                 try { await files.Send([source]); throw new IOException("Stale publication accepted"); }
                 catch (TransferRejectedException error) when (error.Code == "clipboard-changed") { }
@@ -76,7 +88,7 @@ internal static class DesktopFileContracts
                 files.Cancel();
                 try { await pending; throw new IOException("Cancellation ignored"); }
                 catch (OperationCanceledException) when (!token.IsCancellationRequested) { }
-                if (publisher.Publications != 1) throw new IOException("Partial upload published");
+                if (publisher.Publications != 2) throw new IOException("Partial upload published");
                 gate.RevokeFeature(SessionCapabilities.FileTransfer);
                 try { await files.Receive(destination); throw new IOException("Revocation ignored"); }
                 catch (InvalidOperationException) when (!files.Enabled) { }

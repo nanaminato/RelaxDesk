@@ -57,7 +57,7 @@ public sealed class FileClipboardTransfer(FileTransferClient client,FileTransfer
         check();
         string stage = Stage();
         await client.CreateDirectory(stage, ct);
-        var jobs = await queue.EnqueueUploads(paths, stage, ct);
+        var jobs = await queue.EnqueueUploads(paths, stage, ct, maxEntries);
         var completed = await complete(jobs);
         check();
         var tops = paths.Select(path => stage + "/" + Path.GetFileName(path)).ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -83,7 +83,7 @@ public sealed class FileClipboardTransfer(FileTransferClient client,FileTransfer
         if(expectedVersion is not null&&await local.ClipboardVersion(ct)!=prior)throw new IOException(Strings.Get("Ui.FileClipboardTransfer.Text330"));
         var entries=new List<TransferEntry>();foreach(string path in offer.Paths)entries.Add(await Describe(path,ct));
         string stage=Stage();var root=await Task.Run(()=>{var selected=new WindowsFileRoot(destination);selected.CreateDirectory(stage);return new WindowsFileRoot(Path.Combine(destination,stage));},ct);
-        string folder=Path.Combine(destination,stage);Guid[] jobs=await queue.EnqueueDownloads(entries.ToArray(),folder,ct);var completed=await Complete(jobs,ct);Check(ct);
+        string folder=Path.Combine(destination,stage);Guid[] jobs=await queue.EnqueueDownloads(entries.ToArray(),folder,ct,MaxClipboardFiles());var completed=await Complete(jobs,ct);Check(ct);
         _downloaded=completed.Where(job=>offer.Paths.Contains(job.RemotePath,StringComparer.OrdinalIgnoreCase)).Select(job=>Path.Combine(folder,job.LocalRelativePath!.Replace('/',Path.DirectorySeparatorChar))).ToArray();_downloadRoot=root;
         if(_downloaded.Length!=offer.Paths.Length)throw new IOException(Strings.Get("Ui.FileClipboardTransfer.Text075"));
         _=root.DescribeClipboard(_downloaded);if(!await local.PublishFiles(_downloaded,prior,ct))throw new IOException(Strings.Get("Ui.FileClipboardTransfer.Text332"));

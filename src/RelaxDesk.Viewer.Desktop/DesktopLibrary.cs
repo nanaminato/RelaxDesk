@@ -1,4 +1,5 @@
 using RelaxDesk.Core.Presentation;
+using RelaxDesk.Core.Clipboard;
 using RelaxDesk.Core.Rendezvous;
 using RelaxDesk.Core.Connection;
 using RelaxDesk.Windows.Connection;
@@ -123,6 +124,27 @@ internal sealed partial class DesktopLibrary(string directory)
         return SavedDirectories.ForgetDirectory(current, server);
     });
 
+    internal int ClipboardLimit => ClipboardFiles.NormalizeMaximumEntries(_store.Load()?.ClipboardFileLimit ?? ClipboardFiles.DefaultMaximumEntries);
+
+    internal void SetClipboardLimit(int value) => Update(current =>
+    {
+        current ??= new(SavedComputerStore.CurrentFormat, []);
+        int limit = ClipboardFiles.NormalizeMaximumEntries(value);
+        return current with
+        {
+            ClipboardFileLimit = limit,
+            Entries = current.Entries.Select(entry => entry with
+            {
+                Preferences = entry.Preferences with { ClipboardFileLimit = limit }
+            }).ToArray()
+        };
+    });
+
+    private static ViewerPreferences ApplyLimit(SavedComputers data, ViewerPreferences preferences) =>
+        data.ClipboardFileLimit is int limit
+            ? preferences with { ClipboardFileLimit = ClipboardFiles.NormalizeMaximumEntries(limit) }
+            : preferences;
+
     internal bool ListView => _store.Load()?.ListView == true;
 
     internal void ToggleList() => Update(current =>
@@ -137,6 +159,7 @@ internal sealed partial class DesktopLibrary(string directory)
         var directories = (current.DirectoryServers ?? []).Concat(current.Entries
             .Where(item => item.Relay is not null).Select(item => item.Relay!.Directory)).ToArray();
         var entry = file.CreateComputer(fingerprint, directories);
+        entry = entry with { Preferences = ApplyLimit(current, entry.Preferences) };
         if (current.Entries.Any(item => item.TrustKey == entry.TrustKey))
             throw new InvalidDataException("Duplicate saved computer");
         return current with { Entries = [entry, .. current.Entries] };
@@ -167,7 +190,7 @@ internal sealed partial class DesktopLibrary(string directory)
                 throw new IOException("Remove the saved password before changing accounts");
             var now = DateTimeOffset.UtcNow;
             entry ??= new SavedComputer(enrollment ?? Guid.NewGuid(), endpoint.Address[..Math.Min(endpoint.Address.Length, 96)],
-                relay is null ? endpoint : null, relay, user, ViewerPreferences.OfficeDefaults, null, false, now);
+                relay is null ? endpoint : null, relay, user, ApplyLimit(current, ViewerPreferences.OfficeDefaults), null, false, now);
             entry = entry with { LastConnectedAt = now, UserName = user, VerifiedHostFingerprint = pin };
             return current with { Entries = [entry, .. current.Entries.Where(item => item.Id != entry.Id)] };
         });
@@ -206,7 +229,7 @@ internal sealed partial class DesktopLibrary(string directory)
                 edited.UserName, edited.Preferences, null, previous?.Favorite ?? false, DateTimeOffset.UtcNow);
             entry = entry with
             {
-                Name = edited.Name, UserName = edited.UserName, Preferences = edited.Preferences, Endpoint = edited.Endpoint,
+                Name = edited.Name, UserName = edited.UserName, Preferences = ApplyLimit(current, edited.Preferences), Endpoint = edited.Endpoint,
                 PathPreference = edited.PathPreference, AddressPreference = edited.AddressPreference,
                 AdditionalDirectoryAliases = resetTrust ? null : edited.AdditionalDirectoryAliases,
                 AdditionalEndpoints = edited.AdditionalEndpoints, RequiredDirectEndpoint = edited.RequiredDirectEndpoint

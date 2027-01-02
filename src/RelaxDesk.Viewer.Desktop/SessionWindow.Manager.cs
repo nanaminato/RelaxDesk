@@ -16,6 +16,7 @@ namespace RelaxDesk.Viewer.Desktop;
 
 internal sealed partial class SessionWindow
 {
+    private readonly ComboBox _clipboardLimit = new() { HorizontalAlignment = HorizontalAlignment.Stretch };
     private enum Page { All, Recent, Favorites, Settings }
     private Page? _managerPage;
     private SessionWindow? _managerOwner;
@@ -71,6 +72,11 @@ internal sealed partial class SessionWindow
         var language = new ComboBox { ItemsSource = available.Select(item => item.DisplayName).ToArray(),
             SelectedIndex = Array.FindIndex(available, item => item.Code == languages.CurrentLanguageCode) };
         var appearance = new ComboBox { SelectedIndex = -1 };
+        var limitCaption = new TextBlock { FontWeight = FontWeight.SemiBold };
+        int limit = 128;
+        try { limit = _library.ClipboardLimit; }
+        catch (Exception error) when (CredentialError(error)) { _status.Text = Label("StorageError"); }
+        int[] limits = new[] { 128, 256, 512, 1024, limit }.Distinct().ToArray();
         var directories = new Button();
 
         var importWpf = new Button();
@@ -89,7 +95,7 @@ internal sealed partial class SessionWindow
         var card = new Border { Padding = new(20), CornerRadius = new(8), BorderThickness = new(1),
             Child = new StackPanel { Spacing = 10, Children =
             {
-                languageCaption, language, appearanceCaption, appearance, directories, thumbnailCaption, _previewMode, note, clear, importWpf
+                languageCaption, language, appearanceCaption, appearance, limitCaption, _clipboardLimit, directories, thumbnailCaption, _previewMode, note, clear, importWpf
             }} };
         var settings = new ScrollViewer { Content = card };
         var back = new Button { Content = Glyph("\uE72B"), IsVisible = false, Margin = new(0, 0, 10, 16) };
@@ -227,6 +233,22 @@ internal sealed partial class SessionWindow
             foreach (var item in nav.Values) item.Indicator.Background = Brush.Parse(_palette.Accent);
         }
         bool translating = false;
+        _clipboardLimit.SelectionChanged += (_, _) =>
+        {
+            int index = _clipboardLimit.SelectedIndex;
+            if (translating || index < 0 || limits[index] == limit) return;
+            try
+            {
+                _library.SetClipboardLimit(limits[index]);
+                limit = limits[index];
+                RefreshDevices();
+            }
+            catch (Exception error) when (CredentialError(error))
+            {
+                _clipboardLimit.SelectedIndex = Array.IndexOf(limits, limit);
+                _status.Text = Label("StorageError");
+            }
+        };
         void Translate()
         {
             translating = true;
@@ -234,6 +256,10 @@ internal sealed partial class SessionWindow
             {
                 languageCaption.Text = Strings.Get("Common.Language");
                 appearanceCaption.Text = Strings.Get("Appearance.Title");
+                limitCaption.Text = Strings.Get("Viewer.ClipboardFileLimit");
+                _clipboardLimit.ItemsSource = limits.Select(value => value == 128
+                    ? Strings.Get("Viewer.ClipboardFileLimitDefault") : value.ToString()).ToArray();
+                _clipboardLimit.SelectedIndex = Array.IndexOf(limits, limit);
                 thumbnailCaption.Text = Label("DesktopThumbnails");
                 note.Text = Label("ThumbnailNote");
                 clear.Content = Label("ClearThumbnails");

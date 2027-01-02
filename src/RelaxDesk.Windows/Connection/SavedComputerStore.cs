@@ -75,6 +75,9 @@ public sealed record SavedComputers(int Format, SavedComputer[] Entries, bool Sa
     DeviceDirectorySettings[]? DirectoryServers = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ThumbnailSourceMode? ThumbnailMode = null)
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? ClipboardFileLimit { get; init; }
+
     [JsonIgnore]
     public ThumbnailSourceMode EffectiveThumbnailMode =>
         ThumbnailMode is { } mode && Enum.IsDefined(mode)

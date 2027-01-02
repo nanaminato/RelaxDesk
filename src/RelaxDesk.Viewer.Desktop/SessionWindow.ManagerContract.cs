@@ -79,6 +79,10 @@ internal sealed partial class SessionWindow
             if (manager.DirectoryRows(() => { }).Children.Count != 3) throw new IOException("Missing empty directory view");
             await RelayEditor.Verify(manager, library);
             var entry = library.Remember(new("127.0.0.1", 48200), "viewer", new string('A', 64), null);
+            manager._clipboardLimit.SelectedIndex = 2;
+            entry = library.Load().Single();
+            if (entry.Preferences.ClipboardFileLimit != 512 || new DesktopLibrary(directory.FullName).ClipboardLimit != 512)
+                throw new IOException("Clipboard limit not applied");
             library.UpdateLabel(entry, "Office", true);
             manager.RefreshDevices();
             await Task.Delay(160);
@@ -128,7 +132,7 @@ internal sealed partial class SessionWindow
             editor._required.Text = "127.0.0.2:48200";
             if (!await editor.SaveEditor()) throw new InvalidOperationException("Profile save failed");
             var original = library.Load().Single(item => item.Name == "Test");
-            if (original.Preferences.CodecPreference != VideoCodecPreference.Av1 ||
+            if (original.Preferences.ClipboardFileLimit != 512 || original.Preferences.CodecPreference != VideoCodecPreference.Av1 ||
                 original.Preferences.AudioQuality != RelaxDesk.Core.Audio.SystemAudioQuality.Lossless ||
                 original.VerifiedHostFingerprint is not null || original.CredentialId.HasValue ||
                 original.AdditionalEndpoints?.Length != 1 || original.RequiredDirectEndpoint != original.Endpoint ||

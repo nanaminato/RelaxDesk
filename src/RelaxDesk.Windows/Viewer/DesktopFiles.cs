@@ -16,6 +16,7 @@ internal sealed class DesktopFiles : IAsyncDisposable
     private readonly TaskCompletionSource<bool> _rebound = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly bool _recoverable;
     private readonly long _maximumRate;
+    private readonly int _clipboardLimit;
     private long _ceiling;
     private TransferJobSnapshot[] _finished = [];
     private bool _upload;
@@ -25,12 +26,14 @@ internal sealed class DesktopFiles : IAsyncDisposable
     private Task _operation = Task.CompletedTask;
     private CancellationTokenSource? _selection;
 
-    internal DesktopFiles(Stream stream, CancellationToken token, Func<bool> allowed, int bitrate, bool recoverable = false, int fileRate = 0)
+    internal DesktopFiles(Stream stream, CancellationToken token, Func<bool> allowed, int bitrate, bool recoverable = false, int fileRate = 0,
+        int clipboardLimit = ClipboardFiles.DefaultMaximumEntries)
     {
         _maximumRate = 1024L * (fileRate switch
         {
             1 => 4096, 2 => 1024, 3 => 256, 4 => 50 * 1024, 5 => 100 * 1024, 6 => 250 * 1024, 7 => 0, _ => 20 * 1024
         });
+        _clipboardLimit = ClipboardFiles.NormalizeMaximumEntries(clipboardLimit);
         _allowed = allowed;
         _lifetime = CancellationTokenSource.CreateLinkedTokenSource(token);
         _recoverable = recoverable;
@@ -155,11 +158,11 @@ internal sealed class DesktopFiles : IAsyncDisposable
     internal Task<string?> Send(string[] paths) => Start(async token =>
     {
         paths = paths.Select(Path.TrimEndingDirectorySeparator).ToArray();
-        if (paths.Length > ClipboardFiles.DefaultMaximumEntries ||
+        if (paths.Length > _clipboardLimit ||
             paths.Select(Path.GetFileName).Distinct(StringComparer.OrdinalIgnoreCase).Count() != paths.Length)
-            throw new InvalidDataException("Choose up to 128 distinct top-level names");
-        _ = ClipboardFileFormat.Encode(paths);
-        var staged = await FileClipboardTransfer.StageUpload(_client, _queue, paths, ClipboardFiles.MaximumEntries,
+            throw new InvalidDataException($"Choose up to {_clipboardLimit} distinct top-level names");
+        _ = ClipboardFileFormat.Encode(paths, _clipboardLimit);
+        var staged = await FileClipboardTransfer.StageUpload(_client, _queue, paths, _clipboardLimit,
             token, () => Check(token), ids => Complete(ids, token));
         Check(token);
         await _client.PrepareClipboard(staged.Files, staged.Version, token);
@@ -172,12 +175,13 @@ internal sealed class DesktopFiles : IAsyncDisposable
         if (offer is null) return null;
         var entries = await _client.ListClipboardOffer(offer, token);
         Check(token);
+        if (entries.Length > _clipboardLimit) throw new InvalidDataException("Clipboard file limit exceeded");
         // Never merge into an existing local tree, including on a repeated paste.
         var root = new WindowsFileRoot(destination);
         string name = $"RelaxDesk-{DateTime.Now:yyyyMMdd-HHmmss}-{Guid.NewGuid():N}";
         root.CreateDirectory(name, requireNew: true);
         string folder = Path.Combine(destination, name);
-        var ids = await _queue.EnqueueDownloads(entries, folder, token);
+        var ids = await _queue.EnqueueDownloads(entries, folder, token, _clipboardLimit);
         await Complete(ids, token);
         return folder;
     });

@@ -103,6 +103,7 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
     internal H264444Codec? Chroma { get; init; }
     internal Hevc444Codec? HevcChroma { get; init; }
     internal AutomaticQualityPreference QualityPreference { get; init; }
+    internal int ClipboardFileLimit { get; init; } = RelaxDesk.Core.Clipboard.ClipboardFiles.DefaultMaximumEntries;
     internal int FileRate { get; init; }
     internal bool VerticalSync { get; init; }
     internal VideoScalingFilter ScalingFilter { get; init; }
@@ -482,7 +483,7 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
         _filePermissions.Approve(client.Features);
         if (frameLimit == 0 && ClipboardFormats.Granted(_filePermissions).Files && client.Data is { } files)
             Files = new DesktopFiles(files, Token, () => ClipboardFormats.Granted(_filePermissions).Files, _settings.Current.Bitrate,
-                client.SupportsFileRecovery && client.SupportsFileResume, FileRate);
+                client.SupportsFileRecovery && client.SupportsFileResume, FileRate, ClipboardFileLimit);
         if (syncClipboard && ClipboardFormats.Granted(_permissions).Any && client.ClipboardData is { } data)
             // Consume remote file notifications without taking ownership of the local clipboard.
             // No local file source is registered. Only an explicit picker action may upload files.

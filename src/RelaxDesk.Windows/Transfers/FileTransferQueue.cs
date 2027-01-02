@@ -90,10 +90,13 @@ public sealed class FileTransferQueue : IAsyncDisposable
         }
         Changed?.Invoke(); return plan.Select(job => job.Id).ToArray();
     }
-    public async Task<Guid[]> EnqueueUploads(string[] selectedPaths, string remoteDirectory, CancellationToken ct)
+    public Task<Guid[]> EnqueueUploads(string[] selectedPaths, string remoteDirectory, CancellationToken ct) =>
+        EnqueueUploads(selectedPaths, remoteDirectory, ct, 128);
+
+    internal async Task<Guid[]> EnqueueUploads(string[] selectedPaths, string remoteDirectory, CancellationToken ct, int limit)
     {
         _ = TransferPaths.Relative(remoteDirectory, true);
-        if (selectedPaths.Length is 0 or > 128) throw new IOException(Strings.Get("Ui.FileTransferQueue.Text064"));
+        if (selectedPaths.Length == 0 || selectedPaths.Length > Math.Clamp(limit, 1, RelaxDesk.Core.Clipboard.ClipboardFiles.MaximumEntries)) throw new IOException(Strings.Get("Ui.FileTransferQueue.Text064"));
         var plan = new List<Job>();
         try
         {
@@ -127,9 +130,12 @@ public sealed class FileTransferQueue : IAsyncDisposable
         }
         catch { foreach (var job in plan) job.Stop.Dispose(); throw; }
     }
-    public async Task<Guid[]> EnqueueDownloads(TransferEntry[] selected, string localDirectory, CancellationToken ct)
+    public Task<Guid[]> EnqueueDownloads(TransferEntry[] selected, string localDirectory, CancellationToken ct) =>
+        EnqueueDownloads(selected, localDirectory, ct, 128);
+
+    internal async Task<Guid[]> EnqueueDownloads(TransferEntry[] selected, string localDirectory, CancellationToken ct, int limit)
     {
-        if (selected.Length is 0 or > 128) throw new IOException(Strings.Get("Ui.FileTransferQueue.Text064"));
+        if (selected.Length == 0 || selected.Length > Math.Clamp(limit, 1, RelaxDesk.Core.Clipboard.ClipboardFiles.MaximumEntries)) throw new IOException(Strings.Get("Ui.FileTransferQueue.Text064"));
         var root = await Task.Run(() => new WindowsFileRoot(localDirectory), ct);
         var plan = new List<Job>();
         try

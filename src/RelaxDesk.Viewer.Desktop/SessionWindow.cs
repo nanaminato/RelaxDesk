@@ -677,6 +677,7 @@ internal sealed partial class SessionWindow : Window
                 Chroma = h264Chroma, HevcChroma = hevcChroma,
                 QualityPreference = initial.AutomaticQualityPreference,
                 VerticalSync = initial.VerticalSync, ScalingFilter = initial.ScalingFilter, FileRate = initial.FileRate,
+                ClipboardFileLimit = saved?.Preferences.ClipboardFileLimit ?? (smoke is null ? _library.ClipboardLimit : initial.ClipboardFileLimit),
                 MarkerProbe = _inputMarkerProbe,
                 AudioSinkForVerification = _weakProbe is null ? null : () => new ContractAudioSink(),
                 FrameForVerification = _weakProbe is null ? null : _weakProbe.Frame,
