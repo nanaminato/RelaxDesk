@@ -208,6 +208,14 @@ internal sealed partial class SessionWindow
         var original = editor.ReadDraft();
         editor._editorTabs.SelectedIndex = 1;
         await Task.Delay(100);
+        if (!Equals(ToolTip.GetTip(editor._gpu), Strings.Get("Viewer.GpuRenderingTip")) ||
+            !Equals(ToolTip.GetTip(editor._automatic), Strings.Get("Viewer.AutomaticQualityTip")) ||
+            !Equals(ToolTip.GetTip(editor._reorder), Strings.Get("Viewer.AdaptiveVideoReorderTip")) ||
+            !Equals(ToolTip.GetTip(editor._parity), Strings.Get("Viewer.PredictionParityBudgetTip")))
+            throw new IOException("Missing editor video or UDP guidance");
+        var glyph = editor._automatic.GetVisualDescendants().OfType<Border>().Single(b => b.Name == "NormalRectangle");
+        if (Math.Abs(glyph.Bounds.Width - 18) > 1 || Math.Abs(glyph.Bounds.Height - 18) > 1)
+            throw new IOException($"Editor checkbox glyph size changed: {glyph.Bounds.Size}");
         for (int mode = 0; mode < 8; mode++)
         {
             editor._pictureMode.SelectedIndex = mode;

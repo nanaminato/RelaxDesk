@@ -250,12 +250,11 @@ internal sealed partial class SessionWindow
         };
         static TabItem Tab(string title, params Control[] fields)
         {
-            bool display = title == Strings.Get("Viewer.TabDisplay");
-            var form = new StackPanel { Spacing = 6, Margin = new(4, 2, 4, 10) };
-            if (display)
-                foreach (var control in fields.Take(4)) control.Margin = new(0, 0, 0, 16);
+            bool connection = title == Label("ConnectionTab");
+            var form = new StackPanel { Spacing = connection ? 6 : 10, Margin = new(4, 2, 4, 10) };
+
             foreach (var field in fields) form.Children.Add(field);
-            return new TabItem { Header = new TextBlock { Text = title, FontSize = 13 }, Padding = new(15, 3, 15, 9), Content = form };
+            return new TabItem { Header = new TextBlock { Text = title, FontSize = 13 }, Padding = new(17, 3, 13, 9), Content = form };
         }
         var choose = new Button { Content = Strings.Get("Directory.ViewerEntry") };
         choose.Click += async (_, _) =>
@@ -369,6 +368,22 @@ internal sealed partial class SessionWindow
             Setters = { new Setter(Border.BorderThicknessProperty, new Thickness(1, 1, 1, 2)),
                 new Setter(Border.BorderBrushProperty, focus) }
         });
+        // Constrain the Fluent glyph grid only. The caption can still wrap at narrow widths.
+        card.Styles.Add(new Style(x => x.OfType<CheckBox>().Template().OfType<Grid>().Name("RootGrid").Child().OfType<Grid>())
+        {
+            Setters = { new Setter(MaxHeightProperty, 20d), new Setter(MaxWidthProperty, 18d),
+                new Setter(HorizontalAlignmentProperty, HorizontalAlignment.Left) }
+        });
+        card.Styles.Add(new Style(x => x.OfType<CheckBox>().Template().OfType<Border>().Name("NormalRectangle"))
+        {
+            Setters = { new Setter(MaxWidthProperty, 18d), new Setter(MaxHeightProperty, 18d),
+                new Setter(HorizontalAlignmentProperty, HorizontalAlignment.Left) }
+        });
+        card.Styles.Add(new Style(x => x.OfType<CheckBox>().Template().OfType<Viewbox>())
+        {
+            Setters = { new Setter(MaxWidthProperty, 18d), new Setter(MaxHeightProperty, 18d),
+                new Setter(HorizontalAlignmentProperty, HorizontalAlignment.Left) }
+        });
         card.Resources["ComboBoxBackgroundDisabled"] = Brush.Parse(_palette.Surface);
         card.Resources["ComboBoxBorderBrushDisabled"] = inputBorder;
         card.Resources["ButtonBorderBrushDisabled"] = inputBorder;
@@ -386,7 +401,7 @@ internal sealed partial class SessionWindow
         _connect.MinWidth = 99;
         _relayName.FontSize = 13;
         _host.BorderBrush = _port.BorderBrush = _computerName.BorderBrush = inputBorder;
-        _resetPin.Margin = new(0, 14, 0, 0);
+        _resetPin.Margin = new(0, 12, 0, 0);
         _host.TextChanging += (_, _) => EndpointChanged();
         _port.TextChanging += (_, _) => EndpointChanged();
         _user.TextChanging += (_, _) =>

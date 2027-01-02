@@ -22,6 +22,7 @@ internal sealed partial class SessionWindow
 
     private static CheckBox Check(string key) => new()
     {
+        MinHeight = 20, Margin = new(0, 0, 0, 1),
         Content = new TextBlock { Text = Strings.Get("Viewer." + key), FontWeight = FontWeight.Bold, TextWrapping = TextWrapping.Wrap }
     };
 
@@ -110,6 +111,10 @@ internal sealed partial class SessionWindow
 
     private Control[] DisplayOptions()
     {
+        ToolTip.SetTip(_automatic, Strings.Get("Viewer.AutomaticQualityTip"));
+        ToolTip.SetTip(_gpu, Strings.Get("Viewer.GpuRenderingTip"));
+        ToolTip.SetTip(_reorder, Strings.Get("Viewer.AdaptiveVideoReorderTip"));
+        ToolTip.SetTip(_parity, Strings.Get("Viewer.PredictionParityBudgetTip"));
         var priority = Option(_priority, "AutoCodecPriority");
         var chroma = Option(_chroma, "ChromaBackend");
         var encoder = Option(_encoder, "EncoderPreference");
@@ -150,12 +155,17 @@ internal sealed partial class SessionWindow
             check.IsCheckedChanged += (_, _) => MarkCustom();
         LoadDraft(_draft);
         UpdateMode();
+        var preset = Option(_preset, "ExperiencePreset");
+        var picture = Pair(Option(_pictureMode, "PictureMode"), Field(_resolution, Label("Resolution")));
+        var adaptive = Option(_adaptivePreference, "AutomaticQualityPreference");
+        preset.Margin = picture.Margin = priority.Margin = chroma.Margin = encoder.Margin = new(0, 0, 0, 12);
+        adaptive.Margin = new(0, 0, 0, 8);
+        _vsync.Margin = new(0, 8, 0, 0);
         return [
-            Option(_preset, "ExperiencePreset"),
-            Pair(Option(_pictureMode, "PictureMode"), Field(_resolution, Label("Resolution"))),
+            preset, picture,
             priority, chroma,
             Pair(Option(_fps, "FrameRateLimit"), Option(_bitrate, "VideoBitrate")),
-            _automatic, Option(_adaptivePreference, "AutomaticQualityPreference"), _reduce, _recommend,
+            _automatic, adaptive, _reduce, _recommend,
             _startFull, _gpu, encoder, _vsync, Option(_filter, "ScalingFilter"),
             Option(_shortcuts, "WindowsShortcuts"), Option(_decoder, "DecodeMode")
         ];
