@@ -28,6 +28,8 @@ internal sealed record SmokeRequest(string Host, int Port, string Fingerprint, s
 internal sealed partial class SessionWindow : Window
 {
     private Action<int>? _changeQuality;
+    private readonly Button _secureAttention = new() { Content = Strings.Get("Viewer.SecureAttentionShortcut"), IsVisible = false };
+    private readonly MenuFlyout _remoteShortcuts = new();
     private readonly ComboBox _network = new()
     {
         ItemsSource = new[] { Strings.Get("Common.Automatic"), "TCP", "UDP" }, SelectedIndex = 0
@@ -102,18 +104,9 @@ internal sealed partial class SessionWindow : Window
         full.Click += (_, _) => ToggleFull();
         _video.ToggleFullscreen = ToggleFull;
 
-        var localKeys = new HashSet<int>();
-        _video.Surface.LetWindowsHandleKey = (key, flags, up) =>
-        {
-            if (up) return localKeys.Remove(key);
-            if (((long)flags & (1L << 30)) != 0) return localKeys.Contains(key);
-            bool remote = _shortcuts.SelectedIndex == (int)WindowsShortcutMode.Remote ||
-                _shortcuts.SelectedIndex == (int)WindowsShortcutMode.FullScreenOnly && WindowState == WindowState.FullScreen;
-            bool local = !remote && RemoteKeyboardKeys.IsLocalWindowsShortcut(key, flags);
-            if (local) localKeys.Add(key);
-            else localKeys.Remove(key);
-            return local;
-        };
+        _video.Surface.LetWindowsHandleKey = new ShortcutRouting(() =>
+            _shortcuts.SelectedIndex == (int)WindowsShortcutMode.Remote ||
+            _shortcuts.SelectedIndex == (int)WindowsShortcutMode.FullScreenOnly && WindowState == WindowState.FullScreen).IsLocal;
         void ToggleFull()
         {
             if (_current is null) return;
@@ -144,10 +137,12 @@ internal sealed partial class SessionWindow : Window
             attempt.RefreshScreen();
             if (IsActive) _video.Surface.FocusInput();
         };
-        var sendText = new Button { Content = Strings.Get("Desktop.Text") };
+        var sendText = new Button { Content = Strings.Get("Ui.SessionToolbar.Text334") };
         sendText.Click += async (_, _) =>
         {
-            if (_current is not { } attempt) return;
+            if (_current is not { InputReady: true } attempt) return;
+            _sessionMenu.Hide();
+            attempt.Release();
             var input = new TextBox { MaxLength = InputProtocol.MaximumTextUnits, AcceptsReturn = true, MinHeight = 90 };
             try
             {
@@ -163,7 +158,12 @@ internal sealed partial class SessionWindow : Window
         };
         ConfigureTransfers();
         ConfigureMicrophone();
-        var shortcuts = new MenuFlyout();
+        _secureAttention.Click += (_, _) =>
+        {
+            _sessionMenu.Hide();
+            if (!IsActive || _current is not { } attempt || !attempt.SendSecureAttention()) return;
+            _video.Surface.FocusInput();
+        };
         foreach (var (shortcut, label) in new (RemoteShortcut, string)[]
         {
             (RemoteShortcut.Copy, Strings.Get("Ui.SessionToolbar.Text166")), (RemoteShortcut.Paste, Strings.Get("Ui.SessionToolbar.Text415")),
@@ -171,14 +171,15 @@ internal sealed partial class SessionWindow : Window
             (RemoteShortcut.Undo, Strings.Get("Ui.SessionToolbar.Text244")), (RemoteShortcut.Redo, Strings.Get("Ui.SessionToolbar.Text500")),
             (RemoteShortcut.Save, Strings.Get("Ui.SessionToolbar.Text097")), (RemoteShortcut.Find, Strings.Get("Ui.SessionToolbar.Text342")),
             (RemoteShortcut.AddressBar, Strings.Get("Ui.SessionToolbar.Text160")), (RemoteShortcut.TaskManager, Strings.Get("Ui.SessionToolbar.Text086")),
-            (RemoteShortcut.SwitchWindow, Strings.Get("Desktop.SwitchWindow")), (RemoteShortcut.Explorer, Strings.Get("Desktop.Explorer")),
-            (RemoteShortcut.Desktop, Strings.Get("Desktop.Desktop")), (RemoteShortcut.Run, Strings.Get("Ui.SessionToolbar.Text470")),
-            (RemoteShortcut.CloseWindow, Strings.Get("Desktop.CloseWindow"))
+            (RemoteShortcut.CloseWindow, Strings.Get("Ui.SessionToolbar.Text125")), (RemoteShortcut.SwitchWindow, Strings.Get("Ui.SessionToolbar.Text129")),
+            (RemoteShortcut.Explorer, Strings.Get("Ui.SessionToolbar.Text277")), (RemoteShortcut.Desktop, Strings.Get("Ui.SessionToolbar.Text303")),
+            (RemoteShortcut.Run, Strings.Get("Ui.SessionToolbar.Text470"))
         })
         {
-            var item = new MenuItem { Header = label };
+            var item = new MenuItem { Header = label, Tag = shortcut };
             item.Click += (_, _) =>
             {
+                _sessionMenu.Hide();
                 if (!IsActive || _current is not { } attempt || !attempt.SendShortcut(shortcut))
                 {
                     _status.Text = Strings.Get("Desktop.ShortcutFailed");
@@ -189,9 +190,15 @@ internal sealed partial class SessionWindow : Window
                     if (IsActive && _current == attempt && !attempt.Token.IsCancellationRequested) _video.Surface.FocusInput();
                 });
             };
-            shortcuts.Items.Add(item);
+            _remoteShortcuts.Items.Add(item);
         }
-        var sendShortcut = new Button { Content = Strings.Get("Desktop.Shortcut"), Flyout = shortcuts };
+        var sendShortcut = new Button { Content = Strings.Get("Ui.SessionToolbar.Text476"), Flyout = _remoteShortcuts };
+        _sessionMenu.Opened += (_, _) =>
+        {
+            _current?.Release();
+            sendShortcut.IsEnabled = sendText.IsEnabled = _current?.InputReady == true;
+            RefreshSecureAttention();
+        };
         var statistics = new CheckBox { Content = Strings.Get("Desktop.Stats") };
         var details = new TextBlock { IsVisible = false, TextWrapping = TextWrapping.Wrap };
         var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
@@ -228,7 +235,7 @@ internal sealed partial class SessionWindow : Window
         };
         var controls = new StackPanel { Spacing = 6, Children =
         {
-            sendShortcut, sendText, _screens, zoom, quality, refresh, _capturePreview,
+            sendShortcut, _secureAttention, sendText, _screens, zoom, quality, refresh, _capturePreview,
             _transfer, _cancelTransfer, audio, _microphoneButton, _micDevices.Button, _muteMic, _micGain, statistics
         }};
         var bar = BuildToolbar(full, controls, details);
@@ -880,6 +887,9 @@ internal sealed partial class SessionWindow : Window
                 requiresTcp = client.RequiresTcpRecovery;
                 routeChanged = attempt.RouteProbe.ChangePending;
                 windows.End();
+                _secureAttention.IsVisible = false;
+                _remoteShortcuts.Hide();
+                _sessionMenu.Hide();
                 _changeQuality = null;
                 _changeZoom = null;
                 _current = null;
@@ -992,6 +1002,8 @@ internal sealed partial class SessionWindow : Window
         }
 
     }
+
+    private void RefreshSecureAttention() => _secureAttention.IsVisible = _current?.CanSendSecureAttention == true;
 
     private Expander? ResolutionOptions(DisplaySessionInfo state, DesktopAttempt attempt, DisplayWindows windows)
     {

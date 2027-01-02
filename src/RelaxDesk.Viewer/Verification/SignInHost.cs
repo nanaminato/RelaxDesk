@@ -48,7 +48,7 @@ internal sealed class SignInHost(TcpListener listener, System.Security.Cryptogra
     }
 
     internal async Task Desktop(int attempt, bool endAfterSignIn = false, bool wrongGrant = false, InputMarkerProbe? probe = null,
-        bool desktopReconnect = false)
+        bool desktopReconnect = false, bool secureAttention = false)
     {
         bool initial = attempt == 1;
         bool login = initial && probe is null && !desktopReconnect;
@@ -80,6 +80,7 @@ internal sealed class SignInHost(TcpListener listener, System.Security.Cryptogra
             DataTicket: login ? null : Ticket(), ClipboardTicket: login ? null : Ticket(),
             AudioTicket: login ? null : Ticket(), SignInGrant: desktopReconnect || probe is not null ? null : wrongGrant ? Guid.NewGuid() : grant,
             EndAfterSignIn: endAfterSignIn);
+        if (secureAttention) approval = approval with { LockedConsoleSas = true, SignInGrant = null };
         if (Wallpaper is not null && !login)
         {
             Check(hello.Capabilities?.Contains(WallpaperThumbnailProtocol.Capability) == true, "Missing wallpaper negotiation");
@@ -129,6 +130,14 @@ internal sealed class SignInHost(TcpListener listener, System.Security.Cryptogra
             if (command.Input is null or { Kind: "release" }) continue;
             Check(command.Input == move && command.DisplayGeneration == 1, "Stale or missing input after presentation");
             break;
+        }
+        if (secureAttention)
+        {
+            var command = await SessionControl.Read(control, ct);
+            Check(command.Input == new RemoteInput("sas") && command.DisplayGeneration == 1 && command.DisplayId is null,
+                "Missing authorized locked console shortcut");
+            await Wire.Write(control, new("session-ended-v2", Text: "host-ended", EndReason: SessionEndReason.ReplacedByViewer), ct);
+            return;
         }
         if (desktopReconnect)
         {

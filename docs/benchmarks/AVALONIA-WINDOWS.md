@@ -372,3 +372,11 @@ Avalonia 会话菜单提供适应窗口、50%、75%、物理像素 100%、125%�
 
 - WPF --viewport-contracts 通过 32 项检查。Avalonia --saved-editor-contracts 验证缩放选项、边界、合成 4K 图像右下角映射、适应窗口和真实记录无损回填。
 - --signin-handoff-contracts 验证 137% 自定义缩放保存和登录桌面接续。--session-contracts 和 --session-udp-contracts 用合成 Host 验证 400% 缩放、平移到右下角和恢复适应窗口后原生子窗口的输入映射。尚未人工验证跨不同 DPI 显示器拖动、实际鼠标滚动条操作和物理屏幕像素。
+
+### 快捷键菜单与锁屏会话
+
+Avalonia 沿用 WPF 的 15 项快捷键顺序和翻译。打开菜单时释放已按下的远端按键，输入不可用时禁用快捷键与文本发送。主窗口与独立屏幕窗口分别跟踪本地按键，重复和松开沿用按下时的路由。只有明确协商锁屏安全注意序列且画面允许输入时才显示 Ctrl+Alt+Del，发送时重新检查。主机授权逻辑不变。首帧尺寸通知在平移为零时只刷新滚动条，避免重复重绘短暂阻塞已就绪的输入。
+
+- Avalonia --saved-editor-contracts 通过菜单顺序、按键配对、视口及 WPF 真实记录回填检查。--signin-handoff-contracts 验证普通会话拒绝安全注意序列、模拟锁屏授权后按钮可见且回环端收到当前显示代次请求、登录接续及撤销。
+- WPF --input-ui-contracts 通过 113 项非注入式检查，--signin-handoff-contracts 通过本地 TLS 登录接续。
+- 未触发实际 Windows 安全注意序列，未验证物理键盘、真实锁屏桌面、系统保留组合键拦截或输入法上屏。

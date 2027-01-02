@@ -72,7 +72,7 @@ internal sealed class DisplayWindows(Window owner, DesktopAttempt attempt, bool 
         var region = view.Region;
         attempt.AddCursorTarget(surface);
         surface.SetVideoSize(region.VideoRegion.Width, region.VideoRegion.Height);
-        surface.LetWindowsHandleKey = (key, flags, _) => RemoteKeyboardKeys.IsLocalWindowsShortcut(key, flags);
+        surface.LetWindowsHandleKey = new ShortcutRouting(() => false).IsLocal;
         surface.InputFocusLost = attempt.Release;
         surface.InputCaptureLost = attempt.ReleaseButtons;
         surface.RenderInvalidated = attempt.Redraw;

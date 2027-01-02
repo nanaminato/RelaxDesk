@@ -69,6 +69,7 @@ internal sealed partial class SessionWindow
                 using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(35));
                 var ct = timeout.Token;
                 long loginGeneration = 0;
+                bool secureAttention = false;
                 bool desktopReconnect = false, zoomChanged = false, zoomRestored = false;
                 Action? beforeDisconnect = null;
                 var fixture = new SignInHost(listener, cert, key, user, password, () =>
@@ -81,7 +82,7 @@ internal sealed partial class SessionWindow
                 {
                     var attempt = window._current ?? throw new IOException("Missing desktop");
                     if ((attempt.Files is null) != login || !attempt.InputReady || !attempt.TryInput(move))
-                        throw new IOException("Incorrect permissions or stale input");
+                        throw new IOException($"Incorrect permissions or stale input: login={login} files={attempt.Files is not null} ready={attempt.InputReady}");
                     if (login || desktopReconnect && loginGeneration == 0) loginGeneration = window._video.Surface.Generation;
                     else if (loginGeneration == 0 || loginGeneration == window._video.Surface.Generation) throw new IOException("Missing sign-in desktop");
                     if (!inputMarker && !zoomChanged)
@@ -98,6 +99,16 @@ internal sealed partial class SessionWindow
                             throw new IOException("Custom zoom was lost on reconnect");
                         zoomRestored = true;
                     }
+                    window.RefreshSecureAttention();
+                    if (window._secureAttention.IsVisible != secureAttention)
+                        throw new IOException("Wrong locked console shortcut visibility");
+                    if (secureAttention)
+                    {
+                        if (!attempt.CanSendSecureAttention || !attempt.SendSecureAttention())
+                            throw new IOException("Authorized locked console action unavailable");
+                    }
+                    else if (attempt.CanSendSecureAttention || attempt.SendSecureAttention() || attempt.TryInput(new("sas")))
+                        throw new IOException("Unnegotiated secure attention accepted");
                     beforeDisconnect?.Invoke();
                     return Task.CompletedTask;
                 }, ct) { Wallpaper = inputMarker ? null : DesktopLibraryContracts.WallpaperSample() };
@@ -106,7 +117,7 @@ internal sealed partial class SessionWindow
                     running = window.Connect(endpoint.Address, endpoint.Port, null);
                     for (int i = 1; i <= count; i++)
                     {
-                        var step = fixture.Desktop(i, endAfterSignIn, wrongGrant && i == 3, window._inputMarkerProbe, desktopReconnect);
+                        var step = fixture.Desktop(i, endAfterSignIn, wrongGrant && i == 3, window._inputMarkerProbe, desktopReconnect, secureAttention);
                         if (await Task.WhenAny(step, running) == running && !step.IsCompleted)
                             throw new IOException($"Ended early on step {i}: {window._status.Text}");
                         await step;
@@ -167,6 +178,10 @@ internal sealed partial class SessionWindow
                 if (library.ReadWallpaper(record.Id)?.SequenceEqual(fixture.Wallpaper!) != true)
                     throw new IOException("Missing negotiated desktop wallpaper");
                 Console.WriteLine("PASS authenticated wallpaper transfer with isolated storage");
+                secureAttention = true;
+                await StartAndRun(1);
+                secureAttention = false;
+                Console.WriteLine("PASS secure attention only for explicitly authorized synthetic locked console");
                 await StartAndRun(1, endAfterSignIn: true);
                 if (window._status.Text != Strings.Get("Desktop.LoginEnded")) throw new IOException("Failed to honor login-only approval");
                 await StartAndRun(3, wrongGrant: true);

@@ -402,6 +402,21 @@ internal sealed partial class SessionWindow
             editor._sessionMenu.ShowAt(editor._chrome);
             await Task.Delay(100);
             if (!editor._sessionMenu.IsOpen) throw new InvalidOperationException("Session menu failed");
+            var keys = editor._remoteShortcuts.Items.OfType<MenuItem>().Select(item => item.Tag).ToArray();
+            if (!keys.SequenceEqual(Enum.GetValues<Core.Input.RemoteShortcut>().Cast<object>()) ||
+                editor._secureAttention.IsVisible)
+                throw new IOException("Unexpected shortcut menu order or locked-console permission");
+            bool remote = false;
+            var route = new ShortcutRouting(() => remote);
+            const int tab = 0x09;
+            if (!route.IsLocal(tab, 1 << 29, false)) throw new IOException("Local Alt+Tab lost");
+            remote = true;
+            if (!route.IsLocal(tab, 1 << 30, false) || !route.IsLocal(tab, 0, true) ||
+                route.IsLocal(tab, 1 << 29, false)) throw new IOException("Local shortcut split across desktops");
+            remote = false;
+            if (route.IsLocal(tab, 1 << 30, false) || route.IsLocal(tab, 1 << 29, true))
+                throw new IOException("Remote shortcut split across desktops");
+            Console.WriteLine("PASS shortcut menu order and local/remote repeat and release pairing");
             editor._sessionMenu.Hide();
             editor.WindowState = WindowState.Normal;
             await Task.Delay(150);

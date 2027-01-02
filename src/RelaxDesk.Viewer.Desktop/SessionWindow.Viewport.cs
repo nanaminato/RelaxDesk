@@ -100,6 +100,10 @@ internal sealed partial class SessionWindow
         _sourceWidth = width;
         _sourceHeight = height;
         if (width == 0) _panX.IsVisible = _panY.IsVisible = false;
+        // A first-frame size notification follows presentation. Preserve the
+        // published viewport when no pan reset is needed, so the first input
+        // does not race a redundant redraw.
+        else if (_view.PanX == 0 && _view.PanY == 0) UpdateBars(_view);
         else UpdateViewport(_view with { PanX = 0, PanY = 0 });
     }
 
@@ -117,6 +121,11 @@ internal sealed partial class SessionWindow
     {
         _view = view;
         _current?.SetViewport(view);
+        UpdateBars(view);
+    }
+
+    private void UpdateBars(ViewportOptions view)
+    {
         if (_sourceWidth == 0 || _canvas.Bounds.Width <= 0 || _canvas.Bounds.Height <= 0) return;
         bool horizontal = false, vertical = false;
         int width = 0, height = 0;

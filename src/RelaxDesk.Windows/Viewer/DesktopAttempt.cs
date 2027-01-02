@@ -398,7 +398,7 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
         if (!_attached || _paused || !_visible || _stop.IsCancellationRequested) return false;
         lock (_order)
         {
-            if (!InputReady) return false;
+            if (!InputReady || input.Kind == "sas" && !client.SupportsLockedConsoleSas) return false;
             if (!TryQueue(InputProtocol.Encode(input, ++_sequence, _display!.Generation)))
             {
                 if (!standaloneMove || input.Kind != "move") _stop.Cancel();
@@ -406,6 +406,18 @@ internal sealed class DesktopAttempt(SessionClient client, NativeVideoSurface su
             }
             _held.Update(input);
             return true;
+        }
+    }
+
+    internal bool CanSendSecureAttention => client.SupportsLockedConsoleSas && InputReady;
+
+    internal bool SendSecureAttention()
+    {
+        lock (_order)
+        {
+            if (!CanSendSecureAttention) return false;
+            Release();
+            return TryInput(new("sas"));
         }
     }
 
