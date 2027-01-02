@@ -179,15 +179,21 @@ internal sealed partial class Program : Application
     [DllImport("user32.dll")]
     private static extern bool IsWindow(nint hwnd);
 
+    [DllImport("user32.dll")]
+    private static extern nint GetForegroundWindow();
+
     private static async Task CheckWindow(Window window, VideoHost video)
     {
         window.Activate();
         CheckMicrophoneNotifications(window);
         await MicrophoneDevices.Verify();
         SessionWindow.CheckTranslations();
-        await SessionWindow.CheckManager();
+        // Verify input before manager dialogs can transfer foreground ownership.
         window.Activate();
+        var owner = window.TryGetPlatformHandle()!.Handle;
         await Task.Delay(350);
+        for (int i = 0; GetForegroundWindow() != owner && i < 50; i++) await Task.Delay(100);
+        if (GetForegroundWindow() != owner) throw new InvalidOperationException("Keyboard test window is not foreground");
         var surface = video.Surface;
         var hwnd = surface.Handle;
         if (!IsWindow(hwnd)) throw new InvalidOperationException("Missing child HWND");
@@ -195,9 +201,12 @@ internal sealed partial class Program : Application
         List<(int Key, bool Up)> keys = [];
         surface.Input = (key, up, _, _) => keys.Add((key, up));
         surface.FocusInput();
+        if (!surface.OwnsKeyboard) throw new InvalidOperationException("Video surface did not acquire keyboard focus");
         SendMessageW(hwnd, 0x100, 65, 0x1e0001);
         SendMessageW(hwnd, 0x101, 65, unchecked((int)0xc01e0001));
         if (!keys.SequenceEqual([(65, false), (65, true)])) throw new InvalidOperationException($"Key events {keys.Count}");
+        surface.Input = null;
+        await SessionWindow.CheckManager();
         window.Width -= 120;
         await Task.Delay(250);
         if (Windows.Viewer.NativeVideoSurface.ClientSize(hwnd).Width >= width) throw new InvalidOperationException("Resize failed");
