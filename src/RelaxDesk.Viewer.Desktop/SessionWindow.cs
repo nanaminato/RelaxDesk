@@ -437,7 +437,8 @@ internal sealed partial class SessionWindow : Window
             1 => NetworkMode.Tcp, 2 => NetworkMode.Udp, _ => NetworkMode.Auto
         };
         var initial = ReadDraft();
-        bool gpu = initial.Gpu && initial.DecodeMode != VideoDecodeMode.Software;
+        bool standard = smoke is null && !initial.RgbLossless && !initial.H264444 && !initial.Hevc444;
+        var codec = standard ? initial.CodecPreference : VideoCodecPreference.Auto;
         bool offerHevc = false, offerAv1 = false, offerHdr = false;
         H264444Codec? h264Chroma = null;
         Hevc444Codec? hevcChroma = null;
@@ -460,24 +461,25 @@ internal sealed partial class SessionWindow : Window
         {
             initial.Validate();
             bool preferChroma = initial.AutoCodecPriority == AutoCodecPriority.HighChromaFirst &&
-                initial.CodecPreference == VideoCodecPreference.Auto && !initial.RgbLossless && !initial.HybridTextRefinement;
+                codec == VideoCodecPreference.Auto && !initial.RgbLossless && !initial.HybridTextRefinement;
             if (smoke is null && (initial.Hevc444 || preferChroma))
                 hevcChroma = await Task.Run(() => Hevc444Codec.Probe(true, lifetime.Token, initial.ChromaBackend), lifetime.Token);
             if (smoke is null && (initial.H264444 || initial.Hevc444 || preferChroma))
                 h264Chroma = await Task.Run(() => H264444Codec.Probe(true, lifetime.Token, initial.ChromaBackend), lifetime.Token);
-            if (smoke is null && gpu && !initial.RgbLossless && !initial.H264444 && !initial.Hevc444 && initial.EncoderPreference != VideoEncoderPreference.SoftwareOnly)
+            if (standard && initial.DecodeMode != VideoDecodeMode.Software && initial.EncoderPreference != VideoEncoderPreference.SoftwareOnly)
             {
-                if (initial.CodecPreference is VideoCodecPreference.Auto or VideoCodecPreference.Hevc)
+                if (codec is VideoCodecPreference.Auto or VideoCodecPreference.Hevc)
                     offerHevc = await Task.Run(H264Decoder.CanDecodeHevc, lifetime.Token);
-                offerHdr = offerHevc && !initial.HybridTextRefinement &&
+                offerHdr = offerHevc && initial.Gpu && !initial.HybridTextRefinement &&
                     H264Decoder.HasHdrOutput(this.TryGetPlatformHandle()?.Handle ?? 0) &&
                     await Task.Run(H264Decoder.CanDecodeHdr, lifetime.Token);
-                if (initial.CodecPreference is VideoCodecPreference.Auto or VideoCodecPreference.Av1)
+                if (initial.AutoCodecPriority is not (AutoCodecPriority.HevcH264 or AutoCodecPriority.H264Hevc) &&
+                    codec is VideoCodecPreference.Auto or VideoCodecPreference.Av1)
                     offerAv1 = await Task.Run(H264Decoder.CanDecodeAv1, lifetime.Token);
             }
             lifetime.Token.ThrowIfCancellationRequested();
-            if (initial.CodecPreference == VideoCodecPreference.Hevc && !offerHevc ||
-                initial.CodecPreference == VideoCodecPreference.Av1 && !offerAv1)
+            if (codec == VideoCodecPreference.Hevc && !offerHevc ||
+                codec == VideoCodecPreference.Av1 && !offerAv1)
                 throw new NotSupportedException(Strings.Get("Viewer.CodecUnavailable"));
             if (smoke is null && host.Length == 0)
             {
@@ -686,7 +688,9 @@ internal sealed partial class SessionWindow : Window
             using var attempt = active = new DesktopAttempt(client, surface, a => Dispatcher.UIThread.Post(a), Ready, smoke?.Frames ?? 0,
                 syncClipboard: smoke is null && _clipboard.IsChecked == true)
             {
-                SoftwareOnly = smoke is null && !gpu,
+                SoftwareOnly = smoke is null && initial.DecodeMode == VideoDecodeMode.Software,
+                BitmapDisplay = smoke is null && !initial.Gpu,
+                CodecPreference = codec,
                 VideoSizeChanged = smoke is not null ? null : (width, height) =>
                 {
                     if (_current != active || active is null || active.Token.IsCancellationRequested) return;
@@ -796,9 +800,9 @@ internal sealed partial class SessionWindow : Window
                     attempt.Token.ThrowIfCancellationRequested();
                     if (!StillSelected()) throw new System.Security.Authentication.AuthenticationException("Pending login revoked");
                     if (client.SignInGrant is null &&
-                        (initial.CodecPreference == VideoCodecPreference.Hevc && !client.Capabilities.Contains(MediaProtocol.Hevc) ||
-                         initial.CodecPreference == VideoCodecPreference.Av1 && !client.Capabilities.Contains(MediaProtocol.Av1) ||
-                         initial.CodecPreference == VideoCodecPreference.H264 && !client.Capabilities.Contains("h264")))
+                        (codec == VideoCodecPreference.Hevc && !client.Capabilities.Contains(MediaProtocol.Hevc) ||
+                         codec == VideoCodecPreference.Av1 && !client.Capabilities.Contains(MediaProtocol.Av1) ||
+                         codec == VideoCodecPreference.H264 && !client.Capabilities.Contains("h264")))
                         throw new NotSupportedException(Strings.Get("Viewer.CodecUnavailable"));
                     if (approved is null && !differentUser && (saved is not null || _remember.IsChecked == true))
                     {

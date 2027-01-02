@@ -1,4 +1,5 @@
 using System.Threading.Channels;
+using RelaxDesk.Windows.Connection;
 using RelaxDesk.Windows.Transfers;
 using RelaxDesk.Core.Transfers;
 using RelaxDesk.Core.Localization;
@@ -112,6 +113,8 @@ internal sealed partial class DesktopAttempt(SessionClient client, NativeVideoSu
     internal int FileRate { get; init; }
     internal bool VerticalSync { get; init; }
     internal VideoScalingFilter ScalingFilter { get; init; }
+    internal VideoCodecPreference CodecPreference { get; init; }
+    internal bool BitmapDisplay { get; init; }
     internal bool SoftwareOnly { get; init; }
     internal bool AutomaticThumbnail { get; set; }
     private bool _manualThumbnail;
@@ -1105,12 +1108,14 @@ internal sealed partial class DesktopAttempt(SessionClient client, NativeVideoSu
         DecodedMedia? bitmap = null;
         long bitmapReceived = 0;
         // Keep one presentation path for the base video and its lossless refinements.
-        bool bitmapMode = SoftwareOnly || RequiresBitmap(client.Capabilities), bitmapSubmitted = false;
+        bool bitmapMode = SoftwareOnly || BitmapDisplay || RequiresBitmap(client.Capabilities), bitmapSubmitted = false;
         bool hybridFallback = client.OfferHybridTextRefinement && !client.Capabilities.Contains(MediaProtocol.HybridTextRefinement);
         int recoveries = 0;
         using var output = new ViewerGpuOutput(hwnd, VerticalSync, ScalingFilter, post) { MarkerProbe = MarkerProbe };
         using var reader = new ViewerMediaReader(client, _redraw, Token);
         Func<Packet, bool> enqueueControl = EnqueueControl;
+        var codecs = new DesktopCodecPlayback(CodecPreference, codec =>
+            Queue(sequence => new("keyframe-v2", sequence, Hevc: codec == MediaCodec.Hevc, Av1: codec == MediaCodec.Av1)));
         var hdr = new DesktopHdrPlayback(() =>
         {
             output.Reset();
@@ -1164,8 +1169,10 @@ internal sealed partial class DesktopAttempt(SessionClient client, NativeVideoSu
             // Service retirements even when a hidden or unavailable desktop produces no frames.
             var targets = Volatile.Read(ref _targets);
             if (targets.Length != 0 && targets.Any(target => target.Closing)) output.UpdateWindows(targets, false);
-            hdr.CheckOutput(Stopwatch.GetTimestamp(), hwnd);
-            var options = new ViewerMediaReader.WaitOptions(retry, _visible && output.Blocked || hdr.Pending, hdr.Active);
+            long now = Stopwatch.GetTimestamp();
+            hdr.CheckOutput(now, hwnd);
+            codecs.CheckTimeout(now);
+            var options = new ViewerMediaReader.WaitOptions(retry, _visible && output.Blocked || hdr.Pending || codecs.Pending, hdr.Active);
             retry = false;
             return options;
         }
@@ -1183,6 +1190,7 @@ internal sealed partial class DesktopAttempt(SessionClient client, NativeVideoSu
             Interlocked.Exchange(ref _lastVideoReceived, frame.Sequence);
             if (!Accept(frame)) { Interlocked.Increment(ref _skipped); return; }
             reader.Validate(frame);
+            if (!codecs.Accept(frame.Codec)) return;
             reader.ConfirmPath(frame, enqueueControl);
             if (!hdr.Accept(frame.HevcHdr, bitmapMode, frame.KeyFrame, frame.Data)) return;
             if (!bitmapMode && frame.Codec is MediaCodec.H264444 or MediaCodec.Hevc444 or
@@ -1195,7 +1203,14 @@ internal sealed partial class DesktopAttempt(SessionClient client, NativeVideoSu
             {
                 if (bitmap is not null && !bitmapSubmitted) Interlocked.Increment(ref _skipped);
                 bitmap?.Dispose();
-                bitmap = decoder.DecodePooled(frame);
+                bitmap = null;
+                try { bitmap = decoder.DecodePooled(frame); }
+                catch (System.Runtime.InteropServices.ExternalException) when (frame.Codec is MediaCodec.Hevc or MediaCodec.Av1)
+                {
+                    codecs.Reject(frame.Codec);
+                    return;
+                }
+                codecs.Decoded(frame.Codec, receivedAt, bitmap is not null);
                 if (bitmap is null) return;
                 bitmapReceived = receivedAt;
                 bitmapSubmitted = false;
@@ -1208,7 +1223,15 @@ internal sealed partial class DesktopAttempt(SessionClient client, NativeVideoSu
                 {
                     frame = reader.DecodePointer(frame);
                     bool replacing = output.Retained is not null && !output.Submitted;
-                    var decoded = output.Decode(decoder, frame, receivedAt, client.Video.TransportName);
+                    DecodedSurface? decoded;
+                    try { decoded = output.Decode(decoder, frame, receivedAt, client.Video.TransportName); }
+                    catch (Exception error) when (!frame.HevcHdr && frame.Codec is MediaCodec.Hevc or MediaCodec.Av1 &&
+                        error is System.Runtime.InteropServices.ExternalException or NotSupportedException)
+                    {
+                        codecs.Reject(frame.Codec);
+                        return;
+                    }
+                    codecs.Decoded(frame.Codec, receivedAt, decoded is not null || frame.HevcHdr);
                     hdr.Decoded(receivedAt, decoded is not null);
                     if (decoded is null) return;
                     if (replacing) Interlocked.Increment(ref _skipped);

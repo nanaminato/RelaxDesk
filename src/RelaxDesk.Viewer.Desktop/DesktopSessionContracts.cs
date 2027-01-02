@@ -18,6 +18,7 @@ using RelaxDesk.Core.Connection;
 using RelaxDesk.Core.Display;
 using RelaxDesk.Core.Transport;
 using RelaxDesk.Windows.Viewer;
+using RelaxDesk.Windows.Connection;
 
 namespace RelaxDesk.Viewer.Desktop;
 
@@ -43,6 +44,37 @@ internal static class DesktopSessionContracts
     private static extern nint GetForegroundWindow();
     [DllImport("user32.dll")]
     private static extern nint SendMessageW(nint hwnd, int message, nint key, nint flags);
+
+    private static void VerifyCodecPlayback()
+    {
+        List<MediaCodec> requests = [];
+        var auto = new DesktopCodecPlayback(VideoCodecPreference.Auto, requests.Add);
+        long second = Stopwatch.Frequency;
+        auto.Decoded(MediaCodec.Av1, 0, false);
+        auto.Decoded(MediaCodec.Av1, second, false);
+        auto.CheckTimeout(2 * second);
+        auto.Reject(MediaCodec.Av1);
+        auto.Decoded(MediaCodec.Hevc, 3 * second, false);
+        auto.Decoded(MediaCodec.Hevc, 4 * second, true);
+        auto.CheckTimeout(6 * second);
+        if (auto.Pending || auto.Accept(MediaCodec.Av1) || !auto.Accept(MediaCodec.Hevc))
+            throw new IOException("Codec timeout or late AV1 frame");
+        auto.Reject(MediaCodec.Hevc);
+        if (!requests.SequenceEqual([MediaCodec.Av1, MediaCodec.Hevc]) ||
+            auto.Accept(MediaCodec.Hevc) || !auto.Accept(MediaCodec.H264))
+            throw new IOException("Automatic codec fallback order");
+        foreach (var (choice, expected) in new[] { (VideoCodecPreference.Av1, MediaCodec.Av1),
+            (VideoCodecPreference.Hevc, MediaCodec.Hevc), (VideoCodecPreference.H264, MediaCodec.H264) })
+        {
+            var manual = new DesktopCodecPlayback(choice, requests.Add);
+            if (!manual.Accept(expected)) throw new IOException("Preferred codec rejected");
+            try { manual.Accept(MediaCodec.DeflateBgra); throw new IOException("Unexpected codec accepted"); }
+            catch (NotSupportedException) { }
+            try { manual.Reject(expected); throw new IOException("Forced codec silently replaced"); }
+            catch (NotSupportedException) { }
+        }
+        Console.WriteLine("PASS manual codec enforcement, automatic AV1 and HEVC timeout and rejection");
+    }
 
     private static void VerifyHdrPlayback()
     {
@@ -77,6 +109,7 @@ internal static class DesktopSessionContracts
 
     internal static async Task Run(string hostPath, Window window, NativeVideoSurface surface, bool udp, bool recovery)
     {
+        VerifyCodecPlayback();
         VerifyHdrPlayback();
         if (recovery)
         {
@@ -93,6 +126,7 @@ internal static class DesktopSessionContracts
             await RunCase(hostPath, window, surface, false, Scenario.IndependentDrop);
             await RunCase(hostPath, window, surface, false, Scenario.IndependentStall);
             await RunCase(hostPath, window, surface, false, Scenario.IndependentSoftware);
+            await RunCase(hostPath, window, surface, false, Scenario.IndependentHardware);
             await RunCase(hostPath, window, surface, false, Scenario.IndependentFallback);
             if (!DesktopAttempt.RequiresBitmap(["h264", MediaProtocol.HybridTextRefinement]) ||
                 !DesktopAttempt.RequiresBitmap(["h264", MediaProtocol.Hevc444]) ||
@@ -227,7 +261,7 @@ internal static class DesktopSessionContracts
         public void Dispose() { }
     }
 
-    private enum Scenario { RejectFingerprint, Deny, Cancel, Approve, Recover, Bitmap, Rgb, Hybrid, Audio, Files, CancelFiles, Pointer, Resolution, Independent, IndependentDrop, IndependentStall, IndependentSoftware, IndependentFallback }
+    private enum Scenario { RejectFingerprint, Deny, Cancel, Approve, Recover, Bitmap, Rgb, Hybrid, Audio, Files, CancelFiles, Pointer, Resolution, Independent, IndependentDrop, IndependentStall, IndependentSoftware, IndependentHardware, IndependentFallback }
 
     private static async Task RunCase(string hostPath, Window window, NativeVideoSurface surface, bool udp, Scenario scenario, int soakSeconds = 0)
     {
@@ -257,7 +291,7 @@ internal static class DesktopSessionContracts
         var sinks = new System.Collections.Concurrent.ConcurrentQueue<ContractAudioSink>();
         string? independentMode = scenario switch
         {
-            Scenario.Independent or Scenario.IndependentSoftware or Scenario.IndependentFallback => "4k",
+            Scenario.Independent or Scenario.IndependentSoftware or Scenario.IndependentHardware or Scenario.IndependentFallback => "4k",
             Scenario.IndependentDrop => "4k-recovery",
             Scenario.IndependentStall => "4k-first-frame-stall",
             _ => null
@@ -342,6 +376,7 @@ internal static class DesktopSessionContracts
             {
                 if (frame.KeyFrame) Interlocked.Increment(ref keyframes);
             },
+            BitmapDisplay = scenario == Scenario.IndependentHardware,
             SoftwareOnly = scenario is Scenario.Bitmap or Scenario.IndependentSoftware,
             BeforeDisplayDecodeForVerification = scenario != Scenario.IndependentFallback ? null : (id, path) =>
             {
@@ -614,6 +649,9 @@ internal static class DesktopSessionContracts
                     }
                     if (retired(new("move", X: 5, Y: 7))) throw new IOException("Stale display input survived reconnect");
                 }
+                if (scenario == Scenario.IndependentHardware &&
+                    (windows.PresentedOn(DisplayDecodePath.HardwareBitmap) != 2 || attempt.BitmapFrames == 0))
+                    throw new IOException("Bitmap presentation disabled hardware decoding");
                 if (scenario == Scenario.IndependentSoftware && windows.PresentedOn(DisplayDecodePath.SoftwareBitmap) != 2)
                     throw new IOException("Independent streams ignored software decode preference");
                 if (scenario == Scenario.IndependentFallback && (windows.PresentedOn(DisplayDecodePath.HardwareBitmap) != 1 ||

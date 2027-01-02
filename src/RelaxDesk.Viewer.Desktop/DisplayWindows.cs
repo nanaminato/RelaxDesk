@@ -222,7 +222,8 @@ internal sealed class DisplayWindows(Window owner, DesktopAttempt attempt, bool 
             var token = lifetime.Token;
             var recoveryWindow = TimeSpan.FromSeconds(5);
             bool retried = false;
-            view.Path = attempt.SoftwareOnly ? DisplayDecodePath.SoftwareBitmap : DisplayDecodePath.Gpu;
+            view.Path = attempt.SoftwareOnly ? DisplayDecodePath.SoftwareBitmap :
+                attempt.BitmapDisplay ? DisplayDecodePath.HardwareBitmap : DisplayDecodePath.Gpu;
             while (!token.IsCancellationRequested && surface.Matches(hwnd, generation))
             {
                 var quality = attempt.CurrentQuality?.Generation;
