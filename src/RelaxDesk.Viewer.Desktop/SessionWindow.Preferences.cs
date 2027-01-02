@@ -34,6 +34,18 @@ internal sealed partial class SessionWindow
     private static StackPanel Field(Control control, string text)
     {
         control.HorizontalAlignment = HorizontalAlignment.Stretch;
+        if (control is ComboBox choice)
+        {
+            var underline = new Border
+            {
+                Height = 2, Margin = new(1, 0), VerticalAlignment = VerticalAlignment.Bottom,
+                CornerRadius = new(1), Background = Brush.Parse("#0078D4"), IsHitTestVisible = false,
+                IsVisible = false
+            };
+            choice.GotFocus += (_, _) => underline.IsVisible = true;
+            choice.LostFocus += (_, _) => underline.IsVisible = false;
+            control = new Grid { Children = { choice, underline } };
+        }
         return new StackPanel { Spacing = 4, Children = { new TextBlock { Text = text, FontWeight = FontWeight.Bold, TextWrapping = TextWrapping.Wrap }, control } };
     }
 

@@ -176,6 +176,9 @@ internal sealed partial class SessionWindow
         {
             editor._editorTabs.SelectedIndex = index;
             await Task.Delay(100);
+            Control first = index == 1 ? editor._preset : editor._rate;
+            if (editor.IsActive && !first.IsKeyboardFocusWithin)
+                throw new InvalidOperationException("Editor tab did not focus its first preference");
             Numbers[] fields = index == 1 ? [editor._resolution, editor._fps, editor._bitrate] :
                 [editor._qp, editor._gop, editor._parity];
             if (fields.Any(field => field.Bounds.Height < 24 || field.Bounds.Width < 80 ||

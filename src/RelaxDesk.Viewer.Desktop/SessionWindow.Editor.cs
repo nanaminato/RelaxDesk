@@ -317,10 +317,27 @@ internal sealed partial class SessionWindow
             }
         }
         _editorTabs.SelectedIndex = 0;
-        _editorTabs.SelectionChanged += (_, e) => { if (e.Source == _editorTabs) UpdateTabLayout(); };
+        _editorTabs.SelectionChanged += (_, e) =>
+        {
+            if (e.Source != _editorTabs) return;
+            UpdateTabLayout();
+            int index = _editorTabs.SelectedIndex;
+            if (index < 0) return;
+            Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+            {
+                if (!IsActive || _editorTabs.SelectedIndex != index ||
+                    _editorTabs.SelectedItem is TabItem { IsFocused: true }) return;
+                Control first = index switch { 1 => _preset, 2 => _rate, _ => _computerName };
+                first.Focus();
+            });
+        };
         UpdateTabLayout();
         _editorOptions.Spacing = 9;
         var inputBorder = Brush.Parse(_palette.Surface == "#FFFFFF" ? "#D6D6D6" : _palette.Border);
+        card.Resources["ComboBoxBackgroundDisabled"] = Brush.Parse(_palette.Surface);
+        card.Resources["ComboBoxBorderBrushDisabled"] = inputBorder;
+        card.Resources["ButtonBorderBrushDisabled"] = inputBorder;
+        card.Resources["ButtonBackgroundDisabled"] = Brush.Parse(_palette.Surface);
         _path.BorderBrush = _family.BorderBrush = inputBorder;
         _path.FontWeight = _family.FontWeight = FontWeight.Bold;
         _relaySummary.FontWeight = FontWeight.Bold;
