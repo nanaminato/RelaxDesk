@@ -32,7 +32,7 @@ internal sealed partial class SessionWindow
                     editor.Show();
                     await Task.Delay(100);
                     await CheckNumericFields(editor);
-                    if (editor._relayCard.IsVisible != (source.Relay is not null) ||
+                    if (editor._recentDirect.IsVisible || editor._relayCard.IsVisible != (source.Relay is not null) ||
                         editor._host.Text != (source.Endpoint?.Address ?? "") ||
                         editor._password.Text != "" || !await editor.SaveEditor())
                         throw new IOException("WPF profile not restored");
@@ -266,6 +266,19 @@ internal sealed partial class SessionWindow
                 throw new InvalidOperationException("Manager lifetime failed");
             manager.OpenDevice(null);
             var editor = manager._sessions.Single().Value;
+            var pinned = entry with { VerifiedHostFingerprint = new string('a', 64) };
+            var observed = new Core.Connection.ConnectionEndpoint("2001:db8::7", 48200);
+            editor.ShowRecentDirect(pinned, (id, pin) =>
+                id == pinned.Id && pin == pinned.VerifiedHostFingerprint ? observed : null);
+            if (!editor._recentDirect.IsVisible || editor._recentDirect.Text !=
+                Strings.Format("Devices.RecentDirectAddress", observed.ToString()) ||
+                !string.IsNullOrEmpty(editor._host.Text) || !string.IsNullOrEmpty(editor._additional.Text))
+                throw new IOException("Incorrect direct path hint or draft mutation");
+            editor.ShowRecentDirect(pinned with { VerifiedHostFingerprint = null }, (_, _) =>
+                throw new IOException("Unverified profile consulted path cache"));
+            if (editor._recentDirect.IsVisible || editor._recentDirect.Text is not null)
+                throw new IOException("Stale direct path hint");
+            Console.WriteLine("PASS identity-bound IPv6 direct path hint and unverified draft isolation");
             await CheckNumericFields(editor);
             await CheckPictureModes(editor);
             editor._preset.SelectedIndex = (int)VideoExperiencePreset.LowBandwidth;

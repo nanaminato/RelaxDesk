@@ -150,6 +150,15 @@ internal sealed partial class SessionWindow
     private readonly Expander _routes = new() { Header = Strings.Get("Directory.AdvancedRoutes"), HorizontalAlignment = HorizontalAlignment.Stretch };
     private readonly Expander _credentials = new() { Header = Label("Credentials"), HorizontalAlignment = HorizontalAlignment.Stretch };
 
+    private readonly TextBlock _recentDirect = new() { TextWrapping = TextWrapping.Wrap, IsVisible = false };
+
+    private void ShowRecentDirect(SavedComputer? entry, Func<Guid, string, ConnectionEndpoint?> lookup)
+    {
+        var endpoint = entry?.VerifiedHostFingerprint is { } pin ? lookup(entry.Id, pin) : null;
+        _recentDirect.Text = endpoint is null ? null : Strings.Format("Devices.RecentDirectAddress", endpoint.ToString());
+        _recentDirect.IsVisible = endpoint is not null;
+    }
+
     private void SetRelay(DeviceRelayTarget? target)
     {
         _draftRelay = target;
@@ -171,6 +180,7 @@ internal sealed partial class SessionWindow
                 selected.Address + Environment.NewLine + Strings.Get("Ui.ViewerWindow.Text376"), null, CancellationToken.None,
                 Strings.Get("Ui.ViewerWindow.Text378"))) return;
             _pendingReset = true;
+            ShowRecentDirect(null, Core.Transport.ApprovedDirectPathCache.Desktop.Find);
             UpdatePendingHint();
             _resetPin.IsEnabled = false;
             _password.Text = "";
@@ -228,9 +238,9 @@ internal sealed partial class SessionWindow
         _relayCard.Background = Brush.Parse(_palette.Surface);
         _relayCard.BorderBrush = Brush.Parse(_palette.Border);
         _relayCard.Child = new StackPanel { Spacing = 2, Children = { _relayName, _relaySummary } };
-        _relaySummary.Foreground = help.Foreground = Brush.Parse(_palette.Secondary);
+        _recentDirect.Foreground = _relaySummary.Foreground = help.Foreground = Brush.Parse(_palette.Secondary);
         SetRelay(null);
-        _routes.Content = new StackPanel { Spacing = 10, Children = { Field(_additional, Label("AdditionalAddresses")), required } };
+        _routes.Content = new StackPanel { Spacing = 10, Children = { Field(_additional, Label("AdditionalAddresses")), _recentDirect, required } };
         _savePassword.IsCheckedChanged += (_, _) => UpdatePendingHint();
         _credentials.Content = new StackPanel { Spacing = 8, Children = { credentials, _remember, _savePassword, _pendingHint, _clipboard,
             Option(_audioQuality, "AudioQuality") } };
@@ -303,6 +313,7 @@ internal sealed partial class SessionWindow
             _password.Text = "";
             if (!_pendingReset) return;
             _pendingReset = false;
+            ShowRecentDirect(_selectedLogin, Core.Transport.ApprovedDirectPathCache.Desktop.Find);
             UpdatePendingHint();
             _resetPin.IsEnabled = _selectedLogin?.VerifiedHostFingerprint is not null;
             _status.Text = "";
@@ -400,6 +411,7 @@ internal sealed partial class SessionWindow
                     previous.Address + " → " + edited.Address + Environment.NewLine + Strings.Get("Ui.ViewerWindow.Text376"),
                     null, CancellationToken.None, Strings.Get("Ui.ViewerWindow.Text378"))) return false;
                 _pendingReset = true;
+            ShowRecentDirect(null, Core.Transport.ApprovedDirectPathCache.Desktop.Find);
                 _password.Text = "";
             }
             bool forgetPassword = previous is not null && _library.HasPassword(previous) &&
@@ -419,6 +431,7 @@ internal sealed partial class SessionWindow
                 _aliasPanel.IsVisible = false;
             }
             _pendingReset = false;
+            ShowRecentDirect(_selectedLogin, Core.Transport.ApprovedDirectPathCache.Desktop.Find);
             UpdatePendingHint();
             SetRelay(route);
             _draft = _selectedLogin.Preferences;

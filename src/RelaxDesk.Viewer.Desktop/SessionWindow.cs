@@ -423,6 +423,7 @@ internal sealed partial class SessionWindow : Window
             _port.Text = endpoint.Port.ToString();
         }
         _selectedLogin = entry;
+        ShowRecentDirect(entry, ApprovedDirectPathCache.Desktop.Find);
         LoadDraft(entry.Preferences);
         _savePassword.IsChecked = _library.HasPassword(entry) && (_editing || !entry.CredentialId.HasValue);
         UpdatePendingHint();
