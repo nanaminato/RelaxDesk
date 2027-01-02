@@ -1,0 +1,55 @@
+[
+  {
+    "Name": "Viewer (Avalonia)",
+    "Projects": [
+      {
+        "Path": "src\\RelaxDesk.Viewer.Desktop\\RelaxDesk.Viewer.Desktop.csproj",
+        "Action": "Start"
+      }
+    ]
+  },
+  {
+    "Name": "Viewer (WPF)",
+    "Projects": [
+      {
+        "Path": "src\\RelaxDesk.Viewer\\RelaxDesk.Viewer.csproj",
+        "Action": "Start"
+      }
+    ]
+  },
+  {
+    "Name": "Host",
+    "Projects": [
+      {
+        "Path": "src\\RelaxDesk.HostShell\\RelaxDesk.HostShell.csproj",
+        "Action": "Start"
+      }
+    ]
+  },
+  {
+    "Name": "Host + Viewer (Avalonia)",
+    "Projects": [
+      {
+        "Path": "src\\RelaxDesk.HostShell\\RelaxDesk.HostShell.csproj",
+        "Action": "Start"
+      },
+      {
+        "Path": "src\\RelaxDesk.Viewer.Desktop\\RelaxDesk.Viewer.Desktop.csproj",
+        "Action": "Start"
+      }
+    ]
+  },
+  {
+    "Name": "Host + Viewer (WPF)",
+    "Projects": [
+      {
+        "Path": "src\\RelaxDesk.HostShell\\RelaxDesk.HostShell.csproj",
+        "Action": "Start"
+      },
+      {
+        "Path": "src\\RelaxDesk.Viewer\\RelaxDesk.Viewer.csproj",
+        "Action": "Start"
+      }
+    ]
+  }
+]

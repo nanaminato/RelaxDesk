@@ -74,6 +74,18 @@
 
 [系统架构](docs/ARCHITECTURE.md) · [路线图](docs/ROADMAP.md) · [性能测试方法](docs/BENCHMARKS.md) · [构建安装包](docs/guides/EXE-INSTALLERS.md#从源码构建标准-relaxpack-安装包)
 
+### 从 IDE 直接启动
+
+打开 [RelaxDesk.sln](RelaxDesk.sln)，选择 Debug。Visual Studio 的[共享启动配置](RelaxDesk.slnLaunch)包含 `Host`、`Viewer (WPF)`、`Viewer (Avalonia)`，以及两组 `Host + Viewer`。选择后按 F5。Rider 可选择对应项目的启动配置。HostShell 会同时构建 Host，开始共享仍需在界面操作。
+
+也可以在仓库根目录任选一条运行。首次调试远程画面前运行 `./scripts/build-native.ps1`。
+
+```powershell
+dotnet run --project src/RelaxDesk.Viewer.Desktop  # Avalonia
+dotnet run --project src/RelaxDesk.Viewer          # WPF
+dotnet run --project src/RelaxDesk.HostShell       # 受控端
+```
+
 ## 许可证
 
 RelaxDesk 采用 [0BSD（零条款 BSD 许可证）](LICENSE)。第三方组件保留各自的许可证。

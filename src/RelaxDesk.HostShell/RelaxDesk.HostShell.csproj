@@ -14,6 +14,8 @@
     <ProjectReference Include="../RelaxDesk.Core/RelaxDesk.Core.csproj" />
     <ProjectReference Include="../RelaxDesk.Windows/RelaxDesk.Windows.csproj" />
     <ProjectReference Include="../RelaxDesk.Session/RelaxDesk.Session.csproj" />
+    <!-- HostShell launches the separate Host executable from its own build directory. -->
+    <ProjectReference Include="../RelaxDesk.Host/RelaxDesk.Host.csproj" ReferenceOutputAssembly="false" Private="false" />
     <Compile Include="../SharedUI/Localization.cs" Link="SharedUI/Localization.cs" />
     <Compile Include="../SharedUI/DesktopAppearance.cs" Link="SharedUI/DesktopAppearance.cs" />
     <Compile Include="../SharedUI/FluentDialog.cs" Link="SharedUI/FluentDialog.cs" />

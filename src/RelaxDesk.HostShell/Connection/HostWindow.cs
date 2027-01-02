@@ -70,9 +70,10 @@ internal sealed partial class HostWindow:Window
     {
         string deployed = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "Host", "RelaxDesk.Host.exe"));
         if (File.Exists(deployed)) return deployed;
-        foreach (string config in new[] { "Debug", "Release" })
+        string? configuration = new DirectoryInfo(AppContext.BaseDirectory).Parent?.Name;
+        if (configuration is "Debug" or "Release")
         {
-            string dev = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "RelaxDesk.Host", "bin", config, "net11.0-windows", "RelaxDesk.Host.exe"));
+            string dev = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "RelaxDesk.Host", "bin", configuration, "net11.0-windows", "RelaxDesk.Host.exe"));
             if (File.Exists(dev)) return dev;
         }
         return deployed;
