@@ -70,6 +70,9 @@ internal sealed partial class SessionWindow
 
     private nint SessionCommandMessage(nint hwnd, uint message, nint command, nint data, ref bool handled)
     {
+        // Non-client presses (caption and window frame) also bypass Avalonia.
+        if (message is 0xA1 or 0xA4 or 0xA7 or 0xAB && _sessionMenu.IsOpen)
+            _sessionMenu.Hide();
         // Handle caption double-click and the maximize button before Windows changes the restore bounds.
         if (message == 0x0112 && (command & 0xFFF0) == 0xF030 && _toolbarActive && WindowState == WindowState.Normal)
         {
@@ -342,6 +345,10 @@ internal sealed partial class SessionWindow
         _chrome.PointerExited += (_, _) => { _reveal.Stop(); ScheduleCollapse(); };
         _video.Surface.LocalPointerOverlay = (_, _) => _toolbarActive &&
             (_chrome.IsPointerOver || _sessionMenu.IsOpen || _reconnect.IsOpen);
+        _video.Surface.OverlayPointerPressed = () =>
+        {
+            if (_sessionMenu.IsOpen) _sessionMenu.Hide();
+        };
         Deactivated += (_, _) =>
         {
             if (!_toolbarActive) return;

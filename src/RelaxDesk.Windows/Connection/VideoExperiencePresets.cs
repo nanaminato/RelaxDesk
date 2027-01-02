@@ -65,7 +65,12 @@ public static class VideoExperiencePresets
         };
     }
 
-    public static ViewerPreferences WithMatchingPreset(ViewerPreferences value) =>
-        value.ExperiencePreset == VideoExperiencePreset.Custom || Apply(value, value.ExperiencePreset) == value
-            ? value : value with { ExperiencePreset = VideoExperiencePreset.Custom };
+    public static ViewerPreferences WithMatchingPreset(ViewerPreferences value)
+    {
+        if (value.ExperiencePreset == VideoExperiencePreset.Custom) return value;
+        var expected = Apply(value, value.ExperiencePreset);
+        if (value is { ExperiencePreset: VideoExperiencePreset.Office, Zoom: 0 })
+            expected = expected with { Zoom = 0 };
+        return expected == value ? value : value with { ExperiencePreset = VideoExperiencePreset.Custom };
+    }
 }

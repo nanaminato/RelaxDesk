@@ -21,6 +21,7 @@ internal sealed class NativeVideoSurface(Action<Action> post, Action focusHost, 
     public Func<bool, Action?>? PreparePointerAction;
     public Func<int, nint, bool, bool>? LetWindowsHandleKey;
     public Func<int, int, bool>? LocalPointerOverlay;
+    public Action? OverlayPointerPressed;
     public Action? RenderInvalidated;
     public Action? PointerRegionChanged;
     [StructLayout(LayoutKind.Sequential)]
@@ -452,6 +453,10 @@ internal sealed class NativeVideoSurface(Action<Action> post, Action focusHost, 
             InputCaptureLost?.Invoke();
             ReleaseInputCapture();
             handled = true;
+            // Native child HWND clicks bypass the owner's popup light-dismiss handling.
+            const int middleDown = 0x207, middleDouble = 0x209, xDown = 0x20B, xDouble = 0x20D;
+            if (message is leftDown or leftDouble or rightDown or rightDouble or middleDown or middleDouble or xDown or xDouble)
+                OverlayPointerPressed?.Invoke();
             return message is 0x20B or 0x20C or 0x20D ? 1 : 0;
         }
         if(RichInput is not null&&RouteRichPointer(hwnd,message,wParam,lParam)){handled=true;return message is 0x20B or 0x20C or 0x20D?1:0;}
